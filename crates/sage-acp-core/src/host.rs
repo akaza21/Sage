@@ -64,11 +64,13 @@ impl EgressTransport for crate::process::StdinEndpoint {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
-#[serde(rename_all = "camelCase")]
-pub enum ActivityRole {
-    Root,
-    Fork,
-    Child,
-    Unknown,
+sage_core::text_enum! {
+    #[derive(serde::Serialize)]
+    #[serde(rename_all = "camelCase")]
+    pub enum ActivityRole {
+        Root => "root",
+        Fork => "fork",
+        Child => "child",
+        Unknown => "unknown",
+    }
 }

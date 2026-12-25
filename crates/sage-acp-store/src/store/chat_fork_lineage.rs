@@ -38,13 +38,7 @@ pub fn fork_lineage_for_child(
         "SELECT parent_chat_id, source_session_id, source_turn_id FROM chat_lineage
          WHERE child_project_id=?1 AND child_chat_id=?2 AND relation='nativeFork' LIMIT 1",
         params![project_id.as_str(), child_chat_id.as_str()],
-        |r| {
-            Ok((
-                r.get::<_, String>(0)?,
-                r.get::<_, String>(1)?,
-                r.get::<_, String>(2)?,
-            ))
-        },
+        |r| <(String, String, String)>::try_from(r),
     )
     .optional()?
     .map(|(parent, sess, turn)| {
@@ -122,9 +116,7 @@ pub fn rebind_fork_external_session(
         |r| r.get(0),
     )?;
     if own_turns > 0 {
-        return Err(StoreError::Conflict {
-            resource: "forkRebind",
-        });
+        return Err(StoreError::Conflict("forkRebind"));
     }
     let active_head: Option<String> = tx
         .query_row(
@@ -137,21 +129,17 @@ pub fn rebind_fork_external_session(
         .as_deref()
         .is_some_and(|head| head != session_id.as_str())
     {
-        return Err(StoreError::Conflict {
-            resource: "forkRebind",
-        });
+        return Err(StoreError::Conflict("forkRebind"));
     }
     let (old_state, existing_ext): (String, Option<String>) = tx
         .query_row(
             "SELECT state,external_session_id
              FROM agent_sessions WHERE id=?1 AND project_id=?2 AND chat_id=?3 AND residency='cold'",
             params![session_id.as_str(), project_id.as_str(), chat_id.as_str()],
-            |r| Ok((r.get(0)?, r.get(1)?)),
+            |r| r.try_into(),
         )
         .optional()?
-        .ok_or(StoreError::Conflict {
-            resource: "forkRebind",
-        })?;
+        .ok_or(StoreError::Conflict("forkRebind"))?;
     if existing_ext.as_deref() == Some(external_session_id.as_str())
         && !matches!(old_state.as_str(), "closed" | "failed" | "incompatible")
     {
@@ -163,9 +151,7 @@ pub fn rebind_fork_external_session(
         |r| r.get(0),
     )?;
     if old_state != "ready" || !has_lineage {
-        return Err(StoreError::Conflict {
-            resource: "forkRebind",
-        });
+        return Err(StoreError::Conflict("forkRebind"));
     }
     let change = ChatChange::begin(&tx, project_id, chat_id, now_millis)?;
     ensure_one(

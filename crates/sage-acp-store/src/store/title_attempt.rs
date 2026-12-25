@@ -9,7 +9,11 @@ use sage_acp_protocol::{contract::SageTurnId, scheduler::RuntimeOwner};
 use sage_core::text::clip_utf8;
 use sage_db::database::Database;
 
-use super::{StoreError, facts};
+use super::{
+    StoreError,
+    facts::{SessionWrite, projection_from_i64},
+    owner::Owner,
+};
 
 const CLAIM: &str = "chatTitleAttempt";
 const LIVE_TURN_STATES: &str = "'queued','sending','running','waitingModel','waitingTool','waitingApproval','waitingUser','completed'";
@@ -98,7 +102,7 @@ fn claim_with_timing(
          AND title_source IN ('default','prompt')
          AND EXISTS(SELECT 1 FROM chat_tabs WHERE project_id=c.project_id AND chat_id=c.id)",
             params![owner.project_id.as_str(), owner.chat_id.as_str()],
-            |row| Ok((row.get(0)?, row.get(1)?)),
+            |row| row.try_into(),
         )
         .optional()?;
     let Some((title, source)) = row else {
@@ -250,6 +254,16 @@ fn latest(
         .optional()?)
 }
 
+impl TitleAttempt {
+    fn owner(&self) -> Owner<'_> {
+        Owner::session(
+            self.owner.project_id.as_str(),
+            self.owner.chat_id.as_str(),
+            self.owner.session_id.as_str(),
+        )
+    }
+}
+
 fn append_state(
     transaction: &rusqlite::Transaction<'_>,
     attempt: &TitleAttempt,
@@ -263,19 +277,13 @@ fn append_state(
         [attempt.owner.chat_id.as_str()],
         |row| row.get(0),
     )?;
-    let revision = facts::projection_from_i64(current)?;
-    facts::append_fact_payload(
+    SessionWrite {
         transaction,
-        attempt.owner.project_id.as_str(),
-        attempt.owner.chat_id.as_str(),
-        attempt.owner.session_id.as_str(),
-        Some(attempt.anchor.as_str()),
-        CLAIM,
-        &payload,
-        revision,
-        sage_core::time::now_millis(),
-    )?;
-    Ok(())
+        owner: attempt.owner().with_turn(attempt.anchor.as_str()),
+        projection: projection_from_i64(current)?,
+        now_millis: sage_core::time::now_millis(),
+    }
+    .fact(CLAIM, &payload)
 }
 
 pub fn preempt(database: &Database, attempt: &TitleAttempt) -> Result<bool, StoreError> {
@@ -406,19 +414,9 @@ pub fn apply_existing(
         sage_acp_core::chat_display_title(&title),
         now,
     )?;
-    let revision = facts::next_projection_revision(
-        &transaction,
-        attempt.owner.project_id.as_str(),
-        attempt.owner.chat_id.as_str(),
-    )?;
-    facts::publish_send_neutral_projection(
-        &transaction,
-        attempt.owner.project_id.as_str(),
-        attempt.owner.chat_id.as_str(),
-        attempt.owner.session_id.as_str(),
-        revision,
-        now,
-    )?;
+    let write = SessionWrite::begin(&transaction, attempt.owner(), now)?;
+    write.publish_send_neutral()?;
+    let revision = write.projection;
     transaction.commit()?;
     Ok(Some(revision))
 }

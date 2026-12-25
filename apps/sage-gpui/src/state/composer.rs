@@ -22,19 +22,6 @@ pub fn is_unsent_key(chat_key: &str) -> bool {
     matches!(chat_key, DRAFT_CHAT_KEY | NEW_THREAD_KEY)
 }
 
-/// Canonical UI key for an ACP `SessionAccessMode`.
-pub fn access_mode_to_key(mode: SessionAccessMode) -> &'static str {
-    match mode {
-        SessionAccessMode::ReadOnly => "readOnly",
-        SessionAccessMode::Ask => "ask",
-        SessionAccessMode::WorkspaceWrite => "workspaceWrite",
-        SessionAccessMode::AcceptEdits => "acceptEdits",
-        SessionAccessMode::Plan => "plan",
-        SessionAccessMode::Auto => "auto",
-        SessionAccessMode::FullAccess => "fullAccess",
-    }
-}
-
 /// Resolves the effective ACP access mode against a harness's admitted modes.
 pub fn resolve_harness_access_mode(
     admitted: &[AccessModeCapability],

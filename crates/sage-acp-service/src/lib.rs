@@ -62,9 +62,7 @@ pub use delegation::wire::{
     SPAWN_NEXT_GUIDANCE, SpawnArgs, SpawnResult, SubthreadDeliveryView, SubthreadIdentityView,
     SubthreadView, WaitArgs, WaitResult, allowed_child_access_modes, summary_to_view,
 };
-pub use delegation::{
-    AGENTS_MCP_BRIDGE_ARG, access_mode_wire, access_rank, clamp_access_mode, parse_access_mode,
-};
+pub use delegation::{AGENTS_MCP_BRIDGE_ARG, access_rank, clamp_access_mode};
 pub use error::{BrowserAttachmentError, BrowserTabQueryError};
 pub use ipc::{
     CodexAuthPhase, CodexAuthResponse, CodexAuthScope, CodexDiscoveryAccount,

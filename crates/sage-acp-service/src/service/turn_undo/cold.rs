@@ -63,9 +63,7 @@ impl AcpService {
                 StoreError::RewindUnavailable { reason } => {
                     SessionControlError::Refused(SafeText::new("controlSummary", reason).ok())
                 }
-                StoreError::Conflict {
-                    resource: "session",
-                } => SessionControlError::Unavailable,
+                StoreError::Conflict("session") => SessionControlError::Unavailable,
                 _ => SessionControlError::RecoveryRequired(None),
             })??;
 

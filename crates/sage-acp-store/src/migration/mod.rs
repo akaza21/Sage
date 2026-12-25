@@ -280,9 +280,7 @@ fn checkpoint_source(
     }
     connection.execute_batch("ROLLBACK").db()?;
     let (busy, _log, _checkpointed): (i64, i64, i64) = connection
-        .query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |row| {
-            Ok((row.get(0)?, row.get(1)?, row.get(2)?))
-        })
+        .query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |row| row.try_into())
         .db()?;
     if busy != 0 {
         return invalid("legacy WAL did not converge before replacement");

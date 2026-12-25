@@ -73,7 +73,7 @@ fn admit_history_index(connection: &Connection) -> AppResult<()> {
            SELECT origin FROM pragma_index_list('schema_migrations') LIMIT ?1
          )",
             [MAX_SCHEMA_OBJECTS as i64 + 1],
-            |row| Ok((row.get(0)?, row.get(1)?)),
+            |row| row.try_into(),
         )
         .db()?;
     if indexes > MAX_SCHEMA_OBJECTS as i64 || separate_primary {

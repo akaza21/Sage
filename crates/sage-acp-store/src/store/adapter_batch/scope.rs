@@ -6,8 +6,13 @@ use sage_acp_protocol::{
 };
 use sage_core::limits::LIMITS;
 
-use super::super::snapshots::FilePairCommand;
-use super::super::{ItemIngressCommand, RequestStateCommand, StoreError};
+use super::super::{
+    ItemIngressCommand, StoreError,
+    facts::{projection_from_i64, turn_params},
+    owner::Owner,
+    sessions::valid_digest,
+    store_error::require,
+};
 use super::{AdapterInboundBatchCommand, AdapterStoreOwner};
 
 pub(super) fn preflight(command: &AdapterInboundBatchCommand) -> Result<(), StoreError> {
@@ -37,97 +42,40 @@ pub(super) fn verify_owner(
          WHERE t.project_id=?1 AND t.chat_id=?2 AND t.session_id=?3 AND t.id=?4
            AND t.runtime_epoch=?5 AND s.binding_digest=?6 AND s.external_session_id=?7
            AND s.state IN ('ready','active') AND s.residency='hot' AND e.state='running')",
-        params![
-            owner.project_id.as_str(),
-            owner.chat_id.as_str(),
-            owner.session_id.as_str(),
-            owner.turn_id.as_str(),
-            owner.runtime_epoch.get() as i64,
+        turn_params![
+            owner,
             owner.binding_digest,
             owner.external_session_id.as_str()
         ],
         |row| row.get(0),
     )?;
-    if valid {
-        Ok(())
-    } else {
-        Err(StoreError::Conflict {
-            resource: "adapterBatchOwner",
-        })
-    }
+    require(valid, "adapterBatchOwner")
+}
+
+pub(super) fn verify_scope<'a>(
+    owner: &'a AdapterStoreOwner,
+    claimed: impl Into<Owner<'a>>,
+    claimed_epoch: RuntimeEpoch,
+    resource: &'static str,
+) -> Result<(), StoreError> {
+    let same = claimed.into() == Owner::from(owner) && claimed_epoch == owner.runtime_epoch;
+    require(same, resource)
 }
 
 pub(super) fn verify_item_scope(
     owner: &AdapterStoreOwner,
-    command: &ItemIngressCommand,
+    item: &ItemIngressCommand,
 ) -> Result<(), StoreError> {
-    if command.project_id == owner.project_id
-        && command.chat_id == owner.chat_id
-        && command.session_id == owner.session_id
-        && command.turn_id == owner.turn_id
-        && command.runtime_epoch == owner.runtime_epoch
-    {
-        Ok(())
-    } else {
-        Err(StoreError::Conflict {
-            resource: "adapterItemOwner",
-        })
-    }
-}
-
-pub(super) fn verify_file_pair_scope(
-    owner: &AdapterStoreOwner,
-    command: &FilePairCommand,
-) -> Result<(), StoreError> {
-    if command.project_id == owner.project_id
-        && command.chat_id == owner.chat_id
-        && command.session_id == owner.session_id
-        && command.turn_id == owner.turn_id
-        && command.runtime_epoch == owner.runtime_epoch
-    {
-        Ok(())
-    } else {
-        Err(StoreError::Conflict {
-            resource: "adapterItemOwner",
-        })
-    }
+    verify_scope(owner, item, item.runtime_epoch, "adapterItemOwner")
 }
 
 pub(super) fn verify_permission_scope(
     owner: &AdapterStoreOwner,
     intent: &PermissionIntent,
 ) -> Result<(), StoreError> {
-    if intent.project_id == owner.project_id
-        && intent.chat_id == owner.chat_id
-        && intent.session_id == owner.session_id
-        && intent.turn_id == owner.turn_id
-        && intent.runtime_epoch == owner.runtime_epoch
-        && intent.binding_digest == owner.binding_digest
-    {
-        Ok(())
-    } else {
-        Err(StoreError::Conflict {
-            resource: "adapterPermissionOwner",
-        })
-    }
-}
-
-pub(super) fn verify_request_scope(
-    owner: &AdapterStoreOwner,
-    command: &RequestStateCommand,
-) -> Result<(), StoreError> {
-    if command.project_id == owner.project_id
-        && command.chat_id == owner.chat_id
-        && command.session_id == owner.session_id
-        && command.turn_id == owner.turn_id
-        && command.runtime_epoch == owner.runtime_epoch
-    {
-        Ok(())
-    } else {
-        Err(StoreError::Conflict {
-            resource: "adapterPermissionOwner",
-        })
-    }
+    let refusal = "adapterPermissionOwner";
+    verify_scope(owner, intent, intent.runtime_epoch, refusal)?;
+    require(intent.binding_digest == owner.binding_digest, refusal)
 }
 
 pub(super) fn current_projection(
@@ -146,10 +94,8 @@ pub(super) fn current_projection(
             |row| row.get(0),
         )
         .optional()?
-        .ok_or(StoreError::Conflict {
-            resource: "adapterBatchOwner",
-        })?;
-    super::super::facts::projection_from_i64(value)
+        .ok_or(StoreError::Conflict("adapterBatchOwner"))?;
+    projection_from_i64(value)
 }
 
 pub(super) fn has_durable_user_cancel_intent(
@@ -160,29 +106,16 @@ pub(super) fn has_durable_user_cancel_intent(
         .query_row(
             "SELECT EXISTS(
                 SELECT 1 FROM turns
-                WHERE project_id=?1 AND chat_id=?2 AND session_id=?3 AND runtime_epoch=?4 AND id=?5
+                WHERE project_id=?1 AND chat_id=?2 AND session_id=?3 AND id=?4 AND runtime_epoch=?5
                   AND state='cancelling'
                   AND EXISTS(
                     SELECT 1 FROM session_facts
-                    WHERE project_id=?1 AND chat_id=?2 AND session_id=?3 AND turn_id=?5
+                    WHERE project_id=?1 AND chat_id=?2 AND session_id=?3 AND turn_id=?4
                       AND kind='turnCancelIntent'
                   )
             )",
-            params![
-                owner.project_id.as_str(),
-                owner.chat_id.as_str(),
-                owner.session_id.as_str(),
-                owner.runtime_epoch.get() as i64,
-                owner.turn_id.as_str(),
-            ],
+            turn_params![owner],
             |row| row.get(0),
         )
         .map_err(Into::into)
-}
-
-fn valid_digest(value: &str) -> bool {
-    value.len() == 64
-        && value
-            .bytes()
-            .all(|byte| byte.is_ascii_hexdigit() && !byte.is_ascii_uppercase())
 }

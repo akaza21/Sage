@@ -1,3 +1,4 @@
+use crate::store::store_error::require;
 use std::collections::HashSet;
 
 use rusqlite::{OptionalExtension, Transaction, params};
@@ -70,13 +71,11 @@ fn store_live_item_in(
                 owner.runtime_epoch.get() as i64,
                 owner.external_session_id.as_str(),
             ],
-            |row| Ok((row.get(0)?, row.get(1)?)),
+            |row| row.try_into(),
         )
         .optional()?;
     let Some((item_id, recorded_turn)) = bound else {
-        return Err(StoreError::Conflict {
-            resource: "childTranscriptOwner",
-        });
+        return Err(StoreError::Conflict("childTranscriptOwner"));
     };
     let scope = ChildTranscriptScope {
         owner: sage_acp_protocol::scheduler::RuntimeOwner {
@@ -229,9 +228,7 @@ fn store_turn_status_in(
         TurnState::Interrupted | TurnState::Cancelled => ("interrupted", false),
         TurnState::Failed => ("failed", false),
         _ => {
-            return Err(StoreError::Conflict {
-                resource: "childTurnStatus",
-            });
+            return Err(StoreError::Conflict("childTurnStatus"));
         }
     };
     let item_id: String = transaction
@@ -254,9 +251,7 @@ fn store_turn_status_in(
             |row| row.get(0),
         )
         .optional()?
-        .ok_or(StoreError::Conflict {
-            resource: "childTranscriptOwner",
-        })?;
+        .ok_or(StoreError::Conflict("childTranscriptOwner"))?;
     let scope = ChildTranscriptScope {
         owner: sage_acp_protocol::scheduler::RuntimeOwner {
             project_id: owner.project_id.clone(),
@@ -298,11 +293,7 @@ fn store_turn_status_in(
         if turn.status == status || (is_running && turn.status != "inProgress") {
             return Ok(false);
         }
-        if turn.status != "inProgress" {
-            return Err(StoreError::Conflict {
-                resource: "childTurnStatus",
-            });
-        }
+        require(turn.status == "inProgress", "childTurnStatus")?;
         turn.status = status.into();
     } else {
         if snapshot.retention_limited {
@@ -373,9 +364,7 @@ fn capacity() -> StoreError {
 
 fn store_error(error: ChildTranscriptStoreError) -> StoreError {
     match error {
-        ChildTranscriptStoreError::Stale => StoreError::Conflict {
-            resource: "childTranscriptOwner",
-        },
+        ChildTranscriptStoreError::Stale => StoreError::Conflict("childTranscriptOwner"),
         ChildTranscriptStoreError::Storage(error) => StoreError::Database(error),
         ChildTranscriptStoreError::Corrupt => StoreError::Corrupt("childTranscript"),
         ChildTranscriptStoreError::Capacity => capacity(),

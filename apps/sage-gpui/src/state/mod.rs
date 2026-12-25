@@ -77,8 +77,8 @@ pub(crate) use changes::{chat_edited_files_for_filter, is_edit_made};
 pub use citation_format::{LINE_COMMENT_LABEL, compose_prompt, format_citation_payload};
 pub use clipboard::{ClipboardPastePayload, classify_clipboard_paste};
 pub use composer::{
-    DRAFT_CHAT_KEY, HarnessAccessSwitchOutcome, MAX_ATTACHMENTS, NEW_THREAD_KEY,
-    access_mode_to_key, is_unsent_key, resolve_harness_access_mode, resolve_harness_id_for_binding,
+    DRAFT_CHAT_KEY, HarnessAccessSwitchOutcome, MAX_ATTACHMENTS, NEW_THREAD_KEY, is_unsent_key,
+    resolve_harness_access_mode, resolve_harness_id_for_binding,
     resolve_harness_switch_access_mode,
 };
 pub use draft_ops::*;

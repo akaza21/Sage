@@ -1,15 +1,16 @@
+use crate::store::store_error::require;
 use rusqlite::{OptionalExtension, Transaction, params};
 
-use sage_acp_protocol::lifecycle::{
-    DeliveryState, TurnState, TurnTerminalOutcome, TurnTerminalReason,
+use sage_acp_protocol::{
+    contract::RuntimeEpoch,
+    lifecycle::{DeliveryState, TurnState, TurnTerminalOutcome, TurnTerminalReason},
 };
 
 use super::{
-    MutationDisposition, SendObservation, StoreError, TurnMutation, TurnMutationCommand,
-    facts::{
-        append_fact, commit, entity_revision_from_i64, next_projection_revision,
-        projection_from_i64, publish_projection,
-    },
+    MutationDisposition, SendObservation, StoreError, StoredName, TurnMutation,
+    TurnMutationCommand,
+    facts::{SessionWrite, commit, entity_revision_from_i64, session_projection},
+    owner::Owner,
     store_error::ensure_one,
     terminal_reason,
 };
@@ -56,7 +57,9 @@ pub(super) fn record_send_observation_in(
     observation: SendObservation,
     outcome: Option<TurnTerminalOutcome>,
 ) -> Result<TurnMutation, StoreError> {
-    let (state, delivery) = current_turn(transaction, &command)?;
+    let StoredTurn {
+        state, delivery, ..
+    } = StoredTurn::load(transaction, &command, command.runtime_epoch)?;
     let (next_state, next_delivery, fact) = match (observation, state, delivery) {
         (SendObservation::ProcessLost, TurnState::Failed, DeliveryState::NotWritten) => {
             (state, delivery, "sendFailedBeforeWrite")
@@ -148,7 +151,7 @@ pub(super) fn record_send_observation_in(
             | TurnState::WaitingUser,
             _,
         ) => (TurnState::Interrupted, delivery, "turnInterrupted"),
-        _ => return Err(StoreError::InvalidTransition { resource: "send" }),
+        _ => return Err(StoreError::InvalidTransition("send")),
     };
     let mutation = transition_turn_in(
         transaction,
@@ -166,13 +169,11 @@ pub(super) fn record_send_observation_in(
     ) && (mutation.disposition == MutationDisposition::Applied || outcome.is_some())
     {
         let outcome = outcome.unwrap_or_else(|| TurnTerminalReason::Other.into());
-        terminal_reason::record_in_with_reset(
+        terminal_reason::record_in(
             transaction,
             (&command).into(),
-            outcome.reason,
-            outcome.message.as_deref(),
-            outcome.remediation.as_deref(),
-            outcome.resets_at_ms,
+            command.runtime_epoch,
+            &outcome,
             command.now_millis,
         )?;
     }
@@ -199,60 +200,24 @@ pub(super) fn transition_turn_in(
     next_delivery: DeliveryState,
     fact_kind: &'static str,
 ) -> Result<TurnMutation, StoreError> {
-    let (state_text, delivery_text, revision): (String, String, i64) = transaction
-        .query_row(
-            "SELECT state, delivery_state, revision FROM turns
-             WHERE project_id=?1 AND chat_id=?2 AND session_id=?3 AND runtime_epoch=?4 AND id=?5",
-            params![
-                command.project_id.as_str(),
-                command.chat_id.as_str(),
-                command.session_id.as_str(),
-                command.runtime_epoch.get() as i64,
-                command.turn_id.as_str()
-            ],
-            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
-        )
-        .optional()?
-        .ok_or(StoreError::Conflict { resource: "turn" })?;
-    let current_state = parse_turn_state(&state_text)?;
-    let current_delivery = parse_delivery_state(&delivery_text)?;
+    let stored = StoredTurn::load(transaction, &command, command.runtime_epoch)?;
+    let (current_state, current_delivery) = (stored.state, stored.delivery);
     if current_state.is_terminal() {
         if current_state == next_state && current_delivery == next_delivery {
-            let projection: i64 = transaction.query_row(
-                "SELECT projection_revision FROM agent_sessions WHERE id=?1",
-                [command.session_id.as_str()],
-                |row| row.get(0),
-            )?;
-            return Ok(TurnMutation {
-                state: current_state,
-                delivery_state: current_delivery,
-                revision: entity_revision_from_i64(revision)?,
-                projection_revision: projection_from_i64(projection)?,
-                disposition: MutationDisposition::Duplicate,
-            });
+            return stored.duplicate(transaction, command.session_id.as_str());
         }
-        return Err(StoreError::TerminalConflict { resource: "turn" });
+        return Err(StoreError::TerminalConflict("turn"));
     }
-    let expected = entity_revision_from_i64(revision)?;
-    if expected != command.expected_revision {
-        return Err(StoreError::Conflict {
-            resource: "turnRevision",
-        });
-    }
+    let expected = entity_revision_from_i64(stored.revision)?;
+    require(expected == command.expected_revision, "turnRevision")?;
     if current_state != next_state && !current_state.can_transition_to(next_state) {
-        return Err(StoreError::InvalidTransition { resource: "turn" });
+        return Err(StoreError::InvalidTransition("turn"));
     }
     if !delivery_can_transition(current_delivery, next_delivery) {
-        return Err(StoreError::InvalidTransition {
-            resource: "delivery",
-        });
+        return Err(StoreError::InvalidTransition("delivery"));
     }
     let next_revision = expected.next().map_err(|_| StoreError::CounterExhausted)?;
-    let projection = next_projection_revision(
-        transaction,
-        command.project_id.as_str(),
-        command.chat_id.as_str(),
-    )?;
+    let write = SessionWrite::begin(transaction, &command, command.now_millis)?;
     if current_delivery == DeliveryState::Writing && next_delivery == DeliveryState::Correlated {
         ensure_one(
             transaction.execute(
@@ -269,8 +234,8 @@ pub(super) fn transition_turn_in(
          terminal_at=?6 WHERE id=?1",
             params![
                 command.turn_id.as_str(),
-                turn_state_text(next_state),
-                delivery_state_text(next_delivery),
+                next_state.as_str(),
+                next_delivery.as_str(),
                 next_revision.get() as i64,
                 command.now_millis,
                 terminal_at
@@ -278,41 +243,66 @@ pub(super) fn transition_turn_in(
         )?,
         "turn",
     )?;
-    append_fact(
-        transaction,
-        &command,
-        fact_kind,
-        turn_state_text(next_state),
-        command.turn_id.as_str(),
-        projection,
-    )?;
-    publish_projection(
-        transaction,
-        command.project_id.as_str(),
-        command.chat_id.as_str(),
-        command.session_id.as_str(),
-        projection,
-        command.now_millis,
-    )?;
+    write.state_fact(fact_kind, command.turn_id.as_str(), next_state.as_str())?;
+    write.publish()?;
     Ok(TurnMutation {
         state: next_state,
         delivery_state: next_delivery,
         revision: next_revision,
-        projection_revision: projection,
+        projection_revision: write.projection,
         disposition: MutationDisposition::Applied,
     })
 }
 
-fn current_turn(
-    connection: &rusqlite::Connection,
-    command: &TurnMutationCommand,
-) -> Result<(TurnState, DeliveryState), StoreError> {
-    let row: (String, String) = connection.query_row(
-        "SELECT state,delivery_state FROM turns WHERE project_id=?1 AND chat_id=?2 AND session_id=?3 AND runtime_epoch=?4 AND id=?5",
-        params![command.project_id.as_str(), command.chat_id.as_str(), command.session_id.as_str(), command.runtime_epoch.get() as i64, command.turn_id.as_str()],
-        |row| Ok((row.get(0)?, row.get(1)?)),
-    ).optional()?.ok_or(StoreError::Conflict { resource: "turn" })?;
-    Ok((parse_turn_state(&row.0)?, parse_delivery_state(&row.1)?))
+pub(super) struct StoredTurn {
+    pub(super) state: TurnState,
+    pub(super) delivery: DeliveryState,
+    pub(super) revision: i64,
+}
+
+impl StoredTurn {
+    pub(super) fn load<'a>(
+        connection: &rusqlite::Connection,
+        owner: impl Into<Owner<'a>>,
+        epoch: RuntimeEpoch,
+    ) -> Result<Self, StoreError> {
+        let owner = owner.into();
+        let (state, delivery, revision): (String, String, i64) = connection
+            .query_row(
+                "SELECT state,delivery_state,revision FROM turns
+                 WHERE project_id=?1 AND chat_id=?2 AND session_id=?3 AND id=?4
+                   AND runtime_epoch=?5",
+                params![
+                    owner.project,
+                    owner.chat,
+                    owner.session,
+                    owner.turn,
+                    epoch.get() as i64
+                ],
+                |row| row.try_into(),
+            )
+            .optional()?
+            .ok_or(StoreError::Conflict("turn"))?;
+        Ok(Self {
+            state: TurnState::stored(&state)?,
+            delivery: DeliveryState::stored(&delivery)?,
+            revision,
+        })
+    }
+
+    pub(super) fn duplicate(
+        &self,
+        connection: &rusqlite::Connection,
+        session: &str,
+    ) -> Result<TurnMutation, StoreError> {
+        Ok(TurnMutation {
+            state: self.state,
+            delivery_state: self.delivery,
+            revision: entity_revision_from_i64(self.revision)?,
+            projection_revision: session_projection(connection, session)?,
+            disposition: MutationDisposition::Duplicate,
+        })
+    }
 }
 
 fn delivery_can_transition(old: DeliveryState, new: DeliveryState) -> bool {
@@ -335,64 +325,4 @@ fn delivery_can_transition(old: DeliveryState, new: DeliveryState) -> bool {
                     DeliveryState::Correlated
                 )
         )
-}
-
-pub fn parse_turn_state(value: &str) -> Result<TurnState, StoreError> {
-    match value {
-        "queued" => Ok(TurnState::Queued),
-        "sending" => Ok(TurnState::Sending),
-        "running" => Ok(TurnState::Running),
-        "waitingModel" => Ok(TurnState::WaitingModel),
-        "waitingTool" => Ok(TurnState::WaitingTool),
-        "waitingApproval" => Ok(TurnState::WaitingApproval),
-        "waitingUser" => Ok(TurnState::WaitingUser),
-        "cancelling" => Ok(TurnState::Cancelling),
-        "completed" => Ok(TurnState::Completed),
-        "interrupted" => Ok(TurnState::Interrupted),
-        "cancelled" => Ok(TurnState::Cancelled),
-        "failed" => Ok(TurnState::Failed),
-        "deliveryUnknown" => Ok(TurnState::DeliveryUnknown),
-        _ => Err(StoreError::Corrupt("turn state")),
-    }
-}
-
-pub(crate) fn turn_state_text(value: TurnState) -> &'static str {
-    match value {
-        TurnState::Queued => "queued",
-        TurnState::Sending => "sending",
-        TurnState::Running => "running",
-        TurnState::WaitingModel => "waitingModel",
-        TurnState::WaitingTool => "waitingTool",
-        TurnState::WaitingApproval => "waitingApproval",
-        TurnState::WaitingUser => "waitingUser",
-        TurnState::Cancelling => "cancelling",
-        TurnState::Completed => "completed",
-        TurnState::Interrupted => "interrupted",
-        TurnState::Cancelled => "cancelled",
-        TurnState::Failed => "failed",
-        TurnState::DeliveryUnknown => "deliveryUnknown",
-    }
-}
-
-pub(crate) fn parse_delivery_state(value: &str) -> Result<DeliveryState, StoreError> {
-    match value {
-        "notWritten" => Ok(DeliveryState::NotWritten),
-        "writing" => Ok(DeliveryState::Writing),
-        "zeroBytes" => Ok(DeliveryState::ZeroBytes),
-        "possibleBytes" => Ok(DeliveryState::PossibleBytes),
-        "completeBytes" => Ok(DeliveryState::CompleteBytes),
-        "correlated" => Ok(DeliveryState::Correlated),
-        _ => Err(StoreError::Corrupt("delivery state")),
-    }
-}
-
-fn delivery_state_text(value: DeliveryState) -> &'static str {
-    match value {
-        DeliveryState::NotWritten => "notWritten",
-        DeliveryState::Writing => "writing",
-        DeliveryState::ZeroBytes => "zeroBytes",
-        DeliveryState::PossibleBytes => "possibleBytes",
-        DeliveryState::CompleteBytes => "completeBytes",
-        DeliveryState::Correlated => "correlated",
-    }
 }

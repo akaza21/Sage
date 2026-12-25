@@ -18,7 +18,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::projection::TurnSessionActivityProjection;
 use sage_acp_protocol::{
-    contract::{ProjectionRevision, RequiredText},
+    contract::RequiredText,
     intent::{
         ExternalId,
         session_event::{
@@ -26,10 +26,11 @@ use sage_acp_protocol::{
             SESSION_ACTIVITY_PROGRESS_BYTES, SessionActivity, SessionActivityState,
         },
     },
+    lifecycle::TurnState,
 };
 use sage_core::limits::LIMITS;
 
-use super::{AdapterStoreOwner, StoreError, facts, history::TurnRow};
+use super::{AdapterStoreOwner, StoreError, StoredName, facts::SessionWrite, history::TurnRow};
 
 const KIND: &str = "sessionActivity";
 const ROWS_PER_TURN: usize = SESSION_ACTIVITIES_MAX;
@@ -57,12 +58,11 @@ struct ActivityFact {
 
 /// Records `row` in its Turn and reports whether a fact was appended.
 pub(super) fn record(
-    transaction: &Transaction<'_>,
+    write: &SessionWrite<'_>,
     owner: &AdapterStoreOwner,
     row: &SessionActivity,
-    projection: ProjectionRevision,
-    now_millis: i64,
 ) -> Result<bool, StoreError> {
+    let transaction = write.transaction;
     let session = owner.session_id.as_str();
     let turn = owning_turn(transaction, owner, row.in_previous_turn)?;
     let (rows, count) = folded(transaction, session, &turn)?;
@@ -105,17 +105,7 @@ pub(super) fn record(
         }
         result => result?,
     }
-    facts::append_fact_payload(
-        transaction,
-        owner.project_id.as_str(),
-        owner.chat_id.as_str(),
-        session,
-        Some(&turn),
-        KIND,
-        &payload,
-        projection,
-        now_millis,
-    )?;
+    write.on_turn(&turn).fact(KIND, &payload)?;
     Ok(true)
 }
 
@@ -179,9 +169,9 @@ fn owning_turn(
     let (ordinal, state): (i64, String) = transaction.query_row(
         "SELECT ordinal,state FROM turns WHERE session_id=?1 AND id=?2",
         params![owner.session_id.as_str(), current],
-        |row| Ok((row.get(0)?, row.get(1)?)),
+        |row| row.try_into(),
     )?;
-    if super::send::parse_turn_state(&state)?.is_terminal() {
+    if TurnState::stored(&state)?.is_terminal() {
         return Ok(current.to_owned());
     }
     let earlier = transaction

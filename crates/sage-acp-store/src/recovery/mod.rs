@@ -1,8 +1,8 @@
 use rusqlite::{OptionalExtension, params};
 
 use crate::store::{
-    RecoverRuntimeCommand, RecoveryCandidate, StoreError, load_recovery_candidates,
-    next_projection_revision, recordable_terminal_reason, store_error::ensure_one,
+    RecoverRuntimeCommand, RecoveryCandidate, StoreError, facts::SessionWrite,
+    load_recovery_candidates, owner::Owner, recordable_terminal_reason, store_error::ensure_one,
     terminalize_recovery_epoch,
 };
 use sage_acp_core::sage_closed;
@@ -95,23 +95,11 @@ fn replay_recovered_runtime(
                 command.session_id.as_str(),
                 command.runtime_epoch.get() as i64,
             ],
-            |row| {
-                Ok((
-                    row.get::<_, String>(0)?,
-                    row.get::<_, String>(1)?,
-                    row.get::<_, i64>(2)?,
-                    row.get::<_, String>(3)?,
-                    row.get::<_, Option<String>>(4)?,
-                    row.get::<_, bool>(5)?,
-                    row.get::<_, bool>(6)?,
-                ))
-            },
+            |row| <(String, String, i64, String, Option<String>, bool, bool)>::try_from(row),
         )
         .optional()?;
     let Some((session, residency, revision, epoch, exit, has_head, has_live_turn)) = row else {
-        return Err(StoreError::Conflict {
-            resource: "runtimeRecovery",
-        });
+        return Err(StoreError::Conflict("runtimeRecovery"));
     };
     let parked = session == "ready" && epoch == "exited" && has_head;
     let retired = session == "failed"
@@ -177,36 +165,23 @@ fn recover_candidate(
     if park && reason.reason == TurnTerminalReason::ProtocolError {
         crate::store::note_agent_ended(&transaction, &candidate, now_millis)?;
     }
-    let projection = next_projection_revision(
-        &transaction,
+    let owner = Owner::session(
         candidate.project_id.as_str(),
         candidate.chat_id.as_str(),
-    )?;
+        candidate.session_id.as_str(),
+    );
+    let write = SessionWrite::begin(&transaction, owner, now_millis)?;
+    let projection = write.projection;
     let terminal_turn = if park_undone {
         crate::store::terminalize_epoch(
-            &transaction,
-            &candidate.project_id,
-            &candidate.chat_id,
-            &candidate.session_id,
+            &write,
             candidate.runtime_epoch,
             TurnState::Cancelled,
             "undoRecovery",
-            projection,
-            now_millis,
         )?;
         None
     } else {
-        terminalize_recovery_epoch(
-            &transaction,
-            &candidate.project_id,
-            &candidate.chat_id,
-            &candidate.session_id,
-            candidate.runtime_epoch,
-            reason,
-            projection,
-            now_millis,
-        )?
-        .turn
+        terminalize_recovery_epoch(&write, candidate.runtime_epoch, reason)?
     };
     ensure_one(
         transaction.execute(

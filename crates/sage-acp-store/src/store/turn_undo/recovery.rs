@@ -55,7 +55,7 @@ pub fn recover_parked(
     let (mut recovered, mut latest) = (0, None);
     loop {
         let row: Option<(String, String)> = connection
-            .query_row(RECOVER_PARKED_SQL, [], |row| Ok((row.get(0)?, row.get(1)?)))
+            .query_row(RECOVER_PARKED_SQL, [], |row| row.try_into())
             .optional()?;
         let Some((project, chat)) = row else {
             return Ok((recovered, latest));
@@ -73,7 +73,7 @@ pub fn recover_parked(
                 command.session_id.as_str(),
                 command.runtime_epoch.get() as i64
             ],
-            |row| Ok((row.get(0)?, row.get(1)?)),
+            |row| row.try_into(),
         )?;
         // Uncertain native effects are never resumed. A terminal
         // session already supplies that boundary and stays immutable.
@@ -82,8 +82,9 @@ pub fn recover_parked(
             return Err(StoreError::Corrupt("parked undo owner"));
         }
         intent::release_reservation(&tx, command)?;
-        let revision = next_projection_revision(&tx, &project, &chat)?;
-        intent::append_settled(&tx, &intent, "rolledBack", revision, now)?;
+        let write = SessionWrite::begin(&tx, &*command, now)?;
+        let revision = write.projection;
+        intent::append_settled(&write, intent.sequence, "rolledBack")?;
         if !terminal {
             tx.execute(
                 "DELETE FROM chat_session_heads WHERE session_id=?1",

@@ -9,12 +9,12 @@ pub enum StoreError {
     Database(#[from] rusqlite::Error),
     #[error("durable history capacity reached for {resource}; existing history is preserved")]
     Capacity { resource: &'static str, limit: u64 },
-    #[error("stale or foreign {resource} intent")]
-    Conflict { resource: &'static str },
-    #[error("invalid durable transition for {resource}")]
-    InvalidTransition { resource: &'static str },
-    #[error("conflicting terminal update for {resource}")]
-    TerminalConflict { resource: &'static str },
+    #[error("stale or foreign {0} intent")]
+    Conflict(&'static str),
+    #[error("invalid durable transition for {0}")]
+    InvalidTransition(&'static str),
+    #[error("conflicting terminal update for {0}")]
+    TerminalConflict(&'static str),
     #[error("durable data is corrupt: {0}")]
     Corrupt(&'static str),
     #[error("normalized payload exceeds the frozen limit")]
@@ -67,4 +67,8 @@ pub(crate) fn ensure_one(changed: usize, resource: &'static str) -> Result<(), S
     } else {
         Err(StoreError::Corrupt(resource))
     }
+}
+
+pub(crate) fn require(met: bool, resource: &'static str) -> Result<(), StoreError> {
+    met.then_some(()).ok_or(StoreError::Conflict(resource))
 }

@@ -1,17 +1,21 @@
 use rusqlite::{OptionalExtension, Transaction, params};
 
-use sage_acp_protocol::contract::{EntityRevision, SageItemId, SageTurnId};
+use sage_acp_protocol::{
+    contract::{EntityRevision, SageItemId, SageTurnId},
+    lifecycle::{DeliveryState, TurnState},
+};
 use sage_core::limits::LIMITS;
 #[cfg(any(test, feature = "test-support"))]
 use sage_db::database::Database;
 
 use super::{
-    MutationDisposition, PrepareTurnCommand, PreparedTurn, StoreError, TurnMutation,
+    MutationDisposition, PrepareTurnCommand, PreparedTurn, StoreError, StoredName, TurnMutation,
     TurnMutationCommand,
     facts::{
-        append_fact_payload, entity_revision_from_i64, hex_digest, next_projection_revision,
-        projection_from_i64,
+        SessionWrite, entity_revision_from_i64, hex_digest, projection_from_i64,
+        session_projection, turn_params,
     },
+    owner::Owner,
     store_error::ensure_one,
     turn_admission::{self, require_current_runtime},
     usage::{self, Growth},
@@ -48,29 +52,16 @@ pub(crate) fn lookup_active_turn(
         .query_row(
             "SELECT t.state,t.delivery_state,t.revision,c.projection_revision
              FROM turns t JOIN chats c ON c.id=t.chat_id AND c.project_id=t.project_id
-             WHERE t.id=?1 AND t.project_id=?2 AND t.chat_id=?3 AND t.session_id=?4
+             WHERE t.project_id=?1 AND t.chat_id=?2 AND t.session_id=?3 AND t.id=?4
                AND t.runtime_epoch=?5 LIMIT 1",
-            params![
-                command.turn_id.as_str(),
-                command.project_id.as_str(),
-                command.chat_id.as_str(),
-                command.session_id.as_str(),
-                command.runtime_epoch.get() as i64,
-            ],
-            |row| {
-                Ok((
-                    row.get::<_, String>(0)?,
-                    row.get::<_, String>(1)?,
-                    row.get::<_, i64>(2)?,
-                    row.get::<_, i64>(3)?,
-                ))
-            },
+            turn_params![command],
+            |row| <(String, String, i64, i64)>::try_from(row),
         )
         .optional()?;
     row.map(|(state, delivery, revision, projection)| {
         Ok(TurnMutation {
-            state: super::send::parse_turn_state(&state)?,
-            delivery_state: super::send::parse_delivery_state(&delivery)?,
+            state: TurnState::stored(&state)?,
+            delivery_state: DeliveryState::stored(&delivery)?,
             revision: entity_revision_from_i64(revision)?,
             projection_revision: projection_from_i64(projection)?,
             disposition: MutationDisposition::Duplicate,
@@ -121,11 +112,14 @@ pub(super) fn prepare_turn_in(
     let turn_id = SageTurnId::new();
     let item_id = SageItemId::new();
     let ordinal = turn_admission::next_turn_ordinal(transaction, command.session_id.as_str())?;
-    let projection = next_projection_revision(
-        transaction,
+    let (project, chat, session) = (
         command.project_id.as_str(),
         command.chat_id.as_str(),
-    )?;
+        command.session_id.as_str(),
+    );
+    let owner = Owner::session(project, chat, session).with_turn(turn_id.as_str());
+    let write = SessionWrite::begin(transaction, owner, command.now_millis)?;
+    let projection = write.projection;
     // A session action's `/` text names no topic, so it never titles a chat.
     if command.prompt.action.is_none() {
         crate::chat_title::auto_title_first_prompt_in(
@@ -160,24 +154,13 @@ pub(super) fn prepare_turn_in(
     )?;
     super::prompt_images::insert_user_images(transaction, &command, &turn_id)?;
     usage::record(transaction, command.session_id.as_str(), growth)?;
-    let fact_payload = serde_json::to_string(&serde_json::json!({
+    let fact_payload = serde_json::json!({
         "kind":"sendIntent", "entityId":turn_id.as_str(), "state":"queued",
         // Display text excludes some attached context. Preserve the native
         // inline text's identity atomically, without changing prompt replay keys.
         "nativePromptDigest": command.prompt.resources.inline_digest(command.prompt.as_str())
-    }))
-    .map_err(|_| StoreError::Corrupt("send intent serialization"))?;
-    append_fact_payload(
-        transaction,
-        command.project_id.as_str(),
-        command.chat_id.as_str(),
-        command.session_id.as_str(),
-        Some(turn_id.as_str()),
-        "sendIntent",
-        &fact_payload,
-        projection,
-        command.now_millis,
-    )?;
+    });
+    write.fact("sendIntent", &fact_payload.to_string())?;
     ensure_one(
         transaction.execute(
             "UPDATE agent_sessions SET state='active',revision=revision+1,projection_revision=?2,
@@ -239,7 +222,7 @@ fn duplicate_turn(
         "SELECT t.id,t.revision,t.runtime_epoch,i.id,t.project_id,t.chat_id FROM turns t
          JOIN items i ON i.turn_id=t.id AND i.ordinal=0 WHERE t.session_id=?1 AND t.client_intent_id=?2",
         params![command.session_id.as_str(),command.client_intent_id.as_str()],
-        |row| Ok((row.get(0)?,row.get(1)?,row.get(2)?,row.get(3)?,row.get(4)?,row.get(5)?)),
+        |row| row.try_into(),
     ).optional()?;
     let Some((turn, revision, epoch, item, project, chat)) = existing else {
         return Ok(None);
@@ -254,20 +237,13 @@ fn duplicate_turn(
         || project != command.project_id.as_str()
         || chat != command.chat_id.as_str()
     {
-        return Err(StoreError::Conflict {
-            resource: "clientIntent",
-        });
+        return Err(StoreError::Conflict("clientIntent"));
     }
-    let projection: i64 = connection.query_row(
-        "SELECT projection_revision FROM agent_sessions WHERE id=?1",
-        [command.session_id.as_str()],
-        |row| row.get(0),
-    )?;
     Ok(Some(PreparedTurn {
         turn_id: SageTurnId::parse(turn).map_err(|_| StoreError::Corrupt("turn id"))?,
         item_id: SageItemId::parse(item).map_err(|_| StoreError::Corrupt("item id"))?,
         turn_revision: entity_revision_from_i64(revision)?,
-        projection_revision: projection_from_i64(projection)?,
+        projection_revision: session_projection(connection, command.session_id.as_str())?,
         disposition: MutationDisposition::Duplicate,
     }))
 }

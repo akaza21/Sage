@@ -42,9 +42,7 @@ pub fn restart_undone_session(
     let earlier = command.session_id.as_str();
     let mut connection = database
         .write_connection()
-        .map_err(|_| StoreError::Conflict {
-            resource: "session",
-        })?;
+        .map_err(|_| StoreError::Conflict("session"))?;
     let transaction = connection.transaction()?;
     if let Some(restarted) = unstarted_continuation(&transaction, project, chat, earlier)? {
         return Ok(restarted);
@@ -56,9 +54,7 @@ pub fn restart_undone_session(
         command.expected_projection_revision,
         command.now_millis,
     )?;
-    let conflict = StoreError::Conflict {
-        resource: "restartedSession",
-    };
+    let conflict = StoreError::Conflict("restartedSession");
     if pending_thread_rewind(&transaction, earlier)?
         .is_none_or(|rewind| rewind.thread != UndoneThread::Restart)
     {

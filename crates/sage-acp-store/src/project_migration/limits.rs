@@ -160,7 +160,7 @@ fn preflight_buffers(transaction: &rusqlite::Transaction<'_>) -> AppResult<()> {
            + COALESCE(length(CAST(pending_temp_path AS BLOB)), 0)
          ), 0) FROM editor_buffers",
             [],
-            |row| Ok((row.get(0)?, row.get(1)?)),
+            |row| row.try_into(),
         )
         .db()?;
     if content_bytes > MAX_PROJECTS * MAX_TOTAL_DIRTY_BYTES

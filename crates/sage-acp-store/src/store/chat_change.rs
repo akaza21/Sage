@@ -11,10 +11,10 @@ use sage_acp_protocol::{
 use super::{
     MutationDisposition, StoreError,
     facts::{
-        append_fact_payload, entity_revision_from_i64, next_projection_revision,
+        SessionWrite, entity_revision_from_i64, next_projection_revision, next_revision,
         projection_from_i64,
     },
-    state::session_state_text,
+    owner::Owner,
     store_error::ensure_one,
 };
 
@@ -43,6 +43,15 @@ impl<'a> ChatChange<'a> {
             projection,
             now_millis,
         })
+    }
+
+    pub(super) fn write(&self, session: &'a SageAgentSessionId) -> SessionWrite<'a> {
+        SessionWrite {
+            transaction: self.transaction,
+            owner: Owner::session(self.project.as_str(), self.chat.as_str(), session.as_str()),
+            projection: self.projection,
+            now_millis: self.now_millis,
+        }
     }
 
     /// Begins a change the user asked for on the `expected` view of the Chat.
@@ -87,9 +96,7 @@ impl<'a> ChatChange<'a> {
         state: SessionState,
         residency: Residency,
     ) -> Result<EntityRevision, StoreError> {
-        let revision = entity_revision_from_i64(stored_revision)?
-            .next()
-            .map_err(|_| StoreError::CounterExhausted)?;
+        let revision = next_revision(stored_revision)?;
         let ended = matches!(
             state,
             SessionState::Closed | SessionState::Failed | SessionState::Incompatible
@@ -100,11 +107,8 @@ impl<'a> ChatChange<'a> {
                  projection_revision=?5,updated_at=?6,terminal_at=?7 WHERE id=?1",
                 params![
                     session.as_str(),
-                    session_state_text(state),
-                    match residency {
-                        Residency::Hot => "hot",
-                        Residency::Cold => "cold",
-                    },
+                    state.as_str(),
+                    residency.as_str(),
                     revision.get() as i64,
                     self.projection.get() as i64,
                     self.now_millis,
@@ -157,17 +161,7 @@ impl<'a> ChatChange<'a> {
         payload["kind"] = kind.into();
         payload["entityId"] = session.as_str().into();
         payload["state"] = state.into();
-        append_fact_payload(
-            self.transaction,
-            self.project.as_str(),
-            self.chat.as_str(),
-            session.as_str(),
-            None,
-            kind,
-            &payload.to_string(),
-            self.projection,
-            self.now_millis,
-        )
+        self.write(session).fact(kind, &payload.to_string())
     }
 
     pub(super) fn record_intent(
@@ -274,18 +268,16 @@ pub(super) fn validate_chat_revision(
         .query_row(
             "SELECT intent_revision,projection_revision FROM chats WHERE project_id=?1 AND id=?2",
             params![project.as_str(), chat.as_str()],
-            |row| Ok((row.get(0)?, row.get(1)?)),
+            |row| row.try_into(),
         )
         .optional()?
-        .ok_or(StoreError::Conflict { resource: "chat" })?;
+        .ok_or(StoreError::Conflict("chat"))?;
     if !admits_projection(
         projection_from_i64(intent)?,
         projection_from_i64(current)?,
         expected,
     ) {
-        return Err(StoreError::Conflict {
-            resource: "projectionRevision",
-        });
+        return Err(StoreError::Conflict("projectionRevision"));
     }
     Ok(())
 }

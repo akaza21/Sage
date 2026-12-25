@@ -160,7 +160,7 @@ impl AgentsOrchestrationPort for ServiceAgentsPort {
                 harness_id: snap.session_binding_id,
                 brand: caller_brand,
                 model_id: snap.session_model_id,
-                access_mode: super::access_mode_wire(access_mode).to_owned(),
+                access_mode: access_mode.as_str().to_owned(),
             },
             limits: DelegationLimitsView {
                 max_depth: MAX_DELEGATION_DEPTH,

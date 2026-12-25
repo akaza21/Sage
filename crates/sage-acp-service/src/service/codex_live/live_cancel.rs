@@ -106,13 +106,9 @@ impl Lane<'_> {
         .map_err(|_error| {
             #[cfg(all(test, windows))]
             self.record_cancel_stage(match _error {
-                sage_acp_store::StoreError::Conflict { .. } => "park-store-conflict",
-                sage_acp_store::StoreError::InvalidTransition { .. } => {
-                    "park-store-invalid-transition"
-                }
-                sage_acp_store::StoreError::TerminalConflict { .. } => {
-                    "park-store-terminal-conflict"
-                }
+                sage_acp_store::StoreError::Conflict(_) => "park-store-conflict",
+                sage_acp_store::StoreError::InvalidTransition(_) => "park-store-invalid-transition",
+                sage_acp_store::StoreError::TerminalConflict(_) => "park-store-terminal-conflict",
                 sage_acp_store::StoreError::Database(_) => "park-store-database",
                 _ => "park-store-other",
             });

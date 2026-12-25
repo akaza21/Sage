@@ -76,7 +76,7 @@ fn edit_scope_inputs_in(
     )?;
     let tool_rows = statement
         .query_map(params![project_id, chat_id, session_id, turn_id], |row| {
-            Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?))
+            row.try_into()
         })?
         .collect::<Result<Vec<_>, _>>()?;
     Ok(TurnEditScopeInputs {

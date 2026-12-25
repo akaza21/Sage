@@ -34,14 +34,7 @@ pub(super) fn load(
     let values = statement
         .query_map(
             params![turn.project_id, turn.chat_id, turn.session_id, turn.id],
-            |row| {
-                Ok((
-                    row.get::<_, i64>(0)?,
-                    row.get::<_, String>(1)?,
-                    row.get::<_, i64>(2)?,
-                    row.get::<_, String>(3)?,
-                ))
-            },
+            |row| <(i64, String, i64, String)>::try_from(row),
         )?
         .collect::<Result<Vec<_>, _>>()?;
     if values.len() > 32 {
@@ -64,7 +57,7 @@ pub(super) fn load(
             }
             let terminal: Option<(String, i64, String)> = connection
                 .query_row(TERMINAL_SQL, params![turn.session_id, sequence], |row| {
-                    Ok((row.get(0)?, row.get(1)?, row.get(2)?))
+                    row.try_into()
                 })
                 .optional()?;
             if let Some((payload, bytes, digest)) = terminal {

@@ -362,9 +362,7 @@ mod tests {
     #[test]
     fn an_activation_the_store_refused_gives_the_tree_back() {
         runtime().block_on(async {
-            let refused = StoreError::Conflict {
-                resource: "fixture",
-            };
+            let refused = StoreError::Conflict("fixture");
             let h = Harness::new([("activate", Err(refused))]);
             assert!(
                 h.coordinator

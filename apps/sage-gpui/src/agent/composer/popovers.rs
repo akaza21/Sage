@@ -22,7 +22,7 @@ use super::pill::access_mode_icon;
 use super::{ComposerPopover, ComposerView, ModelFlyout};
 use crate::popover::{popover_menu_row_shell, popover_surface};
 use crate::runtime::SlashCommandEntry;
-use crate::state::{ComposerContextChip, RightPaneLens, SettingsSection, access_mode_to_key};
+use crate::state::{ComposerContextChip, RightPaneLens, SettingsSection};
 use crate::theme::{SagePalette, harness_mark_tinted};
 use crate::ui::{KeyboardStop as _, picks, switch_track};
 
@@ -317,68 +317,65 @@ pub(super) fn render_access_popover(
             div().flex_shrink_0().pt(px(2.0)).child(icon)
         };
         let text = || div().w_full().min_w_0().whitespace_normal();
-        let row = picker_row(
-            format!("acc-{slot_tag}-{}", access_mode_to_key(mode)),
-            palette,
-        )
-        .h_auto()
-        .py(px(8.0))
-        .gap(px(10.0))
-        .items_start()
-        .menu_stop(cap.label.clone(), palette)
-        .role(Role::MenuItemRadio)
-        .aria_toggled(Toggled::from(is_sel))
-        .when(is_sel, |row| {
-            row.bg(if is_full {
-                palette.warning.opacity(0.12)
-            } else {
-                palette.fill_soft
+        let row = picker_row(format!("acc-{slot_tag}-{}", mode.as_str()), palette)
+            .h_auto()
+            .py(px(8.0))
+            .gap(px(10.0))
+            .items_start()
+            .menu_stop(cap.label.clone(), palette)
+            .role(Role::MenuItemRadio)
+            .aria_toggled(Toggled::from(is_sel))
+            .when(is_sel, |row| {
+                row.bg(if is_full {
+                    palette.warning.opacity(0.12)
+                } else {
+                    palette.fill_soft
+                })
             })
-        })
-        .on_click(picks(composer, move |c, window, cx| {
-            if is_full && !is_sel {
-                c.confirm_full_access = true;
-                cx.notify();
-            } else {
-                c.choose_access_mode(&chat_key, mode, window, cx);
-            }
-        }))
-        .child(mark(
-            Icon::new(access_mode_icon(mode)),
-            14.0,
-            if is_full || is_sel {
-                mark_color
-            } else {
-                palette.text_muted
-            },
-        ))
-        .child(
-            v_flex()
-                .flex_1()
-                .min_w_0()
-                .gap(px(2.0))
-                .child(
-                    text()
-                        .text_size(px(13.0))
-                        .font_weight(FontWeight::MEDIUM)
-                        .text_color(if is_full {
-                            palette.warning
-                        } else {
-                            palette.text_primary
-                        })
-                        .child(cap.label.clone()),
-                )
-                .child(
-                    text()
-                        .text_size(px(11.5))
-                        .line_height(px(16.0))
-                        .text_color(palette.text_muted)
-                        .child(cap.description.clone()),
-                ),
-        )
-        .when(is_sel, |row| {
-            row.child(mark(Icon::new(IconName::Check), 12.0, mark_color))
-        });
+            .on_click(picks(composer, move |c, window, cx| {
+                if is_full && !is_sel {
+                    c.confirm_full_access = true;
+                    cx.notify();
+                } else {
+                    c.choose_access_mode(&chat_key, mode, window, cx);
+                }
+            }))
+            .child(mark(
+                Icon::new(access_mode_icon(mode)),
+                14.0,
+                if is_full || is_sel {
+                    mark_color
+                } else {
+                    palette.text_muted
+                },
+            ))
+            .child(
+                v_flex()
+                    .flex_1()
+                    .min_w_0()
+                    .gap(px(2.0))
+                    .child(
+                        text()
+                            .text_size(px(13.0))
+                            .font_weight(FontWeight::MEDIUM)
+                            .text_color(if is_full {
+                                palette.warning
+                            } else {
+                                palette.text_primary
+                            })
+                            .child(cap.label.clone()),
+                    )
+                    .child(
+                        text()
+                            .text_size(px(11.5))
+                            .line_height(px(16.0))
+                            .text_color(palette.text_muted)
+                            .child(cap.description.clone()),
+                    ),
+            )
+            .when(is_sel, |row| {
+                row.child(mark(Icon::new(IconName::Check), 12.0, mark_color))
+            });
         let separator = (is_full && idx > 0).then(|| crate::ui::menu_separator(palette));
         v_flex().children(separator).child(row)
     });

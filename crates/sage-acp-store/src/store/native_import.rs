@@ -42,7 +42,7 @@ pub fn import_lister(
                  ORDER BY s.updated_at DESC LIMIT 1"
             ),
             params![project_id.as_str(), session.map(|id| id.as_str()), epoch],
-            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+            |row| row.try_into(),
         )
         .optional()?;
     row.map(|(chat, session, epoch)| {
@@ -78,9 +78,7 @@ pub fn install_import(
         |row| row.get(0),
     )?;
     if held {
-        return Err(StoreError::Conflict {
-            resource: "importedSession",
-        });
+        return Err(StoreError::Conflict("importedSession"));
     }
     let (binding_id, binding_digest, harness_version, capabilities): (
         String,
@@ -94,12 +92,10 @@ pub fn install_import(
                  FROM agent_sessions s WHERE id=?1 AND project_id=?2 AND {ADMITS_IMPORT}"
             ),
             params![lister.session_id.as_str(), project],
-            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
+            |row| row.try_into(),
         )
         .optional()?
-        .ok_or(StoreError::Conflict {
-            resource: "importLister",
-        })?;
+        .ok_or(StoreError::Conflict("importLister"))?;
     let change = ChatChange::begin(transaction, &lister.project_id, chat, now_millis)?;
     let session_id = install_head(
         &change,

@@ -94,7 +94,7 @@ pub use store::child_transcript::{
 pub use store::commands::{PrepareTurnStore, prepare_turn};
 pub use store::database_store::DatabaseAcpStore;
 pub use store::earlier_edits::{load_oldest_turn_edits, visit_edits_before};
-pub use store::facts::{append_fact_payload, hex_digest};
+pub use store::facts::hex_digest;
 pub use store::file_edits::{
     FileEdit, SavedEdit, chat_file_edits, file_edits, last_edit_of_each_file,
 };
@@ -132,7 +132,6 @@ pub use store::rewind::{
     has_identity as rewind_has_identity, record_native_turn, suffix as rewind_suffix,
     target as rewind_target,
 };
-pub use store::send::parse_turn_state;
 #[cfg(any(test, feature = "test-support"))]
 pub use store::send::{begin_send, record_send_observation};
 pub use store::service_queries::session::{
@@ -171,6 +170,7 @@ pub use store::sessions::{
     start_session,
 };
 pub use store::snapshots::FilePairCommand;
+pub use store::state::StoredName;
 pub use store::store_error::StoreError;
 pub use store::terminal::apply_turn_terminal;
 #[cfg(any(test, feature = "test-support"))]

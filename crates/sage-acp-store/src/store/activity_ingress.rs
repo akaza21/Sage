@@ -3,8 +3,8 @@ use rusqlite::{Transaction, params};
 use sage_acp_core::ActivityRole;
 use sage_acp_protocol::{
     contract::{
-        EntityRevision, ProjectionRevision, RequiredText, RuntimeEpoch, SageActivityId,
-        SageAgentSessionId, SageChatId, SageItemId, SageProjectId, SageTurnId,
+        EntityRevision, RequiredText, RuntimeEpoch, SageActivityId, SageAgentSessionId, SageChatId,
+        SageItemId, SageProjectId, SageTurnId,
     },
     intent::{ActivityProvenanceV1, ExternalId},
     lifecycle::ActivityLifecycle,
@@ -12,12 +12,11 @@ use sage_acp_protocol::{
 use sage_core::limits::LIMITS;
 
 use super::{
-    EntityMutation, MutationDisposition, StoreError,
-    facts::{
-        append_fact_payload, commit, entity_revision_from_i64, hex_digest,
-        next_projection_revision, publish_projection,
-    },
-    state::activity_lifecycle_text,
+    EntityMutation, StoreError,
+    facts::{SessionWrite, commit, hex_digest, next_revision, turn_params},
+    state::StoredName,
+    store_error::require,
+    terminal::{applied, duplicate as duplicate_entity},
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -67,9 +66,7 @@ pub(super) fn apply_activity_ingress_in(
     if command.depth > LIMITS.native_thread_projection.observed_depth as u8
         || command.observed_sequence == 0
     {
-        return Err(StoreError::InvalidTransition {
-            resource: "activityShape",
-        });
+        return Err(StoreError::InvalidTransition("activityShape"));
     }
     let observed_sequence =
         i64::try_from(command.observed_sequence).map_err(|_| StoreError::CounterExhausted)?;
@@ -101,15 +98,9 @@ pub(super) fn apply_activity_ingress_in(
         |r| r.get(0),
     )?;
     if maximum >= observed_sequence {
-        return Err(StoreError::Conflict {
-            resource: "activitySequence",
-        });
+        return Err(StoreError::Conflict("activitySequence"));
     }
-    let projection = next_projection_revision(
-        transaction,
-        command.project_id.as_str(),
-        command.chat_id.as_str(),
-    )?;
+    let write = SessionWrite::begin(transaction, &command, command.now_millis)?;
     let activity_id = SageActivityId::new();
     let terminal = command
         .lifecycle
@@ -134,8 +125,8 @@ pub(super) fn apply_activity_ingress_in(
                 .as_ref()
                 .map(|value| value.as_str()),
             command.parent_item_id.as_str(),
-            role_text(command.role),
-            activity_lifecycle_text(command.lifecycle),
+            command.role.as_str(),
+            command.lifecycle.as_str(),
             command.depth as i64,
             observed_sequence,
             provenance,
@@ -143,22 +134,15 @@ pub(super) fn apply_activity_ingress_in(
             terminal
         ],
     )?;
-    append_activity_fact(transaction, &command, &activity_id, projection)?;
-    publish_projection(
-        transaction,
-        command.project_id.as_str(),
-        command.chat_id.as_str(),
-        command.session_id.as_str(),
-        projection,
-        command.now_millis,
+    write.state_fact(
+        "activityIngress",
+        activity_id.as_str(),
+        command.lifecycle.as_str(),
     )?;
+    write.publish()?;
     Ok(ActivityIngressMutation {
         activity_id,
-        entity: EntityMutation {
-            revision: EntityRevision::ZERO,
-            projection_revision: projection,
-            disposition: MutationDisposition::Applied,
-        },
+        entity: applied(EntityRevision::ZERO, write.projection),
     })
 }
 
@@ -212,9 +196,7 @@ fn existing_activity(
     )?;
     let mut matches = rows.collect::<Result<Vec<_>, _>>()?;
     if matches.len() > 1 {
-        return Err(StoreError::Conflict {
-            resource: "activityIdentity",
-        });
+        return Err(StoreError::Conflict("activityIdentity"));
     }
     Ok(matches.pop())
 }
@@ -230,37 +212,25 @@ fn update_existing(
         || existing.parent_activity.as_deref()
             != command.parent_activity_id.as_ref().map(|v| v.as_str())
         || existing.parent_item != command.parent_item_id.as_str()
-        || existing.role != role_text(command.role)
+        || existing.role != command.role.as_str()
         || existing.depth != command.depth as i64
         || existing.sequence != command.observed_sequence as i64
         || existing.provenance != provenance
     {
-        return Err(StoreError::Conflict {
-            resource: "activityIdentity",
-        });
+        return Err(StoreError::Conflict("activityIdentity"));
     }
-    let current = super::state::parse_activity_lifecycle(&existing.lifecycle)?;
+    let current = ActivityLifecycle::stored(&existing.lifecycle)?;
     if current == command.lifecycle {
         return duplicate(transaction, &command, existing);
     }
     if current.is_terminal() {
-        return Err(StoreError::TerminalConflict {
-            resource: "activity",
-        });
+        return Err(StoreError::TerminalConflict("activity"));
     }
     if !current.can_transition_to(command.lifecycle) {
-        return Err(StoreError::InvalidTransition {
-            resource: "activity",
-        });
+        return Err(StoreError::InvalidTransition("activity"));
     }
-    let next = entity_revision_from_i64(existing.revision)?
-        .next()
-        .map_err(|_| StoreError::CounterExhausted)?;
-    let projection = next_projection_revision(
-        transaction,
-        command.project_id.as_str(),
-        command.chat_id.as_str(),
-    )?;
+    let next = next_revision(existing.revision)?;
+    let write = SessionWrite::begin(transaction, &command, command.now_millis)?;
     let terminal = command
         .lifecycle
         .is_terminal()
@@ -270,7 +240,7 @@ fn update_existing(
          WHERE id=?1",
         params![
             existing.id,
-            activity_lifecycle_text(command.lifecycle),
+            command.lifecycle.as_str(),
             next.get() as i64,
             command.now_millis,
             terminal
@@ -278,22 +248,15 @@ fn update_existing(
     )?;
     let activity_id =
         SageActivityId::parse(existing.id).map_err(|_| StoreError::Corrupt("activity id"))?;
-    append_activity_fact(transaction, &command, &activity_id, projection)?;
-    publish_projection(
-        transaction,
-        command.project_id.as_str(),
-        command.chat_id.as_str(),
-        command.session_id.as_str(),
-        projection,
-        command.now_millis,
+    write.state_fact(
+        "activityIngress",
+        activity_id.as_str(),
+        command.lifecycle.as_str(),
     )?;
+    write.publish()?;
     Ok(ActivityIngressMutation {
         activity_id,
-        entity: EntityMutation {
-            revision: next,
-            projection_revision: projection,
-            disposition: MutationDisposition::Applied,
-        },
+        entity: applied(next, write.projection),
     })
 }
 fn verify_owner(
@@ -311,108 +274,42 @@ fn verify_owner(
            ) AND s.state IN ('ready','active') AND e.state='running'
            AND i.project_id=t.project_id AND i.chat_id=t.chat_id
            AND i.session_id=t.session_id AND i.turn_id=t.id AND i.runtime_epoch=t.runtime_epoch)",
-        params![
-            command.project_id.as_str(),
-            command.chat_id.as_str(),
-            command.session_id.as_str(),
-            command.turn_id.as_str(),
-            command.runtime_epoch.get() as i64,
-            command.parent_item_id.as_str()
-        ],
+        turn_params![command, command.parent_item_id.as_str()],
         |row| row.get(0),
     )?;
-    if !valid {
-        return Err(StoreError::Conflict {
-            resource: "activityOwner",
-        });
-    }
+    require(valid, "activityOwner")?;
     if let Some(parent) = &command.parent_activity_id {
         require_activity(
             transaction,
-            parent,
-            [
-                &command.project_id.as_str(),
-                &command.chat_id.as_str(),
-                &command.session_id.as_str(),
-                &command.turn_id.as_str(),
-                &(command.runtime_epoch.get() as i64),
-            ],
+            turn_params![command, parent.as_str()],
             "parentActivity",
         )?;
     }
     Ok(())
 }
 
-/// `owner` is the project, Chat, session, Turn and runtime epoch.
 pub(super) fn require_activity(
     transaction: &Transaction<'_>,
-    activity: &SageActivityId,
-    [project, chat, session, turn, epoch]: [&dyn rusqlite::ToSql; 5],
+    activity: &[&dyn rusqlite::ToSql],
     resource: &'static str,
 ) -> Result<(), StoreError> {
     let owned: bool = transaction.query_row(
-        "SELECT EXISTS(SELECT 1 FROM session_activities WHERE id=?1 AND project_id=?2
-         AND chat_id=?3 AND session_id=?4 AND turn_id=?5 AND runtime_epoch=?6)",
-        params![activity.as_str(), project, chat, session, turn, epoch],
+        "SELECT EXISTS(SELECT 1 FROM session_activities WHERE project_id=?1 AND chat_id=?2
+         AND session_id=?3 AND turn_id=?4 AND runtime_epoch=?5 AND id=?6)",
+        activity,
         |row| row.get(0),
     )?;
-    if owned {
-        Ok(())
-    } else {
-        Err(StoreError::Conflict { resource })
-    }
+    require(owned, resource)
 }
 
-fn append_activity_fact(
-    transaction: &Transaction<'_>,
-    command: &ActivityIngressCommand,
-    activity: &SageActivityId,
-    projection: ProjectionRevision,
-) -> Result<(), StoreError> {
-    let payload = serde_json::to_string(&serde_json::json!({
-        "kind": "activityIngress",
-        "entityId": activity.as_str(),
-        "state": activity_lifecycle_text(command.lifecycle)
-    }))
-    .map_err(|_| StoreError::Corrupt("activity fact"))?;
-    append_fact_payload(
-        transaction,
-        command.project_id.as_str(),
-        command.chat_id.as_str(),
-        command.session_id.as_str(),
-        Some(command.turn_id.as_str()),
-        "activityIngress",
-        &payload,
-        projection,
-        command.now_millis,
-    )
-}
 fn duplicate(
     transaction: &Transaction<'_>,
     command: &ActivityIngressCommand,
     existing: ExistingActivity,
 ) -> Result<ActivityIngressMutation, StoreError> {
-    let projection: i64 = transaction.query_row(
-        "SELECT projection_revision FROM agent_sessions WHERE id=?1",
-        [command.session_id.as_str()],
-        |r| r.get(0),
-    )?;
     Ok(ActivityIngressMutation {
         activity_id: SageActivityId::parse(existing.id)
             .map_err(|_| StoreError::Corrupt("activity id"))?,
-        entity: EntityMutation {
-            revision: entity_revision_from_i64(existing.revision)?,
-            projection_revision: ProjectionRevision::new(projection as u64)
-                .map_err(|_| StoreError::Corrupt("projection revision"))?,
-            disposition: MutationDisposition::Duplicate,
-        },
+        entity: duplicate_entity(transaction, command.session_id.as_str(), existing.revision)?,
     })
-}
-fn role_text(role: ActivityRole) -> &'static str {
-    match role {
-        ActivityRole::Root => "root",
-        ActivityRole::Fork => "fork",
-        ActivityRole::Child => "child",
-        ActivityRole::Unknown => "unknown",
-    }
 }

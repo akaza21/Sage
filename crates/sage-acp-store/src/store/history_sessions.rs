@@ -7,10 +7,10 @@ use sage_acp_protocol::{
         SageProjectId,
     },
     intent::{BindingId, CapabilitySnapshotV1, ModelId},
-    lifecycle::Residency,
+    lifecycle::{Residency, SessionState},
 };
 
-use super::StoreError;
+use super::{StoreError, StoredName};
 
 pub(super) fn load_sessions(
     connection: &rusqlite::Connection,
@@ -19,20 +19,20 @@ pub(super) fn load_sessions(
 ) -> Result<Vec<SessionProjection>, StoreError> {
     let mut statement=connection.prepare("SELECT s.id,s.ordinal,s.binding_id,s.model_id,s.state,s.residency,(SELECT MAX(e.runtime_epoch) FROM session_runtime_epochs e WHERE e.session_id=s.id AND e.state IN ('starting','running','terminating')),(SELECT MAX(e.runtime_epoch) FROM session_runtime_epochs e WHERE e.session_id=s.id),s.capabilities_json,s.revision,s.projection_revision,s.legacy FROM agent_sessions s WHERE s.project_id=?1 AND s.chat_id=?2 ORDER BY s.ordinal,id LIMIT 33")?;
     let rows = statement.query_map(params![project.as_str(), chat.as_str()], |row| {
-        Ok((
-            row.get::<_, String>(0)?,
-            row.get::<_, i64>(1)?,
-            row.get::<_, String>(2)?,
-            row.get::<_, Option<String>>(3)?,
-            row.get::<_, String>(4)?,
-            row.get::<_, String>(5)?,
-            row.get::<_, Option<i64>>(6)?,
-            row.get::<_, Option<i64>>(7)?,
-            row.get::<_, String>(8)?,
-            row.get::<_, i64>(9)?,
-            row.get::<_, i64>(10)?,
-            row.get::<_, i64>(11)?,
-        ))
+        <(
+            String,
+            i64,
+            String,
+            Option<String>,
+            String,
+            String,
+            Option<i64>,
+            Option<i64>,
+            String,
+            i64,
+            i64,
+            i64,
+        )>::try_from(row)
     })?;
     let mut result = Vec::with_capacity(32);
     for row in rows {
@@ -40,12 +40,8 @@ pub(super) fn load_sessions(
             return Err(StoreError::Corrupt("session page limit+1"));
         }
         let row = row?;
-        let state = super::state::parse_session_state(&row.4)?;
-        let residency = match row.5.as_str() {
-            "hot" => Residency::Hot,
-            "cold" => Residency::Cold,
-            _ => return Err(StoreError::Corrupt("residency")),
-        };
+        let state = SessionState::stored(&row.4)?;
+        let residency = Residency::stored(&row.5)?;
         let runtime_epoch = row
             .6
             .map(|value| {
@@ -57,11 +53,8 @@ pub(super) fn load_sessions(
             .transpose()?;
         let next_runtime_epoch = if runtime_epoch.is_none()
             && residency == Residency::Cold
-            && matches!(
-                state,
-                sage_acp_protocol::lifecycle::SessionState::Created
-                    | sage_acp_protocol::lifecycle::SessionState::Ready
-            ) {
+            && matches!(state, SessionState::Created | SessionState::Ready)
+        {
             let latest = row.7.unwrap_or(0);
             let next = latest.checked_add(1).ok_or(StoreError::CounterExhausted)?;
             Some(

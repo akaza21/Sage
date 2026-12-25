@@ -30,6 +30,7 @@ pub(crate) mod legacy_welcome;
 pub(crate) mod mutations;
 pub(crate) mod native_import;
 pub(crate) mod open_requests;
+pub(crate) mod owner;
 pub(crate) mod paging;
 pub(crate) mod permission_item;
 pub(crate) mod projection_decode;
@@ -68,8 +69,6 @@ mod usage;
 pub(crate) mod workspace_queries;
 pub(crate) mod workspace_settle;
 
-use serde::{Deserialize, Serialize};
-
 use sage_acp_core::Prompt;
 use sage_acp_protocol::{
     contract::{
@@ -101,7 +100,6 @@ pub(crate) use commands::prepare_turn;
 pub(crate) use commands::{lookup_active_turn, lookup_prepared_turn};
 #[cfg(test)]
 pub(crate) use facts::hex_digest;
-pub(crate) use facts::next_projection_revision;
 
 pub fn load_chat_page(
     connection: &rusqlite::Connection,
@@ -119,7 +117,6 @@ pub(crate) use requests::receive_permission_request;
 pub(crate) use residency::ParkSessionCommand;
 #[cfg(test)]
 pub(crate) use residency::park_session_after_zero_process_in as park_session_after_zero_process;
-pub(crate) use send::parse_turn_state;
 #[cfg(test)]
 pub(crate) use send::{begin_send, record_send_observation};
 pub(crate) use session_close::{
@@ -130,6 +127,7 @@ pub(crate) use sessions::{
     ActivateSessionCommand, CloseSessionCommand, StartSessionCommand, activate_session,
     start_session,
 };
+pub(crate) use state::StoredName;
 pub(crate) use store_error::StoreError;
 pub(crate) use terminal::apply_turn_terminal;
 pub(crate) use terminal_reason::recordable as recordable_terminal_reason;
@@ -232,14 +230,6 @@ pub struct EntityMutation {
     pub revision: EntityRevision,
     pub projection_revision: ProjectionRevision,
     pub disposition: MutationDisposition,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub(crate) struct FactPayload {
-    pub kind: String,
-    pub entity_id: String,
-    pub state: String,
 }
 
 /// A journal sink must commit the entire slice in one database transaction.

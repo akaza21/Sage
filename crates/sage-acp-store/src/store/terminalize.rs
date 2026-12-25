@@ -3,129 +3,83 @@ use std::borrow::Cow;
 use rusqlite::{Transaction, params, params_from_iter, types::Value};
 
 use sage_acp_protocol::{
-    contract::{
-        ProjectionRevision, RuntimeEpoch, SageAgentSessionId, SageChatId, SageProjectId, SageTurnId,
-    },
+    contract::{RuntimeEpoch, SageAgentSessionId, SageTurnId},
     lifecycle::{DeliveryState, TurnState, TurnTerminalOutcome, TurnTerminalReason},
 };
 use sage_core::limits::LIMITS;
 
-use super::{
-    StoreError,
-    facts::append_fact_payload,
-    terminal_reason::{self, TerminalReasonOwner},
-};
+use super::{StoreError, StoredName, facts::SessionWrite, terminal_reason};
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct TerminalizedCounts {
-    pub turns: u64,
-    pub items: u64,
-    pub activities: u64,
-    pub requests: u64,
+struct OpenCounts {
+    turns: u64,
+    items: u64,
+    activities: u64,
+    requests: u64,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct RecoveryTerminalization {
-    pub turn: Option<(SageTurnId, TurnState)>,
-    pub counts: TerminalizedCounts,
+impl OpenCounts {
+    fn record(&self, write: &SessionWrite<'_>, kind: &str, state: &str) -> Result<(), StoreError> {
+        let payload = serde_json::json!({
+            "kind": kind,
+            "entityId": write.owner.session,
+            "state": state,
+            "turns": self.turns,
+            "items": self.items,
+            "activities": self.activities,
+            "requests": self.requests,
+        });
+        write.fact(kind, &payload.to_string())
+    }
 }
 
-#[expect(clippy::too_many_arguments, reason = "one input per fact column")]
 pub(crate) fn terminalize_epoch(
-    transaction: &Transaction<'_>,
-    project: &SageProjectId,
-    chat: &SageChatId,
-    session: &SageAgentSessionId,
+    write: &SessionWrite<'_>,
     epoch: RuntimeEpoch,
     turn_terminal: TurnState,
     fact_kind: &'static str,
-    projection: ProjectionRevision,
-    now: i64,
-) -> Result<TerminalizedCounts, StoreError> {
+) -> Result<(), StoreError> {
     if !matches!(
         turn_terminal,
         TurnState::Cancelled | TurnState::Interrupted | TurnState::Failed
     ) {
-        return Err(StoreError::InvalidTransition {
-            resource: "epochTerminal",
-        });
+        return Err(StoreError::InvalidTransition("epochTerminal"));
     }
+    let transaction = write.transaction;
     let scope = DescendantScope {
-        session,
+        session: write.owner.session,
         epoch,
         turn: None,
     };
     let turns = count(transaction, "turns", OPEN_TURNS, scope)?;
-    let items = count(transaction, "items", scope.open_items(), scope)?;
-    let activities = count(transaction, "session_activities", OPEN_ACTIVITIES, scope)?;
-    let requests = count(transaction, "server_requests", OPEN_REQUESTS, scope)?;
-    if turns > LIMITS.durable.turns_per_session
-        || items > LIMITS.durable.items_per_session
-        || activities
-            > LIMITS
-                .durable
-                .turns_per_session
-                .saturating_mul(LIMITS.native_thread_projection.activity_groups_per_turn)
-        || requests > LIMITS.queues.server_requests_per_session
-    {
-        return Err(StoreError::Corrupt("epoch terminalization limit+1"));
-    }
-    let turn_state = match turn_terminal {
-        TurnState::Cancelled => "cancelled",
-        TurnState::Interrupted => "interrupted",
-        TurnState::Failed => "failed",
-        _ => unreachable!(),
-    };
-    transaction.execute("UPDATE turns SET state=?3,delivery_state=CASE WHEN delivery_state='writing' THEN 'possibleBytes' ELSE delivery_state END,revision=revision+1,updated_at=?4,terminal_at=?4 WHERE session_id=?1 AND runtime_epoch=?2 AND state IN ('queued','sending','running','waitingModel','waitingTool','waitingApproval','waitingUser','cancelling')",params![session.as_str(),epoch.get() as i64,turn_state,now])?;
-    super::workspace_settle::settle_terminal(transaction, session.as_str())?;
-    terminalize_descendants(transaction, session, epoch, now)?;
-    let payload=serde_json::to_string(&serde_json::json!({"kind":fact_kind,"entityId":session.as_str(),"state":turn_state,"turns":turns,"items":items,"activities":activities,"requests":requests})).map_err(|_|StoreError::Corrupt("terminalization fact"))?;
-    append_fact_payload(
-        transaction,
-        project.as_str(),
-        chat.as_str(),
-        session.as_str(),
-        None,
-        fact_kind,
-        &payload,
-        projection,
-        now,
-    )?;
-    Ok(TerminalizedCounts {
-        turns,
-        items,
-        activities,
-        requests,
-    })
+    let counts = open_counts(transaction, scope, turns)?;
+    let turn_state = turn_terminal.as_str();
+    transaction.execute("UPDATE turns SET state=?3,delivery_state=CASE WHEN delivery_state='writing' THEN 'possibleBytes' ELSE delivery_state END,revision=revision+1,updated_at=?4,terminal_at=?4 WHERE session_id=?1 AND runtime_epoch=?2 AND state IN ('queued','sending','running','waitingModel','waitingTool','waitingApproval','waitingUser','cancelling')",params![scope.session,epoch.get() as i64,turn_state,write.now_millis])?;
+    super::workspace_settle::settle_terminal(transaction, scope.session)?;
+    terminalize_descendants(transaction, scope, write.now_millis)?;
+    counts.record(write, fact_kind, turn_state)
 }
 
-#[expect(clippy::too_many_arguments, reason = "one input per fact column")]
 pub(crate) fn terminalize_recovery_epoch(
-    transaction: &Transaction<'_>,
-    project: &SageProjectId,
-    chat: &SageChatId,
-    session: &SageAgentSessionId,
+    write: &SessionWrite<'_>,
     epoch: RuntimeEpoch,
     reason: &TurnTerminalOutcome,
-    projection: ProjectionRevision,
-    now: i64,
-) -> Result<RecoveryTerminalization, StoreError> {
+) -> Result<Option<(SageTurnId, TurnState)>, StoreError> {
+    let transaction = write.transaction;
+    let scope = DescendantScope {
+        session: write.owner.session,
+        epoch,
+        turn: None,
+    };
     let mut statement = transaction.prepare(
         "SELECT id,state,delivery_state FROM turns WHERE session_id=?1 AND runtime_epoch=?2
          AND state IN ('queued','sending','running','waitingModel','waitingTool',
                        'waitingApproval','waitingUser','cancelling') LIMIT 2",
     )?;
-    let rows = statement.query_map(params![session.as_str(), epoch.get() as i64], |row| {
-        Ok((
-            row.get::<_, String>(0)?,
-            row.get::<_, String>(1)?,
-            row.get::<_, String>(2)?,
-        ))
-    })?;
-    let mut turns = Vec::with_capacity(2);
-    for row in rows {
-        turns.push(row?);
-    }
+    let turns = statement
+        .query_map(params![scope.session, epoch.get() as i64], |row| {
+            row.try_into()
+        })?
+        .collect::<Result<Vec<(String, String, String)>, _>>()?;
     if turns.len() > 1 {
         return Err(StoreError::Corrupt("multiple live turns in runtime epoch"));
     }
@@ -141,16 +95,16 @@ pub(crate) fn terminalize_recovery_epoch(
             ))
         })
         .transpose()?;
-    let counts = precheck_descendants(transaction, session, epoch, turns.len() as u64)?;
+    let counts = open_counts(transaction, scope, turns.len() as u64)?;
     if let Some((turn_id, state, delivery, live_state)) = &turn {
         transaction.execute(
             "UPDATE turns SET state=?2,delivery_state=?3,revision=revision+1,
              updated_at=?4,terminal_at=?4 WHERE id=?1",
             params![
                 turn_id.as_str(),
-                turn_state(*state),
-                delivery_state(*delivery),
-                now
+                state.as_str(),
+                delivery.as_str(),
+                write.now_millis
             ],
         )?;
         let reason = match (*live_state, reason.reason) {
@@ -162,57 +116,43 @@ pub(crate) fn terminalize_recovery_epoch(
         };
         terminal_reason::record_recovered_in(
             transaction,
-            TerminalReasonOwner::new(project, chat, session, turn_id, epoch),
+            write.owner.with_turn(turn_id.as_str()),
+            epoch,
             &reason,
-            now,
+            write.now_millis,
         )?;
     }
-    terminalize_descendants(transaction, session, epoch, now)?;
-    super::workspace_settle::settle_terminal(transaction, session.as_str())?;
-    let payload=serde_json::to_string(&serde_json::json!({"kind":"restartRecovery","entityId":session.as_str(),"state":"sessionFailed","turns":counts.turns,"items":counts.items,"activities":counts.activities,"requests":counts.requests})).map_err(|_|StoreError::Corrupt("recovery fact"))?;
-    append_fact_payload(
-        transaction,
-        project.as_str(),
-        chat.as_str(),
-        session.as_str(),
-        turn.as_ref().map(|value| value.0.as_str()),
+    terminalize_descendants(transaction, scope, write.now_millis)?;
+    super::workspace_settle::settle_terminal(transaction, scope.session)?;
+    let on_turn = turn.as_ref().map(|turn| write.on_turn(turn.0.as_str()));
+    counts.record(
+        on_turn.as_ref().unwrap_or(write),
         "restartRecovery",
-        &payload,
-        projection,
-        now,
+        "sessionFailed",
     )?;
-    Ok(RecoveryTerminalization {
-        turn: turn.map(|(id, state, ..)| (id, state)),
-        counts,
-    })
+    Ok(turn.map(|(id, state, ..)| (id, state)))
 }
 
-fn precheck_descendants(
+fn open_counts(
     transaction: &Transaction<'_>,
-    session: &SageAgentSessionId,
-    epoch: RuntimeEpoch,
+    scope: DescendantScope<'_>,
     turns: u64,
-) -> Result<TerminalizedCounts, StoreError> {
-    let scope = DescendantScope {
-        session,
-        epoch,
-        turn: None,
-    };
+) -> Result<OpenCounts, StoreError> {
     let items = count(transaction, "items", scope.open_items(), scope)?;
     let activities = count(transaction, "session_activities", OPEN_ACTIVITIES, scope)?;
     let requests = count(transaction, "server_requests", OPEN_REQUESTS, scope)?;
-    if turns > 1
+    let activities_max = LIMITS
+        .durable
+        .turns_per_session
+        .saturating_mul(LIMITS.native_thread_projection.activity_groups_per_turn);
+    if turns > LIMITS.durable.turns_per_session
         || items > LIMITS.durable.items_per_session
-        || activities
-            > LIMITS
-                .durable
-                .turns_per_session
-                .saturating_mul(LIMITS.native_thread_projection.activity_groups_per_turn)
+        || activities > activities_max
         || requests > LIMITS.queues.server_requests_per_session
     {
         return Err(StoreError::Corrupt("epoch terminalization limit+1"));
     }
-    Ok(TerminalizedCounts {
+    Ok(OpenCounts {
         turns,
         items,
         activities,
@@ -222,7 +162,7 @@ fn precheck_descendants(
 
 #[derive(Clone, Copy)]
 struct DescendantScope<'a> {
-    session: &'a SageAgentSessionId,
+    session: &'a str,
     epoch: RuntimeEpoch,
     turn: Option<&'a SageTurnId>,
 }
@@ -244,7 +184,7 @@ impl DescendantScope<'_> {
 
     fn values(&self, now: Option<i64>) -> Vec<Value> {
         let mut values = vec![
-            Value::Text(self.session.as_str().to_owned()),
+            Value::Text(self.session.to_owned()),
             Value::Integer(self.epoch.get() as i64),
         ];
         values.extend(now.map(Value::Integer));
@@ -289,7 +229,7 @@ pub(super) fn terminalize_turn_descendants(
     now: i64,
 ) -> Result<(), StoreError> {
     let scope = DescendantScope {
-        session,
+        session: session.as_str(),
         epoch,
         turn: Some(turn),
     };
@@ -304,19 +244,10 @@ pub(super) fn terminalize_turn_descendants(
 
 fn terminalize_descendants(
     transaction: &Transaction<'_>,
-    session: &SageAgentSessionId,
-    epoch: RuntimeEpoch,
+    scope: DescendantScope<'_>,
     now: i64,
 ) -> Result<(), StoreError> {
-    terminalize_open_descendants(
-        transaction,
-        DescendantScope {
-            session,
-            epoch,
-            turn: None,
-        },
-        now,
-    )?;
+    terminalize_open_descendants(transaction, scope, now)?;
     for (old, next) in [
         ("received", "declinePending"),
         ("asked", "declinePending"),
@@ -326,7 +257,7 @@ fn terminalize_descendants(
         ("declineCommitted", "responseQueued"),
         ("responseQueued", "resolvedDeclined"),
     ] {
-        transaction.execute("UPDATE server_requests SET state=?3,revision=revision+1,updated_at=?4,resolved_at=CASE WHEN ?3='resolvedDeclined' THEN ?4 ELSE resolved_at END WHERE session_id=?1 AND runtime_epoch=?2 AND state=?5",params![session.as_str(),epoch.get() as i64,next,now,old])?;
+        transaction.execute("UPDATE server_requests SET state=?3,revision=revision+1,updated_at=?4,resolved_at=CASE WHEN ?3='resolvedDeclined' THEN ?4 ELSE resolved_at END WHERE session_id=?1 AND runtime_epoch=?2 AND state=?5",params![scope.session,scope.epoch.get() as i64,next,now,old])?;
     }
     Ok(())
 }
@@ -337,15 +268,7 @@ pub(crate) fn recovery_turn_state(
 ) -> Result<(TurnState, DeliveryState), StoreError> {
     use DeliveryState::*;
     use TurnState::*;
-    let delivery = match delivery {
-        "notWritten" => NotWritten,
-        "writing" => Writing,
-        "zeroBytes" => ZeroBytes,
-        "possibleBytes" => PossibleBytes,
-        "completeBytes" => CompleteBytes,
-        "correlated" => Correlated,
-        _ => return Err(StoreError::Corrupt("delivery state")),
-    };
+    let delivery = DeliveryState::stored(delivery)?;
     match (state, delivery) {
         ("queued", NotWritten) => Ok((Cancelled, NotWritten)),
         ("sending", NotWritten | ZeroBytes) => Ok((Failed, delivery)),
@@ -357,26 +280,6 @@ pub(crate) fn recovery_turn_state(
             value,
         ) => Ok((Failed, value)),
         _ => Err(StoreError::Corrupt("invalid recovery turn state")),
-    }
-}
-
-fn turn_state(value: TurnState) -> &'static str {
-    match value {
-        TurnState::Cancelled => "cancelled",
-        TurnState::Failed => "failed",
-        TurnState::Interrupted => "interrupted",
-        TurnState::DeliveryUnknown => "deliveryUnknown",
-        _ => "invalid",
-    }
-}
-fn delivery_state(value: DeliveryState) -> &'static str {
-    match value {
-        DeliveryState::NotWritten => "notWritten",
-        DeliveryState::Writing => "writing",
-        DeliveryState::ZeroBytes => "zeroBytes",
-        DeliveryState::PossibleBytes => "possibleBytes",
-        DeliveryState::CompleteBytes => "completeBytes",
-        DeliveryState::Correlated => "correlated",
     }
 }
 

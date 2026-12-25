@@ -138,7 +138,7 @@ pub(super) fn send_child_message(
         DelegationError::new(DelegationErrorCode::Internal, "Child runner unavailable")
     })?;
     let access_mode =
-        super::parse_access_mode(&summary.access_mode).unwrap_or(SessionAccessMode::ReadOnly);
+        SessionAccessMode::parse(&summary.access_mode).unwrap_or(SessionAccessMode::ReadOnly);
     let receipt_id = format!("rcpt-{}", uuid::Uuid::new_v4());
     let turn_req = ChildTurnRequest {
         project_id: project_id.to_owned(),

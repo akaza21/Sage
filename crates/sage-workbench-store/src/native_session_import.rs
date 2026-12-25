@@ -88,9 +88,9 @@ impl ImportChatStore for Database {
         )
         .map_err(|error| {
             AppError::InvalidRequest(match error {
-                StoreError::Conflict {
-                    resource: "importedSession",
-                } => "This session is already open in a Sage chat".into(),
+                StoreError::Conflict("importedSession") => {
+                    "This session is already open in a Sage chat".into()
+                }
                 error => error.to_string(),
             })
         })?;

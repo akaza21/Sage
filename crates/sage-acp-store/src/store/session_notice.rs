@@ -61,18 +61,14 @@ pub fn store_session_notice(
 ) -> Result<ProjectionRevision, StoreError> {
     let mut connection = database
         .write_connection()
-        .map_err(|_| StoreError::Conflict {
-            resource: "sessionNotice",
-        })?;
+        .map_err(|_| StoreError::Conflict("sessionNotice"))?;
     record_session_notice(&mut connection, command)
 }
 
 pub fn clear_own_notices(database: &Database, chat: &SageChatId) -> Result<(), StoreError> {
     database
         .write_connection()
-        .map_err(|_| StoreError::Conflict {
-            resource: "sessionNotice",
-        })?
+        .map_err(|_| StoreError::Conflict("sessionNotice"))?
         .execute(
             "UPDATE acp_session_surfaces
              SET revision=revision+1, surface_json=json_set(surface_json,'$.notices',
@@ -143,7 +139,5 @@ fn require_running_epoch(
             |_| Ok(()),
         )
         .optional()?
-        .ok_or(StoreError::Conflict {
-            resource: "sessionEpoch",
-        })
+        .ok_or(StoreError::Conflict("sessionEpoch"))
 }

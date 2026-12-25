@@ -1,3 +1,4 @@
+use crate::store::store_error::require;
 use rusqlite::{OptionalExtension, params};
 use sha2::{Digest, Sha256};
 
@@ -53,9 +54,7 @@ pub(super) fn resolve(
             *digest,
         ),
         _ => {
-            return Err(StoreError::Conflict {
-                resource: "pageCursor",
-            });
+            return Err(StoreError::Conflict("pageCursor"));
         }
     };
     if digest.len() != 64
@@ -63,9 +62,7 @@ pub(super) fn resolve(
             .bytes()
             .any(|byte| !byte.is_ascii_hexdigit() || byte.is_ascii_uppercase())
     {
-        return Err(StoreError::Conflict {
-            resource: "pageCursor",
-        });
+        return Err(StoreError::Conflict("pageCursor"));
     }
     let turn_id = connection
         .query_row(
@@ -87,9 +84,7 @@ pub(super) fn resolve(
             |row| row.get::<_, String>(0),
         )
         .optional()?
-        .ok_or(StoreError::Conflict {
-            resource: "pageCursor",
-        })?;
+        .ok_or(StoreError::Conflict("pageCursor"))?;
     let expected = digest_for(
         project,
         chat,
@@ -99,11 +94,7 @@ pub(super) fn resolve(
         item_before,
         &turn_id,
     );
-    if expected != digest {
-        return Err(StoreError::Conflict {
-            resource: "pageCursor",
-        });
-    }
+    require(expected == digest, "pageCursor")?;
     Ok(Boundary {
         session_ordinal,
         turn_ordinal,
@@ -191,13 +182,11 @@ fn update_part(digest: &mut Sha256, part: &[u8]) {
 }
 
 fn counter(value: &str) -> Result<i64, StoreError> {
-    let parsed = value.parse::<i64>().map_err(|_| StoreError::Conflict {
-        resource: "pageCursor",
-    })?;
+    let parsed = value
+        .parse::<i64>()
+        .map_err(|_| StoreError::Conflict("pageCursor"))?;
     if parsed < 0 || parsed.to_string() != value {
-        return Err(StoreError::Conflict {
-            resource: "pageCursor",
-        });
+        return Err(StoreError::Conflict("pageCursor"));
     }
     Ok(parsed)
 }

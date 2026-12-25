@@ -27,13 +27,7 @@ pub(crate) fn load_recovery_candidates(
     )?;
     let live_tree_limit = sage_core::limits::LIMITS.process.operational_live_trees as usize;
     let rows = statement.query_map([live_tree_limit as i64 + 1], |row| {
-        Ok((
-            row.get::<_, String>(0)?,
-            row.get::<_, String>(1)?,
-            row.get::<_, String>(2)?,
-            row.get::<_, String>(3)?,
-            row.get::<_, i64>(4)?,
-        ))
+        <(String, String, String, String, i64)>::try_from(row)
     })?;
     let mut candidates = Vec::with_capacity(live_tree_limit);
     for row in rows {
@@ -53,24 +47,10 @@ pub(crate) fn load_recovery_candidates(
             chat_id: SageChatId::parse(row.1).map_err(|_| StoreError::Corrupt("chat id"))?,
             session_id: SageAgentSessionId::parse(row.2)
                 .map_err(|_| StoreError::Corrupt("session id"))?,
-            session_state: parse_session_state(&row.3)?,
+            session_state: SessionState::parse(&row.3)
+                .ok_or(StoreError::Corrupt("session state"))?,
             runtime_epoch,
         });
     }
     Ok(candidates)
-}
-
-fn parse_session_state(value: &str) -> Result<SessionState, StoreError> {
-    match value {
-        "created" => Ok(SessionState::Created),
-        "starting" => Ok(SessionState::Starting),
-        "ready" => Ok(SessionState::Ready),
-        "active" => Ok(SessionState::Active),
-        "recovering" => Ok(SessionState::Recovering),
-        "closing" => Ok(SessionState::Closing),
-        "closed" => Ok(SessionState::Closed),
-        "failed" => Ok(SessionState::Failed),
-        "incompatible" => Ok(SessionState::Incompatible),
-        _ => Err(StoreError::Corrupt("session state")),
-    }
 }

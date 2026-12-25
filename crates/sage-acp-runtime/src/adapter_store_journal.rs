@@ -289,9 +289,9 @@ fn store_error_variant(error: &StoreError) -> &'static str {
     match error {
         StoreError::Database(_) => "database",
         StoreError::Capacity { .. } => "capacity",
-        StoreError::Conflict { .. } => "conflict",
-        StoreError::InvalidTransition { .. } => "invalidTransition",
-        StoreError::TerminalConflict { .. } => "terminalConflict",
+        StoreError::Conflict(_) => "conflict",
+        StoreError::InvalidTransition(_) => "invalidTransition",
+        StoreError::TerminalConflict(_) => "terminalConflict",
         StoreError::Corrupt(_) => "corrupt",
         StoreError::PayloadTooLarge => "payloadTooLarge",
         StoreError::BatchShape => "batchShape",
@@ -316,13 +316,13 @@ fn map_journal(error: JournalError) -> PumpJournalError {
             PumpJournalError::Rejected(JournalRejectReason::CounterExhausted)
         }
         JournalError::Deadline => PumpJournalError::Rejected(JournalRejectReason::Deadline),
-        JournalError::Store(StoreError::Conflict { .. }) => {
+        JournalError::Store(StoreError::Conflict(_)) => {
             PumpJournalError::Rejected(JournalRejectReason::Conflict)
         }
-        JournalError::Store(StoreError::InvalidTransition { .. }) => {
+        JournalError::Store(StoreError::InvalidTransition(_)) => {
             PumpJournalError::Rejected(JournalRejectReason::InvalidTransition)
         }
-        JournalError::Store(StoreError::TerminalConflict { .. }) => {
+        JournalError::Store(StoreError::TerminalConflict(_)) => {
             PumpJournalError::Rejected(JournalRejectReason::TerminalConflict)
         }
         JournalError::Store(StoreError::Corrupt(_)) => {

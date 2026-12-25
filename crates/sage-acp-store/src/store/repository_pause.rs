@@ -30,9 +30,7 @@ fn registered_project_roots_in(
         .prepare("SELECT project_id,absolute_path FROM project_roots LIMIT ?1")
         .db()?;
     let roots = statement
-        .query_map([max_registered_roots + 1], |row| {
-            Ok((row.get(0)?, row.get(1)?))
-        })
+        .query_map([max_registered_roots + 1], |row| row.try_into())
         .db()?
         .collect::<Result<Vec<(String, String)>, _>>()
         .db()?;

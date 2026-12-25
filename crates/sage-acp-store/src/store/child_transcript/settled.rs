@@ -17,7 +17,8 @@ use sage_acp_protocol::scheduler::RuntimeOwner;
 use super::ChildTranscriptScope;
 use crate::projection::{AcpChatPage, ItemContent, ItemProjection};
 use crate::store::StoreError;
-use crate::store::facts::{next_projection_revision, publish_send_neutral_projection};
+use crate::store::facts::SessionWrite;
+use crate::store::owner::Owner;
 
 fn live(state: &str) -> bool {
     matches!(state, "running" | "pendingInit")
@@ -189,7 +190,7 @@ pub(super) fn record_child_state(
                 AND t.chat_id=i.chat_id AND t.session_id=i.session_id
               WHERE i.id=?1 AND i.kind='collaboration'",
             params![scope.item_id, scope.child_thread_id],
-            |row| Ok((row.get(0)?, row.get(1)?)),
+            |row| row.try_into(),
         )
         .optional()?;
     let after = Recorded {
@@ -231,18 +232,14 @@ pub(super) fn record_child_state(
     ) {
         return Ok(None);
     }
-    let project = scope.owner.project_id.as_str();
-    let chat = scope.owner.chat_id.as_str();
-    let revision = next_projection_revision(transaction, project, chat)?;
-    publish_send_neutral_projection(
-        transaction,
-        project,
-        chat,
+    let owner = Owner::session(
+        scope.owner.project_id.as_str(),
+        scope.owner.chat_id.as_str(),
         scope.owner.session_id.as_str(),
-        revision,
-        now_millis,
-    )?;
-    Ok(Some(revision))
+    );
+    let write = SessionWrite::begin(transaction, owner, now_millis)?;
+    write.publish_send_neutral()?;
+    Ok(Some(write.projection))
 }
 
 fn recorded_state(
