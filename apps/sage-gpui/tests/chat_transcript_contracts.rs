@@ -42,7 +42,7 @@ use sage_gpui::agent::{
 };
 use sage_gpui::runtime::{BackendEvent, BackendRuntime, SendPromptRequest};
 use sage_gpui::shell::WorkbenchView;
-use sage_gpui::state::{PermissionTarget, SentPrompt, WorkbenchState};
+use sage_gpui::state::{PermissionTarget, SentPrompt, SubagentTranscriptRequest, WorkbenchState};
 use sage_test_support::TestTempDir;
 
 #[test]
@@ -433,7 +433,10 @@ fn a_mark_for_every_message_you_sent_leads_to_it(cx: &mut TestAppContext) {
     settle(vcx);
     let selector = |turn: usize| format!("user-prompt-primary-item-turn-{turn}").leak() as &str;
     let below_top = |vcx: &mut VisualTestContext, turn: usize| {
-        let chat = vcx.debug_bounds("chat-scope-primary").unwrap();
+        let chat = vcx.debug_bounds("chat-scope-primary");
+        let chat = chat
+            .or_else(|| vcx.debug_bounds("subagent-transcript-scroll"))
+            .unwrap();
         let message = vcx.debug_bounds(selector(turn))?;
         Some(f32::from(message.top() - chat.top()))
     };
@@ -493,6 +496,38 @@ fn a_mark_for_every_message_you_sent_leads_to_it(cx: &mut TestAppContext) {
     let keystroke = gpui::Keystroke::parse("enter").unwrap();
     vcx.simulate_event(gpui::KeyUpEvent { keystroke });
     arrive(vcx, 2);
+
+    vcx.simulate_keystrokes("alt-end");
+    settle(vcx);
+    let mut identity = sage_ui_model::resolve_native_identity(None, None, None, &[]);
+    identity.origin = sage_ui_model::SubagentOrigin::SageRun;
+    state.update(vcx, |s, cx| {
+        let chat = s.active_chat_id.clone().unwrap();
+        let shown_as_subagent = SubagentTranscriptRequest {
+            parent_chat_id: chat.clone(),
+            item_id: "item".into(),
+            child_thread_id: chat,
+            role_label: "Worker".into(),
+            identity,
+            ui_state: sage_ui_model::SubagentUiState::Completed,
+            state_reason: None,
+            stalled: false,
+        };
+        s.open_subagent_transcript(shown_as_subagent, cx);
+    });
+    wait_while("the subagent to be loaded", || {
+        settle(vcx);
+        vcx.debug_bounds("sub-turn-row-turn-150").is_none()
+    });
+    vcx.simulate_keystrokes("alt-end");
+    settle(vcx);
+    vcx.simulate_keystrokes(&["alt-up"; 14].join(" "));
+    arrive(vcx, 136);
+    state.update(vcx, |s, cx| s.truncate_subagent_stack(0, cx));
+    settle(vcx);
+    let at = point_at(vcx, 100);
+    vcx.simulate_click(at, Modifiers::default());
+    arrive(vcx, 100);
 
     state.update(vcx, |s, cx| {
         s.transcript_display.show_chat_outline = false;

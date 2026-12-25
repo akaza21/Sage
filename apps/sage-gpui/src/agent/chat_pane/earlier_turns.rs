@@ -12,7 +12,6 @@ use sage_acp_store::{AcpChatPage, TurnProjection};
 use sage_ui_model::{ChatViewModel, TurnViewModel};
 
 use super::ChatPane;
-use super::message_marks::JumpLoad;
 use crate::state::LoadedChat;
 
 /// Maximum number of earlier pages retained simultaneously in the sliding transcript window.
@@ -113,29 +112,15 @@ pub struct EarlierTurnsState {
     pub pending_scroll_restore: Option<PendingScrollRestore>,
     pub(super) older_load: Option<Task<()>>,
     pub(super) newer_load: Option<Task<()>>,
-    pub(super) jump_load: Option<JumpLoad>,
-    pub(super) jump_anchor: Option<(String, crate::mermaid::JumpAnchorSlot)>,
+    pub(super) jump_load: Option<(String, Task<()>)>,
 }
 
 impl EarlierTurnsState {
     pub fn clear(&mut self) {
-        self.pages.clear();
-        self.next_cursor = None;
-        self.unloaded_newer_cursors.clear();
-        self.newest_unloaded = false;
-        self.newer_history_truncated = false;
-        self.has_loaded_any = false;
-        self.loading = false;
-        self.loading_newer = false;
-        self.load_error = None;
-        self.load_error_retry_at = None;
-        self.load_newer_error = None;
-        self.load_newer_retry_at = None;
-        self.revision = self.revision.wrapping_add(1);
-        self.pending_scroll_restore = None;
-        self.older_load = None;
-        self.newer_load = None;
-        self.jump_load = None;
+        *self = Self {
+            revision: self.revision.wrapping_add(1),
+            ..Self::default()
+        };
     }
 
     pub fn effective_next_cursor(&self, newest_page: &AcpChatPage) -> Option<PageCursor> {

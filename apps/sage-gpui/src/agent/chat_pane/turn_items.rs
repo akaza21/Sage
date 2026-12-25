@@ -305,7 +305,7 @@ pub(super) fn render_final_md(
                         jump_nonce: props.hl.jump_nonce,
                         scroll_handle: pane.scroll_handle.clone(),
                         jump_anchor: pane
-                            .earlier_turns
+                            .turn_window
                             .jump_anchor
                             .as_ref()
                             .map(|(id, c)| (id.as_str(), c.clone())),
@@ -350,7 +350,7 @@ pub(super) fn render_working_md(
                     jump_nonce: hl.jump_nonce,
                     scroll_handle: pane.scroll_handle.clone(),
                     jump_anchor: pane
-                        .earlier_turns
+                        .turn_window
                         .jump_anchor
                         .as_ref()
                         .map(|(aid, c)| (aid.as_str(), c.clone())),

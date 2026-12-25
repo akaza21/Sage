@@ -6,7 +6,7 @@ use sage_domain::chat::WorkbenchWindowMode::Editor;
 use super::WorkbenchView;
 use super::command_list::{Command, all_commands, is_text_action};
 use super::keybindings::*;
-use crate::agent::MessageStep;
+use crate::agent::GoToMessage;
 use crate::editor::{EditorCommand, RunSideCommand, SwitchBranch};
 use crate::state::{ActiveOverlay, SideCommand, WorkbenchState, prompt_open_project_folder};
 
@@ -66,36 +66,14 @@ pub(crate) fn side_commands() -> impl Iterator<Item = (SideCommand, &'static str
 }
 
 impl WorkbenchView {
-    pub(super) fn on_go_to_previous_message(
+    pub(super) fn on_go_to_message(
         &mut self,
-        _: &GoToPreviousMessage,
+        to: &GoToMessage,
         _: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.go_to_message(MessageStep::Previous, cx);
-    }
-
-    pub(super) fn on_go_to_next_message(
-        &mut self,
-        _: &GoToNextMessage,
-        _: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        self.go_to_message(MessageStep::Next, cx);
-    }
-
-    pub(super) fn on_go_to_newest_message(
-        &mut self,
-        _: &GoToNewestMessage,
-        _: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        self.go_to_message(MessageStep::Newest, cx);
-    }
-
-    fn go_to_message(&self, step: MessageStep, cx: &mut Context<Self>) {
         match self.shown_chat(cx) {
-            Some(chat) => chat.update(cx, |chat, cx| chat.go_to_step(step, cx)),
+            Some(chat) => chat.update(cx, |chat, cx| chat.go_to(*to, cx)),
             None => cx.propagate(),
         }
     }

@@ -19,12 +19,11 @@ pub struct SentMessage {
     pub turn_id: String,
     pub text: String,
     pub sent_at: i64,
-    pub was_cut_short: bool,
 }
 
 impl SentMessage {
     /// Nothing when the item is not a message of the user, or has no words.
-    pub fn from_item(item: &ItemProjection, was_cut_short: bool) -> Option<Self> {
+    pub fn from_item(item: &ItemProjection) -> Option<Self> {
         let (own_text, files) = sage_acp_core::split_attached_files(prompt_text(item)?);
         let text = if own_text.trim().is_empty() {
             files.join(", ")
@@ -36,7 +35,6 @@ impl SentMessage {
             turn_id: item.turn_id.as_str().to_owned(),
             text: clip_utf8(text.trim(), MAX_MESSAGE_BYTES).to_owned(),
             sent_at: item.created_at,
-            was_cut_short,
         })
     }
 }
@@ -53,8 +51,7 @@ pub fn load_sent_messages(
     let columns = item_rows::item_columns_sql(Some("i"));
     let is_visible = turn_undo::visible_turn!("i.session_id", "i.turn_id");
     let mut statement = connection.prepare_cached(&format!(
-        "SELECT {columns},t.state IN ('failed','cancelled','interrupted') AS was_cut_short
-         FROM items i JOIN turns t ON t.id=i.turn_id
+        "SELECT {columns} FROM items i JOIN turns t ON t.id=i.turn_id
          JOIN agent_sessions s ON s.id=i.session_id
          WHERE i.project_id=?1 AND i.chat_id=?2 AND i.origin='primary' AND i.kind='text'
            AND (json_extract(i.payload_json,'$.kind')='userPrompt'
@@ -68,9 +65,8 @@ pub fn load_sent_messages(
     ])?;
     let mut messages = Vec::new();
     while let Some(row) = rows.next()? {
-        let was_cut_short = row.get("was_cut_short")?;
         match decode_item(item_rows::item_row_from_sql(row)?, None, &roots) {
-            Ok(item) => messages.extend(SentMessage::from_item(&item, was_cut_short)),
+            Ok(item) => messages.extend(SentMessage::from_item(&item)),
             Err(error) => tracing::debug!(%error, "skipped an unreadable message"),
         }
     }

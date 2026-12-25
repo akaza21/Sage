@@ -6,6 +6,7 @@ use super::{
     OUTSIDE_EDITOR_LEVEL, OUTSIDE_FIELDS, OUTSIDE_PAGE, OUTSIDE_TERMINAL, both, command, keys, mac,
     other,
 };
+use crate::agent::GoToMessage;
 use crate::browser::keys::{
     BrowserCloseTab, BrowserFindInPage, BrowserFocusAddressBar, BrowserNewTab,
     BrowserToggleCommentMode, BrowserToggleConsole,
@@ -83,21 +84,21 @@ pub(super) const COMMANDS: &[Command] = &[
     command(
         "chat-newest-message",
         "Chat: Newest Message",
-        &GoToNewestMessage,
+        &GoToMessage::Newest,
         &[Agent],
         &[both("alt-end", OUTSIDE_CODE)],
     ),
     command(
         "chat-next-message",
         "Chat: Next Message",
-        &GoToNextMessage,
+        &GoToMessage::Next,
         &[Agent],
         &[both("alt-down", OUTSIDE_CODE)],
     ),
     command(
         "chat-previous-message",
         "Chat: Previous Message",
-        &GoToPreviousMessage,
+        &GoToMessage::Previous,
         &[Agent],
         &[both("alt-up", OUTSIDE_CODE)],
     ),

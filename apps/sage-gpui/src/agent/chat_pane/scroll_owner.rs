@@ -267,7 +267,6 @@ impl TranscriptScrollOwner {
         let Some(cid) = chat_id else {
             return false;
         };
-        pane_ref.show_newest_page_for_jump(cid, cx);
         let (target_idx, item_anchor, unloaded) = {
             let s = pane_ref.state.read(cx);
             let Some(jump) = s
@@ -293,7 +292,7 @@ impl TranscriptScrollOwner {
             )
         };
         if let Some(turn_id) = unloaded {
-            pane_ref.load_pages_to_turn(cid, &turn_id, cx);
+            pane_ref.load_pages_to_turn(cid, turn_id, cx);
             return false;
         }
         pane_ref
@@ -311,7 +310,7 @@ impl TranscriptScrollOwner {
         pane_ref.scroll_handle.scroll_to_top_of_item(item_idx);
         if let Some(anchor_id) = item_anchor {
             let slot = JumpAnchorSlot::default();
-            pane_ref.earlier_turns.jump_anchor = Some((anchor_id, slot.clone()));
+            pane_ref.turn_window.jump_anchor = Some((anchor_id, slot.clone()));
             Self::align_with_anchor(slot, true, scope, pane.clone(), window);
         }
         true
@@ -327,7 +326,7 @@ impl TranscriptScrollOwner {
         window: &gpui::Window,
     ) {
         window.on_next_frame(move |window, cx| {
-            let latest = pane.read(cx).earlier_turns.jump_anchor.as_ref();
+            let latest = pane.read(cx).turn_window.jump_anchor.as_ref();
             if !latest.is_some_and(|(_, latest)| Rc::ptr_eq(latest, &slot)) {
                 return;
             }
@@ -348,7 +347,7 @@ impl TranscriptScrollOwner {
                 None => {}
             }
             pane.update(cx, |this, cx| {
-                this.earlier_turns.jump_anchor = None;
+                this.turn_window.jump_anchor = None;
                 cx.notify();
             });
         });

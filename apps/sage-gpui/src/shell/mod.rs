@@ -65,13 +65,12 @@ pub(crate) use self::commands::side_commands;
 use self::editor_menus::EditorMenus;
 use self::keybindings::key_context_of;
 pub use self::keybindings::{
-    CloneRepository, CloseEditorTab, DismissOverlay, FindInChat, GoToNewestMessage,
-    GoToNextMessage, GoToPreviousMessage, MarkAllDone, NavigateBack, NavigateForward, NewChat,
-    OpenChatSearch, OpenCommandPalette, OpenInbox, OpenMenuBar, OpenProjectFolder, OpenQuickOpen,
-    OpenSettings, QuitApp, RediscoverHarnesses, SearchAllText, SearchInFiles, ShowMessages,
-    ShowQuickAccess, ShowWelcome, SwitchToAgentMode, SwitchToEditorMode, SwitchToSurface,
-    ToggleDictation, ToggleOverview, ToggleRightPane, ToggleSidebar, ToggleTerminal, ToggleTheme,
-    ToggleWindowMode, register_keybindings,
+    CloneRepository, CloseEditorTab, DismissOverlay, FindInChat, MarkAllDone, NavigateBack,
+    NavigateForward, NewChat, OpenChatSearch, OpenCommandPalette, OpenInbox, OpenMenuBar,
+    OpenProjectFolder, OpenQuickOpen, OpenSettings, QuitApp, RediscoverHarnesses, SearchAllText,
+    SearchInFiles, ShowMessages, ShowQuickAccess, ShowWelcome, SwitchToAgentMode,
+    SwitchToEditorMode, SwitchToSurface, ToggleDictation, ToggleOverview, ToggleRightPane,
+    ToggleSidebar, ToggleTerminal, ToggleTheme, ToggleWindowMode, register_keybindings,
 };
 pub(crate) use self::keybindings::{all_keys_of, keys_of, keys_text, with_keys};
 use self::notch::Notch;
@@ -334,9 +333,7 @@ impl Render for WorkbenchView {
             .capture_key_up(cx.listener(Self::on_key_up))
             .on_action(cx.listener(Self::on_new_chat))
             .on_action(cx.listener(Self::on_find_in_chat))
-            .on_action(cx.listener(Self::on_go_to_previous_message))
-            .on_action(cx.listener(Self::on_go_to_next_message))
-            .on_action(cx.listener(Self::on_go_to_newest_message))
+            .on_action(cx.listener(Self::on_go_to_message))
             .on_action(cx.listener(Self::on_toggle_dictation))
             .on_action(cx.listener(|this, _: &OpenQuickOpen, _, cx| {
                 this.open_overlay(ActiveOverlay::QuickOpen, cx)

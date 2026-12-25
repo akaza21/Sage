@@ -4,6 +4,8 @@
 //! `render_turn` pipeline as a normal chat, with an "Open as chat" action on Sage-run tabs
 //! (honoring max 2 center panes / never auto-split).
 
+use std::collections::HashMap;
+
 use gpui::{
     AnyElement, App, Entity, InteractiveElement as _, IntoElement, ParentElement as _, ScrollDelta,
     ScrollEvent, ScrollHandle, SharedString, StatefulInteractiveElement as _, Styled as _, Window,
@@ -20,7 +22,7 @@ use super::subagent_center::{
     read_only_footer, subagent_actions, subagent_heading, subagent_tab_header,
 };
 use super::subagent_project::{
-    CacheKey, cached_projection, load_earlier_subagent_page, snapshot_key, subagent_scroll,
+    CacheKey, cached_projection, load_earlier_subagent_page, snapshot_key,
 };
 use super::subagent_row::open_as_chat_button;
 use super::turn::render_turn;
@@ -70,10 +72,9 @@ pub(super) fn render_subagent_transcript_view(
 ) -> AnyElement {
     let slot_tag = pane_ref.slot.tag();
     let in_center = pane_ref.slot != super::ChatSlot::RightSubagent;
-    let scroll_handle = subagent_scroll(slot_tag, &view.child_thread_id, cx);
-    let jump = pane_ref.message_marks.read(cx).subagent_jump.clone();
     let mut rows: Vec<AnyElement> = Vec::new();
-    let mut turn_rows: Vec<(String, usize)> = Vec::new();
+    let mut turn_rows: HashMap<String, usize> = HashMap::new();
+    let mut snapshot_scroll: Option<ScrollHandle> = None;
     let mut auto_load_key: Option<CacheKey> = None;
     if in_center {
         rows.push(subagent_heading(view, &pane_ref.state, palette, cx));
@@ -109,7 +110,7 @@ pub(super) fn render_subagent_transcript_view(
     } else if let Some((page, vm)) = sagerun {
         let turns: Vec<_> = vm.turns.iter().zip(page.turns.as_slice()).rev().collect();
         let visible = view.sagerun_visible_turns.max(SAGERUN_PAGE_TURNS);
-        let mut start = turns.len().saturating_sub(visible);
+        let start = turns.len().saturating_sub(visible);
         let state = pane_ref.state.clone();
         let chat_id = view.child_thread_id.clone();
         let tab = match state.read(cx).right_pane_lens {
@@ -119,11 +120,6 @@ pub(super) fn render_subagent_transcript_view(
         let load_earlier = move |cx: &mut App| {
             state.update(cx, |s, cx| s.load_earlier_sagerun_turns(&chat_id, tab, cx));
         };
-        if is_hidden(&turns, start, jump.as_deref()) {
-            start = 0;
-            let load_earlier = load_earlier.clone();
-            cx.defer(load_earlier);
-        }
         let shown = SubagentTurns {
             view,
             turns,
@@ -142,8 +138,9 @@ pub(super) fn render_subagent_transcript_view(
         );
     } else if let Some(snap) = snapshot {
         let key = snapshot_key(slot_tag, view, snap);
-        let (projected, visible_chunks, pending_anchor) =
-            cached_projection(slot_tag, view, snap, jump.as_deref(), cx);
+        let (projected, visible_chunks, scroll_handle, pending_anchor) =
+            cached_projection(slot_tag, view, snap, cx);
+        snapshot_scroll = Some(scroll_handle.clone());
         if let Some((prev_max, prev_off)) = pending_anchor {
             let restore_handle = scroll_handle.clone();
             window.on_next_frame(move |_, _| {
@@ -207,14 +204,14 @@ pub(super) fn render_subagent_transcript_view(
     } else if let Some(button) = open_as_chat_button(view, &pane_ref.state, palette) {
         rows.push(h_flex().child(button).into_any_element());
     }
-    if let Some(turn_id) = jump {
-        let row = turn_rows.iter().find(|(id, _)| *id == turn_id);
-        finish_subagent_jump(row.map(|(_, row)| *row), &scroll_handle, pane, window);
-    }
-    pane_ref.message_marks.update(cx, |marks, _| {
-        let rows = turn_rows.iter().map(|(id, row)| (id.as_str(), *row));
-        marks.set_rows(rows, scroll_handle.clone());
+    let (scroll_handle, jump) = pane_ref.message_marks.update(cx, |marks, _| {
+        let scroll = snapshot_scroll.unwrap_or_else(|| marks.scroll.clone());
+        marks.set_rows(|turn_id| turn_rows.get(turn_id).copied(), scroll);
+        (marks.scroll.clone(), marks.subagent_jump.clone())
     });
+    if let Some(row) = jump.and_then(|turn_id| turn_rows.get(&turn_id)) {
+        finish_subagent_jump(*row, &scroll_handle, pane, window);
+    }
 
     let sh_scroll = scroll_handle.clone();
     let pane_scroll = pane.clone();
@@ -262,20 +259,15 @@ pub(super) fn render_subagent_transcript_view(
         .into_any_element()
 }
 
-fn is_hidden(turns: &[ShownTurn<'_>], start: usize, wanted: Option<&str>) -> bool {
-    let mut hidden = turns.iter().take(start);
-    hidden.any(|(_, turn)| Some(turn.id.as_str()) == wanted)
-}
-
 fn finish_subagent_jump(
-    row: Option<usize>,
+    row: usize,
     scroll: &ScrollHandle,
     pane: &Entity<ChatPane>,
     window: &Window,
 ) {
     let (scroll, pane) = (scroll.clone(), pane.clone());
     window.on_next_frame(move |_, cx| {
-        if let Some(row) = row.and_then(|row| scroll.bounds_for_item(row)) {
+        if let Some(row) = scroll.bounds_for_item(row) {
             let top = scroll.bounds().top() + SPACE_ABOVE_MESSAGE - row.top();
             let top = top.clamp(-scroll.max_offset().y, px(0.0));
             scroll.set_offset(point(scroll.offset().x, top));
@@ -303,14 +295,21 @@ impl SubagentTurns<'_> {
         pane_ref: &ChatPane,
         pane: &Entity<ChatPane>,
         palette: &SagePalette,
-        load_earlier: impl Fn(&mut App) + 'static,
-        (rows, turn_rows): (&mut Vec<AnyElement>, &mut Vec<(String, usize)>),
+        load_earlier: impl Fn(&mut App) + Clone + 'static,
+        (rows, turn_rows): (&mut Vec<AnyElement>, &mut HashMap<String, usize>),
         cx: &mut App,
     ) {
         let (view, start, total) = (self.view, self.start, self.turns.len());
-        pane_ref.message_marks.update(cx, |marks, cx| {
-            marks.show_subagent(&view.child_thread_id, &self.turns, cx);
-        });
+        let marks = &pane_ref.message_marks;
+        let chat = (view.child_thread_id.as_str(), true);
+        if let Some(new) = marks.read(cx).new_in(chat, &self.turns) {
+            marks.update(cx, |marks, cx| marks.show(chat, new, cx));
+        }
+        let jump = marks.read(cx).subagent_jump.clone();
+        let mut hidden = self.turns.iter().take(start);
+        if hidden.any(|(_, turn)| Some(turn.id.as_str()) == jump.as_deref()) {
+            cx.defer(load_earlier.clone());
+        }
         if total == 0 {
             rows.push(
                 div()
@@ -379,7 +378,7 @@ impl SubagentTurns<'_> {
                 artifact_ctx: Default::default(),
                 annotation_marks: None,
             };
-            turn_rows.push((proj.id.as_str().to_owned(), rows.len()));
+            turn_rows.insert(proj.id.as_str().to_owned(), rows.len());
             rows.push(
                 div()
                     .id(SharedString::from(turn_sel.clone()))

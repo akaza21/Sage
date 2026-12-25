@@ -205,15 +205,13 @@ pub(super) fn render_transcript(
         let show_load_more = pane_ref.earlier_turns.has_load_button(&chat.page);
         if show_load_more {
             scroll_child_count += 1;
-            let next_cur = pane_ref.earlier_turns.effective_next_cursor(&chat.page);
+            let next_cursor = pane_ref.earlier_turns.effective_next_cursor(&chat.page);
             scroll = scroll.child(render_load_earlier_turns_row(
                 LoadEarlierRowProps {
                     slot_tag,
                     loading: pane_ref.earlier_turns.loading,
                     load_error: pane_ref.earlier_turns.load_error.as_deref(),
-                    project_id: chat.page.project_id.as_str().to_owned(),
-                    chat_id: chat.page.chat_id.as_str().to_owned(),
-                    cursor: next_cur,
+                    can_load: next_cursor.is_some(),
                 },
                 pane,
                 palette,
@@ -296,8 +294,10 @@ pub(super) fn render_transcript(
         .into_any_element();
     if let Some(frame) = drawn_frame {
         pane_ref.turn_window.finish(frame, cx);
-        let (rows, scroll) = (pane_ref.turn_window.rows(), pane_ref.scroll_handle.clone());
-        (pane_ref.message_marks).update(cx, |marks, _| marks.set_rows(rows, scroll));
+        pane_ref.message_marks.update(cx, |marks, _| {
+            let row_of = |turn_id: &str| pane_ref.turn_window.row_of(turn_id);
+            marks.set_rows(row_of, pane_ref.scroll_handle.clone());
+        });
     }
     wrap_chat_scroll_with_selection_scope(pane_ref, chat_id, scroll_area, palette, cx)
 }
