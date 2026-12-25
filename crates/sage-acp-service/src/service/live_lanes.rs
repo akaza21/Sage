@@ -64,9 +64,11 @@ impl LiveLane {
     }
 
     fn owners(&self) -> impl Iterator<Item = RuntimeOwner> {
-        let active = self.scheduler.active().map(|active| active.tree);
-        [self.runtime.owner(), active, self.recovery_owner()]
-            .into_iter()
+        std::iter::once_with(|| self.runtime.owner())
+            .chain(std::iter::once_with(|| {
+                self.scheduler.active().map(|active| active.tree)
+            }))
+            .chain(std::iter::once_with(|| self.recovery_owner()))
             .flatten()
     }
 
