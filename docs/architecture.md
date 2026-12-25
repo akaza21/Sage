@@ -14,7 +14,7 @@ The title bar owns a three-level **Surface / Agent / Editor** window switch. The
 - **Agent Mode**
   - Left: the open thread, whose heading opens its own chat, and its side threads. Projects and all threads are in Surface.
   - Center: one or two concurrent side-by-side Chat panes (bounded max 2).
-  - Right pane: chat-scoped files, transient `Changes` multi-file diff lens, artifacts (Markdown, Mermaid, sandboxed HTML), subagent transcripts, and in-app browser Preview.
+  - Right pane: chat-scoped files, transient `Changes` multi-file diff lens, artifacts (Markdown, Mermaid, sandboxed HTML; shown as text while the agent is still writing them), subagent transcripts, and in-app browser Preview.
   - Explorer, Search, Git, Problems, Outline, and Timeline chrome never appear in Agent mode.
 - **Editor Mode**
   - Left bar and side bar: Explorer (files, with the Outline and the Timeline of the open file below), Search & Replace (results as a list or a folder tree), and Source Control (repositories with branches, stashes and worktrees, changes, and the Graph of all commits). A click on the open view hides the side bar. A right-click on the left bar makes it compact or moves both to the right; the same is in View > Appearance and in the settings.
