@@ -1,7 +1,7 @@
 //! Async document persistence (`open`, `save`, `rebase_and_save`, `discard`) and
 //! background Git gutter diff lookup for `CodeDocument`.
 
-use gpui::Context;
+use gpui::{Context, SharedString};
 use sage_domain::editor::{
     BufferRebaseRequest, BufferSnapshotRequest, DocumentVersion, EditorDocument, EditorSaveResult,
 };
@@ -34,7 +34,7 @@ impl CodeDocument {
         let resource = self.resource.clone();
         self.loading = true;
         self.load_task = Some(cx.spawn(async move |this, cx| {
-            let result: Result<(EditorDocument, String, String), String> = cx
+            let result: Result<(EditorDocument, Option<String>, String), String> = cx
                 .background_executor()
                 .spawn(async move {
                     let doc = runtime
@@ -45,11 +45,11 @@ impl CodeDocument {
                             .read_text_file(&pid, &resource)
                             .map(|f| {
                                 let text = canonicalize_editor_content(f.content, &f.line_ending);
-                                (text, f.line_ending)
+                                (Some(text), f.line_ending)
                             })
-                            .unwrap_or_default()
+                            .unwrap_or_else(|_| (Some(String::new()), String::new()))
                     } else {
-                        (doc.buffer.content.clone(), doc.line_ending.clone())
+                        (None, doc.line_ending.clone())
                     };
                     Ok((doc, baseline, line_ending))
                 })
@@ -63,7 +63,8 @@ impl CodeDocument {
                         if doc.conflict.is_some() {
                             view.show_conflict(doc.disk);
                         }
-                        view.saved_content = baseline;
+                        let content = SharedString::from(doc.buffer.content);
+                        view.saved_content = baseline.map_or_else(|| content.clone(), Into::into);
                         view.doc_base = Some(doc.base);
                         view.saved_line_ending = line_ending;
                         view.doc_line_ending = doc.line_ending;
@@ -72,7 +73,7 @@ impl CodeDocument {
                         view.copy.loaded(doc.buffer.revision, doc.dirty);
                         view.dirty = doc.dirty;
                         view.load_error = None;
-                        view.replace_text(doc.buffer.content, cx);
+                        view.replace_text(content, cx);
                         view.sync_tab_dirty(doc.dirty, cx);
                     }
                     Err(err) => {
@@ -254,9 +255,10 @@ impl CodeDocument {
             }
             Ok(saved) => {
                 self.is_deleted = false;
-                let saved_text = saved.document.buffer.content;
-                if saved_edit_seq == self.edit_seq && self.text != saved_text {
-                    self.text = saved_text.clone().into();
+                let saved_text = SharedString::from(saved.document.buffer.content);
+                if saved_edit_seq == self.edit_seq
+                    && std::mem::replace(&mut self.text, saved_text.clone()) != saved_text
+                {
                     cx.emit(DocumentEvent::Edited);
                 }
                 let still_dirty =
@@ -359,7 +361,8 @@ impl CodeDocument {
                         );
                     }
                     Ok(doc) => {
-                        view.saved_content = doc.buffer.content.clone();
+                        let content = SharedString::from(doc.buffer.content);
+                        view.saved_content = content.clone();
                         view.doc_base = Some(doc.base);
                         view.saved_line_ending.clone_from(&doc.line_ending);
                         view.doc_line_ending = doc.line_ending;
@@ -370,7 +373,7 @@ impl CodeDocument {
                         view.dirty = false;
                         view.copy.exists = false;
                         view.sync_tab_dirty(false, cx);
-                        view.replace_text(doc.buffer.content, cx);
+                        view.replace_text(content, cx);
                         view.refresh_git_gutter(cx);
                     }
                     Err(err) => toast(&view.state, format!("Discard failed: {err}"), true, cx),
