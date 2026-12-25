@@ -27,7 +27,8 @@ fn cancel_uses_exact_native_approval_equivalent_then_turn_interrupt() {
     );
     let response = runtime
         .cancel_permission(&request)
-        .expect("native cancellation response");
+        .expect("native cancellation response")
+        .expect("a reply frame");
     let body: Value = serde_json::from_slice(response.frame().payload()).expect("json");
     assert_eq!(
         body,
@@ -71,7 +72,8 @@ fn granular_permission_cancel_returns_the_native_empty_permission_set() {
     );
     let response = runtime
         .cancel_permission(&request)
-        .expect("native response");
+        .expect("native response")
+        .expect("a reply frame");
     let body: Value = serde_json::from_slice(response.frame().payload()).expect("json");
     assert_eq!(
         body,

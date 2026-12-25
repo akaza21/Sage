@@ -18,9 +18,10 @@ use sage_workbench_store::PullRequestRecord;
 
 use super::ComposerView;
 use super::location_menus::popover_header;
-use crate::popover::{popover_menu_row_shell, popover_surface};
+use crate::popover::popover_surface;
 use crate::state::{EditorRailTab, WorkbenchState};
 use crate::theme::SagePalette;
+use crate::ui::MenuRow;
 
 pub(super) struct BranchPopoverProps<'a> {
     pub active_project: Option<&'a ProjectSummary>,
@@ -126,51 +127,25 @@ pub(super) fn render_branch_popover(
                 let target_branch = bname.clone();
                 let rid = root_id.clone();
                 let comp = composer.clone();
-                list =
-                    list.child(
-                        crate::popover::popover_menu_row_shell(
-                            SharedString::from(format!("br-opt-{slot_tag}-{idx}")),
-                            palette,
-                        )
-                        .when(is_cur, |d| d.bg(palette.row_selected))
-                        .on_click(move |_, win, cx| {
-                            if is_cur {
-                                comp.update(cx, |c, cx| c.close_popover(win, cx));
-                            } else {
-                                comp.update(cx, |c, cx| {
-                                    c.checkout_branch(rid.clone(), target_branch.clone(), win, cx);
-                                });
-                            }
+                let row = MenuRow::new(format!("br-opt-{slot_tag}-{idx}"), bname)
+                    .icon(AssetIcon::GitBranch)
+                    .checked(is_cur)
+                    .when(is_cur, |row| row.color(palette.text_primary));
+                list = list.child(
+                    row.build(palette)
+                        .when(is_cur, |d| {
+                            d.bg(palette.row_selected).font_weight(FontWeight::MEDIUM)
                         })
-                        .child(Icon::new(AssetIcon::GitBranch).size(px(13.0)).text_color(
-                            if is_cur {
-                                palette.text_primary
-                            } else {
-                                palette.text_muted
-                            },
-                        ))
-                        .child(
-                            div()
-                                .flex_1()
-                                .min_w_0()
-                                .truncate()
-                                .text_size(px(12.5))
-                                .when(is_cur, |d| d.font_weight(FontWeight::MEDIUM))
-                                .text_color(if is_cur {
-                                    palette.text_primary
+                        .on_click(move |_, win, cx| {
+                            comp.update(cx, |c, cx| {
+                                if is_cur {
+                                    c.close_popover(win, cx);
                                 } else {
-                                    palette.text_body
-                                })
-                                .child(bname),
-                        )
-                        .when(is_cur, |r| {
-                            r.child(
-                                Icon::new(IconName::Check)
-                                    .size(px(13.0))
-                                    .text_color(palette.accent),
-                            )
+                                    c.checkout_branch(rid.clone(), target_branch.clone(), win, cx);
+                                }
+                            });
                         }),
-                    );
+                );
             }
             if shown == 0 {
                 list = list.child(
@@ -244,21 +219,12 @@ pub(super) fn render_branch_popover(
         } else {
             let start_c = composer.clone();
             pop = pop.child(
-                popover_menu_row_shell(SharedString::from(format!("br-new-{slot_tag}")), palette)
+                MenuRow::new(format!("br-new-{slot_tag}"), "Create new branch…")
+                    .icon(IconName::Plus)
+                    .build(palette)
                     .on_click(move |_, win, cx| {
                         start_c.update(cx, |c, cx| c.begin_create_branch(win, cx));
-                    })
-                    .child(
-                        Icon::new(IconName::Plus)
-                            .size(px(13.0))
-                            .text_color(palette.text_muted),
-                    )
-                    .child(
-                        div()
-                            .text_size(px(12.0))
-                            .text_color(palette.text_body)
-                            .child("Create new branch…"),
-                    ),
+                    }),
             );
         }
     }
@@ -295,33 +261,24 @@ pub(super) fn render_branch_popover(
 
     pop.child(crate::ui::menu_separator(palette))
         .child(
-            popover_menu_row_shell(
-                SharedString::from(format!("br-open-git-{slot_tag}")),
-                palette,
+            MenuRow::new(
+                format!("br-open-git-{slot_tag}"),
+                "Open Source Control in Editor",
             )
+            .icon(AssetIcon::FileDiff)
+            .build(palette)
             .on_click(move |_, _, cx| {
                 ed_c.update(cx, |c, cx| c.close_popover_silent(cx));
                 ed_st.update(cx, |s, cx| {
                     s.editor_rail_tab = EditorRailTab::Git;
                     s.set_window_mode(WorkbenchWindowMode::Editor, cx);
                 });
-            })
-            .child(
-                Icon::new(AssetIcon::FileDiff)
-                    .size(px(13.0))
-                    .text_color(palette.text_muted),
-            )
-            .child(
-                div()
-                    .text_size(px(12.0))
-                    .text_color(palette.text_body)
-                    .child("Open Source Control in Editor"),
-            ),
+            }),
         )
         .into_any_element()
 }
 
-fn branch_input_box(
+pub(super) fn branch_input_box(
     input: &Entity<InputState>,
     with_search_icon: bool,
     cleanable: bool,

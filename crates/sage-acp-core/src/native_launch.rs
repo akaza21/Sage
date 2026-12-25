@@ -6,6 +6,7 @@ use uuid::Uuid;
 
 use crate::process::{
     ArtifactExpectation, BoundedEnvironment, BoundedOsArgs, LaunchSpec, RequiredContainment,
+    environment_variable_bytes, same_variable,
 };
 use sage_project::ProjectRootAuthority;
 
@@ -18,18 +19,59 @@ pub fn digest_identity(digest: [u8; 32]) -> Uuid {
     Uuid::from_bytes(identity)
 }
 
-/// The listed variables that are set to a non-empty value, in list order.
-pub fn present_environment(
-    keys: &[&str],
-    read: impl Fn(&str) -> Option<OsString>,
+/// Variables that mark a process as part of the agent session that started it.
+const PARENT_SESSION_VARIABLES: [&str; 11] = [
+    "AI_AGENT",
+    "CLAUDECODE",
+    "CLAUDE_CODE_CHILD_SESSION",
+    "CLAUDE_CODE_ENTRYPOINT",
+    "CLAUDE_CODE_EXECPATH",
+    "CLAUDE_CODE_MESSAGING_SOCKET",
+    "CLAUDE_CODE_MESSAGING_TOKEN",
+    "CLAUDE_CODE_SESSION_ATTENDED",
+    "CLAUDE_CODE_SESSION_ID",
+    "CLAUDE_EFFORT",
+    "CLAUDE_PID",
+];
+
+/// The user's environment, as every agent and the MCP servers it starts receive it.
+pub fn inherited_environment() -> Vec<(OsString, OsString)> {
+    agent_environment(std::env::vars_os())
+}
+
+/// `variables` without Sage's own, those of a parent agent session, empty ones, and any that a
+/// launch cannot carry.
+pub fn agent_environment(
+    variables: impl IntoIterator<Item = (OsString, OsString)>,
 ) -> Vec<(OsString, OsString)> {
-    keys.iter()
-        .filter_map(|key| {
-            read(key)
-                .filter(|value| !value.is_empty())
-                .map(|value| (OsString::from(key), value))
-        })
-        .collect()
+    let mut environment: Vec<(OsString, OsString)> = Vec::new();
+    for (name, value) in variables {
+        let own = name.to_str().is_none_or(|name| {
+            let name = name.to_ascii_uppercase();
+            name.starts_with("SAGE_") || PARENT_SESSION_VARIABLES.contains(&name.as_str())
+        });
+        if !own
+            && !value.is_empty()
+            && environment_variable_bytes(&name, &value).is_ok()
+            && !environment
+                .iter()
+                .any(|(known, _)| same_variable(known, &name))
+        {
+            environment.push((name, value));
+        }
+    }
+    environment
+}
+
+/// Sets one variable, in place of any inherited value.
+pub fn set_variable(
+    environment: &mut Vec<(OsString, OsString)>,
+    name: &str,
+    value: impl Into<OsString>,
+) {
+    let name = OsString::from(name);
+    environment.retain(|(known, _)| !same_variable(known, &name));
+    environment.push((name, value.into()));
 }
 
 /// A launch under the ADE-0006a tree limits and deadlines. Windows enforces

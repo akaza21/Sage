@@ -30,8 +30,6 @@ impl AdmittedBindingRecord<'_> {
             | Admission::ClaudeSdk(_)
             | Admission::CustomAcp(_)
             | Admission::PiNative(_) => Receive,
-            #[cfg(all(windows, feature = "fixture", debug_assertions))]
-            Admission::Pi(_) => Unsupported,
         }
     }
 }

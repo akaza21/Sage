@@ -108,10 +108,6 @@ const REVIEWED_SPAWN_MODULES = new Map([
     "Bounded no-session Claude Code title process with tree cleanup",
   ],
   [
-    "crates/sage-test-fixtures/src/fixture/process_ops.rs",
-    "Feature-gated adversarial process fixture",
-  ],
-  [
     "crates/sage-test-support/src/test_executable.rs",
     "Test-only executable fixture writer",
   ],
@@ -160,6 +156,7 @@ const WINDOWS_FEATURES = [
   "Win32_System_JobObjects",
   "Win32_System_Pipes",
   "Win32_System_Performance",
+  "Win32_System_Registry",
   "Win32_System_SystemInformation",
   "Win32_System_Threading",
 ];
@@ -353,10 +350,6 @@ function memberDependencyErrors(file, manifest) {
         /^[A-Za-z0-9_-]+\s*=\s*\{\s*workspace\s*=\s*true\s*,\s*features\s*=\s*\["test-support"\]\s*\}\s*$/u.test(
           line,
         );
-      const fixtureDevDep =
-        /^sage-test-fixtures\s*=\s*\{\s*workspace\s*=\s*true\s*,\s*features\s*=\s*\["fixture"\]\s*\}\s*$/u.test(
-          line,
-        );
       const gpuiTestSupport =
         file === "apps/sage-gpui/Cargo.toml" &&
         kind === "dev-" &&
@@ -370,7 +363,7 @@ function memberDependencyErrors(file, manifest) {
           line,
         );
       if (
-        !(kind === "dev-" && (testSupport || fixtureDevDep || gpuiTestSupport)) &&
+        !(kind === "dev-" && (testSupport || gpuiTestSupport)) &&
         !storeSqlDep &&
         !/^[A-Za-z0-9_-]+(?:\.workspace\s*=\s*true|\s*=\s*\{\s*workspace\s*=\s*true\s*,\s*optional\s*=\s*true\s*\})\s*$/u.test(
           line,

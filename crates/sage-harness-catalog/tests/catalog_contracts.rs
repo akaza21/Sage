@@ -153,7 +153,7 @@ fn custom_acp_lifecycle_and_persisted_binding_restoration() {
         name: "Team agent".into(),
         executable: p.to_string_lossy().into_owned(),
         args: vec![],
-        env: vec![],
+        saved_env_names: vec!["TEAM_TOKEN".into()],
     };
     let (reg, cat) = new_catalog();
     discover(&cat, vec![]);
@@ -174,6 +174,12 @@ fn custom_acp_lifecycle_and_persisted_binding_restoration() {
     reg.apply_custom_acp_agents(&[make("custom-acp-5", &exe)]);
     assert_eq!(cat.install_state_of("custom-acp-1"), None);
     assert_eq!(cat.install_state_of("custom-acp-5"), Some(State::Available));
+    let binding = reg.custom_acp("custom-acp-5").unwrap().admitted().unwrap();
+    assert_eq!(
+        binding.binding_digest_hex(),
+        "a5c4646bade8f3a124910e10c216a8ea534c71ba1d2105d084bdc1cca47e1a7f",
+        "chats saved under this agent before the update still continue"
+    );
     let mut restored = Restore::definitions(&cat);
     for b in [
         sage_binding_claude::sdk::CLAUDE_SDK_BINDING_ID,
@@ -203,7 +209,7 @@ fn model_listing_digest_gate_and_codex_drift_invalidation() {
     write_file(&exe, b"observed-codex");
     let reg = CodexBindingRegistration::unavailable_for_test();
     let binding = reg
-        .authenticate_observed_for_test(exe, "codex-cli 0.167.1".into())
+        .authenticate_observed(exe.clone(), "codex-cli 0.167.1".into(), None)
         .unwrap();
     let cat = HarnessCatalog::with_registry(Arc::new(BindingRegistry::with_codex(reg.clone())));
     cat.apply_presence(vec![]);
@@ -224,7 +230,7 @@ fn model_listing_digest_gate_and_codex_drift_invalidation() {
     assert!(cat.known_models("codex").unwrap().is_empty());
     listed.refresh(listed.generation(), binding.binding_digest(), models());
     assert_eq!(cat.known_models("codex").unwrap()[0].id, "gpt-6.1-sol");
-    reg.induce_drift_for_test();
+    write_file(&exe, b"changed-codex");
     assert_eq!(
         cat.refresh_codex_registration(),
         Err(CodexAdmissionRefusal::Drift)

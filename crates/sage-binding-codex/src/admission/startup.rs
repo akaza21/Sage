@@ -2,7 +2,7 @@ use std::sync::{Arc, Mutex};
 
 use super::{
     CodexAdmissionUnavailable, CodexBindingRegistration, CodexRegistrationAuthority,
-    CodexRegistrationState, ObservedLaunchInputs, SystemLaunchInputs,
+    CodexRegistrationState,
 };
 
 pub fn startup_codex_binding_registration() -> CodexBindingRegistration {
@@ -12,8 +12,6 @@ pub fn startup_codex_binding_registration() -> CodexBindingRegistration {
                 CodexAdmissionUnavailable::IndependentAdmission,
             )),
             models: Default::default(),
-            #[cfg(all(windows, feature = "fixture", debug_assertions))]
-            fixture_only: false,
         }),
     }
 }
@@ -23,26 +21,13 @@ pub fn admit_discovered_codex_with_config_dir(
     candidate: Option<sage_acp_core::InstalledHarness>,
     config_dir: Option<&str>,
 ) -> bool {
-    admit_discovered_codex_with_inputs(
-        registration,
-        candidate,
-        Arc::new(SystemLaunchInputs::with_codex_home(
-            config_dir.map(str::to_owned),
-        )),
-    )
-}
-
-fn admit_discovered_codex_with_inputs(
-    registration: &CodexBindingRegistration,
-    candidate: Option<sage_acp_core::InstalledHarness>,
-    inputs: Arc<dyn ObservedLaunchInputs>,
-) -> bool {
     let Some(candidate) = candidate else {
         registration.clear_absent();
         return false;
     };
     if let Some(existing) = registration.admitted()
         && existing.is_observed()
+        && existing.codex_home() == config_dir
         && existing.revalidate().is_ok()
         && candidate.executable.canonicalize().ok().as_deref()
             == Some(existing.entrypoint().path.as_path())
@@ -53,7 +38,7 @@ fn admit_discovered_codex_with_inputs(
     let admitted = sage_acp_core::revalidate_harness_version(candidate.id, &candidate.executable)
         .is_some_and(|version| {
             registration
-                .authenticate_observed_with_inputs(candidate.executable, version, inputs)
+                .authenticate_observed(candidate.executable, version, config_dir.map(str::to_owned))
                 .is_ok()
         });
     if !admitted {
@@ -69,7 +54,6 @@ mod tests {
         time::{SystemTime, UNIX_EPOCH},
     };
 
-    use super::super::environment_tests;
     use super::*;
     use crate::test_identity::version_line;
     use sage_acp_protocol::codex_protocol::PINNED_CODEX_VERSION;
@@ -115,14 +99,14 @@ mod tests {
         }
         let registration = CodexBindingRegistration::unavailable_for_test();
 
-        assert!(admit_discovered_codex_with_inputs(
+        assert!(admit_discovered_codex_with_config_dir(
             &registration,
             Some(sage_acp_core::InstalledHarness {
                 id: "codex",
                 executable: executable.clone(),
                 version: Some(PINNED_CODEX_VERSION.into()),
             }),
-            Arc::new(environment_tests::TestLaunchInputs::default()),
+            None,
         ));
         let binding = registration.refresh().unwrap();
         assert!(binding.is_observed());
@@ -168,14 +152,14 @@ mod tests {
             }
         };
         let discover = |registration: &CodexBindingRegistration| {
-            admit_discovered_codex_with_inputs(
+            admit_discovered_codex_with_config_dir(
                 registration,
                 Some(sage_acp_core::InstalledHarness {
                     id: "codex",
                     executable: executable.clone(),
                     version: None,
                 }),
-                Arc::new(environment_tests::TestLaunchInputs::default()),
+                None,
             )
         };
         let registration = CodexBindingRegistration::unavailable_for_test();
@@ -191,6 +175,23 @@ mod tests {
         );
         assert!(discover(&registration));
         assert_eq!(registration.refresh().unwrap().harness_version(), "0.168.0");
+
+        assert!(admit_discovered_codex_with_config_dir(
+            &registration,
+            Some(sage_acp_core::InstalledHarness {
+                id: "codex",
+                executable: executable.clone(),
+                version: Some("0.168.0".into()),
+            }),
+            Some("/other/codex-home"),
+        ));
+        assert!(
+            registration
+                .refresh()
+                .unwrap()
+                .launch_environment()
+                .contains(&("CODEX_HOME".into(), "/other/codex-home".into()))
+        );
 
         install("0.169.0");
         assert!(discover(&registration));
@@ -230,14 +231,14 @@ mod tests {
         }
         let registration = CodexBindingRegistration::unavailable_for_test();
 
-        assert!(!admit_discovered_codex_with_inputs(
+        assert!(!admit_discovered_codex_with_config_dir(
             &registration,
             Some(sage_acp_core::InstalledHarness {
                 id: "codex",
                 executable,
                 version: Some(PINNED_CODEX_VERSION.into()),
             }),
-            Arc::new(environment_tests::TestLaunchInputs::default()),
+            None,
         ));
         assert!(!registration.is_available());
         fs::remove_dir_all(directory).unwrap();
@@ -274,21 +275,21 @@ mod tests {
             fs::set_permissions(&executable, permissions).unwrap();
         }
         let registration = CodexBindingRegistration::unavailable_for_test();
-        assert!(admit_discovered_codex_with_inputs(
+        assert!(admit_discovered_codex_with_config_dir(
             &registration,
             Some(sage_acp_core::InstalledHarness {
                 id: "codex",
                 executable,
                 version: Some(PINNED_CODEX_VERSION.into()),
             }),
-            Arc::new(environment_tests::TestLaunchInputs::default()),
+            None,
         ));
         assert!(registration.is_available());
 
-        assert!(!admit_discovered_codex_with_inputs(
+        assert!(!admit_discovered_codex_with_config_dir(
             &registration,
             None,
-            Arc::new(environment_tests::TestLaunchInputs::default()),
+            None,
         ));
         assert!(
             !registration.is_available(),

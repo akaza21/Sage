@@ -1,10 +1,7 @@
-use std::sync::Arc;
-
 use base64::Engine as _;
-use sage_core::limits::prompt_files::DISPATCH_BYTES;
 use sha2::{Digest, Sha256};
 
-use super::{Mentions, Prompt, Resources};
+use super::{Mentions, Resources};
 
 impl Mentions {
     pub fn blocks(&self, embedded: bool) -> impl Iterator<Item = serde_json::Value> + '_ {
@@ -25,25 +22,7 @@ impl Mentions {
     }
 }
 
-impl Prompt {
-    fn dispatch_bytes(&self, files: &Resources) -> usize {
-        self.retained_bytes() - self.images.retained_bytes() + files.retained_bytes()
-    }
-
-    pub fn mention_budget(&self, files: &Resources) -> usize {
-        DISPATCH_BYTES.saturating_sub(self.dispatch_bytes(files))
-    }
-
-    pub fn fits_dispatch(&self, files: &Resources) -> bool {
-        self.dispatch_bytes(files) <= DISPATCH_BYTES
-    }
-}
-
 impl Resources {
-    pub fn same_selection(&self, other: &Self) -> bool {
-        (self.0.is_empty() && other.0.is_empty()) || Arc::ptr_eq(&self.0, &other.0)
-    }
-
     pub fn wire(
         &self,
         text: &str,

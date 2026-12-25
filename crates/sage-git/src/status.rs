@@ -5,6 +5,7 @@ use sage_core::error::{AppError, AppResult};
 use crate::{
     RepositoryBoundary,
     change_stamp::change_stamp,
+    diff::untracked_line_counts,
     ensure_success,
     parse::{MAX_CHANGES, ParsedStatus, is_conflicted, merge_numstat, parse_status},
     repository_boundary, repository_diff_base, run_git,
@@ -28,6 +29,7 @@ const MAX_STATUS_BYTES: usize = 4 * 1024 * 1024;
 const MAX_NUMSTAT_PATH_ARG_BYTES: usize = 16 * 1024;
 pub(crate) type NumstatCounts = (Option<u64>, Option<u64>);
 pub(crate) type NumstatByPath = HashMap<String, NumstatCounts>;
+pub(crate) type StatusCounts = (NumstatByPath, NumstatByPath);
 
 pub async fn status(workspace: &Workspace) -> AppResult<RootRepositoryStatus> {
     status_inner(workspace, true).await
@@ -167,16 +169,18 @@ async fn status_inner(
     };
 
     let numstat_paths = tracked_numstat_paths(&changes);
-    let (stats, numstat_truncated) = if numstat_paths.is_empty() {
-        (HashMap::new(), false)
+    let ((tracked, untracked), numstat_truncated) = if changes.is_empty() {
+        Default::default()
     } else {
         let numstat_key = (ref_stamp, status_hash, worktree_stat_hash);
         if let Some(cached) = status_cache::get_numstat(workspace.root(), numstat_key) {
             cached
         } else {
             let base = &metadata.diff_base;
+            let new_files = untracked_line_counts(workspace.clone(), changes.clone()).await;
             match numstat_for_paths(workspace, base, &numstat_paths).await? {
                 Some((stats, truncated)) => {
+                    let stats = (stats, new_files);
                     status_cache::put_numstat(workspace.root(), numstat_key, &stats, truncated);
                     (stats, truncated)
                 }
@@ -184,12 +188,15 @@ async fn status_inner(
                     let mut readable = numstat_paths;
                     readable.retain(|path| !is_unreadable(&workspace.root().join(path)));
                     let counted = numstat_for_paths(workspace, base, &readable).await?;
-                    counted.unwrap_or_default()
+                    let (stats, truncated) = counted.unwrap_or_default();
+                    ((stats, new_files), truncated)
                 }
             }
         }
     };
     for change in &mut changes {
+        let is_untracked = change.worktree_status == "untracked";
+        let stats = if is_untracked { &untracked } else { &tracked };
         if let Some((additions, deletions)) = stats.get(&change.resource.relative_path) {
             change.additions = *additions;
             change.deletions = *deletions;
@@ -372,7 +379,7 @@ async fn numstat_for_paths(
     paths: &[&str],
 ) -> AppResult<Option<(NumstatByPath, bool)>> {
     if paths.is_empty() {
-        return Ok(None);
+        return Ok(Some(Default::default()));
     }
     let total_bytes: usize = paths.iter().map(|path| path.len() + 1).sum();
     let mut args = vec![

@@ -38,7 +38,7 @@ pub(crate) use self::quota_ring::{
     usage_card_id,
 };
 use self::recents::RecentsPage;
-pub(crate) use self::thread_menu::{THREAD_MENU_SIZE, thread_menu};
+pub(crate) use self::thread_menu::{MENU_W, thread_menu};
 use self::threads::ThreadsPage;
 use self::threads::filter::ProjectFilter;
 pub(crate) use self::usage_popover::{ProviderQuotaView, USAGE_CARD_W};

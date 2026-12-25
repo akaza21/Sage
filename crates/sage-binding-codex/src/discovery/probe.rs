@@ -1,5 +1,4 @@
 use std::{
-    ffi::OsString,
     io::{self, Write},
     process::{Child, ChildStdin, Command, Stdio},
     sync::{
@@ -72,7 +71,7 @@ fn spawn_probe_transport<'a>(
     deadline: CodexDiscoveryDeadline,
     unresolved: &Arc<AtomicUsize>,
 ) -> Option<ProbeTransport<'a>> {
-    if !binding.is_observed() || binding.is_desktop_fixture() {
+    if !binding.is_observed() {
         return None;
     }
     let left = unresolved.load(Ordering::Acquire);
@@ -84,11 +83,7 @@ fn spawn_probe_transport<'a>(
         return None;
     }
     binding.revalidate().ok()?;
-    let environment: Vec<(OsString, OsString)> = binding
-        .launch_environment()
-        .iter()
-        .map(|(key, value)| (OsString::from(key), OsString::from(value)))
-        .collect();
+    let environment = binding.launch_environment();
     let mut command = Command::new(&binding.entrypoint().path);
     command
         .arg("app-server")

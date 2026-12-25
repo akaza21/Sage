@@ -1,15 +1,7 @@
-use std::ffi::OsString;
-
 use sage_acp_core::{AdapterRuntimeError, BoundedEnvironment, LaunchSpec, LaunchableRuntime};
 
 use super::{
-    super::{
-        AcpLaunchAuthority, StandardAcpProfile,
-        admission::StandardAcpLaunchExtension,
-        environment::{extend_passthrough, launch_environment as baseline_environment},
-        opencode_policy,
-        profile::StandardAcpLaunchPolicy,
-    },
+    super::{AcpLaunchAuthority, environment::launch_environment},
     StandardAcpRuntime,
 };
 
@@ -28,9 +20,7 @@ impl LaunchableRuntime for StandardAcpRuntime {
         {
             return Err(AdapterRuntimeError::LaunchUnavailable);
         }
-        let entries = launch_environment(self.profile, binding.extension(), |key| {
-            std::env::var_os(key)
-        })?;
+        let entries = launch_environment(self.profile);
         let mut profile_args = Vec::new();
         if self.full_access
             && let Some(flag) = self.profile.full_access_arg
@@ -68,21 +58,4 @@ impl LaunchableRuntime for StandardAcpRuntime {
         )?
         .into_launch_spec(project_root)
     }
-}
-
-pub(super) fn launch_environment(
-    profile: &StandardAcpProfile,
-    extension: &StandardAcpLaunchExtension,
-    read: impl Fn(&str) -> Option<OsString>,
-) -> Result<Vec<(OsString, OsString)>, AdapterRuntimeError> {
-    let mut entries = match profile.launch_policy {
-        StandardAcpLaunchPolicy::OpenCodeAskConfig => {
-            opencode_policy::launch_environment(profile, &read)?
-        }
-        StandardAcpLaunchPolicy::Inherit => {
-            baseline_environment(profile, &read).ok_or(AdapterRuntimeError::LaunchUnavailable)?
-        }
-    };
-    extend_passthrough(&mut entries, &extension.passthrough_env, &read);
-    Ok(entries)
 }

@@ -6,6 +6,7 @@
 use std::fs;
 
 use sage_domain::file_operations::GitFileMutationAction::{Discard, Stage, Unstage};
+use sage_domain::repository::FileChange;
 use sage_domain::resource::ResourceRef;
 use sage_git::last_commit::{amend_last_commit, undo_last_commit};
 use sage_git::public_error::{commit, pull, remote_transport};
@@ -54,6 +55,24 @@ fn project_status_shares_one_change_budget_across_roots() {
         status.truncated,
         "project must report the cut so the UI shows its cap notice"
     );
+}
+
+#[test]
+fn a_file_removed_from_git_but_kept_on_disk_has_both_counts() {
+    let dir = TempDir::new("sage-git-kept");
+    let root = dir.path();
+    init_fixture_git_repo(root);
+    fs::write(root.join("kept.txt"), "one\ntwo\n").unwrap();
+    run_fixture_git(root, &["add", "."]);
+    run_fixture_git(root, &["commit", "-q", "-m", "seed"]);
+    run_fixture_git(root, &["rm", "-q", "--cached", "kept.txt"]);
+
+    let ws = Workspace::open("p", "r", root).unwrap();
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let status = runtime.block_on(sage_git::status(&ws)).unwrap();
+    let counts = |change: &FileChange| (change.additions, change.deletions);
+    let counts: Vec<_> = status.changes.iter().map(counts).collect();
+    assert_eq!(counts, [(Some(0), Some(2)), (Some(2), Some(0))]);
 }
 
 #[test]

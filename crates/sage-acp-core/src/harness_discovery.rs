@@ -13,6 +13,7 @@ pub(crate) mod native_claude;
 pub(crate) mod npm_package;
 pub(crate) mod parsing;
 pub(crate) mod pi;
+mod search_path;
 pub(crate) mod unix_roots;
 pub(crate) mod validation;
 pub(crate) mod version_probe;
@@ -39,6 +40,7 @@ use parsing::parse_harness_display_version;
 pub use pi::discover_pi_launch;
 pub use pi::{DiscoveredPiLaunch, PiLaunchDiscovery, discover_pi_launch_near};
 use sage_domain::harness::HarnessBrand;
+pub use search_path::{complete_search_path, search_path_with};
 pub use unix_roots::{
     discover_nvm_node_bins, unix_known_install_roots, unix_node_candidate_roots,
     unix_npm_global_roots,
@@ -69,13 +71,6 @@ pub enum HarnessExecutable {
     OhMyPi,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum InstallLayout {
-    Antigravity,
-    NpmGlobal,
-    CursorAgent,
-}
-
 pub const ANTIGRAVITY_LAUNCH_ENV: &[(&str, &str)] = &[("AGY_CLI_DISABLE_AUTO_UPDATE", "true")];
 pub const CLAUDE_MIN_VERSION: &str = "2.1.300";
 pub const ANTIGRAVITY_MIN_VERSION: &str = "1.5.1";
@@ -85,7 +80,6 @@ pub struct KnownHarnessSpec {
     pub id: &'static str,
     pub binding_id: Option<&'static str>,
     pub executable: HarnessExecutable,
-    pub install_layout: InstallLayout,
     pub sign_in: Option<KnownHarnessSignIn>,
     pub brand: Option<HarnessBrand>,
     pub install_command: Option<&'static str>,
@@ -125,7 +119,6 @@ pub const KNOWN_HARNESS_SPECS: &[KnownHarnessSpec] = &[
         id: "codex",
         binding_id: Some("codex-app-server"),
         executable: HarnessExecutable::Codex,
-        install_layout: InstallLayout::NpmGlobal,
         sign_in: Some(KnownHarnessSignIn {
             command: "codex login",
             hint: "Sign in to your Codex account.",
@@ -143,7 +136,6 @@ pub const KNOWN_HARNESS_SPECS: &[KnownHarnessSpec] = &[
         id: "claude-code",
         binding_id: Some("claude-code-sdk"),
         executable: HarnessExecutable::Claude,
-        install_layout: InstallLayout::NpmGlobal,
         sign_in: Some(KnownHarnessSignIn {
             command: "claude auth login",
             hint: "Complete sign-in in the terminal.",
@@ -161,7 +153,6 @@ pub const KNOWN_HARNESS_SPECS: &[KnownHarnessSpec] = &[
         id: "pi",
         binding_id: Some("pi-rpc"),
         executable: HarnessExecutable::Pi,
-        install_layout: InstallLayout::NpmGlobal,
         sign_in: Some(KnownHarnessSignIn {
             command: "pi",
             hint: "Then run /login.",
@@ -179,7 +170,6 @@ pub const KNOWN_HARNESS_SPECS: &[KnownHarnessSpec] = &[
         id: "gemini-cli",
         binding_id: None,
         executable: HarnessExecutable::Gemini,
-        install_layout: InstallLayout::NpmGlobal,
         sign_in: Some(KnownHarnessSignIn {
             command: "gemini",
             hint: "Follow the sign-in prompts.",
@@ -197,7 +187,6 @@ pub const KNOWN_HARNESS_SPECS: &[KnownHarnessSpec] = &[
         id: "opencode",
         binding_id: Some("opencode-acp"),
         executable: HarnessExecutable::OpenCode,
-        install_layout: InstallLayout::NpmGlobal,
         sign_in: Some(KnownHarnessSignIn {
             command: "opencode auth login",
             hint: "Choose the provider to sign in.",
@@ -215,7 +204,6 @@ pub const KNOWN_HARNESS_SPECS: &[KnownHarnessSpec] = &[
         id: "cursor-agent",
         binding_id: None,
         executable: HarnessExecutable::CursorAgent,
-        install_layout: InstallLayout::CursorAgent,
         sign_in: Some(KnownHarnessSignIn {
             command: "cursor-agent login",
             hint: "Sign in to Cursor Agent.",
@@ -233,7 +221,6 @@ pub const KNOWN_HARNESS_SPECS: &[KnownHarnessSpec] = &[
         id: "antigravity",
         binding_id: Some("antigravity-acp"),
         executable: HarnessExecutable::Antigravity,
-        install_layout: InstallLayout::Antigravity,
         sign_in: Some(KnownHarnessSignIn {
             command: "agy login",
             hint: "Sign in to your Google Antigravity account, or configure GEMINI_API_KEY / Vertex ADC.",
@@ -251,7 +238,6 @@ pub const KNOWN_HARNESS_SPECS: &[KnownHarnessSpec] = &[
         id: "oh-my-pi",
         binding_id: None,
         executable: HarnessExecutable::OhMyPi,
-        install_layout: InstallLayout::NpmGlobal,
         sign_in: None,
         brand: None,
         install_command: None,

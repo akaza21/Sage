@@ -178,8 +178,6 @@ impl SessionCoordinator {
             coordinator: self.clone(),
             owner,
             tree: Some(tree),
-            #[cfg(feature = "fixture")]
-            characterization_observation: None,
         })
     }
 

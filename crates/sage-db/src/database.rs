@@ -18,8 +18,6 @@ use crate::read_pool::ReadPool;
 use crate::database_guards::ReadConnectionInner;
 #[cfg(any(test, feature = "store-sql", feature = "test-support"))]
 pub use crate::database_guards::{ReadConnection, SearchReaderGuard, WriteConnection};
-#[cfg(any(feature = "test-support", all(windows, feature = "fixture")))]
-use crate::physical_storage::WalConvergenceReceipt;
 use crate::{
     error::SqliteResultExt,
     physical_storage::{PhysicalStorage, StorageLimits},
@@ -205,24 +203,6 @@ impl Database {
             let _ = connection.pragma_update(None, "journal_mode", "DELETE");
         }
         Ok(())
-    }
-
-    #[cfg(feature = "test-support")]
-    pub fn connection_ownership_probe(&self) -> std::sync::Weak<Mutex<Connection>> {
-        Arc::downgrade(&self.connection)
-    }
-
-    /// Whether the physical storage gate holds writes until the WAL
-    /// converges.
-    #[cfg(feature = "test-support")]
-    pub fn storage_recovery_required(&self) -> bool {
-        self.physical_storage.recovery_required()
-    }
-
-    #[cfg(any(feature = "test-support", all(windows, feature = "fixture")))]
-    pub fn converge_wal_for_observation(&self) -> AppResult<WalConvergenceReceipt> {
-        let connection = self.lock_connection();
-        self.physical_storage.converge_for_observation(&connection)
     }
 
     pub fn backfill_provider_usage(&self, now_ms: i64) {

@@ -244,16 +244,18 @@ impl WorkbenchState {
             .map(|(_, tid)| tid.as_str())
     }
 
-    /// Returns the active chat's right-pane `ThisTurn` files (honoring an older-turn pin, or
+    /// Returns the active chat's right-pane `ThisTurn` turn and files (honoring an older-turn pin, or
     /// following `LatestEditingTurn` when unpinned) (`R12`, `R13`).
-    pub fn right_pane_this_turn_files(&self) -> Vec<sage_domain::repository::FileChange> {
+    pub fn right_pane_this_turn(
+        &self,
+    ) -> (Option<String>, Vec<sage_domain::repository::FileChange>) {
         let Some(cid) = self.active_chat_id.as_deref() else {
-            return Vec::new();
+            return Default::default();
         };
         let filter = self
             .active_right_pane_pinned_turn()
             .map_or(ChatTurnFilter::LatestEditingTurn, ChatTurnFilter::TurnId);
-        self.chat_edited_files_for(cid, filter).1
+        self.chat_edited_files_for(cid, filter)
     }
 
     /// Opens a file's diff inside the Agent right-pane `Changes` lens without leaving Agent mode,

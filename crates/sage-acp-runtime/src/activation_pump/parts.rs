@@ -233,9 +233,6 @@ impl<A: HarnessAdapter, J, R: ResourceMapper> IdleActivationParts<A, J, R> {
             &self.resources,
         )
     }
-    pub fn child_read_pending(&self) -> bool {
-        self.adapter.child_read_pending()
-    }
     pub fn write_session_config(
         &mut self,
         transport: &mut impl sage_acp_core::EgressTransport,
@@ -249,17 +246,6 @@ impl<A: HarnessAdapter, J, R: ResourceMapper> IdleActivationParts<A, J, R> {
     ) -> Result<serde_json::Value, sage_acp_core::StructuralError> {
         self.adapter.decode_ingress(frame)
     }
-    pub fn validate_ingress(&self, frame: &Frame) -> Result<(), sage_acp_core::StructuralError> {
-        self.adapter.validate_ingress(frame)
-    }
-    pub fn recover_structural_frame(
-        &mut self,
-        frame: &Frame,
-        error: sage_acp_core::StructuralError,
-    ) -> Result<AdapterBatch, AdapterRuntimeError> {
-        self.adapter
-            .recover_structural_frame(frame, error, &self.resources)
-    }
     pub fn frame_rejection_note(&self) -> Option<&'static str> {
         self.adapter.frame_rejection_note()
     }
@@ -270,13 +256,6 @@ impl<A: HarnessAdapter, J, R: ResourceMapper> IdleActivationParts<A, J, R> {
     ) -> Result<AdapterBatch, AdapterRuntimeError> {
         self.adapter.ingest_decoded(frame, value, &self.resources)
     }
-    pub fn ingest_idle_frame(
-        &mut self,
-        frame: &Frame,
-    ) -> Result<AdapterBatch, AdapterRuntimeError> {
-        self.adapter.ingest(frame, &self.resources)
-    }
-
     pub fn accept_idle_batch(
         &mut self,
         batch: AdapterBatch,

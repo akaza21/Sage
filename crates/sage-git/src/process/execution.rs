@@ -165,10 +165,6 @@ pub(super) async fn run_admitted(
                     stdin.flush().await
                 }.await.err();
             }
-            #[cfg(any(test, feature = "test-support"))]
-            if let Some(gate) = &policy.deadline_wait_gate {
-                gate.wait().await;
-            }
             let status = child.wait().await.map_err(|error| PostSpawnFailure {
                 message: format!("Git process wait failed: {error}"),
                 reaped: false,

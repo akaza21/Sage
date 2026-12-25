@@ -64,30 +64,6 @@ impl Lane<'_> {
                 return Err(CodexSessionError::from_launch_preparation(error));
             }
         };
-        if binding_id == sage_binding_claude::sdk::CLAUDE_SDK_BINDING_ID
-            && let Some(config_dir) = self.binding_registry().config_dir("claude-code")
-        {
-            let mut env: Vec<(std::ffi::OsString, std::ffi::OsString)> = spec
-                .environment
-                .as_slice()
-                .iter()
-                .filter(|(key, _)| key != "CLAUDE_CONFIG_DIR")
-                .cloned()
-                .collect();
-            env.push((
-                std::ffi::OsString::from("CLAUDE_CONFIG_DIR"),
-                std::ffi::OsString::from(config_dir),
-            ));
-            spec.environment = match sage_acp_core::BoundedEnvironment::new(env) {
-                Ok(environment) => environment,
-                Err(_) => {
-                    let _ = self.runtime.abandon_start(&prepared.owner);
-                    return Err(CodexSessionError::from_launch_preparation(
-                        sage_acp_core::AdapterRuntimeError::LaunchUnavailable,
-                    ));
-                }
-            };
-        }
         spec.absolute_cleanup_deadline = Some(cleanup_deadline + LAUNCH_ALLOWANCE);
         prepared.runtime.capture_title_environment(&spec);
         let AcquiredCodexPipes {
@@ -334,7 +310,6 @@ impl Lane<'_> {
             &runner,
             &self.codex_recovery,
             Arc::clone(&active),
-            Arc::clone(&self.file_stages),
             self.app_host().cloned(),
             #[cfg(any(debug_assertions, feature = "diagnostics"))]
             Arc::clone(&self.codex_runtime_identity),

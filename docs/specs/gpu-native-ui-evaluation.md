@@ -132,7 +132,7 @@ Figures below were measured at HEAD `b9e6a7ba8` (2026-12-10) using the repositor
 | **L4 Session Runtime** | `sage-acp-runtime` | 56,452 | **No** | Pumps, journal, process driver, runtime host, turn workspace. |
 | **L5 Service & Browser** | `sage-acp-service`, `sage-browser` | 96,246 | **No** *(narrow trait seams)* | `sage-browser` has **0** `tauri`/`wry`/`tao`/`webview2-com` deps (only 1 error string `"CoreWebView2 failed"` in `crates/sage-browser/src/error.rs:87`). All CDP logic (`CdpPort`, `DiagnosticRings`, password vault, downloads, history, permissions) is reusable behind a new implementation of the existing `CdpTransport` trait (`crates/sage-browser/src/devtools/transport.rs:28`). It does use the `windows`/`windows-sys` crates (file system, named pipes for the browser MCP host, security, clipboard), behind `cfg(windows)`. |
 | **L5 Dev Bridge** | `sage-dev-bridge` | 1,575 (739 prod + 836 test) | **Web-bridge specific** | Feature-gated (`browser-bridge`) debug bridge; only used for web dev loop. |
-| **Dev/Fixture** | `sage-test-support`, `sage-test-fixtures` | 7,781 | **No** | Adversarial ACP fixture engine; 100% portable. |
+| **Dev** | `sage-test-support` | 700 | **No** | Shared test helpers; 100% portable. |
 
 ### 4.3 Frontend Rewrite Surface Breakdown (`src/` Production LOC)
 

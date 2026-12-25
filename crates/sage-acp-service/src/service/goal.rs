@@ -5,28 +5,6 @@ use sage_acp_core::{
 use sage_acp_protocol::scheduler::RuntimeOwner;
 
 impl AcpService {
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn compose_goal_for_test(&self, page: &mut AcpChatPage) {
-        self.compose_goal(page);
-    }
-
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn goal_channel_for_test(&self) -> std::sync::Arc<sage_acp_core::GoalChannel> {
-        std::sync::Arc::clone(&self.lane_at(0).runtime.goal)
-    }
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn install_goal_test_runtime(
-        &self,
-        owner: RuntimeOwner,
-        host: std::sync::Arc<sage_acp_runtime::RuntimeHost>,
-        goal: GoalState,
-    ) {
-        let lane = self.lane_at(0);
-        lane.runtime.reserve_start(owner.clone()).unwrap();
-        lane.runtime.goal.update(&owner, goal);
-        lane.runtime.finish_start(&owner, host).unwrap();
-        lane.runtime.publish_start(&owner).unwrap();
-    }
     pub fn mutate_goal(
         &self,
         owner: RuntimeOwner,
@@ -89,11 +67,6 @@ impl AcpService {
         for lane in self.lanes() {
             lane.runtime.goal.set_sink(sink.clone());
         }
-    }
-
-    pub fn goal_snapshot_for_owner(&self, owner: &RuntimeOwner) -> Option<GoalState> {
-        self.lane_for(owner)
-            .and_then(|lane| lane.runtime.goal.snapshot(owner))
     }
 
     pub(super) fn compose_goal(&self, page: &mut AcpChatPage) {

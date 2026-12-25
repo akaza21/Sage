@@ -6,7 +6,7 @@ use sage_acp_store::{ItemContent, ItemProjection};
 
 use super::ChatPane;
 use super::approval::{
-    build_approval_options_for_request, deny_and_send_alternative, is_hidden_command_summary,
+    build_approval_options_for_request, deny_and_send_alternative, hides_part,
     latest_pending_permission_item, resolve_permission,
 };
 use super::summary_box::SummaryBox;
@@ -21,6 +21,7 @@ pub(super) struct Answering {
     pub(super) selected: usize,
     pub(super) picked: Option<Task<()>>,
     pub(super) summary: SummaryBox,
+    pub(super) missing_answer_message: Option<u64>,
 }
 
 pub(super) struct Offer {
@@ -34,6 +35,7 @@ impl Offer {
     pub(super) fn of(item: &ItemProjection) -> Option<Self> {
         let ItemContent::PermissionRequest {
             summary,
+            category,
             offered_option_kinds,
             always_allow_scopes,
             user_input,
@@ -63,7 +65,7 @@ impl Offer {
             target: PermissionTarget::from_item(item)?,
             choices,
             asks_question: asked.is_some(),
-            hidden: is_hidden_command_summary(summary.as_str()),
+            hidden: hides_part(summary.as_str(), *category),
         })
     }
 

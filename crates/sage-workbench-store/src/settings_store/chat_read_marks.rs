@@ -143,37 +143,6 @@ impl SettingsStore {
         })
     }
 
-    pub fn chat_read_mark_ids(&self) -> AppResult<Vec<String>> {
-        let connection = self
-            .0
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        let chats = connection
-            .prepare("SELECT chat_id FROM chat_read_marks")
-            .db()?
-            .query_map([], |row| row.get::<_, String>(0))
-            .db()?
-            .collect::<Result<Vec<_>, _>>()
-            .db()?;
-        Ok(chats)
-    }
-
-    pub fn forget_chat_read_marks(&self, chat_ids: &[String]) -> AppResult<usize> {
-        let mut connection = self
-            .0
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        let transaction = connection.transaction().db()?;
-        let mut forgotten = 0;
-        for chat in chat_ids {
-            forgotten += transaction
-                .execute("DELETE FROM chat_read_marks WHERE chat_id = ?1", [chat])
-                .db()?;
-        }
-        transaction.commit().db()?;
-        Ok(forgotten)
-    }
-
     pub fn mark_chat_unread(&self, chat_id: &str) -> AppResult<()> {
         validate_chat_identifier("Chat ID", chat_id)?;
         self.0

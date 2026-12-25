@@ -214,14 +214,8 @@ impl WorkbenchView {
             cx.new(|cx| EditorView::new(state.clone(), terminal_dock.clone(), window, cx));
         let surface_view = cx.new(|cx| SurfaceView::new(state.clone(), window, cx));
         let overlay_host = cx.new(|cx| OverlayHost::new(state.clone(), window, cx));
-        let editor_menus = cx.new(|cx| {
-            EditorMenus::new(
-                state.clone(),
-                editor_view.clone(),
-                terminal_dock.clone(),
-                cx,
-            )
-        });
+        let editor_menus =
+            cx.new(|_| EditorMenus::new(state.clone(), editor_view.clone(), terminal_dock.clone()));
         let titlebar_buttons = BoundsCell::default();
         let notch = cx.new(|cx| {
             Notch::new(

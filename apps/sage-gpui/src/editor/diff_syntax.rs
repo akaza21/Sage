@@ -6,8 +6,13 @@ use std::ops::Range;
 use gpui::HighlightStyle;
 use gpui_component::highlighter::HighlightTheme;
 use sage_domain::editor::{DiffLine, FileDiff};
+use sage_domain::resource::ResourceRef;
+use sage_git::diff::GitDiffScope;
 
 use crate::mermaid::highlight::highlight_code_lines;
+use crate::runtime::BackendRuntime;
+
+use super::review_bar::ReviewedChat;
 
 type LineColors = Vec<(Range<usize>, HighlightStyle)>;
 
@@ -57,4 +62,29 @@ fn colors_at(
     number
         .and_then(|number| side.get(&number))
         .map_or(&[], Vec::as_slice)
+}
+
+pub(super) type LoadedDiff = (Result<FileDiff, String>, DiffSyntax, bool);
+
+pub(super) fn load_diff(
+    runtime: &BackendRuntime,
+    project_id: &str,
+    resource: &ResourceRef,
+    scope: Option<GitDiffScope>,
+    reviewed: Option<ReviewedChat>,
+    theme: &HighlightTheme,
+) -> LoadedDiff {
+    let edits = reviewed.and_then(|(_, edits)| edits);
+    let edits = edits.filter(|_| scope.is_none());
+    let git = runtime.git_whole_file_diff(project_id, resource, scope);
+    let (diff, is_saved) = match edits {
+        Some(edits) => runtime.chat_diff(project_id, &edits, resource, git),
+        None => (git, false),
+    };
+    let diff = diff.map_err(|err| err.public_message());
+    let syntax = diff.as_ref().map_or_else(
+        |_| DiffSyntax::default(),
+        |diff| DiffSyntax::of(diff, &resource.relative_path, theme),
+    );
+    (diff, syntax, is_saved)
 }

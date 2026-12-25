@@ -32,5 +32,4 @@ sage-binding-codex = { workspace = true, features = ["test-support"] }
 sage-test-support.workspace = true
 
 [features]
-fixture = ["sage-acp-service/fixture"]
 test-support = []

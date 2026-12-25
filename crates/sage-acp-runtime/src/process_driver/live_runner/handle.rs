@@ -297,11 +297,6 @@ impl LiveRunnerHandle {
         self.record_exit(outcome.exit);
     }
 
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn fail_for_test(&self) {
-        self.record_outcome(RunOutcome::failed(()));
-    }
-
     fn record_exit(&self, exit: LiveRunnerExit) {
         let observer = {
             let mut state = self

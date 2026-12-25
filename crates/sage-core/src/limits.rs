@@ -4,14 +4,10 @@ pub use preview::PREVIEW_LIMITS;
 mod browser;
 pub use browser::{BROWSER_LIMITS, BrowserLimits};
 mod egress;
-mod fixture;
 mod images;
 mod invariants;
 pub mod prompt_files;
-#[cfg(test)]
-mod tests;
 pub use egress::*;
-pub use fixture::{FIXTURE_LIMITS, FixtureLimits};
 pub use images::*;
 
 pub const RETAINED_TOOL_OUTPUT_LINES: usize = 200;
@@ -36,7 +32,6 @@ pub struct Limits {
     pub durable: DurableLimits,
     pub native_thread_projection: NativeThreadLimits,
     pub migration: MigrationLimits,
-    pub fixture: FixtureLimits,
 }
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -290,10 +285,10 @@ pub const LIMITS: Limits = Limits {
         arguments: 32,
         argument_bytes_each: 8_192,
         argument_bytes_total: 32_768,
-        environment_entries: 64,
+        environment_entries: 1_024,
         environment_key_bytes: 256,
-        environment_value_bytes: 8_192,
-        environment_bytes_total: 32_768,
+        environment_value_bytes: 32_767,
+        environment_bytes_total: 1_048_576,
         descendants_per_tree: 128,
         descendants_global: 1_024,
         windows_job_root_processes: 1,
@@ -397,5 +392,4 @@ pub const LIMITS: Limits = Limits {
         retained_backups: 1,
         retained_quarantines: 1,
     },
-    fixture: FIXTURE_LIMITS,
 };

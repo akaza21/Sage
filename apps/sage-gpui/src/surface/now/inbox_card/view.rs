@@ -77,6 +77,7 @@ impl InboxCard {
         };
         let ItemContent::PermissionRequest {
             summary,
+            category,
             reason,
             is_plan_approval,
             ..
@@ -104,6 +105,7 @@ impl InboxCard {
                         slot_tag: "now",
                         item_id: self.item.key(),
                         text: summary.as_str(),
+                        category: *category,
                         is_plan_approval: *is_plan_approval,
                         opened_height: None,
                     };

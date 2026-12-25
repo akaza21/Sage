@@ -67,13 +67,7 @@ impl EditorView {
         }?;
         let view = cx.entity();
         let palette = self.state.read(cx).palette();
-        let menu = ContextMenu {
-            id: MENU_ID,
-            width: MENU_WIDTH,
-            groups,
-            at: menu.position.into(),
-            host_bounds: &self.root_bounds,
-        };
+        let menu = ContextMenu::new(MENU_ID, menu.position.into(), groups).width(MENU_WIDTH);
         let close = move |cx: &mut App| {
             view.update(cx, |this, cx| {
                 if this.file_menu.take().is_some() {
@@ -211,7 +205,7 @@ impl EditorView {
             .keys(keys_of(&PasteFile, cx))
             .only_if(holds_file),
         );
-        if !is_dir {
+        if !is_root {
             editing.push(
                 in_rail("file-ctx-rename", "Rename…", |rail, file, cx| {
                     let path = &file.relative_path;
@@ -220,8 +214,6 @@ impl EditorView {
                 })
                 .keys(keys_of(&RenameFile, cx)),
             );
-        }
-        if !is_root {
             editing.push(
                 in_rail("file-ctx-trash", "Delete", |rail, entry, cx| {
                     let is_dir = rail.explorer.tree.is_dir(entry);

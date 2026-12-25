@@ -26,7 +26,7 @@ pub(crate) fn npm_global_roots() -> Vec<PathBuf> {
     }
     #[cfg(windows)]
     {
-        let mut roots = super::candidates::known_install_roots(super::InstallLayout::NpmGlobal);
+        let mut roots = super::candidates::known_install_roots();
         let mut extra = Vec::new();
         if let Some(prefix) = std::env::var_os("NPM_CONFIG_PREFIX") {
             extra.push(PathBuf::from(prefix));

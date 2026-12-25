@@ -64,7 +64,7 @@ pub fn custom_runtime_in(label: &str, root: &Path) -> Fixture {
         name: "Scripted agent".into(),
         executable: executable.to_string_lossy().into_owned(),
         args: Vec::new(),
-        env: Vec::new(),
+        saved_env_names: Vec::new(),
     }));
     let binding = registration.admitted().expect("admitted");
     let project_root = ProjectRootAuthority::for_test(
@@ -146,14 +146,6 @@ pub fn ready(fixture: &mut Fixture, id: u64) {
         batch.events(),
         [AdapterEvent::SessionReady { loaded: false, .. }]
     ));
-}
-
-pub fn running_in(label: &str, root: &Path) -> Fixture {
-    let mut fixture = custom_runtime_in(label, root);
-    initialize(&mut fixture, json!({}), json!([]));
-    open_session(&mut fixture);
-    ready(&mut fixture, 2);
-    fixture
 }
 
 #[cfg(test)]

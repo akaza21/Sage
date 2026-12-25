@@ -159,12 +159,12 @@ fn review_foundation_three_bug_contracts(cx: &mut TestAppContext) {
     ent.update(cx, |s, cx| {
         s.open_diff_in_right_pane_for_chat(Some(c2.clone()), Some("t1".into()), res_a.clone(), cx);
         assert!(s.window_mode == WorkbenchWindowMode::Agent && s.active_chat_id.as_deref() == Some(c2.as_str()));
-        assert!(s.right_pane_lens == RightPaneLens::Changes && s.active_right_pane_pinned_turn() == Some("t1") && s.right_pane_this_turn_files().len() == 1);
+        assert!(s.right_pane_lens == RightPaneLens::Changes && s.active_right_pane_pinned_turn() == Some("t1") && s.right_pane_this_turn().1.len() == 1);
         s.focus_visible_chat(c1.clone(), cx);
         assert!(s.right_pane_diff_turn_id.is_none());
 
         s.open_diff_in_right_pane_for_chat(Some(c2.clone()), Some("t2".into()), lib_a.clone(), cx);
-        assert!(s.right_pane_diff_turn_id.is_none() && s.pending_right_pane_prefer_turn && s.right_pane_this_turn_files().len() == 2);
+        assert!(s.right_pane_diff_turn_id.is_none() && s.pending_right_pane_prefer_turn && s.right_pane_this_turn().1.len() == 2);
 
         // Bug 1, 2 & R9: Opening older turn `t1` in Editor pins `t1`; settling `t3` via `apply_chat_page_update`
         // preserves Editor's pinned `t1` while unpinned right-pane `ThisTurn` advances to `t3`.
@@ -180,7 +180,7 @@ fn review_foundation_three_bug_contracts(cx: &mut TestAppContext) {
         s.apply_chat_page_update(&pid, &c2, settled, true, cx);
         let sess = s.editor_review.session.as_ref().unwrap();
         assert!(sess.turn_id.as_deref() == Some("t1") && sess.files.len() == 1 && sess.chat_files.as_ref().map(Vec::len) == Some(4));
-        assert_eq!(s.right_pane_this_turn_files().iter().map(|c| c.resource.relative_path.as_str()).collect::<Vec<_>>(), ["src/new.rs"]);
+        assert_eq!(s.right_pane_this_turn().1.iter().map(|c| c.resource.relative_path.as_str()).collect::<Vec<_>>(), ["src/new.rs"]);
 
         // R5 + R7 + R14: Following latest turn (`t3`) then settling `t4` advances `ThisTurn` (`- / 1`) and drains a queued prompt without `cancellable_turn_id`.
         s.enter_editor_review_for_file_in_chat(Some(c2.clone()), None, r(&rb, "src/new.rs"), cx);

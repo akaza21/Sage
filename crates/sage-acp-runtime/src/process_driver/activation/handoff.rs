@@ -1,5 +1,3 @@
-#[cfg(all(any(test, feature = "test-support"), windows, feature = "fixture"))]
-use std::time::Duration;
 use std::time::Instant;
 
 use crate::{ActivationJournal, ActivationTransport};
@@ -121,8 +119,6 @@ where
             Ok(parts) => Ok(ActivationZeroProcessHandoff {
                 parts,
                 proof,
-                #[cfg(all(any(test, feature = "test-support"), windows, feature = "fixture"))]
-                owner,
                 #[cfg(test)]
                 _first_delivery_unknown: first_delivery_unknown,
             }),
@@ -228,16 +224,5 @@ where
     ) -> ActivationDriverHandoff<ActivationZeroProcessHandoff<A, J, R, ZeroProcessToken>, Self>
     {
         self.take_zero_process_handoff_after(|control| control.wait_zero_before(deadline))
-    }
-
-    #[cfg(all(any(test, feature = "test-support"), windows, feature = "fixture"))]
-    pub fn take_zero_process_handoff_within(
-        self,
-        timeout: Duration,
-    ) -> ActivationDriverHandoff<ActivationZeroProcessHandoff<A, J, R, ZeroProcessToken>, Self>
-    {
-        self.take_zero_process_handoff_after(|control| {
-            control.wait_zero_before(Instant::now() + timeout)
-        })
     }
 }

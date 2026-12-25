@@ -46,8 +46,6 @@ pub struct HarnessCatalog {
     pub(crate) rediscovery: Arc<std::sync::Mutex<()>>,
     #[cfg(any(test, feature = "test-support"))]
     pub(crate) presence_override: Option<bool>,
-    #[cfg(all(windows, feature = "fixture"))]
-    pub(crate) characterization_available: bool,
 }
 
 impl Default for HarnessCatalog {

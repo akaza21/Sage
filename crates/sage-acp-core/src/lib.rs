@@ -5,8 +5,6 @@ mod artifacts;
 mod background_output;
 mod background_terminals;
 mod characterisation;
-#[cfg(feature = "fixture")]
-mod characterization_observation;
 mod chat_title;
 mod command_list;
 mod command_summary;
@@ -17,7 +15,6 @@ mod elicitation;
 mod elicitation_form;
 mod error_format;
 mod errors;
-mod fixture_selection;
 mod goal;
 mod harness_discovery;
 mod host;
@@ -31,6 +28,7 @@ mod native_probe;
 mod node_engine;
 mod package_manifest;
 mod payload;
+mod pending_change;
 mod process;
 mod projection_events;
 mod prompt;
@@ -78,11 +76,11 @@ pub use adapter::{
     compact_dense_value, json_bytes, response_id_for_discard, write_bounded_json_preview,
 };
 pub use artifact_types::{ArtifactKindDto, ArtifactVersionSummaryDto};
-pub use artifacts::mcp_tools::{ArtifactMutationEvent, execute_artifact_tool};
+pub use artifacts::mcp_tools::ArtifactMutationEvent;
 pub use artifacts::{
-    ARTIFACT_MCP_FRAME_BYTES, ARTIFACT_STREAM_EVENT, ARTIFACT_UPDATED_EVENT, ArtifactAnnotationDto,
-    ArtifactRecordDto, ArtifactStreamEventV1, ArtifactStreamTracker, ArtifactSummaryDto,
-    ArtifactUpdatedEventV1, artifact_mcp_tools, canonical_artifact_tool_name, is_artifact_tool,
+    ARTIFACT_MCP_FRAME_BYTES, ArtifactAnnotationDto, ArtifactRecordDto, ArtifactStreamEventV1,
+    ArtifactStreamTracker, ArtifactSummaryDto, ArtifactUpdatedEventV1, artifact_mcp_tools,
+    canonical_artifact_tool_name, is_artifact_tool,
 };
 pub use background_output::{
     FileIdentity, OutputChunk, OutputReadError, OutputSource, file_identity, forget_session,
@@ -95,10 +93,6 @@ pub use background_terminals::{
 pub use characterisation::{
     ANTIGRAVITY_TESTED_VERSION, antigravity_characterisation, codex_characterisation,
     opencode_characterisation, valid_numeric_version,
-};
-#[cfg(feature = "fixture")]
-pub use characterization_observation::{
-    CharacterizationObservation, CharacterizationObservationEvent, CharacterizationObservationSink,
 };
 pub use chat_title::{
     CHAT_TITLE_PREFIX, ChatTitleSource, MAX_CHAT_TITLE_BYTES, SIDE_CHAT_ID_PREFIX, TitleCapability,
@@ -116,8 +110,9 @@ pub use command_list::{
     MAX_COMMAND_BYTES, MAX_COMMANDS, wire_text,
 };
 pub use command_summary::{
-    CommandSummaryError, collapse_windows_path_backslashes, escape_hidden_format, is_hidden_format,
-    rewrite_workspace_command_paths, sanitize_command_summary, sanitize_command_summary_with_roots,
+    CommandSummaryError, collapse_windows_path_backslashes, command_with_note,
+    escape_hidden_format, is_hidden_format, rewrite_workspace_command_paths,
+    sanitize_command_summary, sanitize_command_summary_with_roots,
     sanitize_permission_command_with_cwd, sanitize_permission_command_with_roots,
     sanitize_permission_cwd,
 };
@@ -132,12 +127,6 @@ pub use elicitation::{
 pub use elicitation_form::{display, form_request, plain_options, question_payload, url_request};
 pub use error_format::{ErrorCategory, FormattedError, format_provider_error};
 pub use errors::SessionControlError;
-pub use fixture_selection::is_local_absolute;
-pub use fixture_selection::{
-    CodexFixtureSelection, FixtureSelection, PROFILE_MARKER_BYTES, PROFILE_MARKER_NAME,
-    claim_launch, invalid_profile, overlaps, require_marker, require_plain_directory,
-    verify_fixture_artifact,
-};
 pub use goal::{
     GoalAction, GoalChangedV1, GoalChannel, GoalCommand, GoalNoticeSink, GoalProgress,
     GoalSnapshot, GoalState, GoalStatus, NativeRead, NativeRpcIntent, NativeRpcReply,
@@ -157,17 +146,17 @@ pub use harness_discovery::version_probe::{
 pub use harness_discovery::{
     ANTIGRAVITY_LAUNCH_ENV, ANTIGRAVITY_MIN_VERSION, BINARY_PROBE_FAILURE_BACKOFF_MS,
     BinaryFileIdentity, CLAUDE_MIN_VERSION, DiscoveredPiLaunch, DiscoverySource,
-    DisplayVersionCache, HarnessExecutable, InstallLayout, InstalledHarness, KNOWN_HARNESS_SPECS,
+    DisplayVersionCache, HarnessExecutable, InstalledHarness, KNOWN_HARNESS_SPECS,
     KnownHarnessSignIn, KnownHarnessSpec, PATH_BYTES_MAX, PI_PACKAGE, PiLaunchDiscovery,
     ProbeLimits, authentic_harness_file, authentic_npm_global_descendant, authentic_regular_file,
-    cached_sha256_file, claude_sdk_executable, clean_display_path,
+    cached_sha256_file, claude_sdk_executable, clean_display_path, complete_search_path,
     discover_installed_harness_presence_with_overrides, discover_nvm_node_bins,
     discover_pi_launch_near, discover_windows_claude_desktop_bundle,
     enrich_installed_harness_versions_each_with_sources, find_local_executable_in_path,
     harness_update_command, is_local_probe_root, known_harness_id_for_binding, known_harness_spec,
     look_for_installed_harnesses, minimum_harness_version, now_epoch_ms,
     path_candidates_for_basename, read_binary_identity, revalidate_harness_version,
-    unix_known_install_roots, unix_node_candidate_roots, unix_npm_global_roots,
+    search_path_with, unix_known_install_roots, unix_node_candidate_roots, unix_npm_global_roots,
     validate_override_file, write_json_atomic,
 };
 #[cfg(any(test, feature = "test-support"))]
@@ -193,7 +182,8 @@ pub use mcp::{
     McpEnv, McpHeader, McpNoticeSink, McpServerDescriptor,
 };
 pub use native_launch::{
-    MAX_ADDITIONAL_DIRS, contained_launch_spec, digest_identity, present_environment,
+    MAX_ADDITIONAL_DIRS, agent_environment, contained_launch_spec, digest_identity,
+    inherited_environment, set_variable,
 };
 pub use native_probe::{LineProbe, cache_entry, exchange_lines, lock, profile_directory};
 pub use node_engine::{parse_node_version, satisfies};
@@ -201,12 +191,9 @@ pub use package_manifest::{
     PackageManifestError, declared_test_commands_for_project, read_bounded_package_manifest,
 };
 pub use payload::{PayloadMeasurement, PayloadWriter, hex, permission_payload_fits};
+pub use pending_change::{push_pending_change, push_pending_patch};
 pub use process::EntryPointKind;
-#[cfg(any(
-    debug_assertions,
-    feature = "diagnostics",
-    all(windows, feature = "fixture")
-))]
+#[cfg(any(debug_assertions, feature = "diagnostics"))]
 pub use process::ProcessIdentityReceipt;
 #[cfg(all(windows, feature = "test-support"))]
 pub use process::batch_launch_plan_for_test;
@@ -224,8 +211,8 @@ pub use process::{
 };
 #[cfg(windows)]
 pub use process::{
-    PreviewLaunchFailure, PreviewLaunchRecovery, PreviewWindowsProcess, SpawnTimingReceipt,
-    monotonic_tick, windows_command_line, windows_environment_block, windows_wide_z,
+    PreviewLaunchFailure, PreviewLaunchRecovery, PreviewWindowsProcess, windows_command_line,
+    windows_environment_block, windows_wide_z,
 };
 #[cfg(any(test, feature = "test-support"))]
 pub use process::{launch_exiting_for_test, launch_fixture_for_test};
@@ -252,8 +239,6 @@ pub use redaction::{
     DiagnosticCode, SafeDiagnostic, SafeStderrDiagnostic, StderrRing, sanitize_diagnostic_text,
 };
 pub use release_version::{ReleaseVersion, characterise_against, characterise_floor};
-#[cfg(all(any(test, feature = "test-support"), feature = "fixture"))]
-pub use resource_mapper::validate_native_path_bytes;
 pub use resource_mapper::{
     ConfiguredResourceRoot, ContentProbe, ContentState, NativeResourceMapper, ResourceMapError,
 };
@@ -268,18 +253,12 @@ pub use sanitize::{
 };
 pub use scope_policy::ScopePolicy;
 pub use semantic_ingress::{SemanticIngressError, validate_models};
-#[cfg(feature = "fixture")]
-pub use semantic_ingress::{
-    decode_capability_token, validate_metadata, validate_permission_payload,
-};
 pub use session_action::{
     Branch, Instructions, REVIEW_ACCESS_REFUSED, ReviewTarget, SessionAction, Sha,
 };
 pub use session_title::{harness_title_cleared, harness_title_event};
 pub use shell_classify::shell_command_may_mutate;
-pub use system_browser::{
-    BrowserError, available, open_dev_bridge, open_https, open_local_file, reveal_local_path,
-};
+pub use system_browser::{BrowserError, available, open_https, open_local_file, reveal_local_path};
 pub use terminal_detail::{
     auth_required, harness_exited_with_error, observed_exit, protocol_error, refused_version,
     remediation, runtime_lost, runtime_stopped, sage_closed,

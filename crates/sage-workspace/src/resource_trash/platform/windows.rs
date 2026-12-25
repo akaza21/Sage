@@ -236,25 +236,6 @@ where
     })
 }
 
-pub(in crate::resource_trash) fn observe_recovery<L>(
-    authority: Arc<ResourceTrashAuthority>,
-    root: &Path,
-    parent_relative: &str,
-    list_after: L,
-) -> AppResult<TrashObservation>
-where
-    L: FnOnce() -> AppResult<DirectoryListing>,
-{
-    verify_visible_authority(&authority, root, parent_relative)?;
-    let source_absent_confirmed = source_absent(&authority);
-    let listing = observe_listing(&authority, root, parent_relative, list_after);
-    Ok(TrashObservation {
-        warning: None,
-        listing,
-        source_absent_confirmed,
-    })
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

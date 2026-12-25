@@ -6169,6 +6169,7 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2 0.10.9",
+ "similar",
  "thiserror 2.0.19",
  "tokio",
  "tracing",
@@ -6210,7 +6211,6 @@ dependencies = [
  "sage-git",
  "sage-process",
  "sage-project",
- "sage-test-fixtures",
  "sage-test-support",
  "sage-workspace",
  "serde",
@@ -6227,7 +6227,6 @@ dependencies = [
 name = "sage-acp-service"
 version = "0.1.0"
 dependencies = [
- "base64 0.22.1",
  "rusqlite",
  "sage-acp-core",
  "sage-acp-protocol",
@@ -6245,9 +6244,7 @@ dependencies = [
  "sage-images",
  "sage-process",
  "sage-project",
- "sage-test-fixtures",
  "sage-test-support",
- "sage-ui-model",
  "sage-workbench-store",
  "sage-workspace",
  "serde",
@@ -6322,7 +6319,6 @@ dependencies = [
  "sage-domain",
  "sage-images",
  "sage-project",
- "sage-test-fixtures",
  "sage-test-support",
  "serde",
  "serde_json",
@@ -6350,7 +6346,6 @@ dependencies = [
  "sage-images",
  "sage-process",
  "sage-project",
- "sage-test-fixtures",
  "sage-test-support",
  "serde",
  "serde_json",
@@ -6624,22 +6619,6 @@ dependencies = [
  "serde_json",
  "thiserror 2.0.19",
  "tokio",
- "uuid",
- "windows-sys 0.61.2",
-]
-
-[[package]]
-name = "sage-test-fixtures"
-version = "0.1.0"
-dependencies = [
- "base64 0.22.1",
- "sage-acp-core",
- "sage-acp-protocol",
- "sage-core",
- "sage-test-support",
- "serde",
- "serde_json",
- "sha2 0.10.9",
  "uuid",
  "windows-sys 0.61.2",
 ]

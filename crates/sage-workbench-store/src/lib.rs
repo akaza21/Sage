@@ -55,8 +55,8 @@ pub use chat::search::{
 };
 pub use chat_queries::{
     active_turn_chat_ids, app_preview_session_admitted, chat_exists,
-    chat_is_live_in_active_project, chat_tab_attached_at, chat_tab_exists, chat_title,
-    missing_chat_ids, project_exists, project_root_ids, session_label_fields,
+    chat_is_live_in_active_project, chat_tab_exists, chat_title, missing_chat_ids, project_exists,
+    project_root_ids, session_label_fields,
 };
 pub use chat_queue::{
     load_project_queued_prompts_store, replace_chat_queued_prompts_store,
@@ -105,9 +105,6 @@ pub use editor_persistence::store::EditorBufferStore;
 pub use file_operations::trash::{
     TrashIntentRecord, admit_trash_request, clear_trash_intent, load_trash_intent, load_trash_root,
     persist_trash_intent, settle_trash_commit, settle_trash_recovery,
-};
-pub use file_operations::{
-    FileRenameKind, execute_file_rename_blocking, recover_file_rename_effect_unknown,
 };
 pub use image_artifacts::{
     ingest_image, read_image_thumbnail, reconcile_image_artifacts, remove_pending_image,

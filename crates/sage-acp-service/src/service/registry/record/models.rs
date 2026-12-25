@@ -35,16 +35,9 @@ impl AdmittedBindingRecord<'_> {
 
     pub fn has_model_discovery(&self) -> Result<bool, crate::service::CodexAdmissionRefusal> {
         let result = match (&self.binding, self.record.model_provider) {
-            #[cfg(all(windows, feature = "fixture", debug_assertions))]
-            (AdmittedBinding::Pi(_), super::ModelProvider::NoAccountModels) => Ok(false),
             (AdmittedBinding::Codex(binding), super::ModelProvider::CodexAccount) => binding
                 .model_discovery_available()
                 .map_err(RegistryAdmissionUnavailable::Codex),
-            (AdmittedBinding::Codex(binding), super::ModelProvider::NoAccountModels)
-                if binding.is_desktop_fixture() =>
-            {
-                Ok(false)
-            }
             (AdmittedBinding::ClaudeSdk(_), super::ModelProvider::ClaudeAdapter) => Ok(false),
             (AdmittedBinding::StandardAcp { .. }, super::ModelProvider::NoAccountModels)
             | (AdmittedBinding::StandardAcp { .. }, super::ModelProvider::CuratedCliProbe) => {

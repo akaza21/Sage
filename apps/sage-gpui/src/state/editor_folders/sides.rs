@@ -193,12 +193,6 @@ impl WorkbenchState {
         self.every_editor_tab_by_side_mut().map(|(_, tab)| tab)
     }
 
-    pub fn is_editor_tab_visible(&self, tab_id: &str) -> bool {
-        let other = self.editor_folders.other_side.as_ref();
-        self.active_editor_tab_id.as_deref() == Some(tab_id)
-            || other.is_some_and(|side| side.active_tab_id.as_deref() == Some(tab_id))
-    }
-
     pub(crate) fn is_editor_tab_drawn(&self, at: EditorSideAt, tab_id: &str) -> bool {
         let folders = &self.editor_folders;
         let active_tab_id = if at == self.active_editor_side() {

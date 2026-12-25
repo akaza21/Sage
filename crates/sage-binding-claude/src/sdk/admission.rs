@@ -9,18 +9,15 @@ use sha2::{Digest, Sha256};
 use sage_acp_core::InstalledHarness;
 use sage_acp_core::{
     AdapterRuntimeError, ArtifactExpectation, BoundedEnvironment, BoundedOsArgs, LaunchSpec,
-    ReleaseVersion, contained_launch_spec, digest_identity, hex, present_environment,
+    ReleaseVersion, contained_launch_spec, digest_identity, hex, inherited_environment,
+    set_variable,
 };
 use sage_domain::harness::{HarnessCharacterisation, HarnessUnavailableReason};
 
 use super::launch::SessionLaunch;
 
 pub const CLAUDE_SDK_BINDING_ID: &str = "claude-code-sdk";
-#[cfg(any(
-    test,
-    feature = "test-support",
-    all(windows, feature = "fixture", debug_assertions)
-))]
+#[cfg(any(test, feature = "test-support"))]
 pub(crate) const CLAUDE_CODE_VERSION: &str = "2.1.319";
 const BINDING_DIGEST_DOMAIN: &[u8] = b"sage:claude-code-sdk:v1:";
 
@@ -68,10 +65,6 @@ impl From<ClaudeSdkAdmissionUnavailable> for HarnessUnavailableReason {
     }
 }
 
-#[cfg(all(windows, feature = "fixture", debug_assertions))]
-#[path = "fixture_admission.rs"]
-mod fixture;
-
 #[derive(Debug)]
 pub struct AdmittedClaudeSdkBinding {
     launcher: PathBuf,
@@ -83,8 +76,6 @@ pub struct AdmittedClaudeSdkBinding {
     binding_digest: [u8; 32],
     binding_digest_hex: String,
     config_dir: Option<String>,
-    #[cfg(all(windows, feature = "fixture", debug_assertions))]
-    fixture: Option<sage_acp_core::FixtureSelection>,
 }
 
 fn version_characterisation(version: &str) -> HarnessCharacterisation {
@@ -155,8 +146,6 @@ impl AdmittedClaudeSdkBinding {
             binding_digest_hex: hex(&binding_digest),
             binding_digest,
             config_dir,
-            #[cfg(all(windows, feature = "fixture", debug_assertions))]
-            fixture: None,
         })
     }
 
@@ -172,8 +161,6 @@ impl AdmittedClaudeSdkBinding {
             binding_digest: [7; 32],
             binding_digest_hex: hex(&[7; 32]),
             config_dir: None,
-            #[cfg(all(windows, feature = "fixture", debug_assertions))]
-            fixture: None,
         }
     }
 
@@ -187,10 +174,6 @@ impl AdmittedClaudeSdkBinding {
         &self.sha256_hex
     }
     pub(super) fn probe_executable(&self) -> Option<&std::path::Path> {
-        #[cfg(all(windows, feature = "fixture", debug_assertions))]
-        if self.fixture.is_some() {
-            return None;
-        }
         Some(&self.executable)
     }
     pub fn harness_version(&self) -> &str {
@@ -221,11 +204,6 @@ impl AdmittedClaudeSdkBinding {
             AdapterRuntimeError::LaunchUnavailable
         }
         self.revalidate().map_err(unavailable)?;
-        #[cfg(all(windows, feature = "fixture", debug_assertions))]
-        if let Some(selection) = &self.fixture {
-            let session = session.session_args(Some(&selection.durable_dir))?;
-            return self.fixture_launch(selection, epoch, root, session);
-        }
         root.revalidate().map_err(unavailable)?;
         let identity = digest_identity(self.binding_digest);
         let artifact = ArtifactExpectation::new(
@@ -243,7 +221,7 @@ impl AdmittedClaudeSdkBinding {
                 args.extend(["--allowedTools".into(), OsString::from(allowed)]);
             }
             for (key, value) in mcp.stdio_environment().map_err(unavailable)? {
-                environment.push((key.into(), value.into()));
+                set_variable(&mut environment, &key, value);
             }
         }
         Ok(contained_launch_spec(
@@ -259,28 +237,29 @@ impl AdmittedClaudeSdkBinding {
 
 impl AdmittedClaudeSdkBinding {
     pub fn effective_launch_environment(&self) -> Vec<(OsString, OsString)> {
-        let mut env = launch_environment();
+        let mut env = inherited_environment();
         if let Some(dir) = self.config_dir.as_deref().filter(|s| !s.is_empty()) {
-            env.retain(|(key, _)| key != "CLAUDE_CONFIG_DIR");
-            env.push((OsString::from("CLAUDE_CONFIG_DIR"), OsString::from(dir)));
+            set_variable(&mut env, "CLAUDE_CONFIG_DIR", dir);
         }
         env
     }
 
     fn session_launch_environment(&self) -> Vec<(OsString, OsString)> {
         let mut env = self.effective_launch_environment();
-        env.extend(SESSION_ENVIRONMENT.map(|(key, value)| (key.into(), value.into())));
+        env.retain(|(name, _)| !name.eq_ignore_ascii_case(EFFORT_OVERRIDE));
+        for (key, value) in SESSION_ENVIRONMENT {
+            set_variable(&mut env, key, value);
+        }
         env
     }
 
     pub fn config_directory(&self) -> Option<PathBuf> {
-        #[cfg(all(windows, feature = "fixture", debug_assertions))]
-        if let Some(selection) = &self.fixture {
-            return Some(selection.durable_dir.clone());
-        }
         super::fork::config_directory(&self.effective_launch_environment())
     }
 }
+
+/// Claude would follow it instead of the effort picked in the chat.
+const EFFORT_OVERRIDE: &str = "CLAUDE_CODE_EFFORT_LEVEL";
 
 const SESSION_ENVIRONMENT: [(&str, &str); 4] = [
     ("CLAUDE_CODE_ENABLE_SDK_FILE_CHECKPOINTING", "true"),
@@ -288,14 +267,6 @@ const SESSION_ENVIRONMENT: [(&str, &str); 4] = [
     ("CLAUDE_CODE_FORWARD_SUBAGENT_TEXT", "1"),
     ("ENABLE_TOOL_SEARCH", "false"),
 ];
-
-pub fn launch_environment() -> Vec<(OsString, OsString)> {
-    environment_from(|key| std::env::var_os(key))
-}
-
-fn environment_from(read: impl Fn(&str) -> Option<OsString>) -> Vec<(OsString, OsString)> {
-    present_environment(&crate::LAUNCH_ENVIRONMENT_KEYS, read)
-}
 
 #[derive(Debug)]
 enum RegistrationState {
@@ -420,27 +391,6 @@ impl ClaudeSdkBindingRegistration {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn an_unset_config_directory_stays_unset_in_the_child_environment() {
-        let home = if cfg!(windows) { "USERPROFILE" } else { "HOME" };
-        let read = |config: Option<&str>| {
-            environment_from(move |key| match key {
-                "CLAUDE_CONFIG_DIR" => config.map(OsString::from),
-                key if key == home => Some(OsString::from("/home/sage")),
-                _ => None,
-            })
-        };
-        assert_eq!(read(None), vec![(home.into(), "/home/sage".into())]);
-        assert_eq!(read(Some("")), vec![(home.into(), "/home/sage".into())]);
-        assert_eq!(
-            read(Some("/elsewhere/.claude")),
-            vec![
-                ("CLAUDE_CONFIG_DIR".into(), "/elsewhere/.claude".into()),
-                (home.into(), "/home/sage".into()),
-            ]
-        );
-    }
 
     #[test]
     fn admits_every_release_from_the_supported_minimum() {

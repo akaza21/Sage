@@ -62,43 +62,4 @@ impl BoundedThread {
             Err(ThreadWaitError::Panicked)
         }
     }
-
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn wait_and_join(&mut self, timeout: Duration) -> Result<(), ThreadWaitError> {
-        if self.handle.is_none() {
-            return Ok(());
-        }
-        let started = std::time::Instant::now();
-        let clean = self
-            .completion
-            .recv_timeout(timeout)
-            .map_err(|error| match error {
-                mpsc::RecvTimeoutError::Timeout => ThreadWaitError::Timeout,
-                mpsc::RecvTimeoutError::Disconnected => ThreadWaitError::Panicked,
-            })?;
-
-        while !self
-            .handle
-            .as_ref()
-            .expect("bounded thread handle retained")
-            .is_finished()
-        {
-            let remaining = timeout.saturating_sub(started.elapsed());
-            if remaining.is_zero() {
-                return Err(ThreadWaitError::Timeout);
-            }
-            std::thread::park_timeout(remaining.min(Duration::from_millis(1)));
-        }
-        let joined = self
-            .handle
-            .take()
-            .expect("bounded thread handle retained")
-            .join()
-            .is_ok();
-        if clean && joined {
-            Ok(())
-        } else {
-            Err(ThreadWaitError::Panicked)
-        }
-    }
 }

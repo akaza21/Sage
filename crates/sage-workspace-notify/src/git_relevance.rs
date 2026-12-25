@@ -100,6 +100,7 @@ impl GitWindow {
     async fn irrelevant(&self, root: &Path, cancelled: Arc<AtomicBool>) -> Result<bool, AppError> {
         if self.overflow
             || self.paths == 0
+            || !root.join(".git").exists()
             || self.groups.get("").is_some_and(|group| {
                 group.paths.contains_key(".git") || group.paths.contains_key(".git/")
             })
@@ -166,28 +167,6 @@ fn root_gate(root: &Path) -> Option<RootGate> {
             .entry(key)
             .or_insert_with(|| Arc::new(tokio::sync::Mutex::new(true))),
     ))
-}
-
-pub(super) fn wait_for_queries() -> bool {
-    let gates: Vec<_> = ROOT_GATES
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .values()
-        .cloned()
-        .collect();
-    sage_core::rt::block_on(async {
-        tokio::time::timeout(
-            sage_git::budget::REAP + std::time::Duration::from_secs(1),
-            async {
-                for gate in gates {
-                    let _settled = gate.lock().await;
-                }
-                sage_git::process::wait_for_cleanup().await
-            },
-        )
-        .await
-        .is_ok_and(|result| result.is_ok())
-    })
 }
 
 /// A full/busy root falls back to ordinary listing notices, never a queued

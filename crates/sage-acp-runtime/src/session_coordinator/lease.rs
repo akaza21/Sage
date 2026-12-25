@@ -17,11 +17,6 @@ impl ZeroProcessProof {
     pub fn confirmed(owner: RuntimeOwner) -> Self {
         Self { owner }
     }
-
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn confirmed_for_test(owner: RuntimeOwner) -> Self {
-        Self { owner }
-    }
 }
 
 impl SessionTreeLease {
@@ -38,25 +33,6 @@ impl SessionTreeLease {
             .ok_or(SessionCoordinatorError::Converged)?
             .reserve_turn()
             .map_err(Into::into)
-    }
-
-    #[cfg(all(windows, feature = "fixture"))]
-    pub fn set_characterization_observation(
-        &mut self,
-        observation: sage_acp_core::CharacterizationObservation,
-    ) -> Result<(), SessionCoordinatorError> {
-        if self.tree.is_none() || self.characterization_observation.is_some() {
-            return Err(SessionCoordinatorError::Intent);
-        }
-        self.characterization_observation = Some(observation);
-        Ok(())
-    }
-
-    #[cfg(feature = "fixture")]
-    pub fn characterization_observation(
-        &self,
-    ) -> Option<sage_acp_core::CharacterizationObservation> {
-        self.characterization_observation.clone()
     }
 
     pub async fn prepare_turn<A: ProjectIntentAuthority>(
@@ -122,18 +98,12 @@ impl SessionTreeLease {
             )
             .await?;
         validate_mutation(&self.owner, &mutation)?;
-        #[cfg(feature = "fixture")]
-        if mutation.disposition == sage_acp_store::MutationDisposition::Applied
-            && let Some(observation) = &self.characterization_observation
-        {
-            observation.record(sage_acp_core::CharacterizationObservationEvent::ReadyCommitted);
-        }
         self.coordinator
             .publish(&self.owner.project_id, &self.owner.chat_id, &mutation)?;
         Ok(mutation)
     }
 
-    #[cfg(any(test, all(windows, feature = "fixture")))]
+    #[cfg(test)]
     pub async fn fail_activation_after_zero_process(
         &mut self,
         command: FailActivationCommand,
@@ -148,17 +118,6 @@ impl SessionTreeLease {
         )?;
         self.commit_terminal(StoreMutation::FailActivation(command), proof)
             .await
-    }
-
-    #[cfg(any(test, feature = "test-support"))]
-    pub async fn abort_activation_after_zero_process(
-        &mut self,
-        command: sage_acp_store::AbortActivationCommand,
-        proof: ZeroProcessProof,
-    ) -> Result<SessionMutation, SessionCoordinatorError> {
-        self.abort_activation_after_zero_process_retained(command, proof)
-            .await
-            .map_err(|(error, _proof)| error)
     }
 
     pub async fn abort_activation_after_zero_process_retained(
@@ -226,7 +185,7 @@ impl SessionTreeLease {
         }
     }
 
-    #[cfg(any(test, all(windows, feature = "fixture")))]
+    #[cfg(test)]
     pub(super) fn converge(
         &mut self,
         proof: ZeroProcessProof,

@@ -2,17 +2,17 @@
 //! zero-exposure local encrypted password vault management in Linear card grammar.
 
 use gpui::{
-    AnyElement, Context, IntoElement, ParentElement, PathPromptOptions, SharedString, Styled,
-    Window, div, prelude::FluentBuilder, px,
+    Context, Div, ParentElement, PathPromptOptions, SharedString, Styled, Window, div,
+    prelude::FluentBuilder, px,
 };
 use gpui_component::{ActiveTheme as _, IconName, h_flex, v_flex};
 use sage_browser::{CredentialSummary, PasswordsOverview};
 
 use super::SettingsView;
 use super::passwords_rows::{render_credential_row, render_delete_all, render_provider_card};
+use super::rows::{count_badge, error_text, note_row, rows_card, section_with_right};
 use super::ui::{
-    action_button, card_row, divider, icon_action_button, linear_card, page_header_with_actions,
-    search_box, status_badge, subsection_header_with_right,
+    action_button, card_row, icon_action_button, page_header_with_actions, search_box,
 };
 use crate::loading::render_list_skeleton;
 use crate::theme::SagePalette;
@@ -171,7 +171,7 @@ pub(super) fn render_passwords(
     view: &SettingsView,
     palette: SagePalette,
     cx: &mut Context<SettingsView>,
-) -> AnyElement {
+) -> Div {
     let mono = cx.theme().mono_font_family.clone();
     let local_supported = view.state.read(cx).runtime.passwords().supported();
     v_flex()
@@ -195,7 +195,6 @@ pub(super) fn render_passwords(
         ))
         .child(render_provider_card(view, local_supported, palette, cx))
         .child(render_vault_card(view, local_supported, palette, &mono, cx))
-        .into_any_element()
 }
 
 fn render_vault_card(
@@ -204,7 +203,7 @@ fn render_vault_card(
     palette: SagePalette,
     mono: &SharedString,
     cx: &mut Context<SettingsView>,
-) -> AnyElement {
+) -> Div {
     let (count_label, total, entries): (String, u32, &[CredentialSummary]) =
         match &view.passwords_overview {
             Some(PasswordsOverview::Ready(p)) => {
@@ -214,118 +213,92 @@ fn render_vault_card(
             None => ("—".to_owned(), 0, &[]),
         };
 
-    let mut card = linear_card(palette)
-        .child(
-            card_row().gap(px(10.0)).child(
-                h_flex()
-                    .items_center()
-                    .flex_wrap()
-                    .gap(px(8.0))
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w(px(200.0))
-                            .child(search_box(&view.password_search_input, palette)),
-                    )
-                    .child(action_button(
-                        "passwords-import-csv",
-                        if view.passwords_importing {
-                            "Importing…"
-                        } else {
-                            "Import CSV"
-                        },
-                        IconName::FolderOpen,
-                        !local_supported || view.passwords_importing || view.passwords_op_busy,
-                        palette,
-                        cx.listener(|this, _, _, cx| this.import_passwords_csv(cx)),
-                    ))
-                    .when(view.passwords_can_delete_csv, |el| {
-                        el.child(action_button(
-                            "passwords-delete-csv",
-                            "Delete CSV file",
-                            IconName::Delete,
-                            view.passwords_op_busy,
-                            palette,
-                            cx.listener(|this, _, _, cx| {
-                                this.run_vault_op(
-                                    |rt| {
-                                        rt.passwords()
-                                            .delete_imported_file()
-                                            .map_err(|e| e.to_string())
-                                    },
-                                    "Deleted imported CSV file.",
-                                    true,
-                                    false,
-                                    cx,
-                                );
-                            }),
-                        ))
-                    })
-                    .when(total > 0, |el| el.child(render_delete_all(view, palette, cx))),
-            ),
-        )
-        .when_some(view.passwords_error.clone(), |el, err| {
-            el.child(divider(palette)).child(
-                card_row().child(div().text_size(px(12.0)).text_color(palette.danger).child(err)),
-            )
-        })
-        .when(!local_supported, |el| {
-            el.child(divider(palette)).child(
-                card_row().child(
-                    div().text_size(px(12.5)).text_color(palette.text_muted).child(
-                        "Local encrypted password storage is available on Windows. Use an external password manager above on this platform.",
-                    ),
-                ),
-            )
-        })
-        .when(
-            local_supported && entries.is_empty() && view.passwords_loading,
-            |el| {
-                el.child(divider(palette))
-                    .child(card_row().child(render_list_skeleton(
-                        "passwords-vault-skeleton",
-                        3,
-                        palette,
-                        true,
-                    )))
-            },
-        )
-        .when(
-            local_supported && entries.is_empty() && !view.passwords_loading,
-            |el| {
-                let empty_msg = if total == 0 {
-                    "Your local encrypted vault is empty. Import a browser CSV to add saved passwords."
-                } else {
-                    "No saved passwords match your filter."
-                };
-                el.child(divider(palette)).child(
-                    card_row().child(
-                        div()
-                            .text_size(px(12.5))
-                            .text_color(palette.text_muted)
-                            .child(empty_msg),
-                    ),
+    let mut rows = vec![
+        card_row().gap(px(10.0)).child(
+            h_flex()
+                .items_center()
+                .flex_wrap()
+                .gap(px(8.0))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w(px(200.0))
+                        .child(search_box(&view.password_search_input, palette)),
                 )
-            },
-        );
-
+                .child(action_button(
+                    "passwords-import-csv",
+                    if view.passwords_importing {
+                        "Importing…"
+                    } else {
+                        "Import CSV"
+                    },
+                    IconName::FolderOpen,
+                    !local_supported || view.passwords_importing || view.passwords_op_busy,
+                    palette,
+                    cx.listener(|this, _, _, cx| this.import_passwords_csv(cx)),
+                ))
+                .when(view.passwords_can_delete_csv, |el| {
+                    el.child(action_button(
+                        "passwords-delete-csv",
+                        "Delete CSV file",
+                        IconName::Delete,
+                        view.passwords_op_busy,
+                        palette,
+                        cx.listener(|this, _, _, cx| {
+                            this.run_vault_op(
+                                |rt| {
+                                    rt.passwords()
+                                        .delete_imported_file()
+                                        .map_err(|e| e.to_string())
+                                },
+                                "Deleted imported CSV file.",
+                                true,
+                                false,
+                                cx,
+                            );
+                        }),
+                    ))
+                })
+                .when(total > 0, |el| {
+                    el.child(render_delete_all(view, palette, cx))
+                }),
+        ),
+    ];
+    if let Some(err) = view.passwords_error.clone() {
+        rows.push(card_row().child(error_text(err, palette)));
+    }
+    if !local_supported {
+        rows.push(note_row(
+            "Local encrypted password storage is available on Windows. Use an external password manager above on this platform.",
+            palette,
+        ));
+    } else if entries.is_empty() && view.passwords_loading {
+        rows.push(card_row().child(render_list_skeleton(
+            "passwords-vault-skeleton",
+            3,
+            palette,
+            true,
+        )));
+    } else if entries.is_empty() {
+        let empty = if total == 0 {
+            "Your local encrypted vault is empty. Import a browser CSV to add saved passwords."
+        } else {
+            "No saved passwords match your filter."
+        };
+        rows.push(note_row(empty, palette));
+    }
     for (idx, entry) in entries.iter().enumerate() {
         let confirming = view.confirm_delete_credential.as_deref() == Some(entry.id.as_str());
-        card = card.child(divider(palette)).child(render_credential_row(
+        rows.push(render_credential_row(
             entry, idx, confirming, palette, mono, cx,
         ));
     }
 
-    v_flex()
-        .w_full()
-        .min_w_0()
-        .gap(px(10.0))
-        .child(subsection_header_with_right(
-            "Local Encrypted Vault",
-            Some("Import, search, or copy saved credentials with OS confirmation.".into()),
-            status_badge(count_label, palette.row_selected, palette.text_secondary),
-            palette,
-        ))
-        .child(card)
-        .into_any_element()
+    section_with_right(
+        "Local Encrypted Vault",
+        "Import, search, or copy saved credentials with OS confirmation.",
+        count_badge(count_label, palette),
+        rows_card(rows, palette),
+        palette,
+    )
 }

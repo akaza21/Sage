@@ -3,10 +3,7 @@
 use sage_process::process_group::ProcessGroup as TitleTree;
 #[cfg(windows)]
 use sage_process::process_tree::ProcessTree as TitleTree;
-use std::sync::{
-    Arc,
-    atomic::{AtomicBool, Ordering},
-};
+use std::sync::atomic::{AtomicBool, Ordering};
 use tokio::process::Child;
 
 pub(crate) struct OwnedTree {
@@ -31,7 +28,7 @@ impl OwnedTree {
 }
 pub(crate) struct Process {
     pub child: Child,
-    pub tree: Arc<OwnedTree>,
+    pub tree: OwnedTree,
 }
 impl Drop for Process {
     fn drop(&mut self) {

@@ -2,23 +2,25 @@ use std::{borrow::Cow, fmt::Write, path::Path};
 
 #[path = "command_summary/exact.rs"]
 mod exact;
+mod path_check;
+#[path = "command_summary/set_aside.rs"]
+mod set_aside;
+#[path = "command_summary/token_redaction.rs"]
+mod token_redaction;
 pub use exact::{
-    collapse_windows_path_backslashes, sanitize_permission_command_with_cwd,
+    collapse_windows_path_backslashes, command_with_note, sanitize_permission_command_with_cwd,
     sanitize_permission_command_with_roots, sanitize_permission_cwd,
 };
 
 use sage_acp_protocol::contract::SafeText;
+use token_redaction::redact_tokens;
 
 use crate::redaction::text::{
     self, Mode,
-    credentials::{
-        assigned_auth_marker, attached_short_value, auth_continuation, auth_marker, contains_token,
-        has_userinfo, inline_auth, is_sensitive_prose_flag, sensitive_assignment, sensitive_flag,
-        sensitive_header, sensitive_header_name, sensitive_key,
-    },
+    credentials::{sensitive_assignment, sensitive_flag, sensitive_key},
     home::HomePrefix,
     paths,
-    shell::{ShellTokenError, shell_tokens},
+    shell::shell_tokens,
 };
 
 const MAX_COMMAND_BYTES: usize = 65_536;
@@ -63,24 +65,7 @@ pub fn sanitize_command_summary_with_roots(
     command: &str,
     workspace_roots: &[&Path],
 ) -> Result<SafeText<MAX_COMMAND_BYTES>, CommandSummaryError> {
-    if command.len() > MAX_COMMAND_BYTES {
-        return Err(CommandSummaryError::TooLong);
-    }
-    if command.contains('\0') {
-        return Err(CommandSummaryError::Undisplayable);
-    }
-    let neutral: String = command
-        .chars()
-        .filter_map(|ch| {
-            if is_hidden_format(ch) {
-                None
-            } else if ch.is_control() && !matches!(ch, '\n' | '\r') {
-                Some(' ')
-            } else {
-                Some(ch)
-            }
-        })
-        .collect();
+    let neutral = neutral_command(command)?;
     let unescaped = collapse_windows_path_backslashes(&neutral);
     let normalized =
         rewrite_admitted_command_paths(unescaped.as_ref(), workspace_roots, HomePrefix::current());
@@ -96,9 +81,31 @@ pub fn sanitize_command_summary_with_roots(
         }
         _ => CommandSummaryError::Hidden,
     })?;
-    let shown = redact_tokens(&redacted.replace(['\n', '\r'], " "))
-        .map_err(|_| CommandSummaryError::Hidden)?;
+    let single_line = redacted.replace(['\n', '\r'], " ");
+    let tokens = shell_tokens(&single_line).map_err(|_| CommandSummaryError::Hidden)?;
+    let shown = redact_tokens(&single_line, tokens);
     SafeText::new("permissionCommand", shown).map_err(|_| CommandSummaryError::TooLong)
+}
+
+fn neutral_command(command: &str) -> Result<String, CommandSummaryError> {
+    if command.len() > MAX_COMMAND_BYTES {
+        return Err(CommandSummaryError::TooLong);
+    }
+    if command.contains('\0') {
+        return Err(CommandSummaryError::Undisplayable);
+    }
+    Ok(command
+        .chars()
+        .filter_map(|ch| {
+            if is_hidden_format(ch) {
+                None
+            } else if ch.is_control() && !matches!(ch, '\n' | '\r') {
+                Some(' ')
+            } else {
+                Some(ch)
+            }
+        })
+        .collect())
 }
 
 fn rewrite_admitted_command_paths<'a>(
@@ -354,61 +361,6 @@ impl LexicalPath {
                 });
         matches_prefix.then_some(&self.segments[prefix.segments.len()..])
     }
-}
-
-fn redact_tokens(input: &str) -> Result<String, ShellTokenError> {
-    let tokens = shell_tokens(input)?;
-    let mut output = String::with_capacity(input.len());
-    let mut cursor = 0;
-    let mut redact_next = false;
-    let mut header_name_waiting = false;
-    let mut sensitive_key_waiting = false;
-    let mut password_cli_context = crate::redaction::text::secrets::PasswordCliContext::None;
-    for token in tokens {
-        output.push_str(&input[cursor..token.start]);
-        let cooked = token.cooked.as_str();
-        if matches!(cooked, ";" | "&&" | "||" | "|" | "&") {
-            password_cli_context = crate::redaction::text::secrets::PasswordCliContext::None;
-        }
-        if redact_next && cooked == "<" {
-            output.push_str(&input[token.start..token.end]);
-            cursor = token.end;
-            continue;
-        }
-        let lower = cooked.to_ascii_lowercase();
-        let header =
-            sensitive_header(&lower, Mode::Permission) || (header_name_waiting && lower == ":");
-        let spaced_assignment = sensitive_key_waiting && cooked == "=";
-        let auth_marker = auth_marker(&lower, Mode::Permission);
-        let inline_auth = inline_auth(&lower);
-        let assigned = cooked.split_once('=').is_some_and(|(key, value)| {
-            sensitive_assignment(key, '=', value) || sensitive_flag(key)
-        });
-        let attached = attached_short_value(cooked);
-        let separated_flag =
-            is_sensitive_prose_flag(cooked) || password_cli_context.is_short_password_flag(cooked);
-        let known_secret = contains_token(cooked) || has_userinfo(cooked);
-        let redact = redact_next || header || assigned || attached || inline_auth || known_secret;
-        output.push_str(if redact {
-            "[redacted]"
-        } else {
-            &input[token.start..token.end]
-        });
-        password_cli_context.advance(cooked);
-        redact_next = (separated_flag && !assigned)
-            || auth_marker
-            || (header && lower.ends_with(':'))
-            || (assigned && assigned_auth_marker(&lower, Mode::Permission))
-            || spaced_assignment;
-        if redact && auth_continuation(&lower, Mode::Permission) {
-            redact_next = true;
-        }
-        header_name_waiting = sensitive_header_name(&lower, Mode::Permission);
-        sensitive_key_waiting = sensitive_key(cooked) || sensitive_flag(cooked);
-        cursor = token.end;
-    }
-    output.push_str(&input[cursor..]);
-    Ok(output)
 }
 
 pub fn is_hidden_format(ch: char) -> bool {

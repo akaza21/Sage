@@ -301,7 +301,6 @@ impl Render for EditorView {
             .bg(palette.window)
             .text_color(palette.text_primary)
             .overflow_hidden()
-            .child(crate::popover::bounds_tracker(self.root_bounds.clone()))
             .on_action(cx.listener(|this, find: &FindInFile, window, cx| {
                 if let Some(code) = this.active_code_view(cx) {
                     this.show_center(cx);

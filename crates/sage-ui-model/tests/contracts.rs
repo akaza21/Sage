@@ -407,6 +407,29 @@ fn chat_turn_composer_and_editor_review_contracts() {
         .collect();
     assert_eq!(rows, [("Enter plan mode", 1), ("Ready to code?", 1)]);
 
+    let read = |id: &str, ord: u64| tool(id, ord, L::Completed, TS::Completed, rp());
+    let plan = IC::Plan {
+        entries: BoundedVec::default(),
+        markdown: Some(SafeText::new("plan", "# Plan").unwrap()),
+    };
+    let around_a_plan = vec![
+        read("before", 1),
+        item("plan", 2, L::Completed, None, plan),
+        read("after", 3),
+        asst("ans", 4, L::Completed, "ok"),
+    ];
+    let planned = project_chat_page(&page(T::Completed, around_a_plan));
+    let groups: Vec<_> = (planned.turns[0].tool_rollups.iter())
+        .map(|group| {
+            group
+                .item_ids
+                .iter()
+                .map(|id| id.as_str())
+                .collect::<Vec<_>>()
+        })
+        .collect();
+    assert_eq!(groups, [["before"], ["after"]], "a plan ends the group");
+
     let mut p = page(T::Running, vec![asst("txt", 1, L::Streaming, "hi ")]);
     let mut cache = ChatViewModelCache::new();
     let v0 = cache.apply_page(&p);

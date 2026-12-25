@@ -4,8 +4,8 @@
 //! a non-All-time range is selected (`BROWSER-PARITY-SPEC.md` d3/e11).
 
 use gpui::{
-    AnyElement, AppContext as _, Context, Entity, InteractiveElement, IntoElement, ParentElement,
-    SharedString, StatefulInteractiveElement, Styled, Task, Window, div,
+    AnyElement, AppContext as _, Context, Div, Entity, InteractiveElement, IntoElement,
+    ParentElement, SharedString, StatefulInteractiveElement, Styled, Task, Window, div,
     prelude::FluentBuilder as _, px,
 };
 use gpui_component::{Icon, IconName, StyledExt as _, h_flex, input::InputState, v_flex};
@@ -66,7 +66,7 @@ pub(super) fn render_browser_privacy_section(
     view: &SettingsView,
     palette: SagePalette,
     cx: &mut Context<SettingsView>,
-) -> AnyElement {
+) -> Div {
     let bd = &view.browser_data;
     let all_time = bd.clear_range.allows_cookies_and_cache();
     let can_clear = !bd.clear_busy
@@ -78,23 +78,21 @@ pub(super) fn render_browser_privacy_section(
         "Clear browsing data",
         "Remove browsing history by time range, or clear all cookies, sign-ins, and cached files.",
         palette,
-        div()
-            .debug_selector(|| "browser-open-clear-data".into())
-            .child(action_button(
-                "browser-open-clear-data",
-                if bd.clear_modal_open {
-                    "Close"
-                } else {
-                    "Clear browsing data…"
-                },
-                IconName::Delete,
-                bd.clear_busy,
-                palette,
-                cx.listener(|this, _, _, cx| {
-                    this.browser_data.clear_modal_open = !this.browser_data.clear_modal_open;
-                    cx.notify();
-                }),
-            )),
+        action_button(
+            "browser-open-clear-data",
+            if bd.clear_modal_open {
+                "Close"
+            } else {
+                "Clear browsing data…"
+            },
+            IconName::Delete,
+            bd.clear_busy,
+            palette,
+            cx.listener(|this, _, _, cx| {
+                this.browser_data.clear_modal_open = !this.browser_data.clear_modal_open;
+                cx.notify();
+            }),
+        ),
     ));
 
     if bd.clear_modal_open {
@@ -117,11 +115,6 @@ pub(super) fn render_browser_privacy_section(
                     )),
             );
         }
-        let well_bg = if palette.is_dark {
-            palette.card
-        } else {
-            palette.window
-        };
         let (btn_bg, btn_border, btn_fg) = if can_clear {
             (palette.danger_surface, palette.danger, palette.danger)
         } else {
@@ -132,7 +125,7 @@ pub(super) fn render_browser_privacy_section(
             .p(px(12.0))
             .gap(px(10.0))
             .rounded(px(8.0))
-            .bg(well_bg)
+            .bg(palette.well())
             .border_1()
             .border_color(palette.hairline_strong)
             .child(
@@ -253,7 +246,6 @@ pub(super) fn render_browser_privacy_section(
         card,
         palette,
     )
-    .into_any_element()
 }
 
 fn data_type_checkbox(

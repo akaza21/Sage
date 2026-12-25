@@ -16,7 +16,7 @@ use super::binding_brand;
 use crate::loading::{
     DelayedLoadTracker, RetryCallback, render_delayed_loading_box, render_load_error_box,
 };
-use crate::popover::{BoundsCell, PopoverAnchor, bounds_tracker};
+use crate::popover::PopoverAnchor;
 use crate::state::{SideChat, WorkbenchState, resolve_harness_id_for_binding};
 use crate::theme::{DarkThemePreset, SagePalette};
 use crate::ui::{Status, quiet_button, unread_dot};
@@ -34,7 +34,6 @@ pub(super) struct ThreadSidebar {
     menu_focus: FocusHandle,
     more_focus: FocusHandle,
     refocus: bool,
-    bounds: BoundsCell,
     load_delay: DelayedLoadTracker,
     _subscription: Subscription,
 }
@@ -154,7 +153,6 @@ impl ThreadSidebar {
             menu_focus: cx.focus_handle(),
             more_focus: cx.focus_handle().tab_stop(true),
             refocus: false,
-            bounds: BoundsCell::default(),
             load_delay: DelayedLoadTracker::default(),
             _subscription: cx.observe(&state, |this, state, cx| {
                 if state.read(cx).window_mode != WorkbenchWindowMode::Agent {
@@ -409,7 +407,6 @@ impl Render for ThreadSidebar {
             .track_focus(&self.focus)
             .relative()
             .size_full()
-            .child(bounds_tracker(self.bounds.clone()))
             .child(content)
             .children(menu)
     }

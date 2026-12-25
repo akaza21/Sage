@@ -6,7 +6,7 @@ use std::{
     future::Future,
     pin::Pin,
     process::{Command, Stdio},
-    sync::{Arc, mpsc},
+    sync::mpsc,
     time::{Duration, Instant},
 };
 use tokio::{
@@ -48,18 +48,11 @@ pub enum TitleOutcome {
 }
 
 pub struct TitleProcess {
-    #[cfg(any(test, feature = "test-support"))]
-    pub(crate) tree: Arc<OwnedTree>,
     cancel: Option<oneshot::Sender<()>>,
     result: mpsc::Receiver<TitleOutcome>,
 }
 
 impl TitleProcess {
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn tree_is_empty(&self) -> bool {
-        self.tree.is_empty()
-    }
-
     pub fn spawn(
         mut command: Command,
         input: &str,
@@ -83,10 +76,9 @@ impl TitleProcess {
         let child = sage_process::spawn::spawn_suspended_tokio(&mut tokio_cmd)
             .map_err(|_| AdapterRuntimeError::LaunchUnavailable)?;
         let tree = platform::contain(&child).map_err(|_| AdapterRuntimeError::LaunchUnavailable)?;
-        let tree = Arc::new(OwnedTree::new(tree));
         let mut process = Process {
             child,
-            tree: Arc::clone(&tree),
+            tree: OwnedTree::new(tree),
         };
         let stdin = process
             .child
@@ -213,8 +205,6 @@ impl TitleProcess {
             let _ = send.send(final_outcome);
         });
         Ok(Self {
-            #[cfg(any(test, feature = "test-support"))]
-            tree,
             cancel: Some(cancel),
             result,
         })

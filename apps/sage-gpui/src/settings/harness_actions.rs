@@ -274,8 +274,6 @@ impl SettingsView {
             .update(cx, |i, cx| i.set_value("", window, cx));
         self.custom_acp_args_input
             .update(cx, |i, cx| i.set_value("", window, cx));
-        self.custom_acp_env_input
-            .update(cx, |i, cx| i.set_value("", window, cx));
         cx.notify();
     }
 
@@ -298,8 +296,6 @@ impl SettingsView {
         self.custom_acp_args_input.update(cx, |i, cx| {
             i.set_value(join_multiline_args(&agent.args), window, cx)
         });
-        self.custom_acp_env_input
-            .update(cx, |i, cx| i.set_value(agent.env.join(", "), window, cx));
         cx.notify();
     }
 
@@ -315,22 +311,12 @@ impl SettingsView {
             .to_owned();
         let executable = self.custom_acp_exe_input.read(cx).value().trim().to_owned();
         let args = parse_multiline_args(&self.custom_acp_args_input.read(cx).value());
-        let env: Vec<String> = self
-            .custom_acp_env_input
-            .read(cx)
-            .value()
-            .split(',')
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-            .map(str::to_owned)
-            .collect();
         let runtime = self.state.read(cx).runtime.clone();
         let draft = CustomAcpAgentDraft {
             id: self.editing_custom_acp_id.clone(),
             name,
             executable,
             args,
-            env,
         };
         self.custom_acp_busy = true;
         cx.notify();
@@ -347,11 +333,7 @@ impl SettingsView {
                         view.custom_acp_agents = agents;
                         view.custom_acp_form_open = false;
                         view.editing_custom_acp_id = None;
-                        for inp in [
-                            &view.custom_acp_name_input,
-                            &view.custom_acp_exe_input,
-                            &view.custom_acp_env_input,
-                        ] {
+                        for inp in [&view.custom_acp_name_input, &view.custom_acp_exe_input] {
                             inp.update(cx, |i, cx| i.set_value("", window, cx));
                         }
                         view.custom_acp_args_input

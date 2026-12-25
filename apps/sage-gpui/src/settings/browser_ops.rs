@@ -2,18 +2,19 @@
 //! delete confirmation controls, and preview runtime card for `settings/browser.rs`.
 
 use gpui::{
-    AnyElement, Context, InteractiveElement, IntoElement, ParentElement, SharedString,
-    StatefulInteractiveElement, Styled, div, prelude::FluentBuilder, px,
+    AnyElement, Context, Div, InteractiveElement, IntoElement, ParentElement, SharedString,
+    StatefulInteractiveElement, Styled, prelude::FluentBuilder, px,
 };
 use gpui_component::{Icon, IconName, Sizable as _, StyledExt as _, h_flex, v_flex};
 use sage_workbench_store::{
-    PINNED_APPS_FILE_NAME, PinnedAppAccess, PinnedAppPatch, PinnedAppRecord, PinnedAppScope,
-    PinnedAppStore,
+    PINNED_APPS_FILE_NAME, PinnedAppAccess, PinnedAppError, PinnedAppPatch, PinnedAppRecord,
+    PinnedAppScope, PinnedAppStore,
 };
 
 use super::SettingsView;
-use super::ui::{SegmentSize, card_row, inline_pill, segment_pill, segmented_bar, switch_control};
-use crate::runtime::BackendEvent;
+use super::rows::{choice_pills, muted_text};
+use super::ui::{card_row, inline_pill, segmented_bar, switch_control};
+use crate::runtime::{BackendEvent, BackendRuntime};
 use crate::theme::SagePalette;
 use crate::ui::toast;
 
@@ -23,29 +24,27 @@ pub(super) fn two_line_skeleton_row(
     w2: f32,
     palette: &SagePalette,
     visible: bool,
-) -> AnyElement {
-    card_row()
-        .child(
-            v_flex()
-                .gap(px(8.0))
-                .child(crate::loading::render_skeleton(
-                    SharedString::from(format!("{id_prefix}-1")),
-                    px(w1),
-                    px(14.0),
-                    px(4.0),
-                    palette,
-                    visible,
-                ))
-                .child(crate::loading::render_skeleton(
-                    SharedString::from(format!("{id_prefix}-2")),
-                    px(w2),
-                    px(12.0),
-                    px(4.0),
-                    palette,
-                    visible,
-                )),
-        )
-        .into_any_element()
+) -> Div {
+    card_row().child(
+        v_flex()
+            .gap(px(8.0))
+            .child(crate::loading::render_skeleton(
+                SharedString::from(format!("{id_prefix}-1")),
+                px(w1),
+                px(14.0),
+                px(4.0),
+                palette,
+                visible,
+            ))
+            .child(crate::loading::render_skeleton(
+                SharedString::from(format!("{id_prefix}-2")),
+                px(w2),
+                px(12.0),
+                px(4.0),
+                palette,
+                visible,
+            )),
+    )
 }
 
 pub(super) fn render_pinned_app_editor(
@@ -59,28 +58,28 @@ pub(super) fn render_pinned_app_editor(
         .project_id
         .clone()
         .or_else(|| active_project_id.map(str::to_owned));
-    let id_global = app.id.clone();
-    let id_project = app.id.clone();
-    let id_keep = app.id.clone();
+    let (id_scope, id_access, id_keep) = (app.id.clone(), app.id.clone(), app.id.clone());
     let keep_alive = app.keep_alive;
-    let well_bg = if palette.is_dark {
-        palette.card
-    } else {
-        palette.window
-    };
-
+    let global = (
+        format!("pinned-scope-global-{idx}"),
+        "Global",
+        PinnedAppScope::Global,
+    );
+    let project = (
+        format!("pinned-scope-project-{idx}"),
+        "Project",
+        PinnedAppScope::Project,
+    );
+    let scopes = [global]
+        .into_iter()
+        .chain(target_project.is_some().then_some(project));
     let editor_row = |label: &'static str, control: AnyElement| {
         h_flex()
             .items_center()
             .justify_between()
             .flex_wrap()
             .gap_2()
-            .child(
-                div()
-                    .text_size(px(12.0))
-                    .text_color(palette.text_muted)
-                    .child(label),
-            )
+            .child(muted_text(px(12.0), label, palette))
             .child(control)
     };
 
@@ -88,86 +87,54 @@ pub(super) fn render_pinned_app_editor(
         .p(px(12.0))
         .gap(px(10.0))
         .rounded(px(8.0))
-        .bg(well_bg)
+        .bg(palette.well())
         .border_1()
         .border_color(palette.hairline)
         .child(editor_row(
             "Scope",
             segmented_bar(palette)
-                .child(segment_pill(
-                    format!("pinned-scope-global-{idx}"),
-                    "Global",
-                    None,
-                    app.scope == PinnedAppScope::Global,
-                    SegmentSize::Regular,
+                .children(choice_pills(
+                    scopes,
+                    &app.scope,
                     palette,
-                    cx.listener(move |this, _, _, cx| {
-                        this.update_pinned_app_patch(
-                            id_global.clone(),
-                            PinnedAppPatch {
-                                scope: Some(PinnedAppScope::Global),
-                                project_id: Some(None),
-                                ..Default::default()
-                            },
-                            cx,
-                        );
-                    }),
+                    cx,
+                    move |this, scope, _, cx| {
+                        let project = (scope == PinnedAppScope::Project)
+                            .then(|| target_project.clone())
+                            .flatten();
+                        let patch = PinnedAppPatch {
+                            scope: Some(scope),
+                            project_id: Some(project),
+                            ..Default::default()
+                        };
+                        this.update_pinned_app_patch(id_scope.clone(), patch, cx);
+                    },
                 ))
-                .when_some(target_project, |bar, pid| {
-                    bar.child(segment_pill(
-                        format!("pinned-scope-project-{idx}"),
-                        "Project",
-                        None,
-                        app.scope == PinnedAppScope::Project,
-                        SegmentSize::Regular,
-                        palette,
-                        cx.listener(move |this, _, _, cx| {
-                            this.update_pinned_app_patch(
-                                id_project.clone(),
-                                PinnedAppPatch {
-                                    scope: Some(PinnedAppScope::Project),
-                                    project_id: Some(Some(pid.clone())),
-                                    ..Default::default()
-                                },
-                                cx,
-                            );
-                        }),
-                    ))
-                })
                 .into_any_element(),
         ))
         .child(editor_row(
             "Agent Access",
             segmented_bar(palette)
-                .children(
+                .children(choice_pills(
                     [
-                        (PinnedAppAccess::Off, "Agent off", "off"),
-                        (PinnedAppAccess::ReadOnly, "Read-only", "ro"),
-                        (PinnedAppAccess::Interactive, "Interactive", "rw"),
+                        ("off", "Agent off", PinnedAppAccess::Off),
+                        ("ro", "Read-only", PinnedAppAccess::ReadOnly),
+                        ("rw", "Interactive", PinnedAppAccess::Interactive),
                     ]
-                    .into_iter()
-                    .map(|(access, label, tag)| {
-                        let aid = app.id.clone();
-                        segment_pill(
-                            format!("pinned-access-{tag}-{idx}"),
-                            label,
-                            None,
-                            app.agent_access == access,
-                            SegmentSize::Regular,
-                            palette,
-                            cx.listener(move |this, _, _, cx| {
-                                this.update_pinned_app_patch(
-                                    aid.clone(),
-                                    PinnedAppPatch {
-                                        agent_access: Some(access),
-                                        ..Default::default()
-                                    },
-                                    cx,
-                                );
-                            }),
-                        )
+                    .map(|(tag, label, access)| {
+                        (format!("pinned-access-{tag}-{idx}"), label, access)
                     }),
-                )
+                    &app.agent_access,
+                    palette,
+                    cx,
+                    move |this, access, _, cx| {
+                        let patch = PinnedAppPatch {
+                            agent_access: Some(access),
+                            ..Default::default()
+                        };
+                        this.update_pinned_app_patch(id_access.clone(), patch, cx);
+                    },
+                ))
                 .into_any_element(),
         ))
         .child(editor_row(
@@ -263,46 +230,53 @@ impl SettingsView {
         patch: PinnedAppPatch,
         cx: &mut Context<Self>,
     ) {
-        let (runtime, project_id) = {
-            let s = self.state.read(cx);
-            (
-                s.runtime.clone(),
-                s.active_project.as_ref().map(|p| p.id.clone()),
-            )
-        };
-        self.pinned_apps_loading = true;
-        cx.notify();
+        self.change_pinned_apps(
+            move |runtime, project_id| {
+                let path = runtime.profile_dir().join(PINNED_APPS_FILE_NAME);
+                let store = PinnedAppStore::open(&path)?;
+                store.update(&app_id, patch)?;
+                runtime.emit(BackendEvent::PinnedAppsChanged);
+                let (_, apps) = store.list_for_project(project_id)?;
+                Ok::<_, PinnedAppError>(apps)
+            },
+            ("Updated pinned web app.", "Failed to update pinned app"),
+            cx,
+        );
+    }
 
-        self.pinned_apps_task = Some(cx.spawn(async move |this, cx| {
-            let result = cx
-                .background_executor()
-                .spawn(async move {
-                    let path = runtime.profile_dir().join(PINNED_APPS_FILE_NAME);
-                    let store = PinnedAppStore::open(&path).map_err(|e| e.to_string())?;
-                    store.update(&app_id, patch).map_err(|e| e.to_string())?;
-                    runtime.emit(BackendEvent::PinnedAppsChanged);
-                    store
-                        .list_for_project(project_id.as_deref())
-                        .map(|(_, apps)| apps)
-                        .map_err(|e| e.to_string())
-                })
-                .await;
-            let _ = this.update(cx, |this, cx| {
+    pub(super) fn delete_pinned_app(&mut self, app_id: String, cx: &mut Context<Self>) {
+        self.confirm_delete_pinned = None;
+        self.change_pinned_apps(
+            move |runtime, project_id| runtime.delete_pinned_app(&app_id, project_id),
+            ("Removed pinned web app.", "Failed to delete pinned app"),
+            cx,
+        );
+    }
+
+    fn change_pinned_apps<E: std::fmt::Display + Send + 'static>(
+        &mut self,
+        change: impl FnOnce(&BackendRuntime, Option<&str>) -> Result<Vec<PinnedAppRecord>, E>
+        + Send
+        + 'static,
+        (done, failed): (&'static str, &'static str),
+        cx: &mut Context<Self>,
+    ) {
+        let project_id = self.active_project_id(cx);
+        self.pinned_apps_loading = true;
+        self.pinned_apps_task = self.in_background(
+            cx,
+            move |runtime| change(&runtime, project_id.as_deref()),
+            move |this, apps, cx| {
                 this.pinned_apps_loaded = true;
                 this.pinned_apps_loading = false;
-                this.pinned_apps_task = None;
-                match result {
+                match apps {
                     Ok(apps) => {
                         this.pinned_apps = apps;
-                        toast(&this.state, "Updated pinned web app.", false, cx);
+                        toast(&this.state, done, false, cx);
                     }
-                    Err(err) => {
-                        let msg = format!("Failed to update pinned app: {err}");
-                        toast(&this.state, msg, true, cx);
-                    }
+                    Err(err) => toast(&this.state, format!("{failed}: {err}"), true, cx),
                 }
-                cx.notify();
-            });
-        }));
+            },
+        );
     }
 }

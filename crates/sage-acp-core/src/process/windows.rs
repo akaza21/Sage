@@ -1,7 +1,6 @@
 pub(super) mod artifact;
 mod authority;
 mod batch;
-mod clock;
 #[cfg(test)]
 mod descendant_settlement_tests;
 mod encoding;
@@ -28,8 +27,6 @@ pub use self::authority::{RunningTree, TreeControl};
 #[cfg(feature = "test-support")]
 pub use self::batch::batch_launch_plan_for_test;
 use self::batch::parse_npm_codex_launcher;
-pub use self::clock::monotonic_tick;
-use self::clock::performance_clock;
 use self::encoding::{cmd_batch_launcher_command_line, cmd_working_directory};
 pub use self::encoding::{command_line, environment_block, wide_z};
 pub use self::io::{StdinEndpoint, StdoutEndpoint};
@@ -43,7 +40,6 @@ pub use self::preview_recovery_tests::retained_preview_recovery_with_retry_fault
 pub use self::recovery::LaunchRecovery;
 use self::recovery::{classify_started_failure, fail_pre_spawn};
 use super::capacity::TreeCapacityLease;
-use super::identity::SpawnTimingReceipt;
 use super::platform::LaunchFailure;
 use super::supervisor::{EntryPointKind, LaunchSpec, RequiredContainment};
 use sage_process::{error::LaunchError, handle::NativeHandle, job::JobBoundary};
@@ -119,7 +115,6 @@ pub(super) fn launch(
     // Ensure the exact discovered launcher has not drifted after parsing it and
     // before node receives the derived Codex script path.
     pre_spawn!(artifact.revalidate(spec, "pre-spawn .cmd"));
-    let (frequency_hz, spawn_started_tick) = pre_spawn!(performance_clock());
     let suspended = match suspended::SuspendedLaunch::create(
         &application,
         &mut command_line,
@@ -137,49 +132,17 @@ pub(super) fn launch(
         }) => {
             drop(stdio);
             lease.activate();
-            let recovery = LaunchRecovery::child_created(
-                Some(process),
-                None,
-                job,
-                artifact,
-                lease,
-                None,
-                spec,
-            );
+            let recovery =
+                LaunchRecovery::child_created(Some(process), None, job, artifact, lease, spec);
             return Err(classify_started_failure(error, recovery));
         }
     };
-    let process_ready_tick = monotonic_tick();
     lease.activate();
     let (process, thread, stdio) = suspended.into_parts();
-    let spawn_timing = match process_ready_tick
-        .and_then(|ready| SpawnTimingReceipt::new(frequency_hz, spawn_started_tick, ready))
-    {
-        Ok(receipt) => receipt,
-        Err(error) => {
-            let recovery = LaunchRecovery::child_created(
-                Some(process),
-                Some(thread),
-                job,
-                artifact,
-                lease,
-                None,
-                spec,
-            );
-            return Err(classify_started_failure(error, recovery));
-        }
-    };
     let (parent_stdin, parent_stdout, parent_stderr) = stdio.into_parent();
 
-    let mut recovery = LaunchRecovery::child_created(
-        Some(process),
-        Some(thread),
-        job,
-        artifact,
-        lease,
-        Some(spawn_timing),
-        spec,
-    );
+    let mut recovery =
+        LaunchRecovery::child_created(Some(process), Some(thread), job, artifact, lease, spec);
     if let Err(error) = recovery.assign_job() {
         return Err(classify_started_failure(error, recovery));
     }
