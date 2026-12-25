@@ -2,7 +2,7 @@ use serde_json::Value;
 
 use sage_acp_core::{
     AdapterBatch, AdapterEvent as SharedEvent, AdapterIdentity, AdapterRuntimeError,
-    ResourceMapper as SharedResourceMapper, normalized_text,
+    OrAdapterError, ResourceMapper as SharedResourceMapper, normalized_text,
 };
 use sage_acp_protocol::{
     contract::RequiredText,
@@ -118,7 +118,7 @@ impl StandardAcpRuntime {
         &self,
         deferred: DeferredPrompt,
     ) -> Result<SharedEvent, AdapterRuntimeError> {
-        let active = self.active.as_ref().ok_or(AdapterRuntimeError::Frame)?;
+        let active = self.active.as_ref().or_frame()?;
         let turn_id = self.turn_external_id("deferred", deferred.request_id)?;
         Ok(SharedEvent::Turn {
             id: identity(
@@ -162,7 +162,7 @@ impl StandardAcpRuntime {
         value: Value,
         id: u64,
     ) -> Result<AdapterBatch, AdapterRuntimeError> {
-        let active = self.active.as_ref().ok_or(AdapterRuntimeError::Frame)?;
+        let active = self.active.as_ref().or_frame()?;
         if active.turn.as_ref().map(|turn| turn.request_id) != Some(id) {
             return Err(AdapterRuntimeError::Frame);
         }
@@ -183,7 +183,7 @@ impl StandardAcpRuntime {
     }
 
     fn finish_prompt_result(&mut self, value: Value) -> Result<AdapterBatch, AdapterRuntimeError> {
-        let active = self.active.as_mut().ok_or(AdapterRuntimeError::Frame)?;
+        let active = self.active.as_mut().or_frame()?;
         let mut drained = active.coalescer.drain();
         let events = active
             .translator
@@ -280,7 +280,7 @@ impl StandardAcpRuntime {
                     provider_id: report.provider_id,
                 }),
                 StandardEvent::Session(session_event) => {
-                    let active = self.active.as_ref().ok_or(AdapterRuntimeError::Frame)?;
+                    let active = self.active.as_ref().or_frame()?;
                     out.push(SharedEvent::Session {
                         id: self.session_identity(active.external_id.clone()),
                         event: session_event,
@@ -331,8 +331,8 @@ impl StandardAcpRuntime {
     }
 
     pub(super) fn turn_identity(&self) -> Result<AdapterIdentity, AdapterRuntimeError> {
-        let active = self.active.as_ref().ok_or(AdapterRuntimeError::Frame)?;
-        let turn = active.turn.as_ref().ok_or(AdapterRuntimeError::Frame)?;
+        let active = self.active.as_ref().or_frame()?;
+        let turn = active.turn.as_ref().or_frame()?;
         Ok(identity(
             self.binding_digest,
             self.runtime_epoch,
@@ -412,12 +412,11 @@ fn turn_state(terminal: PromptTerminal) -> TurnState {
 
 fn unsupported(label: &str, method: &str) -> Result<NormalizedPayload, AdapterRuntimeError> {
     Ok(NormalizedPayload::Unsupported {
-        external_kind: normalized_text("externalKind", method)
-            .map_err(|_| AdapterRuntimeError::Frame)?,
+        external_kind: normalized_text("externalKind", method).or_frame()?,
         summary: normalized_text(
             "unsupportedSummary",
             &format!("{label} ACP message is outside the mapped standard ACP surface"),
         )
-        .map_err(|_| AdapterRuntimeError::Frame)?,
+        .or_frame()?,
     })
 }

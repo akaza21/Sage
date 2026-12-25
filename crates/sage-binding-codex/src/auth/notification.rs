@@ -1,7 +1,7 @@
 use serde_json::{Map, Value};
 
 use super::{AUTH_ERROR_BYTES, CodexAuthError, CodexAuthProtocol, NativeLoginId};
-use sage_acp_core::Frame;
+use sage_acp_core::{Frame, MessageFields};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum CodexAuthNotification {
@@ -38,11 +38,8 @@ impl CodexAuthProtocol {
         {
             return Err(CodexAuthError::Protocol);
         }
-        let params = object
-            .get("params")
-            .and_then(Value::as_object)
-            .ok_or(CodexAuthError::Protocol)?;
-        match object.get("method").and_then(Value::as_str) {
+        let params = object.object("params").ok_or(CodexAuthError::Protocol)?;
+        match object.text("method") {
             Some("account/login/completed") => parse_completed(params),
             Some("account/updated") => parse_updated(params),
             _ => Err(CodexAuthError::Protocol),
@@ -64,16 +61,12 @@ fn parse_completed(params: &Map<String, Value>) -> Result<CodexAuthNotification,
         Some(Value::String(id)) => Some(NativeLoginId::parse(id)?),
         _ => return Err(CodexAuthError::Protocol),
     };
-    let success = params
-        .get("success")
-        .and_then(Value::as_bool)
-        .ok_or(CodexAuthError::Protocol)?;
+    let success = params.flag("success").ok_or(CodexAuthError::Protocol)?;
     let error_valid = if success {
         matches!(params.get("error"), Some(Value::Null))
     } else {
         params
-            .get("error")
-            .and_then(Value::as_str)
+            .text("error")
             .is_some_and(|error| error.len() <= AUTH_ERROR_BYTES && !error.contains('\0'))
     };
     if !error_valid {
@@ -94,8 +87,7 @@ fn parse_updated(params: &Map<String, Value>) -> Result<CodexAuthNotification, C
     };
     let plan_valid = matches!(params.get("planType"), Some(Value::Null))
         || params
-            .get("planType")
-            .and_then(Value::as_str)
+            .text("planType")
             .is_some_and(|plan| plan.len() <= 512 && !plan.contains('\0'));
     if !plan_valid || (mode.is_none() && !matches!(params.get("planType"), Some(Value::Null))) {
         return Err(CodexAuthError::Protocol);

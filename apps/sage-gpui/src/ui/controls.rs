@@ -88,11 +88,8 @@ pub fn check_mark(on: bool, palette: SagePalette) -> Div {
         .border_1()
         .border_color(tone)
         .when(on, |mark| {
-            mark.bg(palette.accent).child(
-                Icon::new(IconName::Check)
-                    .size(px(12.0))
-                    .text_color(palette.text_inverse),
-            )
+            mark.bg(palette.accent)
+                .child(tinted_icon(IconName::Check, 12.0, palette.text_inverse))
         })
 }
 
@@ -205,28 +202,29 @@ pub fn action_button(
                 .hover(move |s| s.bg(palette.fill_soft))
                 .on_click(on_click)
         })
-        .child(Icon::new(icon).size(px(13.0)).text_color(if disabled {
-            palette.text_disabled
-        } else {
-            palette.text_secondary
-        }))
+        .child(tinted_icon(
+            icon,
+            13.0,
+            if disabled {
+                palette.text_disabled
+            } else {
+                palette.text_secondary
+            },
+        ))
         .child(label)
         .read_as_disabled(disabled)
 }
 
 /// Compact rounded status chip.
-pub fn status_badge(label: impl Into<SharedString>, bg: Hsla, fg: Hsla) -> Div {
-    div()
+pub fn status_badge(label: impl IntoElement, bg: Hsla, fg: Hsla) -> Div {
+    words(11.0, fg, label)
         .px(px(7.0))
         .py(px(2.0))
         .rounded_full()
         .bg(bg)
-        .text_size(px(11.0))
         .font_medium()
-        .text_color(fg)
         .whitespace_nowrap()
         .flex_shrink_0()
-        .child(label.into())
 }
 
 /// Unstyled `26px` inline pill row (icon + text) for row-level actions and states.
@@ -241,6 +239,23 @@ pub fn inline_pill() -> Div {
         .text_size(px(12.0))
 }
 
+/// Added and removed lines, such as `+12 −3`.
+pub fn change_counts<N: std::fmt::Display>(added: N, removed: N, palette: &SagePalette) -> Div {
+    let count = |text: String, color| div().text_color(color).child(text);
+    h_flex()
+        .gap(px(6.0))
+        .text_size(px(12.0))
+        .child(count(format!("+{added}"), palette.success))
+        .child(count(format!("−{removed}"), palette.danger))
+}
+
+pub fn words(size: f32, color: impl Into<Hsla>, text: impl IntoElement) -> Div {
+    div()
+        .text_size(px(size))
+        .text_color(color.into())
+        .child(text)
+}
+
 /// `1px` full-width hairline.
 pub fn divider(palette: SagePalette) -> Div {
     div().h(px(1.0)).w_full().bg(palette.hairline)
@@ -253,20 +268,11 @@ pub fn section_header(title: &'static str, subtitle: &'static str, palette: Sage
         .gap(px(5.0))
         .pb(px(4.0))
         .child(
-            div()
-                .text_size(px(22.0))
+            words(22.0, palette.text_primary, title)
                 .line_height(px(28.0))
-                .font_semibold()
-                .text_color(palette.text_primary)
-                .child(title),
+                .font_semibold(),
         )
-        .child(
-            div()
-                .text_size(px(13.0))
-                .line_height(px(19.0))
-                .text_color(palette.text_muted)
-                .child(subtitle),
-        )
+        .child(words(13.0, palette.text_muted, subtitle).line_height(px(19.0)))
 }
 
 /// Leaves out the second click of a double click, which may land on a button that moved there.
@@ -290,7 +296,7 @@ pub fn confirm_buttons(
     on_cancel: impl Fn(&mut Window, &mut App) + 'static,
     on_confirm: impl Fn(&mut Window, &mut App) + 'static,
 ) -> Div {
-    let (cancel, ok) = (format!("{id}-cancel"), format!("{id}-ok"));
+    let ok = format!("{id}-ok");
     let ok_selector = ok.clone();
     h_flex()
         .justify_end()
@@ -298,12 +304,15 @@ pub fn confirm_buttons(
         .flex_shrink_0()
         .gap(px(6.0))
         .child(
-            Button::new(SharedString::from(cancel))
-                .ghost()
-                .xsmall()
+            text_button(id.to_owned(), "Cancel", &palette)
+                .h(px(20.0))
+                .px(px(4.0))
+                .rounded(px(4.0))
+                .text_size(px(12.0))
+                .font_normal()
                 .bg(palette.fill_soft)
                 .when_some(focus, |cancel, focus| cancel.track_focus(focus))
-                .label("Cancel")
+                .keyboard_stop(&palette)
                 .on_click(first_click(move |_, window, cx| {
                     cx.stop_propagation();
                     on_cancel(window, cx);
@@ -327,13 +336,13 @@ pub fn confirm_buttons(
 }
 
 pub fn text_button(
-    id: &'static str,
+    id: impl Into<SharedString>,
     text: impl Into<SharedString>,
     palette: &SagePalette,
 ) -> Stateful<Div> {
     let (hover, text) = (palette.row_selected, text.into());
     h_flex()
-        .id(id)
+        .id(id.into())
         .flex_shrink_0()
         .h(px(24.0))
         .px(px(8.0))
@@ -348,14 +357,16 @@ pub fn text_button(
 }
 
 pub fn outlined_button(
-    id: &'static str,
-    label: &'static str,
+    id: impl Into<SharedString>,
+    label: impl Into<SharedString>,
     palette: &SagePalette,
 ) -> Stateful<Div> {
-    let (hover, focus) = (palette.fill_soft, palette.accent);
+    let hover = palette.fill_soft;
+    let (id, label) = (id.into(), label.into());
+    let selector = id.to_string();
     h_flex()
         .id(id)
-        .debug_selector(move || id.to_owned())
+        .debug_selector(move || selector)
         .flex_shrink_0()
         .h(px(32.0))
         .px(px(13.0))
@@ -366,12 +377,22 @@ pub fn outlined_button(
         .bg(palette.row_selected)
         .cursor_pointer()
         .hover(move |button| button.bg(hover))
-        .tab_index(0)
-        .focus_visible(move |button| button.border_color(focus))
-        .role(Role::Button)
-        .aria_label(label)
+        .button_stop(label.clone(), palette)
         .text_size(px(13.0))
         .font_medium()
         .text_color(palette.text_primary)
         .child(label)
+}
+
+pub fn tinted_icon(icon: impl Into<Icon>, size: f32, color: impl Into<Hsla>) -> Icon {
+    icon.into().size(px(size)).text_color(color.into())
+}
+
+/// The arrow of something that folds: down while open, right while closed.
+pub fn fold_icon(open: bool) -> Icon {
+    Icon::new(if open {
+        IconName::ChevronDown
+    } else {
+        IconName::ChevronRight
+    })
 }

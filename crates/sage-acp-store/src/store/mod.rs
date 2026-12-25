@@ -30,10 +30,10 @@ pub(crate) mod legacy_welcome;
 pub(crate) mod mutations;
 pub(crate) mod native_import;
 pub(crate) mod open_requests;
+pub(crate) mod owner;
 pub(crate) mod paging;
 pub(crate) mod permission_item;
 pub(crate) mod projection_decode;
-pub(crate) mod projection_delta;
 pub(crate) mod prompt_images;
 pub(crate) mod prompt_metadata;
 pub(crate) mod queries;
@@ -70,15 +70,14 @@ mod usage;
 pub(crate) mod workspace_queries;
 pub(crate) mod workspace_settle;
 
-use serde::{Deserialize, Serialize};
-
 use sage_acp_core::Prompt;
 use sage_acp_protocol::{
     contract::{
-        ClientIntentId, EntityRevision, ProjectGeneration, ProjectionRevision, RuntimeEpoch,
-        SageAgentSessionId, SageChatId, SageItemId, SageProjectId, SageServerRequestId, SageTurnId,
+        ClientIntentId, EntityRevision, ProjectGeneration, ProjectionRevision, SageItemId,
+        SageServerRequestId, SageTurnId,
     },
     lifecycle::{DeliveryState, ServerRequestState, TurnState, TurnTerminalOutcome},
+    scheduler::RuntimeOwner,
 };
 
 pub(crate) use activation_outcome::fail_activation;
@@ -103,7 +102,6 @@ pub(crate) use commands::prepare_turn;
 pub(crate) use commands::{lookup_active_turn, lookup_prepared_turn};
 #[cfg(test)]
 pub(crate) use facts::hex_digest;
-pub(crate) use facts::next_projection_revision;
 
 pub fn load_chat_page(
     connection: &rusqlite::Connection,
@@ -121,7 +119,6 @@ pub(crate) use requests::receive_permission_request;
 pub(crate) use residency::ParkSessionCommand;
 #[cfg(test)]
 pub(crate) use residency::park_session_after_zero_process_in as park_session_after_zero_process;
-pub(crate) use send::parse_turn_state;
 #[cfg(test)]
 pub(crate) use send::{begin_send, record_send_observation};
 pub(crate) use session_close::{
@@ -132,6 +129,7 @@ pub(crate) use sessions::{
     ActivateSessionCommand, CloseSessionCommand, StartSessionCommand, activate_session,
     start_session,
 };
+pub(crate) use state::StoredName;
 pub(crate) use store_error::StoreError;
 pub(crate) use terminal::apply_turn_terminal;
 pub(crate) use terminal_reason::recordable as recordable_terminal_reason;
@@ -142,11 +140,8 @@ pub(crate) use {activity_ingress::apply_activity_ingress, item_ingress::apply_it
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PrepareTurnCommand {
-    pub project_id: SageProjectId,
+    pub owner: RuntimeOwner,
     pub project_generation: ProjectGeneration,
-    pub chat_id: SageChatId,
-    pub session_id: SageAgentSessionId,
-    pub runtime_epoch: RuntimeEpoch,
     pub expected_projection_revision: ProjectionRevision,
     pub client_intent_id: ClientIntentId,
     pub prompt: Prompt,
@@ -155,10 +150,7 @@ pub struct PrepareTurnCommand {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RecoverRuntimeCommand {
-    pub project_id: SageProjectId,
-    pub chat_id: SageChatId,
-    pub session_id: SageAgentSessionId,
-    pub runtime_epoch: RuntimeEpoch,
+    pub owner: RuntimeOwner,
     pub terminal_reason: TurnTerminalOutcome,
     pub now_millis: i64,
 }
@@ -189,10 +181,7 @@ pub enum SendObservation {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TurnMutationCommand {
-    pub project_id: SageProjectId,
-    pub chat_id: SageChatId,
-    pub session_id: SageAgentSessionId,
-    pub runtime_epoch: RuntimeEpoch,
+    pub owner: RuntimeOwner,
     pub turn_id: SageTurnId,
     pub expected_revision: EntityRevision,
     pub now_millis: i64,
@@ -215,11 +204,8 @@ pub struct TurnMutation {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RequestStateCommand {
-    pub project_id: SageProjectId,
-    pub chat_id: SageChatId,
-    pub session_id: SageAgentSessionId,
+    pub owner: RuntimeOwner,
     pub turn_id: SageTurnId,
-    pub runtime_epoch: RuntimeEpoch,
     pub request_id: SageServerRequestId,
     pub state: ServerRequestState,
     /// The non-secret answers kept with an answered question request.
@@ -234,14 +220,6 @@ pub struct EntityMutation {
     pub revision: EntityRevision,
     pub projection_revision: ProjectionRevision,
     pub disposition: MutationDisposition,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub(crate) struct FactPayload {
-    pub kind: String,
-    pub entity_id: String,
-    pub state: String,
 }
 
 /// A journal sink must commit the entire slice in one database transaction.
@@ -364,21 +342,16 @@ fn validate_batch_shape(batch: &[StoreMutation]) -> Result<(), StoreError> {
 }
 
 fn mutation_shape(mutation: &StoreMutation) -> (&str, &str, bool) {
-    match mutation {
-        StoreMutation::LookupTurn(command) => {
-            (command.project_id.as_str(), command.chat_id.as_str(), true)
-        }
-        StoreMutation::LookupActiveTurn(command) => {
-            (command.project_id.as_str(), command.chat_id.as_str(), true)
-        }
-        StoreMutation::PrepareTurn(command) => {
-            (command.project_id.as_str(), command.chat_id.as_str(), false)
-        }
+    let (owner, lookup) = match mutation {
+        StoreMutation::LookupTurn(command) => (&command.owner, true),
+        StoreMutation::LookupActiveTurn(command) => (&command.owner, true),
+        StoreMutation::PrepareTurn(command) => (&command.owner, false),
         StoreMutation::BeginSend(command) | StoreMutation::ObserveSend { command, .. } => {
-            (command.project_id.as_str(), command.chat_id.as_str(), false)
+            (&command.owner, false)
         }
         _ => unreachable!("standalone mutations are rejected before legacy shape inspection"),
-    }
+    };
+    (owner.project_id.as_str(), owner.chat_id.as_str(), lookup)
 }
 
 #[cfg(test)]

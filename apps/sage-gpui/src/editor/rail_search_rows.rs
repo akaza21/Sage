@@ -5,15 +5,16 @@ use gpui::{
     SharedString, Stateful, StrikethroughStyle, StyledText, div, prelude::*, px, transparent_black,
 };
 use gpui_component::button::Button;
-use gpui_component::{Disableable as _, Icon, IconName, Sizable as _, h_flex};
+use gpui_component::{Disableable as _, IconName, Sizable as _, h_flex};
 use gpui_kit_assets::IconName as AssetIcon;
 
 use crate::file_icons::render_file_icon;
 use crate::theme::SagePalette;
-use crate::ui::{Labeled as _, ghost_icon_button};
+use crate::ui::{Labeled as _, fold_icon, ghost_icon_button, words};
 
 use super::rail::{EditorRail, EditorRailEvent, active_tab_resource};
 use super::rail_git_rows::INDENT_PER_FOLDER;
+use super::rail_rows::{count_pill, row_icon};
 use super::rail_search::SearchState;
 use super::rail_search_model::SearchJumpTarget;
 use super::rail_search_results::{FoundMatch, ResultScope, SearchFileGroup, SearchRow, position};
@@ -93,22 +94,13 @@ impl SearchState {
         cx: &mut Cx,
     ) -> Stateful<Div> {
         let collapsed = self.results.is_collapsed(parent.key);
-        let chevron = if collapsed {
-            IconName::ChevronRight
-        } else {
-            IconName::ChevronDown
-        };
         let icon = if matches!(parent.scope, ResultScope::Folder(_)) {
             let folder = if collapsed {
                 IconName::Folder
             } else {
                 IconName::FolderOpen
             };
-            Icon::new(folder)
-                .size(px(14.0))
-                .flex_shrink_0()
-                .text_color(palette.text_secondary)
-                .into_any_element()
+            row_icon(folder, palette).into_any_element()
         } else {
             render_file_icon(parent.path, 14.0, &palette).into_any_element()
         };
@@ -125,41 +117,21 @@ impl SearchState {
                 rail.search.results.toggle_collapsed(key.clone());
                 cx.notify();
             }))
-            .child(
-                Icon::new(chevron)
-                    .size(px(14.0))
-                    .flex_shrink_0()
-                    .text_color(palette.text_secondary),
-            )
+            .child(row_icon(fold_icon(!collapsed), palette))
             .child(icon)
             .map(|row| {
                 if parent.dir_path.is_empty() {
                     return row.child(name.flex_1().min_w_0());
                 }
-                let dir_path = div()
+                let dir_path = words(12.0, palette.text_muted, parent.dir_path.to_owned())
                     .flex_1()
                     .min_w_0()
-                    .truncate()
-                    .text_size(px(12.0))
-                    .text_color(palette.text_muted)
-                    .child(parent.dir_path.to_owned());
+                    .truncate();
                 row.child(name.flex_shrink_0().max_w(px(180.0)))
                     .child(dir_path)
             })
             .children(self.row_actions(&parent.scope, parent.replace_label, cx))
-            .child(
-                div()
-                    .flex_shrink_0()
-                    .min_w(px(18.0))
-                    .h(px(18.0))
-                    .px(px(5.0))
-                    .rounded(px(9.0))
-                    .bg(palette.row_selected)
-                    .text_center()
-                    .text_size(px(10.0))
-                    .line_height(px(18.0))
-                    .child(parent.match_count.to_string()),
-            )
+            .child(count_pill(parent.match_count.to_string(), palette))
     }
 
     fn render_match_row(

@@ -4,10 +4,10 @@
 use std::collections::HashMap;
 
 use gpui::{
-    AnyElement, Entity, InteractiveElement, IntoElement, ParentElement, SharedString,
+    AnyElement, Div, Entity, Hsla, InteractiveElement, IntoElement, ParentElement, SharedString,
     StatefulInteractiveElement, Styled, div, px,
 };
-use gpui_component::{Icon, IconName, h_flex};
+use gpui_component::{Icon, h_flex};
 use gpui_kit_assets::IconName as AssetIcon;
 use sage_acp_protocol::lifecycle::{ServerRequestState, ToolState};
 use sage_acp_store::{ItemContent, ItemProjection, ToolPresentation};
@@ -15,9 +15,11 @@ use sage_workbench_store::{ToolTurnDisplay, TranscriptDisplayPrefs};
 
 use super::ChatPane;
 use super::format::{ToolFamily, ToolRunGroup, format_work_duration, is_mcp_tool_label};
+use super::shimmer::render_shimmer_text;
 use super::tool_wording::tool_preview_line;
 use crate::state::WorkbenchState;
 use crate::theme::SagePalette;
+use crate::ui::fold_icon;
 
 /// Resolves whether a collapsible transcript element is currently open given optional
 /// per-element user click overrides and the preference-derived default.
@@ -98,6 +100,52 @@ pub(super) struct ToolRowEnv<'a> {
 impl ToolRowEnv<'_> {
     pub(super) fn toggle_key(&self) -> String {
         format!("{}-sh-{}", self.slot_tag, self.item_id)
+    }
+
+    pub(super) fn is_live(&self) -> bool {
+        is_tool_live(self.tool_state)
+    }
+
+    pub(super) fn has_failed(&self) -> bool {
+        self.tool_state == Some(ToolState::Failed)
+    }
+
+    pub(super) fn state_color(&self, done: Hsla, otherwise: Hsla) -> Hsla {
+        match self.tool_state {
+            Some(ToolState::Failed) => self.palette.danger.opacity(0.75),
+            Some(ToolState::InProgress | ToolState::Pending) => self.palette.accent,
+            Some(ToolState::WaitingForApproval) => self.palette.warning,
+            Some(ToolState::Completed) => done,
+            _ => otherwise,
+        }
+    }
+
+    /// The color of an icon that does not stand out while the tool waits for approval.
+    pub(super) fn quiet_color(&self, done: Hsla) -> Hsla {
+        let muted = self.palette.text_muted;
+        match self.tool_state {
+            Some(ToolState::WaitingForApproval) => muted,
+            _ => self.state_color(done, muted),
+        }
+    }
+
+    pub(super) fn text_color(&self) -> Hsla {
+        if self.is_live() {
+            self.palette.text_muted
+        } else {
+            self.palette.text_secondary
+        }
+    }
+
+    /// `text` in `color`, with light moving over it while the tool runs.
+    pub(super) fn moving_text(&self, text: &str, color: Hsla) -> Div {
+        div().text_color(color).child(render_shimmer_text(
+            text,
+            self.is_live(),
+            self.shimmer_phase,
+            color,
+            self.palette,
+        ))
     }
 }
 
@@ -374,15 +422,7 @@ pub(super) fn render_collapsed_turn_header(
                 .text_color(text_color)
                 .child(label),
         )
-        .child(
-            Icon::new(if open {
-                IconName::ChevronDown
-            } else {
-                IconName::ChevronRight
-            })
-            .size(px(11.0))
-            .text_color(palette.text_dim),
-        )
+        .child(fold_icon(open).size(px(11.0)).text_color(palette.text_dim))
         .into_any_element()
 }
 

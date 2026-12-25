@@ -51,14 +51,7 @@ pub fn settle_terminal(transaction: &Transaction<'_>, session: &str) -> Result<(
     let mut statement = transaction.prepare("SELECT w.client_intent_id,w.root_path,w.terminal_json,w.ambiguous,w.payload_bytes,w.root_id FROM acp_turn_workspace_changes w JOIN turns t ON t.session_id=w.session_id AND t.client_intent_id=w.client_intent_id WHERE w.session_id=?1 AND w.result_json IS NULL AND t.terminal_at IS NOT NULL LIMIT 65")?;
     let rows = statement
         .query_map([session], |row| {
-            Ok((
-                row.get::<_, String>(0)?,
-                row.get::<_, String>(1)?,
-                row.get::<_, Option<String>>(2)?,
-                row.get::<_, bool>(3)?,
-                row.get::<_, i64>(4)?,
-                row.get::<_, String>(5)?,
-            ))
+            <(String, String, Option<String>, bool, i64, String)>::try_from(row)
         })?
         .collect::<Result<Vec<_>, _>>()?;
     if rows.len() > MAX_ACTIVE_BASELINES as usize {

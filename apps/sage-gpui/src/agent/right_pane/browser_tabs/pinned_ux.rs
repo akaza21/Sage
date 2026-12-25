@@ -3,12 +3,13 @@
 
 use std::time::{Duration, Instant};
 
-use gpui::{App, Context, Entity, Task, Window};
+use gpui::{App, AppContext as _, Context, Entity, Task, Window};
 
 use crate::browser::snapshot_cache::{
     CachedSnapshotFrame, SnapshotKey, decode_snapshot_record, lookup_shared_snapshot,
 };
 use crate::browser::{BrowserPane, BrowserTabState, normalize_pin_url};
+use crate::editor::image_tab::drop_render_image;
 use crate::state::{BrowserTabMeta, HoveredRailPinnedApp};
 
 use super::super::AgentRightPane;
@@ -33,7 +34,7 @@ pub(in crate::agent::right_pane) struct RailHoverPrewarmState {
 impl RailHoverPrewarmState {
     pub(in crate::agent::right_pane) fn drop_predecoded(&mut self, cx: &mut App) {
         if let Some(old) = self.predecoded.take() {
-            crate::editor::image_tab::drop_render_image(old.frame.image, cx);
+            drop_render_image(old.frame.image, cx);
         }
     }
 }
@@ -47,23 +48,16 @@ impl AgentRightPane {
         cx: &mut Context<Self>,
     ) {
         if let Some(app_id) = matched_app_id {
-            if self
-                .rail_hover_prewarm
-                .predecoded
-                .as_ref()
-                .is_some_and(|p| p.app_id == app_id)
-            {
+            let decoded = self.rail_hover_prewarm.predecoded.as_ref();
+            if decoded.is_some_and(|decoded| decoded.app_id == app_id) {
                 self.rail_hover_prewarm.drop_predecoded(cx);
             }
             BrowserPane::unpin_app_by_id_for_state(self.state.clone(), app_id, cx);
             cx.notify();
             return;
         }
-        let title = self
-            .state
-            .read(cx)
-            .browser_tab_meta(id)
-            .and_then(|m| m.title.clone());
+        let meta = self.state.read(cx).browser_tab_meta(id);
+        let title = meta.and_then(|meta| meta.title.clone());
         let browser = self.browsers.get(&id).map(Entity::downgrade);
         BrowserPane::toggle_pin_url_for_state(
             self.state.clone(),
@@ -82,19 +76,14 @@ impl AgentRightPane {
         dark_mode: bool,
         cx: &mut Context<Self>,
     ) -> Option<CachedSnapshotFrame> {
-        let want = app_id?;
-        if self
-            .rail_hover_prewarm
-            .predecoded
-            .as_ref()
-            .is_some_and(|p| p.app_id == want)
-        {
-            let entry = self.rail_hover_prewarm.predecoded.take()?;
-            if entry.frame.dark_mode == dark_mode {
-                return Some(entry.frame);
-            }
-            crate::editor::image_tab::drop_render_image(entry.frame.image, cx);
+        let decoded = &mut self.rail_hover_prewarm.predecoded;
+        let frame = decoded
+            .take_if(|decoded| Some(&*decoded.app_id) == app_id)?
+            .frame;
+        if frame.dark_mode == dark_mode {
+            return Some(frame);
         }
+        drop_render_image(frame.image, cx);
         None
     }
 
@@ -195,36 +184,32 @@ impl AgentRightPane {
             cx.background_executor()
                 .timer(RAIL_HOVER_PREDECODE_DELAY)
                 .await;
-            let still_hovered = this
-                .read_with(cx, |pane, _| {
-                    pane.rail_hover_prewarm.active_app_id.as_deref() == Some(app_id.as_str())
-                })
-                .unwrap_or(false);
-            if !still_hovered {
+            let is_hovered =
+                |pane: &Self| pane.rail_hover_prewarm.active_app_id.as_ref() == Some(&app_id);
+            if !this
+                .read_with(cx, |pane, _| is_hovered(pane))
+                .unwrap_or(false)
+            {
                 return;
             }
             let key = SnapshotKey::PinnedApp(app_id.clone());
-            let decoded = cx
-                .background_executor()
-                .spawn(async move {
-                    let rec = lookup_shared_snapshot(&profile_dir, &key, &origin, dark_mode)?;
-                    decode_snapshot_record(&rec, &svg)
-                })
-                .await;
-            let Some(frame) = decoded else {
+            let decoded = cx.background_spawn(async move {
+                let rec = lookup_shared_snapshot(&profile_dir, &key, &origin, dark_mode)?;
+                decode_snapshot_record(&rec, &svg)
+            });
+            let Some(frame) = decoded.await else {
                 return;
             };
             let _ = this.update(cx, |pane, cx| {
                 pane.rail_hover_prewarm.predecode_task = None;
                 let cur_dark = pane.state.read(cx).palette().is_dark;
-                if pane.rail_hover_prewarm.active_app_id.as_deref() == Some(app_id.as_str())
-                    && frame.dark_mode == cur_dark
-                {
+                if is_hovered(pane) && frame.dark_mode == cur_dark {
+                    let app_id = app_id.clone();
                     pane.rail_hover_prewarm.drop_predecoded(cx);
                     pane.rail_hover_prewarm.predecoded =
                         Some(PredecodedHoverSnapshot { app_id, frame });
                 } else {
-                    crate::editor::image_tab::drop_render_image(frame.image, cx);
+                    drop_render_image(frame.image, cx);
                 }
             });
         }));

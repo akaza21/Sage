@@ -6,10 +6,10 @@ use std::sync::Arc;
 
 use gpui::{
     AnyElement, App, Entity, FontWeight, Image, InteractiveElement as _, IntoElement, MouseButton,
-    ParentElement as _, RenderOnce, Styled as _, ViewElement, Window, div, hsla,
+    ParentElement as _, RenderImage, RenderOnce, Styled as _, ViewElement, Window, div, hsla,
     prelude::FluentBuilder as _, px, relative,
 };
-use gpui_component::{Icon, IconName, h_flex, v_flex};
+use gpui_component::{IconName, h_flex, v_flex};
 use gpui_kit_assets::IconName as AssetIcon;
 
 use super::lightbox_thumbs::{
@@ -17,11 +17,13 @@ use super::lightbox_thumbs::{
     decoded_image_dimensions, render_lightbox_more_popover, render_lightbox_stage,
     render_lightbox_thumbs,
 };
+use super::overview_parts::count_pill;
 use crate::mermaid::zoom_stage::{ZoomStageState, render_stage_zoom_controls};
+use crate::mermaid::{DiagramId, ViewportKey, zoom_pan::ZoomPanState};
 use crate::popover::{PopoverDismissRegistry, bounds_tracker};
-use crate::state::{ImageLightboxState, LightboxImageItem, WorkbenchState};
+use crate::state::{ImageLightboxState, LightboxHiResDiagram, LightboxImageItem, WorkbenchState};
 use crate::theme::SagePalette;
-use crate::ui::ghost_icon_button;
+use crate::ui::{ghost_icon_button, picks, tinted_icon, words};
 
 struct LightboxView {
     lb: ImageLightboxState,
@@ -65,7 +67,6 @@ impl RenderOnce for LightboxView {
         let track = window.use_keyed_state("sage-lb-key", cx, |_, _| LightboxKeyTrack::default());
         let st_vp = window.use_keyed_state("sage-lb-stage", cx, |_, _| ZoomStageState::default());
         let scale = window.scale_factor();
-        let inv_scale = 1.0 / scale.clamp(1.0, 3.0);
         let stage_bounds = st_vp.read(cx).bounds.get();
         let (stage_w, stage_h) = stage_bounds
             .map(|b| {
@@ -90,15 +91,7 @@ impl RenderOnce for LightboxView {
                 .and_then(|(src, raw)| {
                     crate::mermaid::measure_diagram_natural_size(src, *raw, p.is_dark)
                 })
-                .or_else(|| {
-                    current.render_image.as_ref().map(|ri| {
-                        let sz = ri.size(0);
-                        (
-                            (sz.width.0.max(1) as f32 * inv_scale).max(1.0),
-                            (sz.height.0.max(1) as f32 * inv_scale).max(1.0),
-                        )
-                    })
-                })
+                .or_else(|| (current.render_image.as_deref()).map(|image| shown_size(image, scale)))
                 .or_else(|| {
                     self.current_decoded
                         .as_deref()
@@ -111,22 +104,13 @@ impl RenderOnce for LightboxView {
                 t.hi_res_requested = None;
                 t.menu_open = false;
             });
-            st_vp.update(cx, |s, _| {
-                s.interaction.just_focused_from_fit = false;
-                s.interaction.clear_hover();
-                if let Some((nw, nh)) = open_natural
-                    && current.diagram_source.is_some()
-                {
-                    let open = crate::mermaid::compute_lightbox_open_view(nw, nh, stage_w, stage_h);
-                    s.viewport.fit_mode = open.fit_mode;
-                    s.viewport.zoom = open.zoom;
-                    s.viewport.pan_x = open.pan_x;
-                    s.viewport.pan_y = open.pan_y;
-                    s.viewport.end_drag();
-                } else {
-                    s.viewport.reset_fit();
+            let opens = match open_natural {
+                Some((w, h)) if current.diagram_source.is_some() => {
+                    crate::mermaid::zoom_pan::compute_lightbox_open_view(w, h, stage_w, stage_h)
                 }
-            });
+                _ => ZoomPanState::default(),
+            };
+            st_vp.update(cx, |stage, _| stage.open_at(opens));
         }
 
         let mut effective = current.clone();
@@ -134,54 +118,31 @@ impl RenderOnce for LightboxView {
         let mut raster_crop: Option<(f32, f32, f32, f32)> = None;
         let mut exact_plan: Option<crate::mermaid::ViewportRasterPlan> = None;
         if let Some((src, is_raw_svg)) = current.diagram_source.as_ref() {
-            let (vp, stage_discrete_gen) = {
-                let st = st_vp.read(cx);
-                (st.viewport, st.discrete_zoom_gen)
-            };
-            let theme_fp = if *is_raw_svg {
-                0
-            } else {
-                crate::theme::active_diagram_theme_fingerprint(p.is_dark)
-            };
-            let cached_same_diagram = self.lb.hi_res_diagram.as_ref().filter(|d| {
-                d.key.0 == cur && d.key.1 == *src && d.key.2 == p.is_dark && d.key.3 == theme_fp
-            });
-            if let Some(cached) = cached_same_diagram {
-                effective.render_image = Some(cached.image.clone());
-                effective.text_overlay = cached.text_overlay.clone();
-                effective.hit_index = cached.hit_index.clone();
-                diagram_intrinsic = Some((cached.width, cached.height));
-                raster_crop = cached.crop;
+            let stage = st_vp.read(cx);
+            let (vp, discrete_click) = (stage.viewport, stage.take_step());
+            let id = DiagramId::of(src, *is_raw_svg, p.is_dark);
+            let cached = self.lb.hi_res_diagram.as_ref();
+            let cached = cached.filter(|d| (d.key.0, d.key.1) == (cur, id));
+            if let Some(LightboxHiResDiagram { diagram, .. }) = cached {
+                effective.render_image = Some(diagram.render_image.clone());
+                effective.text_overlay = diagram.text_overlay.clone();
+                effective.hit_index = diagram.hit_index.clone();
+                diagram_intrinsic = Some((diagram.width, diagram.height));
+                raster_crop = diagram.crop;
             }
             let nat = diagram_intrinsic
                 .or_else(|| track.read(cx).natural_size)
                 .unwrap_or((1056.0, 680.0));
-            let spec = crate::mermaid::ViewportRasterSpec {
-                stage_w,
-                stage_h,
-                fit_mode: vp.fit_mode,
-                zoom: vp.zoom,
-                pan_x: vp.pan_x,
-                pan_y: vp.pan_y,
-                scale_factor: scale,
-            };
+            let spec = vp.raster_spec((stage_w, stage_h), scale);
             let plan = crate::mermaid::compute_viewport_raster_plan(nat.0, nat.1, spec);
             exact_plan = Some(plan);
-            let want =
-                crate::mermaid::make_lightbox_hi_res_key(cur, src, p.is_dark, theme_fp, spec, plan);
-            let exact_match = cached_same_diagram.is_some_and(|d| d.key == want);
-            let discrete_click = track.read(cx).last_discrete_gen != stage_discrete_gen;
-            if discrete_click {
-                track.update(cx, |t, _| t.last_discrete_gen = stage_discrete_gen);
-            }
-            if !exact_match && track.read(cx).hi_res_requested.as_ref() != Some(&want) {
-                let debounce_ms = crate::mermaid::viewport_raster_debounce_ms(
-                    cached_same_diagram.is_some(),
-                    discrete_click,
-                );
-                track.update(cx, |t, _| t.hi_res_requested = Some(want.clone()));
+            let want = (cur, id, ViewportKey::of(spec, plan));
+            let exact_match = cached.is_some_and(|d| d.key == want);
+            if !exact_match && track.read(cx).hi_res_requested != Some(want) {
+                let waits = cached.is_some() && !discrete_click;
+                track.update(cx, |t, _| t.hi_res_requested = Some(want));
                 self.state.update(cx, |s, cx| {
-                    s.request_lightbox_hi_res(want, *is_raw_svg, spec, debounce_ms, cx);
+                    s.request_lightbox_hi_res(want, spec, waits, cx);
                 });
             }
         }
@@ -191,23 +152,14 @@ impl RenderOnce for LightboxView {
         let avail_h = (stage_h - 24.0).max(120.0);
         let (base_w, base_h) = diagram_intrinsic
             .or_else(|| track.read(cx).natural_size)
-            .or_else(|| {
-                effective.render_image.as_ref().map(|ri| {
-                    let sz = ri.size(0);
-                    (
-                        (sz.width.0.max(1) as f32 * inv_scale).max(1.0),
-                        (sz.height.0.max(1) as f32 * inv_scale).max(1.0),
-                    )
-                })
-            })
+            .or_else(|| (effective.render_image.as_deref()).map(|image| shown_size(image, scale)))
             .or_else(|| decoded.and_then(|im| decoded_image_dimensions(im)))
             .unwrap_or((avail_w, avail_h));
         let vp_now = st_vp.read(cx).viewport;
         let mut layout = crate::mermaid::compute_diagram_display_layout(
             base_w,
             base_h,
-            avail_w,
-            avail_h,
+            (stage_w, stage_h),
             vp_now.fit_mode,
             vp_now.zoom,
         );
@@ -222,7 +174,7 @@ impl RenderOnce for LightboxView {
                 index_and_len: (cur, len),
                 track: &track,
                 stage_state: &st_vp,
-                effective_scale: Some(layout.effective_scale),
+                effective_scale: layout.effective_scale,
                 state: &self.state,
                 palette: p,
             },
@@ -239,6 +191,7 @@ impl RenderOnce for LightboxView {
                 default_viewport: (stage_w, stage_h),
                 palette: p,
             },
+            window,
             cx,
         );
         let thumbs = (len > 1)
@@ -294,12 +247,18 @@ impl RenderOnce for LightboxView {
     }
 }
 
+fn shown_size(image: &RenderImage, scale: f32) -> (f32, f32) {
+    let size = image.size(0);
+    let side = |pixels: i32| (pixels.max(1) as f32 / scale.clamp(1.0, 3.0)).max(1.0);
+    (side(size.width.0), side(size.height.0))
+}
+
 struct LightboxHeaderCtx<'a> {
     current: &'a LightboxImageItem,
     index_and_len: (usize, usize),
     track: &'a Entity<LightboxKeyTrack>,
     stage_state: &'a Entity<ZoomStageState>,
-    effective_scale: Option<f32>,
+    effective_scale: f32,
     state: &'a Entity<WorkbenchState>,
     palette: SagePalette,
 }
@@ -342,57 +301,32 @@ fn render_header(ctx: LightboxHeaderCtx<'_>, cx: &App) -> AnyElement {
             ),
         );
 
-    let (prev_st, next_st, close_st) = (state.clone(), state.clone(), state.clone());
-    let title = div()
+    let title = words(13.0, p.text_primary, current.label.clone())
         .max_w(px(220.0))
         .truncate()
-        .text_size(px(13.0))
-        .font_weight(FontWeight::SEMIBOLD)
-        .text_color(p.text_primary)
-        .child(current.label.clone());
-    let icon = Icon::new(AssetIcon::Images)
-        .size(px(15.0))
-        .flex_shrink_0()
-        .text_color(p.text_muted);
+        .font_weight(FontWeight::SEMIBOLD);
+    let icon = tinted_icon(AssetIcon::Images, 15.0, p.text_muted).flex_shrink_0();
 
     h_flex()
         .flex_shrink_0()
         .gap(px(6.0))
-        .items_center()
         .child(icon)
         .child(title)
         .child(div().flex_1().min_w_0())
         .child(zoom_bar)
         .when(len > 1, |row| {
-            let pill = div()
-                .px(px(6.0))
-                .h(px(20.0))
-                .rounded(px(5.0))
-                .bg(p.row_hover)
-                .border_1()
-                .border_color(p.hairline)
-                .flex()
-                .items_center()
-                .text_size(px(10.5))
-                .text_color(p.text_muted)
-                .child(format!("{} / {len}", cur + 1));
-            let prev = ghost_icon_button("lb-prev", IconName::ArrowLeft, "Previous image");
-            let next = ghost_icon_button("lb-next", IconName::ArrowRight, "Next image");
-            row.child(pill)
-                .child(prev.on_click(move |_, _, cx| {
-                    prev_st.update(cx, |s, cx| s.step_lightbox(-1, cx));
-                }))
-                .child(next.on_click(move |_, _, cx| {
-                    next_st.update(cx, |s, cx| s.step_lightbox(1, cx));
-                }))
+            let step = |id, icon: IconName, label, by| {
+                ghost_icon_button(id, icon, label)
+                    .on_click(picks(state, move |s, _, cx| s.step_lightbox(by, cx)))
+            };
+            row.child(count_pill(format!("{} / {len}", cur + 1), p).h(px(20.0)))
+                .child(step("lb-prev", IconName::ArrowLeft, "Previous image", -1))
+                .child(step("lb-next", IconName::ArrowRight, "Next image", 1))
         })
         .child(more_btn)
         .child(
-            ghost_icon_button("lb-close", IconName::Close, "Close preview").on_click(
-                move |_, _, cx| {
-                    close_st.update(cx, |s, cx| s.close_lightbox(cx));
-                },
-            ),
+            ghost_icon_button("lb-close", IconName::Close, "Close preview")
+                .on_click(picks(state, |s, _, cx| _ = s.close_lightbox(cx))),
         )
         .into_any_element()
 }

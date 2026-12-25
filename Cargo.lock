@@ -6608,15 +6608,12 @@ dependencies = [
 name = "sage-terminal"
 version = "0.1.0"
 dependencies = [
- "base64 0.22.1",
  "libc",
  "sage-acp-protocol",
  "sage-process",
  "sage-project",
  "sage-test-support",
  "sage-workspace",
- "serde",
- "serde_json",
  "thiserror 2.0.19",
  "tokio",
  "uuid",
@@ -6670,6 +6667,7 @@ dependencies = [
 name = "sage-workbench-store"
 version = "0.1.0"
 dependencies = [
+ "base64 0.22.1",
  "libc",
  "rusqlite",
  "sage-acp-core",

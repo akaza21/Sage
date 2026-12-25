@@ -78,25 +78,6 @@ fn quit(window: &Window, cx: &App) {
     .detach();
 }
 
-/// Pure startup window presentation policy: a fresh launch must never remain
-/// minimized (`IsIconic`) or hidden, while preserving a visible normal/maximized window.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum LaunchWindowAction {
-    KeepVisible,
-    RestoreFromMinimized,
-    ShowNormal,
-}
-
-pub fn decide_launch_window_action(is_iconic: bool, is_visible: bool) -> LaunchWindowAction {
-    if is_iconic {
-        LaunchWindowAction::RestoreFromMinimized
-    } else if !is_visible {
-        LaunchWindowAction::ShowNormal
-    } else {
-        LaunchWindowAction::KeepVisible
-    }
-}
-
 /// Startup guard ensuring a fresh desktop launch is visible, active, never minimized,
 /// and preserves maximized state when restored from saved placement.
 pub fn ensure_window_visible_on_launch_with_state(window: &mut Window, want_maximized: bool) {
@@ -133,7 +114,7 @@ fn close(
     cx: &mut App,
 ) -> bool {
     let s = state.read(cx);
-    super::window_placement::persist_window_placement(&s.runtime, window, None);
+    super::window_placement::persist_window_placement(&s.runtime, window);
     let active_turns = s.active_turn_count();
     let running = active_turns + s.runtime.running_git_writers();
     match decide_window_close_for_platform(
@@ -153,9 +134,8 @@ fn close(
                 restore_window_from_tray(window);
             }
             state.update(cx, |s, cx| {
-                s.overlay = Some(ActiveOverlay::ConfirmQuit);
                 s.confirm_quit_running = running;
-                cx.notify();
+                s.show_overlay(ActiveOverlay::ConfirmQuit, cx);
             });
         }
     }
@@ -267,8 +247,7 @@ pub(crate) fn render_confirm_quit_modal(
             ButtonTone::Primary,
             move |window, cx| {
                 let active = tray_state.update(cx, |s, cx| {
-                    s.overlay = None;
-                    cx.notify();
+                    s.close_overlay(cx);
                     s.active_turn_count()
                 });
                 hide_window_to_tray(window, active, cx);
@@ -292,10 +271,7 @@ pub(crate) fn render_confirm_quit_modal(
         "Cancel",
         ButtonTone::Plain,
         move |_, cx| {
-            cancel_state.update(cx, |s, cx| {
-                s.overlay = None;
-                cx.notify();
-            });
+            cancel_state.update(cx, |s, cx| s.close_overlay(cx));
         },
     )
 }

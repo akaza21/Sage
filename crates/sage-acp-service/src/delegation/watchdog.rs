@@ -134,10 +134,6 @@ impl WatchdogTracker {
         self.deadlines.keys().next().map(|(instant, _)| *instant)
     }
 
-    pub fn poll_expired(&mut self, now: Instant) -> Vec<WatchdogAction> {
-        self.poll_expired_with_state(now, |_, _| None)
-    }
-
     /// Polls expired deadlines while refreshing each child's live `waiting_tool`
     /// state from durable storage before scheduling or firing timeouts so a
     /// throttled progress event can never lose a `running <-> waitingTool` budget

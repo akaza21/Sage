@@ -1,10 +1,11 @@
 //! Browser Downloads toolbar button, anchored popover, and row rendering (`BP-8`, `P3-12`).
 
 use gpui::{
-    AnyElement, Context, FontWeight, InteractiveElement, IntoElement, ParentElement, SharedString,
-    StatefulInteractiveElement, Styled, div, prelude::FluentBuilder as _, px, relative, svg,
+    AnyElement, AppContext as _, Context, FontWeight, InteractiveElement, IntoElement,
+    ParentElement, SharedString, StatefulInteractiveElement, Styled, div,
+    prelude::FluentBuilder as _, px, relative, svg,
 };
-use gpui_component::{Icon, IconName, h_flex, v_flex};
+use gpui_component::{IconName, h_flex, v_flex};
 use gpui_kit_assets::IconName as AssetIcon;
 
 use crate::popover::popover_surface;
@@ -20,7 +21,7 @@ use super::downloads_actions::{
     cancel_download, clear_finished_downloads, discard_dangerous_download, keep_dangerous_download,
     open_download, remove_download, retry_download, show_download_in_folder,
 };
-use crate::ui::toast;
+use crate::ui::{tinted_icon, toast, words};
 
 impl BrowserPane {
     /// Reliably opens the Downloads popover from `⋯ -> Downloads` (`M2`/`KK19`), clearing any
@@ -121,12 +122,9 @@ pub(super) fn render_downloads_popover(
         .overflow_y_scroll()
         .when(rows.is_empty(), |l| {
             l.child(
-                div()
+                words(12.0, p.text_muted, "No downloads yet.")
                     .px(px(10.0))
-                    .py(px(18.0))
-                    .text_size(px(12.0))
-                    .text_color(p.text_muted)
-                    .child("No downloads yet."),
+                    .py(px(18.0)),
             )
         })
         .children(rows.into_iter().map(|row| render_download_row(row, p, cx)));
@@ -139,13 +137,7 @@ pub(super) fn render_downloads_popover(
             .justify_between()
             .border_b_1()
             .border_color(p.hairline)
-            .child(
-                div()
-                    .text_size(px(12.5))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(p.text_primary)
-                    .child("Downloads"),
-            )
+            .child(words(12.5, p.text_primary, "Downloads").font_weight(FontWeight::SEMIBOLD))
             .child(
                 h_flex()
                     .items_center()
@@ -179,8 +171,7 @@ pub(super) fn render_downloads_popover(
         .p(px(4.0))
         .debug_selector(|| "browser-downloads-popover".into())
         .child(header)
-        .child(list)
-        .into_any_element();
+        .child(list);
     super::context_menu::dismiss_menu_popover(
         "browser-downloads",
         div().absolute().top(px(44.0)).right(px(8.0)),
@@ -230,7 +221,7 @@ fn download_row_subtitle(row: &DownloadRowSnapshot) -> String {
 
 fn run_dl_res(id: u64, f: fn(u64) -> Result<(), String>, cx: &mut Context<BrowserPane>) {
     cx.spawn(async move |pane, cx| {
-        let res = cx.background_executor().spawn(async move { f(id) }).await;
+        let res = cx.background_spawn(async move { f(id) }).await;
         let _ = pane.update(cx, |this, cx| {
             if let Err(err) = res {
                 toast(&this.state, err, true, cx);
@@ -260,7 +251,6 @@ fn render_download_row(
             .final_path
             .as_deref()
             .is_some_and(crate::file_actions::is_safe_external_open_path);
-    let mut btns: Vec<AnyElement> = Vec::new();
     let mk_bool = |tag: &str, label: &'static str, danger: bool, f: fn(u64) -> bool| {
         pill_btn(format!("dl-{tag}-{id}"), label, danger, p)
             .on_click(cx.listener(move |_, _, _, cx| {
@@ -274,35 +264,28 @@ fn render_download_row(
             .on_click(cx.listener(move |_, _, _, cx| run_dl_res(id, f, cx)))
             .into_any_element()
     };
-    match row.state {
+    let remove = || mk_bool("remove", "Remove", false, remove_download);
+    let btns: Vec<AnyElement> = match row.state {
         DownloadRowState::InProgress | DownloadRowState::AwaitingSaveLocation => {
-            btns.push(mk_bool("cancel", "Cancel", false, cancel_download));
+            vec![mk_bool("cancel", "Cancel", false, cancel_download)]
         }
-        DownloadRowState::AwaitingDangerousDecision => {
-            btns.push(mk_bool(
-                "discard",
-                "Discard",
-                true,
-                discard_dangerous_download,
-            ));
-            btns.push(mk_res("keep", "Keep", keep_dangerous_download));
-        }
+        DownloadRowState::AwaitingDangerousDecision => vec![
+            mk_bool("discard", "Discard", true, discard_dangerous_download),
+            mk_res("keep", "Keep", keep_dangerous_download),
+        ],
         DownloadRowState::Completed => {
-            if can_open {
-                btns.push(mk_res("open", "Open", open_download));
-            }
-            if !row.file_missing {
-                btns.push(mk_res("reveal", "Show in folder", show_download_in_folder));
-            }
-            btns.push(mk_bool("remove", "Remove", false, remove_download));
+            let open = can_open.then(|| mk_res("open", "Open", open_download));
+            let show = || mk_res("reveal", "Show in folder", show_download_in_folder);
+            let reveal = (!row.file_missing).then(show);
+            open.into_iter().chain(reveal).chain([remove()]).collect()
         }
         DownloadRowState::Canceled | DownloadRowState::Interrupted | DownloadRowState::Error => {
-            if row.retryable {
-                btns.push(mk_res("retry", "Retry", retry_download));
-            }
-            btns.push(mk_bool("remove", "Remove", false, remove_download));
+            let retry = row
+                .retryable
+                .then(|| mk_res("retry", "Retry", retry_download));
+            retry.into_iter().chain([remove()]).collect()
         }
-    }
+    };
     let sub_color = match row.state {
         DownloadRowState::AwaitingDangerousDecision | DownloadRowState::Error => p.danger,
         _ => p.text_muted,
@@ -320,35 +303,24 @@ fn render_download_row(
                 .w_full()
                 .items_center()
                 .gap(px(6.0))
+                .child(tinted_icon(
+                    if row.state == DownloadRowState::AwaitingDangerousDecision {
+                        IconName::TriangleAlert
+                    } else {
+                        IconName::File
+                    },
+                    13.0,
+                    sub_color,
+                ))
                 .child(
-                    Icon::new(
-                        if row.state == DownloadRowState::AwaitingDangerousDecision {
-                            IconName::TriangleAlert
-                        } else {
-                            IconName::File
-                        },
-                    )
-                    .size(px(13.0))
-                    .text_color(sub_color),
-                )
-                .child(
-                    div()
+                    words(12.0, p.text_primary, row.file_name)
                         .flex_1()
                         .min_w_0()
                         .truncate()
-                        .text_size(px(12.0))
-                        .font_weight(FontWeight::MEDIUM)
-                        .text_color(p.text_primary)
-                        .child(row.file_name),
+                        .font_weight(FontWeight::MEDIUM),
                 ),
         )
-        .child(
-            div()
-                .mt(px(2.0))
-                .text_size(px(11.0))
-                .text_color(sub_color)
-                .child(subtitle),
-        )
+        .child(words(11.0, sub_color, subtitle).mt(px(2.0)))
         .when_some(progress_pct, |d, pct| {
             d.child(
                 div()
@@ -377,20 +349,17 @@ fn pill_btn(
     p: SagePalette,
 ) -> gpui::Stateful<gpui::Div> {
     let fg = if danger { p.danger } else { p.text_secondary };
-    let id: SharedString = id.into();
-    let dbg = id.to_string();
-    div()
+    let id = id.into();
+    let selector = id.to_string();
+    words(11.0, fg, label)
         .id(id)
-        .debug_selector(move || dbg.clone())
+        .debug_selector(move || selector)
         .px(px(7.0))
         .py(px(2.0))
         .rounded(px(5.0))
         .border_1()
         .border_color(p.hairline)
         .bg(p.card)
-        .text_size(px(11.0))
-        .text_color(fg)
         .cursor_pointer()
         .hover(move |h| h.bg(p.row_hover))
-        .child(label)
 }

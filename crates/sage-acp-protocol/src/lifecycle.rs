@@ -1,17 +1,20 @@
+use sage_core::text_enum;
 use serde::{Deserialize, Serialize};
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub enum SessionState {
-    Created,
-    Starting,
-    Ready,
-    Active,
-    Recovering,
-    Closing,
-    Closed,
-    Failed,
-    Incompatible,
+text_enum! {
+    #[derive(Serialize, Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    pub enum SessionState {
+        Created => "created",
+        Starting => "starting",
+        Ready => "ready",
+        Active => "active",
+        Recovering => "recovering",
+        Closing => "closing",
+        Closed => "closed",
+        Failed => "failed",
+        Incompatible => "incompatible",
+    }
 }
 
 impl SessionState {
@@ -32,73 +35,49 @@ impl SessionState {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub enum Residency {
-    Hot,
-    Cold,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub enum RuntimeEpochState {
-    Legacy,
-    Starting,
-    Running,
-    Terminating,
-    Exited,
-    Failed,
-    Aborted,
-}
-
-impl RuntimeEpochState {
-    pub fn can_transition_to(self, next: Self) -> bool {
-        use RuntimeEpochState::*;
-        matches!(
-            (self, next),
-            (Starting, Running | Terminating | Failed | Aborted)
-                | (Running, Terminating | Exited | Failed)
-                | (Terminating, Exited | Failed)
-        )
-    }
-    pub fn is_terminal(self) -> bool {
-        matches!(
-            self,
-            Self::Legacy | Self::Exited | Self::Failed | Self::Aborted
-        )
+text_enum! {
+    #[derive(Serialize, Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    pub enum Residency {
+        Hot => "hot",
+        Cold => "cold",
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub enum TurnState {
-    Queued,
-    Sending,
-    Running,
-    WaitingModel,
-    WaitingTool,
-    WaitingApproval,
-    WaitingUser,
-    Cancelling,
-    Completed,
-    Interrupted,
-    Cancelled,
-    Failed,
-    DeliveryUnknown,
+text_enum! {
+    #[derive(Serialize, Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    pub enum TurnState {
+        Queued => "queued",
+        Sending => "sending",
+        Running => "running",
+        WaitingModel => "waitingModel",
+        WaitingTool => "waitingTool",
+        WaitingApproval => "waitingApproval",
+        WaitingUser => "waitingUser",
+        Cancelling => "cancelling",
+        Completed => "completed",
+        Interrupted => "interrupted",
+        Cancelled => "cancelled",
+        Failed => "failed",
+        DeliveryUnknown => "deliveryUnknown",
+    }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub enum TurnTerminalReason {
-    AuthRequired,
-    HarnessExited,
-    ProtocolError,
-    CancelledByUser,
-    AppClosed,
-    RefusedVersion,
-    Timeout,
-    UsageLimit,
-    Other,
+text_enum! {
+    #[derive(Serialize, Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    pub enum TurnTerminalReason {
+        AuthRequired => "authRequired",
+        HarnessExited => "harnessExited",
+        ProtocolError => "protocolError",
+        CancelledByUser => "cancelledByUser",
+        AppClosed => "appClosed",
+        RefusedVersion => "refusedVersion",
+        Timeout => "timeout",
+        UsageLimit => "usageLimit",
+        Other => "other",
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -166,26 +145,30 @@ impl TurnState {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub enum DeliveryState {
-    NotWritten,
-    Writing,
-    ZeroBytes,
-    PossibleBytes,
-    CompleteBytes,
-    Correlated,
+text_enum! {
+    #[derive(Serialize, Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    pub enum DeliveryState {
+        NotWritten => "notWritten",
+        Writing => "writing",
+        ZeroBytes => "zeroBytes",
+        PossibleBytes => "possibleBytes",
+        CompleteBytes => "completeBytes",
+        Correlated => "correlated",
+    }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub enum ItemLifecycle {
-    Started,
-    Streaming,
-    Completed,
-    Failed,
-    Cancelled,
-    Unsupported,
+text_enum! {
+    #[derive(Serialize, Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    pub enum ItemLifecycle {
+        Started => "started",
+        Streaming => "streaming",
+        Completed => "completed",
+        Failed => "failed",
+        Cancelled => "cancelled",
+        Unsupported => "unsupported",
+    }
 }
 
 impl ItemLifecycle {
@@ -213,16 +196,18 @@ impl ItemLifecycle {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub enum ToolState {
-    Pending,
-    InProgress,
-    WaitingForApproval,
-    Completed,
-    Failed,
-    Declined,
-    Cancelled,
+text_enum! {
+    #[derive(Serialize, Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    pub enum ToolState {
+        Pending => "pending",
+        InProgress => "inProgress",
+        WaitingForApproval => "waitingForApproval",
+        Completed => "completed",
+        Failed => "failed",
+        Declined => "declined",
+        Cancelled => "cancelled",
+    }
 }
 
 impl ToolState {
@@ -250,55 +235,40 @@ impl ToolState {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub enum ItemKind {
-    Text,
-    ThoughtSummary,
-    Plan,
-    CompactionNotice,
-    ToolCall,
-    FileChangeDiff,
-    Image,
-    Usage,
-    PermissionRequest,
-    Error,
-    Unsupported,
-    Collaboration,
-}
-
-impl ItemKind {
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Self::Text => "text",
-            Self::ThoughtSummary => "thoughtSummary",
-            Self::Plan => "plan",
-            Self::CompactionNotice => "compactionNotice",
-            Self::ToolCall => "toolCall",
-            Self::FileChangeDiff => "fileChangeDiff",
-            Self::Image => "image",
-            Self::Usage => "usage",
-            Self::PermissionRequest => "permissionRequest",
-            Self::Error => "error",
-            Self::Unsupported => "unsupported",
-            Self::Collaboration => "collaboration",
-        }
+text_enum! {
+    #[derive(Serialize, Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    pub enum ItemKind {
+        Text => "text",
+        ThoughtSummary => "thoughtSummary",
+        Plan => "plan",
+        CompactionNotice => "compactionNotice",
+        ToolCall => "toolCall",
+        FileChangeDiff => "fileChangeDiff",
+        Image => "image",
+        Usage => "usage",
+        PermissionRequest => "permissionRequest",
+        Error => "error",
+        Unsupported => "unsupported",
+        Collaboration => "collaboration",
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub enum ServerRequestState {
-    Received,
-    Asked,
-    AllowPending,
-    AllowCommitted,
-    DeclinePending,
-    DeclineCommitted,
-    ResponseQueued,
-    ResolvedAllowed,
-    ResolvedDeclined,
-    Cancelled,
+text_enum! {
+    #[derive(Serialize, Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    pub enum ServerRequestState {
+        Received => "received",
+        Asked => "asked",
+        AllowPending => "allowPending",
+        AllowCommitted => "allowCommitted",
+        DeclinePending => "declinePending",
+        DeclineCommitted => "declineCommitted",
+        ResponseQueued => "responseQueued",
+        ResolvedAllowed => "resolvedAllowed",
+        ResolvedDeclined => "resolvedDeclined",
+        Cancelled => "cancelled",
+    }
 }
 
 impl ServerRequestState {
@@ -329,15 +299,17 @@ impl ServerRequestState {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub enum ActivityLifecycle {
-    Observed,
-    Active,
-    Completed,
-    Failed,
-    Cancelled,
-    Unsupported,
+text_enum! {
+    #[derive(Serialize, Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    pub enum ActivityLifecycle {
+        Observed => "observed",
+        Active => "active",
+        Completed => "completed",
+        Failed => "failed",
+        Cancelled => "cancelled",
+        Unsupported => "unsupported",
+    }
 }
 
 impl ActivityLifecycle {

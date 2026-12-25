@@ -5,18 +5,18 @@
 
 use gpui::{
     AnyElement, AppContext as _, Context, Div, Entity, InteractiveElement, IntoElement,
-    ParentElement, Role, SharedString, StatefulInteractiveElement, Styled, Task, Toggled, Window,
-    div, prelude::FluentBuilder as _, px,
+    ParentElement, Role, StatefulInteractiveElement, Styled, Task, Toggled, Window, div,
+    prelude::FluentBuilder as _, px,
 };
-use gpui_component::{Icon, IconName, StyledExt as _, h_flex, input::InputState, v_flex};
+use gpui_component::{IconName, StyledExt as _, h_flex, input::InputState, v_flex};
 use sage_workbench_store::Visit;
 
 use super::SettingsView;
-use super::rows::{muted_text, row_title};
+use super::rows::{choice_chips, muted_text, row_title};
 use super::ui::{action_button, card_row, card_section, divider, linear_card, setting_row};
 use crate::browser::ClearTimeRange;
 use crate::theme::SagePalette;
-use crate::ui::{KeyboardStop as _, ReadAsDisabled as _};
+use crate::ui::{KeyboardStop as _, ReadAsDisabled as _, tinted_icon, words};
 
 pub(super) struct BrowserDataState {
     pub clear_modal_open: bool,
@@ -98,25 +98,19 @@ pub(super) fn render_browser_privacy_section(
     ));
 
     if bd.clear_modal_open {
-        let mut range_pills = h_flex().flex_wrap().items_center().gap(px(4.0));
-        for range in ClearTimeRange::ALL {
-            let rid = range.id();
-            range_pills = range_pills.child(
-                div()
-                    .debug_selector(move || format!("browser-clear-range-{rid}"))
-                    .child(crate::popover::filter_chip(
-                        SharedString::from(format!("browser-clear-range-{rid}")),
-                        range.label(),
-                        bd.clear_range == range,
-                        !bd.clear_busy,
-                        &palette,
-                        cx.listener(move |this, _, _, cx| {
-                            this.browser_data.clear_range = range;
-                            cx.notify();
-                        }),
-                    )),
-            );
-        }
+        let ranges = choice_chips(
+            ClearTimeRange::ALL.map(|range| {
+                let id = format!("browser-clear-range-{}", range.id());
+                (id, range.label(), range)
+            }),
+            bd.clear_range,
+            palette,
+            cx,
+            |this, range, cx| {
+                this.browser_data.clear_range = range;
+                cx.notify();
+            },
+        );
         let (btn_bg, btn_border, btn_fg) = if can_clear {
             (palette.danger_surface, palette.danger, palette.danger)
         } else {
@@ -134,13 +128,9 @@ pub(super) fn render_browser_privacy_section(
                 v_flex()
                     .gap(px(6.0))
                     .child(
-                        div()
-                            .text_size(px(12.0))
-                            .font_medium()
-                            .text_color(palette.text_secondary)
-                            .child("Time range"),
+                        words(12.0, palette.text_secondary, "Time range").font_medium(),
                     )
-                    .child(range_pills),
+                    .child(ranges),
             )
             .child(v_flex().gap(px(6.0)).children(
                 [
@@ -297,11 +287,7 @@ fn data_type_checkbox(
                 .items_center()
                 .justify_center()
                 .when(checked && enabled, |el| {
-                    el.child(
-                        Icon::new(IconName::Check)
-                            .size(px(10.0))
-                            .text_color(palette.accent_text),
-                    )
+                    el.child(tinted_icon(IconName::Check, 10.0, palette.accent_text))
                 }),
         )
         .child(

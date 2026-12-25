@@ -1,6 +1,6 @@
 use serde_json::{Map, Value};
 
-use sage_acp_core::clip_display;
+use sage_acp_core::{MessageFields, clip_display};
 use sage_acp_protocol::{
     contract::{BoundedVec, SafeText},
     declared_test::CommandActivity,
@@ -21,7 +21,7 @@ pub(super) fn approval_review(
     if informational_session(adapter, params)?.is_none() {
         return Ok(IngressDisposition::IgnoredLate);
     }
-    let review = params.get("review").and_then(Value::as_object);
+    let review = params.object("review");
     let verdict = match field(review, "status") {
         Some("approved") => "approved",
         Some("denied") => "denied",
@@ -64,8 +64,8 @@ pub(super) fn approval_review(
 }
 
 fn subject(adapter: &CodexAdapter, params: &Map<String, Value>) -> String {
-    let action = params.get("action").and_then(Value::as_object);
-    let target = params.get("targetItemId").and_then(Value::as_str);
+    let action = params.object("action");
+    let target = params.text("targetItemId");
     let named = |key| action.and_then(|action| human(action, key));
     let (shown, otherwise) = match field(action, "type") {
         Some("command" | "execve") => (
@@ -73,7 +73,7 @@ fn subject(adapter: &CodexAdapter, params: &Map<String, Value>) -> String {
             "a command",
         ),
         Some("applyPatch") => (
-            (params.get("threadId").and_then(Value::as_str))
+            (params.text("threadId"))
                 .zip(target)
                 .and_then(|(thread, item)| adapter.files_awaiting_approval(thread, item))
                 .map(|files| files.names.clone()),

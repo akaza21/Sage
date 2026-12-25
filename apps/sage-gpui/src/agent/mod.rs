@@ -44,11 +44,11 @@ pub use self::chat_pane::{
     UserBubbleSegment, annotations, artifact_card, build_approval_options,
     build_user_input_answers, chat_text_view_style, code_block_corner_colors,
     compute_breadcrumb_crumbs, compute_scroll_offset_after_top_change,
-    count_loaded_turns_find_matches, count_user_bubble_find_matches,
-    display_prefs as transcript_display_prefs, effective_shell_command_and_input,
-    effective_shell_label, error_format, format as transcript_format,
-    format_resolved_approval_summary, md_links, parse_user_bubble_segments,
-    project_child_transcript_chunks, selectable_md, should_reattach_live_for_activity,
+    count_user_bubble_find_matches, display_prefs as transcript_display_prefs,
+    effective_shell_command_and_input, effective_shell_label, error_format,
+    format as transcript_format, format_resolved_approval_summary, md_links,
+    parse_user_bubble_segments, project_child_transcript_chunks, selectable_md,
+    should_reattach_live_for_activity,
     turn_actions::{TurnActionInput, TurnMessageActions, resolve_turn_message_actions},
 };
 pub(crate) use self::chat_pane::{ChatPane, message_marks::GoToMessage};

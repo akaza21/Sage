@@ -254,16 +254,6 @@ impl WorkbenchState {
         }
     }
 
-    pub fn create_chat_in_active_project(&mut self, cx: &mut Context<Self>) -> Option<String> {
-        if self.is_active_project_private() {
-            return self.create_private_chat(cx);
-        }
-        let Some(project_id) = self.active_project.as_ref().map(|p| p.id.clone()) else {
-            return self.create_private_chat(cx);
-        };
-        self.create_chat_in_project(&project_id, cx)
-    }
-
     /// Idempotently pins `chat_id` when `sidebar_auto_pin` is enabled and updates local rail state.
     pub fn apply_auto_pin_if_enabled(&mut self, project_id: &str, chat_id: &str) {
         if !self.sidebar_auto_pin {

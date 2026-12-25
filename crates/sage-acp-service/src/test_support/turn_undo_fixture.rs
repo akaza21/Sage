@@ -101,10 +101,7 @@ impl Fixture {
         let owner = self.owner();
         let command = TurnUndoneCommand {
             rewind_turns: Vec::new(),
-            project_id: owner.project_id,
-            chat_id: owner.chat_id,
-            session_id: owner.session_id,
-            runtime_epoch: owner.runtime_epoch,
+            owner,
             turn_id: SageTurnId::parse(turn).unwrap(),
             harness_reverted: true,
             cut_at: None,
@@ -125,10 +122,7 @@ impl Fixture {
     pub fn store_owner(&self, turn_id: &SageTurnId) -> AdapterStoreOwner {
         let owner = self.owner();
         AdapterStoreOwner {
-            project_id: owner.project_id,
-            chat_id: owner.chat_id,
-            session_id: owner.session_id,
-            runtime_epoch: owner.runtime_epoch,
+            owner,
             turn_id: turn_id.clone(),
             binding_digest: DIGEST.into(),
             external_session_id: ExternalId::new("externalSessionId", "thread-a").unwrap(),

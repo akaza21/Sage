@@ -1,5 +1,6 @@
 use rusqlite::params;
 use sage_db::error::SqliteResultExt;
+use sage_db::query::Query;
 pub(crate) mod create;
 pub(crate) use create::insert_new_chat;
 use sage_acp_core::{ChatTitleSource, canonical_chat_title};
@@ -28,15 +29,7 @@ impl ChatRenameStore for Database {
         let title = canonical_chat_title(&request.title)?;
         let mut connection = self.write_connection()?;
         let transaction = connection.transaction().db()?;
-        let active_project_id = transaction
-            .query_row(
-                "SELECT active_project_id FROM app_state WHERE singleton=1",
-                [],
-                |row| row.get::<_, Option<String>>(0),
-            )
-            .db()?;
-        let source_is_active = active_project_id.as_deref() == Some(request.project_id.as_str());
-        if source_is_active {
+        if crate::project_registry::is_active_project(&transaction, &request.project_id)? {
             if request.current_layout.project_id != request.project_id {
                 return Err(AppError::InvalidRequest(
                     "Chat rename layout does not belong to the requested Project".into(),
@@ -56,8 +49,7 @@ impl ChatRenameStore for Database {
             persist_layout_in(&transaction, &request.current_layout)?;
         }
         apply_chat_title(&transaction, request, &title)?;
-        transaction.commit().db()?;
-        Ok(())
+        transaction.commit().db()
     }
 }
 
@@ -66,61 +58,53 @@ fn apply_chat_title(
     request: &RenameChatRequest,
     title: &str,
 ) -> AppResult<()> {
-    let chat_exists: bool = transaction
-        .query_row(
-            "SELECT EXISTS(
+    let chat_exists: bool = transaction.one(
+        "SELECT EXISTS(
            SELECT 1 FROM chats WHERE project_id=?1 AND id=?2
          )",
-            params![request.project_id, request.chat_id],
-            |row| row.get(0),
-        )
-        .db()?;
+        params![request.project_id, request.chat_id],
+        |row| row.get(0),
+    )?;
     if !chat_exists {
         return Err(AppError::InvalidRequest(
             "Chat does not belong to that Project".into(),
         ));
     }
-    let attached_tab_id = transaction
-        .query_row(
-            "SELECT tab_id FROM chat_tabs WHERE project_id=?1 AND chat_id=?2",
-            params![request.project_id, request.chat_id],
-            |row| row.get::<_, String>(0),
-        )
-        .db()?;
+    let attached_tab_id = transaction.one(
+        "SELECT tab_id FROM chat_tabs WHERE project_id=?1 AND chat_id=?2",
+        params![request.project_id, request.chat_id],
+        |row| row.get::<_, String>(0),
+    )?;
     let now = now_millis();
     require_one(
-        transaction
-            .execute(
-                "UPDATE chats SET title=?3,title_source=?4
+        transaction.run(
+            "UPDATE chats SET title=?3,title_source=?4
              WHERE project_id=?1 AND id=?2",
-                params![
-                    request.project_id,
-                    request.chat_id,
-                    title,
-                    ChatTitleSource::User.as_str()
-                ],
-            )
-            .db()?,
+            params![
+                request.project_id,
+                request.chat_id,
+                title,
+                ChatTitleSource::User.as_str()
+            ],
+        )?,
         "Chat disappeared during rename",
     )?;
     require_one(
-        transaction
-            .execute(
-                "UPDATE workbench_tabs SET title=?4,updated_at=?5
+        transaction.run(
+            "UPDATE workbench_tabs SET title=?4,updated_at=?5
              WHERE project_id=?1 AND id=?2 AND kind='chat'
                AND EXISTS(
                  SELECT 1 FROM chat_tabs
                  WHERE project_id=?1 AND chat_id=?3 AND tab_id=?2
                )",
-                params![
-                    request.project_id,
-                    attached_tab_id,
-                    request.chat_id,
-                    title,
-                    now
-                ],
-            )
-            .db()?,
+            params![
+                request.project_id,
+                attached_tab_id,
+                request.chat_id,
+                title,
+                now
+            ],
+        )?,
         "attached Chat tab disappeared during rename",
     )?;
     Ok(())

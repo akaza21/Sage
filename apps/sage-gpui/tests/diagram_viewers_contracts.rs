@@ -18,10 +18,10 @@ use sage_gpui::mermaid::viewers::{
     inject_sandbox_csp_with_theme, parse_csv, sort_and_filter_rows, validate_safe_media_url,
 };
 use sage_gpui::mermaid::{
-    DiagramCache, DiagramEntryState, DiagramRasterSpec, MarkdownSegment,
-    is_supported_mermaid_header, make_diagram_cache_key, rasterize_diagram_for_inline,
-    rasterize_diagram_for_lightbox, render_mermaid, render_svg_diagram, sanitize_svg,
-    split_mermaid_blocks,
+    DiagramCache, DiagramEntryState, DiagramId, DiagramRasterSpec, MarkdownSegment, ViewportKey,
+    ViewportRasterSpec, compute_viewport_raster_plan, is_supported_mermaid_header,
+    make_diagram_cache_key, rasterize_diagram_for_inline, rasterize_diagram_for_viewport,
+    render_mermaid, render_svg_diagram, sanitize_svg, split_mermaid_blocks,
 };
 use sage_gpui::native_dialog::acquire_native_dialog_guard;
 use sage_gpui::runtime::BackendRuntime;
@@ -255,12 +255,15 @@ fn the_picture_view_closes_step_by_step_and_frees_its_picture(cx: &mut TestAppCo
         cx.new(|_| WorkbenchState::new(BackendRuntime::open_in(folder.to_owned()).unwrap()));
     let source = "flowchart LR\nA[Request] --> B[Router]";
     let renderer = cx.update(|cx| cx.svg_renderer());
+    let spec = ViewportRasterSpec::default_fit(2.);
     let draw_picture =
-        || rasterize_diagram_for_lightbox(source, false, true, 2., &renderer).unwrap();
-    let small = draw_picture();
+        || rasterize_diagram_for_viewport(source, false, true, spec, &renderer).unwrap();
+    let small = draw_picture().render_image;
     let open = |cx: &mut TestAppContext| {
-        let image = draw_picture();
-        let weak = Arc::downgrade(&image);
+        let diagram = draw_picture();
+        let weak = Arc::downgrade(&diagram.render_image);
+        let plan = compute_viewport_raster_plan(diagram.width, diagram.height, spec);
+        let id = DiagramId::of(source, false, true);
         let item = LightboxImageItem {
             label: "Flowchart".into(),
             caption: String::new(),
@@ -273,17 +276,12 @@ fn the_picture_view_closes_step_by_step_and_frees_its_picture(cx: &mut TestAppCo
             hit_index: None,
         };
         let sharp = LightboxHiResDiagram {
-            key: (0, source.into(), true, 0, 1088, 704, true, 0, 0, 0),
-            image,
-            width: 1600.,
-            height: 700.,
-            crop: None,
-            text_overlay: None,
-            hit_index: None,
+            key: (0, id, ViewportKey::of(spec, plan)),
+            diagram,
         };
         state.update(cx, |state, cx| {
             state.open_lightbox(vec![item], 0, cx);
-            state.set_lightbox_hi_res(sharp, 0, cx);
+            state.set_lightbox_hi_res(sharp, cx);
         });
         weak
     };
@@ -328,6 +326,51 @@ fn the_picture_view_closes_step_by_step_and_frees_its_picture(cx: &mut TestAppCo
     draw(vcx);
     vcx.update(|_, cx| handle_window_blur(&state, cx));
     assert!(!is_open(vcx), "another window came to the front");
+}
+
+#[gpui::test]
+fn a_late_picture_never_replaces_the_next_one(cx: &mut TestAppContext) {
+    cx.background_executor.allow_parking();
+    let folder = TestTempDir::new("sage-late-picture");
+    let state =
+        cx.new(|_| WorkbenchState::new(BackendRuntime::open_in(folder.to_owned()).unwrap()));
+    let source = "flowchart LR\nA[Request] --> B[Router]";
+    let item = LightboxImageItem {
+        label: "Flowchart".into(),
+        caption: String::new(),
+        data_url: None,
+        resource: None,
+        decoded: None,
+        render_image: None,
+        diagram_source: Some((source.into(), false)),
+        text_overlay: None,
+        hit_index: None,
+    };
+    let spec = ViewportRasterSpec::default_fit(1.);
+    let plan = compute_viewport_raster_plan(400., 100., spec);
+    let first = (
+        0,
+        DiagramId::of(source, false, true),
+        ViewportKey::of(spec, plan),
+    );
+    for (steps_before_the_next, by_thumbnail) in (0..16).map(|n| (n / 2, n % 2 == 1)) {
+        state.update(cx, |state, cx| {
+            state.open_lightbox(vec![item.clone(), item.clone()], 0, cx);
+            state.request_lightbox_hi_res(first, spec, false, cx);
+        });
+        for _ in 0..steps_before_the_next {
+            cx.background_executor.tick();
+        }
+        state.update(cx, |state, cx| match by_thumbnail {
+            true => state.show_lightbox_image(1, cx),
+            false => state.step_lightbox(1, cx),
+        });
+        cx.run_until_parked();
+        state.read_with(cx, |state, _| {
+            let shown = &state.lightbox.as_ref().unwrap().hi_res_diagram;
+            assert!(shown.is_none(), "after {steps_before_the_next} steps");
+        });
+    }
 }
 
 struct WideCodeInTranscript(ScrollHandle);

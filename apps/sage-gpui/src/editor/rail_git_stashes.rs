@@ -2,15 +2,14 @@
 
 use std::collections::HashMap;
 
-use gpui::{AppContext as _, Context, Entity, Window};
+use gpui::{AppContext as _, Context, Task, Window};
 use sage_git::stash::{Stash, StashApplied};
 
 use crate::runtime::BackendRuntime;
-use crate::state::WorkbenchState;
 use crate::ui::toast;
 
 use super::rail::{EditorRail, project_and_runtime};
-use super::rail_git::{GitRailState, GitWorkMeta};
+use super::rail_git::GitRailState;
 use super::rail_git_questions::Question;
 use super::rail_git_repositories::RepositoryPart;
 
@@ -29,33 +28,6 @@ impl GitRailState {
         list.is_some_and(|list| list.truncated)
     }
 
-    pub(super) fn load_stashes(
-        &mut self,
-        state: &Entity<WorkbenchState>,
-        cx: &mut Context<EditorRail>,
-    ) {
-        let Some((project_id, runtime)) = project_and_runtime(state, cx) else {
-            return;
-        };
-        let roots = &state.read(cx).repositories.roots;
-        let roots = roots.iter().filter(|root| root.state == "repository");
-        let roots: Vec<String> = roots.map(|root| root.root_id.clone()).collect();
-        let read = cx.background_spawn(async move {
-            let lists = roots.into_iter().filter_map(|root_id| {
-                let list = runtime.git_stashes(&project_id, &root_id).ok()?;
-                Some((root_id, list))
-            });
-            lists.collect::<HashMap<_, _>>()
-        });
-        self.stash_read = Some(cx.spawn(async move |rail, cx| {
-            let lists = read.await;
-            let _ = rail.update(cx, |rail, cx| {
-                rail.git.stash_lists = lists;
-                cx.notify();
-            });
-        }));
-    }
-
     pub(super) fn ask_to_stash(
         &mut self,
         root_id: String,
@@ -68,75 +40,90 @@ impl GitRailState {
         });
         self.ask(root_id, Question::Stash, cx);
     }
+}
 
-    fn stash_work_allowed(
-        &self,
-        state: &Entity<WorkbenchState>,
-        root_id: &str,
-        action: &str,
-        cx: &mut Context<EditorRail>,
-    ) -> Option<(String, BackendRuntime)> {
-        let (project_id, runtime) = project_and_runtime(state, cx).filter(|_| !self.busy)?;
-        let unsaved = state.read(cx).unsaved_file_in_root(&project_id, root_id);
-        if let Some(file) = unsaved {
-            let words = format!("Save or close {} {action}.", file.relative_path);
-            toast(state, words, true, cx);
-            return None;
-        }
-        Some((project_id, runtime))
+impl EditorRail {
+    pub(super) fn load_stashes(&mut self, cx: &mut Context<Self>) {
+        self.git.stash_read = self.read_repositories(
+            |runtime, project_id, root_id| runtime.git_stashes(project_id, root_id).ok(),
+            |git, lists| git.stash_lists = lists,
+            cx,
+        );
     }
 
-    pub(super) fn save_stash(
-        &mut self,
-        state: &Entity<WorkbenchState>,
-        root_id: String,
-        cx: &mut Context<EditorRail>,
-    ) {
-        let allowed = self.stash_work_allowed(state, &root_id, "before stashing", cx);
-        let Some((pid, runtime)) = allowed else {
+    pub(super) fn read_repositories<T: Send + 'static>(
+        &self,
+        read: impl Fn(&BackendRuntime, &str, &str) -> Option<T> + Send + 'static,
+        show: impl FnOnce(&mut GitRailState, HashMap<String, T>) + 'static,
+        cx: &mut Context<Self>,
+    ) -> Option<Task<()>> {
+        let (project_id, runtime) = project_and_runtime(&self.state, cx)?;
+        let roots = self.state.read(cx).repositories.roots.iter();
+        let roots = roots.filter(|root| root.state == "repository");
+        let roots: Vec<String> = roots.map(|root| root.root_id.clone()).collect();
+        let lists = cx.background_spawn(async move {
+            let lists = roots.into_iter().filter_map(|root_id| {
+                let list = read(&runtime, &project_id, &root_id)?;
+                Some((root_id, list))
+            });
+            lists.collect()
+        });
+        Some(cx.spawn(async move |rail, cx| {
+            let lists = lists.await;
+            let _ = rail.update(cx, |rail, cx| {
+                show(&mut rail.git, lists);
+                cx.notify();
+            });
+        }))
+    }
+
+    fn unsaved_text_blocks(&self, root_id: &str, action: &str, cx: &mut Context<Self>) -> bool {
+        let state = self.state.read(cx);
+        let project = state.active_project.as_ref();
+        let unsaved = project.and_then(|project| state.unsaved_file_in_root(&project.id, root_id));
+        if let Some(file) = &unsaved {
+            let words = format!("Save or close {} {action}.", file.relative_path);
+            toast(&self.state, words, true, cx);
+        }
+        unsaved.is_some()
+    }
+
+    pub(super) fn save_stash(&mut self, root_id: String, cx: &mut Context<Self>) {
+        if self.git.busy || self.unsaved_text_blocks(&root_id, "before stashing", cx) {
             return;
-        };
-        self.question = None;
-        let message = self.stash_message.read(cx).value().trim().to_owned();
-        let meta = GitWorkMeta {
-            success_toast: Some("Stashed the changes".into()),
-            err_prefix: "Stash failed",
-        };
-        self.spawn_git_work_then(
-            meta,
-            move || {
+        }
+        let message = self.git.stash_message.read(cx).value().trim().to_owned();
+        self.answer_with_git(
+            "Stash failed",
+            move |runtime, project_id| {
                 let message = (!message.is_empty()).then_some(message.as_str());
-                runtime
-                    .git_save_stash(&pid, &root_id, message)
-                    .map_err(|err| err.public_message())
+                let saved = runtime.git_save_stash(project_id, &root_id, message);
+                saved.map_err(|err| err.public_message())
             },
-            |rail, (), cx| rail.git.load_stashes(&rail.state, cx),
+            |rail, (), cx| {
+                rail.load_stashes(cx);
+                rail.say("Stashed the changes", cx);
+            },
             cx,
         );
     }
 
     pub(super) fn restore_stash(
         &mut self,
-        state: &Entity<WorkbenchState>,
         root_id: String,
         oid: String,
         keep: bool,
-        cx: &mut Context<EditorRail>,
+        cx: &mut Context<Self>,
     ) {
-        let allowed = self.stash_work_allowed(state, &root_id, "before you bring back a stash", cx);
-        let Some((pid, runtime)) = allowed else {
+        if self.git.busy || self.unsaved_text_blocks(&root_id, "before you bring back a stash", cx)
+        {
             return;
-        };
-        let meta = GitWorkMeta {
-            success_toast: None,
-            err_prefix: if keep { "Apply failed" } else { "Pop failed" },
-        };
-        self.spawn_git_work_then(
-            meta,
-            move || {
-                runtime
-                    .git_restore_stash(&pid, &root_id, &oid, keep)
-                    .map_err(|err| err.public_message())
+        }
+        self.run_git(
+            if keep { "Apply failed" } else { "Pop failed" },
+            move |runtime, project_id| {
+                let restored = runtime.git_restore_stash(project_id, &root_id, &oid, keep);
+                restored.map_err(|err| err.public_message())
             },
             move |rail, applied, cx| {
                 let words = match applied {
@@ -158,35 +145,23 @@ impl GitRailState {
                     applied != StashApplied::Complete,
                     cx,
                 );
-                rail.git.load_stashes(&rail.state, cx);
+                rail.load_stashes(cx);
             },
             cx,
         );
     }
 
-    pub(super) fn drop_stash(
-        &mut self,
-        state: &Entity<WorkbenchState>,
-        root_id: String,
-        oid: String,
-        cx: &mut Context<EditorRail>,
-    ) {
-        let Some((pid, runtime)) = project_and_runtime(state, cx).filter(|_| !self.busy) else {
-            return;
-        };
-        self.question = None;
-        let meta = GitWorkMeta {
-            success_toast: Some("Dropped the stash".into()),
-            err_prefix: "Drop failed",
-        };
-        self.spawn_git_work_then(
-            meta,
-            move || {
-                runtime
-                    .git_drop_stash(&pid, &root_id, &oid)
-                    .map_err(|err| err.public_message())
+    pub(super) fn drop_stash(&mut self, root_id: String, oid: String, cx: &mut Context<Self>) {
+        self.answer_with_git(
+            "Drop failed",
+            move |runtime, project_id| {
+                let dropped = runtime.git_drop_stash(project_id, &root_id, &oid);
+                dropped.map_err(|err| err.public_message())
             },
-            |rail, (), cx| rail.git.load_stashes(&rail.state, cx),
+            |rail, (), cx| {
+                rail.load_stashes(cx);
+                rail.say("Dropped the stash", cx);
+            },
             cx,
         );
     }

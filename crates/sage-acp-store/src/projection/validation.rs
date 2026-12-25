@@ -4,24 +4,13 @@ impl AcpChatPage {
     pub fn validate_page_bounds(&self) -> Result<(), ContractError> {
         let mut items = 0_usize;
         let mut activities = 0_usize;
-        if self.current_session_id.as_ref().is_some_and(|current| {
-            !self
-                .sessions
-                .as_slice()
-                .iter()
-                .any(|session| &session.id == current)
-        }) {
+        if self.current_session_id.is_some() && self.current_session().is_none() {
             return Err(ContractError::ForbiddenContent {
                 field: "currentSessionId",
             });
         }
         for turn in self.turns.as_slice() {
-            if !self
-                .sessions
-                .as_slice()
-                .iter()
-                .any(|session| session.id == turn.session_id)
-            {
+            if self.session(&turn.session_id).is_none() {
                 return Err(ContractError::ForbiddenContent {
                     field: "turn.sessionId",
                 });

@@ -16,8 +16,8 @@ use sage_gpui::runtime::BackendRuntime;
 use sage_test_support::TestTempDir;
 use sage_workbench_store::{
     ChatCreateStore, CreateSubthreadInput, CreateSubthreadOutcome, ProjectRegistryStore,
-    SubthreadState, TransitionRequest, WaitReason, WakeMode, WorkbenchStore, WorkspaceMode,
-    create_delegated_subthread, transition_subthread_state,
+    SubthreadState, SubthreadTransition, WaitReason, WakeMode, WorkbenchStore, WorkspaceMode,
+    create_delegated_subthread, move_subthread,
 };
 
 fn start_agent_session(
@@ -125,17 +125,10 @@ impl Subthreads<'_> {
             panic!("not created");
         };
         if state != SubthreadState::Queued {
-            let request = TransitionRequest {
-                project_id: self.project,
-                child_chat_id: &created.child_chat_id,
-                allowed_from: &[SubthreadState::Queued],
-                to_state: state,
-                state_reason: None,
-                wait_reason: None,
-                increment_settle_generation: state.is_settled(),
-                progress_at_ms: None,
-            };
-            transition_subthread_state(self.rt.database(), request).unwrap();
+            let transition = SubthreadTransition::new(&[SubthreadState::Queued], state)
+                .settling(state.is_settled());
+            let database = self.rt.database();
+            move_subthread(database, self.project, &created.child_chat_id, transition).unwrap();
         }
         created.child_chat_id
     }

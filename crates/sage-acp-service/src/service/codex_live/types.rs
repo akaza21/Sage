@@ -23,9 +23,9 @@ impl ProjectIntentAuthority for DatabaseAuthority {
     fn current_snapshot(&self, command: &PrepareTurnCommand) -> Option<IntentSnapshot> {
         load_intent_snapshot(
             &self.0,
-            command.project_id.clone(),
+            command.owner.project_id.clone(),
             command.project_generation,
-            command.chat_id.clone(),
+            command.owner.chat_id.clone(),
         )
         .ok()
     }
@@ -70,10 +70,7 @@ impl ActivationAbortIntent {
 
     pub(super) fn command(&self, category: ActivationAbortCategory) -> AbortActivationCommand {
         AbortActivationCommand {
-            project_id: self.owner.project_id.clone(),
-            chat_id: self.owner.chat_id.clone(),
-            session_id: self.owner.session_id.clone(),
-            runtime_epoch: self.owner.runtime_epoch,
+            owner: self.owner.clone(),
             binding_digest: self.binding_digest.clone(),
             artifact_digest: self.artifact_digest.clone(),
             category,

@@ -2,7 +2,7 @@ use serde::{Deserialize, Serialize};
 use url::Url;
 
 use super::PinnedAppError;
-use sage_core::browser_url::admit_url;
+use sage_core::{browser_url::admit_url, text_enum};
 
 pub const FILE_NAME: &str = "browser-pinned-apps.sqlite";
 pub const MAX_PINNED_APPS: usize = 64;
@@ -11,81 +11,32 @@ pub(crate) const MAX_TITLE_CHARS: usize = 128;
 pub(crate) const MAX_URL_BYTES: usize = 2048;
 pub(crate) const MAX_ICON_BYTES: usize = 24 * 1024;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub enum PinnedAppScope {
-    Global,
-    Project,
-}
-
-impl PinnedAppScope {
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Self::Global => "global",
-            Self::Project => "project",
-        }
-    }
-
-    pub fn parse(raw: &str) -> Option<Self> {
-        match raw {
-            "global" => Some(Self::Global),
-            "project" => Some(Self::Project),
-            _ => None,
-        }
+text_enum! {
+    #[derive(Serialize, Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    pub enum PinnedAppScope {
+        Global => "global",
+        Project => "project",
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub enum PinnedAppAccess {
-    Off,
-    ReadOnly,
-    Interactive,
-}
-
-impl PinnedAppAccess {
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Self::Off => "off",
-            Self::ReadOnly => "read_only",
-            Self::Interactive => "interactive",
-        }
-    }
-
-    pub fn parse(raw: &str) -> Option<Self> {
-        match raw {
-            "off" => Some(Self::Off),
-            "read_only" | "readOnly" => Some(Self::ReadOnly),
-            "interactive" => Some(Self::Interactive),
-            _ => None,
-        }
+text_enum! {
+    #[derive(Serialize, Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    pub enum PinnedAppAccess {
+        Off => "off",
+        ReadOnly => "read_only" | "readOnly",
+        Interactive => "interactive",
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub enum PinnedAppIconKind {
-    Favicon,
-    Builtin,
-    Monogram,
-}
-
-impl PinnedAppIconKind {
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Self::Favicon => "favicon",
-            Self::Builtin => "builtin",
-            Self::Monogram => "monogram",
-        }
-    }
-
-    pub fn parse(raw: &str) -> Option<Self> {
-        match raw {
-            "favicon" => Some(Self::Favicon),
-            "builtin" => Some(Self::Builtin),
-            "monogram" => Some(Self::Monogram),
-            _ => None,
-        }
+text_enum! {
+    #[derive(Serialize, Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    pub enum PinnedAppIconKind {
+        Favicon => "favicon",
+        Builtin => "builtin",
+        Monogram => "monogram",
     }
 }
 

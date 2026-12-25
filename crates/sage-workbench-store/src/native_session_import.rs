@@ -5,7 +5,7 @@ use sage_core::{
     error::{AppError, AppResult},
     time::now_millis,
 };
-use sage_db::{database::Database, error::SqliteResultExt};
+use sage_db::{database::Database, error::SqliteResultExt, query::Query};
 use sage_domain::chat::ProjectLayoutRequest;
 
 use crate::chat::fork::insert_layout_chat;
@@ -63,23 +63,19 @@ impl ImportChatStore for Database {
             "Open a session in its own active Project",
         )?;
         let title = import_title(title);
-        transaction
-            .execute(
-                "UPDATE chats SET title=?3,title_source=?4 WHERE project_id=?1 AND id=?2",
-                rusqlite::params![
-                    current_layout.project_id,
-                    chat_id,
-                    title,
-                    sage_acp_core::ChatTitleSource::Harness.as_str()
-                ],
-            )
-            .db()?;
-        transaction
-            .execute(
-                "UPDATE workbench_tabs SET title=?3 WHERE project_id=?1 AND id=?2",
-                rusqlite::params![current_layout.project_id, chat_id, title],
-            )
-            .db()?;
+        transaction.run(
+            "UPDATE chats SET title=?3,title_source=?4 WHERE project_id=?1 AND id=?2",
+            rusqlite::params![
+                current_layout.project_id,
+                chat_id,
+                title,
+                sage_acp_core::ChatTitleSource::Harness.as_str()
+            ],
+        )?;
+        transaction.run(
+            "UPDATE workbench_tabs SET title=?3 WHERE project_id=?1 AND id=?2",
+            rusqlite::params![current_layout.project_id, chat_id, title],
+        )?;
         let chat = SageChatId::parse(chat_id.clone())
             .map_err(|_| AppError::InvalidRequest("imported Chat id is invalid".into()))?;
         install_import(
@@ -92,9 +88,9 @@ impl ImportChatStore for Database {
         )
         .map_err(|error| {
             AppError::InvalidRequest(match error {
-                StoreError::Conflict {
-                    resource: "importedSession",
-                } => "This session is already open in a Sage chat".into(),
+                StoreError::Conflict("importedSession") => {
+                    "This session is already open in a Sage chat".into()
+                }
                 error => error.to_string(),
             })
         })?;

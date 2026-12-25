@@ -6,12 +6,7 @@ impl SessionTreeLease {
         &mut self,
         command: CloseSessionCommand,
     ) -> Result<SessionMutation, SessionCoordinatorError> {
-        self.validate(
-            &command.project_id,
-            &command.chat_id,
-            &command.session_id,
-            command.runtime_epoch,
-        )?;
+        self.validate(&command.owner)?;
         let mutation = self
             .coordinator
             .commit(JournalLane::Control, StoreMutation::CloseSession(command))
@@ -34,13 +29,7 @@ impl SessionTreeLease {
         proof: ZeroProcessProof,
     ) -> Result<SessionMutation, (SessionCoordinatorError, ZeroProcessProof)> {
         let request = &command.request;
-        if let Err(error) = self.validate_zero(
-            &proof,
-            &request.project_id,
-            &request.chat_id,
-            &request.session_id,
-            request.runtime_epoch,
-        ) {
+        if let Err(error) = self.validate_zero(&proof, &request.owner) {
             return Err((error, proof));
         }
         self.commit_terminal_retained(StoreMutation::FinalizeClose(command), proof)
@@ -59,10 +48,7 @@ impl SessionTreeLease {
             return Err((SessionCoordinatorError::Intent, proof));
         };
         let command = ParkSessionCommand {
-            project_id: self.owner.project_id.clone(),
-            chat_id: self.owner.chat_id.clone(),
-            session_id: self.owner.session_id.clone(),
-            runtime_epoch: self.owner.runtime_epoch,
+            owner: self.owner.clone(),
             exit_kind,
             now_millis: sage_core::time::now_millis(),
         };

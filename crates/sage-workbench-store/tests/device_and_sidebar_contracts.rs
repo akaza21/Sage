@@ -3,7 +3,7 @@ use sage_test_support::TestTempDir;
 use sage_workbench_store::{
     BrowserPreferences, DeviceEntry, DeviceKind, HistoryDb, HistoryWrite, HistoryWriter,
     MAX_PERSISTED_DOWNLOADS, PersistedBrowserTab, SearchEngine, SettingsStore, SidebarEnrichment,
-    UnsentWorkRow,
+    ThreadOrder, UnsentWorkRow,
 };
 
 #[test]
@@ -56,22 +56,10 @@ fn sidebar_choices_and_done_chats_survive_a_restart() {
         show_hover_overview: false,
     };
     store.set_sidebar_enrichment(shown).unwrap();
-    let defaults = store.sidebar_inbox_prefs().unwrap();
-    assert_eq!(
-        store
-            .update_sidebar_inbox_prefs(Some("invalid"), Some("invalid"), Some("invalid"), None)
-            .unwrap(),
-        defaults
-    );
-    let chosen = (
-        SidebarEnrichment::GROUP_PROJECT,
-        SidebarEnrichment::SORT_CREATED,
-        SidebarEnrichment::FILTER_HAS_PR,
-        false,
-    );
-    store
-        .update_sidebar_inbox_prefs(Some(chosen.0), Some(chosen.1), Some(chosen.2), Some(false))
-        .unwrap();
+    assert_eq!(store.thread_order().unwrap(), ThreadOrder::LastActivity);
+    assert!(store.show_branches().unwrap());
+    store.set_thread_order(ThreadOrder::Created).unwrap();
+    store.set_show_branches(false).unwrap();
     store.set_chat_done("done", true).unwrap();
     store.set_chat_done("reopened", true).unwrap();
     store.set_chat_done("reopened", false).unwrap();
@@ -79,7 +67,8 @@ fn sidebar_choices_and_done_chats_survive_a_restart() {
 
     let store = SettingsStore::open(&path).unwrap();
     assert_eq!(store.sidebar_enrichment().unwrap(), shown);
-    assert_eq!(store.sidebar_inbox_prefs().unwrap(), chosen);
+    assert_eq!(store.thread_order().unwrap(), ThreadOrder::Created);
+    assert!(!store.show_branches().unwrap());
     let done = store.done_chat_ids().unwrap();
     assert!(done.contains("done") && !done.contains("reopened"));
 }

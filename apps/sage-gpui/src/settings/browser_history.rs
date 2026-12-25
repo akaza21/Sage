@@ -4,18 +4,20 @@ use std::collections::HashSet;
 
 use gpui::{
     Context, Div, InteractiveElement, ParentElement, SharedString, StatefulInteractiveElement,
-    Styled, div, prelude::FluentBuilder as _, px,
+    Styled, div, px,
 };
 use gpui_component::{IconName, Sizable as _, StyledExt as _, h_flex, input::Input, v_flex};
 use sage_domain::chat::WorkbenchWindowMode;
 
 use super::SettingsView;
-use super::browser_history_group::{day_section_label, group_same_day_visits, local_ymd_hm};
+use super::browser_history_group::{
+    HistoryGroup, day_section_label, group_same_day_visits, local_ymd_hm,
+};
 use super::rows::{count_badge, muted_text, note_row, row_title, rows_card, section_with_right};
 use super::ui::{card_row, icon_action_button};
-use crate::browser::{ClearBrowsingDataRequest, clear_browsing_data};
+use crate::browser::{ClearBrowsingDataRequest, clear_browsing_data, render_site_favicon};
 use crate::theme::SagePalette;
-use crate::ui::{KeyboardStop as _, toast};
+use crate::ui::{KeyboardStop as _, toast, words};
 
 const HISTORY_PAGE_LIMIT: u32 = 50;
 
@@ -29,7 +31,6 @@ pub(super) fn render_browser_history_section(
     let mut rows = vec![
         card_row().child(
             h_flex()
-                .items_center()
                 .gap(px(8.0))
                 .child(
                     div()
@@ -63,125 +64,21 @@ pub(super) fn render_browser_history_section(
         rows.push(note_row("No matching browsing history.", palette));
     } else {
         let now_ms = sage_core::time::now_millis();
-        let (ty, tm, td, _, _) = local_ymd_hm(now_ms);
-        let (yy, ym, yd, _, _) = local_ymd_hm(now_ms - 86_400_000);
-        let (today, yesterday) = ((ty, tm, td), (yy, ym, yd));
-        let mut last_day: Option<(i32, u32, u32)> = None;
+        let today = local_ymd_hm(now_ms).0;
+        let yesterday = local_ymd_hm(now_ms - 86_400_000).0;
+        let mut last_day = None;
         for group in &bd.history_groups {
-            if last_day != Some(group.day) {
-                last_day = Some(group.day);
-                let header = day_section_label(group.day, today, yesterday);
-                let hdr_sel = format!("browser-history-day-{header}");
+            if last_day.replace(group.day) != Some(group.day) {
+                let day = day_section_label(group.day, today, yesterday);
                 rows.push(
-                    muted_text(px(11.0), header, palette)
-                        .debug_selector(move || hdr_sel.clone())
+                    muted_text(px(11.0), day, palette)
                         .px(px(14.0))
                         .py(px(6.0))
                         .bg(palette.subcard)
                         .font_semibold(),
                 );
             }
-            let first_id = group.ids[0];
-            let remove_ids = group.ids.clone();
-            let count = remove_ids.len();
-            let open_url = group.url.clone();
-            let history_name = group.title.clone();
-            let hover_bg = palette.row_hover;
-            rows.push(
-                card_row().child(
-                    h_flex()
-                        .items_center()
-                        .justify_between()
-                        .gap(px(8.0))
-                        .child(
-                            h_flex()
-                                .id(SharedString::from(format!("browser-hist-open-{first_id}")))
-                                .debug_selector(move || format!("browser-history-row-{first_id}"))
-                                .flex_1()
-                                .min_w_0()
-                                .items_center()
-                                .gap(px(8.0))
-                                .px(px(4.0))
-                                .py(px(2.0))
-                                .rounded(px(5.0))
-                                .cursor_pointer()
-                                .hover(move |s| s.bg(hover_bg))
-                                .button_stop(history_name, &palette)
-                                .on_click(cx.listener(move |this, _, _, cx| {
-                                    this.open_history_url_in_browser(open_url.clone(), cx);
-                                }))
-                                .child(crate::browser::render_site_favicon(
-                                    Some(&group.url),
-                                    15.0,
-                                    palette.text_muted,
-                                ))
-                                .child(
-                                    v_flex()
-                                        .flex_1()
-                                        .min_w_0()
-                                        .child(
-                                            h_flex()
-                                                .items_center()
-                                                .gap(px(6.0))
-                                                .child(
-                                                    row_title(group.title.clone(), palette)
-                                                        .min_w_0()
-                                                        .text_size(px(12.5))
-                                                        .truncate(),
-                                                )
-                                                .when(count > 1, |row| {
-                                                    row.child(
-                                                        div()
-                                                            .debug_selector(move || {
-                                                                format!(
-                                                                    "browser-history-count-{first_id}"
-                                                                )
-                                                            })
-                                                            .flex_shrink_0()
-                                                            .px(px(5.0))
-                                                            .py(px(1.0))
-                                                            .rounded(px(4.0))
-                                                            .bg(palette.row_selected)
-                                                            .text_size(px(10.5))
-                                                            .text_color(palette.text_muted)
-                                                            .child(format!("×{count}")),
-                                                    )
-                                                }),
-                                        )
-                                        .child(
-                                            muted_text(px(11.0), group.url.clone(), palette)
-                                                .font_family(mono.clone())
-                                                .truncate(),
-                                        ),
-                                ),
-                        )
-                        .child(
-                            muted_text(px(11.0), group.time_label.clone(), palette)
-                                .debug_selector(move || format!("browser-history-time-{first_id}"))
-                                .flex_shrink_0()
-                                .font_family(mono.clone()),
-                        )
-                        .child(
-                            div()
-                                .debug_selector(move || {
-                                    format!("browser-history-remove-{first_id}")
-                                })
-                                .child(icon_action_button(
-                                    format!("browser-history-remove-{first_id}"),
-                                    IconName::Close,
-                                    "Remove from history",
-                                    false,
-                                    palette,
-                                    cx.listener(move |this, _, _, cx| {
-                                        this.remove_browser_history_entries(
-                                            remove_ids.clone(),
-                                            cx,
-                                        );
-                                    }),
-                                )),
-                        ),
-                ),
-            );
+            rows.push(render_visit_row(group, palette, mono, cx));
         }
     }
 
@@ -191,6 +88,74 @@ pub(super) fn render_browser_history_section(
         count_badge(format!("{} shown", bd.history_rows.len()), palette),
         rows_card(rows, palette),
         palette,
+    )
+}
+
+fn render_visit_row(
+    group: &HistoryGroup,
+    palette: SagePalette,
+    mono: &SharedString,
+    cx: &mut Context<SettingsView>,
+) -> Div {
+    let first_id = group.ids[0];
+    let (visit_ids, opened_url) = (group.ids.clone(), group.url.clone());
+    let count = (group.ids.len() > 1).then(|| {
+        words(10.5, palette.text_muted, format!("×{}", group.ids.len()))
+            .flex_shrink_0()
+            .px(px(5.0))
+            .py(px(1.0))
+            .rounded(px(4.0))
+            .bg(palette.row_selected)
+    });
+    let title = row_title(group.title.clone(), palette)
+        .min_w_0()
+        .text_size(px(12.5))
+        .truncate();
+    let small =
+        |text: &str| muted_text(px(11.0), text.to_owned(), palette).font_family(mono.clone());
+    let page = h_flex()
+        .id(SharedString::from(format!("browser-hist-open-{first_id}")))
+        .debug_selector(move || format!("browser-history-row-{first_id}"))
+        .flex_1()
+        .min_w_0()
+        .gap(px(8.0))
+        .px(px(4.0))
+        .py(px(2.0))
+        .rounded(px(5.0))
+        .cursor_pointer()
+        .hover(move |row| row.bg(palette.row_hover))
+        .button_stop(group.title.clone(), &palette)
+        .on_click(cx.listener(move |this, _, _, cx| {
+            this.open_history_url_in_browser(opened_url.clone(), cx);
+        }))
+        .child(render_site_favicon(
+            Some(&group.url),
+            15.0,
+            palette.text_muted,
+        ))
+        .child(
+            v_flex()
+                .flex_1()
+                .min_w_0()
+                .child(h_flex().gap(px(6.0)).child(title).children(count))
+                .child(small(&group.url).truncate()),
+        );
+    let remove = icon_action_button(
+        format!("browser-history-remove-{first_id}"),
+        IconName::Close,
+        "Remove from history",
+        false,
+        palette,
+        cx.listener(move |this, _, _, cx| {
+            this.remove_browser_history_entries(visit_ids.clone(), cx);
+        }),
+    );
+    card_row().child(
+        h_flex()
+            .gap(px(8.0))
+            .child(page)
+            .child(small(&group.time_label).flex_shrink_0())
+            .child(remove),
     )
 }
 

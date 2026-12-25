@@ -1,11 +1,13 @@
 use gpui::{
-    App, ClickEvent, Context, Div, Entity, FocusHandle, Hsla, InteractiveElement as _,
+    App, ClickEvent, Context, Div, Entity, FocusHandle, Hsla, InteractiveElement, IntoElement,
     KeyDownEvent, ParentElement as _, Role, SharedString, Stateful,
     StatefulInteractiveElement as _, Styled as _, Toggled, Window, div,
     prelude::FluentBuilder as _, px, transparent_black,
 };
 use gpui_component::{Icon, IconName, h_flex};
 
+use super::tinted_icon;
+use super::words;
 use crate::popover::{popover_menu_row_shell, popover_surface};
 use crate::theme::SagePalette;
 
@@ -96,36 +98,23 @@ impl MenuRow {
                 row.child(icon.size(px(13.0)).text_color(icon_color))
             })
             .child(
-                div()
+                words(12.5, label_color, self.label)
                     .flex_1()
                     .min_w_0()
-                    .truncate()
-                    .text_size(px(12.5))
-                    .text_color(label_color)
-                    .child(self.label),
+                    .truncate(),
             )
             .when_some(self.shortcut, |row, keys| {
-                row.child(
-                    div()
-                        .flex_shrink_0()
-                        .text_size(px(11.0))
-                        .text_color(palette.text_muted)
-                        .child(keys),
-                )
+                row.child(words(11.0, palette.text_muted, keys).flex_shrink_0())
             })
             .when(self.checked == Some(true), |row| {
-                row.child(
-                    Icon::new(IconName::Check)
-                        .size(px(13.0))
-                        .text_color(palette.accent),
-                )
+                row.child(tinted_icon(IconName::Check, 13.0, palette.accent))
             })
             .when(self.submenu, |row| {
-                row.child(
-                    Icon::new(IconName::ChevronRight)
-                        .size(px(13.0))
-                        .text_color(palette.text_muted),
-                )
+                row.child(tinted_icon(
+                    IconName::ChevronRight,
+                    13.0,
+                    palette.text_muted,
+                ))
             })
             .read_as_disabled(self.disabled)
     }
@@ -179,30 +168,16 @@ impl MenuRow {
                     }),
             )
             .child(
-                div()
+                words(13.0, label_color, self.label)
                     .flex_1()
                     .min_w_0()
-                    .truncate()
-                    .text_size(px(13.0))
-                    .text_color(label_color)
-                    .child(self.label),
+                    .truncate(),
             )
             .when_some(self.shortcut, |row, keys| {
-                row.child(
-                    div()
-                        .flex_shrink_0()
-                        .pl(px(32.0))
-                        .text_size(px(12.0))
-                        .text_color(keys_color)
-                        .child(keys),
-                )
+                row.child(words(12.0, keys_color, keys).flex_shrink_0().pl(px(32.0)))
             })
             .when(self.submenu, |row| {
-                row.child(
-                    Icon::new(IconName::ChevronRight)
-                        .size(px(14.0))
-                        .text_color(label_color),
-                )
+                row.child(tinted_icon(IconName::ChevronRight, 14.0, label_color))
             })
             .read_as_disabled(self.disabled)
     }
@@ -270,14 +245,11 @@ pub fn context_menu_separator(palette: &SagePalette) -> Div {
         .bg(palette.hairline_strong)
 }
 
-pub fn menu_caption(text: impl Into<SharedString>, palette: &SagePalette) -> Div {
-    div()
+pub fn menu_caption(text: impl IntoElement, palette: &SagePalette) -> Div {
+    words(11.0, palette.text_muted, text)
         .px(px(8.0))
         .py(px(3.0))
         .truncate()
-        .text_size(px(11.0))
-        .text_color(palette.text_muted)
-        .child(text.into())
 }
 
 fn step_menu_focus(menu: &FocusHandle, event: &KeyDownEvent, window: &mut Window, cx: &mut App) {

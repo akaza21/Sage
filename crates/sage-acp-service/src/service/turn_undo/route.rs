@@ -79,12 +79,9 @@ impl AcpService {
             turn_id.as_str(),
         ) {
             Ok(target) => Ok(Some(target)),
-            Err(
-                StoreError::RewindUnavailable { .. }
-                | StoreError::Conflict {
-                    resource: "rewindTarget",
-                },
-            ) => Ok(None),
+            Err(StoreError::RewindUnavailable { .. } | StoreError::Conflict("rewindTarget")) => {
+                Ok(None)
+            }
             Err(_) => Err(SessionControlError::Unavailable),
         }
     }

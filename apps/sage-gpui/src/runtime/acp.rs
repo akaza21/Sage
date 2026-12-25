@@ -322,11 +322,8 @@ impl BackendRuntime {
                 .record_turn_access(client_intent_id.as_str(), req.access_mode)?;
             let intent = HostPromptIntent {
                 command: PrepareTurnCommand {
-                    project_id: owner.project_id.clone(),
+                    owner: owner.clone(),
                     project_generation: generation,
-                    chat_id: owner.chat_id.clone(),
-                    session_id: owner.session_id.clone(),
-                    runtime_epoch: owner.runtime_epoch,
                     expected_projection_revision: fresh.projection_revision,
                     client_intent_id: client_intent_id.clone(),
                     prompt,

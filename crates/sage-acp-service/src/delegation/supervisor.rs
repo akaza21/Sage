@@ -337,7 +337,7 @@ impl DelegationSupervisor {
 
     fn redispatch_child(&mut self, child: &RedispatchChild) {
         let mode =
-            super::parse_access_mode(&child.access_mode).unwrap_or(SessionAccessMode::ReadOnly);
+            SessionAccessMode::parse(&child.access_mode).unwrap_or(SessionAccessMode::ReadOnly);
         self.dispatch_queued_now(
             &child.project_id,
             &child.child_chat_id,

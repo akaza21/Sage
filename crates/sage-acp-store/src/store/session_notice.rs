@@ -5,26 +5,23 @@
 //! it explains why a Turn could not open, often for exactly those reasons.
 
 use sage_acp_protocol::{
-    contract::{
-        ProjectionRevision, RequiredText, RuntimeEpoch, SageAgentSessionId, SageChatId,
-        SageProjectId,
-    },
+    contract::{ProjectionRevision, RequiredText, SageChatId},
     intent::session_event::{SessionNotice, SessionNoticeLevel, SessionScopedEvent},
+    scheduler::RuntimeOwner,
 };
 
 use rusqlite::{OptionalExtension, Transaction, params};
 use sage_db::database::Database;
 
-use super::{RecoveryCandidate, StoreError, session_surface, terminalize::OPEN_TURNS};
+use super::{
+    RecoveryCandidate, StoreError, facts::owner_params, session_surface, terminalize::OPEN_TURNS,
+};
 
 const AGENT_ENDED: &str = "The agent sent something Sage could not read, so Sage ended the agent and any commands it left running. Your next message continues this conversation.";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SessionNoticeCommand {
-    pub project_id: SageProjectId,
-    pub chat_id: SageChatId,
-    pub session_id: SageAgentSessionId,
-    pub runtime_epoch: RuntimeEpoch,
+    pub owner: RuntimeOwner,
     pub notice: SessionNotice,
     pub now_millis: i64,
 }
@@ -36,16 +33,10 @@ pub fn record_session_notice(
     command: &SessionNoticeCommand,
 ) -> Result<ProjectionRevision, StoreError> {
     let transaction = connection.transaction()?;
-    let owner = [
-        command.project_id.as_str(),
-        command.chat_id.as_str(),
-        command.session_id.as_str(),
-    ];
-    require_running_epoch(&transaction, owner, command.runtime_epoch)?;
+    require_running_epoch(&transaction, &command.owner)?;
     let published = session_surface::notice_in(
         &transaction,
-        owner,
-        command.runtime_epoch.get(),
+        &command.owner,
         &session_surface::SessionEventCommand {
             event: SessionScopedEvent::Notice(command.notice.clone()),
             now_millis: command.now_millis,
@@ -61,18 +52,14 @@ pub fn store_session_notice(
 ) -> Result<ProjectionRevision, StoreError> {
     let mut connection = database
         .write_connection()
-        .map_err(|_| StoreError::Conflict {
-            resource: "sessionNotice",
-        })?;
+        .map_err(|_| StoreError::Conflict("sessionNotice"))?;
     record_session_notice(&mut connection, command)
 }
 
 pub fn clear_own_notices(database: &Database, chat: &SageChatId) -> Result<(), StoreError> {
     database
         .write_connection()
-        .map_err(|_| StoreError::Conflict {
-            resource: "sessionNotice",
-        })?
+        .map_err(|_| StoreError::Conflict("sessionNotice"))?
         .execute(
             "UPDATE acp_session_surfaces
              SET revision=revision+1, surface_json=json_set(surface_json,'$.notices',
@@ -95,8 +82,8 @@ pub(crate) fn note_agent_ended(
             "SELECT EXISTS(SELECT 1 FROM turns WHERE session_id=?1 AND runtime_epoch=?2 AND ({OPEN_TURNS} OR (state='cancelled' AND ordinal=(SELECT MAX(ordinal) FROM turns WHERE session_id=?1))))"
         ),
         params![
-            candidate.session_id.as_str(),
-            candidate.runtime_epoch.get() as i64
+            candidate.owner.session_id.as_str(),
+            candidate.owner.runtime_epoch.get() as i64
         ],
         |row| row.get::<_, bool>(0),
     )?;
@@ -107,12 +94,7 @@ pub(crate) fn note_agent_ended(
         .map_err(|_| StoreError::Corrupt("session notice"))?;
     session_surface::notice_in(
         transaction,
-        [
-            candidate.project_id.as_str(),
-            candidate.chat_id.as_str(),
-            candidate.session_id.as_str(),
-        ],
-        candidate.runtime_epoch.get(),
+        &candidate.owner,
         &session_surface::SessionEventCommand {
             event: SessionScopedEvent::Notice(SessionNotice {
                 identity: None,
@@ -131,19 +113,16 @@ pub(crate) fn note_agent_ended(
 /// `runtime_epoch` is the running epoch of this chat's session.
 fn require_running_epoch(
     transaction: &Transaction<'_>,
-    [project, chat, session]: [&str; 3],
-    runtime_epoch: RuntimeEpoch,
+    owner: &RuntimeOwner,
 ) -> Result<(), StoreError> {
     transaction
         .query_row(
             "SELECT 1 FROM agent_sessions s
              JOIN session_runtime_epochs e ON e.session_id=s.id AND e.state='running'
              WHERE s.project_id=?1 AND s.chat_id=?2 AND s.id=?3 AND e.runtime_epoch=?4",
-            params![project, chat, session, runtime_epoch.get() as i64],
+            owner_params![owner],
             |_| Ok(()),
         )
         .optional()?
-        .ok_or(StoreError::Conflict {
-            resource: "sessionEpoch",
-        })
+        .ok_or(StoreError::Conflict("sessionEpoch"))
 }

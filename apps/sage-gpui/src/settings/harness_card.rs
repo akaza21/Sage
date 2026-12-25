@@ -7,7 +7,7 @@ use gpui::{
     SharedString, Stateful, StatefulInteractiveElement as _, Styled, div, prelude::FluentBuilder,
     px,
 };
-use gpui_component::{Icon, IconName, StyledExt as _, h_flex, v_flex};
+use gpui_component::{IconName, StyledExt as _, h_flex, v_flex};
 use sage_acp_service::ProviderUsageSummaryDto;
 use sage_domain::harness::{HarnessBinarySource, HarnessDefinition};
 
@@ -24,6 +24,7 @@ use super::ui::{
 };
 use crate::theme::{SagePalette, harness_icon};
 use crate::ui::KeyboardStop as _;
+use crate::ui::tinted_icon;
 
 pub(super) fn render_harness_row(
     view: &SettingsView,
@@ -374,10 +375,6 @@ pub(super) fn harness_pill(
         .child(harness_icon(harness, 14.0, &palette))
         .child(div().text_size(px(12.0)).child(harness.name.clone()))
         .when(active, |el| {
-            el.child(
-                Icon::new(IconName::Check)
-                    .size(px(11.5))
-                    .text_color(palette.accent_text),
-            )
+            el.child(tinted_icon(IconName::Check, 11.5, palette.accent_text))
         })
 }

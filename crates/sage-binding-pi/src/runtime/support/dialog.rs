@@ -1,5 +1,6 @@
 use sage_acp_core::{
-    AdapterEgress, AdapterEvent, AdapterRuntimeError, EgressResolution, EgressToken, OutboundFrame,
+    AdapterEgress, AdapterEvent, AdapterRuntimeError, EgressResolution, EgressToken, MessageFields,
+    OrAdapterError, OutboundFrame,
 };
 use sage_acp_protocol::{contract::SafeText, intent::NormalizedPayload, lifecycle::ItemLifecycle};
 use sage_core::limits::LIMITS;
@@ -17,17 +18,14 @@ impl PiRuntime {
         if let Record::Event { kind, value } = &record
             && kind == "extension_ui_request"
             && matches!(
-                value.get("method").and_then(serde_json::Value::as_str),
+                value.text("method"),
                 Some("confirm" | "select" | "input" | "editor")
             )
-            && value
-                .get("id")
-                .and_then(serde_json::Value::as_str)
-                .is_some_and(|id| self.dialog_cancelled(id))
+            && value.text("id").is_some_and(|id| self.dialog_cancelled(id))
         {
             return Ok(vec![AdapterOutput::DuplicateIgnored]);
         }
-        if matches!(&record, Record::Event { kind, value } if kind == "extension_ui_request" && matches!(value.get("method").and_then(serde_json::Value::as_str), Some("confirm" | "select" | "input" | "editor")))
+        if matches!(&record, Record::Event { kind, value } if kind == "extension_ui_request" && matches!(value.text("method"), Some("confirm" | "select" | "input" | "editor")))
         {
             return self.ingest_question(record);
         }
@@ -55,12 +53,12 @@ impl PiRuntime {
                 turn.dialog_notices += 1;
                 let payload = NormalizedPayload::Unsupported {
                     external_kind: SafeText::new("externalKind", "pi_dialog_cancelled")
-                        .map_err(|_| AdapterRuntimeError::Frame)?,
+                        .or_frame()?,
                     summary: SafeText::new(
                         "summary",
                         "Pi extension dialog was cancelled: this dialog is not supported",
                     )
-                    .map_err(|_| AdapterRuntimeError::Frame)?,
+                    .or_frame()?,
                 };
                 let item_id = self.next_local_item("dialog")?;
                 self.item(item_id, ItemLifecycle::Cancelled, None, payload)?
@@ -76,9 +74,8 @@ impl PiRuntime {
         let bytes = serde_json::to_vec(&serde_json::json!({
             "type":"extension_ui_response", "id":id, "cancelled":true,
         }))
-        .map_err(|_| AdapterRuntimeError::MandatoryDenyTeardown)?;
-        let frame =
-            OutboundFrame::new(bytes).map_err(|_| AdapterRuntimeError::MandatoryDenyTeardown)?;
+        .or_teardown()?;
+        let frame = OutboundFrame::new(bytes).or_teardown()?;
         self.cancel_dialog_response(id, frame)
     }
 
@@ -103,13 +100,8 @@ impl PiRuntime {
         &mut self,
         token: &EgressToken,
     ) -> Result<(), AdapterRuntimeError> {
-        let id = token
-            .cancelled_permission_request()
-            .ok_or(AdapterRuntimeError::EgressIntent)?;
-        let stage = self
-            .cancelled_dialogs
-            .get_mut(id)
-            .ok_or(AdapterRuntimeError::EgressIntent)?;
+        let id = token.cancelled_permission_request().or_egress_intent()?;
+        let stage = self.cancelled_dialogs.get_mut(id).or_egress_intent()?;
         if *stage == DenyStage::Prepared {
             *stage = DenyStage::Committed;
         }
@@ -121,22 +113,12 @@ impl PiRuntime {
         token: EgressToken,
         resolution: EgressResolution,
     ) -> Result<(), AdapterRuntimeError> {
-        let id = token
-            .cancelled_permission_request()
-            .ok_or(AdapterRuntimeError::EgressIntent)?;
-        if matches!(
-            resolution,
-            EgressResolution::QueueRejected
-                | EgressResolution::WriteZeroBytes
-                | EgressResolution::DeliveryUnknown
-        ) {
+        let id = token.cancelled_permission_request().or_egress_intent()?;
+        if resolution.is_undelivered() {
             self.poison();
             return Err(AdapterRuntimeError::MandatoryDenyTeardown);
         }
-        let stage = self
-            .cancelled_dialogs
-            .get_mut(id)
-            .ok_or(AdapterRuntimeError::EgressIntent)?;
+        let stage = self.cancelled_dialogs.get_mut(id).or_egress_intent()?;
         match (*stage, resolution) {
             (DenyStage::Committed, EgressResolution::Queued) => *stage = DenyStage::Queued,
             (DenyStage::Queued, EgressResolution::Written) => {

@@ -6,7 +6,6 @@ use gpui::{AppContext as _, TestAppContext};
 use sage_domain::editor::{BufferRebaseRequest, BufferSnapshotRequest, EditorDocument};
 use sage_domain::resource::ResourceRef;
 use sage_git::diff::GitDiffScope;
-use sage_gpui::editor::resolve_post_save_dirty;
 use sage_gpui::state::{EditorTabKind, MAX_EDITOR_TABS, WorkbenchState};
 
 mod project_with_chat;
@@ -127,9 +126,6 @@ fn a_file_that_changed_on_disk_is_overwritten_only_when_you_say_so() {
     let blocked = snapshot(&reloaded, "blocked");
     assert!(at.runtime.save_editor_document(&other, blocked).is_err());
     assert_eq!(read_to_string(&path).unwrap(), "disk again\n");
-
-    assert!(!resolve_post_save_dirty("text", "text", 7, 7));
-    assert!(resolve_post_save_dirty("text", "text typed", 7, 8));
 }
 
 #[gpui::test]

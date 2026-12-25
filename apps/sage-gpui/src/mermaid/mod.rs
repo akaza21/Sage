@@ -1,44 +1,40 @@
-//! Pure-Rust multi-diagram Mermaid & SVG engine, interactive `DiagramCanvas`,
-//! and zero-overhead multi-format `ArtifactViewer` registry.
-
 pub mod canvas;
 mod canvas_header;
 mod canvas_menu;
 mod card;
-mod diagram_stage;
 pub mod export;
 pub mod highlight;
 pub mod hit_index;
 mod hit_index_extract;
 mod markdown;
-pub mod normalize;
+mod normalize;
 mod raster;
 mod sanitize;
 mod stage_callout;
-pub mod stage_interactions;
+mod stage_overlay;
 mod svg_safe;
 mod svg_theme;
 pub mod text_extract;
-pub mod text_overlay;
+mod text_overlay;
 mod text_parse;
 pub mod viewers;
 mod viewport_pool;
 mod viewport_raster;
-mod zoom_controls;
 pub mod zoom_pan;
 pub mod zoom_stage;
 
 use std::fmt;
+use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::sync::Arc;
 
 use mermaid_rs_renderer::{
     DiagramKind, LayoutConfig, Theme, compute_layout, parse_mermaid_strict, render_svg,
 };
 
 pub use canvas::{
-    DiagramCanvasOptions, DiagramCanvasState, DiagramMode, render_diagram_canvas,
-    render_diagram_canvas_with_options, render_mermaid_card, render_svg_card,
+    DiagramCanvasOptions, render_diagram_canvas, render_diagram_canvas_with_options,
+    render_mermaid_card, render_svg_card,
 };
-pub use canvas_header::plain_diagram_error;
 pub(crate) use canvas_menu::{
     DiagramActionsMenuSpec, DiagramDownloadKind, render_diagram_actions_menu,
 };
@@ -46,10 +42,7 @@ pub use card::{
     DiagramCache, DiagramCacheKey, DiagramEntryState, MAX_CACHE_BYTES, diagram_cache_bytes,
     make_diagram_cache_key, measure_diagram_natural_size,
 };
-pub use export::{
-    encode_bgra_png, export_diagram_png, export_diagram_png_from_source, export_diagram_svg,
-    prepare_export_svg,
-};
+pub use export::{encode_bgra_png, prepare_export_svg};
 pub(crate) use markdown::is_text_drawing;
 pub use markdown::{
     JumpAnchorSlot, SegmentedFindCtx, may_contain_diagram, needs_segments,
@@ -57,62 +50,43 @@ pub use markdown::{
 };
 pub use normalize::{
     BOLD_SMALL_TEXT_SCALE_THRESHOLD, DIAGRAM_NATURAL_FONT_PX, DiagramDisplayLayout,
-    DiagramThemeHex, LightboxOpenView, MAX_INLINE_DISPLAY_EDGE, MAX_INLINE_RASTER_PIXELS,
-    MAX_LIGHTBOX_RASTER_PIXELS, MAX_SVG_DIMENSION, MIN_READABLE_FONT_PX,
-    SUPERSAMPLE_SCALE_THRESHOLD, ViewportRasterPlan, ViewportRasterSpec,
-    compute_diagram_display_layout, compute_inline_display_size, compute_inline_raster_size,
-    compute_lightbox_open_view, compute_viewport_raster_plan, diagram_theme_hex,
-    inject_mermaid_theme_css, inline_placeholder_height, normalize_mermaid_source,
-    strip_edge_label_quotes,
+    MAX_LIGHTBOX_RASTER_PIXELS, ViewportRasterPlan, ViewportRasterSpec,
+    compute_diagram_display_layout, compute_viewport_raster_plan,
 };
 pub use raster::{
-    CachedDiagram, DiagramRasterSpec, VIEWPORT_CONTINUOUS_DEBOUNCE_MS, ViewportStageKey,
-    bgra_to_render_image, downsample_bgra_2x_premultiplied, make_lightbox_hi_res_key,
-    make_viewport_stage_key, rasterize_diagram_for_export, rasterize_diagram_for_inline,
-    rasterize_diagram_for_lightbox, rasterize_diagram_for_viewport, viewport_crop_bucket,
-    viewport_raster_debounce_ms, viewport_zoom_key,
+    CachedDiagram, DiagramRasterSpec, ViewportDrawing, ViewportKey, rasterize_diagram_for_export,
+    rasterize_diagram_for_inline, rasterize_diagram_for_viewport,
 };
-pub use sanitize::{contains_local_or_unc_path, contains_unsafe_uri_or_path};
-use svg_safe::{ensure_svg_xmlns, find_svg_open_tag, parse_svg_dimensions, validate_diagram_svg};
+use svg_safe::{
+    Rect, ensure_svg_xmlns, find_svg_open_tag, parse_svg_dimensions, validate_diagram_svg,
+};
+pub use svg_theme::{DiagramThemeHex, diagram_theme_hex};
 pub use text_extract::{
-    DiagramTextOverlay, DiagramTextRun, MAX_NATIVE_TEXT_RUNS, NATIVE_TEXT_MIN_CSS_PX, TextAnchor,
-    TextBaseline, extract_layout_text_bounds, split_shapes_and_text_runs,
+    DiagramTextOverlay, DiagramTextRun, MAX_NATIVE_TEXT_RUNS, split_shapes_and_text_runs,
 };
 pub use text_overlay::{
-    ViewportImageCrop, compute_overlay_font_px, compute_run_paint_origin,
-    cropped_image_display_box, map_svg_point_to_box, render_image_with_optional_overlay,
-    render_native_text_overlay, resolve_overlay_font_weight, should_use_native_text_overlay,
-};
-pub use viewers::{
-    ArtifactViewerInput, ArtifactViewerKind, ArtifactViewerOptions, render_artifact_viewer,
+    ViewportImageCrop, render_image_with_optional_overlay, should_use_native_text_overlay,
 };
 pub use viewport_pool::{
-    ViewportRasterRequest, compute_artifact_stage_plan, release_all_viewport_rasters,
-    release_viewport_raster, viewport_raster_for_stage, viewport_raster_pool_bytes,
+    ViewportRasterRequest, release_all_viewport_rasters, viewport_raster_for_stage,
+    viewport_raster_pool_bytes,
 };
-pub use viewport_raster::{
-    MAX_PARSED_SVG_CACHE_BYTES, PARSED_SVG_LRU_CAP, ParsedSvgCacheKey, cached_parsed_svg_bytes,
-    clear_parsed_svg_cache, parsed_svg_cache_stats,
-};
-pub use zoom_pan::{DRAG_THRESHOLD_PX, ZoomPanState, artifact_stage_height};
+pub use viewport_raster::{DiagramId, clear_parsed_svg_cache, parsed_svg_cache_stats};
 
-pub const MAX_INPUT_BYTES: usize = 32 * 1024;
+const MAX_INPUT_BYTES: usize = 32 * 1024;
 pub const MAX_DIAGRAMS_PER_MESSAGE: usize = 8;
+const MAX_BLOCK_COLUMNS: usize = 256;
 
-const DIAGRAM_FONT: &str = "Inter, \"Segoe UI\", system-ui, sans-serif";
-
-/// Rendered SVG payload and intrinsic canvas dimensions.
 #[derive(Debug, Clone, PartialEq)]
 pub struct RenderedDiagram {
     pub svg: Vec<u8>,
     pub width: f32,
     pub height: f32,
     pub kind: &'static str,
-    pub text_boxes: Vec<(f32, f32, f32, f32)>,
-    pub hit_index: Option<std::sync::Arc<hit_index::DiagramHitIndex>>,
+    pub text_boxes: Vec<Rect>,
+    pub hit_index: Option<Arc<hit_index::DiagramHitIndex>>,
 }
 
-/// Typed errors produced by the pure-Rust Mermaid renderer.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum MermaidError {
     InputTooLarge,
@@ -140,8 +114,6 @@ impl fmt::Display for MermaidError {
 
 impl std::error::Error for MermaidError {}
 
-/// Segment of an assistant Markdown document split around fenced `mermaid` and `svg` blocks and
-/// fenced text drawings, which keep their fence.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum MarkdownSegment {
     Prose(String),
@@ -150,81 +122,53 @@ pub enum MarkdownSegment {
     Svg(String),
 }
 
-fn set_all(targets: &mut [&mut String], val: &str) {
-    for target in targets {
-        val.clone_into(target);
-    }
-}
-
 fn sage_mermaid_theme(dark: bool) -> Theme {
     let hex = diagram_theme_hex(dark);
-    let mut t = if dark { Theme::dark() } else { Theme::modern() };
-    t.font_family = DIAGRAM_FONT.to_owned();
-    t.font_size = 14.0;
-    t.background = normalize::DIAGRAM_CANVAS_BG.into();
-    set_all(
-        &mut [&mut t.edge_label_background, &mut t.pie_stroke_color],
-        &hex.edge_label_bg,
-    );
-    set_all(
-        &mut [
-            &mut t.primary_color,
-            &mut t.sequence_actor_fill,
-            &mut t.git_tag_label_background,
-        ],
-        &hex.node_fill,
-    );
-    set_all(
-        &mut [
-            &mut t.primary_border_color,
-            &mut t.cluster_border,
-            &mut t.sequence_actor_border,
-            &mut t.pie_outer_stroke_color,
-        ],
-        &hex.node_border,
-    );
-    set_all(
-        &mut [
-            &mut t.primary_text_color,
-            &mut t.text_color,
-            &mut t.git_commit_label_color,
-            &mut t.git_tag_label_color,
-        ],
-        &hex.text,
-    );
-    set_all(
-        &mut [
-            &mut t.pie_title_text_color,
-            &mut t.pie_section_text_color,
-            &mut t.pie_legend_text_color,
-        ],
-        &hex.text,
-    );
-    set_all(
-        &mut [&mut t.line_color, &mut t.sequence_actor_line],
-        &hex.edge,
-    );
-    set_all(
-        &mut [
-            &mut t.secondary_color,
-            &mut t.sequence_note_fill,
-            &mut t.git_commit_label_background,
-        ],
-        &hex.secondary,
-    );
-    set_all(
-        &mut [
-            &mut t.sequence_note_border,
-            &mut t.sequence_activation_border,
-            &mut t.git_tag_label_border,
-        ],
-        &hex.accent,
-    );
-    t.tertiary_color = hex.cluster.clone();
-    t.cluster_background = hex.cluster;
-    t.sequence_activation_fill = hex.secondary;
-    t.pie_colors = hex.pie;
-    t
+    let base = if dark { Theme::dark() } else { Theme::modern() };
+    let [label_bg, fill, border, text, edge, secondary, accent] = [
+        hex.edge_label_bg,
+        hex.node_fill,
+        hex.node_border,
+        hex.text,
+        hex.edge,
+        hex.secondary,
+        hex.accent,
+    ]
+    .map(|color| move || color.clone());
+    Theme {
+        font_family: "Inter, \"Segoe UI\", system-ui, sans-serif".to_owned(),
+        font_size: DIAGRAM_NATURAL_FONT_PX,
+        background: svg_theme::DIAGRAM_CANVAS_BG.into(),
+        edge_label_background: label_bg(),
+        pie_stroke_color: label_bg(),
+        primary_color: fill(),
+        sequence_actor_fill: fill(),
+        git_tag_label_background: fill(),
+        primary_border_color: border(),
+        cluster_border: border(),
+        sequence_actor_border: border(),
+        pie_outer_stroke_color: border(),
+        primary_text_color: text(),
+        text_color: text(),
+        git_commit_label_color: text(),
+        git_tag_label_color: text(),
+        pie_title_text_color: text(),
+        pie_section_text_color: text(),
+        pie_legend_text_color: text(),
+        line_color: edge(),
+        sequence_actor_line: edge(),
+        secondary_color: secondary(),
+        sequence_note_fill: secondary(),
+        git_commit_label_background: secondary(),
+        sequence_activation_fill: secondary(),
+        sequence_note_border: accent(),
+        sequence_activation_border: accent(),
+        git_tag_label_border: accent(),
+        tertiary_color: hex.cluster.clone(),
+        cluster_background: hex.cluster,
+        pie_colors: hex.pie,
+        ..base
+    }
 }
 
 fn sage_layout_config() -> LayoutConfig {
@@ -241,50 +185,35 @@ fn sage_layout_config() -> LayoutConfig {
 }
 
 fn first_header_line(raw: &str) -> Option<&str> {
-    let mut in_fm = false;
-    for line in raw.lines().map(str::trim).filter(|l| !l.is_empty()) {
-        if line == "---" {
-            in_fm = !in_fm;
-            continue;
+    let mut in_front_matter = false;
+    raw.lines().find_map(|line| {
+        if line.trim() == "---" {
+            in_front_matter = !in_front_matter;
+            return None;
         }
-        if in_fm || line.starts_with("%%") {
-            continue;
-        }
-        let body = line.split("%%").next().unwrap_or("").trim();
-        if !body.is_empty() {
-            return Some(body);
-        }
-    }
-    None
+        let body = line.split("%%").next()?.trim();
+        (!in_front_matter && !body.is_empty()).then_some(body)
+    })
 }
 
-/// Detects the human-readable Mermaid diagram kind from the first active header line.
-/// Rejects ASCII / box-drawing diagrams and prose lines that are not valid Mermaid headers.
 pub fn detect_mermaid_kind(raw: &str) -> Option<&'static str> {
     let header = first_header_line(raw)?;
-    if header.contains("+---")
-        || header
-            .chars()
-            .any(|c| matches!(c, '┌' | '┐' | '└' | '┘' | '│' | '─' | '┼' | '┬' | '┴'))
+    if header.contains("+---") || header.contains(['┌', '┐', '└', '┘', '│', '─', '┼', '┬', '┴'])
     {
         return None;
     }
     let lower = header.to_ascii_lowercase();
-    let tok = lower.split(|c: char| !c.is_ascii_alphanumeric()).next()?;
-    if matches!(tok, "flowchart" | "graph") {
-        let rest = lower[tok.len()..].trim_start();
-        if rest.starts_with(':') {
-            return None;
-        }
-        if let Some(dir) = rest.split_whitespace().next() {
-            let dir_clean = dir.trim_end_matches(';');
-            if !matches!(dir_clean, "td" | "tb" | "lr" | "rl" | "bt") {
+    let name = lower.split(|c: char| !c.is_ascii_alphanumeric()).next()?;
+    Some(match name {
+        "flowchart" | "graph" => {
+            let rest = lower[name.len()..].trim_start();
+            let direction = rest.split_whitespace().next().unwrap_or("td");
+            let direction = direction.trim_end_matches(';');
+            if !matches!(direction, "td" | "tb" | "lr" | "rl" | "bt") {
                 return None;
             }
+            "Flowchart"
         }
-    }
-    Some(match tok {
-        "flowchart" | "graph" => "Flowchart",
         "sequencediagram" => "Sequence",
         "classdiagram" => "Class",
         "statediagram" => "State",
@@ -310,94 +239,77 @@ pub fn detect_mermaid_kind(raw: &str) -> Option<&'static str> {
     })
 }
 
-/// Returns `true` when `raw` starts with any supported Mermaid diagram header.
 pub fn is_supported_mermaid_header(raw: &str) -> bool {
     detect_mermaid_kind(raw).is_some()
 }
 
-const MAX_BLOCK_COLUMNS: usize = 256;
-
-/// Parses and renders a Mermaid diagram to validated UTF-8 SVG bytes.
 pub fn render_mermaid(source: &str, dark: bool) -> Result<RenderedDiagram, MermaidError> {
     if source.len() > MAX_INPUT_BYTES {
         return Err(MermaidError::InputTooLarge);
     }
     let header = first_header_line(source).ok_or(MermaidError::Empty)?;
-    let detected_kind = detect_mermaid_kind(source);
-    let normalized = normalize_mermaid_source(source, detected_kind == Some("Flowchart"));
-    let (svg, fallback_kind, text_boxes, hit_index) =
-        std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            let mut parsed = parse_mermaid_strict(&normalized).map_err(|err| {
-                if detected_kind.is_none() {
-                    let tok = header.split_whitespace().next().unwrap_or(header);
-                    MermaidError::Unsupported(tok.to_owned())
-                } else {
-                    MermaidError::Parse(err.to_string())
-                }
-            })?;
-            normalize::normalize_parsed_graph(&mut parsed.graph);
-            if parsed.graph.block.as_ref().and_then(|b| b.columns) > Some(MAX_BLOCK_COLUMNS) {
-                return Err(MermaidError::Parse(format!(
-                    "Block diagram `columns` exceeds maximum cap ({MAX_BLOCK_COLUMNS})."
-                )));
+    let kind = detect_mermaid_kind(source);
+    let drawn = catch_unwind(AssertUnwindSafe(|| {
+        draw_mermaid(source, header, kind, dark)
+    }))
+    .unwrap_or_else(|_| {
+        let reason = "Diagram renderer failed on malformed input.";
+        Err(MermaidError::Parse(reason.into()))
+    })?;
+    validate_diagram_svg(&drawn.svg, false).map_err(MermaidError::UnsafeSvg)?;
+    Ok(drawn)
+}
+
+fn draw_mermaid(
+    source: &str,
+    header: &str,
+    kind: Option<&'static str>,
+    dark: bool,
+) -> Result<RenderedDiagram, MermaidError> {
+    let normalized = (kind == Some("Flowchart")).then(|| normalize::normalize_flowchart(source));
+    let mut graph = parse_mermaid_strict(normalized.as_deref().unwrap_or(source))
+        .map_err(|err| match kind {
+            Some(_) => MermaidError::Parse(err.to_string()),
+            None => {
+                let name = header.split_whitespace().next().unwrap_or(header);
+                MermaidError::Unsupported(name.to_owned())
             }
-            let (theme, cfg) = (sage_mermaid_theme(dark), sage_layout_config());
-            let mut layout = compute_layout(&parsed.graph, &theme, &cfg);
-            raster::tighten_graph_layout_bounds(&mut layout);
-            let text_boxes = text_extract::extract_layout_text_bounds(&layout);
-            let svg = inject_mermaid_theme_css(&render_svg(&layout, &theme, &cfg), dark);
-            let hit_index = hit_index::build_hit_index_for_svg(&layout, &svg);
-            let fb = if parsed.graph.kind == DiagramKind::Flowchart {
-                "Flowchart"
-            } else {
-                "Mermaid"
-            };
-            Ok::<_, MermaidError>((svg, fb, text_boxes, hit_index))
-        }))
-        .unwrap_or_else(|_| {
-            Err(MermaidError::Parse(
-                "Diagram renderer failed on malformed input.".into(),
-            ))
-        })?;
-    validate_diagram_svg(svg.as_bytes(), false).map_err(MermaidError::UnsafeSvg)?;
+        })?
+        .graph;
+    normalize::normalize_parsed_graph(&mut graph);
+    if graph.block.as_ref().and_then(|b| b.columns) > Some(MAX_BLOCK_COLUMNS) {
+        return Err(MermaidError::Parse(format!(
+            "Block diagram `columns` exceeds maximum cap ({MAX_BLOCK_COLUMNS})."
+        )));
+    }
+    let (theme, cfg) = (sage_mermaid_theme(dark), sage_layout_config());
+    let mut layout = compute_layout(&graph, &theme, &cfg);
+    raster::tighten_graph_layout_bounds(&mut layout);
+    let svg = svg_theme::inject_mermaid_theme_css(&render_svg(&layout, &theme, &cfg), dark);
     let (width, height) = parse_svg_dimensions(&svg);
-    let kind = detect_mermaid_kind(source).unwrap_or(fallback_kind);
-    let svg = svg.into_bytes();
     Ok(RenderedDiagram {
-        svg,
         width,
         height,
-        kind,
-        text_boxes,
-        hit_index,
+        kind: kind.unwrap_or(if graph.kind == DiagramKind::Flowchart {
+            "Flowchart"
+        } else {
+            "Mermaid"
+        }),
+        text_boxes: text_extract::extract_layout_text_bounds(&layout),
+        hit_index: hit_index::build_hit_index(&layout, &svg),
+        svg: svg.into_bytes(),
     })
 }
 
-/// Convenience entrypoint returning a displayable error string for UI callers.
 pub fn render_mermaid_svg(source: &str, dark: bool) -> Result<RenderedDiagram, String> {
     render_mermaid(source, dark).map_err(|e| e.to_string())
 }
 
-/// Validates and prepares a raw fenced `svg` diagram block for GPU rasterization.
 pub fn render_svg_diagram(source: &str) -> Result<RenderedDiagram, String> {
-    if source.len() > MAX_INPUT_BYTES {
-        return Err(format!(
-            "SVG diagram exceeds the {} KiB input limit.",
-            MAX_INPUT_BYTES / 1024
-        ));
-    }
-    let trimmed = source.trim();
-    if trimmed.is_empty() {
-        return Err("SVG diagram is empty.".into());
-    }
-    if find_svg_open_tag(trimmed).is_none() {
-        return Err("SVG diagram must contain an `<svg>` element.".into());
-    }
-    validate_diagram_svg(trimmed.as_bytes(), true)?;
-    let normalized = ensure_svg_xmlns(trimmed);
-    let (width, height) = parse_svg_dimensions(&normalized);
+    let svg = checked_svg(source, true)?;
+    let (width, height) = parse_svg_dimensions(&svg);
     Ok(RenderedDiagram {
-        svg: normalized.into_bytes(),
+        svg: svg.into_bytes(),
         width,
         height,
         kind: "SVG",
@@ -406,24 +318,43 @@ pub fn render_svg_diagram(source: &str) -> Result<RenderedDiagram, String> {
     })
 }
 
-/// Validates and normalizes an SVG payload for safe rendering or export.
-/// Fails closed on `<script>`, `<foreignObject>`, `on*` handlers, `javascript:`, `file://`, and UNC paths.
+fn render_diagram(source: &str, is_raw_svg: bool, dark: bool) -> Result<RenderedDiagram, String> {
+    if is_raw_svg {
+        render_svg_diagram(source)
+    } else {
+        render_mermaid_svg(source, dark)
+    }
+}
+
+fn diagram_natural_size(source: &str, is_raw_svg: bool, dark: bool) -> Option<(f32, f32)> {
+    if is_raw_svg {
+        let is_drawable = source.len() <= MAX_INPUT_BYTES && find_svg_open_tag(source).is_some();
+        return is_drawable.then(|| parse_svg_dimensions(source));
+    }
+    let drawn = render_mermaid(source, dark).ok()?;
+    Some((drawn.width, drawn.height))
+}
+
 pub fn sanitize_svg(raw: &str) -> Result<String, String> {
-    if raw.len() > MAX_INPUT_BYTES {
+    checked_svg(raw, false)
+}
+
+fn checked_svg(source: &str, is_raw_svg: bool) -> Result<String, String> {
+    if source.len() > MAX_INPUT_BYTES {
         return Err(format!(
             "SVG diagram exceeds the {} KiB input limit.",
             MAX_INPUT_BYTES / 1024
         ));
     }
-    let trimmed = raw.trim();
-    if trimmed.is_empty() {
+    let svg = source.trim();
+    if svg.is_empty() {
         return Err("SVG diagram is empty.".into());
     }
-    if find_svg_open_tag(trimmed).is_none() {
+    if find_svg_open_tag(svg).is_none() {
         return Err("SVG diagram must contain an `<svg>` element.".into());
     }
-    validate_diagram_svg(trimmed.as_bytes(), false)?;
-    Ok(ensure_svg_xmlns(trimmed))
+    validate_diagram_svg(svg.as_bytes(), is_raw_svg)?;
+    Ok(ensure_svg_xmlns(svg))
 }
 
 #[cfg(test)]
@@ -489,7 +420,7 @@ mod tests {
             for dark in [true, false] {
                 let d = render_mermaid_svg(src, dark).expect("diagram should render");
                 assert_eq!(d.kind, kind);
-                assert!(d.width > 0.0 && d.height > 0.0 && d.width <= MAX_SVG_DIMENSION);
+                assert!(d.width > 0.0 && d.height > 0.0 && d.width <= svg_safe::MAX_SVG_DIMENSION);
                 let svg = String::from_utf8(d.svg).expect("utf-8");
                 assert!(svg.starts_with("<svg ") && svg.ends_with("</svg>"));
                 assert!(svg.contains(needle) && !svg.contains("<script>"));

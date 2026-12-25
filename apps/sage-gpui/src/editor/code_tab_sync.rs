@@ -23,7 +23,6 @@ impl CodeDocument {
             .as_ref()
             .is_some_and(|p| p.id == self.project_id);
         let is_opened_again = st.is_tab_opened_again(&self.tab_id);
-        let runtime = st.runtime.clone();
         let own_save = self.doc_revision != self.last_doc_rev
             && save_rev == self.last_save_rev.wrapping_add(1);
         (self.last_doc_rev, self.last_save_rev) = (self.doc_revision, save_rev);
@@ -58,37 +57,30 @@ impl CodeDocument {
         }
         let fp = self.doc_base.as_ref().map(|b| b.fingerprint.clone());
         let stamp = (self.edit_seq, self.doc_revision, fp);
-        let (pid, res) = (self.project_id.clone(), self.resource.clone());
-        self.disk_sync_task = Some(cx.spawn(async move |this, cx| {
-            let (doc, is_deleted, diff) = cx
-                .background_executor()
-                .spawn(async move {
-                    let doc = runtime.open_editor_document(&pid, &res).ok();
-                    let root = runtime.project_root_path(&pid, &res.root_id);
-                    let is_deleted = doc.is_none()
-                        && root.is_some_and(|root| {
-                            root.is_dir() && !root.join(&res.relative_path).exists()
-                        });
-                    (doc, is_deleted, runtime.git_file_diff(&pid, &res).ok())
-                })
-                .await;
-            let _ = this.update(cx, |v, cx| {
-                v.disk_sync_task = None;
-                v.apply_disk_sync_outcome(stamp, doc, diff, cx);
-                v.is_deleted = is_deleted;
-            });
-        }));
+        self.disk_sync_task = Some(self.file_work(
+            |runtime, project_id, file| {
+                let document = runtime.open_editor_document(&project_id, &file).ok();
+                let root = runtime.project_root_path(&project_id, &file.root_id);
+                let is_deleted = document.is_none()
+                    && root.is_some_and(|root| {
+                        root.is_dir() && !root.join(&file.relative_path).exists()
+                    });
+                let diff = runtime.git_file_diff(&project_id, &file).ok();
+                (document, is_deleted, diff)
+            },
+            move |view, (document, is_deleted, diff), cx| {
+                view.disk_sync_task = None;
+                view.apply_disk_sync_outcome(stamp, document, diff, cx);
+                view.is_deleted = is_deleted;
+            },
+            cx,
+        ));
     }
 
     fn compare_unsaved_text_with_disk(&mut self, cx: &mut Context<Self>) {
-        let (project_id, runtime) = self.project_and_runtime(cx);
-        let file = self.resource.clone();
-        self.disk_sync_task = Some(cx.spawn(async move |this, cx| {
-            let on_disk = cx
-                .background_executor()
-                .spawn(async move { runtime.editor_file_on_disk(&project_id, &file) })
-                .await;
-            let _ = this.update(cx, |document, cx| {
+        self.disk_sync_task = Some(self.file_work(
+            |runtime, project_id, file| runtime.editor_file_on_disk(&project_id, &file),
+            |document, on_disk, cx| {
                 document.disk_sync_task = None;
                 if document.saving || document.load_task.is_some() {
                     return;
@@ -101,14 +93,13 @@ impl CodeDocument {
                     document.is_deleted = document.show_conflict(on_disk);
                 } else {
                     document.is_deleted = false;
-                    document.conflict_disk = None;
-                    if document.conflict_message.take().is_some() {
+                    if document.conflict.take().is_some() {
                         document.note_change(cx);
                     }
                 }
-                cx.notify();
-            });
-        }));
+            },
+            cx,
+        ));
     }
 
     fn is_clean_for_disk_reload(&self) -> bool {
@@ -116,7 +107,7 @@ impl CodeDocument {
             || self.loading
             || self.saving
             || self.load_task.is_some()
-            || self.conflict_message.is_some()
+            || self.conflict.is_some()
             || self.load_error.is_some();
         !blocked && self.text == self.saved_content
     }

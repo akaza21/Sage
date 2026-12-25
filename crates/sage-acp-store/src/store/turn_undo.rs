@@ -6,15 +6,17 @@
 
 use rusqlite::{Connection, OptionalExtension, Transaction, params};
 
-use sage_acp_protocol::contract::{
-    ProjectionRevision, RuntimeEpoch, SageAgentSessionId, SageChatId, SageProjectId, SageTurnId,
+use sage_acp_protocol::{
+    contract::{
+        ProjectionRevision, RuntimeEpoch, SageAgentSessionId, SageChatId, SageProjectId, SageTurnId,
+    },
+    scheduler::RuntimeOwner,
 };
 
 use super::{
     StoreError,
-    facts::{
-        append_fact_payload, commit, next_projection_revision, publish_send_neutral_projection,
-    },
+    facts::{SessionWrite, commit},
+    store_error::require,
 };
 
 /// SQL predicate: the Turn whose session and id are the given columns has
@@ -38,44 +40,23 @@ pub(crate) mod recovery;
 
 const TURN_UNDONE: &str = "turnUndone";
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum UndoneThread {
-    /// The harness already dropped the Turn from its own thread.
-    Reverted,
-    /// The next launch resumes the thread at the reply before the Turn.
-    Cut,
-    /// The thread holds nothing before the Turn: the next send starts a
-    /// fresh native session.
-    Restart,
-}
-
-impl UndoneThread {
-    fn as_str(self) -> &'static str {
-        match self {
-            Self::Reverted => "reverted",
-            Self::Cut => "cut",
-            Self::Restart => "restart",
-        }
-    }
-
-    fn parse(value: &str) -> Result<Self, StoreError> {
-        match value {
-            "reverted" => Ok(Self::Reverted),
-            "cut" => Ok(Self::Cut),
-            "restart" => Ok(Self::Restart),
-            _ => Err(StoreError::Corrupt("turn undone thread")),
-        }
+sage_core::text_enum! {
+    pub enum UndoneThread {
+        /// The harness already dropped the Turn from its own thread.
+        Reverted => "reverted",
+        /// The next launch resumes the thread at the reply before the Turn.
+        Cut => "cut",
+        /// The thread holds nothing before the Turn: the next send starts a
+        /// fresh native session.
+        Restart => "restart",
     }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TurnUndoneCommand {
-    pub project_id: SageProjectId,
-    pub chat_id: SageChatId,
-    pub session_id: SageAgentSessionId,
     /// The runtime that undid the Turn; until a later one runs a Turn, a
     /// rewind it leaves pending is not yet applied.
-    pub runtime_epoch: RuntimeEpoch,
+    pub owner: RuntimeOwner,
     pub turn_id: SageTurnId,
     /// Exact visible suffix, newest first, capped at the renderer's 100 retained turns.
     /// Empty for the legacy last-turn file undo.
@@ -85,6 +66,31 @@ pub struct TurnUndoneCommand {
     /// Validated Claude reply UUID; absent only for a proven empty thread.
     pub cut_at: Option<String>,
     pub now_millis: i64,
+}
+
+impl TurnUndoneCommand {
+    fn turns(&self) -> &[SageTurnId] {
+        if self.rewind_turns.is_empty() {
+            std::slice::from_ref(&self.turn_id)
+        } else {
+            &self.rewind_turns
+        }
+    }
+
+    fn matches_latest(&self, connection: &Connection) -> Result<bool, StoreError> {
+        let (project, chat, session, turn) = (
+            self.owner.project_id.as_str(),
+            self.owner.chat_id.as_str(),
+            self.owner.session_id.as_str(),
+            self.turn_id.as_str(),
+        );
+        if self.rewind_turns.is_empty() {
+            super::session_surface::is_undoable_turn(connection, project, chat, session, turn)
+        } else {
+            let suffix = super::rewind::suffix_in(connection, project, chat, session, turn)?;
+            Ok(suffix == self.rewind_turns)
+        }
+    }
 }
 
 /// An undo as recorded: what the native thread still needs, and the page
@@ -120,7 +126,7 @@ pub(super) fn undo_payload_for(
 ) -> String {
     serde_json::json!({"kind":TURN_UNDONE,"entityId":turn.as_str(),
         "state":"committed","thread":thread.as_str(),
-        "runtimeEpoch":command.runtime_epoch.get(),"cutAt":command.cut_at})
+        "runtimeEpoch":command.owner.runtime_epoch.get(),"cutAt":command.cut_at})
     .to_string()
 }
 
@@ -129,9 +135,9 @@ pub(super) fn record_turn_undone_in(
     command: &TurnUndoneCommand,
 ) -> Result<RecordedUndo, StoreError> {
     let (project, chat, session, turn) = (
-        command.project_id.as_str(),
-        command.chat_id.as_str(),
-        command.session_id.as_str(),
+        command.owner.project_id.as_str(),
+        command.owner.chat_id.as_str(),
+        command.owner.session_id.as_str(),
         command.turn_id.as_str(),
     );
     let recorded: Option<String> = transaction
@@ -144,28 +150,16 @@ pub(super) fn record_turn_undone_in(
         .optional()?;
     if let Some(recorded) = recorded {
         return Ok(RecordedUndo {
-            thread: UndoneThread::parse(&recorded)?,
+            thread: UndoneThread::parse(&recorded)
+                .ok_or(StoreError::Corrupt("turn undone thread"))?,
             published: None,
         });
     }
-    let valid = if command.rewind_turns.is_empty() {
-        super::session_surface::is_undoable_turn(transaction, project, chat, session, turn)?
-    } else {
-        super::rewind::suffix_in(transaction, project, chat, session, turn)? == command.rewind_turns
-    };
-    if !valid {
-        return Err(StoreError::Conflict {
-            resource: "undoneTurn",
-        });
-    }
+    require(command.matches_latest(transaction)?, "undoneTurn")?;
     let mut pending = intent::pending(transaction, project, chat)?;
     if let Some(pending) = &mut pending {
         pending.command.now_millis = command.now_millis;
-        if pending.command != *command {
-            return Err(StoreError::Conflict {
-                resource: "undoIntent",
-            });
-        }
+        require(pending.command == *command, "undoIntent")?;
         intent::release_reservation(transaction, command)?;
     }
     let thread = if command.harness_reverted {
@@ -175,47 +169,19 @@ pub(super) fn record_turn_undone_in(
     } else {
         UndoneThread::Restart
     };
-    let projection = next_projection_revision(transaction, project, chat)?;
-    let single = [command.turn_id.clone()];
-    let turns = if command.rewind_turns.is_empty() {
-        &single[..]
-    } else {
-        &command.rewind_turns
-    };
-    for turn in turns {
-        let payload = undo_payload_for(command, thread, turn);
-        append_fact_payload(
-            transaction,
-            project,
-            chat,
-            session,
-            Some(turn.as_str()),
-            TURN_UNDONE,
-            &payload,
-            projection,
-            command.now_millis,
-        )?;
+    let write = SessionWrite::begin(transaction, command, command.now_millis)?;
+    for turn in command.turns() {
+        write
+            .on_turn(turn.as_str())
+            .fact(TURN_UNDONE, &undo_payload_for(command, thread, turn))?;
     }
-    publish_send_neutral_projection(
-        transaction,
-        project,
-        chat,
-        session,
-        projection,
-        command.now_millis,
-    )?;
+    write.publish_send_neutral()?;
     if let Some(pending) = pending {
-        intent::append_settled(
-            transaction,
-            &pending,
-            "committed",
-            projection,
-            command.now_millis,
-        )?;
+        intent::append_settled(&write, pending.sequence, "committed")?;
     }
     Ok(RecordedUndo {
         thread,
-        published: Some(projection),
+        published: Some(write.projection),
     })
 }
 
@@ -288,13 +254,13 @@ pub fn pending_thread_rewind(
                  ORDER BY f.sequence DESC LIMIT 1"
             ),
             [session],
-            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
+            |row| row.try_into(),
         )
         .optional()?;
     let Some((turn, thread, epoch, cut_at)) = row else {
         return Ok(None);
     };
-    let thread = UndoneThread::parse(&thread)?;
+    let thread = UndoneThread::parse(&thread).ok_or(StoreError::Corrupt("turn undone thread"))?;
     // Without the runtime that undid the Turn, no runtime can be shown not
     // to hold it: the read fails, and with it every prepare in the session.
     let epoch = epoch.ok_or(StoreError::Corrupt("undo epoch"))?;

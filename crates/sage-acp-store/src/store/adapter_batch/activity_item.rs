@@ -1,10 +1,12 @@
-use rusqlite::{Transaction, params};
+use crate::store::store_error::require;
+use rusqlite::Transaction;
 
 use sage_acp_protocol::{
     contract::{SageActivityId, SageItemId},
     intent::ExternalId,
 };
 
+use super::super::facts::turn_params;
 use super::{AdapterInboundEvent, AdapterStoreOwner, MutationDisposition, StoreError};
 
 pub(super) fn apply(
@@ -29,11 +31,7 @@ pub(super) fn apply(
         item,
     } = command.as_ref();
     super::scope::verify_item_scope(owner, item)?;
-    if item.activity_id.is_some() {
-        return Err(StoreError::Conflict {
-            resource: "adapterActivityItem",
-        });
-    }
+    require(item.activity_id.is_none(), "adapterActivityItem")?;
     let parent_item_id = resolve_parent_item(transaction, owner, parent_external_item_id)?;
     let parent_activity_id = parent_external_activity_id
         .as_ref()
@@ -42,11 +40,8 @@ pub(super) fn apply(
     let activity = super::super::activity_ingress::apply_activity_ingress_in(
         transaction,
         super::super::ActivityIngressCommand {
-            project_id: owner.project_id.clone(),
-            chat_id: owner.chat_id.clone(),
-            session_id: owner.session_id.clone(),
+            owner: owner.owner.clone(),
             turn_id: owner.turn_id.clone(),
-            runtime_epoch: owner.runtime_epoch,
             external_activity_id: external_activity_id.clone(),
             activity_kind: activity_kind.clone(),
             parent_activity_id,
@@ -108,18 +103,8 @@ fn only_row(
         "SELECT id FROM {table} WHERE project_id=?1 AND chat_id=?2 AND session_id=?3
          AND turn_id=?4 AND runtime_epoch=?5 AND {external_column}=?6 LIMIT 2"
     ))?;
-    let rows = statement.query_map(
-        params![
-            owner.project_id.as_str(),
-            owner.chat_id.as_str(),
-            owner.session_id.as_str(),
-            owner.turn_id.as_str(),
-            owner.runtime_epoch.get() as i64,
-            external.as_str()
-        ],
-        |row| row.get(0),
-    )?;
+    let rows = statement.query_map(turn_params![owner, external.as_str()], |row| row.get(0))?;
     let [id] = <[String; 1]>::try_from(rows.collect::<Result<Vec<_>, _>>()?)
-        .map_err(|_| StoreError::Conflict { resource })?;
+        .map_err(|_| StoreError::Conflict(resource))?;
     Ok(id)
 }

@@ -36,9 +36,7 @@ pub fn replace_session_head(
     validate_start(&start)?;
     let mut connection = database
         .write_connection()
-        .map_err(|_| StoreError::Conflict {
-            resource: "session",
-        })?;
+        .map_err(|_| StoreError::Conflict("session"))?;
     let transaction = connection.transaction()?;
     if let Some(duplicate) = super::session_duplicates::start_duplicate(&transaction, &start)? {
         return Ok(duplicate);
@@ -58,15 +56,7 @@ pub fn replace_session_head(
              JOIN agent_sessions s ON s.id=h.session_id
              WHERE h.project_id=?1 AND h.chat_id=?2",
             params![start.project_id.as_str(), start.chat_id.as_str()],
-            |row| {
-                Ok((
-                    row.get(0)?,
-                    row.get(1)?,
-                    row.get(2)?,
-                    row.get(3)?,
-                    row.get(4)?,
-                ))
-            },
+            |row| row.try_into(),
         )
         .optional()?;
 
@@ -79,9 +69,7 @@ pub fn replace_session_head(
             |row| row.get(0),
         )?;
         if active_turn {
-            return Err(StoreError::Conflict {
-                resource: "activeTurn",
-            });
+            return Err(StoreError::Conflict("activeTurn"));
         }
         let active_epoch: bool = transaction.query_row(
             "SELECT EXISTS(SELECT 1 FROM session_runtime_epochs WHERE session_id=?1
@@ -90,9 +78,7 @@ pub fn replace_session_head(
             |row| row.get(0),
         )?;
         if active_epoch {
-            return Err(StoreError::Conflict {
-                resource: "runtimeEpoch",
-            });
+            return Err(StoreError::Conflict("runtimeEpoch"));
         }
         let old_session_id = SageAgentSessionId::parse(old_id)
             .map_err(|_| StoreError::Corrupt("head session id"))?;

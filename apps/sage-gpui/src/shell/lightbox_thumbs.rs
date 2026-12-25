@@ -9,7 +9,7 @@ use gpui::{
     ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled as _,
     StyledImage as _, div, img, px,
 };
-use gpui_component::{Icon, h_flex, v_flex};
+use gpui_component::{h_flex, v_flex};
 use gpui_kit_assets::IconName as AssetIcon;
 
 use crate::agent::chat_pane::{decode_data_url_image, decode_workspace_image};
@@ -20,12 +20,12 @@ use crate::mermaid::{
 use crate::popover::{BoundsCell, closing};
 use crate::state::{LightboxImageItem, WorkbenchState};
 use crate::theme::SagePalette;
+use crate::ui::{picks, tinted_icon, words};
 
 pub(super) struct LightboxKeyTrack {
     pub active_key: (usize, String),
     pub natural_size: Option<(f32, f32)>,
     pub hi_res_requested: Option<crate::state::LightboxHiResKey>,
-    pub last_discrete_gen: u64,
     pub menu_open: bool,
     pub more_btn_bounds: BoundsCell,
 }
@@ -36,7 +36,6 @@ impl Default for LightboxKeyTrack {
             active_key: (0, String::new()),
             natural_size: None,
             hi_res_requested: None,
-            last_discrete_gen: 0,
             menu_open: false,
             more_btn_bounds: Rc::new(Cell::new(None)),
         }
@@ -54,7 +53,11 @@ pub(super) struct LightboxStageCtx<'a> {
     pub palette: SagePalette,
 }
 
-pub(super) fn render_lightbox_stage(ctx: LightboxStageCtx<'_>, cx: &gpui::App) -> AnyElement {
+pub(super) fn render_lightbox_stage(
+    ctx: LightboxStageCtx<'_>,
+    window: &gpui::Window,
+    cx: &gpui::App,
+) -> AnyElement {
     let p = ctx.palette;
     let img_px = ctx.current.render_image.as_ref().map(|ri| {
         let sz = ri.size(0);
@@ -88,35 +91,25 @@ pub(super) fn render_lightbox_stage(ctx: LightboxStageCtx<'_>, cx: &gpui::App) -
             .items_center()
             .justify_center()
             .gap(px(8.0))
-            .child(
-                Icon::new(AssetIcon::Images)
-                    .size(px(28.0))
-                    .text_color(p.text_muted),
-            )
-            .child(
-                div()
-                    .text_size(px(13.0))
-                    .text_color(p.text_muted)
-                    .child(ctx.current.label.clone()),
-            )
+            .child(tinted_icon(AssetIcon::Images, 28.0, p.text_muted))
+            .child(words(13.0, p.text_muted, ctx.current.label.clone()))
             .into_any_element()
     };
     let stage = render_zoom_stage(
         ZoomStageOptions {
             id: "lb".into(),
-            fixed_height_px: None,
-            max_stage_height_px: None,
+            height: None,
+            max_height: None,
             base_size: (ctx.layout.base_width, ctx.layout.base_height),
             default_viewport: ctx.default_viewport,
-            show_floating_controls: false,
-            fit_padding_px: 12.0,
-            effective_scale: Some(ctx.layout.effective_scale),
+            shown_scale: ctx.layout.effective_scale,
             hit_index: ctx.current.hit_index.clone(),
+            backdrop: None,
         },
         ctx.stage_state,
         content,
-        None,
         p,
+        window,
         cx,
     );
     v_flex()
@@ -159,7 +152,7 @@ pub(super) fn render_lightbox_thumbs(
         .pt(px(2.0))
         .overflow_x_scroll();
     for (i, item) in images.iter().enumerate() {
-        let (on, st) = (i == cur, state.clone());
+        let on = i == cur;
         let mini: AnyElement = if let Some(ri) = item.render_image.as_ref() {
             img(ImageSource::Render(ri.clone()))
                 .size_full()
@@ -168,7 +161,7 @@ pub(super) fn render_lightbox_thumbs(
         } else if let Some(im) = item
             .decoded
             .as_ref()
-            .or_else(|| (i == cur).then_some(current_decoded).flatten())
+            .or_else(|| on.then_some(current_decoded).flatten())
         {
             img(ImageSource::Image(im.clone()))
                 .size_full()
@@ -191,14 +184,7 @@ pub(super) fn render_lightbox_thumbs(
             .hover(|d| d.opacity(1.0));
         thumbs = thumbs.child(
             thumb
-                .on_click(move |_, _, cx| {
-                    st.update(cx, |s, cx| {
-                        if let Some(a) = s.lightbox.as_mut() {
-                            a.active_index = i;
-                            cx.notify();
-                        }
-                    });
-                })
+                .on_click(picks(state, move |s, _, cx| s.show_lightbox_image(i, cx)))
                 .child(mini),
         );
     }

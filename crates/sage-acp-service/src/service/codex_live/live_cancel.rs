@@ -95,10 +95,7 @@ impl Lane<'_> {
         sage_acp_store::park_session_after_zero_process(
             &self.database,
             sage_acp_store::ParkSessionCommand {
-                project_id: owner.project_id.clone(),
-                chat_id: owner.chat_id.clone(),
-                session_id: owner.session_id.clone(),
-                runtime_epoch: owner.runtime_epoch,
+                owner: owner.clone(),
                 exit_kind,
                 now_millis: sage_core::time::now_millis(),
             },
@@ -106,13 +103,9 @@ impl Lane<'_> {
         .map_err(|_error| {
             #[cfg(all(test, windows))]
             self.record_cancel_stage(match _error {
-                sage_acp_store::StoreError::Conflict { .. } => "park-store-conflict",
-                sage_acp_store::StoreError::InvalidTransition { .. } => {
-                    "park-store-invalid-transition"
-                }
-                sage_acp_store::StoreError::TerminalConflict { .. } => {
-                    "park-store-terminal-conflict"
-                }
+                sage_acp_store::StoreError::Conflict(_) => "park-store-conflict",
+                sage_acp_store::StoreError::InvalidTransition(_) => "park-store-invalid-transition",
+                sage_acp_store::StoreError::TerminalConflict(_) => "park-store-terminal-conflict",
                 sage_acp_store::StoreError::Database(_) => "park-store-database",
                 _ => "park-store-other",
             });

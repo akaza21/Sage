@@ -5,9 +5,7 @@ use std::{
 
 use sage_acp_core::{QueueError, ReservedQueue};
 use sage_acp_protocol::{
-    contract::{
-        RequiredText, RuntimeEpoch, SageAgentSessionId, SageChatId, SageProjectId, SageTurnId,
-    },
+    contract::{RequiredText, SageTurnId},
     scheduler::RuntimeOwner,
 };
 use sage_core::limits::LIMITS;
@@ -20,21 +18,9 @@ use queue::{ReceiveMode, map_queue, pop_driver_message, reader_chunk_limit};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct CancelIntent {
-    pub project_id: SageProjectId,
-    pub chat_id: SageChatId,
-    pub session_id: SageAgentSessionId,
-    pub runtime_epoch: RuntimeEpoch,
+    pub owner: RuntimeOwner,
     pub turn_id: SageTurnId,
     pub client_message_id: RequiredText<512>,
-}
-
-impl CancelIntent {
-    pub(super) fn matches_owner(&self, owner: &RuntimeOwner) -> bool {
-        self.project_id == owner.project_id
-            && self.chat_id == owner.chat_id
-            && self.session_id == owner.session_id
-            && self.runtime_epoch == owner.runtime_epoch
-    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

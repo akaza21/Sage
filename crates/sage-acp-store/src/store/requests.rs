@@ -1,10 +1,14 @@
-use rusqlite::{Transaction, params};
+use rusqlite::Transaction;
 
-use sage_acp_protocol::{contract::SageItemId, permissions::PermissionIntent};
+use sage_acp_protocol::{
+    contract::{EntityRevision, SageItemId},
+    permissions::PermissionIntent,
+};
 
 use super::{
-    EntityMutation, MutationDisposition, StoreError,
-    facts::{append_fact_payload, commit, next_projection_revision, publish_projection},
+    EntityMutation, StoreError,
+    facts::{SessionWrite, commit, turn_params},
+    terminal::{applied, duplicate},
 };
 
 pub(crate) fn receive_permission_request(
@@ -33,20 +37,20 @@ pub(super) fn receive_permission_request_in(
             _ => ("started", "waitingForApproval"),
         };
         super::permission_item::verify_pair(transaction, intent, lifecycle, tool_state)?;
-        return duplicate(transaction, intent, existing.revision);
+        return duplicate(
+            transaction,
+            intent.owner.session_id.as_str(),
+            existing.revision,
+        );
     }
     super::request_identity::verify_owner(transaction, intent)?;
     let payload_bytes = i64::try_from(intent.normalized_payload_json.len())
         .map_err(|_| StoreError::PayloadTooLarge)?;
     super::permission_item::ensure_request_capacity(transaction, intent, payload_bytes)?;
     let growth = super::usage::Growth::items(1, payload_bytes);
-    super::usage::ensure_capacity(transaction, intent.session_id.as_str(), growth)?;
+    super::usage::ensure_capacity(transaction, intent.owner.session_id.as_str(), growth)?;
     super::permission_item::ensure_absent(transaction, intent)?;
-    let projection = next_projection_revision(
-        transaction,
-        intent.project_id.as_str(),
-        intent.chat_id.as_str(),
-    )?;
+    let write = SessionWrite::begin(transaction, intent, now_millis)?;
     let item_id = SageItemId::new();
     let ordinal: i64 = transaction.query_row(
         "SELECT COALESCE(MAX(ordinal),-1)+1 FROM items WHERE turn_id=?1",
@@ -62,13 +66,9 @@ pub(super) fn receive_permission_request_in(
          payload_digest,revision,created_at,updated_at,terminal_at)
          VALUES(?1,?2,?3,?4,?5,?6,?7,'primary',NULL,'permissionRequest','started',
          'waitingForApproval',?8,?9,?10,?11,0,?12,?12,NULL)",
-        params![
-            item_id.as_str(),
-            intent.project_id.as_str(),
-            intent.chat_id.as_str(),
-            intent.session_id.as_str(),
-            intent.turn_id.as_str(),
-            intent.runtime_epoch.get() as i64,
+        turn_params![
+            [item_id.as_str()],
+            intent,
             ordinal,
             intent.external_request_id.as_str(),
             intent.normalized_payload_json,
@@ -77,20 +77,16 @@ pub(super) fn receive_permission_request_in(
             now_millis
         ],
     )?;
-    super::usage::record(transaction, intent.session_id.as_str(), growth)?;
+    super::usage::record(transaction, intent.owner.session_id.as_str(), growth)?;
     transaction.execute(
         "INSERT INTO server_requests(
            id,project_id,chat_id,session_id,turn_id,runtime_epoch,binding_digest,
            external_request_id,kind,payload_digest_version,payload_digest,state,
            normalized_payload_json,revision,created_at,updated_at,resolved_at
          ) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,1,?10,'received',?11,0,?12,?12,NULL)",
-        params![
-            intent.request_id.as_str(),
-            intent.project_id.as_str(),
-            intent.chat_id.as_str(),
-            intent.session_id.as_str(),
-            intent.turn_id.as_str(),
-            intent.runtime_epoch.get() as i64,
+        turn_params![
+            [intent.request_id.as_str()],
+            intent,
             intent.binding_digest,
             intent.external_request_id.as_str(),
             intent.kind.as_str(),
@@ -99,66 +95,8 @@ pub(super) fn receive_permission_request_in(
             now_millis
         ],
     )?;
-    super::permission_item::append_fact(transaction, intent, &item_id, projection, now_millis)?;
-    append_request_fact(transaction, intent, "received", projection, now_millis)?;
-    publish_projection(
-        transaction,
-        intent.project_id.as_str(),
-        intent.chat_id.as_str(),
-        intent.session_id.as_str(),
-        projection,
-        now_millis,
-    )?;
-    Ok(EntityMutation {
-        revision: sage_acp_protocol::contract::EntityRevision::ZERO,
-        projection_revision: projection,
-        disposition: MutationDisposition::Applied,
-    })
-}
-
-fn append_request_fact(
-    transaction: &Transaction<'_>,
-    intent: &PermissionIntent,
-    state: &str,
-    projection: sage_acp_protocol::contract::ProjectionRevision,
-    now: i64,
-) -> Result<(), StoreError> {
-    let payload = serde_json::to_string(&serde_json::json!({
-        "kind": "requestState",
-        "entityId": intent.request_id.as_str(),
-        "state": state
-    }))
-    .map_err(|_| StoreError::Corrupt("request fact"))?;
-    append_fact_payload(
-        transaction,
-        intent.project_id.as_str(),
-        intent.chat_id.as_str(),
-        intent.session_id.as_str(),
-        Some(intent.turn_id.as_str()),
-        "requestState",
-        &payload,
-        projection,
-        now,
-    )
-}
-
-fn duplicate(
-    transaction: &Transaction<'_>,
-    intent: &PermissionIntent,
-    revision: i64,
-) -> Result<EntityMutation, StoreError> {
-    let projection: i64 = transaction.query_row(
-        "SELECT projection_revision FROM agent_sessions WHERE id=?1",
-        [intent.session_id.as_str()],
-        |r| r.get(0),
-    )?;
-    Ok(EntityMutation {
-        revision: sage_acp_protocol::contract::EntityRevision::new(revision as u64)
-            .map_err(|_| StoreError::Corrupt("request revision"))?,
-        projection_revision: sage_acp_protocol::contract::ProjectionRevision::new(
-            projection as u64,
-        )
-        .map_err(|_| StoreError::Corrupt("projection revision"))?,
-        disposition: MutationDisposition::Duplicate,
-    })
+    write.state_fact("permissionItem", item_id.as_str(), "waitingForApproval")?;
+    write.state_fact("requestState", intent.request_id.as_str(), "received")?;
+    write.publish()?;
+    Ok(applied(EntityRevision::ZERO, write.projection))
 }

@@ -1,7 +1,6 @@
-use std::{fmt, time::Duration};
+use std::fmt;
 
 use sage_acp_protocol::contract::{ProjectGeneration, SageChatId, SageProjectId};
-use serde::Serialize;
 
 pub const MAX_PER_CHAT: usize = 4;
 pub const MAX_PER_PROJECT: usize = 16;
@@ -13,12 +12,6 @@ pub const OUTPUT_CHUNK_BYTES: usize = 8_192;
 pub const OUTPUT_PAGE_BYTES: usize = 48_000;
 pub const MAX_COLUMNS: u16 = 500;
 pub const MAX_ROWS: u16 = 300;
-
-pub const TERMINAL_OUTPUT_EVENT: &str = "terminal:output";
-/// Bounds frame emission to at most one coalesced push every <= 16 ms.
-pub const PUSH_COALESCE_WINDOW: Duration = Duration::from_millis(12);
-/// Bounds queued push frames per session so slow renderers exert backpressure.
-pub const MAX_PUSH_QUEUE: usize = 16;
 
 pub(crate) fn validate_dimensions(columns: u16, rows: u16) -> Result<(), TerminalError> {
     if (1..=MAX_COLUMNS).contains(&columns) && (1..=MAX_ROWS).contains(&rows) {
@@ -34,10 +27,6 @@ pub struct TerminalSessionId(uuid::Uuid);
 impl TerminalSessionId {
     pub(crate) fn new() -> Self {
         Self(uuid::Uuid::new_v4())
-    }
-
-    pub(crate) fn from_uuid(id: uuid::Uuid) -> Self {
-        Self(id)
     }
 }
 
@@ -123,21 +112,4 @@ pub struct TerminalOutputPage {
     pub truncations: u64,
     pub truncated: bool,
     pub exited: bool,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct TerminalOutputPushEvent {
-    pub session_id: String,
-    pub revision: String,
-    pub cursor: String,
-    pub next_cursor: String,
-    pub bytes_base64: String,
-    pub truncated: bool,
-}
-
-/// Narrow event sink implemented by the host shell to receive coalesced
-/// terminal output frames.
-pub trait TerminalEventSink: Send + Sync + 'static {
-    fn emit_output(&self, event: TerminalOutputPushEvent);
 }

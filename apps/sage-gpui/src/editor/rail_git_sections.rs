@@ -1,20 +1,18 @@
 //! One group of changes: its heading with the count and the actions for all of its files.
 
-use gpui::{
-    ClickEvent, Context, Div, FontWeight, Role, SharedString, Stateful, div, prelude::*, px,
-    transparent_black,
-};
+use gpui::{ClickEvent, Context, Div, FontWeight, SharedString, div, prelude::*, px};
 use gpui_component::button::Button;
-use gpui_component::{Disableable as _, Icon, IconName, h_flex, v_flex};
+use gpui_component::{Disableable as _, IconName, h_flex, v_flex};
 use sage_domain::file_operations::GitFileMutationAction;
 use sage_domain::repository::FileChange;
 use sage_domain::resource::ResourceRef;
 
-use crate::ui::{first_click, panel_icon_button};
+use crate::ui::{first_click, fold_icon, panel_icon_button};
 
 use super::git_rules::is_safe_discard;
 use super::rail::EditorRail;
 use super::rail_git_rows::{ChangeGroup, ChangeRows, reveal};
+use super::rail_rows::{count_pill, row_icon, side_bar_row};
 
 pub(super) fn render_group(
     rows: &ChangeRows<'_>,
@@ -28,36 +26,18 @@ pub(super) fn render_group(
     let collapsed = rows.git.collapsed_groups.contains(&(root_id.clone(), key));
     let name = SharedString::from(format!("scm-group-{key}-{root_id}"));
     let actions = group_actions(rows, entries, cx).into_iter();
-    let heading: Stateful<Div> = h_flex()
-        .id(name.clone())
+    let heading = side_bar_row(name.to_string(), false, p)
         .debug_selector(move || format!("scm-group-{key}"))
         .group(name.clone())
-        .role(Role::Button)
         .aria_label(title)
         .aria_expanded(!collapsed)
-        .h(px(22.0))
         .flex_shrink_0()
         .px(px(4.0))
         .gap(px(5.0))
-        .rounded(px(4.0))
-        .border_1()
-        .border_color(transparent_black())
-        .tab_index(0)
-        .focus_visible(move |heading| heading.border_color(p.accent))
-        .cursor_pointer()
-        .hover(move |heading| heading.bg(p.row_hover))
         .on_click(cx.listener(move |rail, _, _, cx| {
             rail.git.toggle_group(root_id.clone(), key, cx);
         }))
-        .child(
-            Icon::new(if collapsed {
-                IconName::ChevronRight
-            } else {
-                IconName::ChevronDown
-            })
-            .size(px(14.0))
-            .text_color(p.text_secondary),
-        )
+        .child(row_icon(fold_icon(!collapsed), p))
         .child(
             div()
                 .flex_1()
@@ -75,19 +55,7 @@ pub(super) fn render_group(
                 .gap(px(2.0))
                 .children(actions.map(|button| reveal(button, &name, p).into_any_element())),
         )
-        .child(
-            div()
-                .flex_shrink_0()
-                .min_w(px(18.0))
-                .h(px(18.0))
-                .px(px(5.0))
-                .rounded(px(9.0))
-                .bg(p.row_selected)
-                .text_center()
-                .text_size(px(10.0))
-                .line_height(px(18.0))
-                .child(count),
-        );
+        .child(count_pill(count, p));
     v_flex()
         .w_full()
         .px(px(4.0))
@@ -122,8 +90,7 @@ fn group_actions(
                 .disabled(rows.git.busy)
                 .on_click(cx.listener(move |rail, _, _, cx| {
                     cx.stop_propagation();
-                    rail.git
-                        .ask_to_discard_all(&rail.state, root_id.clone(), cx);
+                    rail.ask_to_discard_all(root_id.clone(), cx);
                 })),
         );
     }
@@ -144,11 +111,10 @@ fn group_actions(
                     rail.focus_changes(cx);
                 }
                 let (root_id, resources) = (root_id.clone(), resources.clone());
-                let git = &mut rail.git;
                 if is_filtered {
-                    git.change_files(&rail.state, root_id, resources, action, cx);
+                    rail.change_files(root_id, resources, action, cx);
                 } else {
-                    git.change_all(&rail.state, root_id, resources, action, cx);
+                    rail.change_all(root_id, resources, action, cx);
                 }
             }))),
     );

@@ -26,13 +26,13 @@ use gpui::{
     point, px,
 };
 use gpui_component::input::{InputEvent, InputState};
+use sage_workbench_store::ThreadOrder;
 
 use self::board::{Board, Grouping};
 use self::details::{SubagentLine, ThreadDetails};
 pub(super) use self::filter::project_label;
 use self::filter::{ProjectFilter, ThreadFilter};
 pub(super) use self::inputs::Inputs;
-use self::order::ThreadOrder;
 use self::saved_views::SavedViews;
 use self::table::{Item, Listing, ThreadTable};
 use super::peek::Peek;

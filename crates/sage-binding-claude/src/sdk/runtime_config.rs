@@ -2,7 +2,8 @@ use crate::{known_mode, manifest, mode_change_admitted, option_target_mode, wide
 use sage_acp_core::panel;
 use sage_acp_core::{
     AdapterBatchBuilder, AdapterEgress, AdapterEvent, AdapterRuntimeError, AvailableCommand,
-    CommandPanel, CommandSource, EgressToken, NativeControl, ReleaseVersion, place_commands,
+    CommandPanel, CommandSource, EgressToken, NativeControl, OrAdapterError, ReleaseVersion,
+    place_commands,
 };
 use std::sync::Arc;
 
@@ -67,16 +68,13 @@ impl ClaudeSdkRuntime {
         {
             return Err(AdapterRuntimeError::Operation);
         }
-        let active = self.active.as_ref().ok_or(AdapterRuntimeError::Operation)?;
+        let active = self.active.as_ref().or_operation()?;
         if active.turn.is_some() && active.config.changes_mode(&intent.mutation) {
             return Err(AdapterRuntimeError::Operation);
         }
         let (cmd, prev_mode) = match &intent.mutation {
             ConfigMutation::Mode(mode) => {
-                active
-                    .config
-                    .validate_mode(mode.as_str())
-                    .map_err(|_| AdapterRuntimeError::Operation)?;
+                active.config.validate_mode(mode.as_str()).or_operation()?;
                 let prev = self.selected_mode;
                 self.selected_mode = known_mode(mode.as_str());
                 self.sanctioned_mode = None;
@@ -86,7 +84,7 @@ impl ClaudeSdkRuntime {
                 active
                     .config
                     .validate_value(config_id.as_str(), value)
-                    .map_err(|_| AdapterRuntimeError::Operation)?;
+                    .or_operation()?;
                 let ConfigValue::Select { value } = value else {
                     return Err(AdapterRuntimeError::Operation);
                 };
@@ -108,7 +106,7 @@ impl ClaudeSdkRuntime {
                 return Err(AdapterRuntimeError::UnsupportedCommand);
             }
         };
-        let sent = SdkBridge::sent(&sdk).ok_or(AdapterRuntimeError::Frame)?;
+        let sent = SdkBridge::sent(&sdk).or_frame()?;
         let frame = match sdk_frame(&sdk) {
             Ok(frame) => frame,
             Err(error) => {
@@ -135,11 +133,8 @@ impl ClaudeSdkRuntime {
             return Ok(false);
         };
         let prev = active.config.current_mode().map(str::to_owned);
-        let id = ConfigId::new("modeId", &mode).map_err(|_| AdapterRuntimeError::Frame)?;
-        active
-            .config
-            .set_current_mode(id)
-            .map_err(|_| AdapterRuntimeError::Frame)?;
+        let id = ConfigId::new("modeId", &mode).or_frame()?;
+        active.config.set_current_mode(id).or_frame()?;
         let changed = prev.as_deref() != Some(mode.as_str());
         self.pending_config = false;
         self.recompute_command_placement()?;
@@ -160,9 +155,7 @@ impl ClaudeSdkRuntime {
             return Ok(false);
         };
         let before = active.config.current_mode().map(str::to_owned);
-        let options = settings
-            .config_options()
-            .map_err(|_| AdapterRuntimeError::Frame)?;
+        let options = settings.config_options().or_frame()?;
         let mut candidate = SessionConfig {
             modes: active.config.modes.clone(),
             config_options: options,
@@ -170,9 +163,7 @@ impl ClaudeSdkRuntime {
             confirmed_effort: active.config.confirmed_effort.clone(),
             unreported: Default::default(),
         };
-        candidate
-            .validate()
-            .map_err(|_| AdapterRuntimeError::Frame)?;
+        candidate.validate().or_frame()?;
         candidate.follow_mode_option();
         active.config = candidate;
         let after = active.config.current_mode().map(str::to_owned);
@@ -211,7 +202,7 @@ impl ClaudeSdkRuntime {
         next: &str,
         batch: &mut AdapterBatchBuilder,
     ) -> Result<(), AdapterRuntimeError> {
-        let active = self.active.as_ref().ok_or(AdapterRuntimeError::Frame)?;
+        let active = self.active.as_ref().or_frame()?;
         let selected = active
             .turn
             .as_ref()
@@ -229,13 +220,10 @@ impl ClaudeSdkRuntime {
         );
         let notice = SessionNotice {
             usage_limit: None,
-            identity: Some(
-                RequiredText::new("noticeIdentity", "access-mode-guard")
-                    .map_err(|_| AdapterRuntimeError::Frame)?,
-            ),
+            identity: Some(RequiredText::new("noticeIdentity", "access-mode-guard").or_frame()?),
             diagnostic: false,
             level: SessionNoticeLevel::Error,
-            text: RequiredText::new("notice", text).map_err(|_| AdapterRuntimeError::Frame)?,
+            text: RequiredText::new("notice", text).or_frame()?,
             source: None,
         };
         batch.push_event(AdapterEvent::Session {
@@ -245,8 +233,8 @@ impl ClaudeSdkRuntime {
         let sdk = self
             .bridge()?
             .outbound(BridgeCommand::Cancel)
-            .map_err(|_| AdapterRuntimeError::Operation)?;
-        let sent = SdkBridge::sent(&sdk).ok_or(AdapterRuntimeError::Frame)?;
+            .or_operation()?;
+        let sent = SdkBridge::sent(&sdk).or_frame()?;
         let frame = sdk_frame(&sdk)?;
         let token = EgressToken::cancel_notification();
         self.push_inflight(token.clone(), sent, InflightOutcome::Cancel);
@@ -258,7 +246,7 @@ impl ClaudeSdkRuntime {
         &self,
         commands: Vec<AvailableCommand>,
     ) -> Result<(), AdapterRuntimeError> {
-        let active = self.active.as_ref().ok_or(AdapterRuntimeError::Frame)?;
+        let active = self.active.as_ref().or_frame()?;
         let first = panels();
         let routed: Vec<_> = first
             .iter()
@@ -303,7 +291,7 @@ impl ClaudeSdkRuntime {
     }
 
     pub(super) fn recompute_command_placement(&self) -> Result<(), AdapterRuntimeError> {
-        let active = self.active.as_ref().ok_or(AdapterRuntimeError::Frame)?;
+        let active = self.active.as_ref().or_frame()?;
         let version = ReleaseVersion::parse(self.binding.harness_version());
         active.commands.recompute_placement(
             manifest::known_commands(),

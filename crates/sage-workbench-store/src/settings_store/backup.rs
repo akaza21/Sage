@@ -1,8 +1,8 @@
 use std::path::Path;
 
-use rusqlite::{Connection, OptionalExtension as _};
+use rusqlite::Connection;
 use sage_core::error::AppResult;
-use sage_db::error::SqliteResultExt;
+use sage_db::query::Query;
 
 pub(super) fn backup_once(connection: &Connection, path: &Path, suffix: &str) -> bool {
     let Some(name) = path.file_name().filter(|_| path != Path::new(":memory:")) else {
@@ -36,12 +36,9 @@ pub(super) fn backup_once(connection: &Connection, path: &Path, suffix: &str) ->
 }
 
 pub(super) fn table_sql(connection: &Connection, table: &str) -> AppResult<Option<String>> {
-    connection
-        .query_row(
-            "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = ?1",
-            [table],
-            |row| row.get(0),
-        )
-        .optional()
-        .db()
+    connection.maybe(
+        "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = ?1",
+        [table],
+        |row| row.get(0),
+    )
 }

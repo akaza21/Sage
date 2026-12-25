@@ -1,21 +1,29 @@
-//! Right-pane reactive workbench observer, Artifacts lens sync, and off-thread
-//! `artifacts.db` annotation persistence (`add`, `resolve`, `delete`).
-
-use gpui::{Context, Entity, Window};
+use gpui::{AppContext as _, Context, Entity, Window};
 use sage_core::artifacts::CreateAnnotationInput;
 use sage_domain::chat::WorkbenchWindowMode;
 
-use crate::agent::chat_pane::annotations::AnnotationItem;
 use crate::runtime::BackendRuntime;
 use crate::state::{RightPaneLens, WorkbenchState};
 
 use super::AgentRightPane;
-use super::artifact_annotations::{AnnotationDbOp, AnnotationDbTask};
-use super::artifacts::suggest_artifact_path;
-use super::header_model::resolve_artifact_update_focus;
+use super::header_model::{RightPaneFocusTracker, lens_after_artifact};
 use crate::ui::toast;
 
 const MAX_PENDING_DB_OPS: usize = 64;
+
+pub(super) enum AnnotationDbOp {
+    Add(CreateAnnotationInput),
+    UpdateComment { id: String, comment: String },
+    Resolve(Vec<(String, bool)>),
+    Delete(String),
+}
+
+pub(super) struct AnnotationDbTask {
+    pub(super) project_id: String,
+    pub(super) chat_id: String,
+    pub(super) artifact_id: String,
+    pub(super) op: AnnotationDbOp,
+}
 
 impl AgentRightPane {
     pub(super) fn on_workbench_state_changed(
@@ -24,169 +32,75 @@ impl AgentRightPane {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let prev_open = self.focus_tracker.last_open;
-        let prev_lens = self.focus_tracker.last_lens;
-        let prev_rev = self.focus_tracker.last_artifacts_rev;
-        let prev_chat = self.focus_tracker.last_chat_id.clone();
-
-        let (sync_artifacts, cur_open, cur_lens, cur_rev, cur_chat, explicit_focus) =
+        let before = &self.focus_tracker;
+        let (same_chat, artifact_arrived, lens) = {
+            let s = state.read(cx);
+            (
+                s.active_chat_id == before.last_chat_id,
+                s.artifacts_revision > before.last_artifacts_rev,
+                lens_after_artifact(
+                    before.last_open,
+                    before.last_lens,
+                    s.right_pane_lens,
+                    s.pending_focus_artifact.is_some(),
+                ),
+            )
+        };
+        if same_chat && artifact_arrived {
             state.update(cx, |s, _| {
-                let rev_bumped = s.artifacts_revision > prev_rev;
-                let same_chat = s.active_chat_id == prev_chat;
-                let explicit = s.pending_focus_artifact.is_some();
-                if rev_bumped && same_chat {
-                    let res = resolve_artifact_update_focus(
-                        prev_open,
-                        prev_lens,
-                        s.right_pane_lens,
-                        explicit,
-                    );
-                    if res.next_lens != s.right_pane_lens {
-                        s.right_pane_lens = res.next_lens;
-                        if !s.right_pane_tabs.contains(&RightPaneLens::Artifacts) {
-                            s.right_pane_tabs.push(RightPaneLens::Artifacts);
-                        }
+                if lens != s.right_pane_lens {
+                    s.right_pane_lens = lens;
+                    if !s.right_pane_tabs.contains(&RightPaneLens::Artifacts) {
+                        s.right_pane_tabs.push(RightPaneLens::Artifacts);
                     }
                 }
-                let sync_art = matches!(
-                    s.right_pane_lens,
-                    RightPaneLens::Artifacts | RightPaneLens::NewTab
-                );
-                (
-                    sync_art,
-                    s.right_pane_open,
-                    s.right_pane_lens,
-                    s.artifacts_revision,
-                    s.active_chat_id.clone(),
-                    explicit,
-                )
             });
-
-        if cur_chat != prev_chat {
-            self.focus_tracker.unread_artifacts = false;
-        } else if cur_rev > prev_rev {
-            let res = resolve_artifact_update_focus(prev_open, prev_lens, cur_lens, explicit_focus);
-            if res.mark_unread {
-                self.focus_tracker.unread_artifacts = true;
-            } else if cur_lens == RightPaneLens::Artifacts {
-                self.focus_tracker.unread_artifacts = false;
-            }
-        } else if cur_open && cur_lens == RightPaneLens::Artifacts {
-            self.focus_tracker.unread_artifacts = false;
         }
-        let agent_mode = state.read(cx).window_mode == WorkbenchWindowMode::Agent;
-        if !(agent_mode && cur_open && cur_lens == RightPaneLens::Artifacts)
-            || cur_chat != prev_chat
+        let s = state.read(cx);
+        let (open, lens, mode) = (s.right_pane_open, s.right_pane_lens, s.window_mode);
+        let mut now = RightPaneFocusTracker::new(s);
+        now.unread_artifacts = same_chat
+            && if artifact_arrived {
+                lens != RightPaneLens::Artifacts
+            } else {
+                self.focus_tracker.unread_artifacts && !(open && lens == RightPaneLens::Artifacts)
+            };
+        let was_open = std::mem::replace(&mut self.focus_tracker, now).last_open;
+        let app_in_view = s.overlay.is_none()
+            && match mode {
+                WorkbenchWindowMode::Surface => true,
+                WorkbenchWindowMode::Agent => open && matches!(lens, RightPaneLens::Browser(_)),
+                WorkbenchWindowMode::Editor => false,
+            };
+        if !(same_chat
+            && mode == WorkbenchWindowMode::Agent
+            && open
+            && lens == RightPaneLens::Artifacts)
         {
             self.drop_html_live_capturing_thumb(cx);
         }
-        if prev_open && !cur_open && self.focus.contains_focused(window, cx) {
+        if was_open && !open && self.focus.contains_focused(window, cx) {
             state.update(cx, |state, cx| {
                 state.request_composer_focus();
                 cx.notify();
             });
         }
-        self.focus_tracker.last_open = cur_open;
-        self.focus_tracker.last_lens = cur_lens;
-        self.focus_tracker.last_artifacts_rev = cur_rev;
-        self.focus_tracker.last_chat_id = cur_chat;
-        if sync_artifacts {
+        if matches!(lens, RightPaneLens::Artifacts | RightPaneLens::NewTab) {
             self.sync_db_artifacts_async(cx);
         }
-        let on_new_tab = cur_open && cur_lens == RightPaneLens::NewTab;
+        let on_new_tab = open && lens == RightPaneLens::NewTab;
         if on_new_tab && !self.last_probed_new_tab {
-            self.last_probed_new_tab = true;
             self.probe_dev_servers_async(cx);
-        } else if !on_new_tab {
-            self.last_probed_new_tab = false;
         }
+        self.last_probed_new_tab = on_new_tab;
         self.sync_pinned_apps_async(cx);
-        let rail_active = {
-            let s = state.read(cx);
-            let app_in_view = match s.window_mode {
-                WorkbenchWindowMode::Surface => true,
-                WorkbenchWindowMode::Agent => {
-                    cur_open && matches!(cur_lens, RightPaneLens::Browser(_))
-                }
-                WorkbenchWindowMode::Editor => false,
-            };
-            app_in_view && s.overlay.is_none()
-        };
-        if rail_active {
+        if app_in_view {
             self.sync_rail_hover_prewarm(cx);
         } else {
             self.dismiss_rail_hover_prewarm(cx);
         }
         self.sync_browser_tabs_lifecycle(window, cx);
         cx.notify();
-    }
-
-    pub(super) fn sync_artifacts_lens(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.sync_db_artifacts_async(cx);
-        let resolved = self.resolved_artifacts(self.state.read(cx));
-        self.consume_pending_artifact_focus(&resolved, cx);
-        let active = self.resolve_active_artifact(cx).map(|(cid, art)| {
-            let suggested = suggest_artifact_path(&art);
-            (cid, art.id, art.markdown, suggested)
-        });
-        self.sync_artifact_editor(active, window, cx);
-    }
-
-    pub(super) fn persist_add_annotation_async(
-        &mut self,
-        item: &AnnotationItem,
-        version: u32,
-        cx: &mut Context<Self>,
-    ) {
-        let Some((project_id, chat_id, _)) = self.active_db_context(cx) else {
-            return;
-        };
-        let input = CreateAnnotationInput {
-            id: item.id.clone(),
-            project_id: project_id.clone(),
-            chat_id: chat_id.clone(),
-            artifact_id: item.target_id.clone(),
-            version: Some(i64::from(version.max(1))),
-            quote: item.quote.clone(),
-            anchor: item.anchor.clone(),
-            comment: item.comment.clone(),
-            now_ms: item.created_at_ms,
-        };
-        self.enqueue_annotation_db_op(item.target_id.clone(), AnnotationDbOp::Add(input), cx);
-    }
-
-    pub(super) fn persist_update_annotation_comment_async(
-        &mut self,
-        artifact_id: String,
-        id: String,
-        comment: String,
-        cx: &mut Context<Self>,
-    ) {
-        self.enqueue_annotation_db_op(
-            artifact_id,
-            AnnotationDbOp::UpdateComment { id, comment },
-            cx,
-        );
-    }
-
-    pub(super) fn persist_resolve_annotations_async(
-        &mut self,
-        artifact_id: String,
-        updates: Vec<(String, bool)>,
-        cx: &mut Context<Self>,
-    ) {
-        if !updates.is_empty() {
-            self.enqueue_annotation_db_op(artifact_id, AnnotationDbOp::Resolve(updates), cx);
-        }
-    }
-
-    pub(super) fn persist_delete_annotation_async(
-        &mut self,
-        artifact_id: String,
-        id: String,
-        cx: &mut Context<Self>,
-    ) {
-        self.enqueue_annotation_db_op(artifact_id, AnnotationDbOp::Delete(id), cx);
     }
 
     pub(super) fn can_enqueue_annotation_db_op(
@@ -201,7 +115,7 @@ impl AgentRightPane {
         true
     }
 
-    fn enqueue_annotation_db_op(
+    pub(super) fn enqueue_annotation_db_op(
         &mut self,
         artifact_id: String,
         op: AnnotationDbOp,
@@ -240,13 +154,12 @@ impl AgentRightPane {
         };
         let rt = self.state.read(cx).runtime.clone();
         self.artifact_annotations.persist_task = Some(cx.spawn(async move |this, cx| {
-            let err_msg = cx
-                .background_executor()
-                .spawn(async move { run_annotation_db_task(&rt, task) })
+            let failed = cx
+                .background_spawn(async move { run_annotation_db_task(&rt, task) })
                 .await;
             let _ = this.update(cx, |pane, cx| {
                 pane.artifact_annotations.persist_task = None;
-                if let Some(msg) = err_msg {
+                if let Some(msg) = failed {
                     pane.artifact_annotations.deferred_db_sync = true;
                     toast(&pane.state, msg, true, cx);
                 }
@@ -255,7 +168,10 @@ impl AgentRightPane {
         }));
     }
 
-    fn active_db_context(&self, cx: &Context<Self>) -> Option<(String, String, BackendRuntime)> {
+    pub(super) fn active_db_context(
+        &self,
+        cx: &Context<Self>,
+    ) -> Option<(String, String, BackendRuntime)> {
         let s = self.state.read(cx);
         Some((
             s.active_project.as_ref()?.id.clone(),
@@ -267,29 +183,30 @@ impl AgentRightPane {
 
 fn run_annotation_db_task(rt: &BackendRuntime, task: AnnotationDbTask) -> Option<String> {
     let (pid, cid, aid) = (&task.project_id, &task.chat_id, &task.artifact_id);
-    match task.op {
-        AnnotationDbOp::Add(input) => rt
-            .add_artifact_annotation(&input)
-            .err()
-            .map(|e| format!("Failed to persist comment: {e}")),
-        AnnotationDbOp::UpdateComment { id, comment } => rt
-            .update_artifact_annotation(pid, cid, aid, &id, &comment)
-            .err()
-            .map(|e| format!("Failed to update comment: {e}")),
+    let (action, result) = match task.op {
+        AnnotationDbOp::Add(input) => (
+            "persist comment",
+            rt.add_artifact_annotation(&input).map(drop),
+        ),
+        AnnotationDbOp::UpdateComment { id, comment } => (
+            "update comment",
+            rt.update_artifact_annotation(pid, cid, aid, &id, &comment)
+                .map(drop),
+        ),
         AnnotationDbOp::Resolve(updates) => {
-            let mut first_err = None;
+            let mut result = Ok(());
             for (id, resolved) in updates {
-                if let Err(e) = rt.resolve_artifact_annotation(pid, cid, aid, &id, resolved)
-                    && first_err.is_none()
-                {
-                    first_err = Some(format!("Failed to update comment status: {e}"));
-                }
+                let saved = rt.resolve_artifact_annotation(pid, cid, aid, &id, resolved);
+                result = result.and(saved.map(drop));
             }
-            first_err
+            ("update comment status", result)
         }
-        AnnotationDbOp::Delete(id) => rt
-            .delete_artifact_annotation(pid, cid, aid, &id)
-            .err()
-            .map(|e| format!("Failed to delete comment: {e}")),
-    }
+        AnnotationDbOp::Delete(id) => (
+            "delete comment",
+            rt.delete_artifact_annotation(pid, cid, aid, &id).map(drop),
+        ),
+    };
+    result
+        .err()
+        .map(|error| format!("Failed to {action}: {error}"))
 }

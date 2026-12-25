@@ -1,11 +1,10 @@
 use std::sync::Arc;
 
 use sage_acp_protocol::access_mode::SessionAccessMode;
-use sage_core::time::now_millis;
 use sage_db::database::Database;
 use sage_workbench_store::{
-    SubthreadState, TransitionRequest, WaitReason, WakeMode, cancel_descendants_in_store,
-    cancel_subthread_cascade, get_delegated_subthread, transition_subthread_state,
+    SubthreadState, SubthreadTransition, WaitReason, WakeMode, cancel_descendants_in_store,
+    cancel_subthread_cascade, get_delegated_subthread, move_subthread,
 };
 use tokio::time::Instant;
 
@@ -47,21 +46,13 @@ pub(super) fn dispatch_queued_child(
     // N8: claim the queued row atomically (Queued -> Starting, clearing initial_prompt)
     // before invoking the runner, and use a deterministic intent id so re-dispatch
     // can never start a duplicate first turn.
-    let claimed = transition_subthread_state(
+    let claimed = move_subthread(
         database,
-        TransitionRequest {
-            project_id,
-            child_chat_id,
-            allowed_from: &[SubthreadState::Queued],
-            to_state: SubthreadState::Starting,
-            state_reason: None,
-            wait_reason: None,
-            increment_settle_generation: false,
-            progress_at_ms: Some(now_millis()),
-        },
+        project_id,
+        child_chat_id,
+        SubthreadTransition::new(&[SubthreadState::Queued], SubthreadState::Starting),
     )
-    .ok()
-    .is_some_and(|out| out.applied);
+    .is_ok_and(|parent| parent.is_some());
     if !claimed {
         return None;
     }
@@ -90,21 +81,15 @@ pub(super) fn dispatch_queued_child(
                 project_id,
                 child_chat_id,
             );
-            let applied = transition_subthread_state(
+            let applied = move_subthread(
                 database,
-                TransitionRequest {
-                    project_id,
-                    child_chat_id,
-                    allowed_from: &[SubthreadState::Starting],
-                    to_state: SubthreadState::Failed,
-                    state_reason: Some("harnessExited"),
-                    wait_reason: None,
-                    increment_settle_generation: true,
-                    progress_at_ms: Some(now_millis()),
-                },
+                project_id,
+                child_chat_id,
+                SubthreadTransition::new(&[SubthreadState::Starting], SubthreadState::Failed)
+                    .because(Some("harnessExited"))
+                    .settling(true),
             )
-            .ok()
-            .is_some_and(|out| out.applied);
+            .is_ok_and(|parent| parent.is_some());
             applied.then_some(DispatchOutcome {
                 parent_chat_id: summary.parent_chat_id,
                 started: false,
@@ -153,7 +138,7 @@ pub(super) fn send_child_message(
         DelegationError::new(DelegationErrorCode::Internal, "Child runner unavailable")
     })?;
     let access_mode =
-        super::parse_access_mode(&summary.access_mode).unwrap_or(SessionAccessMode::ReadOnly);
+        SessionAccessMode::parse(&summary.access_mode).unwrap_or(SessionAccessMode::ReadOnly);
     let receipt_id = format!("rcpt-{}", uuid::Uuid::new_v4());
     let turn_req = ChildTurnRequest {
         project_id: project_id.to_owned(),
@@ -218,24 +203,20 @@ pub(super) fn send_child_message(
             || (summary.state == SubthreadState::Waiting
                 && summary.wait_reason != Some(WaitReason::Approval)));
     if transitioned {
-        let _ = transition_subthread_state(
+        let _ = move_subthread(
             database,
-            TransitionRequest {
-                project_id,
-                child_chat_id,
-                allowed_from: &[
+            project_id,
+            child_chat_id,
+            SubthreadTransition::new(
+                &[
                     SubthreadState::Waiting,
                     SubthreadState::Completed,
                     SubthreadState::Failed,
                     SubthreadState::Cancelled,
                     SubthreadState::TimedOut,
                 ],
-                to_state: SubthreadState::Running,
-                state_reason: None,
-                wait_reason: None,
-                increment_settle_generation: false,
-                progress_at_ms: Some(now_millis()),
-            },
+                SubthreadState::Running,
+            ),
         );
         watchdog.track_running(project_id, child_chat_id, false, now);
     }

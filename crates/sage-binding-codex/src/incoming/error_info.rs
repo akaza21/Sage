@@ -1,3 +1,4 @@
+use sage_acp_core::MessageFields;
 use serde_json::{Map, Value};
 
 use sage_acp_protocol::{contract::SafeText, lifecycle::TurnTerminalReason};
@@ -39,7 +40,7 @@ pub(super) fn failure_reason(
         Value::String(name) => (Some(name.as_str()), None),
         Value::Object(map) if map.len() == 1 => {
             let (name, body) = map.iter().next().expect("single variant entry");
-            let status = body.get("httpStatusCode").and_then(Value::as_u64);
+            let status = body.number("httpStatusCode");
             (Some(name.as_str()), status)
         }
         _ => (None, None),

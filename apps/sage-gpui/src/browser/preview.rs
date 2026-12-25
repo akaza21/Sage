@@ -1,17 +1,17 @@
 //! Live GPU PNG preview surface (click, scroll, DOM Annotate), idle, and loading renderers.
 
 use gpui::{
-    AnyElement, Context, ElementInputHandler, ImageSource, InteractiveElement, IntoElement,
-    KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, ParentElement, Pixels,
-    Point, ScrollDelta, ScrollEvent, StatefulInteractiveElement as _, Styled, Window, canvas, div,
-    img, prelude::FluentBuilder as _, px,
+    AnyElement, Context, ElementInputHandler, InteractiveElement, IntoElement, KeyDownEvent,
+    MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, ParentElement, Pixels, Point,
+    ScrollDelta, ScrollEvent, StatefulInteractiveElement as _, Styled, Window, canvas, div,
+    prelude::FluentBuilder as _, px,
 };
 use gpui_component::{scroll::ScrollableElement as _, v_flex};
 
 use crate::theme::SagePalette;
 
-use super::notify_bounds_change;
 use super::preview_fallback::render_browser_error_page;
+use super::snapshot_surface::{frame_picture, render_blank_page, render_snapshot_surface};
 use super::warm_start::SelectionIntent;
 use super::{BrowserPane, EngineSurface, LiveFrame};
 
@@ -22,17 +22,9 @@ pub(super) fn render_preview_surface(
 ) -> AnyElement {
     let content = match &pane.surface {
         EngineSurface::Idle => super::ntp::render_ntp(pane, p, cx),
-        EngineSurface::BlankPage => div()
-            .id("browser-blank-loading")
-            .debug_selector(|| "browser-blank-loading".into())
-            .flex_1()
-            .size_full()
-            .bg(p.window)
-            .into_any_element(),
-        EngineSurface::Snapshot(frame) => {
-            super::snapshot_surface::render_snapshot_surface(pane, frame, p, cx)
-        }
-        EngineSurface::FrozenEvicted => super::snapshot_surface::render_frozen_evicted(p),
+        EngineSurface::BlankPage => render_blank_page("browser-blank-loading", p),
+        EngineSurface::Snapshot(frame) => render_snapshot_surface(pane, frame, p, cx),
+        EngineSurface::FrozenEvicted => render_blank_page("browser-frozen-evicted", p),
         EngineSurface::Live(frame) => render_live_frame(pane, frame, p, cx),
         EngineSurface::Error(err) => render_browser_error_page(err, p, cx),
     };
@@ -60,10 +52,6 @@ pub(super) fn render_preview_surface(
     }
 
     let is_live = pane.surface.is_painted();
-    let surface_bounds = pane.surface_bounds.clone();
-    let measured_layout = pane.measured_layout.clone();
-    let pending_wake = pane.pending_wake_capture;
-    let entity = cx.entity();
     let base = v_flex()
         .id("browser-preview-scroll")
         .relative()
@@ -73,19 +61,7 @@ pub(super) fn render_preview_surface(
         .bg(p.window)
         .child(
             canvas(
-                move |bounds, window, cx| {
-                    surface_bounds.set(Some(bounds));
-                    if !is_live {
-                        notify_bounds_change(
-                            bounds,
-                            window,
-                            &measured_layout,
-                            &entity,
-                            pending_wake,
-                            cx,
-                        );
-                    }
-                },
+                pane.measure_into(&pane.surface_bounds, !is_live, cx),
                 |_, _, _, _| {},
             )
             .absolute()
@@ -106,12 +82,8 @@ fn render_live_frame(
     p: SagePalette,
     cx: &mut Context<BrowserPane>,
 ) -> AnyElement {
-    let bounds_cell = pane.frame_bounds.clone();
-    let measured_layout = pane.measured_layout.clone();
-    let pending_wake = pane.pending_wake_capture;
     let preview_focus = pane.preview_focus.clone();
     let entity = cx.entity();
-    let prepaint_entity = entity.clone();
     let (vw, vh) = (frame.viewport_width, frame.viewport_height);
     let draw_w = frame.draw_width.max(1.0);
     let draw_h = frame.draw_height.max(1.0);
@@ -314,21 +286,11 @@ fn render_live_frame(
                 }))
                 .child(
                     canvas(
-                        move |bounds, window, cx| {
-                            bounds_cell.set(Some(bounds));
-                            notify_bounds_change(
-                                bounds,
-                                window,
-                                &measured_layout,
-                                &prepaint_entity,
-                                pending_wake,
-                                cx,
-                            );
-                        },
+                        pane.measure_into(&pane.frame_bounds, true, cx),
                         move |bounds, _, window, cx| {
                             window.handle_input(
                                 &preview_focus,
-                                ElementInputHandler::new(bounds, entity.clone()),
+                                ElementInputHandler::new(bounds, entity),
                                 cx,
                             );
                         },
@@ -336,14 +298,11 @@ fn render_live_frame(
                     .absolute()
                     .inset_0(),
                 )
-                .child(
-                    img(ImageSource::Render(frame.image.clone()))
-                        .id("browser-live-img")
-                        .debug_selector(|| "browser-live-img".into())
-                        .w(px(draw_w))
-                        .h(px(draw_h))
-                        .flex_shrink_0(),
-                )
+                .child(frame_picture(
+                    "browser-live-img",
+                    &frame.image,
+                    (draw_w, draw_h),
+                ))
                 .when_some(pane.comment_drag, |el, drag| {
                     el.child(super::comment_ui::render_comment_drag_rect(drag))
                 })

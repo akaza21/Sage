@@ -11,7 +11,6 @@ mod handshake;
 mod launch;
 mod opencode;
 mod profile;
-mod registration;
 mod runtime;
 mod surface;
 mod translator;

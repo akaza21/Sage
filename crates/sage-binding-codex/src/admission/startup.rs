@@ -1,21 +1,9 @@
-use std::sync::{Arc, Mutex};
-
 use sage_acp_core::InstalledHarness;
 
-use super::{
-    CodexAdmissionUnavailable, CodexBindingRegistration, CodexRegistrationAuthority,
-    CodexRegistrationState,
-};
+use super::{CodexAdmissionUnavailable, CodexBindingRegistration};
 
 pub fn startup_codex_binding_registration() -> CodexBindingRegistration {
-    CodexBindingRegistration {
-        authority: Arc::new(CodexRegistrationAuthority {
-            state: Mutex::new(CodexRegistrationState::Unavailable(
-                CodexAdmissionUnavailable::IndependentAdmission,
-            )),
-            models: Default::default(),
-        }),
-    }
+    CodexBindingRegistration::starting(Err(CodexAdmissionUnavailable::IndependentAdmission))
 }
 
 pub fn admit_discovered_codex_with_config_dir(

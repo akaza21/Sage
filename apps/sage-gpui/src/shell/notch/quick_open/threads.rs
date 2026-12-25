@@ -9,11 +9,12 @@ use sage_acp_protocol::contract::SageChatId;
 
 use super::QuickOpen;
 use super::entries::{Entry, Rails};
-use crate::shell::chat_search::run_chat_search_job;
+use crate::shell::chat_search::search_chats;
 use crate::shell::chat_search_text::{highlighted_text, render_chat_search_loading};
 use crate::shell::notch::shape::is_narrow;
 use crate::state::ActiveOverlay;
 use crate::theme::{SagePalette, harness_mark};
+use crate::ui::words;
 
 const MAX_THREADS: usize = 5;
 const MAX_RECENT_THREADS: usize = 3;
@@ -30,19 +31,21 @@ impl QuickOpen {
     pub(super) fn find_threads(&mut self, query: String, cx: &mut Context<Self>) {
         let state = self.state.read(cx);
         let runtime = state.runtime.clone();
-        let projects = state.all_chat_containers().cloned().collect();
-        let job = self.chats.begin_refresh(runtime.clone(), projects, query);
+        let projects: Vec<_> = state.all_chat_containers().cloned().collect();
+        self.chats.begin(&projects, query.clone());
+        let is_pending = self.chats.is_pending;
         self.list_found(cx);
         self.task = Some(cx.spawn(async move |this, cx| {
-            if let Some(job) = job {
-                let search_gen = job.search_gen;
+            if is_pending {
+                let runtime = runtime.clone();
                 let hits = cx
-                    .background_spawn(async move { run_chat_search_job(job) })
+                    .background_spawn(
+                        async move { search_chats(runtime.database(), &projects, &query) },
+                    )
                     .await;
                 let _ = this.update(cx, |this, cx| {
-                    if this.chats.apply_results(search_gen, hits) {
-                        this.list_found(cx);
-                    }
+                    this.chats.finish(hits);
+                    this.list_found(cx);
                 });
             }
             let Ok(chats) = this.update(cx, |this, _| this.threads_without_status()) else {
@@ -73,13 +76,13 @@ impl QuickOpen {
     }
 
     pub(super) fn list_found(&mut self, cx: &mut Context<Self>) {
-        let query = self.chats.query();
+        let query = self.chats.query.as_str();
         let limit = match (self.searches_threads(), query.is_empty()) {
             (true, _) => usize::MAX,
             (false, true) => MAX_RECENT_THREADS,
             (false, false) => MAX_THREADS,
         };
-        let hits = self.chats.results();
+        let hits = &self.chats.results;
         let hits = &hits[..hits.len().min(limit)];
         let mut threads = Entry::threads(hits, query, &self.rails, self.state.read(cx));
         if let Some(first) = threads.first_mut().filter(|_| !self.searches_threads()) {
@@ -141,11 +144,12 @@ impl QuickOpen {
                             ),
                     )
                     .children(entry.snippet.as_ref().map(|(snippet, matches)| {
-                        div()
-                            .truncate()
-                            .text_size(px(12.0))
-                            .text_color(palette.text_muted)
-                            .child(highlighted_text(snippet, matches, palette))
+                        words(
+                            12.0,
+                            palette.text_muted,
+                            highlighted_text(snippet, matches, palette),
+                        )
+                        .truncate()
                     })),
             )
             .child(
@@ -166,7 +170,7 @@ impl QuickOpen {
     }
 
     pub(super) fn render_threads(&self, field: Div, list: Div, palette: &SagePalette) -> Div {
-        let query = self.chats.query().trim();
+        let query = self.chats.query.trim();
         let line = |text: String| {
             h_flex()
                 .h(px(28.0))
@@ -176,7 +180,7 @@ impl QuickOpen {
                 .text_color(palette.text_muted)
                 .child(div().truncate().child(text))
         };
-        let pending = self.chats.is_pending();
+        let pending = self.chats.is_pending;
         let nothing = (self.entries.is_empty() && !pending).then(|| match query {
             "" => "No threads yet.".to_owned(),
             _ => format!("Nothing matches “{query}”."),

@@ -84,13 +84,12 @@ impl AcpService {
                     sage_core::time::now_millis(),
                 ) {
                     Ok(Some(projection_revision)) => {
-                        let _ = self.publisher.publish_committed(ProjectionChangedV1 {
-                            project_id: scope.owner.project_id.clone(),
-                            chat_id: scope.owner.chat_id.clone(),
-                            session_id: scope.owner.session_id.clone(),
-                            projection_revision,
-                            child_projection_epoch: 0,
-                        });
+                        let _ = self
+                            .publisher
+                            .publish_committed(ProjectionChangedV1::for_owner(
+                                &scope.owner,
+                                projection_revision,
+                            ));
                     }
                     Ok(None) => {}
                     Err(ChildTranscriptStoreError::Capacity) => {

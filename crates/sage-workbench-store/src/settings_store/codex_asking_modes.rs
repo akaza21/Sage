@@ -1,8 +1,7 @@
-use rusqlite::OptionalExtension;
 use sage_acp_core::CODEX_ASKING_MODES;
 use sage_acp_protocol::access_mode::SessionAccessMode;
 use sage_core::error::{AppError, AppResult};
-use sage_db::{database::Database, error::SqliteResultExt};
+use sage_db::{database::Database, query::Query};
 
 use super::SettingsStore;
 
@@ -12,20 +11,17 @@ impl SettingsStore {
     pub fn keep_saved_codex_chats_read_only(&self, database: &Database, now: i64) -> AppResult<()> {
         let (sessions, drafts) = {
             let connection = self.lock();
-            let settled: bool = connection
-                .query_row(
-                    "SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE name='codex_asking_modes_settled')",
-                    [],
-                    |row| row.get(0),
-                )
-                .db()?;
+            let settled: bool = connection.one(
+                "SELECT EXISTS(SELECT 1 FROM sqlite_schema
+                        WHERE name='codex_asking_modes_settled')",
+                [],
+                |row| row.get(0),
+            )?;
             if settled {
                 return Ok(());
             }
             let ids = |sql: &str| -> AppResult<Vec<String>> {
-                let mut statement = connection.prepare(sql).db()?;
-                let rows = statement.query_map([], |row| row.get(0)).db()?;
-                rows.collect::<Result<_, _>>().db()
+                connection.rows(sql, [], |row| row.get(0))
             };
             (
                 ids("SELECT session_id FROM chat_access_choices")?,
@@ -42,15 +38,11 @@ impl SettingsStore {
             }
         }
         for session in sessions {
-            let owner: Option<(String, String)> = database
-                .connection()
-                .query_row(
-                    "SELECT project_id, chat_id FROM agent_sessions WHERE id=?1",
-                    [&session],
-                    |row| Ok((row.get(0)?, row.get(1)?)),
-                )
-                .optional()
-                .db()?;
+            let owner: Option<(String, String)> = database.connection().maybe(
+                "SELECT project_id, chat_id FROM agent_sessions WHERE id=?1",
+                [&session],
+                |row| row.try_into(),
+            )?;
             let Some((project, chat)) = owner else {
                 continue;
             };
@@ -65,14 +57,12 @@ impl SettingsStore {
                 self.set_chat_access(&current.session_id, SessionAccessMode::ReadOnly, now)?;
             }
         }
-        self.lock()
-            .execute_batch(
-                "BEGIN;
+        self.lock().script(
+            "BEGIN;
                  DELETE FROM binding_access_modes
                    WHERE binding_id='codex-app-server' AND mode IN ('ask','acceptEdits','auto');
                  CREATE TABLE codex_asking_modes_settled (singleton INTEGER) STRICT;
                  COMMIT;",
-            )
-            .db()
+        )
     }
 }

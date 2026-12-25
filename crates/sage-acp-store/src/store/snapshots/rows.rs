@@ -1,4 +1,5 @@
 use super::{FilePairCommand, ItemIngressCommand, StoreError};
+use crate::store::{facts::turn_params, store_error::require};
 use rusqlite::{OptionalExtension, Transaction, params};
 use sage_acp_protocol::{
     contract::SageItemId,
@@ -25,14 +26,10 @@ pub(super) fn lookup(
     {
         let owned: bool = transaction.query_row(
             "SELECT EXISTS(SELECT 1 FROM project_roots WHERE id=?1 AND project_id=?2)",
-            params![resource.root_id.as_str(), command.project_id.as_str()],
+            params![resource.root_id.as_str(), command.owner.project_id.as_str()],
             |row| row.get(0),
         )?;
-        if !owned {
-            return Err(StoreError::Conflict {
-                resource: "filePairResource",
-            });
-        }
+        require(owned, "filePairResource")?;
     }
     let mut statement = transaction.prepare(
         "SELECT id,project_id,chat_id,turn_id,payload_bytes,payload_digest,
@@ -41,21 +38,19 @@ pub(super) fn lookup(
          AND kind='fileChangeDiff' LIMIT 2",
     )?;
     let mut rows = statement.query(params![
-        command.session_id.as_str(),
-        command.runtime_epoch.get() as i64,
+        command.owner.session_id.as_str(),
+        command.owner.runtime_epoch.get() as i64,
         command.external_item_id.as_str(),
         LIMITS.wire.normalized_item_bytes as i64
     ])?;
     let Some(row) = rows.next()? else {
         return Ok(None);
     };
-    if row.get::<_, String>(1)? != command.project_id.as_str()
-        || row.get::<_, String>(2)? != command.chat_id.as_str()
+    if row.get::<_, String>(1)? != command.owner.project_id.as_str()
+        || row.get::<_, String>(2)? != command.owner.chat_id.as_str()
         || row.get::<_, String>(3)? != command.turn_id.as_str()
     {
-        return Err(StoreError::Conflict {
-            resource: "filePairOwner",
-        });
+        return Err(StoreError::Conflict("filePairOwner"));
     }
     let json: String = row.get(6)?;
     let payload_bytes = row.get::<_, i64>(4)?;
@@ -67,9 +62,7 @@ pub(super) fn lookup(
     let payload: NormalizedPayload =
         serde_json::from_str(&json).map_err(|_| StoreError::Corrupt("file metadata"))?;
     if !admissible(&payload, &command.payload) {
-        return Err(StoreError::Conflict {
-            resource: OTHER_FILE,
-        });
+        return Err(StoreError::Conflict(OTHER_FILE));
     }
     let existing = Existing {
         id: row.get(0)?,
@@ -77,9 +70,7 @@ pub(super) fn lookup(
         payload_bytes,
     };
     if rows.next()?.is_some() {
-        return Err(StoreError::Conflict {
-            resource: "itemIdentity",
-        });
+        return Err(StoreError::Conflict("itemIdentity"));
     }
     Ok(Some(existing))
 }
@@ -181,13 +172,7 @@ pub(super) fn turn_count(
     Ok(transaction.query_row(
         "SELECT COUNT(*) FROM acp_file_change_snapshots WHERE project_id=?1 AND chat_id=?2
          AND session_id=?3 AND turn_id=?4 AND runtime_epoch=?5",
-        params![
-            command.project_id.as_str(),
-            command.chat_id.as_str(),
-            command.session_id.as_str(),
-            command.turn_id.as_str(),
-            command.runtime_epoch.get() as i64
-        ],
+        turn_params![command],
         |row| row.get(0),
     )?)
 }
@@ -215,13 +200,9 @@ pub(super) fn insert(
          runtime_epoch,diff_ordinal,snapshot_revision,root_id,relative_path,old_blob,new_blob,
          old_bytes,new_bytes,content_digest,created_at)
          VALUES(?1,?2,?3,?4,?5,?6,0,?7,?8,?9,?10,?11,?12,?13,?14,?15)",
-        params![
-            item_id.as_str(),
-            item.project_id.as_str(),
-            item.chat_id.as_str(),
-            item.session_id.as_str(),
-            item.turn_id.as_str(),
-            item.runtime_epoch.get() as i64,
+        turn_params![
+            [item_id.as_str()],
+            item,
             *snapshot_revision as i64,
             resource.root_id.as_str(),
             resource.relative_path.as_str(),

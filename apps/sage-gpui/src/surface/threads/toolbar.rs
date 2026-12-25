@@ -13,6 +13,7 @@ use super::board::Grouping;
 use super::filter::{ProjectFilter, ThreadFilter};
 use super::layout::Layout;
 use super::menus::{GROUPING, MARK_ALL_DONE, ORDER, PROJECTS};
+use super::order::order_label;
 use crate::popover::bounds_tracker;
 use crate::shell::{MarkAllDone, OpenChatSearch, keys_of};
 use crate::theme::SagePalette;
@@ -83,23 +84,13 @@ impl ThreadsPage {
             .rounded(px(9.0))
             .children(choices.map(|(id, label, icon, board)| {
                 let active = self.board.shown == board;
-                h_flex()
-                    .id(id)
-                    .debug_selector(move || id.to_owned())
-                    .role(Role::Button)
+                bar_button(id, palette)
                     .aria_label(label)
                     .aria_toggled(active.into())
-                    .tab_index(0)
                     .h_full()
                     .px(px(10.0))
-                    .gap(px(7.0))
-                    .items_center()
                     .rounded(px(6.0))
-                    .border_1()
-                    .border_color(transparent_black())
-                    .cursor_pointer()
                     .text_size(px(13.0))
-                    .text_color(palette.text_secondary)
                     .when(active, |choice| {
                         choice
                             .bg(palette.row_selected)
@@ -107,7 +98,6 @@ impl ThreadsPage {
                             .text_color(palette.text_primary)
                     })
                     .hover(move |style| style.text_color(palette.text_primary))
-                    .focus_visible(move |style| style.border_color(palette.accent))
                     .on_click(cx.listener(move |this, _, _, cx| this.show_board(board, cx)))
                     .child(Icon::new(icon).size(px(14.0)))
                     .when(layout != Layout::Narrow, |choice| choice.child(label))
@@ -123,32 +113,18 @@ impl ThreadsPage {
         let tabs = ThreadFilter::EACH.into_iter().zip(self.table.counts);
         let tabs = tabs.map(|(filter, count)| {
             let active = filter == self.filter;
-            h_flex()
-                .id(filter.selector())
-                .debug_selector(move || filter.selector().to_owned())
+            bar_button(filter.selector(), palette)
                 .role(Role::Tab)
                 .aria_label(format!("{}, {count}", filter.label()))
                 .aria_selected(active)
-                .tab_index(0)
-                .h(px(30.0))
                 .px(px(if layout == Layout::Narrow { 7.0 } else { 10.0 }))
                 .gap(px(if layout == Layout::Narrow { 5.0 } else { 7.0 }))
-                .flex_shrink_0()
-                .items_center()
-                .rounded(px(7.0))
-                .border_1()
-                .border_color(transparent_black())
-                .cursor_pointer()
-                .text_size(px(12.5))
                 .font_weight(FontWeight::MEDIUM)
-                .text_color(if active {
-                    palette.text_primary
-                } else {
-                    palette.text_secondary
+                .when(active, |tab| {
+                    tab.bg(palette.row_selected)
+                        .text_color(palette.text_primary)
                 })
-                .when(active, |tab| tab.bg(palette.row_selected))
                 .hover(move |style| style.text_color(palette.text_primary))
-                .focus_visible(move |style| style.border_color(palette.accent))
                 .on_click(cx.listener(move |this, _, _, cx| this.set_filter(filter, cx)))
                 .child(filter.label())
                 .child(
@@ -202,7 +178,7 @@ impl ThreadsPage {
                 )
             })
             .child({
-                let order = self.order.label();
+                let order = order_label(self.order);
                 let (name, label) = if self.has_pull_request {
                     let label = format!("Has pull request, sorted by {}", order.to_lowercase());
                     ("Has pull request", label)
@@ -369,6 +345,24 @@ fn render_icon_button(
         .focus_visible(move |style| style.border_color(palette.accent))
 }
 
+fn bar_button(id: &'static str, palette: SagePalette) -> Stateful<Div> {
+    h_flex()
+        .id(id)
+        .debug_selector(move || id.to_owned())
+        .role(Role::Button)
+        .tab_index(0)
+        .h(px(30.0))
+        .gap(px(7.0))
+        .flex_shrink_0()
+        .rounded(px(7.0))
+        .border_1()
+        .border_color(transparent_black())
+        .cursor_pointer()
+        .text_size(px(12.5))
+        .text_color(palette.text_secondary)
+        .focus_visible(move |style| style.border_color(palette.accent))
+}
+
 fn render_menu_button(
     id: &'static str,
     icon: AssetIcon,
@@ -376,25 +370,10 @@ fn render_menu_button(
     layout: Layout,
     palette: SagePalette,
 ) -> Stateful<Div> {
-    h_flex()
-        .id(id)
-        .debug_selector(move || id.to_owned())
+    bar_button(id, palette)
         .relative()
-        .tab_index(0)
-        .h(px(30.0))
         .px(px(9.0))
-        .gap(px(7.0))
-        .flex_shrink_0()
-        .items_center()
-        .rounded(px(7.0))
-        .border_1()
-        .border_color(transparent_black())
-        .cursor_pointer()
-        .text_size(px(12.5))
-        .text_color(palette.text_secondary)
         .hover(move |style| style.bg(palette.row_hover))
-        .focus_visible(move |style| style.border_color(palette.accent))
-        .role(Role::Button)
         .child(Icon::new(icon).size(px(13.0)))
         .when(layout != Layout::Narrow, |button| {
             button.child(div().max_w(px(180.0)).truncate().child(name))

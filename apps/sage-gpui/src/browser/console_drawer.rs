@@ -9,7 +9,7 @@ use gpui::{
     StatefulInteractiveElement, Styled, div, px,
 };
 use gpui_component::scroll::ScrollableElement as _;
-use gpui_component::{ActiveTheme as _, Icon, IconName, StyledExt as _, h_flex, v_flex};
+use gpui_component::{ActiveTheme as _, IconName, StyledExt as _, h_flex, v_flex};
 use sage_browser::DiagnosticRings;
 use sage_core::limits::BROWSER_LIMITS;
 use sage_core::text::clip_utf8;
@@ -21,7 +21,7 @@ use crate::theme::SagePalette;
 use super::BrowserPane;
 use super::chromium::{CdpError, ChromiumSession};
 use super::worker::WorkerCommand;
-use crate::ui::Labeled as _;
+use crate::ui::{Labeled as _, tinted_icon, words};
 
 const MAX_PENDING_CONSOLE_BATCH: usize = 64;
 
@@ -172,10 +172,6 @@ impl BrowserPane {
         }
         cx.notify();
     }
-
-    pub fn is_console_open(&self) -> bool {
-        self.console.open
-    }
 }
 
 pub(super) fn render_console_drawer(
@@ -211,13 +207,7 @@ pub(super) fn render_console_drawer(
         .py(px(4.0))
         .gap(px(2.0));
     if entries.is_empty() {
-        list = list.child(
-            div()
-                .py(px(8.0))
-                .text_size(px(11.5))
-                .text_color(p.text_muted)
-                .child("No console output yet."),
-        );
+        list = list.child(words(11.5, p.text_muted, "No console output yet.").py(px(8.0)));
     } else {
         for (level, text) in entries {
             let (badge_fg, row_bg) = match level.as_ref() {
@@ -235,22 +225,16 @@ pub(super) fn render_console_drawer(
                     .bg(row_bg)
                     .items_start()
                     .child(
-                        div()
+                        words(10.5, badge_fg, level.clone())
                             .w(px(48.0))
                             .flex_shrink_0()
-                            .font_family(mono.clone())
-                            .text_size(px(10.5))
-                            .text_color(badge_fg)
-                            .child(level.clone()),
+                            .font_family(mono.clone()),
                     )
                     .child(
-                        div()
+                        words(11.5, p.text_primary, text.clone())
                             .flex_1()
                             .min_w_0()
-                            .font_family(mono.clone())
-                            .text_size(px(11.5))
-                            .text_color(p.text_primary)
-                            .child(text.clone()),
+                            .font_family(mono.clone()),
                     ),
             );
         }
@@ -279,13 +263,7 @@ pub(super) fn render_console_drawer(
                     h_flex()
                         .items_center()
                         .gap(px(8.0))
-                        .child(
-                            div()
-                                .text_size(px(11.5))
-                                .font_medium()
-                                .text_color(p.text_secondary)
-                                .child("Console"),
-                        )
+                        .child(words(11.5, p.text_secondary, "Console").font_medium())
                         .child(filters),
                 )
                 .child(
@@ -293,20 +271,17 @@ pub(super) fn render_console_drawer(
                         .items_center()
                         .gap(px(4.0))
                         .child(
-                            div()
+                            words(11.0, p.text_secondary, "Clear")
                                 .id("browser-console-clear")
                                 .px(px(6.0))
                                 .py(px(2.0))
                                 .rounded(px(4.0))
-                                .text_size(px(11.0))
-                                .text_color(p.text_secondary)
                                 .cursor_pointer()
                                 .hover(|h| h.bg(p.row_hover))
                                 .on_click(cx.listener(|this, _, _, cx| {
                                     this.console.clear();
                                     cx.notify();
-                                }))
-                                .child("Clear"),
+                                })),
                         )
                         .child(
                             div()
@@ -323,11 +298,7 @@ pub(super) fn render_console_drawer(
                                 .on_click(cx.listener(|this, _, _, cx| {
                                     this.toggle_console_drawer(cx);
                                 }))
-                                .child(
-                                    Icon::new(IconName::Close)
-                                        .size(px(12.0))
-                                        .text_color(p.text_muted),
-                                ),
+                                .child(tinted_icon(IconName::Close, 12.0, p.text_muted)),
                         ),
                 ),
         )

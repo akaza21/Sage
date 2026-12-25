@@ -1,6 +1,6 @@
 use serde_json::json;
 
-use sage_acp_core::{AdapterEgress, AdapterRuntimeError};
+use sage_acp_core::{AdapterEgress, AdapterRuntimeError, OrAdapterError};
 use sage_acp_protocol::contract::RequiredText;
 
 use super::{
@@ -17,7 +17,7 @@ impl StandardAcpRuntime {
         if let Some(revision) = prompt.command_revision {
             self.active
                 .as_ref()
-                .ok_or(AdapterRuntimeError::Operation)?
+                .or_operation()?
                 .commands
                 .validate(revision, prompt.as_str())?;
         }
@@ -45,10 +45,8 @@ impl StandardAcpRuntime {
             return Err(AdapterRuntimeError::Operation);
         }
         let id = self.next_request_id.saturating_add(1);
-        let external_id = self
-            .turn_external_id("prompt", id)
-            .map_err(|_| AdapterRuntimeError::Operation)?;
-        let active = self.active.as_mut().ok_or(AdapterRuntimeError::Operation)?;
+        let external_id = self.turn_external_id("prompt", id).or_operation()?;
+        let active = self.active.as_mut().or_operation()?;
         if active.turn.is_some() {
             return Err(AdapterRuntimeError::Operation);
         }
@@ -82,7 +80,7 @@ impl StandardAcpRuntime {
         ) {
             Ok(egress) => Ok(egress),
             Err(error) => {
-                let active = self.active.as_mut().ok_or(AdapterRuntimeError::Operation)?;
+                let active = self.active.as_mut().or_operation()?;
                 active
                     .translator
                     .reject_prompt(&id.to_string())
@@ -137,7 +135,7 @@ impl StandardAcpRuntime {
         if self.current_mode_id.as_deref() == Some(mode_id) {
             return self.prompt(prompt, client_message_id, access_mode);
         }
-        let active = self.active.as_ref().ok_or(AdapterRuntimeError::Operation)?;
+        let active = self.active.as_ref().or_operation()?;
         if active.turn.is_some() || self.close_pending || self.config_pending {
             return Err(AdapterRuntimeError::Operation);
         }
@@ -187,7 +185,7 @@ impl StandardAcpRuntime {
         {
             return Err(AdapterRuntimeError::UnsupportedCommand);
         }
-        let active = self.active.as_ref().ok_or(AdapterRuntimeError::Operation)?;
+        let active = self.active.as_ref().or_operation()?;
         if active.turn.is_none() && self.pending_prompt.is_none() {
             return Err(AdapterRuntimeError::Operation);
         }
@@ -216,12 +214,7 @@ impl StandardAcpRuntime {
         if self.close_pending {
             return Err(AdapterRuntimeError::Operation);
         }
-        let session_id = self
-            .active
-            .as_ref()
-            .ok_or(AdapterRuntimeError::Operation)?
-            .external_id
-            .clone();
+        let session_id = self.active.as_ref().or_operation()?.external_id.clone();
         let id = self.next_request_id.saturating_add(1);
         let egress = self.reserve(
             PendingRequest::CloseSession,

@@ -3,182 +3,122 @@
 //! PR state icons (green Open, purple Merged) without right-hand text pills.
 
 use gpui::{
-    Entity, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _, SharedString,
-    StatefulInteractiveElement as _, Styled as _, div, prelude::FluentBuilder as _, px,
+    Entity, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _, Role,
+    StatefulInteractiveElement as _, Styled as _, div, px,
 };
 use gpui_component::tooltip::Tooltip;
-use gpui_component::{Icon, h_flex, v_flex};
+use gpui_component::{h_flex, v_flex};
 use gpui_kit_assets::IconName as AssetIcon;
+use sage_workbench_store::PullRequestRecord;
 
-use super::overview_git_model::{
-    OverviewGitModel, OverviewRepoLine, pr_row_tooltip, pr_state_color, pr_state_icon,
-};
-use super::overview_tasks::count_pill;
+use super::overview_git_model::{OverviewGitModel, OverviewRepoLine, pr_state_look};
+use super::overview_parts::{count_pill, link_row, row_label};
 use crate::state::WorkbenchState;
 use crate::theme::SagePalette;
-use crate::ui::{KeyboardStop as _, Labeled as _};
-
-fn note(text: impl Into<SharedString>, palette: SagePalette) -> impl IntoElement {
-    div()
-        .text_size(px(11.5))
-        .text_color(palette.text_dim)
-        .child(text.into())
-}
+use crate::ui::{Labeled as _, picks, tinted_icon, words};
 
 /// Ahead/behind and dirty count of one repository, e.g. `↑2 ↓0 · 300+ changed`.
 fn repo_stats(repo: &OverviewRepoLine) -> Option<String> {
-    let mut parts = Vec::new();
-    if repo.ahead > 0 || repo.behind > 0 {
-        parts.push(format!("↑{} ↓{}", repo.ahead, repo.behind));
-    }
-    if let Some(dirty) = &repo.dirty_label {
-        parts.push(format!("{dirty} changed"));
-    }
+    let moved =
+        (repo.ahead > 0 || repo.behind > 0).then(|| format!("↑{} ↓{}", repo.ahead, repo.behind));
+    let dirty = (repo.dirty_label.as_ref()).map(|dirty| format!("{dirty} changed"));
+    let parts: Vec<_> = moved.into_iter().chain(dirty).collect();
     (!parts.is_empty()).then(|| parts.join(" · "))
 }
 
-fn repo_line(repo: &OverviewRepoLine, palette: SagePalette) -> impl IntoElement {
-    h_flex()
-        .gap(px(8.0))
-        .items_center()
-        .text_size(px(11.0))
-        .text_color(palette.text_muted)
+fn render_pull_request(
+    state: &Entity<WorkbenchState>,
+    idx: usize,
+    pr: &PullRequestRecord,
+    palette: SagePalette,
+) -> impl IntoElement + use<> {
+    let (url, number) = (pr.url.clone(), pr.number);
+    let (state_label, icon, color) = pr_state_look(pr.state, &palette);
+    let repo = Some(pr.repo.as_str()).filter(|repo| !repo.is_empty());
+    let title = (pr.title.as_deref().map(str::trim)).filter(|title| !title.is_empty());
+    let name = title.or(repo).map(|name| format!("{name} · "));
+    let place = title.and(repo).map(|repo| format!(" ({repo})"));
+    let tip = format!(
+        "PR #{number} · {}{state_label}{}",
+        name.unwrap_or_default(),
+        place.unwrap_or_default()
+    );
+    let shown = pr.title.clone().unwrap_or_else(|| pr.repo.clone());
+    link_row(format!("ov-pr-{idx}"), tip.clone(), 24.0, palette)
+        .debug_selector(move || format!("ov-pr-{idx}"))
+        .labeled(tip)
+        .px(px(4.0))
+        .gap(px(6.0))
+        .on_click(picks(state, move |state, _, cx| {
+            state.open_or_focus_browser_url(url.clone(), cx);
+        }))
         .child(
             div()
-                .flex_1()
-                .min_w_0()
-                .truncate()
-                .text_color(palette.text_body)
-                .child(repo.branch.clone()),
+                .debug_selector(move || format!("ov-pr-icon-{idx}"))
+                .flex_shrink_0()
+                .child(tinted_icon(icon, 13.0, color)),
         )
-        .when_some(repo_stats(repo), |row, stats| row.child(stats))
+        .child(
+            words(12.0, palette.text_primary, format!("#{number}")).font_weight(FontWeight::MEDIUM),
+        )
+        .child(
+            row_label(shown, palette)
+                .debug_selector(move || format!("ov-pr-title-{idx}"))
+                .text_size(px(11.5)),
+        )
 }
 
 pub(super) fn render_git_section(
     state: &Entity<WorkbenchState>,
     model: &OverviewGitModel,
     palette: SagePalette,
-) -> impl IntoElement {
-    let n = model.branches.len();
-    let mut sec = v_flex().px(px(12.0)).py(px(7.0)).gap(px(5.0)).child(
+) -> impl IntoElement + use<> {
+    let note = |text: &String| words(11.5, palette.text_dim, text.clone());
+    let stats = |repo| repo_stats(repo).map(|text| words(11.0, palette.text_muted, text));
+    let heading = h_flex()
+        .id("ov-git-header-icon")
+        .debug_selector(|| "ov-git-header-icon".into())
+        .size(px(18.0))
+        .justify_center()
+        .rounded(px(4.0))
+        .role(Role::Heading)
+        .aria_label("Source Control")
+        .tooltip(|window, cx| Tooltip::new("Source Control").build(window, cx))
+        .child(tinted_icon(AssetIcon::GitBranch, 13.5, palette.text_muted));
+    let count = match model.branch_count {
+        0 => None,
+        1 => Some("1 branch".to_owned()),
+        count => Some(format!("{count} branches")),
+    };
+    let section = v_flex().px(px(12.0)).py(px(7.0)).gap(px(5.0)).child(
         h_flex()
             .gap(px(6.0))
-            .items_center()
-            .child(
-                h_flex()
-                    .id("ov-git-header-icon")
-                    .debug_selector(|| "ov-git-header-icon".into())
-                    .size(px(18.0))
-                    .items_center()
-                    .justify_center()
-                    .rounded(px(4.0))
-                    .role(gpui::Role::Heading)
-                    .aria_label("Source Control")
-                    .tooltip(|window, cx| Tooltip::new("Source Control").build(window, cx))
-                    .child(
-                        Icon::new(AssetIcon::GitBranch)
-                            .size(px(13.5))
-                            .text_color(palette.text_muted),
-                    ),
-            )
-            .when(n > 0, |r| {
-                r.child(count_pill(
-                    format!("{n} {}", if n == 1 { "branch" } else { "branches" }),
-                    palette,
-                ))
-            })
-            .children((model.scope_message.clone()).map(|message| note(message, palette))),
+            .child(heading)
+            .children(count.map(|count| count_pill(count, palette)))
+            .children(model.scope_message.as_ref().map(note)),
     );
-    if model.repos.len() > 1 {
-        for repo in &model.repos {
-            sec = sec.child(repo_line(repo, palette));
+    let section = match model.repos.as_slice() {
+        [] => section,
+        [repo] => {
+            let branch = words(11.0, palette.accent_text, repo.branch.clone())
+                .max_w(px(200.0))
+                .truncate()
+                .px(px(6.0))
+                .py(px(1.5))
+                .rounded(px(5.0))
+                .bg(palette.accent_surface);
+            let row = h_flex().gap(px(6.0)).flex_wrap().child(branch);
+            section.child(row.children(stats(repo)))
         }
-    } else if !model.branches.is_empty() {
-        let mut row = h_flex().gap(px(6.0)).flex_wrap().items_center();
-        for (i, br) in model.branches.iter().enumerate() {
-            row = row.child(
-                div()
-                    .max_w(px(200.0))
-                    .truncate()
-                    .px(px(6.0))
-                    .py(px(1.5))
-                    .rounded(px(5.0))
-                    .bg(if i == 0 {
-                        palette.accent_surface
-                    } else {
-                        palette.row_hover
-                    })
-                    .text_size(px(11.0))
-                    .text_color(if i == 0 {
-                        palette.accent_text
-                    } else {
-                        palette.text_muted
-                    })
-                    .child(br.clone()),
-            );
-        }
-        if let Some(stats) = model.repos.first().and_then(repo_stats) {
-            row = row.child(
-                div()
-                    .text_size(px(11.0))
-                    .text_color(palette.text_muted)
-                    .child(stats),
-            );
-        }
-        sec = sec.child(row);
-    }
-    for (idx, pr) in model.prs.iter().enumerate() {
-        let st = state.clone();
-        let url = pr.url.clone();
-        let hover = palette.row_hover;
-        let color = pr_state_color(pr.state, &palette);
-        let icon = pr_state_icon(pr.state);
-        let title = pr.title.clone().unwrap_or_else(|| pr.repo.clone());
-        let tip = pr_row_tooltip(pr);
-        sec = sec.child(
+        repos => section.children(repos.iter().map(|repo| {
             h_flex()
-                .id(SharedString::from(format!("ov-pr-{idx}")))
-                .debug_selector(move || format!("ov-pr-{idx}"))
-                .labeled(tip)
-                .keyboard_stop(&palette)
-                .h(px(24.0))
-                .px(px(4.0))
-                .gap(px(6.0))
-                .items_center()
-                .rounded(px(6.0))
-                .cursor_pointer()
-                .hover(move |s| s.bg(hover))
-                .on_click(move |_, _, cx| {
-                    let target = url.clone();
-                    st.update(cx, |s, cx| s.open_or_focus_browser_url(target, cx));
-                })
-                .child(
-                    div()
-                        .debug_selector(move || format!("ov-pr-icon-{idx}"))
-                        .flex_shrink_0()
-                        .child(Icon::new(icon).size(px(13.0)).text_color(color)),
-                )
-                .child(
-                    div()
-                        .text_size(px(12.0))
-                        .font_weight(FontWeight::MEDIUM)
-                        .text_color(palette.text_primary)
-                        .child(format!("#{}", pr.number)),
-                )
-                .child(
-                    div()
-                        .debug_selector(move || format!("ov-pr-title-{idx}"))
-                        .flex_1()
-                        .min_w_0()
-                        .truncate()
-                        .text_size(px(11.5))
-                        .text_color(palette.text_body)
-                        .child(title),
-                ),
-        );
-    }
-    if let Some(hint) = &model.forge_hint {
-        sec = sec.child(note(hint.clone(), palette));
-    }
-    sec
+                .gap(px(8.0))
+                .child(row_label(repo.branch.clone(), palette).text_size(px(11.0)))
+                .children(stats(repo))
+        })),
+    };
+    let prs = model.prs.iter().enumerate();
+    section
+        .children(prs.map(|(idx, pr)| render_pull_request(state, idx, pr, palette)))
+        .children(model.forge_hint.as_ref().map(note))
 }

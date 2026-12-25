@@ -4,8 +4,8 @@ use sage_acp_protocol::{
     contract::SageItemId, declared_test::CommandActivity, intent::ImageSource, lifecycle::TurnState,
 };
 use sage_acp_store::{
-    AcpChatPage, ItemContent, ItemOrigin, ItemProjection, SessionProjection, TextRole,
-    ToolPresentation, TurnProjection,
+    AcpChatPage, ItemContent, ItemOrigin, ItemProjection, TextRole, ToolPresentation,
+    TurnProjection,
 };
 
 use crate::chat_turn::{
@@ -14,11 +14,6 @@ use crate::chat_turn::{
 };
 
 const COMPACTED_LABEL: &str = "Context automatically compacted";
-
-pub(crate) fn current_session(page: &AcpChatPage) -> Option<&SessionProjection> {
-    let sid = page.current_session_id.as_ref()?;
-    page.sessions.as_slice().iter().find(|s| &s.id == sid)
-}
 
 fn is_live_turn_state(state: TurnState) -> bool {
     matches!(
@@ -35,7 +30,7 @@ fn is_live_turn_state(state: TurnState) -> bool {
 pub(crate) fn chat_action_flags(
     page: &AcpChatPage,
 ) -> (Option<sage_acp_protocol::contract::SageTurnId>, bool, bool) {
-    let Some(session) = current_session(page) else {
+    let Some(session) = page.current_session() else {
         return (None, false, false);
     };
     let Some(epoch) = session.runtime_epoch else {
@@ -94,7 +89,7 @@ fn item_ownership_matches(
 
 pub(crate) fn is_editing_files(page: &AcpChatPage, turn: &TurnProjection) -> bool {
     page.current_session_id.as_ref() == Some(&turn.session_id)
-        && current_session(page).and_then(|s| s.runtime_epoch) == Some(turn.runtime_epoch)
+        && page.current_session().and_then(|s| s.runtime_epoch) == Some(turn.runtime_epoch)
         && !turn.state.is_terminal()
         && turn.items.as_slice().iter().any(|item| {
             matches!(item.content, ItemContent::FileChangeDiff { .. })

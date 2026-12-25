@@ -276,6 +276,16 @@ pub(in crate::sdk) struct Inbound {
     pub(in crate::sdk) started: bool,
 }
 
+impl Inbound {
+    pub(super) fn withdrawn(&mut self, wire_id: String, tool_goes_on: bool) {
+        self.events
+            .push(BridgeEvent::PermissionWithdrawn(Withdrawal {
+                wire_id,
+                tool_goes_on,
+            }));
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(in crate::sdk) enum Sent {
     Prompt,

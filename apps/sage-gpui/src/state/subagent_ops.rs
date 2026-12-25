@@ -7,7 +7,7 @@ mod delegation_view;
 use std::sync::Arc;
 
 use gpui::Context;
-use sage_acp_protocol::contract::RuntimeEpoch;
+use sage_acp_protocol::scheduler::RuntimeOwner;
 use sage_acp_service::ChildTranscriptRead;
 use sage_ui_model::{ChatViewModelCache, SubagentIdentity, SubagentOrigin, SubagentUiState};
 
@@ -32,10 +32,7 @@ pub struct SubagentTranscriptRequest {
 /// Backend coordinates for one async child-transcript read.
 pub(super) enum ChildLoad {
     Native {
-        project_id: String,
-        chat_id: String,
-        session_id: String,
-        epoch: RuntimeEpoch,
+        owner: RuntimeOwner,
         item_id: String,
         child_thread_id: String,
     },
@@ -120,39 +117,25 @@ impl WorkbenchState {
             });
             return (project_id, load);
         }
-        let lookup = self.chat_pages.get(parent_chat_id).and_then(|loaded| {
-            if let Some(found) = loaded.page.turns.as_slice().iter().find_map(|t| {
-                t.items
-                    .as_slice()
-                    .iter()
-                    .find(|it| it.id.as_str() == item_id)
-            }) {
-                return Some((
-                    found.project_id.as_str().to_owned(),
-                    found.session_id.as_str().to_owned(),
-                    found.runtime_epoch,
-                ));
-            }
-            let sid = loaded.page.current_session_id.as_ref()?;
-            let session = loaded
-                .page
-                .sessions
-                .as_slice()
-                .iter()
-                .find(|s| &s.id == sid)?;
-            let epoch = session.runtime_epoch?;
-            Some((
-                loaded.view.project_id.as_str().to_owned(),
-                sid.as_str().to_owned(),
-                epoch,
-            ))
+        let owner = self.chat_pages.get(parent_chat_id).and_then(|loaded| {
+            let page = &loaded.page;
+            let mut items = (page.turns.as_slice().iter()).flat_map(|turn| turn.items.as_slice());
+            items
+                .find(|item| item.id.as_str() == item_id)
+                .map(|item| RuntimeOwner {
+                    project_id: item.project_id.clone(),
+                    chat_id: page.chat_id.clone(),
+                    session_id: item.session_id.clone(),
+                    runtime_epoch: item.runtime_epoch,
+                })
+                .or_else(|| page.current_owner())
         });
-        let pid = lookup.as_ref().map(|l| l.0.clone()).or(project_id);
-        let load = lookup.map(|(pid, session_id, epoch)| ChildLoad::Native {
-            project_id: pid,
-            chat_id: parent_chat_id.to_owned(),
-            session_id,
-            epoch,
+        let pid = owner
+            .as_ref()
+            .map(|owner| owner.project_id.as_str().to_owned())
+            .or(project_id);
+        let load = owner.map(|owner| ChildLoad::Native {
+            owner,
             item_id: item_id.to_owned(),
             child_thread_id: child_thread_id.to_owned(),
         });
@@ -280,65 +263,31 @@ impl WorkbenchState {
         let rt = self.runtime.clone();
         cx.spawn(async move |this, cx| match load {
             ChildLoad::Native {
-                project_id,
-                chat_id,
-                session_id,
-                epoch,
+                owner,
                 item_id,
                 child_thread_id,
             } => {
                 let result = cx
                     .background_executor()
-                    .spawn(async move {
-                        rt.read_child_transcript(&crate::runtime::ChildTranscriptRequest {
-                            project_id: &project_id,
-                            chat_id: &chat_id,
-                            session_id: &session_id,
-                            runtime_epoch: epoch,
-                            item_id: &item_id,
-                            child_thread_id: &child_thread_id,
-                        })
-                    })
+                    .spawn(async move { rt.read_child_transcript(owner, item_id, child_thread_id) })
                     .await;
                 let _ = this.update(cx, |state, cx| {
-                    let follow_up = {
-                        let Some(view) = state.subagent_frame_mut(&slot) else {
-                            return;
-                        };
-                        if view.load_gen != req_gen {
-                            return;
+                    state.finish_child_load(slot, req_gen, cx, |view| match result {
+                        Ok(
+                            ChildTranscriptRead::Current(s)
+                            | ChildTranscriptRead::FromEarlierSession(s),
+                        ) => {
+                            view.snapshot = Some(s);
+                            view.snapshot_rev = view.snapshot_rev.wrapping_add(1);
+                            view.error = None;
                         }
-                        view.load_in_flight = false;
-                        view.loading = false;
-                        match result {
-                            Ok(
-                                ChildTranscriptRead::Current(s)
-                                | ChildTranscriptRead::FromEarlierSession(s),
-                            ) => {
-                                view.snapshot = Some(s);
-                                view.snapshot_rev = view.snapshot_rev.wrapping_add(1);
-                                view.error = None;
-                            }
-                            Ok(ChildTranscriptRead::TooLarge) => {
-                                view.error =
-                                    Some("This subagent wrote more than Sage can show.".into());
-                            }
-                            Err(_) if view.snapshot.is_some() => view.error = None,
-                            Err(err) => view.error = Some(err.to_string()),
+                        Ok(ChildTranscriptRead::TooLarge) => {
+                            view.error =
+                                Some("This subagent wrote more than Sage can show.".into());
                         }
-                        let dirty = std::mem::take(&mut view.load_dirty);
-                        dirty.then(|| {
-                            (
-                                view.identity.origin,
-                                view.parent_chat_id.clone(),
-                                view.item_id.clone(),
-                                view.child_thread_id.clone(),
-                                view.project_id.clone(),
-                            )
-                        })
-                    };
-                    cx.notify();
-                    state.maybe_reload_dirty_subagent_frame(follow_up, slot, cx);
+                        Err(_) if view.snapshot.is_some() => view.error = None,
+                        Err(err) => view.error = Some(err.to_string()),
+                    });
                 });
             }
             ChildLoad::SageRun {
@@ -356,56 +305,52 @@ impl WorkbenchState {
                     })
                     .await;
                 let _ = this.update(cx, |state, cx| {
-                    let follow_up = {
-                        let Some(view) = state.subagent_frame_mut(&slot) else {
-                            return;
-                        };
-                        if view.load_gen != req_gen {
-                            return;
+                    state.finish_child_load(slot, req_gen, cx, |view| match result {
+                        Ok((page, vm)) => {
+                            view.sagerun_page = Some(page);
+                            view.sagerun_vm = Some(vm);
+                            view.snapshot_rev = view.snapshot_rev.wrapping_add(1);
+                            view.error = None;
                         }
-                        view.load_in_flight = false;
-                        view.loading = false;
-                        match result {
-                            Ok((page, vm)) => {
-                                view.sagerun_page = Some(page);
-                                view.sagerun_vm = Some(vm);
-                                view.snapshot_rev = view.snapshot_rev.wrapping_add(1);
-                                view.error = None;
-                            }
-                            Err(err) => {
-                                view.error = Some(format!("Subagent chat page unavailable: {err}"));
-                            }
+                        Err(err) => {
+                            view.error = Some(format!("Subagent chat page unavailable: {err}"));
                         }
-                        let dirty = std::mem::take(&mut view.load_dirty);
-                        dirty.then(|| {
-                            (
-                                view.identity.origin,
-                                view.parent_chat_id.clone(),
-                                view.item_id.clone(),
-                                view.child_thread_id.clone(),
-                                view.project_id.clone(),
-                            )
-                        })
-                    };
-                    cx.notify();
-                    state.maybe_reload_dirty_subagent_frame(follow_up, slot, cx);
+                    });
                 });
             }
         })
         .detach();
     }
 
-    fn maybe_reload_dirty_subagent_frame(
+    fn finish_child_load(
         &mut self,
-        follow_up: Option<(SubagentOrigin, String, String, String, Option<String>)>,
         slot: SubagentFrameSlot,
+        load_gen: u64,
         cx: &mut Context<Self>,
+        show: impl FnOnce(&mut SubagentTranscriptView),
     ) {
-        if let Some((orig, pid, iid, cid, proj)) = follow_up
-            && let (_, Some(next_load)) =
-                self.resolve_child_load(orig, &pid, &iid, &cid, proj.as_deref())
+        let Some(view) = (self.subagent_frame_mut(&slot)).filter(|view| view.load_gen == load_gen)
+        else {
+            return;
+        };
+        view.load_in_flight = false;
+        view.loading = false;
+        show(view);
+        let changed_meanwhile = std::mem::take(&mut view.load_dirty).then(|| {
+            (
+                view.identity.origin,
+                view.parent_chat_id.clone(),
+                view.item_id.clone(),
+                view.child_thread_id.clone(),
+                view.project_id.clone(),
+            )
+        });
+        cx.notify();
+        if let Some((origin, parent, item, child, project)) = changed_meanwhile
+            && let (_, Some(load)) =
+                self.resolve_child_load(origin, &parent, &item, &child, project.as_deref())
         {
-            self.spawn_child_transcript_load(next_load, slot, cx);
+            self.spawn_child_transcript_load(load, slot, cx);
         }
     }
 }

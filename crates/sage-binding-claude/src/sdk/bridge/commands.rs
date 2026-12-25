@@ -1,19 +1,18 @@
 use serde_json::{Value, json};
 
-use sage_acp_core::{AdapterRuntimeError, AvailableCommand, CommandDispatch, CommandSource};
+use sage_acp_core::{
+    AdapterRuntimeError, AvailableCommand, CommandDispatch, CommandSource, MessageFields,
+};
 
 pub(in crate::sdk) fn available_commands(
     reply: &Value,
 ) -> Result<Vec<AvailableCommand>, AdapterRuntimeError> {
-    let rows = reply
-        .get("commands")
-        .and_then(Value::as_array)
-        .map_or(&[][..], Vec::as_slice);
+    let rows = reply.list("commands").map_or(&[][..], Vec::as_slice);
     fn builtin(row: &Value) -> bool {
-        row.get("builtin").and_then(Value::as_bool) == Some(true)
+        row.flag("builtin") == Some(true)
     }
     fn name(row: &Value) -> Option<&str> {
-        row.get("name").and_then(Value::as_str)
+        row.text("name")
     }
     let mut running = std::collections::HashMap::<&str, &Value>::new();
     for row in rows {
@@ -31,7 +30,7 @@ pub(in crate::sdk) fn available_commands(
     let retired = |this: &str| {
         running
             .get(this)
-            .and_then(|row| row.get("description").and_then(Value::as_str))
+            .and_then(|row| row.text("description"))
             .is_some_and(|description| description.starts_with("(removed)"))
     };
 
@@ -40,30 +39,19 @@ pub(in crate::sdk) fn available_commands(
         let Some(this) = name(command).filter(|this| !retired(this)) else {
             continue;
         };
-        let description = command
-            .get("description")
-            .and_then(Value::as_str)
-            .unwrap_or_default();
-        let hint = command
-            .get("argumentHint")
-            .and_then(Value::as_str)
-            .filter(|hint| !hint.is_empty());
+        let description = command.text("description").unwrap_or_default();
+        let hint = command.text("argumentHint").filter(|hint| !hint.is_empty());
         let (source, label) = if builtin(command) {
             (CommandSource::Builtin, None)
         } else if let Some((plugin, _)) = this.split_once(':') {
             (CommandSource::Plugin, Some(plugin))
         } else {
-            let source = CommandSource::from_wire(Some(
-                command
-                    .get("source")
-                    .and_then(Value::as_str)
-                    .unwrap_or("skill"),
-            ));
-            (source, command.get("sourceLabel").and_then(Value::as_str))
+            let source = CommandSource::from_wire(Some(command.text("source").unwrap_or("skill")));
+            (source, command.text("sourceLabel"))
         };
         let mut entry =
             AvailableCommand::new(this, description, hint, source, CommandDispatch::Prompt)?;
-        if let Some(aliases) = command.get("aliases").and_then(Value::as_array) {
+        if let Some(aliases) = command.list("aliases") {
             entry = entry.with_aliases(aliases.iter().filter_map(Value::as_str));
         }
         entry = entry.with_source_label(label);

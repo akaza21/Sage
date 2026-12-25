@@ -77,8 +77,8 @@ pub(crate) use changes::{chat_edited_files_for_filter, is_edit_made};
 pub use citation_format::{LINE_COMMENT_LABEL, compose_prompt, format_citation_payload};
 pub use clipboard::{ClipboardPastePayload, classify_clipboard_paste};
 pub use composer::{
-    DRAFT_CHAT_KEY, HarnessAccessSwitchOutcome, MAX_ATTACHMENTS, NEW_THREAD_KEY,
-    access_mode_to_key, is_unsent_key, resolve_harness_access_mode, resolve_harness_id_for_binding,
+    DRAFT_CHAT_KEY, HarnessAccessSwitchOutcome, MAX_ATTACHMENTS, NEW_THREAD_KEY, is_unsent_key,
+    resolve_harness_access_mode, resolve_harness_id_for_binding,
     resolve_harness_switch_access_mode,
 };
 pub use draft_ops::*;
@@ -87,7 +87,7 @@ pub use editor_folders::{
 };
 pub use layout::{
     AGENT_RIGHT_PANE_MIN_PX, AGENT_SPLIT_CENTER_MIN_PX, AGENT_SPLIT_CHAT_MIN_PX, AgentLayoutPlan,
-    AgentRightPaneMode, resolve_agent_layout, resolve_agent_right_pane_mode,
+    AgentRightPaneMode, resolve_agent_layout,
 };
 pub use messages::{MessageAction, MessageList, ToastMessage};
 pub use navigation::{prompt_clone_folder, prompt_open_project_folder};
@@ -261,9 +261,7 @@ impl WorkbenchState {
         let planning = settings.planning_chat_ids().unwrap_or_default();
         let composer_plan_modes = planning.into_iter().map(|chat| (chat, true)).collect();
         let layout = Self::load_initial_layout(&runtime);
-        let (.., sidebar_show_branches) = settings
-            .sidebar_inbox_prefs()
-            .unwrap_or(SidebarEnrichment::DEFAULT_INBOX_PREFS);
+        let sidebar_show_branches = settings.show_branches().unwrap_or(true);
         let rail_view = settings.agent_rail_view().unwrap_or_default();
         let keep_in_tray = runtime.keep_in_tray();
         let (starred_models, harness_models_cache) = Self::load_persisted_models(&runtime);

@@ -1,11 +1,11 @@
 use std::ops::Range;
 
 use gpui::{
-    AnyElement, AppContext as _, Context, Div, Entity, EventEmitter, Role, ScrollStrategy,
+    AnyElement, App, AppContext as _, Context, Div, Entity, EventEmitter, Role, ScrollStrategy,
     Subscription, Task, UniformListScrollHandle, Window, div, prelude::*, px, uniform_list,
 };
 use gpui_component::scroll::Scrollbar;
-use gpui_component::{Icon, h_flex, v_flex};
+use gpui_component::{h_flex, v_flex};
 use gpui_kit_assets::IconName as AssetIcon;
 use sage_domain::resource::ResourceRef;
 
@@ -16,7 +16,7 @@ use super::symbols::{DocumentSymbol, document_symbols};
 use crate::loading::render_list_skeleton;
 use crate::state::WorkbenchState;
 use crate::theme::SagePalette;
-use crate::ui::panel_icon_button;
+use crate::ui::{panel_icon_button, tinted_icon, words};
 
 pub(super) struct JumpToLine(pub(super) usize);
 
@@ -171,20 +171,12 @@ impl Outline {
             .hover(move |row| row.bg(palette.row_hover))
             .when(is_current, |row| row.bg(palette.row_selected))
             .on_click(cx.listener(move |_, _, _, cx| cx.emit(JumpToLine(line))))
+            .child(tinted_icon(symbol.icon(), 13.0, palette.accent_text).flex_shrink_0())
             .child(
-                Icon::new(symbol.icon())
-                    .size(px(13.0))
-                    .flex_shrink_0()
-                    .text_color(palette.accent_text),
-            )
-            .child(
-                div()
+                words(13.0, palette.text_primary, symbol.name.clone())
                     .flex_1()
                     .min_w_0()
-                    .truncate()
-                    .text_size(px(13.0))
-                    .text_color(palette.text_primary)
-                    .child(symbol.name.clone()),
+                    .truncate(),
             )
             .into_any_element()
     }
@@ -205,17 +197,7 @@ impl Outline {
                         .map(|index| this.render_symbol(index, palette, cx))
                         .collect::<Vec<_>>()
                 });
-                div()
-                    .relative()
-                    .flex_1()
-                    .min_h_0()
-                    .child(
-                        uniform_list("rail-outline-rows", self.symbols.len(), rows)
-                            .size_full()
-                            .track_scroll(&self.scroll),
-                    )
-                    .child(Scrollbar::vertical(&self.scroll))
-                    .into_any_element()
+                scrolled_rows("rail-outline-rows", self.symbols.len(), &self.scroll, rows)
             }
             None => notice_text(
                 "The active editor cannot provide outline information.".into(),
@@ -281,6 +263,24 @@ pub(super) fn pane_below_tree(open: bool, palette: SagePalette) -> Div {
         .when(open, |pane| {
             pane.flex_grow(1.0).flex_basis(px(0.0)).pb(px(4.0))
         })
+}
+
+pub(super) fn scrolled_rows<R: IntoElement>(
+    id: &'static str,
+    count: usize,
+    scroll: &UniformListScrollHandle,
+    rows: impl Fn(Range<usize>, &mut Window, &mut App) -> Vec<R> + 'static,
+) -> AnyElement {
+    let list = uniform_list(id, count, rows)
+        .size_full()
+        .track_scroll(scroll);
+    div()
+        .relative()
+        .flex_1()
+        .min_h_0()
+        .child(list)
+        .child(Scrollbar::vertical(scroll))
+        .into_any_element()
 }
 
 pub(super) fn file_name(file: &ResourceRef) -> &str {

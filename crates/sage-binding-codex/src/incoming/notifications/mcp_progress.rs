@@ -1,3 +1,4 @@
+use sage_acp_core::MessageFields;
 use serde_json::{Map, Value};
 
 use crate::state::ExternalKind;
@@ -22,8 +23,7 @@ pub(super) fn mcp_tool_progress(
     let turn = expect_thread_and_turn(adapter, params)?;
     let external = text(params, "itemId", 512)?;
     let Some(message) = params
-        .get("message")
-        .and_then(Value::as_str)
+        .text("message")
         .filter(|value| value.len() <= LIMITS.wire.frame_bytes as usize && !value.contains('\0'))
     else {
         record_unprojected("item/mcpToolCall/progress");

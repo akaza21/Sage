@@ -1,3 +1,4 @@
+use sage_acp_core::MessageFields;
 use std::time::Duration;
 
 use serde_json::json;
@@ -109,7 +110,7 @@ fn is_invalid_request_error_for(frame: &sage_acp_core::Frame, request_id: u64) -
     serde_json::from_slice::<serde_json::Value>(frame.as_bytes())
         .ok()
         .is_some_and(|v| {
-            v.get("id").and_then(serde_json::Value::as_u64) == Some(request_id)
+            v.number("id") == Some(request_id)
                 && v.pointer("/error/code").and_then(serde_json::Value::as_i64)
                     == Some(INVALID_REQUEST)
         })

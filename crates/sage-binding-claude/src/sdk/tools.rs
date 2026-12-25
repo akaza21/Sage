@@ -1,3 +1,4 @@
+use sage_acp_core::MessageFields;
 use serde_json::Value;
 
 use sage_acp_protocol::intent::ToolCategory;
@@ -29,7 +30,7 @@ pub(super) struct ToolSpec {
 
 impl ToolSpec {
     pub(super) fn from_call(name: &str, input: &Value) -> Self {
-        let text = |key: &str| input.get(key).and_then(Value::as_str);
+        let text = |key: &str| input.text(key);
         let file_path = text("file_path").or_else(|| text("notebook_path"));
         let mut paths: Vec<String> = file_path.into_iter().map(str::to_owned).collect();
         let mut diffs = Vec::new();
@@ -42,6 +43,14 @@ impl ToolSpec {
         let mut mcp_display_title = None;
         let mut plan_text = None;
         let mut generic_label = false;
+
+        let path_if_none = |paths: &mut Vec<String>| {
+            if let Some(path) = text("path")
+                && paths.is_empty()
+            {
+                paths.push(path.to_owned());
+            }
+        };
 
         let (category, label) = match name {
             "Read" | "FileRead" | "Write" | "FileWrite" | "Edit" | "FileEdit" | "MultiEdit"
@@ -69,17 +78,10 @@ impl ToolSpec {
                 (ToolCategory::Edit, titled("Edit", file_path))
             }
             "MultiEdit" => {
-                for edit in input
-                    .get("edits")
-                    .and_then(Value::as_array)
-                    .into_iter()
-                    .flatten()
-                {
-                    if let Some(d) = diff_entry(
-                        file_path,
-                        edit.get("old_string").and_then(Value::as_str),
-                        edit.get("new_string").and_then(Value::as_str),
-                    ) {
+                for edit in input.list("edits").into_iter().flatten() {
+                    if let Some(d) =
+                        diff_entry(file_path, edit.text("old_string"), edit.text("new_string"))
+                    {
                         diffs.push(d);
                     }
                 }
@@ -120,30 +122,18 @@ impl ToolSpec {
                 ),
             ),
             "LS" => {
-                if let Some(path) = text("path")
-                    && paths.is_empty()
-                {
-                    paths.push(path.to_owned());
-                }
+                path_if_none(&mut paths);
                 (ToolCategory::List, titled("List", text("path")))
             }
             "Grep" => {
-                if let Some(path) = text("path")
-                    && paths.is_empty()
-                {
-                    paths.push(path.to_owned());
-                }
+                path_if_none(&mut paths);
                 input_detail = text("pattern")
                     .filter(|p| !p.trim().is_empty())
                     .map(str::to_owned);
                 (ToolCategory::Search, titled("Search", text("pattern")))
             }
             "Glob" => {
-                if let Some(path) = text("path")
-                    && paths.is_empty()
-                {
-                    paths.push(path.to_owned());
-                }
+                path_if_none(&mut paths);
                 input_detail = text("pattern")
                     .filter(|p| !p.trim().is_empty())
                     .map(str::to_owned);
@@ -172,11 +162,7 @@ impl ToolSpec {
                 (ToolCategory::Execute, titled("Run code", raw_cmd))
             }
             "text_editor_code_execution" => {
-                if let Some(path) = text("path")
-                    && paths.is_empty()
-                {
-                    paths.push(path.to_owned());
-                }
+                path_if_none(&mut paths);
                 (ToolCategory::Edit, titled("Edit", text("path")))
             }
             "Task" | "Agent" => (
@@ -190,11 +176,7 @@ impl ToolSpec {
             }
             "EnterPlanMode" => (ToolCategory::SwitchMode, "Enter plan mode".to_owned()),
             "EnterWorktree" => {
-                if let Some(path) = text("path")
-                    && paths.is_empty()
-                {
-                    paths.push(path.to_owned());
-                }
+                path_if_none(&mut paths);
                 (
                     ToolCategory::SwitchMode,
                     titled("Enter worktree", text("name").or_else(|| text("path"))),

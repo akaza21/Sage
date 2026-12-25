@@ -1,17 +1,21 @@
 //! Background async loaders for scoped diffs, pinned apps, and Git status.
 
 use gpui::{
-    AnyElement, Context, Div, InteractiveElement, IntoElement, ParentElement, Styled, Window, div,
-    px,
+    AnyElement, AppContext as _, Context, Div, Entity, InteractiveElement, IntoElement,
+    ParentElement, Styled, Window, div, px,
 };
-use gpui_component::{Icon, IconName, v_flex};
+use gpui_component::button::{Button, ButtonVariants as _};
+use gpui_component::input::Input;
+use gpui_component::{IconName, Sizable as _, h_flex, v_flex};
 use sage_domain::repository::FileChange;
 use sage_git::diff::GitDiffScope;
 use sage_repo_state::RefreshReason;
 
 use crate::editor::diff_model::PreparedDiff;
 pub(super) use crate::runtime::ChatTurn;
+use crate::state::{WorkbenchState, prompt_open_project_folder};
 use crate::theme::SagePalette;
+use crate::ui::tinted_icon;
 
 use super::header_model::ChangeScope;
 use super::{AgentRightPane, CacheKey, MAX_DIFF_LINES};
@@ -19,6 +23,16 @@ use super::{AgentRightPane, CacheKey, MAX_DIFF_LINES};
 pub(super) fn split_path(path: &str) -> (&str, &str) {
     path.rsplit_once('/')
         .map_or((path, ""), |(dir, file)| (file, dir))
+}
+
+pub(super) fn search_pill(input: Input, icon_size: f32, p: &SagePalette) -> Div {
+    let input = input.appearance(false).bordered(false).p_0();
+    h_flex()
+        .rounded(px(999.0))
+        .bg(p.composer)
+        .border_1()
+        .child(tinted_icon(IconName::Search, icon_size, p.text_muted).flex_shrink_0())
+        .child(div().flex_1().min_w_0().child(input))
 }
 
 pub(super) fn empty_state(icon: IconName, msg: &'static str, p: &SagePalette) -> Div {
@@ -29,7 +43,7 @@ pub(super) fn empty_state(icon: IconName, msg: &'static str, p: &SagePalette) ->
         .justify_center()
         .gap(px(8.0))
         .p(px(20.0))
-        .child(Icon::new(icon).size(px(20.0)).text_color(p.text_muted))
+        .child(tinted_icon(icon, 20.0, p.text_muted))
         .child(div().text_xs().text_color(p.text_muted).child(msg))
 }
 
@@ -84,24 +98,18 @@ impl AgentRightPane {
     }
 
     pub(super) fn sync_pinned_apps_async(&mut self, cx: &mut Context<Self>) {
-        let (pid, expected_rev, runtime) = {
-            let s = self.state.read(cx);
-            (
-                s.active_project.as_ref().map(|p| p.id.clone()),
-                s.pinned_apps_rev,
-                s.runtime.clone(),
-            )
-        };
-        let req = (pid.clone(), expected_rev);
+        let state = self.state.read(cx);
+        let runtime = state.runtime.clone();
+        let project = state.active_project.as_ref();
+        let pid = project.map(|project| project.id.clone());
+        let req = (pid.clone(), state.pinned_apps_rev);
         if self.pinned_apps_requested.as_ref() == Some(&req) {
             return;
         }
         self.pinned_apps_requested = Some(req.clone());
         self.pinned_apps_task = Some(cx.spawn(async move |this, cx| {
-            let outcome = cx
-                .background_executor()
-                .spawn(async move { runtime.pinned_apps(pid.as_deref()) })
-                .await;
+            let outcome = cx.background_spawn(async move { runtime.pinned_apps(pid.as_deref()) });
+            let outcome = outcome.await;
             let _ = this.update(cx, |pane, cx| {
                 if pane.pinned_apps_requested.as_ref() == Some(&req) {
                     pane.pinned_apps_task = None;
@@ -191,19 +199,17 @@ impl AgentRightPane {
         self.diff_requested_key = Some(key.clone());
         self.diff_loading = true;
         self.diff_task = Some(cx.spawn(async move |this, cx| {
-            let result = cx
-                .background_executor()
-                .spawn(async move {
-                    match &chat {
-                        Some(chat) => {
-                            let git = runtime.git_file_diff(&pid, &resource);
-                            runtime.chat_diff(&pid, chat, &resource, git).0
-                        }
-                        None => runtime.git_scoped_file_diff(&pid, &resource, git_scope),
+            let result = cx.background_spawn(async move {
+                match &chat {
+                    Some(chat) => {
+                        let git = runtime.git_file_diff(&pid, &resource);
+                        runtime.chat_diff(&pid, chat, &resource, git).0
                     }
-                    .map_err(|err| err.public_message())
-                })
-                .await;
+                    None => runtime.git_scoped_file_diff(&pid, &resource, git_scope),
+                }
+                .map_err(|err| err.public_message())
+            });
+            let result = result.await;
             let _ = this.update(cx, |pane, cx| {
                 if pane.diff_requested_key.as_ref() == Some(&key) {
                     let old = pane.diff_cache.take().and_then(|(_, diff)| diff.ok());
@@ -245,14 +251,9 @@ impl AgentRightPane {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self
-            .state
-            .update(cx, |s, cx| s.open_or_focus_browser_url(url, cx))
-            .is_some()
-        {
-            self.show_opened_site(window, cx);
-        }
-        cx.notify();
+        let state = &self.state;
+        let tab = state.update(cx, |state, cx| state.open_or_focus_browser_url(url, cx));
+        self.show_opened_tab(tab, window, cx);
     }
 
     pub(super) fn open_pinned_app(
@@ -262,11 +263,15 @@ impl AgentRightPane {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self
-            .state
-            .update(cx, |s, cx| s.open_or_focus_pinned_app(app_id, url, cx))
-            .is_some()
-        {
+        let state = &self.state;
+        let tab = state.update(cx, |state, cx| {
+            state.open_or_focus_pinned_app(app_id, url, cx)
+        });
+        self.show_opened_tab(tab, window, cx);
+    }
+
+    fn show_opened_tab(&mut self, tab: Option<u64>, window: &mut Window, cx: &mut Context<Self>) {
+        if tab.is_some() {
             self.show_opened_site(window, cx);
         }
         cx.notify();
@@ -274,11 +279,9 @@ impl AgentRightPane {
 }
 
 pub(super) fn render_no_project_files_empty(
-    state: gpui::Entity<crate::state::WorkbenchState>,
+    state: Entity<WorkbenchState>,
     p: &SagePalette,
 ) -> AnyElement {
-    use gpui_component::Sizable as _;
-    use gpui_component::button::{Button, ButtonVariants as _};
     v_flex()
         .flex_1()
         .items_center()
@@ -300,7 +303,7 @@ pub(super) fn render_no_project_files_empty(
                 .icon(IconName::FolderOpen)
                 .label("Open project folder…")
                 .on_click(move |_, _, cx| {
-                    crate::state::prompt_open_project_folder(state.clone(), cx);
+                    prompt_open_project_folder(state.clone(), cx);
                 }),
         )
         .into_any_element()

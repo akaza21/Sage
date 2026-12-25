@@ -38,9 +38,9 @@ use sage_workbench_store::{
     ArchivedChatDeleteStore, ChatArchiveStore, ChildGenerationRef, CreateSubthreadInput,
     CreateSubthreadOutcome, DelegatedSubthreadSummary, HarnessCatalogRestore,
     MAX_WAKES_PER_ROOT_LIFETIME, OfferWakeOutcome, ProjectCreateStore, SubthreadState,
-    TransitionRequest, WaitReason, WakeDeliveryMode, WakeMode, WorkbenchStore, WorkspaceMode,
+    SubthreadTransition, WaitReason, WakeDeliveryMode, WakeMode, WorkbenchStore, WorkspaceMode,
     create_delegated_subthread, encode_cursor, get_delegated_subthread, insert_new_chat,
-    offer_wake, reconcile_delegation_on_startup, transition_subthread_state,
+    move_subthread, offer_wake, reconcile_delegation_on_startup,
 };
 use serde_json::{Value, json};
 use tokio::runtime::Runtime;
@@ -310,17 +310,11 @@ impl Delegation {
     }
 
     fn transition(&self, child: &str, to_state: SubthreadState, wait_reason: Option<WaitReason>) {
-        let request = TransitionRequest {
-            project_id: &self.project,
-            child_chat_id: child,
-            allowed_from: &[SubthreadState::Queued, SubthreadState::Starting],
-            to_state,
-            state_reason: None,
-            wait_reason,
-            increment_settle_generation: to_state == SubthreadState::Completed,
-            progress_at_ms: Some(10),
-        };
-        transition_subthread_state(&self.db, request).unwrap();
+        let from = &[SubthreadState::Queued, SubthreadState::Starting];
+        let transition = SubthreadTransition::new(from, to_state)
+            .waiting_for(wait_reason)
+            .settling(to_state == SubthreadState::Completed);
+        move_subthread(&self.db, &self.project, child, transition).unwrap();
     }
 
     fn offer_wake(&self, parent: &str, children: &[ChildGenerationRef]) -> String {
@@ -815,11 +809,8 @@ fn updates_beyond_the_wake_cap_travel_with_the_next_messages_that_are_really_sen
     let owner = delegation.owner(parent);
     let intent = || HostPromptIntent {
         command: PrepareTurnCommand {
-            project_id: owner.project_id.clone(),
+            owner: owner.clone(),
             project_generation: ProjectGeneration::new(1).unwrap(),
-            chat_id: owner.chat_id.clone(),
-            session_id: owner.session_id.clone(),
-            runtime_epoch: owner.runtime_epoch,
             expected_projection_revision: ProjectionRevision::new(1).unwrap(),
             client_intent_id: ClientIntentId::new(),
             prompt: sage_acp_core::Prompt::new("prompt", "Continue working").unwrap(),
@@ -1091,13 +1082,10 @@ fn a_silent_child_times_out_after_its_model_or_tool_budget() {
         DelegationObserver::new(Arc::new(NoopNotificationSink), delegation.handle.clone());
     let progress = |child: &str, revision: u64| {
         let owner = delegation.owner(child);
-        observer.observe_committed_projection(&sage_acp_core::ProjectionChangedV1 {
-            project_id: owner.project_id,
-            chat_id: owner.chat_id,
-            session_id: owner.session_id,
-            projection_revision: ProjectionRevision::new(revision).unwrap(),
-            child_projection_epoch: 0,
-        });
+        observer.observe_committed_projection(&sage_acp_core::ProjectionChangedV1::for_owner(
+            &owner,
+            ProjectionRevision::new(revision).unwrap(),
+        ));
         delegation.sync();
     };
     let state = |child: &str| delegation.row(child).state;

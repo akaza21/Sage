@@ -2,10 +2,19 @@
 
 use std::collections::HashMap;
 
+use sage_domain::file_operations::GitFileMutationAction;
 use sage_domain::project::ProjectRootSummary;
 use sage_domain::repository::{FileChange, RootRepositoryStatus};
+use sage_domain::resource::ResourceRef;
 
 use crate::state::{git_status_is_staged, git_status_is_unstaged};
+
+#[derive(Clone)]
+pub(super) struct Resolution {
+    pub(super) file: ResourceRef,
+    pub(super) action: GitFileMutationAction,
+    pub(super) version: &'static str,
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Transport {
@@ -147,22 +156,15 @@ pub const fn conflict_sides(
 }
 
 pub fn exclusive_sequence(root: &RootRepositoryStatus) -> Option<ExclusiveSequence> {
-    let mut active = None;
     let flags = [
         (root.merge_in_progress, ExclusiveSequence::Merge),
         (root.rebase_in_progress, ExclusiveSequence::Rebase),
         (root.cherry_pick_in_progress, ExclusiveSequence::CherryPick),
         (root.revert_in_progress, ExclusiveSequence::Revert),
     ];
-    for (on, kind) in flags {
-        if on {
-            if active.is_some() {
-                return None;
-            }
-            active = Some(kind);
-        }
-    }
-    active
+    let mut active = flags.into_iter().filter(|(is_on, _)| *is_on);
+    let (_, sequence) = active.next()?;
+    active.next().is_none().then_some(sequence)
 }
 
 pub fn has_conflicts(root: &RootRepositoryStatus) -> bool {

@@ -1,3 +1,4 @@
+use crate::store::facts::owner_params;
 use rusqlite::{OptionalExtension, params};
 use sage_acp_protocol::{
     contract::{RuntimeEpoch, SageAgentSessionId},
@@ -21,15 +22,9 @@ pub fn browser_mcp_session_state_row(
          WHERE s.project_id=?1 AND s.chat_id=?2 AND s.id=?3",
     )?;
     Ok(stmt
-        .query_row(
-            params![
-                owner.project_id.as_str(),
-                owner.chat_id.as_str(),
-                owner.session_id.as_str(),
-                owner.runtime_epoch.get() as i64
-            ],
-            |row| Ok((row.get::<_, String>(0)?, row.get::<_, Option<String>>(1)?)),
-        )
+        .query_row(owner_params![owner], |row| {
+            <(String, Option<String>)>::try_from(row)
+        })
         .optional()?)
 }
 
@@ -53,33 +48,23 @@ pub fn current_browser_owner_row(
                AND t.state NOT IN ('completed','interrupted','cancelled','failed','deliveryUnknown')
              ORDER BY t.ordinal DESC LIMIT 1",
             params![project_id, chat_id, session_id, turn_id],
-            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+            |row| row.try_into(),
         )
         .optional()?)
 }
 
 pub fn server_request_kind(
     database: &Database,
-    project_id: &str,
-    chat_id: &str,
-    session_id: &str,
+    owner: &RuntimeOwner,
     turn_id: &str,
-    runtime_epoch: i64,
     request_id: &str,
 ) -> Result<Option<String>, StoreError> {
     Ok(database
         .connection()
         .query_row(
             "SELECT kind FROM server_requests WHERE project_id=?1 AND chat_id=?2 AND session_id=?3
-             AND turn_id=?4 AND runtime_epoch=?5 AND id=?6",
-            params![
-                project_id,
-                chat_id,
-                session_id,
-                turn_id,
-                runtime_epoch,
-                request_id
-            ],
+             AND runtime_epoch=?4 AND turn_id=?5 AND id=?6",
+            owner_params![owner, turn_id, request_id],
             |row| row.get(0),
         )
         .optional()?)
@@ -87,27 +72,17 @@ pub fn server_request_kind(
 
 pub fn browser_turn_is_live(
     database: &Database,
-    project_id: &str,
-    chat_id: &str,
-    session_id: &str,
+    owner: &RuntimeOwner,
     turn_id: &str,
-    runtime_epoch: i64,
     binding_digest: &str,
 ) -> Result<bool, StoreError> {
     Ok(database.connection().query_row(
         "SELECT EXISTS(SELECT 1 FROM turns t JOIN agent_sessions s ON s.id=t.session_id
          JOIN session_runtime_epochs e ON e.session_id=t.session_id AND e.runtime_epoch=t.runtime_epoch
-         WHERE t.project_id=?1 AND t.chat_id=?2 AND t.session_id=?3 AND t.id=?4 AND t.runtime_epoch=?5
+         WHERE t.project_id=?1 AND t.chat_id=?2 AND t.session_id=?3 AND t.runtime_epoch=?4 AND t.id=?5
            AND s.binding_digest=?6 AND s.state IN ('ready','active') AND e.state='running'
            AND t.state NOT IN ('completed','interrupted','cancelled','failed','deliveryUnknown'))",
-        params![
-            project_id,
-            chat_id,
-            session_id,
-            turn_id,
-            runtime_epoch,
-            binding_digest
-        ],
+        owner_params![owner, turn_id, binding_digest],
         |row| row.get(0),
     )?)
 }
@@ -125,7 +100,7 @@ pub fn probe_child_transcript(
                 scope.owner.project_id.as_str(),
                 scope.owner.chat_id.as_str()
             ],
-            |row| Ok((row.get(0)?, row.get(1)?)),
+            |row| row.try_into(),
         )
         .optional()
         .map_err(|e| ChildTranscriptStoreError::Projection(e.into()))?;
@@ -194,7 +169,7 @@ pub fn load_cut_off_turn_texts(
     let rows = statement
         .query_map(
             params![session.as_str(), runtime_epoch.get() as i64],
-            |row| Ok((row.get(0)?, row.get(1)?)),
+            |row| row.try_into(),
         )?
         .collect::<Result<Vec<_>, _>>()?;
     Ok(rows)

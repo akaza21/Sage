@@ -9,6 +9,12 @@ use super::CodexAdapter;
 pub(crate) type PlanEntries = BoundedVec<NormalizedPlanEntry, MAX_PLAN_ENTRIES>;
 
 impl CodexAdapter {
+    pub(super) fn is_active_turn(&self, turn: &str) -> bool {
+        self.active_turn_id
+            .as_ref()
+            .is_some_and(|active| active.as_str() == turn)
+    }
+
     pub(crate) fn stopped_by_user(&self, turn: &str) -> bool {
         match &self.previous_turn {
             Some(previous) if previous.id.as_str() == turn => {

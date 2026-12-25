@@ -95,9 +95,7 @@ pub use self::earlier_turns::{
     should_reattach_live_for_activity,
 };
 use self::find_cache::register_chat_find_invalidator;
-pub use self::find_cache::{
-    MAX_FIND_PARSE_CACHE, UnmountedFindParseCache, count_loaded_turns_find_matches,
-};
+pub use self::find_cache::{MAX_FIND_PARSE_CACHE, UnmountedFindParseCache};
 pub use self::find_registry::RenderedFindRegistry;
 pub use self::header::FollowBottomState;
 use self::header::{FindMatch, render_find_bar, slot_owns_chat_controls, sync_find_bar_visibility};

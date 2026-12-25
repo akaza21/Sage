@@ -27,7 +27,7 @@ impl WorkbenchView {
     }
 
     pub(super) fn replace_lost_place(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let left = self.left_place(self.last_mode, cx);
+        let left = self.left_place(self.last_focus.mode, cx);
         let returned = left.is_some() && left == window.focused(cx);
         let lost_in = window.focus_lost_restore_target(cx);
         let right_pane = self.agent_view.read(cx).right_pane().clone();

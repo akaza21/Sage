@@ -21,11 +21,8 @@ fn intent(
     decision: PermissionDecision,
 ) -> PermissionDecisionIntent {
     PermissionDecisionIntent {
-        project_id: owner.project_id.clone(),
-        chat_id: owner.chat_id.clone(),
-        session_id: owner.session_id.clone(),
+        owner: owner.clone(),
         turn_id: SageTurnId::parse("turn-permission").unwrap(),
-        runtime_epoch: owner.runtime_epoch,
         request_id: SageServerRequestId::parse(request_id).unwrap(),
         decision,
     }
@@ -39,18 +36,20 @@ fn a_refused_decision_leaves_durable_and_runtime_state_untouched() {
     let deny = || intent(&owner, "scoped-deny", PermissionDecision::DENY);
     let forged: [(&str, Forge); 6] = [
         ("project", |forged| {
-            forged.project_id = SageProjectId::parse("forged").unwrap();
+            forged.owner.project_id = SageProjectId::parse("forged").unwrap();
         }),
         ("chat", |forged| {
-            forged.chat_id = SageChatId::parse("forged").unwrap();
+            forged.owner.chat_id = SageChatId::parse("forged").unwrap();
         }),
         ("session", |forged| {
-            forged.session_id = SageAgentSessionId::parse("forged").unwrap();
+            forged.owner.session_id = SageAgentSessionId::parse("forged").unwrap();
         }),
         ("turn", |forged| {
             forged.turn_id = SageTurnId::parse("forged").unwrap();
         }),
-        ("epoch", |forged| forged.runtime_epoch = RuntimeEpoch::ZERO),
+        ("epoch", |forged| {
+            forged.owner.runtime_epoch = RuntimeEpoch::ZERO
+        }),
         ("the harness's own request id", |forged| {
             forged.request_id = SageServerRequestId::parse("request-deny").unwrap();
         }),

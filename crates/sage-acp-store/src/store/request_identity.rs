@@ -3,7 +3,12 @@ use rusqlite::{Transaction, params};
 use sage_acp_protocol::{intent::NormalizedPayload, permissions::PermissionIntent};
 use sage_core::limits::LIMITS;
 
-use super::{StoreError, facts::hex_digest};
+use super::{
+    StoreError,
+    facts::{hex_digest, turn_params},
+    sessions::valid_digest,
+    store_error::require,
+};
 
 pub(super) struct RequestRow {
     id: String,
@@ -37,8 +42,8 @@ pub(super) fn find(
         params![
             intent.request_id.as_str(),
             intent.binding_digest,
-            intent.session_id.as_str(),
-            intent.runtime_epoch.get() as i64,
+            intent.owner.session_id.as_str(),
+            intent.owner.runtime_epoch.get() as i64,
             intent.external_request_id.as_str(),
             intent.kind.as_str()
         ],
@@ -65,29 +70,25 @@ pub(super) fn find(
         matches.push(row?);
     }
     if matches.len() > 1 {
-        return Err(StoreError::Conflict {
-            resource: "requestIdentity",
-        });
+        return Err(StoreError::Conflict("requestIdentity"));
     }
     Ok(matches.pop())
 }
 
 pub(super) fn verify(row: &RequestRow, intent: &PermissionIntent) -> Result<(), StoreError> {
     if row.id != intent.request_id.as_str()
-        || row.project_id != intent.project_id.as_str()
-        || row.chat_id != intent.chat_id.as_str()
-        || row.session_id != intent.session_id.as_str()
+        || row.project_id != intent.owner.project_id.as_str()
+        || row.chat_id != intent.owner.chat_id.as_str()
+        || row.session_id != intent.owner.session_id.as_str()
         || row.turn_id != intent.turn_id.as_str()
-        || row.runtime_epoch != intent.runtime_epoch.get() as i64
+        || row.runtime_epoch != intent.owner.runtime_epoch.get() as i64
         || row.binding_digest != intent.binding_digest
         || row.external_id != intent.external_request_id.as_str()
         || row.kind != intent.kind.as_str()
         || row.payload_digest != intent.payload_digest
         || row.payload_json != intent.normalized_payload_json
     {
-        return Err(StoreError::Conflict {
-            resource: "requestIdentity",
-        });
+        return Err(StoreError::Conflict("requestIdentity"));
     }
     Ok(())
 }
@@ -106,23 +107,10 @@ pub(super) fn verify_owner(
            AND e.state='running' AND t.state NOT IN (
              'completed','interrupted','cancelled','failed','deliveryUnknown'
            ))",
-        params![
-            intent.project_id.as_str(),
-            intent.chat_id.as_str(),
-            intent.session_id.as_str(),
-            intent.turn_id.as_str(),
-            intent.runtime_epoch.get() as i64,
-            intent.binding_digest
-        ],
+        turn_params![intent, intent.binding_digest],
         |row| row.get(0),
     )?;
-    if valid {
-        Ok(())
-    } else {
-        Err(StoreError::Conflict {
-            resource: "requestOwner",
-        })
-    }
+    require(valid, "requestOwner")
 }
 
 pub(super) fn validate_payload(intent: &PermissionIntent) -> Result<(), StoreError> {
@@ -145,11 +133,4 @@ pub(super) fn validate_payload(intent: &PermissionIntent) -> Result<(), StoreErr
         return Err(StoreError::Corrupt("request payload"));
     }
     Ok(())
-}
-
-fn valid_digest(value: &str) -> bool {
-    value.len() == 64
-        && value
-            .bytes()
-            .all(|byte| byte.is_ascii_hexdigit() && !byte.is_ascii_uppercase())
 }

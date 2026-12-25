@@ -12,14 +12,15 @@ use gpui::{
 use gpui_component::button::{Button, ButtonVariants as _};
 use gpui_component::{IconName, Sizable as _, h_flex, v_flex};
 
-use super::card::{DiagramEntryState, DiagramRasterSpec, retry_cached_diagram};
+use super::card::{DiagramEntryState, make_diagram_cache_key, retry_cached_diagram};
 use super::highlight::{HighlightedLine, highlight_code_lines, render_highlighted_code_list};
-use super::normalize::HOVER_GUTTER_H;
+use super::raster::DiagramRasterSpec;
 use crate::popover::{BoundsCell, PopoverDismissRegistry, bounds_tracker};
 use crate::state::{LightboxImageItem, WorkbenchState};
 use crate::theme::SagePalette;
-use crate::ui::ghost_icon_button;
+use crate::ui::{ghost_icon_button, words};
 
+pub(super) const HOVER_GUTTER_H: f32 = 26.0;
 const INLINE_CANVAS_H: f32 = 380.0;
 const ARTIFACT_CANVAS_H: f32 = 480.0;
 
@@ -284,7 +285,7 @@ pub(super) fn render_diagram_source_body(
         .into_any_element()
 }
 
-pub fn plain_diagram_error(reason: &str) -> String {
+pub(super) fn plain_diagram_error(reason: &str) -> String {
     let clean = reason
         .trim()
         .strip_prefix("Mermaid parse error:")
@@ -316,19 +317,15 @@ pub(super) fn render_diagram_fallback(
         None => "Diagram could not be shown right now.".to_owned(),
     };
     let retry_btn = parse_error.is_none().then(|| {
-        let (src, raw, dark, cs_retry, wb_retry) = (
-            opts.source.clone(),
-            opts.is_raw_svg,
-            p.is_dark,
-            cs.clone(),
-            wb.clone(),
-        );
+        let (raw, scale) = (opts.is_raw_svg, spec.scale_factor);
+        let key = make_diagram_cache_key(&opts.source, p.is_dark, raw, scale);
+        let (cs_retry, wb_retry) = (cs.clone(), wb.clone());
         Button::new(SharedString::from(format!("{id}-show-diagram")))
             .small()
             .secondary()
             .label("Show diagram")
             .on_click(move |_, _, cx| {
-                retry_cached_diagram(&src, dark, raw, spec.scale_factor, cx);
+                retry_cached_diagram(key, cx);
                 cs_retry.update(cx, |_, cx| cx.notify());
                 wb_retry.update(cx, |_, cx| cx.notify());
             })
@@ -367,15 +364,12 @@ pub(super) fn format_pill(
     label: &'static str,
     p: SagePalette,
 ) -> gpui::Stateful<gpui::Div> {
-    div()
+    words(10.0, p.text_secondary, label)
         .id(id.into())
         .px(px(5.0))
         .py(px(1.0))
         .rounded(px(4.0))
         .bg(p.row_selected)
-        .text_size(px(10.0))
-        .text_color(p.text_secondary)
         .cursor_pointer()
         .hover(move |h| h.bg(p.row_pressed).text_color(p.text_primary))
-        .child(label)
 }

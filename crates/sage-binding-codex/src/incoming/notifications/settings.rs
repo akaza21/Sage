@@ -1,3 +1,4 @@
+use sage_acp_core::MessageFields;
 use serde_json::{Map, Value};
 
 use sage_acp_protocol::contract::RequiredText;
@@ -16,7 +17,7 @@ pub(super) fn thread_settings_updated(
         return Ok(IngressDisposition::IgnoredLate);
     };
     adapter.expect_thread(thread).map_err(identity)?;
-    let Some(settings) = params.get("threadSettings").and_then(Value::as_object) else {
+    let Some(settings) = params.object("threadSettings") else {
         record_unprojected("thread/settings/updated");
         return Ok(IngressDisposition::IgnoredLate);
     };

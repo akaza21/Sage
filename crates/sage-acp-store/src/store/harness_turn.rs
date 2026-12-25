@@ -1,3 +1,4 @@
+use crate::store::store_error::require;
 use rusqlite::{OptionalExtension, Transaction, params};
 
 use sage_acp_protocol::{
@@ -6,11 +7,8 @@ use sage_acp_protocol::{
 };
 
 use super::{
-    MutationDisposition, StoreError, TurnMutation, TurnMutationCommand,
-    facts::{
-        append_fact, commit, entity_revision_from_i64, next_projection_revision,
-        projection_from_i64, publish_projection,
-    },
+    MutationDisposition, StoreError, StoredName, TurnMutation, TurnMutationCommand,
+    facts::{SessionWrite, commit, entity_revision_from_i64, projection_from_i64, turn_params},
     store_error::ensure_one,
     turn_admission::{ensure_repository_unleased, require_current_runtime},
     usage::{self, Growth},
@@ -53,76 +51,43 @@ fn open_harness_turn_in(
     if let Some(existing) = existing_turn(transaction, command)? {
         return Ok(existing);
     }
-    if command.expected_revision != EntityRevision::ZERO {
-        return Err(StoreError::Conflict {
-            resource: "turnRevision",
-        });
-    }
-    require_current_runtime(
-        transaction,
-        command.project_id.as_str(),
-        command.chat_id.as_str(),
-        command.session_id.as_str(),
-        command.runtime_epoch,
+    require(
+        command.expected_revision == EntityRevision::ZERO,
+        "turnRevision",
     )?;
+    require_current_runtime(transaction, &command.owner)?;
     // Recording the Turn cannot stop an out-of-process harness, but declining
     // it here makes the runner cancel it instead of adopting it mid-switch.
-    ensure_repository_unleased(transaction, command.project_id.as_str())?;
+    ensure_repository_unleased(transaction, command.owner.project_id.as_str())?;
     let growth = Growth {
         turns: 1,
         ..Growth::default()
     };
-    usage::ensure_capacity(transaction, command.session_id.as_str(), growth)?;
+    usage::ensure_capacity(transaction, command.owner.session_id.as_str(), growth)?;
     let ordinal =
-        super::turn_admission::next_turn_ordinal(transaction, command.session_id.as_str())?;
-    let projection = next_projection_revision(
-        transaction,
-        command.project_id.as_str(),
-        command.chat_id.as_str(),
-    )?;
+        super::turn_admission::next_turn_ordinal(transaction, command.owner.session_id.as_str())?;
+    let write = SessionWrite::begin(transaction, command, command.now_millis)?;
     transaction.execute(
-        "INSERT INTO turns (id,project_id,chat_id,session_id,runtime_epoch,ordinal,
+        "INSERT INTO turns (project_id,chat_id,session_id,id,runtime_epoch,ordinal,
          client_intent_id,state,delivery_state,revision,created_at,updated_at)
-         VALUES (?1,?2,?3,?4,?5,?6,?1,'running','correlated',0,?7,?7)",
-        params![
-            command.turn_id.as_str(),
-            command.project_id.as_str(),
-            command.chat_id.as_str(),
-            command.session_id.as_str(),
-            command.runtime_epoch.get() as i64,
-            ordinal,
-            command.now_millis
-        ],
+         VALUES (?1,?2,?3,?4,?5,?6,?4,'running','correlated',0,?7,?7)",
+        turn_params![command, ordinal, command.now_millis],
     )?;
-    usage::record(transaction, command.session_id.as_str(), growth)?;
-    append_fact(
-        transaction,
-        command,
-        "harnessTurnStarted",
-        "running",
-        command.turn_id.as_str(),
-        projection,
-    )?;
+    usage::record(transaction, command.owner.session_id.as_str(), growth)?;
+    write.state_fact("harnessTurnStarted", command.turn_id.as_str(), "running")?;
     ensure_one(
         transaction.execute(
             "UPDATE agent_sessions SET state='active',revision=revision+1,updated_at=?2 WHERE id=?1",
-            params![command.session_id.as_str(), command.now_millis],
+            params![command.owner.session_id.as_str(), command.now_millis],
         )?,
         "session",
     )?;
-    publish_projection(
-        transaction,
-        command.project_id.as_str(),
-        command.chat_id.as_str(),
-        command.session_id.as_str(),
-        projection,
-        command.now_millis,
-    )?;
+    write.publish()?;
     Ok(TurnMutation {
         state: TurnState::Running,
         delivery_state: DeliveryState::Correlated,
         revision: EntityRevision::ZERO,
-        projection_revision: projection,
+        projection_revision: write.projection,
         disposition: MutationDisposition::Applied,
     })
 }
@@ -136,26 +101,16 @@ fn existing_turn(
             "SELECT t.session_id,t.state,t.delivery_state,t.revision,s.projection_revision
              FROM turns t JOIN agent_sessions s ON s.id=t.session_id WHERE t.id=?1",
             [command.turn_id.as_str()],
-            |row| {
-                Ok((
-                    row.get(0)?,
-                    row.get(1)?,
-                    row.get(2)?,
-                    row.get(3)?,
-                    row.get(4)?,
-                ))
-            },
+            |row| row.try_into(),
         )
         .optional()?;
     let Some((session, state, delivery, revision, projection)) = row else {
         return Ok(None);
     };
-    if session != command.session_id.as_str() {
-        return Err(StoreError::Conflict { resource: "turn" });
-    }
+    require(session == command.owner.session_id.as_str(), "turn")?;
     Ok(Some(TurnMutation {
-        state: super::send::parse_turn_state(&state)?,
-        delivery_state: super::send::parse_delivery_state(&delivery)?,
+        state: TurnState::stored(&state)?,
+        delivery_state: DeliveryState::stored(&delivery)?,
         revision: entity_revision_from_i64(revision)?,
         projection_revision: projection_from_i64(projection)?,
         disposition: MutationDisposition::Duplicate,

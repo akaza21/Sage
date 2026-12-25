@@ -2,107 +2,89 @@
 
 use std::io::{Error, ErrorKind};
 
-use gpui::{Context, Entity};
-use sage_core::error::{AppError, AppResult};
+use gpui::Context;
+use sage_core::error::AppError;
 use sage_domain::file_operations::GitFileMutationAction;
 use sage_domain::resource::ResourceRef;
 use sage_workspace::resource_trash::TRASH_NAME;
 
-use crate::state::WorkbenchState;
 use crate::ui::toast;
 
-use super::git_rules::is_safe_discard;
-use super::rail::{EditorRail, project_and_runtime};
-use super::rail_explorer_crud::refuse_if_dirty;
-use super::rail_git::{GitRailState, GitWorkMeta, is_list_cut};
-use super::rail_git_questions::{Question, Resolution};
+use super::git_rules::{Resolution, is_safe_discard};
+use super::rail::EditorRail;
+use super::rail_git::{is_list_cut, repository};
+use super::rail_git_questions::Question;
 
-impl GitRailState {
+const CHANGE_FAILED: &str = "Git action failed";
+
+impl EditorRail {
     pub(super) fn change_files(
         &mut self,
-        state: &Entity<WorkbenchState>,
         root_id: String,
         resources: Vec<ResourceRef>,
         action: GitFileMutationAction,
-        cx: &mut Context<EditorRail>,
+        cx: &mut Context<Self>,
     ) {
-        if self.busy || resources.is_empty() {
+        use GitFileMutationAction::{Stage, Unstage};
+        if self.git.busy || resources.is_empty() {
             return;
         }
-        self.confirm_discard = None;
-        self.question = None;
-        let Some((pid, runtime)) = project_and_runtime(state, cx) else {
+        self.git.close_questions();
+        if !matches!(action, Stage | Unstage) && self.refuse_unsaved(&resources, cx) {
             return;
-        };
-        let keeps_text = matches!(
-            action,
-            GitFileMutationAction::Stage | GitFileMutationAction::Unstage
+        }
+        self.run_git(
+            CHANGE_FAILED,
+            move |runtime, project_id| {
+                let changed = runtime.git_change_files(project_id, &root_id, &resources, action);
+                changed.map_err(|err| err.public_message())
+            },
+            Self::say_left_out,
+            cx,
         );
-        if !keeps_text && refuse_unsaved(state, &pid, &resources, cx) {
-            return;
-        }
-        let change = move || runtime.git_change_files(&pid, &root_id, &resources, action);
-        self.start_change(change, cx);
     }
 
     /// Stages or unstages all of `shown`, and also what a cut list does not show.
     pub(super) fn change_all(
         &mut self,
-        state: &Entity<WorkbenchState>,
         root_id: String,
         shown: Vec<ResourceRef>,
         action: GitFileMutationAction,
-        cx: &mut Context<EditorRail>,
+        cx: &mut Context<Self>,
     ) {
-        if !is_list_cut(state, &root_id, cx) {
-            return self.change_files(state, root_id, shown, action, cx);
+        if !is_list_cut(&self.state, &root_id, cx) {
+            return self.change_files(root_id, shown, action, cx);
         }
-        let Some((pid, runtime)) = project_and_runtime(state, cx).filter(|_| !self.busy) else {
-            return;
-        };
-        self.confirm_discard = None;
-        self.question = None;
-        self.start_change(move || runtime.git_change_all(&pid, &root_id, action), cx);
-    }
-
-    fn start_change(
-        &mut self,
-        change: impl FnOnce() -> AppResult<usize> + Send + 'static,
-        cx: &mut Context<EditorRail>,
-    ) {
-        let meta = GitWorkMeta {
-            success_toast: None,
-            err_prefix: "Git action failed",
-        };
-        let change = move || change().map_err(|err| err.public_message());
-        self.spawn_git_work_then(meta, change, EditorRail::say_left_out, cx);
+        let started = self.run_git(
+            CHANGE_FAILED,
+            move |runtime, project_id| {
+                let changed = runtime.git_change_all(project_id, &root_id, action);
+                changed.map_err(|err| err.public_message())
+            },
+            Self::say_left_out,
+            cx,
+        );
+        if started {
+            self.git.close_questions();
+        }
     }
 
     pub(super) fn resolve_conflict(
         &mut self,
-        state: &Entity<WorkbenchState>,
         resolution: Resolution,
         confirmed: bool,
-        cx: &mut Context<EditorRail>,
+        cx: &mut Context<Self>,
     ) {
-        self.confirm_discard = None;
-        self.question = None;
-        let Some((pid, runtime)) = project_and_runtime(state, cx) else {
-            return;
-        };
+        self.git.close_questions();
         let (file, action) = (resolution.file.clone(), resolution.action);
-        if self.busy || refuse_if_dirty(state, &pid, &file, "resolving its conflict", cx) {
+        if self.git.busy || self.refuse_open_text(&file, "resolving its conflict", cx) {
             return;
         }
-        let meta = GitWorkMeta {
-            success_toast: None,
-            err_prefix: "Could not resolve the conflict",
-        };
-        self.spawn_git_work_then(
-            meta,
-            move || {
+        self.run_git(
+            "Could not resolve the conflict",
+            move |runtime, project_id| {
                 runtime
-                    .git_resolve_conflict(&pid, &file, action, confirmed)
+                    .git_resolve_conflict(project_id, &file, action, confirmed)
                     .map_err(|err| err.public_message())
             },
             move |rail, is_done, cx| {
@@ -117,40 +99,37 @@ impl GitRailState {
 
     pub(super) fn discard_files(
         &mut self,
-        state: &Entity<WorkbenchState>,
         root_id: String,
         changed: Vec<ResourceRef>,
         new: Vec<ResourceRef>,
-        cx: &mut Context<EditorRail>,
+        cx: &mut Context<Self>,
     ) {
-        if self.busy {
+        if self.git.busy {
             return;
         }
-        self.confirm_discard = None;
-        let Some((pid, runtime)) = project_and_runtime(state, cx) else {
-            return;
-        };
-        if refuse_unsaved(state, &pid, changed.iter().chain(&new), cx) {
+        self.git.confirm_discard = None;
+        if self.refuse_unsaved(changed.iter().chain(&new), cx) {
             return;
         }
-        let meta = GitWorkMeta {
-            success_toast: None,
-            err_prefix: "Discard failed",
-        };
-        let (trashed_in, trashed) = (pid.clone(), new.clone());
-        self.spawn_git_work_then(
-            meta,
-            move || {
+        let trashed = new.clone();
+        self.run_git(
+            "Discard failed",
+            move |runtime, project_id| {
                 let left_out = if changed.is_empty() {
                     0
                 } else {
                     runtime
-                        .git_change_files(&pid, &root_id, &changed, GitFileMutationAction::Discard)
+                        .git_change_files(
+                            project_id,
+                            &root_id,
+                            &changed,
+                            GitFileMutationAction::Discard,
+                        )
                         .map_err(|err| err.public_message())?
                 };
                 let is_missing = |err: &Error| err.kind() == ErrorKind::NotFound;
                 let is_gone = |file: &ResourceRef| {
-                    let root = runtime.project_root_path(&pid, &file.root_id);
+                    let root = runtime.project_root_path(project_id, &file.root_id);
                     root.is_some_and(|root| {
                         let entry = root.join(&file.relative_path).symlink_metadata();
                         entry.is_err_and(|err| is_missing(&err))
@@ -158,15 +137,15 @@ impl GitRailState {
                 };
                 let mut moved = Vec::new();
                 for file in new {
-                    match runtime.trash_workspace_resource(&pid, &file, false) {
+                    match runtime.trash_workspace_resource(project_id, &file, false) {
                         Ok(()) => moved.push(file.relative_path),
                         Err(AppError::Io(err)) if is_missing(&err) && is_gone(&file) => {}
                         Err(err) => return Err(err.public_message()),
                     }
                 }
-                Ok((left_out, moved))
+                Ok((project_id.to_owned(), left_out, moved))
             },
-            move |rail, (left_out, moved), cx| {
+            move |rail, (trashed_in, left_out, moved), cx| {
                 rail.say_left_out(left_out, cx);
                 rail.state.update(cx, |state, cx| {
                     for file in &trashed {
@@ -184,64 +163,38 @@ impl GitRailState {
         );
     }
 
-    pub(super) fn ask_to_discard_all(
-        &mut self,
-        state: &Entity<WorkbenchState>,
-        root_id: String,
-        cx: &mut Context<EditorRail>,
-    ) {
-        if !refuse_cut_list(state, &root_id, cx) {
-            self.ask(root_id, Question::DiscardAll, cx);
+    pub(super) fn ask_to_discard_all(&mut self, root_id: String, cx: &mut Context<Self>) {
+        if !self.refuse_cut_list(&root_id, cx) {
+            self.git.ask(root_id, Question::DiscardAll, cx);
         }
     }
 
-    pub(super) fn discard_all_safe_in_root(
-        &mut self,
-        state: &Entity<WorkbenchState>,
-        root_id: String,
-        cx: &mut Context<EditorRail>,
-    ) {
-        if refuse_cut_list(state, &root_id, cx) {
+    pub(super) fn discard_all_safe_in_root(&mut self, root_id: String, cx: &mut Context<Self>) {
+        if self.refuse_cut_list(&root_id, cx) {
             return;
         }
-        let safe: Vec<ResourceRef> = state
-            .read(cx)
-            .repositories
-            .roots
-            .iter()
-            .find(|r| r.root_id == root_id)
-            .map(|r| {
-                r.changes
-                    .iter()
-                    .filter(|c| is_safe_discard(c))
-                    .map(|c| c.resource.clone())
-                    .collect()
-            })
-            .unwrap_or_default();
-        self.change_files(state, root_id, safe, GitFileMutationAction::Discard, cx);
+        let root = repository(self.state.read(cx), &root_id);
+        let changes = root.into_iter().flat_map(|root| &root.changes);
+        let safe = changes.filter(|change| is_safe_discard(change));
+        let safe = safe.map(|change| change.resource.clone()).collect();
+        self.change_files(root_id, safe, GitFileMutationAction::Discard, cx);
     }
-}
 
-fn refuse_cut_list(
-    state: &Entity<WorkbenchState>,
-    root_id: &str,
-    cx: &mut Context<EditorRail>,
-) -> bool {
-    let is_cut = is_list_cut(state, root_id, cx);
-    if is_cut {
-        let words = "There are more changes than Sage can show, so it does not discard them all at once. Discard a file or a folder at a time, or commit first.";
-        toast(state, words, true, cx);
+    fn refuse_cut_list(&self, root_id: &str, cx: &mut Context<Self>) -> bool {
+        let is_cut = is_list_cut(&self.state, root_id, cx);
+        if is_cut {
+            let words = "There are more changes than Sage can show, so it does not discard them all at once. Discard a file or a folder at a time, or commit first.";
+            toast(&self.state, words, true, cx);
+        }
+        is_cut
     }
-    is_cut
-}
 
-fn refuse_unsaved<'a>(
-    state: &Entity<WorkbenchState>,
-    project_id: &str,
-    files: impl IntoIterator<Item = &'a ResourceRef>,
-    cx: &mut Context<EditorRail>,
-) -> bool {
-    files
-        .into_iter()
-        .any(|file| refuse_if_dirty(state, project_id, file, "discarding its changes", cx))
+    fn refuse_unsaved<'a>(
+        &self,
+        files: impl IntoIterator<Item = &'a ResourceRef>,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let mut files = files.into_iter();
+        files.any(|file| self.refuse_open_text(file, "discarding its changes", cx))
+    }
 }

@@ -1,3 +1,5 @@
+use serde_json::Value;
+
 use super::super::{
     AdmittedClaudeSdkBinding,
     runtime_translate::{
@@ -7,9 +9,11 @@ use super::super::{
 };
 use super::{
     ActiveSdkSession, ClaudeSdkRuntime, DeliveryUnknown, InflightOutcome, MAX_OPEN_DELIVERIES,
-    Sent, oversize::NoResources,
+    SdkBridge, Sent, oversize::NoResources, sdk_frame,
 };
-use sage_acp_core::{AdapterRuntimeError, EgressResolution, EgressToken};
+use sage_acp_core::{
+    AdapterRuntimeError, EgressResolution, EgressToken, OrAdapterError, OutboundFrame,
+};
 use sage_acp_protocol::{
     contract::{RuntimeEpoch, SageAgentSessionId},
     lifecycle::ToolState,
@@ -21,7 +25,7 @@ pub(super) fn turn_ids_of<'a>(
     session_id: &'a SageAgentSessionId,
     active: Option<&'a ActiveSdkSession>,
 ) -> Result<TurnIds<'a>, AdapterRuntimeError> {
-    let active = active.ok_or(AdapterRuntimeError::Frame)?;
+    let active = active.or_frame()?;
     Ok(TurnIds {
         binding_digest: binding.binding_digest(),
         runtime_epoch: epoch,
@@ -35,6 +39,20 @@ pub(super) fn turn_ids_of<'a>(
 }
 
 impl ClaudeSdkRuntime {
+    pub(super) fn framed(
+        &mut self,
+        sdk: &Value,
+    ) -> Result<(Sent, OutboundFrame), AdapterRuntimeError> {
+        let sent = SdkBridge::sent(sdk).or_frame()?;
+        match sdk_frame(sdk) {
+            Ok(frame) => Ok((sent, frame)),
+            Err(error) => {
+                self.bridge()?.undo(&sent);
+                Err(error)
+            }
+        }
+    }
+
     pub(super) fn push_inflight(
         &mut self,
         token: EgressToken,
@@ -56,10 +74,7 @@ impl ClaudeSdkRuntime {
         let Some(index) = self.sent.iter().position(|open| open.token == *token) else {
             return;
         };
-        let reject = matches!(
-            resolution,
-            EgressResolution::QueueRejected | EgressResolution::WriteZeroBytes
-        );
+        let reject = resolution.is_unsent();
         if reject || resolution == EgressResolution::Written {
             let entry = self.sent.swap_remove(index);
             if reject {
@@ -106,7 +121,7 @@ impl ClaudeSdkRuntime {
                 .get(request_id)
                 .filter(|record| record.state == DenialState::Pending)
                 .map(|record| record.tool_id.clone())
-                .ok_or(AdapterRuntimeError::MandatoryDenyTeardown)?;
+                .or_teardown()?;
             self.settle_refused_tool(&tool_id, ToolState::Cancelled, "Permission cancelled")?;
             if let Some(record) = self.denials.get_mut(request_id) {
                 record.reply = PermissionReply::Cancelled;
@@ -123,13 +138,13 @@ impl ClaudeSdkRuntime {
                 .get(request_id)
                 .is_some_and(|record| record.state == DenialState::Written)
                 .then_some(())
-                .ok_or(AdapterRuntimeError::MandatoryDenyTeardown);
+                .or_teardown();
         }
         let (state, tool_id) = self
             .denials
             .get(request_id)
             .map(|record| (record.state, record.tool_id.clone()))
-            .ok_or(AdapterRuntimeError::MandatoryDenyTeardown)?;
+            .or_teardown()?;
         if state == DenialState::Pending {
             self.settle_refused_tool(&tool_id, ToolState::Declined, "Permission declined")?;
             if let Some(record) = self.denials.get_mut(request_id) {
@@ -145,7 +160,7 @@ impl ClaudeSdkRuntime {
                 )
             })
             .then_some(())
-            .ok_or(AdapterRuntimeError::MandatoryDenyTeardown)
+            .or_teardown()
     }
 
     fn settle_refused_tool(
@@ -164,7 +179,7 @@ impl ClaudeSdkRuntime {
             self.translator
                 .settle_tool_permission(tool_id, state, message, &identity, &NoResources)
         })
-        .map_err(|_| AdapterRuntimeError::MandatoryDenyTeardown)?;
+        .or_teardown()?;
         self.deferred.extend(
             events
                 .into_iter()
@@ -219,7 +234,7 @@ impl ClaudeSdkRuntime {
                         PermissionReply::AllowOnce | PermissionReply::AllowAlways
                     )
                 })
-                .ok_or(AdapterRuntimeError::EgressIntent)?;
+                .or_egress_intent()?;
             record.state = match (resolution, record.state) {
                 (EgressResolution::Queued, DenialState::Pending | DenialState::Queued) => {
                     DenialState::Queued
@@ -233,19 +248,14 @@ impl ClaudeSdkRuntime {
             return Ok(());
         }
         if let Some(request_id) = token.cancelled_permission_request() {
-            if matches!(
-                resolution,
-                EgressResolution::QueueRejected
-                    | EgressResolution::WriteZeroBytes
-                    | EgressResolution::DeliveryUnknown
-            ) {
+            if resolution.is_undelivered() {
                 return Err(AdapterRuntimeError::MandatoryDenyTeardown);
             }
             let record = self
                 .denials
                 .get_mut(request_id)
                 .filter(|record| record.reply == PermissionReply::Cancelled)
-                .ok_or(AdapterRuntimeError::EgressIntent)?;
+                .or_egress_intent()?;
             record.state = match (resolution, record.state) {
                 (EgressResolution::Queued, DenialState::Committed | DenialState::Queued) => {
                     DenialState::Queued
@@ -261,12 +271,7 @@ impl ClaudeSdkRuntime {
         let Some((request_id, replay)) = token.deny_request() else {
             return Err(AdapterRuntimeError::EgressIntent);
         };
-        if matches!(
-            resolution,
-            EgressResolution::QueueRejected
-                | EgressResolution::WriteZeroBytes
-                | EgressResolution::DeliveryUnknown
-        ) {
+        if resolution.is_undelivered() {
             return Err(AdapterRuntimeError::MandatoryDenyTeardown);
         }
         if replay {
@@ -275,12 +280,9 @@ impl ClaudeSdkRuntime {
                 .get(request_id)
                 .is_some_and(|record| record.state == DenialState::Written)
                 .then_some(())
-                .ok_or(AdapterRuntimeError::MandatoryDenyTeardown);
+                .or_teardown();
         }
-        let record = self
-            .denials
-            .get_mut(request_id)
-            .ok_or(AdapterRuntimeError::MandatoryDenyTeardown)?;
+        let record = self.denials.get_mut(request_id).or_teardown()?;
         record.state = match (resolution, record.state) {
             (EgressResolution::Queued, DenialState::Committed | DenialState::Queued) => {
                 DenialState::Queued

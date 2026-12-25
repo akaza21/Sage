@@ -17,9 +17,9 @@ use super::super::split_mermaid_blocks;
 use crate::popover::{PopoverDismissRegistry, closing, popover_surface, render_anchored_popover};
 use crate::state::WorkbenchState;
 use crate::theme::SagePalette;
-use crate::ui::copy_and_toast;
 use crate::ui::ghost_icon_button;
 use crate::ui::toast;
+use crate::ui::{copy_and_toast, words};
 
 pub const MAX_TOC_HEADINGS: usize = 200;
 
@@ -206,15 +206,12 @@ impl RenderOnce for MarkdownViewerView {
             .border_b_1()
             .border_color(p.hairline)
             .child(
-                div()
+                words(10.5, p.accent_text, "Markdown")
                     .px(px(6.0))
                     .py(px(1.0))
                     .rounded(px(4.0))
                     .bg(p.row_selected)
-                    .text_size(px(10.5))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(p.accent_text)
-                    .child("Markdown"),
+                    .font_weight(FontWeight::SEMIBOLD),
             )
             .child(
                 h_flex()
@@ -277,24 +274,20 @@ impl RenderOnce for MarkdownViewerView {
                             toast(&st_row, format!("Section L{h_line}: {h_text}"), false, cx);
                         })
                         .child(
-                            div()
-                                .flex_1()
-                                .min_w_0()
-                                .truncate()
-                                .text_size(px(11.5))
-                                .text_color(if h.level <= 2 {
+                            words(
+                                11.5,
+                                if h.level <= 2 {
                                     p.text_primary
                                 } else {
                                     p.text_secondary
-                                })
-                                .child(h.text.clone()),
+                                },
+                                h.text.clone(),
+                            )
+                            .flex_1()
+                            .min_w_0()
+                            .truncate(),
                         )
-                        .child(
-                            div()
-                                .text_size(px(10.0))
-                                .text_color(p.text_dim)
-                                .child(format!("L{}", h.line)),
-                        ),
+                        .child(words(10.0, p.text_dim, format!("L{}", h.line))),
                 );
             }
             let card = popover_surface(&p)
@@ -306,11 +299,8 @@ impl RenderOnce for MarkdownViewerView {
                         .justify_between()
                         .items_center()
                         .child(
-                            div()
-                                .text_size(px(11.0))
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .text_color(p.text_muted)
-                                .child("Table of Contents"),
+                            words(11.0, p.text_muted, "Table of Contents")
+                                .font_weight(FontWeight::SEMIBOLD),
                         )
                         .child(
                             ghost_icon_button(

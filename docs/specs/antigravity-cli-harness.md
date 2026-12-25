@@ -1,5 +1,7 @@
 # Antigravity CLI (`agy`) Harness Integration — Engineering Specification
 
+> This is the plan as it was written. Paths and names in it, such as `apply_delta`, `effective_prompt` and `probe_usage`, may no longer exist in the code.
+
 - **Status**: Approved (explicit LGTM from `agy-researcher` #13 & `sage-auditor` #14; zero unresolved P0/P1/P2 gaps)
 - **Target Repo**: `d:\Sage`
 - **Primary Runtime**: Native `agy acp` (out-of-process Standard ACP v1+ stdio server)

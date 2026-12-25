@@ -66,11 +66,8 @@ pub(super) fn convert(
             provenance_digest,
             item: ItemIngressCommand {
                 encoded_payload: None,
-                project_id: activity.scope.project_id,
-                chat_id: activity.scope.chat_id,
-                session_id: activity.scope.session_id,
+                owner: activity.scope.owner,
                 turn_id: activity.scope.turn_id,
-                runtime_epoch: activity.scope.runtime_epoch,
                 external_item_id: activity.external_item_id,
                 activity_id: None,
                 lifecycle: activity.item_lifecycle,

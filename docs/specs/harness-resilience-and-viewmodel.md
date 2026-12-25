@@ -1,5 +1,7 @@
 # Backend Harness Resilience & Pure-Rust View-Model Architecture Specification
 
+> This is the plan as it was written. Paths and names in it, such as `apply_delta`, `effective_prompt` and `probe_usage`, may no longer exist in the code.
+
 | Metadata | Value |
 |---|---|
 | **Status** | **Revision 2 — GTG** (Pass 2 verified by Claude Opus 5.5 (High), 2026-12-10; all 11 §8.4 items resolved; Pass 2 in-place corrections listed in §9.3). Execution of WS-0..WS-6 may start under §6 sequencing. |

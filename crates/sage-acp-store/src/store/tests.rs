@@ -6,8 +6,9 @@ use super::{
 };
 use sage_acp_core::Prompt;
 use sage_acp_protocol::{
-    contract::ProjectGeneration,
+    contract::{ProjectGeneration, RuntimeEpoch, SageAgentSessionId, SageProjectId},
     lifecycle::{DeliveryState, ServerRequestState, TurnState},
+    scheduler::RuntimeOwner,
 };
 use sage_core::limits::LIMITS;
 
@@ -17,11 +18,13 @@ fn session() -> SageAgentSessionId {
 
 fn prompt(text: &str) -> PrepareTurnCommand {
     PrepareTurnCommand {
-        project_id: project(),
+        owner: RuntimeOwner {
+            project_id: project(),
+            chat_id: chat(),
+            session_id: session(),
+            runtime_epoch: RuntimeEpoch::new(1).unwrap(),
+        },
         project_generation: ProjectGeneration::new(3).unwrap(),
-        chat_id: chat(),
-        session_id: session(),
-        runtime_epoch: RuntimeEpoch::new(1).unwrap(),
         expected_projection_revision: ProjectionRevision::ZERO,
         client_intent_id: ClientIntentId::parse("intent-one").unwrap(),
         prompt: Prompt::new("prompt", text).unwrap(),
@@ -31,10 +34,12 @@ fn prompt(text: &str) -> PrepareTurnCommand {
 
 fn turn_command(turn: &str) -> TurnMutationCommand {
     TurnMutationCommand {
-        project_id: project(),
-        chat_id: chat(),
-        session_id: session(),
-        runtime_epoch: RuntimeEpoch::new(1).unwrap(),
+        owner: RuntimeOwner {
+            project_id: project(),
+            chat_id: chat(),
+            session_id: session(),
+            runtime_epoch: RuntimeEpoch::new(1).unwrap(),
+        },
         turn_id: SageTurnId::parse(turn).unwrap(),
         expected_revision: EntityRevision::ZERO,
         now_millis: 20,
@@ -132,7 +137,7 @@ fn a_harness_turn_runs_without_a_prompt_and_fails_when_the_app_crashes() {
             "SELECT ordinal,(SELECT COUNT(*) FROM items WHERE turn_id=turns.id),(SELECT state FROM agent_sessions)
              FROM turns WHERE id='turn-harness'",
             [],
-            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+            |row| row.try_into(),
         )
         .unwrap();
     assert_eq!(stored, (1, 0, "active".into()));
@@ -146,7 +151,7 @@ fn a_harness_turn_runs_without_a_prompt_and_fails_when_the_app_crashes() {
     );
     assert!(matches!(
         harness_turn::open_harness_turn(&mut connection, &turn_command("turn-late")),
-        Err(StoreError::Conflict { .. })
+        Err(StoreError::Conflict(_))
     ));
 }
 
@@ -167,9 +172,7 @@ fn a_cancel_commits_once_and_keeps_the_delivery_evidence() {
     turn.command.expected_revision = cancelling.revision;
     assert!(matches!(
         turn.cancel("other-cancel"),
-        Err(StoreError::Conflict {
-            resource: "cancelIntent"
-        })
+        Err(StoreError::Conflict("cancelIntent"))
     ));
     let intents = "session_facts WHERE kind='turnCancelIntent'";
     assert_eq!(count(&turn.connection, intents), 1);
@@ -179,9 +182,7 @@ fn a_cancel_commits_once_and_keeps_the_delivery_evidence() {
 fn a_cancel_of_an_unsent_stale_or_foreign_turn_is_refused() {
     assert!(matches!(
         Turn::prepared().cancel("cancel"),
-        Err(StoreError::InvalidTransition {
-            resource: "turnCancel"
-        })
+        Err(StoreError::InvalidTransition("turnCancel"))
     ));
     let mut turn = Turn::sending();
     turn.command.expected_revision = EntityRevision::ZERO;
@@ -191,17 +192,12 @@ fn a_cancel_of_an_unsent_stale_or_foreign_turn_is_refused() {
         SendObservation::PossibleBytes,
     );
     for stale in [observed, turn.cancel("cancel")] {
-        assert!(matches!(
-            stale,
-            Err(StoreError::Conflict {
-                resource: "turnRevision"
-            })
-        ));
+        assert!(matches!(stale, Err(StoreError::Conflict("turnRevision"))));
     }
     turn.command.turn_id = SageTurnId::parse("turn-foreign").unwrap();
     assert!(matches!(
         turn.cancel("cancel"),
-        Err(StoreError::Conflict { resource: "turn" })
+        Err(StoreError::Conflict("turn"))
     ));
 }
 
@@ -225,7 +221,7 @@ fn a_cancel_that_cannot_record_its_fact_rolls_back() {
         .query_row(
             "SELECT t.state,t.revision,c.projection_revision FROM turns t JOIN chats c ON c.id=t.chat_id",
             [],
-            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+            |row| row.try_into(),
         )
         .unwrap();
     let revision = running.revision.get() as i64;
@@ -315,12 +311,10 @@ fn a_failing_or_mixed_batch_writes_nothing() {
     ];
     assert!(matches!(
         commit_batch(&mut connection, &conflicting),
-        Err(StoreError::Conflict {
-            resource: "clientIntent"
-        })
+        Err(StoreError::Conflict("clientIntent"))
     ));
     let mut foreign = prompt("foreign");
-    foreign.project_id = SageProjectId::parse("project-two").unwrap();
+    foreign.owner.project_id = SageProjectId::parse("project-two").unwrap();
     let prepare = StoreMutation::PrepareTurn(prompt("first"));
     for mixed in [
         [prepare.clone(), StoreMutation::PrepareTurn(foreign)],
@@ -362,7 +356,7 @@ fn the_first_terminal_state_of_a_turn_wins() {
     );
     assert!(matches!(
         end(TurnState::Failed),
-        Err(StoreError::TerminalConflict { resource: "turn" })
+        Err(StoreError::TerminalConflict("turn"))
     ));
 }
 
@@ -404,11 +398,13 @@ fn a_declined_request_advances_in_order_and_its_last_step_replays() {
         ),
     ] {
         let command = RequestStateCommand {
-            project_id: project(),
-            chat_id: chat(),
-            session_id: session(),
+            owner: RuntimeOwner {
+                project_id: project(),
+                chat_id: chat(),
+                session_id: session(),
+                runtime_epoch: owner.owner.runtime_epoch,
+            },
             turn_id: owner.turn_id.clone(),
-            runtime_epoch: owner.runtime_epoch,
             request_id: SageServerRequestId::parse("request-one").unwrap(),
             state,
             kept_answers: None,

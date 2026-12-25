@@ -115,10 +115,7 @@ pub(crate) fn admit_extended(
         binding_id: binding_id.to_owned(),
         candidate,
         extension,
-        binding_digest_hex: binding_digest
-            .iter()
-            .map(|byte| format!("{byte:02x}"))
-            .collect(),
+        binding_digest_hex: sage_acp_core::hex(&binding_digest),
         binding_digest,
     }))
 }

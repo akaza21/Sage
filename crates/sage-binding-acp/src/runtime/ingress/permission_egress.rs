@@ -1,6 +1,6 @@
 use serde_json::{Value, json};
 
-use sage_acp_core::AdapterRuntimeError;
+use sage_acp_core::{AdapterRuntimeError, MessageFields, OrAdapterError};
 use sage_acp_protocol::intent::ExternalId;
 
 use super::super::{PermissionReply, outbound};
@@ -23,8 +23,7 @@ pub(super) fn offered_option_id(value: &Value, wanted: &str) -> Option<String> {
                     });
             matching.then_some(())?;
             option
-                .get("optionId")
-                .and_then(Value::as_str)
+                .text("optionId")
                 .filter(|id| !id.is_empty() && id.len() <= 64)
         })
         .map(str::to_owned)
@@ -43,7 +42,7 @@ pub(in super::super) fn permission_egress(
             sage_acp_core::EgressToken::mandatory_deny(request_id.clone(), replay),
         ),
         PermissionReply::AllowOnce | PermissionReply::AllowAlways => (
-            json!({"outcome":"selected","optionId":selected_option_id.ok_or(AdapterRuntimeError::MandatoryDenyTeardown)?}),
+            json!({"outcome":"selected","optionId":selected_option_id.or_teardown()?}),
             sage_acp_core::EgressToken::permission_allow(request_id.clone()),
         ),
         PermissionReply::AwaitUser => return Err(AdapterRuntimeError::EgressIntent),

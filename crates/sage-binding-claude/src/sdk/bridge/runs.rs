@@ -1,3 +1,4 @@
+use sage_acp_core::MessageFields;
 use serde_json::{Value, json};
 
 use super::usage::context_window;
@@ -5,16 +6,15 @@ use super::{BridgeError, BridgeEvent, Inbound, Pending, SdkBridge, TurnOutcome};
 
 impl SdkBridge {
     pub(super) fn observe_run(&mut self, sdk: &Value, inbound: &mut Inbound) -> bool {
-        let kind = sdk.get("type").and_then(Value::as_str);
+        let kind = sdk.text("type");
         let starts_run = match kind {
-            Some("system") => sdk.get("subtype").and_then(Value::as_str) == Some("init"),
+            Some("system") => sdk.text("subtype") == Some("init"),
             Some("assistant") => true,
             _ => false,
         };
         if kind == Some("system") && starts_run {
             self.requeue = sdk
-                .get("capabilities")
-                .and_then(Value::as_array)
+                .list("capabilities")
                 .is_some_and(|all| all.iter().any(|one| one == "interrupt_requeue_taken_v1"));
         }
         if kind == Some("result") {
@@ -152,9 +152,9 @@ fn turn_outcome(
         let detail = failure_text(sdk).unwrap_or_else(|| auth.default_message().to_owned());
         return TurnOutcome::AuthRequired { detail };
     }
-    let subtype = sdk.get("subtype").and_then(Value::as_str);
-    let stop_reason = sdk.get("stop_reason").and_then(Value::as_str);
-    let failed = sdk.get("is_error").and_then(Value::as_bool) == Some(true);
+    let subtype = sdk.text("subtype");
+    let stop_reason = sdk.text("stop_reason");
+    let failed = sdk.flag("is_error") == Some(true);
     match subtype {
         Some("error_max_turns") => TurnOutcome::MaxTurns {
             detail: failure_text(sdk).unwrap_or_else(|| max_turns_detail(sdk)),
@@ -202,11 +202,7 @@ fn turn_outcome(
 }
 
 fn max_turns_detail(sdk: &Value) -> String {
-    match sdk
-        .get("num_turns")
-        .and_then(Value::as_u64)
-        .filter(|n| *n > 0)
-    {
+    match sdk.number("num_turns").filter(|n| *n > 0) {
         Some(turns) => format!(
             "Claude reached the maximum turn limit ({turns} turns) before completing this task."
         ),
@@ -216,8 +212,7 @@ fn max_turns_detail(sdk: &Value) -> String {
 
 fn terminal_reason_detail(sdk: &Value) -> Option<String> {
     let reason = sdk
-        .get("terminal_reason")
-        .and_then(Value::as_str)
+        .text("terminal_reason")
         .map(str::trim)
         .filter(|reason| !reason.is_empty())?;
     let shown = match reason {
@@ -233,8 +228,7 @@ fn terminal_reason_detail(sdk: &Value) -> Option<String> {
 }
 
 fn failure_text(sdk: &Value) -> Option<String> {
-    sdk.get("result")
-        .and_then(Value::as_str)
+    sdk.text("result")
         .map(str::trim)
         .filter(|text| !text.is_empty())
         .map(str::to_owned)

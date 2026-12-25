@@ -24,7 +24,8 @@ use std::{collections::BTreeMap, path::PathBuf, sync::Arc};
 use serde_json::Value;
 
 use sage_acp_core::{
-    AdapterEgress, AdapterRuntimeError, McpAdmission, OutboundFrame, RefusalDetail,
+    AdapterEgress, AdapterRuntimeError, McpAdmission, MessageFields, OrAdapterError, OutboundFrame,
+    RefusalDetail,
 };
 use sage_acp_protocol::{
     contract::{RequiredText, RuntimeEpoch, SageAgentSessionId},
@@ -193,8 +194,7 @@ impl StandardAcpRuntime {
         let artifact_capability = mcp.artifact_capability().cloned();
         let has_artifacts_mcp = artifact_capability.is_some()
             || mcp.wire().iter().any(|server| {
-                server.get("name").and_then(Value::as_str)
-                    == Some(sage_acp_core::ARTIFACTS_MCP_SERVER_NAME)
+                server.text("name") == Some(sage_acp_core::ARTIFACTS_MCP_SERVER_NAME)
             });
         Self {
             profile,
@@ -279,10 +279,7 @@ impl StandardAcpRuntime {
         if self.capabilities.is_some() {
             return Err(AdapterRuntimeError::Operation);
         }
-        let value = self
-            .handshake
-            .initialize()
-            .map_err(|_| AdapterRuntimeError::Operation)?;
+        let value = self.handshake.initialize().or_operation()?;
         self.reserve(PendingRequest::Initialize, value)
     }
 
@@ -291,7 +288,7 @@ impl StandardAcpRuntime {
             "externalTurnId",
             format!("{}-{kind}-{id}", self.profile.harness_id),
         )
-        .map_err(|_| AdapterRuntimeError::Frame)
+        .or_frame()
     }
 }
 
@@ -306,7 +303,7 @@ fn permission_identity(
             let id = value
                 .as_u64()
                 .filter(|id| *id <= i64::MAX as u64)
-                .ok_or(AdapterRuntimeError::Frame)?;
+                .or_frame()?;
             ("number", id.to_string(), Value::Number(value.clone()))
         }
         _ => return Err(AdapterRuntimeError::Frame),
@@ -317,8 +314,8 @@ fn permission_identity(
 
 fn outbound(value: Value) -> Result<OutboundFrame, AdapterRuntimeError> {
     serde_json::to_vec(&value)
-        .map_err(|_| AdapterRuntimeError::Frame)
-        .and_then(|bytes| OutboundFrame::new(bytes).map_err(|_| AdapterRuntimeError::Frame))
+        .or_frame()
+        .and_then(|bytes| OutboundFrame::new(bytes).or_frame())
 }
 
 #[cfg(test)]

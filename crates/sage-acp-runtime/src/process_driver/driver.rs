@@ -308,14 +308,14 @@ impl<H: HarnessProcess, J: AdapterBatchJournal, L: TreeLeaseOwner> ProcessAdapte
         intent: CancelIntent,
         source: DispatchSource,
     ) -> Result<DriverProgress, DriverError> {
-        if !intent.matches_owner(&self.owner) {
+        if intent.owner != self.owner {
             return Err(DriverError::IdentityMismatch);
         }
         let cancelled_permission_frames = match self
             .pump
             .queue_cancelled_permissions(
-                &intent.session_id,
-                intent.runtime_epoch,
+                &intent.owner.session_id,
+                intent.owner.runtime_epoch,
                 &intent.turn_id,
                 &intent.client_message_id,
                 self.clock.now_millis(),
@@ -334,8 +334,8 @@ impl<H: HarnessProcess, J: AdapterBatchJournal, L: TreeLeaseOwner> ProcessAdapte
         };
         self.flush_all(source, &mut progress)?;
         match self.pump.queue_cancel_notification(
-            &intent.session_id,
-            intent.runtime_epoch,
+            &intent.owner.session_id,
+            intent.owner.runtime_epoch,
             &intent.turn_id,
             &intent.client_message_id,
         ) {

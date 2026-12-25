@@ -9,6 +9,7 @@ use gpui::{
 use gpui_base::FocusTrapElement as _;
 use gpui_component::{Icon, StyledExt as _, h_flex, v_flex};
 
+use super::words;
 use crate::shell::DismissOverlay;
 use crate::theme::SagePalette;
 
@@ -145,19 +146,13 @@ impl RenderOnce for Dialog {
                             .min_w_0()
                             .gap(px(8.0))
                             .child(
-                                div()
-                                    .text_size(px(14.0))
+                                words(14.0, palette.text_primary, self.title)
                                     .line_height(px(20.0))
-                                    .font_medium()
-                                    .text_color(palette.text_primary)
-                                    .child(self.title),
+                                    .font_medium(),
                             )
                             .child(
-                                div()
-                                    .text_size(px(13.0))
-                                    .line_height(px(19.0))
-                                    .text_color(palette.text_secondary)
-                                    .child(self.detail),
+                                words(13.0, palette.text_secondary, self.detail)
+                                    .line_height(px(19.0)),
                             ),
                     ),
             )

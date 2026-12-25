@@ -9,12 +9,12 @@ use gpui::{
     div, hsla, prelude::FluentBuilder as _, px,
 };
 
+use crate::settings::OnboardingView;
 use crate::state::{ActiveOverlay, WorkbenchState};
 use crate::theme::SagePalette;
 
 use super::lightbox::render_image_lightbox;
 use super::messages::{message_corner, render_message_list, shown_toasts};
-use super::onboarding::OnboardingView;
 use super::overlay_parts::{render_toasts, sync_toast_timers};
 
 pub(crate) struct OverlayHost {
@@ -63,7 +63,7 @@ impl OverlayHost {
             match current {
                 Some(ActiveOverlay::Onboarding) => {
                     self.onboarding_view
-                        .update(cx, |v, cx| v.reset_to_step_zero(window, cx));
+                        .update(cx, |v, cx| v.start_over(window, cx));
                 }
                 Some(ActiveOverlay::ConfirmQuit) => window.focus(&self.dialog_focus, cx),
                 _ => {}
@@ -115,8 +115,7 @@ impl OverlayHost {
                     if s.overlay == Some(ActiveOverlay::Onboarding) {
                         s.complete_onboarding(cx);
                     } else {
-                        s.overlay = None;
-                        cx.notify();
+                        s.close_overlay(cx);
                     }
                 });
             })

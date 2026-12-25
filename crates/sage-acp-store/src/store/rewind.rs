@@ -3,7 +3,7 @@ use rusqlite::{Connection, OptionalExtension, Transaction, params};
 use sage_acp_protocol::{intent::ExternalId, session_control::ConversationTarget};
 use sage_db::database::Database;
 
-use super::{AdapterStoreOwner, StoreError, facts};
+use super::{AdapterStoreOwner, StoreError, facts::SessionWrite};
 
 pub(crate) mod prompt;
 
@@ -19,7 +19,7 @@ pub fn record_native_turn(
         .query_row(
             "SELECT json_extract(payload_json,'$.nativeTurnId') FROM session_facts
          WHERE session_id=?1 AND turn_id=?2 AND kind='nativeTurnTarget' LIMIT 1",
-            params![owner.session_id.as_str(), owner.turn_id.as_str()],
+            params![owner.owner.session_id.as_str(), owner.turn_id.as_str()],
             |r| r.get(0),
         )
         .optional()?;
@@ -30,20 +30,10 @@ pub fn record_native_turn(
             Err(StoreError::Corrupt("native turn target"))
         };
     }
-    let revision =
-        facts::next_projection_revision(tx, owner.project_id.as_str(), owner.chat_id.as_str())?;
-    facts::append_fact_payload(
-        tx,
-        owner.project_id.as_str(),
-        owner.chat_id.as_str(),
-        owner.session_id.as_str(),
-        Some(owner.turn_id.as_str()),
+    SessionWrite::begin(tx, owner, now)?.fact(
         "nativeTurnTarget",
         &serde_json::json!({"nativeTurnId":native}).to_string(),
-        revision,
-        now,
-    )?;
-    Ok(())
+    )
 }
 
 /// Both operations require a finished, visible prompted turn of the idle head.
@@ -67,9 +57,7 @@ pub fn target(
            WHERE f.session_id=?3 AND ct.ordinal>=t.ordinal AND f.kind='sessionActivity'
              AND json_extract(f.payload_json,'$.k')='compaction' AND json_extract(f.payload_json,'$.s')='completed')"
     ),params![project,chat,session,turn],|r|r.get(0)).optional()?;
-    let ordinal = ordinal.ok_or(StoreError::Conflict {
-        resource: "rewindTarget",
-    })?;
+    let ordinal = ordinal.ok_or(StoreError::Conflict("rewindTarget"))?;
     let native: Option<String> = connection
         .query_row(
             "SELECT json_extract(payload_json,'$.nativeTurnId') FROM session_facts
@@ -130,7 +118,7 @@ pub fn has_identity(
              AND json_extract(f.payload_json,'$.nativeTurnId') IS NOT NULL)
          FROM turns t WHERE t.session_id=?1 AND t.id=?2",
             params![session, turn],
-            |r| Ok((r.get(0)?, r.get(1)?)),
+            |r| r.try_into(),
         )
         .optional()?;
     let Some((delivered, native)) = identity else {

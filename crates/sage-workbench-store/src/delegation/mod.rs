@@ -1,4 +1,4 @@
-use sage_core::error::AppError;
+use sage_core::{error::AppError, text_enum};
 use serde::{Deserialize, Serialize};
 
 pub(crate) mod lifecycle;
@@ -20,77 +20,34 @@ pub(crate) const MAX_WAKES_PER_ROOT_ROWS: i64 = 64;
 pub const MAX_WAKES_PER_ROOT_LIFETIME: i64 = 50;
 pub(crate) const REQUEST_RETENTION_MS: i64 = 24 * 60 * 60 * 1000;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub enum WorkspaceMode {
-    ReadOnly,
-    Shared,
-    Worktree,
-}
-
-impl WorkspaceMode {
-    pub fn parse(raw: &str) -> Option<Self> {
-        match raw {
-            "readOnly" => Some(Self::ReadOnly),
-            "shared" => Some(Self::Shared),
-            "worktree" => Some(Self::Worktree),
-            _ => None,
-        }
-    }
-
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Self::ReadOnly => "readOnly",
-            Self::Shared => "shared",
-            Self::Worktree => "worktree",
-        }
+text_enum! {
+    #[derive(Serialize, Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    pub enum WorkspaceMode {
+        ReadOnly => "readOnly",
+        Shared => "shared",
+        Worktree => "worktree",
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub enum SubthreadState {
-    Queued,
-    Starting,
-    Running,
-    Waiting,
-    Completed,
-    Failed,
-    Cancelled,
-    TimedOut,
-    Orphaned,
+text_enum! {
+    #[derive(Default, Serialize, Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    pub enum SubthreadState {
+        Queued => "queued",
+        Starting => "starting",
+        Running => "running",
+        Waiting => "waiting",
+        Completed => "completed",
+        #[default]
+        Failed => "failed",
+        Cancelled => "cancelled",
+        TimedOut => "timedOut",
+        Orphaned => "orphaned",
+    }
 }
 
 impl SubthreadState {
-    pub fn parse(raw: &str) -> Option<Self> {
-        match raw {
-            "queued" => Some(Self::Queued),
-            "starting" => Some(Self::Starting),
-            "running" => Some(Self::Running),
-            "waiting" => Some(Self::Waiting),
-            "completed" => Some(Self::Completed),
-            "failed" => Some(Self::Failed),
-            "cancelled" => Some(Self::Cancelled),
-            "timedOut" => Some(Self::TimedOut),
-            "orphaned" => Some(Self::Orphaned),
-            _ => None,
-        }
-    }
-
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Self::Queued => "queued",
-            Self::Starting => "starting",
-            Self::Running => "running",
-            Self::Waiting => "waiting",
-            Self::Completed => "completed",
-            Self::Failed => "failed",
-            Self::Cancelled => "cancelled",
-            Self::TimedOut => "timedOut",
-            Self::Orphaned => "orphaned",
-        }
-    }
-
     pub fn is_settled(self) -> bool {
         matches!(
             self,
@@ -99,54 +56,23 @@ impl SubthreadState {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub enum WaitReason {
-    Approval,
-    Input,
-    SpawnApproval,
-}
-
-impl WaitReason {
-    pub fn parse(raw: &str) -> Option<Self> {
-        match raw {
-            "approval" => Some(Self::Approval),
-            "input" => Some(Self::Input),
-            "spawnApproval" => Some(Self::SpawnApproval),
-            _ => None,
-        }
-    }
-
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Self::Approval => "approval",
-            Self::Input => "input",
-            Self::SpawnApproval => "spawnApproval",
-        }
+text_enum! {
+    #[derive(Serialize, Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    pub enum WaitReason {
+        Approval => "approval",
+        Input => "input",
+        SpawnApproval => "spawnApproval",
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub enum WakeMode {
-    Always,
-    Never,
-}
-
-impl WakeMode {
-    pub fn parse(raw: &str) -> Option<Self> {
-        match raw {
-            "always" => Some(Self::Always),
-            "never" => Some(Self::Never),
-            _ => None,
-        }
-    }
-
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Self::Always => "always",
-            Self::Never => "never",
-        }
+text_enum! {
+    #[derive(Default, Serialize, Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    pub enum WakeMode {
+        #[default]
+        Always => "always",
+        Never => "never",
     }
 }
 
@@ -161,22 +87,15 @@ pub enum DeliveryState {
 }
 
 impl DeliveryState {
-    pub fn derive(
-        state: SubthreadState,
-        wake_mode: WakeMode,
-        settle_generation: i64,
-        notified_generation: i64,
-        acked_generation: i64,
-    ) -> Self {
-        if state == SubthreadState::Orphaned {
-            return Self::Abandoned;
-        }
-        if settle_generation <= 0 || wake_mode == WakeMode::Never {
-            return Self::None;
-        }
-        if acked_generation >= settle_generation {
+    pub(crate) fn of(child: &DelegatedSubthreadSummary) -> Self {
+        let settled = child.settle_generation;
+        if child.state == SubthreadState::Orphaned {
+            Self::Abandoned
+        } else if settled <= 0 || child.wake_mode == WakeMode::Never {
+            Self::None
+        } else if child.acked_generation >= settled {
             Self::Acknowledged
-        } else if notified_generation >= settle_generation {
+        } else if child.notified_generation >= settled {
             Self::Notified
         } else {
             Self::Pending
@@ -184,58 +103,22 @@ impl DeliveryState {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub enum WakeDeliveryMode {
-    StartedTurn,
-    Steered,
-    Deferred,
-    Capped,
-}
-
-impl WakeDeliveryMode {
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Self::StartedTurn => "startedTurn",
-            Self::Steered => "steered",
-            Self::Deferred => "deferred",
-            Self::Capped => "capped",
-        }
+text_enum! {
+    #[derive(Serialize, Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    pub enum WakeDeliveryMode {
+        StartedTurn => "startedTurn",
+        Steered => "steered",
+        Deferred => "deferred",
+        Capped => "capped",
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub enum WakeRecordState {
-    Offered,
-    Accepted,
-    Lost,
-}
-
-impl WakeRecordState {
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Self::Offered => "offered",
-            Self::Accepted => "accepted",
-            Self::Lost => "lost",
-        }
-    }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum DelegationToolKind {
-    Spawn,
-    Send,
-    Cancel,
-}
-
-impl DelegationToolKind {
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Self::Spawn => "spawn",
-            Self::Send => "send",
-            Self::Cancel => "cancel",
-        }
+text_enum! {
+    pub enum DelegationToolKind {
+        Spawn => "spawn",
+        Send => "send",
+        Cancel => "cancel",
     }
 }
 
@@ -325,8 +208,6 @@ pub struct DelegatedSubthreadRead {
     pub next_cursor: Option<String>,
     pub has_more: bool,
     pub changed_files: Vec<String>,
-    pub artifacts: Vec<String>,
-    pub acknowledged_generation: i64,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

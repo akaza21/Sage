@@ -1,20 +1,23 @@
+use sage_core::text_enum;
 use serde::{Deserialize, Serialize};
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub enum SessionAccessMode {
-    ReadOnly,
-    Ask,
-    WorkspaceWrite,
-    /// File edits are approved without asking; other tools still ask.
-    AcceptEdits,
-    /// The harness plans and does not change files.
-    Plan,
-    /// The harness approves actions it judges safe and asks about the rest.
-    Auto,
-    /// Every action runs without asking. Granted per chat session after an
-    /// explicit confirmation; never a stored default.
-    FullAccess,
+text_enum! {
+    #[derive(Serialize, Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    pub enum SessionAccessMode {
+        ReadOnly => "readOnly",
+        Ask => "ask",
+        WorkspaceWrite => "workspaceWrite",
+        /// File edits are approved without asking; other tools still ask.
+        AcceptEdits => "acceptEdits",
+        /// The harness plans and does not change files.
+        Plan => "plan",
+        /// The harness approves actions it judges safe and asks about the rest.
+        Auto => "auto",
+        /// Every action runs without asking. Granted per chat session after an
+        /// explicit confirmation; never a stored default.
+        FullAccess => "fullAccess",
+    }
 }
 
 impl SessionAccessMode {

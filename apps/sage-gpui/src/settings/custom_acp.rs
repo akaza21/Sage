@@ -1,135 +1,104 @@
 //! `Custom Agents` section inside Settings -> Harnesses (up to 4 custom stdio agents)
 //! with unified Linear multi-row card layout, Edit support, and multiline arg editing.
 
-use gpui::{
-    AnyElement, Context, Div, InteractiveElement as _, IntoElement, ParentElement, SharedString,
-    Styled, div, prelude::FluentBuilder, px,
-};
+use gpui::{Context, Div, InteractiveElement as _, ParentElement, SharedString, Styled, div, px};
 use gpui_component::{
-    Icon, IconName, h_flex,
+    IconName, h_flex,
     input::{Input, Textarea},
     v_flex,
 };
-use sage_acp_core::MAX_CUSTOM_ACP_AGENTS;
+use sage_acp_core::{CustomAcpAgent, MAX_CUSTOM_ACP_AGENTS};
 
 use super::SettingsView;
-use super::rows::{input_well, muted_text, note_row, row_title, section_with_right};
-use super::ui::{action_button, card_row, divider, linear_card, meta_kv};
+use super::rows::{
+    buttons, input_well, muted_text, note_row, row_title, rows_card, section_with_right, split_row,
+};
+use super::ui::{action_button, card_row, meta_kv};
 use crate::theme::SagePalette;
+use crate::ui::tinted_icon;
 
 pub(super) fn render_custom_acp_section(
     view: &SettingsView,
     palette: SagePalette,
     mono: &SharedString,
     cx: &mut Context<SettingsView>,
-) -> AnyElement {
+) -> Div {
     let agents = &view.custom_acp_agents;
     let can_add = agents.len() < MAX_CUSTOM_ACP_AGENTS;
     let busy = view.custom_acp_busy;
 
-    let mut card = linear_card(palette);
-    if agents.is_empty() && !view.custom_acp_form_open {
-        card = card.child(note_row("No custom ACP agents registered yet.", palette));
-    } else {
-        for (idx, agent) in agents.iter().enumerate() {
-            if idx > 0 {
-                card = card.child(divider(palette));
-            }
-            let agent_id = agent.id.clone();
-            let agent_for_edit = agent.clone();
-            let args_text = (!agent.args.is_empty()).then(|| agent.args.join(" "));
-            card = card.child(
-                card_row()
-                    .gap(px(8.0))
-                    .child(
-                        h_flex()
-                            .items_center()
-                            .justify_between()
-                            .gap_2()
-                            .child(
-                                h_flex()
-                                    .items_center()
-                                    .gap(px(10.0))
-                                    .min_w_0()
-                                    .child(
-                                        Icon::new(IconName::SquareTerminal)
-                                            .size(px(16.0))
-                                            .text_color(palette.text_muted),
-                                    )
-                                    .child(row_title(agent.name.clone(), palette).truncate()),
-                            )
-                            .child(
-                                h_flex()
-                                    .items_center()
-                                    .gap(px(6.0))
-                                    .flex_shrink_0()
-                                    .child(action_button(
-                                        format!("custom-acp-edit-{}", agent.id),
-                                        "Edit",
-                                        IconName::Settings2,
-                                        busy,
-                                        palette,
-                                        cx.listener(move |this, _, window, cx| {
-                                            this.edit_custom_acp_agent(
-                                                agent_for_edit.clone(),
-                                                window,
-                                                cx,
-                                            );
-                                        }),
-                                    ))
-                                    .child(action_button(
-                                        format!("custom-acp-del-{}", agent.id),
-                                        if busy { "Removing…" } else { "Remove" },
-                                        IconName::Delete,
-                                        busy,
-                                        palette,
-                                        cx.listener(move |this, _, _, cx| {
-                                            this.remove_custom_acp_agent(agent_id.clone(), cx);
-                                        }),
-                                    )),
-                            ),
-                    )
-                    .child(meta_kv(
-                        "Executable",
-                        agent.executable.clone(),
-                        palette,
-                        mono,
-                    ))
-                    .when_some(args_text, |el, args| {
-                        el.child(meta_kv("Arguments", args, palette, mono))
-                    }),
-            );
-        }
+    let form_open = view.custom_acp_form_open;
+
+    let mut rows: Vec<_> = (agents.iter())
+        .map(|agent| render_agent(agent, busy, palette, mono, cx))
+        .collect();
+    if form_open {
+        rows.push(render_custom_acp_form(view, busy, palette, cx));
+    } else if rows.is_empty() {
+        rows.push(note_row("No custom ACP agents registered yet.", palette));
     }
 
-    if view.custom_acp_form_open {
-        if !agents.is_empty() {
-            card = card.child(divider(palette));
-        }
-        card = card.child(render_custom_acp_form(view, busy, palette, cx));
-    }
-
-    let add_btn = div().when(can_add && !view.custom_acp_form_open, |el| {
-        el.child(action_button(
+    let add = (can_add && !form_open).then(|| {
+        action_button(
             "custom-acp-open-form",
             "Add custom agent",
             IconName::Plus,
             busy,
             palette,
-            cx.listener(|this, _, window, cx| {
-                this.open_new_custom_acp_form(window, cx);
-            }),
-        ))
+            cx.listener(|this, _, window, cx| this.open_new_custom_acp_form(window, cx)),
+        )
     });
 
     section_with_right(
         format!("Custom agents ({}/{MAX_CUSTOM_ACP_AGENTS})", agents.len()),
         "Register custom local coding agents (ACP stdio executables).",
-        add_btn,
-        card,
+        buttons(add),
+        rows_card(rows, palette),
         palette,
     )
-    .into_any_element()
+}
+
+fn render_agent(
+    agent: &CustomAcpAgent,
+    busy: bool,
+    palette: SagePalette,
+    mono: &SharedString,
+    cx: &Context<SettingsView>,
+) -> Div {
+    let (edited, removed_id) = (agent.clone(), agent.id.clone());
+    let edit = action_button(
+        format!("custom-acp-edit-{}", agent.id),
+        "Edit",
+        IconName::Settings2,
+        busy,
+        palette,
+        cx.listener(move |this, _, window, cx| {
+            this.edit_custom_acp_agent(edited.clone(), window, cx);
+        }),
+    );
+    let remove = action_button(
+        format!("custom-acp-del-{}", agent.id),
+        if busy { "Removing…" } else { "Remove" },
+        IconName::Delete,
+        busy,
+        palette,
+        cx.listener(move |this, _, _, cx| {
+            this.remove_custom_acp_agent(removed_id.clone(), cx);
+        }),
+    );
+    let icon = tinted_icon(IconName::SquareTerminal, 16.0, palette.text_muted);
+    let title = h_flex()
+        .gap(px(10.0))
+        .min_w_0()
+        .child(icon)
+        .child(row_title(agent.name.clone(), palette).truncate());
+    let executable = agent.executable.clone();
+    let args = (!agent.args.is_empty()).then(|| agent.args.join(" "));
+    card_row()
+        .gap(px(8.0))
+        .child(split_row(title, buttons([edit, remove])).flex_nowrap())
+        .child(meta_kv("Executable", executable, palette, mono))
+        .children(args.map(|args| meta_kv("Arguments", args, palette, mono)))
 }
 
 fn render_custom_acp_form(
@@ -137,7 +106,7 @@ fn render_custom_acp_form(
     busy: bool,
     palette: SagePalette,
     cx: &mut Context<SettingsView>,
-) -> AnyElement {
+) -> Div {
     let bg = palette.well();
     let title = if view.editing_custom_acp_id.is_some() {
         "Edit Custom ACP Agent"
@@ -164,7 +133,6 @@ fn render_custom_acp_form(
             field(executable, palette).child(
                 h_flex()
                     .gap(px(6.0))
-                    .items_center()
                     .child(
                         input_well(Input::new(&view.custom_acp_exe_input), bg, palette)
                             .flex_1()
@@ -225,7 +193,6 @@ fn render_custom_acp_form(
                     }),
                 )),
         )
-        .into_any_element()
 }
 
 fn field(label: &'static str, palette: SagePalette) -> Div {

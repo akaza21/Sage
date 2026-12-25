@@ -1,7 +1,6 @@
 pub mod artifacts_mcp;
 mod attached_context;
 mod attached_context_artifact;
-mod attached_context_render;
 mod bindings;
 mod chat_queue;
 mod delegation;
@@ -25,7 +24,7 @@ pub use artifacts_mcp::{
 pub use attached_context::{
     AttachedContext, AttachedContextError, AttachedContexts, BrowserElementRefusal,
     BrowserPageContext, BrowserPageKind, DiffLineCommentContext, DiffLineCommentKind, DiffLineSide,
-    admit_browser_elements, effective_prompt,
+    admit_browser_elements,
 };
 pub use attached_context_artifact::{ArtifactAnnotationContext, ArtifactAnnotationKind};
 pub use chat_queue::{
@@ -63,9 +62,7 @@ pub use delegation::wire::{
     SPAWN_NEXT_GUIDANCE, SpawnArgs, SpawnResult, SubthreadDeliveryView, SubthreadIdentityView,
     SubthreadView, WaitArgs, WaitResult, allowed_child_access_modes, summary_to_view,
 };
-pub use delegation::{
-    AGENTS_MCP_BRIDGE_ARG, access_mode_wire, access_rank, clamp_access_mode, parse_access_mode,
-};
+pub use delegation::{AGENTS_MCP_BRIDGE_ARG, access_rank, clamp_access_mode};
 pub use error::{BrowserAttachmentError, BrowserTabQueryError};
 pub use ipc::{
     CodexAuthPhase, CodexAuthResponse, CodexAuthScope, CodexDiscoveryAccount,
@@ -90,10 +87,7 @@ pub use service::browser_permission::{
 };
 pub use service::file_rewind::FileRewindPreview;
 pub use service::project_roots::ProjectRoots;
-pub use service::registry::access::{
-    admitted_access_modes_for_binding, bound_access_modes, governs_session_modes, lists_mode,
-    offers_mode, resolve_turn_mode_for_binding, session_mode_for_binding, turn_mode_for_binding,
-};
+pub use service::registry::access::{bound_access_modes, governs_session_modes, lists_mode};
 pub use service::registry::{
     AdmittedBindingRecord, AuthProvider, BindingIdentity, BindingProjectRoot,
     BindingProjectRootError, BindingRecord, BindingRegistry, BoundBuild, LaunchEffortChoice,
@@ -125,7 +119,7 @@ pub use service::{
     ImportLister, ImportedHistory, LIVE_RUNTIME_LANES, ListedSessions, McpListenerGuard,
     NativeReadError, PermissionDecisionIntent, PermissionDecisionResponse, PreparedCodexAuth,
     PreparedCodexDiscovery, QueueError, ServiceHostConfig, SessionDispatchError,
-    UndoneRelaunchError, explicit_close_deadline,
+    explicit_close_deadline,
 };
 pub use transcript_quote::{QuoteKind, TranscriptQuoteContext};
 

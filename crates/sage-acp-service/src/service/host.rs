@@ -259,8 +259,8 @@ impl AcpService {
             return None;
         }
         let runner = self.delegation.runner()?;
-        let project_id = intent.command.project_id.as_str().to_owned();
-        let chat_id = intent.command.chat_id.as_str().to_owned();
+        let project_id = intent.command.owner.project_id.as_str().to_owned();
+        let chat_id = intent.command.owner.chat_id.as_str().to_owned();
         let (augmented, refs) = crate::delegation::wake::prepare_pending_subagent_updates(
             &self.database,
             Some(runner.as_ref()),

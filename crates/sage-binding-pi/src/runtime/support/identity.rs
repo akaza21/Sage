@@ -1,4 +1,6 @@
-use sage_acp_core::{AdapterEvent, AdapterIdentity, AdapterModel, AdapterRuntimeError};
+use sage_acp_core::{
+    AdapterEvent, AdapterIdentity, AdapterModel, AdapterRuntimeError, OrAdapterError,
+};
 use sage_acp_protocol::{
     contract::{RequiredText, SafeText},
     intent::{ExternalId, NormalizedPayload, ToolCategory, session_event::SessionScopedEvent},
@@ -47,10 +49,7 @@ impl PiRuntime {
     }
 
     pub(super) fn turn_identity(&self) -> Result<AdapterIdentity, AdapterRuntimeError> {
-        let turn = self
-            .active_turn
-            .as_ref()
-            .ok_or(AdapterRuntimeError::Operation)?;
+        let turn = self.active_turn.as_ref().or_operation()?;
         Ok(self.identity(
             turn.external_id.clone(),
             Some(turn.external_id.clone()),
@@ -65,10 +64,7 @@ impl PiRuntime {
         tool_state: Option<ToolState>,
         payload: NormalizedPayload,
     ) -> Result<AdapterEvent, AdapterRuntimeError> {
-        let turn = self
-            .active_turn
-            .as_ref()
-            .ok_or(AdapterRuntimeError::Operation)?;
+        let turn = self.active_turn.as_ref().or_operation()?;
         Ok(AdapterEvent::Item {
             id: self.identity(
                 id,
@@ -85,10 +81,10 @@ impl PiRuntime {
         &self,
         entries: Vec<sage_acp_protocol::intent::NormalizedPlanEntry>,
     ) -> Result<AdapterEvent, AdapterRuntimeError> {
-        let id = ExternalId::new("planItemId", crate::translator::plan::PI_PLAN_ITEM_ID)
-            .map_err(|_| AdapterRuntimeError::Frame)?;
-        let entries = sage_acp_protocol::contract::BoundedVec::new("planEntries", entries)
-            .map_err(|_| AdapterRuntimeError::Frame)?;
+        let id =
+            ExternalId::new("planItemId", crate::translator::plan::PI_PLAN_ITEM_ID).or_frame()?;
+        let entries =
+            sage_acp_protocol::contract::BoundedVec::new("planEntries", entries).or_frame()?;
         self.item(
             id,
             ItemLifecycle::Completed,
@@ -108,14 +104,12 @@ impl PiRuntime {
         &mut self,
         kind: &str,
     ) -> Result<ExternalId, AdapterRuntimeError> {
-        self.active_turn
-            .as_ref()
-            .ok_or(AdapterRuntimeError::Operation)?;
+        self.active_turn.as_ref().or_operation()?;
         self.next_item = self
             .next_item
             .checked_add(1)
             .filter(|value| *value <= i64::MAX as u64)
-            .ok_or(AdapterRuntimeError::Operation)?;
+            .or_operation()?;
         external(
             "piItemId",
             format!("pi-{kind}-{}-{}", self.runtime_epoch.get(), self.next_item),
@@ -130,10 +124,7 @@ impl PiRuntime {
             Some(value) => external("piItemId", value)?,
             None => self.next_local_item("text")?,
         };
-        let turn = self
-            .active_turn
-            .as_mut()
-            .ok_or(AdapterRuntimeError::Operation)?;
+        let turn = self.active_turn.as_mut().or_operation()?;
         let closed = if let Some(prev_id) = turn.text_id.take() {
             let snapshot = closed_snapshot(&mut turn.text_snapshot)?;
             Some((prev_id, snapshot))
@@ -149,11 +140,8 @@ impl PiRuntime {
         &mut self,
         delta: &str,
     ) -> Result<(ExternalId, String), AdapterRuntimeError> {
-        let turn = self
-            .active_turn
-            .as_mut()
-            .ok_or(AdapterRuntimeError::Operation)?;
-        let id = turn.text_id.clone().ok_or(AdapterRuntimeError::Operation)?;
+        let turn = self.active_turn.as_mut().or_operation()?;
+        let id = turn.text_id.clone().or_operation()?;
         let snapshot = append_snapshot(&mut turn.text_snapshot, delta).inspect_err(|_| {
             self.poisoned = true;
         })?;
@@ -164,11 +152,8 @@ impl PiRuntime {
         &mut self,
         value: Option<String>,
     ) -> Result<(ExternalId, String), AdapterRuntimeError> {
-        let turn = self
-            .active_turn
-            .as_mut()
-            .ok_or(AdapterRuntimeError::Operation)?;
-        let active = turn.text_id.clone().ok_or(AdapterRuntimeError::Operation)?;
+        let turn = self.active_turn.as_mut().or_operation()?;
+        let active = turn.text_id.clone().or_operation()?;
         if let Some(value) = value
             && external("piItemId", value)? != active
         {
@@ -186,26 +171,17 @@ impl PiRuntime {
         if self
             .active_turn
             .as_ref()
-            .ok_or(AdapterRuntimeError::Operation)?
+            .or_operation()?
             .thought_id
             .is_none()
         {
             let id = self.next_local_item("thought")?;
-            let turn = self
-                .active_turn
-                .as_mut()
-                .ok_or(AdapterRuntimeError::Operation)?;
+            let turn = self.active_turn.as_mut().or_operation()?;
             turn.thought_id = Some(id);
             turn.thought_snapshot = Some(ReplyStream::default());
         }
-        let turn = self
-            .active_turn
-            .as_mut()
-            .ok_or(AdapterRuntimeError::Operation)?;
-        let id = turn
-            .thought_id
-            .clone()
-            .ok_or(AdapterRuntimeError::Operation)?;
+        let turn = self.active_turn.as_mut().or_operation()?;
+        let id = turn.thought_id.clone().or_operation()?;
         let snapshot = append_snapshot(&mut turn.thought_snapshot, delta).inspect_err(|_| {
             self.poisoned = true;
         })?;
@@ -236,18 +212,18 @@ impl PiRuntime {
         let mut payload = self
             .active_turn
             .as_ref()
-            .ok_or(AdapterRuntimeError::Operation)?
+            .or_operation()?
             .tools
             .get(external_id)
             .cloned()
-            .ok_or(AdapterRuntimeError::Operation)?;
+            .or_operation()?;
         if let NormalizedPayload::ToolCall { output_summary, .. } = &mut payload {
             *output_summary = output
                 .map(|output| {
                     sage_acp_core::bounded_redacted_safe_text::<65_536>("toolOutput", &output)
                 })
                 .transpose()
-                .map_err(|_| AdapterRuntimeError::Frame)?;
+                .or_frame()?;
         }
         self.cache_tool(external_id.to_owned(), payload.clone(), terminal)?;
         Ok(payload)
@@ -272,7 +248,7 @@ pub(super) fn model_event(
         bytes = bytes
             .checked_add(id.len())
             .and_then(|value| value.checked_add(name.len()))
-            .ok_or(AdapterRuntimeError::BatchBytes)?;
+            .or_batch_bytes()?;
         if bytes > LIMITS.wire.models_or_config_bytes as usize
             || models[..index]
                 .iter()
@@ -282,9 +258,7 @@ pub(super) fn model_event(
         }
     }
     let mut output = Vec::new();
-    output
-        .try_reserve_exact(models.len())
-        .map_err(|_| AdapterRuntimeError::BatchBytes)?;
+    output.try_reserve_exact(models.len()).or_batch_bytes()?;
     for model in models {
         let id = model_key(&model)?;
         let is_default = current == Some(id.as_str());
@@ -294,8 +268,8 @@ pub(super) fn model_event(
             model.id.clone()
         };
         output.push(AdapterModel {
-            id: RequiredText::new("modelId", id).map_err(|_| AdapterRuntimeError::Frame)?,
-            name: RequiredText::new("modelName", name).map_err(|_| AdapterRuntimeError::Frame)?,
+            id: RequiredText::new("modelId", id).or_frame()?,
+            name: RequiredText::new("modelName", name).or_frame()?,
             is_default,
         });
     }
@@ -309,7 +283,7 @@ pub(super) fn external(
     field: &'static str,
     value: String,
 ) -> Result<ExternalId, AdapterRuntimeError> {
-    ExternalId::new(field, value).map_err(|_| AdapterRuntimeError::Frame)
+    ExternalId::new(field, value).or_frame()
 }
 
 pub(super) fn text_payload(value: impl Into<String>) -> NormalizedPayload {

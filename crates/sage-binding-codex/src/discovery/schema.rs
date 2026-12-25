@@ -1,7 +1,7 @@
 use serde_json::{Map, Value, json};
 
 pub(super) use sage_acp_core::NoResources;
-use sage_acp_core::{Frame, OutboundFrame};
+use sage_acp_core::{Frame, MessageFields, OutboundFrame};
 use sage_acp_protocol::contract::RequiredText;
 use sage_core::limits::LIMITS;
 
@@ -44,7 +44,7 @@ pub(super) fn response_result(
         serde_json::from_slice(frame.as_bytes()).map_err(|_| CodexDiscoveryError::Protocol)?;
     crate::incoming::validate_shape(&value).map_err(|_| CodexDiscoveryError::Protocol)?;
     let object = value.as_object().ok_or(CodexDiscoveryError::Protocol)?;
-    if let Some(error) = object.get("error").and_then(Value::as_object) {
+    if let Some(error) = object.object("error") {
         tracing::warn!(
             expected_response_id = expected,
             json_rpc_error_code = ?error.get("code"),
@@ -52,7 +52,7 @@ pub(super) fn response_result(
             "Codex rejected a discovery JSON-RPC request"
         );
     }
-    if object.get("id").and_then(Value::as_u64) != Some(expected)
+    if object.number("id") != Some(expected)
         || object.contains_key("error")
         || object.contains_key("method")
     {
@@ -67,8 +67,7 @@ pub(super) fn response_result(
         return Err(CodexDiscoveryError::Protocol);
     }
     object
-        .get("result")
-        .and_then(Value::as_object)
+        .object("result")
         .cloned()
         .ok_or(CodexDiscoveryError::Protocol)
 }
@@ -89,14 +88,14 @@ pub(crate) fn managed_chatgpt(account: &Map<String, Value>) -> bool {
 }
 
 fn account_type(account: &Map<String, Value>) -> Option<&str> {
-    account.get("type").and_then(Value::as_str)
+    account.text("type")
 }
 
 pub(super) fn parse_model(
     value: &Value,
 ) -> Result<Option<CodexModelSnapshot>, CodexDiscoveryError> {
     let model = value.as_object().ok_or(CodexDiscoveryError::ModelCatalog)?;
-    let flag = |key: &str| model.get(key).and_then(Value::as_bool).unwrap_or(false);
+    let flag = |key: &str| model.flag(key).unwrap_or(false);
     if flag("hidden") {
         return Ok(None);
     }
@@ -136,10 +135,7 @@ fn model_text<'a>(
     key: &str,
     maximum: usize,
 ) -> Result<&'a str, CodexDiscoveryError> {
-    let value = model
-        .get(key)
-        .and_then(Value::as_str)
-        .ok_or(CodexDiscoveryError::ModelCatalog)?;
+    let value = model.text(key).ok_or(CodexDiscoveryError::ModelCatalog)?;
     if value.is_empty() || value.len() > maximum || value.contains('\0') {
         Err(CodexDiscoveryError::ModelCatalog)
     } else {

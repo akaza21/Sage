@@ -527,12 +527,12 @@ fn clicks_and_drags_move_the_diagram_as_expected(cx: &mut TestAppContext) {
         .boxes
         .iter()
         .find(|part| part.kind == HitBoxKind::Node);
-    let node = node.unwrap();
+    let (node_left, node_top, node_w, node_h) = node.unwrap().rect;
     let (left, top, width, height) = index.viewbox;
     let node = fitted.origin
         + point(
-            fitted.size.width * ((node.x + node.w * 0.5 - left) / width),
-            fitted.size.height * ((node.y + node.h * 0.5 - top) / height),
+            fitted.size.width * ((node_left + node_w * 0.5 - left) / width),
+            fitted.size.height * ((node_top + node_h * 0.5 - top) / height),
         );
     vcx.simulate_mouse_move(node, None, Modifiers::none());
     vcx.update(|window, cx| window.draw(cx).clear(cx));

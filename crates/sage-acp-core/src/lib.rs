@@ -1,5 +1,6 @@
 mod access_policy;
 mod adapter;
+mod admission;
 pub(crate) mod artifact_types;
 mod artifacts;
 mod attached_files;
@@ -24,12 +25,17 @@ mod host_tools;
 mod intent_validation;
 mod later_permission;
 mod mcp;
+mod message_fields;
 mod native_launch;
 mod native_probe;
 mod node_engine;
+mod open_replies;
+mod or_adapter_error;
 mod package_manifest;
 mod payload;
 mod pending_change;
+mod permission_wording;
+mod probe_cache;
 mod process;
 mod projection_events;
 mod prompt;
@@ -77,11 +83,12 @@ pub use adapter::{
     compact_dense_value, json_bytes, response_id_for_discard, write_bounded_json_preview,
 };
 pub use artifact_types::{ArtifactKindDto, ArtifactVersionSummaryDto};
-pub use artifacts::mcp_tools::ArtifactMutationEvent;
+
+pub use admission::Admission;
 pub use artifacts::{
     ARTIFACT_MCP_FRAME_BYTES, ArtifactAnnotationDto, ArtifactRecordDto, ArtifactStreamEventV1,
-    ArtifactStreamTracker, ArtifactSummaryDto, ArtifactUpdatedEventV1, artifact_mcp_tools,
-    canonical_artifact_tool_name, is_artifact_tool,
+    ArtifactStreamTracker, ArtifactSummaryDto, artifact_mcp_tools, canonical_artifact_tool_name,
+    is_artifact_tool,
 };
 pub use attached_files::{
     AttachedFile, attached_file_part, split_attached_files, without_attached_content,
@@ -182,17 +189,24 @@ pub use mcp::{
     BrowserStdio, JsonRpcEnvelope, McpAdmission, McpChangedV1, McpChannel, McpDescriptorError,
     McpEnv, McpHeader, McpNoticeSink, McpServerDescriptor,
 };
+pub use message_fields::MessageFields;
 pub use native_launch::{
     MAX_ADDITIONAL_DIRS, agent_environment, contained_launch_spec, digest_identity,
     inherited_environment, set_variable,
 };
-pub use native_probe::{LineProbe, cache_entry, exchange_lines, profile_directory};
+pub use native_probe::{LineProbe, exchange_lines, profile_directory};
 pub use node_engine::{parse_node_version, satisfies};
+pub use open_replies::{OpenReplies, ShownReply};
+pub use or_adapter_error::OrAdapterError;
 pub use package_manifest::{
     PackageManifestError, declared_test_commands_for_project, read_bounded_package_manifest,
 };
-pub use payload::{PayloadMeasurement, PayloadWriter, hex, permission_payload_fits};
+pub use payload::{
+    PayloadMeasurement, PayloadWriter, digest_from_hex, hex, permission_payload_fits,
+};
 pub use pending_change::{push_pending_change, push_pending_patch};
+pub use permission_wording::{pending_file_action, text_under_label};
+pub use probe_cache::{ProbeCache, known_or_probe};
 pub use process::EntryPointKind;
 #[cfg(any(debug_assertions, feature = "diagnostics"))]
 pub use process::ProcessIdentityReceipt;
@@ -217,7 +231,7 @@ pub use process::{
 };
 #[cfg(any(test, feature = "test-support"))]
 pub use process::{launch_exiting_for_test, launch_fixture_for_test};
-pub use projection_events::{ChildProjectionChangedV1, ProjectionChangedV1};
+pub use projection_events::ProjectionChangedV1;
 pub use prompt::{
     Mention, Mentions, Prompt, PromptBlocksError, PromptContext, Resource, Resources,
     is_leading_slash_command, prompt_blocks, prompt_blocks_with_text,

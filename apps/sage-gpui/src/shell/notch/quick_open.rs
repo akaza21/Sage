@@ -106,7 +106,7 @@ impl QuickOpen {
             branches: BranchList::default(),
             files: Vec::new(),
             text_search: SearchControl::default(),
-            chats: ChatSearchState::new(),
+            chats: ChatSearchState::default(),
             rails: Rails::new(),
             task: None,
             enter_when_found: None,

@@ -7,7 +7,7 @@ use std::sync::Arc;
 
 use gpui::{
     AnyElement, App, Entity, FontWeight, IntoElement, ParentElement as _, RenderOnce, SharedString,
-    Styled as _, ViewElement, Window, div, px,
+    Styled as _, ViewElement, Window, px,
 };
 use gpui_component::button::{Button, ButtonVariants as _};
 use gpui_component::{ActiveTheme as _, IconName, Sizable as _, h_flex, v_flex};
@@ -18,8 +18,8 @@ use super::super::highlight::{
 };
 use crate::state::WorkbenchState;
 use crate::theme::SagePalette;
-use crate::ui::copy_and_toast;
 use crate::ui::ghost_icon_button;
+use crate::ui::{copy_and_toast, words};
 
 struct CachedCodeState {
     key: (u64, String, bool),
@@ -113,22 +113,14 @@ impl RenderOnce for CodeViewerView {
                     .items_center()
                     .min_w_0()
                     .child(
-                        div()
+                        words(10.5, p.accent_text, display_lang)
                             .px(px(6.0))
                             .py(px(1.0))
                             .rounded(px(4.0))
                             .bg(p.row_selected)
-                            .text_size(px(10.5))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(p.accent_text)
-                            .child(display_lang),
+                            .font_weight(FontWeight::SEMIBOLD),
                     )
-                    .child(
-                        div()
-                            .text_size(px(11.0))
-                            .text_color(p.text_muted)
-                            .child(line_badge),
-                    ),
+                    .child(words(11.0, p.text_muted, line_badge)),
             )
             .child(
                 h_flex()

@@ -938,9 +938,9 @@ fn a_cancel_for_another_session_run_or_turn_writes_nothing() {
     runtime().block_on(async {
         let (mut driver, _, _, _) = build_driver([], []);
         let mut foreign = cancel("one", "message-one");
-        foreign.session_id = SageAgentSessionId::parse("session-foreign").expect("foreign");
+        foreign.owner.session_id = SageAgentSessionId::parse("session-foreign").expect("foreign");
         let mut earlier_run = cancel("one", "message-one");
-        earlier_run.runtime_epoch = RuntimeEpoch::new(9).expect("epoch");
+        earlier_run.owner.runtime_epoch = RuntimeEpoch::new(9).expect("epoch");
         for (intent, error) in [
             (foreign, DriverError::IdentityMismatch),
             (earlier_run, DriverError::IdentityMismatch),
@@ -1111,11 +1111,8 @@ fn owner() -> RuntimeOwner {
 fn session_intent() -> SessionPumpIntent {
     SessionPumpIntent {
         binding_digest: [7; 32],
-        project_id: project(),
-        chat_id: chat(),
-        session_id: session(),
+        owner: owner(),
         external_session_id: ExternalId::new("session", "external-session").expect("session"),
-        runtime_epoch: RuntimeEpoch::new(7).expect("epoch"),
     }
 }
 
@@ -1129,10 +1126,7 @@ fn active_turn(id: &str, external: &str, message: &str) -> ActiveTurnIntent {
 
 fn cancel(turn_id: &str, message: &str) -> CancelIntent {
     CancelIntent {
-        project_id: project(),
-        chat_id: chat(),
-        session_id: session(),
-        runtime_epoch: RuntimeEpoch::new(7).expect("epoch"),
+        owner: owner(),
         turn_id: turn(turn_id),
         client_message_id: RequiredText::new("message", message).expect("message"),
     }

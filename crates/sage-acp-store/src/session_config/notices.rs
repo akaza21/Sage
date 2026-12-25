@@ -14,19 +14,12 @@ pub struct SessionConfigNotice {
     pub reason: NoticeReason,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
-#[serde(rename_all = "camelCase")]
-pub enum NoticeReason {
-    NotOffered,
-    Rejected,
-}
-
-impl NoticeReason {
-    fn as_str(self) -> &'static str {
-        match self {
-            Self::NotOffered => "notOffered",
-            Self::Rejected => "rejected",
-        }
+sage_core::text_enum! {
+    #[derive(serde::Serialize)]
+    #[serde(rename_all = "camelCase")]
+    pub enum NoticeReason {
+        NotOffered => "notOffered",
+        Rejected => "rejected",
     }
 }
 
@@ -82,14 +75,7 @@ pub fn load(
             "SELECT config_id,saved,current,reason FROM acp_session_config_notices
              WHERE session_id=?1",
             [session.as_str()],
-            |row| {
-                Ok((
-                    row.get::<_, String>(0)?,
-                    row.get::<_, String>(1)?,
-                    row.get::<_, String>(2)?,
-                    row.get::<_, String>(3)?,
-                ))
-            },
+            |row| <(String, String, String, String)>::try_from(row),
         )
         .optional()
         .db()?;
@@ -98,11 +84,7 @@ pub fn load(
             config_id: ConfigId::new("configId", config_id).ok()?,
             saved: ConfigId::new("saved", saved).ok()?,
             current: ConfigId::new("current", current).ok()?,
-            reason: match reason.as_str() {
-                "notOffered" => NoticeReason::NotOffered,
-                "rejected" => NoticeReason::Rejected,
-                _ => return None,
-            },
+            reason: NoticeReason::parse(&reason)?,
         })
     }))
 }

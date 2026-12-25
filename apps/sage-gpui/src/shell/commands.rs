@@ -1,14 +1,15 @@
 use std::any::Any;
 
 use gpui::{Action, Context, FocusHandle, Window};
-use sage_domain::chat::WorkbenchWindowMode::Editor;
+use sage_domain::chat::WorkbenchWindowMode::{Agent, Editor, Surface};
+use sage_workbench_store::UiTheme;
 
 use super::WorkbenchView;
 use super::command_list::{Command, all_commands, is_text_action};
 use super::keybindings::*;
 use crate::agent::GoToMessage;
 use crate::editor::{EditorCommand, RunSideCommand, SwitchBranch};
-use crate::state::{ActiveOverlay, SideCommand, WorkbenchState, prompt_open_project_folder};
+use crate::state::{ActiveOverlay, SideCommand, WorkbenchState};
 
 pub(super) struct CommandPlaces {
     pub(super) field_in_use: Option<FocusHandle>,
@@ -65,6 +66,75 @@ pub(crate) fn side_commands() -> impl Iterator<Item = (SideCommand, &'static str
     all_commands().filter_map(|command| Some((side_of(command)?, command.label)))
 }
 
+type StateChange = fn(&mut WorkbenchState, &mut Context<WorkbenchState>);
+
+pub(super) const STATE_COMMANDS: [(&dyn Action, StateChange); 23] = [
+    (&SwitchToSurface, |s, cx| s.set_window_mode(Surface, cx)),
+    (&SwitchToAgentMode, |s, cx| s.set_window_mode(Agent, cx)),
+    (&SwitchToEditorMode, |s, cx| s.set_window_mode(Editor, cx)),
+    (&ToggleWindowMode, |s, cx| {
+        let next = if s.window_mode == Agent {
+            Editor
+        } else {
+            Agent
+        };
+        s.set_window_mode(next, cx);
+    }),
+    (&ToggleSidebar, WorkbenchState::toggle_sidebar),
+    (&ToggleRightPane, WorkbenchState::toggle_right_side),
+    (&ToggleOverview, WorkbenchState::toggle_overview),
+    (&ToggleTerminal, WorkbenchState::toggle_terminal),
+    (&NewChat, WorkbenchState::create_new_chat),
+    (&FindInChat, |s, cx| {
+        if s.window_mode == Agent || s.shows_editor_chat() {
+            s.chat_find_open = !s.chat_find_open;
+            cx.notify();
+        } else {
+            cx.propagate();
+        }
+    }),
+    (&OpenQuickOpen, |s, cx| {
+        s.show_overlay(ActiveOverlay::QuickOpen, cx)
+    }),
+    (&OpenCommandPalette, |s, cx| {
+        s.show_overlay(ActiveOverlay::CommandPalette, cx)
+    }),
+    (&OpenChatSearch, |s, cx| {
+        s.show_overlay(ActiveOverlay::ChatSearch, cx)
+    }),
+    (&SearchAllText, |s, cx| {
+        s.show_overlay(ActiveOverlay::QuickSearch, cx)
+    }),
+    (&ShowQuickAccess, |s, cx| {
+        s.show_overlay(ActiveOverlay::QuickAccess, cx)
+    }),
+    (&CloneRepository, |s, cx| {
+        s.show_overlay(ActiveOverlay::CloneRepository, cx)
+    }),
+    (&RediscoverHarnesses, |s, cx| {
+        s.start_harness_refresh_with_toast("Refreshing harnesses…", cx);
+    }),
+    (&ShowMessages, |s, cx| s.show_messages(true, cx)),
+    (&OpenSettings, WorkbenchState::open_settings),
+    (&ShowWelcome, WorkbenchState::open_welcome),
+    (&NavigateBack, WorkbenchState::navigate_back),
+    (&NavigateForward, WorkbenchState::navigate_forward),
+    (&SwitchBranch, WorkbenchState::pick_branch_in_front),
+];
+
+pub(super) fn toggle_theme(
+    state: &mut WorkbenchState,
+    _: &ToggleTheme,
+    window: &mut Window,
+    cx: &mut Context<WorkbenchState>,
+) {
+    let next = match state.theme {
+        UiTheme::Light => UiTheme::Dark,
+        UiTheme::Dark | UiTheme::System => UiTheme::Light,
+    };
+    state.set_theme_and_preset(next, state.dark_preset, Some(window), cx);
+}
+
 impl WorkbenchView {
     pub(super) fn on_go_to_message(
         &mut self,
@@ -76,27 +146,6 @@ impl WorkbenchView {
             Some(chat) => chat.update(cx, |chat, cx| chat.go_to(*to, cx)),
             None => cx.propagate(),
         }
-    }
-
-    pub(super) fn on_switch_branch(
-        &mut self,
-        _: &SwitchBranch,
-        _: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        self.state
-            .update(cx, |state, cx| state.pick_branch_in_front(cx));
-    }
-
-    pub(super) fn on_rediscover_harnesses(
-        &mut self,
-        _: &RediscoverHarnesses,
-        _: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        self.state.update(cx, |state, cx| {
-            state.start_harness_refresh_with_toast("Refreshing harnesses…", cx);
-        });
     }
 
     pub(super) fn on_search_in_files(
@@ -124,16 +173,6 @@ impl WorkbenchView {
         }
     }
 
-    pub(super) fn on_show_messages(
-        &mut self,
-        _: &ShowMessages,
-        _: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        self.state
-            .update(cx, |state, cx| state.show_messages(true, cx));
-    }
-
     pub(super) fn on_toggle_dictation(
         &mut self,
         _: &ToggleDictation,
@@ -159,68 +198,5 @@ impl WorkbenchView {
     ) {
         self.notch
             .update(cx, |notch, cx| notch.toggle_inbox(window, cx));
-    }
-
-    pub(super) fn on_open_project_folder(
-        &mut self,
-        _: &OpenProjectFolder,
-        _: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        prompt_open_project_folder(self.state.clone(), cx);
-    }
-
-    pub(super) fn on_open_settings(
-        &mut self,
-        _: &OpenSettings,
-        _: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        self.state.update(cx, |state, cx| state.open_settings(cx));
-    }
-
-    pub(super) fn on_show_welcome(
-        &mut self,
-        _: &ShowWelcome,
-        _: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        self.state.update(cx, |state, cx| state.open_welcome(cx));
-    }
-
-    pub(super) fn on_toggle_theme(
-        &mut self,
-        _: &ToggleTheme,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        super::titlebar::toggle_theme(&self.state, window, cx);
-    }
-
-    pub(super) fn on_clone_repository(
-        &mut self,
-        _: &CloneRepository,
-        _: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        self.open_overlay(ActiveOverlay::CloneRepository, cx);
-    }
-
-    pub(super) fn on_search_all_text(
-        &mut self,
-        _: &SearchAllText,
-        _: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        self.open_overlay(ActiveOverlay::QuickSearch, cx);
-    }
-
-    pub(super) fn on_show_quick_access(
-        &mut self,
-        _: &ShowQuickAccess,
-        _: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        self.open_overlay(ActiveOverlay::QuickAccess, cx);
     }
 }

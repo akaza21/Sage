@@ -6,7 +6,7 @@ use gpui::{
     AnyElement, Entity, InteractiveElement as _, IntoElement as _, ParentElement as _, Role,
     SharedString, StatefulInteractiveElement as _, Styled as _, px, transparent_black,
 };
-use gpui_component::{Icon, IconName, StyledExt as _, h_flex, v_flex};
+use gpui_component::{StyledExt as _, h_flex, v_flex};
 use sage_acp_store::{ItemContent, ItemProjection, SubagentPresentationOrigin, ToolPresentation};
 use sage_ui_model::{SubagentOrigin, SubagentUiState, TranscriptSubagent, transcript_subagents};
 
@@ -16,7 +16,7 @@ use super::format::{format_work_duration, turn_work_bounds};
 use super::subagent_row::{SubagentRowProps, is_follow_up, render_subagent_row};
 use super::turn_items::TurnRenderCtx;
 use crate::theme::SagePalette;
-use crate::ui::KeyboardStop as _;
+use crate::ui::{KeyboardStop as _, fold_icon};
 
 pub(super) fn is_grouped_subagent_item(item: &ItemProjection) -> bool {
     match &item.content {
@@ -132,11 +132,6 @@ pub(super) fn render_turn_subagents(
     } else {
         format!("· {done} of {} done", rows.len())
     };
-    let chevron = if open {
-        IconName::ChevronDown
-    } else {
-        IconName::ChevronRight
-    };
     let selector = format!("subagents-{slot_tag}-{turn_id}");
     let (hover, focus, toggle_pane) = (palette.row_hover, palette.accent, pane.clone());
     let header = h_flex()
@@ -165,7 +160,7 @@ pub(super) fn render_turn_subagents(
             });
         })
         .child(
-            Icon::new(chevron)
+            fold_icon(open)
                 .size(px(12.0))
                 .text_color(palette.text_muted),
         )

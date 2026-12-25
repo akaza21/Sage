@@ -1,7 +1,8 @@
 use rusqlite::{Connection, params};
+use sage_acp_protocol::scheduler::RuntimeOwner;
 use sage_db::database::Database;
 
-use super::StoreError;
+use super::{StoreError, facts::owner_params, owner::Owner};
 
 pub type ActiveWorkspaceCapture = (Vec<PendingWorkspaceCaptureRow>, Option<TurnEditScopeInputs>);
 
@@ -76,7 +77,7 @@ fn edit_scope_inputs_in(
     )?;
     let tool_rows = statement
         .query_map(params![project_id, chat_id, session_id, turn_id], |row| {
-            Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?))
+            row.try_into()
         })?
         .collect::<Result<Vec<_>, _>>()?;
     Ok(TurnEditScopeInputs {
@@ -87,16 +88,19 @@ fn edit_scope_inputs_in(
 
 pub fn pending_workspace_captures_for_active_turn(
     database: &Database,
-    project: &str,
-    chat: &str,
-    session: &str,
-    epoch: u64,
+    owner: &RuntimeOwner,
     turn: Option<&str>,
 ) -> Result<Option<ActiveWorkspaceCapture>, StoreError> {
+    let Owner {
+        project,
+        chat,
+        session,
+        ..
+    } = owner.into();
     let connection = database.connection();
     let active: bool = connection.query_row(
         "SELECT EXISTS(SELECT 1 FROM turns WHERE project_id=?1 AND chat_id=?2 AND session_id=?3 AND runtime_epoch=?4 AND (?5 IS NULL OR id=?5) AND terminal_at IS NULL)",
-        params![project, chat, session, epoch as i64, turn],
+        owner_params![owner, turn],
         |row| row.get(0),
     )?;
     if !active {
@@ -160,15 +164,15 @@ pub fn save_terminal_workspace_json(
 
 pub fn discard_terminal_workspace_staging_scopes<'a>(
     database: &Database,
-    scopes: impl IntoIterator<Item = (&'a str, &'a str, &'a str, u64, Option<&'a str>)>,
+    scopes: impl IntoIterator<Item = (&'a RuntimeOwner, Option<&'a str>)>,
 ) {
     let Ok(connection) = database.write_connection() else {
         return;
     };
-    for (project, chat, session, epoch, turn) in scopes {
+    for (owner, turn) in scopes {
         let _ = connection.execute(
             "UPDATE acp_turn_workspace_changes SET terminal_json=NULL WHERE session_id=?3 AND result_json IS NULL AND terminal_json IS NOT NULL AND EXISTS(SELECT 1 FROM turns t WHERE t.session_id=acp_turn_workspace_changes.session_id AND t.client_intent_id=acp_turn_workspace_changes.client_intent_id AND t.project_id=?1 AND t.chat_id=?2 AND t.runtime_epoch=?4 AND (?5 IS NULL OR t.id=?5) AND t.terminal_at IS NULL)",
-            params![project, chat, session, epoch as i64, turn],
+            owner_params![owner, turn],
         );
     }
 }

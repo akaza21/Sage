@@ -213,17 +213,7 @@ fn thread_members<'a>(
                 json!(thread_ids).to_string(),
                 MAX_THREAD_CHATS
             ],
-            |row| {
-                Ok((
-                    row.get(0)?,
-                    row.get(1)?,
-                    row.get(2)?,
-                    row.get(3)?,
-                    row.get(4)?,
-                    row.get(5)?,
-                    row.get(6)?,
-                ))
-            },
+            |row| row.try_into(),
         )?
         .collect::<Result<Vec<MemberRow>, _>>()?;
     Ok(members.into_iter().map(
@@ -319,7 +309,7 @@ fn load_outcome(
                 welcome_turn,
                 MAX_CHAT_TURNS
             ],
-            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+            |row| row.try_into(),
         )?
         .collect::<Result<Vec<(String, String, bool)>, _>>()?;
     let mut results = connection.prepare_cached(&turn_items_sql(RESULT_ITEMS))?;

@@ -1,7 +1,7 @@
 use super::super::PiRuntime;
 use super::identity::model_key;
 use crate::Operation;
-use sage_acp_core::{AdapterEgress, AdapterRuntimeError, HarnessAdapter};
+use sage_acp_core::{AdapterEgress, AdapterRuntimeError, HarnessAdapter, OrAdapterError};
 use sage_acp_protocol::session_config::{ConfigIntent, ConfigMutation, ConfigValue};
 
 const MODEL: &str = "pi.model";
@@ -57,16 +57,16 @@ impl PiRuntime {
             return Err(AdapterRuntimeError::UnsupportedCommand);
         };
         self.model_session_config()
-            .ok_or(AdapterRuntimeError::Operation)?
+            .or_operation()?
             .validate_value(config_id.as_str(), value)
-            .map_err(|_| AdapterRuntimeError::Operation)?;
+            .or_operation()?;
         match (config_id.as_str(), value) {
             (MODEL, ConfigValue::Select { value }) => {
                 let model = self
                     .available_models
                     .iter()
                     .find(|model| model_key(model).ok().as_deref() == Some(value.as_str()))
-                    .ok_or(AdapterRuntimeError::Operation)?;
+                    .or_operation()?;
                 let asked = (model.provider.clone(), model.id.clone());
                 let egress = self.begin_one(
                     Operation::SetModel {

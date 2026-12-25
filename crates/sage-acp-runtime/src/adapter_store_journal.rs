@@ -107,11 +107,8 @@ impl AdapterBatchJournal for SqliteAdapterBatchJournal {
             .enqueue_one(
                 JournalLane::Control,
                 StoreMutation::RequestState(RequestStateCommand {
-                    project_id: intent.project_id.clone(),
-                    chat_id: intent.chat_id.clone(),
-                    session_id: intent.session_id.clone(),
+                    owner: intent.owner.clone(),
                     turn_id: intent.turn_id.clone(),
-                    runtime_epoch: intent.runtime_epoch,
                     request_id: intent.request_id.clone(),
                     state,
                     kept_answers: None,
@@ -289,9 +286,9 @@ fn store_error_variant(error: &StoreError) -> &'static str {
     match error {
         StoreError::Database(_) => "database",
         StoreError::Capacity { .. } => "capacity",
-        StoreError::Conflict { .. } => "conflict",
-        StoreError::InvalidTransition { .. } => "invalidTransition",
-        StoreError::TerminalConflict { .. } => "terminalConflict",
+        StoreError::Conflict(_) => "conflict",
+        StoreError::InvalidTransition(_) => "invalidTransition",
+        StoreError::TerminalConflict(_) => "terminalConflict",
         StoreError::Corrupt(_) => "corrupt",
         StoreError::PayloadTooLarge => "payloadTooLarge",
         StoreError::BatchShape => "batchShape",
@@ -316,13 +313,13 @@ fn map_journal(error: JournalError) -> PumpJournalError {
             PumpJournalError::Rejected(JournalRejectReason::CounterExhausted)
         }
         JournalError::Deadline => PumpJournalError::Rejected(JournalRejectReason::Deadline),
-        JournalError::Store(StoreError::Conflict { .. }) => {
+        JournalError::Store(StoreError::Conflict(_)) => {
             PumpJournalError::Rejected(JournalRejectReason::Conflict)
         }
-        JournalError::Store(StoreError::InvalidTransition { .. }) => {
+        JournalError::Store(StoreError::InvalidTransition(_)) => {
             PumpJournalError::Rejected(JournalRejectReason::InvalidTransition)
         }
-        JournalError::Store(StoreError::TerminalConflict { .. }) => {
+        JournalError::Store(StoreError::TerminalConflict(_)) => {
             PumpJournalError::Rejected(JournalRejectReason::TerminalConflict)
         }
         JournalError::Store(StoreError::Corrupt(_)) => {

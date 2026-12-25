@@ -160,7 +160,7 @@ impl AgentsOrchestrationPort for ServiceAgentsPort {
                 harness_id: snap.session_binding_id,
                 brand: caller_brand,
                 model_id: snap.session_model_id,
-                access_mode: super::access_mode_wire(access_mode).to_owned(),
+                access_mode: access_mode.as_str().to_owned(),
             },
             limits: DelegationLimitsView {
                 max_depth: MAX_DELEGATION_DEPTH,
@@ -225,26 +225,19 @@ impl AgentsOrchestrationPort for ServiceAgentsPort {
 
     fn read_subthread(&self, args: ReadArgs) -> Result<ReadResult, DelegationError> {
         self.ensure_caller_active()?;
-        let (inc_answer, inc_events, inc_files, inc_artifacts) = match args.include.as_deref() {
-            None => (true, true, true, true),
-            Some(items) => {
-                let mut flags = (false, false, false, false);
-                for item in items {
-                    match item.as_str() {
-                        "answer" => flags.0 = true,
-                        "events" => flags.1 = true,
-                        "files" => flags.2 = true,
-                        "artifacts" => flags.3 = true,
-                        other => {
-                            return Err(DelegationError::invalid_arguments(format!(
-                                "Invalid include value '{other}'"
-                            )));
-                        }
-                    }
-                }
-                flags
-            }
-        };
+        const INCLUDABLE: [&str; 4] = ["answer", "events", "files", "artifacts"];
+        let wanted = args.include.as_deref();
+        if let Some(other) = wanted
+            .into_iter()
+            .flatten()
+            .find(|item| !INCLUDABLE.contains(&item.as_str()))
+        {
+            return Err(DelegationError::invalid_arguments(format!(
+                "Invalid include value '{other}'"
+            )));
+        }
+        let includes =
+            |part: &str| wanted.is_none_or(|items| items.iter().any(|item| item == part));
         let read = read_delegated_subthread_paged(
             &self.database,
             ReadSubthreadQuery {
@@ -253,15 +246,14 @@ impl AgentsOrchestrationPort for ServiceAgentsPort {
                 child_chat_id: &args.subthread_id,
                 cursor: args.cursor.as_deref(),
                 max_bytes: args.max_bytes.unwrap_or(DEFAULT_READ_MAX_BYTES),
-                include_answer: inc_answer,
-                include_events: inc_events,
-                include_files: inc_files,
-                include_artifacts: inc_artifacts,
-                artifacts: Vec::new(),
+                include_answer: includes("answer"),
+                include_events: includes("events"),
+                include_files: includes("files"),
             },
         )
         .map_err(map_store_error)?;
         let harnesses = self.harnesses();
+        let acknowledged_generation = read.summary.acked_generation;
         Ok(ReadResult {
             subthread: self.view_for(read.summary, &harnesses),
             answer: read.answer,
@@ -269,10 +261,10 @@ impl AgentsOrchestrationPort for ServiceAgentsPort {
             next_cursor: read.next_cursor,
             has_more: read.has_more,
             changed_files: read.changed_files,
-            artifacts: read.artifacts,
+            artifacts: Vec::new(),
             provenance: "peerAgentOutput".into(),
             receipt: ReadReceiptView {
-                acknowledged_generation: read.acknowledged_generation,
+                acknowledged_generation,
             },
         })
     }

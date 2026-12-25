@@ -1,19 +1,20 @@
 use rusqlite::{OptionalExtension, params};
 
 use sage_acp_protocol::{
-    contract::{RequiredText, RuntimeEpoch, SageAgentSessionId, SageChatId, SageProjectId},
+    contract::{RequiredText, RuntimeEpoch, SageAgentSessionId},
     intent::{CapabilitySnapshotV1, ExternalId},
     lifecycle::{Residency, SessionState},
+    scheduler::RuntimeOwner,
 };
 use sage_core::limits::LIMITS;
 
 use super::{
     StoreError,
     chat_change::{ChatChange, SessionMutation},
-    facts::{commit, entity_revision_from_i64},
+    facts::{commit, entity_revision_from_i64, owner_params},
     session_head::PENDING_CAPABILITIES_JSON,
     sessions::valid_digest,
-    state::{parse_session_state, session_state_text},
+    state::StoredName,
     store_error::ensure_one,
 };
 
@@ -22,10 +23,7 @@ pub(crate) use abort::{AbortActivationCommand, abort_activation};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CompleteActivationCommand {
-    pub project_id: SageProjectId,
-    pub chat_id: SageChatId,
-    pub session_id: SageAgentSessionId,
-    pub runtime_epoch: RuntimeEpoch,
+    pub owner: RuntimeOwner,
     pub binding_digest: String,
     pub artifact_digest: String,
     pub external_session_id: ExternalId,
@@ -35,10 +33,7 @@ pub struct CompleteActivationCommand {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FailActivationCommand {
-    pub project_id: SageProjectId,
-    pub chat_id: SageChatId,
-    pub session_id: SageAgentSessionId,
-    pub runtime_epoch: RuntimeEpoch,
+    pub owner: RuntimeOwner,
     pub binding_digest: String,
     pub artifact_digest: String,
     pub terminal: SessionState,
@@ -68,7 +63,7 @@ impl ActivationRow {
         SessionMutation::duplicate(
             session,
             Some(epoch),
-            parse_session_state(&self.session_state)?,
+            SessionState::stored(&self.session_state)?,
             self.session_revision,
             self.projection_revision,
         )
@@ -84,50 +79,31 @@ pub fn complete_activation(
 ) -> Result<SessionMutation, StoreError> {
     validate_completion(&command)?;
     let transaction = connection.transaction()?;
-    let row = activation_row(
-        &transaction,
-        &command.project_id,
-        &command.chat_id,
-        &command.session_id,
-        command.runtime_epoch,
-    )?;
+    let row = activation_row(&transaction, &command.owner)?;
     verify_digests(&row, &command.binding_digest, &command.artifact_digest)?;
     if row.epoch_state == "running" && matches!(row.session_state.as_str(), "ready" | "active") {
         if row.external_session_id.as_deref() == Some(command.external_session_id.as_str())
             && row.capabilities_json == command.capabilities_json
         {
-            return row.duplicate(command.session_id, command.runtime_epoch);
+            return row.duplicate(command.owner.session_id, command.owner.runtime_epoch);
         }
-        return Err(StoreError::Conflict {
-            resource: "activationResult",
-        });
+        return Err(StoreError::Conflict("activationResult"));
     }
     if row.epoch_state != "starting"
         || !matches!(row.session_state.as_str(), "starting" | "recovering")
     {
-        return Err(StoreError::InvalidTransition {
-            resource: "activationResult",
-        });
+        return Err(StoreError::InvalidTransition("activationResult"));
     }
     if row.session_state == "starting" {
         if row.external_session_id.is_some() || row.capabilities_json != PENDING_CAPABILITIES_JSON {
-            return Err(StoreError::Conflict {
-                resource: "activationFill",
-            });
+            return Err(StoreError::Conflict("activationFill"));
         }
     } else if row.external_session_id.as_deref() != Some(command.external_session_id.as_str()) {
-        return Err(StoreError::Conflict {
-            resource: "activationResume",
-        });
+        return Err(StoreError::Conflict("activationResume"));
     }
-    let change = ChatChange::begin(
-        &transaction,
-        &command.project_id,
-        &command.chat_id,
-        command.now_millis,
-    )?;
-    let session = &command.session_id;
-    let epoch = command.runtime_epoch;
+    let change = ChatChange::begin_for(&transaction, &command.owner, command.now_millis)?;
+    let session = &command.owner.session_id;
+    let epoch = command.owner.runtime_epoch;
     ensure_one(
         transaction.execute(
             "UPDATE session_runtime_epochs SET state='running'
@@ -173,42 +149,26 @@ pub(crate) fn fail_activation(
     ) || !valid_digest(&command.binding_digest)
         || !valid_digest(&command.artifact_digest)
     {
-        return Err(StoreError::InvalidTransition {
-            resource: "activationFailure",
-        });
+        return Err(StoreError::InvalidTransition("activationFailure"));
     }
     let transaction = connection.transaction()?;
-    let row = activation_row(
-        &transaction,
-        &command.project_id,
-        &command.chat_id,
-        &command.session_id,
-        command.runtime_epoch,
-    )?;
+    let row = activation_row(&transaction, &command.owner)?;
     verify_digests(&row, &command.binding_digest, &command.artifact_digest)?;
-    if row.epoch_state == "failed" && parse_session_state(&row.session_state)? == command.terminal {
+    if row.epoch_state == "failed" && SessionState::stored(&row.session_state)? == command.terminal
+    {
         if row.exit_kind.as_deref() == Some(command.exit_kind.as_str()) {
-            return row.duplicate(command.session_id, command.runtime_epoch);
+            return row.duplicate(command.owner.session_id, command.owner.runtime_epoch);
         }
-        return Err(StoreError::TerminalConflict {
-            resource: "activationFailure",
-        });
+        return Err(StoreError::TerminalConflict("activationFailure"));
     }
     if row.epoch_state != "starting"
         || !matches!(row.session_state.as_str(), "starting" | "recovering")
     {
-        return Err(StoreError::InvalidTransition {
-            resource: "activationFailure",
-        });
+        return Err(StoreError::InvalidTransition("activationFailure"));
     }
-    let change = ChatChange::begin(
-        &transaction,
-        &command.project_id,
-        &command.chat_id,
-        command.now_millis,
-    )?;
-    let session = &command.session_id;
-    let epoch = command.runtime_epoch;
+    let change = ChatChange::begin_for(&transaction, &command.owner, command.now_millis)?;
+    let session = &command.owner.session_id;
+    let epoch = command.owner.runtime_epoch;
     change.end_epoch(session, epoch, "failed", command.exit_kind.as_str())?;
     change.remove_head(session)?;
     let payload = serde_json::json!({"runtimeEpoch": epoch.get()});
@@ -242,10 +202,7 @@ fn validate_completion(command: &CompleteActivationCommand) -> Result<(), StoreE
 }
 fn activation_row(
     connection: &rusqlite::Connection,
-    project: &SageProjectId,
-    chat: &SageChatId,
-    session: &SageAgentSessionId,
-    epoch: RuntimeEpoch,
+    owner: &RuntimeOwner,
 ) -> Result<ActivationRow, StoreError> {
     connection
         .query_row(
@@ -255,12 +212,7 @@ fn activation_row(
                      WHERE latest.session_id=s.id)
              FROM agent_sessions s JOIN session_runtime_epochs e ON e.session_id=s.id
              WHERE s.project_id=?1 AND s.chat_id=?2 AND s.id=?3 AND e.runtime_epoch=?4",
-            params![
-                project.as_str(),
-                chat.as_str(),
-                session.as_str(),
-                epoch.get() as i64
-            ],
+            owner_params![owner],
             |row| {
                 Ok(ActivationRow {
                     session_state: row.get(0)?,
@@ -277,15 +229,11 @@ fn activation_row(
             },
         )
         .optional()?
-        .ok_or(StoreError::Conflict {
-            resource: "activationOwner",
-        })
+        .ok_or(StoreError::Conflict("activationOwner"))
 }
 fn verify_digests(row: &ActivationRow, binding: &str, artifact: &str) -> Result<(), StoreError> {
     if row.binding_digest != binding || row.artifact_digest.as_deref() != Some(artifact) {
-        return Err(StoreError::Conflict {
-            resource: "activationDigest",
-        });
+        return Err(StoreError::Conflict("activationDigest"));
     }
     Ok(())
 }

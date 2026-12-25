@@ -7,7 +7,7 @@ use gpui::{
     uniform_list,
 };
 use gpui_component::scroll::ScrollableElement as _;
-use gpui_component::{IconName, h_flex, v_flex};
+use gpui_component::{h_flex, v_flex};
 use gpui_kit_assets::IconName as AssetIcon;
 
 use sage_domain::resource::ResourceRef;
@@ -24,12 +24,14 @@ use super::rail_explorer::{
     CopyFile, CopyFilePath, CutFile, DeleteEntry, ExplorerState, OpenToTheSide, PasteFile,
     RenameFile, RevealFile,
 };
-use super::rail_git_graph::ROW_HEIGHT;
-use super::rail_rows::{notice_text, pane_header, render_no_folder_empty_state, side_bar_title};
+use super::rail_explorer_move::top_folder;
+use super::rail_rows::{
+    ROW_HEIGHT, notice_text, pane_header, render_no_folder_empty_state, side_bar_title,
+};
 use crate::file_actions::{
     FileMenu, MenuTarget, copy_full_path, hand_to_system, reveal_path_in_folder,
 };
-use crate::ui::panel_icon_button;
+use crate::ui::{panel_icon_button, words};
 
 pub(super) enum ExplorerRow {
     Folder(String),
@@ -47,14 +49,11 @@ impl ExplorerRow {
 }
 
 fn line_of_text(text: String, palette: SagePalette) -> Div {
-    div()
+    words(10.5, palette.text_muted, text)
         .h(px(ROW_HEIGHT))
         .line_height(px(ROW_HEIGHT))
         .px_2p5()
-        .text_size(px(10.5))
-        .text_color(palette.text_muted)
         .truncate()
-        .child(text)
 }
 
 impl EditorRail {
@@ -101,59 +100,55 @@ impl ExplorerState {
             .as_ref()
             .filter(|_| has_user_project)
             .map_or_else(|| "No Folder Opened".to_owned(), |p| p.name.clone());
-        let files_header = h_flex()
-            .pr_1()
-            .child(
-                pane_header("rail-pane-files", folder_name, self.files_open, palette)
-                    .flex_1()
-                    .min_w_0()
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.explorer.files_open = !this.explorer.files_open;
-                        cx.notify();
-                    })),
-            )
-            .child(
-                h_flex()
-                    .gap_0p5()
-                    .when(has_user_project, |bar| {
-                        bar.child(
-                            panel_icon_button("exp-new-file", AssetIcon::FilePlus, "New File")
-                                .on_click(cx.listener(|this, _, _, cx| {
-                                    this.explorer.start_new_file(&this.state, cx);
-                                })),
-                        )
-                        .child(
-                            panel_icon_button(
+        let files_header =
+            h_flex()
+                .pr_1()
+                .child(
+                    pane_header("rail-pane-files", folder_name, self.files_open, palette)
+                        .flex_1()
+                        .min_w_0()
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.explorer.files_open = !this.explorer.files_open;
+                            cx.notify();
+                        })),
+                )
+                .child(
+                    h_flex()
+                        .gap_0p5()
+                        .when(has_user_project, |bar| {
+                            let new_file =
+                                panel_icon_button("exp-new-file", AssetIcon::FilePlus, "New File");
+                            let new_folder = panel_icon_button(
                                 "exp-new-folder",
                                 AssetIcon::FolderPlus,
                                 "New Folder",
-                            )
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.explorer.start_new_folder(&this.state, cx);
-                            })),
-                        )
-                        .child(
-                            panel_icon_button(
+                            );
+                            let collapse = panel_icon_button(
                                 "exp-collapse-all",
                                 AssetIcon::ChevronsDownUp,
                                 "Collapse All Folders",
+                            );
+                            bar.child(new_file.on_click(cx.listener(|this, _, _, cx| {
+                                this.explorer.start_new_file(&this.state, cx);
+                            })))
+                            .child(new_folder.on_click(cx.listener(|this, _, _, cx| {
+                                this.explorer.start_new_folder(&this.state, cx);
+                            })))
+                            .child(collapse.on_click(
+                                cx.listener(|this, _, _, cx| this.explorer.collapse_all(cx)),
+                            ))
+                        })
+                        .child(
+                            panel_icon_button(
+                                "rail-explorer-refresh",
+                                AssetIcon::RefreshCw,
+                                "Refresh files",
                             )
                             .on_click(cx.listener(|this, _, _, cx| {
-                                this.explorer.collapse_all(cx);
+                                this.explorer.refresh(&this.state, cx);
                             })),
-                        )
-                    })
-                    .child(
-                        panel_icon_button(
-                            "rail-explorer-refresh",
-                            IconName::RefreshCw,
-                            "Refresh files",
-                        )
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.explorer.refresh(&this.state, cx);
-                        })),
-                    ),
-            );
+                        ),
+                );
 
         let crud_banner = self.render_crud_banner(palette, cx);
         let body = if let Some(err) = self.tree.error() {
@@ -214,10 +209,7 @@ impl ExplorerState {
         let first_root = project
             .filter(|_| has_user_project)
             .and_then(|project| project.roots.first())
-            .map(|root| ResourceRef {
-                root_id: root.id.clone(),
-                relative_path: String::new(),
-            });
+            .map(|root| top_folder(&root.id));
         let lands_on_top = first_root
             .as_ref()
             .is_some_and(|root| cx.has_active_drag() && self.is_landing_on(root));
@@ -251,7 +243,7 @@ impl ExplorerState {
                 this.explorer.hold_selected(true, cx);
             }))
             .on_action(cx.listener(|this, _: &PasteFile, _, cx| {
-                this.explorer.paste(&this.state, cx);
+                this.paste(cx);
             }))
             .on_action(cx.listener(|this, _: &RenameFile, _, cx| {
                 if let Some(entry) = this.explorer.selected_entry(&this.state, cx) {
@@ -271,8 +263,7 @@ impl ExplorerState {
             .on_action(cx.listener(|this, _: &DeleteEntry, _, cx| {
                 if let Some(entry) = this.explorer.selected_entry(&this.state, cx) {
                     let is_folder = entry.kind == "directory";
-                    this.explorer
-                        .request_trash(&this.state, entry.resource, is_folder, cx);
+                    this.request_trash(entry.resource, is_folder, cx);
                 }
             }))
             .on_key_down(cx.listener(|this, event, window, cx| {
@@ -322,7 +313,7 @@ impl ExplorerState {
                                     this.explorer.drag_over_files(event, window, cx);
                                 }))
                                 .on_drop(cx.listener(|this, drag, _, cx| {
-                                    this.explorer.drop_on_files(&this.state, drag, cx);
+                                    this.drop_on_files(drag, cx);
                                 }))
                                 .child(body),
                         )

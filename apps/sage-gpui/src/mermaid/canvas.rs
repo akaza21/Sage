@@ -9,23 +9,25 @@ use gpui_component::{h_flex, v_flex};
 
 pub use super::canvas_header::{DiagramCanvasOptions, DiagramCanvasState, DiagramMode};
 use super::canvas_header::{
-    HoverControlsCtx, render_diagram_fallback, render_diagram_source_body, render_hover_controls,
+    HOVER_GUTTER_H, HoverControlsCtx, render_diagram_fallback, render_diagram_source_body,
+    render_hover_controls,
 };
 use super::canvas_menu::{DiagramMenuCtx, render_diagram_more_popover};
-use super::card::{DiagramEntryState, DiagramRasterSpec, cached_diagram};
-use super::diagram_stage::{ArtifactZoomStageSpec, render_diagram_zoom_stage};
+use super::card::{DiagramEntryState, cached_diagram};
 use super::highlight::ScrollbarMode;
 use super::normalize::{
-    BOLD_SMALL_TEXT_SCALE_THRESHOLD, HOVER_GUTTER_H, MAX_INLINE_DISPLAY_EDGE,
-    compute_inline_display_size, inline_placeholder_height,
+    BOLD_SMALL_TEXT_SCALE_THRESHOLD, MAX_INLINE_DISPLAY_EDGE, STAGE_PAD_PX,
+    compute_inline_display_size,
 };
-use super::svg_safe::MAX_DISPLAY_H;
-use super::text_overlay::render_image_with_optional_overlay;
+use super::raster::DiagramRasterSpec;
+use super::text_overlay::{ViewportImageCrop, render_image_with_optional_overlay};
 use super::viewport_pool::{
     ViewportRasterRequest, compute_artifact_stage_plan, release_viewport_raster,
     viewport_raster_for_stage,
 };
-use super::zoom_stage::ZoomStageState;
+use super::viewport_raster::DiagramId;
+use super::zoom_pan::artifact_stage_height;
+use super::zoom_stage::{ZoomStageOptions, ZoomStageState, render_zoom_stage};
 use crate::state::WorkbenchState;
 use crate::theme::SagePalette;
 
@@ -36,16 +38,20 @@ const DEFAULT_CARD_WIDTH_PX: f32 = 680.0;
 /// Returns `true` when painted diagram bounds intersect the visible window viewport (with a
 /// small vertical prefetch margin so scrolling feels seamless without rasterizing off-screen turns).
 pub fn is_diagram_bounds_visible(bounds: Bounds<Pixels>, viewport: Size<Pixels>) -> bool {
-    let top = f32::from(bounds.origin.y);
-    let bottom = top + f32::from(bounds.size.height);
-    let left = f32::from(bounds.origin.x);
-    let right = left + f32::from(bounds.size.width);
-    let vh = f32::from(viewport.height);
-    let vw = f32::from(viewport.width);
-    bottom >= -VIEWPORT_PREFETCH_Y_PX
-        && top <= vh + VIEWPORT_PREFETCH_Y_PX
-        && right >= -VIEWPORT_PREFETCH_X_PX
-        && left <= vw + VIEWPORT_PREFETCH_X_PX
+    let shows = |start: Pixels, side: Pixels, room: Pixels, prefetch: f32| {
+        start + side >= px(-prefetch) && start <= room + px(prefetch)
+    };
+    let (at, size) = (bounds.origin, bounds.size);
+    shows(at.y, size.height, viewport.height, VIEWPORT_PREFETCH_Y_PX)
+        && shows(at.x, size.width, viewport.width, VIEWPORT_PREFETCH_X_PX)
+}
+
+fn shown_height(opts: &DiagramCanvasOptions, w: f32, h: f32) -> f32 {
+    if opts.frameless {
+        compute_inline_display_size(w, h).1 + HOVER_GUTTER_H
+    } else {
+        artifact_stage_height(h, opts.canvas_height_px)
+    }
 }
 
 struct DiagramCanvasView {
@@ -57,14 +63,13 @@ struct DiagramCanvasView {
 impl RenderOnce for DiagramCanvasView {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let (p, raw, id) = (self.palette, self.opts.is_raw_svg, self.opts.id.clone());
-        let max_h = self.opts.canvas_height_px.clamp(200.0, MAX_DISPLAY_H);
         let canvas_state =
             window.use_keyed_state(SharedString::from(format!("dc-mode-{id}")), cx, |_, _| {
                 let mut st = DiagramCanvasState::default();
                 if let Some((w, h)) =
                     super::measure_diagram_natural_size(&self.opts.source, raw, p.is_dark)
                 {
-                    st.last_height_px = inline_placeholder_height(w, h, max_h, self.opts.frameless);
+                    st.last_height_px = shown_height(&self.opts, w, h);
                 }
                 st
             });
@@ -99,12 +104,7 @@ impl RenderOnce for DiagramCanvasView {
             s.picture_in_view = None;
             if let DiagramEntryState::Ready(Ok(entry)) = &rendered {
                 s.picture_in_view = Some(entry.render_image.clone());
-                s.last_height_px = inline_placeholder_height(
-                    entry.width,
-                    entry.height,
-                    max_h,
-                    self.opts.frameless,
-                );
+                s.last_height_px = shown_height(&self.opts, entry.width, entry.height);
             }
         });
 
@@ -137,6 +137,7 @@ impl RenderOnce for DiagramCanvasView {
                     wb: &self.state,
                     palette: p,
                 },
+                window,
                 cx,
             ),
         };
@@ -209,10 +210,9 @@ fn visibility_bounds_tracker(
     let weak = canvas_state.downgrade();
     gpui::canvas(
         move |bounds, window, cx| {
-            let prev = bounds_slot.replace(Some(bounds));
+            bounds_slot.set(Some(bounds));
             let now_vis = is_diagram_bounds_visible(bounds, viewport);
-            let prev_vis = was_visible.replace(now_vis);
-            if (prev.is_none() && now_vis) || (!prev_vis && now_vis) {
+            if !was_visible.replace(now_vis) && now_vis {
                 let notify_target = weak.clone();
                 window.defer(cx, move |_, cx| {
                     notify_target.update(cx, |_, cx| cx.notify()).ok();
@@ -238,20 +238,16 @@ struct DiagramBodyCtx<'a> {
     palette: SagePalette,
 }
 
-fn render_diagram_body(ctx: DiagramBodyCtx<'_>, cx: &mut App) -> AnyElement {
+fn render_diagram_body(ctx: DiagramBodyCtx<'_>, window: &Window, cx: &mut App) -> AnyElement {
     let (opts, id, spec, p) = (ctx.opts, &ctx.opts.id, ctx.spec, ctx.palette);
     let gutter = if opts.frameless { HOVER_GUTTER_H } else { 0.0 };
     let waiting_h = px((ctx.last_height_px - gutter).clamp(1.0, MAX_INLINE_DISPLAY_EDGE));
     match ctx.rendered {
         DiagramEntryState::Pending => h_flex()
-            .debug_selector({
-                let s = format!("{id}-diag-pending");
-                move || s.clone()
-            })
+            .debug_selector(|| format!("{id}-diag-pending"))
             .w_full()
             .h(waiting_h)
             .justify_center()
-            .items_center()
             .gap(px(6.0))
             .text_xs()
             .text_color(p.text_muted)
@@ -276,10 +272,7 @@ fn render_diagram_body(ctx: DiagramBodyCtx<'_>, cx: &mut App) -> AnyElement {
             );
             if disp_w > ctx.col_w + 1.0 {
                 div()
-                    .debug_selector({
-                        let s = format!("{id}-diag-wide-hscroll");
-                        move || s.clone()
-                    })
+                    .debug_selector(|| format!("{id}-diag-wide-hscroll"))
                     .w_full()
                     .child(super::highlight::axis_locked_hscroll_box(
                         format!("{id}-diag-hscroll"),
@@ -291,45 +284,24 @@ fn render_diagram_body(ctx: DiagramBodyCtx<'_>, cx: &mut App) -> AnyElement {
                     ))
                     .into_any_element()
             } else {
-                div()
-                    .debug_selector({
-                        let s = format!("{id}-diag-centered");
-                        move || s.clone()
-                    })
+                h_flex()
+                    .debug_selector(|| format!("{id}-diag-centered"))
                     .w_full()
-                    .flex()
                     .justify_center()
-                    .items_center()
                     .child(pic)
                     .into_any_element()
             }
         }
         DiagramEntryState::Ready(Ok(entry)) => {
-            let k = super::card::make_diagram_cache_key(
-                &opts.source,
-                p.is_dark,
-                opts.is_raw_svg,
-                spec.scale_factor,
-            );
-            let ck = k.0 ^ u64::from(opts.is_raw_svg) ^ (u64::from(p.is_dark) << 1);
-            if ctx.stage_state.read(cx).interaction.content_key != ck {
-                ctx.stage_state
-                    .update(cx, |s, _| s.interaction.sync_content_key(ck));
-            }
-            let (vp, measured_w, discrete_click) = {
-                let st = ctx.stage_state.read(cx);
-                let prev = st.last_viewport_discrete_gen.replace(st.discrete_zoom_gen);
-                (
-                    st.viewport,
-                    st.bounds.get().map(|b| f32::from(b.size.width)),
-                    st.discrete_zoom_gen != prev,
-                )
-            };
+            let shown = DiagramId::of(&opts.source, opts.is_raw_svg, p.is_dark);
+            ctx.stage_state.update(cx, |stage, _| stage.show(shown));
+            let stage = ctx.stage_state.read(cx);
+            let measured_w = stage.bounds.get().map(|b| f32::from(b.size.width));
+            let (vp, discrete_click) = (stage.viewport, stage.take_step());
             let (vspec, plan) = compute_artifact_stage_plan(
                 vp,
-                measured_w,
+                measured_w.map_or(ctx.col_w.max(480.0 + STAGE_PAD_PX * 2.0), |w| w.max(184.0)),
                 opts.canvas_height_px,
-                ctx.col_w,
                 (entry.width, entry.height),
                 spec.scale_factor,
             );
@@ -351,17 +323,35 @@ fn render_diagram_body(ctx: DiagramBodyCtx<'_>, cx: &mut App) -> AnyElement {
                 cx,
             )
             .unwrap_or(entry);
-            let max_stage_h = opts.canvas_height_px.clamp(200.0, MAX_DISPLAY_H);
-            render_diagram_zoom_stage(
-                id,
-                shown,
-                ArtifactZoomStageSpec {
-                    vspec,
-                    plan,
-                    max_stage_h,
+            let sz = shown.render_image.size(0);
+            let crop = shown.crop.map(|rect| ViewportImageCrop {
+                rect,
+                effective_scale: plan.shown_scale,
+                scale_factor: vspec.scale_factor,
+                img_px: (sz.width.0, sz.height.0),
+            });
+            let pic = render_image_with_optional_overlay(
+                format!("{id}-stage-img"),
+                ImageSource::Render(shown.render_image),
+                (plan.display_w, plan.display_h),
+                crop,
+                shown.text_overlay.map(|ov| (ov, plan.bold_small_text)),
+            );
+            render_zoom_stage(
+                ZoomStageOptions {
+                    id: id.clone(),
+                    height: Some(vspec.stage_h),
+                    max_height: Some(opts.canvas_height_px),
+                    base_size: (shown.width.max(1.0), shown.height.max(1.0)),
+                    default_viewport: (vspec.stage_w, vspec.stage_h),
+                    shown_scale: plan.shown_scale,
+                    hit_index: shown.hit_index,
+                    backdrop: None,
                 },
                 ctx.stage_state,
+                pic,
                 p,
+                window,
                 cx,
             )
         }

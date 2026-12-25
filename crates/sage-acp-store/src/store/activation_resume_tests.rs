@@ -8,9 +8,10 @@ use super::{
     *,
 };
 use sage_acp_protocol::{
-    contract::RequiredText,
+    contract::{RequiredText, RuntimeEpoch, SageAgentSessionId},
     intent::{CapabilitySnapshotV1, ExternalId},
     lifecycle::SessionState,
+    scheduler::RuntimeOwner,
 };
 
 const OLD_CODEX: &str = r#"{"schemaVersion":1,"protocolVersion":"codex-app-server-observed-0.167.1","newSession":true,"resumeSession":false,"loadSession":false,"closeSession":false,"prompt":true,"promptResources":true,"promptImages":true,"cancel":false,"rewind":{"effects":{"conversation":false,"files":false},"targets":"latestTurn","forkAt":false,"onResume":false},"activeTurnSteer":false,"childConversationProjection":false,"childTranscriptRead":false,"collaborationEventProjection":false,"multiRootExtensionSchemaId":null,"modelCount":0,"configCount":0}"#;
@@ -27,21 +28,25 @@ fn restarted(stored: &str) -> Connection {
         .execute("UPDATE agent_sessions SET capabilities_json=?1", [stored])
         .unwrap();
     let park = ParkSessionCommand {
-        project_id: project(),
-        chat_id: chat(),
-        session_id: session(),
-        runtime_epoch: RuntimeEpoch::new(1).unwrap(),
+        owner: RuntimeOwner {
+            project_id: project(),
+            chat_id: chat(),
+            session_id: session(),
+            runtime_epoch: RuntimeEpoch::new(1).unwrap(),
+        },
         exit_kind: RequiredText::new("exitKind", "idleAfterTurn").unwrap(),
         now_millis: 10,
     };
     let parked = park_session_after_zero_process(&mut connection, park).unwrap();
     let activate = ActivateSessionCommand {
-        project_id: project(),
-        chat_id: chat(),
+        owner: RuntimeOwner {
+            project_id: project(),
+            chat_id: chat(),
+            session_id: session(),
+            runtime_epoch: RuntimeEpoch::new(2).unwrap(),
+        },
         expected_projection_revision: parked.projection_revision,
         client_intent_id: ClientIntentId::parse("activate").unwrap(),
-        session_id: session(),
-        runtime_epoch: RuntimeEpoch::new(2).unwrap(),
         artifact_digest: "d".repeat(64),
         now_millis: 20,
     };
@@ -55,10 +60,12 @@ fn complete(
     capabilities: &str,
 ) -> Result<SessionMutation, StoreError> {
     let command = CompleteActivationCommand {
-        project_id: project(),
-        chat_id: chat(),
-        session_id: session(),
-        runtime_epoch: RuntimeEpoch::new(2).unwrap(),
+        owner: RuntimeOwner {
+            project_id: project(),
+            chat_id: chat(),
+            session_id: session(),
+            runtime_epoch: RuntimeEpoch::new(2).unwrap(),
+        },
         binding_digest: "a".repeat(64),
         artifact_digest: "d".repeat(64),
         external_session_id: ExternalId::new("external", external).unwrap(),
@@ -105,9 +112,7 @@ fn a_foreign_or_invalid_negotiation_is_refused_and_can_be_retried() {
     let mut connection = restarted(OLD_CODEX);
     assert!(matches!(
         complete(&mut connection, "other-thread", NEW_CODEX),
-        Err(StoreError::Conflict {
-            resource: "activationResume"
-        })
+        Err(StoreError::Conflict("activationResume"))
     ));
     for (valid, invalid) in [
         (NEW_CODEX, "not json"),
@@ -139,9 +144,7 @@ fn a_repeated_commit_must_match_the_running_epochs_negotiation() {
     for changed in [OLD_CODEX, &gained] {
         assert!(matches!(
             complete(&mut connection, "adapter-session", changed),
-            Err(StoreError::Conflict {
-                resource: "activationResult"
-            })
+            Err(StoreError::Conflict("activationResult"))
         ));
     }
     assert_eq!(stored_capabilities(&connection), NEW_CODEX);

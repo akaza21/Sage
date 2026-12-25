@@ -1,5 +1,6 @@
-use sage_acp_protocol::contract::{
-    ProjectionRevision, SageAgentSessionId, SageChatId, SageProjectId,
+use sage_acp_protocol::{
+    contract::{ProjectionRevision, SageAgentSessionId, SageChatId, SageProjectId},
+    scheduler::RuntimeOwner,
 };
 use serde::{Deserialize, Serialize};
 
@@ -14,15 +15,18 @@ pub struct ProjectionChangedV1 {
     pub child_projection_epoch: u64,
 }
 
-fn is_zero_epoch(epoch: &u64) -> bool {
-    *epoch == 0
+impl ProjectionChangedV1 {
+    pub fn for_owner(owner: &RuntimeOwner, projection_revision: ProjectionRevision) -> Self {
+        Self {
+            project_id: owner.project_id.clone(),
+            chat_id: owner.chat_id.clone(),
+            session_id: owner.session_id.clone(),
+            projection_revision,
+            child_projection_epoch: 0,
+        }
+    }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct ChildProjectionChangedV1 {
-    pub project_id: SageProjectId,
-    pub chat_id: SageChatId,
-    pub session_id: SageAgentSessionId,
-    pub child_projection_epoch: u64,
+fn is_zero_epoch(epoch: &u64) -> bool {
+    *epoch == 0
 }

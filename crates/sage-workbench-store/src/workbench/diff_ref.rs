@@ -1,7 +1,8 @@
 use sage_core::error::{AppError, AppResult};
 
 use sage_acp_protocol::file_diff::DiffRef;
-use sage_domain::{chat::WorkbenchTab, resource::ResourceRef};
+use sage_domain::chat::WorkbenchTab;
+use serde_json::{Map, Value};
 
 const FORBIDDEN_SNAPSHOT_KEYS: &[&str] = &[
     "oldText",
@@ -63,7 +64,7 @@ fn validate_owned_ref(project_id: &str, reference: &DiffRef) -> AppResult<()> {
     Ok(())
 }
 
-pub(crate) fn validate_diff_ref_for_persist(project_id: &str, tab: &WorkbenchTab) -> AppResult<()> {
+pub(crate) fn validate_diff_ref(project_id: &str, tab: &WorkbenchTab) -> AppResult<()> {
     let Some(reference) = tab.diff_ref.as_ref() else {
         return Ok(());
     };
@@ -84,37 +85,12 @@ pub(crate) fn validate_diff_ref_for_persist(project_id: &str, tab: &WorkbenchTab
     validate_owned_ref(project_id, reference)
 }
 
-pub(crate) fn parse_diff_ref_from_metadata(
-    project_id: &str,
-    kind: &str,
-    resource: Option<&ResourceRef>,
-    repository: Option<&sage_domain::repository::RepositoryRef>,
-    object: &serde_json::Map<String, serde_json::Value>,
-) -> AppResult<Option<DiffRef>> {
-    for key in FORBIDDEN_SNAPSHOT_KEYS {
-        if object.contains_key(*key) {
-            return Err(invalid("persisted tab contains raw snapshot text metadata"));
-        }
+pub(crate) fn refuse_snapshot_text(metadata: &Map<String, Value>) -> AppResult<()> {
+    if FORBIDDEN_SNAPSHOT_KEYS
+        .iter()
+        .any(|key| metadata.contains_key(*key))
+    {
+        return Err(invalid("persisted tab contains raw snapshot text metadata"));
     }
-    let Some(raw) = object.get("diffRef") else {
-        return Ok(None);
-    };
-    let reference: DiffRef =
-        serde_json::from_value(raw.clone()).map_err(|error| invalid(error.to_string()))?;
-    if kind != "diff" {
-        return Err(invalid("only Diff tabs may carry a snapshot reference"));
-    }
-    if repository.is_some() {
-        return Err(invalid("snapshot Diff tabs require no Git repository"));
-    }
-    let Some(resource) = resource else {
-        return Err(invalid("snapshot Diff tabs require a resource identity"));
-    };
-    if reference.root_id != resource.root_id || reference.relative_path != resource.relative_path {
-        return Err(invalid(
-            "persisted snapshot reference does not match its tab resource",
-        ));
-    }
-    validate_owned_ref(project_id, &reference)?;
-    Ok(Some(reference))
+    Ok(())
 }

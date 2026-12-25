@@ -185,7 +185,7 @@ fn rebuild_items(
         .replacen(old_kind, new_kind, 1);
     let schema_objects = connection
         .prepare("SELECT name, sql FROM sqlite_schema WHERE tbl_name='items' AND type IN ('index','trigger') AND sql IS NOT NULL ORDER BY type,name").db()?
-        .query_map([], |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))).db()?
+        .query_map([], |row| <(String, String)>::try_from(row)).db()?
         .collect::<Result<Vec<_>, _>>().db()?;
     let names = schema_objects
         .iter()

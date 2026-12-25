@@ -1,6 +1,6 @@
 use super::PiRuntime;
 use crate::AdapterError;
-use sage_acp_core::{AdapterEvent, AdapterRuntimeError};
+use sage_acp_core::{AdapterEvent, AdapterRuntimeError, OrAdapterError};
 use sage_acp_protocol::{
     contract::SafeText,
     intent::{ErrorKind, NormalizedPayload},
@@ -30,7 +30,7 @@ impl PiRuntime {
             message: headline
                 .map(|msg| SafeText::new("turnTerminalReasonMessage", msg))
                 .transpose()
-                .map_err(|_| AdapterRuntimeError::Frame)?,
+                .or_frame()?,
             remediation,
             resets_at_ms: None,
         })
@@ -63,9 +63,8 @@ impl PiRuntime {
             None,
             NormalizedPayload::Error {
                 kind: Some(ErrorKind::Attempt),
-                code: SafeText::new("errorCode", code).map_err(|_| AdapterRuntimeError::Frame)?,
-                message: SafeText::new("errorMessage", text)
-                    .map_err(|_| AdapterRuntimeError::Frame)?,
+                code: SafeText::new("errorCode", code).or_frame()?,
+                message: SafeText::new("errorMessage", text).or_frame()?,
                 retryable: false,
                 reason: None,
             },
@@ -81,9 +80,8 @@ impl PiRuntime {
         let formatted = sage_acp_core::format_provider_error(&raw);
         Ok(AdapterEvent::Error(NormalizedPayload::Error {
             kind: None,
-            code: SafeText::new("errorCode", code).map_err(|_| AdapterRuntimeError::Frame)?,
-            message: SafeText::new("errorMessage", formatted.headline)
-                .map_err(|_| AdapterRuntimeError::Frame)?,
+            code: SafeText::new("errorCode", code).or_frame()?,
+            message: SafeText::new("errorMessage", formatted.headline).or_frame()?,
             retryable: false,
             reason: None,
         }))

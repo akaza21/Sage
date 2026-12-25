@@ -25,7 +25,7 @@ impl SearchState {
         width: f32,
         project_id: Option<&str>,
         palette: SagePalette,
-        window: &Window,
+        window: &mut Window,
         cx: &mut Cx,
     ) -> AnyElement {
         let before_match = if self.replace.open {

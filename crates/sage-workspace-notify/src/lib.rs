@@ -42,9 +42,6 @@ pub const OVERFLOW_RELATIVE_PATH: &str = "lost-notices";
 /// Something changed inside the ignored folder the record names.
 pub(crate) const IGNORED_BELOW_NOTIFY_ACTION: u32 = 9;
 
-/// Each event carries a [`batch::WorkspaceNotifyBatch`].
-pub const WORKSPACE_NOTIFY_EVENT: &str = "workspace-notify-v2";
-
 #[derive(Debug)]
 pub struct WorkspaceNotifyError {
     code: &'static str,

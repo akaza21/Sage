@@ -10,11 +10,12 @@ use gpui::{
     Styled as _, div, prelude::*, px, rgb, transparent_black,
 };
 use gpui_component::chart::{AreaChart, BarChart, LineChart, PieChart};
-use gpui_component::{Icon, IconName, h_flex, v_flex};
+use gpui_component::{IconName, h_flex, v_flex};
 use sage_core::widget_spec::{ChartKind, ChartSeries, DEFAULT_CHART_HEIGHT_PX, WidgetTone};
 
 use super::state::tone_color;
 use crate::theme::SagePalette;
+use crate::ui::{tinted_icon, words};
 
 /// Eight high-contrast chart series colors tuned for Sage Dark & Light surfaces.
 pub fn chart_series_palette(p: &SagePalette) -> [Hsla; 8] {
@@ -134,11 +135,8 @@ pub(super) fn render_chart_node(
                     v_flex()
                         .gap(px(4.0))
                         .child(
-                            div()
-                                .text_size(px(11.0))
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .text_color(fg_title)
-                                .child(d.category.clone()),
+                            words(11.0, fg_title, d.category.clone())
+                                .font_weight(FontWeight::SEMIBOLD),
                         )
                         .child(
                             h_flex()
@@ -150,19 +148,11 @@ pub(super) fn render_chart_node(
                                         .items_center()
                                         .gap(px(5.0))
                                         .child(div().size(px(8.0)).rounded(px(2.0)).bg(d.color))
-                                        .child(
-                                            div()
-                                                .text_size(px(11.0))
-                                                .text_color(fg_muted)
-                                                .child(d.series_name.clone()),
-                                        ),
+                                        .child(words(11.0, fg_muted, d.series_name.clone())),
                                 )
                                 .child(
-                                    div()
-                                        .text_size(px(11.0))
-                                        .font_weight(FontWeight::SEMIBOLD)
-                                        .text_color(fg_val)
-                                        .child(format!("{}", d.value)),
+                                    words(11.0, fg_val, format!("{}", d.value))
+                                        .font_weight(FontWeight::SEMIBOLD),
                                 ),
                         )
                 });
@@ -272,12 +262,9 @@ pub(super) fn render_chart_node(
         .border_color(p.hairline)
         .when_some(title, |d, t| {
             d.child(
-                div()
-                    .text_size(px(12.5))
+                words(12.5, p.text_primary, t.to_owned())
                     .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(p.text_primary)
-                    .truncate()
-                    .child(t.to_owned()),
+                    .truncate(),
             )
         })
         .child(div().w_full().min_w_0().h(px(chart_h)).child(plot_el))
@@ -330,12 +317,7 @@ fn render_legend(entries: &[(Hsla, String)], p: &SagePalette) -> AnyElement {
                 .items_center()
                 .gap(px(5.0))
                 .child(div().size(px(8.0)).rounded(px(2.0)).bg(*color))
-                .child(
-                    div()
-                        .text_size(px(11.0))
-                        .text_color(p.text_secondary)
-                        .child(label.clone()),
-                ),
+                .child(words(11.0, p.text_secondary, label.clone())),
         );
     }
     row.into_any_element()
@@ -361,13 +343,7 @@ fn render_empty_chart(
         .border_1()
         .border_color(p.hairline)
         .when_some(title, |d, t| {
-            d.child(
-                div()
-                    .text_size(px(12.5))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(p.text_primary)
-                    .child(t.to_owned()),
-            )
+            d.child(words(12.5, p.text_primary, t.to_owned()).font_weight(FontWeight::SEMIBOLD))
         })
         .child(
             h_flex()
@@ -375,11 +351,7 @@ fn render_empty_chart(
                 .gap(px(6.0))
                 .text_size(px(12.0))
                 .text_color(p.text_muted)
-                .child(
-                    Icon::new(IconName::LayoutDashboard)
-                        .size(px(14.0))
-                        .text_color(p.text_muted),
-                )
+                .child(tinted_icon(IconName::LayoutDashboard, 14.0, p.text_muted))
                 .child(reason.to_owned()),
         )
         .into_any_element()

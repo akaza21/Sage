@@ -1,6 +1,8 @@
 use serde_json::{Map, Value};
 
-use sage_acp_core::{compact_json, sanitize_command_summary_with_roots, sanitized_content_output};
+use sage_acp_core::{
+    MessageFields, compact_json, sanitize_command_summary_with_roots, sanitized_content_output,
+};
 use sage_acp_protocol::{contract::SafeText, intent::ToolCategory};
 
 use super::ResourceMapper;
@@ -55,8 +57,7 @@ pub(super) fn refine_category(
         return inferred;
     }
     if update
-        .get("title")
-        .and_then(Value::as_str)
+        .text("title")
         .is_some_and(|title| title.eq_ignore_ascii_case("PowerShell"))
     {
         return ToolCategory::Execute;
@@ -78,8 +79,7 @@ pub(super) fn refine_permission_category(
         Some(cat) => cat,
         None if is_mcp => ToolCategory::Mcp,
         None if tool
-            .get("title")
-            .and_then(Value::as_str)
+            .text("title")
             .is_some_and(|title| title.eq_ignore_ascii_case("PowerShell")) =>
         {
             ToolCategory::Execute
@@ -139,8 +139,7 @@ fn classify_by_tool_name(update: &Map<String, Value>) -> Option<ToolCategory> {
         }
     }
     update
-        .get("title")
-        .and_then(Value::as_str)
+        .text("title")
         .map(str::trim)
         .and_then(classify_tool_name)
 }
@@ -150,7 +149,7 @@ pub(super) fn structured_input_summary(
     update: &Map<String, Value>,
     resources: &impl ResourceMapper,
 ) -> Option<SafeText<65536>> {
-    let input = update.get("rawInput").and_then(Value::as_object)?;
+    let input = update.object("rawInput")?;
     let raw = match category {
         ToolCategory::Fetch => {
             first_non_empty(input, &["Url", "url", "uri", "href"]).map(str::to_owned)
@@ -196,10 +195,9 @@ pub(super) fn structured_input_summary(
         .map(str::to_owned)
         .or_else(|| {
             input
-                .get("questions")
-                .and_then(Value::as_array)
+                .list("questions")
                 .and_then(|arr| arr.first())
-                .and_then(|q| q.get("question").and_then(Value::as_str))
+                .and_then(|q| q.text("question"))
                 .map(str::trim)
                 .filter(|s| !s.is_empty())
                 .map(str::to_owned)
@@ -311,6 +309,6 @@ pub(crate) const PATH_KEYS: [&str; 11] = [
 ];
 
 pub(super) fn raw_input_path(update: &Map<String, Value>) -> Option<&str> {
-    let input = update.get("rawInput").and_then(Value::as_object)?;
+    let input = update.object("rawInput")?;
     first_non_empty(input, &PATH_KEYS)
 }

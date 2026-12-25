@@ -5,7 +5,7 @@
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use gpui::{Context, Window};
+use gpui::{App, Context, PathPromptOptions, SharedString, Window};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct FileFilter {
@@ -87,6 +87,28 @@ pub(crate) fn extract_win32_hwnd(_window: &Window) -> Option<isize> {
     None
 }
 
+pub fn ask_for_path(
+    is_folder: bool,
+    title: SharedString,
+    cx: &App,
+) -> impl Future<Output = Result<Option<PathBuf>, String>> + use<> {
+    let guard = acquire_native_dialog_guard();
+    let answer = cx.prompt_for_paths(PathPromptOptions {
+        files: !is_folder,
+        directories: is_folder,
+        multiple: false,
+        prompt: Some(title),
+    });
+    async move {
+        let _guard = guard;
+        let Ok(answer) = answer.await else {
+            return Ok(None);
+        };
+        let paths = answer.map_err(|error| error.to_string())?;
+        Ok(paths.and_then(|paths| paths.into_iter().next()))
+    }
+}
+
 /// Opens a native single-file open picker centered over `window`, honoring `initial_dir` and
 /// `filters` while holding a `ScopedNativeDialogGuard`.
 pub fn pick_single_file<V: 'static>(
@@ -118,17 +140,9 @@ pub fn pick_single_file<V: 'static>(
     #[cfg(not(windows))]
     {
         let _ = (window, initial_dir, filters);
-        let rx = cx.prompt_for_paths(gpui::PathPromptOptions {
-            files: true,
-            directories: false,
-            multiple: false,
-            prompt: Some(title.into()),
-        });
+        let picked = ask_for_path(false, title.into(), cx);
         cx.spawn(async move |_, cx| {
-            let _guard = acquire_native_dialog_guard();
-            if let Ok(Ok(Some(paths))) = rx.await
-                && let Some(path) = paths.into_iter().next()
-            {
+            if let Ok(Some(path)) = picked.await {
                 cx.update(|cx| on_picked(path, cx));
             }
         })

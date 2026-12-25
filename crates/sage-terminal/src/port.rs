@@ -13,11 +13,10 @@ use crate::{
     authority::TerminalAuthority,
     backend::{TerminalFactory, TerminalProcess, TerminalSpawnFailure},
     output::TerminalOutputBuffer,
-    stream::spawn_push_stream,
     types::{
         CreatedTerminal, INPUT_BYTES, MAX_GLOBAL, MAX_PER_CHAT, MAX_PER_PROJECT, TerminalError,
-        TerminalEventSink, TerminalHandle, TerminalOutputPage, TerminalRevision, TerminalScope,
-        TerminalSessionId, validate_dimensions,
+        TerminalHandle, TerminalOutputPage, TerminalRevision, TerminalScope, TerminalSessionId,
+        validate_dimensions,
     },
 };
 
@@ -133,7 +132,6 @@ impl TerminalSessionPort {
         scope: &TerminalScope,
         columns: u16,
         rows: u16,
-        event_sink: Option<Arc<dyn TerminalEventSink>>,
         shell_override: Option<&str>,
     ) -> Result<CreatedTerminal, TerminalError> {
         validate_dimensions(columns, rows)?;
@@ -170,7 +168,6 @@ impl TerminalSessionPort {
             // next shutdown retries it.
             cleanup_unknown = true;
         }
-        let push_output = output.clone();
         sessions.insert(
             id,
             Session {
@@ -185,9 +182,6 @@ impl TerminalSessionPort {
             return Err(TerminalError::Backend);
         }
         let handle = TerminalHandle { id, revision };
-        if let Some(sink) = event_sink {
-            spawn_push_stream(handle, push_output, sink);
-        }
         Ok(CreatedTerminal { handle, shell_path })
     }
 

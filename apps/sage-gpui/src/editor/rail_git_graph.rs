@@ -14,8 +14,8 @@ use crate::state::{EditorRailTab, WorkbenchState};
 
 use super::rail::EditorRail;
 use super::rail_git_graph_lanes::{OpenLanes, RowLanes};
+use super::rail_rows::ROW_HEIGHT;
 
-pub(super) const ROW_HEIGHT: f32 = 22.0;
 const MAX_LISTED: usize = 10_000;
 
 #[derive(Clone, PartialEq, Eq)]

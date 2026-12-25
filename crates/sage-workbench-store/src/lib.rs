@@ -10,6 +10,7 @@ mod data_cleanup_stale;
 mod delegation;
 mod editor_persistence;
 mod image_artifacts;
+mod named;
 mod native_session_import;
 mod notifications;
 mod private_chat;
@@ -26,8 +27,8 @@ pub use browser_credentials::{
 };
 pub use browser_history::{
     Cursor, FrequentSite, HistoryDb, HistoryHighlights, MAX_HIGHLIGHTS, MAX_PAGE,
-    MAX_PERSISTED_DOWNLOADS, MAX_REMOVE, MAX_SEARCH_CHARS, PersistedDownload, Visit, VisitPage,
-    Write as HistoryWrite, Writer as HistoryWriter,
+    MAX_PERSISTED_DOWNLOADS, PersistedDownload, Visit, VisitPage, Write as HistoryWrite,
+    Writer as HistoryWriter,
 };
 pub use browser_pinned_apps::PinnedAppError;
 pub use browser_pinned_apps::store::PinnedAppStore;
@@ -58,25 +59,23 @@ pub use chat_rows::validate_chat_identifier;
 pub use data_cleanup::{CleanupOutcome, CleanupScope, DataCleanupStore};
 pub use data_cleanup_stale::{StaleChatStore, stale_scope};
 pub use delegation::lifecycle::{
-    CancelSubthreadOutcome, TransitionOutcome, TransitionRequest, cancel_descendants_in_store,
-    cancel_subthread_cascade, flush_last_progress_at, mark_descendants_orphaned,
-    transition_subthread_state,
+    CancelSubthreadOutcome, SubthreadTransition, cancel_descendants_in_store,
+    cancel_subthread_cascade, flush_last_progress_at, mark_descendants_orphaned, move_subthread,
 };
 pub use delegation::reconcile::{
     ReconcileReport, RedispatchChild, list_queued_redispatch, reconcile_delegation_on_startup,
     reconcile_missing_delegation_parent_bindings,
 };
-pub use delegation::requests::{lookup_delegation_request, record_delegation_request};
+pub use delegation::requests::DelegationRequest;
 pub use delegation::store::{
-    CreateSubthreadInput, CreateSubthreadOutcome, CreatedSubthread, chat_delegation_depth,
-    create_delegated_subthread,
+    CreateSubthreadInput, CreateSubthreadOutcome, chat_delegation_depth, create_delegated_subthread,
 };
 pub use delegation::store_queries::{
     active_delegation_counts, chat_turn_snapshot, get_delegated_subthread,
     is_delegated_child_or_parent, list_delegated_subthreads, list_non_settled_subthreads,
 };
 pub use delegation::store_read::{
-    ReadSubthreadQuery, decode_cursor, encode_cursor, read_delegated_subthread_paged,
+    ReadSubthreadQuery, encode_cursor, read_delegated_subthread_paged,
 };
 pub use delegation::wake_attach::{commit_attached_updates, peek_pending_attached_updates};
 pub use delegation::wakes::{
@@ -89,7 +88,7 @@ pub use delegation::{
     DelegationToolKind, DeliveryState, MAX_ACTIVE_CHILDREN_PER_PARENT, MAX_ACTIVE_DELEGATED_GLOBAL,
     MAX_DELEGATION_DEPTH, MAX_READ_OUTPUT_BYTES, MAX_SUBTHREADS_PER_PARENT,
     MAX_WAKES_PER_ROOT_LIFETIME, SubthreadAnswer, SubthreadEventSummary, SubthreadState,
-    WaitReason, WakeDeliveryMode, WakeMode, WakeRecordState, WorkspaceMode,
+    WaitReason, WakeDeliveryMode, WakeMode, WorkspaceMode,
 };
 pub use editor_persistence::replace_record::ReplaceRecordStore;
 pub use editor_persistence::store::EditorBufferStore;
@@ -119,7 +118,7 @@ pub use settings_store::chat_access_draft::ChatDraftAccessChoice;
 pub use settings_store::chat_read_marks::{ChatReadMark, ChatReadMarkWrite, ChatReadMarks};
 pub use settings_store::custom_acp_agents::{CustomAcpAgentDraft, validate_custom_acp_agent};
 pub use settings_store::device_preferences::{
-    DeviceEntry, DeviceKind, DevicePreferences, LOCAL_DEVICE_ID, MAX_REMOTE_DEVICES,
+    DeviceEntry, DeviceKind, DevicePreferences, MAX_REMOTE_DEVICES,
 };
 pub use settings_store::editor_open_tabs::{
     CommittedChange, EditorPlace, SavedEditorSide, SavedEditorTab, SavedEditorTabs,
@@ -138,7 +137,7 @@ pub use settings_store::review_snapshots::{
     TurnFileEditPair, compute_changes_since_last_review, content_sha256_hex,
 };
 pub use settings_store::saved_thread_views::SavedThreadView;
-pub use settings_store::sidebar_enrichment::SidebarEnrichment;
+pub use settings_store::sidebar_enrichment::{SidebarEnrichment, ThreadOrder};
 pub use settings_store::surface_preferences::SurfacePreferences;
 pub use settings_store::transcript_display::{ToolTurnDisplay, TranscriptDisplayPrefs};
 pub use settings_store::ui_appearance::{

@@ -1,3 +1,4 @@
+use sage_acp_core::MessageFields;
 use serde_json::{Map, Value};
 
 use crate::state::{ExternalKind, PlanEntries};
@@ -20,7 +21,7 @@ pub(super) fn structured_plan(
     if adapter.turn_is_terminal(turn) {
         return Ok(IngressDisposition::IgnoredLate);
     }
-    let Some(raw) = params.get("plan").and_then(Value::as_array) else {
+    let Some(raw) = params.list("plan") else {
         super::super::record_unprojected("turn/plan/updated");
         return Ok(IngressDisposition::IgnoredLate);
     };

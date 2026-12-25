@@ -13,15 +13,12 @@ use sage_acp_protocol::intent::{BindingId, ImageMediaType};
 use sage_acp_protocol::scheduler::RuntimeOwner;
 use sage_acp_runtime::{HostCancelIntent, HostPromptIntent};
 use sage_acp_service::PermissionDecisionIntent;
-use sage_acp_store::PrepareTurnCommand;
+use sage_acp_store::{AcpChatPage, PrepareTurnCommand};
 use sage_core::error::{AppError, AppResult};
 use sage_workbench_store::ProjectRegistryStore as _;
 
+use super::session_lifecycle::invalid_request as bad_req;
 use super::{BackendEvent, BackendRuntime, RuntimeInner};
-
-fn bad_req(err: impl std::fmt::Display) -> AppError {
-    AppError::InvalidRequest(err.to_string())
-}
 
 /// Parses `/goal <objective>`, `/goal pause`, or `/goal clear` into a native `GoalAction`.
 pub(super) fn parse_slash_goal_action(raw: &str) -> Option<GoalAction> {
@@ -160,13 +157,32 @@ impl BackendRuntime {
         let page = self.load_chat_page(project_id, chat_id).ok()?;
         let mut turns = page.turns.as_slice().iter();
         let turn = turns.find(|t| !t.state.is_terminal())?;
-        let mut sessions = page.sessions.as_slice().iter();
-        let session = sessions.find(|s| s.id == turn.session_id)?;
+        let session = page.session(&turn.session_id)?;
         Some((
             session.id.as_str().to_owned(),
             turn.id.as_str().to_owned(),
             session.binding_id.as_str().to_owned(),
         ))
+    }
+
+    pub(super) fn running_session(
+        &self,
+        project_id: &str,
+        chat_id: &str,
+        session_id: &str,
+    ) -> AppResult<(AcpChatPage, RuntimeOwner)> {
+        let project_id = SageProjectId::parse(project_id).map_err(bad_req)?;
+        let chat_id = SageChatId::parse(chat_id).map_err(bad_req)?;
+        let session_id = SageAgentSessionId::parse(session_id).map_err(bad_req)?;
+        let page = self
+            .inner
+            .acp
+            .load_chat_page(project_id, chat_id, None)
+            .map_err(bad_req)?;
+        let owner = page
+            .session_owner(&session_id)
+            .ok_or_else(|| bad_req("Session not active."))?;
+        Ok((page, owner))
     }
 
     pub fn cancel_turn(
@@ -178,27 +194,7 @@ impl BackendRuntime {
         binding_id: &str,
     ) -> AppResult<()> {
         let _held = self.hold_sends(chat_id);
-        let project_id = SageProjectId::parse(project_id).map_err(bad_req)?;
-        let chat_id = SageChatId::parse(chat_id).map_err(bad_req)?;
-        let session_id = SageAgentSessionId::parse(session_id).map_err(bad_req)?;
-        let page = self
-            .inner
-            .acp
-            .load_chat_page(project_id.clone(), chat_id.clone(), None)
-            .map_err(bad_req)?;
-        let runtime_epoch = page
-            .sessions
-            .as_slice()
-            .iter()
-            .find(|s| s.id == session_id)
-            .and_then(|s| s.runtime_epoch)
-            .ok_or_else(|| bad_req("Session has no active runtime epoch to cancel."))?;
-        let owner = RuntimeOwner {
-            project_id,
-            chat_id,
-            session_id,
-            runtime_epoch,
-        };
+        let (_, owner) = self.running_session(project_id, chat_id, session_id)?;
         let intent = HostCancelIntent {
             owner,
             turn_id: SageTurnId::parse(turn_id).map_err(bad_req)?,
@@ -302,30 +298,10 @@ impl BackendRuntime {
         let rt = self.clone();
         self.inner.tokio.spawn(async move {
             let res: AppResult<()> = (|| {
-                let pid = SageProjectId::parse(&project_id).map_err(bad_req)?;
-                let cid = SageChatId::parse(&chat_id).map_err(bad_req)?;
-                let sid = SageAgentSessionId::parse(&session_id).map_err(bad_req)?;
-                let page = rt
-                    .inner
-                    .acp
-                    .load_chat_page(pid.clone(), cid.clone(), None)
-                    .map_err(bad_req)?;
+                let (page, owner) = rt.running_session(&project_id, &chat_id, &session_id)?;
                 let session = page
-                    .sessions
-                    .as_slice()
-                    .iter()
-                    .find(|s| s.id == sid)
+                    .session(&owner.session_id)
                     .ok_or_else(|| bad_req("Session not found."))?;
-                let epoch = session
-                    .runtime_epoch
-                    .ok_or_else(|| bad_req("Session not active."))?;
-                let binding = session.binding_id.clone();
-                let owner = RuntimeOwner {
-                    project_id: pid,
-                    chat_id: cid,
-                    session_id: sid,
-                    runtime_epoch: epoch,
-                };
                 if let Some(goal_cmd) = rt
                     .inner
                     .acp
@@ -336,11 +312,8 @@ impl BackendRuntime {
                     let generation = ProjectGeneration::new(1).map_err(bad_req)?;
                     let intent = HostPromptIntent {
                         command: PrepareTurnCommand {
-                            project_id: owner.project_id,
+                            owner,
                             project_generation: generation,
-                            chat_id: owner.chat_id,
-                            session_id: owner.session_id,
-                            runtime_epoch: owner.runtime_epoch,
                             expected_projection_revision: page.projection_revision,
                             client_intent_id: ClientIntentId::new(),
                             prompt,
@@ -350,7 +323,7 @@ impl BackendRuntime {
                     };
                     rt.inner
                         .acp
-                        .dispatch_session_turn(&binding, intent)
+                        .dispatch_session_turn(&session.binding_id, intent)
                         .map_err(|e| {
                             AppError::InvalidRequest(format!("Goal command dispatch failed: {e:?}"))
                         })?;

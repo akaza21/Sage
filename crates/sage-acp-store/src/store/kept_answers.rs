@@ -3,13 +3,13 @@
 //! The protocol crate decides what is kept (`UserInputRequest::kept_answers`);
 //! secret answers never reach this module.
 
-use rusqlite::{OptionalExtension, Transaction, params};
+use rusqlite::{OptionalExtension, params};
 use sage_acp_protocol::{
-    contract::{ProjectionRevision, SafeText, SageServerRequestId},
+    contract::{SafeText, SageServerRequestId},
     intent::user_input::UserInputAnswers,
 };
 
-use super::{RequestStateCommand, StoreError, facts::append_fact_payload};
+use super::{RequestStateCommand, StoreError, facts::SessionWrite};
 
 const KIND: &str = "permissionAnswers";
 const DENY_NOTE_KIND: &str = "permissionDenyNote";
@@ -32,9 +32,8 @@ struct UserDenyNoteFact {
 
 /// Records the command's kept answers beside its request state.
 pub(super) fn append(
-    transaction: &Transaction<'_>,
+    write: &SessionWrite<'_>,
     command: &RequestStateCommand,
-    projection: ProjectionRevision,
 ) -> Result<(), StoreError> {
     if let Some(answers) = command.kept_answers.clone() {
         let payload = serde_json::to_string(&KeptAnswersFact {
@@ -43,17 +42,7 @@ pub(super) fn append(
             answers,
         })
         .map_err(|_| StoreError::Corrupt("kept answers serialization"))?;
-        append_fact_payload(
-            transaction,
-            command.project_id.as_str(),
-            command.chat_id.as_str(),
-            command.session_id.as_str(),
-            Some(command.turn_id.as_str()),
-            KIND,
-            &payload,
-            projection,
-            command.now_millis,
-        )?;
+        write.fact(KIND, &payload)?;
     }
     if let Some(note) = command.user_deny_note.clone() {
         let payload = serde_json::to_string(&UserDenyNoteFact {
@@ -62,17 +51,7 @@ pub(super) fn append(
             note,
         })
         .map_err(|_| StoreError::Corrupt("user deny note serialization"))?;
-        append_fact_payload(
-            transaction,
-            command.project_id.as_str(),
-            command.chat_id.as_str(),
-            command.session_id.as_str(),
-            Some(command.turn_id.as_str()),
-            DENY_NOTE_KIND,
-            &payload,
-            projection,
-            command.now_millis,
-        )?;
+        write.fact(DENY_NOTE_KIND, &payload)?;
     }
     Ok(())
 }

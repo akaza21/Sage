@@ -296,8 +296,8 @@ impl<A: HarnessAdapter, J: ActivationJournal, R: ResourceMapper> ActivationPump<
         };
         if !mode_matches
             || id.binding_digest != self.intent.binding_digest
-            || id.runtime_epoch != self.intent.runtime_epoch
-            || id.session_id != self.intent.session_id
+            || id.runtime_epoch != self.intent.owner.runtime_epoch
+            || id.session_id != self.intent.owner.session_id
             || id.turn_id.is_some()
             || id.turn_client_message_id.is_some()
             || self.capabilities.is_none()
@@ -306,11 +306,8 @@ impl<A: HarnessAdapter, J: ActivationJournal, R: ResourceMapper> ActivationPump<
         }
         Ok(ActivatedSession {
             binding_digest: self.intent.binding_digest,
-            project_id: self.intent.project_id.clone(),
-            chat_id: self.intent.chat_id.clone(),
-            session_id: self.intent.session_id.clone(),
+            owner: self.intent.owner.clone(),
             external_session_id: id.external_id,
-            runtime_epoch: self.intent.runtime_epoch,
             capabilities: self.capabilities.take().expect("capabilities checked"),
             models: std::mem::take(&mut self.models),
             next_model_cursor: self.next_model_cursor.take(),
@@ -325,10 +322,7 @@ impl<A: HarnessAdapter, J: ActivationJournal, R: ResourceMapper> ActivationPump<
         let capabilities_json = serde_json::to_string(&ready.capabilities)
             .map_err(|_| ActivationPumpError::Capacity)?;
         let command = CompleteActivationCommand {
-            project_id: ready.project_id.clone(),
-            chat_id: ready.chat_id.clone(),
-            session_id: ready.session_id.clone(),
-            runtime_epoch: ready.runtime_epoch,
+            owner: ready.owner.clone(),
             binding_digest: digest(&ready.binding_digest),
             artifact_digest: self.intent.artifact_digest.clone(),
             external_session_id: ready.external_session_id.clone(),

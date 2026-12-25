@@ -167,11 +167,8 @@ impl SeededActivatedSession {
         let owner = &self.owner;
         HostPromptIntent {
             command: PrepareTurnCommand {
-                project_id: owner.project_id.clone(),
+                owner: owner.clone(),
                 project_generation: ProjectGeneration::ZERO,
-                chat_id: owner.chat_id.clone(),
-                session_id: owner.session_id.clone(),
-                runtime_epoch: owner.runtime_epoch,
                 expected_projection_revision: self.ready_projection_revision,
                 client_intent_id: ClientIntentId::new(),
                 prompt: Prompt::new("prompt", "first message").unwrap(),
@@ -225,14 +222,17 @@ pub(crate) async fn seed_activated_session(root: &Path) -> SeededActivatedSessio
         .await
         .unwrap();
     let epoch = RuntimeEpoch::new(1).unwrap();
+    let owner = RuntimeOwner {
+        project_id: project_id.clone(),
+        chat_id: chat_id.clone(),
+        session_id: started.session_id.clone(),
+        runtime_epoch: epoch,
+    };
     let lease = sessions
         .activate_session(ActivateSessionCommand {
-            project_id: project_id.clone(),
-            chat_id: chat_id.clone(),
-            session_id: started.session_id.clone(),
+            owner: owner.clone(),
             expected_projection_revision: started.projection_revision,
             client_intent_id: ClientIntentId::parse("intent-activate").unwrap(),
-            runtime_epoch: epoch,
             artifact_digest: artifact_digest.clone(),
             now_millis: now_millis + 1,
         })
@@ -243,10 +243,7 @@ pub(crate) async fn seed_activated_session(root: &Path) -> SeededActivatedSessio
     let mut activation_journal = CoordinatorActivationJournal::new(lease);
     let ready_projection_revision = activation_journal
         .commit_ready(CompleteActivationCommand {
-            project_id: project_id.clone(),
-            chat_id: chat_id.clone(),
-            session_id: started.session_id.clone(),
-            runtime_epoch: epoch,
+            owner: owner.clone(),
             binding_digest,
             artifact_digest,
             external_session_id: external_session.clone(),
@@ -256,12 +253,6 @@ pub(crate) async fn seed_activated_session(root: &Path) -> SeededActivatedSessio
         .await
         .unwrap()
         .projection_revision;
-    let owner = RuntimeOwner {
-        project_id: project_id.clone(),
-        chat_id: chat_id.clone(),
-        session_id: started.session_id.clone(),
-        runtime_epoch: epoch,
-    };
     SeededActivatedSession {
         database,
         now_millis,

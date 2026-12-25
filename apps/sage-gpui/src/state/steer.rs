@@ -24,19 +24,13 @@ impl WorkbenchState {
                 .as_ref()?
                 .as_str()
                 .to_owned();
-            let sid = loaded.page.current_session_id.as_ref()?;
-            let session = loaded
-                .page
-                .sessions
-                .as_slice()
-                .iter()
-                .find(|s| &s.id == sid)?;
+            let session = loaded.page.current_session()?;
             if !session.capabilities.active_turn_steer {
                 return None;
             }
             let running_model = self.selection_from_page(&loaded.page, false)?.model_id;
             Some((
-                sid.as_str().to_owned(),
+                session.id.as_str().to_owned(),
                 turn_id,
                 session.binding_id.as_str().to_owned(),
                 running_model,
@@ -343,10 +337,7 @@ impl WorkbenchState {
         };
         let binding_id = loaded
             .page
-            .sessions
-            .as_slice()
-            .iter()
-            .find(|se| se.id == *session_id)
+            .session(session_id)
             .map(|se| se.binding_id.as_str().to_owned())
             .or_else(|| {
                 self.harness_for_chat(chat_id)

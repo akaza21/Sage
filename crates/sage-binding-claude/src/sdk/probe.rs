@@ -1,4 +1,3 @@
-use sage_core::sync::lock;
 use std::{
     ffi::OsString,
     path::Path,
@@ -16,7 +15,9 @@ use sage_core::limits::LIMITS;
 use sage_domain::harness::ModelOption;
 
 use sage_acp_core::MAX_COMMANDS;
-use sage_acp_core::{AvailableCommand, LineProbe, exchange_lines, place_commands};
+use sage_acp_core::{
+    AvailableCommand, LineProbe, ProbeCache, exchange_lines, known_or_probe, place_commands,
+};
 
 const PROBE_TIMEOUT: Duration = Duration::from_secs(20);
 const REQUEST_ID: &str = "sage-model-probe";
@@ -33,159 +34,112 @@ const PROBE_ARGS: [&str; 3] = [
     r#"{"disableAllHooks":true}"#,
 ];
 
-enum Probed {
-    Models(Vec<ModelOption>, Option<Value>, Vec<AvailableCommand>),
-    Failed(Instant),
+struct Listing {
+    models: Vec<ModelOption>,
+    settings: Option<Value>,
+    commands: Vec<AvailableCommand>,
 }
 
-static PROBED: Mutex<Option<([u8; 32], Probed)>> = Mutex::new(None);
-static PROBED_USAGE: Mutex<Option<([u8; 32], Instant, UsageSnapshot)>> = Mutex::new(None);
+static PROBED: ProbeCache<Option<Listing>> = ProbeCache::new(1);
+static PROBED_USAGE: ProbeCache<UsageSnapshot> = ProbeCache::new(1);
 static PROBING: Mutex<()> = Mutex::new(());
 
 pub fn invalidate_probe_cache(digest: [u8; 32]) {
-    let mut probed = lock(&PROBED);
-    if probed.as_ref().is_some_and(|(key, _)| *key == digest) {
-        *probed = None;
-    }
-    let mut usage = lock(&PROBED_USAGE);
-    if usage.as_ref().is_some_and(|(key, ..)| *key == digest) {
-        *usage = None;
-    }
+    PROBED.forget(digest);
+    PROBED_USAGE.forget(digest);
+}
+
+fn ask(binding: &AdmittedClaudeSdkBinding) -> Option<ProbeReplies> {
+    binding.revalidate().ok()?;
+    run(
+        binding.probe_executable(),
+        &binding.effective_launch_environment(),
+    )
+    .flatten()
 }
 
 pub fn models(binding: &AdmittedClaudeSdkBinding) -> Option<Vec<ModelOption>> {
     let digest = binding.binding_digest();
-    let ready = || match lock(&PROBED).as_ref() {
-        Some((key, Probed::Models(models, ..))) if *key == digest => Some(Some(models.clone())),
-        Some((key, Probed::Failed(at))) if *key == digest && at.elapsed() < RETRY_AFTER => {
-            Some(None)
-        }
-        _ => None,
+    let known = || {
+        PROBED.read(digest, |listing, age| match listing {
+            Some(listing) => Some(Some(listing.models.clone())),
+            None => (age < RETRY_AFTER).then_some(None),
+        })
     };
-    if let Some(known) = ready() {
-        return known;
-    }
-    let _probing = lock(&PROBING);
-    if let Some(known) = ready() {
-        return known;
-    }
-    let raw = binding
-        .revalidate()
-        .ok()
-        .and(binding.probe_executable())
-        .and_then(|executable| run(executable, &binding.effective_launch_environment()))
-        .flatten();
-    if let Some(snapshot) = raw
-        .as_ref()
-        .and_then(|(_, _, usage)| usage.as_ref())
-        .and_then(super::bridge::parse_usage_snapshot)
-    {
-        *lock(&PROBED_USAGE) = Some((digest, Instant::now(), snapshot));
-    }
-    let probed = raw
-        .map(|(reply, settings, _)| (model_options(&reply), settings, catalog(&reply)))
-        .filter(|(models, ..)| !models.is_empty());
-    *lock(&PROBED) = Some((
-        digest,
-        probed.clone().map_or_else(
-            || Probed::Failed(Instant::now()),
-            |(models, settings, commands)| Probed::Models(models, settings, commands),
-        ),
-    ));
-    probed.map(|(models, ..)| models)
+    known_or_probe(&PROBING, known, || {
+        let replies = ask(binding);
+        if let Some(snapshot) = replies
+            .as_ref()
+            .and_then(|(_, _, usage)| usage.as_ref())
+            .and_then(super::bridge::parse_usage_snapshot)
+        {
+            PROBED_USAGE.store(digest, snapshot);
+        }
+        let listing = replies
+            .map(|(reply, settings, _)| Listing {
+                models: model_options(&reply),
+                settings,
+                commands: catalog(&reply),
+            })
+            .filter(|listing| !listing.models.is_empty());
+        let models = listing.as_ref().map(|listing| listing.models.clone());
+        PROBED.store(digest, listing);
+        models
+    })
 }
 
 pub fn known_usage(binding: &AdmittedClaudeSdkBinding) -> Option<UsageSnapshot> {
-    match lock(&PROBED_USAGE).as_ref() {
-        Some((key, at, snapshot))
-            if *key == binding.binding_digest() && at.elapsed() < USAGE_REFRESH_COOLDOWN =>
-        {
-            Some(snapshot.clone())
-        }
-        _ => None,
-    }
-}
-
-pub fn probe_usage(binding: &AdmittedClaudeSdkBinding) -> Option<UsageSnapshot> {
-    match probe_usage_outcome(binding) {
-        UsageProbeOutcome::Limits(snapshot) => Some(snapshot),
-        UsageProbeOutcome::Unavailable | UsageProbeOutcome::TransientFailure => None,
-    }
+    PROBED_USAGE.read(binding.binding_digest(), |snapshot, age| {
+        (age < USAGE_REFRESH_COOLDOWN).then(|| snapshot.clone())
+    })
 }
 
 pub fn probe_usage_outcome(binding: &AdmittedClaudeSdkBinding) -> UsageProbeOutcome {
-    let digest = binding.binding_digest();
-    let fresh = || match lock(&PROBED_USAGE).as_ref() {
-        Some((key, at, snapshot)) if *key == digest && at.elapsed() < USAGE_REFRESH_COOLDOWN => {
-            Some(snapshot.clone())
+    let known = || known_usage(binding).map(UsageProbeOutcome::Limits);
+    known_or_probe(&PROBING, known, || {
+        let Some((_, _, Some(usage))) = ask(binding) else {
+            return UsageProbeOutcome::TransientFailure;
+        };
+        let outcome = super::bridge::parse_usage_probe_outcome(&usage);
+        match &outcome {
+            UsageProbeOutcome::Limits(snapshot) => {
+                PROBED_USAGE.store(binding.binding_digest(), snapshot.clone());
+            }
+            UsageProbeOutcome::Unavailable => PROBED_USAGE.clear(),
+            UsageProbeOutcome::TransientFailure => {}
         }
-        _ => None,
-    };
-    if let Some(snapshot) = fresh() {
-        return UsageProbeOutcome::Limits(snapshot);
-    }
-    let _probing = lock(&PROBING);
-    if let Some(snapshot) = fresh() {
-        return UsageProbeOutcome::Limits(snapshot);
-    }
-    let reply = binding
-        .revalidate()
-        .ok()
-        .and(binding.probe_executable())
-        .and_then(|executable| run(executable, &binding.effective_launch_environment()))
-        .flatten();
-    let Some(usage_val) = reply.as_ref().and_then(|(_, _, usage)| usage.as_ref()) else {
-        return UsageProbeOutcome::TransientFailure;
-    };
-    let outcome = super::bridge::parse_usage_probe_outcome(usage_val);
-    match &outcome {
-        UsageProbeOutcome::Limits(snapshot) => {
-            *lock(&PROBED_USAGE) = Some((digest, Instant::now(), snapshot.clone()));
-        }
-        UsageProbeOutcome::Unavailable => {
-            *lock(&PROBED_USAGE) = None;
-        }
-        UsageProbeOutcome::TransientFailure => {}
-    }
-    outcome
+        outcome
+    })
+}
+
+fn listed<T>(
+    binding: &AdmittedClaudeSdkBinding,
+    read: impl FnOnce(&Listing) -> Option<T>,
+) -> Option<T> {
+    PROBED.read(binding.binding_digest(), |listing, _| {
+        read(listing.as_ref()?)
+    })
 }
 
 pub fn known_models(binding: &AdmittedClaudeSdkBinding) -> Option<Vec<ModelOption>> {
-    match lock(&PROBED).as_ref() {
-        Some((key, Probed::Models(models, ..))) if *key == binding.binding_digest() => {
-            Some(models.clone())
-        }
-        _ => None,
-    }
+    listed(binding, |listing| Some(listing.models.clone()))
 }
 
 pub fn known_start_mode(binding: &AdmittedClaudeSdkBinding) -> Option<&'static str> {
-    with_known_settings(binding, configured_mode)
+    listed(binding, |listing| {
+        configured_mode(listing.settings.as_ref()?)
+    })
 }
 
 pub fn known_forbidden_modes(binding: &AdmittedClaudeSdkBinding) -> Vec<SessionAccessMode> {
-    with_known_settings(binding, |settings| Some(modes_forbidden_by(settings))).unwrap_or_default()
-}
-
-fn with_known_settings<T>(
-    binding: &AdmittedClaudeSdkBinding,
-    read: impl FnOnce(&Value) -> Option<T>,
-) -> Option<T> {
-    match lock(&PROBED).as_ref() {
-        Some((key, Probed::Models(_, settings, _))) if *key == binding.binding_digest() => {
-            settings.as_ref().and_then(read)
-        }
-        _ => None,
-    }
+    listed(binding, |listing| {
+        listing.settings.as_ref().map(modes_forbidden_by)
+    })
+    .unwrap_or_default()
 }
 
 pub fn known_commands(binding: &AdmittedClaudeSdkBinding) -> Option<Vec<AvailableCommand>> {
-    match lock(&PROBED).as_ref() {
-        Some((key, Probed::Models(_, _, commands))) if *key == binding.binding_digest() => {
-            Some(commands.clone())
-        }
-        _ => None,
-    }
+    listed(binding, |listing| Some(listing.commands.clone()))
 }
 
 fn catalog(reply: &Value) -> Vec<AvailableCommand> {

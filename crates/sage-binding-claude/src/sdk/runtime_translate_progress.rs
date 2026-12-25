@@ -11,7 +11,7 @@ use sha2::{Digest, Sha256};
 
 use super::diffs::DiffSummary;
 use super::{SdkTranslator, TrackedTool, TurnIds};
-use sage_acp_core::{AdapterEvent, AdapterRuntimeError, ResourceMapper};
+use sage_acp_core::{AdapterEvent, AdapterRuntimeError, OrAdapterError, ResourceMapper};
 use sage_acp_core::{normalized_label_text, sanitized_command_output, sanitized_content_output};
 
 pub(super) fn apply_file_change_detail(tool: &mut TrackedTool, diff: DiffSummary, is_create: bool) {
@@ -154,16 +154,14 @@ impl SdkTranslator {
         self.ensure_running(identity, out)?;
         self.close_thought(identity, out)?;
         let key = turn_scoped_key("plan", self.turn_scope.as_deref())?;
-        if !self.open_items.contains_key(key.as_str())
+        if !self.replies.is_open(key.as_str())
             && self.tracked_item_count() >= sage_core::limits::LIMITS.wire.items_per_turn as usize
         {
             return Err(AdapterRuntimeError::BatchCount);
         }
-        let entries =
-            BoundedVec::new("planEntries", entries).map_err(|_| AdapterRuntimeError::Frame)?;
+        let entries = BoundedVec::new("planEntries", entries).or_frame()?;
         let payload = NormalizedPayload::PlanEntries { entries };
-        self.open_items
-            .insert(key.as_str().to_owned(), (key.clone(), payload.clone()));
+        self.replies.remember(&key, &payload);
         out.push(AdapterEvent::Item {
             id: identity.item_id(&key)?,
             lifecycle: ItemLifecycle::Streaming,
@@ -209,7 +207,7 @@ pub(super) fn turn_scoped_key(
     } else {
         format!("item:{:x}", Sha256::digest(scoped.as_bytes()))
     };
-    ExternalId::new("externalItemId", final_key).map_err(|_| AdapterRuntimeError::Frame)
+    ExternalId::new("externalItemId", final_key).or_frame()
 }
 
 pub(super) fn map_locations(
@@ -230,5 +228,5 @@ pub(super) fn map_locations(
             locs.push(loc);
         }
     }
-    BoundedVec::new("toolLocations", locs).map_err(|_| AdapterRuntimeError::Frame)
+    BoundedVec::new("toolLocations", locs).or_frame()
 }

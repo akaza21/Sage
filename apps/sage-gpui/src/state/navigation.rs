@@ -3,13 +3,15 @@
 
 use std::path::{Path, PathBuf};
 
-use gpui::{App, Context, Entity, PathPromptOptions};
+use gpui::{App, Context, Entity};
 use sage_domain::resource::ResourceRef;
 use sage_repo_state::RefreshReason;
 
 mod clone_repository;
 
 pub use clone_repository::prompt_clone_folder;
+
+use crate::native_dialog::ask_for_path;
 
 use super::{LoadedChat, RightPaneLens, WorkbenchState, WorkbenchWindowMode};
 
@@ -26,34 +28,19 @@ pub(super) fn pick_folder(
     cx: &mut App,
     on_picked: impl FnOnce(&mut WorkbenchState, PathBuf, &mut Context<WorkbenchState>) + 'static,
 ) {
-    let receiver = cx.prompt_for_paths(PathPromptOptions {
-        files: false,
-        directories: true,
-        multiple: false,
-        prompt: Some(prompt.into()),
-    });
+    let picked = ask_for_path(true, prompt.into(), cx);
     cx.spawn(async move |cx| {
-        let Ok(result) = receiver.await else {
-            return;
-        };
-        match result {
-            Ok(Some(paths)) => {
-                if let Some(folder) = paths.into_iter().next() {
-                    cx.update(|cx| {
-                        state.update(cx, |state, cx| on_picked(state, folder, cx));
-                    });
+        let picked = picked.await;
+        cx.update(|cx| {
+            state.update(cx, |state, cx| match picked {
+                Ok(Some(folder)) => on_picked(state, folder, cx),
+                Ok(None) => {}
+                Err(err) => {
+                    state.push_toast(format!("The folder could not be chosen: {err}"), true);
+                    cx.notify();
                 }
-            }
-            Ok(None) => {}
-            Err(err) => {
-                cx.update(|cx| {
-                    state.update(cx, |s, cx| {
-                        s.push_toast(format!("The folder could not be chosen: {err}"), true);
-                        cx.notify();
-                    });
-                });
-            }
-        }
+            });
+        });
     })
     .detach();
 }

@@ -7,7 +7,6 @@ use crate::projection::ItemProjection;
 use super::projection_decode::{ItemRow, decode_item};
 
 pub(super) const CROSS_PAGE_DIFF_LOOKAHEAD: i64 = 64;
-pub(super) const DELTA_FILE_TOOL_CONTEXT_LIMIT: i64 = 256;
 
 const ITEM_COLUMN_NAMES: [&str; 20] = [
     "id",
@@ -68,17 +67,6 @@ pub(super) fn item_row_from_sql(row: &Row<'_>) -> rusqlite::Result<ItemRow> {
         updated_at: row.get(18)?,
         terminal_at: row.get(19)?,
     })
-}
-
-pub(super) fn load_single_item(
-    connection: &Connection,
-    item_id: &str,
-    project_roots: &[SageRootId],
-) -> Result<ItemProjection, StoreError> {
-    let sql = format!("SELECT {} FROM items WHERE id=?1", item_columns_sql(None));
-    let mut statement = connection.prepare_cached(&sql)?;
-    let row = statement.query_row([item_id], item_row_from_sql)?;
-    decode_item(row, None, project_roots)
 }
 
 pub(super) struct TurnItemScope<'a> {

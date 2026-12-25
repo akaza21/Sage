@@ -1,7 +1,7 @@
 use serde_json::{Value, json};
 
 use sage_acp_core::{
-    AdapterBatch, AdapterEgress, AdapterEvent as SharedEvent, AdapterRuntimeError,
+    AdapterBatch, AdapterEgress, AdapterEvent as SharedEvent, AdapterRuntimeError, OrAdapterError,
 };
 use sage_acp_protocol::{
     intent::{ExternalId, ModelId, session_event::SessionScopedEvent},
@@ -51,11 +51,8 @@ impl StandardAcpRuntime {
         {
             return Err(AdapterRuntimeError::Operation);
         }
-        let active = self.active.as_ref().ok_or(AdapterRuntimeError::Operation)?;
-        let config = self
-            .session_config
-            .as_ref()
-            .ok_or(AdapterRuntimeError::Operation)?;
+        let active = self.active.as_ref().or_operation()?;
+        let config = self.session_config.as_ref().or_operation()?;
         if active.turn.is_some() && config.changes_mode(&intent.mutation) {
             return Err(AdapterRuntimeError::Operation);
         }
@@ -72,9 +69,7 @@ impl StandardAcpRuntime {
                         .reserve_set_config_option(id, &session_id, opt_id, val, json!(mode_id))
                         .map(Some);
                 }
-                config
-                    .validate_mode(&mode_id)
-                    .map_err(|_| AdapterRuntimeError::Operation)?;
+                config.validate_mode(&mode_id).or_operation()?;
                 let egress = self.reserve(
                     PendingRequest::SetConfigMode {
                         mode_id: mode.clone(),
@@ -94,7 +89,7 @@ impl StandardAcpRuntime {
                 }
                 config
                     .validate_value(config_id.as_str(), value)
-                    .map_err(|_| AdapterRuntimeError::Operation)?;
+                    .or_operation()?;
                 let wire_value = match value {
                     ConfigValue::Select { value } => Value::String(value.as_str().to_owned()),
                     ConfigValue::Boolean { value } => Value::Bool(*value),
@@ -217,7 +212,7 @@ impl StandardAcpRuntime {
     }
 
     fn active_id_for_update(&self, value: &Value) -> Result<ExternalId, AdapterRuntimeError> {
-        let active = self.active.as_ref().ok_or(AdapterRuntimeError::Frame)?;
+        let active = self.active.as_ref().or_frame()?;
         if value["params"]["sessionId"].as_str() != Some(active.external_id.as_str()) {
             return Err(AdapterRuntimeError::Frame);
         }
@@ -323,7 +318,7 @@ impl StandardAcpRuntime {
         &mut self,
         mode_id: &str,
     ) -> Result<(), AdapterRuntimeError> {
-        let id = ConfigId::new("modeId", mode_id).map_err(|_| AdapterRuntimeError::Frame)?;
+        let id = ConfigId::new("modeId", mode_id).or_frame()?;
         if let Some(mut config) = self.session_config.clone() {
             if config.modes.is_some() && config.set_current_mode(id.clone()).is_ok() {
                 self.config_hydrating = false;
@@ -378,10 +373,7 @@ fn expect_config_result(value: &Value) -> Result<&Value, AdapterRuntimeError> {
     if value.get("error").is_some() {
         return Err(AdapterRuntimeError::ConfigMutationRejected);
     }
-    value
-        .get("result")
-        .filter(|v| v.is_object())
-        .ok_or(AdapterRuntimeError::Frame)
+    value.get("result").filter(|v| v.is_object()).or_frame()
 }
 
 pub(super) fn mode_only_option_id(config: &SessionConfig, mode_id: &str) -> Option<String> {

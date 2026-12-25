@@ -8,31 +8,21 @@ use super::journal::JournalLane;
 pub(super) fn mutation_retained_bytes(mutation: &StoreMutation) -> usize {
     let heap_utf8 = match mutation {
         StoreMutation::LookupTurn(command) | StoreMutation::PrepareTurn(command) => {
-            command.project_id.as_str().len()
-                + command.chat_id.as_str().len()
-                + command.session_id.as_str().len()
+            command.owner.id_bytes()
                 + command.client_intent_id.as_str().len()
                 + command.prompt.retained_bytes()
         }
         StoreMutation::LookupActiveTurn(command) => {
-            command.project_id.as_str().len()
-                + command.chat_id.as_str().len()
-                + command.session_id.as_str().len()
-                + command.turn_id.as_str().len()
+            command.owner.id_bytes() + command.turn_id.as_str().len()
         }
         StoreMutation::BeginSend(command)
         | StoreMutation::OpenHarnessTurn(command)
         | StoreMutation::ObserveSend { command, .. } => {
-            command.project_id.as_str().len()
-                + command.chat_id.as_str().len()
-                + command.session_id.as_str().len()
-                + command.turn_id.as_str().len()
+            command.owner.id_bytes() + command.turn_id.as_str().len()
         }
         StoreMutation::BeginCancel(command) => {
             let turn = &command.turn;
-            turn.project_id.as_str().len()
-                + turn.chat_id.as_str().len()
-                + turn.session_id.as_str().len()
+            turn.owner.id_bytes()
                 + turn.turn_id.as_str().len()
                 + command.client_intent_id.as_str().len()
         }
@@ -52,76 +42,45 @@ pub(super) fn mutation_retained_bytes(mutation: &StoreMutation) -> usize {
                     .map_or(0, |value| value.as_str().len())
         }
         StoreMutation::ActivateSession(command) => {
-            session_command_bytes(
-                command.project_id.as_str(),
-                command.chat_id.as_str(),
-                command.session_id.as_str(),
-            ) + command.client_intent_id.as_str().len()
+            command.owner.id_bytes()
+                + command.client_intent_id.as_str().len()
                 + command.artifact_digest.len()
         }
         StoreMutation::CompleteActivation(command) => {
-            session_command_bytes(
-                command.project_id.as_str(),
-                command.chat_id.as_str(),
-                command.session_id.as_str(),
-            ) + command.binding_digest.len()
+            command.owner.id_bytes()
+                + command.binding_digest.len()
                 + command.artifact_digest.len()
                 + command.external_session_id.as_str().len()
                 + command.capabilities_json.len()
         }
         StoreMutation::FailActivation(command) => {
-            session_command_bytes(
-                command.project_id.as_str(),
-                command.chat_id.as_str(),
-                command.session_id.as_str(),
-            ) + command.binding_digest.len()
+            command.owner.id_bytes()
+                + command.binding_digest.len()
                 + command.artifact_digest.len()
                 + command.exit_kind.as_str().len()
         }
         StoreMutation::AbortActivation(command) => {
-            session_command_bytes(
-                command.project_id.as_str(),
-                command.chat_id.as_str(),
-                command.session_id.as_str(),
-            ) + command.binding_digest.len()
+            command.owner.id_bytes()
+                + command.binding_digest.len()
                 + command.artifact_digest.len()
                 + command.category.as_str().len()
         }
         StoreMutation::TurnTerminal { command, .. } => {
-            session_command_bytes(
-                command.project_id.as_str(),
-                command.chat_id.as_str(),
-                command.session_id.as_str(),
-            ) + command.turn_id.as_str().len()
+            command.owner.id_bytes() + command.turn_id.as_str().len()
         }
         StoreMutation::CloseSession(command) => {
-            session_command_bytes(
-                command.project_id.as_str(),
-                command.chat_id.as_str(),
-                command.session_id.as_str(),
-            ) + command.client_intent_id.as_str().len()
+            command.owner.id_bytes() + command.client_intent_id.as_str().len()
         }
         StoreMutation::FinalizeClose(command) => {
             let command = &command.request;
-            session_command_bytes(
-                command.project_id.as_str(),
-                command.chat_id.as_str(),
-                command.session_id.as_str(),
-            ) + command.client_intent_id.as_str().len()
+            command.owner.id_bytes() + command.client_intent_id.as_str().len()
         }
         StoreMutation::ParkSession(command) => {
-            session_command_bytes(
-                command.project_id.as_str(),
-                command.chat_id.as_str(),
-                command.session_id.as_str(),
-            ) + command.exit_kind.as_str().len()
+            command.owner.id_bytes() + command.exit_kind.as_str().len()
         }
         StoreMutation::ReceivePermission { intent, .. } => {
-            session_command_bytes(
-                intent.project_id.as_str(),
-                intent.chat_id.as_str(),
-                intent.session_id.as_str(),
-            ) + intent.turn_id.as_str().len()
+            intent.owner.id_bytes()
+                + intent.turn_id.as_str().len()
                 + intent.request_id.as_str().len()
                 + intent.binding_digest.len()
                 + intent.external_request_id.as_str().len()
@@ -130,37 +89,23 @@ pub(super) fn mutation_retained_bytes(mutation: &StoreMutation) -> usize {
                 + intent.normalized_payload_json.len()
         }
         StoreMutation::RequestState(command) => {
-            session_command_bytes(
-                command.project_id.as_str(),
-                command.chat_id.as_str(),
-                command.session_id.as_str(),
-            ) + command.turn_id.as_str().len()
+            command.owner.id_bytes()
+                + command.turn_id.as_str().len()
                 + command.request_id.as_str().len()
         }
         StoreMutation::AdapterInboundBatch(command) => command.retained_bytes(),
         StoreMutation::RecoverAfterRestart { .. } => 0,
         StoreMutation::SessionNotice(command) => {
-            session_command_bytes(
-                command.project_id.as_str(),
-                command.chat_id.as_str(),
-                command.session_id.as_str(),
-            ) + command.notice.text.as_str().len()
+            command.owner.id_bytes() + command.notice.text.as_str().len()
         }
         StoreMutation::RecoverRuntimeAfterZero(command) => {
             let reason = &command.terminal_reason;
-            session_command_bytes(
-                command.project_id.as_str(),
-                command.chat_id.as_str(),
-                command.session_id.as_str(),
-            ) + reason.message.as_ref().map_or(0, String::len)
+            command.owner.id_bytes()
+                + reason.message.as_ref().map_or(0, String::len)
                 + reason.remediation.as_ref().map_or(0, String::len)
         }
     };
     size_of::<StoreMutation>() + heap_utf8
-}
-
-fn session_command_bytes(project: &str, chat: &str, session: &str) -> usize {
-    project.len() + chat.len() + session.len()
 }
 
 pub(super) fn lane_name(lane: JournalLane) -> &'static str {

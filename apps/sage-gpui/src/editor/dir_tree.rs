@@ -85,11 +85,6 @@ impl DirTreeCache {
         self.dir_cache.is_empty()
     }
 
-    pub fn is_expanded(&self, root_id: &str, rel_path: &str) -> bool {
-        self.expanded_dirs
-            .contains(&(root_id.to_owned(), rel_path.to_owned()))
-    }
-
     /// True when `resource` is a cached directory entry.
     pub fn is_dir(&self, resource: &ResourceRef) -> bool {
         self.dir_cache

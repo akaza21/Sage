@@ -1,5 +1,5 @@
 {
-  "total": 115,
+  "total": 114,
   "crates": {
     "sage-acp-core": {
       "count": 12,
@@ -45,10 +45,9 @@
       ]
     },
     "sage-acp-service": {
-      "count": 42,
+      "count": 41,
       "pairs": [
         "sage_acp_service::attached_context <-> sage_acp_service::attached_context_artifact",
-        "sage_acp_service::attached_context <-> sage_acp_service::attached_context_render",
         "sage_acp_service::attached_context <-> sage_acp_service::transcript_quote",
         "sage_acp_service::service::background_terminals <-> sage_acp_service::service::file_rewind",
         "sage_acp_service::service::background_terminals <-> sage_acp_service::service::goal",

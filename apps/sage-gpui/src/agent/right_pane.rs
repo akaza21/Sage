@@ -8,8 +8,6 @@ mod artifact_db_ops;
 mod artifact_diff;
 mod artifact_editor;
 mod artifact_explorer;
-mod artifact_explorer_row;
-mod artifact_export_menu;
 mod artifact_list;
 mod artifact_menus;
 pub(super) mod artifact_model;
@@ -19,7 +17,6 @@ pub(super) mod artifact_sync;
 mod artifact_toolbar;
 mod artifacts;
 mod browser_tab_hover;
-mod browser_tab_ui;
 mod browser_tabs;
 mod change_list;
 mod changes;
@@ -34,7 +31,9 @@ mod loaders;
 mod new_tab;
 mod new_tab_lists;
 mod popovers;
+mod tab_pill;
 mod tab_strip;
+mod terminal_tabs;
 mod unsent_comments;
 
 use std::collections::HashMap;
@@ -47,12 +46,10 @@ use gpui::{
 use gpui_component::input::{InputEvent, InputState};
 use gpui_component::v_flex;
 use sage_domain::editor::FileDiff;
-use sage_domain::resource::ResourceRef;
 use sage_workbench_store::PinnedAppRecord;
 
 use crate::browser::BrowserPane;
 use crate::editor::diff_surface::{DiffSurface, comment_enter_subscription};
-use crate::mermaid::viewers::HtmlLivePreview;
 use crate::state::{RightPaneLens, WorkbenchState};
 use crate::terminal::TerminalDock;
 
@@ -112,7 +109,7 @@ pub struct AgentRightPane {
     artifact_explorer: artifact_explorer::ArtifactExplorerState,
     /// Live HTML sandbox (keyed by chat, artifact, and content) while an HTML artifact is in
     /// Preview; `None` whenever it is not visible, so its server and browser hold no idle RAM.
-    html_live: Option<(u64, Result<HtmlLivePreview, String>)>,
+    html_live: artifact_sync::HtmlLiveSlot,
     /// Lazily mounted read-only host for Subagent tabs; dropped once no Subagent tab remains.
     subagent_pane: Option<Entity<ChatPane>>,
     _subscriptions: Vec<Subscription>,
@@ -224,14 +221,8 @@ impl AgentRightPane {
 
         let (focus_tracker, start_on_new_tab) = {
             let s = state.read(cx);
-            let tracker = header_model::RightPaneFocusTracker::new(
-                s.right_pane_open,
-                s.right_pane_lens,
-                s.artifacts_revision,
-                s.active_chat_id.clone(),
-            );
             (
-                tracker,
+                header_model::RightPaneFocusTracker::new(s),
                 s.right_pane_open && s.right_pane_lens == RightPaneLens::NewTab,
             )
         };
@@ -289,12 +280,6 @@ impl AgentRightPane {
         }
         pane
     }
-
-    pub fn selected_change_resource(&self, cx: &gpui::App) -> Option<ResourceRef> {
-        changes::collect_changes(self.state.read(cx), self.scope)
-            .get(self.selected_change_idx)
-            .map(|c| c.resource.clone())
-    }
 }
 
 impl Render for AgentRightPane {
@@ -306,8 +291,8 @@ impl Render for AgentRightPane {
             .state
             .update(cx, |s, _| s.pending_right_pane_folder.take())
         {
-            let st = self.state.clone();
-            self.file_tree.sync_and_reveal(rid, rel, &st, window, cx);
+            self.file_tree
+                .sync_and_reveal(rid, rel, &self.state, window, cx);
         }
         let s = self.state.read(cx);
         let (lens, expanded, palette) = (s.right_pane_lens, s.right_pane_expanded, s.palette());
@@ -334,9 +319,7 @@ impl Render for AgentRightPane {
             RightPaneLens::Changes => {
                 changes = self.sync_changes(expanded, window, cx);
             }
-            RightPaneLens::Files => self
-                .file_tree
-                .sync_for_active_project(&self.state.clone(), cx),
+            RightPaneLens::Files => self.file_tree.sync_for_active_project(&self.state, cx),
             RightPaneLens::NewTab => {
                 self.sync_db_artifacts_async(cx);
             }
@@ -351,7 +334,7 @@ impl Render for AgentRightPane {
             self.subagent_pane = None;
         }
 
-        let tab_strip = tab_strip::render_tab_strip(self, self.state.read(cx), &palette, cx);
+        let tab_strip = tab_strip::render_tab_strip(self, &palette, cx);
         let popover = (lens == RightPaneLens::Changes)
             .then_some(self.open_popover)
             .flatten()
@@ -363,9 +346,7 @@ impl Render for AgentRightPane {
                 changes::render_changes_view(self, &changes, expanded, &palette, cx)
             }
             RightPaneLens::Files => self.file_tree.render(self, &palette, cx),
-            RightPaneLens::NewTab => {
-                new_tab::render_new_tab(self, self.state.read(cx), &palette, window, cx)
-            }
+            RightPaneLens::NewTab => new_tab::render_new_tab(self, &palette, window, cx),
             RightPaneLens::Browser(id) => self
                 .browsers
                 .get(&id)

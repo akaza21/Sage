@@ -5,7 +5,7 @@ use super::CodexRuntime;
 use crate::admission::is_batch_launcher;
 use sage_acp_core::{
     AdapterRuntimeError, ArtifactExpectation, BoundedEnvironment, BoundedOsArgs, LaunchSpec,
-    contained_launch_spec, digest_identity, set_variable,
+    OrAdapterError, contained_launch_spec, digest_identity, set_variable,
 };
 
 impl CodexRuntime {
@@ -14,11 +14,7 @@ impl CodexRuntime {
         let binding = self.launch_authority.binding()?;
         let entrypoint = binding.entrypoint();
         let mut environment = binding.launch_environment();
-        for (key, value) in self
-            .mcp
-            .codex_environment()
-            .map_err(|_| AdapterRuntimeError::LaunchUnavailable)?
-        {
+        for (key, value) in self.mcp.codex_environment().or_launch_unavailable()? {
             set_variable(&mut environment, &key, value);
         }
         let binding_id = digest_identity(binding.binding_digest());
@@ -50,13 +46,12 @@ impl CodexRuntime {
             entrypoint.sha256,
             entrypoint.byte_len,
         );
-        let artifact = artifact.map_err(|_| AdapterRuntimeError::LaunchUnavailable)?;
+        let artifact = artifact.or_launch_unavailable()?;
         #[cfg(windows)]
         let artifact = artifact.with_manifest(binding.npm_launch().map(|npm| npm.manifest.clone()));
-        let fixed_args = BoundedOsArgs::new(vec![OsString::from("app-server")])
-            .map_err(|_| AdapterRuntimeError::LaunchUnavailable)?;
-        let environment = BoundedEnvironment::new(environment)
-            .map_err(|_| AdapterRuntimeError::LaunchUnavailable)?;
+        let fixed_args =
+            BoundedOsArgs::new(vec![OsString::from("app-server")]).or_launch_unavailable()?;
+        let environment = BoundedEnvironment::new(environment).or_launch_unavailable()?;
         let project_root = self.launch_authority.take_project_root()?;
         Ok(contained_launch_spec(
             binding_id,

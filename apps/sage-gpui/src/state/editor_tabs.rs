@@ -267,10 +267,6 @@ impl WorkbenchState {
         true
     }
 
-    pub fn enter_editor_review_for_file(&mut self, resource: ResourceRef, cx: &mut Context<Self>) {
-        self.enter_editor_review_for_file_in_chat(None, None, resource, cx);
-    }
-
     pub fn open_chat_in_editor(&mut self, chat_id: Option<&str>, cx: &mut Context<Self>) {
         let edited = chat_id.map(|id| {
             let (_, files) = self.chat_edited_files_for(id, ChatTurnFilter::LatestEditingTurn);

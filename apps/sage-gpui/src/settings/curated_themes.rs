@@ -2,19 +2,18 @@
 //! Each theme pairs a surface palette with a harmonious accent so every preset looks
 //! intentional out of the box without raw manual accent swatch tweaking.
 
-use std::rc::Rc;
-
 use gpui::{
-    AnyElement, App, Div, InteractiveElement as _, IntoElement, ParentElement as _, SharedString,
+    Context, Div, InteractiveElement as _, ParentElement as _, SharedString, Stateful,
     StatefulInteractiveElement as _, Styled as _, Window, canvas, div, prelude::FluentBuilder as _,
     px, rgb,
 };
-use gpui_component::{Icon, IconName, h_flex, v_flex};
+use gpui_component::{IconName, h_flex, v_flex};
 use sage_workbench_store::UiTheme;
 
 use super::rows::{muted_text, row_title};
 use crate::theme::{DarkThemePreset, SagePalette};
 use crate::ui::KeyboardStop as _;
+use crate::ui::tinted_icon;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct CuratedTheme {
@@ -128,52 +127,47 @@ pub(crate) fn curated_theme_grid_cols(available_w: f32) -> u16 {
 /// Renders the 5 cohesive curated theme cards in a responsive equal-track grid (`3` / `2` / `1`
 /// columns) sized from the grid's actual laid-out width (not viewport chrome estimates).
 /// Calls `on_cols_change` on the next frame only when the column count changes (zero layout loop).
-pub(crate) fn render_curated_theme_grid(
+pub(super) fn render_curated_theme_grid<V: 'static>(
     id_prefix: &'static str,
     active_id: &str,
     cols: u16,
     palette: SagePalette,
-    on_cols_change: impl Fn(u16, &mut App) + 'static,
-    on_select: impl Fn(CuratedTheme, &mut Window, &mut App) + Clone + 'static,
-) -> AnyElement {
+    cx: &Context<V>,
+    set_cols: fn(&mut V, u16),
+    choose: fn(&mut V, CuratedTheme, &mut Window, &mut Context<V>),
+) -> Div {
     let cols = cols.clamp(1, 3);
-    let on_cols_change = Rc::new(on_cols_change);
+    let view = cx.weak_entity();
     let width_probe = canvas(
         move |bounds, _, cx| {
-            let cur_w = f32::from(bounds.size.width);
-            if cur_w <= 1.0 {
-                return;
-            }
-            let next = curated_theme_grid_cols(cur_w);
-            if next != cols {
-                let cb = Rc::clone(&on_cols_change);
-                cx.defer(move |cx| cb(next, cx));
+            let width = f32::from(bounds.size.width);
+            let fitting = curated_theme_grid_cols(width);
+            if width > 1.0 && fitting != cols {
+                cx.defer(move |cx| {
+                    let _ = view.update(cx, |view, cx| {
+                        set_cols(view, fitting);
+                        cx.notify();
+                    });
+                });
             }
         },
         |_, _, _, _| {},
     )
     .absolute()
     .inset_0();
-
-    div()
-        .relative()
-        .w_full()
-        .child(width_probe)
-        .child(
-            div()
-                .grid()
-                .grid_cols(cols)
-                .w_full()
-                .gap(px(THEME_GRID_GAP))
-                .children(CURATED_THEMES.iter().copied().map(|theme| {
-                    let selected = active_id == theme.id;
-                    let cb = on_select.clone();
-                    render_theme_tile(id_prefix, theme, selected, palette, move |win, cx| {
-                        cb(theme, win, cx);
-                    })
-                })),
-        )
-        .into_any_element()
+    let tiles = CURATED_THEMES.iter().map(|theme| {
+        let selected = active_id == theme.id;
+        render_theme_tile(id_prefix, *theme, selected, palette)
+            .on_click(cx.listener(move |view, _, window, cx| choose(view, *theme, window, cx)))
+    });
+    div().relative().w_full().child(width_probe).child(
+        div()
+            .grid()
+            .grid_cols(cols)
+            .w_full()
+            .gap(px(THEME_GRID_GAP))
+            .children(tiles),
+    )
 }
 
 fn render_preview(theme: CuratedTheme, palette: SagePalette) -> Div {
@@ -236,8 +230,7 @@ fn render_theme_tile(
     theme: CuratedTheme,
     selected: bool,
     palette: SagePalette,
-    on_click: impl Fn(&mut Window, &mut App) + 'static,
-) -> AnyElement {
+) -> Stateful<Div> {
     let tile_id = SharedString::from(format!("{id_prefix}-{}", theme.id));
     let tile_sel = tile_id.clone();
     v_flex()
@@ -263,11 +256,9 @@ fn render_theme_tile(
                         .border_color(palette.hairline_strong)
                 })
         })
-        .on_click(move |_, win, cx| on_click(win, cx))
         .child(render_preview(theme, palette))
         .child(
             h_flex()
-                .items_center()
                 .justify_between()
                 .gap(px(4.0))
                 .child(
@@ -292,13 +283,8 @@ fn render_theme_tile(
                             .items_center()
                             .justify_center()
                             .flex_shrink_0()
-                            .child(
-                                Icon::new(IconName::Check)
-                                    .size(px(9.5))
-                                    .text_color(palette.text_inverse),
-                            ),
+                            .child(tinted_icon(IconName::Check, 9.5, palette.text_inverse)),
                     )
                 }),
         )
-        .into_any_element()
 }

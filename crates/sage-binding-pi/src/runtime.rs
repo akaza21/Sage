@@ -2,7 +2,8 @@ use std::collections::{BTreeMap, VecDeque};
 
 use sage_acp_core::{
     AdapterBatch, AdapterCommand, AdapterEgress, AdapterEvent, AdapterRuntimeError,
-    EgressResolution, EgressToken, Frame, HarnessAdapter, ResourceMapper, request_payload_digest,
+    EgressResolution, EgressToken, Frame, HarnessAdapter, OrAdapterError, ResourceMapper,
+    request_payload_digest,
 };
 use sage_acp_protocol::{
     contract::{RequiredText, RuntimeEpoch, SageAgentSessionId},
@@ -289,7 +290,7 @@ impl HarnessAdapter for PiRuntime {
                 }
                 let external_id =
                     ExternalId::new("piTurnId", client_message_id.as_str().to_owned())
-                        .map_err(|_| AdapterRuntimeError::Operation)?;
+                        .or_operation()?;
                 let egress = self.begin_prompt(&prompt, external_id.as_str())?;
                 self.commands_discovered = false;
                 self.chrome.clear_offer();

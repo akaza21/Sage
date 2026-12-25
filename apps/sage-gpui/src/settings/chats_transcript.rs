@@ -7,8 +7,7 @@ use gpui::{ClickEvent, Context, Div};
 use sage_workbench_store::{SubagentOpenTarget, ToolTurnDisplay, TranscriptDisplayPrefs};
 
 use super::SettingsView;
-use super::rows::{choice_row, rows_card, switch_row};
-use super::ui::card_section;
+use super::rows::{choice_row, rows_section, switch_row};
 use crate::theme::SagePalette;
 
 const TOOL_DISPLAY_MODES: [(&str, &str, ToolTurnDisplay); 3] = [
@@ -109,10 +108,10 @@ pub(super) fn render_transcript_display_card(
         prefs.show_chat_outline,
         |p| p.show_chat_outline = !p.show_chat_outline,
     ));
-    card_section(
+    rows_section(
         "Transcript Display",
-        Some("Choose how tool runs, reasoning blocks, and navigation rails appear in chats."),
-        rows_card(rows, palette),
+        "Choose how tool runs, reasoning blocks, and navigation rails appear in chats.",
+        rows,
         palette,
     )
 }
@@ -152,10 +151,10 @@ pub(super) fn render_threads_card(
             },
         ),
     ];
-    card_section(
+    rows_section(
         "Threads",
-        Some("Choose how Overview and subagent transcripts open in Agent."),
-        rows_card(rows, palette),
+        "Choose how Overview and subagent transcripts open in Agent.",
+        rows,
         palette,
     )
 }

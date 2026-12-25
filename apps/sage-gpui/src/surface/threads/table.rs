@@ -10,13 +10,14 @@ use sage_ui_model::HarnessMark;
 use super::super::row_details::RowDetails;
 use super::details::{ThreadDetails, one_line};
 use super::filter::{ProjectFilter, ThreadFilter, project_label};
-use super::order::ThreadOrder;
+use super::order::arrange;
 use super::{Status, WorkbenchState};
 use crate::agent::thread_mark;
 use crate::shell::{display_chat_title, first_line};
 use crate::state::ThreadRow;
 use crate::theme::SagePalette;
 use crate::ui::unread_dot;
+use sage_workbench_store::ThreadOrder;
 
 pub(super) const THREAD_ROW_PX: f32 = 63.0;
 pub(super) const SUBAGENT_ROW_PX: f32 = 45.0;
@@ -183,7 +184,7 @@ impl ThreadTable {
         };
         let query = listing.query;
         let mut rows: Vec<_> = rows.iter().collect();
-        listing.order.arrange(&mut rows);
+        arrange(listing.order, &mut rows);
         for row in rows {
             let thread = &row.thread;
             let title = display_chat_title(&thread.title);

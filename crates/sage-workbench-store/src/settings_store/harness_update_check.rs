@@ -1,28 +1,31 @@
 use rusqlite::Connection;
 use sage_core::error::AppResult;
-use sage_db::error::SqliteResultExt;
+use sage_db::query::Query;
 
-use super::{SettingsStore, save_choice, saved_choice};
+use super::SettingsStore;
+use super::single_row::SingleRow;
+
+const ROW: SingleRow = SingleRow {
+    table: "harness_update_check",
+    columns: &["enabled"],
+};
 
 pub(super) fn migrate(connection: &Connection) -> AppResult<()> {
-    connection
-        .execute_batch(
-            "CREATE TABLE IF NOT EXISTS harness_update_check (
+    connection.script(
+        "CREATE TABLE IF NOT EXISTS harness_update_check (
            singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
            enabled INTEGER NOT NULL CHECK (enabled IN (0, 1))
          ) STRICT;",
-        )
-        .db()?;
-    Ok(())
+    )
 }
 
 impl SettingsStore {
     pub fn harness_update_check(&self) -> AppResult<bool> {
-        saved_choice(&self.lock(), "harness_update_check", "enabled")
+        ROW.choice(&self.lock())
     }
 
     pub fn set_harness_update_check(&self, enabled: bool) -> AppResult<bool> {
-        save_choice(&self.lock(), "harness_update_check", "enabled", enabled)?;
+        ROW.save(&self.lock(), [enabled])?;
         Ok(enabled)
     }
 }

@@ -6,7 +6,7 @@ use std::collections::HashSet;
 use gpui::Context;
 use sage_domain::harness::ModelOption;
 
-use super::{DRAFT_CHAT_KEY, WorkbenchState};
+use super::WorkbenchState;
 use crate::runtime::BackendRuntime;
 
 const MAX_CACHED_HARNESS_MODELS: usize = 16;
@@ -73,10 +73,7 @@ impl WorkbenchState {
         self.harnesses = self.runtime.harness_definitions();
         self.cache_harness_models(harness_id.clone(), models.clone());
         self.refresh_new_thread_defaults();
-        let active_key = self
-            .active_chat_id
-            .clone()
-            .unwrap_or_else(|| DRAFT_CHAT_KEY.to_owned());
+        let active_key = self.active_chat_key();
         if self.selected_harness_id.as_deref() == Some(harness_id.as_str()) {
             let launched = ModelOption::launched(&models, self.selected_model_id.as_deref())
                 .or_else(|| ModelOption::launched(&models, None))
@@ -101,22 +98,9 @@ impl WorkbenchState {
         }
     }
 
-    /// Immediately switches harness on the UI thread using cached models (`0ms` stall)
-    /// and schedules an off-UI-thread refresh with a generation guard.
-    pub fn select_harness_optimistic(&mut self, harness_id: String, cx: &mut Context<Self>) {
-        let key = self
-            .active_chat_id
-            .clone()
-            .unwrap_or_else(|| DRAFT_CHAT_KEY.to_owned());
-        self.select_harness_for_chat_notifying(&key, harness_id, cx);
-    }
-
     /// Canonical model selector for the active chat.
     pub fn select_model(&mut self, model_id: String, cx: &mut Context<Self>) {
-        let key = self
-            .active_chat_id
-            .clone()
-            .unwrap_or_else(|| DRAFT_CHAT_KEY.to_owned());
+        let key = self.active_chat_key();
         if let Some(sel) = self.chat_selections.get_mut(&key) {
             sel.effort = self.selected_effort.clone();
         }

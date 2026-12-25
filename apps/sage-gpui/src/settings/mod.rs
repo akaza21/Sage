@@ -29,10 +29,7 @@ mod harness_strip;
 mod harnesses;
 mod init;
 mod nav;
-pub(crate) mod onboarding_chrome;
-mod onboarding_flow;
-pub(crate) mod onboarding_theme_card;
-pub(crate) mod onboarding_ui;
+mod onboarding;
 mod passwords;
 mod passwords_rows;
 mod probes;
@@ -58,7 +55,7 @@ pub use self::harness_readiness::{
     resolve_displayed_default_harness_id, summarize_harnesses, visible_harnesses_grouped,
 };
 
-pub use self::onboarding_flow::OnboardingStep;
+pub(crate) use self::onboarding::OnboardingView;
 pub use self::probes::RESOURCES_AUTO_POLL_INTERVAL_SECS;
 pub use self::resources::{format_cpu_percent, format_process_count};
 
@@ -149,11 +146,11 @@ pub struct SettingsView {
     pub(super) resource_poll_gen: u64,
     pub(super) browser_prefs: BrowserPreferences,
     browser_data: browser_data::BrowserDataState,
+    pub(super) confirm_delete: Option<String>,
     pub(super) pinned_apps: Vec<PinnedAppRecord>,
     pub(super) pinned_project_id: Option<String>,
     pub(super) pinned_apps_loaded: bool,
     pub(super) pinned_apps_loading: bool,
-    pub(super) confirm_delete_pinned: Option<String>,
     pub(super) editing_pinned_app_id: Option<String>,
     pub(super) stale_cutoff_days: i64,
     pub(super) stale_preview_count: Option<u64>,
@@ -161,7 +158,6 @@ pub struct SettingsView {
     pub(super) stale_task: Option<Task<()>>,
     pub(super) archived_scope: Option<String>,
     pub(super) archived_page: usize,
-    pub(super) confirm_delete_archived: Option<(String, String)>,
     pub(super) archived_busy: bool,
     pub(super) archived_task: Option<Task<()>>,
     pub(super) voice_prefs: VoicePreferences,
@@ -177,8 +173,6 @@ pub struct SettingsView {
     pub(super) passwords_op_busy: bool,
     pub(super) passwords_error: Option<String>,
     pub(super) passwords_can_delete_csv: bool,
-    pub(super) confirm_delete_credential: Option<String>,
-    pub(super) confirm_delete_all_passwords: bool,
     pub(super) passwords_seq: u64,
     pub(super) models_task: Option<Task<()>>,
     pub(super) resource_task: Option<Task<()>>,

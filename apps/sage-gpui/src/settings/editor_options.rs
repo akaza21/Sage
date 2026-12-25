@@ -400,7 +400,6 @@ pub(super) fn option_box(palette: SagePalette) -> gpui::Div {
         .mt(px(9.0))
         .h(px(30.0))
         .px(px(8.0))
-        .items_center()
         .rounded(px(6.0))
         .bg(palette.input_bg)
         .border_1()

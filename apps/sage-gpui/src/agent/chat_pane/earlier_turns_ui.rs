@@ -3,9 +3,9 @@
 use std::time::Instant;
 
 use gpui::{
-    AnyElement, AppContext as _, Context, Entity, InteractiveElement as _, IntoElement as _,
-    ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled as _, Task,
-    prelude::FluentBuilder as _, px,
+    AnyElement, AppContext as _, Context, Div, Entity, Hsla, InteractiveElement as _,
+    IntoElement as _, ParentElement as _, SharedString, Stateful, StatefulInteractiveElement as _,
+    Styled as _, Task, prelude::FluentBuilder as _, px,
 };
 use gpui_component::{Icon, IconName, h_flex};
 use sage_acp_protocol::intent::PageCursor;
@@ -51,52 +51,62 @@ pub(super) fn render_load_earlier_turns_row(
     } else {
         "Load earlier turns".to_owned()
     };
-    let leading: AnyElement = if loading {
-        crate::loading::render_spinner(
-            SharedString::from(format!("earlier-turns-spin-{slot_tag}")),
-            crate::loading::SpinnerSize::Xs,
-            palette.text_muted,
-            true,
-        )
+    let mark = if loading {
+        PillMark::Loading
     } else if load_error.is_some() {
-        Icon::new(IconName::CircleAlert)
-            .size(px(12.5))
-            .text_color(palette.warning)
-            .into_any_element()
+        PillMark::Icon(IconName::CircleAlert, palette.warning)
     } else {
-        Icon::new(IconName::ChevronUp)
-            .size(px(12.5))
-            .text_color(palette.text_muted)
-            .into_any_element()
+        PillMark::Icon(IconName::ChevronUp, palette.text_muted)
     };
+    let pill = history_pill(format!("load-earlier-{slot_tag}"), mark, label, palette);
     conversation_column()
         .flex_shrink_0()
         .flex()
         .justify_center()
-        .child(
-            h_flex()
-                .id(SharedString::from(format!("load-earlier-{slot_tag}")))
-                .h(px(LOAD_EARLIER_ROW_PX))
-                .px(px(12.0))
-                .gap(px(6.0))
-                .items_center()
-                .rounded_full()
-                .bg(palette.subcard)
-                .border_1()
-                .border_color(palette.hairline_strong)
-                .text_size(px(12.0))
-                .text_color(palette.text_secondary)
-                .when(!loading && can_load, |btn| {
-                    btn.cursor_pointer()
-                        .hover(move |s| s.bg(hover))
-                        .on_click(move |_, _, cx| {
-                            click_pane.update(cx, |this, cx| this.load_earlier_turns(cx));
-                        })
+        .child(pill.when(!loading && can_load, |pill| {
+            pill.cursor_pointer()
+                .hover(move |s| s.bg(hover))
+                .on_click(move |_, _, cx| {
+                    click_pane.update(cx, |this, cx| this.load_earlier_turns(cx));
                 })
-                .child(leading)
-                .child(label),
-        )
+        }))
         .into_any_element()
+}
+
+enum PillMark {
+    Loading,
+    Icon(IconName, Hsla),
+}
+
+fn history_pill(id: String, mark: PillMark, label: String, palette: &SagePalette) -> Stateful<Div> {
+    let mark = match mark {
+        PillMark::Loading => crate::loading::render_spinner(
+            SharedString::from(format!("{id}-spinner")),
+            crate::loading::SpinnerSize::Xs,
+            palette.text_muted,
+            true,
+        ),
+        PillMark::Icon(icon, color) => Icon::new(icon)
+            .size(px(12.5))
+            .text_color(color)
+            .into_any_element(),
+    };
+    let selector = id.clone();
+    h_flex()
+        .id(SharedString::from(id))
+        .debug_selector(move || selector.clone())
+        .h(px(LOAD_EARLIER_ROW_PX))
+        .px(px(12.0))
+        .gap(px(6.0))
+        .items_center()
+        .rounded_full()
+        .bg(palette.subcard)
+        .border_1()
+        .border_color(palette.hairline_strong)
+        .text_size(px(12.0))
+        .text_color(palette.text_secondary)
+        .child(mark)
+        .child(label)
 }
 
 pub(super) fn render_jump_to_latest_row(
@@ -109,92 +119,50 @@ pub(super) fn render_jump_to_latest_row(
     let click_pane = pane.clone();
     let retry_pane = pane.clone();
     let hover = palette.row_hover;
-    let label = if loading_newer {
-        "Loading newer turns…"
+    let retry = load_newer_error.filter(|_| !loading_newer).map(|error| {
+        let mark = PillMark::Icon(IconName::CircleAlert, palette.warning);
+        let label = format!("{error} · Retry");
+        history_pill(format!("retry-newer-{slot_tag}"), mark, label, palette)
+            .cursor_pointer()
+            .hover(move |s| s.bg(hover))
+            .on_click(move |_, _, cx| {
+                retry_pane.update(cx, |this, cx| {
+                    this.earlier_turns.clear_load_newer_error();
+                    this.load_newer_turns(cx);
+                });
+            })
+    });
+    let (mark, label) = if loading_newer {
+        (PillMark::Loading, "Loading newer turns…")
     } else {
-        "Jump to latest messages"
+        let down = PillMark::Icon(IconName::ChevronDown, palette.text_muted);
+        (down, "Jump to latest messages")
     };
-    let mut row = conversation_column()
+    let jump = history_pill(
+        format!("jump-latest-{slot_tag}"),
+        mark,
+        label.into(),
+        palette,
+    )
+    .map(|pill| {
+        if loading_newer {
+            return pill.text_color(palette.text_muted);
+        }
+        pill.cursor_pointer()
+            .hover(move |s| s.bg(hover))
+            .on_click(move |_, _, cx| {
+                click_pane.update(cx, |this, cx| this.jump_to_latest_turns(cx));
+            })
+    });
+    conversation_column()
         .flex()
         .flex_shrink_0()
         .gap(px(8.0))
         .justify_center()
-        .items_center();
-    if let Some(err) = load_newer_error
-        && !loading_newer
-    {
-        row = row.child(
-            h_flex()
-                .id(SharedString::from(format!("retry-newer-{slot_tag}")))
-                .h(px(28.0))
-                .px(px(12.0))
-                .gap(px(6.0))
-                .items_center()
-                .rounded_full()
-                .bg(palette.subcard)
-                .border_1()
-                .border_color(palette.hairline_strong)
-                .text_size(px(12.0))
-                .text_color(palette.text_secondary)
-                .cursor_pointer()
-                .hover(move |s| s.bg(hover))
-                .on_click(move |_, _, cx| {
-                    retry_pane.update(cx, |this, cx| {
-                        this.earlier_turns.clear_load_newer_error();
-                        this.load_newer_turns(cx);
-                    });
-                })
-                .child(
-                    Icon::new(IconName::CircleAlert)
-                        .size(px(12.5))
-                        .text_color(palette.warning),
-                )
-                .child(format!("{err} · Retry")),
-        );
-    }
-    let jump_dbg = format!("jump-latest-{slot_tag}");
-    let leading: gpui::AnyElement = if loading_newer {
-        crate::loading::render_spinner(
-            SharedString::from(format!("loading-newer-spinner-{slot_tag}")),
-            crate::loading::SpinnerSize::Xs,
-            palette.text_muted,
-            true,
-        )
-    } else {
-        Icon::new(IconName::ChevronDown)
-            .size(px(12.5))
-            .text_color(palette.text_muted)
-            .into_any_element()
-    };
-    row.child(
-        h_flex()
-            .id(SharedString::from(jump_dbg.clone()))
-            .debug_selector(move || jump_dbg.clone())
-            .h(px(28.0))
-            .px(px(12.0))
-            .gap(px(6.0))
-            .items_center()
-            .rounded_full()
-            .bg(palette.subcard)
-            .border_1()
-            .border_color(palette.hairline_strong)
-            .text_size(px(12.0))
-            .text_color(if loading_newer {
-                palette.text_muted
-            } else {
-                palette.text_secondary
-            })
-            .when(!loading_newer, |el| {
-                el.cursor_pointer()
-                    .hover(move |s| s.bg(hover))
-                    .on_click(move |_, _, cx| {
-                        click_pane.update(cx, |this, cx| this.jump_to_latest_turns(cx));
-                    })
-            })
-            .child(leading)
-            .child(label),
-    )
-    .into_any_element()
+        .items_center()
+        .children(retry)
+        .child(jump)
+        .into_any_element()
 }
 
 impl ChatPane {

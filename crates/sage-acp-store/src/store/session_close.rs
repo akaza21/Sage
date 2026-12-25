@@ -1,3 +1,4 @@
+use crate::store::store_error::require;
 use rusqlite::{OptionalExtension, Transaction, params};
 
 use sage_acp_protocol::lifecycle::{Residency, SessionState, TurnState};
@@ -7,7 +8,7 @@ use super::{
     chat_change::{ChatChange, SessionMutation},
     facts::commit,
     sessions::CloseSessionCommand,
-    state::parse_session_state,
+    state::StoredName,
     store_error::ensure_one,
     terminalize::terminalize_epoch,
 };
@@ -33,18 +34,16 @@ impl ClosingRow {
                 "SELECT state,revision,projection_revision FROM agent_sessions
                  WHERE project_id=?1 AND chat_id=?2 AND id=?3",
                 params![
-                    command.project_id.as_str(),
-                    command.chat_id.as_str(),
-                    command.session_id.as_str()
+                    command.owner.project_id.as_str(),
+                    command.owner.chat_id.as_str(),
+                    command.owner.session_id.as_str()
                 ],
-                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+                |row| row.try_into(),
             )
             .optional()?
-            .ok_or(StoreError::Conflict {
-                resource: "session",
-            })?;
+            .ok_or(StoreError::Conflict("session"))?;
         Ok(Self {
-            state: parse_session_state(&state)?,
+            state: SessionState::stored(&state)?,
             revision,
             projection_revision,
         })
@@ -52,8 +51,8 @@ impl ClosingRow {
 
     fn duplicate(self, command: CloseSessionCommand) -> Result<SessionMutation, StoreError> {
         SessionMutation::duplicate(
-            command.session_id,
-            Some(command.runtime_epoch),
+            command.owner.session_id,
+            Some(command.owner.runtime_epoch),
             self.state,
             self.revision,
             self.projection_revision,
@@ -73,25 +72,22 @@ pub fn close_session(
         return row.duplicate(command);
     }
     if matches!(row.state, SessionState::Failed | SessionState::Incompatible) {
-        return Err(StoreError::TerminalConflict {
-            resource: "session",
-        });
+        return Err(StoreError::TerminalConflict("session"));
     }
     let change = ChatChange::begin_on_view(
         &transaction,
-        &command.project_id,
-        &command.chat_id,
+        &command.owner.project_id,
+        &command.owner.chat_id,
         command.expected_projection_revision,
         command.now_millis,
     )?;
-    let session = &command.session_id;
-    let epoch = command.runtime_epoch;
+    let session = &command.owner.session_id;
+    let epoch = command.owner.runtime_epoch;
     let epoch_state = epoch_state(&transaction, &command)?;
-    if !matches!(epoch_state.as_str(), "starting" | "running" | "terminating") {
-        return Err(StoreError::Conflict {
-            resource: "runtimeEpoch",
-        });
-    }
+    require(
+        matches!(epoch_state.as_str(), "starting" | "running" | "terminating"),
+        "runtimeEpoch",
+    )?;
     if epoch_state != "terminating" {
         ensure_one(
             transaction.execute(
@@ -131,28 +127,16 @@ pub fn finalize_close_after_zero_process(
         return row.duplicate(command);
     }
     if row.state != SessionState::Closing || epoch_state != "terminating" {
-        return Err(StoreError::InvalidTransition {
-            resource: "closeFinalize",
-        });
+        return Err(StoreError::InvalidTransition("closeFinalize"));
     }
-    let change = ChatChange::begin(
-        &transaction,
-        &command.project_id,
-        &command.chat_id,
-        command.now_millis,
-    )?;
-    let session = &command.session_id;
-    let epoch = command.runtime_epoch;
+    let change = ChatChange::begin_for(&transaction, &command.owner, command.now_millis)?;
+    let session = &command.owner.session_id;
+    let epoch = command.owner.runtime_epoch;
     terminalize_epoch(
-        &transaction,
-        &command.project_id,
-        &command.chat_id,
-        session,
+        &change.write(session),
         epoch,
         TurnState::Cancelled,
         "closeFinalized",
-        change.projection,
-        command.now_millis,
     )?;
     change.end_epoch(session, epoch, "exited", "userClose")?;
     change.remove_head(session)?;
@@ -172,15 +156,13 @@ fn epoch_state(
         .query_row(
             "SELECT state FROM session_runtime_epochs WHERE session_id=?1 AND runtime_epoch=?2",
             params![
-                command.session_id.as_str(),
-                command.runtime_epoch.get() as i64
+                command.owner.session_id.as_str(),
+                command.owner.runtime_epoch.get() as i64
             ],
             |row| row.get(0),
         )
         .optional()?
-        .ok_or(StoreError::Conflict {
-            resource: "runtimeEpoch",
-        })
+        .ok_or(StoreError::Conflict("runtimeEpoch"))
 }
 
 fn ensure_same_intent(
@@ -193,18 +175,17 @@ fn ensure_same_intent(
              WHERE project_id=?1 AND chat_id=?2 AND session_id=?3 AND kind='sessionCloseIntent'
                AND json_extract(payload_json,'$.clientIntentId')=?4 LIMIT 1",
             params![
-                command.project_id.as_str(),
-                command.chat_id.as_str(),
-                command.session_id.as_str(),
+                command.owner.project_id.as_str(),
+                command.owner.chat_id.as_str(),
+                command.owner.session_id.as_str(),
                 command.client_intent_id.as_str()
             ],
             |row| row.get(0),
         )
         .optional()?;
-    if epoch != Some(command.runtime_epoch.get() as i64) {
-        return Err(StoreError::Conflict {
-            resource: "clientIntent",
-        });
-    }
+    require(
+        epoch == Some(command.owner.runtime_epoch.get() as i64),
+        "clientIntent",
+    )?;
     Ok(())
 }

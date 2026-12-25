@@ -67,44 +67,25 @@ pub fn resolve_default_model_for_harness(
     target_models: &[ModelOption],
     active_model_for_target: Option<&str>,
 ) -> (Option<String>, Option<String>) {
-    let belongs = |mid: &str| target_models.is_empty() || target_models.iter().any(|m| m.id == mid);
-    let same_harness = existing
-        .and_then(|d| d.harness_id.as_deref())
-        .is_some_and(|h| h == target_harness_id);
-    let existing_model = existing
-        .and_then(|d| d.model_id.as_deref())
-        .map(str::trim)
-        .filter(|s| !s.is_empty());
-    let model_id = existing_model
-        .filter(|m| (same_harness && belongs(m)) || (!target_models.is_empty() && belongs(m)))
-        .map(str::to_owned)
-        .or_else(|| {
-            active_model_for_target
-                .map(str::trim)
-                .filter(|s| !s.is_empty() && belongs(s))
-                .map(str::to_owned)
-        })
+    let named = |text: &str| Some(text.trim().to_owned()).filter(|text| !text.is_empty());
+    let same_harness = existing.is_some_and(|d| d.harness_id.as_deref() == Some(target_harness_id));
+    let is_known =
+        |id: &String| target_models.is_empty() || target_models.iter().any(|m| m.id == *id);
+    let model_id = existing
+        .filter(|_| same_harness || !target_models.is_empty())
+        .and_then(|d| named(d.model_id.as_deref()?))
+        .filter(is_known)
+        .or_else(|| named(active_model_for_target?).filter(is_known))
         .or_else(|| ModelOption::launched(target_models, None).map(|m| m.id.clone()));
-
-    let candidate_effort = existing
+    let model = target_models
+        .iter()
+        .find(|m| Some(&m.id) == model_id.as_ref());
+    let effort = existing
         .filter(|_| same_harness)
-        .and_then(|d| d.effort.as_deref())
-        .map(str::trim)
-        .filter(|e| !e.is_empty());
-    let effort = candidate_effort
-        .filter(|eff| {
-            if target_models.is_empty() {
-                same_harness
-            } else {
-                model_id.as_deref().is_some_and(|mid| {
-                    target_models
-                        .iter()
-                        .find(|m| m.id == mid)
-                        .is_some_and(|m| m.lists_effort(eff))
-                })
-            }
-        })
-        .map(str::to_owned);
+        .and_then(|d| named(d.effort.as_deref()?))
+        .filter(|effort| {
+            target_models.is_empty() || model.is_some_and(|model| model.lists_effort(effort))
+        });
     (model_id, effort)
 }
 
@@ -116,6 +97,23 @@ pub fn is_reusable_empty_rail_draft(chat: &AgentRailChat) -> bool {
 }
 
 impl WorkbenchState {
+    pub fn new_chat_defaults_for(&self, harness_id: &str) -> NewChatDefaults {
+        let existing = self.runtime.settings().new_chat_defaults().ok();
+        let models = match self.cached_models_for_harness(harness_id) {
+            [] => self.runtime.known_models_for_harness(harness_id),
+            cached => cached.to_vec(),
+        };
+        let is_active = self.selected_harness_id.as_deref() == Some(harness_id);
+        let active_model = self.selected_model_id.as_deref().filter(|_| is_active);
+        let (model_id, effort) =
+            resolve_default_model_for_harness(existing.as_ref(), harness_id, &models, active_model);
+        NewChatDefaults {
+            harness_id: Some(harness_id.to_owned()),
+            model_id,
+            effort,
+        }
+    }
+
     pub(super) fn apply_new_chat_defaults_to_chat(
         &mut self,
         chat_id: &str,

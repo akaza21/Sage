@@ -1,7 +1,3 @@
-//! Highlight-to-Annotate popover and voice-enabled `AnnotationComposerView` wired cleanly to
-//! `AnnotationStore` + off-thread `artifacts.db` persistence for `AgentRightPane`. The Comments
-//! drawer and inline highlight marks live in `artifact_comments`.
-
 use std::cell::Cell;
 use std::collections::VecDeque;
 use std::rc::Rc;
@@ -19,29 +15,17 @@ use crate::agent::chat_pane::annotations::{
     render_selection_popover, stage_citation_chip_in_composer,
 };
 use crate::agent::chat_pane::selectable_md::{
-    ActiveSelectionScope, SelectionCapture, SelectionScope, format_selection_anchor,
-    link_annotation_marks, occurrence_index_for_range,
+    ActiveSelectionScope, AnnotationMark, AnnotationMarkKind, SelectionCapture, SelectionScope,
+    format_selection_anchor, link_annotation_marks, occurrence_from_anchor,
+    occurrence_index_for_range,
 };
 use crate::state::{CitationSource, ComposerCitationMeta};
 use crate::theme::SagePalette;
 
 use super::AgentRightPane;
+use super::artifact_db_ops::{AnnotationDbOp, AnnotationDbTask};
 use super::artifacts::ChatArtifact;
 use crate::ui::{copy_and_toast, toast};
-
-pub(super) enum AnnotationDbOp {
-    Add(CreateAnnotationInput),
-    UpdateComment { id: String, comment: String },
-    Resolve(Vec<(String, bool)>),
-    Delete(String),
-}
-
-pub(super) struct AnnotationDbTask {
-    pub(super) project_id: String,
-    pub(super) chat_id: String,
-    pub(super) artifact_id: String,
-    pub(super) op: AnnotationDbOp,
-}
 
 pub(super) struct ArtifactAnnotationsState {
     pub(super) store: AnnotationStore,
@@ -52,12 +36,9 @@ pub(super) struct ArtifactAnnotationsState {
     pub(super) preview_bounds: Rc<Cell<Bounds<Pixels>>>,
     pub(super) persist_queue: VecDeque<AnnotationDbTask>,
     pub(super) persist_task: Option<Task<()>>,
-    /// Set when an `ArtifactsChanged` reload was deferred until `persist_queue` finishes draining.
     pub(super) deferred_db_sync: bool,
-    /// Comment focused from its inline mark; listed first in a freshly scrolled drawer.
     pub(super) focused_id: Option<String>,
     pub(super) focus_nonce: usize,
-    /// Raw browser selection text (`\n`/`\t` preserved) for HTML sandbox Copy / Ask Sage.
     pub(super) sandbox_copy_text: Option<String>,
 }
 
@@ -99,60 +80,37 @@ impl ArtifactAnnotationsState {
         self.sandbox_copy_text = None;
     }
 
+    pub(super) fn preview_size(&self) -> Option<(f32, f32)> {
+        let size = self.preview_bounds.get().size;
+        let (width, height) = (f32::from(size.width), f32::from(size.height));
+        (width > 20.0 && height > 20.0).then_some((width, height))
+    }
+
+    fn popover_position(&self, capture: &SelectionCapture) -> (f32, f32) {
+        self.preview_size().map_or((200.0, 72.0), |_| {
+            let at = capture.anchor_position - self.preview_bounds.get().origin;
+            (f32::from(at.x), f32::from(at.y))
+        })
+    }
+
     pub(super) fn open_count_for(&self, artifact_id: &str) -> usize {
         self.store.counts_for(artifact_id).0
     }
 
-    pub(super) fn items_for(&self, artifact_id: &str) -> Vec<AnnotationItem> {
-        self.store
-            .items_for(artifact_id)
-            .into_iter()
-            .cloned()
-            .collect()
-    }
-
-    pub(super) fn open_items_for(&self, artifact_id: &str) -> Vec<AnnotationItem> {
-        self.store
-            .open_items_for(artifact_id)
-            .into_iter()
-            .cloned()
-            .collect()
-    }
-
-    pub(super) fn pending_mark_for(
-        &self,
-        artifact_id: &str,
-        cx: &App,
-    ) -> Option<crate::agent::chat_pane::selectable_md::AnnotationMark> {
+    pub(super) fn pending_mark_for(&self, artifact_id: &str, cx: &App) -> Option<AnnotationMark> {
         let a = self.composer.as_ref()?.read(cx).anchor();
-        (a.target_id == artifact_id && !a.quote.trim().is_empty()).then(|| {
-            crate::agent::chat_pane::selectable_md::AnnotationMark {
-                id: "__pending__".to_owned(),
-                quote: a.quote.clone(),
-                comment: "Adding comment…".to_owned(),
-                meta: "Selected text".to_owned(),
-                occurrence: crate::agent::chat_pane::selectable_md::occurrence_from_anchor(
-                    &a.anchor_label,
-                ),
-                kind: crate::agent::chat_pane::selectable_md::AnnotationMarkKind::PendingHighlight,
-            }
+        (a.target_id == artifact_id && !a.quote.trim().is_empty()).then(|| AnnotationMark {
+            id: "__pending__".to_owned(),
+            quote: a.quote.clone(),
+            comment: "Adding comment…".to_owned(),
+            meta: "Selected text".to_owned(),
+            occurrence: occurrence_from_anchor(&a.anchor_label),
+            kind: AnnotationMarkKind::PendingHighlight,
         })
     }
 }
 
-fn local_anchor(capture: &SelectionCapture, bounds: Bounds<Pixels>) -> (f32, f32, f32, f32) {
-    let (bw, bh) = (f32::from(bounds.size.width), f32::from(bounds.size.height));
-    if bw > 20.0 && bh > 20.0 {
-        (
-            f32::from(capture.anchor_position.x - bounds.origin.x),
-            f32::from(capture.anchor_position.y - bounds.origin.y),
-            bw,
-            bh,
-        )
-    } else {
-        (200.0, 72.0, 480.0, 400.0)
-    }
-}
+pub(super) const UNPAINTED_PREVIEW: (f32, f32) = (480.0, 400.0);
 
 pub(super) type PaneActionCb = Rc<dyn Fn(&mut Window, &mut App)>;
 pub(super) type PaneIdActionCb = Rc<dyn Fn(String, &mut Window, &mut App)>;
@@ -200,77 +158,73 @@ impl AgentRightPane {
         p: &SagePalette,
         cx: &Context<Self>,
     ) -> AnyElement {
-        let (ax, ay, vw, vh) =
-            local_anchor(capture, self.artifact_annotations.preview_bounds.get());
+        let notes = &self.artifact_annotations;
+        let (anchor_x, anchor_y) = notes.popover_position(capture);
+        let (width, height) = notes.preview_size().unwrap_or(UNPAINTED_PREVIEW);
         let anchor = TextSelectionAnchor {
             source: SelectionSource::ArtifactPreview,
             target_id: sel.id.clone(),
             quote: capture.selected_text.clone(),
             anchor_label: format!("Selection · v{active_version}"),
-            anchor_x: ax,
-            anchor_y: ay,
+            anchor_x,
+            anchor_y,
         };
         let ent = cx.entity().downgrade();
-        let (cap_c, art_c) = (capture.clone(), sel.clone());
-        let raw_sel = self
-            .artifact_annotations
-            .sandbox_copy_text
-            .clone()
-            .unwrap_or_else(|| capture.selected_text.clone());
-        let (q_a, t_a, id_a, q_cp) = (raw_sel.clone(), sel.title.clone(), sel.id.clone(), raw_sel);
+        let (commented, artifact) = (capture.clone(), sel.clone());
+        let quoted = notes.sandbox_copy_text.as_ref();
+        let quoted = quoted.unwrap_or(&capture.selected_text).clone();
+        let citation = ComposerCitationMeta {
+            source: CitationSource::Artifact,
+            quote: quoted.clone(),
+            comment: None,
+            source_label: Some(sel.title.clone()),
+            message_id: None,
+            artifact_id: Some(sel.id.clone()),
+            occurrence: 0,
+            anchor_pos: None,
+            anchor_scroll_y: None,
+        };
         render_selection_popover(
             "rp-art",
             &anchor,
-            vw,
-            vh,
+            width,
+            height,
             false,
             p,
             SelectionPopoverCallbacks {
-                on_comment: on_pane(&ent, move |pane, win, cx| {
+                on_comment: on_pane(&ent, move |pane, window, cx| {
+                    let capture = commented.clone();
                     pane.open_artifact_annotation_composer(
-                        cap_c.clone(),
-                        &art_c,
+                        capture,
+                        &artifact,
                         active_version,
-                        win,
+                        window,
                         cx,
                     );
                 }),
                 on_ask_sage: on_pane(&ent, move |pane, _, cx| {
-                    pane.artifact_editor.active_selection = None;
-                    pane.artifact_annotations.sandbox_copy_text = None;
-                    ActiveSelectionScope::clear_scope(SelectionScope::ArtifactPane, cx);
-                    if stage_citation_chip_in_composer(
-                        &pane.state,
-                        None,
-                        ComposerCitationMeta {
-                            source: CitationSource::Artifact,
-                            quote: q_a.clone(),
-                            comment: None,
-                            source_label: Some(t_a.clone()),
-                            message_id: None,
-                            artifact_id: Some(id_a.clone()),
-                            occurrence: 0,
-                            anchor_pos: None,
-                            anchor_scroll_y: None,
-                        },
-                        cx,
-                    )
-                    .is_some()
+                    pane.clear_artifact_selection(cx);
+                    if stage_citation_chip_in_composer(&pane.state, None, citation.clone(), cx)
+                        .is_some()
                     {
                         toast(&pane.state, "Added citation to composer.", false, cx);
                     }
                     cx.notify();
                 }),
                 on_copy: on_pane(&ent, move |pane, _, cx| {
-                    pane.artifact_editor.active_selection = None;
-                    pane.artifact_annotations.sandbox_copy_text = None;
-                    ActiveSelectionScope::clear_scope(SelectionScope::ArtifactPane, cx);
+                    pane.clear_artifact_selection(cx);
                     pane.artifact_editor.open_menu = None;
-                    copy_and_toast(&pane.state, q_cp.clone(), "Copied selection.", cx);
+                    copy_and_toast(&pane.state, quoted.clone(), "Copied selection.", cx);
                     cx.notify();
                 }),
             },
         )
+    }
+
+    fn clear_artifact_selection(&mut self, cx: &mut App) {
+        self.artifact_editor.active_selection = None;
+        self.artifact_annotations.sandbox_copy_text = None;
+        ActiveSelectionScope::clear_scope(SelectionScope::ArtifactPane, cx);
     }
 
     pub(super) fn open_artifact_annotation_composer(
@@ -282,12 +236,10 @@ impl AgentRightPane {
         cx: &mut Context<Self>,
     ) {
         self.pin_active_artifact(cx);
-        self.artifact_editor.active_selection = None;
-        self.artifact_annotations.sandbox_copy_text = None;
+        self.clear_artifact_selection(cx);
         self.artifact_editor.open_menu = None;
-        ActiveSelectionScope::clear_scope(SelectionScope::ArtifactPane, cx);
 
-        let (ax, ay, _, _) = local_anchor(&capture, self.artifact_annotations.preview_bounds.get());
+        let (anchor_x, anchor_y) = self.artifact_annotations.popover_position(&capture);
         let chat_id = self
             .state
             .read(cx)
@@ -310,40 +262,28 @@ impl AgentRightPane {
             target_id: art.id.clone(),
             quote: capture.selected_text,
             anchor_label: format_selection_anchor(active_version, occurrence),
-            anchor_x: ax,
-            anchor_y: ay,
+            anchor_x,
+            anchor_y,
         };
         let voice_target_id = format!("artifact-{chat_id}-{}", art.id);
         let (from_db, ent, state) = (art.from_db, cx.entity().downgrade(), self.state.clone());
-        let ent_save = ent.clone();
+        let on_cancel = on_pane(&ent, |pane, _, cx| {
+            pane.artifact_annotations.composer = None;
+            cx.notify();
+        });
+        let on_save = Rc::new(move |anchor, comment, _: &mut Window, cx: &mut App| {
+            ent.update(cx, |pane, cx| {
+                pane.save_artifact_annotation(anchor, comment, active_version, from_db, cx)
+            })
+            .unwrap_or(false)
+        });
+        let callbacks = AnnotationComposerCallbacks {
+            on_save,
+            on_cancel,
+            on_delete: None,
+        };
         let composer = cx.new(|cx| {
-            AnnotationComposerView::new(
-                state,
-                voice_target_id,
-                anchor,
-                AnnotationComposerCallbacks {
-                    on_save: Rc::new(move |saved_anchor, comment, _, cx| {
-                        ent_save
-                            .update(cx, |pane, cx| {
-                                pane.save_artifact_annotation(
-                                    saved_anchor,
-                                    comment,
-                                    active_version,
-                                    from_db,
-                                    cx,
-                                )
-                            })
-                            .unwrap_or(false)
-                    }),
-                    on_cancel: on_pane(&ent, |pane, _, cx| {
-                        pane.artifact_annotations.composer = None;
-                        cx.notify();
-                    }),
-                    on_delete: None,
-                },
-                window,
-                cx,
-            )
+            AnnotationComposerView::new(state, voice_target_id, anchor, callbacks, window, cx)
         });
         self.artifact_annotations.composer = Some(composer);
         cx.notify();
@@ -377,9 +317,32 @@ impl AgentRightPane {
         };
         self.artifact_annotations.composer = None;
         if from_db {
-            self.persist_add_annotation_async(&added, active_version, cx);
+            self.persist_new_annotation(&added, active_version, cx);
         }
         cx.notify();
         true
+    }
+
+    fn persist_new_annotation(
+        &mut self,
+        item: &AnnotationItem,
+        version: u32,
+        cx: &mut Context<Self>,
+    ) {
+        let Some((project_id, chat_id, _)) = self.active_db_context(cx) else {
+            return;
+        };
+        let input = CreateAnnotationInput {
+            id: item.id.clone(),
+            project_id,
+            chat_id,
+            artifact_id: item.target_id.clone(),
+            version: Some(i64::from(version.max(1))),
+            quote: item.quote.clone(),
+            anchor: item.anchor.clone(),
+            comment: item.comment.clone(),
+            now_ms: item.created_at_ms,
+        };
+        self.enqueue_annotation_db_op(item.target_id.clone(), AnnotationDbOp::Add(input), cx);
     }
 }

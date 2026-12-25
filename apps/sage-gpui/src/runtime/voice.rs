@@ -303,11 +303,6 @@ impl super::BackendRuntime {
         self.inner.voice.live_snapshot()
     }
 
-    /// Pushes an audio RMS sample into the rolling 96-sample live waveform history.
-    pub fn record_voice_audio_level(&self, rms: f32) {
-        lock_or_recover(&self.inner.voice.telemetry).push_audio_level(rms);
-    }
-
     pub(crate) fn set_voice_pre_dictation_draft(&self, draft: Option<(String, String)>) {
         *lock_or_recover(&self.inner.voice.pre_dictation_draft) = draft;
     }

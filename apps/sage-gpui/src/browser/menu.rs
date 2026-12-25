@@ -4,17 +4,20 @@
 //! print dialog).
 
 use gpui::{
-    AnyElement, Context, Div, InteractiveElement, IntoElement, ParentElement, Stateful,
+    AnyElement, Context, Div, InteractiveElement, ParentElement, Stateful,
     StatefulInteractiveElement, Styled, Window, div, prelude::FluentBuilder as _, px,
 };
 use gpui_component::button::{Button, ButtonVariants as _};
 use gpui_component::input::Input;
-use gpui_component::{Icon, IconName, Sizable as _, StyledExt as _, h_flex, v_flex};
+use gpui_component::{IconName, Sizable as _, StyledExt as _, h_flex, v_flex};
 
 use crate::popover::popover_surface;
 use crate::state::{BrowserSettingsTarget, SettingsSection};
 use crate::theme::SagePalette;
-use crate::ui::{CanDisable, KeyboardStop as _, MenuRow, menu_separator, picks, with_menu_keys};
+use crate::ui::{
+    CanDisable, KeyboardStop as _, MenuRow, menu_separator, picks, tinted_icon, with_menu_keys,
+    words,
+};
 
 use super::BrowserPane;
 
@@ -66,12 +69,7 @@ pub(super) fn render_browser_menu(
         .items_center()
         .justify_between()
         .gap(px(6.0))
-        .child(
-            div()
-                .text_size(px(12.5))
-                .text_color(p.text_body)
-                .child("Zoom"),
-        )
+        .child(words(12.5, p.text_body, "Zoom"))
         .child(
             h_flex()
                 .items_center()
@@ -94,11 +92,8 @@ pub(super) fn render_browser_menu(
                         ))
                         .child(line())
                         .child(
-                            div()
-                                .px(px(7.0))
-                                .text_size(px(11.5))
-                                .text_color(p.text_secondary)
-                                .child(format!("{}%", pane.zoom_pct)),
+                            words(11.5, p.text_secondary, format!("{}%", pane.zoom_pct))
+                                .px(px(7.0)),
                         )
                         .child(line())
                         .child(zoom(
@@ -153,6 +148,7 @@ pub(super) fn render_browser_menu(
             pane.enter_comment_mode(true, window, cx);
         },
     );
+    let settings = |id, label, target| settings_row(id, label, target, &p, cx);
     let history = Some(BrowserSettingsTarget::History);
     let clear_data = Some(BrowserSettingsTarget::ClearData);
     let general = Some(BrowserSettingsTarget::General);
@@ -166,29 +162,19 @@ pub(super) fn render_browser_menu(
         .child(device)
         .child(screenshot)
         .child(menu_separator(&p))
-        .child(settings_row(
+        .child(settings(
             "browser-menu-passwords",
             "Passwords and autofill",
             None,
-            &p,
-            cx,
         ))
         .child(row("browser-menu-downloads", "Downloads", |pane, _, cx| {
             pane.open_downloads_popover(cx);
         }))
-        .child(settings_row(
-            "browser-menu-history",
-            "History",
-            history,
-            &p,
-            cx,
-        ))
-        .child(settings_row(
+        .child(settings("browser-menu-history", "History", history))
+        .child(settings(
             "browser-menu-clear-data",
             "Clear browsing data…",
             clear_data,
-            &p,
-            cx,
         ))
         .child(menu_separator(&p))
         .child(row("browser-menu-new-tab", "New tab", |pane, _, cx| {
@@ -212,14 +198,11 @@ pub(super) fn render_browser_menu(
             let target = pane.active_url_or_input(cx);
             pane.open_external(target, cx);
         }))
-        .child(settings_row(
+        .child(settings(
             "browser-menu-settings",
             "Browser settings",
             general,
-            &p,
-            cx,
-        ))
-        .into_any_element();
+        ));
     super::context_menu::dismiss_menu_popover(
         "browser-menu",
         with_menu_keys(
@@ -253,7 +236,7 @@ fn zoom_seg_btn(
         .justify_center()
         .menu_stop(label, &p)
         .when(enabled, |d| d.cursor_pointer().hover(|h| h.bg(p.row_hover)))
-        .child(Icon::new(icon).size(px(12.0)).text_color(fg))
+        .child(tinted_icon(icon, 12.0, fg))
 }
 
 /// Anchored popover for `⋯ -> Pin web app` (`T6`, replacing the always-on Pinned Apps bar).
@@ -267,13 +250,7 @@ pub(super) fn render_pin_app_popover(
         .w(px(280.0))
         .p(px(10.0))
         .gap(px(8.0))
-        .child(
-            div()
-                .text_size(px(12.5))
-                .font_semibold()
-                .text_color(p.text_primary)
-                .child("Pin web app"),
-        )
+        .child(words(12.5, p.text_primary, "Pin web app").font_semibold())
         .child(
             v_flex()
                 .gap(px(6.0))
@@ -309,8 +286,7 @@ pub(super) fn render_pin_app_popover(
                             this.submit_pin_app(window, cx);
                         })),
                 ),
-        )
-        .into_any_element();
+        );
     super::context_menu::dismiss_menu_popover(
         "browser-pin-form",
         div().absolute().top(px(44.0)).right(px(8.0)),

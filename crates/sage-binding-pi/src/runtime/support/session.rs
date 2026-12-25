@@ -1,6 +1,6 @@
 use std::path::{Path, PathBuf};
 
-use sage_acp_core::{AdapterEgress, AdapterEvent, AdapterRuntimeError};
+use sage_acp_core::{AdapterEgress, AdapterEvent, AdapterRuntimeError, OrAdapterError};
 use sage_acp_protocol::intent::ExternalId;
 
 use super::super::{PiRuntime, RequestKind};
@@ -37,8 +37,7 @@ impl PiRuntime {
     }
 
     pub(super) fn open_session(&mut self, id: String) -> Result<Reply, AdapterRuntimeError> {
-        let external =
-            ExternalId::new("piSessionId", id).map_err(|_| AdapterRuntimeError::Frame)?;
+        let external = ExternalId::new("piSessionId", id).or_frame()?;
         self.commands = std::sync::Arc::default();
         self.commands_pending = false;
         self.commands_discovered = false;

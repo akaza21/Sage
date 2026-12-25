@@ -2,7 +2,7 @@
 //! per-site "Cookies and site data: Clear" + reload, and quick link to Browser settings.
 
 use gpui::{
-    AnyElement, Context, InteractiveElement, IntoElement, ParentElement,
+    AnyElement, AppContext as _, Context, InteractiveElement, ParentElement,
     StatefulInteractiveElement, Styled, Window, div, prelude::FluentBuilder as _, px,
 };
 use gpui_component::{IconName, StyledExt as _, h_flex, v_flex};
@@ -13,9 +13,10 @@ use crate::theme::SagePalette;
 
 use super::BrowserPane;
 use super::clear_data::{clear_site_data_for_origin, origin_of_url};
+use super::context_menu::PAGE_MENU_ID;
 use super::omnibox::UrlSecurityKind;
 use super::toolbar::{current_security_kind, render_security_icon};
-use crate::ui::{KeyboardStop as _, MenuRow, toast, with_menu_keys};
+use crate::ui::{KeyboardStop as _, MenuRow, toast, with_menu_keys, words};
 
 pub(super) fn render_site_info_popover(
     pane: &BrowserPane,
@@ -47,20 +48,16 @@ pub(super) fn render_site_info_popover(
                 .py(px(4.0))
                 .gap(px(4.0))
                 .child(
-                    div()
-                        .text_size(px(12.5))
+                    words(12.5, p.text_primary, origin_display)
                         .font_semibold()
-                        .text_color(p.text_primary)
-                        .truncate()
-                        .child(origin_display),
+                        .truncate(),
                 )
                 .child(
-                    h_flex().items_center().gap(px(6.0)).child(sec_icon).child(
-                        div()
-                            .text_size(px(11.5))
-                            .text_color(sec_color)
-                            .child(sec_label),
-                    ),
+                    h_flex()
+                        .items_center()
+                        .gap(px(6.0))
+                        .child(sec_icon)
+                        .child(words(11.5, sec_color, sec_label)),
                 ),
         )
         .child(div().h(px(1.0)).mx(px(4.0)).bg(p.hairline))
@@ -78,21 +75,15 @@ pub(super) fn render_site_info_popover(
                         v_flex()
                             .flex_1()
                             .min_w_0()
-                            .child(
-                                div()
-                                    .text_size(px(12.0))
-                                    .text_color(p.text_body)
-                                    .child("Cookies and site data"),
-                            )
-                            .child(
-                                div()
-                                    .text_size(px(11.0))
-                                    .text_color(p.text_muted)
-                                    .child("Signs you out here and on related sites, and reloads"),
-                            ),
+                            .child(words(12.0, p.text_body, "Cookies and site data"))
+                            .child(words(
+                                11.0,
+                                p.text_muted,
+                                "Signs you out here and on related sites, and reloads",
+                            )),
                     )
                     .child(
-                        div()
+                        words(11.5, p.danger, "Clear")
                             .id("browser-site-clear-data")
                             .debug_selector(|| "browser-site-clear-data".into())
                             .px(px(9.0))
@@ -103,14 +94,11 @@ pub(super) fn render_site_info_popover(
                             .border_color(p.hairline_strong)
                             .cursor_pointer()
                             .hover(move |s| s.bg(hover_bg))
-                            .text_size(px(11.5))
                             .font_medium()
-                            .text_color(p.danger)
                             .button_stop("Clear cookies and site data", &p)
                             .on_click(cx.listener(move |this, _, window, cx| {
                                 this.clear_current_site_data(clear_origin.clone(), window, cx);
-                            }))
-                            .child("Clear"),
+                            })),
                     ),
             )
             .child(div().h(px(1.0)).mx(px(4.0)).bg(p.hairline))
@@ -129,9 +117,7 @@ pub(super) fn render_site_info_popover(
                 });
                 cx.notify();
             })),
-        )
-        .into_any_element();
-
+        );
     super::context_menu::dismiss_menu_popover(
         "browser-site-info",
         with_menu_keys(
@@ -182,27 +168,19 @@ pub(super) fn render_pane_popovers(
 
 impl BrowserPane {
     pub(super) fn dismiss_pane_popovers(&mut self, cx: &mut Context<Self>) -> bool {
+        let take = std::mem::take::<bool>;
         let flags = [
-            (
-                "browser-site-info",
-                std::mem::take(&mut self.omnibox.site_info_open),
-            ),
-            ("browser-menu", std::mem::take(&mut self.menu_open)),
-            ("browser-pin-form", std::mem::take(&mut self.pin_form_open)),
-            (
-                "browser-downloads",
-                std::mem::take(&mut self.downloads_open),
-            ),
-            ("browser-autofill", std::mem::take(&mut self.autofill_open)),
-            ("browser-omnibox", std::mem::take(&mut self.omnibox.open)),
+            ("browser-site-info", take(&mut self.omnibox.site_info_open)),
+            ("browser-menu", take(&mut self.menu_open)),
+            ("browser-pin-form", take(&mut self.pin_form_open)),
+            ("browser-downloads", take(&mut self.downloads_open)),
+            ("browser-autofill", take(&mut self.autofill_open)),
+            ("browser-omnibox", take(&mut self.omnibox.open)),
             (
                 "browser-nav-history",
                 self.nav_history_menu.take().is_some(),
             ),
-            (
-                super::context_menu::PAGE_MENU_ID,
-                self.page_context_menu.take().is_some(),
-            ),
+            (PAGE_MENU_ID, self.page_context_menu.take().is_some()),
         ];
         let mut closed = false;
         for (key, was) in flags {
@@ -227,23 +205,16 @@ impl BrowserPane {
             return;
         }
         if self.dismiss_pane_popovers(cx) {
-            cx.stop_propagation();
-            return;
-        }
-        if self.comment_mode {
+        } else if self.comment_mode {
             self.pause_comment_mode(cx);
-            cx.stop_propagation();
-            return;
-        }
-        if self.find_open {
+        } else if self.find_open {
             self.close_find_bar(window, cx);
-            cx.stop_propagation();
+        } else if self.nav.loading || matches!(self.surface, super::EngineSurface::BlankPage) {
+            self.stop_loading(cx);
+        } else {
             return;
         }
-        if self.nav.loading || matches!(self.surface, super::EngineSurface::BlankPage) {
-            self.stop_loading(cx);
-            cx.stop_propagation();
-        }
+        cx.stop_propagation();
     }
 
     pub(super) fn clear_current_site_data(
@@ -261,8 +232,7 @@ impl BrowserPane {
         let origin_bg = origin.clone();
         cx.spawn_in(window, async move |this, cx| {
             let res = cx
-                .background_executor()
-                .spawn(async move {
+                .background_spawn(async move {
                     let out = clear_site_data_for_origin(&origin_bg);
                     if out.is_ok() {
                         let _ = history.remove_favicon(&origin_bg);

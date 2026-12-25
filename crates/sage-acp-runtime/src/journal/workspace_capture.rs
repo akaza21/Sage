@@ -126,27 +126,37 @@ pub(super) fn blocked(state: &QueueState, envelope: &Envelope) -> bool {
 fn owner(mutation: &StoreMutation) -> Option<(&SageProjectId, &SageChatId)> {
     match mutation {
         StoreMutation::LookupTurn(c) | StoreMutation::PrepareTurn(c) => {
-            Some((&c.project_id, &c.chat_id))
+            Some((&c.owner.project_id, &c.owner.chat_id))
         }
         StoreMutation::LookupActiveTurn(c)
         | StoreMutation::BeginSend(c)
         | StoreMutation::OpenHarnessTurn(c)
-        | StoreMutation::ObserveSend { command: c, .. } => Some((&c.project_id, &c.chat_id)),
-        StoreMutation::TurnTerminal { command: c, .. } => Some((&c.project_id, &c.chat_id)),
-        StoreMutation::BeginCancel(c) => Some((&c.turn.project_id, &c.turn.chat_id)),
+        | StoreMutation::ObserveSend { command: c, .. } => {
+            Some((&c.owner.project_id, &c.owner.chat_id))
+        }
+        StoreMutation::TurnTerminal { command: c, .. } => {
+            Some((&c.owner.project_id, &c.owner.chat_id))
+        }
+        StoreMutation::BeginCancel(c) => Some((&c.turn.owner.project_id, &c.turn.owner.chat_id)),
         StoreMutation::StartSession(c) => Some((&c.project_id, &c.chat_id)),
-        StoreMutation::ActivateSession(c) => Some((&c.project_id, &c.chat_id)),
-        StoreMutation::AbortActivation(c) => Some((&c.project_id, &c.chat_id)),
-        StoreMutation::CompleteActivation(c) => Some((&c.project_id, &c.chat_id)),
-        StoreMutation::FailActivation(c) => Some((&c.project_id, &c.chat_id)),
-        StoreMutation::CloseSession(c) => Some((&c.project_id, &c.chat_id)),
-        StoreMutation::FinalizeClose(c) => Some((&c.request.project_id, &c.request.chat_id)),
-        StoreMutation::ParkSession(c) => Some((&c.project_id, &c.chat_id)),
-        StoreMutation::ReceivePermission { intent: c, .. } => Some((&c.project_id, &c.chat_id)),
-        StoreMutation::RequestState(c) => Some((&c.project_id, &c.chat_id)),
-        StoreMutation::AdapterInboundBatch(c) => Some((&c.owner().project_id, &c.owner().chat_id)),
-        StoreMutation::RecoverRuntimeAfterZero(c) => Some((&c.project_id, &c.chat_id)),
-        StoreMutation::SessionNotice(c) => Some((&c.project_id, &c.chat_id)),
+        StoreMutation::ActivateSession(c) => Some((&c.owner.project_id, &c.owner.chat_id)),
+        StoreMutation::AbortActivation(c) => Some((&c.owner.project_id, &c.owner.chat_id)),
+        StoreMutation::CompleteActivation(c) => Some((&c.owner.project_id, &c.owner.chat_id)),
+        StoreMutation::FailActivation(c) => Some((&c.owner.project_id, &c.owner.chat_id)),
+        StoreMutation::CloseSession(c) => Some((&c.owner.project_id, &c.owner.chat_id)),
+        StoreMutation::FinalizeClose(c) => {
+            Some((&c.request.owner.project_id, &c.request.owner.chat_id))
+        }
+        StoreMutation::ParkSession(c) => Some((&c.owner.project_id, &c.owner.chat_id)),
+        StoreMutation::ReceivePermission { intent: c, .. } => {
+            Some((&c.owner.project_id, &c.owner.chat_id))
+        }
+        StoreMutation::RequestState(c) => Some((&c.owner.project_id, &c.owner.chat_id)),
+        StoreMutation::AdapterInboundBatch(c) => {
+            Some((&c.owner().owner.project_id, &c.owner().owner.chat_id))
+        }
+        StoreMutation::RecoverRuntimeAfterZero(c) => Some((&c.owner.project_id, &c.owner.chat_id)),
+        StoreMutation::SessionNotice(c) => Some((&c.owner.project_id, &c.owner.chat_id)),
         StoreMutation::RecoverAfterRestart { .. } => None,
     }
 }
@@ -156,9 +166,7 @@ pub(super) fn discard(envelope: &Envelope) {
         crate::turn_workspace::discard_rejected_staging(
             envelope.workspace_database.as_ref(),
             &envelope.mutations,
-            &Err(StoreError::Conflict {
-                resource: "expired workspace capture",
-            }),
+            &Err(StoreError::Conflict("expired workspace capture")),
         );
     }
 }

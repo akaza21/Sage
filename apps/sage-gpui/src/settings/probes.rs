@@ -134,7 +134,7 @@ impl SettingsView {
     pub(super) fn refresh_pinned_apps(&mut self, cx: &mut Context<Self>) {
         let project_id = self.active_project_id(cx);
         self.pinned_project_id = project_id.clone();
-        self.confirm_delete_pinned = None;
+        self.confirm_delete = None;
         self.pinned_apps_loading = true;
         self.browser_data
             .pinned_delay
@@ -192,8 +192,7 @@ impl SettingsView {
         self.passwords_seq = self.passwords_seq.wrapping_add(1);
         let seq = self.passwords_seq;
         if probe_clis {
-            self.confirm_delete_credential = None;
-            self.confirm_delete_all_passwords = false;
+            self.confirm_delete = None;
         }
         self.passwords_loading = self.passwords_overview.is_none();
         self.passwords_load_task = self.in_background(
@@ -238,17 +237,17 @@ impl SettingsView {
         );
     }
 
+    pub(super) fn has_vault_cli(&self, provider: ExternalVaultProvider) -> bool {
+        let mut found = self.cli_statuses.iter();
+        found.any(|cli| cli.provider == provider && cli.available)
+    }
+
     pub(super) fn select_vault_provider(
         &mut self,
         provider: ExternalVaultProvider,
         cx: &mut Context<Self>,
     ) {
-        if provider != ExternalVaultProvider::LocalOnly
-            && !self
-                .cli_statuses
-                .iter()
-                .any(|s| s.provider == provider && s.available)
-        {
+        if provider != ExternalVaultProvider::LocalOnly && !self.has_vault_cli(provider) {
             toast(
                 &self.state,
                 format!(
@@ -280,8 +279,7 @@ impl SettingsView {
         if std::mem::replace(&mut self.passwords_op_busy, true) {
             return;
         }
-        self.confirm_delete_credential = None;
-        self.confirm_delete_all_passwords = false;
+        self.confirm_delete = None;
         self.passwords_op_task = self.in_background(cx, work, move |this, res, cx| {
             this.passwords_op_busy = false;
             match res {

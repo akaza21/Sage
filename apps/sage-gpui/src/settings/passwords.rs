@@ -2,10 +2,10 @@
 //! zero-exposure local encrypted password vault management in Linear card grammar.
 
 use std::io::ErrorKind;
+use std::path::PathBuf;
 
 use gpui::{
-    Context, Div, ParentElement, PathPromptOptions, SharedString, Styled, Window, div,
-    prelude::FluentBuilder, px,
+    Context, Div, ParentElement, SharedString, Styled, Window, div, prelude::FluentBuilder, px,
 };
 use gpui_component::{ActiveTheme as _, IconName, h_flex, v_flex};
 use sage_browser::{CredentialSummary, PasswordsOverview, VaultError};
@@ -17,6 +17,10 @@ use super::ui::{
     action_button, card_row, icon_action_button, page_header_with_actions, search_box,
 };
 use crate::loading::render_list_skeleton;
+use crate::native_dialog::ask_for_path;
+#[cfg(windows)]
+use crate::native_dialog::extract_win32_hwnd;
+use crate::runtime::BackendRuntime;
 use crate::theme::SagePalette;
 use crate::ui::toast;
 
@@ -25,60 +29,45 @@ impl SettingsView {
         if self.passwords_importing {
             return;
         }
-        let runtime = self.state.read(cx).runtime.clone();
-        let rx = cx.prompt_for_paths(PathPromptOptions {
-            files: true,
-            directories: false,
-            multiple: false,
-            prompt: Some("Import Passwords CSV".into()),
-        });
+        let picked = ask_for_path(false, "Import Passwords CSV".into(), cx);
         self.passwords_importing = true;
         cx.notify();
         self.passwords_import_task = Some(cx.spawn(async move |this, cx| {
-            let chosen = match rx.await {
-                Ok(Ok(Some(paths))) => paths.into_iter().next(),
-                _ => None,
-            };
-            let Some(path) = chosen else {
-                let _ = this.update(cx, |this, cx| {
+            let picked = picked.await;
+            let _ = this.update(cx, |this, cx| match picked {
+                Ok(Some(csv)) => this.import_passwords_from(csv, cx),
+                _ => {
                     this.passwords_importing = false;
-                    this.passwords_import_task = None;
                     cx.notify();
-                });
-                return;
-            };
-            let res = cx
-                .background_executor()
-                .spawn(async move {
-                    let run = runtime
-                        .passwords()
-                        .begin_import()
-                        .map_err(|e| e.to_string())?;
-                    run.import(path).map_err(|e| e.to_string())
-                })
-                .await;
-            let _ = this.update(cx, |this, cx| {
-                this.passwords_importing = false;
-                this.passwords_import_task = None;
-                match res {
-                    Ok((c, skipped)) => {
-                        this.passwords_can_delete_csv = true;
-                        this.passwords_error = None;
-                        let msg = format!(
-                            "Imported +{} added, {} updated, {} skipped",
-                            c.added, c.updated, skipped
-                        );
-                        toast(&this.state, msg, false, cx);
-                        this.refresh_passwords_overview(cx);
-                    }
-                    Err(err) => {
-                        this.passwords_error = Some(err.clone());
-                        toast(&this.state, err, true, cx);
-                        cx.notify();
-                    }
                 }
             });
         }));
+    }
+
+    fn import_passwords_from(&mut self, csv: PathBuf, cx: &mut Context<Self>) {
+        let import = move |runtime: BackendRuntime| {
+            let run = runtime.passwords().begin_import()?;
+            run.import(csv)
+        };
+        self.passwords_import_task = self.in_background(cx, import, |this, imported, cx| {
+            this.passwords_importing = false;
+            match imported {
+                Ok((counts, skipped)) => {
+                    this.passwords_can_delete_csv = true;
+                    this.passwords_error = None;
+                    let msg = format!(
+                        "Imported +{} added, {} updated, {skipped} skipped",
+                        counts.added, counts.updated
+                    );
+                    toast(&this.state, msg, false, cx);
+                    this.refresh_passwords_overview(cx);
+                }
+                Err(err) => {
+                    this.passwords_error = Some(err.to_string());
+                    toast(&this.state, err.to_string(), true, cx);
+                }
+            }
+        });
     }
 
     pub(super) fn copy_credential_password(
@@ -102,70 +91,35 @@ impl SettingsView {
         }
         #[cfg(windows)]
         {
-            let hwnd = match window_hwnd(window) {
-                Ok(h) => h,
-                Err(err) => {
-                    toast(&self.state, err, true, cx);
-                    return;
-                }
+            let Some(hwnd) = extract_win32_hwnd(window) else {
+                let problem = "Window handle unavailable for password confirmation.";
+                return toast(&self.state, problem, true, cx);
             };
-            let runtime = self.state.read(cx).runtime.clone();
             self.passwords_op_busy = true;
-            cx.notify();
-            self.passwords_op_task = Some(cx.spawn(async move |this, cx| {
-                let rt = runtime.clone();
-                let fetched = cx
-                    .background_executor()
-                    .spawn(async move {
-                        rt.passwords()
-                            .check_readable(&id)
-                            .map_err(|e| e.to_string())?;
-                        sage_browser::confirm_user_for_hwnd(
-                            hwnd,
-                            "Sage wants to copy a saved password.",
-                        )
-                        .map_err(|e| e.to_string())?;
-                        rt.passwords().password(&id).map_err(|e| e.to_string())
-                    })
-                    .await;
-                let _ = this.update(cx, |this, cx| {
-                    this.passwords_op_busy = false;
-                    this.passwords_op_task = None;
-                    match fetched {
-                        Ok(secret) => {
-                            let pending = runtime.passwords().pending_clear();
-                            match sage_browser::copy_concealed_for_hwnd(hwnd, secret, &pending) {
-                                Ok(generation) => {
-                                    runtime.schedule_password_clipboard_clear(generation);
-                                    toast(
-                                        &this.state,
-                                        "Password copied (clears in 30s).",
-                                        false,
-                                        cx,
-                                    );
-                                }
-                                Err(err) => {
-                                    toast(&this.state, format!("Copy failed: {err}"), true, cx);
-                                }
-                            }
-                        }
-                        Err(err) => toast(&this.state, err, true, cx),
-                    }
-                    cx.notify();
+            let read = move |runtime: BackendRuntime| {
+                let vault = runtime.passwords();
+                vault.check_readable(&id).map_err(|e| e.to_string())?;
+                let question = "Sage wants to copy a saved password.";
+                sage_browser::confirm_user_for_hwnd(hwnd, question).map_err(|e| e.to_string())?;
+                vault.password(&id).map_err(|e| e.to_string())
+            };
+            self.passwords_op_task = self.in_background(cx, read, move |this, secret, cx| {
+                this.passwords_op_busy = false;
+                let runtime = this.state.read(cx).runtime.clone();
+                let copied = secret.and_then(|secret| {
+                    let pending = runtime.passwords().pending_clear();
+                    sage_browser::copy_concealed_for_hwnd(hwnd, secret, &pending)
+                        .map_err(|err| format!("Copy failed: {err}"))
                 });
-            }));
+                match copied {
+                    Ok(generation) => {
+                        runtime.schedule_password_clipboard_clear(generation);
+                        toast(&this.state, "Password copied (clears in 30s).", false, cx);
+                    }
+                    Err(err) => toast(&this.state, err, true, cx),
+                }
+            });
         }
-    }
-}
-
-#[cfg(windows)]
-fn window_hwnd(window: &Window) -> Result<isize, String> {
-    use raw_window_handle::{HasWindowHandle, RawWindowHandle};
-    let handle = HasWindowHandle::window_handle(window)
-        .map_err(|_| "Window handle unavailable for password confirmation.".to_owned())?;
-    match handle.as_raw() {
-        RawWindowHandle::Win32(win32) => Ok(win32.hwnd.get()),
-        _ => Err("Unsupported window handle for password confirmation.".to_owned()),
     }
 }
 
@@ -235,7 +189,6 @@ fn render_vault_card(
     let mut rows = vec![
         card_row().gap(px(10.0)).child(
             h_flex()
-                .items_center()
                 .flex_wrap()
                 .gap(px(8.0))
                 .child(
@@ -305,12 +258,8 @@ fn render_vault_card(
         };
         rows.push(note_row(empty, palette));
     }
-    for (idx, entry) in entries.iter().enumerate() {
-        let confirming = view.confirm_delete_credential.as_deref() == Some(entry.id.as_str());
-        rows.push(render_credential_row(
-            entry, idx, confirming, palette, mono, cx,
-        ));
-    }
+    let entries = entries.iter();
+    rows.extend(entries.map(|entry| render_credential_row(view, entry, palette, mono, cx)));
 
     section_with_right(
         "Local Encrypted Vault",

@@ -1,14 +1,14 @@
-use std::collections::BTreeMap;
-
 use sage_acp_protocol::{
     contract::{BoundedVec, RequiredText, SafeText},
     intent::{ExternalId, NormalizedPayload, SafeResourceLocation, ToolCategory, ToolExecution},
     lifecycle::{ItemLifecycle, ToolState},
 };
 use sage_core::limits::{COMMAND_RESOURCE_LIMIT, LIMITS};
-use sage_core::text::clip_utf8;
 
-use sage_acp_core::{AdapterEvent, AdapterIdentity, AdapterRuntimeError, ReplyStream, ToolLedger};
+use sage_acp_core::{
+    AdapterEvent, AdapterIdentity, AdapterRuntimeError, OpenReplies, OrAdapterError, ShownReply,
+    ToolLedger,
+};
 
 #[path = "runtime_translate_diffs.rs"]
 pub(super) mod diffs;
@@ -28,7 +28,6 @@ use progress::{map_locations, turn_scoped_key};
 pub(in crate::sdk) use turn::{auth_refusal_detail, conversation_missing};
 
 pub(super) const MAX_TRACKED_TOOLS: usize = 1_024;
-const MAX_OPEN_PLANS_AT_END: usize = 4;
 
 #[derive(Clone, Copy)]
 pub(super) struct TurnIds<'a> {
@@ -40,20 +39,28 @@ pub(super) struct TurnIds<'a> {
 }
 
 impl TurnIds<'_> {
-    pub(super) fn turn_id(&self) -> Result<AdapterIdentity, AdapterRuntimeError> {
-        let (turn_id, client_message_id) = self.turn.ok_or(AdapterRuntimeError::Frame)?;
-        Ok(AdapterIdentity {
-            binding_digest: self.binding_digest,
-            runtime_epoch: self.runtime_epoch,
-            session_id: self.session_id.clone(),
-            external_id: self.external_session_id.clone(),
-            turn_id: Some(turn_id.clone()),
-            turn_client_message_id: Some(client_message_id.clone()),
+    pub(super) fn reply(&self, reply: ShownReply) -> Result<AdapterEvent, AdapterRuntimeError> {
+        Ok(AdapterEvent::Item {
+            id: self.item_id(&reply.external_key)?,
+            lifecycle: reply.lifecycle,
+            tool_state: None,
+            payload: reply.payload,
         })
     }
 
+    pub(super) fn replies(
+        &self,
+        replies: Vec<ShownReply>,
+    ) -> Result<Vec<AdapterEvent>, AdapterRuntimeError> {
+        replies.into_iter().map(|reply| self.reply(reply)).collect()
+    }
+
+    pub(super) fn turn_id(&self) -> Result<AdapterIdentity, AdapterRuntimeError> {
+        self.item_id(self.external_session_id)
+    }
+
     pub(super) fn item_id(&self, key: &ExternalId) -> Result<AdapterIdentity, AdapterRuntimeError> {
-        let (turn_id, client_message_id) = self.turn.ok_or(AdapterRuntimeError::Frame)?;
+        let (turn_id, client_message_id) = self.turn.or_frame()?;
         Ok(AdapterIdentity {
             binding_digest: self.binding_digest,
             runtime_epoch: self.runtime_epoch,
@@ -83,9 +90,7 @@ pub(super) struct SdkTranslator {
     pub(super) turn_scope: Option<String>,
     pub(super) turn_running_emitted: bool,
     pub(super) tools: ToolLedger<TrackedTool>,
-    text_snapshots: BTreeMap<String, ReplyStream>,
-    text_bytes: usize,
-    pub(super) open_items: BTreeMap<String, (ExternalId, NormalizedPayload)>,
+    pub(super) replies: OpenReplies,
     thought_block: usize,
     thought_tokens: Option<u32>,
     pub(super) compaction_count: usize,
@@ -100,9 +105,7 @@ impl Default for SdkTranslator {
             turn_scope: None,
             turn_running_emitted: false,
             tools: ToolLedger::new(MAX_TRACKED_TOOLS),
-            text_snapshots: BTreeMap::new(),
-            text_bytes: 0,
-            open_items: BTreeMap::new(),
+            replies: OpenReplies::default(),
             thought_block: 0,
             thought_tokens: None,
             compaction_count: 0,
@@ -128,9 +131,7 @@ impl SdkTranslator {
 
     pub(super) fn clear_turn_items(&mut self) {
         self.tools.clear();
-        self.text_snapshots.clear();
-        self.text_bytes = 0;
-        self.open_items.clear();
+        self.replies = OpenReplies::default();
         self.thought_block = 0;
         self.thought_tokens = None;
         self.compaction_count = 0;
@@ -138,14 +139,7 @@ impl SdkTranslator {
     }
 
     pub(super) fn tracked_item_count(&self) -> usize {
-        self.tools.len() + self.text_snapshots.len() + self.open_plan_count()
-    }
-
-    fn open_plan_count(&self) -> usize {
-        self.open_items
-            .values()
-            .filter(|(_, p)| matches!(p, NormalizedPayload::PlanEntries { .. }))
-            .count()
+        self.tools.len() + self.replies.tracked()
     }
 
     pub(super) fn ensure_running(
@@ -211,40 +205,25 @@ impl SdkTranslator {
         identity: &TurnIds<'_>,
         out: &mut Vec<AdapterEvent>,
     ) -> Result<(), AdapterRuntimeError> {
-        if !self.text_snapshots.contains_key(key.as_str())
+        if !self.replies.has_stream(key.as_str())
             && self.tracked_item_count() >= LIMITS.wire.items_per_turn as usize
         {
             return Err(AdapterRuntimeError::BatchCount);
         }
-        let current = self
-            .text_snapshots
-            .get(key.as_str())
-            .map_or(0, ReplyStream::len);
-        let item_limit = LIMITS.wire.normalized_item_bytes as usize;
-        let turn_limit = LIMITS.wire.item_bytes_per_turn as usize;
-        let max_add = item_limit
-            .saturating_sub(current)
-            .min(turn_limit.saturating_sub(self.text_bytes));
-        if max_add == 0 {
+        if self.replies.room(key.as_str()) == 0 {
             return Ok(());
         }
-        let clipped_chunk = clip_utf8(chunk, max_add);
-        let aggregate = self.text_bytes.saturating_add(clipped_chunk.len());
-        self.close_superseded_text(key.as_str(), is_thought, identity, out)?;
-        let snapshot = self
-            .text_snapshots
-            .entry(key.as_str().to_owned())
-            .or_default();
-        if snapshot.push(clipped_chunk).is_err() {
+        let superseded = self.replies.close_superseded(key.as_str(), |open| {
+            matches!(open, NormalizedPayload::ThoughtSummary { .. }) == is_thought
+        });
+        if let Some(reply) = superseded {
+            out.push(identity.reply(reply)?);
+        }
+        if !self.replies.append(key.as_str(), chunk) {
             return Ok(());
         }
-        self.text_bytes = aggregate;
-        let shown = if complete {
-            snapshot.finished()
-        } else {
-            snapshot.streaming()
-        };
-        let safe = SafeText::new("text", shown).map_err(|_| AdapterRuntimeError::Frame)?;
+        let shown = self.replies.text(key.as_str(), complete);
+        let safe = SafeText::new("text", shown).or_frame()?;
         let payload = if is_thought {
             NormalizedPayload::ThoughtSummary {
                 summary: safe,
@@ -257,41 +236,13 @@ impl SdkTranslator {
                 phase: None,
             }
         };
-        self.open_items
-            .insert(key.as_str().to_owned(), (key.clone(), payload.clone()));
+        self.replies.remember(key, &payload);
         out.push(AdapterEvent::Item {
             id: identity.item_id(key)?,
             lifecycle: ItemLifecycle::Streaming,
             tool_state: None,
             payload,
         });
-        Ok(())
-    }
-
-    fn close_superseded_text(
-        &mut self,
-        active_key: &str,
-        is_thought: bool,
-        identity: &TurnIds<'_>,
-        out: &mut Vec<AdapterEvent>,
-    ) -> Result<(), AdapterRuntimeError> {
-        let superseded = self
-            .open_items
-            .iter()
-            .find(|(k, (_, payload))| {
-                k.as_str() != active_key
-                    && matches!(
-                        (is_thought, payload),
-                        (true, NormalizedPayload::ThoughtSummary { .. })
-                            | (false, NormalizedPayload::Text { .. })
-                    )
-            })
-            .map(|(k, _)| k.clone());
-        if let Some(old_key) = superseded
-            && let Some((ext_key, payload)) = self.open_items.remove(&old_key)
-        {
-            out.push(self.whole_item(ext_key, payload, ItemLifecycle::Completed, identity)?);
-        }
         Ok(())
     }
 
@@ -302,102 +253,10 @@ impl SdkTranslator {
     ) -> Result<(), AdapterRuntimeError> {
         let key = self.thought_key()?;
         self.thought_tokens = None;
-        if let Some((ext_key, payload)) = self.open_items.remove(key.as_str()) {
+        if let Some(reply) = self.replies.close(key.as_str()) {
             self.thought_block = self.thought_block.saturating_add(1);
-            out.push(self.whole_item(ext_key, payload, ItemLifecycle::Completed, identity)?);
+            out.push(identity.reply(reply)?);
         }
         Ok(())
-    }
-
-    pub(super) fn unfinished_replies(
-        &mut self,
-        identity: &TurnIds<'_>,
-    ) -> Result<Vec<AdapterEvent>, AdapterRuntimeError> {
-        let mut out = Vec::new();
-        self.close_open_items(false, identity, &mut out)?;
-        Ok(out)
-    }
-
-    pub(super) fn flush_open_streams_before_tool(
-        &mut self,
-        identity: &TurnIds<'_>,
-        out: &mut Vec<AdapterEvent>,
-    ) -> Result<(), AdapterRuntimeError> {
-        let open: Vec<_> = self
-            .open_items
-            .values()
-            .filter(|(k, _)| self.text_snapshots.contains_key(k.as_str()))
-            .cloned()
-            .collect();
-        for (ext_key, shown) in open {
-            let whole =
-                self.whole_item(ext_key, shown.clone(), ItemLifecycle::Streaming, identity)?;
-            if matches!(&whole, AdapterEvent::Item { payload, .. } if *payload != shown) {
-                out.push(whole);
-            }
-        }
-        Ok(())
-    }
-
-    pub(super) fn close_open_items(
-        &mut self,
-        delivered: bool,
-        identity: &TurnIds<'_>,
-        out: &mut Vec<AdapterEvent>,
-    ) -> Result<(), AdapterRuntimeError> {
-        let open = std::mem::take(&mut self.open_items);
-        let mut plans = 0usize;
-        for (ext_key, payload) in open.into_values() {
-            if matches!(payload, NormalizedPayload::PlanEntries { .. }) {
-                plans += 1;
-                if plans > MAX_OPEN_PLANS_AT_END {
-                    continue;
-                }
-            }
-            if delivered {
-                out.push(self.whole_item(ext_key, payload, ItemLifecycle::Completed, identity)?);
-            } else if self.text_snapshots.contains_key(ext_key.as_str()) {
-                out.push(self.whole_item(ext_key, payload, ItemLifecycle::Streaming, identity)?);
-            }
-        }
-        Ok(())
-    }
-
-    fn whole_item(
-        &mut self,
-        external_key: ExternalId,
-        payload: NormalizedPayload,
-        lifecycle: ItemLifecycle,
-        identity: &TurnIds<'_>,
-    ) -> Result<AdapterEvent, AdapterRuntimeError> {
-        let finished = self
-            .text_snapshots
-            .get_mut(external_key.as_str())
-            .map(ReplyStream::finished)
-            .and_then(|text| SafeText::new("text", text).ok());
-        let payload = match (payload, finished) {
-            (NormalizedPayload::Text { phase, .. }, Some(text)) => {
-                NormalizedPayload::Text { text, phase }
-            }
-            (
-                NormalizedPayload::ThoughtSummary {
-                    duration_ms,
-                    estimated_tokens,
-                    ..
-                },
-                Some(summary),
-            ) => NormalizedPayload::ThoughtSummary {
-                summary,
-                duration_ms,
-                estimated_tokens,
-            },
-            (payload, _) => payload,
-        };
-        Ok(AdapterEvent::Item {
-            id: identity.item_id(&external_key)?,
-            lifecycle,
-            tool_state: None,
-            payload,
-        })
     }
 }

@@ -37,22 +37,19 @@ impl EditorView {
             .update(cx, |st, cx| st.pick_editor_tab(at, tab_id, cx));
     }
 
-    pub(super) fn active_code_view(&self, cx: &App) -> Option<Entity<CodeTabView>> {
+    fn active_tab(&self, cx: &App) -> Option<SideTab> {
         let state = self.state.read(cx);
-        let key = (
-            state.active_editor_side(),
-            state.active_editor_tab_id.clone()?,
-        );
-        self.code_tabs.get(&key).map(|(view, _)| view.clone())
+        let tab_id = state.active_editor_tab_id.clone()?;
+        Some((state.active_editor_side(), tab_id))
+    }
+
+    pub(super) fn active_code_view(&self, cx: &App) -> Option<Entity<CodeTabView>> {
+        let (view, _) = self.code_tabs.get(&self.active_tab(cx)?)?;
+        Some(view.clone())
     }
 
     pub(super) fn active_diff_view(&self, cx: &App) -> Option<Entity<DiffTabView>> {
-        let state = self.state.read(cx);
-        let key = (
-            state.active_editor_side(),
-            state.active_editor_tab_id.clone()?,
-        );
-        self.diff_tabs.get(&key).cloned()
+        self.diff_tabs.get(&self.active_tab(cx)?).cloned()
     }
 
     pub(super) fn active_document(&self, cx: &App) -> Option<Entity<CodeDocument>> {
@@ -61,13 +58,9 @@ impl EditorView {
     }
 
     pub(super) fn document_of(&self, tab_id: &str, cx: &App) -> Option<Entity<CodeDocument>> {
-        let left = self.code_tabs.get(&(EditorSideAt::Left, tab_id.to_owned()));
-        let right = || {
-            self.code_tabs
-                .get(&(EditorSideAt::Right, tab_id.to_owned()))
-        };
-        left.or_else(right)
-            .map(|(view, _)| view.read(cx).document.clone())
+        let mut sides = [EditorSideAt::Left, EditorSideAt::Right].into_iter();
+        let (view, _) = sides.find_map(|at| self.code_tabs.get(&(at, tab_id.to_owned())))?;
+        Some(view.read(cx).document.clone())
     }
 
     pub(super) fn show_center(&self, cx: &mut Context<Self>) {

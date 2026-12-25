@@ -4,7 +4,7 @@ use crate::{
     incoming::{IncomingEvent, IngressDisposition},
     state::CodexAdapter,
 };
-use sage_acp_core::{Frame, OutboundFrame};
+use sage_acp_core::{Frame, MessageFields, OutboundFrame};
 use sage_acp_protocol::contract::{RequiredText, RuntimeEpoch, SageAgentSessionId};
 
 use super::schema::{
@@ -161,8 +161,7 @@ impl CodexDiscoveryProtocol {
             return Err(CodexDiscoveryError::Protocol);
         }
         let requires_auth = result
-            .get("requiresOpenaiAuth")
-            .and_then(Value::as_bool)
+            .flag("requiresOpenaiAuth")
             .ok_or(CodexDiscoveryError::Protocol)?;
         let account = match result.get("account") {
             Some(Value::Null) if requires_auth => CodexAccountSnapshot::SignedOut,
@@ -236,10 +235,7 @@ impl CodexDiscoveryProtocol {
         if !result.contains_key("nextCursor") {
             return Err(CodexDiscoveryError::Protocol);
         }
-        let data = result
-            .get("data")
-            .and_then(Value::as_array)
-            .ok_or(CodexDiscoveryError::Protocol)?;
+        let data = result.list("data").ok_or(CodexDiscoveryError::Protocol)?;
         if data.len() > MODEL_PAGE_SIZE as usize
             || self.models.len().saturating_add(data.len()) > MODEL_LIMIT
         {

@@ -8,6 +8,7 @@ use sage_acp_protocol::{
     contract::{ClientIntentId, EntityRevision, RequiredText, SafeText, SchemaVersionV1},
     intent::{ActivityProvenanceV1, ActivitySourceKind, ExternalId, NormalizedPayload},
     lifecycle::{ActivityLifecycle, DeliveryState, ItemLifecycle, TurnState},
+    scheduler::RuntimeOwner,
 };
 use sage_core::limits::LIMITS;
 
@@ -106,9 +107,7 @@ fn an_oversized_or_foreign_batch_is_refused() {
     fixture.owner.external_session_id = ExternalId::new("external", "foreign").unwrap();
     assert!(matches!(
         apply(&mut fixture, vec![turn(TurnState::Running)]),
-        Err(StoreError::Conflict {
-            resource: "adapterBatchOwner"
-        })
+        Err(StoreError::Conflict("adapterBatchOwner"))
     ));
 }
 
@@ -181,7 +180,7 @@ fn the_harness_turn_state_correlates_the_send_and_its_first_terminal_wins() {
     assert_eq!(replay.turn_cursor(), first.turn_cursor());
     assert!(matches!(
         apply(&mut fixture, vec![turn(TurnState::Failed)]),
-        Err(StoreError::TerminalConflict { resource: "turn" })
+        Err(StoreError::TerminalConflict("turn"))
     ));
     assert_eq!(stored(&fixture, "SELECT state FROM turns"), "completed");
 }
@@ -282,10 +281,12 @@ fn a_cancelled_turn_names_the_user_only_when_the_user_cancelled() {
         if user_cancelled {
             let command = BeginCancelCommand {
                 turn: TurnMutationCommand {
-                    project_id: project(),
-                    chat_id: chat(),
-                    session_id: fixture.owner.session_id.clone(),
-                    runtime_epoch: fixture.owner.runtime_epoch,
+                    owner: RuntimeOwner {
+                        project_id: project(),
+                        chat_id: chat(),
+                        session_id: fixture.owner.owner.session_id.clone(),
+                        runtime_epoch: fixture.owner.owner.runtime_epoch,
+                    },
                     turn_id: fixture.owner.turn_id.clone(),
                     expected_revision: EntityRevision::new(1).unwrap(),
                     now_millis: 6,

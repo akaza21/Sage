@@ -1,5 +1,5 @@
 use gpui::{
-    Div, InteractiveElement as _, ParentElement as _, Role, Stateful,
+    Div, Hsla, InteractiveElement as _, ParentElement as _, Role, Stateful,
     StatefulInteractiveElement as _, Styled as _, div, prelude::FluentBuilder as _, px,
 };
 use gpui_component::{Icon, IconName, StyledExt as _, h_flex, v_flex};
@@ -8,6 +8,7 @@ use sage_acp_protocol::intent::ToolCategory;
 
 use super::RequestCard;
 use crate::theme::{MONO_FONT_FAMILY, SagePalette};
+use crate::ui::tinted_icon;
 
 pub(crate) fn is_file_change(category: ToolCategory) -> bool {
     matches!(
@@ -144,25 +145,23 @@ pub(crate) fn choice_row(
         })
 }
 
+/// The fill, text and border of a choice.
+pub(crate) const fn choice_colors(primary: bool, palette: &SagePalette) -> (Hsla, Hsla, Hsla) {
+    let text = palette.text_primary;
+    if primary {
+        (text, palette.text_inverse, text)
+    } else {
+        (palette.row_selected, text, palette.hairline_strong)
+    }
+}
+
 pub(crate) fn choice_surface(
     button: Stateful<Div>,
     label: &str,
     primary: bool,
     palette: &SagePalette,
 ) -> Stateful<Div> {
-    let (fill, text, border) = if primary {
-        (
-            palette.text_primary,
-            palette.text_inverse,
-            palette.text_primary,
-        )
-    } else {
-        (
-            palette.row_selected,
-            palette.text_primary,
-            palette.hairline_strong,
-        )
-    };
+    let (fill, text, border) = choice_colors(primary, palette);
     let focus = palette.accent;
     button
         .border_1()
@@ -184,8 +183,5 @@ pub(crate) fn tick(on_light: bool, palette: &SagePalette) -> Icon {
     } else {
         palette.success
     };
-    Icon::new(IconName::Check)
-        .size(px(14.0))
-        .flex_shrink_0()
-        .text_color(color)
+    tinted_icon(IconName::Check, 14.0, color).flex_shrink_0()
 }

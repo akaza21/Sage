@@ -1,6 +1,6 @@
-use rusqlite::{OptionalExtension, params};
+use rusqlite::params;
 use sage_core::error::{AppError, AppResult};
-use sage_db::error::SqliteResultExt;
+use sage_db::query::Query;
 use serde::{Deserialize, Serialize};
 
 use super::SettingsStore;
@@ -18,14 +18,11 @@ pub enum NotificationPreference {
 impl SettingsStore {
     pub fn notification_preference(&self) -> AppResult<NotificationPreference> {
         let connection = self.lock();
-        let value: Option<(String, i64)> = connection
-            .query_row(
-                "SELECT value, version FROM editor_settings WHERE key = ?1",
-                [TURN_EVENTS],
-                |row| Ok((row.get(0)?, row.get(1)?)),
-            )
-            .optional()
-            .db()?;
+        let value: Option<(String, i64)> = connection.maybe(
+            "SELECT value, version FROM editor_settings WHERE key = ?1",
+            [TURN_EVENTS],
+            |row| row.try_into(),
+        )?;
         match value {
             None => Ok(NotificationPreference::Off),
             Some((value, 1)) => serde_json::from_str(&value)
@@ -41,19 +38,17 @@ impl SettingsStore {
         value: NotificationPreference,
     ) -> AppResult<NotificationPreference> {
         let connection = self.lock();
-        connection
-            .execute(
-                "INSERT INTO editor_settings(key,value,version) VALUES (?1,?2,1)
+        connection.run(
+            "INSERT INTO editor_settings(key,value,version) VALUES (?1,?2,1)
              ON CONFLICT(key) DO UPDATE SET value=excluded.value,version=excluded.version",
-                params![
-                    TURN_EVENTS,
-                    match value {
-                        NotificationPreference::Off => "\"off\"",
-                        NotificationPreference::BackgroundTurns => "\"backgroundTurns\"",
-                    }
-                ],
-            )
-            .db()?;
+            params![
+                TURN_EVENTS,
+                match value {
+                    NotificationPreference::Off => "\"off\"",
+                    NotificationPreference::BackgroundTurns => "\"backgroundTurns\"",
+                }
+            ],
+        )?;
         Ok(value)
     }
 }

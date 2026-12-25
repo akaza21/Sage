@@ -1,3 +1,4 @@
+use sage_acp_core::MessageFields;
 use serde_json::{Map, Value};
 
 use sage_acp_protocol::intent::ExternalId;
@@ -16,7 +17,7 @@ pub(super) fn native_id(
     item: &Map<String, Value>,
     params: &Map<String, Value>,
 ) -> Result<Option<ExternalId>, IngressError> {
-    if item.get("type").and_then(Value::as_str) != Some("subAgentActivity") {
+    if item.text("type") != Some("subAgentActivity") {
         return Ok(None);
     }
     let Some(child) = item
@@ -41,8 +42,8 @@ pub(in crate::incoming) fn note_files_to_approve<M: ResourceMapper + ?Sized>(
     method: &str,
     mapper: &M,
 ) {
-    if let Some(item) = params.get("item").and_then(Value::as_object)
-        && item.get("type").and_then(Value::as_str) == Some("fileChange")
+    if let Some(item) = params.object("item")
+        && item.text("type") == Some("fileChange")
         && let (Ok(thread), Ok(id)) = (text(params, "threadId", 512), text(item, "id", 512))
     {
         let files = (method == "item/started")
@@ -69,7 +70,7 @@ pub(in crate::incoming) fn item_event<M: ResourceMapper + ?Sized>(
         record_unprojected(method);
         return Ok(IngressDisposition::IgnoredLate);
     };
-    let Some(item) = params.get("item").and_then(Value::as_object) else {
+    let Some(item) = params.object("item") else {
         record_unprojected(method);
         return Ok(IngressDisposition::IgnoredLate);
     };
@@ -78,7 +79,7 @@ pub(in crate::incoming) fn item_event<M: ResourceMapper + ?Sized>(
         return Ok(IngressDisposition::IgnoredLate);
     };
     if !matches!(
-        item.get("type").and_then(Value::as_str),
+        item.text("type"),
         Some(
             "commandExecution"
                 | "fileChange"
@@ -99,7 +100,7 @@ pub(in crate::incoming) fn item_event<M: ResourceMapper + ?Sized>(
     } else {
         ItemLifecycle::Started
     };
-    let kind = item.get("type").and_then(Value::as_str);
+    let kind = item.text("type");
     let normalized = if kind == Some("userMessage") {
         let payload = match super::super::super::normalize_child_user_message(item) {
             Ok(payload) => payload,
@@ -161,7 +162,7 @@ pub(in crate::incoming) fn turn_completed(
     if !adapter.is_bound_child_thread(child) {
         return Ok(IngressDisposition::IgnoredLate);
     }
-    let Some(turn) = params.get("turn").and_then(Value::as_object) else {
+    let Some(turn) = params.object("turn") else {
         record_unprojected("turn/completed");
         return Ok(IngressDisposition::IgnoredLate);
     };
@@ -195,18 +196,14 @@ fn clipped_child_user_message(
     use sage_acp_protocol::{contract::SafeText, intent::NormalizedPayload};
 
     const MAX_CLIPPED_USER_BYTES: usize = 16_000;
-    let content = item.get("content").and_then(Value::as_array)?;
+    let content = item.list("content")?;
     let mut clipped = String::new();
     for part in content.iter().take(64) {
         let Some(object) = part.as_object() else {
             continue;
         };
-        if object.get("type").and_then(Value::as_str) == Some("text") {
-            let Some(chunk) = object
-                .get("text")
-                .and_then(Value::as_str)
-                .filter(|chunk| !chunk.contains('\0'))
-            else {
+        if object.text("type") == Some("text") {
+            let Some(chunk) = object.text("text").filter(|chunk| !chunk.contains('\0')) else {
                 continue;
             };
             if !clipped.is_empty() && clipped.len() < MAX_CLIPPED_USER_BYTES {

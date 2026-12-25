@@ -68,11 +68,8 @@ impl<A: HarnessAdapter, J: AdapterBatchJournal, R: ResourceMapper> AdapterPump<A
             DurableAdapterEvent::PermissionRequest {
                 intent: PermissionIntent {
                     request_id,
-                    project_id: self.intent.project_id.clone(),
-                    chat_id: self.intent.chat_id.clone(),
-                    session_id: self.intent.session_id.clone(),
+                    owner: self.intent.owner.clone(),
                     turn_id: self.intent.active_turn.turn_id.clone(),
-                    runtime_epoch: self.intent.runtime_epoch,
                     binding_digest: hex(&self.intent.binding_digest),
                     external_request_id,
                     kind: RequiredText::new("requestKind", "permission")
@@ -143,11 +140,11 @@ impl<A: HarnessAdapter, J: AdapterBatchJournal, R: ResourceMapper> AdapterPump<A
         &self,
         external_request_id: &ExternalId,
     ) -> Result<SageServerRequestId, AdapterPumpError> {
-        let session_digest = Sha256::digest(self.intent.session_id.as_str().as_bytes());
+        let session_digest = Sha256::digest(self.intent.owner.session_id.as_str().as_bytes());
         let external_digest = Sha256::digest(external_request_id.as_str().as_bytes());
         SageServerRequestId::parse(format!(
             "permission:{session_digest:x}:{}:{external_digest:x}",
-            self.intent.runtime_epoch.get()
+            self.intent.owner.runtime_epoch.get()
         ))
         .map_err(|_| AdapterPumpError::Intent)
     }

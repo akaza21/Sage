@@ -1,6 +1,6 @@
 use sage_acp_core::{
-    AdapterEgress, AdapterRuntimeError, EgressResolution, EgressToken, OutboundFrame, Prompt,
-    resolve_later_permission,
+    AdapterEgress, AdapterRuntimeError, EgressResolution, EgressToken, OrAdapterError,
+    OutboundFrame, Prompt, resolve_later_permission,
 };
 use sage_acp_protocol::{
     contract::{RequiredText, SageServerRequestId},
@@ -21,19 +21,18 @@ impl CodexRuntime {
         let pending = self
             .inner
             .resolve_pending_permission(request_id.as_str(), decision)
-            .map_err(|_| AdapterRuntimeError::LaterPermissionMiss)?;
+            .or_later_permission_miss()?;
         match pending {
             Some((_, bytes, method)) if *decision != PermissionDecision::Ask => {
                 let reply = if method == ASYNC_USER_INPUT_TOOL {
                     self.steer_with_answer(request_id, bytes)?
                 } else {
-                    let frame =
-                        OutboundFrame::new(bytes).map_err(|_| AdapterRuntimeError::Frame)?;
+                    let frame = OutboundFrame::new(bytes).or_frame()?;
                     AdapterEgress::new(frame, EgressToken::protocol_notification())
                 };
                 resolve_later_permission(request_id, decision, Some(reply))
-                    .map_err(|_| AdapterRuntimeError::LaterPermissionMiss)?
-                    .ok_or(AdapterRuntimeError::LaterPermissionMiss)
+                    .or_later_permission_miss()?
+                    .or_later_permission_miss()
             }
             _ => Err(AdapterRuntimeError::Operation),
         }
@@ -44,11 +43,9 @@ impl CodexRuntime {
         request_id: &SageServerRequestId,
         message: Vec<u8>,
     ) -> Result<AdapterEgress, AdapterRuntimeError> {
-        let message = String::from_utf8(message).map_err(|_| AdapterRuntimeError::Frame)?;
-        let prompt =
-            Prompt::new("questionAnswer", message).map_err(|_| AdapterRuntimeError::Frame)?;
-        let message_id = RequiredText::new("clientMessageId", request_id.as_str())
-            .map_err(|_| AdapterRuntimeError::Frame)?;
+        let message = String::from_utf8(message).or_frame()?;
+        let prompt = Prompt::new("questionAnswer", message).or_frame()?;
+        let message_id = RequiredText::new("clientMessageId", request_id.as_str()).or_frame()?;
         self.request(|adapter, id| adapter.steer(id, &prompt, &message_id))
     }
 
@@ -65,7 +62,7 @@ impl CodexRuntime {
                 .map(|()| None)
                 .map_err(|_| AdapterRuntimeError::PermissionIntent);
         };
-        let frame = OutboundFrame::new(bytes).map_err(|_| AdapterRuntimeError::Frame)?;
+        let frame = OutboundFrame::new(bytes).or_frame()?;
         let external = ExternalId::new("permissionRequest", request_id.as_str())
             .map_err(|_| AdapterRuntimeError::PermissionIntent)?;
         Ok(Some(AdapterEgress::new(
@@ -92,31 +89,21 @@ impl CodexRuntime {
             return self
                 .inner
                 .advance_permission(request_id, next)
-                .map_err(|_| AdapterRuntimeError::MandatoryDenyTeardown);
+                .or_teardown();
         }
         if let Some(request_id) = token.cancelled_permission_request() {
-            if matches!(
-                resolution,
-                EgressResolution::QueueRejected
-                    | EgressResolution::WriteZeroBytes
-                    | EgressResolution::DeliveryUnknown
-            ) {
+            if resolution.is_undelivered() {
                 return Err(AdapterRuntimeError::MandatoryDenyTeardown);
             }
             return self
                 .inner
                 .advance_permission(request_id, ServerRequestState::Cancelled)
-                .map_err(|_| AdapterRuntimeError::MandatoryDenyTeardown);
+                .or_teardown();
         }
         let Some((request_id, replay)) = token.deny_request() else {
             return Err(AdapterRuntimeError::EgressIntent);
         };
-        if matches!(
-            resolution,
-            EgressResolution::QueueRejected
-                | EgressResolution::WriteZeroBytes
-                | EgressResolution::DeliveryUnknown
-        ) {
+        if resolution.is_undelivered() {
             return Err(AdapterRuntimeError::MandatoryDenyTeardown);
         }
         if replay {
@@ -131,6 +118,6 @@ impl CodexRuntime {
         };
         self.inner
             .advance_permission(request_id, next)
-            .map_err(|_| AdapterRuntimeError::MandatoryDenyTeardown)
+            .or_teardown()
     }
 }

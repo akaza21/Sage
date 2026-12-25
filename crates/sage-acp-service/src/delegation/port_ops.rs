@@ -1,11 +1,11 @@
 use sage_acp_protocol::access_mode::SessionAccessMode;
 use sage_db::database::Database;
 use sage_workbench_store::{
-    CreateSubthreadInput, CreateSubthreadOutcome, DelegatedSubthreadSummary, DelegationToolKind,
-    DeliveryState, SubthreadState, WakeMode, WorkspaceMode, chat_turn_snapshot,
-    create_delegated_subthread, get_delegated_subthread, lookup_delegation_request,
-    record_delegation_request,
+    CreateSubthreadInput, CreateSubthreadOutcome, DelegatedSubthreadSummary, DelegationRequest,
+    DelegationToolKind, WakeMode, WorkspaceMode, chat_turn_snapshot, create_delegated_subthread,
+    get_delegated_subthread,
 };
+use serde::de::DeserializeOwned;
 
 use super::runner::AdmittedHarness;
 pub(super) use super::spawn_approval::map_store_error;
@@ -33,6 +33,14 @@ impl PortContext<'_> {
         let (brand, model_name) =
             resolve_display(&summary.binding_id, &summary.model_id, &self.harnesses);
         summary_to_view(summary, brand, model_name, stalled)
+    }
+
+    fn spawned(&self, created: DelegatedSubthreadSummary) -> SpawnResult {
+        SpawnResult {
+            replayed: false,
+            subthread: self.view_for(created),
+            next: SPAWN_NEXT_GUIDANCE.into(),
+        }
     }
 }
 
@@ -65,7 +73,7 @@ pub(super) fn spawn_subthread_impl(
     };
     let requested_access = match args.access_mode.as_deref() {
         None => None,
-        Some(raw) => Some(super::parse_access_mode(raw).ok_or_else(|| {
+        Some(raw) => Some(SessionAccessMode::parse(raw).ok_or_else(|| {
             DelegationError::invalid_arguments(format!("Invalid accessMode '{raw}'"))
         })?),
     };
@@ -95,7 +103,7 @@ pub(super) fn spawn_subthread_impl(
     if !sage_acp_core::child_can_use(&target_harness_id, clamped_access) {
         return Err(DelegationError::invalid_arguments(format!(
             "A Codex child agent can't use accessMode '{}'. Use 'readOnly', 'ask' or 'workspaceWrite'.",
-            super::access_mode_wire(clamped_access)
+            clamped_access.as_str()
         )));
     }
     let target_model_id = args
@@ -125,17 +133,7 @@ pub(super) fn spawn_subthread_impl(
 
     let digest = args_sha256(&args);
     let client_req = args.client_request_id.as_deref().map(|id| (id, digest));
-    let access_wire = super::access_mode_wire(clamped_access);
-    let title_owned = args.title.trim().to_owned();
-    let effort_owned = args.effort.clone();
-    let model_display = target_model_id.as_deref().and_then(|mid| {
-        harness
-            .models
-            .iter()
-            .find(|m| m.model_id == mid)
-            .map(|m| m.display_name.clone())
-    });
-    let harness_brand = harness.brand;
+    let access_wire = clamped_access.as_str();
     let wait_reason = super::spawn_approval::spawn_wait_reason(
         &ctx.supervisor.spawn_approval,
         ctx.project_id,
@@ -163,83 +161,37 @@ pub(super) fn spawn_subthread_impl(
             client_request: client_req,
         },
         |created| {
-            let initial = SpawnResult {
-                replayed: false,
-                subthread: summary_to_view(
-                    DelegatedSubthreadSummary {
-                        child_chat_id: created.child_chat_id.clone(),
-                        project_id: ctx.project_id.to_owned(),
-                        parent_chat_id: ctx.parent_chat_id.to_owned(),
-                        root_chat_id: created.root_chat_id.clone(),
-                        title: title_owned.clone(),
-                        role: role.to_owned(),
-                        depth: created.depth,
-                        binding_id: Some(target_harness_id.clone()),
-                        model_id: target_model_id.clone(),
-                        requested_effort: effort_owned.clone(),
-                        identity_from_session: false,
-                        access_mode: access_wire.to_owned(),
-                        workspace_mode: workspace_mode.as_str().to_owned(),
-                        state: SubthreadState::Queued,
-                        state_reason: None,
-                        wait_reason,
-                        wake_mode,
-                        turn_count: 0,
-                        changed_files_count: 0,
-                        last_progress_at: Some(created.created_at),
-                        settle_generation: 0,
-                        notified_generation: 0,
-                        acked_generation: 0,
-                        delivery_state: DeliveryState::None,
-                        created_at: created.created_at,
-                        updated_at: created.created_at,
-                    },
-                    harness_brand,
-                    model_display.clone(),
-                    false,
-                ),
-                next: SPAWN_NEXT_GUIDANCE.into(),
-            };
-            serde_json::to_string(&initial).unwrap_or_default()
+            let result = ctx.spawned(created.clone());
+            serde_json::to_string(&result).unwrap_or_default()
         },
     )
     .map_err(map_store_error)?;
 
-    match outcome {
-        CreateSubthreadOutcome::Replayed(stored_json) => {
-            let mut replayed: SpawnResult = serde_json::from_str(&stored_json).map_err(|_| {
-                DelegationError::new(DelegationErrorCode::Internal, "Corrupt replay cache")
-            })?;
+    let created = match outcome {
+        CreateSubthreadOutcome::Replayed(stored) => {
+            let mut replayed: SpawnResult = read_replay(&stored)?;
             replayed.replayed = true;
-            Ok(replayed)
+            return Ok(replayed);
         }
-        CreateSubthreadOutcome::Created(created) => {
-            if wait_reason.is_some() {
-                ctx.supervisor
-                    .notify_parent_ui_change(ctx.project_id, ctx.parent_chat_id);
-            } else {
-                ctx.supervisor.dispatch_queued(
-                    ctx.project_id.to_owned(),
-                    created.child_chat_id.clone(),
-                    args.prompt,
-                    clamped_access,
-                );
-            }
-            let summary =
-                get_delegated_subthread(ctx.database, ctx.project_id, &created.child_chat_id)
-                    .map_err(|_| {
-                        DelegationError::new(DelegationErrorCode::Internal, "Store read failed")
-                    })?
-                    .ok_or_else(|| {
-                        DelegationError::new(DelegationErrorCode::Internal, "Created child missing")
-                    })?;
-            Ok(SpawnResult {
-                replayed: false,
-                subthread: ctx.view_for(summary),
-                next: SPAWN_NEXT_GUIDANCE.into(),
-            })
-        }
+        CreateSubthreadOutcome::Created(created) => *created,
+    };
+    if wait_reason.is_some() {
+        ctx.supervisor
+            .notify_parent_ui_change(ctx.project_id, ctx.parent_chat_id);
+    } else {
+        ctx.supervisor.dispatch_queued(
+            ctx.project_id.to_owned(),
+            created.child_chat_id.clone(),
+            args.prompt,
+            clamped_access,
+        );
     }
+    Ok(ctx.spawned(created))
+}
+
+fn read_replay<T: DeserializeOwned>(stored: &str) -> Result<T, DelegationError> {
+    serde_json::from_str(stored)
+        .map_err(|_| DelegationError::new(DelegationErrorCode::Internal, "Corrupt replay cache"))
 }
 
 pub(super) fn message_subthread_impl(
@@ -250,21 +202,22 @@ pub(super) fn message_subthread_impl(
         validate_client_request_id(req_id)?;
     }
     validate_prompt(&args.prompt)?;
-    let digest = args_sha256(&args);
-    if let Some(ref req_id) = args.client_request_id
-        && let Some(stored) = lookup_delegation_request(
-            ctx.database,
-            ctx.project_id,
-            ctx.parent_chat_id,
-            DelegationToolKind::Send,
-            req_id,
-            digest,
-        )
-        .map_err(map_store_error)?
+    let request = args
+        .client_request_id
+        .as_deref()
+        .map(|client_request_id| DelegationRequest {
+            project_id: ctx.project_id,
+            parent_chat_id: ctx.parent_chat_id,
+            tool: DelegationToolKind::Send,
+            client_request_id,
+            args_sha256: args_sha256(&args),
+        });
+    if let Some(request) = request
+        && let Some(stored) = request
+            .recorded_result(ctx.database)
+            .map_err(map_store_error)?
     {
-        let mut replayed: MessageResult = serde_json::from_str(&stored).map_err(|_| {
-            DelegationError::new(DelegationErrorCode::Internal, "Corrupt replay cache")
-        })?;
+        let mut replayed: MessageResult = read_replay(&stored)?;
         replayed.replayed = true;
         return Ok(replayed);
     }
@@ -290,17 +243,9 @@ pub(super) fn message_subthread_impl(
             queue_position: receipt.queue_position,
         },
     };
-    if let Some(ref req_id) = args.client_request_id {
+    if let Some(request) = request {
         let encoded = serde_json::to_string(&result).unwrap_or_default();
-        let _ = record_delegation_request(
-            ctx.database,
-            ctx.project_id,
-            ctx.parent_chat_id,
-            DelegationToolKind::Send,
-            req_id,
-            digest,
-            &encoded,
-        );
+        let _ = request.record(ctx.database, &encoded);
     }
     Ok(result)
 }
@@ -312,21 +257,22 @@ pub(super) fn cancel_subthread_impl(
     if let Some(ref req_id) = args.client_request_id {
         validate_client_request_id(req_id)?;
     }
-    let digest = args_sha256(&args);
-    if let Some(ref req_id) = args.client_request_id
-        && let Some(stored) = lookup_delegation_request(
-            ctx.database,
-            ctx.project_id,
-            ctx.parent_chat_id,
-            DelegationToolKind::Cancel,
-            req_id,
-            digest,
-        )
-        .map_err(map_store_error)?
+    let request = args
+        .client_request_id
+        .as_deref()
+        .map(|client_request_id| DelegationRequest {
+            project_id: ctx.project_id,
+            parent_chat_id: ctx.parent_chat_id,
+            tool: DelegationToolKind::Cancel,
+            client_request_id,
+            args_sha256: args_sha256(&args),
+        });
+    if let Some(request) = request
+        && let Some(stored) = request
+            .recorded_result(ctx.database)
+            .map_err(map_store_error)?
     {
-        let mut replayed: CancelResult = serde_json::from_str(&stored).map_err(|_| {
-            DelegationError::new(DelegationErrorCode::Internal, "Corrupt replay cache")
-        })?;
+        let mut replayed: CancelResult = read_replay(&stored)?;
         replayed.replayed = true;
         return Ok(replayed);
     }
@@ -351,17 +297,9 @@ pub(super) fn cancel_subthread_impl(
         cancelled,
         subthread: ctx.view_for(summary),
     };
-    if let Some(ref req_id) = args.client_request_id {
+    if let Some(request) = request {
         let encoded = serde_json::to_string(&result).unwrap_or_default();
-        let _ = record_delegation_request(
-            ctx.database,
-            ctx.project_id,
-            ctx.parent_chat_id,
-            DelegationToolKind::Cancel,
-            req_id,
-            digest,
-            &encoded,
-        );
+        let _ = request.record(ctx.database, &encoded);
     }
     Ok(result)
 }

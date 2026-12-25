@@ -30,14 +30,14 @@ pub(crate) fn settle_live(
 ) -> Result<bool, StoreError> {
     let Some(mut intent) = intent::pending(
         tx,
-        candidate.project_id.as_str(),
-        candidate.chat_id.as_str(),
+        candidate.owner.project_id.as_str(),
+        candidate.owner.chat_id.as_str(),
     )?
     else {
         return Ok(false);
     };
-    if intent.command.session_id != candidate.session_id
-        || intent.command.runtime_epoch != candidate.runtime_epoch
+    if intent.command.owner.session_id != candidate.owner.session_id
+        || intent.command.owner.runtime_epoch != candidate.owner.runtime_epoch
     {
         return Err(StoreError::Corrupt("undo recovery owner"));
     }
@@ -55,7 +55,7 @@ pub fn recover_parked(
     let (mut recovered, mut latest) = (0, None);
     loop {
         let row: Option<(String, String)> = connection
-            .query_row(RECOVER_PARKED_SQL, [], |row| Ok((row.get(0)?, row.get(1)?)))
+            .query_row(RECOVER_PARKED_SQL, [], |row| row.try_into())
             .optional()?;
         let Some((project, chat)) = row else {
             return Ok((recovered, latest));
@@ -70,10 +70,10 @@ pub fn recover_parked(
              JOIN session_runtime_epochs e ON e.session_id=s.id AND e.runtime_epoch=?2
              WHERE s.id=?1 AND e.state IN ('exited','failed','aborted')",
             params![
-                command.session_id.as_str(),
-                command.runtime_epoch.get() as i64
+                command.owner.session_id.as_str(),
+                command.owner.runtime_epoch.get() as i64
             ],
-            |row| Ok((row.get(0)?, row.get(1)?)),
+            |row| row.try_into(),
         )?;
         // Uncertain native effects are never resumed. A terminal
         // session already supplies that boundary and stays immutable.
@@ -82,18 +82,19 @@ pub fn recover_parked(
             return Err(StoreError::Corrupt("parked undo owner"));
         }
         intent::release_reservation(&tx, command)?;
-        let revision = next_projection_revision(&tx, &project, &chat)?;
-        intent::append_settled(&tx, &intent, "rolledBack", revision, now)?;
+        let write = SessionWrite::begin(&tx, &*command, now)?;
+        let revision = write.projection;
+        intent::append_settled(&write, intent.sequence, "rolledBack")?;
         if !terminal {
             tx.execute(
                 "DELETE FROM chat_session_heads WHERE session_id=?1",
-                [intent.command.session_id.as_str()],
+                [intent.command.owner.session_id.as_str()],
             )?;
             tx.execute(
                 "UPDATE agent_sessions SET state='failed',revision=revision+1,
                     projection_revision=?2,updated_at=?3,terminal_at=?3 WHERE id=?1",
                 params![
-                    intent.command.session_id.as_str(),
+                    intent.command.owner.session_id.as_str(),
                     revision.get() as i64,
                     now
                 ],

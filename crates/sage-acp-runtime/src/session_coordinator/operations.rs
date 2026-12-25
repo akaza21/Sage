@@ -1,4 +1,5 @@
 use super::*;
+use sage_acp_protocol::scheduler::RuntimeOwner;
 
 impl SessionCoordinator {
     pub fn new(
@@ -39,10 +40,7 @@ impl SessionCoordinator {
         let ticket = match self.journal.enqueue_one(
             JournalLane::Control,
             StoreMutation::RecoverRuntimeAfterZero(RecoverRuntimeCommand {
-                project_id: owner.project_id.clone(),
-                chat_id: owner.chat_id.clone(),
-                session_id: owner.session_id.clone(),
-                runtime_epoch: owner.runtime_epoch,
+                owner: owner.clone(),
                 terminal_reason,
                 now_millis: sage_core::time::now_millis(),
             }),
@@ -65,13 +63,7 @@ impl SessionCoordinator {
             _ => return Err((SessionCoordinatorError::JournalProtocol, proof)),
         };
         let disposition = match self.publisher.publish_committed_with(
-            ProjectionChangedV1 {
-                project_id: owner.project_id.clone(),
-                chat_id: owner.chat_id.clone(),
-                session_id: owner.session_id.clone(),
-                projection_revision: revision,
-                child_projection_epoch: 0,
-            },
+            ProjectionChangedV1::for_owner(&owner, revision),
             TurnNotice::Possible,
         ) {
             Ok(disposition) => disposition,
@@ -93,12 +85,7 @@ impl SessionCoordinator {
         &self,
         command: ActivateSessionCommand,
     ) -> Result<SessionTreeLease, Box<ActivationFailure>> {
-        let owner = RuntimeOwner {
-            project_id: command.project_id.clone(),
-            chat_id: command.chat_id.clone(),
-            session_id: command.session_id.clone(),
-            runtime_epoch: command.runtime_epoch,
-        };
+        let owner = command.owner.clone();
         let tree = self
             .scheduler
             .reserve_tree(owner.clone())

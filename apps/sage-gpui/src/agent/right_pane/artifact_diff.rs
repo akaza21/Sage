@@ -1,14 +1,12 @@
-//! Unified diff view, Code-mode line-comment gutter, and inline comment mutations for Artifacts.
-
 use std::collections::{HashMap, VecDeque};
 
 use gpui::{
     AnyElement, AppContext as _, Context, FontWeight, InteractiveElement, IntoElement,
-    ParentElement, StatefulInteractiveElement, Styled, Window, div, prelude::*, px,
+    ParentElement, SharedString, StatefulInteractiveElement, Styled, Window, div, prelude::*, px,
 };
 use gpui_component::input::{InputState, TextareaState};
 use gpui_component::scroll::ScrollableElement as _;
-use gpui_component::{Icon, IconName, h_flex, v_flex};
+use gpui_component::{IconName, h_flex, v_flex};
 use gpui_kit_assets::IconName as AssetIcon;
 
 use crate::editor::diff_model::{DiffSide, PreparedDiff, PreparedDiffRow};
@@ -20,11 +18,11 @@ use super::AgentRightPane;
 use super::artifact_comments::render_comment_box;
 use super::artifact_editor::{
     ArtifactComment, ArtifactEditorState, ArtifactViewMode, CommentSide, DRAFT_CAP_ERR,
-    MAX_COMMENTS, MAX_DIFF_DISPLAY_LINES, MAX_DRAFTS, extract_comment_quote,
+    MAX_COMMENTS, MAX_DIFF_DISPLAY_LINES, MAX_DRAFTS, quote_line,
 };
 use super::popovers::render_comment_refs;
-use crate::ui::ghost_icon_button;
 use crate::ui::toast;
+use crate::ui::{ghost_icon_button, tinted_icon, words};
 
 pub(super) fn new_artifact_editor(
     window: &mut Window,
@@ -46,7 +44,6 @@ pub(super) fn new_artifact_editor(
         comment_input,
         save_path_input,
         commenting_target: None,
-        commenting_quote: None,
         open_menu: None,
         comments_open: false,
         code_gutter_open: false,
@@ -76,20 +73,20 @@ pub(super) fn render_diff_mode(
 ) -> AnyElement {
     let prepared = PreparedDiff::from_texts(original, current, MAX_DIFF_DISPLAY_LINES);
     let (added, removed) = (prepared.additions, prepared.deletions);
+    let hint = if is_dirty {
+        "Click any line gutter to attach a comment"
+    } else {
+        "No local edits — click any line to comment"
+    };
     let banner = h_flex()
         .flex_shrink_0()
-        .items_center()
         .justify_between()
         .px(px(12.0))
         .py(px(5.0))
         .border_b_1()
         .border_color(p.hairline)
         .text_size(px(11.0))
-        .child(div().text_color(p.text_muted).child(if is_dirty {
-            "Click any line gutter to attach a comment"
-        } else {
-            "No local edits — click any line to comment"
-        }))
+        .child(div().text_color(p.text_muted).child(hint))
         .when(is_dirty, |d| {
             d.child(
                 h_flex()
@@ -99,39 +96,15 @@ pub(super) fn render_diff_mode(
                     .child(div().text_color(p.danger).child(format!("-{removed}"))),
             )
         });
-    let general: Vec<&ArtifactComment> = comments.iter().filter(|c| c.line == 0).collect();
-    let list = v_flex()
-        .id("rp-art-diff-scroll")
-        .flex_1()
-        .min_h_0()
-        .py(px(4.0))
-        .overflow_y_scrollbar()
-        .when(!general.is_empty(), |d| {
-            d.child(
-                div()
-                    .px(px(10.0))
-                    .pb(px(6.0))
-                    .child(render_comment_refs(&general, "diff-gen", p, cx)),
-            )
-        })
-        .child(render_artifact_rows(
-            pane,
-            &prepared,
-            comments,
-            true,
-            "rp-art-diff-row",
-            p,
-            cx,
-        ));
+    let rows = render_artifact_rows(pane, &prepared, comments, true, "rp-art-diff-row", p, cx);
     v_flex()
         .flex_1()
         .min_h_0()
         .child(banner)
-        .child(list)
+        .child(rows)
         .into_any_element()
 }
 
-/// Renders the clean clickable line-comment gutter inside Code mode (never a bottom Preview drawer).
 pub(super) fn render_code_comment_gutter(
     pane: &AgentRightPane,
     current: &str,
@@ -140,22 +113,7 @@ pub(super) fn render_code_comment_gutter(
     cx: &Context<AgentRightPane>,
 ) -> AnyElement {
     let prepared = PreparedDiff::from_texts(current, current, MAX_DIFF_DISPLAY_LINES);
-    v_flex()
-        .id("rp-art-code-gutter-scroll")
-        .flex_1()
-        .min_h_0()
-        .py(px(4.0))
-        .overflow_y_scrollbar()
-        .child(render_artifact_rows(
-            pane,
-            &prepared,
-            comments,
-            false,
-            "rp-art-code-ln",
-            p,
-            cx,
-        ))
-        .into_any_element()
+    render_artifact_rows(pane, &prepared, comments, false, "rp-art-code-ln", p, cx)
 }
 
 pub(super) fn render_comments_drawer(
@@ -164,53 +122,32 @@ pub(super) fn render_comments_drawer(
     cx: &Context<AgentRightPane>,
 ) -> AnyElement {
     let refs: Vec<&ArtifactComment> = comments.iter().collect();
+    let count = format!("Comments ({})", comments.len());
     let title = h_flex()
         .gap(px(6.0))
-        .items_center()
-        .child(
-            Icon::new(AssetIcon::MessageSquare)
-                .size(px(12.0))
-                .text_color(p.accent_text),
-        )
-        .child(
-            div()
-                .text_size(px(11.0))
-                .font_weight(FontWeight::SEMIBOLD)
-                .text_color(p.text_primary)
-                .child(format!("Comments ({})", comments.len())),
-        );
+        .child(tinted_icon(AssetIcon::MessageSquare, 12.0, p.accent_text))
+        .child(words(11.0, p.text_primary, count).font_weight(FontWeight::SEMIBOLD));
     let close = ghost_icon_button(
         "rp-art-comments-close",
         IconName::Close,
         "Close comments panel",
     )
     .on_click(cx.listener(|t, _, _, cx| t.toggle_artifact_comments(cx)));
-    let hdr = h_flex()
+    let header = h_flex()
         .px(px(12.0))
         .py(px(6.0))
-        .items_center()
         .justify_between()
         .border_b_1()
         .border_color(p.hairline)
         .child(title)
         .child(close);
-    let body = if refs.is_empty() {
-        div()
-            .text_xs()
-            .text_color(p.text_muted)
-            .child("Highlight text in Preview or click a line in Code / Diff to add a comment.")
-            .into_any_element()
-    } else {
-        render_comment_refs(&refs, "drawer", p, cx)
-    };
     v_flex()
-        .id("rp-art-comments-drawer")
         .flex_shrink_0()
         .max_h(px(210.0))
         .border_t_1()
         .border_color(p.hairline_strong)
         .bg(p.composer)
-        .child(hdr)
+        .child(header)
         .child(
             div()
                 .id("rp-art-comments-scroll")
@@ -218,7 +155,7 @@ pub(super) fn render_comments_drawer(
                 .min_h_0()
                 .p(px(10.0))
                 .overflow_y_scrollbar()
-                .child(body),
+                .child(render_comment_refs(&refs, "drawer", p, cx)),
         )
         .into_any_element()
 }
@@ -232,6 +169,7 @@ fn render_artifact_rows(
     p: &SagePalette,
     cx: &Context<AgentRightPane>,
 ) -> AnyElement {
+    let scroll_id = format!("{row_id}-scroll");
     let mut stack = v_flex().w_full();
     let mut rendered_box = false;
     for (idx, row) in prepared.rows.iter().enumerate() {
@@ -290,17 +228,21 @@ fn render_artifact_rows(
             )));
         }
     }
-    stack.into_any_element()
+    v_flex()
+        .id(SharedString::from(scroll_id))
+        .flex_1()
+        .min_h_0()
+        .py(px(4.0))
+        .overflow_y_scrollbar()
+        .child(stack)
+        .into_any_element()
 }
 
-/// Maps a prepared unified row onto the persisted Artifact `(side, line)` comment target.
 fn artifact_comment_target(row: &PreparedDiffRow) -> Option<(CommentSide, usize)> {
-    let (side, line) = row.comment_target()?;
-    let side = match side {
-        DiffSide::Old => CommentSide::Old,
-        DiffSide::New => CommentSide::New,
-    };
-    Some((side, line as usize))
+    row.comment_target().map(|(side, line)| match side {
+        DiffSide::Old => (CommentSide::Old, line as usize),
+        DiffSide::New => (CommentSide::New, line as usize),
+    })
 }
 
 impl AgentRightPane {
@@ -311,7 +253,6 @@ impl AgentRightPane {
         cx: &mut Context<Self>,
     ) {
         let target = (side, line);
-        self.artifact_editor.commenting_quote = None;
         self.artifact_editor.commenting_target =
             if self.artifact_editor.commenting_target == Some(target) {
                 None
@@ -324,58 +265,43 @@ impl AgentRightPane {
     }
 
     pub(super) fn submit_artifact_comment(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some((side, line)) = self.artifact_editor.commenting_target else {
+        let editor = &mut self.artifact_editor;
+        let Some((side, line)) = editor.commenting_target else {
             return;
         };
-        let body = self
-            .artifact_editor
-            .comment_input
-            .read(cx)
-            .value()
-            .trim()
-            .to_owned();
-        let Some(key) = (!body.is_empty())
-            .then(|| self.artifact_editor.active_key.clone())
-            .flatten()
-        else {
+        let body = editor.comment_input.read(cx).value().trim().to_owned();
+        let Some(key) = editor.active_key.clone().filter(|_| !body.is_empty()) else {
             return;
         };
-        let Some(existing_len) = self
-            .artifact_editor
-            .drafts
-            .get(&key)
-            .map(|d| d.comments.len())
-        else {
-            if self.artifact_editor.drafts.len() >= MAX_DRAFTS {
+        let full = editor.drafts.len() >= MAX_DRAFTS;
+        let Some(draft) = editor.drafts.get_mut(&key) else {
+            if full {
                 toast(&self.state, DRAFT_CAP_ERR, true, cx);
             }
             return;
         };
-        if existing_len >= MAX_COMMENTS {
+        if draft.comments.len() >= MAX_COMMENTS {
             let msg = format!("Maximum {MAX_COMMENTS} comments per artifact.");
             toast(&self.state, msg, true, cx);
             return;
         }
-        let next_id = self.artifact_editor.next_comment_id;
-        let selection_quote = self.artifact_editor.commenting_quote.take();
-        let Some(draft) = self.artifact_editor.drafts.get_mut(&key) else {
-            return;
+        let quote = match side {
+            CommentSide::Old => quote_line(&draft.original, line),
+            CommentSide::New => quote_line(&draft.edited, line),
         };
-        let quote = selection_quote
-            .unwrap_or_else(|| extract_comment_quote(&draft.original, &draft.edited, side, line));
         draft.comments.push(ArtifactComment {
-            id: next_id,
+            id: editor.next_comment_id,
             side,
             line,
             quote,
             body,
         });
-        self.artifact_editor.touch_draft_order(&key);
-        self.artifact_editor.next_comment_id = next_id.saturating_add(1);
-        self.artifact_editor
+        editor.next_comment_id += 1;
+        editor.touch_draft_order(&key);
+        editor
             .comment_input
             .update(cx, |inp, cx| inp.set_value("", window, cx));
-        self.artifact_editor.commenting_target = None;
+        editor.commenting_target = None;
         cx.notify();
     }
 

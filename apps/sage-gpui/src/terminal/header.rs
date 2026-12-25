@@ -9,7 +9,7 @@ use gpui::{
     StatefulInteractiveElement as _, Styled as _, Window, div, prelude::FluentBuilder as _, px,
 };
 use gpui_component::button::{Button, ButtonVariants as _};
-use gpui_component::{Disableable as _, Icon, IconName, Sizable as _, h_flex};
+use gpui_component::{Disableable as _, IconName, Sizable as _, h_flex};
 use gpui_kit_assets::IconName as AssetIcon;
 
 impl TerminalDock {
@@ -97,7 +97,7 @@ use super::TerminalDock;
 use super::header_menu::HeaderMenu;
 use super::output::{render_output_actions, render_panel_tabs};
 use super::registry::TerminalCapacityError;
-use crate::ui::panel_icon_button;
+use crate::ui::{panel_icon_button, tinted_icon, words};
 
 pub(super) const HEADER_HEIGHT: f32 = 32.0;
 
@@ -257,17 +257,8 @@ pub(super) fn render_terminal_status_body(
             .py(px(pad_y))
             .gap(px(8.0))
             .items_center()
-            .child(
-                Icon::new(IconName::CircleAlert)
-                    .size(px(14.0))
-                    .text_color(palette.warning),
-            )
-            .child(
-                div()
-                    .text_size(px(12.5))
-                    .text_color(palette.text_primary)
-                    .child(err.clone()),
-            )
+            .child(tinted_icon(IconName::CircleAlert, 14.0, palette.warning))
+            .child(words(12.5, palette.text_primary, err.clone()))
             .child(
                 Button::new("term-retry-start")
                     .ghost()
@@ -291,12 +282,7 @@ pub(super) fn render_terminal_status_body(
                 palette.text_muted,
                 true,
             ))
-            .child(
-                div()
-                    .text_size(px(12.5))
-                    .text_color(palette.text_muted)
-                    .child("Starting terminal…"),
-            )
+            .child(words(12.5, palette.text_muted, "Starting terminal…"))
             .into_any_element()
     }
 }

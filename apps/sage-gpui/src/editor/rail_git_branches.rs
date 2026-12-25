@@ -1,11 +1,12 @@
 //! Switches, creates and deletes a branch of a repository.
 
-use gpui::{Context, Entity, Window};
+use gpui::{Context, Window};
+use sage_git::public_error;
 
-use crate::state::{EditorRailTab, WorkbenchState};
+use crate::state::EditorRailTab;
 
-use super::rail::{EditorRail, project_and_runtime};
-use super::rail_git::{GitRailState, GitWorkMeta};
+use super::rail::EditorRail;
+use super::rail_git::repository;
 use super::rail_git_questions::Question;
 
 #[derive(Clone)]
@@ -24,17 +25,14 @@ impl EditorRail {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let (git, state) = (&mut self.git, &self.state);
         match action {
             BranchAction::Switch(branch) => self.switch_branch(root_id, branch, cx),
             BranchAction::CreateWorktree => {
-                git.ask_to_create_worktree(root_id, "", window, cx);
+                self.git.ask_to_create_worktree(root_id, "", window, cx);
                 self.show_question(cx);
             }
-            BranchAction::Create { name, from } => {
-                git.create_branch(state, root_id, name, from, cx)
-            }
-            BranchAction::Delete(name) => git.delete_branch(state, root_id, name, cx),
+            BranchAction::Create { name, from } => self.create_branch(root_id, name, from, cx),
+            BranchAction::Delete(name) => self.delete_branch(root_id, name, cx),
         }
     }
 
@@ -47,8 +45,7 @@ impl EditorRail {
         let worktrees = self.git.worktrees(&root_id).iter();
         let mut elsewhere = worktrees.filter(|shown| !shown.worktree.is_open_here);
         let used = elsewhere.find(|shown| shown.worktree.branch.as_ref() == Some(&branch));
-        let roots = &self.state.read(cx).repositories.roots;
-        let root = roots.iter().find(|root| root.root_id == root_id);
+        let root = repository(self.state.read(cx), &root_id);
         if root.is_some_and(|root| root.branch.as_ref() == Some(&branch)) {
             return;
         }
@@ -57,7 +54,7 @@ impl EditorRail {
         } else if root.is_some_and(|root| !root.changes.is_empty() || root.changes_overflowed) {
             Question::Switch(branch)
         } else {
-            return self.git.checkout_branch(&self.state, root_id, branch, cx);
+            return self.checkout_branch(root_id, branch, cx);
         };
         self.git.ask(root_id, question, cx);
         self.show_question(cx);
@@ -69,84 +66,54 @@ impl EditorRail {
             state.show_editor_side_bar(EditorRailTab::Git, cx);
         });
     }
-}
-impl GitRailState {
+
     pub(super) fn checkout_branch(
         &mut self,
-        state: &Entity<WorkbenchState>,
         root_id: String,
         branch: String,
-        cx: &mut Context<EditorRail>,
+        cx: &mut Context<Self>,
     ) {
-        if self.busy {
-            return;
-        }
-        let Some((pid, runtime)) = project_and_runtime(state, cx) else {
-            return;
-        };
-        self.question = None;
-        let meta = GitWorkMeta {
-            success_toast: Some(format!("Switched to branch {branch}")),
-            err_prefix: "Checkout failed",
-        };
-        self.spawn_git_work(
-            meta,
-            move || {
-                runtime
-                    .git_checkout_branch(&pid, &root_id, &branch)
-                    .map_err(|err| sage_git::public_error::checkout(&err))
+        let done = format!("Switched to branch {branch}");
+        self.answer_with_git(
+            "Checkout failed",
+            move |runtime, project_id| {
+                let switched = runtime.git_checkout_branch(project_id, &root_id, &branch);
+                switched.map_err(|err| public_error::checkout(&err))
             },
+            |rail, (), cx| rail.say(done, cx),
             cx,
         );
     }
 
     fn create_branch(
         &mut self,
-        state: &Entity<WorkbenchState>,
         root_id: String,
         name: String,
         from: Option<String>,
-        cx: &mut Context<EditorRail>,
+        cx: &mut Context<Self>,
     ) {
-        let Some((pid, runtime)) = project_and_runtime(state, cx).filter(|_| !self.busy) else {
-            return;
-        };
-        let meta = GitWorkMeta {
-            success_toast: Some(format!("Created & switched to {name}")),
-            err_prefix: "Create branch failed",
-        };
-        self.spawn_git_work(
-            meta,
-            move || {
+        let done = format!("Created & switched to {name}");
+        self.run_git(
+            "Create branch failed",
+            move |runtime, project_id| {
                 runtime
-                    .git_create_branch(&pid, &root_id, &name, from.as_deref())
-                    .map_err(|err| sage_git::public_error::create_branch(&err))
+                    .git_create_branch(project_id, &root_id, &name, from.as_deref())
+                    .map_err(|err| public_error::create_branch(&err))
             },
+            |rail, (), cx| rail.say(done, cx),
             cx,
         );
     }
 
-    fn delete_branch(
-        &mut self,
-        state: &Entity<WorkbenchState>,
-        root_id: String,
-        name: String,
-        cx: &mut Context<EditorRail>,
-    ) {
-        let Some((pid, runtime)) = project_and_runtime(state, cx).filter(|_| !self.busy) else {
-            return;
-        };
-        let meta = GitWorkMeta {
-            success_toast: Some(format!("Deleted branch {name}")),
-            err_prefix: "Delete branch failed",
-        };
-        self.spawn_git_work(
-            meta,
-            move || {
-                runtime
-                    .git_delete_merged_branch(&pid, &root_id, &name)
-                    .map_err(|err| err.public_message())
+    fn delete_branch(&mut self, root_id: String, name: String, cx: &mut Context<Self>) {
+        let done = format!("Deleted branch {name}");
+        self.run_git(
+            "Delete branch failed",
+            move |runtime, project_id| {
+                let deleted = runtime.git_delete_merged_branch(project_id, &root_id, &name);
+                deleted.map_err(|err| err.public_message())
             },
+            |rail, (), cx| rail.say(done, cx),
             cx,
         );
     }

@@ -14,9 +14,9 @@ pub mod test_database;
 pub use chat_title::auto_title::auto_title_first_prompt_in;
 pub use chat_title::title_source::{apply_harness_title_in, clear_harness_title_in};
 pub use db::{
-    chat_is_temporary, load_pending_thread_rewind, load_rewind_target,
-    load_stored_session_config_choices, load_unstarted_continuation, open_migrated_database,
-    remember_start_session_config_choice, store_session_config_choice,
+    load_pending_thread_rewind, load_rewind_target, load_stored_session_config_choices,
+    load_unstarted_continuation, open_migrated_database, remember_start_session_config_choice,
+    store_session_config_choice,
 };
 pub use migration::open_or_migrate;
 pub use migration::opened::{LivePathAnchor, OpenedDatabase};
@@ -25,8 +25,7 @@ pub use persisted_limits::{
     MAX_DIRTY_BUFFERS, MAX_RESTORED_TABS, MAX_TOTAL_DIRTY_BYTES, MAX_TOTAL_DIRTY_METADATA_BYTES,
 };
 pub use project_seed::{
-    active_project_in, insert_chat_records, insert_project_row, insert_root, seed_chat_in,
-    seed_empty_project,
+    insert_chat_records, insert_project_row, insert_root, seed_chat_in, seed_empty_project,
 };
 pub use projection::browser_operation::BrowserOperationProjection;
 pub use projection::item_roles::{ItemOrigin, TextRole};
@@ -95,7 +94,7 @@ pub use store::child_transcript::{
 pub use store::commands::{PrepareTurnStore, prepare_turn};
 pub use store::database_store::DatabaseAcpStore;
 pub use store::earlier_edits::{load_oldest_turn_edits, visit_edits_before};
-pub use store::facts::{append_fact_payload, hex_digest};
+pub use store::facts::hex_digest;
 pub use store::file_edits::{
     FileEdit, SavedEdit, chat_file_edits, file_edits, last_edit_of_each_file,
 };
@@ -115,9 +114,6 @@ pub use store::native_import::{
 };
 pub use store::open_requests::{OpenRequest, load_open_requests};
 pub use store::projection_decode::decode_payload;
-pub use store::projection_delta::{
-    ProjectionDeltaTracker, ProjectionDeltaV1, ProjectionItemAppendV1,
-};
 pub use store::prompt_images::{SentPicture, pictures_sent_with_message};
 pub use store::prompt_metadata::{PromptMetadata, load_prompt_metadata};
 pub use store::queries::{
@@ -136,7 +132,6 @@ pub use store::rewind::{
     has_identity as rewind_has_identity, record_native_turn, suffix as rewind_suffix,
     target as rewind_target,
 };
-pub use store::send::parse_turn_state;
 #[cfg(any(test, feature = "test-support"))]
 pub use store::send::{begin_send, record_send_observation};
 pub use store::sent_messages::{SentMessage, load_sent_messages};
@@ -176,6 +171,7 @@ pub use store::sessions::{
     start_session,
 };
 pub use store::snapshots::FilePairCommand;
+pub use store::state::StoredName;
 pub use store::store_error::StoreError;
 pub use store::terminal::apply_turn_terminal;
 #[cfg(any(test, feature = "test-support"))]

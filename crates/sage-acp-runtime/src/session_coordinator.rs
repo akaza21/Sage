@@ -3,7 +3,7 @@ use std::sync::Arc;
 use sage_acp_core::ProjectionChangedV1;
 use sage_acp_core::ZeroProcessToken;
 use sage_acp_protocol::{
-    contract::{RuntimeEpoch, SageAgentSessionId, SageChatId, SageProjectId},
+    contract::{SageChatId, SageProjectId},
     lifecycle::TurnTerminalOutcome,
     scheduler::{RuntimeOwner, Scheduler, SchedulerError, TreeLease},
 };
@@ -258,7 +258,10 @@ mod tests {
 
     use crate::ProjectionMailbox;
     use sage_acp_protocol::{
-        contract::{ClientIntentId, EntityRevision, ProjectionRevision, SageTurnId},
+        contract::{
+            ClientIntentId, EntityRevision, ProjectionRevision, RuntimeEpoch, SageAgentSessionId,
+            SageTurnId,
+        },
         intent::ExternalId,
         lifecycle::{SessionState, TurnTerminalReason},
     };
@@ -362,9 +365,7 @@ mod tests {
     #[test]
     fn an_activation_the_store_refused_gives_the_tree_back() {
         runtime().block_on(async {
-            let refused = StoreError::Conflict {
-                resource: "fixture",
-            };
+            let refused = StoreError::Conflict("fixture");
             let h = Harness::new([("activate", Err(refused))]);
             assert!(
                 h.coordinator
@@ -411,7 +412,7 @@ mod tests {
                 assert_eq!(lease.owner(), &owner("one"));
                 h.published(2);
                 let mut foreign = complete();
-                foreign.session_id = session_id("foreign");
+                foreign.owner.session_id = session_id("foreign");
                 assert!(matches!(
                     lease.complete_activation(foreign).await,
                     Err(SessionCoordinatorError::Intent)
@@ -574,12 +575,9 @@ mod tests {
 
     fn activate(value: &str) -> ActivateSessionCommand {
         ActivateSessionCommand {
-            project_id: project(value),
-            chat_id: chat(value),
+            owner: owner(value),
             expected_projection_revision: revision(1),
             client_intent_id: ClientIntentId::parse(format!("activate-{value}")).unwrap(),
-            session_id: session_id(value),
-            runtime_epoch: RuntimeEpoch::new(1).unwrap(),
             artifact_digest: "b".repeat(64),
             now_millis: 2,
         }
@@ -587,10 +585,7 @@ mod tests {
 
     fn complete() -> CompleteActivationCommand {
         CompleteActivationCommand {
-            project_id: project("one"),
-            chat_id: chat("one"),
-            session_id: session_id("one"),
-            runtime_epoch: RuntimeEpoch::new(1).unwrap(),
+            owner: owner("one"),
             binding_digest: "a".repeat(64),
             artifact_digest: "b".repeat(64),
             external_session_id: ExternalId::new("session", "external").unwrap(),
@@ -601,22 +596,16 @@ mod tests {
 
     fn close() -> CloseSessionCommand {
         CloseSessionCommand {
-            project_id: project("one"),
-            chat_id: chat("one"),
+            owner: owner("one"),
             expected_projection_revision: revision(3),
             client_intent_id: ClientIntentId::parse("close-one").unwrap(),
-            session_id: session_id("one"),
-            runtime_epoch: RuntimeEpoch::new(1).unwrap(),
             now_millis: 4,
         }
     }
 
     fn abort() -> AbortActivationCommand {
         AbortActivationCommand {
-            project_id: project("one"),
-            chat_id: chat("one"),
-            session_id: session_id("one"),
-            runtime_epoch: RuntimeEpoch::new(1).unwrap(),
+            owner: owner("one"),
             binding_digest: "a".repeat(64),
             artifact_digest: "b".repeat(64),
             category: ActivationAbortCategory::AssemblyFailure,

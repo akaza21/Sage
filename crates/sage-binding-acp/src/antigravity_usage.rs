@@ -1,13 +1,8 @@
-use sage_core::sync::lock;
-use std::{
-    ffi::OsString,
-    sync::Mutex,
-    time::{Duration, Instant},
-};
+use std::{ffi::OsString, sync::Mutex, time::Duration};
 
 use serde_json::Value;
 
-use sage_acp_core::{ReleaseVersion, cache_entry};
+use sage_acp_core::{MessageFields, ProbeCache, ReleaseVersion, known_or_probe};
 use sage_acp_protocol::usage::{MAX_USAGE_WINDOWS, UsageProbeOutcome, UsageSnapshot};
 
 use super::{
@@ -26,63 +21,40 @@ pub const USAGE_CACHE_TTL: Duration = Duration::from_secs(15 * 60);
 pub const CREDITS_CACHE_TTL: Duration = Duration::from_secs(15 * 60);
 const FAILURE_RETRY_AFTER: Duration = Duration::from_secs(5 * 60);
 
-enum ProbedUsage {
-    Usage(UsageSnapshot, Instant),
-    Unavailable(Instant),
-    Failed(Instant),
-}
-
-static PROBED_USAGE: Mutex<Vec<([u8; 32], ProbedUsage)>> = Mutex::new(Vec::new());
-type CachedCreditEntry = ([u8; 32], Option<f64>, Instant);
-static PROBED_CREDITS: Mutex<Vec<CachedCreditEntry>> = Mutex::new(Vec::new());
+static PROBED_USAGE: ProbeCache<UsageProbeOutcome> = ProbeCache::new(MAX_CACHED_BINDINGS);
+static PROBED_CREDITS: ProbeCache<Option<f64>> = ProbeCache::new(MAX_CACHED_BINDINGS);
 static PROBING_USAGE: Mutex<()> = Mutex::new(());
 
 pub(super) fn invalidate_usage_cache(digest: [u8; 32]) {
-    lock(&PROBED_USAGE).retain(|(key, _)| *key != digest);
-    lock(&PROBED_CREDITS).retain(|(key, _, _)| *key != digest);
+    PROBED_USAGE.forget(digest);
+    PROBED_CREDITS.forget(digest);
 }
 
 pub(crate) fn known_usage(binding: &AdmittedStandardAcpBinding) -> Option<UsageSnapshot> {
-    let digest = binding.binding_digest();
-    match lock(&PROBED_USAGE).iter().find(|(key, _)| *key == digest) {
-        Some((_, ProbedUsage::Usage(snapshot, at))) if at.elapsed() < USAGE_CACHE_TTL => {
-            Some(snapshot.clone())
-        }
+    PROBED_USAGE.read(binding.binding_digest(), |outcome, age| match outcome {
+        UsageProbeOutcome::Limits(snapshot) if age < USAGE_CACHE_TTL => Some(snapshot.clone()),
         _ => None,
-    }
-}
-
-pub(crate) fn usage(binding: &AdmittedStandardAcpBinding) -> Option<UsageSnapshot> {
-    match usage_outcome(binding) {
-        UsageProbeOutcome::Limits(snapshot) => Some(snapshot),
-        UsageProbeOutcome::Unavailable | UsageProbeOutcome::TransientFailure => None,
-    }
+    })
 }
 
 pub(crate) fn usage_outcome(binding: &AdmittedStandardAcpBinding) -> UsageProbeOutcome {
-    let digest = binding.binding_digest();
-    let ready = || match lock(&PROBED_USAGE).iter().find(|(key, _)| *key == digest) {
-        Some((_, ProbedUsage::Usage(snapshot, at))) if at.elapsed() < USAGE_CACHE_TTL => {
-            Some(UsageProbeOutcome::Limits(snapshot.clone()))
-        }
-        Some((_, ProbedUsage::Unavailable(at))) if at.elapsed() < FAILURE_RETRY_AFTER => {
-            Some(UsageProbeOutcome::Unavailable)
-        }
-        Some((_, ProbedUsage::Failed(at))) if at.elapsed() < FAILURE_RETRY_AFTER => {
-            Some(UsageProbeOutcome::TransientFailure)
-        }
-        _ => None,
+    let known = || {
+        PROBED_USAGE.read(binding.binding_digest(), |outcome, age| {
+            let kept = match outcome {
+                UsageProbeOutcome::Limits(_) => USAGE_CACHE_TTL,
+                _ => FAILURE_RETRY_AFTER,
+            };
+            (age < kept).then(|| outcome.clone())
+        })
     };
-    if let Some(known) = ready() {
-        return known;
-    }
-    let _probing = lock(&PROBING_USAGE);
-    if let Some(known) = ready() {
-        return known;
-    }
+    known_or_probe(&PROBING_USAGE, known, || probe_usage(binding))
+}
+
+fn probe_usage(binding: &AdmittedStandardAcpBinding) -> UsageProbeOutcome {
     if binding.revalidate().is_err() {
         return UsageProbeOutcome::TransientFailure;
     }
+    let digest = binding.binding_digest();
     let environment = binding_environment(binding);
     let usage_args = usage_probe_args(binding.harness_version());
     let outcome = match run_probe_with_stderr(
@@ -93,7 +65,7 @@ pub(crate) fn usage_outcome(binding: &AdmittedStandardAcpBinding) -> UsageProbeO
     ) {
         ProbeOutput::Success(bytes) => match parse_usage_output(&bytes) {
             Some(mut snapshot) => {
-                if let Some(credits) = resolve_credits(binding, &digest, &bytes, &environment) {
+                if let Some(credits) = resolve_credits(binding, digest, &bytes, &environment) {
                     snapshot.set_remaining_credits(Some(credits));
                 }
                 UsageProbeOutcome::Limits(snapshot)
@@ -110,31 +82,24 @@ pub(crate) fn usage_outcome(binding: &AdmittedStandardAcpBinding) -> UsageProbeO
         }
         ProbeOutput::Failed => UsageProbeOutcome::TransientFailure,
     };
-    let now = Instant::now();
-    let cached = match &outcome {
-        UsageProbeOutcome::Limits(snapshot) => ProbedUsage::Usage(snapshot.clone(), now),
-        UsageProbeOutcome::Unavailable => ProbedUsage::Unavailable(now),
-        UsageProbeOutcome::TransientFailure => ProbedUsage::Failed(now),
-    };
-    cache_entry(&PROBED_USAGE, MAX_CACHED_BINDINGS, digest, cached);
+    PROBED_USAGE.store(digest, outcome.clone());
     outcome
 }
 
 fn resolve_credits(
     binding: &AdmittedStandardAcpBinding,
-    digest: &[u8; 32],
+    digest: [u8; 32],
     usage_bytes: &[u8],
     environment: &[(OsString, OsString)],
 ) -> Option<f64> {
     if let Some(inline) = parse_credits_output(usage_bytes) {
         return Some(inline);
     }
-    if let Some((_, credits, at)) = lock(&PROBED_CREDITS)
-        .iter()
-        .find(|(key, _, _)| key == digest)
-        && at.elapsed() < CREDITS_CACHE_TTL
-    {
-        return *credits;
+    let known = PROBED_CREDITS.read(digest, |credits, age| {
+        (age < CREDITS_CACHE_TTL).then_some(*credits)
+    });
+    if let Some(credits) = known {
+        return credits;
     }
     let credits_args = [
         OsString::from("-p"),
@@ -150,12 +115,7 @@ fn resolve_credits(
     )
     .flatten()
     .and_then(|bytes| parse_credits_output(&bytes));
-    let mut cache = lock(&PROBED_CREDITS);
-    cache.retain(|(key, _, _)| key != digest);
-    if cache.len() >= MAX_CACHED_BINDINGS {
-        cache.remove(0);
-    }
-    cache.push((*digest, credits, Instant::now()));
+    PROBED_CREDITS.store(digest, credits);
     credits
 }
 
@@ -187,7 +147,7 @@ fn looks_signed_out(bytes: &[u8]) -> bool {
 
 fn unspent_reply(bytes: &[u8]) -> Option<Value> {
     let root: Value = serde_json::from_slice(bytes).ok()?;
-    let turns = root.get("num_turns").and_then(Value::as_u64);
+    let turns = root.number("num_turns");
     (turns.unwrap_or(0) == 0).then_some(root)
 }
 
@@ -201,7 +161,7 @@ fn reply_data(root: &Value) -> Option<&serde_json::Map<String, Value>> {
 pub(crate) fn parse_usage_output(bytes: &[u8]) -> Option<UsageSnapshot> {
     let root = unspent_reply(bytes)?;
     let data = reply_data(&root)?;
-    let groups = data.get("groups").and_then(Value::as_array)?;
+    let groups = data.list("groups")?;
 
     let mut snapshot = UsageSnapshot::default();
 
@@ -209,12 +169,9 @@ pub(crate) fn parse_usage_output(bytes: &[u8]) -> Option<UsageSnapshot> {
         if snapshot.windows.len() >= MAX_USAGE_WINDOWS {
             break;
         }
-        let group_name = group
-            .get("name")
-            .and_then(Value::as_str)
-            .unwrap_or_default();
+        let group_name = group.text("name").unwrap_or_default();
         let group_prefix = short_group_label(group_name);
-        let Some(buckets) = group.get("buckets").and_then(Value::as_array) else {
+        let Some(buckets) = group.list("buckets") else {
             continue;
         };
         for bucket in buckets {
@@ -238,9 +195,8 @@ pub(crate) fn parse_usage_output(bytes: &[u8]) -> Option<UsageSnapshot> {
                 continue;
             };
             let window_raw = bucket
-                .get("window")
-                .and_then(Value::as_str)
-                .or_else(|| bucket.get("name").and_then(Value::as_str))
+                .text("window")
+                .or_else(|| bucket.text("name"))
                 .unwrap_or_default();
             let Some((window_label, window_minutes)) = parse_window_kind(window_raw) else {
                 continue;

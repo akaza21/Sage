@@ -14,6 +14,14 @@ pub struct RuntimeOwner {
     pub runtime_epoch: RuntimeEpoch,
 }
 
+impl RuntimeOwner {
+    pub fn id_bytes(&self) -> usize {
+        self.project_id.as_str().len()
+            + self.chat_id.as_str().len()
+            + self.session_id.as_str().len()
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ActiveAllocation {
     pub tree: RuntimeOwner,

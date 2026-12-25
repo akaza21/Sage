@@ -73,10 +73,10 @@ pub(super) fn load_page(
         .query_row(
             "SELECT title,projection_revision FROM chats WHERE project_id=?1 AND id=?2",
             params![project_id.as_str(), chat_id.as_str()],
-            |row| Ok((row.get(0)?, row.get(1)?)),
+            |row| row.try_into(),
         )
         .optional()?
-        .ok_or(StoreError::Conflict { resource: "chat" })?;
+        .ok_or(StoreError::Conflict("chat"))?;
     let sessions = super::history_sessions::load_sessions(connection, &project_id, &chat_id)?;
     let project_roots = load_project_roots(connection, &project_id)?;
     let current = connection
@@ -309,9 +309,7 @@ pub(super) fn load_turn_rows(
         let first = result
             .first_mut()
             .filter(|row| row.id == boundary.turn_id)
-            .ok_or(StoreError::Conflict {
-                resource: "pageCursor",
-            })?;
+            .ok_or(StoreError::Conflict("pageCursor"))?;
         first.item_before = boundary.item_before;
     }
     Ok((result, more))

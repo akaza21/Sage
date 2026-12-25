@@ -4,9 +4,8 @@ use sage_acp_protocol::access_mode::SessionAccessMode;
 use sage_core::time::now_millis;
 use sage_db::database::Database;
 use sage_workbench_store::{
-    SubthreadState, TransitionRequest, chat_turn_snapshot, flush_last_progress_at,
-    get_delegated_subthread, reconcile_missing_delegation_parent_bindings,
-    transition_subthread_state,
+    SubthreadState, SubthreadTransition, chat_turn_snapshot, flush_last_progress_at,
+    get_delegated_subthread, move_subthread, reconcile_missing_delegation_parent_bindings,
 };
 use tokio::time::Instant;
 
@@ -90,21 +89,19 @@ pub(super) fn apply_watchdog_timeout(
     child_chat_id: &str,
 ) -> Option<String> {
     clear_child_queued_prompts(database, project_id, child_chat_id);
-    let out = transition_subthread_state(
+    move_subthread(
         database,
-        TransitionRequest {
-            project_id,
-            child_chat_id,
-            allowed_from: &[SubthreadState::Starting, SubthreadState::Running],
-            to_state: SubthreadState::TimedOut,
-            state_reason: Some("timeout"),
-            wait_reason: None,
-            increment_settle_generation: true,
-            progress_at_ms: Some(now_millis()),
-        },
+        project_id,
+        child_chat_id,
+        SubthreadTransition::new(
+            &[SubthreadState::Starting, SubthreadState::Running],
+            SubthreadState::TimedOut,
+        )
+        .because(Some("timeout"))
+        .settling(true),
     )
-    .ok()?;
-    out.applied.then_some(out.parent_chat_id).flatten()
+    .ok()
+    .flatten()
 }
 
 /// Pops the next queued follow-up prompt (FIFO) when a child finishes a turn and dispatches it.
@@ -134,38 +131,25 @@ pub(super) fn drain_next_queued_child_prompt(
     };
     let Some(runner) = handle.runner() else {
         clear_child_queued_prompts(&handle.database, project_id, child_chat_id);
-        let _ = transition_subthread_state(
+        let _ = move_subthread(
             &handle.database,
-            TransitionRequest {
-                project_id,
-                child_chat_id,
-                allowed_from: &[SubthreadState::Completed],
-                to_state: SubthreadState::Failed,
-                state_reason: Some("harnessExited"),
-                wait_reason: None,
-                increment_settle_generation: true,
-                progress_at_ms: Some(now_millis()),
-            },
+            project_id,
+            child_chat_id,
+            SubthreadTransition::new(&[SubthreadState::Completed], SubthreadState::Failed)
+                .because(Some("harnessExited"))
+                .settling(true),
         );
         return DrainOutcome::Failed {
             parent_chat_id: summary.parent_chat_id,
         };
     };
-    let claimed = transition_subthread_state(
+    let claimed = move_subthread(
         &handle.database,
-        TransitionRequest {
-            project_id,
-            child_chat_id,
-            allowed_from: &[SubthreadState::Completed],
-            to_state: SubthreadState::Starting,
-            state_reason: None,
-            wait_reason: None,
-            increment_settle_generation: false,
-            progress_at_ms: Some(now_millis()),
-        },
+        project_id,
+        child_chat_id,
+        SubthreadTransition::new(&[SubthreadState::Completed], SubthreadState::Starting),
     )
-    .ok()
-    .is_some_and(|out| out.applied);
+    .is_ok_and(|parent| parent.is_some());
     if !claimed {
         return DrainOutcome::Empty;
     }
@@ -173,23 +157,16 @@ pub(super) fn drain_next_queued_child_prompt(
         .database
         .pop_next_chat_queued_prompt(project_id, child_chat_id)
     else {
-        let _ = transition_subthread_state(
+        let _ = move_subthread(
             &handle.database,
-            TransitionRequest {
-                project_id,
-                child_chat_id,
-                allowed_from: &[SubthreadState::Starting],
-                to_state: SubthreadState::Completed,
-                state_reason: None,
-                wait_reason: None,
-                increment_settle_generation: false,
-                progress_at_ms: Some(now_millis()),
-            },
+            project_id,
+            child_chat_id,
+            SubthreadTransition::new(&[SubthreadState::Starting], SubthreadState::Completed),
         );
         return DrainOutcome::Empty;
     };
     let access_mode =
-        super::parse_access_mode(&summary.access_mode).unwrap_or(SessionAccessMode::ReadOnly);
+        SessionAccessMode::parse(&summary.access_mode).unwrap_or(SessionAccessMode::ReadOnly);
     let req = ChildTurnRequest {
         project_id: project_id.to_owned(),
         chat_id: child_chat_id.to_owned(),
@@ -210,18 +187,13 @@ pub(super) fn drain_next_queued_child_prompt(
         }
         Err(_) => {
             clear_child_queued_prompts(&handle.database, project_id, child_chat_id);
-            let _ = transition_subthread_state(
+            let _ = move_subthread(
                 &handle.database,
-                TransitionRequest {
-                    project_id,
-                    child_chat_id,
-                    allowed_from: &[SubthreadState::Starting],
-                    to_state: SubthreadState::Failed,
-                    state_reason: Some("harnessExited"),
-                    wait_reason: None,
-                    increment_settle_generation: true,
-                    progress_at_ms: Some(now_millis()),
-                },
+                project_id,
+                child_chat_id,
+                SubthreadTransition::new(&[SubthreadState::Starting], SubthreadState::Failed)
+                    .because(Some("harnessExited"))
+                    .settling(true),
             );
             DrainOutcome::Failed {
                 parent_chat_id: summary.parent_chat_id,

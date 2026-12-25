@@ -46,29 +46,26 @@ impl CatalogState {
     }
 
     fn known_usage(&self, binding_digest: [u8; 32]) -> Option<UsageSnapshot> {
-        match &self.usage {
-            Some((digest, _, snapshot)) if *digest == binding_digest => Some(snapshot.clone()),
-            _ => None,
-        }
+        self.usage_within(binding_digest, Duration::MAX)
     }
 
-    fn fresh_usage(&self, binding_digest: [u8; 32]) -> Option<UsageSnapshot> {
-        match &self.usage {
-            Some((digest, at, snapshot))
-                if *digest == binding_digest && at.elapsed() < USAGE_REFRESH_COOLDOWN =>
-            {
-                Some(snapshot.clone())
-            }
-            _ => None,
-        }
+    fn usage_within(&self, binding_digest: [u8; 32], age: Duration) -> Option<UsageSnapshot> {
+        let (_, at, snapshot) = self
+            .usage
+            .as_ref()
+            .filter(|(digest, ..)| *digest == binding_digest)?;
+        (at.elapsed() < age).then(|| snapshot.clone())
+    }
+
+    fn listed(&self, binding_digest: [u8; 32]) -> Option<&Listed> {
+        let (digest, listed) = self.listed.as_ref()?;
+        (*digest == binding_digest).then_some(listed)
     }
 
     fn models(&self, binding_digest: [u8; 32]) -> Option<Vec<ModelOption>> {
-        match &self.listed {
-            Some((digest, Listed::Models(models))) if *digest == binding_digest => {
-                Some(models.clone())
-            }
-            _ => None,
+        match self.listed(binding_digest)? {
+            Listed::Models(models) => Some(models.clone()),
+            Listed::Failed(_) => None,
         }
     }
 }
@@ -163,24 +160,17 @@ impl CodexModelCatalog {
         lock(&self.state).known_usage(binding_digest)
     }
 
-    pub fn probe_usage(&self, binding: &AdmittedCodexBinding) -> Option<UsageSnapshot> {
-        match self.probe_usage_outcome(binding) {
-            sage_acp_protocol::usage::UsageProbeOutcome::Limits(s) => Some(s),
-            _ => None,
-        }
-    }
-
     pub fn probe_usage_outcome(
         &self,
         binding: &AdmittedCodexBinding,
     ) -> sage_acp_protocol::usage::UsageProbeOutcome {
         use sage_acp_protocol::usage::UsageProbeOutcome;
         let digest = binding.binding_digest();
-        if let Some(fresh) = lock(&self.state).fresh_usage(digest) {
+        if let Some(fresh) = lock(&self.state).usage_within(digest, USAGE_REFRESH_COOLDOWN) {
             return UsageProbeOutcome::Limits(fresh);
         }
         let _probing = lock(&self.probing);
-        if let Some(fresh) = lock(&self.state).fresh_usage(digest) {
+        if let Some(fresh) = lock(&self.state).usage_within(digest, USAGE_REFRESH_COOLDOWN) {
             return UsageProbeOutcome::Limits(fresh);
         }
         let generation = lock(&self.state).generation;
@@ -201,16 +191,9 @@ impl CodexModelCatalog {
     }
 
     fn settled(&self, binding_digest: [u8; 32]) -> Option<Option<Vec<ModelOption>>> {
-        match &lock(&self.state).listed {
-            Some((digest, Listed::Models(models))) if *digest == binding_digest => {
-                Some(Some(models.clone()))
-            }
-            Some((digest, Listed::Failed(at)))
-                if *digest == binding_digest && at.elapsed() < RETRY_AFTER =>
-            {
-                Some(None)
-            }
-            _ => None,
+        match lock(&self.state).listed(binding_digest)? {
+            Listed::Models(models) => Some(Some(models.clone())),
+            Listed::Failed(at) => (at.elapsed() < RETRY_AFTER).then_some(None),
         }
     }
 

@@ -15,21 +15,8 @@ pub(crate) fn chat_brands(state: &WorkbenchState) -> HashMap<String, HarnessBran
         .chat_pages
         .iter()
         .filter_map(|(cid, loaded)| {
-            let bid = loaded
-                .page
-                .current_session_id
-                .as_ref()
-                .and_then(|sid| {
-                    loaded
-                        .page
-                        .sessions
-                        .as_slice()
-                        .iter()
-                        .find(|s| &s.id == sid)
-                })
-                .or_else(|| loaded.page.sessions.as_slice().last())?
-                .binding_id
-                .as_str();
+            let session = loaded.page.current_or_last_session()?;
+            let bid = session.binding_id.as_str();
             Some((cid.clone(), brand_for_harness(bid)?))
         })
         .collect();

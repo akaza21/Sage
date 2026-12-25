@@ -277,8 +277,7 @@ impl<A: HarnessAdapter, J, R: ResourceMapper> IdleActivationParts<A, J, R> {
                     let session = &self.session;
                     if id.is_exact_session(
                         &session.binding_digest,
-                        session.runtime_epoch,
-                        &session.session_id,
+                        &session.owner,
                         &session.external_session_id,
                     ) {
                         self.pending_session_events.push(event);
@@ -287,8 +286,7 @@ impl<A: HarnessAdapter, J, R: ResourceMapper> IdleActivationParts<A, J, R> {
                 AdapterEvent::TurnStarted { id }
                     if id.is_exact_session(
                         &self.session.binding_digest,
-                        self.session.runtime_epoch,
-                        &self.session.session_id,
+                        &self.session.owner,
                         &self.session.external_session_id,
                     ) =>
                 {

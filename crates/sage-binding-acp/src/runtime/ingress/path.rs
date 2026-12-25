@@ -1,3 +1,4 @@
+use sage_acp_core::MessageFields;
 use std::path::{Component, Path};
 
 use sage_core::win32_path::windows_reserved_device_name;
@@ -7,15 +8,11 @@ pub(super) fn is_read_only_inspection_permission(value: &Value) -> bool {
     let Some(tool_call) = value.pointer("/params/toolCall") else {
         return false;
     };
-    let kind = tool_call
-        .get("kind")
-        .and_then(Value::as_str)
-        .map(str::trim)
-        .unwrap_or_default();
+    let kind = tool_call.text("kind").map(str::trim).unwrap_or_default();
     if !matches!(kind, "read" | "search" | "think") {
         return false;
     }
-    let meta = tool_call.get("_meta").and_then(Value::as_object);
+    let meta = tool_call.object("_meta");
     if meta.and_then(|m| m.get("mcpServer")).is_some() {
         return false;
     }
@@ -39,10 +36,10 @@ pub(super) fn workspace_edit_target(request: &Value, root: &Path) -> bool {
     let Some(tool) = request.pointer("/params/toolCall") else {
         return false;
     };
-    if tool.get("kind").and_then(Value::as_str) != Some("edit") {
+    if tool.text("kind") != Some("edit") {
         return false;
     }
-    let Some(input) = tool.get("rawInput").and_then(Value::as_object) else {
+    let Some(input) = tool.object("rawInput") else {
         return false;
     };
     if input
@@ -51,21 +48,20 @@ pub(super) fn workspace_edit_target(request: &Value, root: &Path) -> bool {
     {
         return false;
     }
-    let Some(primary) = input.get("filepath").and_then(Value::as_str) else {
+    let Some(primary) = input.text("filepath") else {
         return false;
     };
     if !path_inside(root, primary) {
         return false;
     }
-    let Some(locations) = tool.get("locations").and_then(Value::as_array) else {
+    let Some(locations) = tool.list("locations") else {
         return false;
     };
     if locations.is_empty()
         || locations.iter().any(|location| {
             location.as_object().is_none_or(|object| object.len() != 1)
                 || location
-                    .get("path")
-                    .and_then(Value::as_str)
+                    .text("path")
                     .is_none_or(|path| path != primary || !path_inside(root, path))
         })
     {
@@ -76,8 +72,7 @@ pub(super) fn workspace_edit_target(request: &Value, root: &Path) -> bool {
             return false;
         };
         if content.iter().any(|part| {
-            part.get("path")
-                .and_then(Value::as_str)
+            part.text("path")
                 .is_none_or(|path| path != primary || !path_inside(root, path))
         }) {
             return false;

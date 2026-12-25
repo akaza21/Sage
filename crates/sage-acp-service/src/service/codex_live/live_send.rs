@@ -1,7 +1,6 @@
 use std::time::Instant;
 
 use crate::service::{CodexSessionError, live_lanes::Lane};
-use sage_acp_protocol::scheduler::RuntimeOwner;
 
 use super::{
     helpers::{map_host_error, map_slot_error},
@@ -15,12 +14,7 @@ impl Lane<'_> {
     ) -> Result<sage_acp_runtime::HostOutcome, sage_acp_core::PromptSendError<CodexSessionError>>
     {
         let started = Instant::now();
-        let owner = RuntimeOwner {
-            project_id: intent.command.project_id.clone(),
-            chat_id: intent.command.chat_id.clone(),
-            session_id: intent.command.session_id.clone(),
-            runtime_epoch: intent.command.runtime_epoch,
-        };
+        let owner = intent.command.owner.clone();
         let host = self
             .runtime
             .for_owner(&owner)

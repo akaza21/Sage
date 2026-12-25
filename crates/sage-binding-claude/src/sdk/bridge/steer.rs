@@ -1,6 +1,6 @@
 use std::{borrow::Cow, collections::VecDeque};
 
-use sage_acp_core::Prompt;
+use sage_acp_core::{MessageFields, Prompt};
 use serde_json::{Value, json};
 
 use super::outbound::image_blocks;
@@ -179,11 +179,11 @@ impl SdkBridge {
     }
 
     pub(super) fn lifecycle(&mut self, sdk: &Value, inbound: &mut Inbound) {
-        let Some(uuid) = sdk.get("command_uuid").and_then(Value::as_str) else {
+        let Some(uuid) = sdk.text("command_uuid") else {
             return;
         };
         self.lifecycles = true;
-        let state = sdk.get("state").and_then(Value::as_str);
+        let state = sdk.text("state");
         if self.waiting_prompt.as_deref() == Some(uuid) {
             self.prompt_lifecycle(state, inbound);
             return;

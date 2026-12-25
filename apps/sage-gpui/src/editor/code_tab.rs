@@ -13,11 +13,12 @@ use gpui::{
 };
 use gpui_component::input::{
     EditorState, GutterDecorationCollection, InputEvent, MoveDown, MovePageDown, MovePageUp,
-    MoveUp, RangeDecorationCollection,
+    MoveUp, RangeDecorationCollection, Redo, Undo,
 };
 use gpui_component::v_flex;
 
 use sage_domain::resource::ResourceRef;
+use sage_editor::ABSENT_FINGERPRINT;
 
 use crate::popover::bounds_tracker;
 use crate::state::{ActiveOverlay, EditorSideAt, WorkbenchState};
@@ -31,7 +32,10 @@ use super::code_tab_bar::{
     render_revert_confirm_banner, sync_editor_settings_and_line,
 };
 use super::code_tab_find::FindWidget;
-use super::code_tab_keys::{CODE_EDITOR_KEY_CONTEXT, CloseFindBar, GoToLine, GoToSymbol, SaveFile};
+use super::code_tab_keys::{
+    CODE_EDITOR_KEY_CONTEXT, CloseFindBar, FindInFile, FindNext, FindPrevious, GoToLine,
+    GoToSymbol, ReplaceAllInFile, ReplaceInFile, SaveFile,
+};
 use super::code_tab_place::PlaceMemory;
 use super::diff_tab::{NextChange, PreviousChange};
 use super::file_options::{PickFileOption, format_line_ending_label};
@@ -106,14 +110,12 @@ impl CodeTabView {
             options.apply(&mut editor, window, cx);
             editor
         });
-        let gutter_decorations = editor.update(cx, |ed, cx| {
-            ed.create_gutter_decorations_collection(Vec::new(), cx)
-        });
-        let cursor_marks = editor.update(cx, |ed, cx| {
-            ed.create_range_decorations_collection(Vec::new(), cx)
-        });
-        let match_decorations = editor.update(cx, |ed, cx| {
-            ed.create_range_decorations_collection(Vec::new(), cx)
+        let (gutter_decorations, cursor_marks, match_decorations) = editor.update(cx, |ed, cx| {
+            (
+                ed.create_gutter_decorations_collection(Vec::new(), cx),
+                ed.create_range_decorations_collection(Vec::new(), cx),
+                ed.create_range_decorations_collection(Vec::new(), cx),
+            )
         });
         let find = cx.new(|cx| FindWidget::new(state.clone(), editor.clone(), window, cx));
 
@@ -229,24 +231,18 @@ impl CodeTabView {
         cx.notify();
     }
 
-    fn on_go_to_line(&mut self, _: &GoToLine, _: &mut Window, cx: &mut Context<Self>) {
-        self.open_in_notch(ActiveOverlay::GoToLine, cx);
-    }
-
-    fn on_go_to_symbol(&mut self, _: &GoToSymbol, _: &mut Window, cx: &mut Context<Self>) {
-        self.open_in_notch(ActiveOverlay::GoToSymbol, cx);
+    pub(super) fn in_document(
+        &self,
+        cx: &mut Context<Self>,
+        run: impl FnOnce(&mut CodeDocument, &mut Context<CodeDocument>),
+    ) {
+        self.document.update(cx, run);
     }
 
     pub(super) fn open_in_notch(&self, search: ActiveOverlay, cx: &mut Context<Self>) {
         self.state.update(cx, |state, cx| {
-            state.overlay = Some(search);
-            cx.notify();
+            state.show_overlay(search, cx);
         });
-    }
-
-    fn on_save_file(&mut self, _: &SaveFile, _: &mut Window, cx: &mut Context<Self>) {
-        self.document
-            .update(cx, |document, cx| document.save_now(cx));
     }
 
     fn on_close_find_bar(&mut self, _: &CloseFindBar, window: &mut Window, cx: &mut Context<Self>) {
@@ -255,8 +251,7 @@ impl CodeTabView {
         }
         let asks_to_revert = self.document.read(cx).confirm_revert;
         if self.find.read(cx).is_open() || asks_to_revert {
-            self.document
-                .update(cx, |document, cx| document.ask_to_revert(false, cx));
+            self.in_document(cx, |document, cx| document.ask_to_revert(false, cx));
             self.find.update(cx, |find, cx| find.close(window, cx));
         } else {
             cx.propagate();
@@ -290,17 +285,18 @@ impl Render for CodeTabView {
 
         let palette = self.state.read(cx).palette();
         let document = self.document.read(cx);
-        let (can_overwrite, saving) = (document.conflict_disk.is_some(), document.saving);
+        let saving = document.saving;
         let has_changes = document
             .last_diff
             .as_ref()
             .is_some_and(|diff| !diff.hunks.is_empty());
         let asks_to_revert = document.confirm_revert;
-        let is_deleted = document.is_deleted && document.conflict_message.is_none();
+        let is_deleted = document.is_deleted && document.conflict.is_none();
         let conflict = document
-            .conflict_message
-            .clone()
-            .map(|msg| render_conflict_banner(msg, can_overwrite, saving, palette, cx));
+            .conflict
+            .as_ref()
+            .map(|on_disk| on_disk.fingerprint == ABSENT_FINGERPRINT)
+            .map(|is_gone| render_conflict_banner(is_gone, saving, palette, cx));
         let deleted = is_deleted.then(|| render_deleted_banner(palette, cx));
         let revert_confirm = asks_to_revert.then(|| render_revert_confirm_banner(palette, cx));
         let body = render_code_body(self, palette, cx);
@@ -316,19 +312,36 @@ impl Render for CodeTabView {
             .flex_col()
             .overflow_hidden()
             .key_context(CODE_EDITOR_KEY_CONTEXT)
-            .on_action(cx.listener(Self::on_find_in_file))
-            .on_action(cx.listener(Self::on_replace_in_file))
-            .on_action(cx.listener(Self::on_find_next))
-            .on_action(cx.listener(Self::on_find_previous))
+            .on_action(cx.listener(|this, _: &FindInFile, window, cx| {
+                this.open_find(false, window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &ReplaceInFile, window, cx| {
+                this.open_find(true, window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &FindNext, window, cx| {
+                this.step_find(true, window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &FindPrevious, window, cx| {
+                this.step_find(false, window, cx);
+            }))
             .when(self.find.read(cx).can_replace_all(cx), |tab| {
-                tab.on_action(cx.listener(Self::on_replace_all))
+                tab.on_action(cx.listener(|this, _: &ReplaceAllInFile, window, cx| {
+                    this.find
+                        .update(cx, |find, cx| find.replace_all(window, cx));
+                }))
             })
-            .on_action(cx.listener(Self::on_go_to_line))
-            .on_action(cx.listener(Self::on_go_to_symbol))
+            .on_action(cx.listener(|this, _: &GoToLine, _, cx| {
+                this.open_in_notch(ActiveOverlay::GoToLine, cx);
+            }))
+            .on_action(cx.listener(|this, _: &GoToSymbol, _, cx| {
+                this.open_in_notch(ActiveOverlay::GoToSymbol, cx);
+            }))
             .on_action(cx.listener(|this, pick: &PickFileOption, _, cx| {
                 this.open_in_notch(ActiveOverlay::FileOption(pick.0), cx);
             }))
-            .on_action(cx.listener(Self::on_save_file))
+            .on_action(cx.listener(|this, _: &SaveFile, _, cx| {
+                this.in_document(cx, CodeDocument::save_now);
+            }))
             .on_action(cx.listener(Self::on_close_find_bar))
             .on_action(cx.listener(|this, _: &NextChange, window, cx| {
                 this.step_change(true, window, cx);
@@ -340,8 +353,8 @@ impl Render for CodeTabView {
             .capture_action(cx.listener(Self::show_cursor_before::<MoveDown>))
             .capture_action(cx.listener(Self::show_cursor_before::<MovePageUp>))
             .capture_action(cx.listener(Self::show_cursor_before::<MovePageDown>))
-            .capture_action(cx.listener(Self::undo_in_last_edited_view))
-            .capture_action(cx.listener(Self::redo_in_last_edited_view))
+            .capture_action(cx.listener(Self::run_in_last_edited_view::<Undo>))
+            .capture_action(cx.listener(Self::run_in_last_edited_view::<Redo>))
             .debug_selector(move || {
                 let changes = if has_changes { "dirty" } else { "clean" };
                 format!("code-tab-gutter-{changes}")

@@ -1,6 +1,8 @@
 use serde_json::{Value, json};
 
-use sage_acp_core::{AdapterBatch, AdapterRuntimeError, RefusalDetail};
+use sage_acp_core::{
+    AdapterBatch, AdapterRuntimeError, MessageFields, OrAdapterError, RefusalDetail,
+};
 use sage_acp_protocol::intent::{ExternalId, ModelId};
 use sage_domain::harness::{OfferedAuthKind, OfferedAuthMethod};
 
@@ -167,16 +169,12 @@ fn parse_raw_methods(response: &Value) -> Vec<AuthMethod> {
 fn auth_method(value: &Value) -> Option<AuthMethod> {
     let text = |key: &str| {
         value
-            .get(key)
-            .and_then(Value::as_str)
+            .text(key)
             .filter(|text| bounded(text))
             .map(str::to_owned)
     };
-    let description = value
-        .get("description")
-        .and_then(Value::as_str)
-        .and_then(bounded_description);
-    let kind = match value.get("type").and_then(Value::as_str) {
+    let description = value.text("description").and_then(bounded_description);
+    let kind = match value.text("type") {
         None | Some("agent") => AuthKind::Agent,
         Some("env_var") => AuthKind::EnvVar(text("varName").or_else(|| {
             value
@@ -187,8 +185,7 @@ fn auth_method(value: &Value) -> Option<AuthMethod> {
         })),
         Some("terminal") => AuthKind::Terminal(
             value
-                .get("args")
-                .and_then(Value::as_array)
+                .list("args")
                 .map(|args| {
                     args.iter()
                         .take(MAX_TERMINAL_ARGS)
@@ -254,14 +251,10 @@ impl StandardAcpRuntime {
         if value.get("error").is_some() || !value.get("result").is_some_and(Value::is_object) {
             return self.refuse_sign_in();
         }
-        let open = self
-            .sign_in
-            .pending_open
-            .clone()
-            .ok_or(AdapterRuntimeError::Frame)?;
+        let open = self.sign_in.pending_open.clone().or_frame()?;
         self.handshake
             .reopen_session_as(self.next_request_id.saturating_add(1))
-            .map_err(|_| AdapterRuntimeError::Frame)?;
+            .or_frame()?;
         let egress = match open {
             PendingSessionOpen::New { root, model } => self.new_session_cmd(root, model)?,
             PendingSessionOpen::Resume {

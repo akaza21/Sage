@@ -8,11 +8,11 @@ use sage_acp_protocol::usage::{UsageCell, UsageSnapshot};
 use sage_domain::harness::{ModelOption, OfferedAuthMethod};
 
 use sage_acp_core::ReleaseVersion;
-use sage_acp_core::{InstalledHarness, authentic_regular_file, cached_sha256_file};
+use sage_acp_core::{Admission, InstalledHarness, authentic_regular_file, cached_sha256_file};
 
 use super::{
     AdmittedStandardAcpBinding, StandardAcpArtifact, StandardAcpCandidate, admit,
-    antigravity_probe, profile_for, registration::StandardAcpRegistrationCore,
+    antigravity_probe, profile_for,
 };
 
 pub const ANTIGRAVITY_BINDING_ID: &str = "antigravity-acp";
@@ -42,7 +42,7 @@ struct SignInState {
 }
 
 pub struct AntigravityBindingRegistration {
-    core: StandardAcpRegistrationCore<AntigravityAdmissionUnavailable>,
+    core: Admission<AdmittedStandardAcpBinding, AntigravityAdmissionUnavailable>,
     sign_in: Mutex<SignInState>,
 }
 
@@ -58,44 +58,44 @@ impl std::fmt::Debug for AntigravityBindingRegistration {
 impl AntigravityBindingRegistration {
     pub fn startup() -> Self {
         Self {
-            core: StandardAcpRegistrationCore::startup(),
+            core: Admission::new(
+                Err(AntigravityAdmissionUnavailable::DiscoveryPending),
+                AntigravityAdmissionUnavailable::Drift,
+            ),
             sign_in: Mutex::new(SignInState::default()),
         }
     }
 
     pub fn apply_discovery(&self, discovered: Option<&InstalledHarness>) {
-        self.core.apply_discovery(
-            discovered,
-            AntigravityAdmissionUnavailable::Absent,
-            AntigravityAdmissionUnavailable::VersionUnreadable,
-            AntigravityAdmissionUnavailable::Drift,
-            Self::admit_binary,
+        self.core.set(
+            discovered
+                .ok_or(AntigravityAdmissionUnavailable::Absent)
+                .and_then(|discovered| {
+                    let version = discovered
+                        .version
+                        .as_deref()
+                        .ok_or(AntigravityAdmissionUnavailable::VersionUnreadable)?;
+                    Self::admit_binary(&discovered.executable, version)
+                }),
         );
     }
 
     pub fn refresh(
         &self,
     ) -> Result<Arc<AdmittedStandardAcpBinding>, AntigravityAdmissionUnavailable> {
-        self.core.refresh(
-            AntigravityAdmissionUnavailable::DiscoveryPending,
-            AntigravityAdmissionUnavailable::Drift,
-        )
+        self.core.recheck(|binding| binding.revalidate().is_ok())
     }
 
     pub fn is_available(&self) -> bool {
-        self.core
-            .is_available(AntigravityAdmissionUnavailable::Drift)
+        self.core.is_available()
     }
 
     pub fn admitted(&self) -> Option<Arc<AdmittedStandardAcpBinding>> {
-        self.core.admitted(AntigravityAdmissionUnavailable::Drift)
+        self.core.current().ok()
     }
 
     pub fn unavailable(&self) -> Option<AntigravityAdmissionUnavailable> {
-        self.core.unavailable(
-            AntigravityAdmissionUnavailable::DiscoveryPending,
-            AntigravityAdmissionUnavailable::Drift,
-        )
+        self.core.unavailable()
     }
 
     pub fn refused_below(&self) -> Option<&'static str> {
@@ -118,11 +118,6 @@ impl AntigravityBindingRegistration {
     pub fn known_probed_usage(&self) -> Option<UsageSnapshot> {
         let binding = self.admitted()?;
         super::antigravity_usage::known_usage(&binding)
-    }
-
-    pub fn probe_usage(&self) -> Option<UsageSnapshot> {
-        let binding = self.admitted()?;
-        super::antigravity_usage::usage(&binding)
     }
 
     pub fn probe_usage_outcome(&self) -> sage_acp_protocol::usage::UsageProbeOutcome {
@@ -151,7 +146,7 @@ impl AntigravityBindingRegistration {
         let binding =
             Self::admit_binary(executable, version).expect("test Antigravity binary must admit");
         Self {
-            core: StandardAcpRegistrationCore::admitted_with(binding),
+            core: Admission::new(Ok(binding), AntigravityAdmissionUnavailable::Drift),
             sign_in: Mutex::new(SignInState::default()),
         }
     }

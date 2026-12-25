@@ -2,13 +2,11 @@ use rusqlite::Transaction;
 
 use sage_acp_core::ActivityRole;
 use sage_acp_protocol::{
-    contract::{
-        EntityRevision, ProjectionRevision, RequiredText, RuntimeEpoch, SageAgentSessionId,
-        SageChatId, SageProjectId, SageTurnId,
-    },
+    contract::{EntityRevision, ProjectionRevision, RequiredText, SageTurnId},
     intent::{ActivityProvenanceV1, ExternalId},
     lifecycle::{ActivityLifecycle, DeliveryState, TurnState, TurnTerminalReason},
     permissions::PermissionIntent,
+    scheduler::RuntimeOwner,
 };
 
 use super::snapshots::FilePairCommand;
@@ -28,10 +26,7 @@ pub(crate) use usage::collect_provider_turn_spends;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AdapterStoreOwner {
-    pub project_id: SageProjectId,
-    pub chat_id: SageChatId,
-    pub session_id: SageAgentSessionId,
-    pub runtime_epoch: RuntimeEpoch,
+    pub owner: RuntimeOwner,
     pub turn_id: SageTurnId,
     pub binding_digest: String,
     pub external_session_id: ExternalId,
@@ -258,8 +253,8 @@ pub(super) fn apply_adapter_inbound_batch_in(
     let child_epoch = || {
         super::child_transcript::child_projection_epoch(
             transaction,
-            command.owner.project_id.as_str(),
-            command.owner.chat_id.as_str(),
+            command.owner.owner.project_id.as_str(),
+            command.owner.owner.chat_id.as_str(),
         )
     };
     let has_child_changes = command.events.iter().any(|event| {
@@ -387,7 +382,12 @@ fn apply_event(
             super::session_surface::apply_in(transaction, owner, command)
         }
         AdapterInboundEvent::PermissionResolved(command) => {
-            scope::verify_request_scope(owner, command)?;
+            scope::verify_scope(
+                owner,
+                command,
+                command.owner.runtime_epoch,
+                "adapterPermissionOwner",
+            )?;
             let resolved =
                 super::request_terminal::apply_harness_resolution_in(transaction, command)?;
             Ok(resolved.disposition == MutationDisposition::Applied)

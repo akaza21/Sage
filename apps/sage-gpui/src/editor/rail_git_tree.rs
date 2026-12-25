@@ -16,14 +16,6 @@ pub enum ScmViewMode {
     Flat,
 }
 
-#[derive(Debug, Clone)]
-pub struct ScmFolderGroup<'a> {
-    pub dir: String,
-    pub display_label: String,
-    pub files: Vec<&'a FileChange>,
-    pub default_collapsed: bool,
-}
-
 /// Recursive folder tree node where child directories (e.g. `dist/assets/`) nest strictly
 /// inside their parent directory (`dist/`) instead of rendering as flat siblings.
 #[derive(Debug, Clone)]
@@ -172,15 +164,11 @@ pub fn build_nested_folder_tree<'a>(entries: &[&'a FileChange]) -> ScmNestedTree
     let mut root_files = Vec::new();
     for &ch in entries {
         let dir = parent_dir_of(&ch.resource.relative_path);
-        if dir.is_empty() {
+        let segments: Vec<&str> = dir.split('/').filter(|s| !s.is_empty()).collect();
+        if segments.is_empty() {
             root_files.push(ch);
         } else {
-            let segments: Vec<&str> = dir.split('/').filter(|s| !s.is_empty()).collect();
-            if segments.is_empty() {
-                root_files.push(ch);
-            } else {
-                trie.insert(&segments, ch);
-            }
+            trie.insert(&segments, ch);
         }
     }
     let folders = trie

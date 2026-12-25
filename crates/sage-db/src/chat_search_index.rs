@@ -1,10 +1,11 @@
 use std::{path::Path, sync::Mutex};
 
-use rusqlite::{Connection, OptionalExtension, params};
+use rusqlite::{Connection, params};
 use sage_core::error::AppResult;
 use sage_core::sync::lock;
 
 use crate::error::SqliteResultExt;
+use crate::query::Query;
 
 #[derive(Debug, Clone)]
 pub struct IndexedChatItem {
@@ -62,13 +63,11 @@ impl ChatSearchIndex {
     pub fn watermark(&self, project_id: &str) -> AppResult<(i64, i64)> {
         let conn = self.lock();
         Ok(conn
-            .query_row(
+            .maybe(
                 "SELECT max_rowid, max_updated_at FROM chat_search_watermarks WHERE project_id=?1",
                 [project_id],
-                |row| Ok((row.get(0)?, row.get(1)?)),
-            )
-            .optional()
-            .db()?
+                |row| row.try_into(),
+            )?
             .unwrap_or((0, 0)))
     }
 
@@ -109,22 +108,20 @@ impl ChatSearchIndex {
                 .db()?;
             }
         }
-        tx.execute(
+        tx.run(
             "INSERT INTO chat_search_watermarks(project_id, max_rowid, max_updated_at)
              VALUES (?1, ?2, ?3)
              ON CONFLICT(project_id) DO UPDATE SET
                max_rowid=MAX(chat_search_watermarks.max_rowid, excluded.max_rowid),
                max_updated_at=MAX(chat_search_watermarks.max_updated_at, excluded.max_updated_at)",
             params![project_id, max_rowid, max_updated_at],
-        )
-        .db()?;
-        tx.commit().db()?;
-        Ok(())
+        )?;
+        tx.commit().db()
     }
 
     pub fn upsert_item(&self, entry: &IndexedChatItem) -> AppResult<()> {
         let conn = self.lock();
-        conn.execute(
+        conn.run(
             "INSERT INTO chat_search_items(
                item_id, project_id, chat_id, session_id, turn_id,
                created_at, ordinal, content
@@ -144,8 +141,7 @@ impl ChatSearchIndex {
                 entry.ordinal,
                 entry.content,
             ],
-        )
-        .db()?;
+        )?;
         Ok(())
     }
 
@@ -205,12 +201,10 @@ impl ChatSearchIndex {
 
     pub fn delete_chat(&self, project_id: &str, chat_id: &str) -> AppResult<usize> {
         let conn = self.lock();
-        let removed = conn
-            .execute(
-                "DELETE FROM chat_search_items WHERE project_id = ?1 AND chat_id = ?2",
-                params![project_id, chat_id],
-            )
-            .db()?;
+        let removed = conn.run(
+            "DELETE FROM chat_search_items WHERE project_id = ?1 AND chat_id = ?2",
+            params![project_id, chat_id],
+        )?;
         Ok(removed)
     }
 
@@ -242,9 +236,8 @@ fn fts5_literal_phrase(query: &str) -> String {
 }
 
 fn init_schema(connection: &Connection) -> AppResult<()> {
-    connection
-        .execute_batch(
-            "CREATE TABLE IF NOT EXISTS chat_search_items (
+    connection.script(
+        "CREATE TABLE IF NOT EXISTS chat_search_items (
                item_id TEXT PRIMARY KEY,
                project_id TEXT NOT NULL,
                chat_id TEXT NOT NULL,
@@ -284,9 +277,7 @@ fn init_schema(connection: &Connection) -> AppResult<()> {
                max_rowid INTEGER NOT NULL,
                max_updated_at INTEGER NOT NULL
              );",
-        )
-        .db()?;
-    Ok(())
+    )
 }
 
 #[cfg(test)]

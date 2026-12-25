@@ -84,7 +84,7 @@ pub fn allowed_child_access_modes(caller: SessionAccessMode) -> Vec<String> {
     let ceiling = super::clamp_access_mode(caller, Some(SessionAccessMode::Auto));
     all.into_iter()
         .filter(|mode| super::clamp_access_mode(ceiling, Some(*mode)) == *mode)
-        .map(|mode| super::access_mode_wire(mode).to_owned())
+        .map(|mode| mode.as_str().to_owned())
         .collect()
 }
 

@@ -123,9 +123,7 @@ impl AcpStore for FakeStore {
                     .push(format!("cancel:{}", command.client_intent_id.as_str()));
                 if let Some((intent, mutation)) = self.cancel.as_ref() {
                     if intent != &command.client_intent_id {
-                        return Err(StoreError::Conflict {
-                            resource: "cancelIntent",
-                        });
+                        return Err(StoreError::Conflict("cancelIntent"));
                     }
                     let mut duplicate = mutation.clone();
                     duplicate.disposition = MutationDisposition::Duplicate;
@@ -154,11 +152,13 @@ impl AcpStore for FakeStore {
 
 fn command() -> PrepareTurnCommand {
     PrepareTurnCommand {
-        project_id: SageProjectId::parse("project-one").unwrap(),
+        owner: RuntimeOwner {
+            project_id: SageProjectId::parse("project-one").unwrap(),
+            chat_id: SageChatId::parse("chat-one").unwrap(),
+            session_id: SageAgentSessionId::parse("session-one").unwrap(),
+            runtime_epoch: RuntimeEpoch::new(2).unwrap(),
+        },
         project_generation: ProjectGeneration::new(4).unwrap(),
-        chat_id: SageChatId::parse("chat-one").unwrap(),
-        session_id: SageAgentSessionId::parse("session-one").unwrap(),
-        runtime_epoch: RuntimeEpoch::new(2).unwrap(),
         expected_projection_revision: ProjectionRevision::ZERO,
         client_intent_id: ClientIntentId::parse("intent-one").unwrap(),
         prompt: Prompt::new("prompt", "hello").unwrap(),
@@ -169,13 +169,13 @@ fn command() -> PrepareTurnCommand {
 fn snapshot(turn_id: Option<SageTurnId>) -> IntentSnapshot {
     let command = command();
     IntentSnapshot {
-        project_id: command.project_id,
+        project_id: command.owner.project_id,
         project_generation: command.project_generation,
-        chat_id: command.chat_id,
+        chat_id: command.owner.chat_id,
         projection_revision: command.expected_projection_revision,
         intent_revision: command.expected_projection_revision,
-        session_id: Some(command.session_id),
-        runtime_epoch: Some(command.runtime_epoch),
+        session_id: Some(command.owner.session_id),
+        runtime_epoch: Some(command.owner.runtime_epoch),
         turn_id,
         turn_state: None,
         turn_revision: None,
@@ -194,10 +194,12 @@ fn prepared(revision: u64) -> PreparedTurn {
 
 fn begin_mutation(id: &str) -> StoreMutation {
     StoreMutation::BeginSend(TurnMutationCommand {
-        project_id: SageProjectId::parse("project-one").unwrap(),
-        chat_id: SageChatId::parse("chat-one").unwrap(),
-        session_id: SageAgentSessionId::parse("session-one").unwrap(),
-        runtime_epoch: RuntimeEpoch::new(1).unwrap(),
+        owner: RuntimeOwner {
+            project_id: SageProjectId::parse("project-one").unwrap(),
+            chat_id: SageChatId::parse("chat-one").unwrap(),
+            session_id: SageAgentSessionId::parse("session-one").unwrap(),
+            runtime_epoch: RuntimeEpoch::new(1).unwrap(),
+        },
         turn_id: SageTurnId::parse(id).unwrap(),
         expected_revision: EntityRevision::ZERO,
         now_millis: 0,
@@ -224,12 +226,7 @@ fn fake(
 
 fn owner() -> RuntimeOwner {
     let command = command();
-    RuntimeOwner {
-        project_id: command.project_id,
-        chat_id: command.chat_id,
-        session_id: command.session_id,
-        runtime_epoch: command.runtime_epoch,
-    }
+    command.owner
 }
 
 fn sender(
@@ -667,9 +664,7 @@ fn cancel_intent_commits_on_control_lane_before_adapter_queue_and_replays_once()
                 )
                 .await,
             Err(CoordinatorError::Journal(JournalError::Store(
-                StoreError::Conflict {
-                    resource: "cancelIntent"
-                }
+                StoreError::Conflict("cancelIntent")
             )))
         ));
         assert_turn_held(&tree);

@@ -4,17 +4,20 @@
 #[path = "voice_permission.rs"]
 mod permission;
 
-use gpui::{Context, Div, ParentElement, Styled, div, prelude::FluentBuilder, px};
-use gpui_component::{ActiveTheme as _, IconName, h_flex, v_flex};
+use gpui::{App, Context, Div, Entity, ParentElement, Styled, px};
+use gpui_component::{ActiveTheme as _, IconName, v_flex};
 use sage_workbench_store::VoicePreferences;
 
 pub(super) use self::permission::VoiceRuntimeStatus;
 use super::SettingsView;
-use super::rows::{choice_row, error_text, muted_text, page, rows_card, section_with_right};
-use super::ui::{
-    action_button, card_row, card_section, divider, format_mb, icon_action_button, linear_card,
-    meta_kv, status_badge, utilization_bar,
+use super::rows::{
+    buttons, choice_row, error_text, muted_text, page, rows_card, rows_section, section_with_right,
+    split_row,
 };
+use super::ui::{
+    action_button, card_row, format_mb, icon_action_button, meta_kv, status_badge, utilization_bar,
+};
+use crate::state::{VoiceUiState, WorkbenchState};
 use crate::theme::SagePalette;
 use crate::ui::toast;
 
@@ -34,36 +37,18 @@ pub(super) fn render_voice(
     let mono = cx.theme().mono_font_family.clone();
     let prefs = &view.voice_prefs;
     let voice_ui = view.state.read(cx).voice_state.clone();
-    let supported = view
-        .voice_probe
-        .as_ref()
-        .is_some_and(|s| s.ort_platform.is_some());
-    let ready = view.voice_probe.as_ref().is_some_and(|s| s.ready);
-    let expected_mb = view
-        .voice_probe
-        .as_ref()
-        .map(|s| format_mb(s.expected_bytes))
-        .unwrap_or_else(|| "653 MB".to_owned());
+    let probe = view.voice_probe.as_ref();
+    let supported = probe.is_some_and(VoiceRuntimeStatus::is_supported);
+    let ready = probe.is_some_and(|probe| probe.ready);
+    let expected_size = expected_size(probe);
 
-    let is_verifying = voice_ui
-        .progress
-        .as_ref()
-        .is_some_and(|p| p.stage == "verifying");
-    let (badge_label, badge_bg, badge_fg) = if voice_ui.downloading {
-        (
-            if is_verifying {
-                "Verifying…"
-            } else {
-                "Downloading…"
-            },
-            palette.row_selected,
-            palette.text_secondary,
-        )
+    let (badge_label, badge_bg, badge_fg) = if let Some(label) = download_label(&voice_ui) {
+        (label, palette.row_selected, palette.text_secondary)
     } else if view.voice_loading {
         ("Checking…", palette.row_selected, palette.text_muted)
     } else if ready {
         ("Models ready", palette.diff_add_bg, palette.success)
-    } else if view.voice_probe.is_some() && !supported {
+    } else if probe.is_some() && !supported {
         (
             "Unsupported platform",
             palette.danger_surface,
@@ -77,16 +62,12 @@ pub(super) fn render_voice(
         )
     };
 
-    let ort_text = match view
-        .voice_probe
-        .as_ref()
-        .and_then(|s| s.ort_platform.zip(s.ort_library))
-    {
-        Some(_) => "Ready on this device".to_owned(),
-        None if view.voice_loading => "Checking device support…".to_owned(),
-        None => "Offline speech is not available on this platform".to_owned(),
+    let ort_text = match supported {
+        true => "Ready on this device",
+        false if view.voice_loading => "Checking device support…",
+        false => "Offline speech is not available on this platform",
     };
-    let files_text = match view.voice_probe.as_ref() {
+    let files_text = match probe {
         Some(status) if status.ready => {
             format!("Installed ({})", format_mb(status.installed_bytes))
         }
@@ -99,134 +80,74 @@ pub(super) fn render_voice(
     };
 
     let progress_block = voice_ui.downloading.then(|| {
-        let (ratio, label) = match &voice_ui.progress {
-            Some(p) if p.stage == "verifying" => {
-                let r = if p.total_bytes > 0 {
-                    (p.bytes_downloaded as f64 / p.total_bytes as f64).clamp(0.0, 1.0) as f32
-                } else {
-                    1.0
-                };
-                let msg = p
-                    .message
-                    .clone()
-                    .unwrap_or_else(|| "Verifying downloaded files…".to_owned());
-                (r, msg)
-            }
-            Some(p) if p.total_bytes > 0 => {
-                let r = (p.bytes_downloaded as f64 / p.total_bytes as f64).clamp(0.0, 1.0) as f32;
-                let file = p.current_file.as_deref().unwrap_or("voice model");
-                (
-                    r,
-                    format!(
-                        "{file} · {} / {} ({:.0}%)",
-                        format_mb(p.bytes_downloaded),
-                        format_mb(p.total_bytes),
-                        r * 100.0
-                    ),
-                )
-            }
-            Some(p) => (
-                0.05,
-                format!(
-                    "Downloading {}…",
-                    p.current_file.as_deref().unwrap_or("voice model")
-                ),
-            ),
-            None => (0.02, "Preparing verified HTTPS download…".to_owned()),
-        };
+        let (ratio, label) = download_progress(&voice_ui);
         v_flex()
             .gap(px(6.0))
             .child(
-                div()
-                    .text_size(px(12.0))
+                muted_text(px(12.0), label, palette)
                     .font_family(mono.clone())
                     .text_color(palette.text_secondary)
-                    .truncate()
-                    .child(label),
+                    .truncate(),
             )
             .child(utilization_bar(ratio, palette.text_muted, palette))
     });
 
-    let worker_card = linear_card(palette)
-        .child(
-            card_row()
-                .gap(px(8.0))
-                .child(meta_kv(
-                    "Model",
-                    "Offline speech model (multilingual)".to_owned(),
-                    palette,
-                    &mono,
-                ))
-                .child(meta_kv("Speech Engine", ort_text, palette, &mono))
-                .child(meta_kv("Local Cache", files_text, palette, &mono))
-                .when_some(progress_block, |el, block| el.child(block))
-                .when_some(voice_ui.error.clone(), |el, err| {
-                    el.child(error_text(err, palette))
-                }),
-        )
-        .child(divider(palette))
-        .child(
-            card_row().gap(px(8.0)).child(
-                h_flex()
-                    .items_center()
-                    .justify_between()
-                    .flex_wrap()
-                    .gap_2()
-                    .child(
-                        muted_text(
-                            px(12.0),
-                            "Verified offline downloads. Uses no memory until you start dictation.",
-                            palette,
-                        )
-                        .flex_1()
-                        .min_w(px(200.0)),
-                    )
-                    .child(
-                        h_flex()
-                            .items_center()
-                            .gap(px(6.0))
-                            .flex_shrink_0()
-                            .when(!ready && !voice_ui.downloading && supported, |row| {
-                                row.child(action_button(
-                                    "voice-download",
-                                    format!("Download ({expected_mb})"),
-                                    IconName::ArrowDown,
-                                    view.voice_loading,
-                                    palette,
-                                    cx.listener(|this, _, _, cx| this.start_voice_download(cx)),
-                                ))
-                            })
-                            .when(voice_ui.downloading, |row| {
-                                row.child(action_button(
-                                    "voice-cancel-download",
-                                    "Cancel",
-                                    IconName::Close,
-                                    false,
-                                    palette,
-                                    cx.listener(|this, _, _, cx| this.cancel_voice_download(cx)),
-                                ))
-                            })
-                            .when(ready && !voice_ui.downloading, |row| {
-                                row.child(action_button(
-                                    "voice-delete-models",
-                                    "Delete models",
-                                    IconName::Delete,
-                                    false,
-                                    palette,
-                                    cx.listener(|this, _, _, cx| this.delete_voice_models(cx)),
-                                ))
-                            })
-                            .child(icon_action_button(
-                                "voice-refresh",
-                                IconName::RefreshCw,
-                                "Refresh voice models",
-                                view.voice_loading,
-                                palette,
-                                cx.listener(|this, _, _, cx| this.refresh_voice_status(cx)),
-                            )),
-                    ),
-            ),
-        );
+    let status_row = card_row()
+        .gap(px(8.0))
+        .child(meta_kv(
+            "Model",
+            "Offline speech model (multilingual)",
+            palette,
+            &mono,
+        ))
+        .child(meta_kv("Speech Engine", ort_text, palette, &mono))
+        .child(meta_kv("Local Cache", files_text, palette, &mono))
+        .children(progress_block)
+        .children(voice_ui.error.map(|err| error_text(err, palette)));
+    let main_button = if voice_ui.downloading {
+        Some(action_button(
+            "voice-cancel-download",
+            "Cancel",
+            IconName::Close,
+            false,
+            palette,
+            cx.listener(|this, _, _, cx| cancel_download(&this.state, cx)),
+        ))
+    } else if ready {
+        Some(action_button(
+            "voice-delete-models",
+            "Delete models",
+            IconName::Delete,
+            false,
+            palette,
+            cx.listener(|this, _, _, cx| this.delete_voice_models(cx)),
+        ))
+    } else {
+        supported.then(|| {
+            action_button(
+                "voice-download",
+                format!("Download ({expected_size})"),
+                IconName::ArrowDown,
+                view.voice_loading,
+                palette,
+                cx.listener(|this, _, _, cx| start_download(&this.state, cx)),
+            )
+        })
+    };
+    let refresh = icon_action_button(
+        "voice-refresh",
+        IconName::RefreshCw,
+        "Refresh voice models",
+        view.voice_loading,
+        palette,
+        cx.listener(|this, _, _, cx| this.refresh_voice_status(cx)),
+    );
+    let note = "Verified offline downloads. Uses no memory until you start dictation.";
+    let note = muted_text(px(12.0), note, palette)
+        .flex_1()
+        .min_w(px(200.0));
+    let actions = buttons(main_button.into_iter().chain([refresh]));
+    let worker_rows = [status_row, card_row().child(split_row(note, actions))];
 
     let default_device = (
         "voice-dev-default".to_owned(),
@@ -278,15 +199,67 @@ pub(super) fn render_voice(
         "Speech Engine",
         "Local speech engine status and downloaded voice models.",
         status_badge(badge_label, badge_bg, badge_fg),
-        worker_card,
+        rows_card(worker_rows, palette),
         palette,
     ))
-    .child(card_section(
+    .child(rows_section(
         "Dictation Preferences",
-        Some("Choose your input microphone and idle memory release policy."),
-        rows_card(preference_rows, palette),
+        "Choose your input microphone and idle memory release policy.",
+        preference_rows,
         palette,
     ))
+}
+
+pub(super) fn expected_size(probe: Option<&VoiceRuntimeStatus>) -> String {
+    probe.map_or_else(
+        || "653 MB".to_owned(),
+        |probe| format_mb(probe.expected_bytes),
+    )
+}
+
+pub(super) fn download_label(voice: &VoiceUiState) -> Option<&'static str> {
+    let is_verifying = (voice.progress.as_ref()).is_some_and(|p| p.stage == "verifying");
+    voice.downloading.then_some(if is_verifying {
+        "Verifying…"
+    } else {
+        "Downloading…"
+    })
+}
+
+pub(super) fn download_progress(voice: &VoiceUiState) -> (f32, String) {
+    let Some(progress) = &voice.progress else {
+        return (0.02, "Preparing verified HTTPS download…".to_owned());
+    };
+    let (done, total) = (progress.bytes_downloaded, progress.total_bytes);
+    let ratio = (total > 0).then(|| (done as f64 / total as f64).clamp(0.0, 1.0) as f32);
+    let file = progress.current_file.as_deref().unwrap_or("voice model");
+    if progress.stage == "verifying" {
+        let message = progress.message.as_deref();
+        let label = message.unwrap_or("Verifying downloaded files…").to_owned();
+        return (ratio.unwrap_or(1.0), label);
+    }
+    let Some(ratio) = ratio else {
+        return (0.05, format!("Downloading {file}…"));
+    };
+    let (done, total, percent) = (format_mb(done), format_mb(total), ratio * 100.0);
+    let label = format!("{file} · {done} / {total} ({percent:.0}%)");
+    (ratio, label)
+}
+
+pub(super) fn start_download(state: &Entity<WorkbenchState>, cx: &mut App) {
+    state.update(cx, |state, cx| {
+        state.voice_state.error = None;
+        match state.runtime.start_voice_download() {
+            Ok(()) => state.voice_state.downloading = true,
+            Err(err) => state.push_toast(err, true),
+        }
+        cx.notify();
+    });
+}
+
+pub(super) fn cancel_download(state: &Entity<WorkbenchState>, cx: &mut App) {
+    state.read(cx).runtime.cancel_voice_download();
+    toast(state, "Cancelling voice model download…", false, cx);
 }
 
 impl SettingsView {
@@ -304,26 +277,6 @@ impl SettingsView {
             runtime.set_voice_idle_unload(saved.idle_unload_secs);
             this.voice_prefs = saved;
         });
-    }
-
-    pub(super) fn start_voice_download(&mut self, cx: &mut Context<Self>) {
-        let res = self.state.update(cx, |s, cx| {
-            s.voice_state.error = None;
-            let r = s.runtime.start_voice_download();
-            if r.is_ok() {
-                s.voice_state.downloading = true;
-            }
-            cx.notify();
-            r
-        });
-        if let Err(err) = res {
-            toast(&self.state, err, true, cx);
-        }
-    }
-
-    pub(super) fn cancel_voice_download(&mut self, cx: &mut Context<Self>) {
-        self.state.read(cx).runtime.cancel_voice_download();
-        toast(&self.state, "Cancelling voice model download…", false, cx);
     }
 
     pub(super) fn delete_voice_models(&mut self, cx: &mut Context<Self>) {

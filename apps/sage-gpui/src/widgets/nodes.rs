@@ -15,6 +15,7 @@ use super::state::WidgetLocalState;
 use super::table::{TableProps, render_table};
 use crate::state::WorkbenchState;
 use crate::theme::SagePalette;
+use crate::ui::words;
 
 pub(super) struct RenderCtx<'a> {
     pub(super) artifact_id: &'a str,
@@ -198,20 +199,11 @@ fn render_card(
                 .gap(px(2.0))
                 .when_some(title, |d, t| {
                     d.child(
-                        div()
-                            .text_size(px(13.0))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(p.text_primary)
-                            .child(t.to_owned()),
+                        words(13.0, p.text_primary, t.to_owned()).font_weight(FontWeight::SEMIBOLD),
                     )
                 })
                 .when_some(subtitle, |d, s| {
-                    d.child(
-                        div()
-                            .text_size(px(11.5))
-                            .text_color(p.text_muted)
-                            .child(s.to_owned()),
-                    )
+                    d.child(words(11.5, p.text_muted, s.to_owned()))
                 }),
         );
     }

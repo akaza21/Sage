@@ -20,10 +20,6 @@ pub struct ScopedAnnotationMarks {
 }
 
 impl ScopedAnnotationMarks {
-    pub fn from_map(by_block: HashMap<String, AnnotationMarks>) -> Self {
-        Self { by_block }
-    }
-
     pub fn is_empty(&self) -> bool {
         self.by_block.is_empty()
     }

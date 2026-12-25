@@ -15,7 +15,7 @@ use sage_git::command_log;
 
 use super::TerminalDock;
 use crate::theme::{MONO_FONT_FAMILY, SagePalette};
-use crate::ui::{SegmentSize, panel_icon_button, segment_pill};
+use crate::ui::{SegmentSize, panel_icon_button, segment_pill, words};
 
 const REFRESH_PAUSE: Duration = Duration::from_millis(500);
 const LINE_HEIGHT_PX: f32 = 17.0;
@@ -157,13 +157,7 @@ pub(super) fn render_output_actions(palette: SagePalette) -> Div {
         .flex_1()
         .justify_end()
         .gap(px(4.0))
-        .child(
-            div()
-                .px(px(6.0))
-                .text_size(px(12.0))
-                .text_color(palette.text_secondary)
-                .child("Git"),
-        )
+        .child(words(12.0, palette.text_secondary, "Git").px(px(6.0)))
         .child(
             panel_icon_button("output-clear", AssetIcon::Eraser, "Clear Output")
                 .debug_selector(|| "output-clear".to_owned())

@@ -1,3 +1,4 @@
+use crate::store::facts::owner_params;
 use rusqlite::{Connection, TransactionBehavior, params};
 use sage_db::database::Database;
 
@@ -170,12 +171,7 @@ fn write_snapshot_in(
         let count: i64 = transaction.query_row(
             "SELECT COUNT(*) FROM acp_child_thread_transcripts
              WHERE project_id=?1 AND chat_id=?2 AND session_id=?3 AND runtime_epoch=?4",
-            params![
-                scope.owner.project_id.as_str(),
-                scope.owner.chat_id.as_str(),
-                scope.owner.session_id.as_str(),
-                scope.owner.runtime_epoch.get() as i64,
-            ],
+            owner_params![scope.owner],
             |row| row.get(0),
         )?;
         if count >= 32 {
@@ -190,17 +186,14 @@ fn write_snapshot_in(
          ON CONFLICT(native_child_thread_id) DO UPDATE SET
            snapshot_json=excluded.snapshot_json,snapshot_bytes=excluded.snapshot_bytes,
            updated_at=CASE WHEN ?10 THEN excluded.updated_at ELSE updated_at END",
-        params![
-            scope.child_thread_id,
-            scope.owner.project_id.as_str(),
-            scope.owner.chat_id.as_str(),
-            scope.owner.session_id.as_str(),
-            scope.owner.runtime_epoch.get() as i64,
+        owner_params![
+            [scope.child_thread_id],
+            scope.owner,
             scope.parent_thread_id,
             encoded,
             encoded.len() as i64,
             stamp,
-            advance_epoch,
+            advance_epoch
         ],
     )?;
     Ok(())
@@ -224,14 +217,7 @@ pub(super) fn load_snapshot_in(
             "SELECT snapshot_json FROM acp_child_thread_transcripts
              WHERE native_child_thread_id=?1 AND project_id=?2 AND chat_id=?3
                AND session_id=?4 AND runtime_epoch=?5 AND parent_thread_id=?6",
-            params![
-                scope.child_thread_id,
-                scope.owner.project_id.as_str(),
-                scope.owner.chat_id.as_str(),
-                scope.owner.session_id.as_str(),
-                scope.owner.runtime_epoch.get() as i64,
-                scope.parent_thread_id,
-            ],
+            owner_params![[scope.child_thread_id], scope.owner, scope.parent_thread_id],
             |row| row.get(0),
         )
         .optional()?;
