@@ -329,6 +329,68 @@ fn the_picture_view_closes_step_by_step_and_frees_its_picture(cx: &mut TestAppCo
 }
 
 #[gpui::test]
+fn a_zoomed_drawing_is_saved_whole(cx: &mut TestAppContext) {
+    cx.background_executor.allow_parking();
+    cx.update(gpui_component::init);
+    let folder = TestTempDir::new("sage-saved-drawing");
+    let state =
+        cx.new(|_| WorkbenchState::new(BackendRuntime::open_in(folder.to_owned()).unwrap()));
+    let source = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 4000 1000"><rect width="4000" height="1000" fill="#f00"/></svg>"##;
+    let item = LightboxImageItem {
+        label: "Strip".into(),
+        caption: String::new(),
+        data_url: None,
+        resource: None,
+        decoded: None,
+        render_image: None,
+        diagram_source: Some((source.into(), true)),
+        text_overlay: None,
+        hit_index: None,
+    };
+    state.update(cx, |state, cx| state.open_lightbox(vec![item], 0, cx));
+    let shown_state = state.clone();
+    let (_, vcx) =
+        cx.add_window_view(move |window, cx| WorkbenchView::new(shown_state, window, cx));
+    let draw = |vcx: &mut VisualTestContext| {
+        for _ in 0..3 {
+            vcx.update(|window, cx| window.draw(cx).clear(cx));
+            vcx.executor()
+                .advance_clock(std::time::Duration::from_secs(1));
+            vcx.run_until_parked();
+        }
+    };
+    draw(vcx);
+    let picture = vcx.debug_bounds("lb-stage-img").unwrap();
+    for _ in 0..8 {
+        vcx.simulate_event(ScrollEvent {
+            position: picture.center(),
+            delta: ScrollDelta::Lines(point(0., 4.)),
+            modifiers: Modifiers::control(),
+            ..Default::default()
+        });
+        draw(vcx);
+    }
+    let crop = state.read_with(vcx, |state, _| {
+        let shown = state.lightbox.as_ref().unwrap().hi_res_diagram.as_ref();
+        shown.unwrap().diagram.crop
+    });
+    assert!(crop.is_some(), "the drawing still fits the view");
+
+    let more = vcx.debug_bounds("lb-more").unwrap().center();
+    vcx.simulate_click(more, Modifiers::none());
+    draw(vcx);
+    let download = vcx.debug_bounds("lb-m-download").unwrap();
+    let words = point(download.left() + px(30.), download.center().y);
+    vcx.simulate_click(words, Modifiers::none());
+    let saved = folder.join("strip.png");
+    vcx.simulate_new_path_selection(|_| Some(saved.clone()));
+    vcx.run_until_parked();
+    let png = std::fs::read(saved).unwrap();
+    let side = |at: usize| u32::from_be_bytes(png[at..at + 4].try_into().unwrap());
+    assert_eq!(side(16), 4 * side(20), "only a part was saved");
+}
+
+#[gpui::test]
 fn a_late_picture_never_replaces_the_next_one(cx: &mut TestAppContext) {
     cx.background_executor.allow_parking();
     let folder = TestTempDir::new("sage-late-picture");

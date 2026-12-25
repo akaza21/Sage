@@ -1,4 +1,19 @@
-use super::normalize::{Raster, downscale};
+use sage_core::error::AppResult;
+
+use super::normalize::{Raster, downscale, png_bytes};
+
+pub fn encode_bgra_png(width: u32, height: u32, bgra: &[u8]) -> AppResult<Vec<u8>> {
+    let rgba = bgra
+        .chunks_exact(4)
+        .flat_map(|pixel| [pixel[2], pixel[1], pixel[0], pixel[3]])
+        .collect::<Vec<_>>();
+    png_bytes(
+        (width, height),
+        png::ColorType::Rgba,
+        &rgba,
+        png::Compression::Fast,
+    )
+}
 
 /// Downscales an already-decoded BGRA8 framebuffer to fit within `max_edge` and encodes it as a
 /// baseline JPEG strictly `<= max_bytes` (stepping quality down before returning `None`).
