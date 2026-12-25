@@ -88,7 +88,7 @@ impl SettingsView {
                     self.transcript_display = self.state.read(cx).transcript_display;
                 }
                 if section == SettingsSection::Harnesses {
-                    self.harness_overrides = rt.harness_overrides();
+                    self.load_harness_overrides(&rt);
                     self.custom_acp_agents = rt.custom_acp_agents();
                     self.harness_update_check =
                         rt.settings().harness_update_check().unwrap_or(true);
@@ -220,7 +220,7 @@ impl SettingsView {
                 self.configured_default_effort = defaults.and_then(|d| d.effort);
                 let target_harness = self.effective_default_harness_id(cx);
                 if self.active_section == SettingsSection::Harnesses {
-                    self.harness_overrides = rt.harness_overrides();
+                    self.load_harness_overrides(&rt);
                     self.custom_acp_agents = rt.custom_acp_agents();
                 }
                 if (!self.harness_models_loaded
