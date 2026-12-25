@@ -4,13 +4,12 @@
 use std::time::{Duration, Instant};
 
 use gpui::{App, Context, Entity, Task, Window};
-use sage_workbench_store::PinnedAppScope;
 
 use crate::browser::snapshot_cache::{
     CachedSnapshotFrame, SnapshotKey, decode_snapshot_record, lookup_shared_snapshot,
 };
 use crate::browser::{BrowserPane, BrowserTabState, normalize_pin_url};
-use crate::state::HoveredRailPinnedApp;
+use crate::state::{BrowserTabMeta, HoveredRailPinnedApp};
 
 use super::super::AgentRightPane;
 
@@ -234,15 +233,12 @@ impl AgentRightPane {
     fn spawn_rail_hover_prethaw(&mut self, target: &HoveredRailPinnedApp, cx: &mut Context<Self>) {
         let matching_tab = {
             let s = self.state.read(cx);
-            let active_pid = s.active_project.as_ref().map(|p| p.id.as_str());
             let norm = normalize_pin_url(&target.url);
-            s.browser_tabs.iter().find_map(|t| {
-                let in_scope =
-                    target.scope == PinnedAppScope::Global || t.project_id.as_deref() == active_pid;
-                let matched = t.pinned_app_id.as_deref() == Some(target.app_id.as_str())
-                    || (norm.is_some() && t.url.as_deref().and_then(normalize_pin_url) == norm);
-                (in_scope && matched).then_some(t.id)
-            })
+            let of_app = |t: &&BrowserTabMeta| {
+                t.pinned_app_id.as_deref() == Some(target.app_id.as_str())
+                    || (norm.is_some() && t.url.as_deref().and_then(normalize_pin_url) == norm)
+            };
+            s.open_chat_browser_tabs().find(of_app).map(|t| t.id)
         };
         let Some(tid) = matching_tab else {
             return;

@@ -17,6 +17,8 @@ const MAX_PERSISTED_PINNED_ID_BYTES: usize = 128;
 pub struct PersistedBrowserTab {
     pub id: u64,
     pub project_id: Option<String>,
+    #[serde(default)]
+    pub chat_id: Option<String>,
     pub url: Option<String>,
     pub title: Option<String>,
     pub position: usize,
@@ -36,7 +38,8 @@ pub(super) fn migrate(connection: &Connection) -> AppResult<()> {
            title TEXT,
            position INTEGER NOT NULL DEFAULT 0 CHECK (position >= 0),
            is_active INTEGER NOT NULL DEFAULT 0 CHECK (is_active IN (0, 1)),
-           pinned_app_id TEXT
+           pinned_app_id TEXT,
+           chat_id TEXT
          ) STRICT;
          CREATE INDEX IF NOT EXISTS idx_browser_tabs_project_pos
            ON browser_tabs(project_id, position, id);",
@@ -50,10 +53,15 @@ pub(super) fn migrate(connection: &Connection) -> AppResult<()> {
             )
             .db()?;
     }
-    if !has_column(connection, "browser_tabs", "pinned_app_id")? {
-        connection
-            .execute("ALTER TABLE browser_tabs ADD COLUMN pinned_app_id TEXT", [])
-            .db()?;
+    for column in ["pinned_app_id", "chat_id"] {
+        if !has_column(connection, "browser_tabs", column)? {
+            connection
+                .execute(
+                    &format!("ALTER TABLE browser_tabs ADD COLUMN {column} TEXT"),
+                    [],
+                )
+                .db()?;
+        }
     }
     Ok(())
 }
@@ -63,7 +71,7 @@ impl SettingsStore {
         let connection = self.lock();
         let mut stmt = connection
             .prepare(
-                "SELECT id, project_id, url, title, position, is_active, pinned_app_id
+                "SELECT id, project_id, url, title, position, is_active, pinned_app_id, chat_id
                  FROM browser_tabs
                  ORDER BY project_id ASC, position ASC, id ASC
                  LIMIT ?1",
@@ -81,6 +89,7 @@ impl SettingsStore {
                 Ok(PersistedBrowserTab {
                     id: u64::try_from(id_raw).unwrap_or(1).max(1),
                     project_id: (!project_raw.is_empty()).then_some(project_raw),
+                    chat_id: row.get(7)?,
                     url: url.map(|u| clip_utf8(&u, MAX_PERSISTED_URL_BYTES).to_owned()),
                     title: title.map(|t| clip_utf8(&t, MAX_PERSISTED_TITLE_BYTES).to_owned()),
                     position: usize::try_from(pos_raw).unwrap_or(0),
@@ -137,21 +146,23 @@ impl SettingsStore {
         connection
             .execute(
                 "INSERT INTO browser_tabs
-                 (id, project_id, url, title, position, is_active, pinned_app_id)
-                 VALUES (?1, ?2, ?3, ?4, ?5, 0, ?6)
+                 (id, project_id, url, title, position, is_active, pinned_app_id, chat_id)
+                 VALUES (?1, ?2, ?3, ?4, ?5, 0, ?6, ?7)
                  ON CONFLICT(id) DO UPDATE SET
                    project_id = excluded.project_id,
                    url = excluded.url,
                    title = excluded.title,
                    position = excluded.position,
-                   pinned_app_id = excluded.pinned_app_id",
+                   pinned_app_id = excluded.pinned_app_id,
+                   chat_id = excluded.chat_id",
                 params![
                     id,
                     project_id,
                     url.as_deref(),
                     title.as_deref(),
                     position,
-                    pinned_app_id.as_deref()
+                    pinned_app_id.as_deref(),
+                    tab.chat_id
                 ],
             )
             .db()?;
@@ -166,24 +177,25 @@ impl SettingsStore {
         Ok(())
     }
 
-    /// Marks `active_tab_id` (or none) as active for `project_id` in one transaction (`L6`/`Y4`).
     pub fn set_active_browser_tab(
         &self,
         project_id: Option<&str>,
+        chat_id: Option<&str>,
         active_tab_id: Option<u64>,
     ) -> AppResult<()> {
         let mut connection = self.lock();
         let pid = project_id.unwrap_or("");
         let tx = connection.transaction().db()?;
         tx.execute(
-            "UPDATE browser_tabs SET is_active = 0 WHERE project_id = ?1 AND is_active != 0",
-            params![pid],
+            "UPDATE browser_tabs SET is_active = 0
+             WHERE is_active != 0 AND chat_id IS ?2 AND (?2 IS NOT NULL OR project_id = ?1)",
+            params![pid, chat_id],
         )
         .db()?;
         if let Some(id) = active_tab_id {
             tx.execute(
-                "UPDATE browser_tabs SET is_active = 1 WHERE id = ?1 AND project_id = ?2",
-                params![id as i64, pid],
+                "UPDATE browser_tabs SET is_active = 1 WHERE id = ?1",
+                params![id as i64],
             )
             .db()?;
         }

@@ -34,6 +34,7 @@ pub(super) fn build_persisted_row(tabs: &[BrowserTabMeta], id: u64) -> Option<Pe
     Some(PersistedBrowserTab {
         id: target.id,
         project_id: target.project_id.clone(),
+        chat_id: target.chat_id.clone(),
         url: target.url.as_deref().map(|u| clean_url(u, MAX_URL_BYTES)),
         title: target.title.clone(),
         position,
@@ -53,6 +54,7 @@ pub(super) fn hydrate_persisted_browser_tabs(
             BrowserTabMeta {
                 id: row.id,
                 project_id: row.project_id,
+                chat_id: row.chat_id,
                 url: row.url,
                 title: row.title,
                 pinned_app_id: row.pinned_app_id,
@@ -65,11 +67,12 @@ pub(super) fn hydrate_persisted_browser_tabs(
     (tabs, max_id.saturating_add(1).max(1))
 }
 
+pub(super) type TabOwner = (Option<String>, Option<String>);
+
 pub(super) enum PersistOp {
     UpsertBatch(Vec<PersistedBrowserTab>),
-    Delete(u64),
     DeleteBatch(Vec<u64>),
-    SetActive(Option<String>, Option<u64>),
+    SetActive(TabOwner, Option<u64>),
     PruneMissing(Vec<String>),
     Flush(mpsc::SyncSender<bool>),
 }
@@ -80,7 +83,7 @@ fn evict_one_non_delete_if_full(pending_ops: &mut VecDeque<PersistOp>) -> bool {
     }
     if let Some(pos) = pending_ops
         .iter()
-        .position(|op| !matches!(op, PersistOp::Delete(_) | PersistOp::DeleteBatch(_)))
+        .position(|op| !matches!(op, PersistOp::DeleteBatch(_)))
     {
         pending_ops.remove(pos);
         true
@@ -90,11 +93,9 @@ fn evict_one_non_delete_if_full(pending_ops: &mut VecDeque<PersistOp>) -> bool {
 }
 
 fn push_coalesced_delete(pending_ops: &mut VecDeque<PersistOp>, id: u64) {
-    let already = pending_ops.iter().any(|p| match p {
-        PersistOp::Delete(d) => *d == id,
-        PersistOp::DeleteBatch(ids) => ids.contains(&id),
-        _ => false,
-    });
+    let already = pending_ops
+        .iter()
+        .any(|p| matches!(p, PersistOp::DeleteBatch(ids) if ids.contains(&id)));
     if already {
         return;
     }
@@ -107,12 +108,7 @@ fn push_coalesced_delete(pending_ops: &mut VecDeque<PersistOp>, id: u64) {
         ids.push(id);
         return;
     }
-    if !evict_one_non_delete_if_full(pending_ops)
-        && let Some(PersistOp::Delete(first)) = pending_ops.pop_front()
-    {
-        pending_ops.push_back(PersistOp::DeleteBatch(vec![first, id]));
-        return;
-    }
+    evict_one_non_delete_if_full(pending_ops);
     pending_ops.push_back(PersistOp::DeleteBatch(vec![id]));
 }
 
@@ -125,20 +121,16 @@ pub(super) fn coalesce_overflow_tab_op(
 ) {
     match op {
         PersistOp::UpsertBatch(rows) => dirty_ids.extend(rows.into_iter().map(|r| r.id)),
-        PersistOp::Delete(id) => {
-            dirty_ids.remove(&id);
-            push_coalesced_delete(pending_ops, id);
-        }
         PersistOp::DeleteBatch(ids) => {
             for id in ids {
                 dirty_ids.remove(&id);
                 push_coalesced_delete(pending_ops, id);
             }
         }
-        PersistOp::SetActive(pid, tid) => {
-            pending_ops.retain(|p| !matches!(p, PersistOp::SetActive(p0, _) if p0 == &pid));
+        PersistOp::SetActive(owner, tid) => {
+            pending_ops.retain(|p| !matches!(p, PersistOp::SetActive(o, _) if *o == owner));
             if evict_one_non_delete_if_full(pending_ops) {
-                pending_ops.push_back(PersistOp::SetActive(pid, tid));
+                pending_ops.push_back(PersistOp::SetActive(owner, tid));
             }
         }
         PersistOp::PruneMissing(valid) => {
@@ -158,16 +150,15 @@ pub(super) fn apply_persist_op_sync(rt: &BackendRuntime, op: PersistOp) {
                 let _ = rt.settings().upsert_browser_tab(&r);
             }
         }
-        PersistOp::Delete(id) => {
-            let _ = rt.settings().delete_browser_tab(id);
-        }
         PersistOp::DeleteBatch(ids) => {
             for id in ids {
                 let _ = rt.settings().delete_browser_tab(id);
             }
         }
-        PersistOp::SetActive(pid, tid) => {
-            let _ = rt.settings().set_active_browser_tab(pid.as_deref(), tid);
+        PersistOp::SetActive((pid, chat), tid) => {
+            let _ = rt
+                .settings()
+                .set_active_browser_tab(pid.as_deref(), chat.as_deref(), tid);
         }
         PersistOp::PruneMissing(v) => {
             let _ = rt.settings().prune_browser_tabs_for_missing_projects(&v);
@@ -198,16 +189,17 @@ impl BrowserTabWriter {
                                 }
                             }
                         }
-                        PersistOp::Delete(id) => {
-                            let _ = rt.settings().delete_browser_tab(id);
-                        }
                         PersistOp::DeleteBatch(ids) => {
                             for id in ids {
                                 let _ = rt.settings().delete_browser_tab(id);
                             }
                         }
-                        PersistOp::SetActive(pid, tid) => {
-                            let _ = rt.settings().set_active_browser_tab(pid.as_deref(), tid);
+                        PersistOp::SetActive((pid, chat), tid) => {
+                            let _ = rt.settings().set_active_browser_tab(
+                                pid.as_deref(),
+                                chat.as_deref(),
+                                tid,
+                            );
                         }
                         PersistOp::PruneMissing(v) => {
                             let _ = rt.settings().prune_browser_tabs_for_missing_projects(&v);

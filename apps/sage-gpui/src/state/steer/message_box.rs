@@ -21,6 +21,7 @@ impl WorkbenchState {
         }
         let attachments = self.as_attachments(&queued.images);
         self.remove_queued_prompt(chat_id, queue_id, cx);
+        self.keep_place_while_edited(chat_id, queue_id);
         if queued.plan_mode {
             self.set_plan_mode(chat_id, true);
         }
@@ -32,6 +33,15 @@ impl WorkbenchState {
         self.put_in_message_box(chat_id, message);
         self.request_composer_focus();
         self.save_unsent_work_soon(cx);
+    }
+
+    fn keep_place_while_edited(&mut self, chat_id: &str, queue_id: u64) {
+        let mut places = std::mem::take(&mut self.async_refresh.unsent.edited_places);
+        places.retain(|chat, _| self.holds_unsent_content(chat));
+        let place = places.entry(chat_id.to_owned()).or_insert(queue_id);
+        *place = queue_id.min(*place);
+        self.async_refresh.unsent.edited_places = places;
+        self.save_queued_again(chat_id, queue_id);
     }
 
     pub(in crate::state) fn put_in_message_box(

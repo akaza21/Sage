@@ -264,13 +264,16 @@ impl ChromiumSession {
                 .ok_or_else(|| CdpError::Timeout("Browser capture timed out".into()))
         };
         self.drain_and_process_events();
+        self.audio.pending_screencast = None;
         if let Err(err) = self.read_nav_state_timeout(rem()?)
             && err.is_transport()
         {
             return Err(err);
         }
         let (vw, vh) = (self.viewport_width, self.viewport_height);
-        let lm = self.layout_metrics_timeout(rem()?).ok();
+        let lm = self
+            .layout_metrics_timeout(rem()?.min(super::cdp_pipe::PAGE_ANSWER_TIMEOUT))
+            .ok();
         let cap_scale = self.physical_viewport().clip_scale();
         let params = lm.map_or_else(
             || json!({ "format": "jpeg", "quality": 90 }),
@@ -281,13 +284,18 @@ impl ChromiumSession {
         let shot = self
             .bus
             .send_command_timeout(sid, "Page.captureScreenshot", params, rem()?)?;
-        let scroll = lm.map(|m| (m.page_x, m.page_y));
-        if let Some(s) = scroll {
-            self.audio.last_scroll = s;
+        if let Some(m) = lm {
+            self.audio.last_scroll = (m.page_x, m.page_y);
         }
-        // W54-P3-2: drain pre-capture screencast frames so none paint out of order after capture.
+        let scroll = Some(self.audio.last_scroll);
         self.drain_and_process_events();
-        self.audio.pending_screencast = None;
+        if self.zoom > 1.0
+            && let Some(msg) = self.audio.pending_screencast.take()
+            && self.settle_echo.is_some()
+            && !self.is_settle_echo(&msg)
+        {
+            self.audio.pending_screencast = Some(msg);
+        }
         let b64 = shot["data"].as_str().ok_or_else(|| {
             CdpError::Command("CDP screenshot response missing image data".into())
         })?;
@@ -317,6 +325,7 @@ impl ChromiumSession {
             .settle_capture_at
             .take()
             .is_some_and(|t| t.elapsed() < Duration::from_millis(500))
+            && self.zoom > 1.0
         {
             self.settle_echo = Some(None);
         }
@@ -372,6 +381,9 @@ impl ChromiumSession {
             v.map(f64::to_bits).hash(&mut h);
         }
         let hash = h.finish();
+        if echo.is_none() {
+            self.input_frame_due = Some(Instant::now());
+        }
         let repeat = echo.is_none_or(|first| first == hash);
         self.settle_echo = repeat.then_some(Some(hash));
         repeat
@@ -387,7 +399,7 @@ impl ChromiumSession {
             );
             if self.sandbox.is_none() {
                 let ua = host.client_identity().ua_override_for(self.mobile).clone();
-                let _ = self.send_cdp("Emulation.setUserAgentOverride", ua);
+                self.send_cdp_async("Emulation.setUserAgentOverride", ua)?;
             }
         }
         let metrics = json!({
@@ -396,10 +408,9 @@ impl ChromiumSession {
             "positionX": 0, "positionY": 0,
             "deviceScaleFactor": self.device_scale, "mobile": self.mobile,
         });
-        self.send_cdp("Emulation.setDeviceMetricsOverride", metrics)?;
+        self.send_cdp_async("Emulation.setDeviceMetricsOverride", metrics)?;
         let touch = json!({ "enabled": self.mobile });
-        let _ = self.send_cdp("Emulation.setTouchEmulationEnabled", touch);
-        Ok(())
+        self.send_cdp_async("Emulation.setTouchEmulationEnabled", touch)
     }
 
     pub(super) fn restart_screencast_if_active(&mut self) {
@@ -410,6 +421,11 @@ impl ChromiumSession {
                 .bus
                 .send_command_async(sid, "Page.stopScreencast", json!({}));
         }
+    }
+
+    pub(super) fn send_cdp_async(&self, method: &str, params: Value) -> Result<(), CdpError> {
+        self.bus
+            .send_command_async(Some(&self.session_id), method, params)
     }
 
     pub(super) fn send_cdp(&mut self, method: &str, params: Value) -> Result<Value, CdpError> {
