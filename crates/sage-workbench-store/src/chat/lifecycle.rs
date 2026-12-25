@@ -29,13 +29,7 @@ impl ChatRenameStore for Database {
         let title = canonical_chat_title(&request.title)?;
         let mut connection = self.write_connection()?;
         let transaction = connection.transaction().db()?;
-        let active_project_id = transaction.one(
-            "SELECT active_project_id FROM app_state WHERE singleton=1",
-            [],
-            |row| row.get::<_, Option<String>>(0),
-        )?;
-        let source_is_active = active_project_id.as_deref() == Some(request.project_id.as_str());
-        if source_is_active {
+        if crate::project_registry::is_active_project(&transaction, &request.project_id)? {
             if request.current_layout.project_id != request.project_id {
                 return Err(AppError::InvalidRequest(
                     "Chat rename layout does not belong to the requested Project".into(),

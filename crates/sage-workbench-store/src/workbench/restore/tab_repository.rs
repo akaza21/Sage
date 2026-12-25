@@ -21,10 +21,8 @@ pub(crate) fn validate_layout_tab_repository(
             validate_resource_for_project(
                 connection,
                 project_id,
-                &ResourceRef {
-                    root_id: repository.root_id.clone(),
-                    relative_path: repository.relative_path.clone(),
-                },
+                &repository.root_id,
+                &repository.relative_path,
             )?;
         }
     }

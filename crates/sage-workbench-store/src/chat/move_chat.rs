@@ -6,7 +6,14 @@ use sage_core::{
 use sage_db::error::SqliteResultExt;
 use sage_db::query::Query;
 
-use crate::{chat_rows::validate_chat_identifier, workbench::persistence::persist_layout_in};
+use crate::{
+    chat_rows::{
+        chat_is_attached, first_chat_tab, next_tab_position, show_chat_tab,
+        validate_chat_identifier,
+    },
+    project_registry::{is_active_project, project_exists},
+    workbench::persistence::persist_layout_in,
+};
 use sage_db::database::Database;
 use sage_domain::chat::MoveChatRequest;
 
@@ -67,27 +74,20 @@ fn move_one_chat_in(
     transaction: &rusqlite::Transaction<'_>,
     request: &MoveChatRequest,
 ) -> AppResult<()> {
-    crate::side_chat_storage::refuse_parent_removal(
-        transaction,
-        &request.project_id,
-        &request.chat_id,
-    )?;
-    let has_lineage: bool = transaction.one(
-        "SELECT EXISTS(
+    let (source, target) = (&request.project_id, &request.target_project_id);
+    let chat = &request.chat_id;
+    crate::side_chat_storage::refuse_parent_removal(transaction, source, chat)?;
+    for (kept_by, refusal) in [
+        (
+            "SELECT EXISTS(
                 SELECT 1 FROM chat_lineage
                 WHERE (child_project_id=?1 AND child_chat_id=?2)
                    OR (parent_project_id=?1 AND parent_chat_id=?2)
-            )",
-        params![request.project_id, request.chat_id],
-        |row| row.get(0),
-    )?;
-    if has_lineage {
-        return Err(AppError::InvalidRequest(
-            "This chat was forked, so it can't be moved to another project yet.".into(),
-        ));
-    }
-    let has_delegated: bool = transaction.one(
-        "SELECT EXISTS(
+             )",
+            "This chat was forked, so it can't be moved to another project yet.",
+        ),
+        (
+            "SELECT EXISTS(
                 SELECT 1 FROM delegated_subthreads
                 WHERE project_id=?1 AND (child_chat_id=?2 OR parent_chat_id=?2 OR root_chat_id=?2)
              ) OR EXISTS(
@@ -100,82 +100,57 @@ fn move_one_chat_in(
                 SELECT 1 FROM delegation_root_counters
                 WHERE project_id=?1 AND root_chat_id=?2
              )",
-        params![request.project_id, request.chat_id],
-        |row| row.get(0),
-    )?;
-    if has_delegated {
-        return Err(AppError::InvalidRequest(
-            "Chats with delegated subthreads cannot move across projects".into(),
-        ));
+            "Chats with delegated subthreads cannot move across projects",
+        ),
+    ] {
+        if transaction.one(kept_by, [source, chat], |row| row.get(0))? {
+            return Err(AppError::InvalidRequest(refusal.into()));
+        }
     }
-    let active: Option<String> = transaction.one(
-        "SELECT active_project_id FROM app_state WHERE singleton=1",
-        [],
-        |row| row.get(0),
-    )?;
-    let source_is_active = active.as_deref() == Some(request.project_id.as_str());
+    let source_is_active = is_active_project(transaction, source)?;
     if source_is_active {
-        if request.current_layout.project_id != request.project_id {
+        if request.current_layout.project_id != *source {
             return Err(AppError::InvalidRequest(
                 "Chat layout does not belong to the source Project".into(),
             ));
         }
         persist_layout_in(transaction, &request.current_layout)?;
     }
-    let attached: i64 = transaction.one(
-        "SELECT COUNT(*) FROM chat_tabs WHERE project_id=?1 AND chat_id=?2",
-        params![request.project_id, request.chat_id],
-        |row| row.get(0),
-    )?;
-    if attached != 1 {
+    if !chat_is_attached(transaction, source, chat)? {
         return Err(AppError::InvalidRequest(
             "Chat is not attached to the active Project".into(),
         ));
     }
-    let target_exists: bool = transaction.one(
-        "SELECT EXISTS(SELECT 1 FROM projects WHERE id=?1)",
-        [&request.target_project_id],
-        |row| row.get(0),
-    )?;
-    if !target_exists {
+    if !project_exists(transaction, target)? {
         return Err(AppError::InvalidRequest("unknown target Project".into()));
     }
     let sessions: i64 = transaction.one(
         "SELECT COUNT(*) FROM agent_sessions WHERE project_id=?1 AND chat_id=?2",
-        params![request.project_id, request.chat_id],
+        [source, chat],
         |row| row.get(0),
     )?;
-    let source_is_private = crate::private_chat::is_internal(transaction, &request.project_id)?;
-    let welcome = sage_acp_store::legacy_welcome_turn_id(transaction, &request.chat_id).db()?;
-    let move_private_sessions = sessions > 0 && source_is_private && welcome.is_none();
+    let welcome = sage_acp_store::legacy_welcome_turn_id(transaction, chat).db()?;
+    let move_private_sessions =
+        sessions > 0 && welcome.is_none() && crate::private_chat::is_internal(transaction, source)?;
     if sessions > 0 && !move_private_sessions && (sessions != 1 || welcome.is_none()) {
         return Err(AppError::InvalidRequest(
             "This thread has already run in this project, so it can't be moved yet.".into(),
         ));
     }
-    let target_chats: i64 = transaction
+    let target_is_full = transaction
         .maybe(
-            "SELECT chat_count FROM acp_project_usage WHERE project_id=?1",
-            [&request.target_project_id],
+            "SELECT chat_count>=?2 FROM acp_project_usage WHERE project_id=?1",
+            params![target, MAX_CHATS_PER_PROJECT],
             |row| row.get(0),
         )?
-        .unwrap_or(0);
-    if target_chats >= MAX_CHATS_PER_PROJECT {
+        .unwrap_or(false);
+    if target_is_full {
         return Err(AppError::ResourceLimit(format!(
             "Target Project has reached its {MAX_CHATS_PER_PROJECT}-Chat limit"
         )));
     }
     let now = now_millis();
-    let ordinal: i64 = transaction.one(
-        "SELECT COALESCE(MAX(ordinal),-1)+1 FROM chats WHERE project_id=?1",
-        [&request.target_project_id],
-        |row| row.get(0),
-    )?;
-    let position: i64 = transaction.one(
-        "SELECT COALESCE(MAX(position),-1)+1 FROM workbench_tabs WHERE project_id=?1",
-        [&request.target_project_id],
-        |row| row.get(0),
-    )?;
+    let position = next_tab_position(transaction, target)?;
     transaction.script("PRAGMA defer_foreign_keys = ON")?;
     if let Some(turn) = welcome {
         legacy_welcome::move_in(transaction, request, &turn)?;
@@ -183,89 +158,45 @@ fn move_one_chat_in(
         session_move::move_in(transaction, request)?;
     }
     transaction.run(
-        "UPDATE chats SET project_id=?2, ordinal=?3, updated_at=?4 WHERE project_id=?1 AND id=?5",
-        params![
-            request.project_id,
-            request.target_project_id,
-            ordinal,
-            now,
-            request.chat_id
-        ],
+        "UPDATE chats SET project_id=?2, updated_at=?4,
+           ordinal=(SELECT COALESCE(MAX(ordinal),-1)+1 FROM chats WHERE project_id=?2)
+         WHERE project_id=?1 AND id=?3",
+        params![source, target, chat, now],
     )?;
     transaction.run(
-        "UPDATE workbench_tabs SET project_id=?2, position=?3, updated_at=?4
-             WHERE project_id=?1 AND id=?5",
-        params![
-            request.project_id,
-            request.target_project_id,
-            position,
-            now,
-            request.chat_id
-        ],
+        "UPDATE workbench_tabs SET project_id=?2, position=?4, updated_at=?5
+         WHERE project_id=?1 AND id=?3",
+        params![source, target, chat, position, now],
     )?;
-    transaction.run(
+    for owned in [
         "UPDATE chat_tabs SET project_id=?2 WHERE project_id=?1 AND chat_id=?3",
-        params![
-            request.project_id,
-            request.target_project_id,
-            request.chat_id
-        ],
-    )?;
-    transaction.run(
         "UPDATE chat_image_artifacts SET project_id=?2
-            WHERE project_id=?1 AND chat_id=?3
-            AND session_id IS NULL",
-        params![
-            request.project_id,
-            request.target_project_id,
-            request.chat_id
-        ],
-    )?;
-    transaction.run(
+         WHERE project_id=?1 AND chat_id=?3 AND session_id IS NULL",
         "UPDATE chat_queued_prompts SET project_id=?2 WHERE project_id=?1 AND chat_id=?3",
-        params![
-            request.project_id,
-            request.target_project_id,
-            request.chat_id
-        ],
-    )?;
+    ] {
+        transaction.run(owned, [source, target, chat])?;
+    }
     transaction.run(
         "UPDATE acp_project_usage SET chat_count = chat_count - 1, revision = revision + 1
-             WHERE project_id=?1 AND chat_count > 0",
-        [&request.project_id],
+         WHERE project_id=?1 AND chat_count > 0",
+        [source],
     )?;
-    let target_usage: Option<i64> = transaction.maybe(
-        "SELECT chat_count FROM acp_project_usage WHERE project_id=?1",
-        [&request.target_project_id],
-        |row| row.get(0),
+    transaction.run(
+        "UPDATE acp_project_usage SET chat_count = chat_count + 1, revision = revision + 1
+         WHERE project_id=?1",
+        [target],
     )?;
-    if target_usage.is_some() {
-        transaction.run(
-            "UPDATE acp_project_usage SET chat_count = chat_count + 1, revision = revision + 1
-                 WHERE project_id=?1",
-            [&request.target_project_id],
-        )?;
-    }
-    let source_next: Option<String> = transaction.maybe(
-        "SELECT id FROM workbench_tabs
-                 WHERE project_id=?1 AND kind='chat'
-                 ORDER BY position, id LIMIT 1",
-        [&request.project_id],
-        |row| row.get(0),
-    )?;
+    let source_next = first_chat_tab(transaction, source)?;
     transaction.run(
         "UPDATE project_layouts SET active_tab_id=?2, updated_at=?3
-             WHERE project_id=?1 AND active_tab_id=?4",
-        params![request.project_id, source_next, now, request.chat_id],
+         WHERE project_id=?1 AND active_tab_id=?4",
+        params![source, source_next, now, chat],
     )?;
-    transaction.run(
-        "UPDATE project_layouts SET active_tab_id=?2, updated_at=?3 WHERE project_id=?1",
-        params![request.target_project_id, request.chat_id, now],
-    )?;
+    show_chat_tab(transaction, target, chat, now)?;
     if source_is_active {
         transaction.run(
             "UPDATE app_state SET active_project_id=?1, updated_at=?2 WHERE singleton=1",
-            params![request.target_project_id, now],
+            params![target, now],
         )?;
     }
     Ok(())

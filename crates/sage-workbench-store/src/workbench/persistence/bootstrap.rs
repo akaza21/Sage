@@ -57,18 +57,6 @@ pub(super) fn empty_snapshot(projects: Vec<ProjectListItem>) -> BootstrapSnapsho
     }
 }
 
-pub(super) fn active_project_in(
-    transaction: &rusqlite::Transaction<'_>,
-) -> AppResult<Option<String>> {
-    Ok(transaction
-        .maybe(
-            "SELECT active_project_id FROM app_state WHERE singleton = 1",
-            [],
-            |row| row.get(0),
-        )?
-        .flatten())
-}
-
 pub(super) type OpenSession = (String, String, Option<String>);
 
 pub(super) fn load_session(

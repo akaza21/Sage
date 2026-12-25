@@ -25,8 +25,7 @@ pub use persisted_limits::{
     MAX_DIRTY_BUFFERS, MAX_RESTORED_TABS, MAX_TOTAL_DIRTY_BYTES, MAX_TOTAL_DIRTY_METADATA_BYTES,
 };
 pub use project_seed::{
-    active_project_in, insert_chat_records, insert_project_row, insert_root, seed_chat_in,
-    seed_empty_project,
+    insert_chat_records, insert_project_row, insert_root, seed_chat_in, seed_empty_project,
 };
 pub use projection::browser_operation::BrowserOperationProjection;
 pub use projection::item_roles::{ItemOrigin, TextRole};

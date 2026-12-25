@@ -28,14 +28,7 @@ pub(crate) const CHAT_LAST_BINDING_ID: &str = "(SELECT s.binding_id FROM agent_s
      ORDER BY s.ordinal DESC, s.id DESC LIMIT 1)";
 
 pub fn chat_tab_exists(database: &Database, project_id: &str, chat_id: &str) -> AppResult<bool> {
-    Ok(database
-        .connection()
-        .maybe(
-            "SELECT 1 FROM chat_tabs WHERE project_id=?1 AND chat_id=?2 LIMIT 1",
-            [project_id, chat_id],
-            |row| row.get::<_, i64>(0),
-        )?
-        .is_some())
+    crate::chat_rows::chat_is_attached(&database.connection(), project_id, chat_id)
 }
 
 pub fn chat_is_live_in_active_project(

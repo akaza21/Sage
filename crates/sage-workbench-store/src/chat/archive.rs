@@ -6,7 +6,11 @@ use sage_db::error::SqliteResultExt;
 use sage_db::query::Query;
 
 use crate::{
-    chat_rows::{attach_chat_tab_in, validate_chat_identifier},
+    chat_rows::{
+        attach_chat_tab_in, chat_is_attached, chat_title, first_chat_tab, next_tab_position,
+        require_stored_tab_room, require_tab_room, show_chat_tab, validate_chat_identifier,
+    },
+    project_registry::is_active_project,
     side_chat_storage::link_side_thread_in,
     workbench::persistence::persist_layout_in,
     workbench::restore::validate_tab_projection,
@@ -58,7 +62,7 @@ impl ChatArchiveStore for Database {
         for chat in &chats {
             refuse_busy_chat(&transaction, project, &chat.chat_id)?;
         }
-        if source_is_active(&transaction, project)? {
+        if is_active_project(&transaction, project)? {
             validate_request(request)?;
             let attached = require_exact_attached_chats(&transaction, &request.current_layout)?;
             if !chats.iter().all(|chat| attached.contains(&chat.chat_id)) {
@@ -96,7 +100,7 @@ impl ChatArchiveStore for Database {
         validate_chat_identifier("Project ID", project)?;
         let mut connection = self.write_connection()?;
         let transaction = connection.transaction().db()?;
-        if source_is_active(&transaction, project)? {
+        if is_active_project(&transaction, project)? {
             validate_request(request)?;
             let attached = require_exact_attached_chats(&transaction, &request.current_layout)?;
             let mut next_layout = request.current_layout.clone();
@@ -181,12 +185,8 @@ fn restore_tab(
     layout: &mut ProjectLayoutRequest,
     chat: &str,
 ) -> AppResult<()> {
-    if layout.tabs.len() >= MAX_RESTORED_TABS {
-        return Err(AppError::ResourceLimit(format!(
-            "project layout has reached its {MAX_RESTORED_TABS}-tab limit"
-        )));
-    }
-    let title = chat_title_on_project(
+    require_tab_room(layout.tabs.len())?;
+    let title = chat_title(
         transaction,
         &layout.project_id,
         chat,
@@ -205,16 +205,8 @@ fn restore_tab(
         kind: "chat".into(),
         title,
         position,
-        pinned: false,
-        dirty: false,
         status: Some("idle".into()),
-        updated_at: None,
-        finished_at: None,
-        resource: None,
-        repository: None,
-        diff_ref: None,
-        browser_url: None,
-        owner_chat_id: None,
+        ..WorkbenchTab::default()
     });
     layout.active_tab_id = Some(chat.to_owned());
     Ok(())
@@ -231,67 +223,25 @@ fn validate_request(request: &ChatLifecycleRequest) -> AppResult<()> {
     validate_tab_projection(&request.current_layout.tabs)
 }
 
-fn source_is_active(transaction: &rusqlite::Transaction<'_>, project_id: &str) -> AppResult<bool> {
-    let active = transaction.one(
-        "SELECT active_project_id FROM app_state WHERE singleton=1",
-        [],
-        |row| row.get::<_, Option<String>>(0),
-    )?;
-    Ok(active.as_deref() == Some(project_id))
-}
-
-fn chat_title_on_project(
-    transaction: &rusqlite::Transaction<'_>,
-    project_id: &str,
-    chat_id: &str,
-    missing: &'static str,
-) -> AppResult<String> {
-    transaction
-        .maybe(
-            "SELECT title FROM chats WHERE project_id=?1 AND id=?2",
-            params![project_id, chat_id],
-            |row| row.get::<_, String>(0),
-        )?
-        .ok_or_else(|| AppError::InvalidRequest(missing.into()))
-}
-
 fn restore_foreign_chat(
     transaction: &rusqlite::Transaction<'_>,
     project_id: &str,
     chat_id: &str,
 ) -> AppResult<()> {
-    let attached: i64 = transaction.one(
-        "SELECT COUNT(*) FROM chat_tabs WHERE project_id=?1 AND chat_id=?2",
-        params![project_id, chat_id],
-        |row| row.get(0),
-    )?;
-    if attached != 0 {
+    if chat_is_attached(transaction, project_id, chat_id)? {
         return Err(AppError::InvalidRequest(
             "Chat is already attached to that Project".into(),
         ));
     }
-    let tab_count: i64 = transaction.one(
-        "SELECT COUNT(*) FROM workbench_tabs WHERE project_id=?1",
-        [project_id],
-        |row| row.get(0),
-    )?;
-    if tab_count >= MAX_RESTORED_TABS as i64 {
-        return Err(AppError::ResourceLimit(format!(
-            "project layout has reached its {MAX_RESTORED_TABS}-tab limit"
-        )));
-    }
-    let title = chat_title_on_project(
+    require_stored_tab_room(transaction, project_id)?;
+    let title = chat_title(
         transaction,
         project_id,
         chat_id,
         "Chat does not belong to that Project",
     )?;
     let now = sage_core::time::now_millis();
-    let position: i64 = transaction.one(
-        "SELECT COALESCE(MAX(position),-1)+1 FROM workbench_tabs WHERE project_id=?1",
-        [project_id],
-        |row| row.get(0),
-    )?;
+    let position = next_tab_position(transaction, project_id)?;
     transaction.run(
         "INSERT INTO workbench_tabs
          (id, project_id, kind, title, position, pinned, dirty, status,
@@ -300,10 +250,7 @@ fn restore_foreign_chat(
         params![chat_id, project_id, title, position, now],
     )?;
     attach_chat_tab_in(transaction, project_id, chat_id, now)?;
-    transaction.run(
-        "UPDATE project_layouts SET active_tab_id=?2, updated_at=?3 WHERE project_id=?1",
-        params![project_id, chat_id, now],
-    )?;
+    show_chat_tab(transaction, project_id, chat_id, now)?;
     Ok(())
 }
 
@@ -343,13 +290,7 @@ fn archive_foreign_chat(
                 AND json_extract(metadata_json,'$.ownerChatId')=?3))",
         params![project_id, tab_id, chat_id],
     )?;
-    let source_next: Option<String> = transaction.maybe(
-        "SELECT id FROM workbench_tabs
-             WHERE project_id=?1 AND kind='chat'
-             ORDER BY position, id LIMIT 1",
-        [project_id],
-        |row| row.get(0),
-    )?;
+    let source_next = first_chat_tab(transaction, project_id)?;
     transaction.run(
         "UPDATE project_layouts SET active_tab_id=?2, updated_at=?3
          WHERE project_id=?1 AND (active_tab_id=?4 OR (active_tab_id IS NOT NULL

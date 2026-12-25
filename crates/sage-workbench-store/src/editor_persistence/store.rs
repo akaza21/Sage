@@ -134,7 +134,12 @@ impl EditorBufferStore for Database {
         drop(connection);
         for buffer in &buffers {
             let connection = self.connection();
-            validate_resource_for_project(&connection, project_id, &buffer.resource)?;
+            validate_resource_for_project(
+                &connection,
+                project_id,
+                &buffer.resource.root_id,
+                &buffer.resource.relative_path,
+            )?;
         }
         Ok(buffers)
     }
