@@ -3,8 +3,8 @@
 //! CLI update check) + unified grouped multi-row Linear cards (`Installed Agents`,
 //! `Needs Setup or Sign-In`, `Not Installed`, `Custom Agents`).
 
-use gpui::{AnyElement, Context, Div, IntoElement, ParentElement, Styled, div, px};
-use gpui_component::{ActiveTheme as _, Icon, IconName, StyledExt as _, h_flex, v_flex};
+use gpui::{AnyElement, Context, Div, IntoElement, ParentElement, Styled, px};
+use gpui_component::{ActiveTheme as _, Icon, IconName, h_flex, v_flex};
 use sage_domain::harness::HarnessDefinition;
 
 use super::SettingsView;
@@ -13,8 +13,11 @@ use super::harness_card::{harness_pill, render_harness_row};
 use super::harness_readiness::{
     default_selector_harnesses, summarize_harnesses, visible_harnesses_grouped,
 };
-use super::rows::{muted_text, page, row_title, rows_card, switch_row};
-use super::ui::{action_button, card_row, card_section, icon_action_button};
+use super::rows::{
+    buttons, muted_text, page, row_title, rows_card, rows_section, split_row, switch_row,
+    title_and_detail,
+};
+use super::ui::{action_button, card_row, icon_action_button};
 use crate::theme::SagePalette;
 
 pub(super) fn render_harnesses(
@@ -76,7 +79,7 @@ pub(super) fn render_harnesses(
             )
         });
         let heading = format!("{heading} ({})", items.len());
-        card_section(heading, Some(subtitle), rows_card(rows, palette), palette)
+        rows_section(heading, subtitle, rows, palette)
     }))
     .child(render_custom_acp_section(view, palette, &mono, cx))
     .into_any_element()
@@ -94,82 +97,49 @@ fn render_local_agents_card(
     let usable = default_selector_harnesses(harnesses, disabled);
     let update_check_on = view.harness_update_check;
 
-    let summary_row = h_flex()
-        .w_full()
-        .min_w_0()
-        .px(px(16.0))
-        .py(px(14.0))
-        .flex_wrap()
-        .items_center()
-        .justify_between()
-        .gap_x_4()
-        .gap_y_2()
-        .child(
-            h_flex()
-                .flex_1()
-                .min_w(px(200.0))
-                .items_center()
-                .gap(px(12.0))
-                .child(
-                    div()
-                        .size(px(30.0))
-                        .rounded(px(7.0))
-                        .bg(palette.row_selected)
-                        .border_1()
-                        .border_color(palette.hairline_strong)
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .flex_shrink_0()
-                        .child(
-                            Icon::new(IconName::Bot)
-                                .size(px(15.0))
-                                .text_color(palette.text_primary),
-                        ),
-                )
-                .child(
-                    v_flex()
-                        .flex_1()
-                        .min_w_0()
-                        .gap(px(2.0))
-                        .child(
-                            div()
-                                .text_size(px(13.5))
-                                .font_semibold()
-                                .text_color(palette.text_primary)
-                                .child("Local Agents"),
-                        )
-                        .child(muted_text(px(12.0), summary, palette)),
-                ),
-        )
-        .child(
-            h_flex()
-                .items_center()
-                .gap(px(8.0))
-                .flex_shrink_0()
-                .child(action_button(
-                    "open-setup-wizard",
-                    "Run setup wizard",
-                    IconName::Bot,
-                    false,
-                    palette,
-                    cx.listener(|this, _, _, cx| {
-                        this.state.update(cx, |s, cx| s.open_onboarding(cx));
-                    }),
-                ))
-                .child(icon_action_button(
-                    "rediscover-harnesses",
-                    IconName::RefreshCw,
-                    if view.rediscovering_harnesses {
-                        "Checking installed harnesses…"
-                    } else {
-                        "Recheck installed harnesses"
-                    },
-                    view.rediscovering_harnesses,
-                    palette,
-                    cx.listener(|this, _, _, cx| this.rediscover_harnesses(cx)),
-                )),
-        );
+    let wizard = action_button(
+        "open-setup-wizard",
+        "Run setup wizard",
+        IconName::Bot,
+        false,
+        palette,
+        cx.listener(|this, _, _, cx| {
+            this.state.update(cx, |s, cx| s.open_onboarding(cx));
+        }),
+    );
+    let recheck = icon_action_button(
+        "rediscover-harnesses",
+        IconName::RefreshCw,
+        if view.rediscovering_harnesses {
+            "Checking installed harnesses…"
+        } else {
+            "Recheck installed harnesses"
+        },
+        view.rediscovering_harnesses,
+        palette,
+        cx.listener(|this, _, _, cx| this.rediscover_harnesses(cx)),
+    );
+    let icon = Icon::new(IconName::Bot).size(px(15.0));
+    let icon = h_flex()
+        .size(px(30.0))
+        .rounded(px(7.0))
+        .bg(palette.row_selected)
+        .border_1()
+        .border_color(palette.hairline_strong)
+        .justify_center()
+        .flex_shrink_0()
+        .child(icon.text_color(palette.text_primary));
+    let title = h_flex()
+        .flex_1()
+        .min_w(px(200.0))
+        .gap(px(12.0))
+        .child(icon)
+        .child(title_and_detail(
+            "Local Agents",
+            muted_text(px(12.0), summary, palette),
+            palette,
+        ));
+    let summary_row = card_row().child(split_row(title, buttons([wizard, recheck])));
 
     let default_row = (!usable.is_empty()).then(|| {
         let pills = usable.iter().map(|harness| {

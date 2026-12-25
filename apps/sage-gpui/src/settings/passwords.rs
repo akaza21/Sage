@@ -189,7 +189,6 @@ fn render_vault_card(
     let mut rows = vec![
         card_row().gap(px(10.0)).child(
             h_flex()
-                .items_center()
                 .flex_wrap()
                 .gap(px(8.0))
                 .child(

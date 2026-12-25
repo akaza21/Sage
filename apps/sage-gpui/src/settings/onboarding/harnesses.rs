@@ -6,13 +6,13 @@ use gpui_component::scroll::ScrollableElement as _;
 use gpui_component::{ActiveTheme as _, IconName, h_flex, v_flex};
 use sage_domain::harness::{HarnessDefinition, HarnessUnavailableReason};
 
-use super::{OnboardingView, headline, title_and_buttons};
+use super::{OnboardingView, headline};
 use crate::settings::harness_readiness::{
     HarnessCardState, card_status_summary, classify_harness_readiness,
     is_harness_visible_in_settings,
 };
 use crate::settings::nav::SettingsSection;
-use crate::settings::rows::{muted_text, row_title, rows_card};
+use crate::settings::rows::{buttons, muted_text, row_title, rows_card, split_row};
 use crate::settings::ui::{action_button, status_badge, subtle_action_button, switch_control};
 use crate::theme::{SagePalette, harness_icon};
 use crate::ui::copy_and_toast;
@@ -61,10 +61,9 @@ impl OnboardingView {
             .id("onboard-harness-list")
             .max_h(px(340.0))
             .overflow_y_scrollbar();
-        let buttons = [custom, refresh].map(|button| button.into_any_element());
         v_flex()
             .gap(px(14.0))
-            .child(title_and_buttons(title, buttons))
+            .child(split_row(title, buttons([custom, refresh])))
             .child(list)
     }
 
@@ -137,13 +136,9 @@ impl OnboardingView {
                             .child(subtitle),
                     ),
             )
-            .child(
-                h_flex()
-                    .flex_wrap()
-                    .gap(px(6.0))
-                    .flex_shrink_0()
-                    .children(self.harness_buttons(harness, readiness, is_default, palette, cx)),
-            )
+            .child(buttons(
+                self.harness_buttons(harness, readiness, is_default, palette, cx),
+            ))
     }
 
     fn harness_buttons(

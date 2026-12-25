@@ -1,14 +1,14 @@
 //! Appearance section for `SettingsView`: Curated first-class Themes,
 //! Interface Font Size & Density, Reading Layout, Local Device identity, and thread details.
 
-use gpui::{Context, Div, ParentElement, Styled, div, px};
+use gpui::{Context, Div, IntoElement as _, ParentElement, Styled, px};
+use gpui_component::IconName;
 use gpui_component::input::Input;
-use gpui_component::{IconName, Sizable as _, h_flex};
 use sage_workbench_store::{ConversationWidth, SidebarEnrichment, UiAppearance, UiDensity};
 
 use super::SettingsView;
 use super::curated_themes::{active_curated_theme_id, render_curated_theme_grid};
-use super::rows::{choice_row, muted_text, page, rows_card, switch_row};
+use super::rows::{buttons, choice_row, input_well, muted_text, page, rows_section, switch_row};
 use super::ui::{action_button, card_row, card_section, linear_card, setting_row};
 use crate::theme::SagePalette;
 
@@ -57,27 +57,15 @@ pub(super) fn render_appearance(
     let saved_device = view.state.read(cx).local_device_name().trim().to_owned();
     let save_disabled = trimmed_device.is_empty() || trimmed_device == saved_device;
 
-    let view_cols = cx.entity().downgrade();
-    let view_entity = cx.entity().downgrade();
-    let theme_card = linear_card(palette).child(card_row().child(render_curated_theme_grid(
+    let themes = render_curated_theme_grid(
         "appearance-theme",
         active_curated_id,
         view.theme_grid_cols,
         palette,
-        move |next_cols, cx| {
-            let _ = view_cols.update(cx, |this, cx| {
-                if this.theme_grid_cols != next_cols {
-                    this.theme_grid_cols = next_cols;
-                    cx.notify();
-                }
-            });
-        },
-        move |curated, win, cx| {
-            let _ = view_entity.update(cx, |this, cx| {
-                this.apply_curated_theme(curated, win, cx);
-            });
-        },
-    )));
+        cx,
+        |this, columns| this.theme_grid_cols = columns,
+        SettingsView::apply_curated_theme,
+    );
 
     let appearance_switch = |id, title, detail, on, toggle: fn(&mut UiAppearance)| {
         let on_click = cx.listener(
@@ -145,50 +133,34 @@ pub(super) fn render_appearance(
         ));
     }
 
+    let name = Input::new(&view.device_name_input);
+    let name = input_well(name, palette.well(), palette).w(px(172.0));
+    let save = action_button(
+        "dev-name-save",
+        "Save",
+        IconName::Check,
+        save_disabled,
+        palette,
+        cx.listener(|this, _, _, cx| this.save_local_device_name(cx)),
+    );
+    let reset = action_button(
+        "dev-name-reset",
+        "Reset",
+        IconName::Undo,
+        false,
+        palette,
+        cx.listener(|this, _, win, cx| this.reset_local_device_name(win, cx)),
+    );
     let device_rows = [
         setting_row(
             "Local Device Name",
             "Shown in the composer footer, Overview host row, and thread lists.",
             palette,
-            h_flex()
-                .flex_wrap()
-                .gap(px(6.0))
-                .items_center()
-                .child(
-                    h_flex()
-                        .w(px(172.0))
-                        .h(px(30.0))
-                        .px(px(10.0))
-                        .items_center()
-                        .rounded(px(7.0))
-                        .bg(palette.well())
-                        .border_1()
-                        .border_color(palette.hairline_strong)
-                        .child(
-                            div().flex_1().min_w_0().text_size(px(12.5)).child(
-                                Input::new(&view.device_name_input)
-                                    .small()
-                                    .appearance(false)
-                                    .bordered(false),
-                            ),
-                        ),
-                )
-                .child(action_button(
-                    "dev-name-save",
-                    "Save",
-                    IconName::Check,
-                    save_disabled,
-                    palette,
-                    cx.listener(|this, _, _, cx| this.save_local_device_name(cx)),
-                ))
-                .child(action_button(
-                    "dev-name-reset",
-                    "Reset",
-                    IconName::Undo,
-                    false,
-                    palette,
-                    cx.listener(|this, _, win, cx| this.reset_local_device_name(win, cx)),
-                )),
+            buttons([
+                name.into_any_element(),
+                save.into_any_element(),
+                reset.into_any_element(),
+            ]),
         ),
         card_row().child(muted_text(
             px(12.0),
@@ -271,25 +243,25 @@ pub(super) fn render_appearance(
     .child(card_section(
         "Theme",
         Some("Choose a color theme for light, dark, or system mode."),
-        theme_card,
+        linear_card(palette).child(card_row().child(themes)),
         palette,
     ))
-    .child(card_section(
+    .child(rows_section(
         "Interface & Reading",
-        Some("Typography scale, spacing density, and Agent chat ergonomics."),
-        rows_card(interface_rows, palette),
+        "Typography scale, spacing density, and Agent chat ergonomics.",
+        interface_rows,
         palette,
     ))
-    .child(card_section(
+    .child(rows_section(
         "Local Device",
-        Some("Identify this workstation in footers, Overview, and thread lists."),
-        rows_card(device_rows, palette),
+        "Identify this workstation in footers, Overview, and thread lists.",
+        device_rows,
         palette,
     ))
-    .child(card_section(
+    .child(rows_section(
         "Thread Details",
-        Some("Choose what Threads, Recents, and Peek show about each thread."),
-        rows_card(detail_rows, palette),
+        "Choose what Threads, Recents, and Peek show about each thread.",
+        detail_rows,
         palette,
     ))
 }

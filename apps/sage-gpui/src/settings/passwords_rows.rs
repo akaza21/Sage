@@ -8,8 +8,10 @@ use gpui_component::{Icon, IconName, h_flex};
 use sage_browser::CredentialSummary;
 
 use super::SettingsView;
-use super::rows::{copy_button, delete_button, item_row, muted_text, rows_card, title_and_detail};
-use super::ui::{action_button, card_section, status_badge};
+use super::rows::{
+    copy_button, delete_button, item_row, muted_text, rows_section, title_and_detail,
+};
+use super::ui::{action_button, status_badge};
 use crate::runtime::ExternalVaultProvider;
 use crate::theme::SagePalette;
 
@@ -78,12 +80,10 @@ pub(super) fn render_provider_card(
             .child(status_badge(badge, badge_bg, badge_fg))
     });
 
-    card_section(
+    rows_section(
         "Autofill Provider",
-        Some(
-            "Injects credentials directly into Preview for exact matching origins. Passwords never enter chat transcripts or logs.",
-        ),
-        rows_card(rows, palette),
+        "Injects credentials directly into Preview for exact matching origins. Passwords never enter chat transcripts or logs.",
+        rows,
         palette,
     )
 }

@@ -3,9 +3,9 @@ mod launch;
 mod welcome;
 
 use gpui::{
-    AnyElement, AppContext as _, Context, Div, Entity, InteractiveElement as _, IntoElement,
-    MouseButton, ParentElement as _, Render, StatefulInteractiveElement as _, Styled as _,
-    Subscription, Task, Window, div, prelude::FluentBuilder as _, px, relative,
+    AppContext as _, Context, Div, Entity, InteractiveElement as _, IntoElement, MouseButton,
+    ParentElement as _, Render, StatefulInteractiveElement as _, Styled as _, Subscription, Task,
+    Window, div, prelude::FluentBuilder as _, px, relative,
 };
 use gpui_component::button::{Button, ButtonVariants as _};
 use gpui_component::input::{InputEvent, InputState};
@@ -255,15 +255,6 @@ fn icon_title(icon: impl Into<Icon>, text: &'static str, palette: SagePalette) -
         .gap(px(8.0))
         .child(icon)
         .child(row_title(text, palette))
-}
-
-fn title_and_buttons(title: Div, buttons: impl IntoIterator<Item = AnyElement>) -> Div {
-    h_flex()
-        .flex_wrap()
-        .justify_between()
-        .gap_2()
-        .child(title)
-        .child(h_flex().gap(px(6.0)).children(buttons))
 }
 
 impl Render for OnboardingView {

@@ -3,20 +3,20 @@
 
 use std::path::Path;
 
-use gpui::{Context, Div, ParentElement, Styled, prelude::FluentBuilder, px};
+use gpui::{Context, Div, ParentElement, Styled, px};
 use gpui_component::{ActiveTheme as _, IconName, h_flex};
 use sage_core::error::AppResult;
 use sage_workbench_store::{CleanupScope, DataCleanupStore, StaleChatStore, stale_scope};
 
 use super::SettingsView;
 use super::data_ops::render_archived_chats_card;
-use super::rows::{choice_pills, muted_text, page, section_with_right};
-use super::ui::{
-    action_button, card_row, card_section, divider, linear_card, meta_kv, segmented_bar,
-    setting_row,
+use super::rows::{
+    buttons, choice_pills, copy_button, muted_text, page, rows_section, section_with_right,
+    split_row,
 };
+use super::ui::{action_button, card_row, linear_card, meta_kv, segmented_bar, setting_row};
 use crate::theme::SagePalette;
-use crate::ui::{copy_and_toast, toast};
+use crate::ui::toast;
 
 const STALE_CUTOFF_OPTIONS: [(&str, &str, i64); 3] = [
     ("stale-cutoff-30", "30 days", 30),
@@ -45,7 +45,7 @@ pub(super) fn render_data(
             .child(meta_kv("Settings DB", settings_db, palette, &mono)),
     );
 
-    let layout_card = linear_card(palette).child(setting_row(
+    let layout_row = setting_row(
         "Reset Workbench Layout",
         "Restore default sidebar widths, right pane state, and Agent view mode.",
         palette,
@@ -57,7 +57,7 @@ pub(super) fn render_data(
             palette,
             cx.listener(|this, _, _, cx| this.reset_workbench_layout(cx)),
         ),
-    ));
+    );
 
     page(
         "Data",
@@ -67,26 +67,23 @@ pub(super) fn render_data(
     .child(section_with_right(
         "Profile Storage",
         "Local data files owned by this Sage profile.",
-        action_button(
-            "data-copy-profile",
+        copy_button(
+            "data-copy-profile".to_owned(),
             "Copy path",
-            IconName::Copy,
-            false,
+            copy_dir,
+            "Copied profile directory path.",
             palette,
-            cx.listener(move |this, _, _, cx| {
-                let told = "Copied profile directory path.";
-                copy_and_toast(&this.state, copy_dir.clone(), told, cx);
-            }),
+            cx,
         ),
         storage_card,
         palette,
     ))
     .child(render_stale_cleanup_card(view, palette, cx))
     .child(render_archived_chats_card(view, palette, cx))
-    .child(card_section(
+    .child(rows_section(
         "Workbench Layout",
-        Some("Reset saved pane widths and window view mode to defaults."),
-        layout_card,
+        "Reset saved pane widths and window view mode to defaults.",
+        [layout_row],
         palette,
     ))
 }
@@ -99,94 +96,79 @@ fn render_stale_cleanup_card(
     let days = view.stale_cutoff_days;
     let busy = view.stale_busy;
 
-    let card = linear_card(palette)
-        .child(setting_row(
-            "Delete Old Chats",
-            "Preview and permanently remove inactive chats older than the chosen age. Pinned and running chats are always kept.",
-            palette,
-            h_flex()
-                .items_center()
-                .flex_wrap()
-                .gap(px(8.0))
-                .child(segmented_bar(palette).children(choice_pills(
-                    STALE_CUTOFF_OPTIONS,
-                    &days,
-                    palette,
-                    cx,
-                    |this, days, _, cx| {
-                        this.stale_cutoff_days = days;
-                        this.stale_preview_count = None;
-                        cx.notify();
-                    },
-                )))
-                .child(action_button(
-                    "stale-preview-btn",
-                    if busy { "Checking…" } else { "Preview" },
-                    IconName::Delete,
-                    busy,
-                    palette,
-                    cx.listener(|this, _, _, cx| this.preview_stale_chats(cx)),
-                )),
-        ))
-        .when_some(view.stale_preview_count, |card, count| {
-            card.child(divider(palette)).child(
-                card_row().child(
-                    h_flex()
-                        .items_center()
-                        .justify_between()
-                        .flex_wrap()
-                        .gap_2()
-                        .child(
-                            muted_text(
-                                px(12.0),
-                                if count == 0 {
-                                    format!(
-                                        "No chats older than {days} days are eligible for cleanup."
-                                    )
-                                } else {
-                                    format!(
-                                        "Found {count} stale chat{} older than {days} days. Pinned and running chats are kept.",
-                                        if count == 1 { "" } else { "s" }
-                                    )
-                                },
-                                palette,
-                            )
-                            .when(count > 0, |text| text.text_color(palette.warning)),
-                        )
-                        .child(
-                            h_flex()
-                                .items_center()
-                                .gap(px(6.0))
-                                .when(count > 0, |row| {
-                                    row.child(action_button(
-                                        "stale-confirm-delete",
-                                        if busy { "Deleting…" } else { "Delete permanently" },
-                                        IconName::Delete,
-                                        busy,
-                                        palette,
-                                        cx.listener(|this, _, _, cx| this.execute_stale_cleanup(cx)),
-                                    ))
-                                })
-                                .child(action_button(
-                                    "stale-dismiss-preview",
-                                    "Dismiss",
-                                    IconName::Close,
-                                    busy,
-                                    palette,
-                                    cx.listener(|this, _, _, cx| {
-                                        this.stale_preview_count = None;
-                                        cx.notify();
-                                    }),
-                                )),
-                        ),
-                ),
+    let pills = choice_pills(
+        STALE_CUTOFF_OPTIONS,
+        &days,
+        palette,
+        cx,
+        |this, days, _, cx| {
+            this.stale_cutoff_days = days;
+            this.stale_preview_count = None;
+            cx.notify();
+        },
+    );
+    let preview = action_button(
+        "stale-preview-btn",
+        if busy { "Checking…" } else { "Preview" },
+        IconName::Delete,
+        busy,
+        palette,
+        cx.listener(|this, _, _, cx| this.preview_stale_chats(cx)),
+    );
+    let ask_row = setting_row(
+        "Delete Old Chats",
+        "Preview and permanently remove inactive chats older than the chosen age. Pinned and running chats are always kept.",
+        palette,
+        h_flex()
+            .flex_wrap()
+            .gap(px(8.0))
+            .child(segmented_bar(palette).children(pills))
+            .child(preview),
+    );
+    let found_row = view.stale_preview_count.map(|count| {
+        let found = match count {
+            0 => muted_text(
+                px(12.0),
+                format!("No chats older than {days} days are eligible for cleanup."),
+                palette,
+            ),
+            _ => {
+                let plural = if count == 1 { "" } else { "s" };
+                let found = format!("Found {count} stale chat{plural} older than {days} days. Pinned and running chats are kept.");
+                muted_text(px(12.0), found, palette).text_color(palette.warning)
+            }
+        };
+        let delete = (count > 0).then(|| {
+            action_button(
+                "stale-confirm-delete",
+                if busy {
+                    "Deleting…"
+                } else {
+                    "Delete permanently"
+                },
+                IconName::Delete,
+                busy,
+                palette,
+                cx.listener(|this, _, _, cx| this.execute_stale_cleanup(cx)),
             )
         });
-
-    card_section(
+        let dismiss = action_button(
+            "stale-dismiss-preview",
+            "Dismiss",
+            IconName::Close,
+            busy,
+            palette,
+            cx.listener(|this, _, _, cx| {
+                this.stale_preview_count = None;
+                cx.notify();
+            }),
+        );
+        card_row().child(split_row(found, buttons(delete.into_iter().chain([dismiss]))))
+    });
+    rows_section(
         "Stale Chat Cleanup",
-        Some("Prune old inactive threads to keep local storage lean."),
-        card,
+        "Prune old inactive threads to keep local storage lean.",
+        [Some(ask_row), found_row].into_iter().flatten(),
         palette,
     )
 }

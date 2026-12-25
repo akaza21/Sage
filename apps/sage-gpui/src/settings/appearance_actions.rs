@@ -92,31 +92,24 @@ impl SettingsView {
     }
 
     pub(super) fn toggle_harness_enabled(&mut self, harness_id: String, cx: &mut Context<Self>) {
-        let currently_enabled = self.ui_appearance.is_harness_enabled(&harness_id);
-        let next_enabled = !currently_enabled;
+        let next_enabled = !self.ui_appearance.is_harness_enabled(&harness_id);
         let result = self.state.update(cx, |s, cx| {
             s.set_harness_enabled(&harness_id, next_enabled, cx)
         });
-        match result {
+        let is_error = result.is_err();
+        let message = match result {
             Ok(disabled) => {
                 self.ui_appearance.disabled_harnesses = disabled;
-                let msg = if next_enabled {
+                if next_enabled {
                     format!("Enabled {harness_id} for chats.")
                 } else {
                     format!("Hidden {harness_id} from quick selector.")
-                };
-                toast(&self.state, msg, false, cx);
-                cx.notify();
+                }
             }
-            Err(err) => {
-                toast(
-                    &self.state,
-                    format!("Failed to update harness visibility: {err}"),
-                    true,
-                    cx,
-                );
-            }
-        }
+            Err(err) => format!("Failed to update harness visibility: {err}"),
+        };
+        toast(&self.state, message, is_error, cx);
+        cx.notify();
     }
 
     pub(super) fn reset_workbench_layout(&mut self, cx: &mut Context<Self>) {
