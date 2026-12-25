@@ -10,26 +10,6 @@ use crate::{ChildTranscriptScope, ChildTranscriptStoreError};
 
 pub(crate) mod session;
 
-pub fn visible_text_item_payload(
-    database: &Database,
-    project_id: &str,
-    turn_id: &str,
-    item_id: &str,
-) -> Result<Option<String>, StoreError> {
-    Ok(database
-        .connection()
-        .query_row(
-            concat!(
-                "SELECT i.payload_json FROM items i
-                 WHERE i.project_id=?1 AND i.turn_id=?2 AND i.id=?3 AND i.kind='text' AND ",
-                crate::store::turn_undo::visible_turn!("i.session_id", "i.turn_id")
-            ),
-            params![project_id, turn_id, item_id],
-            |row| row.get(0),
-        )
-        .optional()?)
-}
-
 pub fn browser_mcp_session_state_row(
     database: &Database,
     owner: &RuntimeOwner,

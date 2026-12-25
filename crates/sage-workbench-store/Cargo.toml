@@ -39,7 +39,6 @@ libc.workspace = true
 [dev-dependencies]
 sage-acp-store = { workspace = true, features = ["test-support"] }
 sage-db = { workspace = true, features = ["test-support"] }
-sage-images = { workspace = true, features = ["test-support"] }
 sage-test-support.workspace = true
 
 [features]

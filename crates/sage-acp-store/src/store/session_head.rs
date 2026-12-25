@@ -212,32 +212,6 @@ pub fn runs_next_send(
     )
 }
 
-/// The session `session` goes on from while it has run no turn: the one its
-/// Chat ran just before it, when that ran on the same binding. A Chat that
-/// changed harness goes on from nothing.
-pub fn preceding_session(
-    database: &Database,
-    session: &SageAgentSessionId,
-) -> Result<Option<SageAgentSessionId>, StoreError> {
-    let row = database
-        .connection()
-        .query_row(
-            "SELECT p.id,p.binding_id=s.binding_id FROM agent_sessions s
-             JOIN agent_sessions p ON p.project_id=s.project_id AND p.chat_id=s.chat_id
-             WHERE s.id=?1 AND p.legacy=0 AND p.ordinal<s.ordinal
-               AND NOT EXISTS(SELECT 1 FROM turns t WHERE t.session_id=s.id)
-             ORDER BY p.ordinal DESC LIMIT 1",
-            [session.as_str()],
-            |row| Ok((row.get::<_, String>(0)?, row.get::<_, bool>(1)?)),
-        )
-        .optional()?;
-    row.filter(|(_, same_binding)| *same_binding)
-        .map(|(id, _)| {
-            SageAgentSessionId::parse(id).map_err(|_| StoreError::Corrupt("preceding session id"))
-        })
-        .transpose()
-}
-
 /// Returns `(chat_id, binding_id)` for a durable session so access seeding can
 /// carry a chat's pre-session draft choice into session 1.
 pub fn session_chat_and_binding(
