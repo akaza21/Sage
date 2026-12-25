@@ -1,4 +1,4 @@
-use gpui::{Context, Window};
+use gpui::{Context, FocusHandle, Window};
 use sage_domain::chat::WorkbenchWindowMode;
 
 use super::WorkbenchView;
@@ -65,6 +65,30 @@ impl WorkbenchView {
     ) {
         if self.state.read(cx).window_mode == WorkbenchWindowMode::Editor {
             self.editor_view.update(cx, |e, cx| e.close_active_tab(cx));
+        }
+    }
+
+    pub(super) fn chat_to_focus(&self, cx: &mut Context<Self>) -> Option<FocusHandle> {
+        let state = self.state.read(cx);
+        let shows_chat = state.window_mode == WorkbenchWindowMode::Agent
+            && state.subagent_stack.is_empty()
+            && !(state.right_pane_open && state.right_pane_expanded);
+        let pane = shows_chat.then(|| self.agent_view.read(cx).active_pane(cx).clone())?;
+        pane.update(cx, |pane, cx| pane.keyboard_place(cx))
+    }
+
+    pub(super) fn focus_saved_or_root(
+        &mut self,
+        saved: Option<FocusHandle>,
+        terminal_open: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let target = saved.unwrap_or_else(|| self.focus_handle.clone());
+        if !terminal_open && self.terminal_dock.read(cx).is_focus_handle(&target, cx) {
+            self.restore_focus_before_terminal(window, cx);
+        } else {
+            window.focus(&target, cx);
         }
     }
 }

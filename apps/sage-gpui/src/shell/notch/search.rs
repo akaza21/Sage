@@ -181,14 +181,14 @@ impl Notch {
             .and_then(|id| search.rows.iter().position(|row| row.hit.chat_id == id))
             .unwrap_or(0);
         if std::mem::replace(&mut search.picked, place) != place {
-            self.layer.text_scroll.scroll_to_item(place);
+            self.layer.text.scroll.scroll_to_item(place);
         }
         cx.notify();
     }
 
     fn pick(&mut self, index: usize, cx: &mut Context<Self>) {
         self.search.picked = index;
-        self.layer.text_scroll.scroll_to_item(index);
+        self.layer.text.scroll.scroll_to_item(index);
         cx.notify();
     }
 
@@ -281,11 +281,11 @@ impl Notch {
                 .id(("notch-found", layer.seq))
                 .max_h(px(LIST_HEIGHT.min(height.max(72.0))))
                 .overflow_y_scroll()
-                .track_scroll(&layer.text_scroll)
+                .track_scroll(&layer.text.scroll)
                 .children(rows),
         );
         let scrollbar =
-            Scrollbar::vertical(&layer.text_scroll).id(("notch-found-scrollbar", layer.seq));
+            Scrollbar::vertical(&layer.text.scroll).id(("notch-found-scrollbar", layer.seq));
         let found = v_flex()
             .px(px(6.0))
             .pt(px(4.0))

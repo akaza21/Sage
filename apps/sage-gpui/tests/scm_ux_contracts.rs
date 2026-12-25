@@ -29,6 +29,7 @@ fn untracked_change(path: &str) -> FileChange {
         additions: None,
         deletions: None,
         blob_hash: None,
+        by_command: false,
     }
 }
 

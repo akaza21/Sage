@@ -196,14 +196,13 @@ fn nanos(time: SystemTime) -> Option<u64> {
 }
 
 async fn committed_text(root: &Path, version: &str) -> FileText {
-    run_git(
-        root,
-        &["cat-file", "--filters", version],
-        DIFF_SIDE_BYTES_MAX,
-    )
-    .await
-    .ok()
-    .filter(|output| output.succeeded() && !output.stdout_truncated && !output.stdout.contains(&0))
-    .and_then(|output| String::from_utf8(output.stdout).ok())
-    .map_or(FileText::Unreadable, FileText::Text)
+    let args = ["cat-file", "--filters", version];
+    run_git(root, &args, DIFF_SIDE_BYTES_MAX)
+        .await
+        .ok()
+        .filter(|output| {
+            output.succeeded() && !output.stdout_truncated && !output.stdout.contains(&0)
+        })
+        .and_then(|output| String::from_utf8(output.stdout).ok())
+        .map_or(FileText::Unreadable, FileText::Text)
 }

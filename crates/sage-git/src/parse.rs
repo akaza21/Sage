@@ -133,6 +133,7 @@ pub(crate) fn parse_status(
                 additions: None,
                 deletions: None,
                 blob_hash: None,
+                by_command: false,
             })
         } else if record.starts_with("1 ") {
             parse_ordinary_change(root_id, record)?
@@ -216,6 +217,7 @@ fn parse_unmerged_change(root_id: &str, record: &str) -> AppResult<Option<FileCh
         additions: None,
         deletions: None,
         blob_hash: Some(format!("{}:{}:{}", parts[7], parts[8], parts[9])),
+        by_command: false,
     }))
 }
 
@@ -241,6 +243,7 @@ fn change_from_xy(
         additions: None,
         deletions: None,
         blob_hash,
+        by_command: false,
     })
 }
 

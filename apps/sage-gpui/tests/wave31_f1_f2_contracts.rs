@@ -725,6 +725,7 @@ fn f1_file_links_back_click_alt_left_real_scroll_and_context_menus(cx: &mut Test
             additions: Some(2),
             deletions: Some(1),
             blob_hash: None,
+            by_command: false,
         }];
         s.repositories.roots = vec![root_status];
         s.open_right_pane_lens(RightPaneLens::Changes, cx);

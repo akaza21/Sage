@@ -716,6 +716,44 @@ fn a_branch_name_after_git_push_is_shown_and_a_login_is_not() {
 }
 
 #[test]
+fn a_comment_or_a_count_of_passed_tests_is_shown_and_a_password_is_not() {
+    let shown = |command: &str| {
+        sanitize_permission_command_with_roots(command, &[]).map(|text| text.as_str().to_owned())
+    };
+    for command in [
+        "echo \"// one file\" >> src/store.js",
+        "Add-Content src/store.js '//TODO: tidy'",
+    ] {
+        assert_eq!(shown(command).as_deref(), Ok(command));
+    }
+    for path in [
+        "cat //server/share/x",
+        "echo '//server/share'",
+        "cat //etc/../x",
+        r"cat //server\share\x",
+        r"cat //etc\..\x",
+        "cat //.env",
+    ] {
+        assert_eq!(shown(path), Err(CommandSummaryError::Hidden), "{path}");
+    }
+    for text in ["It doesn't pass: 1 of 3 tests passes.", "pass: 12, fail: 0"] {
+        assert_eq!(reply_text(text), text);
+    }
+    for login in [
+        "pass: 4821",
+        "pass: 1hunter",
+        "password: 12",
+        "--pass:123",
+        "--pass: 123, x",
+        "admin:pass:123",
+        "admin:pass: 123, x",
+        "pass: \"123\"",
+    ] {
+        assert!(reply_text(login).contains("[redacted]"), "{login}");
+    }
+}
+
+#[test]
 fn a_file_change_is_shown_before_it_happens_without_its_secrets() {
     let shown = |old: &str, new: &str| {
         let mut text = "Edit a.rs?".to_owned();

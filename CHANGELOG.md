@@ -101,11 +101,14 @@ and Sage uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - The switches for project, device, agent, pull request, diff stats, timestamps, and status badges now change Threads, Recents, and Peek. There is a new one for the branch.
 - Timeline of the open file under the files in Explorer: unsaved changes, the threads that edited it, and its commits. The Outline follows the text while you type and marks the symbol at the cursor.
 - The Editor is made of cards: a 44px left bar joined to the side bar, the tabs and file, the panel, and a status bar below. Outline moved under the files in Explorer, the panel can fill the center, and the branch in the status bar opens Source Control.
+- Codex now asks in Read-only and Plan before it changes files, uses the network, or leaves its sandbox. Before, it was refused. A yes there also counts in a Read-only chat, so it can then write.
 
 ### Fixed
 
-- Files that an agent changes through a terminal command now show in the chat, in Overview and in Changes, with their lines, like files it changes with its edit tool. This needs a Git repository. They are marked “by command”, Restore files leaves them as they are, and edits you make between two commands stay yours.
-- Sage does not switch the branch under an agent that is working in the same folder, and says why. Other worktrees are free.
+- A project opens again when its open chat holds more than 5,000 messages, tool calls and other entries. Before, Sage showed an error instead of the project.
+- Files that an agent changes through a terminal command now show in the chat, in Overview and in Changes, with their lines, like files it changes with its edit tool. This needs a Git repository. They are marked “by command” in all three, also when the edit tool changed the same file, Restore files leaves them as they are, and edits you make between two commands stay yours.
+- A file that Git stopped tracking but that is still on disk shows its lines under Unstaged, and its counts in This turn and This chat are those of the chat.
+- Sage does not switch the branch under an agent that is working in the same folder, also not to a new one, and says why. Other worktrees are free.
 - Rewinding a chat asks first when its files changed and the agent cannot put them back, and says that they stay as they are. Before, Codex chats were rewound at the first click.
 - When a rewind cannot restore the files, the message names the file that changed.
 - Passwords in `curl -su name:password`, `echo password | docker login --password-stdin` and `redis-cli -a password` are hidden in requests and in the steps of a chat, as in other commands.
@@ -115,10 +118,13 @@ and Sage uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - In Source Control, the name of a file no longer covers the row's buttons once the pointer is on them.
 - Antigravity: after Sage stops a turn because a tool ran without approval, the next message is sent again instead of failing. The message names the tool.
 - When you change the agent in a chat and come back, the first agent goes on in its old conversation and gets the messages it missed. Of files attached in those messages it gets only the names. An agent that is new to the chat says before you send that it will not know the earlier messages.
+- The note that an agent does not remember the earlier messages shows only for the agent it is about, and is gone once that agent goes on with what it missed.
+- `New chat` keeps the project of a folder you just opened, instead of starting without one.
+- A folder without chats starts with the default agent and access. It no longer takes over those of the chat that was open before, which could be `Full access`, and wider access chosen before the first message does not go along to another folder.
 - An attached text file shows as a chip in the sent message; `Show full message` shows its content. Plan titles in Overview no longer show backticks.
 - The agent menu can also pick an agent that lists no models.
 - Attaching a file that may hold passwords or keys, such as `.env`, says so at the message box before you send.
-- Antigravity: Plan mode no longer stops when the agent writes its own plan, and the plan shows with "Implement plan".
+- Antigravity: Plan mode no longer stops when the agent writes its own plan, and the plan shows with "Implement plan", whatever the agent calls its file.
 - Back and Forward find a chat again after it was moved to a project, such as one started with `Ctrl+N`.
 - Undo to this point also puts the pictures of the message back into the message box.
 - The ages on Now, Threads, and Recents go on while nothing else changes.
