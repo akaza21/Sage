@@ -3,16 +3,10 @@ use sage_db::database::Database;
 
 use sage_acp_protocol::{
     contract::{RequiredText, RuntimeEpoch, SageAgentSessionId, SageChatId, SageProjectId},
-    lifecycle::SessionState,
+    lifecycle::{Residency, SessionState},
 };
 
-use super::{
-    MutationDisposition, StoreError,
-    facts::{
-        append_fact_payload, commit, ensure_one, entity_revision_from_i64, next_projection_revision,
-    },
-    sessions::{SessionMutation, update_chat_projection},
-};
+use super::{StoreError, chat_change::ChatChange, facts::commit, sessions::SessionMutation};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ParkSessionCommand {
@@ -71,17 +65,13 @@ pub(crate) fn park_session_after_zero_process_in(
                 resource: "runtimeEpoch",
             });
         }
-        return Ok(SessionMutation {
-            session_id: command.session_id,
-            runtime_epoch: Some(command.runtime_epoch),
-            state: SessionState::Ready,
-            revision: entity_revision_from_i64(row.2)?,
-            projection_revision: sage_acp_protocol::contract::ProjectionRevision::new(
-                u64::try_from(row.3).map_err(|_| StoreError::Corrupt("projection revision"))?,
-            )
-            .map_err(|_| StoreError::Corrupt("projection revision"))?,
-            disposition: MutationDisposition::Duplicate,
-        });
+        return SessionMutation::duplicate(
+            command.session_id,
+            Some(command.runtime_epoch),
+            SessionState::Ready,
+            row.2,
+            row.3,
+        );
     }
     if !matches!(row.0.as_str(), "ready" | "active") || row.1 != "running" {
         return Err(StoreError::InvalidTransition {
@@ -89,71 +79,20 @@ pub(crate) fn park_session_after_zero_process_in(
         });
     }
 
-    let projection = next_projection_revision(
-        &transaction,
-        command.project_id.as_str(),
-        command.chat_id.as_str(),
-    )?;
-    ensure_one(
-        transaction.execute(
-            "UPDATE session_runtime_epochs SET state='exited',terminal_at=?3,exit_kind=?4
-             WHERE session_id=?1 AND runtime_epoch=?2 AND state='running'",
-            params![
-                command.session_id.as_str(),
-                command.runtime_epoch.get() as i64,
-                command.now_millis,
-                command.exit_kind.as_str()
-            ],
-        )?,
-        "runtime epoch",
-    )?;
-    let revision = entity_revision_from_i64(row.2)?
-        .next()
-        .map_err(|_| StoreError::CounterExhausted)?;
-    ensure_one(
-        transaction.execute(
-            "UPDATE agent_sessions SET state='ready',residency='cold',revision=?2,
-             projection_revision=?3,updated_at=?4 WHERE id=?1",
-            params![
-                command.session_id.as_str(),
-                revision.get() as i64,
-                projection.get() as i64,
-                command.now_millis
-            ],
-        )?,
-        "session",
-    )?;
-    let payload = serde_json::to_string(&serde_json::json!({
-        "kind": "sessionParked",
-        "entityId": command.session_id.as_str(),
-        "state": "cold",
-        "runtimeEpoch": command.runtime_epoch.get()
-    }))
-    .map_err(|_| StoreError::Corrupt("park serialization"))?;
-    append_fact_payload(
-        &transaction,
-        command.project_id.as_str(),
-        command.chat_id.as_str(),
-        command.session_id.as_str(),
-        None,
-        "sessionParked",
-        &payload,
-        projection,
-        command.now_millis,
-    )?;
-    update_chat_projection(
+    let change = ChatChange::begin(
         &transaction,
         &command.project_id,
         &command.chat_id,
-        projection,
+        command.now_millis,
     )?;
+    let session = &command.session_id;
+    let epoch = command.runtime_epoch;
+    change.end_epoch(session, epoch, "exited", command.exit_kind.as_str())?;
+    let revision = change.move_session(session, row.2, SessionState::Ready, Residency::Cold)?;
+    let payload = serde_json::json!({"runtimeEpoch": epoch.get()});
+    change.record(session, "sessionParked", "cold", payload)?;
+    change.publish_quietly()?;
+    let parked = change.applied(session, Some(epoch), SessionState::Ready, revision);
     commit(transaction)?;
-    Ok(SessionMutation {
-        session_id: command.session_id,
-        runtime_epoch: Some(command.runtime_epoch),
-        state: SessionState::Ready,
-        revision,
-        projection_revision: projection,
-        disposition: MutationDisposition::Applied,
-    })
+    Ok(parked)
 }

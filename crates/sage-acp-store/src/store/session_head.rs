@@ -1,80 +1,102 @@
 use rusqlite::{Connection, OptionalExtension, Transaction, params};
 use sage_db::database::Database;
 
-use sage_acp_protocol::contract::{ProjectionRevision, SageAgentSessionId};
+use sage_acp_protocol::contract::SageAgentSessionId;
 
-use super::{StoreError, facts::ensure_one};
+use super::{
+    StoreError,
+    chat_change::ChatChange,
+    facts::ensure_one,
+    sessions::{PENDING_CAPABILITIES_JSON, ensure_session_capacity},
+};
 
 pub(super) struct HeadSession<'a> {
-    pub(super) project: &'a str,
-    pub(super) chat: &'a str,
-    pub(super) ordinal: i64,
     pub(super) binding_id: &'a str,
     pub(super) binding_digest: &'a str,
     pub(super) harness_version: Option<&'a str>,
     pub(super) model_id: Option<&'a str>,
-    /// Present only for a session bound to a native thread at install.
-    pub(super) external_session_id: Option<&'a str>,
+    /// The native thread the session is bound to, which makes it `ready` at
+    /// install, else it is only `created`.
+    pub(super) native: Option<NativeThread<'a>>,
     /// The earlier session of the Chat whose native thread this one resumes.
     pub(super) resumes_session_id: Option<&'a str>,
-    pub(super) capabilities_json: &'a str,
-    /// `ready` for a session bound to a native thread, else `created`.
-    pub(super) state: &'static str,
 }
 
-pub(super) fn install_head_session(
-    transaction: &Transaction<'_>,
-    session: HeadSession<'_>,
-    projection: ProjectionRevision,
-    now_millis: i64,
-) -> Result<SageAgentSessionId, StoreError> {
-    let session_id = SageAgentSessionId::new();
-    transaction.execute(
-        "INSERT INTO agent_sessions(id,project_id,chat_id,ordinal,binding_id,binding_digest,
+pub(super) struct NativeThread<'a> {
+    pub(super) external_session_id: &'a str,
+    pub(super) capabilities_json: &'a str,
+}
+
+impl ChatChange<'_> {
+    /// Installs a new session as the Chat's head, in place of any other.
+    pub(super) fn install_head(
+        &self,
+        session: HeadSession<'_>,
+    ) -> Result<SageAgentSessionId, StoreError> {
+        let (transaction, project, chat) =
+            (self.transaction, self.project.as_str(), self.chat.as_str());
+        ensure_session_capacity(transaction, self.project, self.chat)?;
+        let ordinal: i64 = transaction.query_row(
+            "SELECT COALESCE(MAX(ordinal),-1)+1 FROM agent_sessions WHERE chat_id=?1",
+            [chat],
+            |row| row.get(0),
+        )?;
+        let (state, external_session_id, capabilities_json) = match session.native {
+            Some(native) => (
+                "ready",
+                Some(native.external_session_id),
+                native.capabilities_json,
+            ),
+            None => ("created", None, PENDING_CAPABILITIES_JSON),
+        };
+        let session_id = SageAgentSessionId::new();
+        transaction.execute(
+            "INSERT INTO agent_sessions(id,project_id,chat_id,ordinal,binding_id,binding_digest,
            harness_version,model_id,external_session_id,capabilities_json,state,residency,
            legacy,revision,projection_revision,created_at,updated_at,terminal_at,
            resumes_session_id)
          VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,'cold',0,0,?12,?13,?13,NULL,?14)",
-        params![
-            session_id.as_str(),
-            session.project,
-            session.chat,
-            session.ordinal,
-            session.binding_id,
-            session.binding_digest,
-            session.harness_version,
-            session.model_id,
-            session.external_session_id,
-            session.capabilities_json,
-            session.state,
-            projection.get() as i64,
-            now_millis,
-            session.resumes_session_id,
-        ],
-    )?;
-    transaction.execute(
-        "INSERT INTO acp_session_usage(project_id,chat_id,session_id,turn_count,item_count,
+            params![
+                session_id.as_str(),
+                project,
+                chat,
+                ordinal,
+                session.binding_id,
+                session.binding_digest,
+                session.harness_version,
+                session.model_id,
+                external_session_id,
+                capabilities_json,
+                state,
+                self.projection.get() as i64,
+                self.now_millis,
+                session.resumes_session_id,
+            ],
+        )?;
+        transaction.execute(
+            "INSERT INTO acp_session_usage(project_id,chat_id,session_id,turn_count,item_count,
            item_bytes,fact_count,fact_bytes,payload_bytes,revision)
          VALUES(?1,?2,?3,0,0,0,0,0,0,0)",
-        params![session.project, session.chat, session_id.as_str()],
-    )?;
-    increment_session_usage(transaction, session.project)?;
-    transaction.execute(
-        "DELETE FROM chat_session_heads WHERE project_id=?1 AND chat_id=?2",
-        params![session.project, session.chat],
-    )?;
-    transaction.execute(
+            params![project, chat, session_id.as_str()],
+        )?;
+        increment_session_usage(transaction, project)?;
+        transaction.execute(
+            "DELETE FROM chat_session_heads WHERE project_id=?1 AND chat_id=?2",
+            params![project, chat],
+        )?;
+        transaction.execute(
         "INSERT INTO chat_session_heads(project_id,chat_id,session_id,installed_revision,installed_at)
          VALUES(?1,?2,?3,?4,?5)",
         params![
-            session.project,
-            session.chat,
+            project,
+            chat,
             session_id.as_str(),
-            projection.get() as i64,
-            now_millis
+            self.projection.get() as i64,
+            self.now_millis
         ],
     )?;
-    Ok(session_id)
+        Ok(session_id)
+    }
 }
 
 fn increment_session_usage(transaction: &Transaction<'_>, project: &str) -> Result<(), StoreError> {
@@ -135,7 +157,6 @@ pub(super) fn resumable_conversation(
     project: &str,
     chat: &str,
     binding: &str,
-    before_ordinal: i64,
 ) -> Result<Option<String>, StoreError> {
     let latest = connection
         .query_row(
@@ -145,13 +166,12 @@ pub(super) fn resumable_conversation(
                       AND f.kind='turnUndoSettled'
                       AND json_extract(f.payload_json,'$.state')='rolledBack')
                  FROM agent_sessions p
-                 WHERE p.project_id=?1 AND p.chat_id=?2 AND p.legacy=0 AND p.ordinal<?3
-                   AND p.binding_id=?4
+                 WHERE p.project_id=?1 AND p.chat_id=?2 AND p.legacy=0 AND p.binding_id=?3
                    AND EXISTS(SELECT 1 FROM turns t
                               WHERE t.session_id=p.id AND t.delivery_state='correlated')
                  ORDER BY p.ordinal DESC LIMIT 1"
             ),
-            params![project, chat, before_ordinal, binding],
+            params![project, chat, binding],
             |row| Ok((row.get::<_, String>(0)?, row.get::<_, bool>(1)?)),
         )
         .optional()?;

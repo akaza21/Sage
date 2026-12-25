@@ -15,17 +15,11 @@ use sage_acp_protocol::{
 };
 
 use super::{
-    MutationDisposition, StoreError,
-    facts::{
-        append_fact_payload, commit, ensure_one, entity_revision_from_i64,
-        next_projection_revision, projection_from_i64,
-    },
-    session_head::{HeadSession, install_head_session},
-    sessions::{
-        PENDING_CAPABILITIES_JSON, SessionMutation, ensure_session_capacity,
-        update_chat_projection, valid_digest, validate_chat_revision,
-    },
-    terminal::append_entity_fact,
+    StoreError,
+    chat_change::ChatChange,
+    facts::commit,
+    session_head::HeadSession,
+    sessions::{SessionMutation, valid_digest},
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -62,167 +56,82 @@ pub fn link_resumed_session(
     if let Some(linked) = unstarted_continuation(&transaction, project, chat, earlier)? {
         return Ok(linked);
     }
-    validate_chat_revision(
+    let change = ChatChange::begin_on_view(
         &transaction,
         &command.project_id,
         &command.chat_id,
         command.expected_projection_revision,
-    )?;
-    let (binding_id, model_id, revision): (String, Option<String>, i64) = transaction
-        .query_row(
-            "SELECT s.binding_id,s.model_id,s.revision FROM agent_sessions s
-             JOIN chat_session_heads h ON h.session_id=s.id
-             WHERE s.project_id=?1 AND s.chat_id=?2 AND s.id=?3
-               AND s.state='ready' AND s.residency='cold'
-               AND s.external_session_id IS NOT NULL",
-            params![project, chat, earlier],
-            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
-        )
-        .optional()?
-        .ok_or(StoreError::Conflict {
-            resource: "resumedSession",
-        })?;
-    if transaction.query_row(
-        "SELECT EXISTS(SELECT 1 FROM session_runtime_epochs WHERE session_id=?1
-           AND state IN ('starting','running','terminating'))",
-        [earlier],
-        |row| row.get::<_, bool>(0),
-    )? {
-        return Err(StoreError::Conflict {
-            resource: "resumedSession",
-        });
-    }
-    ensure_session_capacity(&transaction, &command.project_id, &command.chat_id)?;
-    let ordinal: i64 = transaction.query_row(
-        "SELECT MAX(ordinal)+1 FROM agent_sessions WHERE chat_id=?1",
-        [chat],
-        |row| row.get(0),
-    )?;
-    let projection = next_projection_revision(&transaction, project, chat)?;
-    close_parked(
-        &transaction,
-        ParkedSession {
-            project_id: &command.project_id,
-            chat_id: &command.chat_id,
-            session_id: &command.earlier_session_id,
-            revision: entity_revision_from_i64(revision)?,
-        },
-        projection,
         command.now_millis,
     )?;
-    let session_id = install_head_session(
-        &transaction,
-        HeadSession {
-            project,
-            chat,
-            ordinal,
-            binding_id: &binding_id,
-            binding_digest: &command.binding_digest,
-            harness_version: Some(command.harness_version.as_str()),
-            model_id: model_id.as_deref(),
-            external_session_id: None,
-            resumes_session_id: Some(earlier),
-            capabilities_json: PENDING_CAPABILITIES_JSON,
-            state: "created",
-        },
-        projection,
-        command.now_millis,
-    )?;
+    let conflict = StoreError::Conflict {
+        resource: "resumedSession",
+    };
+    let parked = parked_head(&transaction, project, chat, earlier)?
+        .filter(|parked| parked.has_native_thread)
+        .ok_or(conflict)?;
+    change.close_idle(&command.earlier_session_id, parked.revision)?;
+    let session_id = change.install_head(HeadSession {
+        binding_id: &parked.binding_id,
+        binding_digest: &command.binding_digest,
+        harness_version: Some(command.harness_version.as_str()),
+        model_id: parked.model_id.as_deref(),
+        native: None,
+        resumes_session_id: Some(earlier),
+    })?;
     // The new session resumes the earlier one's thread, so it keeps that
     // session's confirmed config choices.
     crate::session_config::choices::copy(&transaction, &command.earlier_session_id, &session_id)?;
-    let payload = serde_json::json!({
-        "kind": "sessionResumeLinked",
-        "entityId": session_id.as_str(),
-        "state": "committed",
-        "resumesSessionId": earlier,
-    })
-    .to_string();
-    append_fact_payload(
-        &transaction,
-        project,
-        chat,
-        session_id.as_str(),
+    let payload = serde_json::json!({"resumesSessionId": earlier});
+    change.record(&session_id, "sessionResumeLinked", "committed", payload)?;
+    change.publish_quietly()?;
+    let linked = change.applied(
+        &session_id,
         None,
-        "sessionResumeLinked",
-        &payload,
-        projection,
-        command.now_millis,
-    )?;
-    update_chat_projection(
-        &transaction,
-        &command.project_id,
-        &command.chat_id,
-        projection,
-    )?;
+        SessionState::Created,
+        EntityRevision::ZERO,
+    );
     commit(transaction)?;
-    Ok(SessionMutation {
-        session_id,
-        runtime_epoch: None,
-        state: SessionState::Created,
-        revision: EntityRevision::ZERO,
-        projection_revision: projection,
-        disposition: MutationDisposition::Applied,
-    })
+    Ok(linked)
 }
 
-pub(super) struct ParkedSession<'a> {
-    pub(super) project_id: &'a SageProjectId,
-    pub(super) chat_id: &'a SageChatId,
-    pub(super) session_id: &'a SageAgentSessionId,
-    pub(super) revision: EntityRevision,
+/// A Chat's idle head session, with what a session that replaces it takes over.
+pub(super) struct ParkedHead {
+    pub(super) binding_id: String,
+    pub(super) binding_digest: String,
+    pub(super) harness_version: Option<String>,
+    pub(super) model_id: Option<String>,
+    pub(super) revision: i64,
+    pub(super) has_native_thread: bool,
 }
 
-/// Closes the parked earlier session: its head is removed first, then it
-/// moves through `closing` to `closed`. Nothing else about it changes.
-pub(super) fn close_parked(
-    transaction: &rusqlite::Transaction<'_>,
-    parked: ParkedSession<'_>,
-    projection: ProjectionRevision,
-    now_millis: i64,
-) -> Result<(), StoreError> {
-    let earlier = parked.session_id.as_str();
-    let revision = parked.revision;
-    let next = revision.next().map_err(|_| StoreError::CounterExhausted)?;
-    ensure_one(
-        transaction.execute(
-            "DELETE FROM chat_session_heads WHERE session_id=?1",
-            [earlier],
-        )?,
-        "chat head",
-    )?;
-    ensure_one(
-        transaction.execute(
-            "UPDATE agent_sessions SET state='closing' WHERE id=?1 AND state='ready'",
-            [earlier],
-        )?,
-        "session",
-    )?;
-    ensure_one(
-        transaction.execute(
-            "UPDATE agent_sessions SET state='closed',revision=?2,projection_revision=?3,
-             updated_at=?4,terminal_at=?4 WHERE id=?1 AND state='closing'",
-            params![
-                earlier,
-                next.get() as i64,
-                projection.get() as i64,
-                now_millis
-            ],
-        )?,
-        "session",
-    )?;
-    append_entity_fact(
-        transaction,
-        parked.project_id,
-        parked.chat_id,
-        parked.session_id,
-        None,
-        "sessionTerminal",
-        earlier,
-        "closed",
-        projection,
-        now_millis,
-    )
+pub(super) fn parked_head(
+    connection: &rusqlite::Connection,
+    project: &str,
+    chat: &str,
+    session: &str,
+) -> Result<Option<ParkedHead>, StoreError> {
+    Ok(connection
+        .query_row(
+            "SELECT s.binding_id,s.binding_digest,s.harness_version,s.model_id,s.revision,
+                    s.external_session_id IS NOT NULL
+             FROM agent_sessions s JOIN chat_session_heads h ON h.session_id=s.id
+             WHERE s.project_id=?1 AND s.chat_id=?2 AND s.id=?3
+               AND s.state='ready' AND s.residency='cold'
+               AND NOT EXISTS(SELECT 1 FROM session_runtime_epochs e WHERE e.session_id=s.id
+                 AND e.state IN ('starting','running','terminating'))",
+            params![project, chat, session],
+            |row| {
+                Ok(ParkedHead {
+                    binding_id: row.get(0)?,
+                    binding_digest: row.get(1)?,
+                    harness_version: row.get(2)?,
+                    model_id: row.get(3)?,
+                    revision: row.get(4)?,
+                    has_native_thread: row.get(5)?,
+                })
+            },
+        )
+        .optional()?)
 }
 
 /// The Chat's head when it already continues the closed `earlier` session,
@@ -248,15 +157,9 @@ pub fn unstarted_continuation(
         )
         .optional()?;
     row.map(|(id, revision, projection)| {
-        Ok(SessionMutation {
-            session_id: SageAgentSessionId::parse(id)
-                .map_err(|_| StoreError::Corrupt("session id"))?,
-            runtime_epoch: None,
-            state: SessionState::Created,
-            revision: entity_revision_from_i64(revision)?,
-            projection_revision: projection_from_i64(projection)?,
-            disposition: MutationDisposition::Duplicate,
-        })
+        let session =
+            SageAgentSessionId::parse(id).map_err(|_| StoreError::Corrupt("session id"))?;
+        SessionMutation::duplicate(session, None, SessionState::Created, revision, projection)
     })
     .transpose()
 }

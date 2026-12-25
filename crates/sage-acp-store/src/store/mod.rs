@@ -5,6 +5,7 @@ pub(crate) mod agent_writes;
 pub(crate) mod browser_operations;
 pub(crate) mod cancel;
 pub(crate) mod catalog_capabilities;
+pub(crate) mod chat_change;
 pub(crate) mod chat_fork;
 pub(crate) mod chat_fork_lineage;
 pub(crate) mod child_transcript;
@@ -77,17 +78,6 @@ use sage_acp_protocol::{
     },
     lifecycle::{DeliveryState, ServerRequestState, TurnState, TurnTerminalOutcome},
 };
-
-type StartDuplicateRow = (
-    String,
-    String,
-    String,
-    Option<String>,
-    Option<String>,
-    String,
-    i64,
-    i64,
-);
 
 pub(crate) use activation_outcome::fail_activation;
 pub(crate) use activation_outcome::{

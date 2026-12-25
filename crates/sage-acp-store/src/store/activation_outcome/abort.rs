@@ -1,14 +1,11 @@
-use rusqlite::params;
-
 use sage_acp_protocol::{
     contract::{RuntimeEpoch, SageAgentSessionId, SageChatId, SageProjectId},
-    lifecycle::SessionState,
+    lifecycle::{Residency, SessionState},
 };
 
 use super::{
-    MutationDisposition, SessionMutation, StoreError, activation_row, append_fact_payload,
-    duplicate, ensure_one, entity_revision_from_i64, next_projection_revision,
-    update_chat_projection, valid_digest, verify_digests,
+    ChatChange, SessionMutation, StoreError, activation_row, commit, session_state_text,
+    valid_digest, verify_digests,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -77,15 +74,15 @@ pub fn abort_activation(
         row.session_state.as_str(),
         row.external_session_id.as_deref(),
     ) {
-        ("starting", None) => "created",
-        ("recovering", Some(_)) => "ready",
+        ("starting", None) => SessionState::Created,
+        ("recovering", Some(_)) => SessionState::Ready,
         ("created", None) | ("ready", Some(_)) if row.epoch_state == "aborted" => {
             if row.exit_kind.as_deref() != Some(command.category.as_str()) {
                 return Err(StoreError::TerminalConflict {
                     resource: "activationAbort",
                 });
             }
-            return duplicate(&command.session_id, command.runtime_epoch, &row);
+            return row.duplicate(command.session_id, command.runtime_epoch);
         }
         _ => {
             return Err(StoreError::InvalidTransition {
@@ -98,77 +95,28 @@ pub fn abort_activation(
             resource: "activationAbort",
         });
     }
-    let projection = next_projection_revision(
-        &transaction,
-        command.project_id.as_str(),
-        command.chat_id.as_str(),
-    )?;
-    ensure_one(
-        transaction.execute(
-            "UPDATE session_runtime_epochs SET state='aborted',terminal_at=?3,exit_kind=?4
-         WHERE session_id=?1 AND runtime_epoch=?2 AND state='starting'",
-            params![
-                command.session_id.as_str(),
-                command.runtime_epoch.get() as i64,
-                command.now_millis,
-                command.category.as_str()
-            ],
-        )?,
-        "runtime epoch",
-    )?;
-    let next = entity_revision_from_i64(row.session_revision)?
-        .next()
-        .map_err(|_| StoreError::CounterExhausted)?;
-    ensure_one(
-        transaction.execute(
-            "UPDATE agent_sessions SET state=?2,residency='cold',revision=?3,
-         projection_revision=?4,updated_at=?5 WHERE id=?1",
-            params![
-                command.session_id.as_str(),
-                restored,
-                next.get() as i64,
-                projection.get() as i64,
-                command.now_millis
-            ],
-        )?,
-        "session",
-    )?;
-    let payload = serde_json::to_string(&serde_json::json!({
-        "kind": "activationAborted",
-        "entityId": command.session_id.as_str(),
-        "state": restored,
-        "runtimeEpoch": command.runtime_epoch.get(),
-        "category": command.category.as_str()
-    }))
-    .map_err(|_| StoreError::Corrupt("activation abort serialization"))?;
-    append_fact_payload(
-        &transaction,
-        command.project_id.as_str(),
-        command.chat_id.as_str(),
-        command.session_id.as_str(),
-        None,
-        "activationAborted",
-        &payload,
-        projection,
-        command.now_millis,
-    )?;
-    update_chat_projection(
+    let change = ChatChange::begin(
         &transaction,
         &command.project_id,
         &command.chat_id,
-        projection,
+        command.now_millis,
     )?;
-    crate::store::facts::commit(transaction)?;
-    Ok(SessionMutation {
-        session_id: command.session_id,
-        runtime_epoch: Some(command.runtime_epoch),
-        state: if restored == "created" {
-            SessionState::Created
-        } else {
-            SessionState::Ready
-        },
-        revision: next,
-        projection_revision: projection,
-        disposition: MutationDisposition::Applied,
-    })
+    let session = &command.session_id;
+    let epoch = command.runtime_epoch;
+    change.end_epoch(session, epoch, "aborted", command.category.as_str())?;
+    let revision = change.move_session(session, row.session_revision, restored, Residency::Cold)?;
+    let payload = serde_json::json!({
+        "runtimeEpoch": epoch.get(),
+        "category": command.category.as_str()
+    });
+    change.record(
+        session,
+        "activationAborted",
+        session_state_text(restored),
+        payload,
+    )?;
+    change.publish_quietly()?;
+    let aborted = change.applied(session, Some(epoch), restored, revision);
+    commit(transaction)?;
+    Ok(aborted)
 }
