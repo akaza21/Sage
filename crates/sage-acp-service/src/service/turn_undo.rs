@@ -80,15 +80,8 @@ impl AcpService {
         .map_err(|_| SessionControlError::RecoveryRequired(None))?;
 
         let undo = if let Rewind::Conversation { files } = mode {
-            let json = sage_acp_store::session_capabilities_by_id(
-                &self.database,
-                owner.session_id.as_str(),
-            )
-            .map_err(|_| SessionControlError::RecoveryRequired(None))?
-            .ok_or(SessionControlError::RecoveryRequired(None))?;
-            let capabilities: sage_acp_protocol::intent::CapabilitySnapshotV1 =
-                serde_json::from_str(&json).map_err(|_| SessionControlError::Unavailable)?;
-            if capabilities.rewind.targets == sage_acp_protocol::intent::RewindTargets::LatestTurn {
+            let rewind = self.session_rewind(owner)?;
+            if rewind.targets == sage_acp_protocol::intent::RewindTargets::LatestTurn {
                 if !files {
                     mode = Rewind::Undo { keep_files: false };
                 }
@@ -96,8 +89,7 @@ impl AcpService {
                     .map_err(|_| SessionControlError::RecoveryRequired(None))?
                     .ok_or(SessionControlError::Unavailable)?
             } else {
-                TurnUndo::from_capability(capabilities.rewind)
-                    .ok_or(SessionControlError::Unavailable)?
+                TurnUndo::from_capability(rewind).ok_or(SessionControlError::Unavailable)?
             }
         } else {
             self.undoable_turn(owner, &turn_id)
@@ -164,21 +156,8 @@ impl AcpService {
         SessionControlError,
     > {
         let control = if conversation_only {
-            let target = sage_acp_store::load_rewind_target(
-                &self.database,
-                owner.project_id.as_str(),
-                owner.chat_id.as_str(),
-                owner.session_id.as_str(),
-                turn_id.as_str(),
-            )
-            .map_err(|error| match error {
-                StoreError::RewindUnavailable { reason } => SessionControlError::Refused(
-                    sage_acp_protocol::contract::SafeText::new("controlSummary", reason).ok(),
-                ),
-                _ => SessionControlError::Unavailable,
-            })?;
             sage_acp_protocol::session_control::SessionControl::RewindConversation {
-                before: target,
+                before: self.rewind_target(owner, &turn_id)?,
             }
         } else {
             sage_acp_protocol::session_control::SessionControl::UndoTurn {

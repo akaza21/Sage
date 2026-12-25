@@ -1,7 +1,7 @@
 use sage_acp_core::ProjectionChangedV1;
 use sage_acp_protocol::contract::ProjectionRevision;
 
-use crate::service::{AcpService, ChatRuntimeRelease, CodexSessionError, explicit_close_deadline};
+use crate::service::{AcpService, CodexSessionError, explicit_close_deadline};
 use sage_acp_store::{
     ReplaceSessionHeadCommand, SessionMutation, StartSessionCommand, replace_session_head,
 };
@@ -24,14 +24,10 @@ impl AcpService {
             explicit_close_deadline(),
             || true,
         ) {
-            return Err(match release {
-                ChatRuntimeRelease::TurnRunning => CodexSessionError::PromptRefused(
-                    "Stop the running turn before switching harnesses.",
-                ),
-                ChatRuntimeRelease::LaneBusy
-                | ChatRuntimeRelease::ControlRunning
-                | ChatRuntimeRelease::Unsettled => CodexSessionError::Recovery,
-            });
+            return Err(super::release_refusal(
+                release,
+                "Stop the running turn before switching harnesses.",
+            ));
         }
 
         let current_rev = sage_acp_store::chat_projection_revision(

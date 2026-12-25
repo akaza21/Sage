@@ -11,10 +11,7 @@ impl AcpService {
             .iter()
             .find(|lane| lane.holds(owner))
             .ok_or(SessionControlError::Unavailable)?;
-        lane.activating
-            .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
-            .map_err(|_| SessionControlError::Unavailable)?;
-        let claim = ActivationClaim { lane };
+        let claim = lane.claim().ok_or(SessionControlError::Unavailable)?;
         lane.runtime
             .for_owner(owner)
             .map_err(|_| SessionControlError::Unavailable)?;
