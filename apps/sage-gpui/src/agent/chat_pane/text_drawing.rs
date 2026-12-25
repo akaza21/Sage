@@ -8,9 +8,7 @@ use gpui::{
 use gpui_component::ActiveTheme as _;
 use gpui_component::text::TextView;
 
-use super::md_style::{
-    chat_text_view, has_wide_table, render_code_block_corner, text_drawing_view,
-};
+use super::md_style::{chat_text_view, render_code_block_corner, table_columns, text_drawing_view};
 use super::user_bubble_body::{UserBubbleSegment, parse_user_bubble_segments};
 use crate::mermaid::highlight::unwrapped_lines;
 use crate::mermaid::{MarkdownSegment, is_text_drawing, split_mermaid_blocks};
@@ -79,8 +77,8 @@ impl RenderOnce for CardMarkdown {
             Vec::new()
         };
         if !(segments.iter()).any(|part| matches!(part, MarkdownSegment::Drawing(_))) {
-            let wide_table = has_wide_table(&text);
-            return chat_text_view(view(id, text), wide_table).into_any_element();
+            let columns = table_columns(&text);
+            return chat_text_view(view(id, text), columns, None).into_any_element();
         }
         let parts = segments.into_iter().enumerate().map(|(index, part)| {
             let part_id = SharedString::from(format!("{id}-p{index}"));
@@ -93,8 +91,8 @@ impl RenderOnce for CardMarkdown {
                 MarkdownSegment::Mermaid(source) => format!("```mermaid\n{source}\n```"),
                 MarkdownSegment::Svg(source) => format!("```svg\n{source}\n```"),
             };
-            let wide_table = has_wide_table(&text);
-            chat_text_view(view(part_id, text), wide_table).into_any_element()
+            let columns = table_columns(&text);
+            chat_text_view(view(part_id, text), columns, None).into_any_element()
         });
         gpui_component::v_flex()
             .w_full()
