@@ -1,13 +1,22 @@
-use gpui::{Context, FocusHandle, Window};
-use sage_domain::chat::WorkbenchWindowMode::Editor;
+use gpui::{App, Context, FocusHandle, Window};
+use sage_domain::chat::WorkbenchWindowMode::{self, Agent, Editor, Surface};
 
 use super::WorkbenchView;
 use crate::editor::{SIDE_BAR_KEY_CONTEXT, SaveFile};
-use crate::state::ActiveOverlay;
+use crate::state::{ActiveOverlay, WorkbenchState};
 
-pub(super) struct EditorPlace {
-    tab_id: Option<String>,
+pub(super) struct LeftPlace {
+    level: WorkbenchWindowMode,
+    shown: Option<String>,
     keyboard: FocusHandle,
+}
+
+fn shown_in(level: WorkbenchWindowMode, state: &WorkbenchState) -> Option<String> {
+    match level {
+        Surface => Some(format!("{:?}", state.surface_page)),
+        Agent => state.active_chat_id.clone(),
+        Editor => state.active_editor_tab_id.clone(),
+    }
 }
 
 impl WorkbenchView {
@@ -15,6 +24,41 @@ impl WorkbenchView {
         if !self.focus_handle.contains_focused(window, cx) {
             window.focus(&self.focus_handle, cx);
         }
+    }
+
+    pub(super) fn replace_lost_place(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let left = self.left_place(self.last_mode, cx);
+        let returned = left.is_some() && left == window.focused(cx);
+        self.keep_keyboard(window, cx);
+        if returned && let Some(place) = self.usual_place(cx) {
+            cx.defer_in(window, move |_, window, cx| window.focus(&place, cx));
+        }
+    }
+
+    pub(super) fn give_first_keyboard(
+        root: &FocusHandle,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        window.focus(root, cx);
+        cx.defer_in(window, |this, window, cx| {
+            if this.focus_handle.is_focused(window)
+                && let Some(place) = this.usual_place(cx)
+            {
+                window.focus(&place, cx);
+            }
+        });
+    }
+
+    pub(super) fn usual_place(&self, cx: &App) -> Option<FocusHandle> {
+        let state = self.state.read(cx);
+        if state.overlay.is_some() || state.lightbox.is_some() || state.chat_find_open {
+            return None;
+        }
+        let in_surface = || self.surface_view.read(cx).composer_focus(cx);
+        self.visible_agent_chat(cx)
+            .map(|pane| pane.read(cx).composer_focus(cx))
+            .or_else(in_surface)
     }
 
     pub(super) fn restore_focus_before_terminal(
@@ -51,19 +95,27 @@ impl WorkbenchView {
         }
     }
 
-    pub(super) fn remember_editor_place(
+    pub(super) fn remember_place(
         &mut self,
+        level: WorkbenchWindowMode,
         keyboard: Option<FocusHandle>,
-        cx: &Context<Self>,
+        cx: &App,
     ) {
-        let tab_id = self.state.read(cx).active_editor_tab_id.clone();
-        self.left_editor_at = keyboard.map(|keyboard| EditorPlace { tab_id, keyboard });
+        let shown = shown_in(level, self.state.read(cx));
+        self.left_at.retain(|place| place.level != level);
+        let keyboard = keyboard.filter(|handle| *handle != self.focus_handle);
+        self.left_at.extend(keyboard.map(|keyboard| LeftPlace {
+            level,
+            shown,
+            keyboard,
+        }));
     }
 
-    pub(super) fn take_editor_place(&mut self, cx: &Context<Self>) -> Option<FocusHandle> {
-        let shown = &self.state.read(cx).active_editor_tab_id;
-        let place = self.left_editor_at.take()?;
-        (place.tab_id == *shown).then_some(place.keyboard)
+    pub(super) fn left_place(&self, level: WorkbenchWindowMode, cx: &App) -> Option<FocusHandle> {
+        let shown = shown_in(level, self.state.read(cx));
+        let mut places = self.left_at.iter();
+        let place = places.find(|place| place.level == level && place.shown == shown)?;
+        Some(place.keyboard.clone())
     }
 
     pub(super) fn give_keyboard_to_editor(&mut self, window: &mut Window, cx: &mut Context<Self>) {

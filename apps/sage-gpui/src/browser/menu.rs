@@ -14,7 +14,7 @@ use gpui_component::{Icon, IconName, Sizable as _, StyledExt as _, h_flex, v_fle
 use crate::popover::popover_surface;
 use crate::state::{BrowserSettingsTarget, SettingsSection};
 use crate::theme::SagePalette;
-use crate::ui::{CanDisable, MenuRow, menu_separator};
+use crate::ui::{CanDisable, KeyboardStop as _, MenuRow, menu_separator, picks, with_menu_keys};
 
 use super::BrowserPane;
 
@@ -38,14 +38,15 @@ fn settings_row(
     cx: &Context<BrowserPane>,
 ) -> CanDisable {
     let row = MenuRow::new(id, label).submenu(target.is_none());
-    row.on_pick(p, &cx.entity(), move |pane, _, cx| {
+    let open = picks(&cx.entity(), move |pane: &mut BrowserPane, _, cx| {
         pane.menu_open = false;
         pane.state.update(cx, |s, cx| match target {
             Some(target) => s.open_browser_settings(target, cx),
             None => s.open_settings_section(SettingsSection::Passwords, cx),
         });
         cx.notify();
-    })
+    });
+    row.build_focusable(0, p).on_click(open)
 }
 
 pub(super) fn render_browser_menu(
@@ -53,8 +54,8 @@ pub(super) fn render_browser_menu(
     p: SagePalette,
     cx: &mut Context<BrowserPane>,
 ) -> AnyElement {
-    let zoom = |id, icon, enabled, run: fn(&mut BrowserPane, &mut Context<BrowserPane>)| {
-        zoom_seg_btn(id, icon, enabled, p).when(enabled, |button| {
+    let zoom = |id, icon, label, enabled, run: fn(&mut BrowserPane, &mut Context<BrowserPane>)| {
+        zoom_seg_btn(id, icon, label, enabled, p).when(enabled, |button| {
             button.on_click(cx.listener(move |pane, _, _, cx| run(pane, cx)))
         })
     };
@@ -87,6 +88,7 @@ pub(super) fn render_browser_menu(
                         .child(zoom(
                             "browser-zoom-out",
                             IconName::Minus,
+                            "Zoom out",
                             pane.zoom_pct > 50,
                             |pane, cx| pane.adjust_zoom(-25, cx),
                         ))
@@ -102,6 +104,7 @@ pub(super) fn render_browser_menu(
                         .child(zoom(
                             "browser-zoom-in",
                             IconName::Plus,
+                            "Zoom in",
                             pane.zoom_pct < 200,
                             |pane, cx| pane.adjust_zoom(25, cx),
                         )),
@@ -110,6 +113,7 @@ pub(super) fn render_browser_menu(
                     zoom(
                         "browser-zoom-reset",
                         IconName::RefreshCw,
+                        "Reset zoom",
                         pane.zoom_pct != 100,
                         BrowserPane::reset_zoom,
                     )
@@ -121,7 +125,9 @@ pub(super) fn render_browser_menu(
         );
     let view = cx.entity();
     let row = |id, label, run: fn(&mut BrowserPane, &mut Window, &mut Context<BrowserPane>)| {
-        MenuRow::new(id, label).on_pick(&p, &view, run)
+        MenuRow::new(id, label)
+            .build_focusable(0, &p)
+            .on_click(picks(&view, run))
     };
     let find = row("browser-menu-find", "Find in page", |pane, window, cx| {
         pane.menu_open = false;
@@ -133,11 +139,12 @@ pub(super) fn render_browser_menu(
     });
     let device = MenuRow::new("browser-menu-device", "Device toolbar")
         .checked(pane.device_toolbar_open)
-        .on_pick(&p, &view, |pane, _, cx| {
+        .build_focusable(0, &p)
+        .on_click(picks(&view, |pane: &mut BrowserPane, _, cx| {
             pane.device_toolbar_open = !pane.device_toolbar_open;
             pane.menu_open = false;
             cx.notify();
-        });
+        }));
     let screenshot = row(
         "browser-menu-screenshot",
         "Take a screenshot",
@@ -215,14 +222,23 @@ pub(super) fn render_browser_menu(
         .into_any_element();
     super::context_menu::dismiss_menu_popover(
         "browser-menu",
-        div().absolute().top(px(44.0)).right(px(8.0)),
+        with_menu_keys(
+            div().absolute().top(px(44.0)).right(px(8.0)),
+            &pane.menu_focus,
+        ),
         card,
         |this| std::mem::take(&mut this.menu_open),
         cx,
     )
 }
 
-fn zoom_seg_btn(id: &'static str, icon: IconName, enabled: bool, p: SagePalette) -> Stateful<Div> {
+fn zoom_seg_btn(
+    id: &'static str,
+    icon: IconName,
+    label: &'static str,
+    enabled: bool,
+    p: SagePalette,
+) -> Stateful<Div> {
     let fg = if enabled {
         p.text_body
     } else {
@@ -235,6 +251,7 @@ fn zoom_seg_btn(id: &'static str, icon: IconName, enabled: bool, p: SagePalette)
         .flex()
         .items_center()
         .justify_center()
+        .menu_stop(label, &p)
         .when(enabled, |d| d.cursor_pointer().hover(|h| h.bg(p.row_hover)))
         .child(Icon::new(icon).size(px(12.0)).text_color(fg))
 }

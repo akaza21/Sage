@@ -224,6 +224,7 @@ pub struct BrowserPane {
     pub(super) pane_focus: FocusHandle,
     pub(super) preview_focus: FocusHandle,
     pub(super) menu_trigger_focus: FocusHandle,
+    pub(super) menu_focus: FocusHandle,
     pub(super) pending_preview_focus: bool,
     pub(super) pointer_selecting: bool,
     pub(super) pointer_presses: u64,
@@ -289,6 +290,9 @@ impl Render for BrowserPane {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.display_scale = f64::from(window.scale_factor()).clamp(1.0, 4.0);
         self.sync_render_inputs(window, cx);
+        if !self.menu_open && self.menu_focus.contains_focused(window, cx) {
+            window.focus(&self.menu_trigger_focus, cx);
+        }
         self.sync_color_scheme(cx);
         self.sync_desktop_viewport_if_needed(cx);
         let palette = self.state.read(cx).palette();

@@ -13,7 +13,7 @@ use gpui::{App, Global, ScrollDelta, ScrollEvent, ScrollHandle, point, px};
 
 use super::header::FollowBottomState;
 use super::message_marks::SPACE_ABOVE_MESSAGE;
-use super::selectable_md::SelectionScope;
+use super::selectable_md::{ChatScopeSlot, SelectionScope};
 use crate::mermaid::JumpAnchorSlot;
 use crate::state::ChatScrollMemory;
 
@@ -360,7 +360,6 @@ impl TranscriptScrollOwner {
     pub(super) fn handle_transcript_scroll_key(
         pane: &mut super::ChatPane,
         ev: &gpui::KeyDownEvent,
-        scope: SelectionScope,
         cx: &mut gpui::Context<super::ChatPane>,
     ) -> bool {
         if ev.keystroke.modifiers.control
@@ -385,21 +384,26 @@ impl TranscriptScrollOwner {
             "home" => 0.0,
             _ => -max_y,
         };
+        pane.scroll_by_key(next_y, cx);
         if ev.keystroke.key == "end" {
             pane.follow_bottom.reset();
-        } else {
-            pane.follow_bottom.pause();
         }
-        pane.resize_anchor.clear_anchor();
-        Self::apply_offset(
-            scope,
-            &pane.scroll_handle,
+        cx.stop_propagation();
+        true
+    }
+}
+
+impl super::ChatPane {
+    pub(super) fn scroll_by_key(&mut self, next_y: f32, cx: &mut gpui::Context<Self>) {
+        self.follow_bottom.pause();
+        self.resize_anchor.clear_anchor();
+        TranscriptScrollOwner::apply_offset(
+            SelectionScope::ChatPane(ChatScopeSlot::from_tag(self.slot.tag())),
+            &self.scroll_handle,
             ScrollWriteKind::ExplicitJump,
             next_y,
             cx,
         );
-        cx.stop_propagation();
         cx.notify();
-        true
     }
 }

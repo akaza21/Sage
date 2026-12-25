@@ -344,6 +344,58 @@ fn tabs_belong_to_their_project_and_come_back_asleep_after_a_restart(cx: &mut Te
 }
 
 #[gpui::test]
+fn the_browser_bar_and_its_menus_work_by_keyboard(cx: &mut TestAppContext) {
+    let _chromium = claim_shared_chromium(cx);
+    let folder = TestTempDir::new("sage-browser-keyboard");
+    let state =
+        cx.new(|_| WorkbenchState::new(BackendRuntime::open_in(folder.to_owned()).unwrap()));
+    let tab = state.update(cx, |s, cx| s.open_new_browser_tab(None, cx).unwrap());
+    let (pane, mut vcx) = open_pane(cx, &state, tab);
+    let vcx = &mut vcx;
+    vcx.update(|_, cx| register_keybindings(cx));
+    let press = |vcx: &mut VisualTestContext, keys: &'static str| {
+        vcx.simulate_keystrokes(keys);
+        let keystroke = gpui::Keystroke::parse(keys.rsplit(' ').next().unwrap()).unwrap();
+        vcx.simulate_event(gpui::KeyUpEvent { keystroke });
+        draw(vcx);
+    };
+    let from_address = |vcx: &mut VisualTestContext,
+                        step: fn(&mut gpui::Window, &mut gpui::App)| {
+        pane.update_in(vcx, |pane, window, cx| pane.focus_address_bar(window, cx));
+        draw(vcx);
+        vcx.update(step);
+        draw(vcx);
+    };
+    let page = "http://127.0.0.1:9/a/strips.html";
+    load(vcx, &pane, page);
+    draw(vcx);
+
+    from_address(vcx, |window, cx| window.focus_prev(cx));
+    press(vcx, "enter");
+    let address = pane.read_with(vcx, |pane, _| pane.current_url().map(str::to_owned));
+    assert_eq!(address.as_deref(), Some(page), "Enter stays on the page");
+    assert!(shown(vcx, "browser-site-info"));
+    press(vcx, "escape");
+    assert!(!shown(vcx, "browser-site-info"));
+
+    from_address(vcx, |window, cx| window.focus_next(cx));
+    press(vcx, "enter");
+    press(vcx, "up up escape");
+    assert!(!shown(vcx, "browser-menu-find"));
+    press(vcx, "enter");
+    press(vcx, "down down down enter");
+    press(vcx, "down enter");
+    press(vcx, "escape");
+    assert!(
+        !shown(vcx, "browser-menu-find"),
+        "Reset zoom switches itself off and keeps the keyboard"
+    );
+    press(vcx, "enter");
+    press(vcx, "down enter");
+    assert!(shown(vcx, "browser-find-close"));
+}
+
+#[gpui::test]
 fn the_address_bar_keeps_typing_apart_from_the_open_page(cx: &mut TestAppContext) {
     let _chromium = claim_shared_chromium(cx);
     let folder = TestTempDir::new("sage-address-bar");

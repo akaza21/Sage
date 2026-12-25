@@ -19,7 +19,7 @@ use crate::agent::widgets::conversation_column;
 use crate::requests::choice_surface;
 use crate::state::{LoadedChat, RightPaneLens, WorkbenchState};
 use crate::theme::SagePalette;
-use crate::ui::{Status, status_label};
+use crate::ui::{KeyboardStop as _, Status, status_label};
 
 #[derive(Clone)]
 pub(super) struct TurnReview {
@@ -183,6 +183,7 @@ fn render_done(
                 .cursor_pointer()
                 .hover(move |button| button.bg(link.opacity(0.12)))
                 .tab_index(0)
+                .show_when_reached()
                 .focus_visible(move |button| button.border_color(focus))
                 .role(Role::Button)
                 .aria_label("Continue in Surface")

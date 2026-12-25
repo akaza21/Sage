@@ -280,12 +280,7 @@ pub fn menu_caption(text: impl Into<SharedString>, palette: &SagePalette) -> Div
         .child(text.into())
 }
 
-pub(crate) fn step_menu_focus(
-    menu: &FocusHandle,
-    event: &KeyDownEvent,
-    window: &mut Window,
-    cx: &mut App,
-) {
+fn step_menu_focus(menu: &FocusHandle, event: &KeyDownEvent, window: &mut Window, cx: &mut App) {
     let before = window.focused(cx);
     match event.keystroke.key.as_str() {
         "down" => window.focus_next(cx),
@@ -313,4 +308,11 @@ fn focus_last_row(menu: &FocusHandle, window: &mut Window, cx: &mut App) {
     if let Some(last) = last {
         window.focus(&last, cx);
     }
+}
+
+pub(crate) fn with_menu_keys(menu: Div, focus: &FocusHandle) -> Div {
+    let keys = focus.clone();
+    menu.track_focus(focus)
+        .tab_group()
+        .on_key_down(move |event, window, cx| step_menu_focus(&keys, event, window, cx))
 }

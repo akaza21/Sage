@@ -2,9 +2,9 @@ use std::cell::Cell;
 use std::rc::Rc;
 
 use gpui::{
-    App, Bounds, BoxShadow, Div, ElementId, Global, InteractiveElement as _, MouseButton,
-    ParentElement, Pixels, Role, ScrollHandle, SharedString, Stateful, StatefulInteractiveElement,
-    StyleRefinement, Styled, Toggled, Window, px,
+    App, Bounds, BoxShadow, Div, ElementId, Global, InteractiveElement as _, Keystroke,
+    MouseButton, ParentElement, Pixels, Point, Role, ScrollHandle, SharedString, Stateful,
+    StatefulInteractiveElement, StyleRefinement, Styled, Toggled, Window, px,
 };
 
 use crate::popover::bounds_tracker;
@@ -22,43 +22,61 @@ pub fn follow_keyboard(
     id: impl Into<ElementId>,
     scroll: &ScrollHandle,
 ) -> Stateful<Div> {
-    let [held, released, typed] = [(); 3].map(|()| scroll.clone());
-    area.on_children_prepainted(move |_, window, _| {
-        if let Some(place) = window.take_autoscroll()
-            && show_place(&typed, place)
-        {
-            window.on_next_frame(|window, _| window.refresh());
-        }
+    let [reached, typed] = [(); 2].map(|()| scroll.clone());
+    let area = area
+        .on_children_prepainted(move |_, window, _| {
+            if let Some(place) = window.take_autoscroll()
+                && let Some(offset) = offset_to_show(&typed, place)
+            {
+                typed.set_offset(offset);
+                window.on_next_frame(|window, _| window.refresh());
+            }
+        })
+        .id(id)
+        .overflow_y_scroll()
+        .track_scroll(scroll);
+    on_reached(area, scroll, move |offset, window, _| {
+        reached.set_offset(offset);
+        window.refresh();
     })
-    .id(id)
-    .overflow_y_scroll()
-    .track_scroll(scroll)
-    .capture_key_down(|_, _, cx| cx.set_global(ReachedPlace(None)))
-    .capture_key_up(|_, _, cx| cx.set_global(ReachedPlace(None)))
-    .on_key_down(move |_, window, cx| show_reached(&held, window, cx))
-    .on_key_up(move |_, window, cx| show_reached(&released, window, cx))
 }
 
-fn show_reached(scroll: &ScrollHandle, window: &mut Window, cx: &mut App) {
-    let place = cx.default_global::<ReachedPlace>().0.take();
-    if place.is_some_and(|place| show_place(scroll, place)) {
-        window.refresh();
+pub fn on_reached(
+    area: Stateful<Div>,
+    scroll: &ScrollHandle,
+    show: impl Fn(Point<Pixels>, &mut Window, &mut App) + 'static,
+) -> Stateful<Div> {
+    let scroll = scroll.clone();
+    let held = Rc::new(move |window: &mut Window, cx: &mut App| {
+        let place = cx.default_global::<ReachedPlace>().0.take();
+        if let Some(offset) = place.and_then(|place| offset_to_show(&scroll, place)) {
+            show(offset, window, cx);
+        }
+    });
+    let released = held.clone();
+    area.capture_key_down(|_, _, cx| cx.set_global(ReachedPlace(None)))
+        .capture_key_up(|_, _, cx| cx.set_global(ReachedPlace(None)))
+        .on_key_down(move |_, window, cx| held(window, cx))
+        .on_key_up(move |_, window, cx| released(window, cx))
+}
+
+fn note_reached(place: &Cell<Bounds<Pixels>>, pressed: &Keystroke, cx: &mut App) {
+    if !matches!(&*pressed.key, "pageup" | "pagedown" | "home" | "end") {
+        cx.set_global(ReachedPlace(Some(place.get())));
     }
 }
 
-fn show_place(scroll: &ScrollHandle, place: Bounds<Pixels>) -> bool {
+fn offset_to_show(scroll: &ScrollHandle, place: Bounds<Pixels>) -> Option<Point<Pixels>> {
     let (view, place) = (scroll.bounds(), place.dilate(ROOM_AROUND));
     let above = (view.top() - place.top()).max(px(0.0));
     let below = (place.bottom() - view.bottom()).max(px(0.0));
     if above == below || !(view.left()..view.right()).contains(&place.center().x) {
-        return false;
+        return None;
     }
     let mut offset = scroll.offset();
     offset.y += if above > px(0.0) { above } else { -below };
     offset.y = offset.y.clamp(-scroll.max_offset().y, px(0.0));
-    let moved = offset != scroll.offset();
-    scroll.set_offset(offset);
-    moved
+    (offset != scroll.offset()).then_some(offset)
 }
 
 pub fn keyboard_ring(style: StyleRefinement, palette: &SagePalette) -> StyleRefinement {
@@ -89,8 +107,8 @@ impl<T: StatefulInteractiveElement + ParentElement + Styled> KeyboardStop for T 
         let place = Rc::new(Cell::new(Bounds::default()));
         let (held, released) = (place.clone(), place.clone());
         self.child(bounds_tracker(place))
-            .on_key_down(move |_, _, cx| cx.set_global(ReachedPlace(Some(held.get()))))
-            .on_key_up(move |_, _, cx| cx.set_global(ReachedPlace(Some(released.get()))))
+            .on_key_down(move |event, _, cx| note_reached(&held, &event.keystroke, cx))
+            .on_key_up(move |event, _, cx| note_reached(&released, &event.keystroke, cx))
     }
 
     fn keyboard_stop(self, palette: &SagePalette) -> Self {
