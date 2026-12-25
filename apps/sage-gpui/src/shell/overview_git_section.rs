@@ -132,10 +132,11 @@ pub(super) fn render_git_section(
         let color = pr_state_color(pr.state, &palette);
         let icon = pr_state_icon(pr.state);
         let title = pr.title.clone().unwrap_or_else(|| pr.repo.clone());
+        let tip = pr_row_tooltip(pr);
         sec = sec.child(
-            link_row(format!("ov-pr-{idx}"), 24.0, palette)
+            link_row(format!("ov-pr-{idx}"), tip.clone(), 24.0, palette)
                 .debug_selector(move || format!("ov-pr-{idx}"))
-                .labeled(pr_row_tooltip(pr))
+                .labeled(tip)
                 .px(px(4.0))
                 .gap(px(6.0))
                 .on_click(picks(state, move |state, _, cx| {

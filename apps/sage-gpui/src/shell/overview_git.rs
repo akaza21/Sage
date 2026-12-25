@@ -27,7 +27,7 @@ pub(super) fn render_artifacts_section(
 ) -> impl IntoElement {
     let rows = artifacts.iter().enumerate().map(|(idx, row)| {
         let artifact_id = row.artifact_id.clone();
-        link_row(format!("ov-art-{idx}"), 25.0, palette)
+        link_row(format!("ov-art-{idx}"), row.label.clone(), 25.0, palette)
             .debug_selector(move || format!("ov-art-{idx}"))
             .on_click(picks(state, move |state, _, cx| {
                 let artifact = PendingArtifactFocus::Id(artifact_id.clone());
@@ -50,7 +50,7 @@ pub(super) fn render_referenced_threads_section(
 ) -> impl IntoElement {
     let rows = threads.iter().enumerate().map(|(idx, thread)| {
         let (project_id, chat_id, title) = thread.clone();
-        link_row(format!("ov-ref-{idx}"), 25.0, palette)
+        link_row(format!("ov-ref-{idx}"), title.clone(), 25.0, palette)
             .gap(px(7.0))
             .on_click(picks(state, move |state, _, cx| {
                 state.jump_to_referenced_thread(&project_id, chat_id.clone(), cx);

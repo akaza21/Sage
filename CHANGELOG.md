@@ -9,6 +9,7 @@ and Sage uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- Every row and button of Overview, and of its usage card, can be reached with `Tab`, pressed with `Enter`, and is named for screen readers. Overview scrolls to what the keyboard reaches.
 - MCP servers of Claude Code and Codex in Settings > Harnesses > Configure: each server of the running chat with its state, its tools, and why it failed. Sign in to one or connect it again from there.
 - Change, clear, or reset any shortcut in Settings > Keyboard Shortcuts. It warns when another command already uses the keys, counts at once, and stays after a restart, also when a new command of Sage would use the same keys. Keys that text fields or the system need can't be taken. Voice dictation is a command too and can get a shortcut.
 - Surface level beside Agent and Editor in the title bar, with a rail for Now, Threads, Projects, Recents, and Apps. `Ctrl/Cmd+1`, `2`, `3` now open Surface, Agent, and Editor.
@@ -20,7 +21,7 @@ and Sage uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Board on the Threads page: columns by status or by project. Drag a card to Done or back, or use `Shift` with an arrow key.
 - Saved views on the Threads page: name the current filters and layout, bring them back later, and rename them. Saving under a name that is already used asks before it replaces the old view.
 - Turn Notifications work: when they are on, Sage says when a turn finishes, fails or is stopped in a chat that is not on screen, with a button that opens it. When Sage is not the window in front, Windows shows it too. They are off unless you turn them on.
-- Outline beside long chats, in Agent and in the chat beside the code: one mark for each loaded request once there are five. The tooltip shows the request, a click goes there, and Settings can turn it off.
+- One mark at the left of the chat for each message you sent, in main chats, side threads, subagent chats and the chat beside the code. Pointing at a mark shows the message, a click goes there, also when that part of a long chat is not loaded yet. While you read further up, two buttons lead to your previous message and to the newest one, as do `Alt+Up`, `Alt+Down` and `Alt+End`. Settings can turn the marks off.
 - Idle Model Unload in Settings > Voice works: after a dictation the speech model stays loaded for the chosen time, five minutes unless you change it, so the next dictation starts faster. `Immediate` frees its memory at once, as before. The microphone is closed in between.
 - Hover Overview works again: resting on a chat in Agent's sidebar shows its title, status, agent and latest result.
 - Side threads in Agent: `New side thread` in the sidebar starts a separate chat inside the open thread. It starts with the main chat's access choice, is kept like any other chat, and returns to its thread when it is restored from the Archive. Links lead from the main chat to its side threads and back.
@@ -84,6 +85,7 @@ and Sage uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 - Overview is now the lower half of Agent's left sidebar, open by default, instead of a panel behind a button in the title bar. Drag the line above it to share the height; a click on its heading or `Ctrl+Alt+O` folds it. It stays visible beside the right pane, and shows the usage left of every provider the thread uses and how much context the open chat has used.
 - Sage needs less memory with many chats and files open. A long chat keeps only the messages near the visible part drawn, and the Editor keeps the colors of the files you looked at last. Waiting and typing in a long chat redraws only the message box, not the whole chat.
+- Your own messages stand on a faint blue bubble, so they are easy to find while scrolling. A long message that is shortened no longer turns gray.
 - In Editor, `Ctrl/Cmd+Shift+E` shows the Explorer; `Ctrl/Cmd+2` goes to Agent. `Ctrl/Cmd+O` opens a folder. The Command Palette also has Open Keyboard Shortcuts and Toggle Inline View, and the Settings tab has a button for the shortcuts.
 - Code lines in the Editor are `20px` high at the standard size, as in changes. A line height you chose stays. Comments are gray in the light theme too.
 - The count of threads that need an answer stands left of the shortcut in the title bar's search field.
@@ -118,8 +120,10 @@ and Sage uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Clear Terminal keeps the prompt and what is typed there, and leaves a full-screen program alone. Before, the terminal stayed empty until `Enter`. On Windows the line moves to the top in PowerShell. In Command Prompt, or while a program or a second shell runs, the text above goes and the line stays on its row.
 - A waiting message that is edited and sent again keeps its place in the queue.
 - A site opened or pinned in one chat no longer shows as a tab in every other chat of the project. Every tab beside a chat stays with that chat, also after a restart, when two chats are side by side, and when the chat moves to another project. Opening a pinned site from Apps opens it in the open chat and leaves other chats' tabs alone. Site tabs from an older version go to one chat of their project, the open one if there is one.
-- A page in the browser no longer freezes while the next page is loading. It keeps drawing, reacts to clicks and scrolling, and fills the pane when the pane changes width, so the scrollbar stays at the edge.
+- A page in the browser no longer freezes while the next page is loading. It keeps drawing, reacts to clicks and scrolling, and fills the pane when the pane changes width, so the scrollbar stays at the edge. This also holds for an address you typed, Reload, Back, and Forward.
 - The last change on a page in the browser is always drawn after the pane changes width. Before, an old picture could stay until the page changed again.
+- The browser always shows where a page stopped after fast scrolling or movement, also on a slow computer.
+- A tab shows the new title when a page changes it by itself, for example to count unread messages.
 - An update of an agent no longer leaves Sage without it when the program you chose in Settings is gone. Sage uses the copy it finds, and Settings says so. A link you choose stays a link, so it follows updates.
 - Claude Code is found in every folder where the Claude desktop app for Windows keeps it. The folders of WinGet, Yarn, and pnpm 11 are searched on Windows, also when they are not on the search path.
 - When Codex is not signed in, a message no longer fails with "The chat session changed before sending". Sage says that Codex needs signing in, with a Sign in button beside it. Settings and the setup wizard show it too, and it goes away once you signed in and return to Sage.
@@ -127,6 +131,7 @@ and Sage uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - A browser tab that was in the background no longer stays paused on its old page when an address is opened in it.
 - Gemini CLI, Cursor Agent and Oh My Pi are listed as not supported yet, because Sage can't start chats with them. Before, they said "Needs setup" once installed, and offered to install and sign in.
 - Long lines in chat boxes with code, commands, plain text or output wrap, and the box grows down, so nothing is cut off. Tables with up to four columns wrap their cells to fit too. Drawings made of text keep their lines, and they and tables with more columns have a scrollbar at the bottom edge that a mouse can drag. `Shift` and the wheel scroll them too, without moving the chat.
+- The headings of tables in chats are easy to read in dark and light.
 - Search with `Ctrl/Cmd+K` finds threads outside the sidebar whatever capitals you type, like the search on the Threads page.
 - Sage does not switch the branch under an agent that is working in the same folder, and says why. Other worktrees are free.
 - A project with more than 64 archived chats opens, and more chats can be archived in it. Finished subagents count too, so a project with many of them could stop Sage from loading any project.

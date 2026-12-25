@@ -7,6 +7,7 @@ use gpui::{
 use gpui_component::{h_flex, v_flex};
 
 use crate::theme::SagePalette;
+use crate::ui::KeyboardStop as _;
 
 pub(super) fn count_pill(text: impl Into<SharedString>, palette: SagePalette) -> Div {
     div()
@@ -50,6 +51,7 @@ pub(super) fn counted_section(title: &'static str, count: usize, palette: SagePa
 
 pub(super) fn link_row(
     id: impl Into<SharedString>,
+    name: impl Into<SharedString>,
     height: f32,
     palette: SagePalette,
 ) -> Stateful<Div> {
@@ -61,6 +63,7 @@ pub(super) fn link_row(
         .rounded(px(6.0))
         .cursor_pointer()
         .hover(move |row| row.bg(palette.row_hover))
+        .button_stop(name, &palette)
 }
 
 pub(super) fn row_label(text: impl Into<SharedString>, palette: SagePalette) -> Div {
@@ -76,6 +79,7 @@ pub(super) fn row_label(text: impl Into<SharedString>, palette: SagePalette) -> 
 pub(super) fn small_button(
     id: impl Into<SharedString>,
     label: &'static str,
+    name: impl Into<SharedString>,
     palette: SagePalette,
 ) -> Stateful<Div> {
     div()
@@ -88,6 +92,7 @@ pub(super) fn small_button(
         .rounded(px(5.0))
         .cursor_pointer()
         .hover(move |button| button.bg(palette.row_hover))
+        .button_stop(name, &palette)
         .text_size(px(10.5))
         .text_color(palette.text_muted)
         .child(label)

@@ -291,6 +291,7 @@ impl Render for WorkbenchView {
             .on_key_down(cx.listener(Self::on_workbench_key_down))
             .on_action(cx.listener(Self::on_dismiss))
             .capture_key_up(cx.listener(Self::on_key_up))
+            .on_action(cx.listener(Self::on_go_to_message))
             .on_action(cx.listener(Self::on_toggle_dictation))
             .on_action(cx.listener(Self::on_search_in_files))
             .on_action(cx.listener(|this, _: &OpenProjectFolder, _, cx| {

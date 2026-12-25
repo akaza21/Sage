@@ -107,8 +107,8 @@ pub(super) fn render_goal_section(
     goal: &OverviewGoalView,
     palette: SagePalette,
 ) -> impl IntoElement {
-    let action = |id, label, action: GoalAction| {
-        small_button(id, label, palette).on_click(picks(state, move |state, _, cx| {
+    let action = |id, label, name: &'static str, action: GoalAction| {
+        small_button(id, label, name, palette).on_click(picks(state, move |state, _, cx| {
             state.mutate_active_goal(action.clone(), cx);
         }))
     };
@@ -163,10 +163,20 @@ pub(super) fn render_goal_section(
                 })
                 .child(div().flex_1())
                 .when(goal.can_pause, |row| {
-                    row.child(action("ov-goal-pause", "Pause", GoalAction::PauseExisting))
+                    row.child(action(
+                        "ov-goal-pause",
+                        "Pause",
+                        "Pause goal",
+                        GoalAction::PauseExisting,
+                    ))
                 })
                 .when(goal.can_clear, |row| {
-                    row.child(action("ov-goal-clear", "Clear", GoalAction::ClearExisting))
+                    row.child(action(
+                        "ov-goal-clear",
+                        "Clear",
+                        "Clear goal",
+                        GoalAction::ClearExisting,
+                    ))
                 }),
         )
         .child(

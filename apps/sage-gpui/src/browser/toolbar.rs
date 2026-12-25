@@ -109,7 +109,8 @@ pub(super) fn render_toolbar(
          on: bool,
          on_nav: fn(&mut BrowserPane, &mut Context<BrowserPane>),
          on_menu: fn(&mut BrowserPane, &mut Context<BrowserPane>)| {
-            nav_icon_btn(id, icon, tip, on, p).when(on, |d| {
+            let button = nav_icon_btn(id, icon, tip, on, p).debug_selector(move || id.into());
+            button.when(on, |d| {
                 d.on_click(cx.listener(move |this, _, _, cx| on_nav(this, cx)))
                     .on_mouse_down(
                         MouseButton::Right,

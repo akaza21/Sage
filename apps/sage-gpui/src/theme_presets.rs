@@ -264,6 +264,7 @@ pub(super) fn apply_gpui_theme_tokens(global: &mut Theme, palette: &SagePalette)
     c.foreground = palette.text_primary;
     c.muted = palette.surface_elevated;
     c.muted_foreground = palette.text_muted;
+    c.table_head_foreground = palette.text_secondary;
     c.border = palette.hairline;
     c.input = if palette.is_dark {
         rgb(0x222225).into()

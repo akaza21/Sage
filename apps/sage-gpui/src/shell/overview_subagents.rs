@@ -14,7 +14,7 @@ use super::OverviewSubagent;
 use crate::agent::chat_pane::subagent_tooltip;
 use crate::state::{SubagentTranscriptRequest, WorkbenchState};
 use crate::theme::SagePalette;
-use crate::ui::{Status, picks, status_mark, subagent_status_text};
+use crate::ui::{KeyboardStop as _, Status, picks, status_mark, subagent_status_text};
 
 type Child = (String, String);
 
@@ -53,17 +53,22 @@ fn render_subagent(
          (parent, child): Child,
          run: fn(&mut WorkbenchState, &str, &str, &mut Context<WorkbenchState>)| {
             let act = picks(state, move |state, _, cx| run(state, &parent, &child, cx));
-            small_button(format!("ov-sub-{name}-{idx}"), label, palette)
-                .px(px(5.0))
-                .h(px(18.0))
-                .text_size(px(9.5))
-                .bg(palette.fill_soft)
-                .text_color(color)
-                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                .on_click(move |event, window, cx| {
-                    cx.stop_propagation();
-                    act(event, window, cx);
-                })
+            small_button(
+                format!("ov-sub-{name}-{idx}"),
+                label,
+                format!("{label}, {}", sub.role_label),
+                palette,
+            )
+            .px(px(5.0))
+            .h(px(18.0))
+            .text_size(px(9.5))
+            .bg(palette.fill_soft)
+            .text_color(color)
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .on_click(move |event, window, cx| {
+                cx.stop_propagation();
+                act(event, window, cx);
+            })
         };
     let stop = from_sage
         .clone()
@@ -130,6 +135,7 @@ fn render_subagent(
             };
             row.cursor_pointer()
                 .role(Role::Button)
+                .keyboard_stop(&palette)
                 .hover(move |row| row.bg(palette.row_hover))
                 .on_click(picks(state, move |state, _, cx| {
                     state.open_subagent(request.clone(), cx);

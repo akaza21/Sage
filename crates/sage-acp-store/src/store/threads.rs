@@ -362,7 +362,7 @@ pub(super) fn readable_items(
     Ok(items)
 }
 
-fn prompt_text(item: &ItemProjection) -> Option<&str> {
+pub(super) fn prompt_text(item: &ItemProjection) -> Option<&str> {
     let (ItemContent::UserPrompt { text }
     | ItemContent::Text {
         role: TextRole::User,

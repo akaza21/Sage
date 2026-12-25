@@ -14,7 +14,7 @@ use super::overview_parts::{count_pill, link_row, row_label, section_title};
 use crate::shell::{ToggleTerminal, keys_of};
 use crate::state::{RightPaneLens, WorkbenchState};
 use crate::theme::SagePalette;
-use crate::ui::{Labeled as _, change_counts, picks};
+use crate::ui::{KeyboardStop as _, Labeled as _, change_counts, picks};
 
 /// Formats the Overview `Tasks` progress pill, marking unfinished steps of a dead turn as
 /// `"Stopped"` instead of active in-progress (`S-125`).
@@ -192,6 +192,10 @@ fn render_proceed_button(
         .id("ov-plan-proceed")
         .debug_selector(|| "ov-plan-proceed".into())
         .labeled("Proceed with remaining plan steps")
+        .keyboard_stop(&SagePalette {
+            accent: palette.text_inverse,
+            ..palette
+        })
         .mt(px(6.0))
         .h(px(26.0))
         .w_full()
@@ -220,55 +224,60 @@ pub(super) fn render_surfaces(
     palette: SagePalette,
     cx: &App,
 ) -> impl IntoElement {
-    let row = |id: &'static str, icon: Icon, label: &'static str| {
+    let row = |id: &'static str, icon: Icon, name: &'static str| {
         let icon = icon.size(px(14.0)).text_color(palette.text_muted);
-        let label = row_label(label, palette).text_size(px(12.5));
-        link_row(id, 27.0, palette)
+        let label = row_label(name, palette).text_size(px(12.5));
+        link_row(id, name, 27.0, palette)
             .rounded(px(7.0))
             .child(icon)
             .child(label)
     };
     let note = |text: String, color| div().text_size(px(11.0)).text_color(color).child(text);
     let has_counts = total_add > 0 || total_del > 0;
-    let changes = link_row("ov-surf-changes", 29.0, palette)
-        .rounded(px(7.0))
-        .bg(palette.row_hover.opacity(0.6))
-        .on_click(picks(state, |state, _, cx| {
-            state.open_right_pane_lens(RightPaneLens::Changes, cx);
-        }))
-        .child(
-            Icon::new(AssetIcon::FileDiff)
-                .size(px(14.0))
-                .text_color(palette.text_primary),
+    let changes = link_row(
+        "ov-surf-changes",
+        format!("Changes: {changed_count}"),
+        29.0,
+        palette,
+    )
+    .rounded(px(7.0))
+    .bg(palette.row_hover.opacity(0.6))
+    .on_click(picks(state, |state, _, cx| {
+        state.open_right_pane_lens(RightPaneLens::Changes, cx);
+    }))
+    .child(
+        Icon::new(AssetIcon::FileDiff)
+            .size(px(14.0))
+            .text_color(palette.text_primary),
+    )
+    .child(
+        div()
+            .text_size(px(12.5))
+            .font_weight(FontWeight::MEDIUM)
+            .text_color(palette.text_primary)
+            .child("Changes"),
+    )
+    .when(command_count > 0, |row| {
+        let by_command = format!("{command_count} by command");
+        row.child(note(by_command, palette.text_muted).truncate())
+    })
+    .child(div().flex_1())
+    .when(has_counts, |row| {
+        row.child(
+            change_counts(total_add, total_del, &palette)
+                .debug_selector(|| "ov-surf-changes-diff".into())
+                .gap(px(5.0))
+                .text_size(px(11.5)),
         )
-        .child(
-            div()
-                .text_size(px(12.5))
-                .font_weight(FontWeight::MEDIUM)
-                .text_color(palette.text_primary)
-                .child("Changes"),
-        )
-        .when(command_count > 0, |row| {
-            let by_command = format!("{command_count} by command");
-            row.child(note(by_command, palette.text_muted).truncate())
-        })
-        .child(div().flex_1())
-        .when(has_counts, |row| {
-            row.child(
-                change_counts(total_add, total_del, &palette)
-                    .debug_selector(|| "ov-surf-changes-diff".into())
-                    .gap(px(5.0))
-                    .text_size(px(11.5)),
-            )
-        })
-        .when(!has_counts && changed_count > 0, |row| {
-            row.child(note(format!("{changed_count} files"), palette.text_muted))
-        })
-        .child(
-            Icon::new(IconName::ChevronRight)
-                .size(px(12.0))
-                .text_color(palette.text_dim),
-        );
+    })
+    .when(!has_counts && changed_count > 0, |row| {
+        row.child(note(format!("{changed_count} files"), palette.text_muted))
+    })
+    .child(
+        Icon::new(IconName::ChevronRight)
+            .size(px(12.0))
+            .text_color(palette.text_dim),
+    );
     let (files_label, files_lens) = overview_files_surface_action(changed_count);
     let files = row("ov-surf-files", Icon::new(IconName::File), "Files")
         .on_click(picks(state, move |state, _, cx| {

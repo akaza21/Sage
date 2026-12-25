@@ -109,11 +109,16 @@ pub(super) fn render_bg_tasks_section(
     let rows = tasks.iter().take(6).enumerate().map(|(idx, task)| {
         let stop = task.stop_action.clone().map(|action| {
             let state = state.clone();
-            small_button(format!("ov-bg-stop-{idx}"), "Stop", palette)
-                .bg(palette.fill_soft)
-                .text_size(px(10.0))
-                .text_color(palette.danger)
-                .on_click(move |_, _, cx| execute_stop_bg_task(&state, action.clone(), cx))
+            small_button(
+                format!("ov-bg-stop-{idx}"),
+                "Stop",
+                format!("Stop {}", task.label),
+                palette,
+            )
+            .bg(palette.fill_soft)
+            .text_size(px(10.0))
+            .text_color(palette.danger)
+            .on_click(move |_, _, cx| execute_stop_bg_task(&state, action.clone(), cx))
         });
         h_flex()
             .h(px(26.0))

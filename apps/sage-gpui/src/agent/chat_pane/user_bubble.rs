@@ -18,6 +18,8 @@ use super::turn_actions::{
     RewindControlProps, TurnMessageActions, retry_turn_button, rewind_turn_control,
 };
 use super::user_bubble_body::render_user_bubble_body;
+use crate::mermaid::JumpAnchorSlot;
+use crate::popover::bounds_tracker;
 use crate::state::{LightboxImageItem, SentPrompt, WorkbenchState};
 use crate::theme::SagePalette;
 
@@ -41,6 +43,7 @@ pub(super) struct UserBubbleProps<'a> {
     pub rewind_menu_open: bool,
     pub has_unloaded_newer: bool,
     pub hl: FindHighlight<'a>,
+    pub jump_anchor: Option<JumpAnchorSlot>,
     pub attached_images: &'a [UserImageChip],
 }
 
@@ -145,6 +148,7 @@ pub(super) fn render_user_bubble(
             palette.accent_surface
         })
         .when(props.hl.is_active, |d| d.border_2())
+        .children(props.jump_anchor.clone().map(bounds_tracker))
         .child(body_el)
         .when(
             !props.attached_images.is_empty() || !files.is_empty(),
