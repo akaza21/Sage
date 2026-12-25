@@ -1881,8 +1881,8 @@ fn v1_wheel_up_prepend_and_wheel_down_evict_preserve_visual_anchor(cx: &mut Test
         "V1: scrolling up past MAX_EARLIER_WINDOW_PAGES must unload newest page and show jump-latest"
     );
 
-    // 3. Wheel DOWN to the bottom reload threshold to trigger load_newer_turns -> AfterTopEvict
-    //    while wheel-down lock is active; verify the visible anchor turn stays continuous (no jump).
+    // 3. Wheel DOWN past the bottom reload threshold: newer turns load and the oldest ones
+    //    leave, and no step moves the visible anchor turn by more than the wheel.
     let mut visible_anchor: Option<(String, f32)> = None;
     for _ in 0..40 {
         vcx.simulate_event(gpui::ScrollEvent {
@@ -1896,8 +1896,14 @@ fn v1_wheel_up_prepend_and_wheel_down_evict_preserve_visual_anchor(cx: &mut Test
             w.simulate_next_frame(cx);
             w.draw(cx).clear(cx);
         });
-        // Only scan the last 24 turns instead of all 150 on every scroll step (T7).
-        if let Some(found) = turn_ids.iter().rev().take(24).find_map(|tid| {
+        if let Some((tid, before)) = &visible_anchor
+            && let Some(after) = turn_y(vcx, tid)
+        {
+            let moved = before - after;
+            assert!((-1.0..=801.0).contains(&moved), "jumped by {moved}");
+        }
+        // Only scan the last 60 turns instead of all 150 on every scroll step (T7).
+        if let Some(found) = turn_ids.iter().rev().take(60).find_map(|tid| {
             turn_y(vcx, tid)
                 .filter(|y| (80.0..=440.0).contains(y))
                 .map(|y| (tid.clone(), y))
@@ -1923,8 +1929,6 @@ fn v1_wheel_up_prepend_and_wheel_down_evict_preserve_visual_anchor(cx: &mut Test
     draw_settle(vcx);
     let after_evict_y = turn_y(vcx, &anchor_tid)
         .expect("V1: anchor turn near bottom must stay mounted after top-evict");
-    // Without V1's fix, AfterTopEvict is rejected during active wheel-down so content jumps by
-    // an entire evicted page (~1,500+ px). With V1's fix, displacement matches only the ~120 px wheel.
     assert!(
         (before_evict_y - after_evict_y).abs() <= 220.0,
         "V1: top-evict during active wheel-down jumped content (before={before_evict_y}, after={after_evict_y})"
