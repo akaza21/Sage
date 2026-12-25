@@ -21,10 +21,8 @@ fn hot_epoch(
     page: &sage_acp_store::AcpChatPage,
     session_id: &SageAgentSessionId,
 ) -> Option<RuntimeEpoch> {
-    page.sessions
-        .as_slice()
-        .iter()
-        .find(|s| &s.id == session_id && s.residency == Residency::Hot)
+    page.session(session_id)
+        .filter(|s| s.residency == Residency::Hot)
         .and_then(|s| s.runtime_epoch)
 }
 
@@ -89,10 +87,7 @@ impl BackendRuntime {
             .load_chat_page(project_id.clone(), chat_id.clone(), None)
             .map_err(bad_req)?;
         let sess = page
-            .sessions
-            .as_slice()
-            .iter()
-            .find(|s| &s.id == session_id)
+            .session(session_id)
             .ok_or_else(|| bad_req("Session not found."))?;
         if let Some(runtime_epoch) = hot_epoch(&page, session_id) {
             return Ok(RuntimeOwner {
@@ -211,10 +206,7 @@ impl BackendRuntime {
             .load_chat_page(proj_id.clone(), chat_typed.clone(), None)
             .map_err(|_| AppError::InvalidRequest(REOPEN_ERR.into()))?;
         let retry_epoch = refreshed
-            .sessions
-            .as_slice()
-            .iter()
-            .find(|s| s.id == rebound_sid)
+            .session(&rebound_sid)
             .and_then(|s| s.next_runtime_epoch.or(s.runtime_epoch))
             .ok_or_else(|| AppError::InvalidRequest(REOPEN_ERR.into()))?;
         self.activate_cold_session(ColdActivateRequest {

@@ -1,21 +1,15 @@
 //! Native mid-turn continuous steering (`steer_turn_async` / `steer_turn_with_id`)
 //! extracted from `turn_ops.rs` so both modules stay below the 400-line production cap.
 
-use sage_acp_protocol::contract::{
-    RequiredText, SageAgentSessionId, SageChatId, SageProjectId, SageTurnId,
-};
+use sage_acp_protocol::contract::{RequiredText, SageTurnId};
 use sage_acp_protocol::intent::BindingId;
-use sage_acp_protocol::scheduler::RuntimeOwner;
 use sage_acp_runtime::HostSteerIntent;
 use sage_core::error::{AppError, AppResult};
 
 use super::model_discovery::{SaveFirst, SteerTurnRequest};
+use super::session_lifecycle::invalid_request as bad_req;
 use super::turn_ops::build_session_prompt;
 use super::{BackendEvent, BackendRuntime};
-
-fn bad_req(err: impl std::fmt::Display) -> AppError {
-    AppError::InvalidRequest(err.to_string())
-}
 
 impl BackendRuntime {
     /// Dispatches a continuous mid-turn follow-up via native `dispatch_session_steer` when the
@@ -53,28 +47,8 @@ impl BackendRuntime {
         {
             return Err(bad_req("the running Turn is not planning"));
         }
-        let project_id = SageProjectId::parse(&req.project_id).map_err(bad_req)?;
-        let chat_id = SageChatId::parse(&req.chat_id).map_err(bad_req)?;
-        let session_id = SageAgentSessionId::parse(&req.session_id).map_err(bad_req)?;
         let turn_id = SageTurnId::parse(&req.turn_id).map_err(bad_req)?;
-        let page = self
-            .inner
-            .acp
-            .load_chat_page(project_id.clone(), chat_id.clone(), None)
-            .map_err(bad_req)?;
-        let runtime_epoch = page
-            .sessions
-            .as_slice()
-            .iter()
-            .find(|s| s.id == session_id)
-            .and_then(|s| s.runtime_epoch)
-            .ok_or_else(|| bad_req("No active epoch to steer."))?;
-        let owner = RuntimeOwner {
-            project_id,
-            chat_id,
-            session_id,
-            runtime_epoch,
-        };
+        let (_, owner) = self.running_session(&req.project_id, &req.chat_id, &req.session_id)?;
         let prompt = build_session_prompt(
             &self.inner,
             &owner,

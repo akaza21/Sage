@@ -1,14 +1,8 @@
 use super::*;
-use sage_acp_protocol::scheduler::RuntimeOwner;
 
 impl AcpService {
     pub(super) fn compose_session_surface(&self, page: &mut AcpChatPage) -> Result<(), StoreError> {
-        let Some(session) = page
-            .sessions
-            .as_slice()
-            .iter()
-            .find(|session| Some(&session.id) == page.current_session_id.as_ref())
-        else {
+        let Some(session) = page.current_session() else {
             return Ok(());
         };
         let latest_only = session.capabilities.rewind.targets
@@ -27,18 +21,9 @@ impl AcpService {
             .iter()
             .max_by_key(|turn| (turn.created_at, turn.ordinal))
             .filter(|turn| turn.session_id == session.id && turn.terminal_at.is_some());
-        let undo = match (latest, session.runtime_epoch) {
-            (Some(turn), Some(epoch)) => self
-                .turn_undo(
-                    &RuntimeOwner {
-                        project_id: page.project_id.clone(),
-                        chat_id: page.chat_id.clone(),
-                        session_id: session.id.clone(),
-                        runtime_epoch: epoch,
-                    },
-                    &session.capabilities,
-                    turn.id.as_str(),
-                )?
+        let undo = match (latest, page.current_owner()) {
+            (Some(turn), Some(owner)) => self
+                .turn_undo(&owner, &session.capabilities, turn.id.as_str())?
                 .map(|undo| (turn.id.clone(), undo.keeps_files)),
             _ => None,
         };

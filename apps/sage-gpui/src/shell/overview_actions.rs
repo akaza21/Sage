@@ -2,58 +2,31 @@
 
 use gpui::{App, Entity};
 use sage_acp_core::TerminalAction;
-use sage_acp_protocol::contract::RuntimeEpoch;
+use sage_acp_protocol::scheduler::RuntimeOwner;
 
 use crate::state::WorkbenchState;
 
 #[derive(Clone, PartialEq)]
 pub(super) enum BgTaskStopAction {
-    Activity {
-        project_id: String,
-        chat_id: String,
-        session_id: String,
-        epoch: RuntimeEpoch,
-        key: String,
-    },
-    Terminal {
-        project_id: String,
-        chat_id: String,
-        session_id: String,
-        epoch: RuntimeEpoch,
-        handle: String,
-    },
+    Activity(RuntimeOwner, String),
+    Terminal(RuntimeOwner, String),
 }
 
 /// Refreshes active Codex/ACP background terminals asynchronously whenever `Overview` opens.
 pub(crate) fn refresh_overview_terminals(state: &Entity<WorkbenchState>, cx: &mut App) {
-    let params = {
-        let s = state.read(cx);
-        let active = s
-            .active_chat_id
-            .as_deref()
-            .and_then(|cid| s.chat_pages.get(cid));
-        active.and_then(|loaded| {
-            let sid = loaded.page.current_session_id.as_ref()?;
-            let sess = loaded
+    let s = state.read(cx);
+    let owner = s
+        .active_chat_id
+        .as_deref()
+        .and_then(|cid| s.chat_pages.get(cid))
+        .filter(|loaded| {
+            loaded
                 .page
-                .sessions
-                .as_slice()
-                .iter()
-                .find(|se| &se.id == sid)?;
-            if !sess.capabilities.native_background_terminals {
-                return None;
-            }
-            let epoch = sess.runtime_epoch?;
-            Some((
-                s.runtime.clone(),
-                loaded.view.project_id.as_str().to_owned(),
-                loaded.view.chat_id.as_str().to_owned(),
-                sid.as_str().to_owned(),
-                epoch,
-            ))
+                .current_session()
+                .is_some_and(|session| session.capabilities.native_background_terminals)
         })
-    };
-    let Some((rt, pid, cid, sid, epoch)) = params else {
+        .and_then(|loaded| loaded.page.current_owner());
+    let Some(owner) = owner else {
         state.update(cx, |s, cx| {
             if !s.overview_terminals.is_empty() || s.overview_terminals_chat_id.is_some() {
                 s.overview_terminals.clear();
@@ -63,13 +36,14 @@ pub(crate) fn refresh_overview_terminals(state: &Entity<WorkbenchState>, cx: &mu
         });
         return;
     };
+    let rt = s.runtime.clone();
     let st = state.clone();
-    let expected_cid = cid.clone();
+    let expected_cid = owner.chat_id.as_str().to_owned();
     cx.spawn(async move |cx| {
         let list = cx
             .background_executor()
             .spawn(async move {
-                rt.background_terminals(&pid, &cid, &sid, epoch, TerminalAction::List)
+                rt.background_terminals(owner, TerminalAction::List)
                     .unwrap_or_default()
             })
             .await;
@@ -98,29 +72,11 @@ pub(super) fn execute_stop_bg_task(
             .background_executor()
             .spawn(async move {
                 match action {
-                    BgTaskStopAction::Activity {
-                        project_id,
-                        chat_id,
-                        session_id,
-                        epoch,
-                        key,
-                    } => rt
-                        .stop_session_activity(&project_id, &chat_id, &session_id, epoch, &key)
+                    BgTaskStopAction::Activity(owner, key) => rt
+                        .stop_session_activity(owner, &key)
                         .map_err(|e| e.to_string()),
-                    BgTaskStopAction::Terminal {
-                        project_id,
-                        chat_id,
-                        session_id,
-                        epoch,
-                        handle,
-                    } => rt
-                        .background_terminals(
-                            &project_id,
-                            &chat_id,
-                            &session_id,
-                            epoch,
-                            TerminalAction::Stop(handle),
-                        )
+                    BgTaskStopAction::Terminal(owner, handle) => rt
+                        .background_terminals(owner, TerminalAction::Stop(handle))
                         .map(|_| ())
                         .map_err(|e| format!("{e:?}")),
                 }

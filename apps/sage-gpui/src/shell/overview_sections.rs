@@ -39,6 +39,8 @@ pub(super) struct OverviewBgTask {
     pub stop_action: Option<BgTaskStopAction>,
 }
 
+const MAX_BG_TASKS: usize = 6;
+
 /// Collects Background Tasks strictly from real session background activities and live
 /// background terminals (never ordinary foreground Execute tool calls).
 pub(super) fn collect_bg_tasks(
@@ -49,21 +51,7 @@ pub(super) fn collect_bg_tasks(
     let Some(chat) = active_chat else {
         return bg_tasks;
     };
-    let live_owner = chat.page.current_session_id.as_ref().and_then(|sid| {
-        let epoch = chat
-            .page
-            .sessions
-            .as_slice()
-            .iter()
-            .find(|s| &s.id == sid)
-            .and_then(|s| s.runtime_epoch)?;
-        Some((
-            chat.view.project_id.as_str().to_owned(),
-            chat.view.chat_id.as_str().to_owned(),
-            sid.as_str().to_owned(),
-            epoch,
-        ))
-    });
+    let owner = chat.page.current_owner();
     if let Some(surface) = chat.page.session_surface.as_ref() {
         use sage_acp_protocol::intent::session_event::SessionActivityState as S;
         let mut acts: Vec<_> = surface
@@ -71,42 +59,21 @@ pub(super) fn collect_bg_tasks(
             .iter()
             .filter(|a| a.kind.as_str() == "backgroundTask")
             .collect();
-        acts.sort_by_key(|a| {
-            if matches!(a.state, S::Running) {
-                0u8
-            } else {
-                1u8
-            }
-        });
-        for act in acts {
-            if bg_tasks.len() >= 6 {
-                break;
-            }
-            let running = matches!(act.state, S::Running);
-            let status = act
-                .progress
-                .as_ref()
-                .map(|p| p.as_str().to_owned())
-                .unwrap_or_else(|| match act.state {
-                    S::Running => "running".to_owned(),
-                    S::Completed => "done".to_owned(),
-                    S::Failed => "failed".to_owned(),
-                    S::Cancelled => "stopped".to_owned(),
-                });
-            let stop_action = act
-                .stoppable
-                .then(|| {
-                    live_owner
-                        .as_ref()
-                        .map(|(pid, cid, sid, epoch)| BgTaskStopAction::Activity {
-                            project_id: pid.clone(),
-                            chat_id: cid.clone(),
-                            session_id: sid.clone(),
-                            epoch: *epoch,
-                            key: act.key.clone(),
-                        })
-                })
-                .flatten();
+        acts.sort_by_key(|a| a.state != S::Running);
+        for act in acts.into_iter().take(MAX_BG_TASKS) {
+            let running = act.state == S::Running;
+            let status = act.progress.as_ref().map_or(
+                match act.state {
+                    S::Running => "running",
+                    S::Completed => "done",
+                    S::Failed => "failed",
+                    S::Cancelled => "stopped",
+                },
+                |p| p.as_str(),
+            );
+            let stop_action = (owner.clone())
+                .filter(|_| act.stoppable)
+                .map(|owner| BgTaskStopAction::Activity(owner, act.key.clone()));
             bg_tasks.push(OverviewBgTask {
                 label: act
                     .command_line
@@ -115,26 +82,15 @@ pub(super) fn collect_bg_tasks(
                     .filter(|s| !s.trim().is_empty())
                     .unwrap_or(act.label.as_str())
                     .to_owned(),
-                status,
+                status: status.to_owned(),
                 running,
                 stop_action,
             });
         }
     }
-    for term in terminals {
-        if bg_tasks.len() >= 6 {
-            break;
-        }
+    for term in terminals.iter().take(MAX_BG_TASKS - bg_tasks.len()) {
         let stop_action =
-            live_owner
-                .as_ref()
-                .map(|(pid, cid, sid, epoch)| BgTaskStopAction::Terminal {
-                    project_id: pid.clone(),
-                    chat_id: cid.clone(),
-                    session_id: sid.clone(),
-                    epoch: *epoch,
-                    handle: term.handle.clone(),
-                });
+            (owner.clone()).map(|owner| BgTaskStopAction::Terminal(owner, term.handle.clone()));
         bg_tasks.push(OverviewBgTask {
             label: term.command.clone(),
             status: "running".to_owned(),

@@ -114,10 +114,7 @@ impl BackendRuntime {
             .load_chat_page(page.project_id, page.chat_id, None)
             .map_err(invalid)?;
         let epoch = page
-            .sessions
-            .as_slice()
-            .iter()
-            .find(|s| s.id == started.session_id)
+            .session(&started.session_id)
             .and_then(|s| s.runtime_epoch.or(s.next_runtime_epoch))
             .ok_or_else(|| {
                 AppError::InvalidRequest("New session has no activatable epoch.".into())
