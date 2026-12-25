@@ -366,16 +366,6 @@ pub struct PendingChatJump {
     pub item_anchor_id: Option<String>,
 }
 
-/// Responsive Overview placement shared by the owning chat pane and the global toggles:
-/// `collapsed` is written by the owning chat pane each frame when its column is too narrow to
-/// dock Overview; `popover_open` is the transient floating popover shown under the chat
-/// header's Overview toggle while collapsed.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub struct OverviewDock {
-    pub collapsed: bool,
-    pub popover_open: bool,
-}
-
 /// Origin Agent chat recorded when opening a file or review in Editor mode (`F1`).
 #[derive(Debug, Clone, PartialEq)]
 pub struct EditorOriginChat {

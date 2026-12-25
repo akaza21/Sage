@@ -135,7 +135,7 @@ impl AssetSource for SageAssets {
 const ANTIGRAVITY_OFFICIAL_PNG: &[u8] =
     include_bytes!("../assets/harnesses/antigravity-official.png");
 
-const EMBEDDED_SVG_ASSETS: [(&str, &[u8]); 12] = [
+const EMBEDDED_SVG_ASSETS: [(&str, &[u8]); 11] = [
     (
         "harnesses/claude.svg",
         include_bytes!("../assets/harnesses/harness-claude.svg"),
@@ -155,10 +155,6 @@ const EMBEDDED_SVG_ASSETS: [(&str, &[u8]); 12] = [
     (
         "harnesses/sage-mark.svg",
         include_bytes!("../assets/harnesses/sage-mark.svg"),
-    ),
-    (
-        "chrome/chat-resources.svg",
-        include_bytes!("../assets/chrome/chat-resources.svg"),
     ),
     (
         "chrome/history.svg",

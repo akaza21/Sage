@@ -303,6 +303,7 @@ pub(super) fn render_surfaces(
                 .when(command_count > 0, |r| {
                     r.child(
                         div()
+                            .truncate()
                             .text_size(px(11.0))
                             .text_color(palette.text_muted)
                             .child(format!("{command_count} by command")),

@@ -127,7 +127,7 @@ pub(super) fn render_threads_card(
         switch_row(
             "threads-overview-default-open",
             "Keep Overview Open on Launch",
-            "Show the Overview panel beside the chat when Sage starts. Close it with its X or the titlebar toggle.",
+            "Show Overview under the chats in the sidebar when Sage starts. Its heading folds it.",
             prefs.overview_default_open,
             palette,
             cx.listener(move |this, _, _, cx| {
@@ -154,7 +154,7 @@ pub(super) fn render_threads_card(
     ];
     card_section(
         "Threads",
-        Some("Choose how Overview and subagent transcripts open next to Agent chats."),
+        Some("Choose how Overview and subagent transcripts open in Agent."),
         rows_card(rows, palette),
         palette,
     )

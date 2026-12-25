@@ -12,7 +12,9 @@ use sage_workbench_store::{ArtifactPreferences, NotificationPreference};
 
 use super::SettingsView;
 use super::harness_readiness::default_selector_harnesses;
-use super::rows::{choice_pills, choice_row, count_badge, row_title, rows_card, switch_row};
+use super::rows::{
+    choice_pills, choice_row, count_badge, muted_text, row_title, rows_card, switch_row,
+};
 use super::ui::{card_row, card_section};
 use crate::theme::SagePalette;
 
@@ -72,13 +74,7 @@ pub(super) fn render_default_model_row(
                     el.child(count_badge("default", palette))
                 })
                 .when_some(ctx_badge, |el, label| {
-                    el.child(
-                        div()
-                            .text_size(px(11.5))
-                            .font_family(mono.clone())
-                            .text_color(palette.text_muted)
-                            .child(label),
-                    )
+                    el.child(muted_text(px(11.5), label, palette).font_family(mono.clone()))
                 }),
         )
         .into_any_element()

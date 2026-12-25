@@ -315,7 +315,10 @@ impl ThreadSidebar {
     }
 }
 
-fn focusable_row(id: impl Into<SharedString>, palette: &SagePalette) -> Stateful<gpui::Div> {
+pub(crate) fn focusable_row(
+    id: impl Into<SharedString>,
+    palette: &SagePalette,
+) -> Stateful<gpui::Div> {
     let (hover, focus) = (palette.row_hover, palette.accent);
     h_flex()
         .id(id.into())

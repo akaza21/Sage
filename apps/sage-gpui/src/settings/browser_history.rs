@@ -11,7 +11,7 @@ use sage_domain::chat::WorkbenchWindowMode;
 
 use super::SettingsView;
 use super::browser_history_group::{day_section_label, group_same_day_visits, local_ymd_hm};
-use super::rows::{count_badge, muted_text, note_row, rows_card, section_with_right};
+use super::rows::{count_badge, muted_text, note_row, row_title, rows_card, section_with_right};
 use super::ui::{card_row, icon_action_button};
 use crate::browser::{ClearBrowsingDataRequest, clear_browsing_data};
 use crate::theme::SagePalette;
@@ -73,15 +73,12 @@ pub(super) fn render_browser_history_section(
                 let header = day_section_label(group.day, today, yesterday);
                 let hdr_sel = format!("browser-history-day-{header}");
                 rows.push(
-                    div()
+                    muted_text(px(11.0), header, palette)
                         .debug_selector(move || hdr_sel.clone())
                         .px(px(14.0))
                         .py(px(6.0))
                         .bg(palette.subcard)
-                        .text_size(px(11.0))
-                        .font_semibold()
-                        .text_color(palette.text_muted)
-                        .child(header),
+                        .font_semibold(),
                 );
             }
             let first_id = group.ids[0];
@@ -125,13 +122,10 @@ pub(super) fn render_browser_history_section(
                                                 .items_center()
                                                 .gap(px(6.0))
                                                 .child(
-                                                    div()
+                                                    row_title(group.title.clone(), palette)
                                                         .min_w_0()
                                                         .text_size(px(12.5))
-                                                        .font_medium()
-                                                        .text_color(palette.text_primary)
-                                                        .truncate()
-                                                        .child(group.title.clone()),
+                                                        .truncate(),
                                                 )
                                                 .when(count > 1, |row| {
                                                     row.child(

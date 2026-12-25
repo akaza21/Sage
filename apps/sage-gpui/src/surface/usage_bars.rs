@@ -10,8 +10,8 @@ use crate::theme::{MONO_FONT_FAMILY, SagePalette};
 const USAGE_PCT_COL_W: f32 = 68.0;
 const USAGE_RESET_COL_W: f32 = 60.0;
 
-#[derive(Debug, Clone)]
-pub(super) struct UsageRowView {
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct UsageRowView {
     pub label: String,
     pub remaining_pct: u8,
     pub reset_label: Option<String>,

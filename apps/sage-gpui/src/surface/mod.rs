@@ -33,10 +33,15 @@ use self::archive::ArchivePage;
 use self::now::NowPage;
 pub(crate) use self::page_menu::PageMenu;
 use self::projects::{ProjectsPage, ShowThreads};
+pub(crate) use self::quota_ring::{
+    QUOTA_RING_BRANDS, provider_quota, render_quota_ring, render_usage_card, toggle_usage_card,
+    usage_card_id,
+};
 use self::recents::RecentsPage;
 pub(crate) use self::thread_menu::{MENU_W, thread_menu};
 use self::threads::ThreadsPage;
 use self::threads::filter::ProjectFilter;
+pub(crate) use self::usage_popover::{ProviderQuotaView, USAGE_CARD_W};
 use crate::settings::SettingsView;
 use crate::shell::display_chat_title;
 use crate::state::{SurfacePage, WorkbenchState};

@@ -12,6 +12,7 @@ use sage_acp_core::{GoalAction, GoalState, GoalStatus};
 use crate::state::{LoadedChat, WorkbenchState};
 use crate::theme::SagePalette;
 
+#[derive(PartialEq)]
 pub(super) struct OverviewGoalView {
     pub objective: String,
     pub status_label: &'static str,

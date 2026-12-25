@@ -6,8 +6,7 @@ use std::time::{Duration, Instant};
 use chat_turns::{loaded, turn};
 use gpui::{
     AppContext as _, Context, Entity, IntoElement, Modifiers, ParentElement as _, Render,
-    ScrollDelta, ScrollEvent, Styled as _, TestAppContext, VisualTestContext, Window, div, point,
-    px, size,
+    Styled as _, TestAppContext, VisualTestContext, Window, div, point, px, size,
 };
 use project_with_chat::ProjectWithChat;
 use sage_acp_protocol::contract::{BoundedVec, SafeText};
@@ -117,51 +116,180 @@ fn open_workbench(cx: &mut TestAppContext, width: f32) -> Bench<'_> {
 }
 
 #[gpui::test]
-fn overview_stays_open_beside_the_chat_and_gives_way_when_space_is_short(cx: &mut TestAppContext) {
+fn overview_stays_open_under_the_chats_at_every_width(cx: &mut TestAppContext) {
     let bench = open_workbench(cx, 1280.0);
     let vcx = &mut *bench.vcx;
-    let panel = vcx.debug_bounds("overview-panel").unwrap();
-    let pane = vcx.debug_bounds("chat-pane-primary").unwrap();
-    let outside = point(pane.origin.x + px(40.0), pane.center().y);
-    assert!(!panel.contains(&outside));
-    vcx.simulate_click(outside, Modifiers::default());
-    vcx.simulate_event(ScrollEvent {
-        position: outside,
-        delta: ScrollDelta::Pixels(point(px(0.0), px(-120.0))),
-        ..Default::default()
-    });
+    vcx.simulate_keystrokes("ctrl-alt-o");
     settle(vcx);
-    assert!(is_shown(vcx, "overview-panel"));
-
+    let pane = vcx.debug_bounds("chat-pane-primary").unwrap();
+    vcx.simulate_click(pane.center(), Modifiers::default());
+    settle(vcx);
     bench.state.update(vcx, |s, cx| {
         s.open_right_pane_lens(RightPaneLens::Changes, cx)
     });
-    settle(vcx);
-    assert!(!is_shown(vcx, "overview-panel"));
-    bench
-        .state
-        .update(vcx, |s, cx| s.set_right_pane(false, false, cx));
-    settle(vcx);
-    assert!(is_shown(vcx, "overview-panel"));
-
-    vcx.simulate_resize(size(px(640.0), px(760.0)));
-    settle(vcx);
-    assert!(!is_shown(vcx, "overview-panel"));
-    click(vcx, "titlebar-overview");
-    assert!(is_shown(vcx, "overview-panel"));
-    vcx.simulate_keystrokes("escape");
-    settle(vcx);
-    assert!(!is_shown(vcx, "overview-panel"));
-
-    vcx.simulate_resize(size(px(1280.0), px(760.0)));
-    settle(vcx);
-    click(vcx, "overview-close-btn");
+    for width in [640.0, 1280.0] {
+        vcx.simulate_resize(size(px(width), px(760.0)));
+        settle(vcx);
+        assert!(is_shown(vcx, "overview-panel"), "{width}");
+    }
+    click(vcx, "overview-heading");
     assert!(!is_shown(vcx, "overview-panel"));
 }
 
 #[gpui::test]
+fn the_line_above_overview_drags_folds_and_survives_a_restart(cx: &mut TestAppContext) {
+    let bench = open_workbench(cx, 1280.0);
+    let (rt, state, vcx) = (&bench.rt, &bench.state, &mut *bench.vcx);
+    vcx.simulate_keystrokes("ctrl-alt-o");
+    settle(vcx);
+    assert!(!state.read_with(vcx, |s, _| s.sidebar_collapsed));
+    let height = |vcx: &mut VisualTestContext| {
+        f32::from(vcx.debug_bounds("overview-panel").unwrap().size.height)
+    };
+    let half = height(vcx);
+
+    let start = vcx
+        .debug_bounds("splitter-agent-overview")
+        .unwrap()
+        .center();
+    let end = start + point(px(0.0), px(-100.0));
+    vcx.simulate_mouse_down(start, gpui::MouseButton::Left, Modifiers::default());
+    for at in [start + point(px(0.0), px(-10.0)), end] {
+        vcx.simulate_mouse_move(at, gpui::MouseButton::Left, Modifiers::default());
+        settle(vcx);
+    }
+    vcx.simulate_mouse_up(end, gpui::MouseButton::Left, Modifiers::default());
+    settle(vcx);
+    let dragged = height(vcx);
+    assert!((dragged - half - 100.0).abs() <= 2.0, "{half} -> {dragged}");
+    state.read_with(vcx, |s, _| s.flush_layout_persistence());
+    let saved = rt.settings().workbench_layout().unwrap().unwrap();
+    let shown = state.read_with(vcx, |s, _| s.agent_overview_percent);
+    assert_eq!(saved.agent_overview_percent, Some(f64::from(shown.round())));
+
+    click(vcx, "splitter-agent-overview");
+    assert!(vcx.debug_bounds("overview-panel").is_none());
+    click(vcx, "overview-heading");
+    assert!((height(vcx) - dragged).abs() <= 1.0);
+
+    vcx.update(|window, cx| window.focus_prev(cx));
+    vcx.simulate_keystrokes("down");
+    settle(vcx);
+    let lowered = height(vcx);
+    assert!(lowered < dragged - 20.0, "{dragged} -> {lowered}");
+    vcx.simulate_keystrokes("up");
+    settle(vcx);
+    assert!((height(vcx) - dragged).abs() <= 1.0);
+    vcx.simulate_keystrokes("enter");
+    vcx.simulate_event(gpui::KeyUpEvent {
+        keystroke: gpui::Keystroke::parse("enter").unwrap(),
+    });
+    settle(vcx);
+    assert!(vcx.debug_bounds("overview-panel").is_none());
+    vcx.simulate_keystrokes("ctrl-alt-o");
+    settle(vcx);
+    assert!(vcx.debug_bounds("overview-panel").is_some());
+}
+
+#[gpui::test]
+fn overview_shows_the_usage_of_the_providers_in_use(cx: &mut TestAppContext) {
+    use sage_acp_service::{HarnessQuotaDto, ProviderUsageSummaryDto, QuotaWindowDto};
+    use sage_domain::harness::HarnessBrand;
+
+    let bench = open_workbench(cx, 1280.0);
+    let (state, vcx) = (&bench.state, &mut *bench.vcx);
+    let branded = |id: &str, brand| HarnessDefinition {
+        brand: Some(brand),
+        ..harness(id)
+    };
+    state.update(vcx, |s, cx| {
+        s.sidebar_collapsed = false;
+        s.harnesses = vec![
+            branded("claude", HarnessBrand::Claude),
+            branded("codex", HarnessBrand::Codex),
+        ];
+        s.selected_harness_id = Some("claude".into());
+        s.provider_usage = Some(ProviderUsageSummaryDto {
+            quotas: vec![HarnessQuotaDto {
+                harness_id: "claude".into(),
+                plan: None,
+                limit_reached: false,
+                remaining_credits: None,
+                updated_at_ms: 0,
+                windows: vec![QuotaWindowDto {
+                    label: None,
+                    window_minutes: 300,
+                    used_percent: 38.0,
+                    resets_at_ms: None,
+                    updated_at_ms: 0,
+                }],
+            }],
+            providers: Vec::new(),
+            updated_at_ms: 0,
+        });
+        cx.notify();
+    });
+    settle(vcx);
+    assert!(vcx.debug_bounds("overview-usage-Codex").is_none());
+    click(vcx, "overview-usage-Claude");
+    let card = vcx.debug_bounds("surface-pop-usage-Claude").expect("card");
+    let panel = vcx.debug_bounds("overview-panel").unwrap();
+    assert!(card.left() >= panel.right() && card.bottom() <= panel.bottom());
+    vcx.simulate_resize(size(px(640.0), px(760.0)));
+    settle(vcx);
+    let card = vcx.debug_bounds("surface-pop-usage-Claude").expect("card");
+    assert!(card.right() <= px(640.0));
+    vcx.simulate_keystrokes("escape");
+    settle(vcx);
+    assert!(vcx.debug_bounds("surface-pop-usage-Claude").is_none());
+
+    state.update(vcx, |s, _| s.agent_overview_percent = 20.0);
+    vcx.simulate_resize(size(px(1280.0), px(480.0)));
+    settle(vcx);
+    let panel = vcx.debug_bounds("overview-panel").unwrap();
+    let usage = vcx.debug_bounds("overview-usage").unwrap();
+    assert!(usage.bottom() <= panel.bottom());
+    assert!(usage.top() - panel.top() >= px(90.0));
+}
+
+#[gpui::test]
+fn overview_knows_the_subagents_of_the_threads_other_chats(cx: &mut TestAppContext) {
+    let bench = open_workbench(cx, 1280.0);
+    let (rt, state, vcx) = (&bench.rt, &bench.state, &mut *bench.vcx);
+    let (project_id, chat) = (&bench.project_id, &bench.chat);
+    rt.rename_chat(project_id, chat, "Exports").unwrap();
+    let side = rt.create_side_thread(project_id, chat).unwrap();
+    let helper = rt.create_chat(project_id).unwrap();
+    rt.database()
+        .write_connection()
+        .unwrap()
+        .execute(
+            "INSERT INTO delegated_subthreads(child_chat_id,project_id,parent_chat_id,
+               root_chat_id,depth,lifecycle,created_at,updated_at)
+             VALUES(?1,?2,?3,?3,1,'running',1,1)",
+            [&helper, project_id, &side],
+        )
+        .unwrap();
+    state.update(vcx, |s, cx| {
+        s.show_overview(cx);
+        let event = BackendEvent::ProjectionChanged {
+            project_id: project_id.clone(),
+            chat_id: chat.clone(),
+        };
+        s.handle_backend_event(event, cx);
+    });
+    for _ in 0..3 {
+        settle(vcx);
+        vcx.executor().advance_clock(Duration::from_secs(1));
+    }
+    settle(vcx);
+    let known = state.read_with(vcx, |s, _| s.delegated_subthreads_for(&side).len());
+    assert_eq!(known, 1);
+}
+
+#[gpui::test]
 fn an_artifact_row_in_overview_opens_that_artifact(cx: &mut TestAppContext) {
-    let bench = open_workbench(cx, 640.0);
+    let bench = open_workbench(cx, 1280.0);
     let vcx = &mut *bench.vcx;
     for (id, kind, now_ms) in [
         ("page", ArtifactKind::Html, 1_000),
@@ -198,7 +326,8 @@ fn an_artifact_row_in_overview_opens_that_artifact(cx: &mut TestAppContext) {
         let artifacts = s.active_chat_artifact_catalog();
         artifacts.iter().position(|a| a.id == "page").unwrap()
     });
-    click(vcx, "titlebar-overview");
+    bench.state.update(vcx, |s, cx| s.show_overview(cx));
+    settle(vcx);
     click(vcx, &format!("ov-art-{row}"));
     assert!(is_shown(vcx, live_page));
 }
@@ -252,6 +381,7 @@ fn a_subagent_opens_beside_the_chat_or_in_its_place(cx: &mut TestAppContext) {
 #[gpui::test]
 fn an_unfinished_plan_offers_to_go_on_only_after_its_turn(cx: &mut TestAppContext) {
     let bench = open_workbench(cx, 1280.0);
+    (bench.state).update(bench.vcx, |s, cx| s.show_overview(cx));
     let entries = [
         ("Inspect", PlanEntryState::Completed),
         ("Edit", PlanEntryState::Pending),

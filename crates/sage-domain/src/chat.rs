@@ -121,6 +121,7 @@ pub enum WorkbenchWindowMode {
 pub const EDITOR_TOOL_RAIL_BOUNDS: (u16, u16, u16) = (200, 300, 420);
 pub const AGENT_SIDEBAR_BOUNDS: (u16, u16, u16) = (256, 256, 456);
 pub const AGENT_PANE_BOUNDS: (u16, u16, u16) = (280, 280, 1200);
+pub const AGENT_OVERVIEW_BOUNDS: (u16, u16, u16) = (20, 50, 80);
 pub const EDITOR_PANEL_BOUNDS: (u16, u16, u16) = (77, 264, 3000);
 
 fn clamp_size(value: f64, (min, default, max): (u16, u16, u16)) -> u16 {
@@ -145,11 +146,22 @@ pub struct WorkbenchLayout {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub agent_pane_width: Option<f64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent_overview_percent: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub editor_panel_height: Option<f64>,
 }
 
 impl WorkbenchLayout {
-    pub fn normalized_sizes(self) -> (u16, Option<u16>, Option<u16>, Option<u16>, bool) {
+    pub fn normalized_sizes(
+        self,
+    ) -> (
+        u16,
+        Option<u16>,
+        Option<u16>,
+        Option<u16>,
+        Option<u16>,
+        bool,
+    ) {
         let rail = clamp_size(self.editor_tool_rail_width, EDITOR_TOOL_RAIL_BOUNDS);
         let sidebar = self
             .agent_sidebar_width
@@ -157,10 +169,13 @@ impl WorkbenchLayout {
         let pane = self
             .agent_pane_width
             .map(|width| clamp_size(width, AGENT_PANE_BOUNDS));
+        let overview = self
+            .agent_overview_percent
+            .map(|percent| clamp_size(percent, AGENT_OVERVIEW_BOUNDS));
         let panel = self
             .editor_panel_height
             .map(|height| clamp_size(height, EDITOR_PANEL_BOUNDS));
         let maximized = self.agent_pane_open && self.agent_pane_maximized;
-        (rail, sidebar, pane, panel, maximized)
+        (rail, sidebar, pane, overview, panel, maximized)
     }
 }

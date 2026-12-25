@@ -8,6 +8,7 @@ mod composer_access;
 mod drag;
 mod error_banner;
 mod right_pane;
+mod sidebar;
 mod thread_sidebar;
 mod widgets;
 
@@ -19,6 +20,7 @@ use gpui_component::h_flex;
 use sage_domain::chat::{DEFAULT_SPLIT_PERCENT, WorkbenchWindowMode};
 use sage_domain::harness::HarnessBrand;
 
+use crate::shell::OverviewPanel;
 use crate::shell::splitter::{
     SplitterDrag, SplitterKind, render_vertical_splitter, render_vertical_splitter_with_click,
 };
@@ -53,6 +55,7 @@ pub use self::chat_pane::{
 };
 pub(crate) use self::chat_pane::{STARTER_PROMPTS, Summary, SummaryBox, render_question_url_row};
 pub(crate) use self::composer::ComposerView;
+pub(crate) use self::composer::context_popover::{chat_context_usage, render_context_ring};
 pub use self::composer::dispatch::resolve_composer_slash_commands;
 pub use self::composer::outdated_banner::{OutdatedHarnessPrompt, outdated_harness_prompt_for};
 pub use self::composer::{
@@ -70,7 +73,7 @@ pub mod artifact_surface {
     };
 }
 use self::thread_sidebar::ThreadSidebar;
-pub(crate) use self::thread_sidebar::{agent_name, thread_agent, thread_mark};
+pub(crate) use self::thread_sidebar::{agent_name, focusable_row, thread_agent, thread_mark};
 pub(crate) use self::widgets::{render_calm_banner_strip, render_calm_error_card};
 
 const AGENT_CENTER_MIN_PX: f32 = 320.0;
@@ -139,12 +142,14 @@ pub(crate) fn brand_color(brand: Option<HarnessBrand>, palette: &SagePalette) ->
 pub struct AgentView {
     pub state: Entity<WorkbenchState>,
     sidebar: Entity<ThreadSidebar>,
+    overview: Entity<OverviewPanel>,
     primary_chat: Entity<ChatPane>,
     secondary_chat: Entity<ChatPane>,
     right_pane: Entity<AgentRightPane>,
     pub(super) dragging: Option<SplitterKind>,
     pub(super) drag_sidebar_width: Option<f32>,
     pub(super) drag_right_pane_width: Option<f32>,
+    pub(super) drag_overview_percent: Option<f32>,
     pub(super) drag_split_percent: Option<u8>,
     was_agent_mode: bool,
     sidebar_hidden: bool,
@@ -159,6 +164,7 @@ impl AgentView {
         cx: &mut Context<Self>,
     ) -> Self {
         let sidebar = cx.new(|cx| ThreadSidebar::new(state.clone(), cx));
+        let overview = cx.new(|cx| OverviewPanel::new(state.clone(), cx));
         let primary_chat = cx.new(|cx| ChatPane::new(state.clone(), ChatSlot::Primary, window, cx));
         let secondary_chat =
             cx.new(|cx| ChatPane::new(state.clone(), ChatSlot::Secondary, window, cx));
@@ -174,6 +180,8 @@ impl AgentView {
             if hidden && !std::mem::replace(&mut this.sidebar_hidden, hidden) {
                 this.sidebar
                     .update(cx, |sidebar, cx| sidebar.give_up_focus(window, cx));
+                this.overview
+                    .update(cx, |overview, cx| overview.give_up_focus(window, cx));
             }
             this.sidebar_hidden = hidden;
             if in_agent {
@@ -187,12 +195,14 @@ impl AgentView {
         Self {
             state,
             sidebar,
+            overview,
             primary_chat,
             secondary_chat,
             right_pane,
             dragging: None,
             drag_sidebar_width: None,
             drag_right_pane_width: None,
+            drag_overview_percent: None,
             drag_split_percent: None,
             was_agent_mode,
             sidebar_hidden,
@@ -268,13 +278,7 @@ impl Render for AgentView {
                 this.finish_drag(cx);
             }))
             .when(!collapsed, |root| {
-                root.child(
-                    div()
-                        .w(px(sidebar_w))
-                        .flex_shrink_0()
-                        .h_full()
-                        .child(self.sidebar.clone()),
-                )
+                root.child(self.render_sidebar(sidebar_w, palette, window, cx))
             });
 
         let toggle_side_st = self.state.clone();

@@ -5,12 +5,13 @@ use gpui::{
     px, relative,
 };
 use gpui_component::h_flex;
+use sage_domain::harness::ModelOption;
 
 use crate::popover::popover_surface;
-use crate::state::{ComposerAttachment, ComposerContextChip, LoadedChat};
+use crate::state::WorkbenchState;
 use crate::theme::SagePalette;
 
-pub(super) struct ContextUsage {
+pub(crate) struct ContextUsage {
     pub input_tokens: u64,
     pub output_tokens: u64,
     pub attached_tokens: u64,
@@ -18,26 +19,32 @@ pub(super) struct ContextUsage {
 }
 
 impl ContextUsage {
-    pub(super) fn used(&self) -> u64 {
+    pub(crate) fn used(&self) -> u64 {
         self.input_tokens
             .saturating_add(self.output_tokens)
             .saturating_add(self.attached_tokens)
     }
 
-    pub(super) fn pct(&self) -> Option<u32> {
+    pub(crate) fn pct(&self) -> Option<u32> {
         let cap = self.window_tokens.filter(|&w| w > 0)?;
         Some(((self.used().min(cap) * 100) / cap) as u32)
     }
 }
 
-pub(super) fn compute_context_usage(
-    loaded: Option<&LoadedChat>,
-    attachments: &[ComposerAttachment],
-    chips: &[ComposerContextChip],
-    fallback_window: Option<u32>,
-) -> ContextUsage {
+pub(crate) fn chat_context_usage(state: &WorkbenchState, chat_key: &str) -> ContextUsage {
+    let selection = state.selection_for_chat(chat_key);
+    let harness = selection.harness_id.as_deref();
+    let fallback_window = harness
+        .filter(|id| state.harnesses.iter().any(|harness| harness.id == *id))
+        .or_else(|| Some(state.selected_harness()?.id.as_str()))
+        .and_then(|id| {
+            let models = state.cached_models_for_harness(id);
+            ModelOption::launched(models, selection.model_id.as_deref())?.context_window
+        });
+    let attachments = state.attachments_for(chat_key);
+    let chips = state.context_chips_for(chat_key);
     // `turns` is newest-first; take the most recent turn with usage data.
-    let usage = loaded.and_then(|c| {
+    let usage = state.chat_pages.get(chat_key).and_then(|c| {
         c.page
             .turns
             .as_slice()
@@ -166,7 +173,7 @@ fn fmt_tokens(tokens: u64) -> String {
     }
 }
 
-pub(super) fn render_context_ring(pct: u8, palette: SagePalette) -> impl IntoElement {
+pub(crate) fn render_context_ring(pct: u8, palette: SagePalette) -> impl IntoElement {
     // GG3: keep the closed muted track clearly legible and hide sub-5% sliver arcs so a low-usage
     // context indicator never reads as a stuck loading spinner; hover popover still shows exact %.
     let track = if palette.is_dark {

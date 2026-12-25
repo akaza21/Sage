@@ -1,4 +1,4 @@
-//! `Subagents` section renderer for the floating `Overview` popover (`PR-16b` R5 + F1).
+//! `Subagents` section renderer for `Overview` (`PR-16b` R5 + F1).
 
 use gpui::{
     AnyElement, Entity, FontWeight, Hsla, InteractiveElement as _, IntoElement, MouseButton,
