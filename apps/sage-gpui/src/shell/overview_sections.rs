@@ -17,6 +17,7 @@ use super::overview_actions::{BgTaskStopAction, execute_stop_bg_task};
 use super::overview_tasks::count_pill;
 use crate::state::WorkbenchState;
 use crate::theme::{MONO_FONT_FAMILY, SagePalette};
+use crate::ui::KeyboardStop as _;
 
 #[derive(PartialEq)]
 pub(super) struct OverviewSubagent {
@@ -213,6 +214,7 @@ pub(super) fn render_bg_tasks_section(
                     row.child(
                         div()
                             .id(SharedString::from(format!("ov-bg-stop-{idx}")))
+                            .button_stop(format!("Stop {}", task.label), &palette)
                             .px(px(6.0))
                             .h(px(19.0))
                             .rounded(px(5.0))

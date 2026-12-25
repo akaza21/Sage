@@ -11,6 +11,7 @@ use sage_acp_core::{GoalAction, GoalState, GoalStatus};
 
 use crate::state::{LoadedChat, WorkbenchState};
 use crate::theme::SagePalette;
+use crate::ui::KeyboardStop as _;
 
 #[derive(PartialEq)]
 pub(super) struct OverviewGoalView {
@@ -172,6 +173,7 @@ pub(super) fn render_goal_section(
                     row.child(
                         div()
                             .id("ov-goal-pause")
+                            .button_stop("Pause goal", &palette)
                             .px(px(6.0))
                             .h(px(19.0))
                             .rounded(px(5.0))
@@ -193,6 +195,7 @@ pub(super) fn render_goal_section(
                     row.child(
                         div()
                             .id("ov-goal-clear")
+                            .button_stop("Clear goal", &palette)
                             .px(px(6.0))
                             .h(px(19.0))
                             .rounded(px(5.0))

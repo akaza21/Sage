@@ -5,11 +5,11 @@
 use std::time::Duration;
 
 use gpui::{
-    Context, Entity, FocusHandle, FontWeight, InteractiveElement as _, IntoElement,
-    ParentElement as _, Render, Role, SharedString, StatefulInteractiveElement as _, Styled as _,
-    Subscription, Task, Window, div, prelude::FluentBuilder as _, px,
+    ClickEvent, Context, Entity, FocusHandle, FontWeight, InteractiveElement as _, IntoElement,
+    ParentElement as _, Render, Role, ScrollHandle, SharedString, StatefulInteractiveElement as _,
+    Styled as _, Subscription, Task, Window, div, prelude::FluentBuilder as _, px,
 };
-use gpui_component::scroll::ScrollableElement as _;
+use gpui_component::scroll::Scrollbar;
 use gpui_component::{Icon, h_flex, v_flex};
 use gpui_kit_assets::IconName as AssetIcon;
 use sage_domain::chat::WorkbenchWindowMode;
@@ -29,7 +29,7 @@ use crate::surface::{
     USAGE_CARD_W, render_quota_ring, render_usage_card, toggle_usage_card, usage_card_id,
 };
 use crate::theme::{DarkThemePreset, SagePalette};
-use crate::ui::Labeled as _;
+use crate::ui::{Labeled as _, follow_keyboard};
 
 pub(crate) const OVERVIEW_HEADING_H: f32 = 34.0;
 pub(crate) const OVERVIEW_MIN_H: f32 = 192.0;
@@ -62,6 +62,9 @@ pub(crate) struct OverviewPanel {
     open_usage: Option<HarnessBrand>,
     thread_chats: Vec<String>,
     focus: FocusHandle,
+    card_focus: FocusHandle,
+    focus_before_card: Option<FocusHandle>,
+    scroll: ScrollHandle,
     _usage_age: Task<()>,
     _subscription: Subscription,
 }
@@ -73,6 +76,9 @@ impl OverviewPanel {
             open_usage: None,
             thread_chats: Vec::new(),
             focus: cx.focus_handle(),
+            card_focus: cx.focus_handle(),
+            focus_before_card: None,
+            scroll: ScrollHandle::new(),
             _usage_age: cx.spawn(async move |this, cx| {
                 while this.update(cx, Self::refresh).is_ok() {
                     cx.background_executor().timer(USAGE_AGE_CHECK).await;
@@ -199,8 +205,12 @@ impl OverviewPanel {
             let brand = quota.brand;
             render_quota_ring(quota, true, self.open_usage == Some(brand), palette)
                 .debug_selector(move || format!("overview-usage-{brand:?}"))
-                .on_click(cx.listener(move |this, _, window, cx| {
+                .on_click(cx.listener(move |this, click: &ClickEvent, window, cx| {
                     toggle_usage_card(&mut this.open_usage, brand, &this.state, window, cx);
+                    if click.is_keyboard() && this.open_usage.is_some() {
+                        this.focus_before_card = window.focused(cx);
+                        window.focus(&this.card_focus, cx);
+                    }
                     cx.notify();
                 }))
         });
@@ -248,11 +258,8 @@ impl OverviewPanel {
         cx: &Context<Self>,
     ) -> impl IntoElement + use<> {
         let state = &self.state;
-        v_flex()
-            .id("overview-scroll-body")
-            .flex_1()
-            .min_h_0()
-            .overflow_y_scrollbar()
+        let sections = v_flex()
+            .flex_shrink_0()
             .when_some(model.goal.as_ref(), |el, goal| {
                 el.child(render_goal_section(state, goal, palette))
             })
@@ -301,19 +308,40 @@ impl OverviewPanel {
                     palette,
                 ))
             })
-            .child(render_git_section(state, &model.git, palette))
+            .child(render_git_section(state, &model.git, palette));
+        div()
+            .relative()
+            .flex_1()
+            .min_h_0()
+            .child(follow_keyboard(
+                v_flex().size_full().child(sections),
+                "overview-scroll-body",
+                &self.scroll,
+            ))
+            .child(Scrollbar::vertical(&self.scroll))
     }
 }
 
 impl Render for OverviewPanel {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if self.open_usage.is_none()
+            && let Some(before) = self.focus_before_card.take()
+            && self.card_focus.contains_focused(window, cx)
+        {
+            window.focus(&before, cx);
+        }
         let state = self.state.read(cx);
         let palette = state.palette();
         let window_w = f32::from(window.viewport_size().width);
         let (sidebar_w, _) = state.resolve_agent_layout_with_overrides(window_w, None, None);
         let card = self.open_usage.map(|brand| {
             let gap = (window_w - sidebar_w - USAGE_CARD_W - 4.0).min(4.0);
-            let anchor = div().absolute().bottom(px(8.0)).left_full().ml(px(gap));
+            let anchor = div()
+                .absolute()
+                .bottom(px(8.0))
+                .left_full()
+                .ml(px(gap))
+                .track_focus(&self.card_focus);
             render_usage_card(
                 brand,
                 &self.state,

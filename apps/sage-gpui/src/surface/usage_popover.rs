@@ -17,6 +17,7 @@ pub(super) use super::usage_bars::UsageRowView as QuotaRowView;
 use crate::agent::brand_color;
 use crate::state::{SettingsSection, WorkbenchState};
 use crate::theme::{SagePalette, harness_mark_tinted};
+use crate::ui::KeyboardStop as _;
 
 pub(super) type CloseCard = Rc<dyn Fn(&mut App)>;
 
@@ -267,6 +268,7 @@ pub(super) fn render_provider_usage_popover(
                 .child(
                     div()
                         .id(SharedString::from(format!("usage-ref-{}", view.binding_id)))
+                        .button_stop("Refresh usage", &palette)
                         .size(px(22.0))
                         .rounded(px(6.0))
                         .flex()
@@ -296,6 +298,7 @@ pub(super) fn render_provider_usage_popover(
                     row.child(
                         div()
                             .id(SharedString::from(format!("usage-cls-{}", view.binding_id)))
+                            .button_stop("Close", &palette)
                             .size(px(22.0))
                             .rounded(px(6.0))
                             .flex()
@@ -337,6 +340,13 @@ pub(super) fn render_provider_usage_popover(
                                     "usage-sign-{}",
                                     view.binding_id
                                 )))
+                                .button_stop(
+                                    "Sign in",
+                                    &SagePalette {
+                                        accent: palette.text_inverse,
+                                        ..palette
+                                    },
+                                )
                                 .px(px(8.0))
                                 .py(px(3.0))
                                 .rounded(px(6.0))
@@ -359,6 +369,7 @@ pub(super) fn render_provider_usage_popover(
                     .child(
                         div()
                             .id(SharedString::from(format!("usage-cfg-{}", view.binding_id)))
+                            .button_stop("Settings", &palette)
                             .px(px(8.0))
                             .py(px(3.0))
                             .rounded(px(6.0))
