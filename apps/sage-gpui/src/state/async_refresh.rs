@@ -184,10 +184,10 @@ impl WorkbenchState {
                 });
             }));
         }
-        let next_cursor = self
-            .chat_pages
-            .get(&chat_id)
-            .and_then(|l| l.page.next_cursor.clone());
+        let Some(loaded) = self.chat_pages.get(&chat_id) else {
+            return;
+        };
+        let next_cursor = loaded.page.next_cursor.clone();
         let chat_key = (project_id.clone(), chat_id.clone());
         if self.overview_artifacts.older_loaded_chat.as_ref() != Some(&chat_key) {
             let oa = &mut self.overview_artifacts;
