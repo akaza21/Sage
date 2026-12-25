@@ -51,7 +51,11 @@ impl WorkbenchState {
                     && !self.belongs_to_a_thread(&project_id, &chat_id) =>
             {
                 self.set_window_mode(WorkbenchWindowMode::Agent, cx);
-                self.apply_new_chat_defaults_to_chat(&chat_id, cx);
+                self.seed_chat_selection_from_page(&chat_id);
+                if (self.chat_selections.get(&chat_id)).is_none_or(|sel| sel.access_mode.is_none())
+                {
+                    self.apply_new_chat_defaults_to_chat(&chat_id, cx);
+                }
                 self.request_composer_focus();
                 cx.notify();
             }

@@ -326,12 +326,15 @@ fn a_new_chat_goes_into_the_open_folder_until_it_is_detached(cx: &mut TestAppCon
         assert_eq!(s.project_id_for_chat(&chat), Some(project.clone()));
         assert_eq!(s.window_mode, WorkbenchWindowMode::Agent);
 
+        let read_only = Some(SessionAccessMode::ReadOnly);
+        s.select_access_mode_for_chat(&chat, read_only, cx);
         s.create_new_chat(cx);
         assert_eq!(
             s.active_chat_id.as_ref(),
             Some(&chat),
             "no second empty chat"
         );
+        assert_eq!(s.selection_for_chat(&chat).access_mode, read_only);
 
         s.detach_to_projectless_chat(cx);
         assert!(s.is_active_project_private());
