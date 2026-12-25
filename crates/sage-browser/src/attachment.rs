@@ -225,22 +225,7 @@ impl BrowserAttachments {
             },
         );
         drop(entries);
-        if let Ok(agent_entries) = self.agent_entries.lock() {
-            for lease in agent_entries
-                .values()
-                .filter(|lease| lease.tab_label == tab_label)
-            {
-                lease.set_user_control(false);
-            }
-        }
-        if let Ok(pinned) = self.pinned_entries.lock() {
-            for (_, _, _, lease) in pinned
-                .values()
-                .filter(|(_, _, _, lease)| lease.tab_label == tab_label)
-            {
-                lease.set_user_control(false);
-            }
-        }
+        self.each_agent_lease(tab_label, |lease| lease.set_user_control(false));
         if let Ok(mut taken) = self.pinned_user_control.lock() {
             taken.remove(tab_label);
         }
@@ -267,35 +252,23 @@ impl BrowserAttachments {
 
     pub fn revoke_tab(&self, tab_label: &str) {
         self.forget_popups(tab_label);
+        let keep = |lease: &AttachmentLease, revoked: bool| {
+            if revoked {
+                lease.stop();
+            }
+            !revoked
+        };
         if let Ok(mut entries) = self.entries.lock() {
-            entries.retain(|_, lease| {
-                if lease.tab_label == tab_label {
-                    lease.stop();
-                    false
-                } else {
-                    true
-                }
-            });
+            entries.retain(|_, lease| keep(lease, lease.tab_label == tab_label));
         }
         if let Ok(mut entries) = self.agent_entries.lock() {
             entries.retain(|_, lease| {
-                if lease.tab_label == tab_label || lease.opener.as_deref() == Some(tab_label) {
-                    lease.stop();
-                    false
-                } else {
-                    true
-                }
+                let opened_here = lease.opener.as_deref() == Some(tab_label);
+                keep(lease, lease.tab_label == tab_label || opened_here)
             });
         }
         if let Ok(mut pinned) = self.pinned_entries.lock() {
-            pinned.retain(|_, (_, _, _, lease)| {
-                if lease.tab_label == tab_label {
-                    lease.stop();
-                    false
-                } else {
-                    true
-                }
-            });
+            pinned.retain(|_, (_, _, _, lease)| keep(lease, lease.tab_label == tab_label));
         }
         if let Ok(mut taken) = self.pinned_user_control.lock() {
             taken.remove(tab_label);
@@ -303,65 +276,43 @@ impl BrowserAttachments {
     }
 
     pub fn navigation_started(&self, tab_label: &str) {
-        if let Ok(entries) = self.entries.lock() {
-            for lease in entries
-                .values()
-                .filter(|lease| lease.tab_label == tab_label)
-            {
-                lease.navigation_started();
-            }
-        }
-        if let Ok(entries) = self.agent_entries.lock() {
-            for lease in entries
-                .values()
-                .filter(|lease| lease.tab_label == tab_label)
-            {
-                lease.navigation_started();
-            }
-        }
-        if let Ok(pinned) = self.pinned_entries.lock() {
-            for (_, _, _, lease) in pinned
-                .values()
-                .filter(|(_, _, _, lease)| lease.tab_label == tab_label)
-            {
-                lease.navigation_started();
-            }
-        }
+        self.each_user_lease(tab_label, |lease| lease.navigation_started());
+        self.each_agent_lease(tab_label, |lease| lease.navigation_started());
     }
 
     pub fn navigation_settled(&self, tab_label: &str, url: &str, revision: u64) {
+        let settle = |lease: &mut AttachmentLease| {
+            lease.retire_slot_authority();
+            lease.end_developer_mode_unless_on(url);
+            lease.url = url.to_owned();
+            lease.tab_revision = revision;
+        };
+        self.each_user_lease(tab_label, settle);
+        self.each_agent_lease(tab_label, settle);
+    }
+
+    fn each_user_lease(&self, tab_label: &str, change: impl Fn(&mut AttachmentLease)) {
         if let Ok(mut entries) = self.entries.lock() {
-            for lease in entries
+            entries
                 .values_mut()
                 .filter(|lease| lease.tab_label == tab_label)
-            {
-                lease.retire_slot_authority();
-                lease.end_developer_mode_unless_on(url);
-                lease.url = url.to_owned();
-                lease.tab_revision = revision;
-            }
+                .for_each(change);
         }
+    }
+
+    fn each_agent_lease(&self, tab_label: &str, change: impl Fn(&mut AttachmentLease)) {
         if let Ok(mut entries) = self.agent_entries.lock() {
-            for lease in entries
+            entries
                 .values_mut()
                 .filter(|lease| lease.tab_label == tab_label)
-            {
-                lease.retire_slot_authority();
-                lease.end_developer_mode_unless_on(url);
-                lease.url = url.to_owned();
-                lease.tab_revision = revision;
-            }
+                .for_each(&change);
         }
         if let Ok(mut pinned) = self.pinned_entries.lock() {
-            for (_, _, _, lease) in pinned
+            pinned
                 .values_mut()
-                .filter(|(_, _, _, lease)| lease.tab_label == tab_label)
-            {
-                lease.retire_slot_authority();
-                lease.end_developer_mode_unless_on(url);
-                lease.url = url.to_owned();
-                lease.tab_revision = revision;
-            }
+                .map(|(_, _, _, lease)| lease)
+                .filter(|lease| lease.tab_label == tab_label)
+                .for_each(change);
         }
     }
 

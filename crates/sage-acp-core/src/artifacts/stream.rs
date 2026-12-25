@@ -147,12 +147,10 @@ impl ArtifactStreamTracker {
                 capability,
             )
         } else {
-            object.get("content").and_then(Value::as_str).map(|c| {
-                let clipped = clip_utf8(c, MAX_CONTENT_BYTES).to_owned();
-                let offset = clipped.len();
-                let excerpt = extract_active_block_excerpt(&clipped, offset.saturating_sub(1));
-                (clipped, offset, excerpt)
-            })
+            object
+                .get("content")
+                .and_then(Value::as_str)
+                .map(content_preview)
         };
         let Some((content, offset, excerpt)) = preview else {
             return;
@@ -209,12 +207,8 @@ impl ArtifactStreamTracker {
                 capability,
             )
         } else {
-            extract_partial_json_string(&entry.raw_json, "content").map(|content| {
-                let clipped = clip_utf8(&content, MAX_CONTENT_BYTES).to_owned();
-                let offset = clipped.len();
-                let excerpt = extract_active_block_excerpt(&clipped, offset.saturating_sub(1));
-                (clipped, offset, excerpt)
-            })
+            extract_partial_json_string(&entry.raw_json, "content")
+                .map(|content| content_preview(&content))
         };
         let Some((content, offset, excerpt)) = preview else {
             return;
@@ -331,4 +325,11 @@ fn parse_kind_dto(raw: &str) -> Option<ArtifactKindDto> {
     sage_core::artifacts::ArtifactKind::parse(raw)
         .ok()
         .map(Into::into)
+}
+
+fn content_preview(content: &str) -> (String, usize, Option<String>) {
+    let clipped = clip_utf8(content, MAX_CONTENT_BYTES).to_owned();
+    let offset = clipped.len();
+    let excerpt = extract_active_block_excerpt(&clipped, offset.saturating_sub(1));
+    (clipped, offset, excerpt)
 }

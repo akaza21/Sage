@@ -36,26 +36,36 @@ pub fn normalized_label_text<const MAX: usize>(
     SafeText::new(field, clip_display(&redacted, MAX))
 }
 
-/// This deliberately has a wider intermediate bound than `SafeText<65536>`: a valid oversized
-/// command output must be truncated, not rejected before redaction.
-pub fn sanitized_command_output(input: &str) -> Result<String, ContractError> {
-    let maximum_input = LIMITS.wire.frame_bytes as usize;
-    let maximum_output = maximum_input.saturating_mul(COMMAND_OUTPUT_REDACTION_BYTES);
+const MAX_REDACTED_OUTPUT: usize =
+    (LIMITS.wire.frame_bytes as usize).saturating_mul(COMMAND_OUTPUT_REDACTION_BYTES);
+
+fn checked_output(input: &str) -> Result<std::borrow::Cow<'_, str>, ContractError> {
+    let maximum = LIMITS.wire.frame_bytes as usize;
     if input.contains('\0') {
         return Err(ContractError::ForbiddenContent {
             field: "toolOutput",
         });
     }
-    if input.len() > maximum_input {
+    if input.len() > maximum {
         return Err(ContractError::InvalidLength {
             field: "toolOutput",
             minimum: 0,
-            maximum: maximum_input,
+            maximum,
         });
     }
+    Ok(neutralized(input, false))
+}
 
-    let input = neutralized(input, false);
-    redact("toolOutput", &input, maximum_output, Mode::CommandOutput)
+/// This deliberately has a wider intermediate bound than `SafeText<65536>`: a valid oversized
+/// command output must be truncated, not rejected before redaction.
+pub fn sanitized_command_output(input: &str) -> Result<String, ContractError> {
+    let input = checked_output(input)?;
+    redact(
+        "toolOutput",
+        &input,
+        MAX_REDACTED_OUTPUT,
+        Mode::CommandOutput,
+    )
 }
 
 /// Redacts secrets and neutralizes control characters *before* clipping to `cap`
@@ -100,10 +110,6 @@ pub fn bounded_redacted_safe_text<const MAX: usize>(
     SafeText::new(field, bounded_redacted_output(input, MAX))
 }
 
-#[cfg(test)]
-#[path = "sanitize/tests.rs"]
-mod tests;
-
 /// Short one-field view of a tool's input, or nothing when it is empty.
 pub fn compact_json(value: &serde_json::Value) -> Option<String> {
     match value {
@@ -119,3 +125,7 @@ pub fn compact_text(text: &str) -> Option<String> {
     let mark = if shown.len() < text.len() { "…" } else { "" };
     (!text.is_empty()).then(|| format!("{shown}{mark}"))
 }
+
+#[cfg(test)]
+#[path = "sanitize/tests.rs"]
+mod tests;

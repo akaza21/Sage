@@ -55,19 +55,7 @@ impl StdoutEndpoint {
     }
 
     pub fn read_frame(&mut self) -> Result<Option<Frame>, FrameError> {
-        let mut chunk = [0_u8; 8 * 1024];
-        loop {
-            if let Some(frame) = self.decoder.drain_pending()? {
-                return Ok(Some(frame));
-            }
-            let read = self.stdout.read(&mut chunk).map_err(|_| FrameError::Io)?;
-            if read == 0 {
-                return self.decoder.finish();
-            }
-            if let Some(frame) = self.decoder.push_chunk(&chunk[..read])? {
-                return Ok(Some(frame));
-            }
-        }
+        self.decoder.read_frame(&mut self.stdout)
     }
 }
 
