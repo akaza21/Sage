@@ -419,6 +419,89 @@ fn scrolling_through_a_long_history_never_jumps(cx: &mut TestAppContext) {
     assert!((before - after).abs() <= 220.0, "{before} {after}");
 }
 
+#[gpui::test]
+fn a_mark_for_every_message_you_sent_leads_to_it(cx: &mut TestAppContext) {
+    let (_folder, rt, page) = empty_chat();
+    add_finished_turns(&rt, &page, 150);
+    let page = rt.load_chat_page(page.project_id.as_str(), page.chat_id.as_str());
+    let (state, vcx) = show_chat(cx, rt, page.unwrap());
+    vcx.update(|_, cx| {
+        cx.set_reduce_motion(true);
+        sage_gpui::shell::register_keybindings(cx);
+    });
+    vcx.simulate_resize(gpui::size(px(900.0), px(1200.0)));
+    settle(vcx);
+    let selector = |turn: usize| format!("user-prompt-primary-item-turn-{turn}").leak() as &str;
+    let below_top = |vcx: &mut VisualTestContext, turn: usize| {
+        let chat = vcx.debug_bounds("chat-scope-primary").unwrap();
+        let message = vcx.debug_bounds(selector(turn))?;
+        Some(f32::from(message.top() - chat.top()))
+    };
+    let arrive = |vcx: &mut VisualTestContext, turn: usize| {
+        let deadline = Instant::now() + Duration::from_secs(5);
+        loop {
+            settle(vcx);
+            let top = below_top(vcx, turn);
+            if top.is_some_and(|top| (18.0..=34.0).contains(&top)) {
+                break;
+            }
+            assert!(Instant::now() < deadline, "message {turn} is at {top:?}");
+        }
+    };
+    let point_at = |vcx: &mut VisualTestContext, turn: usize| {
+        let marks = vcx.debug_bounds("message-marks-primary").unwrap();
+        let share = (turn as f32 - 0.5) / 150.0;
+        let y = marks.top() + px(8.0) + (marks.size.height - px(16.0)) * share;
+        let at = point(marks.center().x, y);
+        vcx.simulate_mouse_move(at, None, Modifiers::default());
+        settle(vcx);
+        assert!(vcx.debug_bounds("message-card-primary").is_some());
+        at
+    };
+
+    for turn in [75, 1, 125, 30] {
+        let at = point_at(vcx, turn);
+        vcx.simulate_click(at, Modifiers::default());
+        arrive(vcx, turn);
+    }
+    assert!(below_top(vcx, 29).is_some() && below_top(vcx, 31).is_some());
+    let answer = point_at(vcx, 60);
+    vcx.simulate_click(answer, Modifiers::default());
+    let changed_mind = point_at(vcx, 90);
+    vcx.simulate_click(changed_mind, Modifiers::default());
+    arrive(vcx, 90);
+    click(vcx, "previous-message-primary");
+    arrive(vcx, 89);
+    vcx.simulate_keystrokes("alt-down alt-down");
+    arrive(vcx, 91);
+
+    click(vcx, "newest-message-primary");
+    settle(vcx);
+    assert!(below_top(vcx, 150).is_some());
+    assert!(vcx.debug_bounds("newest-message-primary").is_none());
+    vcx.simulate_mouse_move(point(px(450.0), px(300.0)), None, Modifiers::default());
+    settle(vcx);
+    let mut presses = 0;
+    while vcx.debug_bounds("message-card-primary").is_none() {
+        presses += 1;
+        assert!(presses < 60, "Tab reaches the marks");
+        vcx.simulate_keystrokes("tab");
+        vcx.update(|window, cx| window.focus_next(cx));
+        settle(vcx);
+    }
+    vcx.simulate_keystrokes("home down enter");
+    let keystroke = gpui::Keystroke::parse("enter").unwrap();
+    vcx.simulate_event(gpui::KeyUpEvent { keystroke });
+    arrive(vcx, 2);
+
+    state.update(vcx, |s, cx| {
+        s.transcript_display.show_chat_outline = false;
+        cx.notify();
+    });
+    settle(vcx);
+    assert!(vcx.debug_bounds("message-marks-primary").is_none());
+}
+
 fn asks(id: &str, category: ToolCategory, summary: &str) -> ItemContent {
     ItemContent::PermissionRequest {
         request_id: SageServerRequestId::parse(id).unwrap(),

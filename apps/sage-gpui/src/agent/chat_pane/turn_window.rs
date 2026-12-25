@@ -49,6 +49,10 @@ pub(super) struct TurnFrame {
 }
 
 impl TurnWindow {
+    pub(super) fn rows(&self) -> impl Iterator<Item = (&str, usize)> {
+        (self.turns.iter()).map(|(turn_id, turn)| (turn_id.as_str(), turn.row))
+    }
+
     pub(super) fn begin(
         &mut self,
         scope: SelectionScope,

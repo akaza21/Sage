@@ -107,6 +107,7 @@ pub(super) fn render_pending_send_turn(
             rewind_menu_open: false,
             has_unloaded_newer: false,
             hl: FindHighlight::default(),
+            jump_anchor: None,
             attached_images: &attached_images,
         },
         pane,

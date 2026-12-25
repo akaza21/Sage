@@ -30,7 +30,7 @@ mod md_preprocess;
 mod md_style;
 mod md_view;
 mod message_as_answer;
-mod outline_rail;
+pub(crate) mod message_marks;
 mod pane_ops;
 mod pending_turn;
 mod pinned_request;
@@ -124,7 +124,6 @@ pub use self::user_bubble_body::{
     UserBubbleSegment, count_user_bubble_find_matches, parse_user_bubble_segments,
 };
 use super::composer::ComposerView;
-use super::composer::attachment_names::AttachmentNameCache;
 use super::{ChatSlot, resolve_slot_chat_id};
 use crate::state::WorkbenchState;
 
@@ -168,19 +167,19 @@ pub(crate) struct ChatPane {
     pub(super) collapsed_image_strips: HashSet<String>,
     pub(super) image_cache: HashMap<String, Option<Arc<Image>>>,
     pub(super) image_cache_order: VecDeque<String>,
-    attachment_name_cache: AttachmentNameCache,
+    attachment_name_cache: super::composer::attachment_names::AttachmentNameCache,
     earlier_turns: earlier_turns::EarlierTurnsState,
     last_live_turn_id: Option<String>,
     had_pending_send: bool,
     turn_window: turn_window::TurnWindow,
     transcript: Entity<transcript::Transcript>,
+    message_marks: Entity<message_marks::MessageMarks>,
     resize_anchor: resize_anchor::ResizeScrollTracker,
     pub(super) shimmer_task: Option<Task<()>>,
     pub(super) pending_shimmer_task: Option<Task<()>>,
     pub(super) chat_load_delay: crate::loading::DelayedLoadTracker,
     pub(super) crumb_overflow_open: bool,
     pub(super) rewind_menu_turn_id: Option<String>,
-    pub(super) pending_jump_anchor: Option<(String, crate::mermaid::JumpAnchorSlot)>,
     subagent_ctx: subagent_row::SubagentRenderCtx,
     pub(super) artifact_card_cache: artifact_card::ArtifactCardCatalogCache,
     selection: selection_overlay::ChatSelectionState,
@@ -233,6 +232,7 @@ impl ChatPane {
         );
 
         Self {
+            message_marks: message_marks::MessageMarks::beside(&pane, &state, slot, cx),
             state,
             slot,
             composer,
@@ -270,7 +270,7 @@ impl ChatPane {
             collapsed_image_strips: HashSet::new(),
             image_cache: HashMap::new(),
             image_cache_order: VecDeque::new(),
-            attachment_name_cache: AttachmentNameCache::default(),
+            attachment_name_cache: Default::default(),
             earlier_turns: earlier_turns::EarlierTurnsState::default(),
             last_live_turn_id: None,
             had_pending_send: false,
@@ -282,7 +282,6 @@ impl ChatPane {
             chat_load_delay: crate::loading::DelayedLoadTracker::default(),
             crumb_overflow_open: false,
             rewind_menu_turn_id: None,
-            pending_jump_anchor: None,
             subagent_ctx: subagent_row::SubagentRenderCtx::default(),
             artifact_card_cache: Default::default(),
             selection: selection_overlay::ChatSelectionState::new(cx),

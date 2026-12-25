@@ -6,12 +6,15 @@
 //! explicitly armed by a Find jump (never on stray `ProbeLine` callbacks or when Find is closed).
 
 use std::collections::HashMap;
+use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use gpui::{App, Global, ScrollDelta, ScrollEvent, ScrollHandle, point, px};
 
 use super::header::FollowBottomState;
+use super::message_marks::SPACE_ABOVE_MESSAGE;
 use super::selectable_md::SelectionScope;
+use crate::mermaid::JumpAnchorSlot;
 use crate::state::ChatScrollMemory;
 
 const USER_SCROLL_LOCK: Duration = Duration::from_millis(250);
@@ -249,8 +252,8 @@ impl TranscriptScrollOwner {
     }
 
     /// Consumes any queued `"Jump to message"` request for `chat_id` (`AR1`/`L5`/`P3-10`):
-    /// - If the target turn lives on an unloaded earlier page, triggers `load_earlier_turns` and
-    ///   keeps the jump queued until that page lands.
+    /// - If the target turn is not loaded, `load_pages_to_turn` loads the pages around it and the
+    ///   jump stays queued until they are there.
     /// - Scrolls the turn into view, then on the next layout frame aligns the exact target
     ///   diagram/plan item bounds comfortably inside the viewport (`L5`).
     pub(super) fn consume_pending_scroll_to_turn(
@@ -264,7 +267,8 @@ impl TranscriptScrollOwner {
         let Some(cid) = chat_id else {
             return false;
         };
-        let (target_idx, item_anchor, load_more) = {
+        pane_ref.show_newest_page_for_jump(cid, cx);
+        let (target_idx, item_anchor, unloaded) = {
             let s = pane_ref.state.read(cx);
             let Some(jump) = s
                 .pending_scroll_to_turn
@@ -281,90 +285,73 @@ impl TranscriptScrollOwner {
                     .position(|(_, p, _)| p.id.as_str() == jump.turn_id)
                     .map(|i| super::folded_attempts::row_of_turn(&turns, i) + offset)
             });
-            let more = if idx.is_none()
-                && !pane_ref.earlier_turns.loading
-                && pane_ref.earlier_turns.load_error.is_none()
-                && pane_ref.earlier_turns.jump_autoload_attempts < 12
-            {
-                s.chat_pages.get(cid).and_then(|chat| {
-                    let cursor = pane_ref.earlier_turns.effective_next_cursor(&chat.page)?;
-                    let pid = chat.page.project_id.as_str().to_owned();
-                    Some((pid, cursor))
-                })
-            } else {
-                None
-            };
-            (idx, jump.item_anchor_id.clone(), more)
+            let is_unloaded = idx.is_none() && s.chat_pages.contains_key(cid);
+            (
+                idx,
+                jump.item_anchor_id.clone(),
+                is_unloaded.then(|| jump.turn_id.clone()),
+            )
         };
-        if let Some((pid, cursor)) = load_more {
-            pane_ref.earlier_turns.jump_autoload_attempts = pane_ref
-                .earlier_turns
-                .jump_autoload_attempts
-                .saturating_add(1);
-            pane_ref.load_earlier_turns(pid, cid.to_owned(), cursor, cx);
+        if let Some(turn_id) = unloaded {
+            pane_ref.load_pages_to_turn(cid, &turn_id, cx);
             return false;
         }
-        if target_idx.is_none() && pane_ref.earlier_turns.loading {
-            return false;
-        }
-        pane_ref.earlier_turns.jump_autoload_attempts = 0;
         pane_ref
             .state
             .update(cx, |s, _| s.pending_scroll_to_turn = None);
         let Some(item_idx) = target_idx else {
             return false;
         };
+        if pane_ref.earlier_turns.jump_load.take().is_some() {
+            pane_ref.earlier_turns.loading = false;
+        }
         pane_ref.follow_bottom.pause();
         pane_ref.resize_anchor.clear_anchor();
         Self::apply_scroll_to_item(scope, &pane_ref.scroll_handle, item_idx, cx);
         pane_ref.scroll_handle.scroll_to_top_of_item(item_idx);
         if let Some(anchor_id) = item_anchor {
-            let cell = std::rc::Rc::new(std::cell::Cell::new(None));
-            pane_ref.pending_jump_anchor = Some((anchor_id, cell.clone()));
-            let handle = pane_ref.scroll_handle.clone();
-            let pane_ent = pane.clone();
-            window.on_next_frame(move |window, cx| {
-                let apply_align = move |cell: &std::cell::Cell<
-                    Option<gpui::Bounds<gpui::Pixels>>,
-                >,
-                                        handle: &ScrollHandle,
-                                        cx: &mut App|
-                      -> bool {
-                    let Some(item_b) = cell.get() else {
-                        return false;
-                    };
-                    let vp = handle.bounds();
-                    if f32::from(vp.size.height) <= 1.0 {
-                        return false;
-                    }
-                    let cur_y = f32::from(handle.offset().y);
-                    let max_y = f32::from(handle.max_offset().y).max(0.0);
-                    let desired_top = f32::from(vp.origin.y) + 32.0;
-                    let delta = f32::from(item_b.origin.y) - desired_top;
-                    let next_y = (cur_y - delta).clamp(-max_y, 0.0);
-                    Self::apply_offset(scope, handle, ScrollWriteKind::ExplicitJump, next_y, cx);
-                    true
-                };
-                if apply_align(&cell, &handle, cx) {
-                    pane_ent.update(cx, |this, cx| {
-                        this.pending_jump_anchor = None;
-                        cx.notify();
-                    });
-                } else {
-                    let cell2 = cell.clone();
-                    let handle2 = handle.clone();
-                    let pane2 = pane_ent.clone();
-                    window.on_next_frame(move |_, cx| {
-                        let _ = apply_align(&cell2, &handle2, cx);
-                        pane2.update(cx, |this, cx| {
-                            this.pending_jump_anchor = None;
-                            cx.notify();
-                        });
-                    });
-                }
-            });
+            let slot = JumpAnchorSlot::default();
+            pane_ref.earlier_turns.jump_anchor = Some((anchor_id, slot.clone()));
+            Self::align_with_anchor(slot, true, scope, pane.clone(), window);
         }
         true
+    }
+
+    /// Puts the item that filled `slot` a little below the top. A later jump has its own slot,
+    /// and then this one is left alone.
+    fn align_with_anchor(
+        slot: JumpAnchorSlot,
+        waits_a_frame_more: bool,
+        scope: SelectionScope,
+        pane: gpui::Entity<super::ChatPane>,
+        window: &gpui::Window,
+    ) {
+        window.on_next_frame(move |window, cx| {
+            let latest = pane.read(cx).earlier_turns.jump_anchor.as_ref();
+            if !latest.is_some_and(|(_, latest)| Rc::ptr_eq(latest, &slot)) {
+                return;
+            }
+            let handle = pane.read(cx).scroll_handle.clone();
+            let view = handle.bounds();
+            match slot.get().filter(|_| view.size.height > px(1.0)) {
+                Some(item) => {
+                    let too_low = item.top() - (view.top() + SPACE_ABOVE_MESSAGE);
+                    let lowest = -handle.max_offset().y.max(px(0.0));
+                    let next_y = (handle.offset().y - too_low).clamp(lowest, px(0.0));
+                    let kind = ScrollWriteKind::ExplicitJump;
+                    Self::apply_offset(scope, &handle, kind, f32::from(next_y), cx);
+                }
+                None if waits_a_frame_more => {
+                    Self::align_with_anchor(slot, false, scope, pane, window);
+                    return;
+                }
+                None => {}
+            }
+            pane.update(cx, |this, cx| {
+                this.earlier_turns.jump_anchor = None;
+                cx.notify();
+            });
+        });
     }
 
     /// Handles `PageUp` / `PageDown` / `Home` / `End` when the transcript is focused (`L4`).

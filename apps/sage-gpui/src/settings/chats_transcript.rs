@@ -104,8 +104,8 @@ pub(super) fn render_transcript_display_card(
     }
     rows.push(switch(
         "chats-outline-rail",
-        "Conversation Outline Rail",
-        "Show a subtle turn-navigation outline rail on long conversations.",
+        "Message Marks",
+        "Show one mark beside the chat for each message you sent. A click goes there.",
         prefs.show_chat_outline,
         |p| p.show_chat_outline = !p.show_chat_outline,
     ));

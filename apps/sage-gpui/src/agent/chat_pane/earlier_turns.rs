@@ -6,12 +6,13 @@
 use std::collections::{HashSet, VecDeque};
 use std::time::{Duration, Instant};
 
-use gpui::{Entity, Window};
+use gpui::{Entity, Task, Window};
 use sage_acp_protocol::intent::PageCursor;
 use sage_acp_store::{AcpChatPage, TurnProjection};
 use sage_ui_model::{ChatViewModel, TurnViewModel};
 
 use super::ChatPane;
+use super::message_marks::JumpLoad;
 use crate::state::LoadedChat;
 
 /// Maximum number of earlier pages retained simultaneously in the sliding transcript window.
@@ -99,7 +100,6 @@ pub struct EarlierTurnsState {
     pub pages: VecDeque<EarlierPageEntry>,
     pub next_cursor: Option<PageCursor>,
     pub unloaded_newer_cursors: Vec<PageCursor>,
-    pub jump_autoload_attempts: u8,
     pub newest_unloaded: bool,
     pub newer_history_truncated: bool,
     pub has_loaded_any: bool,
@@ -111,6 +111,10 @@ pub struct EarlierTurnsState {
     pub load_newer_retry_at: Option<Instant>,
     pub revision: u64,
     pub pending_scroll_restore: Option<PendingScrollRestore>,
+    pub(super) older_load: Option<Task<()>>,
+    pub(super) newer_load: Option<Task<()>>,
+    pub(super) jump_load: Option<JumpLoad>,
+    pub(super) jump_anchor: Option<(String, crate::mermaid::JumpAnchorSlot)>,
 }
 
 impl EarlierTurnsState {
@@ -129,6 +133,9 @@ impl EarlierTurnsState {
         self.load_newer_retry_at = None;
         self.revision = self.revision.wrapping_add(1);
         self.pending_scroll_restore = None;
+        self.older_load = None;
+        self.newer_load = None;
+        self.jump_load = None;
     }
 
     pub fn effective_next_cursor(&self, newest_page: &AcpChatPage) -> Option<PageCursor> {

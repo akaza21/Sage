@@ -1,6 +1,6 @@
 use std::collections::HashSet;
 
-use gpui::{Action, App, Context, FocusHandle, Focusable as _, Window};
+use gpui::{Action, App, Context, Entity, FocusHandle, Focusable as _, Window};
 use sage_workbench_store::EditorValue;
 use serde_json::Value;
 
@@ -8,6 +8,7 @@ use super::EditorView;
 use super::code_document::SaveReason;
 use super::file_menu::ClosedTabs;
 use super::image_tab::image_format_for_path;
+use crate::agent::ChatPane;
 use crate::settings::CODE_SIZES;
 use crate::state::{ActiveOverlay, EditorRailTab, EditorTabKind, SettingsSection, WorkbenchState};
 use crate::ui::toast;
@@ -89,8 +90,8 @@ impl EditorView {
         Some(code.read(cx).editor.read(cx).focus_handle(cx))
     }
 
-    pub(crate) fn chat_composer_focus(&self, cx: &App) -> FocusHandle {
-        self.review_popover.read(cx).composer_focus(cx)
+    pub(crate) fn chat_pane(&self, cx: &App) -> Entity<ChatPane> {
+        self.review_popover.read(cx).chat.clone()
     }
 
     pub(crate) fn has_unsaved_code(&self, cx: &App) -> bool {

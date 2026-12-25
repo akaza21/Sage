@@ -44,6 +44,7 @@ pub(crate) mod requests;
 pub(crate) mod residency;
 pub(crate) mod rewind;
 pub(crate) mod send;
+pub(crate) mod sent_messages;
 pub(crate) mod service_queries;
 pub(crate) mod session_close;
 pub(crate) mod session_duplicates;

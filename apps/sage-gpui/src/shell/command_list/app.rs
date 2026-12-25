@@ -2,7 +2,7 @@ use gpui_component::input::{Copy, Cut, Paste, Redo, SelectAll, Undo};
 use sage_domain::chat::WorkbenchWindowMode::{Agent, Editor, Surface};
 
 use super::{
-    ANYWHERE, BROWSER, Command, EVERYWHERE, Keys, NOT_IN_PALETTE, OTHER_FIELDS,
+    ANYWHERE, BROWSER, Command, EVERYWHERE, Keys, NOT_IN_PALETTE, OTHER_FIELDS, OUTSIDE_CODE,
     OUTSIDE_EDITOR_LEVEL, OUTSIDE_FIELDS, OUTSIDE_PAGE, OUTSIDE_TERMINAL, both, command, keys, mac,
     other,
 };
@@ -79,6 +79,27 @@ pub(super) const COMMANDS: &[Command] = &[
             ),
             keys("cmd-f", "ctrl-f", OUTSIDE_PAGE),
         ],
+    ),
+    command(
+        "chat-newest-message",
+        "Chat: Newest Message",
+        &GoToNewestMessage,
+        &[Agent],
+        &[both("alt-end", OUTSIDE_CODE)],
+    ),
+    command(
+        "chat-next-message",
+        "Chat: Next Message",
+        &GoToNextMessage,
+        &[Agent],
+        &[both("alt-down", OUTSIDE_CODE)],
+    ),
+    command(
+        "chat-previous-message",
+        "Chat: Previous Message",
+        &GoToPreviousMessage,
+        &[Agent],
+        &[both("alt-up", OUTSIDE_CODE)],
     ),
     command(
         "chat-new-chat",

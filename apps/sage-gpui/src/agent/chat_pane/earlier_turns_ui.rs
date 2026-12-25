@@ -9,13 +9,13 @@ use gpui::{
 use gpui_component::{Icon, IconName, h_flex};
 use sage_acp_protocol::contract::{SageChatId, SageProjectId};
 use sage_acp_protocol::intent::PageCursor;
-use sage_ui_model::project_chat_page;
 
 use super::ChatPane;
 use super::earlier_turns::{
     MAX_EARLIER_WINDOW_PAGES, PendingScrollRestore, SCROLL_BOTTOM_RELOAD_THRESHOLD_PX,
     SCROLL_TOP_LOAD_THRESHOLD_PX,
 };
+use super::message_marks::load_page;
 use crate::agent::widgets::conversation_column;
 use crate::theme::SagePalette;
 
@@ -261,15 +261,13 @@ impl ChatPane {
         let req_cursor = cursor.clone();
         cx.notify();
 
-        cx.spawn(async move |this, cx| {
+        self.earlier_turns.older_load = Some(cx.spawn(async move |this, cx| {
             let fetched = cx
                 .background_executor()
                 .spawn(async move {
-                    let pid = SageProjectId::parse(&project_id).ok()?;
-                    let cid = SageChatId::parse(&chat_id).ok()?;
-                    let page = runtime.acp().load_chat_page(pid, cid, Some(cursor)).ok()?;
-                    let vm = project_chat_page(&page);
-                    Some((page, vm))
+                    let project = SageProjectId::parse(&project_id).ok()?;
+                    let chat = SageChatId::parse(&chat_id).ok()?;
+                    load_page(&runtime, project, chat, cursor)
                 })
                 .await;
 
@@ -302,8 +300,7 @@ impl ChatPane {
                 }
                 cx.notify();
             });
-        })
-        .detach();
+        }));
     }
 
     pub(super) fn load_newer_turns(&mut self, cx: &mut Context<Self>) {
@@ -346,15 +343,13 @@ impl ChatPane {
         let req_cursor = cursor.clone();
         cx.notify();
 
-        cx.spawn(async move |this, cx| {
+        self.earlier_turns.newer_load = Some(cx.spawn(async move |this, cx| {
             let fetched = cx
                 .background_executor()
                 .spawn(async move {
-                    let pid = SageProjectId::parse(&project_id).ok()?;
-                    let cid = SageChatId::parse(&chat_id).ok()?;
-                    let page = runtime.acp().load_chat_page(pid, cid, Some(cursor)).ok()?;
-                    let vm = project_chat_page(&page);
-                    Some((page, vm))
+                    let project = SageProjectId::parse(&project_id).ok()?;
+                    let chat = SageChatId::parse(&chat_id).ok()?;
+                    load_page(&runtime, project, chat, cursor)
                 })
                 .await;
 
@@ -381,11 +376,11 @@ impl ChatPane {
                 }
                 cx.notify();
             });
-        })
-        .detach();
+        }));
     }
 
     pub(super) fn jump_to_latest_turns(&mut self, cx: &mut Context<Self>) {
+        self.drop_jump(cx);
         self.earlier_turns.clear();
         self.follow_bottom.reset();
         let scope = super::selectable_md::SelectionScope::ChatPane(

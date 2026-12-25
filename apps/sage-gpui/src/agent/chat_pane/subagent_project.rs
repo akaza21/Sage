@@ -25,6 +25,7 @@ use crate::state::SubagentTranscriptView;
 pub const SUBAGENT_PAGE_TURNS: usize = 20;
 const SUBAGENT_MAX_ITEMS_PER_CHUNK: usize = 256;
 const MAX_CACHED_SUBAGENTS: usize = 4;
+const MAX_KEPT_SCROLLS: usize = 16;
 
 pub(super) type CacheKey = (String, String, u64, usize, usize, bool);
 
@@ -32,13 +33,13 @@ struct CachedSubagentEntry {
     key: CacheKey,
     projected: Rc<ProjectedChildTranscript>,
     visible_chunks: usize,
-    scroll_handle: ScrollHandle,
     pending_anchor: Option<(f32, f32)>,
 }
 
 #[derive(Default)]
 struct SubagentViewCache {
     entries: VecDeque<CachedSubagentEntry>,
+    scrolls: VecDeque<(String, String, ScrollHandle)>,
 }
 
 impl Global for SubagentViewCache {}
@@ -272,62 +273,80 @@ fn project_child_turn_slices(
     }
 }
 
+/// The reading place of a subagent, kept while its messages change.
+pub(super) fn subagent_scroll(slot_tag: &str, child_thread_id: &str, cx: &mut App) -> ScrollHandle {
+    let scrolls = &mut cx.default_global::<SubagentViewCache>().scrolls;
+    let is_same = |(slot, child, _): &(String, String, ScrollHandle)| {
+        slot == slot_tag && child == child_thread_id
+    };
+    let scroll = match scrolls
+        .iter()
+        .position(is_same)
+        .and_then(|ix| scrolls.remove(ix))
+    {
+        Some((_, _, scroll)) => scroll,
+        None => ScrollHandle::new(),
+    };
+    if scrolls.len() >= MAX_KEPT_SCROLLS {
+        scrolls.pop_front();
+    }
+    scrolls.push_back((
+        slot_tag.to_owned(),
+        child_thread_id.to_owned(),
+        scroll.clone(),
+    ));
+    scroll
+}
+
 pub(super) fn cached_projection(
     slot_tag: &str,
     view: &SubagentTranscriptView,
     snap: &ChildTranscriptSnapshot,
+    wanted_turn: Option<&str>,
     cx: &mut App,
-) -> (
-    Rc<ProjectedChildTranscript>,
-    usize,
-    ScrollHandle,
-    Option<(f32, f32)>,
-) {
+) -> (Rc<ProjectedChildTranscript>, usize, Option<(f32, f32)>) {
     let key = snapshot_key(slot_tag, view, snap);
-    if !cx.has_global::<SubagentViewCache>() {
-        cx.set_global(SubagentViewCache::default());
-    }
-    let cache = cx.global_mut::<SubagentViewCache>();
-    if let Some(pos) = cache.entries.iter().position(|e| e.key == key)
-        && let Some(mut entry) = cache.entries.remove(pos)
-    {
-        let anchor = entry.pending_anchor.take();
-        let res = (
-            entry.projected.clone(),
-            entry.visible_chunks,
-            entry.scroll_handle.clone(),
-            anchor,
-        );
-        cache.entries.push_back(entry);
-        return res;
-    }
-    let projected = Rc::new(project_child_transcript_chunks(snap, &view.parent_chat_id));
-    let visible_chunks = projected.chunks.len().min(SUBAGENT_PAGE_TURNS);
-    let scroll_handle = ScrollHandle::new();
+    let cache = cx.default_global::<SubagentViewCache>();
+    let is_same_subagent =
+        |entry: &CachedSubagentEntry| entry.key.0 == key.0 && entry.key.1 == key.1;
+    let last = cache.entries.iter().position(is_same_subagent);
+    let mut entry = match last.and_then(|ix| cache.entries.remove(ix)) {
+        Some(entry) if entry.key == key => entry,
+        last => CachedSubagentEntry {
+            key,
+            projected: Rc::new(project_child_transcript_chunks(snap, &view.parent_chat_id)),
+            visible_chunks: last.map_or(SUBAGENT_PAGE_TURNS, |last| last.visible_chunks),
+            pending_anchor: None,
+        },
+    };
+    let turns = &entry.projected.chunks;
+    let is_wanted = |(_, turn): &(_, TurnProjection)| Some(turn.id.as_str()) == wanted_turn;
+    let wanted = turns.iter().position(is_wanted);
+    let visible = wanted.map_or(entry.visible_chunks, |ix| {
+        entry.visible_chunks.max(turns.len() - ix)
+    });
+    entry.visible_chunks = visible.min(turns.len());
+    let shown = (
+        entry.projected.clone(),
+        entry.visible_chunks,
+        entry.pending_anchor.take(),
+    );
     if cache.entries.len() >= MAX_CACHED_SUBAGENTS {
         cache.entries.pop_front();
     }
-    cache.entries.push_back(CachedSubagentEntry {
-        key,
-        projected: projected.clone(),
-        visible_chunks,
-        scroll_handle: scroll_handle.clone(),
-        pending_anchor: None,
-    });
-    (projected, visible_chunks, scroll_handle, None)
+    cache.entries.push_back(entry);
+    shown
 }
 
 pub(super) fn load_earlier_subagent_page(key: &CacheKey, pane: &Entity<ChatPane>, cx: &mut App) {
-    if !cx.has_global::<SubagentViewCache>() {
-        return;
-    }
+    let scroll = subagent_scroll(&key.0, &key.1, cx);
     let changed = {
-        let cache = cx.global_mut::<SubagentViewCache>();
+        let cache = cx.default_global::<SubagentViewCache>();
         if let Some(entry) = cache.entries.iter_mut().find(|e| &e.key == key) {
             let total = entry.projected.chunks.len();
             if entry.visible_chunks < total {
-                let prev_max = f32::from(entry.scroll_handle.max_offset().y).abs();
-                let prev_off = f32::from(entry.scroll_handle.offset().y);
+                let prev_max = f32::from(scroll.max_offset().y).abs();
+                let prev_off = f32::from(scroll.offset().y);
                 entry.visible_chunks = (entry.visible_chunks + SUBAGENT_PAGE_TURNS).min(total);
                 entry.pending_anchor = Some((prev_max, prev_off));
                 true

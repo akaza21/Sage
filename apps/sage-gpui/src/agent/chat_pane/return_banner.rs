@@ -10,7 +10,7 @@ use super::earlier_turns_ui::{
 };
 use super::finished_work::{centered_turn_slot, render_finished_work, render_session_notices};
 use super::image_cache::resolve_chronological_turn_media;
-use super::outline_rail::render_outline_rail;
+use super::message_marks::MessageMarks;
 use super::pane_ops::slot_width;
 use super::pending_turn::{chat_has_live_work, render_pending_send_turn};
 pub(super) use super::retry_folding::LoadedChatBodyProps;
@@ -128,6 +128,7 @@ pub(super) fn render_transcript(
         pane_ref.had_pending_send = has_pending;
         pane_ref.last_live_turn_id = cur_live_id;
         if should_reattach {
+            pane_ref.drop_jump(cx);
             pane_ref.earlier_turns.clear();
             pane_ref.follow_bottom.reset();
             TranscriptScrollOwner::apply_scroll_to_bottom(
@@ -141,6 +142,7 @@ pub(super) fn render_transcript(
     };
     let media = resolve_chronological_turn_media(pane_ref, chat_id, active_pid, cx);
     pane_ref.sync_artifact_card_cache(chat_id, active_pid, cx);
+    pane_ref.sync_message_marks(chat_id, cx);
     let restored_scroll = TranscriptScrollOwner::sync_chat_scroll_memory(
         scope,
         chat_id,
@@ -289,13 +291,13 @@ pub(super) fn render_transcript(
         .relative()
         .size_full()
         .child(scroll)
-        .children(render_outline_rail(
-            pane_ref, state_snap, chat, pane, palette,
-        ))
+        .child(MessageMarks::render_tracker(pane_ref.message_marks.clone()))
         .vertical_scrollbar(&pane_ref.scroll_handle)
         .into_any_element();
     if let Some(frame) = drawn_frame {
         pane_ref.turn_window.finish(frame, cx);
+        let (rows, scroll) = (pane_ref.turn_window.rows(), pane_ref.scroll_handle.clone());
+        (pane_ref.message_marks).update(cx, |marks, _| marks.set_rows(rows, scroll));
     }
     wrap_chat_scroll_with_selection_scope(pane_ref, chat_id, scroll_area, palette, cx)
 }
@@ -341,13 +343,15 @@ pub(super) fn render_loaded_chat_body(
         .w_full()
         .child(
             div()
+                .relative()
                 .min_h_0()
                 .w_full()
                 .map(|transcript| match pending_approval {
                     Some(_) => transcript.flex_shrink(SHRINKS_BEFORE_THE_REQUEST),
                     None => transcript.flex_1(),
                 })
-                .child(transcript),
+                .child(transcript)
+                .child(MessageMarks::render_over(&pane_ref.message_marks, window)),
         )
         .children(notices)
         .children(

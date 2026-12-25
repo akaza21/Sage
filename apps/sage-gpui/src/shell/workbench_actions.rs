@@ -5,6 +5,7 @@ use sage_domain::chat::WorkbenchWindowMode;
 
 use super::WorkbenchView;
 use super::keybindings::{DismissOverlay, FindInChat, NewChat, ToggleRightPane, ToggleSidebar};
+use crate::agent::ChatPane;
 use crate::state::{ActiveOverlay, RightPaneLens, WorkbenchState};
 
 /// Dismisses floating popovers on window deactivation and closes the image/diagram lightbox
@@ -260,16 +261,20 @@ impl WorkbenchView {
         });
     }
 
-    pub(super) fn shown_composer(&self, cx: &App) -> Option<FocusHandle> {
+    pub(super) fn shown_chat(&self, cx: &App) -> Option<Entity<ChatPane>> {
         let s = self.state.read(cx);
         if s.shows_editor_chat() {
-            Some(self.editor_view.read(cx).chat_composer_focus(cx))
+            Some(self.editor_view.read(cx).chat_pane(cx))
         } else if s.window_mode == WorkbenchWindowMode::Agent {
-            let composer = self.agent_view.read(cx).active_composer_textarea(cx);
-            Some(composer.focus_handle(cx))
+            Some(self.agent_view.read(cx).active_pane(cx).clone())
         } else {
             None
         }
+    }
+
+    pub(super) fn shown_composer(&self, cx: &App) -> Option<FocusHandle> {
+        let chat = self.shown_chat(cx)?.read(cx);
+        Some(chat.composer.read(cx).textarea_focus_handle(cx))
     }
 
     pub(super) fn restore_focus_after_popover(&self, window: &mut Window, cx: &mut Context<Self>) {
