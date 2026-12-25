@@ -36,7 +36,17 @@ pub(super) fn render_artifacts_section(
             .child(tinted_icon(IconName::File, 12.5, palette.text_muted))
             .child(row_label(row.label.clone(), palette))
     });
-    counted_section("Artifacts", total_count, rows, palette)
+    let all = (total_count > artifacts.len()).then(|| {
+        let label = format!("Browse all {total_count}");
+        link_row("ov-art-all", label.clone(), 25.0, palette)
+            .debug_selector(|| "ov-art-all".to_owned())
+            .on_click(picks(state, |state, _, cx| {
+                state.open_artifact_in_right_pane(None, cx);
+            }))
+            .child(tinted_icon(AssetIcon::LayoutGrid, 12.5, palette.text_muted))
+            .child(row_label(label, palette))
+    });
+    counted_section("Artifacts", total_count, rows.chain(all), palette)
 }
 
 pub(super) fn render_referenced_threads_section(

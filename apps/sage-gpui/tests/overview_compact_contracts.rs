@@ -328,6 +328,10 @@ fn the_keyboard_reaches_an_artifact_in_overview_and_opens_it(cx: &mut TestAppCon
     let bench = open_workbench(cx, 1280.0);
     let vcx = &mut *bench.vcx;
     for (id, kind, now_ms) in [
+        ("note-1", ArtifactKind::Markdown, 1),
+        ("note-2", ArtifactKind::Markdown, 2),
+        ("note-3", ArtifactKind::Markdown, 3),
+        ("note-4", ArtifactKind::Markdown, 4),
         ("page", ArtifactKind::Html, 1_000),
         ("spec", ArtifactKind::Markdown, 2_000),
     ] {
@@ -380,6 +384,16 @@ fn the_keyboard_reaches_an_artifact_in_overview_and_opens_it(cx: &mut TestAppCon
     assert!(is_in_view(vcx));
     press_enter(vcx);
     assert!(is_shown(vcx, live_page));
+
+    bench.state.update(vcx, |s, cx| {
+        s.close_right_pane_tab(RightPaneLens::Artifacts, cx)
+    });
+    click(vcx, "overview-heading");
+    click(vcx, "overview-heading");
+    assert!(!is_shown(vcx, "rp-art-list"));
+    tab(vcx, CHANGES_FILES_AND_TERMINAL + 5 + 1);
+    press_enter(vcx);
+    assert!(is_shown(vcx, "rp-art-list"));
 }
 
 #[gpui::test]
