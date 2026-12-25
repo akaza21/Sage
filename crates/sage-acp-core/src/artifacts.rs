@@ -6,6 +6,4 @@ pub(crate) use crate::artifact_types as types;
 
 pub use mcp_tools::{ARTIFACT_MCP_FRAME_BYTES, artifact_mcp_tools, is_artifact_tool};
 pub use stream::{ArtifactStreamTracker, canonical_artifact_tool_name};
-pub use types::{
-    ArtifactAnnotationDto, ArtifactRecordDto, ArtifactStreamEventV1, ArtifactSummaryDto,
-};
+pub use types::ArtifactStreamEventV1;

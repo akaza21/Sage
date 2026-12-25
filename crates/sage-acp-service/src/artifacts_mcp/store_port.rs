@@ -1,9 +1,9 @@
 use std::sync::{Arc, Mutex};
 
-use sage_acp_core::{ArtifactCapability, ArtifactRecordDto, ArtifactSummaryDto, ArtifactToolError};
+use sage_acp_core::{ArtifactCapability, ArtifactToolError};
 use sage_core::artifacts::{
-    ArtifactKind, ArtifactRecord, CreateArtifactInput, MAX_ANNOTATIONS_PER_ARTIFACT,
-    MAX_CONTENT_BYTES, UpdateArtifactInput,
+    ArtifactKind, ArtifactRecord, ArtifactSummary, CreateArtifactInput,
+    MAX_ANNOTATIONS_PER_ARTIFACT, MAX_CONTENT_BYTES, UpdateArtifactInput,
 };
 use sage_core::error::AppError;
 use sage_core::sync::lock;
@@ -179,17 +179,13 @@ impl ArtifactsMcpPort for StoreArtifactsPort {
         )
     }
 
-    fn list_artifacts(&self) -> Result<Vec<ArtifactSummaryDto>, ArtifactToolError> {
+    fn list_artifacts(&self) -> Result<Vec<ArtifactSummary>, ArtifactToolError> {
         self.store
             .list_artifacts(&self.project_id, &self.chat_id)
             .map_err(map_store_error)
-            .map(|items| items.into_iter().map(Into::into).collect())
     }
 
-    fn read_artifact(
-        &self,
-        args: ReadArtifactArgs,
-    ) -> Result<ArtifactRecordDto, ArtifactToolError> {
+    fn read_artifact(&self, args: ReadArtifactArgs) -> Result<ArtifactRecord, ArtifactToolError> {
         self.store
             .read_artifact(
                 &self.project_id,
@@ -198,7 +194,6 @@ impl ArtifactsMcpPort for StoreArtifactsPort {
                 args.version,
             )
             .map_err(map_store_error)
-            .map(Into::into)
     }
 }
 
@@ -223,7 +218,7 @@ fn saved_artifact(record: ArtifactRecord) -> SavedArtifact {
         id: record.summary.id,
         version: record.summary.version,
         title: record.summary.title,
-        kind: record.summary.kind.into(),
+        kind: record.summary.kind,
         language: record.summary.language,
         summary: record.summary.summary,
         file_path: record.summary.file_path,
