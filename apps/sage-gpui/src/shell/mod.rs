@@ -333,6 +333,7 @@ impl Render for WorkbenchView {
             .capture_key_up(cx.listener(Self::on_key_up))
             .on_action(cx.listener(Self::on_new_chat))
             .on_action(cx.listener(Self::on_find_in_chat))
+            .on_action(cx.listener(Self::on_go_to_message))
             .on_action(cx.listener(Self::on_toggle_dictation))
             .on_action(cx.listener(|this, _: &OpenQuickOpen, _, cx| {
                 this.open_overlay(ActiveOverlay::QuickOpen, cx)

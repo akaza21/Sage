@@ -6,6 +6,7 @@ use sage_domain::chat::WorkbenchWindowMode::Editor;
 use super::WorkbenchView;
 use super::command_list::{Command, all_commands, is_text_action};
 use super::keybindings::*;
+use crate::agent::GoToMessage;
 use crate::editor::{EditorCommand, RunSideCommand, SwitchBranch};
 use crate::state::{ActiveOverlay, SideCommand, WorkbenchState, prompt_open_project_folder};
 
@@ -65,6 +66,18 @@ pub(crate) fn side_commands() -> impl Iterator<Item = (SideCommand, &'static str
 }
 
 impl WorkbenchView {
+    pub(super) fn on_go_to_message(
+        &mut self,
+        to: &GoToMessage,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match self.shown_chat(cx) {
+            Some(chat) => chat.update(cx, |chat, cx| chat.go_to(*to, cx)),
+            None => cx.propagate(),
+        }
+    }
+
     pub(super) fn on_switch_branch(
         &mut self,
         _: &SwitchBranch,

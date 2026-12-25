@@ -35,7 +35,6 @@ pub(crate) use self::chat_actions::{
     toggle_pin_chat,
 };
 pub(crate) use self::chat_brand::{binding_brand, chat_brands, resolve_chat_brand};
-pub(crate) use self::chat_pane::ChatPane;
 pub use self::chat_pane::{
     ApprovalOptionSpec, CODE_BLOCK_BOTTOM_PADDING_PX, CODE_BLOCK_HEADER_CLEARANCE_PX,
     CODE_BLOCK_HORIZONTAL_PADDING_PX, CodeBlockCornerColors, EarlierPageEntry, EarlierTurnsState,
@@ -52,6 +51,7 @@ pub use self::chat_pane::{
     project_child_transcript_chunks, selectable_md, should_reattach_live_for_activity,
     turn_actions::{TurnActionInput, TurnMessageActions, resolve_turn_message_actions},
 };
+pub(crate) use self::chat_pane::{ChatPane, message_marks::GoToMessage};
 pub(crate) use self::chat_pane::{STARTER_PROMPTS, Summary, SummaryBox, render_question_url_row};
 pub(crate) use self::composer::ComposerView;
 pub(crate) use self::composer::context_popover::{chat_context_usage, render_context_ring};

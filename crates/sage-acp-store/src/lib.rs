@@ -139,6 +139,7 @@ pub use store::rewind::{
 pub use store::send::parse_turn_state;
 #[cfg(any(test, feature = "test-support"))]
 pub use store::send::{begin_send, record_send_observation};
+pub use store::sent_messages::{SentMessage, load_sent_messages};
 pub use store::service_queries::session::{
     ColdRewindPlan, DurableSessionRow, chat_intent_snapshot_row, chat_projection_revision,
     durable_session_row, external_session_capabilities_json, load_cold_rewind_plan,

@@ -1,4 +1,4 @@
-use gpui::{App, Context, Entity, FocusHandle, Pixels, Subscription, Window, div, prelude::*, px};
+use gpui::{App, Context, Entity, Pixels, Subscription, Window, div, prelude::*, px};
 use gpui_component::{IconName, StyledExt as _, h_flex, v_flex};
 use gpui_kit_assets::IconName as AssetIcon;
 use sage_ui_model::{EditorChatPopoverMode, HarnessMark};
@@ -15,7 +15,7 @@ const AROUND_FLOATING_CHAT: Pixels = px(100.0);
 
 pub(super) struct ReviewPopover {
     state: Entity<WorkbenchState>,
-    chat: Entity<ChatPane>,
+    pub(super) chat: Entity<ChatPane>,
     _state_sub: Subscription,
 }
 
@@ -36,11 +36,6 @@ impl ReviewPopover {
 
     pub(super) fn has_keyboard(&self, window: &Window, cx: &App) -> bool {
         self.chat.read(cx).has_keyboard(window, cx)
-    }
-
-    pub(super) fn composer_focus(&self, cx: &App) -> FocusHandle {
-        let composer = self.chat.read(cx).composer.read(cx);
-        composer.textarea_focus_handle(cx)
     }
 }
 

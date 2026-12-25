@@ -302,8 +302,12 @@ pub(super) fn cached_projection(
         return res;
     }
     let projected = Rc::new(project_child_transcript_chunks(snap, &view.parent_chat_id));
-    let visible_chunks = projected.chunks.len().min(SUBAGENT_PAGE_TURNS);
-    let scroll_handle = ScrollHandle::new();
+    let is_same_subagent = |e: &&CachedSubagentEntry| e.key.0 == key.0 && e.key.1 == key.1;
+    let (visible_chunks, scroll_handle) = match cache.entries.iter().rev().find(is_same_subagent) {
+        Some(last) => (last.visible_chunks, last.scroll_handle.clone()),
+        None => (SUBAGENT_PAGE_TURNS, ScrollHandle::new()),
+    };
+    let visible_chunks = visible_chunks.min(projected.chunks.len());
     if cache.entries.len() >= MAX_CACHED_SUBAGENTS {
         cache.entries.pop_front();
     }
