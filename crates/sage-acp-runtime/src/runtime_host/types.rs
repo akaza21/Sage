@@ -349,3 +349,12 @@ pub(super) enum HostReply {
     Prepared(SageTurnId),
     State(HostState),
 }
+
+impl HostReply {
+    pub(super) fn outcome(self) -> Result<HostOutcome, HostError> {
+        match self {
+            Self::Outcome(outcome) => Ok(outcome),
+            _ => Err(HostError::State),
+        }
+    }
+}

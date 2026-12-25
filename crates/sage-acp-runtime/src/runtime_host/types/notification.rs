@@ -12,12 +12,7 @@ impl TerminalNotification {
         let remaining = self.deadline.saturating_duration_since(Instant::now());
         match self.response.recv_timeout(remaining) {
             Ok(Ok(HostReply::Outcome(HostOutcome::TurnTerminal))) => Ok(()),
-            Ok(Ok(
-                HostReply::Outcome(_)
-                | HostReply::NativeRpc(_)
-                | HostReply::Prepared(_)
-                | HostReply::State(_),
-            )) => Err(HostError::State),
+            Ok(Ok(_)) => Err(HostError::State),
             Ok(Err(error)) => Err(error),
             Err(mpsc::RecvTimeoutError::Timeout) => Err(HostError::Deadline),
             Err(mpsc::RecvTimeoutError::Disconnected) => Err(HostError::Closed),

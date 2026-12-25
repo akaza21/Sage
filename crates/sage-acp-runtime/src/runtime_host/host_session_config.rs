@@ -31,57 +31,52 @@ impl RuntimeHost {
         &self,
         intent: sage_acp_core::NativeRpcIntent,
     ) -> Result<sage_acp_core::NativeRpcReply, HostError> {
-        let background = matches!(intent.request, sage_acp_core::NativeRpcRequest::Read(_));
-        let send = || {
-            let _hold = self.hold_control()?;
-            match self
-                .submit(HostCommand::NativeRpc(intent.clone()))
-                .map_err(dispatched_or_deadline)?
-            {
-                HostReply::NativeRpc(reply) => Ok(reply),
-                _ => Err(HostError::State),
-            }
+        let send = || match self
+            .submit(HostCommand::NativeRpc(intent.clone()))
+            .map_err(dispatched_or_deadline)?
+        {
+            HostReply::NativeRpc(reply) => Ok(reply),
+            _ => Err(HostError::State),
         };
-        if background {
+        if matches!(intent.request, sage_acp_core::NativeRpcRequest::Read(_)) {
+            let _hold = self.hold_control()?;
             return send();
         }
-        yield_to_background_read(send, || std::thread::sleep(USER_COMMAND_RETRY))
+        self.retry_control(send)
     }
     pub fn configure_session(
         &self,
         intent: sage_acp_protocol::session_config::ConfigIntent,
     ) -> Result<HostOutcome, HostError> {
-        yield_to_background_read(
-            || {
-                let _hold = self.hold_control()?;
-                self.outcome(HostCommand::ConfigureSession(intent.clone()))
-                    .map_err(dispatched_or_deadline)
-            },
-            || std::thread::sleep(USER_COMMAND_RETRY),
-        )
+        self.retry_control(|| {
+            self.outcome(HostCommand::ConfigureSession(intent.clone()))
+                .map_err(dispatched_or_deadline)
+        })
     }
     pub fn configure_session_next_turn(
         &self,
         intent: sage_acp_protocol::session_config::ConfigIntent,
     ) -> Result<HostOutcome, HostError> {
-        yield_to_background_read(
-            || {
-                let _hold = self.hold_control()?;
-                self.outcome(HostCommand::ConfigureNextTurn(intent.clone()))
-                    .map_err(dispatched_or_deadline)
-            },
-            || std::thread::sleep(USER_COMMAND_RETRY),
-        )
+        self.retry_control(|| {
+            self.outcome(HostCommand::ConfigureNextTurn(intent.clone()))
+                .map_err(dispatched_or_deadline)
+        })
     }
     pub fn configure_session_until(
         &self,
         intent: sage_acp_protocol::session_config::ConfigIntent,
         deadline: std::time::Instant,
     ) -> Result<HostOutcome, HostError> {
+        self.retry_control(|| {
+            self.outcome_until(HostCommand::ConfigureSession(intent.clone()), deadline)
+        })
+    }
+
+    fn retry_control<T>(&self, send: impl Fn() -> Result<T, HostError>) -> Result<T, HostError> {
         yield_to_background_read(
             || {
                 let _hold = self.hold_control()?;
-                self.outcome_until(HostCommand::ConfigureSession(intent.clone()), deadline)
+                send()
             },
             || std::thread::sleep(USER_COMMAND_RETRY),
         )

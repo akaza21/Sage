@@ -81,6 +81,15 @@ pub(crate) enum WorkerReply {
     Zero(WorkerZeroProof),
 }
 
+impl WorkerReply {
+    fn unit(self) -> Result<(), HostError> {
+        match self {
+            Self::Unit => Ok(()),
+            _ => Err(HostError::State),
+        }
+    }
+}
+
 pub(crate) struct WorkerEnvelope {
     pub(super) command: WorkerCommand,
     pub(super) reply: mpsc::SyncSender<Result<WorkerReply, HostError>>,
