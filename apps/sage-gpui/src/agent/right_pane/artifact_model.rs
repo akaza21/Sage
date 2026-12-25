@@ -12,10 +12,7 @@ use similar::TextDiff;
 use crate::mermaid::{detect_mermaid_kind, is_supported_mermaid_header};
 use crate::shell::chat_search_text::first_line;
 
-pub use super::header_model::{
-    ArtifactFocusResolution, RightPaneTabSpec, RightPaneToolbarTooltips, build_right_pane_tabs,
-    resolve_artifact_update_focus, right_pane_toolbar_tooltips,
-};
+pub use super::header_model::{lens_after_artifact, shown_tabs};
 
 /// Origin metadata linking each merged artifact back to `artifacts.db`, its transcript turn, or a
 /// workspace document/media file written by the chat (`AR1`).

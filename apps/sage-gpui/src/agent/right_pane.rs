@@ -19,7 +19,6 @@ pub(super) mod artifact_sync;
 mod artifact_toolbar;
 mod artifacts;
 mod browser_tab_hover;
-mod browser_tab_ui;
 mod browser_tabs;
 mod change_list;
 mod changes;
@@ -33,7 +32,9 @@ mod loaders;
 mod new_tab;
 mod new_tab_lists;
 mod popovers;
+mod tab_pill;
 mod tab_strip;
+mod terminal_tabs;
 mod unsent_comments;
 
 use std::collections::HashMap;
@@ -345,7 +346,7 @@ impl Render for AgentRightPane {
             self.subagent_pane = None;
         }
 
-        let tab_strip = tab_strip::render_tab_strip(self, self.state.read(cx), &palette, cx);
+        let tab_strip = tab_strip::render_tab_strip(self, &palette, cx);
         let popover = (lens == RightPaneLens::Changes)
             .then_some(self.open_popover)
             .flatten()
