@@ -9,6 +9,7 @@
 //! 5. A ref moved by an outside Git refreshes a watched checkout and a watched
 //!    linked worktree, whose refs live outside its own folder.
 //! 6. Another program switches branches while Sage reads the repository, and Sage follows.
+//! 7. A file added by another program is noticed in a folder without Git.
 
 use std::{
     collections::HashMap,
@@ -25,7 +26,7 @@ use sage_repo_state::{
     GhConfig, RefreshReason, RepoStateConfig, RepoStateEvent, RepoStateService, RootSpec,
     branch_hint,
 };
-use sage_test_support::test_wait;
+use sage_test_support::{temp_dir::TestTempDir, test_wait};
 
 fn service(
     runtime: &tokio::runtime::Runtime,
@@ -233,6 +234,21 @@ fn a_watch_that_leaves_git_alone_still_reports_changed_files() {
         e,
         RepoStateEvent::GitChanged { .. }
     )));
+}
+
+#[test]
+fn a_file_added_outside_is_noticed_in_a_folder_without_git() {
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let root = TestTempDir::new("repo-state-no-git");
+    let roots = HashMap::from([("no-git".into(), root.to_path_buf())]);
+    let (service, events) = service(&runtime, roots);
+    service.watch_project(Some("no-git"));
+    let noticed = (0..200).any(|round| {
+        std::fs::write(root.join(format!("{round}.txt")), "").unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(50));
+        !events.lock().unwrap().is_empty()
+    });
+    assert!(noticed);
 }
 
 #[test]

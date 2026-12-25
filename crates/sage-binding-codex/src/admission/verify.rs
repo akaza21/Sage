@@ -1,28 +1,23 @@
-use std::{fs::File, io::Read};
+use std::{ffi::OsString, fs::File, io::Read};
 
 use sha2::{Digest, Sha256};
 
-use super::{
-    AdmittedCodexBinding, CodexAdmissionUnavailable, EntrypointIdentity, observed_environment,
-};
+use super::{AdmittedCodexBinding, CodexAdmissionUnavailable, EntrypointIdentity};
 
 impl AdmittedCodexBinding {
     pub fn revalidate(&self) -> Result<(), CodexAdmissionUnavailable> {
-        if let Some(observed) = &self.observed {
+        if self.is_observed() {
             #[cfg(windows)]
-            let _manifest_guard = observed
-                .manifest
-                .as_ref()
+            let _manifest_guard = self
+                .package_manifest()
                 .map(|manifest| manifest.open_guard())
                 .transpose()
                 .map_err(|_| CodexAdmissionUnavailable::Drift)?;
             let current = observed_entrypoint_identity(&self.entrypoint.path)?;
             return (current.sha256 == self.entrypoint.sha256
-                && current.byte_len == self.entrypoint.byte_len
-                && observed.environment
-                    == observed_environment(&self.entrypoint.path, observed.inputs.as_ref())?)
-            .then_some(())
-            .ok_or(CodexAdmissionUnavailable::Drift);
+                && current.byte_len == self.entrypoint.byte_len)
+                .then_some(())
+                .ok_or(CodexAdmissionUnavailable::Drift);
         }
         Err(CodexAdmissionUnavailable::IndependentAdmission)
     }
@@ -64,16 +59,20 @@ pub(super) fn observed_entrypoint_identity(
 
 pub(super) fn observed_binding_digest(
     entrypoint: &EntrypointIdentity,
-    environment: &[(String, String)],
+    codex_home: Option<&str>,
 ) -> [u8; 32] {
     let mut digest = Sha256::new();
     digest.update(b"sage:observed-codex-app-server:v1:");
     digest.update(entrypoint.path.as_os_str().as_encoded_bytes());
     digest.update(entrypoint.sha256);
     digest.update(entrypoint.byte_len.to_le_bytes());
-    if let Some((_, codex_home)) = environment.iter().find(|(k, _)| k == "CODEX_HOME") {
+    if let Some(codex_home) = codex_home
+        .map(OsString::from)
+        .or_else(|| std::env::var_os("CODEX_HOME"))
+        .filter(|codex_home| !codex_home.is_empty())
+    {
         digest.update(b":codex_home:");
-        digest.update(codex_home.as_bytes());
+        digest.update(codex_home.as_encoded_bytes());
     }
     digest.finalize().into()
 }

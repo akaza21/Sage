@@ -89,7 +89,7 @@ fn subject(adapter: &CodexAdapter, params: &Map<String, Value>) -> String {
             (params.get("threadId").and_then(Value::as_str))
                 .zip(target)
                 .and_then(|(thread, item)| adapter.files_awaiting_approval(thread, item))
-                .map(str::to_owned),
+                .map(|files| files.names.clone()),
             "a file change",
         ),
         Some("networkAccess") => (

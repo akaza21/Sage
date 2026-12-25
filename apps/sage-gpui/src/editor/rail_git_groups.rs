@@ -93,6 +93,7 @@ impl GitRailState {
             .map(|root| self.render_repository(root, name(root), palette, cx))
             .collect::<Vec<_>>();
         v_flex()
+            .track_focus(&self.focus)
             .flex_1()
             .min_h_0()
             .child(
@@ -194,7 +195,7 @@ impl GitRailState {
         self.list.show_repository(&root.root_id);
         section = section.child(render_commit(self, root_idx, root, p, window, cx));
         let is_cut = is_root_truncated(root);
-        if is_cut {
+        if is_cut && !root.changes.is_empty() {
             section = section.child(render_truncated_cap_strip(p));
         }
 
@@ -230,10 +231,16 @@ impl GitRailState {
             section = section.child(render_group(&rows, title, &shown, count, cx));
         }
         if root.changes.is_empty() {
-            section.child(note("No changes.", p))
+            let words = if is_cut {
+                "This folder has changes too, but the list is full. Commit the changes of another folder first."
+            } else {
+                "No changes."
+            };
+            section.child(note(words, p))
         } else if nothing_shown {
+            let which = if is_cut { "listed" } else { "changed" };
             section.child(note(
-                format!("No changed files match \"{}\".", look.filter),
+                format!("No {which} files match \"{}\".", look.filter),
                 p,
             ))
         } else {

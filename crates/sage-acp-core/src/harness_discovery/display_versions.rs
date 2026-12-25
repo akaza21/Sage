@@ -1,10 +1,11 @@
 use std::{
     collections::{HashMap, HashSet},
     fs,
-    path::PathBuf,
+    path::{Path, PathBuf},
     sync::Mutex,
 };
 
+use sage_acp_protocol::release_version::ReleaseVersion;
 use serde::{Deserialize, Serialize};
 
 use super::binary_cache::{
@@ -13,8 +14,8 @@ use super::binary_cache::{
 };
 use super::{
     DiscoverySource, InstalledHarness, KNOWN_HARNESS_SPECS, ProbeLimits, candidates,
-    known_harness_spec, parse_harness_display_version, probe_target_for_source,
-    run_version_command,
+    known_harness_spec, minimum_harness_version, parse_harness_display_version,
+    probe_target_for_source, run_version_command,
 };
 
 const MAX_PERSISTED_DISPLAY_VERSIONS: usize = 32;
@@ -233,59 +234,53 @@ fn resolve_harness_version_with_fallback(
     cache: &DisplayVersionCache,
 ) -> (InstalledHarness, DiscoverySource) {
     let is_override = source == DiscoverySource::Override;
-    if let Some(version) = display_version(harness, cache, is_override) {
-        return (
-            InstalledHarness {
-                version: Some(version),
-                ..harness.clone()
-            },
-            source,
-        );
+    let first = InstalledHarness {
+        version: display_version(harness, cache, is_override),
+        ..harness.clone()
+    };
+    if is_override || is_supported(&first) {
+        return (first, source);
     }
-    if !is_override && let Some(spec) = known_harness_spec(harness.id) {
-        let initial_canonical = harness.executable.canonicalize().ok();
-        let env_candidates = candidates::production_candidates_for_spec(spec);
-        let came_from_env = env_candidates.iter().any(|c| {
-            c.executable == harness.executable
-                || initial_canonical
-                    .as_ref()
-                    .is_some_and(|init| c.executable.canonicalize().ok().as_ref() == Some(init))
-        });
-        if came_from_env {
-            for candidate in env_candidates {
-                if candidate.executable == harness.executable {
-                    continue;
-                }
-                if let (Some(init), Ok(cand_canon)) =
-                    (&initial_canonical, candidate.executable.canonicalize())
-                    && *init == cand_canon
-                {
-                    continue;
-                }
-                let alt = InstalledHarness {
-                    id: harness.id,
-                    executable: candidate.executable,
-                    version: None,
-                };
-                if let Some(version) = display_version(&alt, cache, false) {
-                    return (
-                        InstalledHarness {
-                            version: Some(version),
-                            ..alt
-                        },
-                        candidate.source,
-                    );
-                }
-            }
+    let candidates = known_harness_spec(harness.id)
+        .map(candidates::production_candidates_for_spec)
+        .unwrap_or_default();
+    let program = |path: &Path| path.canonicalize().unwrap_or_else(|_| path.to_owned());
+    let initial = program(&harness.executable);
+    if !candidates
+        .iter()
+        .any(|candidate| program(&candidate.executable) == initial)
+    {
+        return (first, source);
+    }
+    let mut best = (first, source);
+    for candidate in candidates {
+        if program(&candidate.executable) == initial {
+            continue;
+        }
+        let mut other = InstalledHarness {
+            id: harness.id,
+            executable: candidate.executable,
+            version: None,
+        };
+        other.version = display_version(&other, cache, false);
+        if is_supported(&other) {
+            return (other, candidate.source);
+        }
+        if best.0.version.is_none() && other.version.is_some() {
+            best = (other, candidate.source);
         }
     }
-    (
-        InstalledHarness {
-            version: None,
-            ..harness.clone()
-        },
-        source,
-    )
+    best
+}
+
+fn is_supported(harness: &InstalledHarness) -> bool {
+    let Some(version) = harness.version.as_deref() else {
+        return false;
+    };
+    let Some(minimum) = minimum_harness_version(harness.id).and_then(ReleaseVersion::parse) else {
+        return true;
+    };
+    ReleaseVersion::parse(version).is_some_and(|version| version >= minimum)
 }
 
 const MAX_CONCURRENT_VERSION_PROBES: usize = 4;

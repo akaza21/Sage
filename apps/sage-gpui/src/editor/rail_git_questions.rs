@@ -2,7 +2,10 @@
 
 use std::path::PathBuf;
 
-use gpui::{AnyElement, Context, SharedString, Window, div, prelude::*, px};
+use gpui::{
+    AnyElement, App, Context, FocusHandle, MouseDownEvent, SharedString, Window, div, prelude::*,
+    px,
+};
 use gpui_component::button::{Button, ButtonVariants as _};
 use gpui_component::input::Input;
 use gpui_component::{Disableable as _, Sizable as _, h_flex, v_flex};
@@ -22,6 +25,7 @@ use crate::ui::first_click;
 use super::git_rules::{ExclusiveSequence, Transport, has_staged_changes};
 use super::rail::EditorRail;
 use super::rail_git::GitRailState;
+use super::rail_git_tree::is_root_truncated;
 
 #[derive(Clone)]
 pub(super) struct Resolution {
@@ -86,6 +90,9 @@ impl Question {
                         format!("Add the staged files to “{last}” and give it the new message?")
                     }
                     (true, false) => format!("Add the staged files to “{last}”?"),
+                    (false, _) if is_root_truncated(root) => format!(
+                        "Give “{last}” the new message? Staged files that are not listed go in too."
+                    ),
                     (false, _) => format!("Give “{last}” the new message?"),
                 };
                 format!("{change} The commit as it is now is lost.")
@@ -209,6 +216,7 @@ impl GitRailState {
         cx: &mut Context<EditorRail>,
     ) {
         self.question = None;
+        self.list.scroll_to(row_id.clone());
         self.confirm_discard = Some(row_id);
         self.focus_before_question = window.focused(cx);
         window.focus(&self.question_focus, cx);
@@ -239,6 +247,18 @@ impl GitRailState {
         self.confirm_discard = None;
         self.return_focus(window, cx);
         cx.notify();
+    }
+}
+
+pub(super) fn keep_in_question(
+    focus: &FocusHandle,
+) -> impl Fn(&MouseDownEvent, &mut Window, &mut App) + 'static {
+    let focus = focus.clone();
+    move |_, window, cx| {
+        if !window.default_prevented() {
+            window.focus(&focus, cx);
+            window.prevent_default();
+        }
     }
 }
 
@@ -318,6 +338,7 @@ pub(super) fn render_question(
         })));
     Some(
         v_flex()
+            .on_any_mouse_down(keep_in_question(&git.question_focus))
             .on_action(cx.listener(|rail, _: &DismissOverlay, window, cx| {
                 rail.git.cancel_question(window, cx);
             }))

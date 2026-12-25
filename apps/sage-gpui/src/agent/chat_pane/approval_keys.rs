@@ -35,6 +35,7 @@ impl ChatPane {
         let pending_approval_id = pending_info.as_ref().map(|(id, _)| id.clone());
         if self.last_approval_request_id != pending_approval_id {
             self.answering.picked = None;
+            self.say_what_is_missing(None, cx);
             let has_new = pending_approval_id.is_some();
             self.approval_shown_at = cx.background_executor().now();
             let still_unanswered = chat_id

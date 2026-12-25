@@ -530,7 +530,7 @@ fn an_approval_shows_what_it_allows_and_never_offers_a_lasting_rule() {
     );
     let files = json!({"threadId":"thread-2","turnId":"turn-9"});
     let card = approval_card(&mut adapter, "helper-files", FILES, files);
-    assert_eq!(card["summary"], "Create C:\\elsewhere\\helper.txt");
+    assert_eq!(card["summary"], "Create C:\\elsewhere\\helper.txt\n+hello");
     approval_card(&mut adapter, "helper-stopped", COMMAND, from_helper);
     let withdrawn = json!({"method":"serverRequest/resolved","params":{"threadId":"thread-2","requestId":"helper-stopped"}});
     assert!(matches!(
@@ -543,14 +543,14 @@ fn an_approval_shows_what_it_allows_and_never_offers_a_lasting_rule() {
     let started = json!({"method":"item/started","params":{"threadId":"thread-1","turnId":"turn-1","item":{
     "id":"item-1","type":"fileChange","status":"inProgress","changes":[
         {"path":"C:\\elsewhere\\new.txt","kind":{"type":"add"},"diff":"hello"},
-        {"path":"C:\\elsewhere\\old.txt","kind":{"type":"update","move_path":"C:\\elsewhere\\moved.txt"},"diff":""},
+        {"path":"C:\\elsewhere\\old.txt","kind":{"type":"update","move_path":"C:\\elsewhere\\moved.txt"},"diff":"@@ -1,2 +1,2 @@\n kept\n-before\n+token=hunter2hunter2\n"},
         {"path":"C:\\elsewhere\\gone.txt","kind":{"type":"delete"},"diff":""}
     ]}}});
     adapter.feed_ok(&started);
     let card = approval_card(&mut adapter, "files", FILES, json!({}));
     assert_eq!(
         card["summary"],
-        "Create C:\\elsewhere\\new.txt\nMove C:\\elsewhere\\old.txt to C:\\elsewhere\\moved.txt\nDelete C:\\elsewhere\\gone.txt"
+        "Create C:\\elsewhere\\new.txt\n+hello\nMove C:\\elsewhere\\old.txt to C:\\elsewhere\\moved.txt\n kept\n-before\n+[redacted]\nDelete C:\\elsewhere\\gone.txt"
     );
     assert_eq!(
         card["alwaysAllowScopes"],

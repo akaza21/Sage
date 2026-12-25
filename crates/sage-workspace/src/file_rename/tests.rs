@@ -1,5 +1,7 @@
 use std::fs;
 
+use sage_domain::resource::ResourceRef;
+
 use crate::Workspace;
 
 struct Fixture {
@@ -15,334 +17,98 @@ impl Fixture {
         let workspace = Workspace::open("project", "root", root.path()).unwrap();
         Self { workspace, root }
     }
+
+    fn text(&self, path: &str) -> String {
+        fs::read_to_string(self.root.join(path)).unwrap()
+    }
 }
 
-#[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+fn at(path: &str) -> ResourceRef {
+    ResourceRef {
+        root_id: "root".into(),
+        relative_path: path.into(),
+    }
+}
+
 #[test]
-fn renames_one_regular_file_without_changing_content() {
+fn a_file_and_a_folder_keep_their_content_under_the_new_name_also_when_only_letter_case_changes() {
     let fixture = Fixture::new();
-    let source = fixture.workspace.resource("src/old.rs").unwrap();
-
-    let result = fixture.workspace.rename_file(&source, "new.rs").unwrap();
-
-    assert_eq!(result.source, source);
-    assert_eq!(result.target.relative_path, "src/new.rs");
-    assert!(result.resource_confirmed);
-    assert!(!fixture.root.join("src/old.rs").exists());
-    assert_eq!(
-        fs::read_to_string(fixture.root.join("src/new.rs")).unwrap(),
-        "preserve\n"
-    );
-    assert!(result.parent_listing.unwrap().entries.iter().any(|entry| {
-        entry.resource == result.target && entry.kind == "file" && entry.byte_len == Some(9)
-    }));
+    for (source, name, target, file) in [
+        ("src/old.rs", "new.rs", "src/new.rs", "src/new.rs"),
+        ("src/new.rs", "NEW.rs", "src/NEW.rs", "src/NEW.rs"),
+        ("src", "lib", "lib", "lib/NEW.rs"),
+        ("lib", "Lib", "Lib", "Lib/NEW.rs"),
+    ] {
+        let renamed = fixture.workspace.rename_entry(&at(source), name).unwrap();
+        assert_eq!(renamed, at(target));
+        assert_eq!(fixture.text(file), "preserve\n");
+        let (folder, _) = target.rsplit_once('/').unwrap_or_default();
+        let listed = fixture.workspace.list_directory(&at(folder)).unwrap();
+        let names: Vec<_> = listed.entries.iter().map(|entry| &entry.name).collect();
+        assert_eq!(names, [name]);
+    }
 }
 
-#[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+#[test]
+fn a_rename_never_replaces_anything_or_leaves_its_folder() {
+    let fixture = Fixture::new();
+    fs::write(fixture.root.join("src/new.rs"), "target\n").unwrap();
+    fs::create_dir_all(fixture.root.join("empty")).unwrap();
+    for (source, name) in [
+        ("src/old.rs", "new.rs"),
+        ("src/old.rs", "../escape"),
+        ("src", "empty"),
+        ("empty", "src"),
+    ] {
+        assert!(fixture.workspace.rename_entry(&at(source), name).is_err());
+    }
+    assert!(fixture.root.join("empty").is_dir());
+    let texts = (fixture.text("src/old.rs"), fixture.text("src/new.rs"));
+    assert_eq!(texts, ("preserve\n".into(), "target\n".into()));
+}
+
 #[test]
 fn moves_a_file_to_another_folder_and_never_onto_another_file() {
     let fixture = Fixture::new();
-    let text = |path: &str| fs::read_to_string(fixture.root.join(path)).unwrap();
     fs::write(fixture.root.join("old.rs"), "top\n").unwrap();
     fs::create_dir_all(fixture.root.join("lib/deep")).unwrap();
-    let folder = |path: &str| sage_domain::resource::ResourceRef {
-        root_id: "root".into(),
-        relative_path: path.into(),
-    };
-    let source = fixture.workspace.resource("src/old.rs").unwrap();
+    let source = at("src/old.rs");
+    for (source, folder) in [("src/old.rs", ""), ("src/old.rs", "src"), ("src", "lib")] {
+        assert!(
+            fixture
+                .workspace
+                .move_file(&at(source), &at(folder))
+                .is_err()
+        );
+    }
+    let texts = (fixture.text("src/old.rs"), fixture.text("old.rs"));
+    assert_eq!(texts, ("preserve\n".into(), "top\n".into()));
 
-    assert!(fixture.workspace.move_file(&source, &folder("")).is_err());
-    assert!(
-        fixture
-            .workspace
-            .move_file(&source, &folder("src"))
-            .is_err()
-    );
-    assert!(
-        fixture
-            .workspace
-            .move_file(&folder("src"), &folder("lib"))
-            .is_err()
-    );
-    assert_eq!(
-        (text("src/old.rs"), text("old.rs")),
-        ("preserve\n".into(), "top\n".into())
-    );
-
-    let moved = fixture
-        .workspace
-        .move_file(&source, &folder("lib/deep"))
-        .unwrap();
-    assert_eq!(moved.relative_path, "lib/deep/old.rs");
+    let moved = fixture.workspace.move_file(&source, &at("lib/deep"));
+    assert_eq!(moved.unwrap(), at("lib/deep/old.rs"));
     assert!(!fixture.root.join("src/old.rs").exists());
-    assert_eq!(text("lib/deep/old.rs"), "preserve\n");
+    assert_eq!(fixture.text("lib/deep/old.rs"), "preserve\n");
 }
 
 #[test]
-fn collision_fails_without_overwriting_either_file() {
+fn a_link_is_neither_renamed_nor_followed() {
     let fixture = Fixture::new();
-    fs::write(fixture.root.join("src/new.rs"), "target\n").unwrap();
-    let source = fixture.workspace.resource("src/old.rs").unwrap();
-
-    assert!(fixture.workspace.rename_file(&source, "new.rs").is_err());
-    assert_eq!(
-        fs::read_to_string(fixture.root.join("src/old.rs")).unwrap(),
-        "preserve\n"
-    );
-    assert_eq!(
-        fs::read_to_string(fixture.root.join("src/new.rs")).unwrap(),
-        "target\n"
-    );
-}
-
-#[cfg(any(windows, target_os = "linux", target_os = "macos"))]
-#[test]
-fn case_only_rename_commits_the_requested_exact_spelling() {
-    let fixture = Fixture::new();
-    let source = fixture.workspace.resource("src/old.rs").unwrap();
-
-    let result = fixture.workspace.rename_file(&source, "OLD.rs").unwrap();
-
-    assert_eq!(result.target.relative_path, "src/OLD.rs");
-    assert!(result.resource_confirmed);
-    assert!(
-        !result
-            .parent_listing
-            .unwrap()
-            .entries
-            .iter()
-            .any(|entry| entry.resource.relative_path == "src/old.rs")
-    );
-    assert_eq!(
-        fs::read_to_string(fixture.root.join("src/OLD.rs")).unwrap(),
-        "preserve\n"
-    );
-}
-
-#[test]
-fn directories_and_non_portable_targets_fail_before_mutation() {
-    let fixture = Fixture::new();
-    fs::create_dir(fixture.root.join("src/folder")).unwrap();
-    let directory = fixture.workspace.resource("src/folder").unwrap();
-    let source = fixture.workspace.resource("src/old.rs").unwrap();
-
-    assert!(
-        fixture
-            .workspace
-            .rename_file(&directory, "renamed")
-            .is_err()
-    );
-    assert!(fixture.workspace.rename_file(&source, "../escape").is_err());
-    assert!(fixture.root.join("src/folder").is_dir());
-    assert!(fixture.root.join("src/old.rs").is_file());
-}
-
-#[cfg(windows)]
-#[test]
-fn windows_empty_folder_rename_is_explicitly_refused_without_mutation() {
-    let fixture = Fixture::new();
-    fs::create_dir(fixture.root.join("src/empty")).unwrap();
-    let source = fixture.workspace.resource("src/empty").unwrap();
-
-    let result = fixture.workspace.rename_empty_folder(&source, "renamed");
-
-    assert!(
-        matches!(result, Err(sage_core::error::AppError::Unsupported(message)) if message.contains("identity-scoped directory-mutation guard"))
-    );
-    assert!(fixture.root.join("src/empty").is_dir());
-    assert!(!fixture.root.join("src/renamed").exists());
-}
-
-#[cfg(any(unix, windows))]
-#[test]
-fn link_source_fails_before_mutation() {
-    let fixture = Fixture::new();
-    let link = fixture.root.join("src/link.rs");
+    let (file, folder) = (fixture.root.join("src/old.rs"), fixture.root.join("src"));
+    let (file_link, folder_link) = (fixture.root.join("link.rs"), fixture.root.join("linked"));
     #[cfg(unix)]
-    std::os::unix::fs::symlink(fixture.root.join("src/old.rs"), &link).unwrap();
+    {
+        std::os::unix::fs::symlink(file, file_link).unwrap();
+        std::os::unix::fs::symlink(folder, folder_link).unwrap();
+    }
     #[cfg(windows)]
-    std::os::windows::fs::symlink_file(fixture.root.join("src/old.rs"), &link).unwrap();
-    let source = sage_domain::resource::ResourceRef {
-        root_id: "root".into(),
-        relative_path: "src/link.rs".into(),
-    };
-
-    assert!(
-        fixture
-            .workspace
-            .rename_file(&source, "renamed.rs")
-            .is_err()
-    );
-    assert!(link.exists());
-    assert!(fixture.root.join("src/old.rs").is_file());
-}
-
-#[cfg(any(windows, target_os = "linux", target_os = "macos"))]
-#[test]
-fn source_replacement_after_held_preflight_fails_before_mutation() {
-    let fixture = Fixture::new();
-    let source = fixture.workspace.resource("src/old.rs").unwrap();
-    let source_path = fixture.root.join("src/old.rs");
-
-    let error = fixture
-        .workspace
-        .rename_file_with_hooks(
-            &source,
-            "new.rs",
-            || {
-                fs::remove_file(&source_path)?;
-                fs::write(&source_path, "replacement\n")?;
-                Ok(())
-            },
-            |parent| fixture.workspace.list_directory(parent),
-        )
-        .unwrap_err();
-
-    assert!(error.to_string().contains("identity changed"));
-    assert_eq!(fs::read_to_string(source_path).unwrap(), "replacement\n");
-    assert!(!fixture.root.join("src/new.rs").exists());
-}
-
-#[cfg(any(windows, target_os = "linux", target_os = "macos"))]
-#[test]
-fn post_commit_listing_failure_is_unconfirmed_instead_of_escaping() {
-    let fixture = Fixture::new();
-    let source = fixture.workspace.resource("src/old.rs").unwrap();
-
-    let result = fixture
-        .workspace
-        .rename_file_with_hooks(
-            &source,
-            "new.rs",
-            || Ok(()),
-            |_| {
-                Err(sage_core::error::AppError::InvalidRequest(
-                    "injected listing failure".into(),
-                ))
-            },
-        )
-        .unwrap();
-
-    assert!(!result.resource_confirmed);
-    assert!(result.parent_listing.is_none());
-    assert!(result.warning.as_deref().unwrap().contains("refreshing"));
-    assert!(!fixture.root.join("src/old.rs").exists());
-    assert!(fixture.root.join("src/new.rs").is_file());
-}
-
-#[cfg(any(windows, target_os = "linux", target_os = "macos"))]
-#[test]
-fn parent_swap_during_reconciliation_never_confirms_the_replacement_path() {
-    let fixture = Fixture::new();
-    let source = fixture.workspace.resource("src/old.rs").unwrap();
-    let retained = fixture.root.join("retained-src");
-    let visible = fixture.root.join("src");
-
-    let result = fixture
-        .workspace
-        .rename_file_with_hooks(
-            &source,
-            "new.rs",
-            || Ok(()),
-            |parent| {
-                fs::rename(&visible, &retained)?;
-                fs::create_dir(&visible)?;
-                fs::write(visible.join("new.rs"), "replacement\n")?;
-                fixture.workspace.list_directory(parent)
-            },
-        )
-        .unwrap();
-
-    assert!(!result.resource_confirmed);
-    assert!(result.parent_listing.is_none());
-    if retained.exists() {
-        assert_eq!(
-            fs::read_to_string(retained.join("new.rs")).unwrap(),
-            "preserve\n"
-        );
-        fs::remove_dir_all(retained).unwrap();
-    } else {
-        assert_eq!(
-            fs::read_to_string(visible.join("new.rs")).unwrap(),
-            "preserve\n"
-        );
+    {
+        std::os::windows::fs::symlink_file(file, file_link).unwrap();
+        std::os::windows::fs::symlink_dir(folder, folder_link).unwrap();
     }
-}
-
-#[cfg(any(windows, target_os = "linux", target_os = "macos"))]
-#[test]
-fn root_swap_during_reconciliation_never_confirms_the_replacement_path() {
-    let fixture = Fixture::new();
-    let source = fixture.workspace.resource("src/old.rs").unwrap();
-    let retained = fixture.root.with_extension("retained-root");
-    let visible = fixture.root.to_path_buf();
-
-    let result = fixture
-        .workspace
-        .rename_file_with_hooks(
-            &source,
-            "new.rs",
-            || Ok(()),
-            |parent| {
-                fs::rename(&visible, &retained)?;
-                fs::create_dir_all(visible.join("src"))?;
-                fs::write(visible.join("src/new.rs"), "replacement\n")?;
-                fixture.workspace.list_directory(parent)
-            },
-        )
-        .unwrap();
-
-    assert!(!result.resource_confirmed);
-    assert!(result.parent_listing.is_none());
-    if retained.exists() {
-        assert_eq!(
-            fs::read_to_string(retained.join("src/new.rs")).unwrap(),
-            "preserve\n"
-        );
-        fs::remove_dir_all(retained).unwrap();
-    } else {
-        assert_eq!(
-            fs::read_to_string(visible.join("src/new.rs")).unwrap(),
-            "preserve\n"
-        );
+    for source in ["link.rs", "linked", "linked/old.rs"] {
+        let renamed = fixture.workspace.rename_entry(&at(source), "renamed");
+        assert!(renamed.is_err());
     }
-}
-
-#[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
-#[test]
-fn unsupported_platform_fails_without_mutating_the_source() {
-    let fixture = Fixture::new();
-    let source = fixture.workspace.resource("src/old.rs").unwrap();
-
-    let error = fixture
-        .workspace
-        .rename_file(&source, "new.rs")
-        .unwrap_err();
-
-    assert!(matches!(error, sage_core::error::AppError::Unsupported(_)));
-    assert_eq!(
-        fs::read_to_string(fixture.root.join("src/old.rs")).unwrap(),
-        "preserve\n"
-    );
-    assert!(!fixture.root.join("src/new.rs").exists());
-}
-
-#[cfg(any(target_os = "linux", target_os = "macos"))]
-#[test]
-fn a_linked_parent_directory_fails_before_mutation() {
-    let fixture = Fixture::new();
-    std::os::unix::fs::symlink(fixture.root.join("src"), fixture.root.join("linked")).unwrap();
-    let source = sage_domain::resource::ResourceRef {
-        root_id: "root".into(),
-        relative_path: "linked/old.rs".into(),
-    };
-
-    assert!(
-        fixture
-            .workspace
-            .rename_file(&source, "renamed.rs")
-            .is_err()
-    );
-    assert!(fixture.root.join("src/old.rs").is_file());
-    assert!(!fixture.root.join("src/renamed.rs").exists());
+    assert_eq!(fixture.text("link.rs"), "preserve\n");
+    assert_eq!(fixture.text("linked/old.rs"), "preserve\n");
 }

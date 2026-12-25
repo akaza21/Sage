@@ -448,20 +448,28 @@ fn now_allows_a_long_command_only_after_showing_all_of_it(cx: &mut TestAppContex
     let steps = (1..40).map(|step| format!("step {step} &&\\n"));
     let long = PERMISSION.replace("npm test", &(steps.collect::<String>() + "rm -rf build"));
     let edit = PERMISSION.replace("execute", "edit");
-    let edit = edit.replace("npm test", "Edit src/__init__.py and **/*.rs");
-    let mut now = open_now(cx, &[&long, &edit]);
+    let edit = edit.replace(
+        "npm test",
+        "Edit src/__init__.py and **/*.rs\\n+api = [redacted]",
+    );
+    let form = r#""reason":"tickets: Which project?","userInput""#;
+    let form = QUESTION.replace(r#""userInput""#, form);
+    let mut now = open_now(cx, &[&long, &edit, &form]);
     let lines = now.state.read_with(now.cx, |s, _| {
         let cards = s.open_requests.waiting().map(|r| RequestCard::new(s, r));
         cards
-            .map(|card| card.unwrap().line())
+            .map(|card| card.unwrap())
+            .inspect(|card| assert!(card.suggests_first, "{card:?}"))
+            .map(|card| card.line())
             .collect::<Vec<_>>()
             .join("\n")
     });
     assert!(lines.contains(": step 1 && …"), "{lines}");
     assert!(
-        lines.contains(": Edit src/__init__.py and **/*.rs"),
+        lines.contains(": Edit src/__init__.py and **/*.rs …"),
         "{lines}"
     );
+    assert!(lines.contains("tickets: Which project?"), "{lines}");
     now.settle(350);
     assert!(now.shows("perm-summary-cut"));
 
@@ -3650,7 +3658,7 @@ fn a_file_lists_each_thread_that_edited_it_and_its_last_agent_until_the_commit()
         relative_path: "src/a.rs".into(),
     };
     let [first, second] = [(); 2].map(|()| rt.create_chat(&project.id).unwrap());
-    let [early, middle, late] = [20, 30, 40].map(|at| 1_700_000_000_000 + at);
+    let [early, middle, late] = [20, 30, 40].map(|at| now_millis() - 60_000 + at);
     for (chat, times) in [(&first, vec![early, late]), (&second, vec![middle])] {
         let ids = seed_turn(&rt, &project.id, chat, "completed", 10);
         for at in times {

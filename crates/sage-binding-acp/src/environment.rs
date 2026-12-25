@@ -1,104 +1,84 @@
 use std::ffi::OsString;
 
-use super::profile::StandardAcpProfile;
+use serde_json::json;
 
-#[cfg(windows)]
-pub(crate) const WINDOWS_PROCESS_BASELINE_KEYS: [&str; 10] = [
-    "APPDATA",
-    "ComSpec",
-    "LOCALAPPDATA",
-    "PATH",
-    "PATHEXT",
-    "SystemRoot",
-    "TEMP",
-    "TMP",
-    "USERPROFILE",
-    "WINDIR",
-];
+use sage_acp_core::{inherited_environment, set_variable};
 
-#[cfg(not(windows))]
-pub(crate) const UNIX_PROCESS_BASELINE_KEYS: [&str; 11] = [
-    "DBUS_SESSION_BUS_ADDRESS",
-    "DISPLAY",
-    "HOME",
-    "LANG",
-    "PATH",
-    "TERM",
-    "TMPDIR",
-    "USER",
-    "XDG_CACHE_HOME",
-    "XDG_CONFIG_HOME",
-    "XDG_DATA_HOME",
-];
+use super::profile::{StandardAcpLaunchPolicy, StandardAcpProfile};
 
-pub(crate) fn launch_environment(
+pub(crate) fn launch_environment(profile: &StandardAcpProfile) -> Vec<(OsString, OsString)> {
+    environment_from(profile, inherited_environment())
+}
+
+fn environment_from(
     profile: &StandardAcpProfile,
-    read: impl Fn(&str) -> Option<OsString>,
-) -> Option<Vec<(OsString, OsString)>> {
-    let mut entries = baseline(&read)?;
-    for (key, value) in passthrough(profile, &read) {
-        if !contains_key(&entries, &key) {
-            entries.push((key, value));
-        }
-    }
-    for &(key, value) in profile.launch_env {
-        let key_os = OsString::from(key);
-        entries.retain(|(present, _)| !present.to_string_lossy().eq_ignore_ascii_case(key));
-        entries.push((key_os, OsString::from(value)));
-    }
-    Some(entries)
-}
-
-pub(crate) fn extend_passthrough(
-    entries: &mut Vec<(OsString, OsString)>,
-    names: &[String],
-    read: impl Fn(&str) -> Option<OsString>,
-) {
-    for name in names {
-        let key = OsString::from(name);
-        if contains_key(entries, &key) {
-            continue;
-        }
-        if let Some(value) = read(name).filter(|value| !value.is_empty()) {
-            entries.push((key, value));
-        }
-    }
-}
-
-fn collect_keys(
-    keys: &[&str],
-    read: &impl Fn(&str) -> Option<OsString>,
+    mut environment: Vec<(OsString, OsString)>,
 ) -> Vec<(OsString, OsString)> {
-    keys.iter()
-        .filter_map(|key| {
-            let value = read(key).filter(|value| !value.is_empty())?;
-            Some((OsString::from(*key), value))
-        })
-        .collect()
+    for (name, value) in profile.launch_env {
+        set_variable(&mut environment, name, value);
+    }
+    if profile.launch_policy == StandardAcpLaunchPolicy::OpenCodeAskConfig {
+        environment.retain(|(name, _)| !name.eq_ignore_ascii_case("OPENCODE_PERMISSION"));
+        set_variable(
+            &mut environment,
+            "OPENCODE_CONFIG_CONTENT",
+            opencode_ask_config(),
+        );
+    }
+    environment
 }
 
-#[cfg(windows)]
-fn baseline(read: &impl Fn(&str) -> Option<OsString>) -> Option<Vec<(OsString, OsString)>> {
-    let entries = collect_keys(&WINDOWS_PROCESS_BASELINE_KEYS, read);
-    contains_key(&entries, std::ffi::OsStr::new("SystemRoot")).then_some(entries)
+fn opencode_ask_config() -> String {
+    json!({"permission": {
+        "*": "ask",
+        "bash": "ask",
+        "edit": "ask",
+        "glob": "allow",
+        "grep": "allow",
+        "list": "allow",
+        "read": "allow",
+        "task": "ask",
+        "webfetch": "ask",
+        "write": "ask"
+    }})
+    .to_string()
 }
 
-#[cfg(not(windows))]
-fn baseline(read: &impl Fn(&str) -> Option<OsString>) -> Option<Vec<(OsString, OsString)>> {
-    Some(collect_keys(&UNIX_PROCESS_BASELINE_KEYS, read))
-}
+#[cfg(test)]
+mod tests {
+    use super::*;
 
-fn contains_key(entries: &[(OsString, OsString)], key: &std::ffi::OsStr) -> bool {
-    entries.iter().any(|(present, _)| {
-        present
-            .to_string_lossy()
-            .eq_ignore_ascii_case(key.to_string_lossy().as_ref())
-    })
-}
+    #[test]
+    fn inherited_opencode_settings_cannot_replace_the_ask_policy() {
+        let profile = super::super::profile_for("opencode").expect("OpenCode profile");
+        let allow_all = r#"{"permission":{"*":"allow"}}"#;
+        let environment = environment_from(
+            profile,
+            [
+                "PROVIDER_KEY",
+                "OPENCODE_PERMISSION",
+                "OPENCODE_CONFIG_CONTENT",
+            ]
+            .map(|name| (name.into(), allow_all.into()))
+            .into(),
+        );
+        assert_eq!(
+            environment,
+            [
+                ("PROVIDER_KEY".into(), allow_all.into()),
+                (
+                    OsString::from("OPENCODE_CONFIG_CONTENT"),
+                    OsString::from(opencode_ask_config())
+                ),
+            ]
+        );
+    }
 
-pub(crate) fn passthrough(
-    profile: &StandardAcpProfile,
-    read: impl Fn(&str) -> Option<OsString>,
-) -> Vec<(OsString, OsString)> {
-    collect_keys(profile.passthrough_env, &read)
+    #[test]
+    fn read_permission_is_serialized_after_wildcard_ask() {
+        let content = opencode_ask_config();
+        let ask = content.find("\"*\":\"ask\"").expect("wildcard ask");
+        let read = content.find("\"read\":\"allow\"").expect("read allow");
+        assert!(ask < read, "OpenCode applies the last matching rule");
+    }
 }

@@ -378,7 +378,7 @@ pub trait HarnessAdapter {
     fn cancel_permission(
         &mut self,
         _request_id: &SageServerRequestId,
-    ) -> Result<AdapterEgress, AdapterRuntimeError> {
+    ) -> Result<Option<AdapterEgress>, AdapterRuntimeError> {
         Err(AdapterRuntimeError::UnsupportedCommand)
     }
     fn frame_rejection_note(&self) -> Option<&'static str> {

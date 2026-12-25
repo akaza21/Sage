@@ -3,7 +3,7 @@ use std::{
     sync::{Arc, Mutex, MutexGuard},
 };
 
-use super::{AdmittedCodexBinding, CodexAdmissionUnavailable, ObservedLaunchInputs};
+use super::{AdmittedCodexBinding, CodexAdmissionUnavailable};
 use crate::CodexModelCatalog;
 use sage_domain::harness::ModelOption;
 
@@ -25,17 +25,17 @@ pub struct CodexBindingRegistration {
 }
 
 impl CodexBindingRegistration {
-    pub(crate) fn authenticate_observed_with_inputs(
+    pub fn authenticate_observed(
         &self,
         executable: PathBuf,
         version: String,
-        inputs: Arc<dyn ObservedLaunchInputs>,
+        codex_home: Option<String>,
     ) -> Result<Arc<AdmittedCodexBinding>, CodexAdmissionUnavailable> {
         if self.is_fixture_only() {
             return Err(CodexAdmissionUnavailable::IndependentAdmission);
         }
-        let candidate = Arc::new(AdmittedCodexBinding::admit_observed_with_inputs(
-            executable, version, inputs,
+        let candidate = Arc::new(AdmittedCodexBinding::admit_observed(
+            executable, version, codex_home,
         )?);
         let mut state = self.lock_state();
         match &*state {

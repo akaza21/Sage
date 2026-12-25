@@ -85,7 +85,6 @@ pub struct StandardAcpProfile {
     pub other_tool_label: &'static str,
     pub task_tool_lifecycle: bool,
     pub vendor_updates: &'static [(&'static str, UnmappedUpdate)],
-    pub passthrough_env: &'static [&'static str],
     pub launch_env: &'static [(&'static str, &'static str)],
     pub remediation: &'static str,
     pub agent_label: &'static str,
@@ -101,19 +100,10 @@ pub struct StandardAcpProfile {
     pub full_access_arg: Option<&'static str>,
     pub always_allow_warning_key: Option<&'static str>,
     pub mode_governed_access: bool,
+    pub own_files_dir: Option<&'static str>,
     pub accept_session_info_title: bool,
     pub capability_ceiling: StandardAcpCapabilityCeiling,
 }
-
-const ANTIGRAVITY_PASSTHROUGH_ENV: &[&str] = &[
-    "GEMINI_API_KEY",
-    "GOOGLE_GEMINI_BASE_URL",
-    "AGY_ADC_AUTH",
-    "GOOGLE_CLOUD_PROJECT",
-    "GOOGLE_CLOUD_LOCATION",
-    "GOOGLE_CLOUD_QUOTA_PROJECT",
-    "GOOGLE_APPLICATION_CREDENTIALS",
-];
 
 const OPENCODE_VENDOR_UPDATES: &[(&str, UnmappedUpdate)] = &[];
 
@@ -141,7 +131,6 @@ pub const PROFILES: &[StandardAcpProfile] = &[
         other_tool_label: "OpenCode tool",
         task_tool_lifecycle: false,
         vendor_updates: OPENCODE_VENDOR_UPDATES,
-        passthrough_env: &[],
         launch_env: &[],
         remediation: "OpenCode ACP is unavailable in Sage until its live characterization is complete.",
         agent_label: "OpenCode",
@@ -157,6 +146,7 @@ pub const PROFILES: &[StandardAcpProfile] = &[
         full_access_arg: None,
         always_allow_warning_key: None,
         mode_governed_access: false,
+        own_files_dir: None,
         accept_session_info_title: true,
         capability_ceiling: StandardAcpCapabilityCeiling {
             collaboration_event_projection: true,
@@ -177,7 +167,6 @@ pub const PROFILES: &[StandardAcpProfile] = &[
         other_tool_label: "Tool",
         task_tool_lifecycle: true,
         vendor_updates: &[],
-        passthrough_env: ANTIGRAVITY_PASSTHROUGH_ENV,
         launch_env: sage_acp_core::ANTIGRAVITY_LAUNCH_ENV,
         remediation: "Run agy login or agy acp --login in a terminal, or configure GEMINI_API_KEY / Vertex AI ADC.",
         agent_label: "Antigravity",
@@ -193,6 +182,7 @@ pub const PROFILES: &[StandardAcpProfile] = &[
         full_access_arg: Some("--dangerously-skip-permissions"),
         always_allow_warning_key: Some("agy.security.warning"),
         mode_governed_access: true,
+        own_files_dir: Some(".gemini/antigravity-cli/brain"),
         accept_session_info_title: false,
         capability_ceiling: StandardAcpCapabilityCeiling::FULL,
     },

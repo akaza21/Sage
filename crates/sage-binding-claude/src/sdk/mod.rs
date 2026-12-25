@@ -15,7 +15,7 @@ mod transcript;
 
 pub use admission::{
     AdmittedClaudeSdkBinding, CLAUDE_SDK_BINDING_ID, ClaudeSdkAdmissionUnavailable,
-    ClaudeSdkBindingRegistration, launch_environment,
+    ClaudeSdkBindingRegistration,
 };
 pub use probe::{
     invalidate_probe_cache, known_commands as probed_commands, known_forbidden_modes, known_models,

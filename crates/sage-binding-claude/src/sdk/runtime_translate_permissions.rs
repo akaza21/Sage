@@ -67,7 +67,6 @@ impl SdkTranslator {
             return Ok(());
         }
 
-        let roots = resources.lexical_roots();
         let spec = ToolSpec::from_call(&ask.tool_name, &ask.input);
         let command_cwd = ask
             .input
@@ -134,12 +133,7 @@ impl SdkTranslator {
                 category: spec.category,
                 label: label.clone(),
                 generic_label: generic && ask.title.is_none() && ask.elicitation_title.is_none(),
-                input_summary: command_input.or_else(|| {
-                    spec.command.as_deref().and_then(|c| {
-                        sage_acp_core::sanitize_permission_command_with_cwd(c, command_cwd, &roots)
-                            .ok()
-                    })
-                }),
+                input_summary: command_input,
                 output_summary: None,
                 locations,
                 execution: super::super::tools_result::spec_execution(&spec),
@@ -165,6 +159,7 @@ impl SdkTranslator {
             self.tools
                 .get(&ask.tool_call_id)
                 .and_then(|t| t.input_summary.as_ref()),
+            resources,
         )?;
         let reason = build_reason(
             &ask,

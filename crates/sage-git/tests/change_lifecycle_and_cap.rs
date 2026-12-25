@@ -8,7 +8,7 @@ use std::fs;
 use sage_domain::file_operations::GitFileMutationAction::{Discard, Stage, Unstage};
 use sage_domain::resource::ResourceRef;
 use sage_git::last_commit::{amend_last_commit, undo_last_commit};
-use sage_git::public_error::{pull, remote_transport};
+use sage_git::public_error::{commit, pull, remote_transport};
 use sage_git::pull::pull_fast_forward;
 use sage_git::remote_transport::{push_listed_remote, sync_listed_remote};
 use sage_git::{
@@ -117,6 +117,17 @@ fn more_changes_than_the_list_shows_are_all_staged_unstaged_and_committed() {
     let merge = merge.current_dir(root).args(["merge", "-q", "other"]);
     assert!(!merge.output().unwrap().status.success());
     write_all("three\n");
+    let same_folder_twice = ["r", "again"].map(|id| {
+        let workspace = Workspace::open("p", id, root).map_err(|error| error.to_string());
+        (id.to_owned(), workspace)
+    });
+    let status = runtime.block_on(sage_git::project_status(same_folder_twice.into()));
+    let listed: Vec<_> = status.roots.iter().map(|root| root.changes.len()).collect();
+    assert_eq!(listed, [MAX_STATUS_CHANGES - 1, 1]);
+    for root in &status.roots {
+        let mut listed = root.changes.iter();
+        assert!(listed.any(|change| change.resource.relative_path == "z.txt"));
+    }
     let listed = |path: &str| ResourceRef {
         root_id: "r".into(),
         relative_path: path.into(),
@@ -132,7 +143,8 @@ fn more_changes_than_the_list_shows_are_all_staged_unstaged_and_committed() {
     runtime.block_on(mutate_all(&ws, Stage)).unwrap();
     let conflicts = fixture_git_stdout(root, &["diff", "--name-only", "--diff-filter=U"]);
     assert_eq!(conflicts, "z.txt\n");
-    assert!(runtime.block_on(commit_staged(&ws, "Merge")).is_err());
+    let refused = runtime.block_on(commit_staged(&ws, "Merge")).unwrap_err();
+    assert!(commit(&refused).contains("still have conflicts"));
     fs::write(root.join("z.txt"), "both\n").unwrap();
     run_fixture_git(root, &["add", "z.txt"]);
     runtime.block_on(commit_staged(&ws, "Merge")).unwrap();

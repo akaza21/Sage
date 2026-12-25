@@ -23,6 +23,7 @@ use gpui::{
 use sage_domain::chat::WorkbenchWindowMode::{Agent, Editor};
 use sage_domain::file_operations::GitFileMutationAction;
 use sage_domain::resource::ResourceRef;
+use sage_gpui::editor::EditorCommand;
 use sage_gpui::editor::cursor_highlights::{matching_brackets, uses_of_word};
 use sage_gpui::editor::symbols::document_symbols;
 use sage_gpui::runtime::{BackendEvent, BackendRuntime};
@@ -486,6 +487,67 @@ fn git_discard_reloads_mounted_inactive_clean_tab_and_preserves_unrelated_cursor
 }
 
 #[gpui::test]
+fn a_click_beside_the_files_of_source_control_never_types_in_the_open_file(
+    cx: &mut TestAppContext,
+) {
+    let (base, repo, rt, pid, root_id, state, mut vcx) =
+        setup_repo_workbench(cx, "beside", &[("a.txt", "one\n")]);
+    fs::write(repo.join("a.txt"), "two\n").unwrap();
+    refresh_git_state(&rt, &pid, &state, &mut vcx);
+    let file = ResourceRef {
+        root_id: root_id.clone(),
+        relative_path: "a.txt".into(),
+    };
+    state.update(&mut vcx, |s, cx| s.open_file_tab(file, cx));
+    focus_code_editor(&mut vcx);
+    vcx.update(|window, _| window.activate_window());
+    let [row, discard, ok] =
+        ["", "-disc", "-ok"].map(|part| &*format!("scm-changes-{root_id}:a.txt{part}").leak());
+    let type_after_click = |vcx: &mut VisualTestContext, spot| {
+        vcx.simulate_click(spot, Modifiers::default());
+        settle(vcx);
+        vcx.simulate_input("typed");
+        settle(vcx);
+    };
+
+    let shown = vcx.debug_bounds(row).unwrap();
+    let below = gpui::point(shown.center().x, shown.bottom() + shown.size.height);
+    type_after_click(&mut vcx, below);
+    assert_eq!(read_active_editor_text(&mut vcx), "two\n");
+
+    vcx.simulate_mouse_move(shown.center(), None, Modifiers::default());
+    settle(&mut vcx);
+    click(&mut vcx, discard);
+    let button = vcx.debug_bounds(ok).unwrap();
+    let words = gpui::point(button.center().x, button.top() - gpui::px(10.0));
+    type_after_click(&mut vcx, words);
+    vcx.simulate_keystrokes("escape");
+    settle(&mut vcx);
+    assert!(vcx.debug_bounds(ok).is_none());
+    assert_eq!(read_active_editor_text(&mut vcx), "two\n");
+    let _ = fs::remove_dir_all(&base);
+}
+
+#[gpui::test]
+fn the_discard_question_of_the_last_row_can_be_clicked(cx: &mut TestAppContext) {
+    let (base, repo, rt, pid, root_id, state, mut vcx) =
+        setup_repo_workbench(cx, "last-row", &[("a.txt", "one\n")]);
+    for index in 100..160 {
+        fs::write(repo.join(format!("{index}.txt")), "new\n").unwrap();
+    }
+    refresh_git_state(&rt, &pid, &state, &mut vcx);
+    vcx.dispatch_action(EditorCommand::ShowSourceControl);
+    settle(&mut vcx);
+    vcx.simulate_keystrokes("end");
+    settle(&mut vcx);
+    click_discard_row(&mut vcx, &root_id, "159.txt");
+    wait_until(&mut vcx, "the file is gone", |_| {
+        !repo.join("159.txt").exists()
+    });
+    let _ = fs::remove_dir_all(&base);
+}
+
+#[gpui::test]
 fn a_conflict_is_marked_as_resolved_after_a_question(cx: &mut TestAppContext) {
     let (base, repo, rt, pid, root_id, state, mut vcx) =
         setup_repo_workbench(cx, "conflict", &[("a.txt", "one\n")]);
@@ -513,6 +575,15 @@ fn a_conflict_is_marked_as_resolved_after_a_question(cx: &mut TestAppContext) {
     wait_until(&mut vcx, "the conflict", |vcx| {
         vcx.debug_bounds(row).is_some()
     });
+    click(&mut vcx, "scm-message");
+    vcx.simulate_input("x");
+    vcx.simulate_keystrokes(COMMIT);
+    settle(&mut vcx);
+    state.read_with(&vcx, |s, _| {
+        let said = &s.toasts.last().unwrap().message;
+        assert!(said.contains("still have conflicts"), "{said}");
+    });
+    vcx.simulate_keystrokes("backspace");
     let over = vcx.debug_bounds(row).unwrap().center();
     vcx.simulate_mouse_move(over, None, Modifiers::default());
     settle(&mut vcx);
@@ -2415,7 +2486,11 @@ fn the_status_bar_changes_line_ending_indentation_encoding_and_language(cx: &mut
     let (base, repo, _, project_id, root_id, state, mut vcx) = setup_repo_workbench(
         cx,
         "file-options",
-        &[("notes", "one\ntwo\n"), ("single", "a")],
+        &[
+            ("notes", "one\ntwo\n"),
+            ("single", "a"),
+            ("mixed", "one\r\ntwo\n"),
+        ],
     );
     let pick = |vcx: &mut VisualTestContext, option: &'static str, typed: &str| {
         click(vcx, option);
@@ -2428,6 +2503,20 @@ fn the_status_bar_changes_line_ending_indentation_encoding_and_language(cx: &mut
         root_id: root_id.clone(),
         relative_path: name.into(),
     };
+    let mixed = || fs::read_to_string(repo.join("mixed")).unwrap();
+    state.update(&mut vcx, |s, cx| s.open_file_tab(file("mixed"), cx));
+    focus_code_editor(&mut vcx);
+    vcx.simulate_keystrokes(&format!("{} pageup end x down y {}", CHORDS.0, CHORDS.2));
+    wait_until(&mut vcx, "saved with both line endings", |_| {
+        mixed() == "onex\r\ntwoy\n"
+    });
+    pick(&mut vcx, "editor-status-eol", "lf");
+    assert!(tab_is_dirty(&state, &mut vcx, "mixed"));
+    vcx.simulate_keystrokes(CHORDS.2);
+    wait_until(&mut vcx, "saved with one line ending", |_| {
+        mixed() == "onex\ntwoy\n"
+    });
+
     state.update(&mut vcx, |s, cx| s.open_file_tab(file("notes"), cx));
     focus_code_editor(&mut vcx);
 
@@ -2610,10 +2699,12 @@ fn a_worktree_is_created_opened_and_deleted_from_source_control(cx: &mut TestApp
     });
     assert!(vcx.debug_bounds("scm-question-ok").is_none());
 
-    click(vcx, ROW);
+    let ready = state.read_with(vcx, |s, _| s.toasts.last().unwrap().id);
+    click(vcx, format!("toast-action-{ready}").leak());
     let opened = state.read_with(vcx, |s, _| s.active_project.clone().unwrap());
     assert_ne!(opened.id, pid);
     refresh_git_state(&rt, &opened.id, &state, vcx);
+    click(vcx, "scm-part-Worktrees");
     wait_until(vcx, "the way back", |vcx| {
         vcx.debug_bounds("scm-worktree-Main folder").is_some()
     });

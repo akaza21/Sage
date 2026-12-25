@@ -22,7 +22,7 @@ pub async fn checkout_listed_local_branch(workspace: &Workspace, requested: &str
     crate::ensure_success(&unmerged)?;
     if !unmerged.stdout.is_empty() || unmerged.stdout_truncated {
         return Err(AppError::InvalidRequest(
-            "conflicted changes require the later conflict workflow".into(),
+            "Some files still have conflicts. Resolve them first, then switch the branch.".into(),
         ));
     }
     let status = crate::status(workspace).await?;

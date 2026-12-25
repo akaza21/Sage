@@ -10,6 +10,7 @@ use sage_domain::resource::ResourceRef;
 use sage_workspace::resource_trash::TRASH_NAME;
 
 use crate::file_icons::render_file_icon;
+use crate::shell::{CloneRepository, ShowWelcome};
 use crate::state::{WorkbenchState, prompt_open_project_folder};
 use crate::theme::SagePalette;
 
@@ -20,7 +21,7 @@ use super::rail_explorer_move::folder_of;
 use super::rail_git_rows::INDENT_PER_FOLDER;
 use super::tab_drag::{DraggedTitle, EditorDrag};
 use crate::file_actions::{FileMenu, MenuTarget};
-use crate::ui::panel_icon_button;
+use crate::ui::{outlined_button, panel_icon_button};
 
 pub(super) fn notice_text(text: String, color: Hsla) -> AnyElement {
     div()
@@ -97,42 +98,53 @@ pub(super) fn pane_header(
 
 pub(super) fn render_no_folder_empty_state(
     state: Entity<WorkbenchState>,
+    has_recent: bool,
     palette: SagePalette,
 ) -> AnyElement {
+    let choice = |id, label| {
+        outlined_button(id, label, &palette)
+            .w_full()
+            .h(px(26.0))
+            .justify_center()
+            .rounded(px(4.0))
+    };
     v_flex()
-        .p_3()
-        .gap_2p5()
-        .child(
-            div()
-                .text_xs()
-                .text_color(palette.text_muted)
-                .child("You have not yet opened a folder."),
-        )
+        .py(px(4.0))
+        .px(px(14.0))
+        .gap(px(8.0))
+        .text_size(px(13.0))
+        .child("You have not yet opened a folder.")
         .child(
             h_flex()
                 .id("rail-explorer-open-folder")
-                .h(px(28.0))
-                .w_full()
-                .px_3()
-                .gap_1p5()
-                .items_center()
+                .role(Role::Button)
+                .aria_label("Open Folder")
+                .tab_index(0)
+                .h(px(26.0))
                 .justify_center()
-                .rounded(px(6.0))
-                .bg(palette.accent)
-                .text_color(palette.text_inverse)
-                .text_xs()
-                .font_weight(FontWeight::MEDIUM)
+                .rounded(px(4.0))
+                .border_1()
+                .border_color(palette.text_primary)
+                .focus_visible(move |button| button.border_color(palette.accent))
+                .bg(palette.text_primary)
+                .text_color(palette.card)
                 .cursor_pointer()
-                .hover(move |s| s.opacity(0.9))
-                .on_click(move |_, _, cx| {
-                    prompt_open_project_folder(state.clone(), cx);
-                })
-                .child(
-                    Icon::new(AssetIcon::FolderPlus)
-                        .size(px(13.0))
-                        .text_color(palette.text_inverse),
-                )
+                .hover(|button| button.opacity(0.92))
+                .on_click(move |_, _, cx| prompt_open_project_folder(state.clone(), cx))
                 .child("Open Folder"),
+        )
+        .when(has_recent, |choices| {
+            choices.child(choice("rail-explorer-open-recent", "Open Recent").on_click(
+                |_, window, cx| {
+                    window.dispatch_action(Box::new(ShowWelcome), cx);
+                },
+            ))
+        })
+        .child(div().mt(px(6.0)).child("Or start from a repository."))
+        .child(
+            choice("rail-explorer-clone", "Clone Repository").on_click(|_, window, cx| {
+                window.dispatch_action(Box::new(CloneRepository), cx);
+            }),
         )
         .into_any_element()
 }
@@ -313,18 +325,16 @@ impl ExplorerState {
                         .child(badge)
                 })
             })
-            .when(is_selected && !is_dir, |this| {
+            .when(is_selected, |this| {
                 this.child(
-                    panel_icon_button(id("rename"), IconName::Settings2, "Rename file").on_click(
+                    panel_icon_button(id("rename"), IconName::Settings2, "Rename").on_click(
                         cx.listener(move |this, _, _, cx| {
                             this.explorer
                                 .start_rename(res_ren.clone(), name_for_ren.clone(), cx);
                         }),
                     ),
                 )
-            })
-            .when(is_selected, |this| {
-                this.child(
+                .child(
                     panel_icon_button(
                         id("trash"),
                         AssetIcon::Trash,

@@ -5,7 +5,7 @@ use sage_acp_store::{ItemContent, TextRole};
 use sage_core::time::now_millis;
 
 use super::pending_send::image_previews_from_attachments;
-use super::{PendingSendSnapshot, WorkbenchState, compose_prompt};
+use super::{MAX_ATTACHMENTS, PendingSendSnapshot, WorkbenchState, compose_prompt};
 use crate::runtime::Picture;
 
 const IGNORE_RETRY_MS: i64 = 1000;
@@ -25,7 +25,7 @@ impl SentPrompt {
     }
 }
 
-fn turn_user_prompt_text(state: &WorkbenchState, chat_id: &str, turn_id: &str) -> Option<String> {
+fn prompt_of_turn(state: &WorkbenchState, chat_id: &str, turn_id: &str) -> Option<SentPrompt> {
     let loaded = state.chat_pages.get(chat_id)?;
     let turn = loaded
         .page
@@ -42,7 +42,7 @@ fn turn_user_prompt_text(state: &WorkbenchState, chat_id: &str, turn_id: &str) -
                 role: TextRole::User,
                 text,
                 ..
-            } if !text.as_str().trim().is_empty() => Some(text.as_str().to_owned()),
+            } => Some(SentPrompt::new(item.id.as_str(), text.as_str())),
             _ => None,
         })
 }
@@ -122,10 +122,10 @@ impl WorkbenchState {
         };
         let rewound_prompt = resend_prompt
             .is_none()
-            .then(|| turn_user_prompt_text(self, &chat_id, &turn_id))
+            .then(|| prompt_of_turn(self, &chat_id, &turn_id))
             .flatten();
-        let resent_message = resend_prompt
-            .as_ref()
+        let resends = resend_prompt.is_some();
+        let message = (resend_prompt.as_ref().or(rewound_prompt.as_ref()))
             .map(|prompt| prompt.message_id.clone());
         let rt = self.runtime.clone();
         let pid_bg = project_id.clone();
@@ -135,10 +135,10 @@ impl WorkbenchState {
                 .background_executor()
                 .spawn(async move {
                     let ran_as = rt.turn_access(&session_id, &turn_id)?;
-                    let pictures = resent_message
-                        .map(|message| rt.pictures_sent_with_message(&session_id, &message))
-                        .transpose()?
-                        .unwrap_or_default();
+                    let pictures = message.map_or(Ok(Vec::new()), |message| {
+                        rt.pictures_sent_with_message(&session_id, &message)
+                    });
+                    let pictures = if resends { Ok(pictures?) } else { pictures };
                     rt.rewind_chat_to_turn(&pid_bg, &cid_bg, &session_id, &turn_id, restore_files)
                         .map(|(summary, page)| (summary, page, ran_as, pictures))
                 })
@@ -154,21 +154,39 @@ impl WorkbenchState {
                         if let Some(SentPrompt { text: prompt, .. }) = resend_prompt {
                             s.repeat_with_access_of(&chat_id, ran_as, |s| {
                                 if !s.resend_from_box(&chat_id, &prompt, cx) {
-                                    s.send_after_rewind(chat_id.clone(), prompt, pictures, cx);
+                                    s.send_after_rewind(
+                                        chat_id.clone(),
+                                        prompt,
+                                        pictures.unwrap_or_default(),
+                                        cx,
+                                    );
                                 }
                             });
                         } else {
+                            let room =
+                                MAX_ATTACHMENTS.saturating_sub(s.pending_image_count(&chat_id));
+                            let pictures = pictures.ok().filter(|sent| sent.len() <= room);
+                            let lost_pictures = pictures.is_none();
                             if let Some(prompt) = rewound_prompt {
-                                s.merge_restored_draft(chat_id.clone(), prompt);
+                                let message = PendingSendSnapshot {
+                                    raw_draft: prompt.text,
+                                    attachments: s.as_attachments(&pictures.unwrap_or_default()),
+                                    chips: Vec::new(),
+                                };
+                                s.put_in_message_box(&chat_id, message);
                                 s.request_composer_focus();
+                                s.save_unsent_work_soon(cx);
                             }
-                            let msg = summary.unwrap_or_else(|| {
+                            let mut msg = summary.unwrap_or_else(|| {
                                 if restore_files {
                                     "Rewound conversation and restored files".to_owned()
                                 } else {
                                     "Rewound conversation".to_owned()
                                 }
                             });
+                            if lost_pictures {
+                                msg.push_str(". Attach the pictures of the message again.");
+                            }
                             s.push_toast(msg, false);
                         }
                     }

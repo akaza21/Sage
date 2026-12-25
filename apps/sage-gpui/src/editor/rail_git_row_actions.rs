@@ -8,12 +8,13 @@ use sage_domain::repository::FileChange;
 use sage_domain::resource::ResourceRef;
 use sage_workspace::resource_trash::TRASH_NAME;
 
+use crate::popover::bounds_tracker;
 use crate::shell::DismissOverlay;
 use crate::ui::{confirm_buttons, first_click, panel_icon_button};
 
 use super::git_rules::{conflict_sides, is_safe_discard, is_untracked};
 use super::rail::EditorRail;
-use super::rail_git_questions::Resolution;
+use super::rail_git_questions::{Resolution, keep_in_question};
 use super::rail_git_rows::{ChangeGroup, ChangeRows};
 
 type Cx<'a> = Context<'a, EditorRail>;
@@ -188,9 +189,11 @@ impl ChangeRows<'_> {
             },
         );
         v_flex()
+            .on_any_mouse_down(keep_in_question(&self.git.question_focus))
             .on_action(cx.listener(|rail, _: &DismissOverlay, window, cx| {
                 rail.git.cancel_question(window, cx);
             }))
+            .relative()
             .py(px(4.0))
             .pr(px(6.0))
             .gap(px(4.0))
@@ -205,6 +208,7 @@ impl ChangeRows<'_> {
                     .child(question),
             )
             .child(buttons)
+            .child(bounds_tracker(self.git.list.selected_bounds.clone()))
             .into_any_element()
     }
 }

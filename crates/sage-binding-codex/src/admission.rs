@@ -1,6 +1,6 @@
+use std::path::PathBuf;
 #[cfg(any(test, feature = "test-support"))]
 use std::sync::Mutex;
-use std::{path::PathBuf, sync::Arc};
 
 use sage_domain::harness::HarnessCharacterisation;
 
@@ -31,18 +31,10 @@ pub struct AdmittedCodexBinding {
 
 #[derive(Debug)]
 struct ObservedEntrypoint {
-    inputs: Arc<dyn ObservedLaunchInputs>,
-    environment: Vec<(String, String)>,
+    codex_home: Option<String>,
     #[cfg(windows)]
     manifest: Option<sage_acp_core::ManifestExpectation>,
 }
-
-mod environment;
-#[cfg(test)]
-use environment::provider_environment_keys;
-use environment::{ObservedLaunchInputs, SystemLaunchInputs, observed_environment};
-#[cfg(any(test, feature = "test-support"))]
-mod environment_tests;
 
 mod record;
 mod report;
@@ -68,6 +60,8 @@ mod authenticate_tests;
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(windows)]
+    use std::sync::Arc;
     use std::{
         fs,
         time::{SystemTime, UNIX_EPOCH},
@@ -82,7 +76,7 @@ mod tests {
         let path = std::env::temp_dir().join(format!("sage-observed-codex-{nonce}.bin"));
         fs::write(&path, b"observed-codex").expect("test executable");
         let binding =
-            AdmittedCodexBinding::admit_observed_for_test(path.clone(), "codex 1.2.3".into())
+            AdmittedCodexBinding::admit_observed(path.clone(), "codex 1.2.3".into(), None)
                 .expect("observed executable admission");
         assert_eq!(binding.entrypoint().path, path.canonicalize().unwrap());
         binding.revalidate().expect("unchanged executable");
@@ -103,78 +97,6 @@ mod tests {
         ] {
             assert!(!leaves_windows_sandbox_off(on), "{on}");
         }
-    }
-
-    #[test]
-    fn explicit_builtin_openai_without_a_provider_table_is_admitted() {
-        assert_eq!(
-            provider_environment_keys("model_provider = \"openai\""),
-            Ok(Vec::new())
-        );
-    }
-
-    #[test]
-    fn explicit_builtin_openai_table_preserves_its_declared_environment_keys() {
-        assert_eq!(
-            provider_environment_keys(
-                r#"model_provider = "openai"
-[model_providers.openai]
-env_key = "OPENAI_OVERRIDE_KEY"
-env_http_headers = { "X-Extra" = "OPENAI_HEADER_KEY" }
-"#,
-            ),
-            Ok(vec![
-                "OPENAI_HEADER_KEY".into(),
-                "OPENAI_OVERRIDE_KEY".into()
-            ])
-        );
-    }
-
-    #[test]
-    fn undefined_providers_are_rejected() {
-        assert_eq!(
-            provider_environment_keys("model_provider = \"unknown\""),
-            Err(CodexAdmissionUnavailable::IndependentAdmission)
-        );
-    }
-
-    #[test]
-    fn malformed_selected_provider_configuration_is_rejected() {
-        for config in [
-            "model_provider = [",
-            "model_provider = 42",
-            "model_provider = \"openai\"\nmodel_providers = 42",
-            "model_provider = \"openai\"\n[model_providers]\nopenai = 42",
-            "model_provider = \"openai\"\n[model_providers.openai]\nenv_key = 42",
-            "model_provider = \"openai\"\n[model_providers.openai]\nenv_key = \"bad-key\"",
-            "model_provider = \"openai\"\n[model_providers.openai]\nenv_http_headers = 42",
-            "model_provider = \"openai\"\n[model_providers.openai.env_http_headers]\nX = 42",
-        ] {
-            assert_eq!(
-                provider_environment_keys(config),
-                Err(CodexAdmissionUnavailable::IndependentAdmission),
-                "{config}"
-            );
-        }
-    }
-
-    #[test]
-    fn observed_provider_environment_uses_only_declared_keys_for_the_selected_provider() {
-        let keys = provider_environment_keys(
-            r#"
-model_provider = "cliproxyapi"
-
-[model_providers.cliproxyapi]
-env_key = "CLIPROXY_API_KEY"
-env_http_headers = { "X-Api-Key" = "CLIPROXY_API_KEY", "X-Secondary-Key" = "SECONDARY_PROXY_KEY" }
-
-[model_providers.unselected]
-env_key = "UNSELECTED_PROVIDER_KEY"
-"#,
-        )
-        .expect("provider configuration");
-
-        assert_eq!(keys, ["CLIPROXY_API_KEY", "SECONDARY_PROXY_KEY"]);
     }
 
     #[test]

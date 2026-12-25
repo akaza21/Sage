@@ -132,7 +132,6 @@ pub struct SettingsView {
     pub(super) custom_acp_name_input: Entity<InputState>,
     pub(super) custom_acp_exe_input: Entity<InputState>,
     pub(super) custom_acp_args_input: Entity<TextareaState>,
-    pub(super) custom_acp_env_input: Entity<InputState>,
     pub(super) ui_appearance: UiAppearance,
     pub(super) theme_grid_cols: u16,
     editor_options: Entity<EditorOptions>,
@@ -223,7 +222,6 @@ impl SettingsView {
             custom_acp_name_input,
             custom_acp_exe_input,
             custom_acp_args_input,
-            custom_acp_env_input,
         } = inputs;
 
         let editor_options = cx.new(|cx| EditorOptions::new(state.clone(), window, cx));
@@ -269,7 +267,6 @@ impl SettingsView {
             custom_acp_name_input,
             custom_acp_exe_input,
             custom_acp_args_input,
-            custom_acp_env_input,
             ui_appearance: snap.ui_appearance,
             theme_grid_cols: 3,
             editor_options,

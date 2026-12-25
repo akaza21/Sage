@@ -334,11 +334,11 @@ fn a_suggested_rule_is_offered_for_this_session_and_for_this_person_in_this_proj
         [
             (
                 "allow-always-session",
-                "Yes, and don't ask again this session"
+                "Yes, and don't ask again for Bash(cargo test) this session"
             ),
             (
                 "allow-always-localSettings",
-                "Yes, and don't ask again in this project"
+                "Yes, and don't ask again for Bash(cargo test:*) in this project"
             ),
         ]
     );

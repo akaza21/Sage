@@ -9,7 +9,7 @@ use sha2::{Digest, Sha256};
 use sage_acp_core::{
     AdapterRuntimeError, ArtifactExpectation, BoundedEnvironment, BoundedOsArgs, LaunchSpec,
     ReleaseVersion, characterise_against, contained_launch_spec, digest_identity, hex,
-    present_environment,
+    inherited_environment, set_variable,
 };
 use sage_acp_core::{DiscoveredPiLaunch, PiLaunchDiscovery};
 use sage_domain::harness::HarnessCharacterisation;
@@ -177,12 +177,12 @@ impl AdmittedPiBinding {
             .map_err(|_| AdapterRuntimeError::LaunchUnavailable)?,
             BoundedOsArgs::new(fixed_args).map_err(|_| AdapterRuntimeError::LaunchUnavailable)?,
             BoundedEnvironment::new({
-                let mut env = launch_environment();
+                let mut env = inherited_environment();
                 if artifact_tools {
-                    env.push((OsString::from("SAGE_ARTIFACT_TOOLS"), OsString::from("1")));
+                    set_variable(&mut env, "SAGE_ARTIFACT_TOOLS", "1");
                 }
                 if agents_tools {
-                    env.push((OsString::from("SAGE_AGENTS_TOOLS"), OsString::from("1")));
+                    set_variable(&mut env, "SAGE_AGENTS_TOOLS", "1");
                 }
                 env
             })
@@ -211,25 +211,6 @@ fn append_model_args(args: &mut Vec<OsString>, model: &str) {
         return;
     }
     args.extend([OsString::from("--model"), OsString::from(model)]);
-}
-
-pub(super) fn launch_environment() -> Vec<(OsString, OsString)> {
-    let keys: &[&str] = if cfg!(windows) {
-        &[
-            "USERPROFILE",
-            "APPDATA",
-            "LOCALAPPDATA",
-            "PATH",
-            "PATHEXT",
-            "ComSpec",
-            "SystemRoot",
-            "TEMP",
-            "TMP",
-        ]
-    } else {
-        &["HOME", "PATH", "TMPDIR"]
-    };
-    present_environment(keys, |key| std::env::var_os(key))
 }
 
 #[derive(Debug)]
