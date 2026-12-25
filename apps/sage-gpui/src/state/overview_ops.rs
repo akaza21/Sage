@@ -236,7 +236,7 @@ impl WorkbenchState {
     }
 
     /// Focuses `chat_id` first when clicked from a non-active split pane, then opens the right-pane
-    /// Artifacts lens focused on `focus` so `sync_right_pane_tabs_for_chat` never clobbers it (`A3`).
+    /// Artifacts lens focused on `focus` so `sync_right_pane_tabs` never clobbers it (`A3`).
     pub fn open_chat_artifact_in_right_pane(
         &mut self,
         chat_id: Option<&str>,

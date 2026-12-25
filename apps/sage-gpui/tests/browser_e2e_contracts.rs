@@ -312,14 +312,14 @@ fn tabs_belong_to_their_project_and_come_back_asleep_after_a_restart(cx: &mut Te
         let first = RightPaneLens::Browser(first.unwrap());
 
         s.active_project = Some(second_project);
-        s.sync_right_pane_browser_tabs_for_active_project();
+        s.sync_right_pane_tabs();
         assert!(!s.right_pane_tabs.contains(&first));
         s.open_new_browser_tab(Some("https://b.example/".into()), cx);
 
         s.active_project = Some(first_project.clone());
-        s.sync_right_pane_browser_tabs_for_active_project();
+        s.sync_right_pane_tabs();
         assert!(s.right_pane_tabs.contains(&first));
-        assert_eq!(s.active_project_browser_tabs().len(), 1);
+        assert_eq!(s.open_chat_browser_tabs().count(), 1);
         let last = s.open_new_browser_tab(Some("https://last.example/".into()), cx);
         let closed = s.open_new_browser_tab(Some("https://closed.example/".into()), cx);
         let (last, closed) = (last.unwrap(), closed.unwrap());
@@ -333,7 +333,7 @@ fn tabs_belong_to_their_project_and_come_back_asleep_after_a_restart(cx: &mut Te
     restarted.update(cx, |s, _| {
         s.active_project = Some(first_project);
         s.right_pane_lens = RightPaneLens::NewTab;
-        s.sync_right_pane_browser_tabs_for_active_project();
+        s.sync_right_pane_tabs();
         assert_eq!(s.browser_tabs.len(), 3);
         assert!(s.browser_tabs.iter().all(|tab| tab.id != closed));
         let asleep = BrowserTabState::Unloaded;

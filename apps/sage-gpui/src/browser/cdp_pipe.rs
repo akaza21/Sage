@@ -47,6 +47,7 @@ impl CdpError {
 
 pub(super) const IO_TIMEOUT: Duration = Duration::from_secs(10);
 pub(super) const INPUT_TIMEOUT: Duration = Duration::from_secs(3);
+pub(super) const PAGE_ANSWER_TIMEOUT: Duration = Duration::from_millis(150);
 const MAX_FRAME_BYTES: usize = 16 * 1024 * 1024;
 
 type PendingMap = HashMap<u64, mpsc::SyncSender<Result<Value, CdpError>>>;

@@ -87,7 +87,7 @@ pub use keys::{
 };
 pub use lifecycle::{
     AwakeReason, BrowserLifecyclePolicy, BrowserTabLifecycle, BrowserTabState, LifecycleAction,
-    MAX_BROWSER_TABS_PER_PROJECT,
+    MAX_BROWSER_TABS_PER_CHAT,
 };
 pub(crate) use ntp::render_browser_tab_icon;
 pub use ntp::{MAX_NTP_RECENT_ORIGINS, RecentOriginEntry, load_recent_origins};

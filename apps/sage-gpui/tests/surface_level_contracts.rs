@@ -620,6 +620,7 @@ fn saved_view_brings_its_filters_back(cx: &mut TestAppContext) {
     bench.click("threads-as-board");
     bench.click("threads-grouping");
     bench.click("threads-grouping-By project");
+    assert!(!bench.shows("threads-grouping-By project"));
     bench.click("threads-saved-views");
     bench.press("p / [ 1 space s enter");
     let saved = bench.rt.settings().saved_thread_views().unwrap();
