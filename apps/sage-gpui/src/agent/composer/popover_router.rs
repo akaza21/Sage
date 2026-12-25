@@ -7,6 +7,7 @@ use gpui_component::input::InputState;
 use super::branch_menu::render_branch_popover;
 use super::citation_popover::render_citations_popover;
 use super::context_popover::render_context_popover;
+use super::dispatch::extract_mention_query;
 use super::inline_popovers::{render_mention_popover, render_slash_popover};
 use super::location_menus::render_device_popover;
 use super::model_menu::render_model_popover;
@@ -168,7 +169,10 @@ pub(super) fn render_active_popover(
     match ctx.kind {
         ComposerPopover::Plus => render_plus_popover(ctx, palette, composer),
         ComposerPopover::Slash => render_slash_popover(ctx, palette, composer),
-        ComposerPopover::Mention => render_mention_popover(ctx, palette, composer),
+        ComposerPopover::Mention => {
+            let query = extract_mention_query(ctx.draft).unwrap_or("");
+            render_mention_popover(query, ctx, palette, composer)
+        }
         ComposerPopover::Model => render_model_popover(ctx, palette, composer),
         ComposerPopover::Context => render_context_popover(ctx.usage, palette),
         ComposerPopover::Device => {

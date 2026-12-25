@@ -16,7 +16,6 @@ mod slash_format;
 
 use self::slash_format::{format_slash_display_title, slash_semantic_icon, slash_shows_chevron};
 use super::ComposerView;
-use super::dispatch::extract_mention_query;
 use super::location_menus::render_mention_no_project_row;
 use super::popovers::{ActivePopoverCtx, empty_hint, picker_row, section_head};
 use super::target::slot_project;
@@ -225,6 +224,7 @@ fn render_slash_row(
 }
 
 pub(super) fn render_mention_popover(
+    query: &str,
     ctx: &ActivePopoverCtx<'_>,
     palette: &SagePalette,
     composer: &Entity<ComposerView>,
@@ -246,7 +246,6 @@ pub(super) fn render_mention_popover(
             .into_any_element();
     }
 
-    let query = extract_mention_query(ctx.draft).unwrap_or("");
     let matches = filtered_mention_files(query, ctx.mention_files);
     if matches.is_empty() {
         let none = empty_hint("No matching workspace files.", palette);
