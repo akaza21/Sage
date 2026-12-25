@@ -32,10 +32,9 @@ use sage_gpui::agent::artifact_surface::{
     merge_chat_artifacts, validate_relative_artifact_path, write_artifact_file,
 };
 use sage_gpui::agent::selectable_md::{
-    ActiveSelectionScope, AnnotationMark, AnnotationMarkKind, AnnotationMarks, ChatScopeSlot,
-    SelectableMarkdown, SelectionScope, annotation_mark_ranges, link_annotation_marks,
-    link_annotation_marks_with_spans, occurrence_index_for_range, scope_container,
-    slice_marks_for_segment,
+    ActiveSelectionScope, AnnotationMark, AnnotationMarks, ChatScopeSlot, SelectableMarkdown,
+    SelectionScope, link_annotation_marks, mark_ranges, occurrence_index_for_range,
+    scope_container, slice_marks_for_segment,
 };
 use sage_gpui::mermaid::viewers::EphemeralHtmlServer;
 use sage_gpui::runtime::{BackendEvent, BackendRuntime};
@@ -327,6 +326,25 @@ fn every_artifact_of_a_long_chat_can_be_found_and_opened(cx: &mut TestAppContext
     assert!(listed.iter().any(|artifact| artifact.from_db));
 }
 
+#[gpui::test]
+fn a_file_picked_in_overview_opens_while_the_list_is_shown(cx: &mut TestAppContext) {
+    let saved = ProjectWithChat::new();
+    fs::write(saved.folder.join("repo/page.html"), "<p>Page</p>").unwrap();
+    let page = empty_page(&saved);
+    let files = changed_files(&saved, &["page.html"]);
+    let turn = finished_turn(&page, 1, vec![files]);
+    let (state, vcx) = open_artifacts_pane(cx, saved.runtime.clone(), &saved);
+    show_chat(vcx, &state, &saved, loaded(page, vec![turn]));
+    assert!(shown(vcx, "rp-art-explorer"));
+    let listed = state.read_with(vcx, |state, _| state.active_chat_artifact_catalog());
+    open_artifact(vcx, &state, &listed[0].id);
+    state.read_with(vcx, |state, _| {
+        let (_, file) = state.active_editor_file().unwrap();
+        assert_eq!(file.relative_path, "page.html");
+        assert_eq!(state.window_mode, WorkbenchWindowMode::Editor);
+    });
+}
+
 #[test]
 fn the_catalog_lists_documents_once_in_order_and_no_source_code() {
     for (path, group) in [
@@ -415,9 +433,8 @@ fn mark(id: &str, quote: &str, occurrence: usize) -> AnnotationMark {
         id: id.into(),
         quote: quote.into(),
         comment: "comment".into(),
-        meta: "You".into(),
+        footer: "You".into(),
         occurrence,
-        kind: AnnotationMarkKind::ArtifactComment,
     }
 }
 
@@ -443,7 +460,7 @@ fn a_comment_marks_the_same_words_that_were_selected(cx: &mut TestAppContext) {
         ("Ship **it** Friday", "it Friday", "Ship **it** Friday"),
         ("one\ntwo", "one\ntwo", "one\ntwo"),
     ] {
-        let out = link_annotation_marks(source, &[mark("a", quote, 0)]);
+        let (out, _) = link_annotation_marks(source, &[mark("a", quote, 0)]);
         assert_eq!(out, linked, "{source:?}");
     }
 
@@ -461,13 +478,13 @@ fn a_comment_marks_the_same_words_that_were_selected(cx: &mut TestAppContext) {
     ] {
         let mut marks = Vec::new();
         for (n, start) in starts.iter().enumerate() {
-            let (linked, _) = link_annotation_marks_with_spans(source, &marks);
+            let (linked, _) = link_annotation_marks(source, &marks);
             let selected = linked.find(start).unwrap();
             let occurrence = occurrence_index_for_range(&linked, quote, selected);
             assert_eq!(occurrence, n, "{start}");
             marks.push(mark(start, quote, occurrence));
         }
-        let (linked, spans) = link_annotation_marks_with_spans(source, &marks);
+        let (linked, spans) = link_annotation_marks(source, &marks);
         let view = cx.new(|cx| TextViewState::markdown(&linked, cx));
         cx.run_until_parked();
         let text = view.read_with(cx, |view, _| view.rendered_text());
@@ -481,13 +498,15 @@ fn a_comment_marks_the_same_words_that_were_selected(cx: &mut TestAppContext) {
         marks: Arc::new(vec![mark("a", "note", 0), mark("b", "note", 1)]),
         on_click: Arc::new(|_, _, _| {}),
     };
-    let second = slice_marks_for_segment(&marks, "second note", "first note\n");
+    let mut seen = [0, 0];
+    slice_marks_for_segment(&marks, "first note\n", &mut seen);
+    let second = slice_marks_for_segment(&marks, "second note", &mut seen);
     let [only] = &second.marks[..] else {
         panic!("one mark in the second segment");
     };
     assert_eq!((only.id.as_ref(), only.occurrence), ("b", 0));
     let overlapping = ["it Friday", "Friday and", "launch", "absent"].map(|q| mark("a", q, 0));
-    let ranges = annotation_mark_ranges("Ship it Friday and launch", &overlapping);
+    let ranges = mark_ranges("Ship it Friday and launch", None, &overlapping, &[]);
     assert_eq!(ranges, [5..14, 19..25]);
 }
 

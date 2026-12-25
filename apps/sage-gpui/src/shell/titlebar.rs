@@ -14,7 +14,7 @@ use crate::platform::{TargetPlatform, titlebar_chrome};
 use crate::popover::BoundsCell;
 use crate::shell::{NewChat, OpenChatSearch, ToggleRightPane, ToggleTerminal, with_keys};
 use crate::state::{ActiveOverlay, SurfacePage, WorkbenchState};
-use crate::theme::{SagePalette, sage_mark_icon};
+use crate::theme::{SagePalette, sage_icon};
 use crate::ui::{Labeled as _, picks, tinted_icon};
 
 use super::editor_menus::{ALL_TITLES_VIEWPORT, EditorMenus};
@@ -64,13 +64,8 @@ fn render_left(
                 .occlude()
                 .map(|row| {
                     if is_editor {
-                        row.child(
-                            h_flex()
-                                .w(px(28.0))
-                                .justify_center()
-                                .child(sage_mark_icon(16.0, palette.text_secondary)),
-                        )
-                        .child(menus.clone())
+                        row.child(h_flex().w(px(28.0)).justify_center().child(sage_icon(16.0)))
+                            .child(menus.clone())
                     } else {
                         row.child(sidebar_button(state, snap, palette, cx))
                             .children(history_buttons(state, snap, true, palette, cx))
@@ -125,7 +120,7 @@ fn render_left(
                     .gap(px(7.0))
                     .text_size(px(13.0))
                     .font_weight(FontWeight::MEDIUM)
-                    .child(sage_mark_icon(14.0, palette.text_secondary))
+                    .child(sage_icon(14.0))
                     .child("Sage"),
             )
         })

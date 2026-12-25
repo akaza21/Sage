@@ -21,6 +21,7 @@ mod browser_tab_hover;
 mod browser_tabs;
 mod change_list;
 mod changes;
+mod comments_drawer;
 mod diff_actions;
 mod diff_view;
 mod file_list;

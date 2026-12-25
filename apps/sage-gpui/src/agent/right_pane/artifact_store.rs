@@ -37,7 +37,7 @@ impl AgentRightPane {
             self.selected_artifact_id = None;
             self.artifact_editor.selected_version = None;
             self.artifact_annotations.reset_for_chat_switch();
-            self.artifact_explorer.reset_for_chat_switch();
+            self.artifact_explorer.reset();
         }
         let synced = self.db_artifacts.synced_revision;
         let loaded = self.state.read(cx).overview_artifacts.db.as_ref();

@@ -508,7 +508,12 @@ fn the_keyboard_opens_folders_and_files_in_the_right_pane(cx: &mut TestAppContex
         vcx.debug_bounds("rp-tree-entry-src/nested/deep.rs")
             .is_none()
     );
-    press(vcx, "end home down down enter");
+    press(vcx, "end home down down shift-f10");
+    assert!(vcx.debug_bounds("rp-files-tree-ctx").is_some());
+    press(vcx, "escape end");
+    fs::remove_file(fx.repo_a.join("README.md")).unwrap();
+    click(vcx, "rp-tree-refresh");
+    press(vcx, "enter");
     fx.state.read_with(vcx, |s, _| {
         assert_eq!(s.window_mode, WorkbenchWindowMode::Editor);
         let titles: Vec<_> = s.editor_tabs.iter().map(|tab| &tab.title).collect();

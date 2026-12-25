@@ -1,7 +1,7 @@
 //! Render implementation for `ComposerView` (kept separate from stateful handlers to stay <400 lines).
 
 use gpui::{
-    Context, Focusable as _, InteractiveElement as _, IntoElement, ParentElement as _, Render,
+    App, Context, Focusable as _, InteractiveElement as _, IntoElement, ParentElement as _, Render,
     Styled as _, Window, div, prelude::FluentBuilder as _, px,
 };
 
@@ -18,7 +18,7 @@ use super::popover_router::render_active_popover;
 use super::popovers::ActivePopoverCtx;
 use super::queued::{above_message, footer_menu_edge, opens_from_footer, render_popover_anchor};
 use super::target::{slot_project, slot_repositories};
-use super::voice_bar::sync_voice_meter_timer;
+use super::voice_bar::redraw_while_dictating;
 use super::waiting_messages::render_waiting_messages;
 use super::{ComposerPopover, ComposerView};
 use crate::agent::widgets::conversation_column;
@@ -57,7 +57,12 @@ impl Render for ComposerView {
         }
         self.sync_chat_draft_state(&chat_key_now, window, cx);
         self.refresh_slash_cache_if_needed(cx);
-        sync_voice_meter_timer(self, dictating_now, cx);
+        let is_dictating = |this: &Self, cx: &App| {
+            let s = this.state.read(cx);
+            let key = slot_chat_key(s, this.slot);
+            s.voice_state.dictating_chat_id.as_ref() == Some(&key)
+        };
+        redraw_while_dictating(&mut self.voice_meter_task, dictating_now, is_dictating, cx);
         let hidden_filter_focused = (self.active_popover != Some(ComposerPopover::Project)
             && self
                 .project_filter_input

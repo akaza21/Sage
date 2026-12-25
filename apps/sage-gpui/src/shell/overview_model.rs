@@ -25,7 +25,7 @@ use crate::agent::transcript_format::{
 };
 use crate::agent::{binding_brand, chat_brands, chat_context_usage, resolve_chat_brand};
 use crate::state::{LoadedChat, WorkbenchState};
-use crate::surface::{ProviderQuotaView, QUOTA_RING_BRANDS, provider_quota};
+use crate::surface::{ProviderUsage, QUOTA_RING_BRANDS, provider_usage};
 use crate::theme::shows_context_usage;
 
 /// Maximum real artifact rows shown in Overview's `Artifacts` section.
@@ -49,7 +49,7 @@ pub(super) struct OverviewModel {
     pub goal: Option<OverviewGoalView>,
     pub git: OverviewGitModel,
     pub referenced_threads: Vec<(String, String, String)>,
-    pub usage: Vec<ProviderQuotaView>,
+    pub usage: Vec<ProviderUsage>,
     pub context_used: Option<ContextUsed>,
     pub plan_steps: Vec<PlanEntry>,
     pub plan_turn_ended: bool,
@@ -109,7 +109,7 @@ impl OverviewModel {
         self.usage = QUOTA_RING_BRANDS
             .into_iter()
             .filter(|brand| brands.contains(brand))
-            .map(|brand| provider_quota(brand, snap))
+            .map(|brand| provider_usage(brand, snap))
             .collect();
         let context = chat_context_usage(snap, chat_key);
         self.context_used = context

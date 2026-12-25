@@ -11,9 +11,9 @@ pub(super) const MAX_CITATION_LABEL_BYTES: usize = 160;
 pub const LINE_COMMENT_LABEL: &str = "Comment · ";
 pub(crate) const PAGE_LABEL: &str = "Page: ";
 pub(super) const CONTEXT_START: &str = "[Context: ";
-const CITATION_CHIP_PREVIEW_CHARS: usize = 56;
+pub(super) const CITATION_CHIP_PREVIEW_CHARS: usize = 56;
 
-pub(super) fn sanitize_multiline_bounded(raw: &str, max_bytes: usize) -> String {
+pub(crate) fn sanitize_multiline_bounded(raw: &str, max_bytes: usize) -> String {
     let cleaned: String = raw
         .trim()
         .chars()
@@ -22,7 +22,7 @@ pub(super) fn sanitize_multiline_bounded(raw: &str, max_bytes: usize) -> String 
     clip_utf8(&cleaned, max_bytes).to_owned()
 }
 
-pub(super) fn sanitize_single_line_bounded(raw: &str, max_bytes: usize) -> String {
+pub(crate) fn sanitize_single_line_bounded(raw: &str, max_bytes: usize) -> String {
     let cleaned: String = raw
         .trim()
         .chars()
@@ -32,22 +32,14 @@ pub(super) fn sanitize_single_line_bounded(raw: &str, max_bytes: usize) -> Strin
     clip_utf8(&cleaned, max_bytes).to_owned()
 }
 
-pub(super) fn citation_chip_label(quote: &str) -> String {
-    let collapsed = quote
-        .lines()
-        .map(str::trim)
-        .filter(|l| !l.is_empty())
-        .collect::<Vec<_>>()
-        .join(" ");
-    if collapsed.chars().count() <= CITATION_CHIP_PREVIEW_CHARS {
-        collapsed
-    } else {
-        let prefix: String = collapsed
-            .chars()
-            .take(CITATION_CHIP_PREVIEW_CHARS.saturating_sub(1))
-            .collect();
-        format!("{prefix}…")
+pub(crate) fn quote_preview(quote: &str, max_chars: usize) -> String {
+    let lines = quote.lines().map(str::trim).filter(|l| !l.is_empty());
+    let line = lines.collect::<Vec<_>>().join(" ");
+    if line.chars().count() <= max_chars {
+        return line;
     }
+    let start: String = line.chars().take(max_chars.saturating_sub(1)).collect();
+    format!("{start}…")
 }
 
 /// Serializes a staged citation chip cleanly for prompt submission (no `[Context: ...]` wrapper).

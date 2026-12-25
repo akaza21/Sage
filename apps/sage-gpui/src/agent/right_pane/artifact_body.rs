@@ -8,8 +8,8 @@ use gpui_component::input::Input;
 use gpui_component::{Disableable as _, IconName, Sizable as _, h_flex, v_flex};
 
 use crate::agent::chat_pane::selectable_md::{
-    AnnotationMarks, SelectableMarkdown, SelectionCaptureCallback, SelectionScope,
-    count_prose_matches, slice_marks_for_segment_with_counts,
+    AnnotationMarks, SelectableMarkdown, SelectionCaptureCallback, SelectionScope, count_quote,
+    slice_marks_for_segment,
 };
 use crate::mermaid::viewers::{ArtifactFile, ArtifactViewerKind};
 use crate::mermaid::{
@@ -112,14 +112,13 @@ fn render_markdown_artifact_body(
         let keeps_lines = matches!(segment, MarkdownSegment::Drawing(_));
         let (tag, source, is_svg) = match segment {
             MarkdownSegment::Prose(md) | MarkdownSegment::Drawing(md) => {
-                let marks = slice_marks_for_segment_with_counts(&marks, &md, &mut seen_before);
+                let marks = slice_marks_for_segment(&marks, &md, &mut seen_before);
                 let (all_prose, before_end) = (Rc::clone(&all_prose), prefix_end);
                 prefix_end += md.len() + 1;
                 let report = on_selection.clone();
                 let on_selection: SelectionCaptureCallback = Rc::new(move |mut cap, w, cx| {
                     if let Some(c) = cap.as_mut() {
-                        let before =
-                            count_prose_matches(&all_prose[..before_end], &c.selected_text);
+                        let before = count_quote(&all_prose[..before_end], &c.selected_text);
                         c.occurrence = Some(c.occurrence.unwrap_or(0) + before);
                     }
                     report(cap, w, cx);

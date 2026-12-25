@@ -2,14 +2,15 @@
 
 use gpui::{
     AnyElement, Context, Div, InteractiveElement as _, IntoElement, MouseButton, MouseDownEvent,
-    ParentElement as _, Role, Stateful, StatefulInteractiveElement as _, Styled as _, Window, div,
-    prelude::FluentBuilder as _, px,
+    ParentElement as _, Pixels, Point, Role, Stateful, StatefulInteractiveElement as _,
+    Styled as _, Window, div, prelude::FluentBuilder as _, px,
 };
 use gpui_component::button::{Button, ButtonVariants as _};
 use gpui_component::input::Input;
 use gpui_component::scroll::ScrollableElement as _;
 use gpui_component::{IconName, Sizable as _, h_flex, v_flex};
 use sage_domain::project::WorkspaceEntry;
+use sage_domain::resource::ResourceRef;
 
 use crate::editor::dir_tree::TreeRow;
 use crate::file_actions::{FileContextMenuTarget, system_file_rows};
@@ -23,8 +24,8 @@ use super::file_tree::{RightPaneFileTree, browsable_project};
 use super::loaders::search_pill;
 use super::{AgentRightPane, notice_row, split_path};
 use crate::ui::{
-    ContextMenu, KeyboardStop as _, fold_icon, follow_keyboard, ghost_icon_button, tinted_icon,
-    words,
+    ContextMenu, KeyboardStop as _, asks_for_menu, fold_icon, follow_keyboard, ghost_icon_button,
+    tinted_icon, words,
 };
 
 const FILES_TREE_CTX_MENU_ID: &str = "rp-files-tree-ctx";
@@ -49,6 +50,39 @@ pub(super) fn render_files_tree_context_menu(
     .width(200.0);
     let close = closing(&cx.entity(), |pane| pane.file_context_menu.take().is_some());
     Some(menu.render(palette, window, close, cx))
+}
+
+impl AgentRightPane {
+    fn open_file_menu(
+        &mut self,
+        resource: ResourceRef,
+        is_dir: bool,
+        position: Point<Pixels>,
+        cx: &mut Context<Self>,
+    ) {
+        let project = self.state.read(cx).active_project.as_ref();
+        self.file_context_menu = project.map(|project| FileContextMenuTarget {
+            project_id: project.id.clone(),
+            resource,
+            is_dir,
+            position,
+        });
+        cx.notify();
+    }
+
+    fn open_menu_of_selected_file(&mut self, cx: &mut Context<Self>) {
+        let query = self.file_tree.query(cx);
+        let (mut rows, _) = self.file_tree.rows(self.state.read(cx), &query);
+        let at = self.file_tree.selected_row(&rows);
+        let scroll = self.file_tree.scroll(&query);
+        if let Some(place) = scroll.bounds_for_item(at)
+            && at < rows.len()
+        {
+            let position = place.bottom_left() + scroll.offset();
+            let entry = rows.swap_remove(at).entry;
+            self.open_file_menu(entry.resource, entry.kind == "directory", position, cx);
+        }
+    }
 }
 
 impl RightPaneFileTree {
@@ -207,9 +241,12 @@ impl RightPaneFileTree {
             .pb(px(10.0))
             .gap(px(1.0))
             .on_key_down(cx.listener(|pane, event, _, cx| {
-                if pane.file_tree.press_key(&pane.state, event, cx) {
-                    cx.stop_propagation();
+                if asks_for_menu(event) {
+                    pane.open_menu_of_selected_file(cx);
+                } else if !pane.file_tree.press_key(&pane.state, event, cx) {
+                    return;
                 }
+                cx.stop_propagation();
             }))
     }
 
@@ -248,19 +285,12 @@ fn tree_item_shell(
             MouseButton::Right,
             cx.listener(move |pane, event: &MouseDownEvent, _, cx| {
                 cx.stop_propagation();
-                let project = pane.state.read(cx).active_project.as_ref();
-                pane.file_context_menu = project.map(|project| FileContextMenuTarget {
-                    project_id: project.id.clone(),
-                    resource: clicked.clone(),
-                    is_dir,
-                    position: event.position,
-                });
-                cx.notify();
+                pane.open_file_menu(clicked.clone(), is_dir, event.position, cx);
             }),
         )
         .on_click(cx.listener(move |pane, _, window, cx| {
             let file = file.clone();
-            pane.file_tree.selected = Some(file.clone());
+            pane.file_tree.selected = Some((id.1, file.clone()));
             window.focus(&pane.file_tree.focus, cx);
             if is_dir {
                 let (root, path) = (file.root_id, file.relative_path);

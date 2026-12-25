@@ -13,7 +13,7 @@ use gpui_kit_assets::IconName as AssetIcon;
 use sage_domain::chat::WorkbenchWindowMode;
 
 use super::page::page_column;
-use super::page_menu::{PageMenu, RowMenu, anchor_under_row, asks_for_menu, menu_id};
+use super::page_menu::{PageMenu, RowMenu, anchor_under_row, menu_id};
 use super::row_parts::{row_action, selectable_list, selectable_row};
 use crate::popover::{
     BoundsCell, PopoverAnchor, PopoverDismissRegistry, anchor_from_button_bounds,
@@ -124,7 +124,7 @@ pub(super) trait ListPage: Render + Sized {
             && let Some(key) = list.selected.clone()
         {
             self.activate(&key, cx);
-        } else if !asks_for_menu(event) || !self.open_selected_menu(window, cx) {
+        } else if !crate::ui::asks_for_menu(event) || !self.open_selected_menu(window, cx) {
             return;
         }
         cx.stop_propagation();

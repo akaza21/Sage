@@ -2,8 +2,8 @@ use std::hash::{DefaultHasher, Hash, Hasher};
 use std::rc::Rc;
 
 use gpui::{
-    AnyElement, Context, InteractiveElement, IntoElement, MouseButton, ParentElement, Styled, div,
-    prelude::*, px, relative,
+    AnyElement, Context, InteractiveElement, IntoElement, ParentElement, Styled, div, prelude::*,
+    px, relative,
 };
 use gpui_component::button::{Button, ButtonVariants as _};
 use gpui_component::input::Textarea;
@@ -11,9 +11,7 @@ use gpui_component::scroll::ScrollableElement as _;
 use gpui_component::{IconName, Sizable as _, h_flex, v_flex};
 use gpui_kit_assets::IconName as AssetIcon;
 
-use crate::agent::chat_pane::annotations::{
-    SELECT_TEXT_COMMENT_HINT, clamp_comment_popover, comment_popover_width,
-};
+use crate::agent::chat_pane::annotations::{SELECT_TEXT_COMMENT_HINT, comment_card};
 use crate::agent::chat_pane::selectable_md::{
     SelectionCaptureCallback, SelectionScope, scope_container,
 };
@@ -21,7 +19,6 @@ use crate::mermaid::viewers::{ArtifactViewerKind, HtmlThumbKey, render_html_prev
 use crate::theme::{MONO_FONT_FAMILY, SagePalette};
 use crate::ui::words;
 
-use super::artifact_annotations::UNPAINTED_PREVIEW;
 use super::artifact_body::{
     render_artifact_body, render_reference_button, render_save_bar, resolve_viewer_kind,
 };
@@ -151,7 +148,7 @@ pub(super) fn render_artifacts(
             "Use Code \u{2192} Line comments to comment on specific lines."
         };
         let send_label = header.send_label.as_deref();
-        let notes = pane.render_artifact_annotations_panel(sel, empty_hint, send_label, p, cx);
+        let notes = pane.render_comments_drawer(sel, empty_hint, send_label, p, cx);
         if comments.is_empty() {
             return notes;
         }
@@ -203,17 +200,9 @@ fn with_selection_layer(
         })
         .map(|cap| pane.render_artifact_selection_popover(cap, sel, active_version, p, cx));
     let composer = notes.composer.clone().map(|composer| {
-        let (vw, vh) = notes.preview_size().unwrap_or(UNPAINTED_PREVIEW);
         let anchor = composer.read(cx).anchor();
-        let at = clamp_comment_popover(anchor.anchor_x, anchor.anchor_y, vw, vh);
-        div()
-            .id("rp-art-ann-composer-host")
-            .absolute()
-            .left(px(at.left))
-            .top(px(at.top))
-            .w(px(comment_popover_width(vw)))
-            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-            .child(composer)
+        let (at, size) = ((anchor.anchor_x, anchor.anchor_y), notes.preview_size());
+        comment_card("rp-art-ann-composer-host", composer, at, size)
     });
     div()
         .flex_1()
