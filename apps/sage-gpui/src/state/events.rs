@@ -76,6 +76,9 @@ impl WorkbenchState {
             self.show_active_folder_tabs();
             self.park_folders_with_unsaved_text();
             self.activate_repo_state();
+            if prev_project.is_some() {
+                self.drop_wider_unsent_access();
+            }
         }
         self.rail_revision = self.rail_revision.wrapping_add(1);
         self.projection_revision = self.projection_revision.wrapping_add(1);
@@ -180,7 +183,7 @@ impl WorkbenchState {
         }
         self.queue_visible_chat_loads();
         self.refresh_visible_delegated_subthreads();
-        if !had_selected_harness || self.active_chat_id != prev_chat_id {
+        if !had_selected_harness || next_chat_id.is_none() || next_chat_id != prev_chat_id {
             self.sync_active_selection_fields();
         }
         self.refresh_new_thread_defaults();
