@@ -1,5 +1,4 @@
 use sage_acp_protocol::lifecycle::SessionState;
-use serde::{Deserialize, Serialize};
 
 /// Rust prompt cap including attached context (matches `composerDisabledReason.ts`).
 pub const MAX_EFFECTIVE_PROMPT_BYTES: usize = 100_000;
@@ -14,8 +13,7 @@ const WAIT_CHECKING_HARNESS: &str = "Wait while Sage checks the selected harness
 const WAIT_SAVING_QUEUED: &str = "Saving queued message.";
 const WAIT_LOADING_HISTORY: &str = "Loading chat history.";
 
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum ComposerHarnessDiscoveryPhase {
     #[default]
     Idle,
@@ -26,35 +24,24 @@ pub enum ComposerHarnessDiscoveryPhase {
     Error,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ComposerAvailabilityInput {
     pub action_busy: bool,
     pub active_turn: bool,
     pub available_binding: bool,
     pub chat_load_failed: bool,
-    #[serde(default)]
     pub chat_loading: bool,
     pub harness_available: bool,
-    #[serde(default)]
     pub harness_installing: bool,
-    #[serde(default)]
     pub is_development_harness: bool,
-    #[serde(default)]
     pub harness_discovery_phase: ComposerHarnessDiscoveryPhase,
     pub project_transitioning: bool,
-    #[serde(default)]
     pub selected_harness_name: Option<String>,
     pub use_native_acp: bool,
-    #[serde(default)]
     pub session_state: Option<SessionState>,
-    #[serde(default = "default_true")]
     pub session_can_prompt: bool,
-    #[serde(default)]
     pub session_can_steer: bool,
-    #[serde(default)]
     pub effective_prompt_bytes: usize,
-    #[serde(default = "default_true")]
     pub has_prompt_content: bool,
 }
 
@@ -82,12 +69,7 @@ impl Default for ComposerAvailabilityInput {
     }
 }
 
-fn default_true() -> bool {
-    true
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ComposerViewModel {
     pub disabled_reason: Option<String>,
     pub is_transient_wait: bool,
@@ -125,31 +107,22 @@ fn format_session_state(state: SessionState) -> &'static str {
     }
 }
 
-fn resolve_harness_status(input: &ComposerAvailabilityInput) -> String {
+fn resolve_harness_status(input: &ComposerAvailabilityInput) -> &'static str {
+    use ComposerHarnessDiscoveryPhase::{Checking, Error, Idle, Ready, SignInRequired, Waiting};
     if input.selected_harness_name.is_none() {
-        return "No harness".to_owned();
+        return "No harness";
     }
     match input.harness_discovery_phase {
-        ComposerHarnessDiscoveryPhase::Checking => return "Checking".to_owned(),
-        ComposerHarnessDiscoveryPhase::SignInRequired => return "Sign in required".to_owned(),
-        ComposerHarnessDiscoveryPhase::Waiting => return "Waiting for sign in".to_owned(),
-        ComposerHarnessDiscoveryPhase::Error => return "Unavailable".to_owned(),
-        ComposerHarnessDiscoveryPhase::Idle | ComposerHarnessDiscoveryPhase::Ready => {}
-    }
-    if input.is_development_harness {
-        return "Test simulator".to_owned();
-    }
-    if !input.harness_available {
-        return if input.harness_installing {
-            "Installing"
-        } else {
-            "Unavailable"
+        Checking => "Checking",
+        SignInRequired => "Sign in required",
+        Waiting => "Waiting for sign in",
+        Error => "Unavailable",
+        Idle | Ready if input.is_development_harness => "Test simulator",
+        Idle | Ready if input.harness_available => {
+            input.session_state.map_or("Ready", format_session_state)
         }
-        .to_owned();
-    }
-    match input.session_state {
-        Some(state) => format_session_state(state).to_owned(),
-        None => "Ready".to_owned(),
+        Idle | Ready if input.harness_installing => "Installing",
+        Idle | Ready => "Unavailable",
     }
 }
 
@@ -196,32 +169,21 @@ fn non_turn_blocker(input: &ComposerAvailabilityInput) -> Option<String> {
 
 /// Pure Rust projection matching `composerDisabledReason` + `isTransientWaitReason` + `harnessStatus`.
 pub fn project_composer_view(input: &ComposerAvailabilityInput) -> ComposerViewModel {
-    let disabled_reason = if input.project_transitioning {
-        Some(WAIT_PROJECT_LOADING.to_owned())
-    } else if input.action_busy {
-        Some(WAIT_ACTION_BUSY.to_owned())
-    } else if input.active_turn {
+    let blocker = non_turn_blocker(input);
+    let base_ready = blocker.is_none() && input.has_prompt_content;
+    let disabled_reason = if input.active_turn && !input.project_transitioning && !input.action_busy
+    {
         Some(WAIT_ACTIVE_TURN.to_owned())
-    } else if let Some(reason) = non_turn_blocker(input) {
-        Some(reason)
-    } else if !input.session_can_prompt {
-        Some(SESSION_PROMPT_REFUSAL.to_owned())
     } else {
-        None
+        blocker.or_else(|| (!input.session_can_prompt).then(|| SESSION_PROMPT_REFUSAL.to_owned()))
     };
 
-    let is_transient_wait = is_transient_wait_reason(disabled_reason.as_deref());
-    let base_ready = non_turn_blocker(input).is_none() && input.has_prompt_content;
-    let can_send = disabled_reason.is_none() && input.has_prompt_content;
-    let can_queue = input.active_turn && base_ready;
-    let can_steer = input.active_turn && input.session_can_steer && base_ready;
-
     ComposerViewModel {
+        is_transient_wait: is_transient_wait_reason(disabled_reason.as_deref()),
+        can_send: disabled_reason.is_none() && input.has_prompt_content,
+        can_queue: input.active_turn && base_ready,
+        can_steer: input.active_turn && input.session_can_steer && base_ready,
         disabled_reason,
-        is_transient_wait,
-        can_send,
-        can_queue,
-        can_steer,
-        harness_status: resolve_harness_status(input),
+        harness_status: resolve_harness_status(input).to_owned(),
     }
 }

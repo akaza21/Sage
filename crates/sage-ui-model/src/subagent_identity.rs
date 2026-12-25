@@ -30,9 +30,7 @@ impl HarnessMark {
         let letter = first_mark_letter(display_name)
             .or_else(|| harness_id.and_then(first_mark_letter))
             .unwrap_or('A');
-        let seed_input = harness_id
-            .filter(|s| !s.trim().is_empty())
-            .unwrap_or(display_name);
+        let seed_input = non_blank(harness_id).unwrap_or(display_name);
         Self::Monogram {
             letter,
             hue_seed: fnv1a_32(seed_input.as_bytes()),
@@ -94,17 +92,14 @@ pub enum SubagentUiState {
 impl SubagentUiState {
     pub fn from_sagerun(state: &str, wait_reason: Option<&str>) -> Self {
         match state {
-            "queued" => match wait_reason {
-                Some("spawnApproval") => Self::WaitingSpawnApproval,
-                _ => Self::Queued,
-            },
+            "queued" | "waiting" if wait_reason == Some("spawnApproval") => {
+                Self::WaitingSpawnApproval
+            }
+            "queued" => Self::Queued,
             "starting" => Self::Starting,
             "running" => Self::Running,
-            "waiting" => match wait_reason {
-                Some("approval") => Self::WaitingApproval,
-                Some("spawnApproval") => Self::WaitingSpawnApproval,
-                _ => Self::WaitingInput,
-            },
+            "waiting" if wait_reason == Some("approval") => Self::WaitingApproval,
+            "waiting" => Self::WaitingInput,
             "completed" => Self::Completed,
             "failed" => Self::Failed,
             "cancelled" => Self::Cancelled,
@@ -121,8 +116,8 @@ impl SubagentUiState {
         tool_state: Option<ToolState>,
         lifecycle: Option<ItemLifecycle>,
     ) -> Self {
-        if let Some(raw) = agent_state.map(str::trim).filter(|s| !s.is_empty()) {
-            return match raw.to_ascii_lowercase().as_str() {
+        if let Some(raw) = non_blank(agent_state) {
+            return match raw.trim().to_ascii_lowercase().as_str() {
                 "queued" | "pending" => Self::Queued,
                 "starting" | "initializing" | "pendinginit" => Self::Starting,
                 "running" | "in_progress" | "inprogress" | "working" | "active" => Self::Running,
@@ -186,15 +181,7 @@ impl SubagentUiState {
     }
 
     pub const fn is_active(self) -> bool {
-        matches!(
-            self,
-            Self::Queued
-                | Self::Starting
-                | Self::Running
-                | Self::WaitingApproval
-                | Self::WaitingInput
-                | Self::WaitingSpawnApproval
-        )
+        self.is_running_pulse() || self.is_waiting()
     }
 
     pub const fn is_waiting(self) -> bool {
@@ -224,17 +211,17 @@ pub struct SubagentIdentity {
 
 impl SubagentIdentity {
     fn tooltip_header(&self) -> String {
-        let model_part = self
-            .model_display_name
-            .as_deref()
-            .or(self.model_id.as_deref())
-            .filter(|s| !s.trim().is_empty());
+        let model = non_blank(
+            self.model_display_name
+                .as_deref()
+                .or(self.model_id.as_deref()),
+        );
         let mut head = self.harness_display_name.clone();
-        if let Some(model) = model_part {
+        if let Some(model) = model {
             head.push_str(" · ");
             head.push_str(model);
         }
-        if let Some(effort) = self.effort.as_deref().filter(|s| !s.trim().is_empty()) {
+        if let Some(effort) = non_blank(self.effort.as_deref()) {
             head.push_str(" · effort ");
             head.push_str(effort);
         }
@@ -249,30 +236,24 @@ impl SubagentIdentity {
     /// Lifecycle-aware R1 / R7 hover tooltip (`TT1`): never labels completed, failed, cancelled,
     /// timed-out, or orphaned subagents as `"Live child session"`.
     pub fn tooltip_for_state(&self, ui_state: SubagentUiState) -> String {
-        let second_line = match self.source {
-            IdentitySource::Session => match ui_state {
-                s if s.is_active() => "Live child session",
-                SubagentUiState::Completed => "Completed subagent",
-                SubagentUiState::Failed => "Failed subagent",
-                SubagentUiState::Cancelled => "Cancelled subagent",
-                SubagentUiState::Interrupted => "Interrupted subagent",
-                SubagentUiState::TimedOut => "Timed out subagent",
-                SubagentUiState::Orphaned => "Orphaned subagent",
-                SubagentUiState::Unknown => "Child subagent",
-                _ => "Child subagent",
-            },
-            IdentitySource::Requested if !ui_state.is_active() => match ui_state {
-                SubagentUiState::Completed => "Completed subagent",
-                SubagentUiState::Failed => "Failed subagent",
-                SubagentUiState::Cancelled => "Cancelled subagent",
-                SubagentUiState::Interrupted => "Interrupted subagent",
-                SubagentUiState::TimedOut => "Timed out subagent",
-                SubagentUiState::Orphaned => "Orphaned subagent",
-                _ => self.source.label(),
-            },
-            _ => self.source.label(),
-        };
-        format!("{}\n{second_line}", self.tooltip_header())
+        use SubagentUiState as State;
+        let ended = matches!(
+            ui_state,
+            State::Completed
+                | State::Failed
+                | State::Cancelled
+                | State::Interrupted
+                | State::TimedOut
+                | State::Orphaned
+        );
+        let header = self.tooltip_header();
+        match self.source {
+            IdentitySource::Session | IdentitySource::Requested if ended => {
+                format!("{header}\n{} subagent", ui_state.label())
+            }
+            IdentitySource::Session if !ui_state.is_active() => format!("{header}\nChild subagent"),
+            source => format!("{header}\n{}", source.label()),
+        }
     }
 }
 
@@ -283,6 +264,12 @@ pub struct HarnessCatalogEntry<'a> {
     pub brand: Option<HarnessBrand>,
     pub display_name: &'a str,
     pub models: &'a [ModelOption],
+}
+
+impl<'a> HarnessCatalogEntry<'a> {
+    fn id(&self) -> &'a str {
+        self.binding_id.unwrap_or(self.harness_id)
+    }
 }
 
 /// Input from a Sage-run `SubthreadView` into `resolve_sagerun_identity`.
@@ -305,42 +292,22 @@ pub fn resolve_native_identity(
 ) -> SubagentIdentity {
     let entry = turn_session_binding.and_then(|binding| find_catalog_entry(catalog, binding));
     let harness_id = entry
-        .map(|e| e.binding_id.unwrap_or(e.harness_id).to_owned())
-        .or_else(|| {
-            turn_session_binding
-                .filter(|s| !s.trim().is_empty())
-                .map(str::to_owned)
-        });
-    let harness_display_name = entry
-        .map(|e| e.display_name.to_owned())
-        .or_else(|| harness_id.clone())
-        .unwrap_or_else(|| "Agent".to_owned());
-    let brand = entry.and_then(|e| e.brand);
-    let mark = HarnessMark::from_harness(brand, &harness_display_name, harness_id.as_deref());
-    let model_id = reported_model_id
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .map(str::to_owned);
-    let model_display_name = model_id
-        .as_deref()
-        .map(|mid| resolve_model_display(entry, mid));
-    let source = if model_id.is_some() {
-        IdentitySource::Reported
-    } else {
-        IdentitySource::Inherited
-    };
+        .map(HarnessCatalogEntry::id)
+        .or_else(|| non_blank(turn_session_binding));
+    let model_id = trimmed(reported_model_id);
     SubagentIdentity {
-        harness_id,
-        mark,
-        harness_display_name,
+        model_display_name: model_id
+            .as_deref()
+            .map(|id| find_catalog_model_name(entry, id).unwrap_or_else(|| id.to_owned())),
+        source: if model_id.is_some() {
+            IdentitySource::Reported
+        } else {
+            IdentitySource::Inherited
+        },
         model_id,
-        model_display_name,
-        effort: reported_effort
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-            .map(str::to_owned),
-        source,
+        effort: trimmed(reported_effort),
         origin: SubagentOrigin::Native,
+        ..harness_identity(entry, harness_id, None)
     }
 }
 
@@ -353,54 +320,54 @@ pub fn resolve_sagerun_identity(
     let entry = input
         .harness_id
         .and_then(|binding| find_catalog_entry(catalog, binding));
-    let harness_id = input
-        .harness_id
-        .filter(|s| !s.trim().is_empty())
-        .map(str::to_owned)
-        .or_else(|| entry.map(|e| e.binding_id.unwrap_or(e.harness_id).to_owned()));
-    let harness_display_name = entry
-        .map(|e| e.display_name.to_owned())
-        .or_else(|| harness_id.clone())
-        .unwrap_or_else(|| "Agent".to_owned());
-    let brand = entry.and_then(|e| e.brand).or(input.brand);
-    let mark = HarnessMark::from_harness(brand, &harness_display_name, harness_id.as_deref());
-    let model_id = input
-        .model_id
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .map(str::to_owned);
-    let catalog_model = model_id
-        .as_deref()
-        .and_then(|mid| find_catalog_model_name(entry, mid));
-    let model_display_name = catalog_model
-        .or_else(|| {
-            input
-                .model_display_name
-                .map(str::trim)
-                .filter(|s| !s.is_empty())
-                .map(str::to_owned)
-        })
-        .or_else(|| model_id.clone());
-    let source = match input.identity_source {
-        "session" => IdentitySource::Session,
-        "reported" => IdentitySource::Reported,
-        "inherited" => IdentitySource::Inherited,
-        _ => IdentitySource::Requested,
-    };
+    let harness_id = non_blank(input.harness_id).or_else(|| entry.map(HarnessCatalogEntry::id));
+    let model_id = trimmed(input.model_id);
     SubagentIdentity {
-        harness_id,
-        mark,
-        harness_display_name,
+        model_display_name: model_id
+            .as_deref()
+            .and_then(|id| find_catalog_model_name(entry, id))
+            .or_else(|| trimmed(input.model_display_name))
+            .or_else(|| model_id.clone()),
         model_id,
-        model_display_name,
-        effort: input
-            .effort
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-            .map(str::to_owned),
-        source,
+        effort: trimmed(input.effort),
+        source: match input.identity_source {
+            "session" => IdentitySource::Session,
+            "reported" => IdentitySource::Reported,
+            "inherited" => IdentitySource::Inherited,
+            _ => IdentitySource::Requested,
+        },
+        ..harness_identity(entry, harness_id, input.brand)
+    }
+}
+
+fn harness_identity(
+    entry: Option<&HarnessCatalogEntry<'_>>,
+    harness_id: Option<&str>,
+    fallback_brand: Option<HarnessBrand>,
+) -> SubagentIdentity {
+    let name = entry
+        .map(|entry| entry.display_name)
+        .or(harness_id)
+        .unwrap_or("Agent");
+    let brand = entry.and_then(|entry| entry.brand).or(fallback_brand);
+    SubagentIdentity {
+        harness_id: harness_id.map(str::to_owned),
+        mark: HarnessMark::from_harness(brand, name, harness_id),
+        harness_display_name: name.to_owned(),
+        model_id: None,
+        model_display_name: None,
+        effort: None,
+        source: IdentitySource::Requested,
         origin: SubagentOrigin::SageRun,
     }
+}
+
+fn non_blank(text: Option<&str>) -> Option<&str> {
+    text.filter(|text| !text.trim().is_empty())
+}
+
+fn trimmed(text: Option<&str>) -> Option<String> {
+    non_blank(text).map(|text| text.trim().to_owned())
 }
 
 fn find_catalog_entry<'a>(
@@ -416,17 +383,8 @@ fn find_catalog_model_name(
     entry: Option<&HarnessCatalogEntry<'_>>,
     model_id: &str,
 ) -> Option<String> {
-    entry?
-        .models
-        .iter()
-        .find(|m| m.id == model_id)
-        .map(|m| m.name.trim())
-        .filter(|n| !n.is_empty())
-        .map(str::to_owned)
-}
-
-fn resolve_model_display(entry: Option<&HarnessCatalogEntry<'_>>, model_id: &str) -> String {
-    find_catalog_model_name(entry, model_id).unwrap_or_else(|| model_id.to_owned())
+    let model = entry?.models.iter().find(|model| model.id == model_id)?;
+    trimmed(Some(&model.name))
 }
 
 fn first_mark_letter(raw: &str) -> Option<char> {
@@ -436,10 +394,7 @@ fn first_mark_letter(raw: &str) -> Option<char> {
 }
 
 fn fnv1a_32(bytes: &[u8]) -> u32 {
-    let mut hash: u32 = 0x811c_9dc5;
-    for &byte in bytes {
-        hash ^= u32::from(byte);
-        hash = hash.wrapping_mul(0x0100_0193);
-    }
-    hash
+    bytes.iter().fold(0x811c_9dc5, |hash: u32, &byte| {
+        (hash ^ u32::from(byte)).wrapping_mul(0x0100_0193)
+    })
 }
