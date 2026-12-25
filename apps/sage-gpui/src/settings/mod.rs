@@ -29,10 +29,7 @@ mod harness_strip;
 mod harnesses;
 mod init;
 mod nav;
-pub(crate) mod onboarding_chrome;
-mod onboarding_flow;
-pub(crate) mod onboarding_theme_card;
-pub(crate) mod onboarding_ui;
+mod onboarding;
 mod passwords;
 mod passwords_rows;
 mod probes;
@@ -58,7 +55,7 @@ pub use self::harness_readiness::{
     resolve_displayed_default_harness_id, summarize_harnesses, visible_harnesses_grouped,
 };
 
-pub use self::onboarding_flow::OnboardingStep;
+pub(crate) use self::onboarding::OnboardingView;
 pub use self::probes::RESOURCES_AUTO_POLL_INTERVAL_SECS;
 pub use self::resources::{format_cpu_percent, format_process_count};
 

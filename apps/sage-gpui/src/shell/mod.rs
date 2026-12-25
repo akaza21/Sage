@@ -17,8 +17,6 @@ mod lightbox_thumbs;
 pub(crate) mod messages;
 mod mode_actions;
 mod notch;
-mod onboarding;
-mod onboarding_cards;
 mod overlay_parts;
 mod overlays;
 mod overview;
