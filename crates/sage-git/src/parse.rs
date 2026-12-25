@@ -7,6 +7,8 @@ use sage_domain::{repository::FileChange, resource::ResourceRef};
 /// Status change cap: per root, and across every root of a project (`AGENTS.md` Git changes 300).
 pub const MAX_CHANGES: usize = 300;
 
+pub(crate) type NumstatByPath = HashMap<String, (Option<u64>, Option<u64>)>;
+
 pub(crate) struct ParsedStatus {
     pub(crate) branch: Option<String>,
     pub(crate) branch_oid: Option<String>,
@@ -263,7 +265,7 @@ fn status_name(code: char) -> &'static str {
 }
 
 pub(crate) fn merge_numstat(
-    stats: &mut HashMap<String, (Option<u64>, Option<u64>)>,
+    stats: &mut NumstatByPath,
     bytes: &[u8],
     output_truncated: bool,
 ) -> AppResult<bool> {
