@@ -19,7 +19,7 @@ use super::ui::{action_button, card_surface};
 use super::voice::VoiceRuntimeStatus;
 use crate::back_button::BackButton;
 use crate::state::WorkbenchState;
-use crate::theme::{SagePalette, sage_mark_icon};
+use crate::theme::{SagePalette, sage_icon};
 use crate::ui::outlined_button;
 
 #[derive(Clone, Copy, PartialEq, PartialOrd)]
@@ -183,12 +183,11 @@ impl OnboardingView {
             .rounded_t(px(13.0))
             .border_b_1()
             .border_color(palette.hairline)
-            .child(
-                h_flex()
-                    .gap_2()
-                    .child(sage_mark_icon(18.0, palette.accent))
-                    .child(headline(13.5, "Welcome to Sage", palette)),
-            )
+            .child(h_flex().gap_2().child(sage_icon(18.0)).child(headline(
+                13.5,
+                "Welcome to Sage",
+                palette,
+            )))
             .child(h_flex().gap(px(6.0)).children(pills))
             .child(
                 outlined_button("onboard-skip", "Skip", &palette)
