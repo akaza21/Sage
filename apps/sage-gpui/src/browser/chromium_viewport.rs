@@ -27,10 +27,6 @@ impl ChromiumSession {
         self.display_scale = vp.display_scale.clamp(1.0, 4.0);
         self.device_scale = vp.device_scale.clamp(0.5, 4.0);
         self.mobile = vp.mobile;
-        // PR03-LIVE-D1: settle with the screencast stopped (no capture echoes), then restart it at
-        // the new max size and drop its forced redraw and repeats (`is_settle_echo`). Above 100%
-        // zoom screencast frames are at host DSF (`W57-P2-2`), so they painted a 1/1.5 frame over
-        // the sharp settle capture and left a static page upscaled.
         let streaming = self.screencast_active;
         let _ = self.stop_screencast();
         if !self.frozen {
@@ -50,16 +46,10 @@ impl ChromiumSession {
             thread::sleep(Duration::from_millis(80));
         }
         let snap = self.capture_frame_with_timeout(super::cdp_pipe::INPUT_TIMEOUT)?;
-        self.settle_capture_at = Some(Instant::now());
         if streaming {
             let _ = self.start_screencast();
         }
         Ok(snap)
-    }
-
-    /// After input the stream shows what the page does. A capture would catch a scroll halfway.
-    pub(super) fn cancel_settle_capture(&mut self) {
-        (self.settle_echo, self.input_frame_due) = (None, None);
     }
 
     pub(super) fn set_color_scheme(&mut self, dark_mode: bool) -> Result<FrameSnapshot, CdpError> {
@@ -137,7 +127,6 @@ impl ChromiumSession {
     /// or wheel handling), so the woken pane froze on an upscaled compositor-only frame.
     pub(super) fn set_frozen(&mut self, frozen: bool) {
         self.frozen = frozen;
-        self.settle_capture_at = None;
         if frozen {
             let _ = self.stop_screencast();
         } else {
@@ -150,7 +139,6 @@ impl ChromiumSession {
     }
 
     pub(super) fn wait_for_ready_for(&mut self, nav_frame_id: Option<&str>, same_document: bool) {
-        self.settle_capture_at = None;
         let mut deadline = Instant::now() + Duration::from_millis(1200);
         let mut saw_dcl = false;
         let page_before = self.audio.top_frame_nav_gen;

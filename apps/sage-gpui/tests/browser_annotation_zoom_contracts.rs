@@ -164,7 +164,7 @@ fn a_zoomed_page_is_sharp_and_its_moving_pictures_need_no_captures(cx: &mut Test
     let port = serve(|path, _| match path {
         "/moving" => html(
             "<title>Moving</title><div id='n'></div><script>let n=0;const t=setInterval(()=>{document.getElementById('n').textContent=n++},16);\
-             addEventListener('click',()=>{clearInterval(t);document.documentElement.style.background='#0c0'})</script>",
+             addEventListener('click',e=>{if(Math.hypot(e.clientX-innerWidth/2,e.clientY-innerHeight/2)>20)return;clearInterval(t);document.documentElement.style.background='#0c0'})</script>",
         ),
         _ => html(
             "<title>1</title><script>addEventListener('resize',()=>{document.title=devicePixelRatio/devicePixelRatio0});const devicePixelRatio0=devicePixelRatio</script>",
@@ -198,7 +198,7 @@ fn a_zoomed_page_is_sharp_and_its_moving_pictures_need_no_captures(cx: &mut Test
         let mut pictures = 0;
         wait_for(vcx, "new pictures", |vcx| {
             let new = frame(vcx, &pane);
-            assert!(frame_width(vcx, &pane) >= 0.95 * drawn / 1.5 * scale);
+            assert!(frame_width(vcx, &pane) >= 0.95 * drawn * scale);
             pictures += i32::from(last != Arc::as_ptr(&new));
             last = Arc::as_ptr(&new);
             pictures >= wanted
