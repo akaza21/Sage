@@ -12,7 +12,6 @@ use crate::ui::toast;
 
 use super::git_rules::{Resolution, is_safe_discard};
 use super::rail::EditorRail;
-use super::rail_explorer_crud::refuse_if_dirty;
 use super::rail_git::{is_list_cut, repository};
 use super::rail_git_questions::Question;
 
@@ -188,13 +187,6 @@ impl EditorRail {
             toast(&self.state, words, true, cx);
         }
         is_cut
-    }
-
-    fn refuse_open_text(&self, file: &ResourceRef, action: &str, cx: &mut Context<Self>) -> bool {
-        let project = self.state.read(cx).active_project.as_ref();
-        project
-            .map(|project| project.id.clone())
-            .is_some_and(|project_id| refuse_if_dirty(&self.state, &project_id, file, action, cx))
     }
 
     fn refuse_unsaved<'a>(

@@ -87,7 +87,7 @@ impl EditorRail {
             window,
             |this, _, ev: &InputEvent, _, cx| {
                 if matches!(ev, InputEvent::PressEnter { .. }) {
-                    this.explorer.submit_crud(&this.state, cx);
+                    this.submit_crud(cx);
                 }
             },
         );

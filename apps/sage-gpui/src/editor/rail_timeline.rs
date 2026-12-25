@@ -3,19 +3,18 @@ use std::ops::Range;
 
 use gpui::{
     AnyElement, AppContext as _, Context, Entity, ScrollStrategy, SharedString, Task,
-    UniformListScrollHandle, Window, div, prelude::*, px, uniform_list,
+    UniformListScrollHandle, Window, div, prelude::*, px,
 };
-use gpui_component::scroll::Scrollbar;
+use gpui_component::h_flex;
 use gpui_component::tooltip::Tooltip;
-use gpui_component::{Icon, h_flex};
 use gpui_kit_assets::IconName as AssetIcon;
 use sage_acp_store::FileEdit;
 use sage_core::error::AppError;
 use sage_core::time::now_millis;
 use sage_git::file_history::FileCommit;
 
-use super::rail_outline::{OpenFile, file_name, pane_below_tree};
-use super::rail_rows::{notice_text, pane_header};
+use super::rail_outline::{OpenFile, file_name, pane_below_tree, scrolled_rows};
+use super::rail_rows::{notice_text, pane_header, row_icon};
 use crate::agent::{agent_name, format_relative_age};
 use crate::loading::render_list_skeleton;
 use crate::shell::display_chat_title;
@@ -173,12 +172,7 @@ impl Timeline {
             .rounded(px(4.0))
             .hover(move |row| row.bg(palette.row_hover))
             .tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
-            .child(
-                Icon::new(icon)
-                    .size(px(14.0))
-                    .flex_shrink_0()
-                    .text_color(palette.text_secondary),
-            )
+            .child(row_icon(icon, palette))
             .child(
                 div()
                     .min_w_0()
@@ -205,17 +199,7 @@ impl Timeline {
                     .map(|index| this.render_row(index, palette, cx))
                     .collect::<Vec<_>>()
             });
-            return div()
-                .relative()
-                .flex_1()
-                .min_h_0()
-                .child(
-                    uniform_list("rail-timeline-rows", count, rows)
-                        .size_full()
-                        .track_scroll(&self.scroll),
-                )
-                .child(Scrollbar::vertical(&self.scroll))
-                .into_any_element();
+            return scrolled_rows("rail-timeline-rows", count, &self.scroll, rows);
         } else if self.task.is_some() {
             return render_list_skeleton("timeline-loading-skeleton", 3, palette, true)
                 .into_any_element();

@@ -1,9 +1,5 @@
-use gpui::{
-    AnyElement, App, ClickEvent, Context, Div, SharedString, Window, div, prelude::*, px,
-    uniform_list,
-};
+use gpui::{AnyElement, App, ClickEvent, Context, Div, SharedString, Window, prelude::*, px};
 use gpui_component::button::{Button, ButtonVariants as _};
-use gpui_component::scroll::Scrollbar;
 use gpui_component::{Disableable as _, Sizable as _, h_flex};
 use gpui_kit_assets::IconName as AssetIcon;
 use sage_domain::repository::RootRepositoryStatus;
@@ -20,7 +16,7 @@ use super::rail::EditorRail;
 use super::rail_git::repository;
 use super::rail_git_graph::{CommitGraph, GraphMenu, Repository, repositories};
 use super::rail_git_rows::reveal;
-use super::rail_outline::pane_below_tree;
+use super::rail_outline::{pane_below_tree, scrolled_rows};
 use super::rail_rows::{notice_text, pane_header};
 
 const PANE: &str = "rail-pane-graph";
@@ -157,17 +153,7 @@ impl CommitGraph {
         let count = self.row_count();
         if count > 0 {
             let rows = cx.processor(|this, rows, _, cx| this.render_rows(rows, cx));
-            return div()
-                .relative()
-                .flex_1()
-                .min_h_0()
-                .child(
-                    uniform_list("commit-graph-rows", count, rows)
-                        .size_full()
-                        .track_scroll(&self.scroll),
-                )
-                .child(Scrollbar::vertical(&self.scroll))
-                .into_any_element();
+            return scrolled_rows("commit-graph-rows", count, &self.scroll, rows);
         }
         if self.task.is_some() {
             return render_list_skeleton("commit-graph-skeleton", 3, palette, true)

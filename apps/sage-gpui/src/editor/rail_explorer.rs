@@ -13,7 +13,7 @@ use crate::state::{GitStatusTone, WorkbenchState, git_status_badge};
 
 use super::dir_tree::{DirTreeCache, RootErrorPolicy};
 use super::rail::{EditorRail, project_and_runtime};
-use super::rail_explorer_move::folder_of;
+use super::rail_explorer_move::{folder_of, top_folder};
 
 actions!(
     sage_editor,
@@ -127,26 +127,12 @@ impl ExplorerState {
         state: &Entity<WorkbenchState>,
         cx: &Context<EditorRail>,
     ) -> Option<ResourceRef> {
-        let st = state.read(cx);
-        let project = st.active_project.as_ref()?;
-        if let Some(sel) = &self.selected_resource {
-            if self.tree.is_dir(sel) {
-                return Some(sel.clone());
-            }
-            let parent_rel = sel
-                .relative_path
-                .rsplit_once('/')
-                .map_or("", |(p, _)| p)
-                .to_owned();
-            return Some(ResourceRef {
-                root_id: sel.root_id.clone(),
-                relative_path: parent_rel,
-            });
+        let project = state.read(cx).active_project.as_ref()?;
+        match &self.selected_resource {
+            Some(selected) if self.tree.is_dir(selected) => Some(selected.clone()),
+            Some(selected) => Some(folder_of(selected)),
+            None => project.roots.first().map(|root| top_folder(&root.id)),
         }
-        project.roots.first().map(|r| ResourceRef {
-            root_id: r.id.clone(),
-            relative_path: String::new(),
-        })
     }
 
     pub(super) fn open_selected_beside(
@@ -194,8 +180,8 @@ impl ExplorerState {
         res: &ResourceRef,
         cx: &mut Context<EditorRail>,
     ) {
-        let parent = res.relative_path.rsplit_once('/').map_or("", |(p, _)| p);
-        let required = self.tree.expand_path(&res.root_id, parent);
+        let folder = folder_of(res).relative_path;
+        let required = self.tree.expand_path(&res.root_id, &folder);
         self.tree.load_roots(state, &required, explorer_tree, cx);
         cx.notify();
     }
