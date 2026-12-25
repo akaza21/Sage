@@ -151,7 +151,7 @@ impl TestProject {
             .unwrap()
     }
 
-    pub(crate) fn add_turn(&self, chat_id: &str, user: &str, assistant: &str) {
+    pub(crate) fn add_turn(&self, chat_id: &str, user: &str, assistant: &str) -> String {
         let session_id = Uuid::new_v4().to_string();
         let turn_id = Uuid::new_v4().to_string();
         let now = now_millis();
@@ -239,6 +239,7 @@ impl TestProject {
                 .unwrap();
         }
         transaction.commit().unwrap();
+        session_id
     }
 
     pub(crate) fn texts(&self, chat_id: &str) -> Vec<String> {

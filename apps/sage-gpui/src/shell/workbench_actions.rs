@@ -213,7 +213,7 @@ impl WorkbenchView {
 
     pub(super) fn on_new_chat(&mut self, _: &NewChat, _: &mut Window, cx: &mut Context<Self>) {
         self.state.update(cx, |s, cx| {
-            s.create_projectless_new_chat(cx);
+            s.create_new_chat(cx);
         });
     }
 
@@ -366,6 +366,9 @@ impl WorkbenchView {
         if find_closed && overlay.is_some() {
             self.saved_focus = None;
         }
+        if mode_changed {
+            self.notch.update(cx, |notch, cx| notch.dismiss(window, cx));
+        }
         if mode_changed || settings_toggled {
             let before = self.saved_focus.take();
             let restored = if settings_open {
@@ -386,6 +389,7 @@ impl WorkbenchView {
                             .then(|| self.take_editor_place(cx))
                             .flatten()
                     })
+                    .or_else(|| self.request_to_focus(cx))
             };
             if overlay.is_none() {
                 self.focus_saved_or_root(restored, terminal_open, window, cx);
@@ -415,20 +419,5 @@ impl WorkbenchView {
         self.last_overlay = overlay;
         self.last_mode = mode;
         self.was_settings_open = settings_open;
-    }
-
-    fn focus_saved_or_root(
-        &mut self,
-        saved: Option<FocusHandle>,
-        terminal_open: bool,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let target = saved.unwrap_or_else(|| self.focus_handle.clone());
-        if !terminal_open && self.terminal_dock.read(cx).is_focus_handle(&target, cx) {
-            self.restore_focus_before_terminal(window, cx);
-        } else {
-            window.focus(&target, cx);
-        }
     }
 }

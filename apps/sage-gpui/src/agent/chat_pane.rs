@@ -67,6 +67,7 @@ mod tool_wording;
 mod turn;
 pub(super) mod turn_actions;
 mod turn_items;
+mod turn_window;
 mod user_bubble;
 mod user_bubble_body;
 
@@ -170,7 +171,7 @@ pub(crate) struct ChatPane {
     earlier_turns: earlier_turns::EarlierTurnsState,
     last_live_turn_id: Option<String>,
     had_pending_send: bool,
-    scroll_turn_offset: usize,
+    turn_window: turn_window::TurnWindow,
     resize_anchor: resize_anchor::ResizeScrollTracker,
     pub(super) shimmer_task: Option<Task<()>>,
     pub(super) pending_shimmer_task: Option<Task<()>>,
@@ -272,7 +273,7 @@ impl ChatPane {
             earlier_turns: earlier_turns::EarlierTurnsState::default(),
             last_live_turn_id: None,
             had_pending_send: false,
-            scroll_turn_offset: 0,
+            turn_window: Default::default(),
             resize_anchor: resize_anchor::ResizeScrollTracker::default(),
             shimmer_task: None,
             pending_shimmer_task: None,

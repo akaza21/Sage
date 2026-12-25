@@ -206,7 +206,13 @@ fn csv_kept_message(err: VaultError) -> String {
              it holds readable passwords."
                 .into()
         }
-        err => format!("The CSV file with your readable passwords is still there. {err}"),
+        err => {
+            let reason = match err {
+                VaultError::Io(io) => io.to_string(),
+                err => err.to_string(),
+            };
+            format!("The CSV file with your readable passwords is still there. {reason}")
+        }
     }
 }
 
@@ -255,7 +261,7 @@ fn render_vault_card(
                         "passwords-delete-csv",
                         "Delete CSV file",
                         IconName::Delete,
-                        view.passwords_op_busy,
+                        view.passwords_importing || view.passwords_op_busy,
                         palette,
                         cx.listener(|this, _, _, cx| {
                             this.run_vault_op(
