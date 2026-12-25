@@ -304,6 +304,12 @@ pub(super) fn render_loaded_chat_body(
                         && (!(n.text.as_str())
                             .starts_with(sage_acp_core::CODEX_REFUSES_EDITS_START)
                             || state_snap.codex_refuses_edits_in(chat_key))
+                        && (n.text.as_str())
+                            .strip_suffix(crate::runtime::FORGETS_EARLIER_MESSAGES)
+                            .is_none_or(|name| {
+                                (state_snap.harness_for_chat(chat_key))
+                                    .is_none_or(|harness| harness.name == name)
+                            })
                 })
                 .collect()
         })

@@ -285,6 +285,7 @@ fn collect_edits_from_items(
                 status,
                 ch.additions.map(u64::from),
                 ch.deletions.map(u64::from),
+                ch.by_command,
                 turn_num,
                 turn_id,
                 repo_changes,
@@ -340,6 +341,7 @@ fn collect_edits_from_items(
                 status,
                 counts.0,
                 counts.1,
+                false,
                 turn_num,
                 turn_id,
                 repo_changes,
@@ -360,14 +362,16 @@ fn push_edited_file(
     fallback_status: &str,
     fallback_adds: Option<u64>,
     fallback_dels: Option<u64>,
+    by_command: bool,
     turn_num: usize,
     turn_id: &str,
     repo_changes: &[FileChange],
 ) {
     let key = (root_id.to_owned(), rel.to_owned());
     if let Some(&(idx, from_repo_counts)) = seen.get(&key) {
+        let entry = &mut out[idx].change;
+        entry.by_command |= by_command;
         if !from_repo_counts {
-            let entry = &mut out[idx].change;
             if let Some(a) = fallback_adds {
                 entry.additions = Some(entry.additions.unwrap_or(0).saturating_add(a));
             }
@@ -378,11 +382,13 @@ fn push_edited_file(
         return;
     }
     let idx = out.len();
-    let (change, has_repo_counts) = if let Some(existing) = repo_changes
+    let mut listed = repo_changes
         .iter()
-        .find(|c| c.resource.root_id == root_id && c.resource.relative_path == rel)
-    {
+        .filter(|c| c.resource.root_id == root_id && c.resource.relative_path == rel);
+    let only_listed = listed.next().filter(|_| listed.next().is_none());
+    let (change, has_repo_counts) = if let Some(existing) = only_listed {
         let mut entry = existing.clone();
+        entry.by_command = by_command;
         let has_repo = entry.additions.is_some() || entry.deletions.is_some();
         if entry.additions.is_none() {
             entry.additions = fallback_adds;
@@ -404,6 +410,7 @@ fn push_edited_file(
                 additions: fallback_adds,
                 deletions: fallback_dels,
                 blob_hash: None,
+                by_command,
             },
             false,
         )
