@@ -50,13 +50,4 @@ impl WorkbenchState {
             },
         )
     }
-
-    pub fn name_in_thread(&self, chat_id: Option<&str>) -> Option<String> {
-        let chat_id = chat_id?;
-        match self.thread_of_chat(chat_id) {
-            Some(row) => row.thread.thread_id != chat_id,
-            None => !self.thread_list().loaded(),
-        }
-        .then(|| self.shown_chat_title(chat_id))
-    }
 }

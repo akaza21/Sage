@@ -109,12 +109,13 @@ pub enum PendingArtifactFocus {
     DiagramSource(String),
 }
 
-/// Durable metadata for one project-scoped right-pane browser tab (`BP-0`), retained across
-/// freeze, unload, project switches, and app restarts.
+/// Durable metadata for one right-pane browser tab (`BP-0`), retained across freeze, unload, chat
+/// switches, and app restarts. `chat_id` is `None` only while the project has no chat to own it.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct BrowserTabMeta {
     pub id: u64,
     pub project_id: Option<String>,
+    pub chat_id: Option<String>,
     pub url: Option<String>,
     pub title: Option<String>,
     pub pinned_app_id: Option<String>,
@@ -142,7 +143,6 @@ pub struct HoveredRailPinnedApp {
     pub app_id: String,
     pub url: String,
     pub origin: String,
-    pub scope: sage_workbench_store::PinnedAppScope,
 }
 
 /// Right-pane disposable lens in Agent mode (`R01–R12`, never a workbench tab kind).

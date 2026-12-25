@@ -2,7 +2,7 @@
 //!
 //! Splits user prompts into `Prose` and fenced `CodeBlock` segments so ASCII diagrams and code
 //! snippets render in Sage's monospace fallback stack without raw ```` ``` ```` delimiters, while
-//! preserving 6-line collapsed soft-fade and Find-in-chat occurrence offsets across segments.
+//! preserving Find-in-chat occurrence offsets across segments.
 
 use gpui::{
     AnyElement, HighlightStyle, IntoElement as _, ParentElement as _, SharedString, Styled as _,
@@ -198,55 +198,12 @@ pub(super) fn highlighted_text_el(
         .into_any_element()
 }
 
-fn split_last_line(text: &str) -> (String, String) {
-    let lines: Vec<&str> = text.lines().collect();
-    match lines.split_last() {
-        Some((last, rest)) if !rest.is_empty() => (rest.join("\n"), (*last).to_owned()),
-        _ => (String::new(), text.to_owned()),
-    }
-}
-
 fn render_prose_segment(
     text: String,
-    fade_last_line: bool,
     hl: FindHighlight<'_>,
     occ_offset: &mut usize,
     palette: &SagePalette,
 ) -> AnyElement {
-    if fade_last_line {
-        let (head, tail) = split_last_line(&text);
-        let head_off = *occ_offset;
-        *occ_offset += count_matches(&head, hl.query);
-        let tail_off = *occ_offset;
-        *occ_offset += count_matches(&tail, hl.query);
-        return v_flex()
-            .w_full()
-            .min_w_0()
-            .when(!head.is_empty(), |col| {
-                col.child(
-                    div()
-                        .w_full()
-                        .min_w_0()
-                        .whitespace_normal()
-                        .text_size(px(14.0))
-                        .line_height(px(20.0))
-                        .text_color(palette.text_primary)
-                        .child(highlighted_text_el(head, hl, head_off, palette.is_dark)),
-                )
-            })
-            .child(
-                div()
-                    .w_full()
-                    .min_w_0()
-                    .whitespace_normal()
-                    .text_size(px(14.0))
-                    .line_height(px(20.0))
-                    .text_color(palette.text_muted)
-                    .child(highlighted_text_el(tail, hl, tail_off, palette.is_dark)),
-            )
-            .into_any_element();
-    }
-
     let off = *occ_offset;
     *occ_offset += count_matches(&text, hl.query);
     div()
@@ -264,7 +221,6 @@ fn render_code_segment(
     scroll_id: SharedString,
     lang: Option<String>,
     code: String,
-    fade_last_line: bool,
     hl: FindHighlight<'_>,
     occ_offset: &mut usize,
     palette: &SagePalette,
@@ -280,34 +236,11 @@ fn render_code_segment(
     });
 
     let keeps_lines = is_text_drawing(&code);
-    let code_el: AnyElement = if fade_last_line {
-        let (head, tail) = split_last_line(&code);
-        let head_off = *occ_offset;
-        *occ_offset += count_matches(&head, hl.query);
-        let tail_off = *occ_offset;
-        *occ_offset += count_matches(&tail, hl.query);
-        v_flex()
-            .when(!head.is_empty(), |col| {
-                col.child(
-                    div()
-                        .text_color(palette.text_primary)
-                        .child(highlighted_text_el(head, hl, head_off, palette.is_dark)),
-                )
-            })
-            .child(
-                div()
-                    .text_color(palette.text_muted)
-                    .child(highlighted_text_el(tail, hl, tail_off, palette.is_dark)),
-            )
-            .into_any_element()
-    } else {
-        let off = *occ_offset;
-        *occ_offset += count_matches(&code, hl.query);
-        div()
-            .text_color(palette.text_primary)
-            .child(highlighted_text_el(code, hl, off, palette.is_dark))
-            .into_any_element()
-    };
+    let off = *occ_offset;
+    *occ_offset += count_matches(&code, hl.query);
+    let code_el = div()
+        .text_color(palette.text_primary)
+        .child(highlighted_text_el(code, hl, off, palette.is_dark));
 
     let mut code_box = div()
         .when(keeps_lines, |lines| lines.whitespace_nowrap().pb(px(8.0)))
@@ -339,11 +272,10 @@ fn render_code_segment(
 }
 
 /// Renders a user prompt body with fenced code blocks styled in monospace inset containers,
-/// keeping Find-in-chat occurrence offsets and collapsed last-line fade intact.
+/// keeping Find-in-chat occurrence offsets intact.
 pub(super) fn render_user_bubble_body(
     id_prefix: &str,
     text: &str,
-    fade_last_line: bool,
     hl: FindHighlight<'_>,
     palette: &SagePalette,
 ) -> AnyElement {
@@ -351,20 +283,17 @@ pub(super) fn render_user_bubble_body(
     if segments.is_empty() {
         return div().w_full().min_w_0().into_any_element();
     }
-    let last_idx = segments.len() - 1;
     let mut occ_offset = 0usize;
     let mut col = v_flex().w_full().min_w_0().gap(px(6.0));
     for (idx, seg) in segments.into_iter().enumerate() {
-        let fade = fade_last_line && idx == last_idx;
         let child = match seg {
             UserBubbleSegment::Prose(prose) => {
-                render_prose_segment(prose, fade, hl, &mut occ_offset, palette)
+                render_prose_segment(prose, hl, &mut occ_offset, palette)
             }
             UserBubbleSegment::CodeBlock { lang, code } => render_code_segment(
                 SharedString::from(format!("ub-code-{id_prefix}-{idx}")),
                 lang,
                 code,
-                fade,
                 hl,
                 &mut occ_offset,
                 palette,
