@@ -8,7 +8,7 @@ use gpui_component::input::{Input, InputEvent, InputState};
 use gpui_component::{Icon, IconName, Sizable as _, h_flex};
 
 use super::ChatPane;
-use super::find_cache::{UnmountedFindParseCache, find_in_turns};
+use super::find_cache::{FindMatch, UnmountedFindParseCache, find_in_turns};
 use super::folded_attempts::row_of_turn;
 use super::header::slot_owns_chat_controls;
 use super::md_view::FindHighlight;
@@ -17,15 +17,6 @@ use super::selection_scope::SelectionScope;
 use crate::agent::resolve_slot_chat_id;
 use crate::theme::SagePalette;
 use crate::ui::ghost_icon_button;
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) struct FindMatch {
-    pub turn_idx: usize,
-    pub item_idx: usize,
-    pub seg_idx: usize,
-    pub occurrence_in_item: usize,
-    pub is_user_prompt: bool,
-}
 
 type FindKey = (Option<String>, u64, u64, u64, String);
 

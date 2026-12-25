@@ -7,7 +7,6 @@ use sage_acp_store::{ItemContent, TextRole, TurnProjection};
 use sage_ui_model::TurnViewModel;
 
 use super::ChatPane;
-use super::find::FindMatch;
 use super::find_registry::{RenderedFindRegistry, count_text_view_find_matches};
 use super::md_preprocess::preprocess_chat_markdown;
 use super::selection_scope::SelectionScope;
@@ -15,6 +14,15 @@ use super::user_bubble_body::count_user_bubble_find_matches;
 use crate::mermaid::{MarkdownSegment, diagram_segments};
 
 const MAX_FIND_PARSE_CACHE: usize = 512;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) struct FindMatch {
+    pub turn_idx: usize,
+    pub item_idx: usize,
+    pub seg_idx: usize,
+    pub occurrence_in_item: usize,
+    pub is_user_prompt: bool,
+}
 
 pub(super) fn register_chat_find_invalidator(slot_tag: &str, cx: &mut Context<ChatPane>) {
     let pane = cx.weak_entity();

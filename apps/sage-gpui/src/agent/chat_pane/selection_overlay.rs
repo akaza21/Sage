@@ -15,9 +15,7 @@ use super::annotations::{
     AnnotationComposerCallbacks, AnnotationComposerView, ScopedAnnotationMarks, SelectionSource,
     TextSelectionAnchor, comment_card, pane_size, point_in_pane, render_selection_popover,
 };
-use super::selectable_md::{
-    ActiveSelectionScope, SelectionCapture, SelectionScope, scope_container,
-};
+use super::selectable_md::{ActiveSelectionScope, SelectionCapture, scope_container};
 use crate::state::{
     CitationSource, ComposerCitationMeta, DRAFT_CHAT_KEY, PendingArtifactFocus, WorkbenchState,
 };

@@ -263,21 +263,14 @@ struct RetainedMarkdown {
 }
 
 impl RetainedMarkdown {
-    fn awaits_reveal(&self) -> bool {
-        (self.find.as_ref()).is_some_and(|find| {
-            find.occurrence.is_some()
-                && !matches!(find.jump_nonce, 0)
-                && find.jump_nonce != self.revealed_nonce
-        })
-    }
-
     fn on_parsed(&mut self, scope: SelectionScope, cx: &mut Context<Self>) {
         let rendered = self.state.read(cx).rendered_text();
         if self.rendered.as_ref() == Some(&rendered) {
             return;
         }
-        let reveals = self.awaits_reveal();
         if let Some(find) = &self.find {
+            let reveals =
+                find.occurrence.is_some() && ![0, self.revealed_nonce].contains(&find.jump_nonce);
             if reveals && !rendered.is_empty() {
                 self.revealed_nonce = find.jump_nonce;
                 TranscriptScrollOwner::drop_intercept(scope, cx);

@@ -18,7 +18,7 @@ use super::artifact_card::ArtifactCardRenderCtx;
 use super::cards::{ToolItemProps, render_tool_item};
 use super::display_prefs::{default_tool_expanded, resolve_disclosure};
 use super::error_format::format_turn_error_for_harness;
-use super::find::FindMatch;
+use super::find_cache::FindMatch;
 use super::format::{format_work_duration, turn_work_bounds};
 use super::image_cache::CollectedImage;
 use super::images_strip::images_sent_with;
