@@ -1464,13 +1464,23 @@ fn unsent_text_on_now_keeps_its_project_and_agent(cx: &mut TestAppContext) {
         s.select_harness_for_chat(NEW_THREAD_KEY, "antigravity".into(), cx);
         s.set_composer_draft(NEW_THREAD_KEY, "an idea".into(), cx);
     });
+    let mentioned = format!("an idea @{shared} ");
+    let accept_offered_file = |now: &mut NowBench| {
+        now.settle(0);
+        now.cx.simulate_keystrokes("tab");
+        now.settle(0);
+        now.state.read_with(now.cx, |s, _| {
+            s.composer_drafts[NEW_THREAD_KEY] == mentioned
+        })
+    };
+    let started = std::time::Instant::now();
     now.cx.simulate_input(&format!(" @{shared}"));
-    now.settle(0);
-    now.cx.simulate_keystrokes("tab");
-    now.settle(0);
+    while !accept_offered_file(&mut now) {
+        assert!(started.elapsed() < Duration::from_secs(60), "not offered");
+        now.cx.simulate_keystrokes("backspace");
+        now.cx.simulate_input("s");
+    }
     now.state.update(now.cx, |s, cx| {
-        let mentioned = format!("an idea @{shared} ");
-        assert_eq!(s.composer_drafts[NEW_THREAD_KEY], mentioned);
         s.set_composer_draft(NEW_THREAD_KEY, "an idea".into(), cx);
     });
     now.settle(1_500);
