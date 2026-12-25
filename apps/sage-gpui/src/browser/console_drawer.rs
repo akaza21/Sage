@@ -12,6 +12,7 @@ use gpui_component::scroll::ScrollableElement as _;
 use gpui_component::{ActiveTheme as _, Icon, IconName, StyledExt as _, h_flex, v_flex};
 use sage_browser::DiagnosticRings;
 use sage_core::limits::BROWSER_LIMITS;
+use sage_core::text::clip_utf8;
 use serde_json::{Value, json};
 
 use crate::popover::filter_chip;
@@ -337,13 +338,8 @@ pub(super) fn render_console_drawer(
 const MAX_CONSOLE_EVENT_BYTES: usize = 2048;
 
 fn push_bounded_utf8(out: &mut String, piece: &str) {
-    let mut end = piece
-        .len()
-        .min(MAX_CONSOLE_EVENT_BYTES.saturating_sub(out.len()));
-    while end > 0 && !piece.is_char_boundary(end) {
-        end -= 1;
-    }
-    out.push_str(&piece[..end]);
+    let room = MAX_CONSOLE_EVENT_BYTES.saturating_sub(out.len());
+    out.push_str(clip_utf8(piece, room));
 }
 
 pub(super) fn extract_cdp_console_event(msg: &Value) -> Option<(String, String)> {

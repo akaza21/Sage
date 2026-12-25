@@ -1,5 +1,6 @@
 use super::BrowserResult;
 use regex::Regex;
+use sage_core::text::clip_utf8;
 use std::sync::LazyLock;
 
 static URLS: LazyLock<Regex> =
@@ -270,11 +271,7 @@ pub(crate) fn safe_page_text(value: &str, limit: usize, multiline: bool) -> Stri
                 && !matches!(*ch, '\u{061c}' | '\u{200e}' | '\u{200f}' | '\u{2028}' | '\u{2029}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
         })
         .collect();
-    let mut end = filtered.len().min(limit);
-    while !filtered.is_char_boundary(end) {
-        end -= 1;
-    }
-    filtered[..end].to_owned()
+    clip_utf8(&filtered, limit).to_owned()
 }
 
 fn invalid_percent_encoding(input: &str) -> bool {

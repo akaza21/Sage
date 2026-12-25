@@ -3,6 +3,7 @@ use sage_acp_core::{CHAT_TITLE_PREFIX, MAX_CHAT_TITLE_BYTES, chat_display_title}
 use sage_acp_protocol::{contract::SageChatId, intent::ExternalId};
 use sage_acp_store::MAX_RESTORED_TABS;
 use sage_acp_store::{ForkSource, install_fork};
+use sage_core::text::clip_utf8;
 use sage_core::{
     error::{AppError, AppResult},
     time::now_millis,
@@ -26,11 +27,10 @@ pub(crate) fn fork_title<'a>(
     let parent = chat_display_title(parent_title);
     for number in 2..=MAX_FORK_NUMBER {
         let suffix = format!(" ({number})");
-        let mut end = parent.len().min(MAX_CHAT_TITLE_BYTES - suffix.len());
-        while !parent.is_char_boundary(end) {
-            end -= 1;
-        }
-        let title = format!("{CHAT_TITLE_PREFIX}{}{suffix}", parent[..end].trim_end());
+        let title = format!(
+            "{CHAT_TITLE_PREFIX}{}{suffix}",
+            clip_utf8(parent, MAX_CHAT_TITLE_BYTES - suffix.len()).trim_end()
+        );
         if !taken.clone().any(|existing| existing == title) {
             return title;
         }

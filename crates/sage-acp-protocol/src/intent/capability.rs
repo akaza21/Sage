@@ -90,6 +90,40 @@ pub struct CapabilitySnapshotV1 {
     pub config_count: u16,
 }
 
+impl CapabilitySnapshotV1 {
+    /// An agent that starts, answers and stops a turn and offers nothing else.
+    pub fn new(protocol_version: RequiredText<64>) -> Self {
+        Self {
+            schema_version: SchemaVersionV1,
+            protocol_version,
+            new_session: true,
+            resume_session: false,
+            load_session: false,
+            close_session: false,
+            prompt: true,
+            prompt_resources: false,
+            prompt_images: false,
+            cancel: true,
+            rewind: super::RewindCapability::default(),
+            native_session_compact: false,
+            native_session_import: false,
+            native_review: false,
+            native_background_terminals: false,
+            background_task_output_read: false,
+            goal: GoalCapabilities::default(),
+            active_turn_steer: false,
+            child_conversation_projection: false,
+            child_transcript_read: false,
+            permission_reject_reason: false,
+            model_change_during_turn: false,
+            collaboration_event_projection: false,
+            multi_root_extension_schema_id: None,
+            model_count: 0,
+            config_count: 0,
+        }
+    }
+}
+
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct CapabilitySnapshotWire {

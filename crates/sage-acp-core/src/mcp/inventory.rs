@@ -2,6 +2,7 @@
 //! short plain text, counts and closed sets of states. Authorization URLs
 //! stay native.
 
+use sage_core::text::truncate_utf8;
 use serde::Serialize;
 use serde_json::{Map, Value};
 
@@ -258,11 +259,7 @@ fn clean(value: &str, max: usize) -> Option<String> {
         .collect::<Vec<_>>()
         .join(" ");
     if text.len() > max {
-        let mut end = max;
-        while !text.is_char_boundary(end) {
-            end -= 1;
-        }
-        text.truncate(end);
+        truncate_utf8(&mut text, max);
     }
     (!text.is_empty()).then_some(text)
 }

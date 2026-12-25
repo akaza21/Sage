@@ -246,8 +246,9 @@ pub use runtime::{
     RuntimeFactory, TitleLane,
 };
 pub use sanitize::{
-    bounded_redacted_output, bounded_redacted_safe_text, normalized_label_text, normalized_text,
-    sanitized_command_output, sanitized_content_output, sanitized_read_output,
+    bounded_redacted_output, bounded_redacted_safe_text, compact_json, compact_text,
+    normalized_label_text, normalized_text, sanitized_command_output, sanitized_content_output,
+    sanitized_read_output,
 };
 pub use scope_policy::ScopePolicy;
 pub use semantic_ingress::{SemanticIngressError, validate_models};

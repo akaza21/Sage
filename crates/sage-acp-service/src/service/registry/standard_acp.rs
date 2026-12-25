@@ -3,7 +3,7 @@ use std::sync::Arc;
 use crate::service::registry::{AuthProvider, ModelProvider};
 use sage_acp_core::RuntimeFactory;
 use sage_acp_protocol::{
-    contract::{BoundedVec, RequiredText, SafeText, SchemaVersionV1},
+    contract::{BoundedVec, RequiredText, SafeText},
     intent::CapabilitySnapshotV1,
     session_config::{Choice, Choices, ConfigId, ConfigKind, ConfigOption, Label},
 };
@@ -57,36 +57,26 @@ pub(super) fn capabilities(
     };
     let ceiling = binding.profile().capability_ceiling;
     Ok(CapabilitySnapshotV1 {
-        schema_version: SchemaVersionV1,
-        protocol_version: RequiredText::new("protocolVersion", "1")
-            .map_err(|_| RegistryAdmissionUnavailable::Drift)?,
-        new_session: true,
         resume_session: ceiling.resume_session,
         load_session: ceiling.load_session,
         close_session: true,
-        prompt: true,
-        cancel: true,
         rewind: sage_acp_protocol::intent::RewindCapability::latest_fork(false),
         native_session_compact: ceiling.native_session_compact,
         native_session_import: ceiling.native_session_import,
-        native_review: false,
-        native_background_terminals: false,
-        background_task_output_read: false,
         goal: sage_acp_protocol::intent::GoalCapabilities {
             set: ceiling.goal_set,
             ..Default::default()
         },
         active_turn_steer: ceiling.active_turn_steer,
-        child_conversation_projection: false,
-        child_transcript_read: false,
-        permission_reject_reason: false,
-        model_change_during_turn: false,
         collaboration_event_projection: ceiling.collaboration_event_projection,
-        multi_root_extension_schema_id: None,
         model_count: if ceiling.dynamic_config { 128 } else { 0 },
         prompt_resources: true,
         prompt_images: ceiling.prompt_images,
         config_count: if ceiling.dynamic_config { 16 } else { 0 },
+        ..CapabilitySnapshotV1::new(
+            RequiredText::new("protocolVersion", "1")
+                .map_err(|_| RegistryAdmissionUnavailable::Drift)?,
+        )
     })
 }
 

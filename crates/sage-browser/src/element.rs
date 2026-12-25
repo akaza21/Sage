@@ -7,6 +7,7 @@ use super::{redact_console, redact_url, safe_page_text, valid_page_context_tab_i
 pub(crate) use crate::error::ElementError;
 use sage_acp_protocol::contract::has_unsafe_display_character;
 use sage_core::limits::{ATTACHED_CONTEXT_LIMIT, ATTACHED_CONTEXT_NOTE_BYTES, BROWSER_LIMITS};
+use sage_core::text::clip_utf8;
 
 const URL_BYTES: usize = 2048;
 const TITLE_BYTES: usize = 256;
@@ -364,10 +365,7 @@ fn clip_words(value: &str, limit: usize) -> String {
     if value.len() <= limit {
         return value.to_owned();
     }
-    let mut end = limit;
-    while !value.is_char_boundary(end) {
-        end -= 1;
-    }
+    let end = clip_utf8(value, limit).len();
     let cut = &value[..end];
     let cut = match cut.rfind(char::is_whitespace) {
         Some(space) if !value[end..].starts_with(char::is_whitespace) => &cut[..space],

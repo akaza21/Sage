@@ -7,6 +7,7 @@ use gpui::{
 use gpui_component::{Icon, h_flex};
 use gpui_kit_assets::IconName as AssetIcon;
 use sage_acp_protocol::access_mode::SessionAccessMode;
+use sage_core::text::clip_utf8;
 
 use super::{ComposerPopover, ComposerView};
 use crate::agent::ChatSlot;
@@ -33,10 +34,7 @@ pub(super) fn set_textarea_value_at_cursor(
     window: &mut gpui::Window,
     cx: &mut gpui::App,
 ) {
-    let mut pos = cursor_byte.min(text.len());
-    while pos > 0 && !text.is_char_boundary(pos) {
-        pos -= 1;
-    }
+    let pos = clip_utf8(&text, cursor_byte).len();
     ta.update(cx, |state, cx| {
         state.set_value(text, window, cx);
         state.set_selected_range(pos..pos, cx);

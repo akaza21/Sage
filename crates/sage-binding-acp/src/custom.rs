@@ -12,8 +12,8 @@ use super::{
     admission::{StandardAcpLaunchExtension, admit_extended},
     custom_executable::check_custom_executable,
     profile::{
-        StandardAcpCapabilityCeiling, StandardAcpClientCapabilities, StandardAcpLaunchPolicy,
-        StandardAcpProfile, StandardAcpVersionShape,
+        StandardAcpCapabilityCeiling, StandardAcpClientCapabilities, StandardAcpProfile,
+        StandardAcpVersionShape,
     },
 };
 
@@ -24,34 +24,20 @@ const fn custom_profile(id: &'static str) -> StandardAcpProfile {
     StandardAcpProfile {
         harness_id: id,
         binding_id: id,
-        fixed_args: &[],
         version_probe_args: &[],
         version_shape: StandardAcpVersionShape::Unprobed,
         client_capabilities: StandardAcpClientCapabilities {
             read_text_file: false,
             write_text_file: true,
         },
-        other_tool_label: "Agent tool",
-        task_tool_lifecycle: false,
-        vendor_updates: &[],
-        launch_env: &[],
         remediation: "Complete the agent's sign-in outside Sage, then try again.",
         agent_label: "The agent",
         refusal_label: "the harness",
-        session_mode: None,
-        launch_policy: StandardAcpLaunchPolicy::Inherit,
         elicitation: true,
         authenticate_on_auth_required: true,
         close_characterised: false,
-        http_mcp_arg: None,
-        sandbox_arg: None,
-        add_dir_arg: None,
-        full_access_arg: None,
-        always_allow_warning_key: None,
-        mode_governed_access: false,
-        own_files_dir: None,
-        accept_session_info_title: true,
         capability_ceiling: StandardAcpCapabilityCeiling::CUSTOM,
+        ..StandardAcpProfile::PLAIN
     }
 }
 

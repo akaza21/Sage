@@ -135,7 +135,7 @@ impl CodexDiscoveryManager {
     ) -> Result<CodexDiscoveryResponse, CodexRunError> {
         self.discover_with(prepared, |binding, root, epoch, deadline, active| {
             discover_admitted(binding, root, epoch, deadline, |control| {
-                active.register_control(control)
+                active.register_control(control.into())
             })
         })
         .map_err(CodexRunError::from)

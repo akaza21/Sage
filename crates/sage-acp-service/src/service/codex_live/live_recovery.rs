@@ -2,7 +2,7 @@ use std::{sync::Arc, time::Instant};
 
 use crate::service::{CodexSessionError, live_lanes::Lane};
 use sage_acp_protocol::scheduler::RuntimeOwner;
-use sage_acp_runtime::RuntimeHost;
+use sage_acp_runtime::{HostError, RuntimeHost};
 
 use super::{
     helpers::map_host_error,
@@ -12,10 +12,7 @@ use super::{
 impl Lane<'_> {
     pub(in crate::service) fn has_replacement_park_recovery(&self) -> bool {
         matches!(
-            self.codex_recovery
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .as_ref(),
+            self.recovery_slot().as_ref(),
             Some(PendingCodexRecovery::LiveHost(LiveHostRecovery {
                 phase: LiveHostRecoveryPhase::ReplacementPark,
                 ..
@@ -23,33 +20,24 @@ impl Lane<'_> {
         )
     }
 
-    pub(super) fn take_live_host_recovery(&self, owner: &RuntimeOwner) -> Option<LiveHostRecovery> {
-        let mut retained = self
-            .codex_recovery
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        let Some(PendingCodexRecovery::LiveHost(recovery)) = retained.as_ref() else {
-            return None;
-        };
-        if &recovery.owner != owner
-            || matches!(
-                recovery.phase,
-                LiveHostRecoveryPhase::ReplacementPark
-                    | LiveHostRecoveryPhase::NativeEnd
-                    | LiveHostRecoveryPhase::NativeEndInFlight
-            )
-        {
-            return None;
+    pub(super) fn take_live_host_recovery(
+        &self,
+        wanted: impl FnOnce(&LiveHostRecovery) -> bool,
+    ) -> Option<LiveHostRecovery> {
+        let mut retained = self.recovery_slot();
+        match retained.take() {
+            Some(PendingCodexRecovery::LiveHost(recovery)) if wanted(&recovery) => {
+                *retained = Some(PendingCodexRecovery::LiveHostInFlight {
+                    owner: recovery.owner.clone(),
+                    host: Arc::clone(&recovery.host),
+                });
+                Some(recovery)
+            }
+            other => {
+                *retained = other;
+                None
+            }
         }
-        let recovery = match retained.take() {
-            Some(PendingCodexRecovery::LiveHost(recovery)) => recovery,
-            _ => unreachable!(),
-        };
-        *retained = Some(PendingCodexRecovery::LiveHostInFlight {
-            owner: recovery.owner.clone(),
-            host: Arc::clone(&recovery.host),
-        });
-        Some(recovery)
     }
 
     pub(super) fn replace_live_host_inflight_recovery(
@@ -58,10 +46,7 @@ impl Lane<'_> {
         host: &Arc<RuntimeHost>,
         replacement: Option<PendingCodexRecovery>,
     ) -> bool {
-        let mut retained = self
-            .codex_recovery
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut retained = self.recovery_slot();
         if !matches!(
             retained.as_ref(),
             Some(PendingCodexRecovery::LiveHostInFlight {
@@ -76,10 +61,7 @@ impl Lane<'_> {
     }
 
     pub(super) fn has_runtime_recovery_for(&self, owner: &RuntimeOwner) -> bool {
-        let retained = self
-            .codex_recovery
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let retained = self.recovery_slot();
         matches!(
             retained.as_ref(),
             Some(PendingCodexRecovery::RuntimeZeroToken {
@@ -97,7 +79,7 @@ impl Lane<'_> {
         owner: RuntimeOwner,
         host: Arc<RuntimeHost>,
         phase: LiveHostRecoveryPhase,
-        error: sage_acp_runtime::HostError,
+        error: HostError,
     ) -> CodexSessionError {
         tracing::warn!(
             recovery_checkpoint = "codex_live.send_or_cancel.host_operation",
@@ -124,70 +106,30 @@ impl Lane<'_> {
         host: Arc<RuntimeHost>,
         phase: LiveHostRecoveryPhase,
     ) {
-        let mut retained = self
-            .codex_recovery
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        let recovery = PendingCodexRecovery::LiveHost(LiveHostRecovery {
-            owner: owner.clone(),
-            host: Arc::clone(&host),
-            phase,
-        });
+        let mut retained = self.recovery_slot();
         if retained.is_none() && self.runtime.mark_recovery(&owner).is_ok() {
-            *retained = Some(recovery);
+            *retained = Some(PendingCodexRecovery::live_host(&owner, &host, phase));
         }
     }
 
     pub(super) fn shutdown_retained_live_host_recovery(
         &self,
         deadline: Instant,
-    ) -> Result<Option<bool>, sage_acp_runtime::HostError> {
-        let recovery = {
-            let mut retained = self
-                .codex_recovery
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
-            let Some(recovery) = retained.take() else {
-                return Ok(None);
-            };
-            let PendingCodexRecovery::LiveHost(recovery) = recovery else {
-                *retained = Some(recovery);
-                return Ok(None);
-            };
-            if matches!(
-                recovery.phase,
-                LiveHostRecoveryPhase::NativeEnd | LiveHostRecoveryPhase::NativeEndInFlight
-            ) {
-                *retained = Some(PendingCodexRecovery::LiveHost(recovery));
-                return Err(sage_acp_runtime::HostError::RecoveryRequired);
-            }
-            *retained = Some(PendingCodexRecovery::LiveHostInFlight {
-                owner: recovery.owner.clone(),
-                host: Arc::clone(&recovery.host),
-            });
-            recovery
+    ) -> Result<Option<bool>, HostError> {
+        let Some(recovery) =
+            self.take_live_host_recovery(|recovery| !recovery.phase.ends_natively())
+        else {
+            return Ok(None);
         };
         let owner = recovery.owner.clone();
         let host = Arc::clone(&recovery.host);
-        let replacement = self.shutdown_live_host_recovery(recovery, deadline);
-        let mut retained = self
-            .codex_recovery
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        if !matches!(
-            retained.as_ref(),
-            Some(PendingCodexRecovery::LiveHostInFlight {
-                owner: current_owner,
-                host: current_host,
-            }) if current_owner == &owner && Arc::ptr_eq(current_host, &host)
-        ) {
-            return Err(sage_acp_runtime::HostError::RecoveryRequired);
+        let left = self.shutdown_live_host_recovery(recovery, deadline);
+        let settled = left.is_none();
+        if self.replace_live_host_inflight_recovery(&owner, &host, left) && settled {
+            Ok(Some(true))
+        } else {
+            Err(HostError::RecoveryRequired)
         }
-        *retained = replacement;
-        if retained.is_some() {
-            return Err(sage_acp_runtime::HostError::RecoveryRequired);
-        }
-        Ok(Some(true))
     }
 
     pub(super) fn shutdown_live_host_recovery(
@@ -196,86 +138,58 @@ impl Lane<'_> {
         deadline: Instant,
     ) -> Option<PendingCodexRecovery> {
         let LiveHostRecovery { owner, host, phase } = recovery;
-        match phase {
+        let phase = match phase {
             LiveHostRecoveryPhase::Closed {
                 intent,
                 outcome,
                 authority,
-            } => self
-                .converge_closed_shutdown(&owner, &host, authority, true, deadline)
-                .err()
-                .map(|authority| {
-                    PendingCodexRecovery::LiveHost(LiveHostRecovery {
-                        owner,
-                        host,
-                        phase: LiveHostRecoveryPhase::Closed {
-                            intent,
-                            outcome,
-                            authority,
-                        },
-                    })
-                }),
-            LiveHostRecoveryPhase::NativeEnd => match host.shutdown_recovery_before(deadline) {
-                Ok(Some(token)) => self.shutdown_runtime_after_token(owner, token).err(),
-                Ok(None) | Err(_) => Some(PendingCodexRecovery::LiveHost(LiveHostRecovery {
-                    owner,
-                    host,
-                    phase: LiveHostRecoveryPhase::NativeEnd,
-                })),
-            },
-            LiveHostRecoveryPhase::NativeEndInFlight => {
-                Some(PendingCodexRecovery::LiveHost(LiveHostRecovery {
-                    owner,
-                    host,
-                    phase: LiveHostRecoveryPhase::NativeEndInFlight,
-                }))
+            } => {
+                let authority = self
+                    .converge_closed_shutdown(&owner, &host, authority, true, deadline)
+                    .err()?;
+                LiveHostRecoveryPhase::Closed {
+                    intent,
+                    outcome,
+                    authority,
+                }
             }
-            LiveHostRecoveryPhase::ReplacementPark => {
-                if host.shutdown(deadline).is_ok()
+            LiveHostRecoveryPhase::NativeEndInFlight => phase,
+            phase => {
+                let parked = matches!(phase, LiveHostRecoveryPhase::ReplacementPark);
+                if parked
+                    && host.shutdown(deadline).is_ok()
                     && self.scheduler.active().is_none()
                     && self.runtime.release_recovered(&owner, &host).is_ok()
                 {
-                    None
-                } else {
-                    match host.shutdown_recovery_before(deadline) {
-                        Ok(Some(token)) => self.shutdown_runtime_after_token(owner, token).err(),
-                        Ok(None) | Err(_) => {
-                            Some(PendingCodexRecovery::LiveHost(LiveHostRecovery {
-                                owner,
-                                host,
-                                phase: LiveHostRecoveryPhase::ReplacementPark,
-                            }))
-                        }
+                    return None;
+                }
+                match host.shutdown_recovery_before(deadline) {
+                    Ok(Some(token)) => {
+                        return self.shutdown_runtime_after_token(owner, token).err();
                     }
+                    Ok(None)
+                        if !parked
+                            && !phase.ends_natively()
+                            && self.runtime.recover_after_zero_process(&owner).is_ok() =>
+                    {
+                        return None;
+                    }
+                    Ok(None) | Err(_) => phase,
                 }
             }
-            phase => match host.shutdown_recovery_before(deadline) {
-                Ok(Some(token)) => self.shutdown_runtime_after_token(owner, token).err(),
-                Ok(None) => self
-                    .runtime
-                    .recover_after_zero_process(&owner)
-                    .err()
-                    .map(|_| {
-                        PendingCodexRecovery::LiveHost(LiveHostRecovery { owner, host, phase })
-                    }),
-                Err(_) => Some(PendingCodexRecovery::LiveHost(LiveHostRecovery {
-                    owner,
-                    host,
-                    phase,
-                })),
-            },
-        }
+        };
+        Some(PendingCodexRecovery::live_host(&owner, &host, phase))
     }
 }
 
-pub(super) fn requires_live_recovery(error: &sage_acp_runtime::HostError) -> bool {
+pub(super) fn requires_live_recovery(error: &HostError) -> bool {
     matches!(
         error,
-        sage_acp_runtime::HostError::Unavailable
-            | sage_acp_runtime::HostError::DeliveryUnknown
-            | sage_acp_runtime::HostError::RetryExhausted
-            | sage_acp_runtime::HostError::RecoveryRequired
-            | sage_acp_runtime::HostError::Deadline
-            | sage_acp_runtime::HostError::Closed
+        HostError::Unavailable
+            | HostError::DeliveryUnknown
+            | HostError::RetryExhausted
+            | HostError::RecoveryRequired
+            | HostError::Deadline
+            | HostError::Closed
     )
 }

@@ -1,8 +1,5 @@
 use sage_acp_core::ReleaseVersion;
-use sage_acp_protocol::{
-    contract::{RequiredText, SchemaVersionV1},
-    intent::CapabilitySnapshotV1,
-};
+use sage_acp_protocol::{contract::RequiredText, intent::CapabilitySnapshotV1};
 use sage_domain::harness::HarnessCharacterisation;
 
 use super::manifest::CuratedCapabilityCeiling;
@@ -134,9 +131,6 @@ pub(crate) fn projected_capabilities(
         ),
     };
     let snapshot = CapabilitySnapshotV1 {
-        schema_version: SchemaVersionV1,
-        protocol_version: RequiredText::new("protocolVersion", &identity)
-            .map_err(|_| ProjectionUnavailable::Identity)?,
         new_session: ceiling.new_session,
         prompt: ceiling.prompt,
         cancel: optional.cancel,
@@ -167,13 +161,13 @@ pub(crate) fn projected_capabilities(
         },
         active_turn_steer: optional.active_turn_steer,
         child_transcript_read: optional.child_transcript_read,
-        permission_reject_reason: false,
         model_change_during_turn: optional.model_list,
-        multi_root_extension_schema_id: None,
-        model_count: 0,
         prompt_resources: true,
         prompt_images: true,
-        config_count: 0,
+        ..CapabilitySnapshotV1::new(
+            RequiredText::new("protocolVersion", &identity)
+                .map_err(|_| ProjectionUnavailable::Identity)?,
+        )
     };
     Ok((snapshot, optional.model_list))
 }

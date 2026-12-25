@@ -17,6 +17,14 @@ pub enum ArtifactToolError {
     Unavailable(String),
 }
 
+impl std::fmt::Display for ArtifactToolError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let (Self::InvalidParams(message) | Self::Capacity(message) | Self::Unavailable(message)) =
+            self;
+        f.write_str(message)
+    }
+}
+
 pub trait ArtifactCapability: Send + Sync {
     fn call(&self, tool_name: &str, arguments: Value) -> Result<Value, ArtifactToolError>;
 

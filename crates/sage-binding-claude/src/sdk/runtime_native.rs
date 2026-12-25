@@ -4,7 +4,7 @@ use super::{ClaudeSdkRuntime, InflightOutcome, SdkBridge, sdk_frame};
 use crate::sdk::bridge::UsageReply;
 use sage_acp_core::{AdapterEgress, AdapterRuntimeError, EgressToken, NativeRpcReply};
 use sage_acp_protocol::{
-    contract::{RequiredText, SchemaVersionV1},
+    contract::RequiredText,
     intent::{CapabilitySnapshotV1, GoalCapabilities},
 };
 
@@ -152,20 +152,9 @@ pub(in crate::sdk) fn sdk_capabilities(
     goal: GoalCapabilities,
 ) -> CapabilitySnapshotV1 {
     CapabilitySnapshotV1 {
-        schema_version: SchemaVersionV1,
-        protocol_version: RequiredText::new("protocolVersion", "1")
-            .expect("static protocol version"),
-        new_session: true,
         resume_session: characterised,
-        load_session: false,
-        close_session: false,
-        prompt: true,
-        cancel: true,
         rewind: rewind_capability(version),
         native_session_compact: true,
-        native_session_import: false,
-        native_review: false,
-        native_background_terminals: false,
         background_task_output_read: true,
         goal,
         active_turn_steer: true,
@@ -174,11 +163,11 @@ pub(in crate::sdk) fn sdk_capabilities(
         permission_reject_reason: true,
         model_change_during_turn: true,
         collaboration_event_projection: characterised,
-        multi_root_extension_schema_id: None,
-        model_count: 0,
         prompt_resources: true,
         prompt_images: true,
-        config_count: 0,
+        ..CapabilitySnapshotV1::new(
+            RequiredText::new("protocolVersion", "1").expect("static protocol version"),
+        )
     }
 }
 
