@@ -1,6 +1,6 @@
-use rusqlite::{OptionalExtension, params};
+use rusqlite::params;
 use sage_core::{error::AppResult, time::now_millis};
-use sage_db::{database::Database, error::SqliteResultExt};
+use sage_db::{database::Database, error::SqliteResultExt, query::Query};
 
 use super::{SubthreadState, WaitReason};
 
@@ -39,16 +39,13 @@ pub fn transition_subthread_state(
     let now = now_millis();
     let mut connection = database.write_connection()?;
     let tx = connection.transaction().db()?;
-    let current: Option<(String, i64, String, String)> = tx
-        .query_row(
-            "SELECT lifecycle, settle_generation, parent_chat_id, root_chat_id
+    let current: Option<(String, i64, String, String)> = tx.maybe(
+        "SELECT lifecycle, settle_generation, parent_chat_id, root_chat_id
              FROM delegated_subthreads
              WHERE project_id=?1 AND child_chat_id=?2",
-            params![request.project_id, request.child_chat_id],
-            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
-        )
-        .optional()
-        .db()?;
+        params![request.project_id, request.child_chat_id],
+        |row| row.try_into(),
+    )?;
     let Some((current_lifecycle, current_gen, parent_chat_id, root_chat_id)) = current else {
         return Ok(TransitionOutcome {
             applied: false,
@@ -68,9 +65,8 @@ pub fn transition_subthread_state(
     }
     let gen_inc: i64 = i64::from(request.increment_settle_generation);
     let clear_prompt = request.to_state != SubthreadState::Queued;
-    let rows = tx
-        .execute(
-            "UPDATE delegated_subthreads
+    let rows = tx.run(
+        "UPDATE delegated_subthreads
              SET lifecycle=?3,
                  state_reason=?4,
                  wait_reason=?5,
@@ -79,20 +75,19 @@ pub fn transition_subthread_state(
                  last_progress_at=COALESCE(?8, last_progress_at),
                  updated_at=?9
              WHERE project_id=?1 AND child_chat_id=?2 AND lifecycle=?10",
-            params![
-                request.project_id,
-                request.child_chat_id,
-                request.to_state.as_str(),
-                request.state_reason,
-                request.wait_reason.map(WaitReason::as_str),
-                gen_inc,
-                clear_prompt,
-                request.progress_at_ms,
-                now,
-                current_lifecycle,
-            ],
-        )
-        .db()?;
+        params![
+            request.project_id,
+            request.child_chat_id,
+            request.to_state.as_str(),
+            request.state_reason,
+            request.wait_reason.map(WaitReason::as_str),
+            gen_inc,
+            clear_prompt,
+            request.progress_at_ms,
+            now,
+            current_lifecycle,
+        ],
+    )?;
     tx.commit().db()?;
     Ok(TransitionOutcome {
         applied: rows == 1,
@@ -112,15 +107,12 @@ pub fn flush_last_progress_at(
     child_chat_id: &str,
     progress_at_ms: i64,
 ) -> AppResult<()> {
-    database
-        .write_connection()?
-        .execute(
-            "UPDATE delegated_subthreads
+    database.write_connection()?.run(
+        "UPDATE delegated_subthreads
              SET last_progress_at = MAX(COALESCE(last_progress_at, 0), ?3)
              WHERE project_id=?1 AND child_chat_id=?2",
-            params![project_id, child_chat_id, progress_at_ms],
-        )
-        .db()?;
+        params![project_id, child_chat_id, progress_at_ms],
+    )?;
     Ok(())
 }
 
@@ -142,15 +134,12 @@ pub fn cancel_subthread_cascade(
     let now = now_millis();
     let mut connection = database.write_connection()?;
     let tx = connection.transaction().db()?;
-    let target_state: Option<String> = tx
-        .query_row(
-            "SELECT lifecycle FROM delegated_subthreads
+    let target_state: Option<String> = tx.maybe(
+        "SELECT lifecycle FROM delegated_subthreads
              WHERE project_id=?1 AND parent_chat_id=?2 AND child_chat_id=?3",
-            params![project_id, parent_chat_id, child_chat_id],
-            |row| row.get(0),
-        )
-        .optional()
-        .db()?;
+        params![project_id, parent_chat_id, child_chat_id],
+        |row| row.get(0),
+    )?;
     let Some(lifecycle) = target_state else {
         return Ok(None);
     };
@@ -163,30 +152,22 @@ pub fn cancel_subthread_cascade(
 
     let mut to_cancel = vec![child_chat_id.to_owned()];
     if cascade {
-        let mut stmt = tx
-            .prepare(
-                "SELECT child_chat_id FROM delegated_subthreads
+        let descendants: Vec<String> = tx.rows(
+            "SELECT child_chat_id FROM delegated_subthreads
                  WHERE project_id=?1 AND parent_chat_id=?2
                    AND lifecycle IN ('queued','starting','running','waiting')
                  LIMIT 64",
-            )
-            .db()?;
-        let descendants: Vec<String> = stmt
-            .query_map(params![project_id, child_chat_id], |row| {
-                row.get::<_, String>(0)
-            })
-            .db()?
-            .collect::<Result<Vec<_>, _>>()
-            .db()?;
+            params![project_id, child_chat_id],
+            |row| row.get::<_, String>(0),
+        )?;
         to_cancel.extend(descendants);
     }
 
     let gen_inc: i64 = i64::from(notify_parent);
     let mut cancelled_ids = Vec::with_capacity(to_cancel.len());
     for id in to_cancel {
-        let updated = tx
-            .execute(
-                "UPDATE delegated_subthreads
+        let updated = tx.run(
+            "UPDATE delegated_subthreads
                  SET lifecycle='cancelled',
                      state_reason=?3,
                      wait_reason=NULL,
@@ -195,9 +176,8 @@ pub fn cancel_subthread_cascade(
                      updated_at=?5
                  WHERE project_id=?1 AND child_chat_id=?2
                    AND lifecycle IN ('queued','starting','running','waiting')",
-                params![project_id, id, reason, gen_inc, now],
-            )
-            .db()?;
+            params![project_id, id, reason, gen_inc, now],
+        )?;
         if updated == 1 {
             cancelled_ids.push(id);
         }
@@ -244,8 +224,8 @@ fn settle_descendants(
     unsettled: &str,
 ) -> AppResult<Vec<String>> {
     let connection = database.write_connection()?;
-    let mut statement = connection
-        .prepare(&format!(
+    connection.rows(
+        &format!(
             "UPDATE delegated_subthreads
              SET {settled}, state_reason=?3, wait_reason=NULL, initial_prompt=NULL, updated_at=?4
              WHERE project_id=?1 AND {unsettled} AND child_chat_id IN (
@@ -253,14 +233,8 @@ fn settle_descendants(
                WHERE project_id=?1 AND (parent_chat_id=?2 OR root_chat_id=?2) AND {unsettled}
                LIMIT 64)
              RETURNING child_chat_id"
-        ))
-        .db()?;
-    statement
-        .query_map(
-            params![project_id, parent_chat_id, reason, now_millis()],
-            |row| row.get(0),
-        )
-        .db()?
-        .collect::<Result<_, _>>()
-        .db()
+        ),
+        params![project_id, parent_chat_id, reason, now_millis()],
+        |row| row.get(0),
+    )
 }

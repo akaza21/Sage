@@ -113,7 +113,7 @@ impl CredentialDb {
             .query_row(
                 "SELECT origin, username, password FROM credentials WHERE id = ?1",
                 [id],
-                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+                |row| row.try_into(),
             )
             .optional()?)
     }
@@ -156,7 +156,7 @@ impl CredentialTransaction<'_> {
             .query_row(
                 "SELECT id, password FROM credentials WHERE origin = ?1 AND username = ?2",
                 params![origin, username],
-                |row| Ok((row.get(0)?, row.get(1)?)),
+                |row| row.try_into(),
             )
             .optional()?)
     }
@@ -197,7 +197,8 @@ impl CredentialTransaction<'_> {
         id: &str,
     ) -> CredentialDbResult<bool> {
         Ok(self.0.query_row(
-            "SELECT EXISTS (SELECT 1 FROM credentials WHERE origin = ?1 AND username = ?2 AND id <> ?3)",
+            "SELECT EXISTS (SELECT 1 FROM credentials
+                WHERE origin = ?1 AND username = ?2 AND id <> ?3)",
             params![origin, username, id],
             |row| row.get::<_, bool>(0),
         )?)

@@ -9,6 +9,7 @@ use sage_core::error::{AppError, AppResult};
 
 use crate::columns::has_column;
 use crate::error::SqliteResultExt;
+use crate::query::Query;
 use sage_core::files::reject_path_alias;
 
 use super::types::{validate_artifact_id, validate_path_segment};
@@ -72,18 +73,16 @@ CREATE INDEX IF NOT EXISTS idx_artifact_annotations_unresolved
 ";
 
 pub(super) fn configure_connection(connection: &Connection) -> AppResult<()> {
-    connection
-        .execute_batch(
-            "PRAGMA journal_mode = WAL;
+    connection.script(
+        "PRAGMA journal_mode = WAL;
              PRAGMA synchronous = NORMAL;
              PRAGMA busy_timeout = 5000;
              PRAGMA foreign_keys = ON;
              PRAGMA cache_size = -512;
              PRAGMA wal_autocheckpoint = 256;
              PRAGMA journal_size_limit = 8388608;",
-        )
-        .db()?;
-    connection.execute_batch(SCHEMA_SQL).db()?;
+    )?;
+    connection.script(SCHEMA_SQL)?;
     upgrade_schema_if_needed(connection)?;
     Ok(())
 }
@@ -92,22 +91,18 @@ pub(super) fn configure_connection(connection: &Connection) -> AppResult<()> {
 /// the old `version <= 20` cap, the old 3-kind `CHECK` constraint, or lacks
 /// the optional `language` column.
 fn upgrade_schema_if_needed(connection: &Connection) -> AppResult<()> {
-    let table_sql: String = connection
-        .query_row(
-            "SELECT sql FROM sqlite_master WHERE type='table' AND name='chat_artifacts'",
-            [],
-            |row| row.get(0),
-        )
-        .db()?;
+    let table_sql: String = connection.one(
+        "SELECT sql FROM sqlite_master WHERE type='table' AND name='chat_artifacts'",
+        [],
+        |row| row.get(0),
+    )?;
     let has_language = has_column(connection, "chat_artifacts", "language")?;
     let needs_rebuild = table_sql.contains("version <= 20)")
         || !table_sql.contains("'mermaid'")
         || !table_sql.contains("'widget'");
     if !needs_rebuild {
         if !has_language {
-            connection
-                .execute_batch("ALTER TABLE chat_artifacts ADD COLUMN language TEXT;")
-                .db()?;
+            connection.script("ALTER TABLE chat_artifacts ADD COLUMN language TEXT;")?;
         }
         return Ok(());
     }
@@ -126,9 +121,7 @@ fn upgrade_schema_if_needed(connection: &Connection) -> AppResult<()> {
          DROP TABLE chat_artifacts_old;
          COMMIT;"
     );
-    connection
-        .execute_batch("PRAGMA foreign_keys = OFF;")
-        .db()?;
+    connection.script("PRAGMA foreign_keys = OFF;")?;
     let step = (|| -> rusqlite::Result<()> {
         connection.execute_batch(
             "BEGIN IMMEDIATE;
@@ -145,8 +138,7 @@ fn upgrade_schema_if_needed(connection: &Connection) -> AppResult<()> {
         let _ = connection.execute_batch("ROLLBACK; PRAGMA foreign_keys = ON;");
         return Err(err).db();
     }
-    connection.execute_batch("PRAGMA foreign_keys = ON;").db()?;
-    Ok(())
+    connection.script("PRAGMA foreign_keys = ON;")
 }
 
 pub(super) fn reject_sidecar_aliases(database_path: &Path) -> AppResult<()> {

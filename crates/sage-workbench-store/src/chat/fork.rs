@@ -8,7 +8,7 @@ use sage_core::{
     error::{AppError, AppResult},
     time::now_millis,
 };
-use sage_db::{database::Database, error::SqliteResultExt};
+use sage_db::{database::Database, query::Query};
 use sage_domain::chat::ProjectLayoutRequest;
 
 use crate::{
@@ -106,35 +106,28 @@ fn stage_fork_chat(
         "Fork a Chat from its own active Project",
     )?;
     let titles = {
-        let mut statement = transaction
-            .prepare("SELECT title FROM chats WHERE project_id=?1 ORDER BY ordinal LIMIT 4097")
-            .db()?;
-        statement
-            .query_map([project], |row| row.get::<_, String>(0))
-            .db()?
-            .collect::<Result<Vec<_>, _>>()
-            .db()?
+        transaction.rows(
+            "SELECT title FROM chats WHERE project_id=?1 ORDER BY ordinal LIMIT 4097",
+            [project],
+            |row| row.get::<_, String>(0),
+        )?
     };
-    let parent_title: String = transaction
-        .query_row(
-            "SELECT title FROM chats WHERE project_id=?1 AND id=?2",
-            params![project, source.chat_id.as_str()],
-            |row| row.get(0),
-        )
-        .db()?;
+    let parent_title: String = transaction.one(
+        "SELECT title FROM chats WHERE project_id=?1 AND id=?2",
+        params![project, source.chat_id.as_str()],
+        |row| row.get(0),
+    )?;
     let title = fork_title(&parent_title, titles.iter().map(String::as_str));
     let now = now_millis();
-    transaction
-        .execute(
-            "UPDATE chats SET title=?3,title_source=?4 WHERE project_id=?1 AND id=?2",
-            params![
-                project,
-                chat_id,
-                title,
-                sage_acp_core::ChatTitleSource::Fork.as_str()
-            ],
-        )
-        .db()?;
+    transaction.run(
+        "UPDATE chats SET title=?3,title_source=?4 WHERE project_id=?1 AND id=?2",
+        params![
+            project,
+            chat_id,
+            title,
+            sage_acp_core::ChatTitleSource::Fork.as_str()
+        ],
+    )?;
     place_above_parent(
         transaction,
         project,
@@ -160,13 +153,11 @@ pub(crate) fn insert_layout_chat(
             "project layout has reached its {MAX_RESTORED_TABS}-tab limit"
         )));
     }
-    let active: Option<String> = transaction
-        .query_row(
-            "SELECT active_project_id FROM app_state WHERE singleton=1",
-            [],
-            |row| row.get(0),
-        )
-        .db()?;
+    let active: Option<String> = transaction.one(
+        "SELECT active_project_id FROM app_state WHERE singleton=1",
+        [],
+        |row| row.get(0),
+    )?;
     if active.as_deref() != Some(project) {
         return Err(AppError::InvalidRequest(inactive.into()));
     }
@@ -181,31 +172,23 @@ fn place_above_parent(
     parent: &str,
     title: &str,
 ) -> AppResult<()> {
-    let parent_position: i64 = transaction
-        .query_row(
-            "SELECT position FROM workbench_tabs WHERE project_id=?1 AND id=?2",
-            params![project, parent],
-            |row| row.get(0),
-        )
-        .db()?;
-    transaction
-        .execute(
-            "UPDATE workbench_tabs SET position=-position-1
+    let parent_position: i64 = transaction.one(
+        "SELECT position FROM workbench_tabs WHERE project_id=?1 AND id=?2",
+        params![project, parent],
+        |row| row.get(0),
+    )?;
+    transaction.run(
+        "UPDATE workbench_tabs SET position=-position-1
          WHERE project_id=?1 AND position>=?2 AND id<>?3",
-            params![project, parent_position, child],
-        )
-        .db()?;
-    transaction
-        .execute(
-            "UPDATE workbench_tabs SET position=?3,title=?4 WHERE project_id=?1 AND id=?2",
-            params![project, child, parent_position, title],
-        )
-        .db()?;
-    transaction
-        .execute(
-            "UPDATE workbench_tabs SET position=-position WHERE project_id=?1 AND position<0",
-            [project],
-        )
-        .db()?;
+        params![project, parent_position, child],
+    )?;
+    transaction.run(
+        "UPDATE workbench_tabs SET position=?3,title=?4 WHERE project_id=?1 AND id=?2",
+        params![project, child, parent_position, title],
+    )?;
+    transaction.run(
+        "UPDATE workbench_tabs SET position=-position WHERE project_id=?1 AND position<0",
+        [project],
+    )?;
     Ok(())
 }

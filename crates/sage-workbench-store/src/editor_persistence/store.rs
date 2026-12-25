@@ -1,4 +1,5 @@
 use super::*;
+use sage_db::query::Query;
 
 pub trait EditorBufferStore {
     fn editor_buffer(
@@ -67,19 +68,16 @@ impl EditorBufferStore for Database {
         project_id: &str,
         resource: &ResourceRef,
     ) -> AppResult<Option<PersistedEditorBuffer>> {
-        self.connection()
-            .query_row(
-                "SELECT root_id, relative_path, base_fingerprint, base_byte_len,
+        self.connection().maybe(
+            "SELECT root_id, relative_path, base_fingerprint, base_byte_len,
                         base_modified_at, line_ending, buffer_content,
                         buffer_byte_len, buffer_fingerprint, revision,
                         pending_temp_path
                  FROM editor_buffers
                  WHERE project_id = ?1 AND root_id = ?2 AND relative_path = ?3",
-                params![project_id, resource.root_id, resource.relative_path],
-                editor_buffer_from_row,
-            )
-            .optional()
-            .db()
+            params![project_id, resource.root_id, resource.relative_path],
+            editor_buffer_from_row,
+        )
     }
 
     fn dirty_editor_buffers(
@@ -143,18 +141,16 @@ impl EditorBufferStore for Database {
 
     fn unsaved_editor_files(&self, project_id: &str) -> AppResult<Vec<ResourceRef>> {
         let connection = self.connection();
-        let mut statement = connection
-            .prepare("SELECT root_id, relative_path FROM editor_buffers WHERE project_id = ?1")
-            .db()?;
-        let files = statement
-            .query_map([project_id], |row| {
+        connection.rows(
+            "SELECT root_id, relative_path FROM editor_buffers WHERE project_id = ?1",
+            [project_id],
+            |row| {
                 Ok(ResourceRef {
                     root_id: row.get(0)?,
                     relative_path: row.get(1)?,
                 })
-            })
-            .db()?;
-        files.collect::<Result<_, _>>().db()
+            },
+        )
     }
 
     fn move_unsaved_editor_text(
@@ -163,47 +159,39 @@ impl EditorBufferStore for Database {
         from: &ResourceRef,
         to: &ResourceRef,
     ) -> AppResult<()> {
-        self.write_connection()?
-            .execute(
-                "UPDATE OR IGNORE editor_buffers
+        self.write_connection()?.run(
+            "UPDATE OR IGNORE editor_buffers
                  SET relative_path = ?4 || substr(relative_path, length(?3) + 1),
                      pending_temp_path = ?4 || substr(pending_temp_path, length(?3) + 1)
                  WHERE project_id = ?1 AND root_id = ?2
                    AND substr(relative_path, 1, length(?3) + 1) = ?3 || '/'",
-                params![
-                    project_id,
-                    from.root_id,
-                    from.relative_path,
-                    to.relative_path
-                ],
-            )
-            .db()?;
+            params![
+                project_id,
+                from.root_id,
+                from.relative_path,
+                to.relative_path
+            ],
+        )?;
         Ok(())
     }
 
     fn roots_with_interrupted_saves(&self) -> AppResult<Vec<(String, String)>> {
         let connection = self.connection();
-        let mut statement = connection
-            .prepare(
-                "SELECT DISTINCT project_id, root_id FROM editor_buffers
+        connection.rows(
+            "SELECT DISTINCT project_id, root_id FROM editor_buffers
                  WHERE pending_temp_path IS NOT NULL",
-            )
-            .db()?;
-        let roots = statement
-            .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))
-            .db()?;
-        roots.collect::<Result<_, _>>().db()
+            [],
+            |row| row.try_into(),
+        )
     }
 
     fn drop_unsaved_editor_text_before(&self, cutoff: i64) -> AppResult<()> {
-        self.write_connection()?
-            .execute(
-                "DELETE FROM editor_buffers
+        self.write_connection()?.run(
+            "DELETE FROM editor_buffers
                  WHERE updated_at < ?1 AND pending_temp_path IS NULL
                    AND relative_path NOT LIKE 'untitled://%'",
-                [cutoff],
-            )
-            .db()?;
+            [cutoff],
+        )?;
         Ok(())
     }
 
@@ -270,21 +258,18 @@ impl EditorBufferStore for Database {
         resource: &ResourceRef,
         temp_path: &str,
     ) -> AppResult<()> {
-        let updated = self
-            .write_connection()?
-            .execute(
-                "UPDATE editor_buffers
+        let updated = self.write_connection()?.run(
+            "UPDATE editor_buffers
              SET pending_temp_path = ?4, updated_at = ?5
              WHERE project_id = ?1 AND root_id = ?2 AND relative_path = ?3",
-                params![
-                    project_id,
-                    resource.root_id,
-                    resource.relative_path,
-                    temp_path,
-                    now_millis()
-                ],
-            )
-            .db()?;
+            params![
+                project_id,
+                resource.root_id,
+                resource.relative_path,
+                temp_path,
+                now_millis()
+            ],
+        )?;
         if updated != 1 {
             return Err(AppError::InvalidRequest(
                 "dirty buffer disappeared before save".into(),
@@ -294,19 +279,17 @@ impl EditorBufferStore for Database {
     }
 
     fn clear_editor_pending_temp(&self, project_id: &str, resource: &ResourceRef) -> AppResult<()> {
-        self.write_connection()?
-            .execute(
-                "UPDATE editor_buffers
+        self.write_connection()?.run(
+            "UPDATE editor_buffers
              SET pending_temp_path = NULL, updated_at = ?4
              WHERE project_id = ?1 AND root_id = ?2 AND relative_path = ?3",
-                params![
-                    project_id,
-                    resource.root_id,
-                    resource.relative_path,
-                    now_millis()
-                ],
-            )
-            .db()?;
+            params![
+                project_id,
+                resource.root_id,
+                resource.relative_path,
+                now_millis()
+            ],
+        )?;
         Ok(())
     }
 
@@ -314,7 +297,6 @@ impl EditorBufferStore for Database {
         let mut connection = self.write_connection()?;
         let transaction = connection.transaction().db()?;
         delete_buffer_in(&transaction, project_id, resource, now_millis()).db()?;
-        transaction.commit().db()?;
-        Ok(())
+        transaction.commit().db()
     }
 }

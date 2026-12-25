@@ -22,6 +22,7 @@ pub use crate::database_guards::{ReadConnection, SearchReaderGuard, WriteConnect
 use crate::{
     error::SqliteResultExt,
     physical_storage::{PhysicalStorage, StorageLimits},
+    query::Query,
 };
 
 /// How `Database::open` sets up the connections it hands out.
@@ -173,11 +174,8 @@ impl Database {
         if self.physical_storage.path().is_some() {
             self.chat_search_index.checkpoint_and_close();
             let connection = self.lock_connection();
-            let _: (i64, i64, i64) = connection
-                .query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |row| {
-                    Ok((row.get(0)?, row.get(1)?, row.get(2)?))
-                })
-                .db()?;
+            let _: (i64, i64, i64) =
+                connection.one("PRAGMA wal_checkpoint(TRUNCATE)", [], |row| row.try_into())?;
             // Switching journal_mode to DELETE removes `-wal` and `-shm`
             // immediately while the writer handle is still open. Next launch
             // re-enables WAL in `Database::open`.
@@ -214,9 +212,7 @@ impl Database {
         )
         .db()?;
         self.live_path_anchor.verify_path(path)?;
-        reader
-            .execute_batch("BEGIN; SELECT count(*) FROM sqlite_schema;")
-            .db()?;
+        reader.script("BEGIN; SELECT count(*) FROM sqlite_schema;")?;
         Ok(Some(reader))
     }
 

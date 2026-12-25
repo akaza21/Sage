@@ -1,7 +1,7 @@
-use rusqlite::{Connection, OptionalExtension, Row, params};
+use rusqlite::{Connection, Row, params};
 use sage_acp_core::chat_display_title;
 use sage_core::error::AppResult;
-use sage_db::{database::Database, error::SqliteResultExt};
+use sage_db::{database::Database, error::SqliteResultExt, query::Query};
 
 use super::{
     ChatTurnSnapshot, DelegatedSubthreadSummary, DeliveryState, SubthreadState, WaitReason,
@@ -132,9 +132,7 @@ pub fn get_delegated_subthread(
     let sql = format!("{SUMMARY_SELECT} WHERE d.project_id = ?1 AND d.child_chat_id = ?2 LIMIT 1");
     database
         .connection()
-        .query_row(&sql, params![project_id, child_chat_id], map_summary_row)
-        .optional()
-        .db()
+        .maybe(&sql, params![project_id, child_chat_id], map_summary_row)
 }
 
 pub fn is_delegated_child_or_parent(
@@ -143,22 +141,18 @@ pub fn is_delegated_child_or_parent(
     chat_id: &str,
 ) -> AppResult<(bool, bool)> {
     let connection = database.connection();
-    let is_child: bool = connection
-        .query_row(
-            "SELECT EXISTS(SELECT 1 FROM delegated_subthreads
+    let is_child: bool = connection.one(
+        "SELECT EXISTS(SELECT 1 FROM delegated_subthreads
              WHERE project_id=?1 AND child_chat_id=?2)",
-            params![project_id, chat_id],
-            |row| row.get(0),
-        )
-        .db()?;
-    let is_parent: bool = connection
-        .query_row(
-            "SELECT EXISTS(SELECT 1 FROM delegated_subthreads
+        params![project_id, chat_id],
+        |row| row.get(0),
+    )?;
+    let is_parent: bool = connection.one(
+        "SELECT EXISTS(SELECT 1 FROM delegated_subthreads
              WHERE project_id=?1 AND parent_chat_id=?2)",
-            params![project_id, chat_id],
-            |row| row.get(0),
-        )
-        .db()?;
+        params![project_id, chat_id],
+        |row| row.get(0),
+    )?;
     Ok((is_child, is_parent))
 }
 
@@ -167,17 +161,13 @@ pub fn list_non_settled_subthreads(
     limit: usize,
 ) -> AppResult<Vec<(String, String)>> {
     let connection = database.connection();
-    let mut stmt = connection
-        .prepare(
-            "SELECT project_id, child_chat_id FROM delegated_subthreads
+    connection.rows(
+        "SELECT project_id, child_chat_id FROM delegated_subthreads
              WHERE lifecycle IN ('queued','starting','running','waiting')
              ORDER BY updated_at ASC LIMIT ?1",
-        )
-        .db()?;
-    let rows = stmt
-        .query_map([limit.min(64) as i64], |row| Ok((row.get(0)?, row.get(1)?)))
-        .db()?;
-    rows.collect::<Result<Vec<_>, _>>().db()
+        [limit.min(64) as i64],
+        |row| row.try_into(),
+    )
 }
 
 pub fn active_delegation_counts(
@@ -186,23 +176,19 @@ pub fn active_delegation_counts(
     parent_chat_id: &str,
 ) -> AppResult<(i64, i64)> {
     let connection = database.connection();
-    let for_parent: i64 = connection
-        .query_row(
-            "SELECT COUNT(*) FROM delegated_subthreads
+    let for_parent: i64 = connection.one(
+        "SELECT COUNT(*) FROM delegated_subthreads
              WHERE project_id=?1 AND parent_chat_id=?2
                AND lifecycle IN ('queued','starting','running','waiting')",
-            params![project_id, parent_chat_id],
-            |row| row.get(0),
-        )
-        .db()?;
-    let global: i64 = connection
-        .query_row(
-            "SELECT COUNT(*) FROM delegated_subthreads
+        params![project_id, parent_chat_id],
+        |row| row.get(0),
+    )?;
+    let global: i64 = connection.one(
+        "SELECT COUNT(*) FROM delegated_subthreads
              WHERE lifecycle IN ('queued','starting','running','waiting')",
-            [],
-            |row| row.get(0),
-        )
-        .db()?;
+        [],
+        |row| row.get(0),
+    )?;
     Ok((for_parent, global))
 }
 
@@ -212,57 +198,44 @@ pub fn chat_turn_snapshot(
     chat_id: &str,
 ) -> AppResult<ChatTurnSnapshot> {
     let connection = database.connection();
-    let latest: Option<(String, String, String, i64)> = connection
-        .query_row(
-            "SELECT id, state, session_id, runtime_epoch FROM turns
+    let latest: Option<(String, String, String, i64)> = connection.maybe(
+        "SELECT id, state, session_id, runtime_epoch FROM turns
              WHERE project_id=?1 AND chat_id=?2
              ORDER BY created_at DESC, ordinal DESC LIMIT 1",
-            params![project_id, chat_id],
-            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
-        )
-        .optional()
-        .db()?;
+        params![project_id, chat_id],
+        |row| row.try_into(),
+    )?;
     let latest_terminal_reason = if let Some((turn_id, _, session_id, epoch)) = &latest {
-        connection
-            .query_row(
-                "SELECT kind FROM acp_turn_terminal_reasons
+        connection.maybe(
+            "SELECT kind FROM acp_turn_terminal_reasons
                  WHERE session_id=?1 AND runtime_epoch=?2 AND turn_id=?3",
-                params![session_id, epoch, turn_id],
-                |row| row.get::<_, String>(0),
-            )
-            .optional()
-            .db()?
+            params![session_id, epoch, turn_id],
+            |row| row.get::<_, String>(0),
+        )?
     } else {
         None
     };
-    let has_pending_approval: bool = connection
-        .query_row(
-            "SELECT EXISTS(SELECT 1 FROM server_requests
+    let has_pending_approval: bool = connection.one(
+        "SELECT EXISTS(SELECT 1 FROM server_requests
              WHERE project_id=?1 AND chat_id=?2
                AND state IN ('received','asked','allowPending','declinePending'))",
-            params![project_id, chat_id],
-            |row| row.get(0),
-        )
-        .db()?;
-    let queue_non_empty: bool = connection
-        .query_row(
-            "SELECT EXISTS(SELECT 1 FROM chat_queued_prompts
+        params![project_id, chat_id],
+        |row| row.get(0),
+    )?;
+    let queue_non_empty: bool = connection.one(
+        "SELECT EXISTS(SELECT 1 FROM chat_queued_prompts
              WHERE project_id=?1 AND chat_id=?2 AND prompts_json <> '[]')",
-            params![project_id, chat_id],
-            |row| row.get(0),
-        )
-        .db()?;
-    let session: Option<(String, Option<String>, String)> = connection
-        .query_row(
-            "SELECT s.binding_id, s.model_id, s.capabilities_json
+        params![project_id, chat_id],
+        |row| row.get(0),
+    )?;
+    let session: Option<(String, Option<String>, String)> = connection.maybe(
+        "SELECT s.binding_id, s.model_id, s.capabilities_json
              FROM chat_session_heads h
              JOIN agent_sessions s ON s.id = h.session_id
              WHERE h.project_id=?1 AND h.chat_id=?2",
-            params![project_id, chat_id],
-            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
-        )
-        .optional()
-        .db()?;
+        params![project_id, chat_id],
+        |row| row.try_into(),
+    )?;
     let (session_binding_id, session_model_id, active_turn_steer) = match session {
         Some((binding_id, model_id, caps_json)) => {
             let steer = serde_json::from_str::<serde_json::Value>(&caps_json)

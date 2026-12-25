@@ -1,10 +1,11 @@
-use rusqlite::{OptionalExtension, params};
+use rusqlite::params;
 use sage_core::{
     error::{AppError, AppResult},
     time::now_millis,
 };
 use sage_db::database::Database;
 use sage_db::error::SqliteResultExt;
+use sage_db::query::Query;
 use sage_domain::{
     chat::ProjectLayoutRequest,
     harness::HarnessDefinition,
@@ -153,36 +154,30 @@ impl WorkbenchStore for Database {
             ));
         }
         persist_layout_in(&transaction, request)?;
-        transaction.commit().db()?;
-        Ok(())
+        transaction.commit().db()
     }
 
     fn set_active_tab_id(&self, project_id: &str, tab_id: &str) -> AppResult<()> {
         let mut connection = self.write_connection()?;
         let transaction = connection.transaction().db()?;
-        let exists: bool = transaction
-            .query_row(
-                "SELECT EXISTS(SELECT 1 FROM workbench_tabs WHERE project_id=?1 AND id=?2)",
-                params![project_id, tab_id],
-                |row| row.get(0),
-            )
-            .db()?;
+        let exists: bool = transaction.one(
+            "SELECT EXISTS(SELECT 1 FROM workbench_tabs WHERE project_id=?1 AND id=?2)",
+            params![project_id, tab_id],
+            |row| row.get(0),
+        )?;
         if !exists {
             return Ok(());
         }
         let now = now_millis();
-        transaction
-            .execute(
-                "INSERT INTO project_layouts (project_id, active_tab_id, updated_at)
+        transaction.run(
+            "INSERT INTO project_layouts (project_id, active_tab_id, updated_at)
                  VALUES (?1, ?2, ?3)
                  ON CONFLICT(project_id) DO UPDATE SET
                    active_tab_id = excluded.active_tab_id,
                    updated_at = excluded.updated_at",
-                params![project_id, tab_id, now],
-            )
-            .db()?;
-        transaction.commit().db()?;
-        Ok(())
+            params![project_id, tab_id, now],
+        )?;
+        transaction.commit().db()
     }
 
     fn switch_project(&self, request: &ProjectSwitchRequest) -> AppResult<()> {
@@ -191,8 +186,7 @@ impl WorkbenchStore for Database {
         let mut connection = self.write_connection()?;
         let transaction = connection.transaction().db()?;
         switch_project_in(&transaction, request)?;
-        transaction.commit().db()?;
-        Ok(())
+        transaction.commit().db()
     }
 }
 
@@ -219,35 +213,29 @@ pub(crate) fn switch_project_in(
         }
         persist_layout_in(transaction, layout)?;
     }
-    let target_exists: bool = transaction
-        .query_row(
-            "SELECT EXISTS(SELECT 1 FROM projects WHERE id = ?1)",
-            [&request.target_project_id],
-            |row| row.get(0),
-        )
-        .db()?;
+    let target_exists: bool = transaction.one(
+        "SELECT EXISTS(SELECT 1 FROM projects WHERE id = ?1)",
+        [&request.target_project_id],
+        |row| row.get(0),
+    )?;
     if !target_exists {
         return Err(AppError::InvalidRequest(
             "target project does not exist".into(),
         ));
     }
     let now = now_millis();
-    transaction
-        .execute(
-            "UPDATE app_state
+    transaction.run(
+        "UPDATE app_state
              SET active_project_id = ?1, updated_at = ?2
              WHERE singleton = 1",
-            params![request.target_project_id, now],
-        )
-        .db()?;
-    transaction
-        .execute(
-            "UPDATE projects
+        params![request.target_project_id, now],
+    )?;
+    transaction.run(
+        "UPDATE projects
              SET last_opened_at = ?2, updated_at = ?2
              WHERE id = ?1",
-            params![request.target_project_id, now],
-        )
-        .db()?;
+        params![request.target_project_id, now],
+    )?;
     Ok(())
 }
 
@@ -256,14 +244,11 @@ fn last_used_harness<C: HarnessCatalogRestore>(
     harnesses: &C,
     definitions: &[HarnessDefinition],
 ) -> AppResult<Option<(String, Option<String>)>> {
-    let latest = connection
-        .query_row(
-            "SELECT binding_id, model_id FROM agent_sessions ORDER BY rowid DESC LIMIT 1",
-            [],
-            |row| Ok((row.get::<_, String>(0)?, row.get::<_, Option<String>>(1)?)),
-        )
-        .optional()
-        .db()?;
+    let latest = connection.maybe(
+        "SELECT binding_id, model_id FROM agent_sessions ORDER BY rowid DESC LIMIT 1",
+        [],
+        |row| <(String, Option<String>)>::try_from(row),
+    )?;
     Ok(latest.and_then(|(binding_id, model_id)| {
         let harness_id = harnesses.harness_serving_binding(&binding_id)?;
         definitions

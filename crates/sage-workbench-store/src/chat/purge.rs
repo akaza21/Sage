@@ -1,6 +1,7 @@
-use rusqlite::{Connection, OptionalExtension, Transaction, params};
+use rusqlite::{Connection, Transaction, params};
 use sage_core::error::{AppError, AppResult};
 use sage_db::error::SqliteResultExt;
+use sage_db::query::Query;
 
 use sage_db::database::Database;
 
@@ -17,7 +18,8 @@ pub(crate) const HISTORY_GUARDS: [&str; 9] = [
 ];
 
 const BY_OWNER: &str = "project_id=?1 AND chat_id=?2";
-const BY_SESSION: &str = "session_id IN (SELECT id FROM agent_sessions WHERE project_id=?1 AND chat_id=?2) AND project_id=?1 AND chat_id=?2";
+const BY_SESSION: &str = "session_id IN (SELECT id FROM agent_sessions
+            WHERE project_id=?1 AND chat_id=?2) AND project_id=?1 AND chat_id=?2";
 const BY_CHAT_SESSION: &str =
     "session_id IN (SELECT id FROM agent_sessions WHERE project_id=?1 AND chat_id=?2)";
 
@@ -110,24 +112,20 @@ impl ChatPurgeStore for Database {
                 .db()?;
             let guards = history_guards(&transaction)?;
             for (name, _) in &guards {
-                transaction
-                    .execute_batch(&format!("DROP TRIGGER \"{name}\""))
-                    .db()?;
+                transaction.script(&format!("DROP TRIGGER \"{name}\""))?;
             }
             let (mut images, mut deleted_chats) = (Vec::new(), Vec::new());
             for chat in chats {
                 let descendants = delegated_descendants(&transaction, project, chat)?;
                 ensure_no_active_descendants(&transaction, project, chat)?;
                 for child in &descendants {
-                    transaction
-                        .execute(
-                            "UPDATE delegated_subthreads
+                    transaction.run(
+                        "UPDATE delegated_subthreads
                              SET lifecycle='orphaned', state_reason='parentDeleted',
                                  wait_reason=NULL, offered_wake_id=NULL, initial_prompt=NULL
                              WHERE project_id=?1 AND child_chat_id=?2",
-                            params![project, child],
-                        )
-                        .db()?;
+                        params![project, child],
+                    )?;
                 }
                 deleted_chats.extend(descendants);
                 deleted_chats.push((*chat).to_owned());
@@ -137,7 +135,7 @@ impl ChatPurgeStore for Database {
                 delete_chat_rows(&transaction, project, chat)?;
             }
             for (_, sql) in guards {
-                transaction.execute_batch(&sql).db()?;
+                transaction.script(&sql)?;
             }
 
             transaction.commit().db()?;
@@ -204,12 +202,10 @@ fn delete_rows(
     rows: &[(&str, &str)],
 ) -> AppResult<()> {
     for (table, scope) in rows {
-        transaction
-            .execute(
-                &format!("DELETE FROM {table} WHERE {scope}"),
-                params![project, chat],
-            )
-            .db()?;
+        transaction.run(
+            &format!("DELETE FROM {table} WHERE {scope}"),
+            params![project, chat],
+        )?;
     }
     Ok(())
 }
@@ -219,13 +215,18 @@ fn delete_chat_rows(transaction: &Transaction<'_>, project: &str, chat: &str) ->
     let charge = remaining_session_charge(transaction, project, chat)?;
     delete_rows(transaction, project, chat, &SESSION_AND_CHAT_ROWS)?;
     release_usage(transaction, project, &charge)?;
-    let fallback: Option<String> = transaction.query_row("SELECT id FROM workbench_tabs WHERE project_id=?1 AND kind='chat' AND id NOT IN (SELECT id FROM workbench_tabs WHERE project_id=?1 AND json_extract(metadata_json,'$.ephemeral')=1) ORDER BY position LIMIT 1", [project], |row| row.get(0)).optional().db()?;
-    transaction
-        .execute(
-            "UPDATE project_layouts SET active_tab_id=?3 WHERE project_id=?1 AND active_tab_id=?2",
-            params![project, chat, fallback],
-        )
-        .db()?;
+    let fallback: Option<String> = transaction.maybe(
+        "SELECT id FROM workbench_tabs
+            WHERE project_id=?1 AND kind='chat' AND id NOT IN (SELECT id FROM workbench_tabs
+            WHERE project_id=?1 AND json_extract(metadata_json,'$.ephemeral')=1)
+            ORDER BY position LIMIT 1",
+        [project],
+        |row| row.get(0),
+    )?;
+    transaction.run(
+        "UPDATE project_layouts SET active_tab_id=?3 WHERE project_id=?1 AND active_tab_id=?2",
+        params![project, chat, fallback],
+    )?;
     Ok(())
 }
 
@@ -234,28 +235,26 @@ fn remaining_session_charge(
     project: &str,
     chat: &str,
 ) -> AppResult<SessionCharge> {
-    transaction
-        .query_row(
-            &format!(
-                "SELECT COUNT(*),COALESCE(SUM(turn_count),0),COALESCE(SUM(item_count),0),
+    transaction.one(
+        &format!(
+            "SELECT COUNT(*),COALESCE(SUM(turn_count),0),COALESCE(SUM(item_count),0),
                     COALESCE(SUM(item_bytes),0),COALESCE(SUM(fact_count),0),
                     COALESCE(SUM(fact_bytes),0),COALESCE(SUM(payload_bytes),0)
              FROM acp_session_usage WHERE {BY_SESSION}"
-            ),
-            params![project, chat],
-            |row| {
-                Ok(SessionCharge {
-                    sessions: row.get(0)?,
-                    turns: row.get(1)?,
-                    items: row.get(2)?,
-                    item_bytes: row.get(3)?,
-                    facts: row.get(4)?,
-                    fact_bytes: row.get(5)?,
-                    payload_bytes: row.get(6)?,
-                })
-            },
-        )
-        .db()
+        ),
+        params![project, chat],
+        |row| {
+            Ok(SessionCharge {
+                sessions: row.get(0)?,
+                turns: row.get(1)?,
+                items: row.get(2)?,
+                item_bytes: row.get(3)?,
+                facts: row.get(4)?,
+                fact_bytes: row.get(5)?,
+                payload_bytes: row.get(6)?,
+            })
+        },
+    )
 }
 
 fn release_usage(
@@ -263,40 +262,36 @@ fn release_usage(
     project: &str,
     charge: &SessionCharge,
 ) -> AppResult<()> {
-    let project_rows = transaction
-        .execute(
-            "UPDATE acp_project_usage SET chat_count=chat_count-1,session_count=session_count-?2,
+    let project_rows = transaction.run(
+        "UPDATE acp_project_usage SET chat_count=chat_count-1,session_count=session_count-?2,
            turn_count=turn_count-?3,item_count=item_count-?4,fact_count=fact_count-?5,
            payload_bytes=payload_bytes-?6,revision=revision+1
          WHERE project_id=?1",
-            params![
-                project,
-                charge.sessions,
-                charge.turns,
-                charge.items,
-                charge.facts,
-                charge.payload_bytes
-            ],
-        )
-        .db()?;
-    let store_rows = transaction
-        .execute(
-            "UPDATE acp_store_usage SET chat_count=chat_count-1,session_count=session_count-?1,
+        params![
+            project,
+            charge.sessions,
+            charge.turns,
+            charge.items,
+            charge.facts,
+            charge.payload_bytes
+        ],
+    )?;
+    let store_rows = transaction.run(
+        "UPDATE acp_store_usage SET chat_count=chat_count-1,session_count=session_count-?1,
            turn_count=turn_count-?2,item_count=item_count-?3,item_bytes=item_bytes-?4,
            fact_count=fact_count-?5,fact_bytes=fact_bytes-?6,
            shared_payload_bytes=shared_payload_bytes-?7,revision=revision+1
          WHERE singleton=1",
-            params![
-                charge.sessions,
-                charge.turns,
-                charge.items,
-                charge.item_bytes,
-                charge.facts,
-                charge.fact_bytes,
-                charge.payload_bytes
-            ],
-        )
-        .db()?;
+        params![
+            charge.sessions,
+            charge.turns,
+            charge.items,
+            charge.item_bytes,
+            charge.facts,
+            charge.fact_bytes,
+            charge.payload_bytes
+        ],
+    )?;
     if project_rows != 1 || store_rows != 1 {
         return Err(AppError::InvalidRequest(
             "Chat usage ledger is missing; the Chat was not deleted".into(),
@@ -311,7 +306,7 @@ fn ensure_no_active_descendants(
     chat: &str,
 ) -> AppResult<()> {
     let has_active: bool = transaction
-        .query_row(
+        .one(
             "SELECT EXISTS(
                SELECT 1 FROM delegated_subthreads d
                WHERE d.project_id=?1 AND (d.parent_chat_id=?2 OR d.root_chat_id=?2)
@@ -329,8 +324,7 @@ fn ensure_no_active_descendants(
              )",
             params![project, chat],
             |row| row.get(0),
-        )
-        .db()?;
+        )?;
     if has_active {
         return Err(AppError::InvalidRequest(
             "Cancel active delegated sub-agents before deleting this Chat".into(),
@@ -344,17 +338,13 @@ fn delegated_descendants(
     project: &str,
     chat: &str,
 ) -> AppResult<Vec<String>> {
-    let mut stmt = transaction
-        .prepare(
-            "SELECT child_chat_id FROM delegated_subthreads
+    transaction.rows(
+        "SELECT child_chat_id FROM delegated_subthreads
              WHERE project_id=?1 AND (parent_chat_id=?2 OR root_chat_id=?2)
              ORDER BY depth DESC, created_at DESC",
-        )
-        .db()?;
-    let rows = stmt
-        .query_map(params![project, chat], |row| row.get::<_, String>(0))
-        .db()?;
-    rows.collect::<Result<Vec<_>, _>>().db()
+        params![project, chat],
+        |row| row.get::<_, String>(0),
+    )
 }
 
 fn history_guards(connection: &Connection) -> AppResult<Vec<(&'static str, String)>> {
@@ -362,13 +352,11 @@ fn history_guards(connection: &Connection) -> AppResult<Vec<(&'static str, Strin
         .into_iter()
         .map(|name| {
             connection
-                .query_row(
+                .maybe(
                     "SELECT sql FROM sqlite_schema WHERE type='trigger' AND name=?1",
                     [name],
                     |row| row.get::<_, String>(0),
-                )
-                .optional()
-                .db()?
+                )?
                 .map(|sql| (name, sql))
                 .ok_or_else(|| {
                     AppError::InvalidRequest(format!(
