@@ -41,7 +41,7 @@ pub(super) fn render_artifacts_section(
         link_row("ov-art-all", label.clone(), 25.0, palette)
             .debug_selector(|| "ov-art-all".to_owned())
             .on_click(picks(state, |state, _, cx| {
-                state.open_artifact_in_right_pane(None, cx);
+                state.open_artifact_in_right_pane(Some(PendingArtifactFocus::All), cx);
             }))
             .child(tinted_icon(AssetIcon::LayoutGrid, 12.5, palette.text_muted))
             .child(row_label(label, palette))

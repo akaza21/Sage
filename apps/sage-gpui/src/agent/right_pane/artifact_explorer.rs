@@ -43,7 +43,7 @@ impl ArtifactExplorerState {
         }
     }
 
-    pub(super) fn reset_for_chat_switch(&mut self) {
+    pub(super) fn reset(&mut self) {
         self.open = false;
         self.show_group(None);
         self.pending_clear_search = true;

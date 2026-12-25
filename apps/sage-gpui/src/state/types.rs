@@ -106,6 +106,7 @@ pub enum SurfacePage {
 /// Target artifact to focus when opening the Right Pane Artifacts lens from an inline card or event.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PendingArtifactFocus {
+    All,
     Id(String),
     DiagramSource(String),
 }
