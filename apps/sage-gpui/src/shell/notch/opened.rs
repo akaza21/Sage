@@ -10,7 +10,7 @@ use gpui_component::{IconName, Sizable as _, h_flex, v_flex};
 use super::{Layer, MAX_UP_NEXT, Notch};
 use crate::requests::{ChoiceMark, RequestCard, choice_row};
 use crate::theme::SagePalette;
-use crate::ui::{Status, quiet_button};
+use crate::ui::{Status, quiet_button, words};
 
 impl Notch {
     pub(super) fn render_open(
@@ -105,13 +105,11 @@ impl Notch {
                             ),
                     ),
             )
-            .children(self.reply_error.as_ref().map(|error| {
-                div()
-                    .pl(px(14.0))
-                    .text_size(px(12.0))
-                    .text_color(palette.danger)
-                    .child(error.clone())
-            }))
+            .children(
+                self.reply_error
+                    .as_ref()
+                    .map(|error| words(12.0, palette.danger, error.clone()).pl(px(14.0))),
+            )
     }
 
     pub(super) fn render_up_next(

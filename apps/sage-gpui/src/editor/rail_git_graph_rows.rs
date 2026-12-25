@@ -17,6 +17,7 @@ use crate::file_icons::render_file_icon;
 use crate::state::{Comparison, committed_tab_id, git_status_badge_for_field};
 use crate::theme::SagePalette;
 use crate::ui::Labeled as _;
+use crate::ui::words;
 
 use super::git_rules::current_local_branch;
 use super::rail_git_graph::{CommitGraph, GraphMenu, GraphRow};
@@ -199,12 +200,7 @@ pub(super) fn note_row(note: String, p: SagePalette) -> Div {
 }
 
 pub(super) fn small(text: String, p: SagePalette) -> Div {
-    div()
-        .min_w_0()
-        .truncate()
-        .text_size(px(12.0))
-        .text_color(p.text_muted)
-        .child(text)
+    words(12.0, p.text_muted, text).min_w_0().truncate()
 }
 
 pub(super) fn ref_name(full: &str) -> &str {

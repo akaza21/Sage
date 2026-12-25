@@ -13,7 +13,7 @@ use super::pull_requests::render_pull_requests;
 use super::shown::Shown;
 use super::{FADE_OUT, Peek, PeekEvent};
 use crate::theme::SagePalette;
-use crate::ui::{SETTLE, icon_button, quiet_button};
+use crate::ui::{SETTLE, icon_button, quiet_button, words};
 
 const WIDTH: f32 = 470.0;
 const FULL_WIDTH_BELOW: f32 = 860.0;
@@ -158,13 +158,11 @@ impl Peek {
                         .on_click(cx.listener(|this, _, window, cx| this.send_reply(window, cx))),
                     ),
             )
-            .children(self.reply_error.as_ref().map(|error| {
-                div()
-                    .pl(px(14.0))
-                    .text_size(px(12.0))
-                    .text_color(palette.danger)
-                    .child(error.clone())
-            }))
+            .children(
+                self.reply_error
+                    .as_ref()
+                    .map(|error| words(12.0, palette.danger, error.clone()).pl(px(14.0))),
+            )
     }
 }
 

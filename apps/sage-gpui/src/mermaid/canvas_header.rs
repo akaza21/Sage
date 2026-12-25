@@ -18,7 +18,7 @@ use super::normalize::HOVER_GUTTER_H;
 use crate::popover::{BoundsCell, PopoverDismissRegistry, bounds_tracker};
 use crate::state::{LightboxImageItem, WorkbenchState};
 use crate::theme::SagePalette;
-use crate::ui::ghost_icon_button;
+use crate::ui::{ghost_icon_button, words};
 
 const INLINE_CANVAS_H: f32 = 380.0;
 const ARTIFACT_CANVAS_H: f32 = 480.0;
@@ -367,15 +367,12 @@ pub(super) fn format_pill(
     label: &'static str,
     p: SagePalette,
 ) -> gpui::Stateful<gpui::Div> {
-    div()
+    words(10.0, p.text_secondary, label)
         .id(id.into())
         .px(px(5.0))
         .py(px(1.0))
         .rounded(px(4.0))
         .bg(p.row_selected)
-        .text_size(px(10.0))
-        .text_color(p.text_secondary)
         .cursor_pointer()
         .hover(move |h| h.bg(p.row_pressed).text_color(p.text_primary))
-        .child(label)
 }

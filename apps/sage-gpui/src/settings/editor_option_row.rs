@@ -13,7 +13,7 @@ use super::editor_options::{EditorOptions, Layer, OpenMenu, option_box};
 use crate::popover::{BoundsCell, anchor_from_button_bounds, bounds_tracker};
 use crate::theme::SagePalette;
 use crate::ui::{
-    ContextMenuItem, KeyboardStop as _, check_mark, copy_and_toast, ghost_icon_button,
+    ContextMenuItem, KeyboardStop as _, check_mark, copy_and_toast, ghost_icon_button, words,
 };
 
 const CONTROL_WIDTH_PX: f32 = 200.0;
@@ -104,18 +104,13 @@ impl EditorOptions {
                     .child(format!("{group}:\u{a0}")),
             )
             .child(div().font_semibold().child(option.title))
-            .children(signs.into_iter().flatten().map(|sign| {
-                div()
-                    .text_size(px(11.0))
-                    .italic()
-                    .text_color(palette.text_muted)
-                    .child(sign)
-            }));
-        let detail = div()
-            .text_size(px(12.5))
-            .line_height(px(18.0))
-            .text_color(palette.text_secondary)
-            .child(option.detail);
+            .children(
+                signs
+                    .into_iter()
+                    .flatten()
+                    .map(|sign| words(11.0, palette.text_muted, sign).italic()),
+            );
+        let detail = words(12.5, palette.text_secondary, option.detail).line_height(px(18.0));
         let row = v_flex()
             .group(hover_group.clone())
             .debug_selector(move || format!("option-{key}-{is_modified}"))

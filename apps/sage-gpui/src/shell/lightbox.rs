@@ -22,7 +22,7 @@ use crate::mermaid::zoom_stage::{ZoomStageState, render_stage_zoom_controls};
 use crate::popover::{PopoverDismissRegistry, bounds_tracker};
 use crate::state::{ImageLightboxState, LightboxImageItem, WorkbenchState};
 use crate::theme::SagePalette;
-use crate::ui::{ghost_icon_button, picks};
+use crate::ui::{ghost_icon_button, picks, words};
 
 struct LightboxView {
     lb: ImageLightboxState,
@@ -332,13 +332,10 @@ fn render_header(ctx: LightboxHeaderCtx<'_>, cx: &App) -> AnyElement {
             ),
         );
 
-    let title = div()
+    let title = words(13.0, p.text_primary, current.label.clone())
         .max_w(px(220.0))
         .truncate()
-        .text_size(px(13.0))
-        .font_weight(FontWeight::SEMIBOLD)
-        .text_color(p.text_primary)
-        .child(current.label.clone());
+        .font_weight(FontWeight::SEMIBOLD);
     let icon = Icon::new(AssetIcon::Images)
         .size(px(15.0))
         .flex_shrink_0()

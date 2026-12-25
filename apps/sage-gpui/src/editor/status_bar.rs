@@ -15,7 +15,7 @@ use crate::shell::{
 };
 use crate::state::{ActiveOverlay, EditorRailTab, FileOption, WorkbenchState};
 use crate::theme::{SagePalette, harness_mark};
-use crate::ui::{Labeled as _, first_click, key_caps};
+use crate::ui::{Labeled as _, first_click, key_caps, words};
 
 use super::EditorView;
 use super::file_options::indent_label;
@@ -294,13 +294,10 @@ pub(super) fn render_empty_state(
         );
 
     if !changed_files.is_empty() {
-        let mut list = v_flex().w_full().gap_1().child(
-            div()
-                .px_2()
-                .text_size(px(11.0))
-                .text_color(palette.text_dim)
-                .child("Modified files"),
-        );
+        let mut list = v_flex()
+            .w_full()
+            .gap_1()
+            .child(words(11.0, palette.text_dim, "Modified files").px_2());
         for (idx, (res, path)) in changed_files.into_iter().enumerate() {
             let st = state.clone();
             list = list.child(
@@ -318,13 +315,10 @@ pub(super) fn render_empty_state(
                     })
                     .child(crate::file_icons::render_file_icon(&path, 14.0, &palette))
                     .child(
-                        div()
+                        words(13.0, palette.text_secondary, path)
                             .flex_1()
                             .min_w_0()
-                            .truncate()
-                            .text_size(px(13.0))
-                            .text_color(palette.text_secondary)
-                            .child(path),
+                            .truncate(),
                     ),
             );
         }

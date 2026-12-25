@@ -17,7 +17,7 @@ use super::rows::{count_badge, muted_text, note_row, row_title, rows_card, secti
 use super::ui::{card_row, icon_action_button};
 use crate::browser::{ClearBrowsingDataRequest, clear_browsing_data, render_site_favicon};
 use crate::theme::SagePalette;
-use crate::ui::{KeyboardStop as _, toast};
+use crate::ui::{KeyboardStop as _, toast, words};
 
 const HISTORY_PAGE_LIMIT: u32 = 50;
 
@@ -100,15 +100,12 @@ fn render_visit_row(
     let first_id = group.ids[0];
     let (visit_ids, opened_url) = (group.ids.clone(), group.url.clone());
     let count = (group.ids.len() > 1).then(|| {
-        div()
+        words(10.5, palette.text_muted, format!("×{}", group.ids.len()))
             .flex_shrink_0()
             .px(px(5.0))
             .py(px(1.0))
             .rounded(px(4.0))
             .bg(palette.row_selected)
-            .text_size(px(10.5))
-            .text_color(palette.text_muted)
-            .child(format!("×{}", group.ids.len()))
     });
     let title = row_title(group.title.clone(), palette)
         .min_w_0()

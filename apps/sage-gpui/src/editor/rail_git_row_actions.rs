@@ -1,6 +1,6 @@
 //! What can be done with a changed file or folder, and the question before a discard.
 
-use gpui::{AnyElement, Context, Div, SharedString, Stateful, div, prelude::*, px};
+use gpui::{AnyElement, Context, Div, SharedString, Stateful, prelude::*, px};
 use gpui_component::button::{Button, ButtonVariants as _};
 use gpui_component::{Disableable as _, IconName, Sizable as _, v_flex};
 use sage_domain::file_operations::GitFileMutationAction;
@@ -10,7 +10,7 @@ use sage_workspace::resource_trash::TRASH_NAME;
 
 use crate::popover::bounds_tracker;
 use crate::shell::DismissOverlay;
-use crate::ui::{confirm_buttons, first_click, panel_icon_button};
+use crate::ui::{confirm_buttons, first_click, panel_icon_button, words};
 
 use super::git_rules::{Resolution, conflict_sides, is_safe_discard, is_untracked};
 use super::rail::EditorRail;
@@ -203,13 +203,7 @@ impl ChangeRows<'_> {
             .rounded(px(4.0))
             .bg(p.danger_surface)
             .child(row)
-            .child(
-                div()
-                    .px(px(8.0))
-                    .text_size(px(12.0))
-                    .text_color(p.text_primary)
-                    .child(question),
-            )
+            .child(words(12.0, p.text_primary, question).px(px(8.0)))
             .child(buttons)
             .child(bounds_tracker(self.git.list.selected_bounds.clone()))
             .into_any_element()

@@ -20,7 +20,7 @@ use crate::mermaid::{
 use crate::popover::{BoundsCell, closing};
 use crate::state::{LightboxImageItem, WorkbenchState};
 use crate::theme::SagePalette;
-use crate::ui::picks;
+use crate::ui::{picks, words};
 
 pub(super) struct LightboxKeyTrack {
     pub active_key: (usize, String),
@@ -94,12 +94,7 @@ pub(super) fn render_lightbox_stage(ctx: LightboxStageCtx<'_>, cx: &gpui::App) -
                     .size(px(28.0))
                     .text_color(p.text_muted),
             )
-            .child(
-                div()
-                    .text_size(px(13.0))
-                    .text_color(p.text_muted)
-                    .child(ctx.current.label.clone()),
-            )
+            .child(words(13.0, p.text_muted, ctx.current.label.clone()))
             .into_any_element()
     };
     let stage = render_zoom_stage(

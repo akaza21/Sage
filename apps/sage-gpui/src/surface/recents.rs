@@ -21,7 +21,7 @@ use super::threads::table::{TableThread, thread_title};
 use crate::loading::{DelayedLoadTracker, render_delayed_loading_box};
 use crate::state::{SurfacePage, ThreadRow, WorkbenchState};
 use crate::theme::{SagePalette, harness_mark};
-use crate::ui::{section_heading, status_mark};
+use crate::ui::{section_heading, status_mark, words};
 
 const ROW_PX: f32 = 67.0;
 const HEADING_PX: f32 = 56.0;
@@ -259,13 +259,7 @@ impl RecentsPage {
                     detail,
                     &palette,
                 ))
-                .children(age.map(|age| {
-                    div()
-                        .flex_shrink_0()
-                        .text_size(px(12.0))
-                        .text_color(palette.text_muted)
-                        .child(age)
-                }))
+                .children(age.map(|age| words(12.0, palette.text_muted, age).flex_shrink_0()))
                 .child(
                     self.row_button(id, "pin", AssetIcon::Pin, pin_label, cx, move |this, cx| {
                         toggle_pin(&this.state, &pin, cx);

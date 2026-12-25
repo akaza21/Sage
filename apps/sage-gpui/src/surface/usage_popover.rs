@@ -18,6 +18,7 @@ use crate::agent::brand_color;
 use crate::state::{SettingsSection, WorkbenchState};
 use crate::theme::{SagePalette, harness_mark_tinted};
 use crate::ui::KeyboardStop as _;
+use crate::ui::words;
 
 pub(super) type CloseCard = Rc<dyn Fn(&mut App)>;
 
@@ -246,22 +247,16 @@ pub(super) fn render_provider_usage_popover(
                     &palette,
                 ))
                 .child(
-                    div()
-                        .text_size(px(12.5))
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(palette.text_primary)
-                        .child(view.display_name),
+                    words(12.5, palette.text_primary, view.display_name)
+                        .font_weight(FontWeight::SEMIBOLD),
                 )
                 .when_some(view.plan.as_ref(), |row, plan| {
                     row.child(
-                        div()
+                        words(10.0, palette.text_muted, plan.clone())
                             .px(px(6.0))
                             .py(px(1.0))
                             .rounded_full()
-                            .bg(palette.fill_soft)
-                            .text_size(px(10.0))
-                            .text_color(palette.text_muted)
-                            .child(plan.clone()),
+                            .bg(palette.fill_soft),
                     )
                 })
                 .child(div().flex_1())
@@ -319,11 +314,7 @@ pub(super) fn render_provider_usage_popover(
     if view.rows.is_empty() {
         card = card
             .child(
-                div()
-                    .text_size(px(11.5))
-                    .text_color(palette.text_muted)
-                    .whitespace_normal()
-                    .child(view.unavailable_hint.clone()),
+                words(11.5, palette.text_muted, view.unavailable_hint.clone()).whitespace_normal(),
             )
             .child(
                 h_flex()
@@ -335,7 +326,7 @@ pub(super) fn render_provider_usage_popover(
                         let st = signin_st.clone();
                         let close = signin_close.clone();
                         row.child(
-                            div()
+                            words(11.0, palette.text_inverse, "Sign in")
                                 .id(SharedString::from(format!(
                                     "usage-sign-{}",
                                     view.binding_id
@@ -353,8 +344,6 @@ pub(super) fn render_provider_usage_popover(
                                 .bg(palette.accent)
                                 .cursor_pointer()
                                 .hover(move |s| s.bg(palette.accent_hover))
-                                .text_size(px(11.0))
-                                .text_color(palette.text_inverse)
                                 .on_click(move |_, _, cx| {
                                     if let Some(close) = &close {
                                         close(cx);
@@ -362,12 +351,11 @@ pub(super) fn render_provider_usage_popover(
                                     st.update(cx, |s, cx| {
                                         s.start_harness_sign_in_async(hid.clone(), cx);
                                     });
-                                })
-                                .child("Sign in"),
+                                }),
                         )
                     })
                     .child(
-                        div()
+                        words(11.0, palette.text_secondary, "Settings")
                             .id(SharedString::from(format!("usage-cfg-{}", view.binding_id)))
                             .button_stop("Settings", &palette)
                             .px(px(8.0))
@@ -376,8 +364,6 @@ pub(super) fn render_provider_usage_popover(
                             .bg(palette.fill_soft)
                             .cursor_pointer()
                             .hover(move |s| s.bg(palette.fill_active))
-                            .text_size(px(11.0))
-                            .text_color(palette.text_secondary)
                             .on_click(move |_, _, cx| {
                                 if let Some(close) = &settings_close {
                                     close(cx);
@@ -385,8 +371,7 @@ pub(super) fn render_provider_usage_popover(
                                 settings_st.update(cx, |s, cx| {
                                     s.open_settings_section(SettingsSection::Harnesses, cx);
                                 });
-                            })
-                            .child("Settings"),
+                            }),
                     ),
             );
     } else {

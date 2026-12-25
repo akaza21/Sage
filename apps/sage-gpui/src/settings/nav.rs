@@ -11,6 +11,7 @@ use gpui_kit_assets::IconName as AssetIcon;
 use super::ui::search_box;
 pub(super) use crate::state::SettingsSection;
 use crate::ui::KeyboardStop as _;
+use crate::ui::words;
 
 const GROUPS: [(&str, &[SettingsSection]); 3] = [
     (
@@ -136,13 +137,10 @@ pub(super) fn render_settings_nav_rail(
                 .when(gidx > 0, |el| el.pt(px(14.0)))
                 .gap(px(2.0))
                 .child(
-                    div()
+                    words(11.5, palette.text_muted, name)
                         .px(px(8.0))
                         .pb(px(4.0))
-                        .text_size(px(11.5))
-                        .font_medium()
-                        .text_color(palette.text_muted)
-                        .child(name),
+                        .font_medium(),
                 )
                 .children(items.into_iter().map(|section| {
                     let selected = display_section == Some(section);

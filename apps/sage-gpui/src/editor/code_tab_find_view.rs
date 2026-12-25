@@ -9,7 +9,7 @@ use gpui_kit_assets::IconName;
 use crate::editor::ReplaceAllInFile;
 use crate::shell::with_keys;
 use crate::theme::SagePalette;
-use crate::ui::{fold_icon, ghost_icon_button};
+use crate::ui::{fold_icon, ghost_icon_button, words};
 
 use super::code_tab_find::{FindWidget, MAX_FIND_MATCHES};
 
@@ -123,17 +123,18 @@ impl FindWidget {
                     .flex_shrink_0()
                     .gap(px(3.0))
                     .child(
-                        div()
-                            .flex_1()
-                            .pl(px(3.0))
-                            .text_size(px(12.0))
-                            .whitespace_nowrap()
-                            .text_color(if failed {
+                        words(
+                            12.0,
+                            if failed {
                                 palette.danger
                             } else {
                                 palette.text_secondary
-                            })
-                            .child(self.count_label()),
+                            },
+                            self.count_label(),
+                        )
+                        .flex_1()
+                        .pl(px(3.0))
+                        .whitespace_nowrap(),
                     )
                     .child(
                         find_button(
@@ -245,12 +246,11 @@ impl Render for FindWidget {
                     .when(self.replace_open, |rows| {
                         rows.child(self.render_replace_row(palette, window, cx))
                     })
-                    .children(self.error.clone().map(|error| {
-                        div()
-                            .text_size(px(12.0))
-                            .text_color(palette.danger)
-                            .child(error)
-                    })),
+                    .children(
+                        self.error
+                            .clone()
+                            .map(|error| words(12.0, palette.danger, error)),
+                    ),
             )
     }
 }

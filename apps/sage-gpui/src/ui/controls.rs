@@ -213,18 +213,15 @@ pub fn action_button(
 }
 
 /// Compact rounded status chip.
-pub fn status_badge(label: impl Into<SharedString>, bg: Hsla, fg: Hsla) -> Div {
-    div()
+pub fn status_badge(label: impl IntoElement, bg: Hsla, fg: Hsla) -> Div {
+    words(11.0, fg, label)
         .px(px(7.0))
         .py(px(2.0))
         .rounded_full()
         .bg(bg)
-        .text_size(px(11.0))
         .font_medium()
-        .text_color(fg)
         .whitespace_nowrap()
         .flex_shrink_0()
-        .child(label.into())
 }
 
 /// Unstyled `26px` inline pill row (icon + text) for row-level actions and states.
@@ -249,11 +246,11 @@ pub fn change_counts<N: std::fmt::Display>(added: N, removed: N, palette: &SageP
         .child(count(format!("−{removed}"), palette.danger))
 }
 
-pub fn words(size: f32, color: impl Into<Hsla>, text: impl Into<SharedString>) -> Div {
+pub fn words(size: f32, color: impl Into<Hsla>, text: impl IntoElement) -> Div {
     div()
         .text_size(px(size))
         .text_color(color.into())
-        .child(text.into())
+        .child(text)
 }
 
 /// `1px` full-width hairline.
@@ -268,20 +265,11 @@ pub fn section_header(title: &'static str, subtitle: &'static str, palette: Sage
         .gap(px(5.0))
         .pb(px(4.0))
         .child(
-            div()
-                .text_size(px(22.0))
+            words(22.0, palette.text_primary, title)
                 .line_height(px(28.0))
-                .font_semibold()
-                .text_color(palette.text_primary)
-                .child(title),
+                .font_semibold(),
         )
-        .child(
-            div()
-                .text_size(px(13.0))
-                .line_height(px(19.0))
-                .text_color(palette.text_muted)
-                .child(subtitle),
-        )
+        .child(words(13.0, palette.text_muted, subtitle).line_height(px(19.0)))
 }
 
 /// Leaves out the second click of a double click, which may land on a button that moved there.

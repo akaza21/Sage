@@ -18,7 +18,7 @@ use crate::theme::SagePalette;
 use super::EditorView;
 use super::sides::side_name;
 use crate::file_actions::{FileMenu, MenuTarget};
-use crate::ui::ghost_icon_button;
+use crate::ui::{ghost_icon_button, words};
 
 const MIN_TABS_WIDTH: f32 = 130.0;
 const SCROLLBAR_HEIGHT: f32 = 5.0;
@@ -274,12 +274,9 @@ impl EditorView {
             })
             .child(icon)
             .child(
-                div()
+                words(13.0, title_color.unwrap_or(color), title)
                     .min_w_0()
-                    .text_size(px(13.0))
-                    .text_color(title_color.unwrap_or(color))
-                    .truncate()
-                    .child(title),
+                    .truncate(),
             )
             .child(
                 h_flex()

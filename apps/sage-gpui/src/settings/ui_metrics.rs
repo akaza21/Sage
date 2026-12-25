@@ -1,9 +1,12 @@
 //! Metric tiles, utilization bars, and byte formatting helpers for `SettingsView`.
 
-use gpui::{Div, Hsla, ParentElement, Pixels, SharedString, Styled, div, px, relative};
+use gpui::{
+    Div, Hsla, IntoElement, ParentElement, Pixels, SharedString, Styled, div, px, relative,
+};
 use gpui_component::{StyledExt as _, h_flex, v_flex};
 
 use crate::theme::{SagePalette, density_px};
+use crate::ui::words;
 
 /// Subtle elevated charcoal surface for Linear multi-row cards on dark canvases,
 /// and clean tinted paper surface on light canvases.
@@ -71,21 +74,14 @@ pub(super) fn format_mb(bytes: u64) -> String {
     format!("{:.1} MB", bytes as f64 / (1024.0 * 1024.0))
 }
 
-pub(crate) fn row_title(text: impl Into<SharedString>, palette: SagePalette) -> Div {
-    div()
-        .text_size(px(13.0))
-        .font_medium()
-        .text_color(palette.text_primary)
-        .child(text.into())
+pub(crate) fn row_title(text: impl IntoElement, palette: SagePalette) -> Div {
+    words(13.0, palette.text_primary, text).font_medium()
 }
 
 pub(crate) fn muted_text(
     size: impl Into<Pixels>,
-    text: impl Into<SharedString>,
+    text: impl IntoElement,
     palette: SagePalette,
 ) -> Div {
-    div()
-        .text_size(size.into())
-        .text_color(palette.text_muted)
-        .child(text.into())
+    words(f32::from(size.into()), palette.text_muted, text)
 }

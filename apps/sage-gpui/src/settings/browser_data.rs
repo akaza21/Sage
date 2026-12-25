@@ -17,6 +17,7 @@ use super::ui::{action_button, card_row, card_section, divider, linear_card, set
 use crate::browser::ClearTimeRange;
 use crate::theme::SagePalette;
 use crate::ui::KeyboardStop as _;
+use crate::ui::words;
 
 pub(super) struct BrowserDataState {
     pub clear_modal_open: bool,
@@ -128,11 +129,7 @@ pub(super) fn render_browser_privacy_section(
                 v_flex()
                     .gap(px(6.0))
                     .child(
-                        div()
-                            .text_size(px(12.0))
-                            .font_medium()
-                            .text_color(palette.text_secondary)
-                            .child("Time range"),
+                        words(12.0, palette.text_secondary, "Time range").font_medium(),
                     )
                     .child(ranges),
             )

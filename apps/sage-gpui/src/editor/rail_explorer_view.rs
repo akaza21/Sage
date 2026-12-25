@@ -31,7 +31,7 @@ use super::rail_rows::{
 use crate::file_actions::{
     FileMenu, MenuTarget, copy_full_path, hand_to_system, reveal_path_in_folder,
 };
-use crate::ui::panel_icon_button;
+use crate::ui::{panel_icon_button, words};
 
 pub(super) enum ExplorerRow {
     Folder(String),
@@ -49,14 +49,11 @@ impl ExplorerRow {
 }
 
 fn line_of_text(text: String, palette: SagePalette) -> Div {
-    div()
+    words(10.5, palette.text_muted, text)
         .h(px(ROW_HEIGHT))
         .line_height(px(ROW_HEIGHT))
         .px_2p5()
-        .text_size(px(10.5))
-        .text_color(palette.text_muted)
         .truncate()
-        .child(text)
 }
 
 impl EditorRail {

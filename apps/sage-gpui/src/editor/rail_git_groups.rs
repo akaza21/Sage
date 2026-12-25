@@ -11,6 +11,7 @@ use sage_domain::resource::ResourceRef;
 use sage_workbench_store::EditorValue;
 
 use crate::theme::SagePalette;
+use crate::ui::words;
 
 use super::code_tab_find_view::field;
 use super::git_rules::{
@@ -173,13 +174,10 @@ impl GitRailState {
                 .pr(px(4.0))
                 .justify_between()
                 .child(
-                    div()
+                    words(12.0, p.text_secondary, name.to_owned())
                         .min_w_0()
                         .truncate()
-                        .text_size(px(12.0))
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(p.text_secondary)
-                        .child(name.to_owned()),
+                        .font_weight(FontWeight::SEMIBOLD),
                 )
                 .when(is_repository, |heading| {
                     heading.child(render_more_button(self, root, p, window, cx))
@@ -260,10 +258,7 @@ pub(super) fn say_when_work_takes_long(cx: &mut Context<EditorRail>) -> Task<()>
 }
 
 fn note(text: impl Into<SharedString>, p: SagePalette) -> Div {
-    div()
+    words(12.0, p.text_muted, text.into())
         .px(px(12.0))
         .py(px(4.0))
-        .text_size(px(12.0))
-        .text_color(p.text_muted)
-        .child(text.into())
 }

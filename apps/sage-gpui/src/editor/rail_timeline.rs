@@ -20,6 +20,7 @@ use crate::loading::render_list_skeleton;
 use crate::shell::display_chat_title;
 use crate::state::WorkbenchState;
 use crate::theme::SagePalette;
+use crate::ui::words;
 
 const MAX_COMMITS: usize = 50;
 const MAX_EDITS: usize = 10;
@@ -153,13 +154,7 @@ impl Timeline {
                 "You".into(),
             ),
         };
-        let dim = |text: SharedString| {
-            div()
-                .flex_shrink_0()
-                .text_size(px(12.0))
-                .text_color(palette.text_muted)
-                .child(text)
-        };
+        let dim = |text: SharedString| words(12.0, palette.text_muted, text).flex_shrink_0();
         let (shown, tip) = (title.clone(), title.clone());
         h_flex()
             .id(id)
@@ -174,12 +169,9 @@ impl Timeline {
             .tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
             .child(row_icon(icon, palette))
             .child(
-                div()
+                words(13.0, palette.text_primary, title)
                     .min_w_0()
-                    .truncate()
-                    .text_size(px(13.0))
-                    .text_color(palette.text_primary)
-                    .child(title),
+                    .truncate(),
             )
             .child(dim(by).max_w(px(96.0)).truncate())
             .child(div().flex_1())
@@ -221,14 +213,11 @@ impl Render for Timeline {
                 pane_header("rail-pane-timeline", "Timeline", open, palette)
                     .mx_0()
                     .children(name.map(|name| {
-                        div()
+                        words(12.0, palette.text_muted, name)
                             .flex_1()
                             .min_w_0()
                             .truncate()
                             .pl(px(4.0))
-                            .text_size(px(12.0))
-                            .text_color(palette.text_muted)
-                            .child(name)
                     }))
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.set_open(!this.open, cx);
