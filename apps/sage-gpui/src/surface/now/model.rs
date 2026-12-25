@@ -118,7 +118,7 @@ pub(super) struct NowModel {
 impl NowModel {
     pub(super) fn build(s: &WorkbenchState, read_marks: Option<&HashMap<String, i64>>) -> Self {
         let mut model = Self {
-            ready: s.bootstrap_loaded && read_marks.is_some(),
+            ready: s.bootstrap_loaded && s.open_requests.loaded && read_marks.is_some(),
             has_threads: s.has_threads(),
             error: s.bootstrap_error.clone(),
             scope: match s.projects.as_slice() {

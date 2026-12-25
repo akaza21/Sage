@@ -1526,6 +1526,20 @@ fn only_a_number_on_its_own_answers_on_now(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn a_new_request_leaves_the_keyboard_in_the_message_box_of_now(cx: &mut TestAppContext) {
+    let mut bench = open_named(cx, SurfacePage::Now);
+    bench.ask(0, PERMISSION);
+    bench.play(SETTLED);
+    bench.press("1");
+    bench.play(SETTLED);
+    assert_eq!(bench.held(), 0);
+    bench.state.read_with(bench.vcx, |s, _| {
+        let draft = s.composer_drafts.get(NEW_THREAD_KEY);
+        assert_eq!(draft.map(String::as_str), Some("1"));
+    });
+}
+
+#[gpui::test]
 fn only_a_number_on_its_own_answers_in_the_notch_and_peek(cx: &mut TestAppContext) {
     for open in [label("cmd-i", "ctrl-i"), "home space"] {
         let mut bench = open_notch(cx, SurfacePage::Threads);

@@ -30,7 +30,6 @@ impl NowPage {
     pub(super) fn take_focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.sig.as_ref().is_some_and(|sig| !sig.covered) {
             let nothing_waits = self.model.ready && self.front_card().is_none();
-            self.rests_in_composer = nothing_waits;
             let place = if nothing_waits {
                 self.composer_focus(cx)
             } else {
@@ -42,7 +41,6 @@ impl NowPage {
 
     pub(super) fn set_numbers(&mut self, on: bool, cx: &mut Context<Self>) {
         self.numbers_off = !on;
-        self.rests_in_composer = false;
         if let Some(card) = self.front_card() {
             card.update(cx, |card, cx| {
                 if card.shows_numbers != on {
