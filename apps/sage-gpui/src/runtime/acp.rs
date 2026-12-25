@@ -4,25 +4,24 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use sage_acp_protocol::access_mode::SessionAccessMode;
-use sage_acp_protocol::contract::{ClientIntentId, ProjectGeneration, SageChatId, SageProjectId};
+use sage_acp_protocol::contract::{ClientIntentId, SageChatId, SageProjectId};
 use sage_acp_protocol::intent::BindingId;
 use sage_acp_protocol::scheduler::RuntimeOwner;
-use sage_acp_runtime::HostPromptIntent;
 use sage_acp_service::CodexSessionError;
-use sage_acp_store::{AcpChatPage, PrepareTurnCommand};
+use sage_acp_store::AcpChatPage;
 use sage_core::error::{AppError, AppResult};
 use sage_core::sync::lock;
 
 use super::model_discovery::{
-    DirectProjectRoots, SaveFirst, SendPromptRequest, apply_session_access_mode,
-    apply_session_effort, format_activation_error,
+    SaveFirst, SendPromptRequest, apply_session_access_mode, apply_session_effort,
+    format_activation_error,
 };
 use super::session_lifecycle::{
     ColdActivateError, ColdActivateRequest, SessionReusePlan, apply_session_model,
     plan_page_session_reuse,
 };
 use super::turn_access::{keep_chat_access_choice, record_delivery, record_turn_access};
-use super::turn_ops::{build_session_prompt, parse_slash_goal_action};
+use super::turn_ops::{build_session_prompt, parse_slash_goal_action, prompt_intent};
 use super::{BackendEvent, BackendRuntime, invalid_request};
 
 #[path = "pending_send_cancel.rs"]
@@ -78,7 +77,7 @@ impl BackendRuntime {
 
     /// Ends the last send of `chat_id` and the turn it started. The chat's next message waits for that.
     pub fn cancel_pending_send(&self, chat_id: &str) -> bool {
-        let Some(send) = cancel_reg::take_send(Arc::as_ptr(&self.inner) as usize, chat_id) else {
+        let Some(send) = cancel_reg::take_send(self.inner.key(), chat_id) else {
             return false;
         };
         let rt = self.clone();
@@ -95,7 +94,7 @@ impl BackendRuntime {
     }
 
     pub fn is_send_in_flight(&self, chat_id: &str) -> bool {
-        cancel_reg::is_send_in_flight(Arc::as_ptr(&self.inner) as usize, chat_id)
+        cancel_reg::is_send_in_flight(self.inner.key(), chat_id)
     }
 
     /// Starts (if needed), activates, and dispatches a live user prompt turn to the selected harness.
@@ -141,7 +140,7 @@ impl BackendRuntime {
             }
         });
         cancel_reg::track_send(
-            Arc::as_ptr(&self.inner) as usize,
+            self.inner.key(),
             req.chat_id.clone(),
             cancel_reg::TrackedSend {
                 project_id: req.project_id.clone(),
@@ -166,19 +165,9 @@ impl BackendRuntime {
         }
         self.wait_until_sendable(&proj_id, &chat_typed).await;
         let binding = BindingId::new("bindingId", &req.binding_id).map_err(invalid_request)?;
-        let generation = ProjectGeneration::new(1).map_err(invalid_request)?;
-        let roots = DirectProjectRoots {
-            project_id: proj_id.clone(),
-            generation,
-        };
         let admitted = self.resolve_binding_or_heal(&binding).await?;
         record_turn_access(self, req, admitted.binding_id());
-        let project_root = admitted
-            .project_root(&self.inner.database, &roots)
-            .map_err(|e| {
-                tracing::warn!(raw_error = ?e, "project root admission failed");
-                invalid_request("Project folder is unavailable. Reopen the project and try again.")
-            })?;
+        let (roots, project_root) = self.admit_project_root(&admitted, &proj_id)?;
         let mut admitted = Some(admitted);
 
         let mut page = self.load_page_after_recovery(&proj_id, &chat_typed)?;
@@ -234,7 +223,7 @@ impl BackendRuntime {
                 .ensure_access_mode_runtime(
                     &binding,
                     prev.clone(),
-                    generation,
+                    roots.generation,
                     req.access_mode,
                     Some(project_root),
                 )
@@ -289,10 +278,7 @@ impl BackendRuntime {
                     self.continue_in_new_session(req, &binding, &roots, &project_root, page)
                         .await?
                 }
-                Err(ColdActivateError::Session(e)) => {
-                    return Err(format_activation_error(self, &req.binding_id, e));
-                }
-                Err(ColdActivateError::Setup(e)) => return Err(e),
+                Err(error) => return Err(error.report(self, &binding)),
             };
             (activated, true)
         };
@@ -326,17 +312,9 @@ impl BackendRuntime {
             self.inner
                 .settings
                 .record_turn_access(client_intent_id.as_str(), req.access_mode)?;
-            let intent = HostPromptIntent {
-                command: PrepareTurnCommand {
-                    owner: owner.clone(),
-                    project_generation: generation,
-                    expected_projection_revision: fresh.projection_revision,
-                    client_intent_id: client_intent_id.clone(),
-                    prompt,
-                    now_millis: sage_core::time::now_millis(),
-                },
-                access_mode: req.access_mode,
-            };
+            let revision = fresh.projection_revision;
+            let id = client_intent_id.clone();
+            let intent = prompt_intent(owner.clone(), revision, id, prompt, req.access_mode)?;
             self.inner
                 .acp
                 .dispatch_session_turn(&binding, intent)

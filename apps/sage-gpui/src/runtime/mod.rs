@@ -421,12 +421,6 @@ impl BackendRuntime {
         self.inner.harnesses.onboarding_definitions()
     }
 
-    fn harness_of(&self, binding_id: &str) -> Option<HarnessDefinition> {
-        self.harness_definitions()
-            .into_iter()
-            .find(|harness| harness.binding_id.as_deref() == Some(binding_id))
-    }
-
     pub fn sample_resources(&self) -> ResourceSnapshot {
         let monitor = lock(&self.inner.resource_monitor);
         monitor.sample()

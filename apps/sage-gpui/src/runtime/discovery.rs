@@ -77,22 +77,24 @@ impl BackendRuntime {
     /// Looks up the newest release of each agent that npm installed, unless the setting is off or
     /// a recent check already covers them.
     fn spawn_update_check(&self, sources: Vec<UpdateSource>) {
+        self.on_thread("sage-harness-updates", move |rt| {
+            let harnesses = &rt.inner.harnesses;
+            let enabled = || rt.settings().harness_update_check().unwrap_or(false);
+            let ids: Vec<_> = sources.iter().map(|source| source.harness_id).collect();
+            if enabled()
+                && let Some(epoch) = harnesses.begin_update_check(&ids)
+            {
+                let live = harnesses.update_check_live(epoch, enabled);
+                harnesses.finish_update_check(epoch, published_releases(&sources, &live));
+                rt.emit(BackendEvent::HarnessesUpdated);
+            }
+        });
+    }
+
+    fn on_thread(&self, name: &str, work: impl FnOnce(Self) + Send + 'static) -> bool {
         let rt = self.clone();
-        std::thread::Builder::new()
-            .name("sage-harness-updates".into())
-            .spawn(move || {
-                let harnesses = &rt.inner.harnesses;
-                let enabled = || rt.settings().harness_update_check().unwrap_or(false);
-                let ids: Vec<_> = sources.iter().map(|source| source.harness_id).collect();
-                if enabled()
-                    && let Some(epoch) = harnesses.begin_update_check(&ids)
-                {
-                    let live = harnesses.update_check_live(epoch, enabled);
-                    harnesses.finish_update_check(epoch, published_releases(&sources, &live));
-                    rt.emit(BackendEvent::HarnessesUpdated);
-                }
-            })
-            .ok();
+        let thread = std::thread::Builder::new().name(name.to_owned());
+        thread.spawn(move || work(rt)).is_ok()
     }
 
     fn harness_binary_overrides(&self) -> HashMap<String, PathBuf> {
@@ -152,11 +154,9 @@ impl BackendRuntime {
 
     /// Runs non-blocking 2-phase CLI harness discovery on a background thread.
     pub fn spawn_harness_discovery(&self) {
-        let rt = self.clone();
-        std::thread::Builder::new()
-            .name("sage-harness-discovery".into())
-            .spawn(move || rt.rediscover_harnesses_blocking())
-            .ok();
+        self.on_thread("sage-harness-discovery", move |rt| {
+            rt.rediscover_harnesses_blocking()
+        });
     }
 
     /// Invalidates all negative/cached model & usage probes, re-runs full discovery,
@@ -179,17 +179,14 @@ impl BackendRuntime {
                     .store(false, Ordering::Release);
             }
         }
-        let rt = self.clone();
-        let spawned = std::thread::Builder::new()
-            .name("sage-harness-refresh".into())
-            .spawn(move || {
-                let _guard = ResetGuard(std::sync::Arc::clone(&rt.inner));
-                rt.inner.harness_version_cache.clear();
-                rt.inner.harnesses.invalidate_probe_caches();
-                rt.rediscover_harnesses_blocking();
-                rt.emit(BackendEvent::HarnessRefreshFinished { error: None });
-            });
-        if spawned.is_err() {
+        let spawned = self.on_thread("sage-harness-refresh", |rt| {
+            let _guard = ResetGuard(std::sync::Arc::clone(&rt.inner));
+            rt.inner.harness_version_cache.clear();
+            rt.inner.harnesses.invalidate_probe_caches();
+            rt.rediscover_harnesses_blocking();
+            rt.emit(BackendEvent::HarnessRefreshFinished { error: None });
+        });
+        if !spawned {
             self.inner
                 .harness_refresh_in_flight
                 .store(false, Ordering::Release);
@@ -216,33 +213,29 @@ impl BackendRuntime {
         if ids.is_empty() {
             return;
         }
-        let rt = self.clone();
-        std::thread::Builder::new()
-            .name("sage-harness-prewarm".into())
-            .spawn(move || {
-                std::thread::scope(|scope| {
-                    for hid in ids {
-                        let rt = rt.clone();
-                        scope.spawn(move || {
-                            let models = rt.models_for_harness(&hid);
-                            if !models.is_empty() {
-                                let now = sage_core::time::now_millis();
-                                let _ = rt
-                                    .inner
-                                    .settings
-                                    .remember_harness_models(&hid, &models, now);
-                                rt.emit(BackendEvent::HarnessModelsReady {
-                                    harness_id: hid.clone(),
-                                    models,
-                                });
-                            }
-                            rt.record_probed_commands(&hid);
-                            rt.emit(BackendEvent::CommandsChanged);
-                        });
-                    }
-                });
-            })
-            .ok();
+        self.on_thread("sage-harness-prewarm", move |rt| {
+            std::thread::scope(|scope| {
+                for hid in ids {
+                    let rt = rt.clone();
+                    scope.spawn(move || {
+                        let models = rt.models_for_harness(&hid);
+                        if !models.is_empty() {
+                            let now = sage_core::time::now_millis();
+                            let _ = rt
+                                .inner
+                                .settings
+                                .remember_harness_models(&hid, &models, now);
+                            rt.emit(BackendEvent::HarnessModelsReady {
+                                harness_id: hid.clone(),
+                                models,
+                            });
+                        }
+                        rt.record_probed_commands(&hid);
+                        rt.emit(BackendEvent::CommandsChanged);
+                    });
+                }
+            });
+        });
     }
 
     /// Initiates interactive sign-in for `harness_id`.

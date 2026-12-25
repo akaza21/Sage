@@ -82,7 +82,7 @@ impl BackendRuntime {
         session_id: &SageAgentSessionId,
     ) -> AppResult<RuntimeOwner> {
         self.sync_active_project_to_acp();
-        let page = self.fresh_page(&project_id, &chat_id)?;
+        let page = self.fresh_page(project_id, chat_id)?;
         let sess = page
             .session(session_id)
             .ok_or_else(|| invalid_request("Session not found."))?;

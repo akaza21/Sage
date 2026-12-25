@@ -107,21 +107,17 @@ impl BackendRuntime {
     pub fn create_chat(&self, project_id: &str) -> AppResult<String> {
         let _saving = self.lock_layout();
         let layout = self.inner.database.project_layout(project_id)?;
-        let id = self
-            .inner
+        self.inner
             .database
-            .create_chat_with_parent(project_id, &layout, None)?;
-        Ok(id)
+            .create_chat_with_parent(project_id, &layout, None)
     }
 
     pub fn create_side_thread(&self, project_id: &str, main_chat_id: &str) -> AppResult<String> {
         let _saving = self.lock_layout();
         let layout = self.inner.database.project_layout(project_id)?;
-        let id = self
-            .inner
+        self.inner
             .database
-            .create_side_thread(project_id, &layout, main_chat_id)?;
-        Ok(id)
+            .create_side_thread(project_id, &layout, main_chat_id)
     }
 
     pub fn create_private_chat_in_background(&self) -> AppResult<String> {
@@ -169,8 +165,7 @@ impl BackendRuntime {
             chat_id: chat_id.to_owned(),
             title: title.to_owned(),
             current_layout: layout,
-        })?;
-        Ok(())
+        })
     }
 
     pub fn toggle_pin_chat(&self, project_id: &str, chat_id: &str) -> AppResult<()> {

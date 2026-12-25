@@ -45,22 +45,29 @@ fn has_pending_access_write(key: usize, project_id: &str, chat_id: &str) -> bool
         .is_some_and(|entry| entry.latest_seq > entry.persisted_seq)
 }
 
+impl RuntimeInner {
+    pub(super) fn key(&self) -> usize {
+        std::ptr::from_ref(self) as usize
+    }
+}
+
 pub(super) fn install_harness_turn_access(inner: &Arc<RuntimeInner>) {
     let weak = Arc::downgrade(inner);
     inner.acp.set_harness_turn_access(Arc::new(move |owner| {
         let rt = weak.upgrade()?;
         let (access, native) = resolve_live_harness_turn_access(&rt, owner)?;
-        let key = Arc::as_ptr(&rt) as usize;
-        let chosen =
-            grants().chosen_since_message(key, owner.project_id.as_str(), owner.chat_id.as_str());
+        let chosen = grants().chosen_since_message(
+            rt.key(),
+            owner.project_id.as_str(),
+            owner.chat_id.as_str(),
+        );
         Some((access, native, chosen))
     }));
 }
 
 pub(super) fn record_turn_access(rt: &BackendRuntime, req: &SendPromptRequest, binding_id: &str) {
-    let key = Arc::as_ptr(&rt.inner) as usize;
     grants().record(
-        key,
+        rt.inner.key(),
         &req.project_id,
         &req.chat_id,
         binding_id,
@@ -70,8 +77,7 @@ pub(super) fn record_turn_access(rt: &BackendRuntime, req: &SendPromptRequest, b
 }
 
 pub(super) fn record_delivery(rt: &BackendRuntime, req: &SendPromptRequest) {
-    let key = Arc::as_ptr(&rt.inner) as usize;
-    grants().message_delivered(key, &req.project_id, &req.chat_id);
+    grants().message_delivered(rt.inner.key(), &req.project_id, &req.chat_id);
 }
 
 pub(super) fn keep_chat_access_choice(
@@ -108,12 +114,8 @@ fn saved_access(
     )
 }
 
-fn live_access(
-    inner: &RuntimeInner,
-    key: usize,
-    project_id: &str,
-    chat_id: &str,
-) -> Option<SessionAccessMode> {
+fn live_access(inner: &RuntimeInner, project_id: &str, chat_id: &str) -> Option<SessionAccessMode> {
+    let key = inner.key();
     let granted = grants()
         .lookup(key, project_id, chat_id)
         .map(|(mode, _)| mode);
@@ -128,16 +130,15 @@ fn live_access(
 }
 
 pub(super) fn resolve_live_harness_turn_access(
-    inner: &Arc<RuntimeInner>,
+    inner: &RuntimeInner,
     owner: &RuntimeOwner,
 ) -> Option<(SessionAccessMode, Option<&'static str>)> {
-    let key = Arc::as_ptr(inner) as usize;
     let project_id = owner.project_id.as_str();
     let chat_id = owner.chat_id.as_str();
-    let effective_mode = live_access(inner, key, project_id, chat_id)?;
+    let effective_mode = live_access(inner, project_id, chat_id)?;
 
     let binding_id = grants()
-        .lookup_binding(key, project_id, chat_id)
+        .lookup_binding(inner.key(), project_id, chat_id)
         .or_else(|| {
             let draft = inner.settings.chat_draft_access(chat_id).ok().flatten();
             draft.map(|d| d.binding_id)
@@ -152,56 +153,6 @@ pub(super) fn resolve_live_harness_turn_access(
         .as_deref()
         .and_then(|binding| session_mode(binding, effective_mode));
     Some((effective_mode, native_mode))
-}
-
-/// Resolves a binding-admitted `SessionAccessMode` for a delegated child turn or parent wake.
-/// Preserves the parent's persisted/live mode when `requested` is `None` (wake turns), and maps
-/// `ReadOnly` / `WorkspaceWrite` onto the binding's closest safe native mode when the binding has
-/// an explicit native access-mode table (never escalating to `FullAccess`).
-pub(super) fn resolve_delegated_turn_access_mode(
-    rt: &BackendRuntime,
-    project_id: &str,
-    chat_id: &str,
-    binding_id: &str,
-    requested: Option<SessionAccessMode>,
-) -> AppResult<SessionAccessMode> {
-    let base = match requested {
-        Some(mode) if !sage_acp_core::child_can_use(binding_id, mode) => {
-            return Err(invalid_request(
-                "A Codex child agent can't use this access mode.",
-            ));
-        }
-        Some(mode) => mode,
-        None => live_access(
-            &rt.inner,
-            Arc::as_ptr(&rt.inner) as usize,
-            project_id,
-            chat_id,
-        )
-        .unwrap_or(SessionAccessMode::ReadOnly),
-    };
-    let native_modes = sage_acp_core::native_access_modes(binding_id);
-    if base == SessionAccessMode::Plan && native_modes.is_empty() && !plans_in_read_only(binding_id)
-    {
-        return Ok(SessionAccessMode::ReadOnly);
-    }
-    if native_modes.is_empty() || native_modes.iter().any(|m| m.id == base) {
-        return Ok(base);
-    }
-    let candidates: &[SessionAccessMode] = match base {
-        SessionAccessMode::ReadOnly => &[SessionAccessMode::Plan, SessionAccessMode::Ask],
-        SessionAccessMode::WorkspaceWrite => {
-            &[SessionAccessMode::AcceptEdits, SessionAccessMode::Ask]
-        }
-        SessionAccessMode::AcceptEdits => &[SessionAccessMode::Ask, SessionAccessMode::Plan],
-        SessionAccessMode::Auto => &[SessionAccessMode::AcceptEdits, SessionAccessMode::Ask],
-        _ => &[SessionAccessMode::Ask, SessionAccessMode::Plan],
-    };
-    Ok(candidates
-        .iter()
-        .copied()
-        .find(|cand| native_modes.iter().any(|m| m.id == *cand))
-        .unwrap_or(SessionAccessMode::Ask))
 }
 
 impl BackendRuntime {
@@ -228,7 +179,10 @@ impl BackendRuntime {
         intent.map_or(Ok(None), |intent| self.inner.settings.turn_access(&intent))
     }
 
-    /// Resolves the binding-admitted access mode used by `GpuiChildRunner` for a child or wake turn.
+    /// Resolves a binding-admitted `SessionAccessMode` for a delegated child turn or parent wake.
+    /// Preserves the parent's persisted/live mode when `requested` is `None` (wake turns), and maps
+    /// `ReadOnly` / `WorkspaceWrite` onto the binding's closest safe native mode when the binding has
+    /// an explicit native access-mode table (never escalating to `FullAccess`).
     pub fn resolve_delegated_access_mode(
         &self,
         project_id: &str,
@@ -236,8 +190,43 @@ impl BackendRuntime {
         binding_id: &str,
         requested: Option<SessionAccessMode>,
     ) -> AppResult<SessionAccessMode> {
-        resolve_delegated_turn_access_mode(self, project_id, chat_id, binding_id, requested)
+        let base = match requested {
+            Some(mode) if !sage_acp_core::child_can_use(binding_id, mode) => {
+                return Err(invalid_request(
+                    "A Codex child agent can't use this access mode.",
+                ));
+            }
+            Some(mode) => mode,
+            None => {
+                live_access(&self.inner, project_id, chat_id).unwrap_or(SessionAccessMode::ReadOnly)
+            }
+        };
+        let native_modes = sage_acp_core::native_access_modes(binding_id);
+        if base == SessionAccessMode::Plan
+            && native_modes.is_empty()
+            && !plans_in_read_only(binding_id)
+        {
+            return Ok(SessionAccessMode::ReadOnly);
+        }
+        if native_modes.is_empty() || native_modes.iter().any(|m| m.id == base) {
+            return Ok(base);
+        }
+        let candidates: &[SessionAccessMode] = match base {
+            SessionAccessMode::ReadOnly => &[SessionAccessMode::Plan, SessionAccessMode::Ask],
+            SessionAccessMode::WorkspaceWrite => {
+                &[SessionAccessMode::AcceptEdits, SessionAccessMode::Ask]
+            }
+            SessionAccessMode::AcceptEdits => &[SessionAccessMode::Ask, SessionAccessMode::Plan],
+            SessionAccessMode::Auto => &[SessionAccessMode::AcceptEdits, SessionAccessMode::Ask],
+            _ => &[SessionAccessMode::Ask, SessionAccessMode::Plan],
+        };
+        Ok(candidates
+            .iter()
+            .copied()
+            .find(|cand| native_modes.iter().any(|m| m.id == *cand))
+            .unwrap_or(SessionAccessMode::Ask))
     }
+
     /// Atomically assigns the next click-order sequence number and updates the in-memory live
     /// harness-turn access grant immediately on the caller thread (zero I/O).
     pub fn begin_access_mode_update(
@@ -247,7 +236,7 @@ impl BackendRuntime {
         binding_id: Option<&str>,
         mode: SessionAccessMode,
     ) -> u64 {
-        let key = Arc::as_ptr(&self.inner) as usize;
+        let key = self.inner.key();
         let binding = binding_id.filter(|b| !b.trim().is_empty());
         let mut orders = lock(access_orders());
         if orders.len() >= MAX_TRACKED_ACCESS_ORDERS {
@@ -273,7 +262,7 @@ impl BackendRuntime {
         seq: u64,
     ) -> AppResult<bool> {
         let _persist_guard = lock(access_persist_lock());
-        let key = Arc::as_ptr(&self.inner) as usize;
+        let key = self.inner.key();
         let order_key = (key, project_id.to_owned(), chat_id.to_owned());
         {
             let orders = lock(access_orders());

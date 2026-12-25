@@ -12,7 +12,7 @@ use sage_acp_service::{
     ChildTurnRequest, DispatchMode, DispatchReceipt, DurableQueuedPrompt, QueuedPromptStatus,
     RunnerError, SubthreadView, summary_to_view,
 };
-use sage_core::error::AppResult;
+use sage_core::error::{AppError, AppResult};
 use sage_workbench_store::list_delegated_subthreads;
 
 use super::model_discovery::{SendPromptRequest, SteerTurnRequest};
@@ -20,6 +20,10 @@ use super::{BackendEvent, BackendRuntime, RuntimeInner};
 
 struct GpuiChildRunner {
     runtime: Weak<RuntimeInner>,
+}
+
+fn launch_failed(error: AppError) -> RunnerError {
+    RunnerError::LaunchFailed(error.public_message().to_owned())
 }
 
 impl GpuiChildRunner {
@@ -54,7 +58,7 @@ impl ChildRunner for GpuiChildRunner {
                 &binding_id,
                 req.access_mode,
             )
-            .map_err(|err| RunnerError::LaunchFailed(err.public_message().to_owned()))?;
+            .map_err(launch_failed)?;
         let send_req = SendPromptRequest {
             project_id: req.project_id.clone(),
             chat_id: req.chat_id.clone(),
@@ -70,7 +74,7 @@ impl ChildRunner for GpuiChildRunner {
         rt.inner
             .tokio
             .block_on(rt.send_prompt_with_intent(&send_req, intent_id, &cancelled))
-            .map_err(|err| RunnerError::LaunchFailed(err.public_message().to_owned()))?;
+            .map_err(launch_failed)?;
         rt.chat_changed(&req.project_id, &req.chat_id);
         Ok(DispatchReceipt {
             receipt_id: req.client_intent_id,
@@ -250,14 +254,11 @@ impl BackendRuntime {
             return Ok(Vec::new());
         }
         let defs = self.harness_definitions();
+        let delegation = self.inner.acp.delegation();
         Ok(rows
             .into_iter()
             .map(|summary| {
-                let stalled = self
-                    .inner
-                    .acp
-                    .delegation()
-                    .is_stalled(&summary.child_chat_id);
+                let stalled = delegation.is_stalled(&summary.child_chat_id);
                 let brand = summary.binding_id.as_deref().and_then(|bid| {
                     defs.iter()
                         .find(|d| d.binding_id.as_deref() == Some(bid) || d.id == bid)
@@ -266,6 +267,13 @@ impl BackendRuntime {
                 summary_to_view(summary, brand, None, stalled)
             })
             .collect())
+    }
+
+    pub(super) fn subthreads_changed(&self, project_id: String, parent_chat_id: String) {
+        self.emit(BackendEvent::SubthreadsChanged {
+            project_id,
+            parent_chat_id,
+        });
     }
 
     fn spawn_delegation_action<F, Fut>(
@@ -284,14 +292,8 @@ impl BackendRuntime {
         self.inner.tokio.spawn(async move {
             let delegation = rt.inner.acp.delegation().clone();
             match op(delegation, project_id.clone(), parent_chat_id.clone()).await {
-                Err(err) => rt.emit(BackendEvent::Toast {
-                    message: format!("{err_prefix}: {}", err.message),
-                    is_error: true,
-                }),
-                Ok(()) => rt.emit(BackendEvent::SubthreadsChanged {
-                    project_id,
-                    parent_chat_id,
-                }),
+                Err(err) => rt.report_failure(format!("{err_prefix}: {}", err.message)),
+                Ok(()) => rt.subthreads_changed(project_id, parent_chat_id),
             }
         });
     }

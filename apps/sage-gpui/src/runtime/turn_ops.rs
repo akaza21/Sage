@@ -7,7 +7,8 @@ use sage_acp_core::{
 };
 use sage_acp_protocol::access_mode::SessionAccessMode;
 use sage_acp_protocol::contract::{
-    ClientIntentId, ProjectGeneration, SageAgentSessionId, SageChatId, SageProjectId, SageTurnId,
+    ClientIntentId, ProjectGeneration, ProjectionRevision, SageAgentSessionId, SageChatId,
+    SageProjectId, SageTurnId,
 };
 use sage_acp_protocol::intent::{BindingId, ImageMediaType};
 use sage_acp_protocol::scheduler::RuntimeOwner;
@@ -83,20 +84,13 @@ pub(super) fn build_session_prompt(
         let roots: Vec<sage_acp_service::MentionRoot> = root_recs
             .into_iter()
             .filter_map(|r| {
-                let ws = sage_workspace::Workspace::open(
-                    owner.project_id.as_str(),
-                    &r.id,
-                    std::path::Path::new(&r.absolute_path),
-                )
-                .ok()?;
-                let name = std::path::Path::new(&r.absolute_path)
+                let path = std::path::Path::new(&r.absolute_path);
+                let project = owner.project_id.as_str();
+                let workspace = sage_workspace::Workspace::open(project, &r.id, path).ok()?;
+                let name = path
                     .file_name()
-                    .map(|n| n.to_string_lossy().into_owned())
-                    .unwrap_or_else(|| r.id.clone());
-                Some(sage_acp_service::MentionRoot {
-                    workspace: ws,
-                    name,
-                })
+                    .map_or(r.id, |name| name.to_string_lossy().into_owned());
+                Some(sage_acp_service::MentionRoot { workspace, name })
             })
             .collect();
         if !roots.is_empty() {
@@ -109,6 +103,26 @@ pub(super) fn build_session_prompt(
         }
     }
     Ok(prompt)
+}
+
+pub(super) fn prompt_intent(
+    owner: RuntimeOwner,
+    expected_projection_revision: ProjectionRevision,
+    client_intent_id: ClientIntentId,
+    prompt: Prompt,
+    access_mode: SessionAccessMode,
+) -> AppResult<HostPromptIntent> {
+    Ok(HostPromptIntent {
+        command: PrepareTurnCommand {
+            owner,
+            project_generation: ProjectGeneration::new(1).map_err(invalid_request)?,
+            expected_projection_revision,
+            client_intent_id,
+            prompt,
+            now_millis: sage_core::time::now_millis(),
+        },
+        access_mode,
+    })
 }
 
 /// Translates a matched advertised slash command into a protocol `Prompt` with command metadata.
@@ -146,6 +160,13 @@ pub fn build_command_prompt(
 }
 
 impl BackendRuntime {
+    pub(super) fn report_failure(&self, message: String) {
+        self.emit(BackendEvent::Toast {
+            message,
+            is_error: true,
+        });
+    }
+
     pub(super) fn open_turn(
         &self,
         project_id: &str,
@@ -230,20 +251,14 @@ impl BackendRuntime {
                 .cancel_descendants(project_id.clone(), chat_id.clone(), "parentStopped".into())
                 .await;
             emit_rt.chat_changed(&project_id, &chat_id);
-            emit_rt.emit(BackendEvent::SubthreadsChanged {
-                project_id,
-                parent_chat_id: chat_id,
-            });
+            emit_rt.subthreads_changed(project_id, chat_id);
             match res {
                 Ok(Ok(())) => {}
                 Ok(Err(err)) => {
                     tracing::warn!(%err, "cancel_turn_async returned error");
                 }
                 Err(err) => {
-                    emit_rt.emit(BackendEvent::Toast {
-                        message: format!("Stop failed: {err}"),
-                        is_error: true,
-                    });
+                    emit_rt.report_failure(format!("Stop failed: {err}"));
                 }
             }
         });
@@ -298,18 +313,13 @@ impl BackendRuntime {
                     .map_err(|e| invalid_request(format!("Goal update failed: {e}")))?
                 {
                     let prompt = Self::build_goal_command_prompt(&goal_cmd)?;
-                    let generation = ProjectGeneration::new(1).map_err(invalid_request)?;
-                    let intent = HostPromptIntent {
-                        command: PrepareTurnCommand {
-                            owner,
-                            project_generation: generation,
-                            expected_projection_revision: page.projection_revision,
-                            client_intent_id: ClientIntentId::new(),
-                            prompt,
-                            now_millis: sage_core::time::now_millis(),
-                        },
-                        access_mode: SessionAccessMode::Ask,
-                    };
+                    let intent = prompt_intent(
+                        owner,
+                        page.projection_revision,
+                        ClientIntentId::new(),
+                        prompt,
+                        SessionAccessMode::Ask,
+                    )?;
                     rt.inner
                         .acp
                         .dispatch_session_turn(&session.binding_id, intent)
@@ -321,10 +331,7 @@ impl BackendRuntime {
             })();
             match res {
                 Ok(()) => rt.chat_changed(&project_id, &chat_id),
-                Err(err) => rt.emit(BackendEvent::Toast {
-                    message: err.to_string(),
-                    is_error: true,
-                }),
+                Err(err) => rt.report_failure(err.to_string()),
             }
         });
     }

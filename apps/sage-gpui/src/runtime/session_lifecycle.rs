@@ -33,6 +33,12 @@ pub(super) struct ColdActivateRequest<'a> {
     pub want_full_access: bool,
 }
 
+impl From<AppError> for ColdActivateError {
+    fn from(error: AppError) -> Self {
+        Self::Setup(error)
+    }
+}
+
 impl ColdActivateError {
     pub(super) fn report(self, rt: &super::BackendRuntime, binding: &BindingId) -> AppError {
         match self {
@@ -207,6 +213,15 @@ pub(super) async fn apply_session_model(
 }
 
 impl super::BackendRuntime {
+    pub(super) fn harness_of(
+        &self,
+        binding_id: &str,
+    ) -> Option<sage_domain::harness::HarnessDefinition> {
+        self.harness_definitions()
+            .into_iter()
+            .find(|harness| harness.binding_id.as_deref() == Some(binding_id))
+    }
+
     pub fn models_for_harness(&self, harness_id: &str) -> Vec<sage_domain::harness::ModelOption> {
         self.inner.harnesses.models(harness_id).unwrap_or_default()
     }
@@ -250,6 +265,23 @@ impl super::BackendRuntime {
         })
     }
 
+    pub(super) fn admit_project_root(
+        &self,
+        admitted: &sage_acp_service::AdmittedBindingRecord<'_>,
+        project_id: &SageProjectId,
+    ) -> AppResult<(DirectProjectRoots, sage_acp_service::BindingProjectRoot)> {
+        let roots = DirectProjectRoots {
+            project_id: project_id.clone(),
+            generation: ProjectGeneration::new(1).map_err(invalid_request)?,
+        };
+        let root = admitted.project_root(&self.inner.database, &roots);
+        let root = root.map_err(|e| {
+            tracing::warn!(raw_error = ?e, "project root admission failed");
+            invalid_request("Project folder is unavailable. Reopen the project and try again.")
+        })?;
+        Ok((roots, root))
+    }
+
     /// Single shared cold-session activation path used by prompt send, cold fork parent wake,
     /// and lazy unstarted-fork rebind (`P2-1`, `P2-3`, `P3-2`).
     pub(super) async fn activate_cold_session<'a>(
@@ -258,25 +290,9 @@ impl super::BackendRuntime {
     ) -> Result<RuntimeOwner, ColdActivateError> {
         let admitted = match req.admitted {
             Some(record) => record,
-            None => self
-                .resolve_binding_or_heal(req.binding)
-                .await
-                .map_err(ColdActivateError::Setup)?,
+            None => self.resolve_binding_or_heal(req.binding).await?,
         };
-        let generation =
-            ProjectGeneration::new(1).map_err(|e| ColdActivateError::Setup(invalid_request(e)))?;
-        let roots = DirectProjectRoots {
-            project_id: req.project_id.clone(),
-            generation,
-        };
-        let project_root = admitted
-            .project_root(&self.inner.database, &roots)
-            .map_err(|e| {
-                tracing::warn!(raw_error = ?e, "project root admission failed");
-                ColdActivateError::Setup(invalid_request(
-                    "Project folder is unavailable. Reopen the project and try again.",
-                ))
-            })?;
+        let (_, project_root) = self.admit_project_root(&admitted, req.project_id)?;
         let cmd = ActivateSessionCommand {
             owner: RuntimeOwner {
                 project_id: req.project_id.clone(),
