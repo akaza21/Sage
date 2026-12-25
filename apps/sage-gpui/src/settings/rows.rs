@@ -58,7 +58,7 @@ pub(super) fn switch_row(
         title,
         detail,
         palette,
-        switch_control(id, on, palette, on_click),
+        switch_control(id, title, on, palette, on_click),
     )
 }
 

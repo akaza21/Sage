@@ -2,10 +2,9 @@
 //! Transcript Display, Chat Titles, Notifications & Artifacts, and thread list preferences.
 
 use gpui::{
-    Context, Div, InteractiveElement, IntoElement, ParentElement, SharedString, Styled,
-    prelude::FluentBuilder, px,
+    Context, Div, IntoElement, ParentElement, SharedString, Styled, prelude::FluentBuilder, px,
 };
-use gpui_component::{ActiveTheme as _, h_flex, scroll::ScrollableElement as _, v_flex};
+use gpui_component::{ActiveTheme as _, h_flex};
 use sage_domain::harness::{HarnessDefinition, ModelOption};
 
 use super::SettingsView;
@@ -20,6 +19,7 @@ use super::ui::{card_row, card_section};
 use crate::loading::{SpinnerSize, render_spinner};
 use crate::state::WorkbenchState;
 use crate::theme::SagePalette;
+use crate::ui::MenuScroll;
 
 const MAX_DISPLAYED_MODELS: usize = 200;
 
@@ -208,11 +208,7 @@ fn render_new_chat_defaults_card(
                 )
                 .into_any_element()
             } else {
-                v_flex()
-                    .id("chats-default-models-scroll")
-                    .max_h(px(210.0))
-                    .gap(px(2.0))
-                    .overflow_y_scrollbar()
+                MenuScroll::new("chats-default-models-scroll", px(210.0))
                     .children(models.iter().take(MAX_DISPLAYED_MODELS).map(|model| {
                         let active = active_model_id == Some(model.id.as_str());
                         render_default_model_row(model, active, palette, mono, cx)

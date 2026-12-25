@@ -12,8 +12,7 @@ use gpui_kit_assets::IconName as AssetIcon;
 use super::ComposerView;
 use crate::state::WorkbenchState;
 use crate::theme::SagePalette;
-use crate::ui::Labeled as _;
-use crate::ui::toast;
+use crate::ui::{KeyboardStop as _, Labeled as _, toast};
 
 pub(super) struct PillTailProps<'a> {
     pub slot_tag: &'a str,
@@ -62,6 +61,7 @@ pub(super) fn render_composer_pill_tail(
                     .text_color(palette.text_muted)
                     .hover(move |d| d.bg(hover).text_color(text_primary))
                     .labeled(props.dictate_label.clone())
+                    .keyboard_stop(palette)
                     .on_click(move |_, win, cx| {
                         mic_c.update(cx, |c, cx| c.start_voice_dictation(win, cx));
                     })
@@ -83,6 +83,7 @@ pub(super) fn render_composer_pill_tail(
                     .when(!send_ok, |b| b.opacity(0.45))
                     .cursor_pointer()
                     .hover(move |s| s.bg(hover))
+                    .button_stop("Queue message", palette)
                     .on_click(move |_, win, cx| {
                         if send_ok {
                             queue_c.update(cx, |c, cx| c.send_or_queue(false, win, cx));
@@ -105,8 +106,7 @@ pub(super) fn render_composer_pill_tail(
             d.child(
                 h_flex()
                     .id(SharedString::from(format!("comp-send-{slot_tag}")))
-                    .role(gpui::Role::Button)
-                    .aria_label("Send message")
+                    .button_stop("Send message", palette)
                     .size(px(28.0))
                     .rounded_full()
                     .bg(if send_ok {
@@ -140,8 +140,7 @@ pub(super) fn render_composer_pill_tail(
             d.child(
                 h_flex()
                     .id(SharedString::from(format!("comp-stop-{slot_tag}")))
-                    .role(gpui::Role::Button)
-                    .aria_label("Stop response")
+                    .button_stop("Stop response", palette)
                     .size(px(28.0))
                     .rounded_full()
                     .bg(palette.text_primary)

@@ -4,16 +4,17 @@ use std::rc::Rc;
 use gpui::{
     AnyElement, ClickEvent, Context, Div, Entity, FocusHandle, InteractiveElement as _,
     IntoElement, KeyDownEvent, MouseButton, MouseDownEvent, ParentElement as _, Pixels, Render,
-    ScrollStrategy, Size, Stateful, StatefulInteractiveElement as _, Styled as _, Window, div,
-    point, px, size,
+    ScrollStrategy, SharedString, Size, Stateful, StatefulInteractiveElement as _, Styled as _,
+    Window, point, px, size,
 };
 use gpui_component::scroll::Scrollbar;
 use gpui_component::{Icon, VirtualListScrollHandle, v_virtual_list};
 use gpui_kit_assets::IconName as AssetIcon;
 use sage_domain::chat::WorkbenchWindowMode;
 
-use super::page::{page_column, row_action, selectable_row};
+use super::page::page_column;
 use super::page_menu::{PageMenu, anchor_under_row, asks_for_menu};
+use super::row_parts::{row_action, selectable_list, selectable_row};
 use crate::popover::{
     BoundsCell, PopoverAnchor, PopoverDismissRegistry, anchor_from_button_bounds,
 };
@@ -69,15 +70,18 @@ pub(super) trait ListPage: Render + Sized {
         Some(list.anchor_under(index))
     }
 
+    fn take_keyboard(&mut self, cx: &mut Context<Self>) {
+        self.list_mut().refocus = true;
+        cx.notify();
+    }
+
     fn track_showing(&mut self, cx: &mut Context<Self>) -> (bool, bool) {
         let state = self.state().read(cx);
         let showing =
             state.window_mode == WorkbenchWindowMode::Surface && state.surface_page == Self::PAGE;
-        let list = self.list_mut();
-        let opened = !std::mem::replace(&mut list.showing, showing) && showing;
+        let opened = !std::mem::replace(&mut self.list_mut().showing, showing) && showing;
         if opened {
-            list.refocus = true;
-            cx.notify();
+            self.take_keyboard(cx);
         }
         (showing, opened)
     }
@@ -112,13 +116,16 @@ pub(super) trait ListPage: Render + Sized {
 
     fn on_key_down(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         let list = self.list_mut();
-        if list.menu.is_some() || !list.focus.is_focused(window) {
+        if list.menu.is_some() || !list.focus.contains_focused(window, cx) {
             return;
         }
         if let Some(index) = list.target_of(event, ROWS_PER_PAGE_KEY) {
             list.selected.clone_from(&list.keys[index]);
             list.scroll.scroll_to_item(index, ScrollStrategy::Nearest);
+            window.focus(&list.focus, cx);
             cx.notify();
+        } else if !list.focus.is_focused(window) {
+            return;
         } else if event.keystroke.key == "enter"
             && let Some(key) = list.selected.clone()
         {
@@ -211,12 +218,19 @@ pub(super) trait ListPage: Render + Sized {
         Some(menu.render(content, window, cx))
     }
 
-    fn row(&self, key: &str, height: f32, window: &Window, cx: &Context<Self>) -> Stateful<Div> {
+    fn row(
+        &self,
+        key: &str,
+        name: SharedString,
+        height: f32,
+        window: &Window,
+        cx: &Context<Self>,
+    ) -> Stateful<Div> {
         let (list, palette) = (self.list(), self.state().read(cx).palette());
         let (selected, focused) = list.highlight_of(key, window);
         let open = key.to_owned();
         let id = format!("surface-row-{key}");
-        selectable_row(id, height, selected, focused, palette)
+        selectable_row(id, name, height, selected, focused, palette)
             .border_b_1()
             .border_color(palette.hairline)
             .pl(px(12.0))
@@ -232,11 +246,12 @@ pub(super) trait ListPage: Render + Sized {
     fn row_with_menu(
         &self,
         key: &str,
+        name: SharedString,
         height: f32,
         window: &Window,
         cx: &Context<Self>,
     ) -> Stateful<Div> {
-        Self::with_menu(self.row(key, height, window, cx), key, cx)
+        Self::with_menu(self.row(key, name, height, window, cx), key, cx)
     }
 
     fn with_menu(row: Stateful<Div>, key: &str, cx: &Context<Self>) -> Stateful<Div> {
@@ -301,16 +316,17 @@ pub(super) trait ListPage: Render + Sized {
     fn render_list(
         &self,
         id: &'static str,
+        name: &'static str,
         menu: Option<AnyElement>,
         cx: &Context<Self>,
     ) -> impl IntoElement + use<Self> {
         let list = self.list();
-        div()
+        let palette = self.state().read(cx).palette();
+        let ring = list.selected_index().is_none() && !list.keys.is_empty();
+        selectable_list(&list.focus, name, ring, palette)
             .relative()
             .flex_1()
             .min_h_0()
-            .track_focus(&list.focus)
-            .tab_index(0)
             .child(
                 v_virtual_list(
                     cx.entity(),
@@ -339,7 +355,7 @@ pub(super) fn menu_id(key: &str) -> String {
 impl RowList {
     pub(super) fn new<V>(cx: &Context<V>) -> Self {
         Self {
-            focus: cx.focus_handle(),
+            focus: cx.focus_handle().tab_stop(true),
             menu: None,
             menu_focus: cx.focus_handle(),
             scroll: VirtualListScrollHandle::new(),

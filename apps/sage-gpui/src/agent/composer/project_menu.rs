@@ -2,23 +2,21 @@
 //! all configured projects by name and path, `+ New project`, `Don't work in a project`).
 
 use gpui::{
-    AnyElement, App, Entity, InteractiveElement as _, IntoElement, ParentElement as _,
-    SharedString, StatefulInteractiveElement as _, Styled as _, div, prelude::FluentBuilder as _,
-    px,
+    AnyElement, App, Entity, IntoElement, ParentElement as _, StatefulInteractiveElement as _,
+    Styled as _, div, prelude::FluentBuilder as _, px,
 };
 use gpui_component::input::InputState;
-use gpui_component::scroll::ScrollableElement as _;
-use gpui_component::{Icon, IconName, v_flex};
+use gpui_component::{Icon, IconName};
 use sage_domain::project::ProjectListItem;
 
 use super::branch_menu::branch_input_box;
 use super::popovers::{empty_hint, name_and_detail, picker_row};
-use super::queued::composer_popover_id;
+use super::queued::{composer_popover_id, with_menu_keys};
 use super::{ComposerPopover, ComposerView};
 use crate::popover::{popover_surface, render_anchored_popover};
 use crate::state::{WorkbenchState, prompt_open_project_folder};
 use crate::theme::SagePalette;
-use crate::ui::{MenuRow, picks, project_mark};
+use crate::ui::{KeyboardStop as _, MenuRow, MenuScroll, picks, project_mark};
 
 pub(super) struct ProjectPopoverProps<'a> {
     pub projects: &'a [ProjectListItem],
@@ -67,6 +65,7 @@ pub(super) fn render_project_popover(
                     .text_color(palette.text_primary)
             });
             picker_row(format!("proj-opt-{slot_tag}-{idx}"), palette)
+                .menu_stop(name.clone(), palette)
                 .h_auto()
                 .min_h(px(36.0))
                 .px(px(8.0))
@@ -94,11 +93,7 @@ pub(super) fn render_project_popover(
         };
         empty_hint(text, palette).text_color(palette.text_dim)
     });
-    let list = v_flex()
-        .id(SharedString::from(format!("proj-pick-list-{slot_tag}")))
-        .max_h(px(220.0))
-        .gap(px(1.0))
-        .overflow_y_scrollbar()
+    let list = MenuScroll::new(format!("proj-pick-list-{slot_tag}"), px(220.0))
         .children(rows)
         .children(hint);
 
@@ -115,7 +110,8 @@ pub(super) fn render_project_popover(
                 .on_pick(palette, composer, |c, window, cx| {
                     c.close_popover(window, cx);
                     prompt_open_project_folder(c.state.clone(), cx);
-                }),
+                })
+                .keyboard_stop(palette),
         )
         .child(
             MenuRow::new(format!("proj-none-{slot_tag}"), "Don't work in a project")
@@ -124,7 +120,8 @@ pub(super) fn render_project_popover(
                 .on_pick(palette, composer, |c, window, cx| {
                     c.choose_project(None, cx);
                     c.close_popover(window, cx);
-                }),
+                })
+                .keyboard_stop(palette),
         )
         .into_any_element()
 }
@@ -159,6 +156,7 @@ pub(in crate::agent) fn render_hero_project_popover(
     );
     let dismiss_c = composer.clone();
     let anchor = div().absolute().top_full().left(px(-96.0)).mt(px(6.0));
+    let anchor = with_menu_keys(anchor, &comp_ref.menu_focus);
     let id = composer_popover_id(slot_tag, ComposerPopover::Project, true);
     Some(render_anchored_popover(
         id,

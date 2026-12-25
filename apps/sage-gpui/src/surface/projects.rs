@@ -170,7 +170,7 @@ impl ListPage for ProjectsPage {
                 .when(count > 0, |cell| cell.child(format!("{count} {label}")))
         };
         let project_id = id.clone();
-        self.row_with_menu(id, ROW_PX, window, cx)
+        self.row_with_menu(id, name.clone(), ROW_PX, window, cx)
             .child(project_mark(name, px(36.0), &palette))
             .child(row_text(name.clone(), detail, &palette))
             .child(count(inbox, "in inbox").text_color(palette.warning))
@@ -242,7 +242,12 @@ impl Render for ProjectsPage {
                             .map(|error| page_column(error).flex_shrink_0()),
                     )
                     .child(div().h(px(26.0)).flex_shrink_0())
-                    .child(self.render_list("surface-projects", menu, cx))
+                    .child(self.render_list(
+                        "surface-projects",
+                        "Projects",
+                        menu,
+                        cx,
+                    ))
                 }
             })
     }

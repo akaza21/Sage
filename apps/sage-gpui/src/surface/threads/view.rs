@@ -68,7 +68,7 @@ impl ThreadsPage {
                 RowDetails::new(self.state.read(cx)),
                 palette,
             ))
-            .child(self.render_list("threads-list", None, cx))
+            .child(self.render_list("threads-list", "Threads", None, cx))
     }
 
     fn render_nothing(&self, palette: SagePalette, cx: &Context<Self>) -> AnyElement {

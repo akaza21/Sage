@@ -1,8 +1,8 @@
 //! Grouped Settings navigation (`General` / `Agent` / `Editor`) with a search field.
 
 use gpui::{
-    InteractiveElement as _, IntoElement, ParentElement as _, StatefulInteractiveElement as _,
-    Styled as _, div, prelude::FluentBuilder as _, px,
+    InteractiveElement as _, IntoElement, ParentElement as _, Role,
+    StatefulInteractiveElement as _, Styled as _, div, prelude::FluentBuilder as _, px,
 };
 use gpui_component::scroll::ScrollableElement as _;
 use gpui_component::{Icon, IconName, StyledExt as _, h_flex, v_flex};
@@ -10,6 +10,7 @@ use gpui_kit_assets::IconName as AssetIcon;
 
 use super::ui::search_box;
 pub(super) use crate::state::SettingsSection;
+use crate::ui::KeyboardStop as _;
 
 const GROUPS: [(&str, &[SettingsSection]); 3] = [
     (
@@ -155,6 +156,10 @@ pub(super) fn render_settings_nav_rail(
                         .items_center()
                         .rounded(px(7.0))
                         .cursor_pointer()
+                        .role(Role::Tab)
+                        .aria_label(label)
+                        .aria_selected(selected)
+                        .keyboard_stop(&palette)
                         .when(selected, |el| {
                             el.bg(palette.row_selected).text_color(palette.text_primary)
                         })

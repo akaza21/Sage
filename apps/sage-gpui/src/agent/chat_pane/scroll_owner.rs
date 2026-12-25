@@ -279,7 +279,10 @@ impl TranscriptScrollOwner {
                 turns
                     .iter()
                     .position(|(_, p, _)| p.id.as_str() == jump.turn_id)
-                    .map(|i| super::folded_attempts::row_of_turn(&turns, i) + offset)
+                    .map(|i| {
+                        super::folded_attempts::row_of_turn(&turns, i, s.transcript_display)
+                            + offset
+                    })
             });
             let more = if idx.is_none()
                 && !pane_ref.earlier_turns.loading

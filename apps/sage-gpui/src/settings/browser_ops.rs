@@ -16,7 +16,7 @@ use super::rows::{choice_pills, muted_text};
 use super::ui::{card_row, inline_pill, segmented_bar, switch_control};
 use crate::runtime::{BackendEvent, BackendRuntime};
 use crate::theme::SagePalette;
-use crate::ui::toast;
+use crate::ui::{KeyboardStop as _, toast};
 
 pub(super) fn two_line_skeleton_row(
     id_prefix: &'static str,
@@ -141,6 +141,7 @@ pub(super) fn render_pinned_app_editor(
             "Keep Alive (max 2 pinned apps)",
             switch_control(
                 format!("pinned-keep-alive-{idx}"),
+                "Keep alive",
                 keep_alive,
                 palette,
                 cx.listener(move |this, _, _, cx| {
@@ -175,6 +176,7 @@ pub(super) fn render_delete_controls(
             .when(!loading, |el| {
                 el.cursor_pointer()
                     .hover(move |s| s.bg(palette.danger_surface).text_color(palette.danger))
+                    .button_stop("Remove", &palette)
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.confirm_delete_pinned = Some(app_id.clone());
                         cx.notify();
@@ -195,6 +197,7 @@ pub(super) fn render_delete_controls(
         .when(!loading, |el| {
             el.cursor_pointer()
                 .hover(move |s| s.bg(palette.danger).text_color(gpui::white()))
+                .button_stop("Confirm", &palette)
                 .on_click(cx.listener(move |this, _, _, cx| {
                     this.delete_pinned_app(app_id.clone(), cx);
                 }))
@@ -202,13 +205,14 @@ pub(super) fn render_delete_controls(
         .child("Confirm");
 
     let cancel_btn = inline_pill()
-        .id(SharedString::from(format!("cancel-delete-pinned-{idx}")))
+        .id(SharedString::from(format!("delete-pinned-app-{idx}")))
         .bg(palette.row_selected)
         .border_1()
         .border_color(palette.hairline_strong)
         .text_color(palette.text_secondary)
         .cursor_pointer()
         .hover(move |s| s.bg(palette.fill_soft).text_color(palette.text_primary))
+        .button_stop("Cancel", &palette)
         .on_click(cx.listener(|this, _, _, cx| {
             this.confirm_delete_pinned = None;
             cx.notify();

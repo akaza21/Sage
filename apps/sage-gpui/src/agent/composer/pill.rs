@@ -19,6 +19,7 @@ use super::carried_summary::render_carried_rows;
 use super::citation_chips::{CitationChipsRowProps, render_citation_chips_row};
 use super::context_popover::render_context_ring;
 use super::pill_tail::{PillTailProps, render_composer_pill_tail};
+use super::popover_router::opens;
 use super::voice_bar::{
     VoiceBarProps, render_voice_dictation_footer, render_voice_transcript_area,
 };
@@ -28,7 +29,7 @@ use crate::state::{
     WorkbenchState, classify_clipboard_paste,
 };
 use crate::theme::{SagePalette, harness_mark_tinted, shows_context_usage};
-use crate::ui::Labeled as _;
+use crate::ui::{KeyboardStop as _, Labeled as _};
 
 pub(super) struct PillProps<'a> {
     pub slot_tag: &'a str,
@@ -83,15 +84,14 @@ pub(super) fn render_composer_pill(
     let slot_tag = props.slot_tag;
     let hover = palette.row_hover;
     let pill_bg = palette.row_hover.opacity(0.6);
-    let (plus_c, model_c, ctx_c, plan_c, paste_c) = (
-        composer.clone(),
-        composer.clone(),
-        composer.clone(),
-        composer.clone(),
-        composer.clone(),
-    );
+    let (plan_c, paste_c) = (composer.clone(), composer.clone());
     let (dictating, active_turn) = (props.dictating, props.active_turn);
     let ctx_pct = props.context_pct.unwrap_or(0).min(100) as u8;
+    let effort = props.effort_label.as_deref().unwrap_or_default();
+    let model_label = format!(
+        "Model: {} {} {effort}",
+        props.harness_name, props.model_name
+    );
     let tail = render_composer_pill_tail(
         &PillTailProps {
             slot_tag,
@@ -244,11 +244,9 @@ pub(super) fn render_composer_pill(
                             .justify_center()
                             .cursor_pointer()
                             .hover(move |d| d.bg(hover))
-                            .on_click(move |_, win, cx| {
-                                plus_c.update(cx, |c, cx| {
-                                    c.toggle_popover(ComposerPopover::Plus, win, cx);
-                                });
-                            })
+                            .labeled("Add to message")
+                            .keyboard_stop(palette)
+                            .on_click(opens(composer, ComposerPopover::Plus))
                             .child(
                                 Icon::new(IconName::Plus)
                                     .size(px(16.0))
@@ -280,11 +278,8 @@ pub(super) fn render_composer_pill(
                             })
                             .cursor_pointer()
                             .hover(move |d| d.bg(hover))
-                            .on_click(move |_, win, cx| {
-                                model_c.update(cx, |c, cx| {
-                                    c.toggle_popover(ComposerPopover::Model, win, cx);
-                                });
-                            })
+                            .button_stop(model_label, palette)
+                            .on_click(opens(composer, ComposerPopover::Model))
                             .child(harness_mark_tinted(
                                 &sage_ui_model::HarnessMark::from_harness(
                                     props.harness_brand,
@@ -368,11 +363,8 @@ pub(super) fn render_composer_pill(
                                 .cursor_pointer()
                                 .hover(move |d| d.bg(hover))
                                 .labeled(ctx_tip)
-                                .on_click(move |_, win, cx| {
-                                    ctx_c.update(cx, |c, cx| {
-                                        c.toggle_popover(ComposerPopover::Context, win, cx);
-                                    });
-                                })
+                                .keyboard_stop(palette)
+                                .on_click(opens(composer, ComposerPopover::Context))
                                 .child(render_context_ring(ctx_pct, *palette)),
                         )
                     })
@@ -389,6 +381,7 @@ pub(super) fn render_composer_pill(
                                 .border_color(palette.accent.opacity(0.35))
                                 .items_center()
                                 .cursor_pointer()
+                                .button_stop("Turn off plan mode", palette)
                                 .on_click(move |_, win, cx| {
                                     plan_c.update(cx, |c, cx| c.toggle_plan_mode(win, cx));
                                 })
