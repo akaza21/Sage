@@ -130,7 +130,7 @@ fn only_a_marked_old_profile_beside_the_default_folder_is_removed() {
 #[test]
 fn chromium_opens_no_debug_port_and_the_sandbox_reaches_only_its_page() {
     let page = "http://127.0.0.1:4321/preview";
-    let args = |page| build_chromium_launch_args_for_mode(Path::new("p"), 1024, 720, page);
+    let args = |page| build_chromium_launch_args_for_mode(Path::new("p"), 1024, 720, page, None);
     let (normal, sandbox) = (args(None), args(Some(page)));
     for (name, args) in [("normal", &normal), ("sandbox", &sandbox)] {
         let has = |flag: &str| args.iter().any(|arg| arg == flag);

@@ -2,8 +2,7 @@
 
 use gpui::{
     App, ClickEvent, Div, Entity, InteractiveElement, IntoElement, MouseButton, ParentElement,
-    SharedString, Stateful, StatefulInteractiveElement, Styled, Window, div,
-    prelude::FluentBuilder, px,
+    SharedString, StatefulInteractiveElement, Styled, Window, div, prelude::FluentBuilder, px,
 };
 use gpui_component::input::{Input, InputState};
 use gpui_component::{Icon, IconName, Sizable as _, StyledExt as _, h_flex, v_flex};
@@ -12,12 +11,12 @@ pub(super) use super::ui_metrics::{
     card_surface, format_mb, linear_card, metric_tiles, muted_text, row_title, utilization_bar,
 };
 use crate::theme::{SagePalette, density_px};
-use crate::ui::KeyboardStop as _;
+use crate::ui::{CanDisable, KeyboardStop as _, ReadAsDisabled as _};
 pub(super) use crate::ui::{
     SegmentSize, action_button, divider, icon_button, section_header, section_heading,
     segment_pill, segmented_bar, status_badge, switch_control,
 };
-use crate::ui::{fold_icon, outlined_button};
+use crate::ui::{fold_icon, outlined_button, tinted_icon};
 
 /// Wrapping page header with right-aligned action controls that never clip at narrow widths.
 pub(super) fn page_header_with_actions(
@@ -56,7 +55,7 @@ pub(super) fn page_header_with_actions(
 /// Clean Title Case subsection heading (`15px` SemiBold) + optional `12px` muted subtitle,
 /// placed OUTSIDE and ABOVE each grouped Linear card.
 pub(super) fn subsection_header(
-    title: impl Into<SharedString>,
+    title: impl IntoElement,
     subtitle: Option<SharedString>,
     palette: SagePalette,
 ) -> Div {
@@ -71,7 +70,7 @@ pub(super) fn subsection_header(
 
 /// Subsection heading outside a card with right-aligned count badge or action control.
 pub(super) fn subsection_header_with_right(
-    title: impl Into<SharedString>,
+    title: impl IntoElement,
     subtitle: Option<SharedString>,
     right: impl IntoElement,
     palette: SagePalette,
@@ -96,7 +95,7 @@ pub(super) fn subsection_header_with_right(
 
 /// Pairs an external Title Case subsection heading with its unified Linear card.
 pub(super) fn card_section(
-    title: impl Into<SharedString>,
+    title: impl IntoElement,
     subtitle: Option<&'static str>,
     card: impl IntoElement,
     palette: SagePalette,
@@ -160,11 +159,7 @@ pub(super) fn search_box(input: &Entity<InputState>, palette: SagePalette) -> Di
         .bg(palette.subcard)
         .border_1()
         .border_color(palette.hairline)
-        .child(
-            Icon::new(IconName::Search)
-                .size(px(13.5))
-                .text_color(palette.text_muted),
-        )
+        .child(tinted_icon(IconName::Search, 13.5, palette.text_muted))
         .child(
             div().flex_1().min_w_0().text_size(px(12.5)).child(
                 Input::new(input)
@@ -201,7 +196,7 @@ pub(super) fn icon_action_button(
     disabled: bool,
     palette: SagePalette,
     on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
-) -> Stateful<Div> {
+) -> CanDisable {
     icon_button(id.into(), Icon::new(icon).size(px(13.5)), label)
         .bg(palette.card)
         .border_1()
@@ -221,6 +216,7 @@ pub(super) fn icon_action_button(
             .keyboard_stop(&palette)
             .on_click(on_click)
         })
+        .read_as_disabled(disabled)
 }
 
 /// Subtle right-aligned value/action + trailing chevron (`>` / `v`) Linear disclosure button.
@@ -262,7 +258,7 @@ pub(super) fn chevron_button(
 
 pub(super) fn meta_kv(
     label: &'static str,
-    value: impl Into<SharedString>,
+    value: impl IntoElement,
     palette: SagePalette,
     mono: &SharedString,
 ) -> Div {

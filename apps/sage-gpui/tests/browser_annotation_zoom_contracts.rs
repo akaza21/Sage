@@ -1,7 +1,8 @@
 mod browser_pane;
 
-use std::sync::Arc;
-use std::time::Duration;
+use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
+use std::sync::{Arc, Barrier};
+use std::time::{Duration, Instant};
 
 use browser_pane::*;
 use gpui::{
@@ -62,18 +63,25 @@ fn title_numbers(vcx: &VisualTestContext, pane: &Entity<BrowserPane>) -> Option<
 #[gpui::test]
 fn marks_follow_the_page_until_it_goes_to_another_one(cx: &mut TestAppContext) {
     let _chromium = claim_shared_chromium(cx);
-    let port = serve(|path, _| match path {
-        "/next" => {
-            html("<title>Next</title><script>history.replaceState(null,'','/next#clean')</script>")
+    let leave = Arc::new(Barrier::new(2));
+    let left = Arc::clone(&leave);
+    let port = serve(move |path, _| match path {
+        "/leave" => {
+            left.wait();
+            html("")
         }
+        "/next" => html(
+            "<title>Soon</title><script>history.replaceState(null,'','/next#clean');setTimeout(()=>{document.title='Next'},1500)</script>",
+        ),
         "/data" => response("Content-Type: application/json", r#"{"ok":true}"#),
         _ => html(
             "<!doctype html><html style='scroll-behavior:smooth'><title>0</title>\
              <body style='margin:0;height:2400px;background:#fff'>\
-             <button onclick=\"document.title='leaving';setTimeout(()=>location='/next',3000)\" style='position:fixed;top:0;left:0;width:36px;height:36px'></button>\
+             <button onclick=\"document.title='leaving';fetch('/leave').then(()=>location='/next')\" style='position:fixed;top:0;left:0;width:36px;height:36px'></button>\
              <div style='position:absolute;top:200px;left:60px;width:240px;height:40px;background:#ddd'>Alpha</div>\
              <div style='position:absolute;top:420px;left:60px;width:240px;height:40px;background:#ccc'>Beta</div>\
-             <script>addEventListener('scroll',()=>{document.title=Math.round(scrollY)})</script></html>",
+             <script>addEventListener('scroll',()=>{document.title=Math.round(scrollY)});\
+             addEventListener('keydown',e=>{e.preventDefault();scrollBy(0,120)})</script></html>",
         ),
     });
     let folder = TestTempDir::new("sage-page-marks");
@@ -120,12 +128,9 @@ fn marks_follow_the_page_until_it_goes_to_another_one(cx: &mut TestAppContext) {
     assert!(!shown(vcx, MARK_3), "a click on a number adds no mark");
 
     let before = scrolled(vcx);
-    for _ in 0..4 {
-        vcx.simulate_keystrokes("down");
-        draw(vcx);
-    }
+    vcx.simulate_keystrokes("down");
     wait_for(vcx, "the second mark moves with a smooth scroll", |vcx| {
-        scrolled(vcx) > before + 30. && follows(vcx, MARK_2, 420.)
+        scrolled(vcx) >= before + 120. && follows(vcx, MARK_2, 420.)
     });
 
     click(vcx, "browser-comment-toggle");
@@ -135,6 +140,7 @@ fn marks_follow_the_page_until_it_goes_to_another_one(cx: &mut TestAppContext) {
     assert!(shown(vcx, MARK_2), "marks survive leaving comment mode");
     click_at(vcx, beta);
     wait_for(vcx, "a third mark", |vcx| shown(vcx, MARK_3));
+    leave.wait();
     wait_for_title(vcx, &pane, "Next");
     wait_for(vcx, "no mark on the next page", |vcx| {
         let commenting = pane.read_with(vcx, |pane, _| pane.is_comment_mode_active());
@@ -157,7 +163,8 @@ fn a_zoomed_page_is_sharp_and_its_moving_pictures_need_no_captures(cx: &mut Test
     let _chromium = claim_shared_chromium(cx);
     let port = serve(|path, _| match path {
         "/moving" => html(
-            "<title>Moving</title><div id='n'></div><script>let n=0;setInterval(()=>{document.getElementById('n').textContent=n++},80)</script>",
+            "<title>Moving</title><div id='n'></div><script>let n=0;const t=setInterval(()=>{document.getElementById('n').textContent=n++},16);\
+             addEventListener('click',e=>{if(Math.hypot(e.clientX-innerWidth/2,e.clientY-innerHeight/2)>20)return;clearInterval(t);document.documentElement.style.background='#0c0'})</script>",
         ),
         _ => html(
             "<title>1</title><script>addEventListener('resize',()=>{document.title=devicePixelRatio/devicePixelRatio0});const devicePixelRatio0=devicePixelRatio</script>",
@@ -186,17 +193,28 @@ fn a_zoomed_page_is_sharp_and_its_moving_pictures_need_no_captures(cx: &mut Test
 
     load(vcx, &pane, &format!("http://127.0.0.1:{port}/moving"));
     wait_for_title(vcx, &pane, "Moving");
+    let wait_for_pictures = |vcx: &mut VisualTestContext, wanted: i32| {
+        let mut last = Arc::as_ptr(&frame(vcx, &pane));
+        let mut pictures = 0;
+        wait_for(vcx, "new pictures", |vcx| {
+            let new = frame(vcx, &pane);
+            assert!(frame_width(vcx, &pane) >= 0.95 * drawn * scale);
+            pictures += i32::from(last != Arc::as_ptr(&new));
+            last = Arc::as_ptr(&new);
+            pictures >= wanted
+        });
+    };
+    wait_for_pictures(vcx, 2);
     let captured = captures(vcx, &pane);
-    let mut last = Arc::as_ptr(&frame(vcx, &pane));
-    let mut pictures = 0;
-    wait_for(vcx, "five new pictures", |vcx| {
-        let new = frame(vcx, &pane);
-        assert!(frame_width(vcx, &pane) >= 0.95 * drawn / 1.5 * scale);
-        pictures += i32::from(last != Arc::as_ptr(&new));
-        last = Arc::as_ptr(&new);
-        pictures >= 5
-    });
+    wait_for_pictures(vcx, 5);
     assert_eq!(captures(vcx, &pane), captured);
+    let middle = bounds(vcx, "browser-live-frame").center();
+    click_at(vcx, middle);
+    wait_for(vcx, "the last change", |vcx| {
+        let picture = frame(vcx, &pane);
+        let last_pixel = picture.as_bytes(0).unwrap().last_chunk::<4>().unwrap();
+        last_pixel[1] > 150 && last_pixel[0] < 100
+    });
 }
 
 #[gpui::test]
@@ -429,45 +447,132 @@ fn a_page_waiting_for_the_next_one_keeps_drawing_and_follows_the_pane_width(
     cx: &mut TestAppContext,
 ) {
     let _chromium = claim_shared_chromium(cx);
-    let port = serve(|path, _| match path {
-        "/next" => {
-            std::thread::sleep(Duration::from_secs(8));
-            html("<title>Next</title>")
+    let [slow, sent] = [(); 2].map(|()| Arc::new(AtomicBool::new(false)));
+    let (is_slow, is_sent) = (Arc::clone(&slow), Arc::clone(&sent));
+    let port = serve(move |path, _| {
+        if path == "/next" || (path == "/accounts" && is_slow.load(Relaxed)) {
+            std::thread::sleep(Duration::from_secs(7));
+            is_sent.store(true, Relaxed);
         }
-        _ => html(
-            "<!doctype html><title>Accounts</title><body style='margin:0'><p id='c'></p><script>\
-             let n=0;setInterval(()=>{c.textContent=n++},100);\
-             onclick=()=>{document.title='Waiting';\
-             location='http://localhost:'+location.port+'/next'}</script></body>",
-        ),
+        let page = match path {
+            "/next" => "<title>Next</title>",
+            _ => {
+                "<!doctype html><body style='margin:0'><p id='c'></p><script>\
+                 document.title=location.pathname.slice(1);\
+                 navigator.locks.request('no-back-forward-cache',()=>new Promise(()=>{}));\
+                 let n=0;setInterval(()=>{c.textContent=n++},100);\
+                 onclick=()=>{location='http://localhost:'+location.port+'/next'}</script></body>"
+            }
+        };
+        response("Content-Type: text/html\r\nCache-Control: no-store", page)
     });
     let folder = TestTempDir::new("sage-slow-next");
     let state =
         cx.new(|_| WorkbenchState::new(BackendRuntime::open_in(folder.to_owned()).unwrap()));
     let (pane, mut vcx) = open_pane(cx, &state, 1);
     let vcx = &mut vcx;
-    vcx.simulate_resize(size(px(574.), px(800.)));
-    draw(vcx);
-    load(vcx, &pane, &format!("http://127.0.0.1:{port}/accounts"));
-    wait_for_title(vcx, &pane, "Accounts");
-    wait_for(vcx, "the page is drawn", |vcx| {
-        shown(vcx, "browser-live-img")
-    });
-    click(vcx, "browser-live-img");
-    wait_for_title(vcx, &pane, "Waiting");
+    let url = |path: &str| format!("http://127.0.0.1:{port}/{path}");
+    for (way, arrived) in [
+        ("link", "Next"),
+        ("address", "Next"),
+        ("browser-reload", "accounts"),
+        ("browser-back", "accounts"),
+    ] {
+        slow.store(false, Relaxed);
+        vcx.simulate_resize(size(px(574.), px(800.)));
+        load(vcx, &pane, &url("accounts"));
+        wait_for_title(vcx, &pane, "accounts");
+        if way == "browser-back" {
+            load(vcx, &pane, &url("other"));
+            wait_for_title(vcx, &pane, "other");
+        }
+        wait_for(vcx, "the page is drawn", |vcx| {
+            shown(vcx, "browser-live-img")
+        });
+        slow.store(true, Relaxed);
+        sent.store(false, Relaxed);
+        match way {
+            "link" => click(vcx, "browser-live-img"),
+            "address" => load(vcx, &pane, &url("next")),
+            button => click(vcx, button),
+        }
+        std::thread::sleep(Duration::from_millis(500));
 
-    vcx.simulate_resize(size(px(834.), px(800.)));
-    wait_for(vcx, "a page as wide as the pane", |vcx| {
-        width(vcx, "browser-live-img") > 800.
-    });
-    let mut last = Arc::as_ptr(&frame(vcx, &pane));
-    for _ in 0..3 {
-        wait_for(vcx, "a new picture", |vcx| {
-            let new = Arc::as_ptr(&frame(vcx, &pane));
-            std::mem::replace(&mut last, new) != new
+        vcx.simulate_resize(size(px(834.), px(800.)));
+        wait_for(vcx, "a page as wide as the pane", |vcx| {
+            width(vcx, "browser-live-img") > 800.
+        });
+        let mut last = Arc::as_ptr(&frame(vcx, &pane));
+        for _ in 0..3 {
+            wait_for(vcx, "a new picture", |vcx| {
+                let new = Arc::as_ptr(&frame(vcx, &pane));
+                std::mem::replace(&mut last, new) != new
+            });
+        }
+        assert!(!sent.load(Relaxed), "{way}: drawn while the next loads");
+        if way == "address" {
+            let address = pane.read_with(vcx, |pane, _| pane.current_url().map(str::to_owned));
+            assert_eq!(address, Some(url("next")), "the address being opened");
+        }
+        wait_for(vcx, &format!("{way}: the next page"), |vcx| {
+            sent.load(Relaxed) && title(vcx, &pane) == arrived
         });
     }
-    assert_eq!(title(vcx, &pane), "Waiting", "drawn while the next loads");
+}
+
+#[gpui::test]
+fn scrolling_right_after_a_resize_keeps_the_zoomed_page_whole(cx: &mut TestAppContext) {
+    let _chromium = claim_shared_chromium(cx);
+    let port = serve(|_, _| {
+        html(
+            "<!doctype html><title>Long</title><style>html{scrollbar-width:none}\
+             body{margin:0;background:#fff;height:9000px}\
+             div{position:fixed;left:0;right:0;bottom:0;height:40px;background:rgb(0,200,0)}</style><div></div>\
+             <script>onresize=onscroll=()=>{document.title='x'+devicePixelRatio+' y'+Math.round(scrollY)}</script>",
+        )
+    });
+    let folder = TestTempDir::new("sage-zoom-scroll");
+    let state =
+        cx.new(|_| WorkbenchState::new(BackendRuntime::open_in(folder.to_owned()).unwrap()));
+    let (pane, mut vcx) = open_pane(cx, &state, 1);
+    let vcx = &mut vcx;
+    vcx.simulate_scale_factor_change(1.);
+    vcx.simulate_resize(size(px(850.), px(900.)));
+    load(vcx, &pane, &format!("http://127.0.0.1:{port}/"));
+    wait_for_title(vcx, &pane, "Long");
+    click(vcx, "browser-menu-trigger");
+    for zoomed in ["x1.25 y0", "x1.5 y0"] {
+        click(vcx, "browser-zoom-in");
+        wait_for_title(vcx, &pane, zoomed);
+    }
+    vcx.simulate_keystrokes("escape");
+    for step in 0..16u16 {
+        let wide = if step % 2 == 0 { 520. } else { 850. };
+        vcx.simulate_resize(size(px(wide), px(900.)));
+        draw(vcx);
+        vcx.executor().advance_clock(Duration::from_millis(150));
+        draw(vcx);
+        std::thread::sleep(Duration::from_millis(60 + u64::from(step) * 15));
+        let middle = bounds(vcx, "browser-live-img").center();
+        wheel(vcx, middle, 360.);
+        wait_for_title(vcx, &pane, &format!("x1.5 y{}", (step + 1) * 360));
+        let mut last = Arc::as_ptr(&frame(vcx, &pane));
+        let mut still_since = Instant::now();
+        wait_for(vcx, &format!("a whole page after step {step}"), |vcx| {
+            let picture = frame(vcx, &pane);
+            if std::mem::replace(&mut last, Arc::as_ptr(&picture)) != last {
+                still_since = Instant::now();
+            }
+            let area = picture.size(0);
+            let (w, h) = (usize::from(area.width), usize::from(area.height));
+            let at = ((h - 1 - h / 100) * w + w * 3 / 10) * 4;
+            let pixel = &picture.as_bytes(0).unwrap()[at..at + 3];
+            still_since.elapsed() > Duration::from_millis(400)
+                && pixel[0] < 60
+                && pixel[1] > 140
+                && pixel[2] < 60
+        });
+    }
 }
 
 #[gpui::test]

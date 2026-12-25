@@ -2,9 +2,7 @@
 
 use std::time::Duration;
 
-use gpui::{
-    Context, Div, ParentElement, SharedString, Styled, div, prelude::FluentBuilder as _, px,
-};
+use gpui::{Context, Div, ParentElement, SharedString, Styled, prelude::FluentBuilder as _, px};
 use gpui_component::{IconName, h_flex};
 use sage_browser::{
     DownloadDeadline, admit_download_folder_before, default_downloads_dir, is_unc_download_path,
@@ -15,7 +13,7 @@ use super::rows::{rows_section, switch_row};
 use super::ui::{action_button, setting_row};
 use crate::native_dialog::ask_for_path;
 use crate::theme::SagePalette;
-use crate::ui::toast;
+use crate::ui::{toast, words};
 
 pub(super) fn render_browser_downloads_section(
     view: &SettingsView,
@@ -39,13 +37,10 @@ pub(super) fn render_browser_downloads_section(
             h_flex()
                 .gap(px(6.0))
                 .child(
-                    div()
+                    words(11.5, palette.text_secondary, display_dir)
                         .max_w(px(240.0))
                         .truncate()
-                        .font_family(mono.clone())
-                        .text_size(px(11.5))
-                        .text_color(palette.text_secondary)
-                        .child(display_dir),
+                        .font_family(mono.clone()),
                 )
                 .child(action_button(
                     "browser-download-dir-change",

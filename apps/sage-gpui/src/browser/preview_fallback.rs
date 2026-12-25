@@ -5,15 +5,16 @@ use gpui::{
     prelude::FluentBuilder as _, px,
 };
 use gpui_component::{
-    Icon, IconName, Sizable as _, StyledExt as _,
+    IconName, Sizable as _, StyledExt as _,
     button::{Button, ButtonVariants as _},
     h_flex, v_flex,
 };
-use url::Url;
 
 use crate::theme::SagePalette;
+use crate::ui::{tinted_icon, words};
 
 use super::BrowserPane;
+use super::omnibox_rules::host_of_url;
 
 /// Typed Chromium launch error so missing-binary errors never depend on substring matching (`P3-18`).
 pub(super) enum LaunchError {
@@ -44,9 +45,7 @@ pub struct BrowserNavError {
 }
 
 fn host_from_url(url: &str) -> String {
-    Url::parse(url)
-        .ok()
-        .and_then(|u| u.host_str().map(str::to_owned))
+    host_of_url(url)
         .filter(|h| !h.is_empty())
         .unwrap_or_else(|| url.trim().to_owned())
 }
@@ -77,18 +76,15 @@ impl BrowserNavError {
             host.clone()
         };
         let code = extract_net_error_code(raw_error);
-        let (heading, detail, suggestions): (&str, String, Vec<&'static str>) = match code.as_str()
-        {
+        const TYPO: &str = "Checking the address for a typo";
+        const CONNECTION: &str = "Checking your internet connection";
+        let not_private = code.starts_with("ERR_CERT_") || code.starts_with("ERR_SSL_");
+        let (detail, suggestions) = match code.as_str() {
             "ERR_NAME_NOT_RESOLVED" => (
-                "This site can't be reached",
                 format!("{label}'s server IP address could not be found."),
-                vec![
-                    "Checking the address for a typo",
-                    "Checking your internet connection",
-                ],
+                vec![TYPO, CONNECTION],
             ),
             "ERR_CONNECTION_REFUSED" => (
-                "This site can't be reached",
                 format!("{label} refused to connect."),
                 vec![
                     "Checking that the server is running",
@@ -96,34 +92,26 @@ impl BrowserNavError {
                 ],
             ),
             "ERR_TIMED_OUT" | "ERR_CONNECTION_TIMED_OUT" => (
-                "This site can't be reached",
                 format!("{label} took too long to respond."),
-                vec![
-                    "Checking your internet connection",
-                    "Reloading the page in a moment",
-                ],
+                vec![CONNECTION, "Reloading the page in a moment"],
             ),
-            c if c.starts_with("ERR_CERT_") || c.starts_with("ERR_SSL_") => (
-                "Your connection is not private",
+            _ if not_private => (
                 format!("Sage couldn't verify the security certificate for {label}."),
                 vec![
                     "Checking that the site address is correct",
                     "Checking your system date and time",
                 ],
             ),
-            "ERR_INVALID_URL" => (
-                "This site can't be reached",
-                raw_error.trim().to_owned(),
-                vec!["Checking the address for a typo"],
-            ),
+            "ERR_INVALID_URL" => (raw_error.trim().to_owned(), vec![TYPO]),
             _ => (
-                "This site can't be reached",
                 format!("{label} could not be loaded right now."),
-                vec![
-                    "Checking the address for a typo",
-                    "Checking your internet connection",
-                ],
+                vec![TYPO, CONNECTION],
             ),
+        };
+        let heading = if not_private {
+            "Your connection is not private"
+        } else {
+            "This site can't be reached"
         };
         Self {
             url: url.to_owned(),
@@ -226,51 +214,21 @@ pub(super) fn render_browser_error_page(
                 .w_full()
                 .max_w(px(460.0))
                 .gap(px(12.0))
-                .child(
-                    Icon::new(IconName::Globe)
-                        .size(px(28.0))
-                        .text_color(p.text_muted),
-                )
-                .child(
-                    div()
-                        .text_size(px(18.0))
-                        .font_semibold()
-                        .text_color(p.text_primary)
-                        .child(err.heading.clone()),
-                )
-                .child(
-                    div()
-                        .text_size(px(13.0))
-                        .text_color(p.text_secondary)
-                        .whitespace_normal()
-                        .child(err.detail.clone()),
-                )
+                .child(tinted_icon(IconName::Globe, 28.0, p.text_muted))
+                .child(words(18.0, p.text_primary, err.heading.clone()).font_semibold())
+                .child(words(13.0, p.text_secondary, err.detail.clone()).whitespace_normal())
                 .when(!err.suggestions.is_empty(), |col| {
                     col.child(
                         v_flex()
                             .gap(px(4.0))
                             .pt(px(2.0))
-                            .child(
-                                div()
-                                    .text_size(px(12.0))
-                                    .text_color(p.text_muted)
-                                    .child("Try:"),
-                            )
+                            .child(words(12.0, p.text_muted, "Try:"))
                             .children(err.suggestions.iter().map(|tip| {
-                                div()
-                                    .pl(px(12.0))
-                                    .text_size(px(12.0))
-                                    .text_color(p.text_secondary)
-                                    .child(format!("• {tip}"))
+                                words(12.0, p.text_secondary, format!("• {tip}")).pl(px(12.0))
                             })),
                     )
                 })
-                .child(
-                    div()
-                        .text_size(px(11.0))
-                        .text_color(p.text_dim)
-                        .child(err.code.clone()),
-                )
+                .child(words(11.0, p.text_dim, err.code.clone()))
                 .when(!reload_url.is_empty(), |col| {
                     col.child(
                         h_flex().pt(px(6.0)).child(

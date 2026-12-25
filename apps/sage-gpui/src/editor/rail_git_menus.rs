@@ -19,7 +19,7 @@ use super::git_rules::{
 use super::rail::EditorRail;
 use super::rail_git::GitRailState;
 use super::rail_git_questions::Question;
-use crate::ui::{ContextMenu, ContextMenuItem, copy_and_toast};
+use crate::ui::{ContextMenu, ContextMenuItem, copy_and_toast, words};
 
 pub(super) const MORE_MENU: &str = "scm-more-menu";
 const MORE_MENU_WIDTH: f32 = 240.0;
@@ -232,13 +232,7 @@ pub(super) fn render_recent_commits(
                     .on_click(cx.listener(move |this, _, _, cx| {
                         copy_and_toast(&this.state, full_sha.clone(), "Copied commit SHA.", cx);
                     }))
-                    .child(
-                        div()
-                            .text_size(px(10.5))
-                            .text_color(p.accent_text)
-                            .flex_shrink_0()
-                            .child(short),
-                    )
+                    .child(words(10.5, p.accent_text, short).flex_shrink_0())
                     .child(
                         div()
                             .flex_1()

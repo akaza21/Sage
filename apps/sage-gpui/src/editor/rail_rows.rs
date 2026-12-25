@@ -22,7 +22,7 @@ use super::rail_explorer_move::folder_of;
 use super::rail_git_rows::INDENT_PER_FOLDER;
 use super::tab_drag::{DraggedTitle, EditorDrag};
 use crate::file_actions::{FileMenu, MenuTarget};
-use crate::ui::{outlined_button, panel_icon_button};
+use crate::ui::{outlined_button, panel_icon_button, words};
 
 pub(super) fn notice_text(text: String, color: Hsla) -> AnyElement {
     div()
@@ -120,10 +120,7 @@ pub(super) fn side_bar_row(id: String, is_selected: bool, p: SagePalette) -> Sta
 }
 
 pub(super) fn row_icon(icon: impl Into<Icon>, p: SagePalette) -> Icon {
-    icon.into()
-        .size(px(14.0))
-        .flex_shrink_0()
-        .text_color(p.text_secondary)
+    crate::ui::tinted_icon(icon, 14.0, p.text_secondary).flex_shrink_0()
 }
 
 pub(super) fn count_pill(count: impl Into<SharedString>, p: SagePalette) -> Div {
@@ -141,14 +138,11 @@ pub(super) fn count_pill(count: impl Into<SharedString>, p: SagePalette) -> Div 
 }
 
 pub(super) fn status_letter(letter: &'static str, color: Hsla) -> Div {
-    div()
+    words(12.0, color, letter)
         .w(px(14.0))
         .flex_shrink_0()
         .text_center()
-        .text_size(px(12.0))
         .font_weight(FontWeight::SEMIBOLD)
-        .text_color(color)
-        .child(letter)
 }
 
 pub(super) fn render_no_folder_empty_state(

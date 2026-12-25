@@ -3,13 +3,13 @@ use gpui::{
 };
 use gpui_component::button::Button;
 use gpui_component::input::{Input, InputState};
-use gpui_component::{Disableable as _, Sizable as _, h_flex, v_flex};
+use gpui_component::{Disableable as _, Icon, Sizable as _, h_flex, v_flex};
 use gpui_kit_assets::IconName;
 
 use crate::editor::ReplaceAllInFile;
 use crate::shell::with_keys;
 use crate::theme::SagePalette;
-use crate::ui::ghost_icon_button;
+use crate::ui::{fold_icon, ghost_icon_button, words};
 
 use super::code_tab_find::{FindWidget, MAX_FIND_MATCHES};
 
@@ -60,7 +60,7 @@ pub(super) fn field(
 pub(super) fn find_button(
     name: &'static str,
     id: EntityId,
-    icon: IconName,
+    icon: impl Into<Icon>,
     label: impl Into<SharedString>,
 ) -> Button {
     ghost_icon_button((name, id), icon, label)
@@ -123,17 +123,18 @@ impl FindWidget {
                     .flex_shrink_0()
                     .gap(px(3.0))
                     .child(
-                        div()
-                            .flex_1()
-                            .pl(px(3.0))
-                            .text_size(px(12.0))
-                            .whitespace_nowrap()
-                            .text_color(if failed {
+                        words(
+                            12.0,
+                            if failed {
                                 palette.danger
                             } else {
                                 palette.text_secondary
-                            })
-                            .child(self.count_label()),
+                            },
+                            self.count_label(),
+                        )
+                        .flex_1()
+                        .pl(px(3.0))
+                        .whitespace_nowrap(),
                     )
                     .child(
                         find_button(
@@ -207,11 +208,6 @@ impl Render for FindWidget {
             return div();
         }
         let palette = self.state.read(cx).palette();
-        let chevron = if self.replace_open {
-            IconName::ChevronDown
-        } else {
-            IconName::ChevronRight
-        };
         h_flex()
             .occlude()
             .tab_group()
@@ -233,7 +229,7 @@ impl Render for FindWidget {
                 find_button(
                     "code-find-replace-row",
                     cx.entity_id(),
-                    chevron,
+                    fold_icon(self.replace_open),
                     "Toggle Replace",
                 )
                 .toggled(self.replace_open)
@@ -250,12 +246,11 @@ impl Render for FindWidget {
                     .when(self.replace_open, |rows| {
                         rows.child(self.render_replace_row(palette, window, cx))
                     })
-                    .children(self.error.clone().map(|error| {
-                        div()
-                            .text_size(px(12.0))
-                            .text_color(palette.danger)
-                            .child(error)
-                    })),
+                    .children(
+                        self.error
+                            .clone()
+                            .map(|error| words(12.0, palette.danger, error)),
+                    ),
             )
     }
 }

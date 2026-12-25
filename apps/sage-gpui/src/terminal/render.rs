@@ -8,13 +8,14 @@ use gpui::{
 };
 use gpui_component::button::{Button, ButtonVariants as _};
 use gpui_component::input::{Copy, Paste, SelectAll};
-use gpui_component::{Icon, IconName, Sizable as _, h_flex, v_flex};
+use gpui_component::{IconName, Sizable as _, h_flex, v_flex};
 use sage_domain::chat::WorkbenchWindowMode;
 use sage_terminal::{MAX_COLUMNS, MAX_ROWS};
 use sage_workbench_store::EditorValue;
 
 use crate::editor::FindInFile;
 use crate::theme::{MONO_FONT_FAMILY, SagePalette};
+use crate::ui::{tinted_icon, words};
 
 use super::ansi::extract_grid_snapshot;
 use super::find::render_find_bar;
@@ -162,17 +163,18 @@ fn render_viewport(
             .justify_center()
             .gap(px(8.0))
             .px(px(16.0))
+            .child(tinted_icon(
+                IconName::SquareTerminal,
+                18.0,
+                palette.text_dim,
+            ))
             .child(
-                Icon::new(IconName::SquareTerminal)
-                    .size(px(18.0))
-                    .text_color(palette.text_dim),
-            )
-            .child(
-                div()
-                    .text_size(px(13.0))
-                    .text_color(palette.text_muted)
-                    .text_center()
-                    .child("Choose a project to open a terminal"),
+                words(
+                    13.0,
+                    palette.text_muted,
+                    "Choose a project to open a terminal",
+                )
+                .text_center(),
             )
             .into_any_element()
     } else if dock.registry.project_count(&active_key) == 0 && dock.status.is_none() {
@@ -185,11 +187,12 @@ fn render_viewport(
             .gap(px(10.0))
             .px(px(16.0))
             .child(
-                div()
-                    .text_size(px(13.0))
-                    .text_color(palette.text_muted)
-                    .text_center()
-                    .child("No terminal running for this project"),
+                words(
+                    13.0,
+                    palette.text_muted,
+                    "No terminal running for this project",
+                )
+                .text_center(),
             )
             .child(
                 Button::new("term-start-for-project")
@@ -346,7 +349,7 @@ fn render_grid(
             let cursor = tab.term.grid().cursor.point;
             let row = (cursor.line.0 + offset as i32).max(0) as f32;
             let col = cursor.column.0 as f32;
-            div()
+            words(font_size, palette.text_primary, marked.to_owned())
                 .absolute()
                 .left(px(VIEWPORT_PAD_X + col * cell_width))
                 .top(px(VIEWPORT_PAD_Y + row * line_height))
@@ -356,11 +359,8 @@ fn render_grid(
                 .border_b_2()
                 .border_color(palette.accent)
                 .font_family(MONO_FONT_FAMILY)
-                .text_size(px(font_size))
                 .line_height(px(line_height))
-                .text_color(palette.text_primary)
                 .whitespace_nowrap()
-                .child(marked.to_owned())
         });
 
     div()
@@ -379,27 +379,28 @@ fn render_grid(
         .when_some(ime_overlay, |this, el| this.child(el))
         .when(offset > 0, |this| {
             this.child(
-                div()
-                    .id("term-scroll-bottom-pill")
-                    .absolute()
-                    .bottom(px(6.0))
-                    .right(px(10.0))
-                    .px(px(8.0))
-                    .py(px(2.0))
-                    .rounded(px(999.0))
-                    .bg(palette.popover)
-                    .border_1()
-                    .border_color(palette.hairline_strong)
-                    .text_size(px(11.0))
-                    .text_color(palette.accent_text)
-                    .cursor_pointer()
-                    .on_click(cx.listener(|this, _, _, cx| this.scroll_to_bottom(cx)))
-                    .child(format!("+{offset} lines · Bottom")),
+                words(
+                    11.0,
+                    palette.accent_text,
+                    format!("+{offset} lines · Bottom"),
+                )
+                .id("term-scroll-bottom-pill")
+                .absolute()
+                .bottom(px(6.0))
+                .right(px(10.0))
+                .px(px(8.0))
+                .py(px(2.0))
+                .rounded(px(999.0))
+                .bg(palette.popover)
+                .border_1()
+                .border_color(palette.hairline_strong)
+                .cursor_pointer()
+                .on_click(cx.listener(|this, _, _, cx| this.scroll_to_bottom(cx))),
             )
         })
         .when(tab.ended, |this| {
             this.child(
-                div()
+                words(11.0, palette.warning, "[process exited]")
                     .debug_selector(|| "term-process-exited".to_owned())
                     .absolute()
                     .bottom(px(6.0))
@@ -409,10 +410,7 @@ fn render_grid(
                     .rounded(px(6.0))
                     .bg(palette.subcard)
                     .border_1()
-                    .border_color(palette.hairline)
-                    .text_size(px(11.0))
-                    .text_color(palette.warning)
-                    .child("[process exited]"),
+                    .border_color(palette.hairline),
             )
         })
 }

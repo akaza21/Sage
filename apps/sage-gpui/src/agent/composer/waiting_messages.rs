@@ -6,6 +6,7 @@ use gpui_component::button::{Button, ButtonVariants as _};
 use gpui_component::tooltip::Tooltip;
 use gpui_component::{Icon, IconName, Sizable as _, h_flex, v_flex};
 use gpui_kit_assets::IconName as AssetIcon;
+use sage_acp_core::split_attached_files;
 use sage_core::text::clip_utf8;
 
 use crate::state::{QueuedPrompt, WorkbenchState};
@@ -56,13 +57,14 @@ fn render_row(
     } else {
         "Queued".to_owned()
     };
-    let images = match queued.images.len() {
-        0 => None,
-        1 => Some("1 image".to_owned()),
-        count => Some(format!("{count} images")),
-    };
-    let full: SharedString = clip_utf8(&queued.text, MAX_TOOLTIP_BYTES).to_owned().into();
-    let line = queued.text.lines().find(|line| !line.trim().is_empty());
+    let (own_text, files) = split_attached_files(&queued.text);
+    let attached = [(queued.images.len(), "image"), (files.len(), "file")]
+        .into_iter()
+        .filter(|(count, _)| *count > 0)
+        .map(|(count, name)| format!("{count} {name}{}", if count == 1 { "" } else { "s" }));
+    let attached = attached.collect::<Vec<_>>().join(", ");
+    let full: SharedString = clip_utf8(&own_text, MAX_TOOLTIP_BYTES).to_owned().into();
+    let line = own_text.lines().find(|line| !line.trim().is_empty());
     let line = clip_utf8(line.unwrap_or_default(), MAX_TOOLTIP_BYTES).to_owned();
     let act = |act: fn(&mut WorkbenchState, &str, u64, &mut gpui::Context<WorkbenchState>)| {
         let (state, chat_id) = (state.clone(), chat_id.to_owned());
@@ -106,12 +108,14 @@ fn render_row(
                 })
                 .child(line),
         )
-        .children(images.map(|images| {
-            div()
-                .flex_shrink_0()
-                .text_color(palette.text_muted)
-                .child(images)
-        }))
+        .when(!attached.is_empty(), |row| {
+            row.child(
+                div()
+                    .flex_shrink_0()
+                    .text_color(palette.text_muted)
+                    .child(attached),
+            )
+        })
         .child(
             h_flex()
                 .flex_shrink_0()

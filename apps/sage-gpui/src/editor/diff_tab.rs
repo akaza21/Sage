@@ -6,8 +6,8 @@ use std::collections::BTreeSet;
 use std::sync::Arc;
 
 use gpui::{
-    AnyElement, App, Context, Entity, FocusHandle, KeyDownEvent, Role, Subscription, Task, Window,
-    actions, prelude::*,
+    AnyElement, App, AppContext as _, Context, Entity, FocusHandle, KeyDownEvent, Role,
+    Subscription, Task, Window, actions, prelude::*,
 };
 use gpui_component::highlighter::HighlightTheme;
 use gpui_component::{ActiveTheme as _, Theme, v_flex};
@@ -29,7 +29,6 @@ use super::git_rules::is_safe_discard;
 use super::path_bar::PathBar;
 use super::rail_git_graph_rows::ref_name;
 use super::review_bar::{ReviewedChat, reviewed_chat};
-use super::tab_strip::open_tab_for_project;
 use crate::shell::DismissOverlay;
 use crate::theme::SagePalette;
 use crate::ui::copy_and_toast;
@@ -152,32 +151,29 @@ impl DiffTabView {
     }
 
     fn copy_selected_row(&self, cx: &mut Context<Self>) {
-        let text = self.surface.selected_row.and_then(|idx| {
-            self.surface
-                .prepared
-                .as_ref()
-                .and_then(|p| p.row_raw_text(idx))
-        });
-        if let Some(text) = text {
+        let row = self
+            .surface
+            .selected_row
+            .zip(self.surface.prepared.as_ref());
+        if let Some(text) = row.and_then(|(index, prepared)| prepared.row_raw_text(index)) {
             copy_and_toast(&self.state, text, "Copied diff line to clipboard.", cx);
         }
     }
 
-    pub(super) fn reload(&mut self, cx: &mut Context<Self>) {
-        let pid = self.project_id.clone();
-        let runtime = self.state.read(cx).runtime.clone();
-        let resource = self.resource.clone();
-        let scope = self.scope.clone();
-        let reviewed = self.reviewed.clone();
-        self.code_theme = cx.theme().highlight_theme.clone();
+    fn diff_loader(&self) -> impl FnOnce(&BackendRuntime) -> LoadedDiff + Send + use<> {
+        let (project_id, resource) = (self.project_id.clone(), self.resource.clone());
+        let (scope, reviewed) = (self.scope.clone(), self.reviewed.clone());
         let theme = self.code_theme.clone();
+        move |runtime| load_diff(runtime, &project_id, &resource, scope, reviewed, &theme)
+    }
+
+    pub(super) fn reload(&mut self, cx: &mut Context<Self>) {
+        self.code_theme = cx.theme().highlight_theme.clone();
+        let (load, runtime) = (self.diff_loader(), self.state.read(cx).runtime.clone());
         self.diff_task = Some(cx.spawn(async move |this, cx| {
-            let result = cx
-                .background_executor()
-                .spawn(async move { load_diff(&runtime, &pid, &resource, scope, reviewed, &theme) })
-                .await;
+            let loaded = cx.background_spawn(async move { load(&runtime) }).await;
             let _ = this.update(cx, |view, cx| {
-                view.show_diff(result, cx);
+                view.show_diff(loaded, cx);
                 cx.notify();
             });
         }));
@@ -192,12 +188,8 @@ impl DiffTabView {
         self.surface.syntax = syntax;
         self.shows_saved_edits = is_saved;
         let shows_git_changes = self.shows_git_changes() && !is_saved;
-        let change = self
-            .state
-            .read(cx)
-            .repositories
-            .roots
-            .iter()
+        let roots = self.state.read(cx).repositories.roots.iter();
+        let change = roots
             .flat_map(|root| &root.changes)
             .find(|change| shows_git_changes && change.resource == self.resource);
         self.file_can_be_discarded = change.is_some_and(is_safe_discard);
@@ -229,36 +221,27 @@ impl DiffTabView {
         if self.busy {
             return;
         }
-        let pid = self.project_id.clone();
-        let runtime = self.state.read(cx).runtime.clone();
-        let resource = self.resource.clone();
-        let scope = self.scope.clone();
-        let reviewed = self.reviewed.clone();
-        let theme = self.code_theme.clone();
+        let (load, runtime) = (self.diff_loader(), self.state.read(cx).runtime.clone());
         self.busy = true;
         self.git_task = Some(cx.spawn(async move |this, cx| {
-            let outcome = cx
-                .background_executor()
-                .spawn(async move {
-                    operation(&runtime).map_err(|e| e.public_message())?;
-                    Ok::<_, String>(load_diff(
-                        &runtime, &pid, &resource, scope, reviewed, &theme,
-                    ))
-                })
-                .await;
+            let work = cx.background_spawn(async move {
+                operation(&runtime)?;
+                AppResult::Ok(load(&runtime))
+            });
+            let outcome = work.await;
             let _ = this.update(cx, |view, cx| {
                 view.busy = false;
                 view.git_task = None;
                 match outcome {
-                    Ok(diff_res) => {
-                        let rel = view.resource.relative_path.clone();
-                        view.state.update(cx, |st, cx| {
-                            st.push_toast(format!("{done} {rel}"), false);
-                            cx.notify();
-                        });
-                        view.show_diff(diff_res, cx);
+                    Ok(loaded) => {
+                        let words = format!("{done} {}", view.resource.relative_path);
+                        toast(&view.state, words, false, cx);
+                        view.show_diff(loaded, cx);
                     }
-                    Err(err) => toast(&view.state, format!("Git action failed: {err}"), true, cx),
+                    Err(err) => {
+                        let words = format!("Git action failed: {}", err.public_message());
+                        toast(&view.state, words, true, cx);
+                    }
                 }
                 cx.notify();
             });
@@ -297,13 +280,10 @@ impl DiffTabView {
     }
 
     pub(super) fn open_file(&mut self, cx: &mut Context<Self>) {
-        open_tab_for_project(
-            &self.state,
-            self.project_id.clone(),
-            self.resource.clone(),
-            false,
-            cx,
-        );
+        let (project_id, resource) = (self.project_id.clone(), self.resource.clone());
+        self.state.update(cx, |state, cx| {
+            state.open_file_tab_for_project(project_id, resource, cx);
+        });
     }
 }
 

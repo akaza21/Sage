@@ -15,7 +15,7 @@ use crate::shell::{
 };
 use crate::state::{ActiveOverlay, EditorRailTab, FileOption, WorkbenchState};
 use crate::theme::{SagePalette, harness_mark};
-use crate::ui::{Labeled as _, first_click, key_caps};
+use crate::ui::{Labeled as _, first_click, key_caps, words};
 
 use super::EditorView;
 use super::file_options::indent_label;
@@ -52,56 +52,36 @@ pub(super) fn render_status_bar(
     palette: SagePalette,
     cx: &mut Context<EditorView>,
 ) -> AnyElement {
-    let (has_folder, branch, dirty_count, overflowed, fallback_line_col) = {
-        let st = state.read(cx);
-        let branch = st
-            .repository_in_front()
-            .and_then(|r| r.branch.clone())
-            .unwrap_or_else(|| "no repo".into());
-        let dirty: usize = st.repositories.roots.iter().map(|r| r.changes.len()).sum();
-        let overflowed = st.repositories.truncated
-            || st
-                .repositories
-                .roots
-                .iter()
-                .any(|r| r.truncated || r.changes_overflowed);
-        (
-            !st.repositories.roots.is_empty(),
-            branch,
-            dirty,
-            overflowed,
-            st.active_file_line_col,
-        )
-    };
-    let working = {
-        let st = state.read(cx);
-        thread_working_here(st).and_then(|thread| {
-            let (mark, agent) = agent_look(thread.binding_id.as_deref()?, st);
-            Some((
-                thread.project_id.clone(),
-                thread.thread_id.clone(),
-                mark,
-                agent,
-            ))
-        })
-    };
-    let bell = if state.read(cx).message_list.has_unread() {
+    let st = state.read(cx);
+    let roots = &st.repositories.roots;
+    let has_folder = !roots.is_empty();
+    let shown_root = st.repository_in_front();
+    let branch = shown_root.and_then(|root| root.branch.as_deref());
+    let branch = branch.unwrap_or("no repo");
+    let dirty_count: usize = roots.iter().map(|root| root.changes.len()).sum();
+    let mut cut_short = roots.iter().map(|r| r.truncated || r.changes_overflowed);
+    let overflowed = st.repositories.truncated || cut_short.any(|is_cut| is_cut);
+    let working = thread_working_here(st).and_then(|thread| {
+        let (mark, agent) = agent_look(thread.binding_id.as_deref()?, st);
+        let chat = (thread.project_id.clone(), thread.thread_id.clone());
+        Some((chat, mark, agent))
+    });
+    let bell = if st.message_list.has_unread() {
         AssetIcon::BellDot
     } else {
         AssetIcon::Bell
     };
-    let line_col = meta.line_col.unwrap_or(fallback_line_col);
+    let line_col = meta.line_col.unwrap_or(st.active_file_line_col);
     let branch_label = if dirty_count > 0 {
         format!("{branch}*")
     } else {
-        branch.clone()
+        branch.to_owned()
     };
     let branch_tip = match (dirty_count, overflowed) {
         (0, _) => format!("{branch}, no changes"),
         (1, false) => format!("{branch}, 1 changed file"),
         (n, more) => format!("{branch}, {n}{} changed files", if more { "+" } else { "" }),
     };
-    let shown_root = state.read(cx).repository_in_front();
     let sync = shown_root.filter(|root| can_sync(root)).map(|root| {
         let (icon, tip) = match &root.upstream {
             Some(upstream) => (AssetIcon::RefreshCw, format!("Sync with {upstream}")),
@@ -155,7 +135,6 @@ pub(super) fn render_status_bar(
         .px(px(6.0))
         .pb(px(4.0))
         .flex_shrink_0()
-        .items_center()
         .justify_between()
         .gap_3()
         .text_size(px(12.0))
@@ -195,27 +174,24 @@ pub(super) fn render_status_bar(
                         .when(!counts.is_empty(), |button| button.child(counts))
                 }))
         }))
-        .child(
-            h_flex()
-                .flex_1()
-                .min_w_0()
-                .children(working.map(|(project, chat, mark, agent)| {
-                    item("editor-status-agent")
-                        .labeled("Open the chat that works in this folder")
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            this.state.update(cx, |st, cx| {
-                                st.open_chat_in_agent(&project, chat.clone(), cx);
-                            });
-                        }))
-                        .child(harness_mark(&mark, 12.0, &palette))
-                        .child(
-                            div()
-                                .min_w_0()
-                                .truncate()
-                                .child(format!("{agent} is working here")),
-                        )
-                })),
-        )
+        .child(h_flex().flex_1().min_w_0().children(working.map(
+            |((project, chat), mark, agent)| {
+                item("editor-status-agent")
+                    .labeled("Open the chat that works in this folder")
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.state.update(cx, |st, cx| {
+                            st.open_chat_in_agent(&project, chat.clone(), cx);
+                        });
+                    }))
+                    .child(harness_mark(&mark, 12.0, &palette))
+                    .child(
+                        div()
+                            .min_w_0()
+                            .truncate()
+                            .child(format!("{agent} is working here")),
+                    )
+            },
+        )))
         .child(
             h_flex()
                 .flex_shrink_0()
@@ -278,19 +254,14 @@ pub(super) fn render_empty_state(
 ) -> AnyElement {
     let st = state.read(cx);
     let has_folder = st.active_project.is_some() && !st.is_active_project_private();
-    let changed_files: Vec<_> = if has_folder {
-        welcome_modified_files(&st.repositories.roots, 5)
-            .into_iter()
-            .map(|c| {
-                (
-                    c.resource.clone(),
-                    st.disambiguated_resource_path(&c.resource),
-                )
-            })
-            .collect()
-    } else {
-        Vec::new()
-    };
+    let roots = &st.repositories.roots[..];
+    let changed_files: Vec<_> = welcome_modified_files(if has_folder { roots } else { &[] }, 5)
+        .into_iter()
+        .map(|change| {
+            let path = st.disambiguated_resource_path(&change.resource);
+            (change.resource.clone(), path)
+        })
+        .collect();
     let hover = palette.row_hover;
     let commands: [(&str, &dyn Action, bool); 7] = [
         ("Show All Commands", &OpenCommandPalette, true),
@@ -323,13 +294,10 @@ pub(super) fn render_empty_state(
         );
 
     if !changed_files.is_empty() {
-        let mut list = v_flex().w_full().gap_1().child(
-            div()
-                .px_2()
-                .text_size(px(11.0))
-                .text_color(palette.text_dim)
-                .child("Modified files"),
-        );
+        let mut list = v_flex()
+            .w_full()
+            .gap_1()
+            .child(words(11.0, palette.text_dim, "Modified files").px_2());
         for (idx, (res, path)) in changed_files.into_iter().enumerate() {
             let st = state.clone();
             list = list.child(
@@ -338,7 +306,6 @@ pub(super) fn render_empty_state(
                     .h(px(26.0))
                     .px_2()
                     .gap_2()
-                    .items_center()
                     .rounded(px(6.0))
                     .cursor_pointer()
                     .hover(move |d| d.bg(hover))
@@ -348,13 +315,10 @@ pub(super) fn render_empty_state(
                     })
                     .child(crate::file_icons::render_file_icon(&path, 14.0, &palette))
                     .child(
-                        div()
+                        words(13.0, palette.text_secondary, path)
                             .flex_1()
                             .min_w_0()
-                            .truncate()
-                            .text_size(px(13.0))
-                            .text_color(palette.text_secondary)
-                            .child(path),
+                            .truncate(),
                     ),
             );
         }

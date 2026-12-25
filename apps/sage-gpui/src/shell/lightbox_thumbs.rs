@@ -9,7 +9,7 @@ use gpui::{
     ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled as _,
     StyledImage as _, div, img, px,
 };
-use gpui_component::{Icon, h_flex, v_flex};
+use gpui_component::{h_flex, v_flex};
 use gpui_kit_assets::IconName as AssetIcon;
 
 use crate::agent::chat_pane::{decode_data_url_image, decode_workspace_image};
@@ -20,7 +20,7 @@ use crate::mermaid::{
 use crate::popover::{BoundsCell, closing};
 use crate::state::{LightboxImageItem, WorkbenchState};
 use crate::theme::SagePalette;
-use crate::ui::picks;
+use crate::ui::{picks, tinted_icon, words};
 
 pub(super) struct LightboxKeyTrack {
     pub active_key: (usize, String),
@@ -89,17 +89,8 @@ pub(super) fn render_lightbox_stage(ctx: LightboxStageCtx<'_>, cx: &gpui::App) -
             .items_center()
             .justify_center()
             .gap(px(8.0))
-            .child(
-                Icon::new(AssetIcon::Images)
-                    .size(px(28.0))
-                    .text_color(p.text_muted),
-            )
-            .child(
-                div()
-                    .text_size(px(13.0))
-                    .text_color(p.text_muted)
-                    .child(ctx.current.label.clone()),
-            )
+            .child(tinted_icon(AssetIcon::Images, 28.0, p.text_muted))
+            .child(words(13.0, p.text_muted, ctx.current.label.clone()))
             .into_any_element()
     };
     let stage = render_zoom_stage(

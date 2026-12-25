@@ -11,7 +11,7 @@ use crate::file_actions::{FileMenu, MenuTarget};
 use crate::shell::{OpenSettings, with_keys};
 use crate::state::{EditorRailTab, WorkbenchState};
 use crate::theme::SagePalette;
-use crate::ui::{ContextMenuItem, icon_button};
+use crate::ui::{ContextMenuItem, icon_button, words};
 
 use super::rail::{EditorRail, EditorRailEvent};
 
@@ -136,7 +136,7 @@ fn change_badge(count: usize, palette: SagePalette) -> Div {
     } else {
         count.to_string().into()
     };
-    div()
+    words(9.0, palette.text_inverse, label)
         .absolute()
         .bottom(px(1.0))
         .right(px(0.0))
@@ -148,10 +148,7 @@ fn change_badge(count: usize, palette: SagePalette) -> Div {
         .flex()
         .items_center()
         .justify_center()
-        .text_size(px(9.0))
         .font_weight(FontWeight::SEMIBOLD)
-        .text_color(palette.text_inverse)
-        .child(label)
 }
 
 pub(super) fn activity_bar_menu(

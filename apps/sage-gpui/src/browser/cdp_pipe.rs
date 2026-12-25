@@ -51,6 +51,7 @@ pub(super) const PAGE_ANSWER_TIMEOUT: Duration = Duration::from_millis(150);
 const MAX_FRAME_BYTES: usize = 16 * 1024 * 1024;
 
 type PendingMap = HashMap<u64, mpsc::SyncSender<Result<Value, CdpError>>>;
+pub(super) type CommandReply = mpsc::Receiver<Result<Value, CdpError>>;
 type BrowserEventHandler = Box<dyn FnMut(Value) + Send>;
 
 pub(super) struct CdpPipeBus {
@@ -178,7 +179,11 @@ impl CdpPipeBus {
         self.send_and_wait_inner(id, method, payload.as_bytes(), timeout, false)
     }
 
-    fn encode_command(
+    pub(super) fn forget_reply(&self, id: u64) {
+        lock(&self.pending).remove(&id);
+    }
+
+    pub(super) fn encode_command(
         &self,
         session_id: Option<&str>,
         method: &str,
@@ -211,6 +216,27 @@ impl CdpPipeBus {
         timeout: Duration,
         unbuffered: bool,
     ) -> Result<Value, CdpError> {
+        let rx = self.write_awaiting_reply(id, payload, unbuffered)?;
+        match rx.recv_timeout(timeout) {
+            Ok(Ok(val)) => Ok(val),
+            Ok(Err(CdpError::Command(t))) => Err(CdpError::Command(format!("CDP {method}: {t}"))),
+            Ok(Err(err)) => Err(err),
+            Err(mpsc::RecvTimeoutError::Timeout) => {
+                lock(&self.pending).remove(&id);
+                Err(CdpError::Timeout(format!("CDP {method}: timed out")))
+            }
+            Err(mpsc::RecvTimeoutError::Disconnected) => {
+                Err(CdpError::Transport(PIPE_CLOSED_ERR.into()))
+            }
+        }
+    }
+
+    pub(super) fn write_awaiting_reply(
+        &self,
+        id: u64,
+        payload: &[u8],
+        unbuffered: bool,
+    ) -> Result<CommandReply, CdpError> {
         if self.is_closed() {
             return Err(CdpError::Transport(PIPE_CLOSED_ERR.into()));
         }
@@ -225,18 +251,7 @@ impl CdpPipeBus {
             lock(&self.pending).remove(&id);
             return Err(err);
         }
-        match rx.recv_timeout(timeout) {
-            Ok(Ok(val)) => Ok(val),
-            Ok(Err(CdpError::Command(t))) => Err(CdpError::Command(format!("CDP {method}: {t}"))),
-            Ok(Err(err)) => Err(err),
-            Err(mpsc::RecvTimeoutError::Timeout) => {
-                lock(&self.pending).remove(&id);
-                Err(CdpError::Timeout(format!("CDP {method}: timed out")))
-            }
-            Err(mpsc::RecvTimeoutError::Disconnected) => {
-                Err(CdpError::Transport(PIPE_CLOSED_ERR.into()))
-            }
-        }
+        Ok(rx)
     }
 
     fn write_frame(&self, payload: &[u8]) -> Result<(), CdpError> {
@@ -312,30 +327,6 @@ impl CdpPipeBus {
         self.register_session(session_id.clone());
         lock(&self.target_sessions).insert(target_id.to_owned(), session_id.clone());
         Ok(session_id)
-    }
-
-    pub(super) fn attach_page_target_timeout(
-        &self,
-        url_prefix: Option<&str>,
-        timeout: Duration,
-    ) -> Result<Option<String>, String> {
-        let res = self
-            .send_command_timeout(None, "Target.getTargets", json!({}), timeout)
-            .map_err(|e| e.into_message())?;
-        let Some(tid) = res["targetInfos"].as_array().and_then(|infos| {
-            infos
-                .iter()
-                .find(|t| {
-                    t["type"].as_str() == Some("page")
-                        && url_prefix
-                            .is_none_or(|p| t["url"].as_str().is_some_and(|u| u.starts_with(p)))
-                })
-                .and_then(|t| t["targetId"].as_str())
-                .filter(|s| !s.is_empty())
-        }) else {
-            return Ok(None);
-        };
-        self.attach_target_id_timeout(tid, timeout).map(Some)
     }
 
     fn dispatch(&self, msg: Value) {

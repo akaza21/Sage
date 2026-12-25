@@ -6,6 +6,7 @@ use gpui::{
     Focusable as _, Image, ImageFormat, Modifiers, TestAppContext, VisualTestContext,
 };
 use sage_acp_protocol::access_mode::SessionAccessMode;
+use sage_acp_protocol::contract::BoundedVec;
 use sage_acp_protocol::intent::ImageMediaType;
 use sage_acp_protocol::lifecycle::TurnState;
 use sage_acp_store::TurnProjection;
@@ -140,6 +141,27 @@ fn a_sent_message_shows_at_once_until_its_turn_is_there_or_it_is_cancelled(
         assert!(s.is_chat_busy(DRAFT_CHAT_KEY));
         s.cancel_active_send_or_turn(DRAFT_CHAT_KEY, cx);
         assert!(!s.pending_send_turns.contains_key(DRAFT_CHAT_KEY));
+    });
+}
+
+#[gpui::test]
+fn opening_a_chat_whose_message_already_arrived_shows_it_once(cx: &mut TestAppContext) {
+    let at = ProjectWithChat::new();
+    let state = state_of(&at, cx);
+    let (project, chat) = (&at.project.id, &at.chat);
+    state.update(cx, |s, cx| {
+        s.chat_pages.clear();
+        s.dispatch_prompt_to_chat(Some(chat.clone()), "Start".into(), false, cx)
+            .unwrap();
+        let mut opened = chat_with_turn(&at, chat, TurnState::Completed).page;
+        s.apply_chat_page_update(project, chat, opened.clone(), false, cx);
+        assert!(s.pending_send_turns.contains_key(chat), "an older turn");
+
+        let mut started = turn(&opened, 2, TurnState::Running, Vec::new());
+        started.created_at = sage_core::time::now_millis();
+        opened.turns = BoundedVec::new("turns", vec![started]).unwrap();
+        s.apply_chat_page_update(project, chat, opened, false, cx);
+        assert!(!s.pending_send_turns.contains_key(chat));
     });
 }
 
@@ -366,6 +388,51 @@ fn editing_a_waiting_message_moves_it_to_the_message_box_unless_it_is_being_sent
         let texts = s.queued_prompts_for(chat).iter().map(|q| q.text.as_str());
         let expected = ["Better", "On its way", "Stays", "A comment on an artifact"];
         assert_eq!(texts.collect::<Vec<_>>(), expected);
+    });
+}
+
+#[gpui::test]
+fn editing_a_waiting_message_gives_its_files_back(cx: &mut TestAppContext) {
+    let at = ProjectWithChat::new();
+    let state = state_of(&at, cx);
+    let chat = &at.chat;
+    let file = |label: &str, kind: &str, content: &str| ComposerAttachment {
+        id: String::new(),
+        label: label.into(),
+        kind: kind.into(),
+        content: content.into(),
+        byte_len: content.len(),
+        image_media_type: None,
+        image_bytes: None,
+        image_preview: None,
+    };
+    let notes = "# Notes\n```\n[Attachment: old.md (code)]\n```\n\nEnd";
+    let files = [
+        file("notes (1).md", "code", notes),
+        file(".env", "secret", ""),
+    ];
+    let sent = compose_prompt("Read these\n\nThen stop", &files, &[]);
+    state.update(cx, |s, cx| {
+        assert!(s.queue_prompt_with_plan_and_images(chat, sent.clone(), false, picture(), cx));
+        s.edit_queued_prompt(chat, s.queued_prompts_for(chat)[0].id, cx);
+        assert_eq!(s.restored_drafts[chat], "Read these\n\nThen stop");
+        let back = s.attachments_for(chat);
+        let labels: Vec<_> = back[1..].iter().map(|file| file.label.as_str()).collect();
+        assert_eq!(labels, ["notes (1).md", ".env"]);
+        assert_eq!(compose_prompt(&s.restored_drafts[chat], back, &[]), sent);
+
+        assert!(s.queue_prompt(
+            chat,
+            compose_prompt("More", &vec![files[0].clone(); 7], &[]),
+            cx
+        ));
+        s.edit_queued_prompt(chat, s.queued_prompts_for(chat)[0].id, cx);
+        assert_eq!(
+            s.attachments_for(chat).len(),
+            3,
+            "too many files stay queued"
+        );
+        assert_eq!(s.queued_prompts_for(chat).len(), 1);
     });
 }
 

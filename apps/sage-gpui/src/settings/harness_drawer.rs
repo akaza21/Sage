@@ -3,8 +3,8 @@
 //! and sign-in/install commands.
 
 use gpui::{
-    AnyElement, Context, Div, Entity, IntoElement, ParentElement, SharedString, Stateful, Styled,
-    Window, div, prelude::FluentBuilder, px,
+    AnyElement, Context, Div, Entity, IntoElement, ParentElement, SharedString, Styled, Window,
+    div, prelude::FluentBuilder, px,
 };
 use gpui_component::{
     Icon, IconName, Sizable as _, StyledExt as _, h_flex,
@@ -18,6 +18,7 @@ use super::harness_readiness::format_unavailable_reason;
 use super::rows::{buttons, copy_button, error_text, input_well, muted_text};
 use super::ui::{action_button, divider, meta_kv};
 use crate::theme::SagePalette;
+use crate::ui::CanDisable;
 
 pub(super) fn render_harness_drawer(
     view: &SettingsView,
@@ -213,7 +214,7 @@ fn save_and_reset(
     reset: fn(&mut SettingsView, &str, &mut Window, &mut Context<SettingsView>),
     palette: SagePalette,
     cx: &Context<SettingsView>,
-) -> Vec<Stateful<Div>> {
+) -> Vec<CanDisable> {
     let (saved, cleared) = (harness_id.to_owned(), harness_id.to_owned());
     let save = action_button(
         format!("hc-save-{path}-{harness_id}"),
@@ -236,7 +237,7 @@ fn save_and_reset(
     [save].into_iter().chain(reset).collect()
 }
 
-pub(super) fn drawer_title(text: impl Into<SharedString>, palette: SagePalette) -> Div {
+pub(super) fn drawer_title(text: impl IntoElement, palette: SagePalette) -> Div {
     muted_text(px(12.5), text, palette)
         .font_medium()
         .text_color(palette.text_primary)

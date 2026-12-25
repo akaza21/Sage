@@ -23,7 +23,7 @@ use crate::agent::transcript_format::{
     turn_work_bounds,
 };
 use crate::agent::{binding_brand, chat_brands, chat_context_usage, resolve_chat_brand};
-use crate::state::{DRAFT_CHAT_KEY, LoadedChat, WorkbenchState};
+use crate::state::{LoadedChat, WorkbenchState};
 use crate::surface::{ProviderQuotaView, QUOTA_RING_BRANDS, provider_quota};
 use crate::theme::shows_context_usage;
 
@@ -65,25 +65,22 @@ pub(super) struct OverviewModel {
 
 impl OverviewModel {
     pub(super) fn collect(snap: &WorkbenchState) -> Self {
-        let active_cid = snap.active_chat_id.as_deref();
         let mut model = Self {
             git: overview_git_model_for(snap),
             ..Self::default()
         };
-        let Some(chat) = active_cid.and_then(|id| snap.chat_pages.get(id)) else {
+        let Some(chat) = (snap.active_chat_id.as_deref()).and_then(|id| snap.chat_pages.get(id))
+        else {
             model.collect_usage(snap);
             return model;
         };
-        model.goal = extract_overview_goal(Some(chat));
+        model.goal = extract_overview_goal(chat);
         model.referenced_threads = forked_from(snap, chat).into_iter().collect();
         model.collect_plan(chat);
         model.subagents = collect_subagents(snap, chat);
-        let terminals = if snap.overview_terminals_chat_id.as_deref() == active_cid {
-            snap.overview_terminals.as_slice()
-        } else {
-            &[]
-        };
-        model.bg_tasks = collect_bg_tasks(Some(chat), terminals);
+        let is_of_chat = snap.overview_terminals_chat_id == snap.active_chat_id;
+        let terminals = is_of_chat.then_some(snap.overview_terminals.as_slice());
+        model.bg_tasks = collect_bg_tasks(chat, terminals.unwrap_or_default());
 
         let files = snap.active_chat_edited_files(false);
         model.total_add = files.iter().filter_map(|f| f.additions).sum();
@@ -106,7 +103,7 @@ impl OverviewModel {
     }
 
     fn collect_usage(&mut self, snap: &WorkbenchState) {
-        let chat_key = snap.active_chat_id.as_deref().unwrap_or(DRAFT_CHAT_KEY);
+        let chat_key = &snap.active_chat_key();
         let brands = used_brands(snap, chat_key, &self.subagents);
         self.usage = QUOTA_RING_BRANDS
             .into_iter()

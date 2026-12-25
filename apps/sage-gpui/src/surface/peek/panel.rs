@@ -5,7 +5,7 @@ use gpui::{
 };
 use gpui_component::input::Textarea;
 use gpui_component::scroll::Scrollbar;
-use gpui_component::{Icon, IconName, Sizable as _, StyledExt as _, h_flex, v_flex};
+use gpui_component::{IconName, Sizable as _, StyledExt as _, h_flex, v_flex};
 
 use super::answers::Reading;
 use super::content::{render_files, render_open_button, render_place};
@@ -13,7 +13,7 @@ use super::pull_requests::render_pull_requests;
 use super::shown::Shown;
 use super::{FADE_OUT, Peek, PeekEvent};
 use crate::theme::SagePalette;
-use crate::ui::{SETTLE, icon_button, quiet_button};
+use crate::ui::{ReadAsDisabled as _, SETTLE, icon_button, quiet_button, tinted_icon, words};
 
 const WIDTH: f32 = 470.0;
 const FULL_WIDTH_BELOW: f32 = 860.0;
@@ -88,6 +88,7 @@ impl Peek {
                         cx.listener(move |_, _, _, cx| cx.emit(PeekEvent::Step { forward })),
                     )
                 })
+                .read_as_disabled(!enabled)
         };
         h_flex()
             .absolute()
@@ -146,9 +147,7 @@ impl Peek {
                     .child(
                         icon_button(
                             "peek-send",
-                            Icon::new(IconName::ArrowUp)
-                                .size(px(14.0))
-                                .text_color(arrow),
+                            tinted_icon(IconName::ArrowUp, 14.0, arrow),
                             "Send reply",
                         )
                         .debug_selector(|| "peek-send".to_owned())
@@ -158,13 +157,11 @@ impl Peek {
                         .on_click(cx.listener(|this, _, window, cx| this.send_reply(window, cx))),
                     ),
             )
-            .children(self.reply_error.as_ref().map(|error| {
-                div()
-                    .pl(px(14.0))
-                    .text_size(px(12.0))
-                    .text_color(palette.danger)
-                    .child(error.clone())
-            }))
+            .children(
+                self.reply_error
+                    .as_ref()
+                    .map(|error| words(12.0, palette.danger, error.clone()).pl(px(14.0))),
+            )
     }
 }
 

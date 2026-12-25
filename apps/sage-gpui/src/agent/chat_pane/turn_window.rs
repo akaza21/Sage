@@ -15,6 +15,7 @@ use super::earlier_turns_ui::{LOAD_EARLIER_ROW_PX, TURN_GAP_PX};
 use super::find_registry::RenderedFindRegistry;
 use super::finished_work::centered_turn_slot;
 use super::selectable_md::{ActiveSelectionScope, SelectionScope};
+use crate::mermaid::JumpAnchorSlot;
 use crate::theme::{active_conversation_width, active_ui_density, active_ui_font_size};
 
 const SETTLE_TIME: Duration = Duration::from_millis(500);
@@ -35,6 +36,7 @@ pub(super) struct TurnWindow {
     layout: Option<TurnLayout>,
     pub(super) first_row: usize,
     pub(super) touched: HashSet<String>,
+    pub(super) jump_anchor: Option<(String, JumpAnchorSlot)>,
     settling: Option<Task<()>>,
 }
 
@@ -49,6 +51,10 @@ pub(super) struct TurnFrame {
 }
 
 impl TurnWindow {
+    pub(super) fn row_of(&self, turn_id: &str) -> Option<usize> {
+        Some(self.turns.get(turn_id)?.row)
+    }
+
     pub(super) fn begin(
         &mut self,
         scope: SelectionScope,

@@ -8,7 +8,7 @@ use gpui::{
     ParentElement, Role, StatefulInteractiveElement, Styled, Task, Toggled, Window, div,
     prelude::FluentBuilder as _, px,
 };
-use gpui_component::{Icon, IconName, StyledExt as _, h_flex, input::InputState, v_flex};
+use gpui_component::{IconName, StyledExt as _, h_flex, input::InputState, v_flex};
 use sage_workbench_store::Visit;
 
 use super::SettingsView;
@@ -16,7 +16,7 @@ use super::rows::{choice_chips, muted_text, row_title};
 use super::ui::{action_button, card_row, card_section, divider, linear_card, setting_row};
 use crate::browser::ClearTimeRange;
 use crate::theme::SagePalette;
-use crate::ui::KeyboardStop as _;
+use crate::ui::{KeyboardStop as _, ReadAsDisabled as _, tinted_icon, words};
 
 pub(super) struct BrowserDataState {
     pub clear_modal_open: bool,
@@ -128,11 +128,7 @@ pub(super) fn render_browser_privacy_section(
                 v_flex()
                     .gap(px(6.0))
                     .child(
-                        div()
-                            .text_size(px(12.0))
-                            .font_medium()
-                            .text_color(palette.text_secondary)
-                            .child("Time range"),
+                        words(12.0, palette.text_secondary, "Time range").font_medium(),
                     )
                     .child(ranges),
             )
@@ -224,14 +220,17 @@ pub(super) fn render_browser_privacy_section(
                             .text_size(px(12.0))
                             .font_medium()
                             .text_color(btn_fg)
+                            .role(Role::Button)
+                            .aria_label("Clear data")
                             .when(can_clear, |el| {
                                 el.cursor_pointer()
-                                    .button_stop("Clear data", &palette)
+                                    .keyboard_stop(&palette)
                                     .on_click(cx.listener(|this, _, _, cx| {
                                         this.run_clear_browsing_data(cx);
                                     }))
                             })
-                            .child(if bd.clear_busy { "Clearing…" } else { "Clear data" }),
+                            .child(if bd.clear_busy { "Clearing…" } else { "Clear data" })
+                            .read_as_disabled(!can_clear),
                     ),
             );
         card = card.child(divider(palette)).child(card_row().child(modal));
@@ -288,11 +287,7 @@ fn data_type_checkbox(
                 .items_center()
                 .justify_center()
                 .when(checked && enabled, |el| {
-                    el.child(
-                        Icon::new(IconName::Check)
-                            .size(px(10.0))
-                            .text_color(palette.accent_text),
-                    )
+                    el.child(tinted_icon(IconName::Check, 10.0, palette.accent_text))
                 }),
         )
         .child(
@@ -303,5 +298,6 @@ fn data_type_checkbox(
                 .child(row_title(title, palette).text_size(px(12.5)))
                 .child(muted_text(px(11.0), subtitle, palette)),
         )
+        .read_as_disabled(!enabled)
         .into_any_element()
 }

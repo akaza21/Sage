@@ -59,6 +59,34 @@ impl CommentDrag {
     }
 }
 
+impl CommentPickResult {
+    fn capture(
+        session: &mut ChromiumSession,
+        picked: PickedElement,
+        readable_label: String,
+        page: &PageElement,
+        svg: &SvgRenderer,
+    ) -> Self {
+        let (rect, scroll) = (page.rect, page.viewport);
+        let screenshot_png = session
+            .capture_masked_png(rect, svg)
+            .inspect_err(|reason| tracing::warn!(%reason, "annotation screenshot capture withheld"))
+            .ok();
+        Self {
+            picked,
+            readable_label,
+            screenshot_withheld: screenshot_png.is_none(),
+            screenshot_png,
+            doc_rect: (
+                rect.x + scroll.x,
+                rect.y + scroll.y,
+                rect.width,
+                rect.height,
+            ),
+        }
+    }
+}
+
 impl ChromiumSession {
     pub(super) fn hover_comment_node(
         &mut self,
@@ -99,11 +127,7 @@ impl ChromiumSession {
         tab_id: &str,
         svg: &SvgRenderer,
     ) -> Result<CommentPickResult, CdpError> {
-        if self.sandbox.is_some() {
-            return Err(CdpError::Command(
-                "Annotation mode is disabled in sandboxed preview.".into(),
-            ));
-        }
+        self.refuse_in_sandbox()?;
         if !x.is_finite() || !y.is_finite() {
             return Err(CdpError::Command("Invalid annotation coordinates.".into()));
         }
@@ -140,21 +164,23 @@ impl ChromiumSession {
         let picked = pick_element(&page, role, &name, tab_id, &url)
             .map_err(|e| CdpError::Command(e.to_string()))?;
         let readable_label = readable_element_label(&page, role, &name, false);
-        let (sx, sy) = (page.viewport.x, page.viewport.y);
-        self.audio.last_scroll = (sx, sy);
-        let (screenshot_png, screenshot_withheld) = self.capture_pick_png(page.rect, svg);
-        Ok(CommentPickResult {
+        self.audio.last_scroll = (page.viewport.x, page.viewport.y);
+        Ok(CommentPickResult::capture(
+            self,
             picked,
             readable_label,
-            screenshot_png,
-            screenshot_withheld,
-            doc_rect: (
-                page.rect.x + sx,
-                page.rect.y + sy,
-                page.rect.width,
-                page.rect.height,
-            ),
-        })
+            &page,
+            svg,
+        ))
+    }
+
+    fn refuse_in_sandbox(&self) -> Result<(), CdpError> {
+        if self.sandbox.is_some() {
+            return Err(CdpError::Command(
+                "Annotation mode is disabled in sandboxed preview.".into(),
+            ));
+        }
+        Ok(())
     }
 
     pub(super) fn pick_comment_area(
@@ -166,11 +192,7 @@ impl ChromiumSession {
         tab_id: &str,
         svg: &SvgRenderer,
     ) -> Result<CommentPickResult, CdpError> {
-        if self.sandbox.is_some() {
-            return Err(CdpError::Command(
-                "Annotation mode is disabled in sandboxed preview.".into(),
-            ));
-        }
+        self.refuse_in_sandbox()?;
         let rect = ElementRect {
             x: x.max(0.0),
             y: y.max(0.0),
@@ -207,32 +229,16 @@ impl ChromiumSession {
                 scale: self.device_scale.max(1.0),
             },
         };
-        let url = self.last_url.clone();
-        let picked = pick_element(&page, "region", "selected area", tab_id, &url)
+        let picked = pick_element(&page, "region", "selected area", tab_id, &self.last_url)
             .map_err(|e| CdpError::Command(e.to_string()))?;
         let readable_label = readable_element_label(&page, "region", "selected area", true);
-        let (screenshot_png, screenshot_withheld) = self.capture_pick_png(rect, svg);
-        Ok(CommentPickResult {
+        Ok(CommentPickResult::capture(
+            self,
             picked,
             readable_label,
-            screenshot_png,
-            screenshot_withheld,
-            doc_rect: (rect.x + sx, rect.y + sy, rect.width, rect.height),
-        })
-    }
-
-    fn capture_pick_png(
-        &mut self,
-        vp_rect: ElementRect,
-        svg: &SvgRenderer,
-    ) -> (Option<Vec<u8>>, bool) {
-        match self.capture_masked_png(vp_rect, svg) {
-            Ok(png) => (Some(png), false),
-            Err(reason) => {
-                tracing::warn!(reason = %reason, "annotation screenshot capture withheld");
-                (None, true)
-            }
-        }
+            &page,
+            svg,
+        ))
     }
 
     pub(super) fn eval_isolated_or_main(&mut self, expression: &str) -> Result<Value, CdpError> {

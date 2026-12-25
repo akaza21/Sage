@@ -13,7 +13,7 @@ use crate::theme::SagePalette;
 
 use super::BrowserPane;
 use super::comment_cdp::CommentDrag;
-use crate::ui::Labeled as _;
+use crate::ui::{Labeled as _, tinted_icon, words};
 
 const OUTLINE_BLUE: u32 = 0x3b82f6;
 const SEND_BLUE: u32 = 0x2563eb;
@@ -50,18 +50,19 @@ pub(super) fn render_ask_harness_pill(
         .on_click(cx.listener(|this, _, window, cx| {
             this.toggle_comment_mode(window, cx);
         }))
-        .child(
-            Icon::new(AssetIcon::MessageSquare)
-                .size(px(13.0))
-                .text_color(if commenting { blue } else { p.text_secondary }),
-        )
+        .child(tinted_icon(
+            AssetIcon::MessageSquare,
+            13.0,
+            if commenting { blue } else { p.text_secondary },
+        ))
         .when(!compact, |d| {
             d.child(
-                div()
-                    .text_size(px(12.0))
-                    .font_medium()
-                    .text_color(if commenting { blue } else { p.text_primary })
-                    .child(ask_label),
+                words(
+                    12.0,
+                    if commenting { blue } else { p.text_primary },
+                    ask_label,
+                )
+                .font_medium(),
             )
         })
         .into_any_element()
@@ -124,9 +125,8 @@ pub(super) fn render_annotation_overlays(
     {
         let (vp_w, vp_h) = (f64::from(ov.vw.max(1)), f64::from(ov.vh.max(1)));
         for mark in &pane.annotation.marks {
-            let rx = mark.doc_rect.0 - scroll_x;
-            let ry = mark.doc_rect.1 - scroll_y;
-            let (rw, rh) = (mark.doc_rect.2, mark.doc_rect.3);
+            let (x, y, rw, rh) = mark.pick.doc_rect;
+            let (rx, ry) = (x - scroll_x, y - scroll_y);
             if rx + rw <= 0.0 || ry + rh <= 0.0 || rx >= vp_w || ry >= vp_h {
                 continue;
             }
@@ -303,16 +303,9 @@ fn render_floating_toolbar(
                         cx.stop_propagation();
                     }),
                 )
-                .child(div().text_size(px(12.0)).text_color(muted).child("⋮⋮")),
+                .child(words(12.0, muted, "⋮⋮")),
         )
-        .child(
-            div()
-                .px(px(4.0))
-                .text_size(px(12.0))
-                .font_medium()
-                .text_color(fg)
-                .child(status),
-        )
+        .child(words(12.0, fg, status).px(px(4.0)).font_medium())
         .child(div().w(px(1.0)).h(px(16.0)).bg(rgba(0xffffff22)))
         .child(
             bar_icon_btn(

@@ -70,80 +70,82 @@ pub(super) fn diff_commands(view: &DiffTabView) -> Vec<DiffCommand> {
     let shows_git = !view.shows_saved_edits;
     let shows_unstaged = shows_git && matches!(view.scope, None | Some(GitDiffScope::Unstaged));
     let shows_staged = shows_git && matches!(view.scope, None | Some(GitDiffScope::Staged));
-    let previous = DiffCommand {
-        tag: "diff-previous-change",
-        is_for_reading: true,
-        icon: Icon::new(IconName::ArrowUp),
-        label: "Previous Change",
-        action: Some(&PreviousChange),
-        is_enabled: change_count > 0,
-        run: |this, _, cx| this.step_change(false, cx),
-    };
-    let next = DiffCommand {
-        tag: "diff-next-change",
-        is_for_reading: true,
-        icon: Icon::new(IconName::ArrowDown),
-        label: "Next Change",
-        action: Some(&NextChange),
-        is_enabled: change_count > 0,
-        run: |this, _, cx| this.step_change(true, cx),
-    };
-    let stage = shows_unstaged.then(|| DiffCommand {
-        tag: "diff-stage",
-        is_for_reading: false,
-        icon: Icon::new(IconName::Plus),
-        label: "Stage Changes",
-        action: None,
-        is_enabled: !view.busy,
-        run: |this, _, cx| this.mutate_git(true, cx),
-    });
-    let unstage = shows_staged.then(|| DiffCommand {
-        tag: "diff-unstage",
-        is_for_reading: false,
-        icon: Icon::new(IconName::Minus),
-        label: "Unstage Changes",
-        action: None,
-        is_enabled: !view.busy,
-        run: |this, _, cx| this.mutate_git(false, cx),
-    });
-    let discard = shows_unstaged.then(|| DiffCommand {
-        tag: "diff-discard",
-        is_for_reading: false,
-        icon: Icon::new(AssetIcon::Undo2),
-        label: "Discard Changes",
-        action: None,
-        is_enabled: !view.busy && view.file_can_be_discarded,
-        run: |this, window, cx| this.ask_to_discard_file(window, cx),
-    });
-    let side_by_side = (!view.shares_window).then(|| DiffCommand {
-        tag: "diff-side-by-side",
-        is_for_reading: true,
-        icon: Icon::new(AssetIcon::Columns2),
-        label: if view.split_mode {
-            "Show Changes Inline"
-        } else {
-            "Show Changes Side by Side"
-        },
+    let command = |tag, icon: Icon, label, run| DiffCommand {
+        tag,
+        icon,
+        label,
         action: None,
         is_enabled: true,
-        run: |this, _, cx| this.toggle_side_by_side(cx),
-    });
-    let open_file = DiffCommand {
-        tag: "diff-open-file",
         is_for_reading: false,
-        icon: Icon::new(IconName::FileText),
-        label: "Open File",
-        action: None,
-        is_enabled: true,
-        run: |this, _, cx| this.open_file(cx),
+        run,
     };
+    let step = |tag, icon, label, action: &'static dyn Action, run| DiffCommand {
+        action: Some(action),
+        is_enabled: change_count > 0,
+        is_for_reading: true,
+        ..command(tag, Icon::new(icon), label, run)
+    };
+    let git = |tag, icon, label, run| DiffCommand {
+        is_enabled: !view.busy,
+        ..command(tag, icon, label, run)
+    };
+    let previous = step(
+        "diff-previous-change",
+        IconName::ArrowUp,
+        "Previous Change",
+        &PreviousChange,
+        |this, _, cx| this.step_change(false, cx),
+    );
+    let next = step(
+        "diff-next-change",
+        IconName::ArrowDown,
+        "Next Change",
+        &NextChange,
+        |this, _, cx| this.step_change(true, cx),
+    );
+    let (plus, minus) = (Icon::new(IconName::Plus), Icon::new(IconName::Minus));
+    let stage = git("diff-stage", plus, "Stage Changes", |this, _, cx| {
+        this.mutate_git(true, cx);
+    });
+    let unstage = git("diff-unstage", minus, "Unstage Changes", |this, _, cx| {
+        this.mutate_git(false, cx);
+    });
+    let discard = git(
+        "diff-discard",
+        Icon::new(AssetIcon::Undo2),
+        "Discard Changes",
+        |this, window, cx| this.ask_to_discard_file(window, cx),
+    );
+    let layout = if view.split_mode {
+        "Show Changes Inline"
+    } else {
+        "Show Changes Side by Side"
+    };
+    let side_by_side = command(
+        "diff-side-by-side",
+        Icon::new(AssetIcon::Columns2),
+        layout,
+        |this, _, cx| this.toggle_side_by_side(cx),
+    );
+    let open_file = command(
+        "diff-open-file",
+        Icon::new(IconName::FileText),
+        "Open File",
+        |this, _, cx| this.open_file(cx),
+    );
     let commands = [
         Some(previous),
         Some(next),
-        stage,
-        unstage,
-        discard,
-        side_by_side,
+        shows_unstaged.then_some(stage),
+        shows_staged.then_some(unstage),
+        shows_unstaged.then_some(DiffCommand {
+            is_enabled: !view.busy && view.file_can_be_discarded,
+            ..discard
+        }),
+        (!view.shares_window).then_some(DiffCommand {
+            is_for_reading: true,
+            ..side_by_side
+        }),
         Some(open_file),
     ];
     commands.into_iter().flatten().collect()
@@ -185,6 +187,7 @@ pub(super) fn render_diff_path_line(
     cx: &mut Context<DiffTabView>,
 ) -> AnyElement {
     let (additions, deletions, _) = change_totals(view);
+    let (added, removed) = (format!("+{additions}"), format!("-{deletions}"));
     let eid = cx.entity_id();
     let scope_button = |tag: &'static str, label: &'static str, scope: Option<GitDiffScope>| {
         Button::new((tag, eid))
@@ -216,32 +219,18 @@ pub(super) fn render_diff_path_line(
         .child(path)
         .child(
             words(SHRINKS_FIRST)
-                .child(stat_pill(
-                    format!("+{additions}"),
-                    palette.diff_add_bg,
-                    palette.success,
-                ))
-                .child(stat_pill(
-                    format!("-{deletions}"),
-                    palette.diff_del_bg,
-                    palette.danger,
-                )),
+                .child(stat_pill(added, palette.diff_add_bg, palette.success))
+                .child(stat_pill(removed, palette.diff_del_bg, palette.danger)),
         )
         .child(div().flex_1())
         .child(
             words(1.0)
                 .when(view.shows_git_changes(), |line| {
+                    let staged = Some(GitDiffScope::Staged);
+                    let unstaged = Some(GitDiffScope::Unstaged);
                     line.child(scope_button("diff-sc-all", "All", None))
-                        .child(scope_button(
-                            "diff-sc-stg",
-                            "Staged",
-                            Some(GitDiffScope::Staged),
-                        ))
-                        .child(scope_button(
-                            "diff-sc-uns",
-                            "Unstaged",
-                            Some(GitDiffScope::Unstaged),
-                        ))
+                        .child(scope_button("diff-sc-stg", "Staged", staged))
+                        .child(scope_button("diff-sc-uns", "Unstaged", unstaged))
                 })
                 .child(
                     ghost_icon_button(("diff-refresh", eid), IconName::RefreshCw, "Refresh diff")
@@ -263,7 +252,7 @@ pub(super) fn render_diff_path_line(
         .into_any_element()
 }
 
-pub(super) fn stat_pill(label: String, bg: Hsla, fg: Hsla) -> AnyElement {
+fn stat_pill(label: String, bg: Hsla, fg: Hsla) -> AnyElement {
     div()
         .px_1p5()
         .py(px(1.0))

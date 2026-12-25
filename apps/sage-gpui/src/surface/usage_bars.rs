@@ -6,6 +6,7 @@ use gpui::{
 use gpui_component::{h_flex, v_flex};
 
 use crate::theme::{MONO_FONT_FAMILY, SagePalette};
+use crate::ui::words;
 
 const USAGE_PCT_COL_W: f32 = 68.0;
 const USAGE_RESET_COL_W: f32 = 60.0;
@@ -60,13 +61,10 @@ pub(super) fn render_usage_bars(
                 .gap(px(8.0))
                 .items_center()
                 .child(
-                    div()
+                    words(12.0, palette.text_muted, row.label.clone())
                         .w(px(label_w))
                         .flex_shrink_0()
-                        .truncate()
-                        .text_size(px(12.0))
-                        .text_color(palette.text_muted)
-                        .child(row.label.clone()),
+                        .truncate(),
                 )
                 .child(
                     div()
@@ -138,13 +136,7 @@ pub(super) fn render_usage_bars(
         );
     }
     if let Some(age) = stale_age {
-        col = col.child(
-            div()
-                .pt(px(1.0))
-                .text_size(px(10.5))
-                .text_color(palette.text_dim)
-                .child(age.to_owned()),
-        );
+        col = col.child(words(10.5, palette.text_dim, age.to_owned()).pt(px(1.0)));
     }
     col.into_any_element()
 }

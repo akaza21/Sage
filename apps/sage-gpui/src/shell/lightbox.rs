@@ -9,7 +9,7 @@ use gpui::{
     ParentElement as _, RenderImage, RenderOnce, Styled as _, ViewElement, Window, div, hsla,
     prelude::FluentBuilder as _, px, relative,
 };
-use gpui_component::{Icon, IconName, h_flex, v_flex};
+use gpui_component::{IconName, h_flex, v_flex};
 use gpui_kit_assets::IconName as AssetIcon;
 
 use super::lightbox_thumbs::{
@@ -22,7 +22,7 @@ use crate::mermaid::zoom_stage::{ZoomStageState, render_stage_zoom_controls};
 use crate::popover::{PopoverDismissRegistry, bounds_tracker};
 use crate::state::{ImageLightboxState, LightboxImageItem, WorkbenchState};
 use crate::theme::SagePalette;
-use crate::ui::{ghost_icon_button, picks};
+use crate::ui::{ghost_icon_button, picks, tinted_icon, words};
 
 struct LightboxView {
     lb: ImageLightboxState,
@@ -332,17 +332,11 @@ fn render_header(ctx: LightboxHeaderCtx<'_>, cx: &App) -> AnyElement {
             ),
         );
 
-    let title = div()
+    let title = words(13.0, p.text_primary, current.label.clone())
         .max_w(px(220.0))
         .truncate()
-        .text_size(px(13.0))
-        .font_weight(FontWeight::SEMIBOLD)
-        .text_color(p.text_primary)
-        .child(current.label.clone());
-    let icon = Icon::new(AssetIcon::Images)
-        .size(px(15.0))
-        .flex_shrink_0()
-        .text_color(p.text_muted);
+        .font_weight(FontWeight::SEMIBOLD);
+    let icon = tinted_icon(AssetIcon::Images, 15.0, p.text_muted).flex_shrink_0();
 
     h_flex()
         .flex_shrink_0()

@@ -1,4 +1,5 @@
-use gpui::{AppContext as _, Hsla, Rgba, TestAppContext};
+use gpui::{AppContext as _, Element as _, Hsla, Rgba, TestAppContext, accesskit};
+use gpui_component::IconName;
 use sage_domain::harness::{
     HarnessDefinition, HarnessSignIn, HarnessUnavailableReason, OfferedAuthKind, OfferedAuthMethod,
 };
@@ -10,6 +11,7 @@ use sage_gpui::settings::{
 };
 use sage_gpui::state::{SettingsSection, WorkbenchState};
 use sage_gpui::theme::SagePalette;
+use sage_gpui::ui::{MenuRow, action_button};
 use sage_test_support::TestTempDir;
 use sage_workbench_store::{ToolTurnDisplay, TranscriptDisplayPrefs};
 
@@ -171,6 +173,27 @@ fn text_is_readable_in_every_theme() {
         ] {
             let ratio = contrast(text, p.card);
             assert!(ratio >= 4.5, "{theme} {name}: {ratio}");
+        }
+    }
+}
+
+#[test]
+fn a_greyed_out_button_or_menu_row_is_unavailable_to_a_screen_reader() {
+    let palette = SagePalette::dark();
+    for disabled in [false, true] {
+        let save = action_button(
+            "save",
+            "Save",
+            IconName::Check,
+            disabled,
+            palette,
+            |_, _, _| {},
+        );
+        let row = || MenuRow::new("undo", "Undo").disabled(disabled);
+        for element in [save, row().build(&palette), row().build_compact(&palette)] {
+            let mut node = accesskit::Node::new(element.a11y_role().unwrap());
+            element.write_a11y_info(&mut node);
+            assert_eq!(node.is_disabled(), disabled, "{:?}", node.role());
         }
     }
 }

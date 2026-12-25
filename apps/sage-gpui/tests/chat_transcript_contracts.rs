@@ -5,7 +5,9 @@ use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 use chat_turns::{loaded, turn};
-use gpui::{AppContext as _, Entity, Modifiers, TestAppContext, VisualTestContext, point, px};
+use gpui::{
+    AppContext as _, Entity, Hsla, Modifiers, TestAppContext, VisualTestContext, point, px,
+};
 use gpui_component::text::TextViewState;
 use project_with_chat::ProjectWithChat;
 use sage_acp_protocol::access_mode::{AccessModeCapability, SessionAccessMode as M};
@@ -42,7 +44,8 @@ use sage_gpui::agent::{
 };
 use sage_gpui::runtime::{BackendEvent, BackendRuntime, SendPromptRequest};
 use sage_gpui::shell::WorkbenchView;
-use sage_gpui::state::{PermissionTarget, SentPrompt, WorkbenchState};
+use sage_gpui::state::{PermissionTarget, SentPrompt, SubagentTranscriptRequest, WorkbenchState};
+use sage_gpui::theme::SagePalette;
 use sage_test_support::TestTempDir;
 
 #[test]
@@ -417,6 +420,124 @@ fn scrolling_through_a_long_history_never_jumps(cx: &mut TestAppContext) {
     settle(vcx);
     let after = top_of(vcx, turn).expect("a shown message stays loaded");
     assert!((before - after).abs() <= 220.0, "{before} {after}");
+}
+
+#[gpui::test]
+fn a_mark_for_every_message_you_sent_leads_to_it(cx: &mut TestAppContext) {
+    let (_folder, rt, page) = empty_chat();
+    add_finished_turns(&rt, &page, 150);
+    let page = rt.load_chat_page(page.project_id.as_str(), page.chat_id.as_str());
+    let (state, vcx) = show_chat(cx, rt, page.unwrap());
+    vcx.update(|_, cx| {
+        cx.set_reduce_motion(true);
+        sage_gpui::shell::register_keybindings(cx);
+    });
+    vcx.simulate_resize(gpui::size(px(900.0), px(1200.0)));
+    settle(vcx);
+    let selector = |turn: usize| format!("user-prompt-primary-item-turn-{turn}").leak() as &str;
+    let below_top = |vcx: &mut VisualTestContext, turn: usize| {
+        let chat = vcx.debug_bounds("chat-scope-primary");
+        let chat = chat
+            .or_else(|| vcx.debug_bounds("subagent-transcript-scroll"))
+            .unwrap();
+        let message = vcx.debug_bounds(selector(turn))?;
+        Some(f32::from(message.top() - chat.top()))
+    };
+    let arrive = |vcx: &mut VisualTestContext, turn: usize| {
+        let deadline = Instant::now() + Duration::from_secs(5);
+        loop {
+            settle(vcx);
+            let top = below_top(vcx, turn);
+            if top.is_some_and(|top| (18.0..=34.0).contains(&top)) {
+                break;
+            }
+            assert!(Instant::now() < deadline, "message {turn} is at {top:?}");
+        }
+    };
+    let point_at = |vcx: &mut VisualTestContext, turn: usize| {
+        let marks = vcx.debug_bounds("message-marks-primary").unwrap();
+        let share = (turn as f32 - 0.5) / 150.0;
+        let y = marks.top() + px(8.0) + (marks.size.height - px(16.0)) * share;
+        let at = point(marks.center().x, y);
+        vcx.simulate_mouse_move(at, None, Modifiers::default());
+        settle(vcx);
+        assert!(vcx.debug_bounds("message-card-primary").is_some());
+        at
+    };
+
+    for turn in [75, 1, 125, 30] {
+        let at = point_at(vcx, turn);
+        vcx.simulate_click(at, Modifiers::default());
+        arrive(vcx, turn);
+    }
+    assert!(below_top(vcx, 29).is_some() && below_top(vcx, 31).is_some());
+    let answer = point_at(vcx, 60);
+    vcx.simulate_click(answer, Modifiers::default());
+    let changed_mind = point_at(vcx, 90);
+    vcx.simulate_click(changed_mind, Modifiers::default());
+    arrive(vcx, 90);
+    click(vcx, "previous-message-primary");
+    arrive(vcx, 89);
+    vcx.simulate_keystrokes("alt-down alt-down");
+    arrive(vcx, 91);
+
+    click(vcx, "newest-message-primary");
+    settle(vcx);
+    assert!(below_top(vcx, 150).is_some());
+    assert!(vcx.debug_bounds("newest-message-primary").is_none());
+    vcx.simulate_mouse_move(point(px(450.0), px(300.0)), None, Modifiers::default());
+    settle(vcx);
+    let mut presses = 0;
+    while vcx.debug_bounds("message-card-primary").is_none() {
+        presses += 1;
+        assert!(presses < 60, "Tab reaches the marks");
+        vcx.simulate_keystrokes("tab");
+        vcx.update(|window, cx| window.focus_next(cx));
+        settle(vcx);
+    }
+    vcx.simulate_keystrokes("home down enter");
+    let keystroke = gpui::Keystroke::parse("enter").unwrap();
+    vcx.simulate_event(gpui::KeyUpEvent { keystroke });
+    arrive(vcx, 2);
+
+    vcx.simulate_keystrokes("alt-end");
+    settle(vcx);
+    let mut identity = sage_ui_model::resolve_native_identity(None, None, None, &[]);
+    identity.origin = sage_ui_model::SubagentOrigin::SageRun;
+    state.update(vcx, |s, cx| {
+        let chat = s.active_chat_id.clone().unwrap();
+        let shown_as_subagent = SubagentTranscriptRequest {
+            parent_chat_id: chat.clone(),
+            item_id: "item".into(),
+            child_thread_id: chat,
+            role_label: "Worker".into(),
+            identity,
+            ui_state: sage_ui_model::SubagentUiState::Completed,
+            state_reason: None,
+            stalled: false,
+        };
+        s.open_subagent_transcript(shown_as_subagent, cx);
+    });
+    wait_while("the subagent to be loaded", || {
+        settle(vcx);
+        vcx.debug_bounds("sub-turn-row-turn-150").is_none()
+    });
+    vcx.simulate_keystrokes("alt-end");
+    settle(vcx);
+    vcx.simulate_keystrokes(&["alt-up"; 14].join(" "));
+    arrive(vcx, 136);
+    state.update(vcx, |s, cx| s.truncate_subagent_stack(0, cx));
+    settle(vcx);
+    let at = point_at(vcx, 100);
+    vcx.simulate_click(at, Modifiers::default());
+    arrive(vcx, 100);
+
+    state.update(vcx, |s, cx| {
+        s.transcript_display.show_chat_outline = false;
+        cx.notify();
+    });
+    settle(vcx);
+    assert!(vcx.debug_bounds("message-marks-primary").is_none());
 }
 
 fn asks(id: &str, category: ToolCategory, summary: &str) -> ItemContent {
@@ -2834,10 +2955,34 @@ fn stopping_an_open_question_leaves_no_retry_under_its_submit_button(cx: &mut Te
     assert!(retry.right() < submit.left(), "{retry:?} under {submit:?}");
 }
 
+#[test]
+fn your_own_messages_are_readable_in_every_palette() {
+    let luminance = |color: Hsla| {
+        let color = color.to_rgb();
+        let linear = |c: f32| match c {
+            c if c <= 0.04045 => c / 12.92,
+            c => ((c + 0.055) / 1.055).powf(2.4),
+        };
+        0.2126 * linear(color.r) + 0.7152 * linear(color.g) + 0.0722 * linear(color.b)
+    };
+    for palette in [
+        SagePalette::linear_charcoal(),
+        SagePalette::original_dark(),
+        SagePalette::light(),
+    ] {
+        let message = luminance(palette.card.blend(palette.accent_surface)) + 0.05;
+        for text in [palette.text_primary, palette.text_secondary] {
+            let text = luminance(text) + 0.05;
+            assert!(text.max(message) / text.min(message) >= 4.5);
+        }
+    }
+}
+
 #[gpui::test]
 fn code_wraps_in_its_box_while_drawings_and_tables_scroll_sideways(cx: &mut TestAppContext) {
     use gpui::{
-        InteractiveElement as _, IntoElement, MouseButton, ParentElement as _, Styled as _, div,
+        InteractiveElement as _, IntoElement, MouseButton, ParentElement as _,
+        StatefulInteractiveElement as _, Styled as _, div,
     };
     use sage_gpui::agent::selectable_md::{
         ActiveSelectionScope, ChatScopeSlot, SelectableMarkdown, SelectionScope,
@@ -2849,7 +2994,7 @@ fn code_wraps_in_its_box_while_drawings_and_tables_scroll_sideways(cx: &mut Test
         vcx.run_until_parked();
         vcx.update(|window, cx| window.draw(cx).clear(cx));
     };
-    struct Boxes(Vec<(&'static str, String, bool)>);
+    struct Boxes(Vec<(&'static str, String, bool)>, gpui::ScrollHandle);
     impl gpui::Render for Boxes {
         fn render(
             &mut self,
@@ -2857,10 +3002,17 @@ fn code_wraps_in_its_box_while_drawings_and_tables_scroll_sideways(cx: &mut Test
             _: &mut gpui::Context<Self>,
         ) -> impl IntoElement {
             div()
+                .id("pane")
+                .track_scroll(&self.1)
                 .w(px(360.0))
                 .children(self.0.iter().map(|(name, text, keep)| {
                     let view =
                         SelectableMarkdown::new(*name, text.clone(), SCOPE).keep_lines(*keep);
+                    let view = if *name == "narrow" {
+                        view.reveal_in(self.1.clone())
+                    } else {
+                        view
+                    };
                     div().debug_selector(|| (*name).to_owned()).child(view)
                 }))
         }
@@ -2889,15 +3041,24 @@ fn code_wraps_in_its_box_while_drawings_and_tables_scroll_sideways(cx: &mut Test
         ("long", format!("```text\n{path}\n```\n"), false),
         ("drawing", drawing, true),
         ("table", table, false),
-        ("fitted", fitted, false),
+        ("fitted", fitted.clone(), false),
+        ("narrow", fitted, false),
     ];
     let (_, vcx) = cx.add_window_view(|window, cx| {
-        gpui_component::Root::new(cx.new(|_| Boxes(boxes)), window, cx)
+        gpui_component::Root::new(
+            cx.new(|_| Boxes(boxes, gpui::ScrollHandle::new())),
+            window,
+            cx,
+        )
     });
     draw(vcx);
-    let bounds =
-        ["short", "long", "drawing", "table", "fitted"].map(|name| vcx.debug_bounds(name).unwrap());
-    let [short, long, drawing, table, fitted] = bounds;
+    let bounds = ["short", "long", "drawing", "table", "fitted", "narrow"]
+        .map(|name| vcx.debug_bounds(name).unwrap());
+    let [short, long, drawing, table, fitted, narrow] = bounds;
+    assert!(
+        narrow.size.height < fitted.size.height - px(40.0),
+        "{narrow:?} {fitted:?}"
+    );
     assert!(
         fitted.size.height > long.size.height + px(40.0),
         "{fitted:?} {long:?}"

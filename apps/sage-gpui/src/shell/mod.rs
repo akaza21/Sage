@@ -75,7 +75,6 @@ pub(crate) use self::keybindings::{all_keys_of, keys_of, keys_text, with_keys};
 use self::notch::Notch;
 use self::overlays::OverlayHost;
 pub(crate) use self::overview::{OVERVIEW_HEADING_H, OVERVIEW_MIN_H, OverviewPanel};
-pub use self::overview_tasks::{format_overview_tasks_pill, overview_files_surface_action};
 use self::shell_sig::ShellRenderSig;
 pub(crate) use self::shortcuts::{ChosenKeys, choose_keys, pressed_keys, reset_keys};
 pub use self::shortcuts::{command_bindings_for, load_shortcuts};
@@ -291,6 +290,7 @@ impl Render for WorkbenchView {
             .on_key_down(cx.listener(Self::on_workbench_key_down))
             .on_action(cx.listener(Self::on_dismiss))
             .capture_key_up(cx.listener(Self::on_key_up))
+            .on_action(cx.listener(Self::on_go_to_message))
             .on_action(cx.listener(Self::on_toggle_dictation))
             .on_action(cx.listener(Self::on_search_in_files))
             .on_action(cx.listener(|this, _: &OpenProjectFolder, _, cx| {

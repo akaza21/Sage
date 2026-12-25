@@ -10,7 +10,7 @@ use gpui_kit_assets::IconName as AssetIcon;
 
 use crate::file_icons::render_file_icon;
 use crate::theme::SagePalette;
-use crate::ui::{Labeled as _, fold_icon, ghost_icon_button};
+use crate::ui::{Labeled as _, fold_icon, ghost_icon_button, words};
 
 use super::rail::{EditorRail, EditorRailEvent, active_tab_resource};
 use super::rail_git_rows::INDENT_PER_FOLDER;
@@ -123,13 +123,10 @@ impl SearchState {
                 if parent.dir_path.is_empty() {
                     return row.child(name.flex_1().min_w_0());
                 }
-                let dir_path = div()
+                let dir_path = words(12.0, palette.text_muted, parent.dir_path.to_owned())
                     .flex_1()
                     .min_w_0()
-                    .truncate()
-                    .text_size(px(12.0))
-                    .text_color(palette.text_muted)
-                    .child(parent.dir_path.to_owned());
+                    .truncate();
                 row.child(name.flex_shrink_0().max_w(px(180.0)))
                     .child(dir_path)
             })

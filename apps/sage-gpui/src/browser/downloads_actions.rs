@@ -2,18 +2,15 @@
 //! and byte-size formatting shared with `downloads_ui.rs` (`BP-8`).
 
 use std::path::{Path, PathBuf};
-use std::sync::Weak;
-use std::sync::atomic::Ordering;
 
 use sage_browser::{DownloadDeadline, default_downloads_dir, submit_download};
-use serde_json::json;
 
 use super::downloads::{
-    HOST_DOWNLOAD_TAB_ID, IO_DEADLINE, admit_or_default_download_folder, bump_revision,
-    lock_downloads,
+    DownloadMeta, DownloadsInner, HOST_DOWNLOAD_TAB_ID, IO_DEADLINE,
+    admit_or_default_download_folder, bump_revision, cancel_in_browser, lock_downloads,
 };
 use super::downloads_ops::{
-    PublishJob, complete_save_as_download, prepare_default_publish_job, schedule_publish,
+    complete_save_as_download, prepare_default_publish_job, remove_file_async, schedule_publish,
 };
 
 /// Claims the next download awaiting Save As with ZERO filesystem I/O (`P1-1`, `P3-6`).
@@ -27,13 +24,7 @@ pub(super) fn claim_next_save_as_prompt() -> Option<(u64, String, Option<PathBuf
         if meta.awaiting_save_as && !meta.save_prompted {
             meta.save_prompted = true;
             g.save_as_dialog_open = true;
-            let name = g
-                .registry
-                .entries
-                .get(&id)
-                .map(|e| e.file_name.clone())
-                .unwrap_or_else(|| "download".to_owned());
-            return Some((id, name, configured_dir));
+            return Some((id, g.file_name(id), configured_dir));
         }
     }
     None
@@ -60,36 +51,23 @@ fn mark_download_missing(id: u64) {
     bump_revision();
 }
 
-fn remove_file_async(path: PathBuf) {
-    let _ = submit_download(move || {
-        let _ = std::fs::remove_file(path);
-    });
-}
-
 pub fn cancel_download(id: u64) -> bool {
-    let (bus, guid, path, ok) = {
+    let (canceled, host_bus, ok) = {
         let mut g = lock_downloads();
-        let guid = g.meta.get(&id).map(|m| m.guid.clone());
-        let path = g.meta.get_mut(&id).map(|meta| {
-            meta.cancel_flag.store(true, Ordering::Release);
-            meta.clear_pending();
-            meta.staging_path.clone()
-        });
+        let meta = g.meta.get_mut(&id);
+        let canceled = meta.map(|meta| (meta.cancel(), meta.guid.clone()));
         let ok = g.registry.cancel(HOST_DOWNLOAD_TAB_ID, id);
-        let bus = g.host_bus.as_ref().and_then(Weak::upgrade);
-        (bus, guid, path, ok)
+        (canceled, g.host_bus.clone(), ok)
     };
-    if let Some(p) = path {
-        remove_file_async(p);
-    }
-    if let (Some(bus), Some(guid)) = (bus, guid) {
-        let _ = bus.send_command_async(None, "Browser.cancelDownload", json!({ "guid": guid }));
+    if let Some((path, guid)) = canceled {
+        remove_file_async(path);
+        cancel_in_browser(host_bus, &guid);
     }
     bump_revision();
     ok
 }
 
-fn persisted_row_for_id(g: &super::downloads::DownloadsInner, id: u64) -> Option<usize> {
+fn persisted_row_for_id(g: &DownloadsInner, id: u64) -> Option<usize> {
     let raw = id.checked_sub(1u64 << 62)?;
     g.persisted
         .iter()
@@ -225,8 +203,7 @@ pub fn keep_dangerous_download(id: u64) -> Result<(), String> {
         if !g.meta.get(&id).is_some_and(|m| m.awaiting_dangerous) {
             return Err("Download is not awaiting confirmation.".to_owned());
         }
-        prepare_default_publish_job(&mut g, id)
-            .ok_or_else(|| "Download entry not found.".to_owned())?
+        prepare_default_publish_job(&mut g, id).ok_or("Download entry not found.")?
     };
     schedule_publish(job);
     bump_revision();
@@ -236,14 +213,10 @@ pub fn keep_dangerous_download(id: u64) -> Result<(), String> {
 pub fn discard_dangerous_download(id: u64) -> bool {
     let (ok, path) = {
         let mut g = lock_downloads();
-        let Some(meta) = g.meta.get_mut(&id) else {
+        let Some(path) = g.meta.get_mut(&id).map(DownloadMeta::cancel) else {
             return false;
         };
-        meta.cancel_flag.store(true, Ordering::Release);
-        let path = meta.staging_path.clone();
-        meta.clear_pending();
-        let ok = g.registry.settle(id, "canceled");
-        (ok, path)
+        (g.registry.settle(id, "canceled"), path)
     };
     remove_file_async(path);
     bump_revision();
@@ -252,36 +225,22 @@ pub fn discard_dangerous_download(id: u64) -> bool {
 
 /// Retries publishing a failed download whose staged file was preserved (`P2-1`, `P3-3`).
 pub fn retry_download(id: u64) -> Result<(), String> {
-    enum Plan {
-        Folder(PublishJob),
-        SaveAs(std::path::PathBuf),
+    let mut g = lock_downloads();
+    let meta = g.meta.get(&id).ok_or("Download entry not found.")?;
+    if !meta.retryable {
+        return Err("Download cannot be retried.".to_owned());
     }
-    let plan = {
-        let mut g = lock_downloads();
-        let Some(meta) = g.meta.get_mut(&id) else {
-            return Err("Download entry not found.".to_owned());
-        };
-        if !meta.retryable {
-            return Err("Download cannot be retried.".to_owned());
-        }
-        let save_as = meta.retry_save_as_dest.clone();
-        if let Some(entry) = g.registry.entries.get_mut(&id) {
-            entry.state = "downloading";
-        }
-        match save_as {
-            Some(dest) => Plan::SaveAs(dest),
-            None => Plan::Folder(
-                prepare_default_publish_job(&mut g, id)
-                    .ok_or_else(|| "Download entry not found.".to_owned())?,
-            ),
-        }
-    };
-    match plan {
-        Plan::Folder(job) => {
-            schedule_publish(job);
-            bump_revision();
-            Ok(())
-        }
-        Plan::SaveAs(dest) => complete_save_as_download(id, &dest),
+    let save_as = meta.retry_save_as_dest.clone();
+    if let Some(entry) = g.registry.entries.get_mut(&id) {
+        entry.state = "downloading";
     }
+    if let Some(dest) = save_as {
+        drop(g);
+        return complete_save_as_download(id, &dest);
+    }
+    let job = prepare_default_publish_job(&mut g, id).ok_or("Download entry not found.")?;
+    drop(g);
+    schedule_publish(job);
+    bump_revision();
+    Ok(())
 }

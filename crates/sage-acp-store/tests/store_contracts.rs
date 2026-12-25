@@ -15,8 +15,8 @@ use sage_acp_store::{
     AdapterStoreOwner, ItemContent, ItemIngressCommand, RequestStateCommand, TitleClaim,
     TurnUndoneCommand, apply_harness_title_in, apply_item_ingress, apply_request_state,
     claim_title_attempt, fork_lineage_for_child, fork_source, hex_digest, insert_chat_records,
-    insert_project_row, install_fork, load_chat_page, load_fork_history, load_thread,
-    open_migrated_database, persist_turn_status_in, rebind_fork_external_session,
+    insert_project_row, install_fork, load_chat_page, load_fork_history, load_sent_messages,
+    load_thread, open_migrated_database, persist_turn_status_in, rebind_fork_external_session,
     record_native_turn, record_turn_undone, resolve_fork_lineage_chat, runs_background_work,
     seed_empty_project,
 };
@@ -786,6 +786,39 @@ fn a_refused_plan_keeps_the_users_note_apart_from_the_harness_reason() {
         "userDenyNote": "Keep it modular",
     });
     assert_shows(&shown["payload"], &expected, "refused plan");
+}
+
+#[test]
+fn every_message_you_sent_is_listed_but_not_the_undone_ones() {
+    let db = running_chat();
+    {
+        let mut connection = db.write_connection().unwrap();
+        let attached = "[Attachment: notes.md (text)]\n```\nSecret plan\n```";
+        for (id, message) in [("one", "Fix the login"), ("two", attached), ("three", "  ")] {
+            let message = json!({"kind": "userPrompt", "payload": {"text": message}});
+            add_item(&mut connection, id, None, message);
+        }
+        add_item(&mut connection, "answer", None, text("Done"));
+    }
+    let listed = || load_sent_messages(&db, &project(), &chat()).unwrap();
+    let texts: Vec<_> = listed().into_iter().map(|message| message.text).collect();
+    assert_eq!(texts, ["Fix the login", "notes.md"]);
+    assert!(listed().iter().all(|sent| sent.turn_id == "turn-1"));
+
+    end_turn(&db, "turn-1", "native-1");
+    let undone = TurnUndoneCommand {
+        project_id: project(),
+        chat_id: chat(),
+        session_id: session(),
+        runtime_epoch: epoch(),
+        turn_id: turn("turn-1"),
+        rewind_turns: vec![turn("turn-1")],
+        harness_reverted: true,
+        cut_at: None,
+        now_millis: 540,
+    };
+    record_turn_undone(&db, &undone).unwrap();
+    assert!(listed().is_empty());
 }
 
 #[test]

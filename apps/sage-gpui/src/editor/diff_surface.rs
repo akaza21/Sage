@@ -16,7 +16,7 @@ use gpui_component::{Sizable as _, h_flex, v_flex};
 
 use sage_domain::editor::FileDiff;
 
-use crate::state::{DRAFT_CHAT_KEY, LINE_COMMENT_LABEL, WorkbenchState};
+use crate::state::{LINE_COMMENT_LABEL, WorkbenchState};
 use crate::theme::SagePalette;
 
 use super::diff_model::PreparedDiff;
@@ -40,22 +40,13 @@ impl CommentDestination {
             Self::ReviewChat => st.editor_review.session.as_ref().map(|r| r.chat_id.clone()),
             Self::ActiveChat => None,
         };
-        review
-            .or_else(|| st.active_chat_id.clone())
-            .unwrap_or_else(|| DRAFT_CHAT_KEY.to_owned())
+        review.unwrap_or_else(|| st.active_chat_key())
     }
 
-    fn hint(self, line_no: u32) -> String {
+    fn names(self) -> (&'static str, &'static str) {
         match self {
-            Self::ReviewChat => format!("Line {line_no} · review"),
-            Self::ActiveChat => format!("Line {line_no} · agent"),
-        }
-    }
-
-    fn toast_target(self) -> &'static str {
-        match self {
-            Self::ReviewChat => "review chat",
-            Self::ActiveChat => "composer",
+            Self::ReviewChat => ("review", "review chat"),
+            Self::ActiveChat => ("agent", "composer"),
         }
     }
 }
@@ -82,10 +73,7 @@ pub fn attach_line_comment_with_label(
         let chat_key = dest.chat_key(st);
         let ok = st.push_context_chip(&chat_key, label.clone(), payload, cx);
         if ok {
-            st.push_toast(
-                format!("Attached {label} to {}.", dest.toast_target()),
-                false,
-            );
+            st.push_toast(format!("Attached {label} to {}.", dest.names().1), false);
             cx.notify();
         }
         ok
@@ -291,13 +279,16 @@ pub(crate) fn submit_inline_comment<V: DiffHost>(
         host.comment_destination(),
         cx,
     ) {
-        let surface = host.diff_surface_mut();
-        surface
-            .comment_input
-            .update(cx, |inp, cx| inp.set_value("", window, cx));
-        surface.clear_comment();
-        cx.notify();
+        drop_comment(host, window, cx);
     }
+}
+
+fn drop_comment<V: DiffHost>(host: &mut V, window: &mut Window, cx: &mut Context<V>) {
+    let surface = host.diff_surface_mut();
+    let input = &surface.comment_input;
+    input.update(cx, |input, cx| input.set_value("", window, cx));
+    surface.clear_comment();
+    cx.notify();
 }
 
 pub(super) fn with_open_comment<V: DiffHost>(
@@ -328,7 +319,7 @@ pub(crate) fn render_inline_comment_box<V: DiffHost>(
     let hint = if lines_changed {
         format!("Line {line_no} · these lines changed")
     } else {
-        host.comment_destination().hint(line_no)
+        format!("Line {line_no} · {}", host.comment_destination().names().0)
     };
     // Bound the card to the visible pane (PR06-LIVE-P2): a narrow pane drops the gutter indent
     // and the fixed width keeps long typed text from pushing `Comment` past the pane edge.
@@ -399,14 +390,7 @@ pub(crate) fn render_inline_comment_box<V: DiffHost>(
                         .text_color(p.text_secondary)
                         .hover(move |s| s.bg(p.row_hover))
                         .on_click(move |_, window, cx| {
-                            e_cancel.update(cx, |v, cx| {
-                                let surface = v.diff_surface_mut();
-                                surface
-                                    .comment_input
-                                    .update(cx, |input, cx| input.set_value("", window, cx));
-                                surface.clear_comment();
-                                cx.notify();
-                            });
+                            e_cancel.update(cx, |host, cx| drop_comment(host, window, cx));
                         }),
                 )
                 .child(

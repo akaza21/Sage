@@ -18,11 +18,11 @@ pub use super::media_av::{
     format_media_duration, render_audio_viewer, render_video_viewer, validate_safe_media_url,
 };
 use crate::agent::chat_pane::decode_data_url_image;
-use crate::editor::image_tab::{format_byte_size, render_checkerboard_backdrop};
+use crate::editor::image_tab::{image_facts, render_checkerboard_backdrop};
 use crate::state::{LightboxImageItem, WorkbenchState};
 use crate::theme::SagePalette;
-use crate::ui::copy_and_toast;
 use crate::ui::ghost_icon_button;
+use crate::ui::{copy_and_toast, words};
 
 #[derive(Default)]
 struct ImageGridState {
@@ -78,12 +78,7 @@ impl RenderOnce for ImageViewerView {
             vp.zoom,
         );
         let (base_w, base_h) = (nat_w, nat_h);
-        let meta = match (self.dimensions, self.byte_len) {
-            (Some((w, h)), n) if n > 0 => format!("{w} × {h} · {}", format_byte_size(n)),
-            (Some((w, h)), _) => format!("{w} × {h}"),
-            (None, n) if n > 0 => format_byte_size(n),
-            _ => String::new(),
-        };
+        let meta = image_facts(self.byte_len, self.dimensions);
         let copy_text = self.data_url.clone().unwrap_or_else(|| self.label.clone());
         let (copy_wb, exp_wb, exp_lbl) =
             (self.state.clone(), self.state.clone(), self.label.clone());
@@ -117,23 +112,15 @@ impl RenderOnce for ImageViewerView {
                     .items_center()
                     .min_w_0()
                     .child(
-                        div()
+                        words(10.5, p.accent_text, self.mime)
                             .px(px(6.0))
                             .py(px(1.0))
                             .rounded(px(4.0))
                             .bg(p.row_selected)
-                            .text_size(px(10.5))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(p.accent_text)
-                            .child(self.mime),
+                            .font_weight(FontWeight::SEMIBOLD),
                     )
                     .when(!meta.is_empty(), |r| {
-                        r.child(
-                            div()
-                                .text_size(px(11.0))
-                                .text_color(p.text_muted)
-                                .child(meta),
-                        )
+                        r.child(words(11.0, p.text_muted, meta))
                     }),
             )
             .child(

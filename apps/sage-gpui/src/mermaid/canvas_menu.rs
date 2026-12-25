@@ -21,7 +21,7 @@ use crate::popover::{
 };
 use crate::state::{PendingArtifactFocus, RightPaneLens, WorkbenchState};
 use crate::theme::SagePalette;
-use crate::ui::{MenuRow, copy_and_toast, menu_separator};
+use crate::ui::{CanDisable, MenuRow, copy_and_toast, menu_separator};
 
 const MENU_WIDTH_PX: f32 = 224.0;
 
@@ -85,7 +85,7 @@ struct DiagramDownloadRowArgs<'a> {
 
 /// Shared `"Download image"` menu row with both `PNG` and `SVG` pills (works identically in
 /// Diagram view, Code view, and Lightbox, rasterizing on demand when no cached image is present).
-fn render_diagram_download_row(args: DiagramDownloadRowArgs<'_>) -> gpui::Stateful<gpui::Div> {
+fn render_diagram_download_row(args: DiagramDownloadRowArgs<'_>) -> CanDisable {
     let DiagramDownloadRowArgs {
         id_prefix,
         source,

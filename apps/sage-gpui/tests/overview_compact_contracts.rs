@@ -23,6 +23,8 @@ use sage_gpui::state::{
 use sage_test_support::TestTempDir;
 use sage_workbench_store::{AgentPanelPreferences, SubagentOpenTarget};
 
+const CHANGES_FILES_AND_TERMINAL: usize = 3;
+
 struct Host(Entity<WorkbenchView>);
 
 impl Render for Host {
@@ -48,6 +50,25 @@ fn click(vcx: &mut VisualTestContext, selector: &str) {
     let bounds = vcx.debug_bounds(selector).expect(selector);
     vcx.simulate_click(bounds.center(), Modifiers::default());
     settle(vcx);
+}
+
+fn release(vcx: &mut VisualTestContext, key: &'static str) {
+    let keystroke = gpui::Keystroke::parse(key).unwrap();
+    vcx.simulate_event(gpui::KeyUpEvent { keystroke });
+    settle(vcx);
+}
+
+fn press_enter(vcx: &mut VisualTestContext) {
+    vcx.simulate_keystrokes("enter");
+    release(vcx, "enter");
+}
+
+fn tab(vcx: &mut VisualTestContext, times: usize) {
+    for _ in 0..times {
+        vcx.update(|w, cx| w.focus_next(cx));
+        settle(vcx);
+        release(vcx, "tab");
+    }
 }
 
 fn advance(vcx: &mut VisualTestContext, time: Duration) {
@@ -180,11 +201,7 @@ fn the_line_above_overview_drags_folds_and_survives_a_restart(cx: &mut TestAppCo
     vcx.simulate_keystrokes("up");
     settle(vcx);
     assert!((height(vcx) - dragged).abs() <= 1.0);
-    vcx.simulate_keystrokes("enter");
-    vcx.simulate_event(gpui::KeyUpEvent {
-        keystroke: gpui::Keystroke::parse("enter").unwrap(),
-    });
-    settle(vcx);
+    press_enter(vcx);
     assert!(vcx.debug_bounds("overview-panel").is_none());
     vcx.simulate_keystrokes("ctrl-alt-o");
     settle(vcx);
@@ -243,6 +260,22 @@ fn overview_shows_the_usage_of_the_providers_in_use(cx: &mut TestAppContext) {
     settle(vcx);
     assert!(vcx.debug_bounds("surface-pop-usage-Claude").is_none());
 
+    let card = "surface-pop-usage-Claude";
+    click(vcx, "overview-heading");
+    click(vcx, "overview-heading");
+    tab(vcx, CHANGES_FILES_AND_TERMINAL + 1);
+    press_enter(vcx);
+    let refresh_and_close = 2;
+    tab(vcx, refresh_and_close);
+    assert!(is_shown(vcx, card));
+    press_enter(vcx);
+    assert!(!is_shown(vcx, card));
+    press_enter(vcx);
+    assert!(is_shown(vcx, card), "the ring has the keyboard again");
+    vcx.simulate_keystrokes("escape");
+    settle(vcx);
+    assert!(!is_shown(vcx, card));
+
     state.update(vcx, |s, _| s.agent_overview_percent = 20.0);
     vcx.simulate_resize(size(px(1280.0), px(480.0)));
     settle(vcx);
@@ -288,7 +321,7 @@ fn overview_knows_the_subagents_of_the_threads_other_chats(cx: &mut TestAppConte
 }
 
 #[gpui::test]
-fn an_artifact_row_in_overview_opens_that_artifact(cx: &mut TestAppContext) {
+fn the_keyboard_reaches_an_artifact_in_overview_and_opens_it(cx: &mut TestAppContext) {
     let bench = open_workbench(cx, 1280.0);
     let vcx = &mut *bench.vcx;
     for (id, kind, now_ms) in [
@@ -328,7 +361,21 @@ fn an_artifact_row_in_overview_opens_that_artifact(cx: &mut TestAppContext) {
     });
     bench.state.update(vcx, |s, cx| s.show_overview(cx));
     settle(vcx);
-    click(vcx, &format!("ov-art-{row}"));
+    bench
+        .state
+        .update(vcx, |s, _| s.agent_overview_percent = 20.0);
+    vcx.simulate_resize(size(px(1280.0), px(480.0)));
+    click(vcx, "overview-heading");
+    click(vcx, "overview-heading");
+    let name: &'static str = format!("ov-art-{row}").leak();
+    let is_in_view = |vcx: &mut VisualTestContext| {
+        let panel = vcx.debug_bounds("overview-panel").unwrap();
+        vcx.debug_bounds(name).unwrap().bottom() <= panel.bottom()
+    };
+    assert!(!is_in_view(vcx));
+    tab(vcx, CHANGES_FILES_AND_TERMINAL + row + 1);
+    assert!(is_in_view(vcx));
+    press_enter(vcx);
     assert!(is_shown(vcx, live_page));
 }
 

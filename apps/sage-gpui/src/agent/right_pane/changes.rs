@@ -7,54 +7,38 @@ use gpui::{
     StatefulInteractiveElement, Styled, Window, div, prelude::*, px,
 };
 use gpui_component::button::{Button, ButtonVariants as _};
-use gpui_component::{Icon, IconName, Sizable as _, h_flex, v_flex};
+use gpui_component::{IconName, Sizable as _, h_flex, v_flex};
 use sage_domain::repository::FileChange;
 
+use crate::agent::widgets::open_in_editor_button;
 use crate::editor::rail_git_tree::{format_right_pane_changes_count, is_root_truncated};
 use crate::loading::render_list_skeleton;
+use crate::popover::PopoverDismissRegistry;
 use crate::runtime::MAX_GIT_CHANGES;
-use crate::state::{WorkbenchState, git_status_is_staged, git_status_is_unstaged};
 use crate::theme::SagePalette;
 
 use super::change_list::render_change_list;
 use super::diff_view::render_diff_panel;
 use super::file_list::render_file_list;
-use super::header_model::ChangeScope;
-use super::popovers::RightPopover;
+use super::header_model::{ChangeScope, collect_changes};
+use super::popovers::{RightPopover, right_popover_id};
 use super::{AgentRightPane, empty_state};
-use crate::ui::{change_counts, icon_button};
-
-/// Collects file changes for `scope`.
-///
-/// `ThisTurn` and `ThisChat` are strictly chat-scoped via `chat_edited_files` and never fall back
-/// to workspace-wide Git status. Only `Unstaged` and `Staged` read repository status entries.
-pub(super) fn collect_changes(s: &WorkbenchState, scope: ChangeScope) -> Vec<FileChange> {
-    let repo_iter = s.repositories.roots.iter().flat_map(|r| r.changes.iter());
-    match scope {
-        ChangeScope::ThisTurn => {
-            let mut edited = s.right_pane_this_turn().1;
-            edited.truncate(MAX_GIT_CHANGES);
-            edited
-        }
-        ChangeScope::ThisChat => {
-            let mut edited = s.active_chat_edited_files(false);
-            edited.truncate(MAX_GIT_CHANGES);
-            edited
-        }
-        ChangeScope::Unstaged => repo_iter
-            .filter(|c| git_status_is_unstaged(&c.worktree_status))
-            .take(MAX_GIT_CHANGES)
-            .cloned()
-            .collect(),
-        ChangeScope::Staged => repo_iter
-            .filter(|c| git_status_is_staged(&c.index_status))
-            .take(MAX_GIT_CHANGES)
-            .cloned()
-            .collect(),
-    }
-}
+use crate::ui::{change_counts, icon_button, tinted_icon, words};
 
 impl AgentRightPane {
+    pub(super) fn toggle_popover(
+        &mut self,
+        kind: RightPopover,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) {
+        let is_open = self.open_popover == Some(kind);
+        let id = right_popover_id(kind);
+        let opens = PopoverDismissRegistry::should_open_on_toggle(id, is_open, window, cx);
+        self.open_popover = opens.then_some(kind);
+        cx.notify();
+    }
+
     pub(super) fn sync_changes(
         &mut self,
         expanded: bool,
@@ -88,28 +72,10 @@ fn apply_pending_diff_focus(pane: &mut AgentRightPane, cx: &mut Context<AgentRig
         return;
     };
     let s = pane.state.read(cx);
-    let scopes = if prioritize_turn {
-        [
-            ChangeScope::ThisTurn,
-            ChangeScope::ThisChat,
-            ChangeScope::Unstaged,
-            ChangeScope::Staged,
-            pane.scope,
-        ]
-    } else {
-        [
-            pane.scope,
-            ChangeScope::ThisTurn,
-            ChangeScope::ThisChat,
-            ChangeScope::Unstaged,
-            ChangeScope::Staged,
-        ]
-    };
-    for scope in scopes {
+    let shown = (!prioritize_turn).then_some(pane.scope);
+    for scope in shown.into_iter().chain(ChangeScope::ALL) {
         let list = collect_changes(s, scope);
-        if let Some(idx) = list.iter().position(|c| {
-            c.resource.root_id == target.root_id && c.resource.relative_path == target.relative_path
-        }) {
+        if let Some(idx) = list.iter().position(|change| change.resource == target) {
             pane.scope = scope;
             pane.selected_change_idx = idx;
             pane.reveal_change(None);
@@ -157,7 +123,6 @@ pub(super) fn render_changes_view(
             ))
             .into_any_element()
     } else if changes.is_empty() {
-        let ent = cx.entity();
         empty_state(IconName::Replace, pane.scope.empty_message(), p)
             .child(
                 Button::new("rp-empty-refresh")
@@ -165,7 +130,7 @@ pub(super) fn render_changes_view(
                     .label("Refresh")
                     .xsmall()
                     .ghost()
-                    .on_click(move |_, _, cx| ent.update(cx, |t, cx| t.refresh_changes(cx))),
+                    .on_click(cx.listener(|pane, _, _, cx| pane.refresh_changes(cx))),
             )
             .into_any_element()
     } else if expanded {
@@ -215,22 +180,26 @@ fn render_changes_toolbar(
     };
     let count_label = format_right_pane_changes_count(count, MAX_GIT_CHANGES, is_truncated);
     let (adds, dels) = total_stats(changes);
-    let sel_res = changes
-        .get(pane.selected_change_idx)
-        .map(|c| c.resource.clone());
-    let e_sc = cx.entity();
-    let e_vo = cx.entity();
-    let editor_st = pane.state.clone();
+    let selected = changes.get(pane.selected_change_idx);
+    let open_btn = open_in_editor_button(
+        "rp-open-in-editor",
+        selected.map(|change| change.resource.clone()),
+        pane.state.clone(),
+    );
     let scope_open = pane.open_popover == Some(RightPopover::Scope);
-    let vo_open = pane.open_popover == Some(RightPopover::ViewOpts);
-
-    let open_btn =
-        crate::agent::widgets::open_in_editor_button("rp-open-in-editor", sel_res, editor_st);
-
+    let options_open = pane.open_popover == Some(RightPopover::ViewOpts);
+    let gear = tinted_icon(
+        IconName::Settings2,
+        14.0,
+        if options_open {
+            p.text_primary
+        } else {
+            p.text_secondary
+        },
+    );
     h_flex()
         .h(px(40.0))
         .flex_shrink_0()
-        .items_center()
         .gap(px(4.0))
         .px(px(8.0))
         .border_b_1()
@@ -245,36 +214,15 @@ fn render_changes_toolbar(
                 .rounded(px(7.0))
                 .bg(if scope_open { p.fill_soft } else { p.row_hover })
                 .cursor_pointer()
-                .on_click(move |_, win, cx| {
-                    e_sc.update(cx, |t, cx| {
-                        let open = t.open_popover == Some(RightPopover::Scope);
-                        let id = super::popovers::right_popover_id(RightPopover::Scope);
-                        t.open_popover =
-                            crate::popover::PopoverDismissRegistry::should_open_on_toggle(
-                                id, open, win, cx,
-                            )
-                            .then_some(RightPopover::Scope);
-                        cx.notify();
-                    });
-                })
+                .on_click(cx.listener(|pane, _, window, cx| {
+                    pane.toggle_popover(RightPopover::Scope, window, cx);
+                }))
                 .child(
-                    div()
-                        .text_size(px(12.5))
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(p.text_primary)
-                        .child(pane.scope.label()),
+                    words(12.5, p.text_primary, pane.scope.label())
+                        .font_weight(FontWeight::SEMIBOLD),
                 )
-                .child(
-                    div()
-                        .text_size(px(12.0))
-                        .text_color(p.text_muted)
-                        .child(count_label),
-                )
-                .child(
-                    Icon::new(IconName::ChevronDown)
-                        .size(px(11.0))
-                        .text_color(p.text_secondary),
-                ),
+                .child(words(12.0, p.text_muted, count_label))
+                .child(tinted_icon(IconName::ChevronDown, 11.0, p.text_secondary)),
         )
         .child(step_file_btn(
             "rp-prev-file",
@@ -302,29 +250,12 @@ fn render_changes_toolbar(
             open_btn
         })
         .child(
-            icon_button(
-                "rp-view-opts-btn",
-                Icon::new(IconName::Settings2).size(px(14.0)),
-                "View options",
-            )
-            .text_color(if vo_open {
-                p.text_primary
-            } else {
-                p.text_secondary
-            })
-            .hover(|h| h.bg(p.row_hover))
-            .when(vo_open, |d| d.bg(p.fill_soft))
-            .on_click(move |_, win, cx| {
-                e_vo.update(cx, |t, cx| {
-                    let open = t.open_popover == Some(RightPopover::ViewOpts);
-                    let id = super::popovers::right_popover_id(RightPopover::ViewOpts);
-                    t.open_popover = crate::popover::PopoverDismissRegistry::should_open_on_toggle(
-                        id, open, win, cx,
-                    )
-                    .then_some(RightPopover::ViewOpts);
-                    cx.notify();
-                });
-            }),
+            icon_button("rp-view-opts-btn", gear, "View options")
+                .hover(|h| h.bg(p.row_hover))
+                .when(options_open, |d| d.bg(p.fill_soft))
+                .on_click(cx.listener(|pane, _, window, cx| {
+                    pane.toggle_popover(RightPopover::ViewOpts, window, cx);
+                })),
         )
 }
 
@@ -337,16 +268,13 @@ fn step_file_btn(
     p: &SagePalette,
     cx: &Context<AgentRightPane>,
 ) -> Stateful<Div> {
-    let ent = cx.entity();
-    let icon = Icon::new(icon).size(px(12.0));
-    let btn = icon_button(id, icon, label)
+    let icon = tinted_icon(icon, 12.0, p.text_secondary);
+    icon_button(id, icon, label)
         .debug_selector(move || id.into())
-        .text_color(p.text_secondary);
-    btn.hover(|h| h.bg(p.row_hover)).on_click(move |_, _, cx| {
-        if count > 0 {
-            ent.update(cx, |t, cx| {
-                t.open_change((t.selected_change_idx + delta) % count, None, cx);
-            });
-        }
-    })
+        .hover(|h| h.bg(p.row_hover))
+        .on_click(cx.listener(move |pane, _, _, cx| {
+            if count > 0 {
+                pane.open_change((pane.selected_change_idx + delta) % count, None, cx);
+            }
+        }))
 }

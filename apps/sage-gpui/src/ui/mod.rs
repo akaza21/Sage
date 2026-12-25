@@ -4,6 +4,7 @@
 //! uses.
 
 mod cached_view;
+mod can_disable;
 mod context_menu;
 mod controls;
 mod dialog;
@@ -19,11 +20,12 @@ mod status;
 mod toast;
 
 pub use cached_view::cached_unless_screen_reader;
+pub use can_disable::{CanDisable, ReadAsDisabled};
 pub use context_menu::{ContextMenu, ContextMenuItem};
 pub use controls::{
     SegmentSize, action_button, change_counts, check_mark, confirm_buttons, divider, first_click,
     fold_icon, inline_pill, outlined_button, section_header, segment_pill, segmented_bar,
-    status_badge, switch_control, switch_track, text_button,
+    status_badge, switch_control, switch_track, text_button, tinted_icon, words,
 };
 pub use dialog::{ButtonTone, Dialog, DialogButton, dialog_over_window, modal_card, over_window};
 pub use icon_button::{Labeled, ghost_icon_button, icon_button, panel_icon_button, quiet_button};

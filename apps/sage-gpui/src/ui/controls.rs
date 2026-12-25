@@ -8,6 +8,7 @@ use gpui::{
 use gpui_component::button::{Button, ButtonVariants as _};
 use gpui_component::{Icon, IconName, Sizable as _, StyledExt as _, h_flex, v_flex};
 
+use super::can_disable::{CanDisable, ReadAsDisabled as _};
 use super::keyboard_stop::KeyboardStop as _;
 use super::motion::SETTLE;
 use crate::theme::SagePalette;
@@ -87,11 +88,8 @@ pub fn check_mark(on: bool, palette: SagePalette) -> Div {
         .border_1()
         .border_color(tone)
         .when(on, |mark| {
-            mark.bg(palette.accent).child(
-                Icon::new(IconName::Check)
-                    .size(px(12.0))
-                    .text_color(palette.text_inverse),
-            )
+            mark.bg(palette.accent)
+                .child(tinted_icon(IconName::Check, 12.0, palette.text_inverse))
         })
 }
 
@@ -171,7 +169,7 @@ pub fn action_button(
     disabled: bool,
     palette: SagePalette,
     on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
-) -> Stateful<Div> {
+) -> CanDisable {
     let label = label.into();
     let fg = if disabled {
         palette.text_disabled
@@ -204,27 +202,29 @@ pub fn action_button(
                 .hover(move |s| s.bg(palette.fill_soft))
                 .on_click(on_click)
         })
-        .child(Icon::new(icon).size(px(13.0)).text_color(if disabled {
-            palette.text_disabled
-        } else {
-            palette.text_secondary
-        }))
+        .child(tinted_icon(
+            icon,
+            13.0,
+            if disabled {
+                palette.text_disabled
+            } else {
+                palette.text_secondary
+            },
+        ))
         .child(label)
+        .read_as_disabled(disabled)
 }
 
 /// Compact rounded status chip.
-pub fn status_badge(label: impl Into<SharedString>, bg: Hsla, fg: Hsla) -> Div {
-    div()
+pub fn status_badge(label: impl IntoElement, bg: Hsla, fg: Hsla) -> Div {
+    words(11.0, fg, label)
         .px(px(7.0))
         .py(px(2.0))
         .rounded_full()
         .bg(bg)
-        .text_size(px(11.0))
         .font_medium()
-        .text_color(fg)
         .whitespace_nowrap()
         .flex_shrink_0()
-        .child(label.into())
 }
 
 /// Unstyled `26px` inline pill row (icon + text) for row-level actions and states.
@@ -249,6 +249,13 @@ pub fn change_counts<N: std::fmt::Display>(added: N, removed: N, palette: &SageP
         .child(count(format!("−{removed}"), palette.danger))
 }
 
+pub fn words(size: f32, color: impl Into<Hsla>, text: impl IntoElement) -> Div {
+    div()
+        .text_size(px(size))
+        .text_color(color.into())
+        .child(text)
+}
+
 /// `1px` full-width hairline.
 pub fn divider(palette: SagePalette) -> Div {
     div().h(px(1.0)).w_full().bg(palette.hairline)
@@ -261,20 +268,11 @@ pub fn section_header(title: &'static str, subtitle: &'static str, palette: Sage
         .gap(px(5.0))
         .pb(px(4.0))
         .child(
-            div()
-                .text_size(px(22.0))
+            words(22.0, palette.text_primary, title)
                 .line_height(px(28.0))
-                .font_semibold()
-                .text_color(palette.text_primary)
-                .child(title),
+                .font_semibold(),
         )
-        .child(
-            div()
-                .text_size(px(13.0))
-                .line_height(px(19.0))
-                .text_color(palette.text_muted)
-                .child(subtitle),
-        )
+        .child(words(13.0, palette.text_muted, subtitle).line_height(px(19.0)))
 }
 
 /// Leaves out the second click of a double click, which may land on a button that moved there.
@@ -384,6 +382,10 @@ pub fn outlined_button(
         .font_medium()
         .text_color(palette.text_primary)
         .child(label)
+}
+
+pub fn tinted_icon(icon: impl Into<Icon>, size: f32, color: impl Into<Hsla>) -> Icon {
+    icon.into().size(px(size)).text_color(color.into())
 }
 
 /// The arrow of something that folds: down while open, right while closed.

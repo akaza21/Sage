@@ -14,6 +14,7 @@ use crate::shell::chat_search_text::{highlighted_text, render_chat_search_loadin
 use crate::shell::notch::shape::is_narrow;
 use crate::state::ActiveOverlay;
 use crate::theme::{SagePalette, harness_mark};
+use crate::ui::words;
 
 const MAX_THREADS: usize = 5;
 const MAX_RECENT_THREADS: usize = 3;
@@ -143,11 +144,12 @@ impl QuickOpen {
                             ),
                     )
                     .children(entry.snippet.as_ref().map(|(snippet, matches)| {
-                        div()
-                            .truncate()
-                            .text_size(px(12.0))
-                            .text_color(palette.text_muted)
-                            .child(highlighted_text(snippet, matches, palette))
+                        words(
+                            12.0,
+                            palette.text_muted,
+                            highlighted_text(snippet, matches, palette),
+                        )
+                        .truncate()
                     })),
             )
             .child(

@@ -256,11 +256,10 @@ impl BrowserPane {
             {
                 // W54-P2-1: title-only changes travel through `batch.nav_meta` in place; never
                 // run `apply_live_frame` (history writes + Find re-runs) on title ticks.
-                let meta_changed = self.current_url.as_deref() != Some(frame.url.as_str())
-                    || self
-                        .last_live_frame
-                        .as_ref()
-                        .is_some_and(|p| p.nav_gen != frame.nav_gen);
+                let meta_changed = self
+                    .last_live_frame
+                    .as_ref()
+                    .is_none_or(|p| p.url != frame.url || p.nav_gen != frame.nav_gen);
                 if meta_changed {
                     self.apply_live_frame(frame, cx);
                 } else {

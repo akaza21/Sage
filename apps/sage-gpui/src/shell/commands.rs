@@ -7,6 +7,7 @@ use sage_workbench_store::UiTheme;
 use super::WorkbenchView;
 use super::command_list::{Command, all_commands, is_text_action};
 use super::keybindings::*;
+use crate::agent::GoToMessage;
 use crate::editor::{EditorCommand, RunSideCommand, SwitchBranch};
 use crate::state::{ActiveOverlay, SideCommand, WorkbenchState};
 
@@ -135,6 +136,18 @@ pub(super) fn toggle_theme(
 }
 
 impl WorkbenchView {
+    pub(super) fn on_go_to_message(
+        &mut self,
+        to: &GoToMessage,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match self.shown_chat(cx) {
+            Some(chat) => chat.update(cx, |chat, cx| chat.go_to(*to, cx)),
+            None => cx.propagate(),
+        }
+    }
+
     pub(super) fn on_search_in_files(
         &mut self,
         _: &SearchInFiles,

@@ -12,7 +12,7 @@ use crate::state::{RightPaneLens, WorkbenchState};
 use super::AgentRightPane;
 use super::artifact_annotations::{AnnotationDbOp, AnnotationDbTask};
 use super::artifacts::suggest_artifact_path;
-use super::header_model::resolve_artifact_update_focus;
+use super::header_model::lens_after_artifact;
 use crate::ui::toast;
 
 const MAX_PENDING_DB_OPS: usize = 64;
@@ -35,14 +35,10 @@ impl AgentRightPane {
                 let same_chat = s.active_chat_id == prev_chat;
                 let explicit = s.pending_focus_artifact.is_some();
                 if rev_bumped && same_chat {
-                    let res = resolve_artifact_update_focus(
-                        prev_open,
-                        prev_lens,
-                        s.right_pane_lens,
-                        explicit,
-                    );
-                    if res.next_lens != s.right_pane_lens {
-                        s.right_pane_lens = res.next_lens;
+                    let next =
+                        lens_after_artifact(prev_open, prev_lens, s.right_pane_lens, explicit);
+                    if next != s.right_pane_lens {
+                        s.right_pane_lens = next;
                         if !s.right_pane_tabs.contains(&RightPaneLens::Artifacts) {
                             s.right_pane_tabs.push(RightPaneLens::Artifacts);
                         }
@@ -65,8 +61,8 @@ impl AgentRightPane {
         if cur_chat != prev_chat {
             self.focus_tracker.unread_artifacts = false;
         } else if cur_rev > prev_rev {
-            let res = resolve_artifact_update_focus(prev_open, prev_lens, cur_lens, explicit_focus);
-            if res.mark_unread {
+            let next = lens_after_artifact(prev_open, prev_lens, cur_lens, explicit_focus);
+            if next != RightPaneLens::Artifacts {
                 self.focus_tracker.unread_artifacts = true;
             } else if cur_lens == RightPaneLens::Artifacts {
                 self.focus_tracker.unread_artifacts = false;

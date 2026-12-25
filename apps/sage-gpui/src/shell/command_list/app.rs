@@ -2,10 +2,11 @@ use gpui_component::input::{Copy, Cut, Paste, Redo, SelectAll, Undo};
 use sage_domain::chat::WorkbenchWindowMode::{Agent, Editor, Surface};
 
 use super::{
-    ANYWHERE, BROWSER, Command, EVERYWHERE, Keys, NOT_IN_PALETTE, OTHER_FIELDS,
+    ANYWHERE, BROWSER, Command, EVERYWHERE, Keys, NOT_IN_PALETTE, OTHER_FIELDS, OUTSIDE_CODE,
     OUTSIDE_EDITOR_LEVEL, OUTSIDE_FIELDS, OUTSIDE_PAGE, OUTSIDE_TERMINAL, both, command, keys, mac,
     other,
 };
+use crate::agent::GoToMessage;
 use crate::browser::keys::{
     BrowserCloseTab, BrowserFindInPage, BrowserFocusAddressBar, BrowserNewTab,
     BrowserToggleCommentMode, BrowserToggleConsole,
@@ -79,6 +80,27 @@ pub(super) const COMMANDS: &[Command] = &[
             ),
             keys("cmd-f", "ctrl-f", OUTSIDE_PAGE),
         ],
+    ),
+    command(
+        "chat-newest-message",
+        "Chat: Newest Message",
+        &GoToMessage::Newest,
+        &[Agent],
+        &[both("alt-end", OUTSIDE_CODE)],
+    ),
+    command(
+        "chat-next-message",
+        "Chat: Next Message",
+        &GoToMessage::Next,
+        &[Agent],
+        &[both("alt-down", OUTSIDE_CODE)],
+    ),
+    command(
+        "chat-previous-message",
+        "Chat: Previous Message",
+        &GoToMessage::Previous,
+        &[Agent],
+        &[both("alt-up", OUTSIDE_CODE)],
     ),
     command(
         "chat-new-chat",

@@ -5,7 +5,7 @@ use gpui::{
     Subscription, Task, UniformListScrollHandle, Window, div, prelude::*, px, uniform_list,
 };
 use gpui_component::scroll::Scrollbar;
-use gpui_component::{Icon, h_flex, v_flex};
+use gpui_component::{h_flex, v_flex};
 use gpui_kit_assets::IconName as AssetIcon;
 use sage_domain::resource::ResourceRef;
 
@@ -16,7 +16,7 @@ use super::symbols::{DocumentSymbol, document_symbols};
 use crate::loading::render_list_skeleton;
 use crate::state::WorkbenchState;
 use crate::theme::SagePalette;
-use crate::ui::panel_icon_button;
+use crate::ui::{panel_icon_button, tinted_icon, words};
 
 pub(super) struct JumpToLine(pub(super) usize);
 
@@ -171,20 +171,12 @@ impl Outline {
             .hover(move |row| row.bg(palette.row_hover))
             .when(is_current, |row| row.bg(palette.row_selected))
             .on_click(cx.listener(move |_, _, _, cx| cx.emit(JumpToLine(line))))
+            .child(tinted_icon(symbol.icon(), 13.0, palette.accent_text).flex_shrink_0())
             .child(
-                Icon::new(symbol.icon())
-                    .size(px(13.0))
-                    .flex_shrink_0()
-                    .text_color(palette.accent_text),
-            )
-            .child(
-                div()
+                words(13.0, palette.text_primary, symbol.name.clone())
                     .flex_1()
                     .min_w_0()
-                    .truncate()
-                    .text_size(px(13.0))
-                    .text_color(palette.text_primary)
-                    .child(symbol.name.clone()),
+                    .truncate(),
             )
             .into_any_element()
     }

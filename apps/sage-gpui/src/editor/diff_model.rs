@@ -385,12 +385,12 @@ fn compute_word_spans(
     peer: Option<&str>,
     is_add: Option<bool>,
 ) -> Vec<(bool, SharedString)> {
+    let plain = || vec![(false, SharedString::from(text.to_owned()))];
+    let is_short = |text: &&str| text.len() <= MAX_WORD_DIFF_BYTES;
+    let peer = peer.filter(|peer| is_short(peer) && is_short(&text));
     let (Some(peer_text), Some(added)) = (peer, is_add) else {
-        return vec![(false, SharedString::from(text.to_owned()))];
+        return plain();
     };
-    if text.len() > MAX_WORD_DIFF_BYTES || peer_text.len() > MAX_WORD_DIFF_BYTES {
-        return vec![(false, SharedString::from(text.to_owned()))];
-    }
     let (old, new, target_tag) = if added {
         (peer_text, text, ChangeTag::Insert)
     } else {
@@ -413,7 +413,7 @@ fn compute_word_spans(
         }
     }
     if spans.is_empty() || spans.len() > 64 {
-        return vec![(false, SharedString::from(text.to_owned()))];
+        return plain();
     }
     spans
         .into_iter()

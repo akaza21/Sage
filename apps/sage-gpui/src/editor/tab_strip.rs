@@ -1,27 +1,24 @@
 use gpui::{
-    AnyElement, App, ClickEvent, Context, ElementId, Entity, MouseButton, MouseDownEvent, Role,
-    ScrollHandle, Window, canvas, div, prelude::*, px, svg,
+    AnyElement, App, ClickEvent, Context, ElementId, MouseButton, MouseDownEvent, Role,
+    ScrollHandle, Window, canvas, div, prelude::*, px,
 };
 use gpui_component::button::{Button, ButtonVariants as _};
 use gpui_component::scroll::{Scrollbar, ScrollbarThumbStyle};
 use gpui_component::{Icon, IconName, Sizable as _, h_flex};
 use gpui_kit_assets::IconName as AssetIcon;
-use sage_domain::resource::ResourceRef;
 use sage_git::diff::GitDiffScope;
 use sage_workbench_store::CommittedChange;
 
 use crate::back_button::BackButton;
 use crate::file_icons::render_file_icon;
 use crate::shell::{NavigateBack, with_keys};
-use crate::state::{
-    Comparison, EditorSideAt, EditorTab, EditorTabKind, ShownEditorSide, WorkbenchState,
-};
+use crate::state::{Comparison, EditorSideAt, EditorTab, EditorTabKind, ShownEditorSide};
 use crate::theme::SagePalette;
 
 use super::EditorView;
 use super::sides::side_name;
 use crate::file_actions::{FileMenu, MenuTarget};
-use crate::ui::ghost_icon_button;
+use crate::ui::{ghost_icon_button, words};
 
 const MIN_TABS_WIDTH: f32 = 130.0;
 const SCROLLBAR_HEIGHT: f32 = 5.0;
@@ -35,23 +32,6 @@ pub(super) struct StripPlace {
     pub is_first: bool,
     pub is_last: bool,
     pub hides_other_side: bool,
-}
-
-/// Opens a File or Diff tab bound permanently to `project_id` (even if `active_project` changed).
-pub(super) fn open_tab_for_project(
-    state: &Entity<WorkbenchState>,
-    project_id: String,
-    resource: ResourceRef,
-    is_diff: bool,
-    cx: &mut App,
-) {
-    state.update(cx, |st, cx| {
-        if is_diff {
-            st.open_diff_tab_for_project(project_id, resource, cx);
-        } else {
-            st.open_file_tab_for_project(project_id, resource, cx);
-        }
-    });
 }
 
 fn thin_scrollbar(id: impl Into<ElementId>, scroll: &ScrollHandle) -> Scrollbar {
@@ -199,30 +179,18 @@ impl EditorView {
             } => self.rail.read(cx).change_color(resource, &palette),
             _ => None,
         };
+        let sign = |icon: Icon| icon.size(px(13.0)).text_color(color).into_any_element();
         let icon = match &tab.kind {
             EditorTabKind::Diff {
                 compared: Some(Comparison::Committed(CommittedChange::PullRequest { .. })),
                 ..
-            } => Icon::new(AssetIcon::GitPullRequest)
-                .size(px(13.0))
-                .text_color(color)
-                .into_any_element(),
+            } => sign(Icon::new(AssetIcon::GitPullRequest)),
             EditorTabKind::File { resource, .. } | EditorTabKind::Diff { resource, .. } => {
                 render_file_icon(&resource.relative_path, 14.0, &palette)
             }
-            EditorTabKind::Review { .. } => Icon::new(IconName::Bot)
-                .size(px(13.0))
-                .text_color(color)
-                .into_any_element(),
-            EditorTabKind::Settings => Icon::new(IconName::Settings)
-                .size(px(13.0))
-                .text_color(color)
-                .into_any_element(),
-            EditorTabKind::Welcome => svg()
-                .path("harnesses/sage-mark.svg")
-                .size(px(13.0))
-                .text_color(color)
-                .into_any_element(),
+            EditorTabKind::Review { .. } => sign(Icon::new(IconName::Bot)),
+            EditorTabKind::Settings => sign(Icon::new(IconName::Settings)),
+            EditorTabKind::Welcome => sign(Icon::empty().path("harnesses/sage-mark.svg")),
         };
         let title = match &tab.kind {
             EditorTabKind::Diff { resource, .. } if self.shows_staged(at, &tab.id, cx) => {
@@ -306,12 +274,9 @@ impl EditorView {
             })
             .child(icon)
             .child(
-                div()
+                words(13.0, title_color.unwrap_or(color), title)
                     .min_w_0()
-                    .text_size(px(13.0))
-                    .text_color(title_color.unwrap_or(color))
-                    .truncate()
-                    .child(title),
+                    .truncate(),
             )
             .child(
                 h_flex()

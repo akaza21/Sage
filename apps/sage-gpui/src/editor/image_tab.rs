@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use gpui::{
     AnyElement, App, Context, Entity, Image, ImageFormat, ImageSource, ObjectFit, RenderImage,
-    SvgRenderer, Task, Window, div, hsla, img, prelude::*, px,
+    SharedString, SvgRenderer, Task, Window, div, hsla, img, prelude::*, px,
 };
 use gpui_component::scroll::ScrollableElement as _;
 use gpui_component::{h_flex, v_flex};
@@ -43,6 +43,13 @@ pub(crate) fn format_byte_size(bytes: usize) -> String {
         1024..1_048_576 => format!("{:.1} KiB", bytes as f64 / 1024.0),
         _ => format!("{:.1} MiB", bytes as f64 / 1_048_576.0),
     }
+}
+
+pub(crate) fn image_facts(bytes: usize, dimensions: Option<(u32, u32)>) -> String {
+    let dimensions = dimensions.map(|(width, height)| format!("{width} × {height}"));
+    let bytes = (bytes > 0).then(|| format_byte_size(bytes));
+    let facts: Vec<_> = dimensions.into_iter().chain(bytes).collect();
+    facts.join(" · ")
 }
 
 pub(crate) fn image_dimensions(format: ImageFormat, b: &[u8]) -> Option<(u32, u32)> {
@@ -325,12 +332,8 @@ impl ImageTabView {
         let (is_100, is_200) = (at(1.0), at(2.0));
         let pct = self.zoom.filter(|_| !is_100 && !is_200);
         let pct = pct.map(|z| format!("{}%", (z * 100.0).round() as u32));
-        let meta = match self.meta {
-            (n, Some((w, h))) if n > 0 => format!("{w} × {h} · {}", format_byte_size(n)),
-            (_, Some((w, h))) => format!("{w} × {h}"),
-            (n, None) if n > 0 => format_byte_size(n),
-            _ => String::new(),
-        };
+        let (bytes, dimensions) = self.meta;
+        let meta = image_facts(bytes, dimensions);
         let btn = |lbl, on, f: fn(&mut Self, &mut Context<Self>)| pill(lbl, on, p, cx, f);
         let pills = segmented_bar(p).flex_nowrap();
         let p_fit = btn("Fit", self.zoom.is_none(), |t, cx| t.set_zoom(None, cx));
@@ -341,7 +344,9 @@ impl ImageTabView {
         let badge = div().px_1p5().rounded(px(4.0)).bg(p.row_selected);
         let badge = badge.text_xs().text_color(p.text_secondary).child(fmt);
         let left = h_flex().flex_1().min_w_0().gap_2().child(badge);
-        let left = left.when(!meta.is_empty(), |d| d.child(muted(meta, p)));
+        let left = left.when(!meta.is_empty(), |d| {
+            d.child(muted(meta, p).min_w_0().truncate())
+        });
         let zoom_out = btn("−", false, |t, cx| t.scale_zoom(0.8, cx));
         let zoom_in = btn("+", false, |t, cx| t.scale_zoom(1.25, cx));
         let grid = btn("Grid", self.checkerboard, |t, cx| {
@@ -364,12 +369,12 @@ impl Render for ImageTabView {
         let p = self.state.read(cx).palette();
         let eid = cx.entity_id();
         let body: AnyElement = if let Some(err) = &self.error {
-            status_card(p, true, format!("Unable to load image: {err}"))
+            error_card(p, format!("Unable to load image: {err}"))
         } else if let Some(image) = &self.image {
             let preview = img(ImageSource::Render(image.clone()))
                 .id(("img-preview", eid))
                 .object_fit(ObjectFit::Contain)
-                .with_fallback(move || status_card(p, true, "Unable to decode image.".into()));
+                .with_fallback(move || error_card(p, "Unable to decode image."));
             if let Some(zoom) = self.zoom {
                 let (bw, bh) = self.meta.1.unwrap_or((512, 512));
                 let (w, h) = ((bw as f32 * zoom).max(1.0), (bh as f32 * zoom).max(1.0));
@@ -399,16 +404,12 @@ fn muted(txt: String, p: SagePalette) -> gpui::Div {
     div().text_xs().text_color(p.text_muted).child(txt)
 }
 
-fn status_card(p: SagePalette, err: bool, msg: String) -> AnyElement {
-    let inner = if err {
-        let b = div().max_w(px(460.0)).p_4().rounded_md();
-        let b = b.bg(p.danger_surface).border_1().border_color(p.danger);
-        b.text_xs().text_color(p.text_primary).child(msg)
-    } else {
-        muted(msg, p)
-    };
+fn error_card(p: SagePalette, words: impl Into<SharedString>) -> AnyElement {
+    let card = div().max_w(px(460.0)).p_4().rounded_md();
+    let card = card.bg(p.danger_surface).border_1().border_color(p.danger);
+    let card = card.text_xs().text_color(p.text_primary);
     let wrap = h_flex().size_full().p_6().justify_center();
-    wrap.child(inner).into_any_element()
+    wrap.child(card.child(words.into())).into_any_element()
 }
 
 fn pill(

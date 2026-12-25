@@ -5,7 +5,7 @@ use gpui::{
     ParentElement as _, Point, Role, SharedString, Stateful, StatefulInteractiveElement as _,
     Styled as _, Window, div, prelude::FluentBuilder as _, px,
 };
-use gpui_component::{Icon, StyledExt as _, h_flex, v_flex};
+use gpui_component::{StyledExt as _, h_flex, v_flex};
 use gpui_kit_assets::IconName as AssetIcon;
 
 use super::NowPage;
@@ -13,6 +13,7 @@ use super::inbox_card::InboxCard;
 use super::model::{InboxItem, InboxOrder, NowModel};
 use crate::state::SurfacePage;
 use crate::theme::SagePalette;
+use crate::ui::{tinted_icon, words};
 
 const CARD_LEAVES: Duration = Duration::from_millis(150);
 const EDGES_STEP: Duration = Duration::from_millis(280);
@@ -25,7 +26,7 @@ fn ease_out(t: f32) -> f32 {
 
 fn text_button(id: &'static str, label: &'static str, palette: &SagePalette) -> Stateful<Div> {
     let hover = palette.text_primary;
-    div()
+    words(12.0, palette.text_secondary, label)
         .id(id)
         .debug_selector(move || id.to_owned())
         .role(Role::Button)
@@ -33,12 +34,9 @@ fn text_button(id: &'static str, label: &'static str, palette: &SagePalette) -> 
         .tab_index(0)
         .px(px(10.0))
         .cursor_pointer()
-        .text_size(px(12.0))
         .font_medium()
-        .text_color(palette.text_secondary)
         .hover(move |s| s.text_color(hover))
         .focus_visible(move |s| s.text_color(hover))
-        .child(label)
 }
 
 impl NowPage {
@@ -256,11 +254,7 @@ impl NowPage {
             .text_size(px(13.5))
             .text_color(palette.text_muted)
             .when(self.model.ready, |card| {
-                card.child(
-                    Icon::new(AssetIcon::CircleCheck)
-                        .size(px(15.0))
-                        .text_color(palette.success),
-                )
+                card.child(tinted_icon(AssetIcon::CircleCheck, 15.0, palette.success))
             })
             .child(line)
     }

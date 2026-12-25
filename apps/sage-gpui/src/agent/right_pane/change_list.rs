@@ -4,7 +4,7 @@ use gpui::{
     AnyElement, Context, Div, IntoElement, ListOffset, Pixels, Role, Stateful, div, prelude::*, px,
 };
 use gpui_component::scroll::Scrollbar;
-use gpui_component::{ActiveTheme as _, Icon, IconName, h_flex, v_flex};
+use gpui_component::{ActiveTheme as _, h_flex, v_flex};
 use sage_domain::repository::FileChange;
 
 use crate::editor::diff_render::{
@@ -12,6 +12,7 @@ use crate::editor::diff_render::{
 };
 use crate::editor::diff_surface::DiffSurface;
 use crate::theme::SagePalette;
+use crate::ui::{fold_icon, tinted_icon};
 
 use super::AgentRightPane;
 use super::diff_view::{CODE_PX, NO_HUNKS};
@@ -135,17 +136,9 @@ impl AgentRightPane {
         cx: &Context<Self>,
     ) -> Stateful<Div> {
         let is_open = index == self.selected_change_idx && !self.open_file.folded;
-        let chevron = if is_open {
-            IconName::ChevronDown
-        } else {
-            IconName::ChevronRight
-        };
         let is_refreshing = is_open && self.is_diff_loading() && self.diff_cache.is_some();
         let hover = p.row_hover;
-        let chevron = Icon::new(chevron)
-            .size(px(12.0))
-            .flex_shrink_0()
-            .text_color(p.text_muted);
+        let chevron = tinted_icon(fold_icon(is_open), 12.0, p.text_muted).flex_shrink_0();
         file_row(index, change, Some(chevron), self.state.read(cx), p)
             .role(Role::Button)
             .aria_label(change.resource.relative_path.clone())

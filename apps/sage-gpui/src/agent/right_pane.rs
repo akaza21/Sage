@@ -19,7 +19,6 @@ pub(super) mod artifact_sync;
 mod artifact_toolbar;
 mod artifacts;
 mod browser_tab_hover;
-mod browser_tab_ui;
 mod browser_tabs;
 mod change_list;
 mod changes;
@@ -33,7 +32,9 @@ mod loaders;
 mod new_tab;
 mod new_tab_lists;
 mod popovers;
+mod tab_pill;
 mod tab_strip;
+mod terminal_tabs;
 mod unsent_comments;
 
 use std::collections::HashMap;
@@ -294,8 +295,8 @@ impl Render for AgentRightPane {
             .state
             .update(cx, |s, _| s.pending_right_pane_folder.take())
         {
-            let st = self.state.clone();
-            self.file_tree.sync_and_reveal(rid, rel, &st, window, cx);
+            self.file_tree
+                .sync_and_reveal(rid, rel, &self.state, window, cx);
         }
         let (lens, expanded, palette, tabs_len, active_tab_ix) = {
             let s = self.state.read(cx);
@@ -330,9 +331,7 @@ impl Render for AgentRightPane {
             RightPaneLens::Changes => {
                 changes = self.sync_changes(expanded, window, cx);
             }
-            RightPaneLens::Files => self
-                .file_tree
-                .sync_for_active_project(&self.state.clone(), cx),
+            RightPaneLens::Files => self.file_tree.sync_for_active_project(&self.state, cx),
             RightPaneLens::NewTab => {
                 self.sync_db_artifacts_async(cx);
             }
@@ -347,7 +346,7 @@ impl Render for AgentRightPane {
             self.subagent_pane = None;
         }
 
-        let tab_strip = tab_strip::render_tab_strip(self, self.state.read(cx), &palette, cx);
+        let tab_strip = tab_strip::render_tab_strip(self, &palette, cx);
         let popover = (lens == RightPaneLens::Changes)
             .then_some(self.open_popover)
             .flatten()
@@ -359,9 +358,7 @@ impl Render for AgentRightPane {
                 changes::render_changes_view(self, &changes, expanded, &palette, cx)
             }
             RightPaneLens::Files => self.file_tree.render(self, &palette, cx),
-            RightPaneLens::NewTab => {
-                new_tab::render_new_tab(self, self.state.read(cx), &palette, window, cx)
-            }
+            RightPaneLens::NewTab => new_tab::render_new_tab(self, &palette, window, cx),
             RightPaneLens::Browser(id) => self
                 .browsers
                 .get(&id)

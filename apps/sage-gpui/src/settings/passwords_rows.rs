@@ -4,7 +4,7 @@ use gpui::{
     AnyElement, Context, Div, InteractiveElement, ParentElement, SharedString,
     StatefulInteractiveElement, Styled, prelude::FluentBuilder, px,
 };
-use gpui_component::{Icon, IconName, h_flex};
+use gpui_component::{IconName, h_flex};
 use sage_browser::CredentialSummary;
 
 use super::SettingsView;
@@ -15,6 +15,7 @@ use super::ui::{action_button, status_badge};
 use crate::runtime::ExternalVaultProvider;
 use crate::theme::SagePalette;
 use crate::ui::KeyboardStop as _;
+use crate::ui::tinted_icon;
 
 pub(super) fn render_provider_card(
     view: &SettingsView,
@@ -72,7 +73,7 @@ pub(super) fn render_provider_card(
                     .gap(px(12.0))
                     .flex_1()
                     .min_w_0()
-                    .child(Icon::new(icon).size(px(16.0)).text_color(icon_color))
+                    .child(tinted_icon(icon, 16.0, icon_color))
                     .child(title_and_detail(
                         provider.label(),
                         muted_text(px(12.0), desc, palette).truncate(),

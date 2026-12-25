@@ -77,7 +77,7 @@ pub fn panel_icon_button(
 pub fn quiet_button(
     id: impl Into<ElementId>,
     icon: impl Into<Icon>,
-    label: &'static str,
+    label: impl Into<SharedString>,
     palette: &SagePalette,
 ) -> Stateful<Div> {
     let hover = palette.row_selected;

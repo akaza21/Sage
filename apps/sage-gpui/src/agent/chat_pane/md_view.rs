@@ -156,7 +156,7 @@ impl RenderOnce for SelectableMarkdown {
                 .into_iter()
                 .find_map(|(index, view)| (index == *segment).then_some(view))
         });
-        let (tv_state, wide_table) = sync_retained_markdown(
+        let (tv_state, columns) = sync_retained_markdown(
             &self.id,
             text,
             self.scope,
@@ -216,11 +216,12 @@ impl RenderOnce for SelectableMarkdown {
         );
         let selectable = ActiveSelectionScope::is_scope_selectable(self.scope, cx);
         let text_view = TextView::new(&tv_state).selectable(selectable);
+        let pane_width = (self.reveal_scroll.as_ref()).map(|pane| pane.bounds().size.width);
         let text_view = connect_text_view(
             if self.keeps_lines {
                 text_drawing_view(text_view)
             } else {
-                chat_text_view(text_view, wide_table)
+                chat_text_view(text_view, columns, pane_width)
             },
             self.scope,
             self.reveal_scroll,

@@ -1,8 +1,8 @@
 //! Browser right-click Back/Forward history dropdown (`T3`, `P3-2`, ref `21-back-history.png`).
 
 use gpui::{
-    AnyElement, Context, Div, Hsla, InteractiveElement, IntoElement, ParentElement, SharedString,
-    Stateful, StatefulInteractiveElement, Styled, div, prelude::FluentBuilder as _, px,
+    AnyElement, Context, InteractiveElement, IntoElement, ParentElement, SharedString,
+    StatefulInteractiveElement, Styled, div, prelude::FluentBuilder as _, px,
 };
 use gpui_component::Icon;
 
@@ -11,7 +11,7 @@ use crate::theme::SagePalette;
 
 use super::super::BrowserPane;
 use super::super::worker::WorkerCommand;
-use crate::ui::icon_button;
+use crate::ui::{CanDisable, ReadAsDisabled as _, icon_button, words};
 
 pub(in crate::browser) fn nav_icon_btn(
     id: &'static str,
@@ -19,8 +19,8 @@ pub(in crate::browser) fn nav_icon_btn(
     tip: &'static str,
     enabled: bool,
     p: SagePalette,
-) -> Stateful<Div> {
-    let fg: Hsla = if enabled {
+) -> CanDisable {
+    let fg = if enabled {
         p.text_secondary
     } else {
         p.text_disabled
@@ -29,16 +29,23 @@ pub(in crate::browser) fn nav_icon_btn(
         .debug_selector(move || id.into())
         .when(!enabled, |d| d.cursor_default())
         .when(enabled, |d| d.hover(|h| h.bg(p.row_hover)))
+        .read_as_disabled(!enabled)
 }
 
 pub(in crate::browser) fn dismiss_menu_popover(
     key: &'static str,
     anchor: gpui::Div,
-    body: AnyElement,
+    body: impl IntoElement,
     clear: fn(&mut BrowserPane) -> bool,
     cx: &mut Context<BrowserPane>,
 ) -> AnyElement {
-    render_anchored_popover(key, anchor, body, closing(&cx.entity(), clear), cx)
+    render_anchored_popover(
+        key,
+        anchor,
+        body.into_any_element(),
+        closing(&cx.entity(), clear),
+        cx,
+    )
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -106,13 +113,10 @@ pub(in crate::browser) fn render_nav_history_popover(
                     p.text_muted,
                 ))
                 .child(
-                    div()
+                    words(12.0, p.text_primary, label)
                         .flex_1()
                         .min_w_0()
-                        .truncate()
-                        .text_size(px(12.0))
-                        .text_color(p.text_primary)
-                        .child(label),
+                        .truncate(),
                 )
                 .on_click(cx.listener(move |t, _, _, cx| t.navigate_to_history_entry(id, cx)))
         })
@@ -133,7 +137,7 @@ pub(in crate::browser) fn render_nav_history_popover(
             .absolute()
             .top(px(44.0))
             .left(px(if menu.forward { 36.0 } else { 8.0 })),
-        card.into_any_element(),
+        card,
         |this| this.nav_history_menu.take().is_some(),
         cx,
     )

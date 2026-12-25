@@ -143,6 +143,7 @@ pub(super) fn render_working_item(
                     rewind_menu_open: false,
                     has_unloaded_newer: false,
                     hl,
+                    jump_anchor: pane_ref.jump_anchor_of(item.id.as_str()),
                     attached_images: &images_sent_with(
                         item,
                         ctx.turn_items,
@@ -304,7 +305,8 @@ pub(super) fn render_final_md(
                         jump_nonce: props.hl.jump_nonce,
                         scroll_handle: pane.scroll_handle.clone(),
                         jump_anchor: pane
-                            .pending_jump_anchor
+                            .turn_window
+                            .jump_anchor
                             .as_ref()
                             .map(|(id, c)| (id.as_str(), c.clone())),
                         annotation_marks: props.annotation_marks,
@@ -348,7 +350,8 @@ pub(super) fn render_working_md(
                     jump_nonce: hl.jump_nonce,
                     scroll_handle: pane.scroll_handle.clone(),
                     jump_anchor: pane
-                        .pending_jump_anchor
+                        .turn_window
+                        .jump_anchor
                         .as_ref()
                         .map(|(aid, c)| (aid.as_str(), c.clone())),
                     annotation_marks,

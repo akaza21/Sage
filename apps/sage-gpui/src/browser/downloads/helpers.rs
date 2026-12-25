@@ -2,13 +2,15 @@
 //! default folder admission) kept in `downloads` so `downloads_ops` and `downloads_actions` form a DAG.
 
 use std::path::{Path, PathBuf};
+use std::sync::Weak;
 use std::time::{Duration, Instant};
 
 use sage_browser::{
     DownloadDeadline, admit_download_folder_before, default_downloads_dir, is_unc_download_path,
 };
+use serde_json::json;
 
-use super::{bump_revision, lock_downloads};
+use super::{CdpPipeBus, DownloadsInner, bump_revision, lock_downloads};
 
 /// An unavailable configured folder falls back to the default Downloads folder, but a configured
 /// network/UNC folder fails closed instead of silently publishing elsewhere (`BP-8`).
@@ -54,4 +56,27 @@ pub(in crate::browser) fn update_copy_progress(id: u64, copied: u64, total: u64)
     }
     drop(g);
     bump_revision();
+}
+
+pub(in crate::browser) fn cancel_in_browser(host_bus: Option<Weak<CdpPipeBus>>, guid: &str) {
+    if let Some(bus) = host_bus.as_ref().and_then(Weak::upgrade) {
+        let _ = bus.send_command_async(None, "Browser.cancelDownload", json!({ "guid": guid }));
+    }
+}
+
+/// Marks a download failed while keeping its staged source file intact so the user can Retry (`P2-1`, `P3-3`).
+pub(in crate::browser) fn fail_download(
+    g: &mut DownloadsInner,
+    id: u64,
+    msg: impl Into<String>,
+    retryable: bool,
+) {
+    let msg = msg.into();
+    if let Some(meta) = g.meta.get_mut(&id) {
+        meta.clear_pending();
+        meta.retryable = retryable;
+        meta.error = Some(msg.clone());
+    }
+    g.push_toast_bounded(msg, true);
+    let _ = g.registry.settle(id, "error");
 }

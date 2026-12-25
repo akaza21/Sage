@@ -14,7 +14,7 @@ use crate::theme::SagePalette;
 use super::AgentRightPane;
 use super::artifact_model::{ArtifactMenuKind, extract_markdown_headings};
 use super::artifacts::ChatArtifact;
-use crate::ui::{MenuRow, toast};
+use crate::ui::{MenuRow, toast, words};
 
 pub(super) struct HeaderMenuCtx<'a> {
     pub menu: ArtifactMenuKind,
@@ -116,13 +116,10 @@ fn render_toc_menu(
         .id("rp-art-toc-menu")
         .overflow_y_scrollbar()
         .child(
-            div()
+            words(10.5, p.text_muted, "Outline")
                 .px(px(8.0))
                 .py(px(4.0))
-                .text_size(px(10.5))
-                .font_weight(FontWeight::SEMIBOLD)
-                .text_color(p.text_muted)
-                .child("Outline"),
+                .font_weight(FontWeight::SEMIBOLD),
         );
     if headings.is_empty() {
         card = card.child(
@@ -144,11 +141,7 @@ fn render_toc_menu(
                 .text_xs()
                 .text_color(p.text_primary)
                 .child(h.text.clone());
-            let badge = div()
-                .text_size(px(10.0))
-                .text_color(p.text_dim)
-                .flex_shrink_0()
-                .child(format!("L{ln}"));
+            let badge = words(10.0, p.text_dim, format!("L{ln}")).flex_shrink_0();
             card = card.child(
                 popover_menu_row_shell(("rp-art-toc-item", idx), p)
                     .h_auto()

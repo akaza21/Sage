@@ -4,7 +4,7 @@ use std::fs::{File, OpenOptions, TryLockError};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use gpui::{App, Entity};
+use gpui::{App, AppContext as _, Entity};
 use sage_core::profile_dir::profile_dir_from_env;
 use serde_json::{Map, Value, json};
 use uuid::Uuid;
@@ -40,9 +40,8 @@ pub(crate) fn remove_legacy_profile(state: &Entity<WorkbenchState>, cx: &App) {
     let profile_dir = state.read(cx).runtime.profile_dir().to_path_buf();
     let state = state.downgrade();
     cx.spawn(async move |cx| {
-        let executor = cx.background_executor();
-        let removed = executor
-            .spawn(async move { cleanup_legacy_sibling_browser_profile(&profile_dir) })
+        let removed = cx
+            .background_spawn(async move { cleanup_legacy_sibling_browser_profile(&profile_dir) })
             .await;
         if removed {
             let _ = state.update(cx, |state, cx| {
@@ -104,7 +103,7 @@ pub fn cleanup_legacy_sibling_browser_profile_checked(
     !legacy.exists()
 }
 
-const PROFILE_LOCK_FILENAME: &str = ".sage-browser-profile.lock";
+pub(super) const PROFILE_LOCK_FILENAME: &str = ".sage-browser-profile.lock";
 const MAX_STALE_SWEEP_ENTRIES: usize = 512;
 const STALE_PROFILE_AGE: Duration = Duration::from_secs(3600);
 const PROFILE_CLEANUP_ATTEMPTS: usize = 6;
@@ -174,29 +173,23 @@ pub(super) fn sweep_stale_profiles() {
     }
 }
 
-fn create_profile_dir(path: &Path) -> Result<(), String> {
+pub(super) fn create_private_dir(path: &Path) -> std::io::Result<()> {
+    let mut builder = std::fs::DirBuilder::new();
     #[cfg(unix)]
-    {
-        use std::os::unix::fs::DirBuilderExt as _;
-        std::fs::DirBuilder::new()
-            .recursive(true)
-            .mode(0o700)
-            .create(path)
-            .map_err(|e| format!("Failed to create browser profile: {e}"))
-    }
-    #[cfg(not(unix))]
-    {
-        std::fs::create_dir_all(path).map_err(|e| format!("Failed to create browser profile: {e}"))
-    }
+    std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
+    builder.recursive(true).create(path)
+}
+
+fn create_profile_dir(path: &Path) -> Result<(), String> {
+    create_private_dir(path).map_err(|e| format!("Failed to create browser profile: {e}"))
 }
 
 fn set_nested_bool(root: &mut Map<String, Value>, section: &str, key: &str, val: bool) {
-    if !root.get(section).is_some_and(Value::is_object) {
-        root.insert(section.to_owned(), Value::Object(Map::new()));
+    let section = root.entry(section).or_insert_with(|| json!({}));
+    if !section.is_object() {
+        *section = json!({});
     }
-    if let Some(Value::Object(obj)) = root.get_mut(section) {
-        obj.insert(key.to_owned(), json!(val));
-    }
+    section[key] = json!(val);
 }
 
 /// Seeds `Default/Preferences` with Chromium's password manager and form autofill disabled
@@ -209,11 +202,7 @@ pub(super) fn seed_hardened_profile_preferences(profile_dir: &Path) -> Result<()
     let prefs_path = default_dir.join("Preferences");
     let mut root = std::fs::read_to_string(&prefs_path)
         .ok()
-        .and_then(|raw| serde_json::from_str::<Value>(&raw).ok())
-        .and_then(|v| match v {
-            Value::Object(map) => Some(map),
-            _ => None,
-        })
+        .and_then(|raw| serde_json::from_str::<Map<String, Value>>(&raw).ok())
         .unwrap_or_default();
     root.insert("credentials_enable_service".to_owned(), json!(false));
     root.insert("credentials_enable_autosignin".to_owned(), json!(false));

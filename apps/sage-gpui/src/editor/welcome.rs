@@ -12,7 +12,7 @@ use super::menu_commands::EditorCommand;
 use crate::shell::CloneRepository;
 use crate::state::{WorkbenchState, prompt_open_project_folder};
 use crate::theme::SagePalette;
-use crate::ui::check_mark;
+use crate::ui::{check_mark, words};
 
 pub(super) fn render_welcome(
     state: &Entity<WorkbenchState>,
@@ -149,13 +149,14 @@ pub(super) fn render_welcome(
                         .child("Sage"),
                 )
                 .child(
-                    div()
-                        .mt(px(10.0))
-                        .mb(px(44.0))
-                        .text_size(px(18.0))
-                        .line_height(px(26.0))
-                        .text_color(palette.text_secondary)
-                        .child("Editing, side by side with your agents"),
+                    words(
+                        18.0,
+                        palette.text_secondary,
+                        "Editing, side by side with your agents",
+                    )
+                    .mt(px(10.0))
+                    .mb(px(44.0))
+                    .line_height(px(26.0)),
                 )
                 .child(columns)
                 .child(startup_box),
@@ -165,13 +166,10 @@ pub(super) fn render_welcome(
 
 fn column(title: &'static str, palette: SagePalette) -> Div {
     v_flex().flex_1().min_w(px(240.0)).items_start().child(
-        div()
+        words(19.5, palette.text_primary, title)
             .mb(px(10.0))
-            .text_size(px(19.5))
             .line_height(px(28.0))
-            .font_medium()
-            .text_color(palette.text_primary)
-            .child(title),
+            .font_medium(),
     )
 }
 

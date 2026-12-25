@@ -15,7 +15,9 @@ use crate::file_actions::{FileMenu, MenuTarget};
 use crate::runtime::ProjectWorktree;
 use crate::state::WorkbenchState;
 use crate::theme::{SagePalette, harness_mark};
-use crate::ui::{ContextMenuItem, Labeled as _, copy_and_toast, first_click, panel_icon_button};
+use crate::ui::{
+    ContextMenuItem, Labeled as _, copy_and_toast, first_click, panel_icon_button, words,
+};
 
 use super::rail::{EditorRail, EditorRailEvent};
 use super::rail_git::GitRailState;
@@ -107,13 +109,10 @@ impl GitRailState {
             .child(row_icon(icon, p))
             .child(div().min_w_0().truncate().child(name))
             .child(
-                div()
+                words(11.0, p.text_muted, detail)
                     .flex_1()
                     .min_w_0()
-                    .truncate()
-                    .text_size(px(11.0))
-                    .text_color(p.text_muted)
-                    .child(detail),
+                    .truncate(),
             )
             .child(reveal(more, &id, p))
             .children(agent.map(|(mark, _)| mark))

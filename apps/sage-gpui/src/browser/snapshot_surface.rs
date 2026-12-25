@@ -2,9 +2,14 @@
 //! with a subtle `2px` accent loading hairline while Chromium wakes, never forwarding blind
 //! pointer or keyboard input to CDP.
 
+use std::cell::Cell;
+use std::rc::Rc;
+use std::sync::Arc;
+
 use gpui::{
-    AnyElement, Context, ImageSource, InteractiveElement, IntoElement, ParentElement, Styled,
-    canvas, div, img, px,
+    AnyElement, App, AppContext as _, Bounds, Context, ImageSource, Img, InteractiveElement,
+    IntoElement, ParentElement, Pixels, RenderImage, Stateful, Styled, Window, canvas, div, img,
+    px,
 };
 use gpui_component::v_flex;
 use sage_core::sync::lock;
@@ -16,19 +21,32 @@ use super::omnibox_rules::origin_of_url;
 use super::snapshot_cache::{
     CachedSnapshotFrame, SnapshotKey, SnapshotRecord, decode_snapshot_record,
     evict_tab_ram_snapshot, lookup_shared_snapshot, shared_snapshot_cache,
-    snapshot_clear_generation,
+    snapshot_clear_generation, snapshots_dir,
 };
 use super::snapshot_disk::write_pinned_to_disk_checked;
 use super::{BrowserPane, DeviceViewport, EngineSurface, LiveFrame, notify_bounds_change};
 
-pub(super) fn render_frozen_evicted(p: SagePalette) -> AnyElement {
+pub(super) fn render_blank_page(id: &'static str, p: SagePalette) -> AnyElement {
     div()
-        .id("browser-frozen-evicted")
-        .debug_selector(|| "browser-frozen-evicted".into())
+        .id(id)
+        .debug_selector(move || id.into())
         .flex_1()
         .size_full()
         .bg(p.window)
         .into_any_element()
+}
+
+pub(super) fn frame_picture(
+    id: &'static str,
+    image: &Arc<RenderImage>,
+    size: (f32, f32),
+) -> Stateful<Img> {
+    img(ImageSource::Render(image.clone()))
+        .id(id)
+        .debug_selector(move || id.into())
+        .w(px(size.0))
+        .h(px(size.1))
+        .flex_shrink_0()
 }
 
 pub(super) fn drop_replaced_surface(
@@ -37,9 +55,7 @@ pub(super) fn drop_replaced_surface(
     cx: &mut gpui::App,
 ) {
     match old {
-        EngineSurface::Live(f)
-            if !last_live.is_some_and(|l| std::sync::Arc::ptr_eq(&l.image, &f.image)) =>
-        {
+        EngineSurface::Live(f) if !last_live.is_some_and(|l| Arc::ptr_eq(&l.image, &f.image)) => {
             crate::editor::image_tab::drop_render_image(f.image, cx);
         }
         EngineSurface::Snapshot(f) => crate::editor::image_tab::drop_render_image(f.image, cx),
@@ -53,10 +69,6 @@ pub(super) fn render_snapshot_surface(
     p: SagePalette,
     cx: &mut Context<BrowserPane>,
 ) -> AnyElement {
-    let bounds_cell = pane.frame_bounds.clone();
-    let measured_layout = pane.measured_layout.clone();
-    let pending_wake = pane.pending_wake_capture;
-    let entity = cx.entity();
     let draw_w = frame.draw_width.max(1.0);
     let draw_h = frame.draw_height.max(1.0);
     let frame_bg = if pane.viewport == DeviceViewport::Desktop {
@@ -81,30 +93,17 @@ pub(super) fn render_snapshot_surface(
                 .overflow_hidden()
                 .child(
                     canvas(
-                        move |bounds, window, cx| {
-                            bounds_cell.set(Some(bounds));
-                            notify_bounds_change(
-                                bounds,
-                                window,
-                                &measured_layout,
-                                &entity,
-                                pending_wake,
-                                cx,
-                            );
-                        },
+                        pane.measure_into(&pane.frame_bounds, true, cx),
                         |_, _, _, _| {},
                     )
                     .absolute()
                     .inset_0(),
                 )
-                .child(
-                    img(ImageSource::Render(frame.image.clone()))
-                        .id("browser-snapshot-img")
-                        .debug_selector(|| "browser-snapshot-img".into())
-                        .w(px(draw_w))
-                        .h(px(draw_h))
-                        .flex_shrink_0(),
-                )
+                .child(frame_picture(
+                    "browser-snapshot-img",
+                    &frame.image,
+                    (draw_w, draw_h),
+                ))
                 .child(
                     div()
                         .id("browser-snapshot-loading")
@@ -149,16 +148,9 @@ impl BrowserPane {
         if self.mode.is_artifact_sandbox() || !self.surface.is_painted() {
             return;
         }
-        let live = match &self.surface {
-            EngineSurface::Live(f) => Some(f),
-            _ => self.last_live_frame.as_ref(),
-        };
-        let Some(frame) = live else {
+        let Some(frame) = self.latest_frame().filter(|f| !f.is_error_page) else {
             return;
         };
-        if frame.is_error_page {
-            return;
-        }
         let (Some(jpeg), Some(origin)) = (frame.jpeg_bytes.clone(), origin_of_url(&frame.url))
         else {
             // F1: never evict BGRA when no restorable snapshot exists (oversized/sensitive/error).
@@ -193,13 +185,11 @@ impl BrowserPane {
             let inserted =
                 lock(&cache).put_for_freeze(SnapshotKey::PinnedApp(app_id.clone()), rec.clone());
             if inserted {
-                let disk_dir = profile_dir.join("browser-snapshots");
-                cx.background_executor()
-                    .spawn(async move {
-                        let _ =
-                            write_pinned_to_disk_checked(&disk_dir, &app_id, &rec, Some(write_gen));
-                    })
-                    .detach();
+                let disk_dir = snapshots_dir(&profile_dir);
+                cx.background_spawn(async move {
+                    let _ = write_pinned_to_disk_checked(&disk_dir, &app_id, &rec, Some(write_gen));
+                })
+                .detach();
             }
             inserted
         } else if let Some(tid) = self.browser_tab_id {
@@ -221,37 +211,13 @@ impl BrowserPane {
     }
 
     #[doc(hidden)]
-    pub fn test_install_live_frame(
-        &mut self,
-        url: &str,
-        jpeg: Option<Vec<u8>>,
-        is_error_page: bool,
-        cx: &mut Context<Self>,
-    ) {
-        let png_or_jpeg = jpeg.clone().unwrap_or_else(|| {
-            vec![
-                0xFF, 0xD8, 0xFF, 0xE0, 0x00, 0x10, 0x4A, 0x46, 0x49, 0x46, 0x00, 0x01, 0x01, 0x01,
-                0x00, 0x48, 0x00, 0x48, 0x00, 0x00, 0xFF, 0xDB, 0x00, 0x43, 0x00, 0x03, 0x02, 0x02,
-                0x02, 0x02, 0x02, 0x03, 0x02, 0x02, 0x02, 0x03, 0x03, 0x03, 0x03, 0x04, 0x06, 0x04,
-                0x04, 0x04, 0x04, 0x04, 0x08, 0x06, 0x06, 0x05, 0x06, 0x09, 0x08, 0x0A, 0x0A, 0x09,
-                0x08, 0x09, 0x09, 0x0A, 0x0C, 0x0F, 0x0C, 0x0A, 0x0B, 0x0E, 0x0B, 0x09, 0x09, 0x0D,
-                0x11, 0x0D, 0x0E, 0x0F, 0x10, 0x10, 0x11, 0x10, 0x0A, 0x0C, 0x12, 0x13, 0x12, 0x10,
-                0x13, 0x0F, 0x10, 0x10, 0x10, 0xFF, 0xC0, 0x00, 0x0B, 0x08, 0x00, 0x01, 0x00, 0x01,
-                0x01, 0x01, 0x11, 0x00, 0xFF, 0xC4, 0x00, 0x14, 0x00, 0x01, 0x00, 0x00, 0x00, 0x00,
-                0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x09, 0xFF, 0xC4,
-                0x00, 0x14, 0x10, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
-                0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xFF, 0xDA, 0x00, 0x08, 0x01, 0x01, 0x00, 0x00,
-                0x3F, 0x00, 0xD2, 0xCF, 0x20, 0xFF, 0xD9,
-            ]
-        });
-        let img = gpui::Image::from_bytes(gpui::ImageFormat::Jpeg, png_or_jpeg)
+    pub fn test_install_live_frame(&mut self, url: &str, jpeg: &[u8], cx: &mut Context<Self>) {
+        let image = gpui::Image::from_bytes(gpui::ImageFormat::Jpeg, jpeg.to_vec())
             .to_image_data(cx.svg_renderer())
-            .expect("tiny jpeg");
-        let jpeg_bytes =
-            jpeg.and_then(|b| super::snapshot_cache::retain_snapshot_jpeg(url, is_error_page, &b));
+            .expect("a readable test picture");
         let frame = LiveFrame {
-            image: img,
-            jpeg_bytes,
+            image,
+            jpeg_bytes: super::snapshot_cache::retain_snapshot_jpeg(url, false, jpeg),
             title: "Test".into(),
             url: url.into(),
             can_go_back: false,
@@ -261,7 +227,7 @@ impl BrowserPane {
             draw_width: 800.0,
             draw_height: 600.0,
             edge_bg: None,
-            is_error_page,
+            is_error_page: false,
             same_document: false,
             scroll_offset: None,
             nav_gen: 1,
@@ -317,8 +283,7 @@ impl BrowserPane {
         let svg = cx.svg_renderer();
         self.snapshot_decode_task = Some(cx.spawn(async move |this, cx| {
             let decoded = cx
-                .background_executor()
-                .spawn(async move {
+                .background_spawn(async move {
                     let rec = lookup_shared_snapshot(&profile_dir, &key, &expected, dark_mode)?;
                     decode_snapshot_record(&rec, &svg)
                 })
@@ -332,13 +297,35 @@ impl BrowserPane {
         }));
     }
 
-    pub fn preview_thumbnail(&self) -> Option<std::sync::Arc<gpui::RenderImage>> {
+    pub fn preview_thumbnail(&self) -> Option<Arc<gpui::RenderImage>> {
+        self.latest_frame().map(|f| Arc::clone(&f.image))
+    }
+
+    fn latest_frame(&self) -> Option<&LiveFrame> {
         match &self.surface {
-            EngineSurface::Live(f) => Some(std::sync::Arc::clone(&f.image)),
-            _ => self
-                .last_live_frame
-                .as_ref()
-                .map(|f| std::sync::Arc::clone(&f.image)),
+            EngineSurface::Live(f) => Some(f),
+            _ => self.last_live_frame.as_ref(),
+        }
+    }
+
+    fn sandbox_frame(&self) -> Option<&LiveFrame> {
+        self.latest_frame()
+            .filter(|_| self.mode.is_artifact_sandbox())
+    }
+
+    pub(super) fn measure_into(
+        &self,
+        measured: &Rc<Cell<Option<Bounds<Pixels>>>>,
+        resizes_page: bool,
+        cx: &Context<Self>,
+    ) -> impl FnOnce(Bounds<Pixels>, &mut Window, &mut App) + 'static {
+        let (measured, layout) = (measured.clone(), self.measured_layout.clone());
+        let (pending_wake, pane) = (self.pending_wake_capture, cx.entity());
+        move |bounds, window, cx| {
+            measured.set(Some(bounds));
+            if resizes_page {
+                notify_bounds_change(bounds, window, &layout, &pane, pending_wake, cx);
+            }
         }
     }
 
@@ -352,30 +339,18 @@ impl BrowserPane {
 
     /// Cheap zero-clone `(dark_mode, is_blank_frame)` metadata for the active sandbox frame.
     pub fn latest_frame_meta(&self) -> Option<(bool, bool)> {
-        if !self.mode.is_artifact_sandbox() {
-            return None;
-        }
-        let frame = match &self.surface {
-            EngineSurface::Live(f) => Some(f),
-            _ => self.last_live_frame.as_ref(),
-        }?;
+        let frame = self.sandbox_frame()?;
         frame.jpeg_bytes.as_ref()?;
         Some((frame.dark_mode, frame.is_blank_frame))
     }
 
     /// Returns the retained CDP JPEG bytes, CSS viewport dimensions, and rendered theme flag for
     /// sandboxed HTML artifact previews (`None` for regular browser tabs).
-    pub fn latest_frame_jpeg(&self) -> Option<(std::sync::Arc<[u8]>, u32, u32, bool)> {
-        if !self.mode.is_artifact_sandbox() {
-            return None;
-        }
-        let frame = match &self.surface {
-            EngineSurface::Live(f) => Some(f),
-            _ => self.last_live_frame.as_ref(),
-        }?;
+    pub fn latest_frame_jpeg(&self) -> Option<(Arc<[u8]>, u32, u32, bool)> {
+        let frame = self.sandbox_frame()?;
         let bytes = frame.jpeg_bytes.as_ref()?;
         Some((
-            std::sync::Arc::clone(bytes),
+            Arc::clone(bytes),
             frame.viewport_width,
             frame.viewport_height,
             frame.dark_mode,

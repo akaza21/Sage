@@ -2,7 +2,8 @@
 
 mod helpers;
 pub(super) use helpers::{
-    admit_or_default_download_folder, register_child_frame, update_copy_progress,
+    admit_or_default_download_folder, cancel_in_browser, fail_download, register_child_frame,
+    update_copy_progress,
 };
 
 use std::collections::{HashMap, HashSet, VecDeque};
@@ -94,6 +95,12 @@ impl DownloadMeta {
         self.retryable = false;
     }
 
+    pub(super) fn cancel(&mut self) -> PathBuf {
+        self.cancel_flag.store(true, Ordering::Release);
+        self.clear_pending();
+        self.staging_path.clone()
+    }
+
     pub(super) fn begin_publish(&mut self) {
         self.clear_pending();
         self.publishing = true;
@@ -150,6 +157,11 @@ impl DownloadsInner {
             .rev()
             .find_map(|(child, top)| (child == frame_id).then_some(top.as_str()))
             .unwrap_or(frame_id)
+    }
+
+    pub(super) fn file_name(&self, id: u64) -> String {
+        let entry = self.registry.entries.get(&id);
+        entry.map_or_else(|| "download".to_owned(), |entry| entry.file_name.clone())
     }
 
     pub(super) fn protected_staging_paths(&self) -> HashSet<PathBuf> {
@@ -427,21 +439,4 @@ pub fn browser_downloads_snapshot() -> Vec<DownloadRowSnapshot> {
         });
     }
     rows
-}
-
-/// Marks a download failed while keeping its staged source file intact so the user can Retry (`P2-1`, `P3-3`).
-pub(super) fn fail_download(
-    g: &mut DownloadsInner,
-    id: u64,
-    msg: impl Into<String>,
-    retryable: bool,
-) {
-    let msg = msg.into();
-    if let Some(meta) = g.meta.get_mut(&id) {
-        meta.clear_pending();
-        meta.retryable = retryable;
-        meta.error = Some(msg.clone());
-    }
-    g.push_toast_bounded(msg, true);
-    let _ = g.registry.settle(id, "error");
 }

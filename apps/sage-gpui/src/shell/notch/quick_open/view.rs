@@ -5,7 +5,7 @@ use gpui::{
 };
 use gpui_component::input::{Input, MoveDown, MoveUp};
 use gpui_component::scroll::Scrollbar;
-use gpui_component::{Icon, IconName, Sizable as _, h_flex, v_flex};
+use gpui_component::{IconName, Sizable as _, h_flex, v_flex};
 
 use gpui_kit_assets::IconName as AssetIcon;
 
@@ -16,7 +16,7 @@ use crate::loading::{SpinnerSize, render_spinner};
 use crate::shell::chat_search_text::highlighted_text;
 use crate::state::ActiveOverlay;
 use crate::theme::{SagePalette, harness_mark};
-use crate::ui::{first_click, key_caps};
+use crate::ui::{first_click, key_caps, tinted_icon, words};
 
 impl QuickOpen {
     fn title(&self) -> Option<&'static str> {
@@ -30,11 +30,11 @@ impl QuickOpen {
             .capture_action(cx.listener(|this, _: &MoveUp, _, cx| this.move_pick(false, cx)))
             .capture_action(cx.listener(|this, _: &MoveDown, _, cx| this.move_pick(true, cx)))
             .when(self.title().is_none(), |field| {
-                field.child(
-                    Icon::new(IconName::Search)
-                        .size(px(if threads { 15.0 } else { 14.0 }))
-                        .text_color(palette.text_secondary),
-                )
+                field.child(tinted_icon(
+                    IconName::Search,
+                    if threads { 15.0 } else { 14.0 },
+                    palette.text_secondary,
+                ))
             })
             .child(
                 Input::new(&self.input)
@@ -79,10 +79,8 @@ impl QuickOpen {
         cx: &Context<Self>,
     ) -> Option<AnyElement> {
         let glyph = |icon: AssetIcon| {
-            Icon::new(icon)
-                .size(px(14.0))
+            tinted_icon(icon, 14.0, palette.text_secondary)
                 .flex_shrink_0()
-                .text_color(palette.text_secondary)
                 .into_any_element()
         };
         entry.icon.as_ref().map(|icon| match icon {
@@ -106,14 +104,7 @@ impl QuickOpen {
         palette: &SagePalette,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
-        let small = |text: String| {
-            div()
-                .min_w_0()
-                .truncate()
-                .text_size(px(12.0))
-                .text_color(palette.text_muted)
-                .child(text)
-        };
+        let small = |text: String| words(12.0, palette.text_muted, text).min_w_0().truncate();
         let is_on = match &entry.icon {
             Some(EntryIcon::Layout(part)) => Some(part.is_on(self.state.read(cx))),
             _ => None,
@@ -136,13 +127,12 @@ impl QuickOpen {
                 palette,
             )))
             .child(small(entry.detail.clone()).flex_1())
-            .children(entry.group.clone().map(|group| {
-                div()
-                    .flex_shrink_0()
-                    .text_size(px(11.0))
-                    .text_color(palette.accent_text)
-                    .child(group)
-            }))
+            .children(
+                entry
+                    .group
+                    .clone()
+                    .map(|group| words(11.0, palette.accent_text, group).flex_shrink_0()),
+            )
             .children(mark.map(|mark| harness_mark(mark, 13.0, palette)))
             .child(key_caps(&entry.shortcut, *palette))
     }
