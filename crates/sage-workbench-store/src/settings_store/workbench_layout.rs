@@ -8,7 +8,8 @@ use sage_domain::chat::WorkbenchLayout;
 
 use super::SettingsStore;
 use super::backup::{backup_once, table_sql};
-use super::single_row::{Named, SingleRow};
+use super::single_row::SingleRow;
+use crate::named::Named;
 
 const ROW: SingleRow = SingleRow {
     table: "workbench_layout",

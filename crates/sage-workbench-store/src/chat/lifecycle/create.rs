@@ -1,4 +1,4 @@
-use rusqlite::params;
+use rusqlite::{Connection, params};
 use uuid::Uuid;
 
 use super::{require_one, validate_chat_identifier};
@@ -202,28 +202,7 @@ pub(crate) fn insert_chat_with_identity(
     chat_id: Option<&str>,
 ) -> AppResult<String> {
     crate::private_chat::admit_chat(transaction, project_id, parent)?;
-    let chat_count: i64 = transaction.one(
-        "SELECT chat_count FROM acp_project_usage WHERE project_id=?1",
-        [project_id],
-        |row| row.get(0),
-    )?;
-    if chat_count >= LIMITS.durable.chats_per_project as i64 {
-        return Err(AppError::ResourceLimit(format!(
-            "Project has reached its {}-Chat limit",
-            LIMITS.durable.chats_per_project
-        )));
-    }
-    let store_chat_count: i64 = transaction.one(
-        "SELECT chat_count FROM acp_store_usage WHERE singleton=1",
-        [],
-        |row| row.get(0),
-    )?;
-    if store_chat_count >= LIMITS.durable.chats_global as i64 {
-        return Err(AppError::ResourceLimit(format!(
-            "Sage has reached its {}-Chat limit",
-            LIMITS.durable.chats_global
-        )));
-    }
+    count_new_chat(transaction, project_id)?;
     let chat_id = if parent.is_some() {
         format!("{SIDE_CHAT_ID_PREFIX}{}", Uuid::new_v4())
     } else {
@@ -249,23 +228,32 @@ pub(crate) fn insert_chat_with_identity(
             "Project layout disappeared during Chat creation"
         },
     )?;
-    require_one(
-        transaction.run(
-            "UPDATE acp_project_usage
-             SET chat_count=chat_count+1,revision=revision+1
-             WHERE project_id=?1 AND chat_count=?2",
-            params![project_id, chat_count],
-        )?,
-        "Project Chat capacity changed during Chat creation",
-    )?;
-    require_one(
-        transaction.run(
-            "UPDATE acp_store_usage
-             SET chat_count=chat_count+1,revision=revision+1
-             WHERE singleton=1 AND chat_count=?1",
-            [store_chat_count],
-        )?,
-        "global Chat capacity changed during Chat creation",
-    )?;
     Ok(chat_id)
+}
+
+pub(crate) fn count_new_chat(connection: &Connection, project_id: &str) -> AppResult<()> {
+    let durable = &LIMITS.durable;
+    let project = connection.run(
+        "UPDATE acp_project_usage SET chat_count=chat_count+1,revision=revision+1
+         WHERE project_id=?1 AND chat_count<?2",
+        params![project_id, durable.chats_per_project as i64],
+    )?;
+    if project == 0 {
+        return Err(AppError::ResourceLimit(format!(
+            "Project has reached its {}-Chat limit",
+            durable.chats_per_project
+        )));
+    }
+    let store = connection.run(
+        "UPDATE acp_store_usage SET chat_count=chat_count+1,revision=revision+1
+         WHERE singleton=1 AND chat_count<?1",
+        [durable.chats_global as i64],
+    )?;
+    if store == 0 {
+        return Err(AppError::ResourceLimit(format!(
+            "Sage has reached its {}-Chat limit",
+            durable.chats_global
+        )));
+    }
+    Ok(())
 }

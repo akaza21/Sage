@@ -4,7 +4,8 @@ use sage_db::query::Query;
 use serde::{Deserialize, Serialize};
 
 use super::SettingsStore;
-use super::single_row::{Named, SingleRow};
+use super::single_row::SingleRow;
+use crate::named::Named;
 
 const ROW: SingleRow = SingleRow {
     table: "agent_panel_preferences",

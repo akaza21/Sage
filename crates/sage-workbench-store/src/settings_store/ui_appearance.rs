@@ -6,9 +6,10 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
 use super::SettingsStore;
-use super::single_row::{Named, SingleRow};
+use super::single_row::SingleRow;
 pub use super::theme_colors::ThemeColors;
 use super::theme_colors::{ACCENT_VERSION, migrate_default_accents, validate_colors};
+use crate::named::Named;
 
 const ROW: SingleRow = SingleRow {
     table: "ui_appearance",

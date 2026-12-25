@@ -10,6 +10,7 @@ mod data_cleanup_stale;
 mod delegation;
 mod editor_persistence;
 mod image_artifacts;
+mod named;
 mod native_session_import;
 mod notifications;
 mod private_chat;
@@ -58,25 +59,23 @@ pub use chat_rows::validate_chat_identifier;
 pub use data_cleanup::{CleanupOutcome, CleanupScope, DataCleanupStore};
 pub use data_cleanup_stale::{StaleChatStore, stale_scope};
 pub use delegation::lifecycle::{
-    CancelSubthreadOutcome, TransitionOutcome, TransitionRequest, cancel_descendants_in_store,
-    cancel_subthread_cascade, flush_last_progress_at, mark_descendants_orphaned,
-    transition_subthread_state,
+    CancelSubthreadOutcome, SubthreadTransition, cancel_descendants_in_store,
+    cancel_subthread_cascade, flush_last_progress_at, mark_descendants_orphaned, move_subthread,
 };
 pub use delegation::reconcile::{
     ReconcileReport, RedispatchChild, list_queued_redispatch, reconcile_delegation_on_startup,
     reconcile_missing_delegation_parent_bindings,
 };
-pub use delegation::requests::{lookup_delegation_request, record_delegation_request};
+pub use delegation::requests::DelegationRequest;
 pub use delegation::store::{
-    CreateSubthreadInput, CreateSubthreadOutcome, CreatedSubthread, chat_delegation_depth,
-    create_delegated_subthread,
+    CreateSubthreadInput, CreateSubthreadOutcome, chat_delegation_depth, create_delegated_subthread,
 };
 pub use delegation::store_queries::{
     active_delegation_counts, chat_turn_snapshot, get_delegated_subthread,
     is_delegated_child_or_parent, list_delegated_subthreads, list_non_settled_subthreads,
 };
 pub use delegation::store_read::{
-    ReadSubthreadQuery, decode_cursor, encode_cursor, read_delegated_subthread_paged,
+    ReadSubthreadQuery, encode_cursor, read_delegated_subthread_paged,
 };
 pub use delegation::wake_attach::{commit_attached_updates, peek_pending_attached_updates};
 pub use delegation::wakes::{

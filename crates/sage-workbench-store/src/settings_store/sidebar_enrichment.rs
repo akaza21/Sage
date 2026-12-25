@@ -11,7 +11,8 @@ use sage_project::MAX_PROJECTS;
 use serde::{Deserialize, Serialize};
 
 use super::SettingsStore;
-use super::single_row::{Named, SingleRow};
+use super::single_row::SingleRow;
+use crate::named::Named;
 
 const SHOWN: SingleRow = SingleRow {
     table: "sidebar_enrichment",
