@@ -180,7 +180,7 @@ impl WorkbenchState {
         }
         self.queue_visible_chat_loads();
         self.refresh_visible_delegated_subthreads();
-        if !had_selected_harness || self.active_chat_id != prev_chat_id {
+        if !had_selected_harness || next_chat_id.is_none() || next_chat_id != prev_chat_id {
             self.sync_active_selection_fields();
         }
         self.refresh_new_thread_defaults();

@@ -344,6 +344,36 @@ fn a_new_chat_goes_into_the_open_folder_until_it_is_detached(cx: &mut TestAppCon
 }
 
 #[gpui::test]
+fn a_folder_without_chats_does_not_take_over_the_access_of_another_chat(cx: &mut TestAppContext) {
+    let profile = temp_dir("folder-access");
+    let (first, second) = (temp_dir("folder-access-a"), temp_dir("folder-access-b"));
+    let runtime = BackendRuntime::open_in(profile.clone()).unwrap();
+    let project = runtime.create_project(&first).unwrap().project.unwrap().id;
+    let chat = runtime.create_chat(&project).unwrap();
+    let state = cx.new(|_| WorkbenchState::new(runtime.clone()));
+    state.update(cx, |s, cx| {
+        let full = Some(SessionAccessMode::FullAccess);
+        s.select_access_mode_for_chat(&chat, full, cx);
+        assert_eq!(s.selected_access_mode, full);
+
+        runtime.create_project(&second).unwrap();
+        s.active_chat_id = None;
+        s.reload_bootstrap();
+        let key = s.active_chat_key();
+        assert_eq!(s.selection_for_chat(&key).access_mode, None);
+
+        let read_only = Some(SessionAccessMode::ReadOnly);
+        s.select_access_mode_for_chat(&key, read_only, cx);
+        s.create_new_chat(cx);
+        let made = s.active_chat_id.clone().unwrap();
+        assert_eq!(s.selection_for_chat(&made).access_mode, read_only);
+    });
+    for folder in [profile, first, second] {
+        let _ = fs::remove_dir_all(folder);
+    }
+}
+
+#[gpui::test]
 fn navigation_history_settings_rail_click_and_access_switch_contracts(cx: &mut TestAppContext) {
     let profile = temp_dir("nav-access");
     let repo_a = temp_dir("nav-repo-a");
