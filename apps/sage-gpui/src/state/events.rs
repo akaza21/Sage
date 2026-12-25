@@ -76,6 +76,9 @@ impl WorkbenchState {
             self.show_active_folder_tabs();
             self.park_folders_with_unsaved_text();
             self.activate_repo_state();
+            if prev_project.is_some() {
+                self.drop_wider_unsent_access();
+            }
         }
         self.rail_revision = self.rail_revision.wrapping_add(1);
         self.projection_revision = self.projection_revision.wrapping_add(1);
