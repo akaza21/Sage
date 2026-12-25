@@ -42,16 +42,11 @@ pub(super) fn render_header(
     let slot_tag = slot.tag();
     let s = state.read(cx);
     let is_focused = is_split && chat_id.is_some() && s.active_chat_id.as_deref() == chat_id;
-    let side_name = s.name_in_thread(chat_id);
     let row = chat_id.and_then(|chat_id| s.thread_of_chat(chat_id));
     let is_side_chat = row.is_some_and(|row| Some(row.thread.thread_id.as_str()) != chat_id);
-    let title = side_name.unwrap_or_else(|| {
-        if s.split_chats.is_some() {
-            s.thread_title(chat_id)
-        } else {
-            "Main chat".to_owned()
-        }
-    });
+    let title = s.shown_chat_title(chat_id.unwrap_or_default());
+    let named_in_title_bar =
+        s.split_chats.is_none() && !is_side_chat && props.subagent_stack.is_empty();
     let status = chat_id
         .filter(|_| is_split)
         .and_then(|chat_id| s.chat_status(chat_id));
@@ -91,6 +86,7 @@ pub(super) fn render_header(
             palette.hairline
         })
         .child(match status {
+            _ if named_in_title_bar => div().into_any_element(),
             _ if !props.subagent_stack.is_empty() => {
                 let parents = props.subagent_stack.len() - 1;
                 ghost_icon_button(
@@ -117,7 +113,11 @@ pub(super) fn render_header(
             .text_color(palette.text_muted)
             .into_any_element(),
         })
-        .child(breadcrumb)
+        .child(if named_in_title_bar {
+            div().flex_1().into_any_element()
+        } else {
+            breadcrumb
+        })
         .children(computer.map(|computer| {
             div()
                 .flex_shrink_0()

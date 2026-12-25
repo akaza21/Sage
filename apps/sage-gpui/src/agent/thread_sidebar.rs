@@ -1,4 +1,4 @@
-//! The open thread's place in Agent: its heading, its main chat, and its side threads.
+//! The open thread's place in Agent: its heading, which opens its own chat, and its side threads.
 
 use gpui::{
     AnyElement, Context, Entity, FocusHandle, FontWeight, InteractiveElement as _, IntoElement,
@@ -41,12 +41,10 @@ pub(super) struct ThreadSidebar {
 #[derive(PartialEq)]
 struct Shown {
     look: (UiTheme, DarkThemePreset),
-    title: SharedString,
     status: Option<Status>,
     computer: SharedString,
     mark: Option<HarnessMark>,
     main_chat: ChatRow,
-    thread: Option<ListedThread>,
     side_chats: Vec<ChatRow>,
     active_chat_id: Option<String>,
     workspace_error: Option<String>,
@@ -110,16 +108,17 @@ impl Shown {
         let main_chat_id = row.map(|row| row.thread.thread_id.as_str()).or(active);
         Self {
             look: (state.theme, state.dark_preset),
-            title: state.thread_title(active).into(),
             status: row.and_then(|row| state.listed_thread_status(row)),
             computer: state.local_device_name().to_owned().into(),
             mark: row.and_then(|row| thread_mark(state, &row.thread)),
-            main_chat: chat(
-                main_chat_id,
-                "Main chat".into(),
-                row.is_some_and(|row| row.main_chat.unread),
-            ),
-            thread: row.map(|row| row.thread.clone()),
+            main_chat: ChatRow {
+                thread: row.map(|row| row.thread.clone()),
+                ..chat(
+                    main_chat_id,
+                    state.thread_title(active).into(),
+                    row.is_some_and(|row| row.main_chat.unread),
+                )
+            },
             side_chats: row
                 .iter()
                 .flat_map(|row| row.side_chats.iter().map(|side| (&row.thread, side)))
@@ -177,37 +176,54 @@ impl ThreadSidebar {
         }
     }
 
-    fn render_chat(
+    fn chat_row(
         &self,
         chat: &ChatRow,
-        icon: AssetIcon,
+        selector: String,
+        palette: &SagePalette,
+        cx: &Context<Self>,
+    ) -> Stateful<gpui::Div> {
+        let selected = self.shown.active_chat_id == chat.chat_id;
+        let (project_id, chat_id) = (chat.project_id.clone(), chat.chat_id.clone());
+        let group = SharedString::from(format!("row-{selector}"));
+        focusable_row(SharedString::from(selector.clone()), palette)
+            .debug_selector(move || selector)
+            .group(group)
+            .px(px(10.0))
+            .rounded(px(8.0))
+            .when(selected, |row| row.bg(palette.row_selected))
+            .map(|row| self.describe_row(row, chat))
+            .aria_selected(selected)
+            .on_click(cx.listener(move |this, _, _, cx| {
+                if let (Some(project_id), Some(chat_id)) = (&project_id, &chat_id) {
+                    this.state.update(cx, |state, cx| {
+                        state.truncate_subagent_stack(0, cx);
+                        state.select_chat_in_project(project_id, chat_id.clone(), cx);
+                    });
+                }
+            }))
+            .when_some(chat.thread.as_ref(), |row, thread| {
+                Self::open_menu_on_right_click(row, thread.thread_id.clone(), cx)
+            })
+    }
+
+    fn render_side_chat(
+        &self,
+        chat: &ChatRow,
         palette: &SagePalette,
         cx: &Context<Self>,
     ) -> AnyElement {
-        let selected = self.shown.active_chat_id == chat.chat_id;
-        let selector = format!(
-            "thread-chat-{}",
-            chat.chat_id.as_deref().unwrap_or_default()
-        );
-        let ChatRow {
-            project_id,
-            chat_id,
-            title,
-            unread,
-            thread,
-        } = chat.clone();
-        let group = SharedString::from(format!("row-{selector}"));
-        let more = thread.as_ref().map(|thread| {
+        let chat_id = chat.chat_id.as_deref().unwrap_or_default();
+        let selector = format!("thread-chat-{chat_id}");
+        let more = chat.thread.as_ref().map(|thread| {
             let id = format!("thread-more-{}", thread.thread_id).into();
-            self.render_more_button(id, &thread.thread_id, group.clone(), palette, cx)
+            let group = format!("row-{selector}").into();
+            self.render_more_button(id, &thread.thread_id, group, palette, cx)
         });
-        let dot = unread_dot(chat_id.as_deref().unwrap_or_default(), unread, palette);
-        focusable_row(SharedString::from(selector.clone()), palette)
-            .debug_selector(move || selector)
+        let selected = self.shown.active_chat_id == chat.chat_id;
+        self.chat_row(chat, selector, palette, cx)
             .h(px(36.0))
-            .px(px(10.0))
             .gap(px(10.0))
-            .rounded(px(8.0))
             .text_size(px(13.0))
             .font_weight(FontWeight::MEDIUM)
             .text_color(if selected {
@@ -215,25 +231,15 @@ impl ThreadSidebar {
             } else {
                 palette.text_secondary
             })
-            .when(selected, |row| row.bg(palette.row_selected))
-            .map(|row| self.describe_row(row, chat))
-            .aria_selected(selected)
-            .on_click(cx.listener(move |this, _, _, cx| {
-                if let (Some(project_id), Some(chat_id)) = (&project_id, &chat_id) {
-                    this.state.update(cx, |state, cx| {
-                        state.select_chat_in_project(project_id, chat_id.clone(), cx);
-                    });
-                }
-            }))
-            .child(Icon::new(icon).size(px(15.0)).flex_shrink_0())
-            .child(div().min_w_0().truncate().child(title))
-            .children(dot)
-            .when_some(thread.zip(more), |row, (thread, more)| {
-                Self::open_menu_on_right_click(row, thread.thread_id, cx)
-                    .group(group)
-                    .child(div().flex_1())
-                    .child(more)
-            })
+            .child(
+                Icon::new(AssetIcon::CornerDownRight)
+                    .size(px(15.0))
+                    .flex_shrink_0(),
+            )
+            .child(div().min_w_0().truncate().child(chat.title.clone()))
+            .children(unread_dot(chat_id, chat.unread, palette))
+            .child(div().flex_1())
+            .children(more)
             .into_any_element()
     }
 
@@ -261,6 +267,7 @@ impl ThreadSidebar {
                 .child("New side thread");
             return self
                 .shown
+                .main_chat
                 .thread
                 .is_some()
                 .then(|| row.into_any_element())
@@ -310,7 +317,7 @@ impl ThreadSidebar {
         );
         let rows = self.shown.side_chats.iter().filter(|_| !folded);
         std::iter::once(caption.into_any_element())
-            .chain(rows.map(|chat| self.render_chat(chat, AssetIcon::CornerDownRight, palette, cx)))
+            .chain(rows.map(|chat| self.render_side_chat(chat, palette, cx)))
             .collect()
     }
 }
@@ -385,20 +392,12 @@ impl Render for ThreadSidebar {
         let loading =
             loading.then(|| load_box(render_delayed_loading_box(id, 3, phase, palette, reload())));
         let menu = self.render_menu(&palette, window, cx);
-        let chat = self.render_chat(
-            &self.shown.main_chat,
-            AssetIcon::MessageSquare,
-            &palette,
-            cx,
-        );
         let content = v_flex()
             .id("thread-sidebar")
             .size_full()
             .pl(px(8.0))
             .overflow_y_scroll()
             .child(self.render_heading(&palette, cx))
-            .child(div().h(px(12.0)).flex_shrink_0())
-            .child(chat)
             .children(self.render_side_threads(&palette, cx))
             .children(loading)
             .children(workspace_error)

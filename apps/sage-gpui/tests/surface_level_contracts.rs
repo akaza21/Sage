@@ -811,7 +811,6 @@ fn agent_lists_only_the_chats_of_the_open_thread(cx: &mut TestAppContext) {
     bench.chat_changed(&project_id, "not-listed");
     let shown = |bench: &mut Bench<'_>| {
         let rows = [
-            "thread-chat-t-1",
             "thread-chat-t-2",
             "thread-chat-t-3",
             "thread-chat-t-4",
@@ -827,9 +826,14 @@ fn agent_lists_only_the_chats_of_the_open_thread(cx: &mut TestAppContext) {
     };
 
     open(&mut bench, "t-4");
-    assert_eq!(shown(&mut bench), [true, true, true, false, false]);
+    assert_eq!(shown(&mut bench), [true, true, false, false]);
+    bench.click("thread-heading");
+    assert_eq!(
+        bench.read(|s| s.active_chat_id.clone()).as_deref(),
+        Some("t-1")
+    );
     open(&mut bench, "t-5");
-    assert_eq!(shown(&mut bench), [false, false, false, false, true]);
+    assert_eq!(shown(&mut bench), [false; 4]);
 }
 
 #[gpui::test]
