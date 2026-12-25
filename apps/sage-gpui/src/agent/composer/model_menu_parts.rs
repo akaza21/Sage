@@ -171,9 +171,10 @@ pub(super) fn render_model_empty_state(
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum RowMark {
+    NoSlot,
     None,
     Dot,
-    Check,
+    Model,
 }
 
 impl RowMark {
@@ -189,36 +190,44 @@ pub(super) fn model_menu_row(
     color: Hsla,
     palette: &SagePalette,
 ) -> Stateful<Div> {
-    let (selector, check_selector) = (id.clone(), format!("{id}-check"));
-    let accent = palette.accent;
+    let selector = id.clone();
+    let slot = h_flex().w(px(14.0)).justify_center().flex_shrink_0();
+    let slot = match mark {
+        RowMark::NoSlot => None,
+        RowMark::None => Some(slot),
+        RowMark::Dot => Some(slot.child(div().size(px(5.0)).rounded_full().bg(palette.accent))),
+        RowMark::Model => {
+            let icon = Icon::new(AssetIcon::Sparkles).size(px(14.0));
+            Some(slot.child(icon.text_color(palette.text_muted)))
+        }
+    };
     popover_menu_row_shell(SharedString::from(id), palette)
         .debug_selector(move || selector.clone())
         .rounded(px(8.0))
-        .child(
-            h_flex()
-                .w(px(14.0))
-                .justify_center()
-                .flex_shrink_0()
-                .when(mark == RowMark::Dot, |slot| {
-                    slot.child(div().size(px(5.0)).rounded_full().bg(accent))
-                })
-                .when(mark == RowMark::Check, |slot| {
-                    let check = Icon::new(IconName::Check).size(px(13.0));
-                    slot.debug_selector(move || check_selector.clone())
-                        .child(check.text_color(palette.text_primary))
-                }),
-        )
+        .children(slot)
         .child(
             div()
                 .flex_1()
                 .min_w_0()
                 .truncate()
                 .text_size(px(12.5))
-                .when(mark == RowMark::Check, |label| {
-                    label.font_weight(FontWeight::MEDIUM)
-                })
                 .text_color(color)
                 .child(label.into()),
+        )
+}
+
+pub(super) fn chosen_row(
+    row: Stateful<Div>,
+    check_selector: String,
+    palette: &SagePalette,
+) -> Stateful<Div> {
+    let check = Icon::new(IconName::Check).size(px(13.0));
+    row.bg(palette.row_selected)
+        .font_weight(FontWeight::MEDIUM)
+        .child(
+            div()
+                .debug_selector(move || check_selector.clone())
+                .child(check.text_color(palette.text_muted)),
         )
 }
 

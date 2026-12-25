@@ -1,8 +1,9 @@
 use rusqlite::{OptionalExtension, params};
 
 use crate::store::{
-    RecoverRuntimeCommand, RecoveryCandidate, StoreError, load_recovery_candidates,
-    next_projection_revision, recordable_terminal_reason, terminalize_recovery_epoch,
+    RecoverRuntimeCommand, RecoveryCandidate, StoreError, facts::ensure_one,
+    load_recovery_candidates, next_projection_revision, recordable_terminal_reason,
+    terminalize_recovery_epoch,
 };
 use sage_acp_core::sage_closed;
 use sage_acp_protocol::{
@@ -255,9 +256,7 @@ fn recover_candidate(
         )?,
         "chat",
     )?;
-    transaction
-        .commit()
-        .map_err(|_| StoreError::CommitUnknown)?;
+    crate::store::facts::commit(transaction)?;
     Ok(RecoveryReport {
         recovered_sessions: 1,
         terminal_turn,
@@ -277,14 +276,6 @@ fn resumes_conversation(
         [candidate.session_id.as_str()],
         |row| row.get(0),
     )?)
-}
-
-fn ensure_one(changed: usize, resource: &'static str) -> Result<(), StoreError> {
-    if changed == 1 {
-        Ok(())
-    } else {
-        Err(StoreError::Corrupt(resource))
-    }
 }
 
 #[cfg(test)]

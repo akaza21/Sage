@@ -14,8 +14,8 @@ use sage_core::limits::LIMITS;
 use super::{
     EntityMutation, MutationDisposition, StoreError,
     facts::{
-        append_fact_payload, entity_revision_from_i64, hex_digest, next_projection_revision,
-        publish_projection,
+        append_fact_payload, commit, entity_revision_from_i64, hex_digest,
+        next_projection_revision, publish_projection,
     },
     state::activity_lifecycle_text,
 };
@@ -52,9 +52,7 @@ pub fn apply_activity_ingress(
 ) -> Result<ActivityIngressMutation, StoreError> {
     let transaction = connection.transaction()?;
     let result = apply_activity_ingress_in(&transaction, command)?;
-    transaction
-        .commit()
-        .map_err(|_| StoreError::CommitUnknown)?;
+    commit(transaction)?;
     Ok(result)
 }
 

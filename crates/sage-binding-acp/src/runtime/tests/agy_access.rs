@@ -253,25 +253,37 @@ fn plan_mode_shows_the_agents_own_plan_file_and_still_stops_every_other_write() 
     };
     let text = |path: std::path::PathBuf| path.to_string_lossy().into_owned();
 
-    let mut fix = agy_runtime("own-plan", false, false);
-    init_and_open(&mut fix, false);
-    let prompt_id = begin_turn_in_mode(&mut fix, Plan);
-    let folder = brain(&fix, SESSION);
-    let plan = folder.join("implementation_plan.md");
-    std::fs::remove_dir(&folder).unwrap();
-    write(&mut fix, "in_progress", at(&text(plan.clone())));
-    brain(&fix, SESSION);
-    std::fs::write(&plan, "# Fix both tests\n").unwrap();
-    assert!(!stopped(write(&mut fix, "completed", json!({}))));
-    let ended = ingest(
-        &mut fix.runtime,
-        json!({"jsonrpc": "2.0", "id": prompt_id, "result": {"stopReason": "end_turn"}}),
-    );
-    assert!(ended.events().iter().any(|event| matches!(
-        event,
-        AdapterEvent::Item { payload: NormalizedPayload::Plan { summary }, .. }
-            if summary.as_str().trim() == "# Fix both tests"
-    )));
+    let plan_shown = |name: &str, later: &str| {
+        let mut fix = agy_runtime(name, false, false);
+        init_and_open(&mut fix, false);
+        let prompt_id = begin_turn_in_mode(&mut fix, Plan);
+        let folder = brain(&fix, SESSION);
+        std::fs::remove_dir(&folder).unwrap();
+        write(&mut fix, "in_progress", at(&text(folder.join(name))));
+        brain(&fix, SESSION);
+        for file in [name, later] {
+            std::fs::write(folder.join(file), format!("# {file}\n")).unwrap();
+            let written = write(&mut fix, "completed", at(&text(folder.join(file))));
+            assert!(!stopped(written), "{file}");
+        }
+        let ended = ingest(
+            &mut fix.runtime,
+            json!({"jsonrpc": "2.0", "id": prompt_id, "result": {"stopReason": "end_turn"}}),
+        );
+        let shown = ended.events().iter().find_map(|event| match event {
+            AdapterEvent::Item {
+                payload: NormalizedPayload::Plan { summary },
+                ..
+            } => Some(summary.as_str().trim().to_owned()),
+            _ => None,
+        });
+        (fix, folder, shown)
+    };
+    let named = plan_shown("swan_stork_plan.md", "walkthrough.md").2;
+    assert_eq!(named.as_deref(), Some("# swan_stork_plan.md"));
+    assert_eq!(plan_shown("task.md", "walkthrough.md").2, None);
+    let (mut fix, folder, shown) = plan_shown("implementation_plan.md", "notes.md");
+    assert_eq!(shown.as_deref(), Some("# implementation_plan.md"));
 
     begin_turn_in_mode(&mut fix, AcceptEdits);
     for (path, files) in [

@@ -1,7 +1,6 @@
 use crate::{AdapterBatchJournal, DriverClock, HostError, SteerCompletionSink};
-use sage_acp_core::{HarnessAdapter, ResourceMapper};
 
-use super::{PreparedProcessWrite, ProcessTreeControl, StdinTransport};
+use super::{HarnessProcess, PreparedProcessWrite};
 
 pub(super) struct PendingSteer {
     request_id: u64,
@@ -9,14 +8,7 @@ pub(super) struct PendingSteer {
     deadline: std::time::Instant,
 }
 
-impl<A, J, R, T, C> PreparedProcessWrite<A, J, R, T, C>
-where
-    A: HarnessAdapter,
-    J: AdapterBatchJournal,
-    R: ResourceMapper,
-    T: StdinTransport,
-    C: ProcessTreeControl,
-{
+impl<H: HarnessProcess, J: AdapterBatchJournal> PreparedProcessWrite<H, J> {
     pub(crate) fn begin_steer(
         &mut self,
         request_id: u64,

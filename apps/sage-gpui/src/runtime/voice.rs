@@ -20,10 +20,10 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
 use sage_voice::{
-    MicrophonePermissionStatus, VOICE_WORKER_ARG, VoiceDownloadProgress, VoiceInputDevice,
-    VoicePaths, WorkerCommand, current_ort_runtime_spec, delete_all_artifacts,
-    download_all_artifacts, list_input_devices, preflight_microphone_permission,
-    query_microphone_permission, request_microphone_permission, write_frame,
+    VOICE_WORKER_ARG, VoiceDownloadProgress, VoiceInputDevice, VoicePaths, WorkerCommand,
+    current_ort_runtime_spec, delete_all_artifacts, download_all_artifacts, list_input_devices,
+    preflight_microphone_permission, query_microphone_permission, request_microphone_permission,
+    write_frame,
 };
 use tokio::sync::broadcast;
 
@@ -325,10 +325,6 @@ impl super::BackendRuntime {
 
     pub fn voice_input_devices(&self) -> Vec<VoiceInputDevice> {
         list_input_devices().unwrap_or_default()
-    }
-
-    pub fn microphone_permission_status(&self) -> MicrophonePermissionStatus {
-        query_microphone_permission()
     }
 
     pub fn start_voice_download(&self) -> Result<(), String> {

@@ -14,7 +14,6 @@ mod native_session_import;
 mod notifications;
 mod private_chat;
 mod project_registry;
-mod session_events;
 mod settings_store;
 mod side_chat_storage;
 mod workbench;
@@ -110,9 +109,6 @@ pub use private_chat::{
 pub use project_registry::create::{ProjectCreateStore, project_name};
 pub use project_registry::{ProjectRegistryStore, active_project_id, folder_name, root_records};
 pub use sage_images::encode_bgra_snapshot_jpeg;
-pub use session_events::SessionEventStore;
-#[cfg(any(test, feature = "test-support"))]
-pub use session_events::store::legacy_welcome_fixture::seed_legacy_welcome;
 pub use settings_store::SettingsStore;
 pub use settings_store::access::SessionAccessModes;
 pub use settings_store::agent_panel_preferences::{AgentPanelPreferences, SubagentOpenTarget};

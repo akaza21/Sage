@@ -37,9 +37,9 @@ fn restart_recovery_commits_delivery_unknown_and_converges_to_cold_zero_runtime(
          CREATE TABLE server_requests(id TEXT PRIMARY KEY,session_id TEXT,runtime_epoch INTEGER,state TEXT,revision INTEGER,updated_at INTEGER,resolved_at INTEGER);
          CREATE TABLE acp_turn_terminal_reasons(project_id TEXT,chat_id TEXT,session_id TEXT,turn_id TEXT,runtime_epoch INTEGER,kind TEXT,message TEXT,remediation TEXT,resets_at_ms INTEGER,created_at INTEGER,PRIMARY KEY(session_id,runtime_epoch,turn_id));
          CREATE TABLE session_facts(project_id TEXT, chat_id TEXT, session_id TEXT, sequence INTEGER, turn_id TEXT, kind TEXT, payload_json TEXT, payload_bytes INTEGER, payload_digest TEXT, projection_revision INTEGER, created_at INTEGER, PRIMARY KEY(session_id,sequence));
-         CREATE TABLE acp_session_usage(session_id TEXT PRIMARY KEY, fact_count INTEGER, fact_bytes INTEGER, payload_bytes INTEGER, revision INTEGER);
-         CREATE TABLE acp_project_usage(project_id TEXT PRIMARY KEY, fact_count INTEGER, payload_bytes INTEGER, revision INTEGER);
-         CREATE TABLE acp_store_usage(singleton INTEGER PRIMARY KEY, fact_count INTEGER, fact_bytes INTEGER, shared_payload_bytes INTEGER, revision INTEGER);
+         CREATE TABLE acp_session_usage(session_id TEXT PRIMARY KEY, project_id TEXT DEFAULT 'project-one', turn_count INTEGER DEFAULT 0, item_count INTEGER DEFAULT 0, item_bytes INTEGER DEFAULT 0, fact_count INTEGER DEFAULT 0, fact_bytes INTEGER DEFAULT 0, payload_bytes INTEGER DEFAULT 0, revision INTEGER DEFAULT 0);
+         CREATE TABLE acp_project_usage(project_id TEXT PRIMARY KEY, turn_count INTEGER DEFAULT 0, item_count INTEGER DEFAULT 0, fact_count INTEGER DEFAULT 0, payload_bytes INTEGER DEFAULT 0, revision INTEGER DEFAULT 0);
+         CREATE TABLE acp_store_usage(singleton INTEGER PRIMARY KEY, turn_count INTEGER DEFAULT 0, item_count INTEGER DEFAULT 0, item_bytes INTEGER DEFAULT 0, fact_count INTEGER DEFAULT 0, fact_bytes INTEGER DEFAULT 0, shared_payload_bytes INTEGER DEFAULT 0, revision INTEGER DEFAULT 0);
          INSERT INTO chats VALUES('chat-one','project-one',0,0);
          INSERT INTO agent_sessions VALUES('session-one','project-one','chat-one','active','hot',0,0,0,NULL,NULL,'{}');
          INSERT INTO chat_session_heads VALUES('session-one');
@@ -48,9 +48,9 @@ fn restart_recovery_commits_delivery_unknown_and_converges_to_cold_zero_runtime(
          INSERT INTO items VALUES('item-one','session-one',1,'permissionRequest','streaming','waitingForApproval',0,0,NULL,'turn-one',0,'{}');
          INSERT INTO session_activities VALUES('activity-one','session-one',1,'active',0,0,NULL);
          INSERT INTO server_requests VALUES('request-one','session-one',1,'received',0,0,NULL);
-         INSERT INTO acp_session_usage VALUES('session-one',0,0,0,0);
-         INSERT INTO acp_project_usage VALUES('project-one',0,0,0);
-         INSERT INTO acp_store_usage VALUES(1,0,0,0,0);",
+         INSERT INTO acp_session_usage(session_id) VALUES('session-one');
+         INSERT INTO acp_project_usage(project_id) VALUES('project-one');
+         INSERT INTO acp_store_usage(singleton) VALUES(1);",
     ).unwrap();
     connection
         .execute_batch(include_str!(
@@ -187,17 +187,17 @@ fn recovery_connection() -> Connection {
          CREATE TABLE server_requests(id TEXT PRIMARY KEY,session_id TEXT,runtime_epoch INTEGER,state TEXT,revision INTEGER,updated_at INTEGER,resolved_at INTEGER);
          CREATE TABLE acp_turn_terminal_reasons(project_id TEXT,chat_id TEXT,session_id TEXT,turn_id TEXT,runtime_epoch INTEGER,kind TEXT,message TEXT,remediation TEXT,resets_at_ms INTEGER,created_at INTEGER,PRIMARY KEY(session_id,runtime_epoch,turn_id));
          CREATE TABLE session_facts(project_id TEXT, chat_id TEXT, session_id TEXT, sequence INTEGER, turn_id TEXT, kind TEXT, payload_json TEXT, payload_bytes INTEGER, payload_digest TEXT, projection_revision INTEGER, created_at INTEGER, PRIMARY KEY(session_id,sequence));
-         CREATE TABLE acp_session_usage(session_id TEXT PRIMARY KEY, fact_count INTEGER, fact_bytes INTEGER, payload_bytes INTEGER, revision INTEGER);
-         CREATE TABLE acp_project_usage(project_id TEXT PRIMARY KEY, fact_count INTEGER, payload_bytes INTEGER, revision INTEGER);
-         CREATE TABLE acp_store_usage(singleton INTEGER PRIMARY KEY, fact_count INTEGER, fact_bytes INTEGER, shared_payload_bytes INTEGER, revision INTEGER);
+         CREATE TABLE acp_session_usage(session_id TEXT PRIMARY KEY, project_id TEXT DEFAULT 'project-one', turn_count INTEGER DEFAULT 0, item_count INTEGER DEFAULT 0, item_bytes INTEGER DEFAULT 0, fact_count INTEGER DEFAULT 0, fact_bytes INTEGER DEFAULT 0, payload_bytes INTEGER DEFAULT 0, revision INTEGER DEFAULT 0);
+         CREATE TABLE acp_project_usage(project_id TEXT PRIMARY KEY, turn_count INTEGER DEFAULT 0, item_count INTEGER DEFAULT 0, fact_count INTEGER DEFAULT 0, payload_bytes INTEGER DEFAULT 0, revision INTEGER DEFAULT 0);
+         CREATE TABLE acp_store_usage(singleton INTEGER PRIMARY KEY, turn_count INTEGER DEFAULT 0, item_count INTEGER DEFAULT 0, item_bytes INTEGER DEFAULT 0, fact_count INTEGER DEFAULT 0, fact_bytes INTEGER DEFAULT 0, shared_payload_bytes INTEGER DEFAULT 0, revision INTEGER DEFAULT 0);
          INSERT INTO chats VALUES('chat-one','project-one',0,0);
          INSERT INTO agent_sessions VALUES('session-one','project-one','chat-one','active','hot',0,0,0,NULL,NULL,'{}');
          INSERT INTO chat_session_heads VALUES('session-one');
          INSERT INTO session_runtime_epochs VALUES('session-one',1,'running',NULL,NULL,0);
          INSERT INTO turns VALUES('turn-one','project-one','chat-one','session-one',1,0,'intent-one','running','correlated',0,0,NULL);
-         INSERT INTO acp_session_usage VALUES('session-one',0,0,0,0);
-         INSERT INTO acp_project_usage VALUES('project-one',0,0,0);
-         INSERT INTO acp_store_usage VALUES(1,0,0,0,0);",
+         INSERT INTO acp_session_usage(session_id) VALUES('session-one');
+         INSERT INTO acp_project_usage(project_id) VALUES('project-one');
+         INSERT INTO acp_store_usage(singleton) VALUES(1);",
     ).unwrap();
     connection
         .execute_batch(include_str!(
@@ -270,7 +270,7 @@ fn add_second_live_tree(connection: &Connection) {
              INSERT INTO agent_sessions VALUES('session-two','project-one','chat-two','active','hot',0,0,0,NULL,NULL,'{}');
              INSERT INTO chat_session_heads VALUES('session-two');
              INSERT INTO session_runtime_epochs VALUES('session-two',1,'running',NULL,NULL,1);
-             INSERT INTO acp_session_usage VALUES('session-two',0,0,0,0);",
+             INSERT INTO acp_session_usage(session_id) VALUES('session-two');",
         )
         .unwrap();
 }

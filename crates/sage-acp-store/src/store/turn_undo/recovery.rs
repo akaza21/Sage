@@ -103,7 +103,7 @@ pub fn recover_parked(
             "UPDATE chats SET projection_revision=?3,updated_at=?4 WHERE project_id=?1 AND id=?2",
             params![project, chat, revision.get() as i64, now],
         )?;
-        tx.commit().map_err(|_| StoreError::CommitUnknown)?;
+        crate::store::facts::commit(tx)?;
         recovered += 1;
         latest = Some(revision);
     }

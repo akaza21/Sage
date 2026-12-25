@@ -1,10 +1,10 @@
 //! Live renderer-backed Find-in-chat registry (`S-62`, `S-102`) and UTF-8 case-insensitive finder.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 use std::rc::Rc;
 
-use gpui::{App, Entity, Global, WeakEntity};
+use gpui::{App, Entity, EntityId, Global, WeakEntity};
 use gpui_component::text::TextViewState;
 
 use super::selection_scope::SelectionScope;
@@ -70,6 +70,7 @@ pub struct RenderedFindRegistry {
     views: HashMap<(SelectionScope, String), SegmentViewList>,
     invalidators: HashMap<SelectionScope, FindInvalidator>,
     registrations_since_prune: usize,
+    resting: HashMap<SelectionScope, HashSet<EntityId>>,
 }
 
 impl Global for RenderedFindRegistry {}
@@ -88,12 +89,8 @@ impl RenderedFindRegistry {
 
     fn prune_scope_in_place(reg: &mut Self, scope: SelectionScope) {
         reg.views.retain(|(sc, _), list| {
-            if *sc == scope {
-                list.retain(|(_, w)| w.upgrade().is_some());
-                !list.is_empty()
-            } else {
-                true
-            }
+            list.retain(|(_, w)| *sc != scope || w.upgrade().is_some());
+            !list.is_empty()
         });
         reg.registrations_since_prune = 0;
     }
@@ -107,7 +104,7 @@ impl RenderedFindRegistry {
         cx: &mut App,
     ) {
         let target_id = view.entity_id();
-        let (changed, cb) = {
+        let cb = {
             let reg = Self::ensure(cx);
             reg.registrations_since_prune = reg.registrations_since_prune.saturating_add(1);
             if reg.registrations_since_prune >= PRUNE_EVERY_REGISTRATIONS {
@@ -126,12 +123,11 @@ impl RenderedFindRegistry {
                 entry.sort_by_key(|(idx, _)| *idx);
                 changed = true;
             }
-            let cb = (changed && notify_if_changed)
+            (changed && notify_if_changed)
                 .then(|| reg.invalidators.get(&scope).cloned())
-                .flatten();
-            (changed, cb)
+                .flatten()
         };
-        if changed && let Some(cb) = cb {
+        if let Some(cb) = cb {
             cb(cx);
         }
     }
@@ -140,6 +136,10 @@ impl RenderedFindRegistry {
         cx.try_global::<Self>().map_or(0, |reg| {
             reg.views.keys().filter(|(sc, _)| *sc == scope).count()
         })
+    }
+
+    pub(super) fn set_resting_views(scope: SelectionScope, views: HashSet<EntityId>, cx: &mut App) {
+        Self::ensure(cx).resting.insert(scope, views);
     }
 
     pub(super) fn notify_scope_dirty(scope: SelectionScope, cx: &mut App) {
@@ -166,18 +166,15 @@ impl RenderedFindRegistry {
         item_id: &str,
         cx: &App,
     ) -> Vec<(usize, Entity<TextViewState>)> {
-        let Some(reg) = cx.try_global::<Self>() else {
-            return Vec::new();
-        };
-        let Some(list) = reg.views.get(&(scope, item_id.to_owned())) else {
-            return Vec::new();
-        };
-        list.iter()
-            .filter_map(|(idx, w)| w.upgrade().map(|e| (*idx, e)))
+        cx.try_global::<Self>()
+            .and_then(|reg| reg.views.get(&(scope, item_id.to_owned())))
+            .into_iter()
+            .flatten()
+            .filter_map(|(idx, view)| Some((*idx, view.upgrade()?)))
             .collect()
     }
 
-    /// Returns all currently mounted `(item_id, seg_idx, Entity<TextViewState>)` in `scope`.
+    /// Returns all currently drawn `(item_id, seg_idx, Entity<TextViewState>)` in `scope`.
     pub fn all_views_in_scope(
         scope: SelectionScope,
         cx: &App,
@@ -185,18 +182,14 @@ impl RenderedFindRegistry {
         let Some(reg) = cx.try_global::<Self>() else {
             return Vec::new();
         };
-        let mut out = Vec::new();
-        for ((sc, item_id), list) in &reg.views {
-            if *sc != scope {
-                continue;
-            }
-            for (seg_idx, weak) in list {
-                if let Some(tv) = weak.upgrade() {
-                    out.push((item_id.clone(), *seg_idx, tv));
-                }
-            }
-        }
-        out
+        let resting = reg.resting.get(&scope);
+        reg.views
+            .iter()
+            .filter(|((view_scope, _), _)| *view_scope == scope)
+            .flat_map(|((_, item_id), views)| views.iter().map(move |view| (item_id, view)))
+            .filter(|(_, (_, view))| !resting.is_some_and(|ids| ids.contains(&view.entity_id())))
+            .filter_map(|(item_id, (idx, view))| Some((item_id.clone(), *idx, view.upgrade()?)))
+            .collect()
     }
 }
 

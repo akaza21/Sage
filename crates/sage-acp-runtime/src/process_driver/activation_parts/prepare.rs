@@ -1,11 +1,12 @@
 use super::*;
+use crate::HarnessProcess;
 
-impl<A, R, T, C> CompletedActivationDriverParts<A, CoordinatorActivationJournal, R, T, C> {
+impl<H: HarnessProcess> CompletedActivationDriverParts<H> {
     pub async fn prepare_first_turn<Auth: ProjectIntentAuthority>(
         self,
         coordinator: &SendCoordinator<Auth>,
         command: PrepareTurnCommand,
-    ) -> Result<PreparedActivationTurn<A, R, T, C>, Box<PrepareActivationTurnFailure<Self>>> {
+    ) -> Result<PreparedActivationTurn<H>, Box<PrepareActivationTurnFailure<Self>>> {
         let prepared = match self
             .parts
             .journal()
@@ -51,14 +52,12 @@ impl<A, R, T, C> CompletedActivationDriverParts<A, CoordinatorActivationJournal,
     }
 }
 
-impl<A: HarnessAdapter, R: ResourceMapper, T: StdinTransport, C: ProcessTreeControl>
-    PreparedActivationTurn<A, R, T, C>
-{
+impl<H: HarnessProcess> PreparedActivationTurn<H> {
     pub fn bind_driver(
         mut self,
         journal: JournalHandle,
         publisher: Arc<dyn ProjectionPublisher>,
-    ) -> FirstTurnDriverResult<A, R, T, C> {
+    ) -> FirstTurnDriverResult<H> {
         while self.parts.parts.turn_started() {
             let result = self
                 .parts
@@ -80,7 +79,7 @@ impl<A: HarnessAdapter, R: ResourceMapper, T: StdinTransport, C: ProcessTreeCont
         self,
         journal: JournalHandle,
         publisher: Arc<dyn ProjectionPublisher>,
-    ) -> FirstTurnDriverResult<A, R, T, C> {
+    ) -> FirstTurnDriverResult<H> {
         self.bind_driver_for(journal, publisher, true)
     }
 }

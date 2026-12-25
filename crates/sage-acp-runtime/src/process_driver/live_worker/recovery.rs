@@ -1,9 +1,8 @@
-use crate::{HostCancelIntent, HostError, ProjectIntentAuthority, SqliteAdapterBatchJournal};
-use sage_acp_core::{HarnessAdapter, ResourceMapper};
+use crate::{HostCancelIntent, HostError, ProjectIntentAuthority};
 
 use super::super::{
-    CoordinatorZeroToken, PreparedProcessWrite, PreparedWriteError, ProcessTreeControl,
-    StdinTransport, WorkerCommand, WorkerEnvelope, WorkerReply,
+    HarnessProcess, PreparedProcessWrite, PreparedWriteError, WorkerCommand, WorkerEnvelope,
+    WorkerReply,
 };
 use super::write_recovery::map_write;
 use super::write_recovery::{
@@ -11,20 +10,13 @@ use super::write_recovery::{
 };
 use super::{FirstTurnWorkerContext, FirstTurnWorkerRecovery, FirstTurnWorkerState, boxed};
 
-pub(super) async fn handle_begin_send<A, R, T, C, Auth>(
-    active: PreparedProcessWrite<A, SqliteAdapterBatchJournal, R, T, C>,
+pub(super) async fn handle_begin_send<H: HarnessProcess, Auth>(
+    active: PreparedProcessWrite<H>,
     owner: sage_acp_protocol::scheduler::RuntimeOwner,
     turn_id: sage_acp_protocol::contract::SageTurnId,
     context: &FirstTurnWorkerContext<Auth>,
     envelope: WorkerEnvelope,
-) -> FirstTurnWorkerState<A, R, T, C>
-where
-    A: HarnessAdapter,
-    R: ResourceMapper,
-    T: StdinTransport,
-    C: ProcessTreeControl,
-    C::ZeroProof: CoordinatorZeroToken,
-{
+) -> FirstTurnWorkerState<H> {
     if !matches!(
         &envelope.command,
         WorkerCommand::DispatchPrompt {
@@ -61,20 +53,13 @@ where
     }
 }
 
-pub(super) async fn handle_begin_send_retry<A, R, T, C, Auth>(
-    active: PreparedProcessWrite<A, SqliteAdapterBatchJournal, R, T, C>,
+pub(super) async fn handle_begin_send_retry<H: HarnessProcess, Auth>(
+    active: PreparedProcessWrite<H>,
     owner: sage_acp_protocol::scheduler::RuntimeOwner,
     turn_id: sage_acp_protocol::contract::SageTurnId,
     context: &FirstTurnWorkerContext<Auth>,
     envelope: WorkerEnvelope,
-) -> FirstTurnWorkerState<A, R, T, C>
-where
-    A: HarnessAdapter,
-    R: ResourceMapper,
-    T: StdinTransport,
-    C: ProcessTreeControl,
-    C::ZeroProof: CoordinatorZeroToken,
-{
+) -> FirstTurnWorkerState<H> {
     if !matches!(
         &envelope.command,
         WorkerCommand::DispatchPrompt {
@@ -101,20 +86,13 @@ where
     }
 }
 
-pub(super) async fn handle_terminal<A, R, T, C, Auth>(
-    active: PreparedProcessWrite<A, SqliteAdapterBatchJournal, R, T, C>,
+pub(super) async fn handle_terminal<H: HarnessProcess, Auth>(
+    active: PreparedProcessWrite<H>,
     owner: sage_acp_protocol::scheduler::RuntimeOwner,
     cursor: sage_acp_store::AdapterTurnCursor,
     context: &FirstTurnWorkerContext<Auth>,
     envelope: WorkerEnvelope,
-) -> FirstTurnWorkerState<A, R, T, C>
-where
-    A: HarnessAdapter,
-    R: ResourceMapper,
-    T: StdinTransport,
-    C: ProcessTreeControl,
-    C::ZeroProof: CoordinatorZeroToken,
-{
+) -> FirstTurnWorkerState<H> {
     if !matches!(
         &envelope.command,
         WorkerCommand::AcceptTerminal {
@@ -135,20 +113,13 @@ where
     super::turn_handoff::accept_terminal_once(active, owner, cursor, context, envelope).await
 }
 
-pub(super) fn handle_observe<A, R, T, C>(
-    active: PreparedProcessWrite<A, SqliteAdapterBatchJournal, R, T, C>,
+pub(super) fn handle_observe<H: HarnessProcess>(
+    active: PreparedProcessWrite<H>,
     owner: sage_acp_protocol::scheduler::RuntimeOwner,
     turn_id: sage_acp_protocol::contract::SageTurnId,
     observation: sage_acp_store::SendObservation,
     envelope: WorkerEnvelope,
-) -> FirstTurnWorkerState<A, R, T, C>
-where
-    A: HarnessAdapter,
-    R: ResourceMapper,
-    T: StdinTransport,
-    C: ProcessTreeControl,
-    C::ZeroProof: CoordinatorZeroToken,
-{
+) -> FirstTurnWorkerState<H> {
     if !matches!(
         &envelope.command,
         WorkerCommand::ObserveSend {
@@ -187,21 +158,14 @@ where
     }
 }
 
-pub(super) async fn handle_observe_retry<A, R, T, C, Auth>(
-    active: PreparedProcessWrite<A, SqliteAdapterBatchJournal, R, T, C>,
+pub(super) async fn handle_observe_retry<H: HarnessProcess, Auth>(
+    active: PreparedProcessWrite<H>,
     owner: sage_acp_protocol::scheduler::RuntimeOwner,
     turn_id: sage_acp_protocol::contract::SageTurnId,
     observation: sage_acp_store::SendObservation,
     context: &FirstTurnWorkerContext<Auth>,
     envelope: WorkerEnvelope,
-) -> FirstTurnWorkerState<A, R, T, C>
-where
-    A: HarnessAdapter,
-    R: ResourceMapper,
-    T: StdinTransport,
-    C: ProcessTreeControl,
-    C::ZeroProof: CoordinatorZeroToken,
-{
+) -> FirstTurnWorkerState<H> {
     if !matches!(
         &envelope.command,
         WorkerCommand::ObserveSend {
@@ -235,18 +199,11 @@ where
     }
 }
 
-pub(super) async fn handle_begin_cancel<A, R, T, C>(
-    active: PreparedProcessWrite<A, SqliteAdapterBatchJournal, R, T, C>,
+pub(super) async fn handle_begin_cancel<H: HarnessProcess>(
+    active: PreparedProcessWrite<H>,
     intent: HostCancelIntent,
     envelope: WorkerEnvelope,
-) -> FirstTurnWorkerState<A, R, T, C>
-where
-    A: HarnessAdapter,
-    R: ResourceMapper,
-    T: StdinTransport,
-    C: ProcessTreeControl,
-    C::ZeroProof: CoordinatorZeroToken,
-{
+) -> FirstTurnWorkerState<H> {
     if !matches!(&envelope.command, WorkerCommand::BeginCancel(candidate) if candidate == &intent) {
         envelope.reject(HostError::RecoveryRequired);
         return FirstTurnWorkerState::Recovery(Box::new(FirstTurnWorkerRecovery::BeginCancel {
@@ -276,18 +233,11 @@ where
     }
 }
 
-pub(super) async fn handle_send<A, R, T, C, Auth: ProjectIntentAuthority>(
-    recovery: FirstTurnWorkerRecovery<A, R, T, C>,
+pub(super) async fn handle_send<H: HarnessProcess, Auth: ProjectIntentAuthority>(
+    recovery: FirstTurnWorkerRecovery<H>,
     context: &FirstTurnWorkerContext<Auth>,
     envelope: WorkerEnvelope,
-) -> FirstTurnWorkerState<A, R, T, C>
-where
-    A: HarnessAdapter,
-    R: ResourceMapper,
-    T: StdinTransport,
-    C: ProcessTreeControl,
-    C::ZeroProof: CoordinatorZeroToken,
-{
+) -> FirstTurnWorkerState<H> {
     match recovery {
         FirstTurnWorkerRecovery::BeginCancel { failure, intent } => {
             boxed(|| handle_begin_cancel(failure.state, intent, envelope)).await

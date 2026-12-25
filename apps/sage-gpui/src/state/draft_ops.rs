@@ -158,7 +158,7 @@ impl WorkbenchState {
             .is_some_and(is_reusable_empty_rail_draft)
     }
 
-    fn belongs_to_a_thread(&self, project_id: &str, chat_id: &str) -> bool {
+    pub(super) fn belongs_to_a_thread(&self, project_id: &str, chat_id: &str) -> bool {
         let main_chat = self.runtime.database().main_chat_of(project_id, chat_id);
         !matches!(main_chat, Ok(None))
     }

@@ -1,20 +1,11 @@
 use crate::{AdapterBatchJournal, LiveWrite, NonfatalRefusal};
-use sage_acp_core::{HarnessAdapter, ResourceMapper};
 use sage_acp_protocol::contract::RequiredText;
 
 use super::{
-    DriverError, PreparedProcessWrite, PreparedWriteError, PreparedWriteFailure,
-    ProcessTreeControl, StdinTransport,
+    DriverError, HarnessProcess, PreparedProcessWrite, PreparedWriteError, PreparedWriteFailure,
 };
 
-impl<A, J, R, T, C> PreparedProcessWrite<A, J, R, T, C>
-where
-    A: HarnessAdapter,
-    J: AdapterBatchJournal,
-    R: ResourceMapper,
-    T: StdinTransport,
-    C: ProcessTreeControl,
-{
+impl<H: HarnessProcess, J: AdapterBatchJournal> PreparedProcessWrite<H, J> {
     pub async fn dispatch_once(
         mut self,
         now_millis: i64,

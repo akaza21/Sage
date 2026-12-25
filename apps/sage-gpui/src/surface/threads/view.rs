@@ -123,7 +123,7 @@ impl ThreadsPage {
                     false,
                     palette,
                     move |_, _, cx| {
-                        state.update(cx, |state, cx| state.create_projectless_new_chat(cx));
+                        state.update(cx, |state, cx| state.create_new_chat(cx));
                     },
                 ))
                 .into_any_element();

@@ -7,8 +7,8 @@ use sage_acp_protocol::lifecycle::{
 use super::{
     MutationDisposition, SendObservation, StoreError, TurnMutation, TurnMutationCommand,
     facts::{
-        append_fact, entity_revision_from_i64, next_projection_revision, projection_from_i64,
-        publish_projection,
+        append_fact, commit, ensure_one, entity_revision_from_i64, next_projection_revision,
+        projection_from_i64, publish_projection,
     },
     terminal_reason,
 };
@@ -20,9 +20,7 @@ pub fn begin_send(
 ) -> Result<TurnMutation, StoreError> {
     let transaction = connection.transaction()?;
     let mutation = begin_send_in(&transaction, command)?;
-    transaction
-        .commit()
-        .map_err(|_| StoreError::CommitUnknown)?;
+    commit(transaction)?;
     Ok(mutation)
 }
 
@@ -47,9 +45,7 @@ pub fn record_send_observation(
 ) -> Result<TurnMutation, StoreError> {
     let transaction = connection.transaction()?;
     let mutation = record_send_observation_in(&transaction, command, observation, None)?;
-    transaction
-        .commit()
-        .map_err(|_| StoreError::CommitUnknown)?;
+    commit(transaction)?;
     Ok(mutation)
 }
 
@@ -191,9 +187,7 @@ pub(crate) fn transition_turn(
 ) -> Result<TurnMutation, StoreError> {
     let transaction = connection.transaction()?;
     let mutation = transition_turn_in(&transaction, command, next_state, next_delivery, fact_kind)?;
-    transaction
-        .commit()
-        .map_err(|_| StoreError::CommitUnknown)?;
+    commit(transaction)?;
     Ok(mutation)
 }
 
@@ -259,24 +253,30 @@ pub(super) fn transition_turn_in(
         command.chat_id.as_str(),
     )?;
     if current_delivery == DeliveryState::Writing && next_delivery == DeliveryState::Correlated {
-        ensure_one(transaction.execute(
-            "UPDATE turns SET delivery_state='possibleBytes' WHERE id=?1",
-            [command.turn_id.as_str()],
-        )?)?;
+        ensure_one(
+            transaction.execute(
+                "UPDATE turns SET delivery_state='possibleBytes' WHERE id=?1",
+                [command.turn_id.as_str()],
+            )?,
+            "turn",
+        )?;
     }
     let terminal_at = next_state.is_terminal().then_some(command.now_millis);
-    ensure_one(transaction.execute(
-        "UPDATE turns SET state=?2, delivery_state=?3, revision=?4, updated_at=?5,
+    ensure_one(
+        transaction.execute(
+            "UPDATE turns SET state=?2, delivery_state=?3, revision=?4, updated_at=?5,
          terminal_at=?6 WHERE id=?1",
-        params![
-            command.turn_id.as_str(),
-            turn_state_text(next_state),
-            delivery_state_text(next_delivery),
-            next_revision.get() as i64,
-            command.now_millis,
-            terminal_at
-        ],
-    )?)?;
+            params![
+                command.turn_id.as_str(),
+                turn_state_text(next_state),
+                delivery_state_text(next_delivery),
+                next_revision.get() as i64,
+                command.now_millis,
+                terminal_at
+            ],
+        )?,
+        "turn",
+    )?;
     append_fact(
         transaction,
         &command,
@@ -334,14 +334,6 @@ fn delivery_can_transition(old: DeliveryState, new: DeliveryState) -> bool {
                     DeliveryState::Correlated
                 )
         )
-}
-
-fn ensure_one(changed: usize) -> Result<(), StoreError> {
-    if changed == 1 {
-        Ok(())
-    } else {
-        Err(StoreError::Corrupt("turn"))
-    }
 }
 
 pub fn parse_turn_state(value: &str) -> Result<TurnState, StoreError> {

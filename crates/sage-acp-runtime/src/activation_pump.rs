@@ -92,16 +92,6 @@ pub trait ActivationJournal: Send {
     ) -> Pin<Box<dyn Future<Output = Result<ActivationReceipt, ActivationJournalError>> + Send + 'a>>;
 }
 
-pub trait ActivationTransport {
-    fn write(&mut self, frame: &sage_acp_core::OutboundFrame) -> FrameWriteOutcome;
-}
-
-impl ActivationTransport for sage_acp_core::StdinEndpoint {
-    fn write(&mut self, frame: &sage_acp_core::OutboundFrame) -> FrameWriteOutcome {
-        self.write_frame(frame)
-    }
-}
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ActivationFlush {
     Idle,

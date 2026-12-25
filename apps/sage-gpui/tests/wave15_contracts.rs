@@ -7,8 +7,8 @@ use std::time::{Duration, Instant};
 use alacritty_terminal::term::TermMode;
 use gpui::Modifiers;
 use sage_gpui::terminal::events::{
-    OSC52_COOLDOWN, admit_osc52_clipboard_write, friendly_shell_name, normalize_shell_title,
-    scan_osc7_cwd,
+    OSC52_COOLDOWN, Osc7Scanner, admit_osc52_clipboard_write, friendly_shell_name,
+    normalize_shell_title,
 };
 use sage_gpui::terminal::links::resolve_relative_path_with_cwd;
 use sage_gpui::terminal::selection::{encode_mouse_for_mode, encode_wheel_for_mode};
@@ -79,7 +79,9 @@ fn a1_a2_a6_a13_terminal_osc52_mouse_encoding_cwd_links_and_titles() {
 
     // A6 (N6): OSC 7 cwd parsing rejects UNC and resolves relative paths against cwd before workspace root.
     let osc7_stream = b"prompt\x1b]7;file:///D:/Sage/apps/sage-gpui\x07more";
-    let cwd = scan_osc7_cwd(osc7_stream).expect("valid local OSC 7 path");
+    let cwd = Osc7Scanner::default()
+        .push(osc7_stream)
+        .expect("valid local OSC 7 path");
     assert!(cwd.ends_with(Path::new("apps").join("sage-gpui")));
     let candidates = resolve_relative_path_with_cwd(
         Path::new("D:/Sage"),

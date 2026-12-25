@@ -101,6 +101,8 @@ fn completed_tool<'a>(
     })
 }
 
+const PUSH: &str = r#""C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe" -Command 'git push -u origin main'"#;
+
 #[test]
 fn par04_captured_codex_turn_parity_contracts() {
     let mut adapter = live_adapter();
@@ -269,6 +271,22 @@ fn only_plain_read_commands_are_shown_as_reads_and_the_rest_may_change_files() {
             let (shown, _) = command_row(&mut adapter, &id, Some(command), action);
             assert_eq!(shown, ToolCategory::Execute, "{id}");
         }
+    }
+    let unknown = json!([{"type":"unknown","command":PUSH}]);
+    for (id, actions) in [("push-bare", json!([])), ("push-unknown", unknown)] {
+        let push = turn_frame(
+            "item/completed",
+            &json!({"item":{"type":"commandExecution","id":id,"command":PUSH,"cwd":r"D:\repo",
+                "status":"completed","commandActions":actions,"aggregatedOutput":"","exitCode":0}}),
+        );
+        let IngressDisposition::Events(pushed) = ingest(&mut adapter, &push) else {
+            panic!("events for {actions}");
+        };
+        let (_, push, _) = completed_tool(&pushed, id).expect(id);
+        assert!(
+            matches!(push.detail.as_deref(), Some(ToolDetail::Execute { display_command: Some(c) }) if c.as_str() == "git push -u origin main"),
+            "{push:?}"
+        );
     }
     let unnamed = json!({"type":"read","name":"a.txt"});
     let (shown, _) = command_row(&mut adapter, "no-command", None, unnamed);

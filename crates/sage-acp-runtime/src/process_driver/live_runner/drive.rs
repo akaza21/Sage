@@ -1,11 +1,11 @@
 use std::sync::Weak;
 
 use crate::{HostError, ProjectIntentAuthority, RuntimeHost};
-use sage_acp_core::{HarnessAdapter, ResourceMapper, TreeExit};
+use sage_acp_core::TreeExit;
 
 use super::{
-    ControlMessage, FirstTurnWorkerContext, FirstTurnWorkerState, RunnerAction, RunnerExit,
-    StdinTransport, WorkerState, acknowledge_terminal,
+    ControlMessage, FirstTurnWorkerContext, FirstTurnWorkerState, HarnessProcess, RunnerAction,
+    RunnerExit, WorkerState, acknowledge_terminal,
     classification::{control_kind, log_unexpected_mailbox},
     closing,
     configuration::{
@@ -17,19 +17,11 @@ use super::{
 
 mod active;
 
-pub(super) async fn drive<A, R, T, Auth, C>(
-    mut state: WorkerState<A, R, T, C>,
+pub(super) async fn drive<H: HarnessProcess, Auth: ProjectIntentAuthority>(
+    mut state: WorkerState<H>,
     context: &FirstTurnWorkerContext<Auth>,
     host: Weak<RuntimeHost>,
-) -> RunnerExit<A, R, T, C>
-where
-    A: HarnessAdapter,
-    R: ResourceMapper,
-    T: StdinTransport,
-    Auth: ProjectIntentAuthority,
-    C: crate::ProcessTreeControl,
-    C::ZeroProof: crate::process_driver::CoordinatorZeroToken,
-{
+) -> RunnerExit<H> {
     let mut notified = None;
     let mut pending = None;
     let mut started = None;

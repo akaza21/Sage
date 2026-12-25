@@ -379,7 +379,7 @@ impl Peek {
             self.asked_at = cx.background_executor().now();
             (self.selected, self.picked) = (None, None);
             (self.pick_task, self.reply_error) = (None, None);
-            self.reading.start_question();
+            self.reading.question = Default::default();
         }
         let chats = shown.chat_ids.clone();
         if let Some(thread) = &mut self.thread {

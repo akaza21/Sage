@@ -1,35 +1,19 @@
-use crate::{
-    ActivationProcessDriver, ActivationTransport, CoordinatorActivationJournal,
-    RunnerProcessControl,
-};
-use sage_acp_core::{HarnessAdapter, ResourceMapper};
+use crate::{ActivationProcessDriver, RunnerProcessControl};
 
 use super::WorkerState;
 use crate::process_driver::{
-    DriverMailbox, FirstTurnWorkerState, RunnerStartSubstep, StdinTransport,
+    DriverMailbox, FirstTurnWorkerState, HarnessProcess, RunnerStartSubstep,
 };
 
-pub(super) struct ActivationCompletionFailure<A, R, T, C>
-where
-    A: HarnessAdapter,
-    R: ResourceMapper,
-    T: StdinTransport + ActivationTransport,
-    C: RunnerProcessControl,
-{
-    pub(super) driver: ActivationProcessDriver<A, CoordinatorActivationJournal, R, T, C>,
+pub(super) struct ActivationCompletionFailure<H: HarnessProcess<Tree: RunnerProcessControl>> {
+    pub(super) driver: ActivationProcessDriver<H>,
     pub(super) substep: RunnerStartSubstep,
 }
 
-pub(super) async fn complete<A, R, T, C>(
-    mut driver: ActivationProcessDriver<A, CoordinatorActivationJournal, R, T, C>,
+pub(super) async fn complete<H: HarnessProcess<Tree: RunnerProcessControl>>(
+    mut driver: ActivationProcessDriver<H>,
     mailbox: &DriverMailbox,
-) -> Result<WorkerState<A, R, T, C>, Box<ActivationCompletionFailure<A, R, T, C>>>
-where
-    A: HarnessAdapter,
-    R: ResourceMapper,
-    T: StdinTransport + ActivationTransport,
-    C: RunnerProcessControl,
-{
+) -> Result<WorkerState<H>, Box<ActivationCompletionFailure<H>>> {
     if let Err(error) = driver.begin() {
         driver.log_startup_failure("live_runner.activation.begin", &error);
         return Err(Box::new(ActivationCompletionFailure {

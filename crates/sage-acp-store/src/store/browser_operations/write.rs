@@ -5,11 +5,10 @@ use serde::{Deserialize, Serialize};
 use crate::projection::BrowserOperationProjection;
 use sage_acp_protocol::contract::RuntimeEpoch;
 
+use super::super::usage::{self, Growth};
 use super::super::{
     StoreError,
-    facts::{
-        append_fact_payload, ensure_fact_capacity, next_projection_revision, publish_projection,
-    },
+    facts::{append_fact_payload, commit, next_projection_revision, publish_projection},
 };
 use super::validation::validate;
 
@@ -108,18 +107,9 @@ pub fn start(
         revision,
         record.created_at,
     )?;
-    ensure_fact_capacity(
-        &tx,
-        record.session_id.as_str(),
-        TERMINAL_RESERVE_BYTES as i64,
-    )?;
-    adjust_usage(
-        &tx,
-        record.project_id.as_str(),
-        record.session_id.as_str(),
-        1,
-        TERMINAL_RESERVE_BYTES as i64,
-    )?;
+    let reserve = Growth::facts(1, TERMINAL_RESERVE_BYTES as i64);
+    usage::ensure_capacity(&tx, record.session_id.as_str(), reserve)?;
+    usage::record(&tx, record.session_id.as_str(), reserve)?;
     publish_projection(
         &tx,
         record.project_id.as_str(),
@@ -128,7 +118,7 @@ pub fn start(
         revision,
         record.created_at,
     )?;
-    tx.commit().map_err(|_| StoreError::CommitUnknown)
+    commit(tx)
 }
 
 pub fn finish(database: &Database, record: &BrowserOperationProjection) -> Result<(), StoreError> {
@@ -197,7 +187,7 @@ pub fn finish(database: &Database, record: &BrowserOperationProjection) -> Resul
         revision,
         record.updated_at,
     )?;
-    tx.commit().map_err(|_| StoreError::CommitUnknown)
+    commit(tx)
 }
 
 /// One keyset page of starts that never reached a terminal fact. The page walks
@@ -262,7 +252,7 @@ pub fn recover_started(database: &Database, now: i64) -> Result<u64, StoreError>
             recovered += 1;
         }
     }
-    tx.commit().map_err(|_| StoreError::CommitUnknown)?;
+    commit(tx)?;
     Ok(recovered)
 }
 
@@ -294,12 +284,10 @@ fn append_terminal(
     }
     // The start charged one fact slot and 600 bytes in advance. Return those
     // reserved counters inside this transaction, then append the real fact.
-    adjust_usage(
+    usage::record(
         tx,
-        record.project_id.as_str(),
         record.session_id.as_str(),
-        -1,
-        -(TERMINAL_RESERVE_BYTES as i64),
+        Growth::facts(-1, -(TERMINAL_RESERVE_BYTES as i64)),
     )?;
     append_fact_payload(
         tx,
@@ -343,29 +331,4 @@ fn collapse_oldest(
         revision,
         record.created_at,
     )
-}
-
-fn adjust_usage(
-    tx: &Transaction<'_>,
-    project: &str,
-    session: &str,
-    count: i64,
-    bytes: i64,
-) -> Result<(), StoreError> {
-    tx.execute(
-        "UPDATE acp_session_usage SET fact_count=fact_count+?2,fact_bytes=fact_bytes+?3,
-        payload_bytes=payload_bytes+?3,revision=revision+1 WHERE session_id=?1",
-        params![session, count, bytes],
-    )?;
-    tx.execute(
-        "UPDATE acp_project_usage SET fact_count=fact_count+?2,payload_bytes=payload_bytes+?3,
-        revision=revision+1 WHERE project_id=?1",
-        params![project, count, bytes],
-    )?;
-    tx.execute(
-        "UPDATE acp_store_usage SET fact_count=fact_count+?1,fact_bytes=fact_bytes+?2,
-        shared_payload_bytes=shared_payload_bytes+?2,revision=revision+1 WHERE singleton=1",
-        params![count, bytes],
-    )?;
-    Ok(())
 }

@@ -3,7 +3,7 @@
 //! and sign-in/install commands.
 
 use gpui::{
-    AnyElement, Context, IntoElement, ParentElement, SharedString, Styled, div,
+    AnyElement, Context, Div, IntoElement, ParentElement, SharedString, Styled, div,
     prelude::FluentBuilder, px,
 };
 use gpui_component::{Icon, IconName, Sizable as _, StyledExt as _, h_flex, input::Input, v_flex};
@@ -11,9 +11,9 @@ use sage_domain::harness::HarnessDefinition;
 
 use super::SettingsView;
 use super::harness_readiness::format_unavailable_reason;
+use super::rows::{copy_button, error_text, input_well, muted_text};
 use super::ui::{action_button, divider, meta_kv};
 use crate::theme::SagePalette;
-use crate::ui::copy_and_toast;
 
 pub(super) fn render_harness_drawer(
     view: &SettingsView,
@@ -24,14 +24,8 @@ pub(super) fn render_harness_drawer(
     cx: &mut Context<SettingsView>,
 ) -> AnyElement {
     let hid = harness.id.clone();
-    let saved_ov = view
-        .harness_overrides
-        .iter()
-        .find(|ov| ov.harness_id == harness.id);
-    let saved_bin = saved_ov
-        .and_then(|o| o.binary_path.as_deref())
-        .unwrap_or("");
-    let saved_cfg = saved_ov.and_then(|o| o.config_dir.as_deref()).unwrap_or("");
+    let (saved_bin, saved_cfg) = view.saved_override(&hid);
+    let (saved_bin, saved_cfg) = (saved_bin.unwrap_or_default(), saved_cfg.unwrap_or_default());
     let current_bin = view.harness_bin_input.read(cx).value().trim().to_owned();
     let current_cfg = view.harness_cfg_input.read(cx).value().trim().to_owned();
     let bin_dirty = current_bin != saved_bin;
@@ -43,66 +37,36 @@ pub(super) fn render_harness_drawer(
     let hid_save_cfg = hid.clone();
     let hid_reset_cfg = hid.clone();
 
-    let verify_banner = view.harness_verify_result.as_ref().map(|res| match res {
-        Ok(verified) => h_flex()
+    let verify_banner = view.harness_verify_result.as_ref().map(|res| {
+        let (icon, tint, bg) = match res {
+            Ok(_) => (IconName::CircleCheck, palette.success, palette.diff_add_bg),
+            Err(_) => (IconName::CircleX, palette.danger, palette.danger_surface),
+        };
+        let text = match res {
+            Ok(verified) => {
+                let found = format!("Verified: {}", verified.version_output);
+                (muted_text(px(12.0), found, palette).font_family(mono.clone())).truncate()
+            }
+            Err(err) => muted_text(px(12.0), err.clone(), palette),
+        };
+        h_flex()
             .px(px(10.0))
             .py(px(6.0))
             .gap(px(6.0))
             .items_center()
             .rounded(px(7.0))
-            .bg(palette.diff_add_bg)
-            .child(
-                Icon::new(IconName::CircleCheck)
-                    .xsmall()
-                    .text_color(palette.success),
-            )
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .text_size(px(12.0))
-                    .font_family(mono.clone())
-                    .text_color(palette.success)
-                    .truncate()
-                    .child(format!("Verified: {}", verified.version_output)),
-            )
-            .into_any_element(),
-        Err(err) => h_flex()
-            .px(px(10.0))
-            .py(px(6.0))
-            .gap(px(6.0))
-            .items_center()
-            .rounded(px(7.0))
-            .bg(palette.danger_surface)
-            .child(
-                Icon::new(IconName::CircleX)
-                    .xsmall()
-                    .text_color(palette.danger),
-            )
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .text_size(px(12.0))
-                    .text_color(palette.danger)
-                    .child(err.clone()),
-            )
-            .into_any_element(),
+            .bg(bg)
+            .child(Icon::new(icon).xsmall().text_color(tint))
+            .child(text.flex_1().min_w_0().text_color(tint))
     });
 
     let has_version_details = harness.version.is_some()
         || harness.bound_version.is_some()
         || harness.latest_version.is_some()
         || harness.update.is_some();
-    let drawer_bg = if palette.is_dark {
-        palette.card
-    } else {
-        palette.window
-    };
-
     v_flex()
         .w_full()
-        .bg(drawer_bg)
+        .bg(palette.well())
         .border_t_1()
         .border_color(palette.hairline)
         .px(px(16.0))
@@ -111,31 +75,34 @@ pub(super) fn render_harness_drawer(
         .child(
             v_flex()
                 .gap(px(6.0))
-                .child(
-                    div()
-                        .text_size(px(12.5))
-                        .font_medium()
-                        .text_color(palette.text_primary)
-                        .child("Binary Path Override"),
-                )
-                .child(
-                    div()
-                        .text_size(px(12.0))
-                        .text_color(palette.text_muted)
-                        .child("Point Sage directly to the executable if auto-discovery misses your PATH."),
-                )
+                .child(drawer_title("Binary Path Override", palette))
+                .child(muted_text(
+                    px(12.0),
+                    "Point Sage directly to the executable if auto-discovery misses your PATH.",
+                    palette,
+                ))
                 .child(
                     h_flex()
                         .gap(px(6.0))
                         .items_center()
-                        .child(drawer_input_well(&view.harness_bin_input, palette))
+                        .child(
+                            input_well(
+                                Input::new(&view.harness_bin_input).cleanable(true),
+                                palette.subcard,
+                                palette,
+                            )
+                            .flex_1()
+                            .min_w(px(180.0)),
+                        )
                         .child(action_button(
                             format!("hc-browse-bin-{hid}"),
                             "Browse…",
                             IconName::FolderOpen,
                             false,
                             palette,
-                            cx.listener(|this, _, window, cx| this.browse_harness_binary(window, cx)),
+                            cx.listener(|this, _, window, cx| {
+                                this.browse_harness_binary(window, cx)
+                            }),
                         )),
                 )
                 .child(
@@ -158,7 +125,7 @@ pub(super) fn render_harness_drawer(
                             !bin_dirty,
                             palette,
                             cx.listener(move |this, _, _, cx| {
-                                this.save_harness_binary(hid_save_bin.clone(), cx);
+                                this.save_harness_binary(&hid_save_bin, cx);
                             }),
                         ))
                         .when(!saved_bin.is_empty(), |row| {
@@ -169,7 +136,7 @@ pub(super) fn render_harness_drawer(
                                 false,
                                 palette,
                                 cx.listener(move |this, _, window, cx| {
-                                    this.reset_harness_binary(hid_reset_bin.clone(), window, cx);
+                                    this.reset_harness_binary(&hid_reset_bin, window, cx);
                                 }),
                             ))
                         }),
@@ -180,19 +147,24 @@ pub(super) fn render_harness_drawer(
             col.child(divider(palette)).child(
                 v_flex()
                     .gap(px(6.0))
-                    .child(
-                        div()
-                            .text_size(px(12.5))
-                            .font_medium()
-                            .text_color(palette.text_primary)
-                            .child(format!("Config Directory ({env_var})")),
-                    )
+                    .child(drawer_title(
+                        format!("Config Directory ({env_var})"),
+                        palette,
+                    ))
                     .child(
                         h_flex()
                             .gap(px(6.0))
                             .items_center()
                             .flex_wrap()
-                            .child(drawer_input_well(&view.harness_cfg_input, palette))
+                            .child(
+                                input_well(
+                                    Input::new(&view.harness_cfg_input).cleanable(true),
+                                    palette.subcard,
+                                    palette,
+                                )
+                                .flex_1()
+                                .min_w(px(180.0)),
+                            )
                             .child(action_button(
                                 format!("hc-browse-cfg-{hid}"),
                                 "Browse…",
@@ -210,7 +182,7 @@ pub(super) fn render_harness_drawer(
                                 !cfg_dirty,
                                 palette,
                                 cx.listener(move |this, _, _, cx| {
-                                    this.save_harness_config_dir(hid_save_cfg.clone(), cx);
+                                    this.save_harness_config_dir(&hid_save_cfg, cx);
                                 }),
                             ))
                             .when(!saved_cfg.is_empty(), |row| {
@@ -221,25 +193,20 @@ pub(super) fn render_harness_drawer(
                                     false,
                                     palette,
                                     cx.listener(move |this, _, window, cx| {
-                                        this.reset_harness_config_dir(
-                                            hid_reset_cfg.clone(),
-                                            window,
-                                            cx,
-                                        );
+                                        this.reset_harness_config_dir(&hid_reset_cfg, window, cx);
                                     }),
                                 ))
                             }),
                     )
                     .when_some(view.harness_cfg_error.clone(), |col, err| {
-                        col.child(div().text_size(px(12.0)).text_color(palette.danger).child(err))
+                        col.child(error_text(err, palette))
                     }),
             )
         })
-        .children(view.harness_mcp.clone())
+        .children(harness.binding_id.as_ref().and(view.harness_mcp.clone()))
         .when(has_version_details, |col| {
-            col.child(divider(palette)).child(render_version_details(
-                harness, palette, mono, cx,
-            ))
+            col.child(divider(palette))
+                .child(render_version_details(harness, palette, mono, cx))
         })
         .when_some(harness.sign_in.clone(), |col, sign_in| {
             let sign_hid = hid.clone();
@@ -247,17 +214,8 @@ pub(super) fn render_harness_drawer(
                 v_flex()
                     .gap(px(4.0))
                     .child(
-                        h_flex()
-                            .items_center()
-                            .justify_between()
-                            .gap_2()
-                            .child(div().flex_1().min_w_0().child(meta_kv(
-                                "Sign-in",
-                                sign_in.command,
-                                palette,
-                                mono,
-                            )))
-                            .child(action_button(
+                        command_row("Sign-in", sign_in.command, palette, mono).child(
+                            action_button(
                                 format!("hc-drawer-signin-{hid}"),
                                 if signed_in {
                                     "Switch account"
@@ -272,78 +230,45 @@ pub(super) fn render_harness_drawer(
                                         s.start_harness_sign_in_async(sign_hid.clone(), cx);
                                     });
                                 }),
-                            )),
+                            ),
+                        ),
                     )
                     .when(!sign_in.hint.trim().is_empty(), |el| {
-                        el.child(
-                            div()
-                                .text_size(px(12.0))
-                                .text_color(palette.text_muted)
-                                .child(sign_in.hint),
-                        )
+                        el.child(muted_text(px(12.0), sign_in.hint, palette))
                     }),
             )
         })
         .when_some(harness.install_command.clone(), |col, cmd| {
-            let copy_cmd = cmd.clone();
-            col.child(divider(palette)).child(
-                h_flex()
-                    .items_center()
-                    .justify_between()
-                    .gap_2()
-                    .child(div().flex_1().min_w_0().child(meta_kv(
-                        "Install",
-                        cmd,
-                        palette,
-                        mono,
-                    )))
-                    .child(action_button(
-                        format!("hc-copy-install-{hid}"),
-                        "Copy",
-                        IconName::Copy,
-                        false,
-                        palette,
-                        cx.listener(move |this, _, _, cx| {
-                            let cmd = copy_cmd.clone();
-                            copy_and_toast(&this.state, cmd, "Copied install command.", cx);
-                        }),
-                    )),
-            )
+            let id = format!("hc-copy-install-{hid}");
+            let told = "Copied install command.";
+            let copy = copy_button(id, "Copy", cmd.clone(), told, palette, cx);
+            col.child(divider(palette))
+                .child(command_row("Install", cmd, palette, mono).child(copy))
         })
         .when_some(harness.unavailable_reason, |col, reason| {
-            col.child(
-                div()
-                    .text_size(px(12.0))
-                    .text_color(palette.danger)
-                    .child(format_unavailable_reason(reason)),
-            )
+            col.child(error_text(format_unavailable_reason(reason), palette))
         })
         .into_any_element()
 }
 
-fn drawer_input_well(
-    input: &gpui::Entity<gpui_component::input::InputState>,
+pub(super) fn drawer_title(text: impl Into<SharedString>, palette: SagePalette) -> Div {
+    muted_text(px(12.5), text, palette)
+        .font_medium()
+        .text_color(palette.text_primary)
+}
+
+fn command_row(
+    label: &'static str,
+    command: String,
     palette: SagePalette,
-) -> impl IntoElement {
+    mono: &SharedString,
+) -> Div {
+    let command = meta_kv(label, command, palette, mono);
     h_flex()
-        .flex_1()
-        .min_w(px(180.0))
-        .h(px(30.0))
-        .px(px(9.0))
         .items_center()
-        .rounded(px(7.0))
-        .bg(palette.subcard)
-        .border_1()
-        .border_color(palette.hairline_strong)
-        .child(
-            div().flex_1().min_w_0().text_size(px(12.5)).child(
-                Input::new(input)
-                    .small()
-                    .appearance(false)
-                    .bordered(false)
-                    .cleanable(true),
-            ),
-        )
+        .justify_between()
+        .gap_2()
+        .child(div().flex_1().min_w_0().child(command))
 }
 
 fn render_version_details(
@@ -373,40 +298,15 @@ fn render_version_details(
             col.child(meta_kv("Versions", summary, palette, mono))
         })
         .when_some(harness.update.clone(), |col, update| {
-            let copy_cmd = update.command.clone();
+            let id = format!("hc-copy-update-{hid}");
+            let told = "Copied update command.";
+            let copy = copy_button(id, "Copy", update.command.clone(), told, palette, cx);
             let unlocks = (!update.unlocks.is_empty())
                 .then(|| format!("Updating adds: {}", update.unlocks.join(", ")));
-            col.child(
-                h_flex()
-                    .items_center()
-                    .justify_between()
-                    .gap_2()
-                    .child(div().flex_1().min_w_0().child(meta_kv(
-                        "Update",
-                        update.command,
-                        palette,
-                        mono,
-                    )))
-                    .child(action_button(
-                        format!("hc-copy-update-{hid}"),
-                        "Copy",
-                        IconName::Copy,
-                        false,
-                        palette,
-                        cx.listener(move |this, _, _, cx| {
-                            let cmd = copy_cmd.clone();
-                            copy_and_toast(&this.state, cmd, "Copied update command.", cx);
-                        }),
-                    )),
-            )
-            .when_some(unlocks, |el, text| {
-                el.child(
-                    div()
-                        .text_size(px(12.0))
-                        .text_color(palette.text_muted)
-                        .child(text),
-                )
-            })
+            col.child(command_row("Update", update.command, palette, mono).child(copy))
+                .when_some(unlocks, |el, text| {
+                    el.child(muted_text(px(12.0), text, palette))
+                })
         })
         .into_any_element()
 }

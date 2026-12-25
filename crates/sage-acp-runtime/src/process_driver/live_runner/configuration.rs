@@ -2,12 +2,11 @@ use crate::{
     ConfigCompletionSink, DriverClock, DriverError, HostError, NativeRpcCompletionSink,
     NonfatalRefusal, ProjectIntentAuthority,
 };
-use sage_acp_core::{HarnessAdapter, ResourceMapper};
 use sage_acp_store::AdapterTurnCursor;
 
 use super::super::WorkerCommand;
 use super::{
-    DriverStep, FirstTurnWorkerContext, FirstTurnWorkerState, RunnerAction, StdinTransport,
+    DriverStep, FirstTurnWorkerContext, FirstTurnWorkerState, HarnessProcess, RunnerAction,
     WorkerEnvelope, WorkerState, terminal_cursor,
 };
 
@@ -118,20 +117,12 @@ pub(super) fn settle_pending_config(
     false
 }
 
-pub(super) async fn handle_worker<A, R, T, Auth, C>(
-    mut state: WorkerState<A, R, T, C>,
+pub(super) async fn handle_worker<H: HarnessProcess, Auth: ProjectIntentAuthority>(
+    mut state: WorkerState<H>,
     context: &FirstTurnWorkerContext<Auth>,
     envelope: WorkerEnvelope,
     pending_config: &mut Option<PendingConfig>,
-) -> (RunnerAction<A, R, T, C>, Option<AdapterTurnCursor>)
-where
-    A: HarnessAdapter,
-    R: ResourceMapper,
-    T: StdinTransport,
-    Auth: ProjectIntentAuthority,
-    C: crate::ProcessTreeControl,
-    C::ZeroProof: crate::process_driver::CoordinatorZeroToken,
-{
+) -> (RunnerAction<H>, Option<AdapterTurnCursor>) {
     if matches!(&envelope.command, WorkerCommand::NativeRpc { intent, .. } if matches!(intent.request, sage_acp_core::NativeRpcRequest::RefreshCommands))
     {
         let (command, responder) = envelope.into_parts();

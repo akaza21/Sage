@@ -1,12 +1,11 @@
 mod diagnostic;
 
 use crate::AdapterBatchJournal;
-use sage_acp_core::{HarnessAdapter, ResourceMapper};
 
 use super::{DriverStep, ProcessAdapterDriver};
 use crate::process_driver::{
-    ControlMessage, DispatchSource, DriverError, DriverMailbox, DriverProgress, ProcessTreeControl,
-    ReaderTerminal, StdinTransport, TeardownCause, TreeLeaseOwner, WorkerEnvelope,
+    ControlMessage, DispatchSource, DriverError, DriverMailbox, DriverProgress, HarnessProcess,
+    ReaderTerminal, TeardownCause, TreeLeaseOwner, WorkerEnvelope,
 };
 
 impl DriverStep {
@@ -28,15 +27,7 @@ impl DriverStep {
     }
 }
 
-impl<A, J, R, T, C, L> ProcessAdapterDriver<A, J, R, T, C, L>
-where
-    A: HarnessAdapter,
-    J: AdapterBatchJournal,
-    R: ResourceMapper,
-    T: StdinTransport,
-    C: ProcessTreeControl,
-    L: TreeLeaseOwner,
-{
+impl<H: HarnessProcess, J: AdapterBatchJournal, L: TreeLeaseOwner> ProcessAdapterDriver<H, J, L> {
     #[cfg(any(test, feature = "test-support"))]
     pub async fn run_next(
         &mut self,

@@ -1,8 +1,8 @@
 use crate::chat::lifecycle::create::ChatCreateStore;
 use crate::project_registry::create::ProjectCreateStore;
-use crate::session_events::SessionEventStore;
 use crate::test_support::{
-    browser_tab, database_with_project_using, seed_closed_simulator_history,
+    browser_tab, database_with_project_using, seed_closed_simulator_history, seed_turn,
+    stored_texts,
 };
 use std::fs;
 
@@ -32,7 +32,7 @@ fn browser_layout_persists_and_restores_without_poisoning_chat_projection() {
     let project = database.create_project_with_chat(&root).unwrap();
     let initial = database.bootstrap_snapshot().unwrap();
     let chat_id = initial.active_tab_id.clone().unwrap();
-    let history = seed_closed_simulator_history(
+    seed_closed_simulator_history(
         &database,
         &chat_id,
         "chat beside browser",
@@ -82,10 +82,10 @@ fn browser_layout_persists_and_restores_without_poisoning_chat_projection() {
             && tab.owner_chat_id.is_none()
     }));
     assert_eq!(snapshot.session_id, None);
-    assert_eq!(snapshot.messages.len(), 2);
-    assert_eq!(snapshot.messages[0].session_id, history);
-    assert_eq!(snapshot.messages[0].text, "chat beside browser");
-    assert_eq!(snapshot.messages[1].text, "preserved chat answer");
+    assert_eq!(
+        stored_texts(&reopened, &chat_id),
+        ["chat beside browser", "preserved chat answer"]
+    );
     drop(reopened);
     fs::remove_dir_all(base).unwrap();
 }
@@ -181,9 +181,12 @@ fn insert_empty_chat(database: &Database, project_id: &str, chat_id: &str, ordin
 #[test]
 fn active_empty_chat_never_projects_another_chats_head_or_history() {
     let (database, project_id, chat_id) = database_with_project();
-    database
-        .append_simulator_turn(&chat_id, "other chat prompt", "other chat answer")
-        .unwrap();
+    seed_turn(
+        &database,
+        &chat_id,
+        "other chat prompt",
+        "other chat answer",
+    );
     insert_empty_chat(&database, &project_id, "chat-empty", 1);
     database
         .connection()
@@ -196,15 +199,17 @@ fn active_empty_chat_never_projects_another_chats_head_or_history() {
     let snapshot = database.bootstrap_snapshot().unwrap();
     assert_eq!(snapshot.active_tab_id.as_deref(), Some("chat-empty"));
     assert_eq!(snapshot.session_id, None);
-    assert!(snapshot.messages.is_empty());
 }
 
 #[test]
 fn corrupt_non_chat_attachment_cannot_drive_chat_projection() {
     let (database, _, chat_id) = database_with_project();
-    database
-        .append_simulator_turn(&chat_id, "attached chat prompt", "attached chat answer")
-        .unwrap();
+    seed_turn(
+        &database,
+        &chat_id,
+        "attached chat prompt",
+        "attached chat answer",
+    );
     database
         .connection()
         .execute(
@@ -216,15 +221,17 @@ fn corrupt_non_chat_attachment_cannot_drive_chat_projection() {
     let snapshot = database.bootstrap_snapshot().unwrap();
     assert_eq!(snapshot.active_tab_id.as_deref(), Some(chat_id.as_str()));
     assert_eq!(snapshot.session_id, None);
-    assert!(snapshot.messages.is_empty());
 }
 
 #[test]
 fn file_active_bootstrap_uses_the_latest_chat_ordinal() {
     let (database, project_id, chat_id) = database_with_project();
-    database
-        .append_simulator_turn(&chat_id, "older chat prompt", "older chat answer")
-        .unwrap();
+    seed_turn(
+        &database,
+        &chat_id,
+        "older chat prompt",
+        "older chat answer",
+    );
     insert_empty_chat(&database, &project_id, "chat-latest", 1);
     let root_id: String = database
         .connection()
@@ -260,7 +267,6 @@ fn file_active_bootstrap_uses_the_latest_chat_ordinal() {
     let snapshot = database.bootstrap_snapshot().unwrap();
     assert_eq!(snapshot.active_tab_id.as_deref(), Some("file-active"));
     assert_eq!(snapshot.session_id, None);
-    assert!(snapshot.messages.is_empty());
 }
 
 #[test]
@@ -279,8 +285,7 @@ fn closing_chat_tab_detaches_only_projection_and_restart_preserves_history() {
         .into_iter()
         .find(|tab| tab.id == chat_id)
         .unwrap();
-    let history =
-        seed_closed_simulator_history(&database, &chat_id, "persisted prompt", "persisted answer");
+    seed_closed_simulator_history(&database, &chat_id, "persisted prompt", "persisted answer");
     database
         .persist_project_layout(&ProjectLayoutRequest {
             project_id: project.id.clone(),
@@ -319,7 +324,6 @@ fn closing_chat_tab_detaches_only_projection_and_restart_preserves_history() {
     assert!(restored.tabs.is_empty());
     assert_eq!(restored.active_tab_id, None);
     assert_eq!(restored.session_id, None);
-    assert!(restored.messages.is_empty());
     let durable_after: (i64, i64, i64) = reopened
         .connection()
         .query_row(
@@ -346,10 +350,10 @@ fn closing_chat_tab_detaches_only_projection_and_restart_preserves_history() {
     let restored = reattached.bootstrap_snapshot().unwrap();
     assert_eq!(restored.active_tab_id.as_deref(), Some(chat_id.as_str()));
     assert_eq!(restored.session_id, None);
-    assert_eq!(restored.messages.len(), 2);
-    assert_eq!(restored.messages[0].session_id, history);
-    assert_eq!(restored.messages[0].text, "persisted prompt");
-    assert_eq!(restored.messages[1].text, "persisted answer");
+    assert_eq!(
+        stored_texts(&reattached, &chat_id),
+        ["persisted prompt", "persisted answer"]
+    );
     let durable_final: (i64, i64, i64) = reattached
         .connection()
         .query_row(
@@ -375,9 +379,7 @@ fn creating_a_chat_is_atomic_isolated_and_survives_restart() {
     let project = database.create_project_with_chat(&root).unwrap();
     let initial = database.bootstrap_snapshot().unwrap();
     let first_chat_id = initial.active_tab_id.clone().unwrap();
-    let first_history = database
-        .append_simulator_turn(&first_chat_id, "first prompt", "first response")
-        .unwrap();
+    let first_history = seed_turn(&database, &first_chat_id, "first prompt", "first response");
 
     let second_chat_id = database
         .create_chat(&ProjectLayoutRequest {
@@ -396,17 +398,11 @@ fn creating_a_chat_is_atomic_isolated_and_survives_restart() {
         Some(second_chat_id.as_str())
     );
     assert_eq!(created.tabs.len(), 2);
-    assert!(created.messages.is_empty());
-    database
-        .append_simulator_turn(&second_chat_id, "second prompt", "second response")
-        .unwrap();
-    let first_messages = database.messages_for_chat(&first_chat_id).unwrap();
-    assert_eq!(first_messages.len(), 2);
-    assert_eq!(first_messages[0].text, "first prompt");
-    assert_eq!(first_messages[1].text, "first response");
-    assert_eq!(
-        database.messages_for_chat(&second_chat_id).unwrap().len(),
-        2
+    seed_turn(
+        &database,
+        &second_chat_id,
+        "second prompt",
+        "second response",
     );
     assert_eq!(
         database
@@ -425,7 +421,6 @@ fn creating_a_chat_is_atomic_isolated_and_survives_restart() {
         Some(second_chat_id.as_str())
     );
     assert_eq!(restored.tabs.len(), 2);
-    assert_eq!(restored.messages.len(), 2);
     let first_tab = restored
         .tabs
         .iter()
@@ -442,10 +437,11 @@ fn creating_a_chat_is_atomic_isolated_and_survives_restart() {
         })
         .unwrap();
     let first_restored = reopened.bootstrap_snapshot().unwrap();
-    assert_eq!(first_restored.session_id, Some(first_history.session_id));
-    assert_eq!(first_restored.messages.len(), 2);
-    assert_eq!(first_restored.messages[0].text, "first prompt");
-    assert_eq!(first_restored.messages[1].text, "first response");
+    assert_eq!(first_restored.session_id, Some(first_history));
+    assert_eq!(
+        stored_texts(&reopened, &first_chat_id),
+        ["first prompt", "first response"]
+    );
     drop(reopened);
     fs::remove_dir_all(base).unwrap();
 }
@@ -516,4 +512,35 @@ fn durable_chat_capacity_rejects_creation_without_changing_the_layout() {
             .unwrap(),
         LIMITS.durable.chats_per_project as i64
     );
+}
+
+#[test]
+fn a_project_opens_when_its_open_chat_has_more_than_5000_items() {
+    let (database, _, chat_id) = database_with_project();
+    let session = seed_closed_simulator_history(&database, &chat_id, "first", "last");
+    let connection = database.connection();
+    connection
+        .execute(
+            "WITH RECURSIVE added(n) AS (SELECT 1 UNION ALL SELECT n+1 FROM added WHERE n<5000)
+             INSERT INTO items(id,project_id,chat_id,session_id,turn_id,runtime_epoch,ordinal,
+               origin,kind,lifecycle,payload_json,payload_bytes,payload_digest,
+               created_at,updated_at,terminal_at)
+             SELECT 'long-'||n,project_id,chat_id,session_id,turn_id,runtime_epoch,ordinal+n+1,
+               origin,'usage',lifecycle,payload_json,payload_bytes,payload_digest,
+               created_at,updated_at,terminal_at
+             FROM items,added WHERE ordinal=0",
+            [],
+        )
+        .unwrap();
+    connection
+        .execute(
+            "UPDATE acp_session_usage SET item_count=item_count+5000 WHERE session_id=?1",
+            [&session],
+        )
+        .unwrap();
+    drop(connection);
+
+    let snapshot = database.bootstrap_snapshot().unwrap();
+
+    assert_eq!(snapshot.active_tab_id, Some(chat_id));
 }

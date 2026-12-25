@@ -113,12 +113,6 @@ impl Osc7Scanner {
     }
 }
 
-/// Extracts the most recent OSC 7 working directory (`ESC ] 7 ; file://host/path BEL|ST`) from a
-/// single PTY byte slice, rejecting UNC paths (`A6`).
-pub fn scan_osc7_cwd(bytes: &[u8]) -> Option<PathBuf> {
-    scan_osc7_buffer(bytes).0
-}
-
 fn scan_osc7_buffer(bytes: &[u8]) -> (Option<PathBuf>, Option<usize>) {
     const PREFIX: &[u8] = b"\x1b]7;";
     let mut latest: Option<PathBuf> = None;

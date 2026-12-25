@@ -7,12 +7,14 @@ use sage_domain::{
     chat::{ProjectLayoutRequest, WorkbenchTab},
     project::BootstrapSnapshot,
 };
+use serde_json::json;
 use uuid::Uuid;
 
 use crate::{
-    project_registry::create::ProjectCreateStore, session_events::SessionEventStore,
-    workbench::persistence::store::WorkbenchStore,
+    project_registry::create::ProjectCreateStore, workbench::persistence::store::WorkbenchStore,
 };
+
+const CAPABILITIES: &str = r#"{"schemaVersion":1,"protocolVersion":"sage-simulator-v1","newSession":false,"resumeSession":false,"loadSession":false,"closeSession":false,"prompt":true,"cancel":false,"nativeSessionFork":false,"activeTurnSteer":false,"childConversationProjection":false,"childTranscriptRead":false,"collaborationEventProjection":false,"multiRootExtensionSchemaId":null,"modelCount":2,"configCount":0}"#;
 
 pub fn database_with_project_using<E: std::fmt::Debug>(
     open: impl FnOnce(&Path) -> Result<Database, E>,
@@ -32,21 +34,119 @@ pub fn database_with_project_using<E: std::fmt::Debug>(
     (database, project.id, chat_id)
 }
 
+/// A ready session with one finished turn, as the chat's current session.
+pub fn seed_turn(database: &Database, chat_id: &str, user: &str, assistant: &str) -> String {
+    let session_id = Uuid::new_v4().to_string();
+    let turn_id = Uuid::new_v4().to_string();
+    let now = now_millis();
+    let mut connection = database.write_connection().expect("write connection");
+    let transaction = connection.transaction().expect("transaction");
+    let project_id: String = transaction
+        .query_row(
+            "SELECT project_id FROM chats WHERE id=?1",
+            [chat_id],
+            |row| row.get(0),
+        )
+        .expect("chat's project");
+    sage_acp_store::auto_title_first_prompt_in(&transaction, &project_id, chat_id, user, now)
+        .expect("title the chat");
+    transaction
+        .execute(
+            "UPDATE chats SET projection_revision=1,updated_at=?2 WHERE id=?1",
+            params![chat_id, now],
+        )
+        .expect("advance the chat");
+    transaction
+        .execute(
+            "INSERT INTO agent_sessions(
+               id,project_id,chat_id,ordinal,binding_id,binding_digest,model_id,
+               external_session_id,capabilities_json,state,residency,legacy,revision,
+               projection_revision,created_at,updated_at
+             ) VALUES (?1,?2,?3,0,'sage-simulator',?4,'sim-fast',?1,?5,'ready','cold',0,0,1,?6,?6)",
+            params![
+                session_id,
+                project_id,
+                chat_id,
+                "0".repeat(64),
+                CAPABILITIES,
+                now
+            ],
+        )
+        .expect("insert session");
+    transaction
+        .execute(
+            "INSERT INTO chat_session_heads(
+               project_id,chat_id,session_id,installed_revision,installed_at
+             ) VALUES (?1,?2,?3,1,?4)",
+            params![project_id, chat_id, session_id, now],
+        )
+        .expect("install session");
+    transaction
+        .execute(
+            "INSERT INTO session_runtime_epochs(
+               project_id,chat_id,session_id,runtime_epoch,state,started_at,terminal_at,exit_kind
+             ) VALUES (?1,?2,?3,1,'exited',?4,?4,'simulatorSynchronous')",
+            params![project_id, chat_id, session_id, now],
+        )
+        .expect("insert runtime epoch");
+    transaction
+        .execute(
+            "INSERT INTO turns(
+               id,project_id,chat_id,session_id,runtime_epoch,ordinal,client_intent_id,
+               state,delivery_state,revision,created_at,updated_at,terminal_at
+             ) VALUES (?1,?2,?3,?4,1,0,?1,'completed','correlated',0,?5,?5,?5)",
+            params![turn_id, project_id, chat_id, session_id, now],
+        )
+        .expect("insert turn");
+    for (ordinal, role, text) in [(0, "user", user), (1, "assistant", assistant)] {
+        let payload = json!({ "role": role, "text": text }).to_string();
+        transaction
+            .execute(
+                "INSERT INTO items(
+                   id,project_id,chat_id,session_id,turn_id,runtime_epoch,ordinal,origin,kind,
+                   lifecycle,payload_json,payload_bytes,payload_digest,revision,created_at,
+                   updated_at,terminal_at
+                 ) VALUES (?1,?2,?3,?4,?5,1,?6,'primary','text','completed',?7,?8,?9,0,?10,?10,?10)",
+                params![
+                    Uuid::new_v4().to_string(),
+                    project_id,
+                    chat_id,
+                    session_id,
+                    turn_id,
+                    ordinal,
+                    payload,
+                    payload.len() as i64,
+                    "0".repeat(64),
+                    now
+                ],
+            )
+            .expect("insert item");
+    }
+    transaction.commit().expect("commit seeded turn");
+    session_id
+}
+
+pub fn stored_texts(database: &Database, chat_id: &str) -> Vec<String> {
+    database
+        .connection()
+        .prepare("SELECT payload_json->>'text' FROM items WHERE chat_id=?1 ORDER BY ordinal")
+        .and_then(|mut statement| statement.query_map([chat_id], |row| row.get(0))?.collect())
+        .expect("stored texts")
+}
+
 pub fn seed_closed_simulator_history(
     database: &Database,
     chat_id: &str,
     user: &str,
     assistant: &str,
 ) -> String {
-    let history = database
-        .append_simulator_turn(chat_id, user, assistant)
-        .expect("append simulator turn");
+    let session_id = seed_turn(database, chat_id, user, assistant);
     let mut connection = database.write_connection().expect("write connection");
     let transaction = connection.transaction().expect("transaction");
     transaction
         .execute(
             "DELETE FROM chat_session_heads WHERE session_id=?1",
-            [&history.session_id],
+            [&session_id],
         )
         .expect("delete chat session head");
     let now = now_millis();
@@ -54,18 +154,18 @@ pub fn seed_closed_simulator_history(
         .execute(
             "UPDATE agent_sessions SET state='closing',revision=revision+1,updated_at=?2
              WHERE id=?1 AND state='ready'",
-            params![history.session_id, now],
+            params![session_id, now],
         )
         .expect("mark session closing");
     transaction
         .execute(
             "UPDATE agent_sessions SET state='closed',revision=revision+1,updated_at=?2,terminal_at=?2
              WHERE id=?1 AND state='closing'",
-            params![history.session_id, now],
+            params![session_id, now],
         )
         .expect("mark session closed");
     transaction.commit().expect("commit closed history");
-    history.session_id
+    session_id
 }
 
 pub fn layout_request_from_snapshot(snapshot: &BootstrapSnapshot) -> ProjectLayoutRequest {

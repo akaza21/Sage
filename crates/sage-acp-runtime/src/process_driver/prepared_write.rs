@@ -1,11 +1,12 @@
+use crate::CoordinatorZeroToken;
+use crate::SqliteAdapterBatchJournal;
 use crate::{AdapterBatchJournal, CoordinatorError, HostCancelIntent};
 use sage_acp_core::Prompt;
-use sage_acp_core::{HarnessAdapter, ResourceMapper};
 use sage_acp_store::{AdapterTurnCursor, SendObservation};
 
 use super::{
-    CancelIntent, CompletedDriverParts, CoordinatorZeroToken, DriverError, DriverMailbox,
-    PreparedDriverTurn, ProcessTreeControl, RebindFailure, StdinTransport, WriteFenceError,
+    CancelIntent, CompletedDriverParts, DriverError, DriverMailbox, HarnessProcess,
+    PreparedDriverTurn, RebindFailure, WriteFenceError,
 };
 
 mod cancel;
@@ -40,15 +41,11 @@ enum CancelWireState {
     Teardown,
 }
 
-pub struct PreparedProcessWrite<A, J, R, T, C>
-where
-    A: HarnessAdapter,
-    J: AdapterBatchJournal,
-    R: ResourceMapper,
-    T: StdinTransport,
-    C: ProcessTreeControl,
-{
-    pub turn: PreparedDriverTurn<A, J, R, T, C>,
+pub struct PreparedProcessWrite<
+    H: HarnessProcess,
+    J: AdapterBatchJournal = SqliteAdapterBatchJournal,
+> {
+    pub turn: PreparedDriverTurn<H, J>,
     delivery: PromptDelivery,
     cancel_intent: Option<HostCancelIntent>,
     cancel_wire: CancelWireState,
@@ -57,16 +54,9 @@ where
     pending_steer: Option<PendingSteer>,
 }
 
-impl<A, J, R, T, C> PreparedProcessWrite<A, J, R, T, C>
-where
-    A: HarnessAdapter,
-    J: AdapterBatchJournal,
-    R: ResourceMapper,
-    T: StdinTransport,
-    C: ProcessTreeControl,
-{
+impl<H: HarnessProcess, J: AdapterBatchJournal> PreparedProcessWrite<H, J> {
     pub fn new(
-        turn: PreparedDriverTurn<A, J, R, T, C>,
+        turn: PreparedDriverTurn<H, J>,
         prompt: Prompt,
         access_mode: sage_acp_protocol::access_mode::SessionAccessMode,
     ) -> Self {
@@ -86,7 +76,7 @@ where
         }
     }
 
-    pub(crate) fn started_by_harness(turn: PreparedDriverTurn<A, J, R, T, C>) -> Self {
+    pub(crate) fn started_by_harness(turn: PreparedDriverTurn<H, J>) -> Self {
         Self {
             delivery: PromptDelivery::delivered(turn.dispatch.turn_id().clone()),
             turn,
@@ -236,17 +226,10 @@ where
         Ok(self)
     }
 
-    #[expect(
-        clippy::type_complexity,
-        reason = "spells out the generic driver types used only at this site"
-    )]
     pub(crate) fn try_into_completed(
         self,
         mailbox: &DriverMailbox,
-    ) -> Result<
-        CompletedDriverParts<A, J, R, T, C, crate::SessionTreeLease>,
-        Box<PreparedWriteFailure<Self>>,
-    > {
+    ) -> Result<CompletedDriverParts<H, J>, Box<PreparedWriteFailure<Self>>> {
         let Self {
             turn,
             delivery,
@@ -305,10 +288,7 @@ where
         let _ = self.turn.driver.dispatch_close_session();
     }
 
-    pub(crate) async fn park_after_zero(&mut self, token: sage_acp_core::ZeroProcessToken)
-    where
-        C::ZeroProof: CoordinatorZeroToken,
-    {
+    pub(crate) async fn park_after_zero(&mut self, token: sage_acp_core::ZeroProcessToken) {
         let owner = self.turn.driver.owner.clone();
         let Ok(proof) = token.try_into_coordinator_proof(owner.clone()) else {
             return;

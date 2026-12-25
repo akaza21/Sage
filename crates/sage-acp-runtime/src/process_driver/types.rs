@@ -1,8 +1,10 @@
-use std::time::Instant;
+use std::{marker::PhantomData, time::Instant};
 
 use crate::{NonfatalRefusal, SessionTreeLease};
-use sage_acp_core::EgressTransport;
-use sage_acp_core::{StdinEndpoint, TreeControl, TreeExit, ZeroProcessToken};
+use sage_acp_core::{
+    EgressTransport, HarnessAdapter, ResourceMapper, StdinEndpoint, TreeControl, TreeExit,
+    ZeroProcessToken,
+};
 use sage_acp_protocol::scheduler::RuntimeOwner;
 use sage_process::error::LaunchError;
 
@@ -151,7 +153,7 @@ impl DriverClock for SystemDriverClock {
     }
 }
 
-pub trait StdinTransport: EgressTransport {
+pub trait StdinTransport: EgressTransport + Send + 'static {
     fn close(&mut self);
 }
 
@@ -162,7 +164,7 @@ impl StdinTransport for StdinEndpoint {
 }
 
 pub trait ProcessTreeControl {
-    type ZeroProof;
+    type ZeroProof: CoordinatorZeroToken;
 
     fn request_termination(&self, reason: TreeExit) -> Result<(), LaunchError>;
     fn request_graceful_termination(&self, reason: TreeExit) -> Result<(), LaunchError> {
@@ -181,6 +183,34 @@ pub trait ProcessTreeControl {
         None
     }
 }
+
+/// What one harness process is made of. Production runs each harness on its
+/// own or on a shared process tree, tests on stand-ins.
+pub trait HarnessProcess: 'static {
+    type Adapter: HarnessAdapter + Send + 'static;
+    type Resources: ResourceMapper + Send + 'static;
+    type Input: StdinTransport;
+    type Tree: ProcessTreeControl + Clone + Send + 'static;
+}
+
+pub struct ProcessOf<Adapter, Resources, Input, Tree>(
+    PhantomData<(Adapter, Resources, Input, Tree)>,
+);
+
+impl<
+    Adapter: HarnessAdapter + Send + 'static,
+    Resources: ResourceMapper + Send + 'static,
+    Input: StdinTransport,
+    Tree: ProcessTreeControl + Clone + Send + 'static,
+> HarnessProcess for ProcessOf<Adapter, Resources, Input, Tree>
+{
+    type Adapter = Adapter;
+    type Resources = Resources;
+    type Input = Input;
+    type Tree = Tree;
+}
+
+pub(crate) type ZeroProofOf<H> = <<H as HarnessProcess>::Tree as ProcessTreeControl>::ZeroProof;
 
 pub trait CoordinatorZeroToken {
     fn try_into_coordinator_proof(
