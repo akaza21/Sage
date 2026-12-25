@@ -388,7 +388,7 @@ impl WorkbenchView {
                             .then(|| self.take_editor_place(cx))
                             .flatten()
                     })
-                    .or_else(|| self.request_to_focus(cx))
+                    .or_else(|| self.chat_to_focus(cx))
             };
             if overlay.is_none() {
                 self.focus_saved_or_root(restored, terminal_open, window, cx);

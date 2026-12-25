@@ -103,14 +103,17 @@ pub(super) fn tool_preview_line(
     | ToolPresentation::Mcp { label, .. }
     | ToolPresentation::Subagent { label, .. }
     | ToolPresentation::Other { label, .. }) = presentation;
+    let label = match presentation {
+        ToolPresentation::Execute {
+            display_command: Some(command),
+            ..
+        } => command.as_str(),
+        _ => label.as_str(),
+    };
     let file_line = file_tool_line(presentation, state, input_summary);
     let waiting_is_said = file_line.is_some();
     let line = file_line.unwrap_or_else(|| {
-        let first = label
-            .as_str()
-            .lines()
-            .map(str::trim)
-            .find(|line| !line.is_empty());
+        let first = label.lines().map(str::trim).find(|line| !line.is_empty());
         first.unwrap_or_default().to_owned()
     });
     match state {
