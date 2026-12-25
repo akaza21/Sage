@@ -43,7 +43,11 @@ pub(crate) fn transport_failure(
     let method = decoder
         .take_rejected_method()
         .or_else(|| extract_wire_tag(chunk));
-    FrameFailure::from_transport(error, method)
+    FrameFailure {
+        kind: FrameFailureKind::Transport(error),
+        method,
+        note: None,
+    }
 }
 
 /// Unified Plane A router for oversized (`> 1 MiB`) and structurally dense
@@ -120,8 +124,8 @@ pub(crate) fn recover_or_route_dense_frame<A: HarnessAdapter, R: ResourceMapper>
         );
         return route_unadmittable_envelope(adapter, envelope);
     }
-    Err(FrameFailure::from_structure(
-        error,
+    Err(FrameFailure::for_frame(
+        FrameFailureKind::Structure(error),
         frame,
         adapter.frame_rejection_note(),
     ))
