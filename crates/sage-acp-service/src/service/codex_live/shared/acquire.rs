@@ -2,7 +2,7 @@ use std::time::Instant;
 
 use sage_acp_core::{LaunchSpec, PlatformSupervisor, TreeExit};
 use sage_acp_runtime::{RunnerControl, RunnerProcessControl, SessionTreeLease};
-use sage_acp_store::{ActivateSessionCommand, ActivationAbortCategory};
+use sage_acp_store::ActivateSessionCommand;
 
 use super::super::super::{
     CodexLaunchSetupError, CodexSessionError,
@@ -11,7 +11,7 @@ use super::super::super::{
 };
 use super::super::{
     helpers::{after_launch, map_gate_error, recovery_required},
-    types::{ActivationAbortIntent, PendingCodexRecovery},
+    types::{AbortedStart, ActivationAbortIntent, PendingCodexRecovery},
 };
 use super::{CodexSharedHostPool, CodexStdin, CodexStdout};
 
@@ -179,9 +179,10 @@ impl Lane<'_> {
             Err(Some(token)) => {
                 drop(active);
                 if let Err(pending) = self.shutdown_activation_after_token(
-                    abort.clone(),
-                    ActivationAbortCategory::AssemblyFailure,
-                    session_lease,
+                    AbortedStart {
+                        abort: abort.clone(),
+                        lease: session_lease,
+                    },
                     token,
                 ) {
                     self.retain_codex_recovery(pending);
