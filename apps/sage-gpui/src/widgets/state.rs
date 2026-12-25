@@ -11,7 +11,7 @@ use sage_core::widget_spec::{
     parse_and_validate_widget,
 };
 
-use crate::state::{DRAFT_CHAT_KEY, WorkbenchState};
+use crate::state::WorkbenchState;
 use crate::theme::SagePalette;
 
 const MAX_CHECKED_ENTRIES: usize = MAX_WIDGET_NODES * 16;
@@ -113,10 +113,7 @@ pub fn stage_widget_action_prompt(
         return false;
     }
     state.update(cx, |s, cx| {
-        let key = s
-            .active_chat_id
-            .clone()
-            .unwrap_or_else(|| DRAFT_CHAT_KEY.to_owned());
+        let key = s.active_chat_key();
         let existing = s
             .composer_drafts
             .get(&key)

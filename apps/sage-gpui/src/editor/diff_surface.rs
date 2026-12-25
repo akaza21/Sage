@@ -16,7 +16,7 @@ use gpui_component::{Sizable as _, h_flex, v_flex};
 
 use sage_domain::editor::FileDiff;
 
-use crate::state::{DRAFT_CHAT_KEY, LINE_COMMENT_LABEL, WorkbenchState};
+use crate::state::{LINE_COMMENT_LABEL, WorkbenchState};
 use crate::theme::SagePalette;
 
 use super::diff_model::PreparedDiff;
@@ -40,9 +40,7 @@ impl CommentDestination {
             Self::ReviewChat => st.editor_review.session.as_ref().map(|r| r.chat_id.clone()),
             Self::ActiveChat => None,
         };
-        review
-            .or_else(|| st.active_chat_id.clone())
-            .unwrap_or_else(|| DRAFT_CHAT_KEY.to_owned())
+        review.unwrap_or_else(|| st.active_chat_key())
     }
 
     fn names(self) -> (&'static str, &'static str) {
