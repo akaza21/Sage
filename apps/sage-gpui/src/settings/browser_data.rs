@@ -12,6 +12,7 @@ use gpui_component::{Icon, IconName, StyledExt as _, h_flex, input::InputState, 
 use sage_workbench_store::Visit;
 
 use super::SettingsView;
+use super::rows::{muted_text, row_title};
 use super::ui::{action_button, card_row, card_section, divider, linear_card, setting_row};
 use crate::browser::ClearTimeRange;
 use crate::theme::SagePalette;
@@ -296,19 +297,8 @@ fn data_type_checkbox(
                 .flex_1()
                 .min_w_0()
                 .gap(px(1.0))
-                .child(
-                    div()
-                        .text_size(px(12.5))
-                        .font_medium()
-                        .text_color(palette.text_primary)
-                        .child(title),
-                )
-                .child(
-                    div()
-                        .text_size(px(11.0))
-                        .text_color(palette.text_muted)
-                        .child(subtitle),
-                ),
+                .child(row_title(title, palette).text_size(px(12.5)))
+                .child(muted_text(px(11.0), subtitle, palette)),
         )
         .into_any_element()
 }
