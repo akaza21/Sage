@@ -26,7 +26,13 @@ pub(super) fn enqueue_worker_command(
         pending_cmds.retain(|(_, e)| {
             matches!(
                 e,
-                C::Autofill { .. } | C::SetScreencast(_) | C::SetViewport(_) | C::SetColorScheme(_)
+                C::Autofill { .. }
+                    | C::SetScreencast(_)
+                    | C::SetViewport(_)
+                    | C::SetColorScheme(_)
+                    | C::SetFrozen(_)
+                    | C::SetMuted(_)
+                    | C::SetConsoleSubscribed(_)
             )
         });
     } else if matches!(
