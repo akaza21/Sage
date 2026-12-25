@@ -27,7 +27,7 @@ const MAX_QUICK_OPEN_FILES: usize = 5_000;
 pub struct FileQuery {
     pub text: String,
     pub limit: usize,
-    pub generation: u64,
+    pub generation: Option<u64>,
     pub session: u64,
     pub recent: Vec<ResourceRef>,
 }
@@ -73,11 +73,9 @@ impl BackendRuntime {
         &self,
         project_id: &str,
     ) -> AppResult<(Vec<WorkspaceEntry>, bool)> {
-        let generation = next_file_search();
         let query = FileQuery {
             limit: MAX_QUICK_OPEN_FILES,
-            generation,
-            session: generation,
+            session: next_file_search(),
             ..Default::default()
         };
         let (found, more) = match self.find_files(project_id, &query)? {
@@ -87,7 +85,11 @@ impl BackendRuntime {
                 truncated,
                 ..
             } => (results, truncated || files > MAX_QUICK_OPEN_FILES),
-            Outcome::Superseded => (Vec::new(), true),
+            Outcome::Superseded => {
+                return Err(AppError::InvalidRequest(
+                    "Listing the files was interrupted. Try again.".into(),
+                ));
+            }
         };
         let entries = found.into_iter().map(|file| WorkspaceEntry {
             name: Path::new(&file.relative_path)

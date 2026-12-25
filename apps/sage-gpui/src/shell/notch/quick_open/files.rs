@@ -39,7 +39,7 @@ impl QuickOpen {
         let query = FileQuery {
             text: name,
             limit,
-            generation: next_file_search(),
+            generation: Some(next_file_search()),
             session: self.session,
             recent,
         };
