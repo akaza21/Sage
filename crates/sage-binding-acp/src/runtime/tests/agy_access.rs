@@ -398,6 +398,35 @@ fn local_sage_artifacts_auto_approves_in_auto_and_accept_edits_only() {
 }
 
 #[test]
+fn a_new_file_is_asked_about_as_new_and_an_empty_one_as_an_edit() {
+    let mut fix = agy_runtime("new-file", false, false);
+    open_agy_session(&mut fix);
+    begin_turn_in_mode(&mut fix, SessionAccessMode::Ask, "m-1");
+    std::fs::write(fix.root.join("empty.txt"), "").unwrap();
+    for (req_id, name, asked) in [
+        (201, "heron.txt", "Create file?\n+hello"),
+        (202, "empty.txt", "Edit file?\n+hello"),
+    ] {
+        let path = fix.root.join(name);
+        let call = json!({"toolCallId": name, "title": format!("Edited {name}"), "kind": "edit",
+            "locations": [{"path": path}],
+            "content": [{"type": "diff", "path": path, "oldText": "", "newText": "hello\n"}]});
+        let mut two_files = call.clone();
+        two_files["toolCallId"] = json!(format!("two-{name}"));
+        let diffs = two_files["content"].as_array_mut().unwrap();
+        diffs.push(json!({"type": "diff", "path": "/w/b.txt", "oldText": "a", "newText": "b"}));
+        let batch = ingest_tool_and_permission(&mut fix, req_id + 10, two_files);
+        assert!(!format!("{:?}", batch.events()).contains("Create "));
+        let batch = ingest_tool_and_permission(&mut fix, req_id, call);
+        let summary = batch.events().iter().find_map(|event| match event {
+            AdapterEvent::PermissionRequest { payload, .. } => Some(serde_json::to_value(payload)),
+            _ => None,
+        });
+        assert_eq!(summary.unwrap().unwrap()["payload"]["summary"], asked);
+    }
+}
+
+#[test]
 fn plan_and_ask_safety_gate_stops_file_creation_and_side_effect_tools() {
     use sage_acp_protocol::{intent::NormalizedPayload, lifecycle::TurnState};
 
@@ -520,6 +549,33 @@ fn plan_mode_shows_the_agents_own_plan_file_and_still_stops_every_other_write() 
         AdapterEvent::Item { payload: NormalizedPayload::Plan { summary }, .. }
             if summary.as_str().trim() == "# Fix both tests"
     )));
+
+    begin_turn_in_mode(&mut fix, SessionAccessMode::AcceptEdits, "msg-implement");
+    for (path, files) in [
+        (folder.join("walkthrough.md"), 0),
+        (fix.root.join("notes.md"), 1),
+    ] {
+        std::fs::write(&path, "# Done\n").unwrap();
+        let path = text(path);
+        let update = json!({"sessionUpdate":"tool_call","toolCallId":path,"name":"write_file",
+            "kind":"edit","status":"completed","title":"File","locations":[{"path":path}],
+            "content":[{"type":"diff","path":path,"oldText":null,"newText":"# Done\n"}]});
+        let written = fix.runtime.ingest(
+            &frame(json!({"jsonrpc":"2.0","method":"session/update","params":{"sessionId":SESSION,"update":update}})),
+            &Mapper,
+        );
+        let written = written.unwrap();
+        let shown = written.events().iter().filter(|event| {
+            matches!(
+                event,
+                AdapterEvent::Item {
+                    payload: NormalizedPayload::FileChangeDiff { .. },
+                    ..
+                }
+            )
+        });
+        assert_eq!(shown.count(), files, "{path}: {:?}", written.events());
+    }
 
     for case in [
         "other-session",

@@ -312,7 +312,7 @@ impl Render for ComposerView {
                     .as_ref()
                     .map_or("Choose project", |p| p.name.as_str()),
                 branch_name: branch_name.as_deref(),
-                access_mode,
+                access_mode: s.effective_access_mode_for(&chat_key, self.plan_mode),
                 access_label: &access_label,
                 active_turn,
                 active_popover: self.active_popover,

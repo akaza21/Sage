@@ -1,14 +1,16 @@
 use serde_json::{Value, json};
 
 use sage_acp_core::{AdapterBatch, AdapterEvent as SharedEvent, AdapterRuntimeError};
-use sage_acp_protocol::{access_mode::SessionAccessMode, intent::NormalizedPayload};
+use sage_acp_protocol::{
+    access_mode::SessionAccessMode, contract::SafeText, intent::NormalizedPayload,
+};
 
 use super::super::super::translator::AdapterEvent as StandardEvent;
 use super::super::{
     PermissionIntent, PermissionReply, PermissionState, StandardAcpRuntime, outbound,
     permission_identity,
 };
-use super::created_file::created_file_content;
+use super::created_file::{asks_for_new_file, created_file_content};
 use super::path::{
     is_read_only_inspection_permission, workspace_edit_path, workspace_edit_target, workspace_roots,
 };
@@ -213,10 +215,18 @@ impl StandardAcpRuntime {
                         external_key,
                         lifecycle,
                         tool_state,
-                        payload: payload @ NormalizedPayload::PermissionRequest { .. },
+                        payload: mut payload @ NormalizedPayload::PermissionRequest { .. },
                     } => {
                         let _ = (external_key, lifecycle, tool_state);
                         saw_permission = true;
+                        if let NormalizedPayload::PermissionRequest { summary, .. } = &mut payload
+                            && let Some(edit) = summary.as_str().strip_prefix("Edit ")
+                            && asks_for_new_file(&value, &self.workspace_root)
+                            && let Ok(create) =
+                                SafeText::new("permissionSummary", format!("Create {edit}"))
+                        {
+                            *summary = create;
+                        }
                         if reply == PermissionReply::AwaitUser {
                             published.push(SharedEvent::PermissionRequest {
                                 turn_id: self.turn_identity()?,

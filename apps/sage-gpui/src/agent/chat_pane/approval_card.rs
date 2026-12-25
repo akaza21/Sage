@@ -94,10 +94,7 @@ pub(super) fn render_request_card(
     let summary = (!summary.is_empty()).then(|| {
         let (pane, view) = (pane.clone(), pane.entity_id());
         let show_all = move |_: &mut Window, cx: &mut App| {
-            pane.update(cx, |pane, cx| {
-                pane.answering.summary.show_all();
-                cx.notify();
-            });
+            pane.update(cx, |pane, cx| pane.show_all(cx));
         };
         let summary = Summary {
             slot_tag,

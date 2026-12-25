@@ -2223,6 +2223,10 @@ fn a_command_that_does_not_fit_is_only_allowed_after_showing_all(cx: &mut TestAp
         bench.press("escape");
         bench.play(SETTLED);
     }
+    let noted = "npm test\\n(cwd: .)\\n(runs without a sandbox)";
+    bench.ask(2, &PERMISSION.replace("npm test", noted));
+    bench.play(SETTLED);
+    assert!(bench.vcx.debug_bounds("notch-answer-0").is_some());
 }
 
 #[gpui::test]

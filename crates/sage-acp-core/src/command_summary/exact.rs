@@ -167,7 +167,7 @@ pub fn sanitize_permission_cwd(cwd: &str, workspace_roots: &[&Path]) -> Option<S
 }
 
 /// Sanitizes a permission approval command and appends a sanitized working directory
-/// (`<cmd> (cwd: <dir>)`) whenever `cwd` is present and safe to display.
+/// (`(cwd: <dir>)` on its own line) whenever `cwd` is present and safe to display.
 pub fn sanitize_permission_command_with_cwd(
     command: &str,
     cwd: Option<&str>,
@@ -185,8 +185,7 @@ pub fn sanitize_permission_command_with_cwd(
 }
 
 pub fn command_with_note(command: &str, note: &str) -> String {
-    let gap = if command.contains('\n') { '\n' } else { ' ' };
-    format!("{command}{gap}({note})")
+    format!("{command}\n({note})")
 }
 
 fn stage_exact_workspace_paths<'a>(
