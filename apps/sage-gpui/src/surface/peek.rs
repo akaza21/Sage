@@ -183,8 +183,11 @@ impl Peek {
         let Some(thread) = self.thread.clone() else {
             return false;
         };
+        let shown = self.shown.as_ref();
+        let request = shown.and_then(|shown| Some(&shown.request.as_ref()?.0));
         self.state.update(cx, |state, cx| {
-            state.open_chat_in_agent(&thread.project_id, thread.thread_id, cx)
+            let chat_id = state.chat_to_open(&thread.thread_id, request);
+            state.open_chat_in_agent(&thread.project_id, chat_id, cx)
         })
     }
 

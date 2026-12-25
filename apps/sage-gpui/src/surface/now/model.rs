@@ -22,6 +22,7 @@ pub(super) const SHORT_LIST: usize = 3;
 #[derive(Clone, PartialEq)]
 pub(super) struct ThreadRow {
     pub id: String,
+    pub opens: String,
     pub project_id: Option<String>,
     pub project: String,
     pub title: String,
@@ -167,6 +168,7 @@ impl NowModel {
                 });
             let row = ThreadRow {
                 id: chat.id.clone(),
+                opens: s.chat_to_open(&chat.id, None),
                 project_id: Some(project.to_owned()),
                 project: project_name(s, project),
                 title: match unsent {
@@ -233,6 +235,7 @@ impl NowModel {
             }
             model.running.push(ThreadRow {
                 id: key.clone(),
+                opens: key.clone(),
                 project_id: None,
                 project: "New thread".to_owned(),
                 title: first_line(&pending.display_text),
@@ -251,8 +254,10 @@ impl NowModel {
             .sort_by_key(|item| (item.order(), Reverse(item.at())));
         let waiting = s.open_requests.waiting().filter_map(|request| {
             let card = RequestCard::new(s, request)?;
+            let thread_id = request.thread_chat_id.as_str();
             let thread = ThreadRow {
-                id: request.thread_chat_id.as_str().to_owned(),
+                id: thread_id.to_owned(),
+                opens: s.chat_to_open(thread_id, Some(request)),
                 project_id: Some(request.item.project_id.as_str().to_owned()),
                 project: card.project.clone().unwrap_or_else(no_project),
                 title: card.title.clone(),

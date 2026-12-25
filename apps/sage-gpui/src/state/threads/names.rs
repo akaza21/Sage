@@ -1,5 +1,7 @@
 use std::sync::Arc;
 
+use sage_acp_store::OpenRequest;
+
 use super::{SideChat, ThreadRow};
 use crate::shell::display_chat_title;
 use crate::state::WorkbenchState;
@@ -8,6 +10,19 @@ use crate::ui::Status;
 impl WorkbenchState {
     pub fn thread_of_chat(&self, chat_id: &str) -> Option<&Arc<ThreadRow>> {
         self.thread_list().row_of_chat(chat_id)
+    }
+
+    pub(crate) fn chat_to_open(&self, thread_id: &str, request: Option<&OpenRequest>) -> String {
+        let is_side_chat = |chat_id: &&str| {
+            let row = self.thread_of_chat(thread_id);
+            row.is_some_and(|row| row.side_chats.iter().any(|side| side.chat_id == *chat_id))
+        };
+        let answered = || {
+            let result = self.thread_summary(thread_id)?.result.as_ref()?;
+            (!self.last_send_errors.contains_key(thread_id)).then_some(result.chat_id.as_str())
+        };
+        let shown = request.map_or_else(answered, |request| Some(request.item.chat_id.as_str()));
+        shown.filter(is_side_chat).unwrap_or(thread_id).to_owned()
     }
 
     pub fn shown_chat_title(&self, chat_id: &str) -> String {
