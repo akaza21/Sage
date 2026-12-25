@@ -307,8 +307,9 @@ fn a_pinned_app_has_one_tab_through_sign_in_projects_and_a_restart(cx: &mut Test
     });
 }
 
-#[test]
-fn two_windows_pin_and_unpin_one_app_without_a_double() {
+#[gpui::test]
+fn two_windows_pin_and_unpin_one_app_without_a_double(cx: &mut TestAppContext) {
+    let _chromium = claim_shared_chromium(cx);
     let folder = TestTempDir::new("sage-pin-race");
     let runtime = BackendRuntime::open_in(folder.to_owned()).unwrap();
     let toggle = || runtime.toggle_pinned_app("Docs", "https://docs.rs/guide", Some("one"));
@@ -463,9 +464,11 @@ fn an_unreadable_pin_database_is_reported_once(cx: &mut TestAppContext) {
     fs::create_dir(folder.join(PINNED_APPS_FILE_NAME)).unwrap();
     let state =
         cx.new(|_| WorkbenchState::new(BackendRuntime::open_in(folder.to_owned()).unwrap()));
-    let (_pane, mut vcx) = open_pane(cx, &state, 1);
+    let (_pane, vcx) = &mut open_pane(cx, &state, 1);
+    let told = |vcx: &VisualTestContext| state.read_with(vcx, |state, _| state.toasts.len());
+    wait_for(vcx, "the notice", |vcx| told(vcx) > 0);
     for _ in 0..8 {
-        draw(&mut vcx);
+        draw(vcx);
     }
-    assert!(state.read_with(&vcx, |state, _| state.toasts.len() <= 1));
+    assert_eq!(told(vcx), 1);
 }
