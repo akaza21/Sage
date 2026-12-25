@@ -9,6 +9,8 @@ use sage_workbench_store::{ProjectRegistryStore as _, chat_tab_exists};
 use super::WorkbenchState;
 use crate::runtime::BackendEvent;
 
+mod artifact_notices;
+
 impl WorkbenchState {
     pub fn reload_bootstrap(&mut self) {
         self.reload_bootstrap_selecting(None);
