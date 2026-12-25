@@ -19,7 +19,7 @@ use super::ui::{search_box, section_header};
 use crate::shell::{ChosenKeys, Command, all_commands, all_keys_of, choose_keys, reset_keys};
 use crate::state::WorkbenchState;
 use crate::theme::SagePalette;
-use crate::ui::{key_caps, quiet_button, toast};
+use crate::ui::{KeyboardStop as _, key_caps, quiet_button, toast};
 use gpui_kit_assets::IconName as AssetIcon;
 
 const KEYS_WIDTH: f32 = 230.0;
@@ -168,6 +168,7 @@ impl ShortcutsPage {
                 .border_color(gpui::transparent_black())
                 .opacity(0.0)
                 .group_hover(label, |button| button.opacity(1.0))
+                .show_when_reached()
                 .focus_visible(move |button| button.opacity(1.0).border_color(palette.accent))
         };
         let change = row.command.map(|command| {

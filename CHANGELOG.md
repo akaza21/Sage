@@ -109,8 +109,13 @@ and Sage uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ### Fixed
 
 - Text you select on a web page, and the title of a page, reach the agent as quoted, untrusted page data, like marked page elements. Before, the agent could take them for your own words.
+- A long question from an agent is shown whole in the chat, also when its answers have explanations.
+- Now lists the subagents an agent started by itself under the only running thread, as Threads and Agent do.
+- A chat no longer keeps empty agent headings after background subagents report back, also in chats from before.
+- When a project or the chats without a project are full, Sage says so once, in plain words and with a way out.
+- The original request on the card over the code and under the chat's header leaves out the summary Sage added in Continue in Surface, and a very long one ends with "…".
 - Default Thinking Effort in Settings > Chats shows the saved choice. Before, "Default" could show the level of the open chat, for example after a restart.
-- Clear Terminal keeps the prompt and what is typed there, and leaves a full-screen program alone. Before, the terminal stayed empty until `Enter`.
+- Clear Terminal keeps the prompt and what is typed there, and leaves a full-screen program alone. Before, the terminal stayed empty until `Enter`. On Windows the line moves to the top in PowerShell. In Command Prompt, or while a program or a second shell runs, the text above goes and the line stays on its row.
 - A waiting message that is edited and sent again keeps its place in the queue.
 - A site opened or pinned in one chat no longer shows as a tab in every other chat of the project. Every tab beside a chat stays with that chat, also after a restart, when two chats are side by side, and when the chat moves to another project. Opening a pinned site from Apps opens it in the open chat and leaves other chats' tabs alone. Site tabs from an older version go to one chat of their project, the open one if there is one.
 - A page in the browser no longer freezes while the next page is loading. It keeps drawing, reacts to clicks and scrolling, and fills the pane when the pane changes width, so the scrollbar stays at the edge.
@@ -121,6 +126,7 @@ and Sage uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Scrolling down through a long chat no longer jumps when newer messages load again.
 - A browser tab that was in the background no longer stays paused on its old page when an address is opened in it.
 - Gemini CLI, Cursor Agent and Oh My Pi are listed as not supported yet, because Sage can't start chats with them. Before, they said "Needs setup" once installed, and offered to install and sign in.
+- Long lines in chat boxes with code, commands, plain text or output wrap, and the box grows down, so nothing is cut off. Tables with up to four columns wrap their cells to fit too. Drawings made of text keep their lines, and they and tables with more columns have a scrollbar at the bottom edge that a mouse can drag. `Shift` and the wheel scroll them too, without moving the chat.
 - Search with `Ctrl/Cmd+K` finds threads outside the sidebar whatever capitals you type, like the search on the Threads page.
 - Sage does not switch the branch under an agent that is working in the same folder, and says why. Other worktrees are free.
 - A project with more than 64 archived chats opens, and more chats can be archived in it. Finished subagents count too, so a project with many of them could stop Sage from loading any project.
@@ -164,6 +170,8 @@ and Sage uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - In Source Control, a click beside the files or into a question no longer moves the keyboard to the open file, where the next keys changed its text.
 - A commit of everything says "Committed all changes", and Line Numbers in the Editor's View menu goes back to Relative after it was switched off.
 - The Editor's side bar can be used without a mouse: `View: Show Explorer` and `View: Show Source Control` move the keyboard into the files or the changes. There arrows, `Home`, `End`, and `Enter` work, and `Escape` goes back to the text. After a file is staged, the keyboard goes to the next one.
+- `Tab` reaches the buttons under the message box and everything in Settings, which scrolls along, and arrow keys work in their menus. The lists in Threads, Projects, Recents and the Archive take the keyboard with `Tab` and when their page is chosen in the side bar.
+- Screen readers get the names of the rows in Threads, Projects, Recents and the Archive, of the buttons at the message box, and of the pages, themes and switches in Settings.
 - Screen readers get the Editor's side bar, open file, and changes at any time, not only right after they are drawn, and the names of the menus from File to Help.
 - Changes side by side give both versions the same width and wrap long lines, so the new version is no longer cut off. While two files stand side by side, changes show inline.
 - A comment typed in one of two copies of a changes tab stays when the copies become one again, by Join Both Sides or by dragging the tab.

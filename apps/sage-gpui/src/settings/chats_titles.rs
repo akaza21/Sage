@@ -18,6 +18,7 @@ use super::rows::{
 };
 use super::ui::card_row;
 use crate::theme::SagePalette;
+use crate::ui::KeyboardStop as _;
 
 pub(super) fn render_default_model_row(
     model: &ModelOption,
@@ -42,6 +43,7 @@ pub(super) fn render_default_model_row(
         .cursor_pointer()
         .when(active, |el| el.bg(palette.row_selected))
         .when(!active, |el| el.hover(move |s| s.bg(palette.row_hover)))
+        .choice_stop(model.name.clone(), active, &palette)
         .on_click(cx.listener(move |this, _, _, cx| {
             this.select_default_model(model_id.clone(), cx);
         }))

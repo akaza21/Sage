@@ -8,6 +8,16 @@ use crate::popover::{PopoverAnchor, render_popover_at};
 use crate::theme::SagePalette;
 use crate::ui::{MenuRow, step_menu_focus};
 
+pub(super) struct RowMenu {
+    pub(super) key: String,
+    pub(super) anchor: Option<PopoverAnchor>,
+    pub(super) confirming: bool,
+}
+
+pub(super) fn menu_id(key: &str) -> String {
+    format!("surface-pop-{key}")
+}
+
 pub(super) fn asks_for_menu(event: &KeyDownEvent) -> bool {
     let pressed = &event.keystroke;
     pressed.key == "menu" || (pressed.key == "f10" && pressed.modifiers.shift)

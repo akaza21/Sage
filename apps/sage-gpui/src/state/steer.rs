@@ -365,6 +365,17 @@ impl WorkbenchState {
         prompt: String,
         error: String,
     ) {
+        let elsewhere = self.window_mode == WorkbenchWindowMode::Surface
+            || !self.visible_chat_ids().contains(&chat_id);
+        let message = match self.chat_title(&chat_id).filter(|_| elsewhere) {
+            Some(title) => format!("{}: {error}", crate::shell::display_chat_title(title)),
+            None => error.clone(),
+        };
+        self.return_failed_send(chat_id, prompt, error);
+        self.push_toast(message, true);
+    }
+
+    pub(super) fn return_failed_send(&mut self, chat_id: String, prompt: String, error: String) {
         match self.pending_sends.remove(&chat_id) {
             Some(message) => self.put_in_message_box(&chat_id, message),
             None => self.merge_restored_draft(chat_id.clone(), prompt),
@@ -375,13 +386,6 @@ impl WorkbenchState {
         {
             self.last_send_errors.remove(&evict);
         }
-        let elsewhere = self.window_mode == WorkbenchWindowMode::Surface
-            || !self.visible_chat_ids().contains(&chat_id);
-        let message = match self.chat_title(&chat_id).filter(|_| elsewhere) {
-            Some(title) => format!("{}: {error}", crate::shell::display_chat_title(title)),
-            None => error.clone(),
-        };
         self.last_send_errors.insert(chat_id, error);
-        self.push_toast(message, true);
     }
 }

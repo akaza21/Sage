@@ -88,6 +88,7 @@ pub(crate) struct ComposerView {
     pub(super) slot: ChatSlot,
     pane: WeakEntity<ChatPane>,
     pub(super) focus_handle: FocusHandle,
+    pub(super) menu_focus: FocusHandle,
     pub(super) textarea: Entity<TextareaState>,
     pub(super) project_filter_input: Entity<InputState>,
     pub(super) branch_filter_input: Entity<InputState>,
@@ -264,6 +265,7 @@ impl ComposerView {
             slot,
             pane,
             focus_handle: cx.focus_handle(),
+            menu_focus: cx.focus_handle(),
             textarea,
             project_filter_input,
             branch_filter_input,
@@ -304,6 +306,7 @@ impl ComposerView {
                 new_branch_sub,
                 input_sub,
                 key_sub,
+                cx.on_focus_lost(window, Self::keep_keyboard),
             ],
         }
     }

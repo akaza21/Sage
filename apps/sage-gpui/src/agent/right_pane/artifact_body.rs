@@ -21,7 +21,7 @@ use crate::mermaid::viewers::{
     ArtifactViewerInput, ArtifactViewerKind, ArtifactViewerOptions, render_artifact_viewer,
 };
 use crate::mermaid::{
-    MarkdownSegment, has_mermaid_blocks, render_diagram_canvas, split_mermaid_blocks,
+    MarkdownSegment, needs_segments, render_diagram_canvas, split_mermaid_blocks,
 };
 use crate::state::WorkbenchState;
 use crate::theme::SagePalette;
@@ -141,12 +141,12 @@ fn render_markdown_artifact_body(
     let hash = hash_artifact_text(current);
     let segs = (current.contains("```") || current.contains("<svg"))
         .then(|| split_mermaid_blocks(current))
-        .filter(|s| has_mermaid_blocks(s));
+        .filter(|s| needs_segments(s));
     if let Some(segs) = segs {
         let mut body = v_flex().w_full().gap(px(10.0));
         let mut all_prose_buf = String::new();
         for seg in &segs {
-            if let MarkdownSegment::Prose(md) = seg {
+            if let MarkdownSegment::Prose(md) | MarkdownSegment::Drawing(md) = seg {
                 all_prose_buf.push_str(md);
                 all_prose_buf.push('\n');
             }
@@ -156,8 +156,9 @@ fn render_markdown_artifact_body(
         let mut seen_before = vec![0usize; hooks.annotation_marks.marks.len()];
         for (idx, seg) in segs.into_iter().enumerate() {
             let id = format!("rp-art-md-{}-{hash}", sel.id);
+            let keeps_lines = matches!(seg, MarkdownSegment::Drawing(_));
             let child = match seg {
-                MarkdownSegment::Prose(md) => {
+                MarkdownSegment::Prose(md) | MarkdownSegment::Drawing(md) => {
                     let seg_marks = slice_marks_for_segment_with_counts(
                         &hooks.annotation_marks,
                         &md,
@@ -180,6 +181,7 @@ fn render_markdown_artifact_body(
                         md,
                         SelectionScope::ArtifactPane,
                     )
+                    .keep_lines(keeps_lines)
                     .on_selection_change(seg_on_sel)
                     .annotation_marks(seg_marks)
                     .into_any_element()

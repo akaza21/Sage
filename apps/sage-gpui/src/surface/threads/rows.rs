@@ -7,9 +7,9 @@ use gpui_component::{Icon, IconName, h_flex, v_flex};
 use gpui_kit_assets::IconName as AssetIcon;
 use sage_core::time::now_millis;
 
-use super::super::page::{row_action, selectable_row};
 use super::super::row_details::RowDetails;
 use super::super::row_list::ListPage as _;
+use super::super::row_parts::{row_action, selectable_row};
 use super::ThreadsPage;
 use super::graph::subagent_graph;
 use super::layout::Layout;
@@ -71,7 +71,7 @@ impl ThreadsPage {
                     .flex_shrink_0()
                     .child(status.icon(&palette))
             });
-        row_shell(id, THREAD_ROW_PX, look, cx)
+        row_shell(id, thread.title.clone(), THREAD_ROW_PX, look, cx)
             .border_b_1()
             .border_color(palette.hairline)
             .map(|row| Self::with_menu(row, id, cx))
@@ -232,13 +232,14 @@ pub(super) fn row_group(key: &str) -> SharedString {
 
 pub(super) fn row_shell(
     key: &str,
+    name: SharedString,
     height: f32,
     look: &RowLook,
     cx: &Context<ThreadsPage>,
 ) -> Stateful<Div> {
     let id = row_group(key);
     let key = key.to_owned();
-    selectable_row(id, height, look.selected, look.focused, look.palette)
+    selectable_row(id, name, height, look.selected, look.focused, look.palette)
         .px(px(8.0))
         .gap(px(look.layout.columns().gap))
         .on_click(cx.listener(move |this, _, window, cx| {

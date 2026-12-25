@@ -270,7 +270,10 @@ pub(crate) fn admit_chat(
         |row| row.get(0),
     )?;
     if count >= MAX_UNSCOPED_CHATS {
-        return Err(AppError::ResourceLimit("Sage has reached its 64 chats without a project limit. Delete a chat or choose a project.".into()));
+        return Err(AppError::ResourceLimit(format!(
+            "Sage already has {MAX_UNSCOPED_CHATS} chats without a project, the most it can hold. \
+             Archived ones count too. Delete one or choose a project, then try again."
+        )));
     }
     Ok(())
 }

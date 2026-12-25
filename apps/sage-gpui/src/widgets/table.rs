@@ -4,10 +4,10 @@ use gpui::{
     AnyElement, App, Entity, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _,
     Role, SharedString, StatefulInteractiveElement as _, Styled as _, div, prelude::*, px,
 };
-use gpui_component::scroll::ScrollableElement as _;
 use gpui_component::{h_flex, v_flex};
 
 use super::state::{WidgetLocalState, sort_table_row_indices};
+use crate::mermaid::highlight::{HScrollHeight, ScrollbarMode, axis_locked_hscroll_box};
 use crate::theme::SagePalette;
 
 pub(super) struct TableProps<'a> {
@@ -153,12 +153,18 @@ pub(super) fn render_table(
                     ),
             )
         })
-        .child(
-            div()
-                .id(SharedString::from(format!("widget-tbl-scroll-{path}")))
+        .child(axis_locked_hscroll_box(
+            format!("widget-tbl-scroll-{path}"),
+            HScrollHeight::Auto,
+            None,
+            0.0,
+            Some(ScrollbarMode::Always),
+            v_flex()
                 .w_full()
-                .overflow_x_scrollbar()
-                .child(v_flex().w_full().child(header_row).child(body)),
-        )
+                .min_w(px(min_col * columns.len() as f32))
+                .child(header_row)
+                .child(body)
+                .into_any_element(),
+        ))
         .into_any_element()
 }

@@ -14,6 +14,7 @@ use super::super::ThreadsPage;
 use super::super::filter::ThreadFilter;
 use super::super::layout::Layout;
 use super::{LaneKey, ProjectFilter};
+use crate::surface::row_parts::selectable_list;
 use crate::theme::SagePalette;
 
 const MIN_LANE_PX: f32 = 270.0;
@@ -84,39 +85,43 @@ impl ThreadsPage {
         peek: f32,
         cx: &Context<Self>,
     ) -> impl IntoElement + use<> {
+        let palette = self.state.read(cx).palette();
         let count = self.board.lanes.len().max(1);
         let gap = if count > 3 { 16.0 } else { 21.0 };
         let gaps = gap * (count - 1) as f32;
         let lane = ((width - gaps) / count as f32).floor().max(MIN_LANE_PX);
         let sizes = Rc::new(vec![size(px(lane), px(0.0)); count]);
-        div()
-            .debug_selector(|| "threads-board".to_owned())
-            .relative()
-            .mt(px(12.0))
-            .mr(px((peek - layout.inset()).max(0.0)))
-            .flex_1()
-            .min_h_0()
-            .track_focus(&self.list.focus)
-            .tab_index(0)
-            .on_drag_move(cx.listener(Self::scroll_board_at_edge))
-            .child(
-                h_virtual_list(
-                    cx.entity(),
-                    "threads-board",
-                    sizes,
-                    move |this, range, _, cx| {
-                        let lanes = range.clone();
-                        let lanes = lanes
-                            .map(|index| this.render_lane(index, lane, layout, cx))
-                            .collect();
-                        this.follow_drawn_lanes(range, px(lane), cx);
-                        lanes
-                    },
-                )
-                .gap(px(gap))
-                .track_scroll(&self.board.scroll),
+        selectable_list(
+            &self.list.focus,
+            "Threads",
+            self.list.selected_index().is_none(),
+            palette,
+        )
+        .debug_selector(|| "threads-board".to_owned())
+        .relative()
+        .mt(px(12.0))
+        .mr(px((peek - layout.inset()).max(0.0)))
+        .flex_1()
+        .min_h_0()
+        .on_drag_move(cx.listener(Self::scroll_board_at_edge))
+        .child(
+            h_virtual_list(
+                cx.entity(),
+                "threads-board",
+                sizes,
+                move |this, range, _, cx| {
+                    let lanes = range.clone();
+                    let lanes = lanes
+                        .map(|index| this.render_lane(index, lane, layout, cx))
+                        .collect();
+                    this.follow_drawn_lanes(range, px(lane), cx);
+                    lanes
+                },
             )
-            .child(Scrollbar::horizontal(&self.board.scroll))
+            .gap(px(gap))
+            .track_scroll(&self.board.scroll),
+        )
+        .child(Scrollbar::horizontal(&self.board.scroll))
     }
 
     fn follow_drawn_lanes(&self, range: Range<usize>, width: Pixels, cx: &mut Context<Self>) {

@@ -160,7 +160,7 @@ impl AppError {
 
     pub fn public_message(&self) -> String {
         match self {
-            Self::InvalidRequest(message) => message.clone(),
+            Self::InvalidRequest(message) | Self::ResourceLimit(message) => message.clone(),
             Self::TaskInterrupted(_) => "Sage could not finish this change; try again.".into(),
             Self::Database(_) => "Sage could not save this change; try again.".into(),
             Self::GitTimedOut {
@@ -236,7 +236,7 @@ mod tests {
         assert!(!database.public_message().contains("chat_tabs"));
         assert!(database.hides_detail() && interrupted.hides_detail());
         let limit = AppError::ResourceLimit("too many Chats".into());
-        assert_eq!(limit.public_message(), limit.to_string());
+        assert_eq!(limit.public_message(), "too many Chats");
         assert!(!limit.hides_detail() && !refusal.hides_detail());
         let layout = AppError::RepositoryOutsideRoot(RepositoryLayout::NestedRoot);
         assert_eq!(

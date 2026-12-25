@@ -7,7 +7,6 @@ use gpui::{
     AnyElement, Entity, InteractiveElement, IntoElement, ParentElement, SharedString,
     StatefulInteractiveElement, Styled, div, prelude::*, px,
 };
-use gpui_component::text::TextView;
 use gpui_component::{Icon, h_flex, v_flex};
 use gpui_kit_assets::IconName as AssetIcon;
 use sage_acp_store::ItemProjection;
@@ -21,6 +20,7 @@ use super::display_prefs::{default_thought_expanded, resolve_disclosure, toggle_
 use super::format::{format_work_duration, group_tool_runs, turn_work_bounds};
 use super::shimmer::render_shimmer_text;
 use super::subagent_group::is_grouped_subagent_item;
+use super::text_drawing::CardMarkdown;
 use super::tool_groups::{ToolGroupRenderCtx, render_tool_group};
 use crate::theme::SagePalette;
 use crate::ui::fold_icon;
@@ -116,7 +116,7 @@ pub(super) fn render_thought(
                             .text_size(px(12.5))
                             .line_height(px(18.5))
                             .text_color(palette.text_muted)
-                            .child(TextView::markdown(md_id, normalized_summary).selectable(true)),
+                            .child(CardMarkdown::new(md_id, normalized_summary).selectable()),
                     ),
             )
         })

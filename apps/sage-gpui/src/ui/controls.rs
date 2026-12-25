@@ -1,24 +1,38 @@
 //! Linear-style controls shared by Settings, the Agent right pane, the Editor, and viewers.
 
 use gpui::{
-    AnimationExt as _, App, ClickEvent, Div, FocusHandle, Hsla, InteractiveElement, IntoElement,
-    ParentElement, Role, SharedString, SpringAnimation, Stateful, StatefulInteractiveElement,
-    Styled, Window, div, prelude::FluentBuilder, px,
+    AnimationExt as _, App, BoxShadow, ClickEvent, Div, FocusHandle, Hsla, InteractiveElement,
+    IntoElement, ParentElement, Role, SharedString, SpringAnimation, Stateful,
+    StatefulInteractiveElement, Styled, Toggled, Window, div, prelude::FluentBuilder, px,
 };
 use gpui_component::button::{Button, ButtonVariants as _};
 use gpui_component::{Icon, IconName, Sizable as _, StyledExt as _, h_flex, v_flex};
 
+use super::keyboard_stop::KeyboardStop as _;
 use super::motion::SETTLE;
 use crate::theme::SagePalette;
 
 /// Understated Linear-style toggle switch (`32x18`).
 pub fn switch_control(
     id: impl Into<SharedString>,
+    label: impl Into<SharedString>,
     on: bool,
     palette: SagePalette,
     on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> impl IntoElement {
+    let id = id.into();
+    let selector = id.clone();
     switch_track(id, on, palette)
+        .debug_selector(move || selector.to_string())
+        .role(Role::Switch)
+        .aria_label(label)
+        .aria_toggled(Toggled::from(on))
+        .keyboard_stop(&palette)
+        .focus_visible(move |style| {
+            style.shadow(vec![
+                BoxShadow::new(px(0.0), px(0.0), palette.text_primary).spread_radius(px(2.0)),
+            ])
+        })
         .cursor_pointer()
         .on_click(on_click)
 }
@@ -124,6 +138,7 @@ pub fn segment_pill(
         .debug_selector(move || selector.to_string())
         .role(Role::Button)
         .aria_label(label.clone())
+        .keyboard_stop(&palette)
         .h(px(h))
         .px(px(pad))
         .gap(px(5.0))
@@ -185,8 +200,7 @@ pub fn action_button(
         .text_color(fg)
         .when(!disabled, |el| {
             el.cursor_pointer()
-                .tab_index(0)
-                .focus_visible(move |s| s.border_color(palette.accent))
+                .keyboard_stop(&palette)
                 .hover(move |s| s.bg(palette.fill_soft))
                 .on_click(on_click)
         })
@@ -284,7 +298,7 @@ pub fn confirm_buttons(
     on_cancel: impl Fn(&mut Window, &mut App) + 'static,
     on_confirm: impl Fn(&mut Window, &mut App) + 'static,
 ) -> Div {
-    let (cancel, ok) = (format!("{id}-cancel"), format!("{id}-ok"));
+    let ok = format!("{id}-ok");
     let ok_selector = ok.clone();
     h_flex()
         .justify_end()
@@ -292,12 +306,15 @@ pub fn confirm_buttons(
         .flex_shrink_0()
         .gap(px(6.0))
         .child(
-            Button::new(SharedString::from(cancel))
-                .ghost()
-                .xsmall()
+            text_button(id.to_owned(), "Cancel", &palette)
+                .h(px(20.0))
+                .px(px(4.0))
+                .rounded(px(4.0))
+                .text_size(px(12.0))
+                .font_normal()
                 .bg(palette.fill_soft)
                 .when_some(focus, |cancel, focus| cancel.track_focus(focus))
-                .label("Cancel")
+                .keyboard_stop(&palette)
                 .on_click(first_click(move |_, window, cx| {
                     cx.stop_propagation();
                     on_cancel(window, cx);
@@ -321,13 +338,13 @@ pub fn confirm_buttons(
 }
 
 pub fn text_button(
-    id: &'static str,
+    id: impl Into<SharedString>,
     text: impl Into<SharedString>,
     palette: &SagePalette,
 ) -> Stateful<Div> {
     let (hover, text) = (palette.row_selected, text.into());
     h_flex()
-        .id(id)
+        .id(id.into())
         .flex_shrink_0()
         .h(px(24.0))
         .px(px(8.0))
@@ -346,7 +363,7 @@ pub fn outlined_button(
     label: impl Into<SharedString>,
     palette: &SagePalette,
 ) -> Stateful<Div> {
-    let (hover, focus) = (palette.fill_soft, palette.accent);
+    let hover = palette.fill_soft;
     let (id, label) = (id.into(), label.into());
     let selector = id.to_string();
     h_flex()
@@ -362,10 +379,7 @@ pub fn outlined_button(
         .bg(palette.row_selected)
         .cursor_pointer()
         .hover(move |button| button.bg(hover))
-        .tab_index(0)
-        .focus_visible(move |button| button.border_color(focus))
-        .role(Role::Button)
-        .aria_label(label.clone())
+        .button_stop(label.clone(), palette)
         .text_size(px(13.0))
         .font_medium()
         .text_color(palette.text_primary)

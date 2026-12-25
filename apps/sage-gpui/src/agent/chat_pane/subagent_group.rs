@@ -8,7 +8,7 @@ use gpui::{
 };
 use gpui_component::{StyledExt as _, h_flex, v_flex};
 use sage_acp_store::{ItemContent, ItemProjection, SubagentPresentationOrigin, ToolPresentation};
-use sage_ui_model::{SubagentOrigin, SubagentUiState, transcript_subagents};
+use sage_ui_model::{SubagentOrigin, SubagentUiState, TranscriptSubagent, transcript_subagents};
 
 use super::ChatPane;
 use super::display_prefs::{default_tool_group_expanded, resolve_disclosure, toggle_disclosure};
@@ -40,6 +40,12 @@ pub(super) fn is_grouped_subagent_item(item: &ItemProjection) -> bool {
     }
 }
 
+pub(super) fn turn_subagents(items: &[ItemProjection]) -> Vec<TranscriptSubagent> {
+    let mut subagents = transcript_subagents([items], HashSet::new());
+    subagents.retain(|subagent| !is_follow_up(&subagent.label));
+    subagents
+}
+
 pub(super) fn render_turn_subagents(
     pane_ref: &ChatPane,
     turn_id: &str,
@@ -47,8 +53,7 @@ pub(super) fn render_turn_subagents(
     pane: &Entity<ChatPane>,
     palette: &SagePalette,
 ) -> Option<AnyElement> {
-    let mut subagents = transcript_subagents([ctx.turn_items], HashSet::new());
-    subagents.retain(|subagent| !is_follow_up(&subagent.label));
+    let subagents = turn_subagents(ctx.turn_items);
     if subagents.is_empty() {
         return None;
     }
