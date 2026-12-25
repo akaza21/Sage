@@ -174,6 +174,7 @@ pub(super) fn render_pinned_app_editor(
             "Keep Alive (max 2 pinned apps)",
             switch_control(
                 format!("pinned-keep-alive-{idx}"),
+                "Keep alive",
                 keep_alive,
                 palette,
                 cx.listener(move |this, _, _, cx| {

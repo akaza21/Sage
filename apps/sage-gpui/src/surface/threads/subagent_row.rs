@@ -20,7 +20,7 @@ pub(super) fn render_subagent(
     let (palette, columns) = (look.palette, look.layout.columns());
     let age = look.details.age(line.updated_at, look.now_ms);
     let branch = palette.text_muted.opacity(0.5);
-    row_shell(&line.id, SUBAGENT_ROW_PX, look, cx)
+    row_shell(&line.id, line.name.clone(), SUBAGENT_ROW_PX, look, cx)
         .when(!look.selected, |row| {
             row.bg(palette.surface_elevated.opacity(0.4))
         })

@@ -167,6 +167,18 @@ pub(super) fn setting_row(
         .child(div().flex_shrink_0().max_w_full().child(control))
 }
 
+pub(super) fn switch_row(
+    id: &'static str,
+    label: &'static str,
+    description: &'static str,
+    on: bool,
+    palette: SagePalette,
+    on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+) -> Div {
+    let control = switch_control(id, label, on, palette, on_click);
+    setting_row(label, description, palette, control)
+}
+
 /// Clean dark `Search...` input (`32px` height, subtle fill, single hairline).
 pub(super) fn search_box(input: &Entity<InputState>, palette: SagePalette) -> Div {
     let field = input.clone();

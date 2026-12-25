@@ -145,6 +145,8 @@ and Sage uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - In Source Control, a click beside the files or into a question no longer moves the keyboard to the open file, where the next keys changed its text.
 - A commit of everything says "Committed all changes", and Line Numbers in the Editor's View menu goes back to Relative after it was switched off.
 - The Editor's side bar can be used without a mouse: `View: Show Explorer` and `View: Show Source Control` move the keyboard into the files or the changes. There arrows, `Home`, `End`, and `Enter` work, and `Escape` goes back to the text. After a file is staged, the keyboard goes to the next one.
+- `Tab` reaches the buttons under the message box and the options in Settings, and arrow keys work in their menus. The lists in Threads, Projects, Recents and the Archive take the keyboard with `Tab` and when their page is chosen in the side bar.
+- Screen readers get the names of the rows in Threads, Projects, Recents and the Archive, of the buttons at the message box, and of the pages, themes and switches in Settings.
 - Screen readers get the Editor's side bar, open file, and changes at any time, not only right after they are drawn, and the names of the menus from File to Help.
 - Changes side by side give both versions the same width and wrap long lines, so the new version is no longer cut off. While two files stand side by side, changes show inline.
 - A comment typed in one of two copies of a changes tab stays when the copies become one again, by Join Both Sides or by dragging the tab.

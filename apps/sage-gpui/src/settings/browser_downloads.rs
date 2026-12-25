@@ -12,7 +12,7 @@ use sage_browser::{
 };
 
 use super::SettingsView;
-use super::ui::{action_button, card_section, divider, linear_card, setting_row, switch_control};
+use super::ui::{action_button, card_section, divider, linear_card, setting_row, switch_row};
 use crate::native_dialog::acquire_native_dialog_guard;
 use crate::theme::SagePalette;
 use crate::ui::toast;
@@ -78,20 +78,15 @@ pub(super) fn render_browser_downloads_section(
                 }),
         ))
         .child(divider(palette))
-        .child(setting_row(
+        .child(switch_row(
+            "browser-ask-download",
             "Ask where to save each file",
             "Open the system Save dialog before saving a downloaded file.",
+            ask_download,
             palette,
-            div()
-                .debug_selector(|| "browser-ask-download".into())
-                .child(switch_control(
-                    "browser-ask-download",
-                    ask_download,
-                    palette,
-                    cx.listener(move |this, _, _, cx| {
-                        this.update_browser_prefs(|p| p.ask_download = !ask_download, cx);
-                    }),
-                )),
+            cx.listener(move |this, _, _, cx| {
+                this.update_browser_prefs(|p| p.ask_download = !ask_download, cx);
+            }),
         ));
 
     v_flex()

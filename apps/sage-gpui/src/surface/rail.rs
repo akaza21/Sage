@@ -201,6 +201,7 @@ impl SurfaceView {
                 })
                 .on_click(cx.listener(move |this, _, _, cx| {
                     this.state.update(cx, |s, cx| s.open_surface_page(page, cx));
+                    this.give_keyboard_to_list(page, cx);
                 }))
         });
         let device_tip = format!("{device_name} · Local machine (click to rename)");

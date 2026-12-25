@@ -20,7 +20,7 @@ use super::harness_readiness::{
 };
 use super::ui::{
     action_button, card_row, card_section, divider, icon_action_button, linear_card,
-    section_header, setting_row, switch_control,
+    section_header, switch_row,
 };
 use crate::theme::{SagePalette, harness_mark_tinted};
 
@@ -254,18 +254,15 @@ fn render_local_agents_summary_card(
             )
         })
         .child(divider(palette))
-        .child(setting_row(
+        .child(switch_row(
+            "harnesses-update-check",
             "Check for CLI updates",
             "Periodically check release feeds for newer harness CLI versions.",
+            update_check_on,
             palette,
-            switch_control(
-                "harnesses-update-check",
-                update_check_on,
-                palette,
-                cx.listener(move |this, _, _, cx| {
-                    this.set_harness_update_check(!update_check_on, cx);
-                }),
-            ),
+            cx.listener(move |this, _, _, cx| {
+                this.set_harness_update_check(!update_check_on, cx);
+            }),
         ))
         .into_any_element()
 }

@@ -7,16 +7,15 @@ use gpui::{
     px,
 };
 use gpui_component::input::{Input, InputState};
-use gpui_component::scroll::ScrollableElement as _;
 use gpui_component::{Icon, IconName, Sizable as _, h_flex, v_flex};
 use sage_domain::project::ProjectListItem;
 
-use super::queued::composer_popover_id;
+use super::queued::{composer_popover_id, with_menu_keys};
 use super::{ComposerPopover, ComposerView};
 use crate::popover::{popover_surface, render_anchored_popover};
 use crate::state::{WorkbenchState, prompt_open_project_folder};
 use crate::theme::SagePalette;
-use crate::ui::project_mark;
+use crate::ui::{KeyboardStop as _, MenuScroll, project_mark};
 
 pub(super) struct ProjectPopoverProps<'a> {
     pub projects: &'a [ProjectListItem],
@@ -56,11 +55,7 @@ pub(super) fn render_project_popover(
     let needle = filter_query.trim().to_lowercase();
     let (new_st, new_c, none_c) = (state.clone(), composer.clone(), composer.clone());
 
-    let mut list = v_flex()
-        .id(SharedString::from(format!("proj-pick-list-{slot_tag}")))
-        .max_h(px(220.0))
-        .gap(px(1.0))
-        .overflow_y_scrollbar();
+    let mut list = MenuScroll::new(format!("proj-pick-list-{slot_tag}"), px(220.0));
 
     let mut matched = 0usize;
     for (idx, proj) in projects.iter().enumerate() {
@@ -83,6 +78,7 @@ pub(super) fn render_project_popover(
                 .cursor_pointer()
                 .when(on, |d| d.bg(palette.row_selected))
                 .hover(move |s| s.bg(hover))
+                .menu_stop(proj.name.clone(), palette)
                 .on_click(move |_, win, cx| {
                     comp.update(cx, |c, cx| {
                         c.choose_project(Some(&pid), cx);
@@ -181,6 +177,7 @@ pub(super) fn render_project_popover(
                 SharedString::from(format!("proj-new-{slot_tag}")),
                 palette,
             )
+            .menu_stop("New project", palette)
             .on_click(move |_, win, cx| {
                 new_c.update(cx, |c, cx| c.close_popover(win, cx));
                 prompt_open_project_folder(new_st.clone(), cx);
@@ -202,6 +199,7 @@ pub(super) fn render_project_popover(
                 SharedString::from(format!("proj-none-{slot_tag}")),
                 palette,
             )
+            .menu_stop("Don't work in a project", palette)
             .on_click(move |_, win, cx| {
                 none_c.update(cx, |c, cx| {
                     c.choose_project(None, cx);
@@ -266,6 +264,7 @@ pub(in crate::agent) fn render_hero_project_popover(
     );
     let dismiss_c = composer.clone();
     let anchor = div().absolute().top_full().left(px(-96.0)).mt(px(6.0));
+    let anchor = with_menu_keys(anchor, &comp_ref.menu_focus);
     let id = composer_popover_id(slot_tag, ComposerPopover::Project, true);
     Some(render_anchored_popover(
         id,

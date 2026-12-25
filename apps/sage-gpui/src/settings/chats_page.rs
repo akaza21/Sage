@@ -20,7 +20,7 @@ use super::harness_card::brand_dot_color;
 use super::harness_readiness::{default_selector_harnesses, resolve_displayed_default_harness_id};
 use super::ui::{
     SegmentSize, card_row, card_section, divider, linear_card, section_header, segment_pill,
-    segmented_bar, setting_row, switch_control,
+    segmented_bar, setting_row, switch_row,
 };
 use crate::loading::{SpinnerSize, render_spinner};
 use crate::theme::{SagePalette, harness_mark_tinted};
@@ -105,22 +105,19 @@ pub(super) fn render_chats(
         if idx > 0 {
             sidebar_card = sidebar_card.child(divider(palette));
         }
-        sidebar_card = sidebar_card.child(setting_row(
+        sidebar_card = sidebar_card.child(switch_row(
+            id,
             title,
             desc,
+            on,
             palette,
-            switch_control(
-                id,
-                on,
-                palette,
-                cx.listener(move |this, _, _, cx| {
-                    this.state.update(cx, |s, cx| {
-                        toggle(s);
-                        s.persist_agent_rail_view();
-                        cx.notify();
-                    });
-                }),
-            ),
+            cx.listener(move |this, _, _, cx| {
+                this.state.update(cx, |s, cx| {
+                    toggle(s);
+                    s.persist_agent_rail_view();
+                    cx.notify();
+                });
+            }),
         ));
     }
 
