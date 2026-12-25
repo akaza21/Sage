@@ -12,7 +12,6 @@ pub enum OnboardingStep {
 
 impl OnboardingStep {
     pub const ALL: [Self; 3] = [Self::Welcome, Self::Harnesses, Self::Launch];
-    pub const COUNT: usize = 3;
 
     pub const fn index(self) -> usize {
         match self {
@@ -34,22 +33,6 @@ impl OnboardingStep {
         }
     }
 
-    pub const fn title(self) -> &'static str {
-        match self {
-            Self::Welcome => "Welcome & Look",
-            Self::Harnesses => "Harnesses",
-            Self::Launch => "Workspace, Voice & Launch",
-        }
-    }
-
-    pub const fn is_first(self) -> bool {
-        matches!(self, Self::Welcome)
-    }
-
-    pub const fn is_last(self) -> bool {
-        matches!(self, Self::Launch)
-    }
-
     pub const fn next(self) -> Option<Self> {
         match self {
             Self::Welcome => Some(Self::Harnesses),
@@ -63,14 +46,6 @@ impl OnboardingStep {
             Self::Welcome => None,
             Self::Harnesses => Some(Self::Welcome),
             Self::Launch => Some(Self::Harnesses),
-        }
-    }
-
-    pub const fn from_index(index: usize) -> Self {
-        match index {
-            0 => Self::Welcome,
-            1 => Self::Harnesses,
-            _ => Self::Launch,
         }
     }
 }

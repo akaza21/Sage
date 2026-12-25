@@ -5,18 +5,18 @@ use gpui::{
     SharedString, StatefulInteractiveElement as _, Styled as _, Window, div,
     prelude::FluentBuilder as _, px,
 };
-use gpui_component::{IconName, StyledExt as _, h_flex, v_flex};
+use gpui_component::{IconName, h_flex, v_flex};
 use sage_domain::harness::{HarnessDefinition, HarnessUnavailableReason};
 use sage_workbench_store::NewChatDefaults;
 
 pub(super) use crate::settings::onboarding_ui::{
-    OnboardingVoiceProbe, onboarding_pill_btn as pill_btn, render_capability_grid,
-    render_voice_launch_card, render_welcome_hero,
+    OnboardingVoiceProbe, linear_card, muted_text, onboarding_pill_btn as pill_btn,
+    render_capability_grid, render_voice_launch_card, render_welcome_hero, row_title,
 };
 use crate::settings::{HarnessCardState, card_status_summary};
 use crate::state::{SettingsSection, WorkbenchState};
 use crate::theme::{SagePalette, harness_icon};
-use crate::ui::copy_and_toast;
+use crate::ui::{copy_and_toast, status_badge};
 
 pub(super) fn render_harness_row(
     harness: &HarnessDefinition,
@@ -100,42 +100,19 @@ pub(super) fn render_harness_row(
                                 .items_center()
                                 .flex_wrap()
                                 .gap(px(6.0))
-                                .child(
-                                    div()
-                                        .text_size(px(13.0))
-                                        .font_medium()
-                                        .text_color(palette.text_primary)
-                                        .child(harness.name.clone()),
-                                )
+                                .child(row_title(harness.name.clone(), palette))
                                 .when_some(harness.version.clone(), |el, ver| {
                                     el.child(
-                                        div()
-                                            .text_size(px(11.5))
-                                            .font_family(mono.clone())
-                                            .text_color(palette.text_muted)
-                                            .child(format!("v{ver}")),
+                                        muted_text(px(11.5), format!("v{ver}"), palette)
+                                            .font_family(mono.clone()),
                                     )
                                 })
-                                .child(
-                                    div()
-                                        .px(px(7.0))
-                                        .py(px(1.5))
-                                        .rounded_full()
-                                        .bg(bg)
-                                        .text_size(px(11.0))
-                                        .font_medium()
-                                        .text_color(fg)
-                                        .child(badge),
-                                ),
+                                .child(status_badge(badge, bg, fg).py(px(1.5))),
                         )
                         .child(
-                            div()
-                                .text_size(px(11.5))
-                                .text_color(palette.text_muted)
-                                .when(!is_not_supported, |el| {
-                                    el.font_family(mono.clone()).truncate()
-                                })
-                                .child(subtitle),
+                            muted_text(px(11.5), subtitle, palette).when(!is_not_supported, |el| {
+                                el.font_family(mono.clone()).truncate()
+                            }),
                         ),
                 ),
         )

@@ -11,7 +11,7 @@ use sage_workbench_store::{
     TranscriptDisplayPrefs, UiAppearance,
 };
 
-use super::nav::{ALL_SECTIONS, SettingsSection, section_matches_query};
+use super::nav::SettingsSection;
 use super::{
     SettingsView, browser, chats_page, data_page, harnesses, passwords, resources, sections,
     surface_page, voice,
@@ -114,11 +114,9 @@ pub(super) fn build_settings_subscriptions(
             window,
             |this, _, ev: &InputEvent, _, cx| {
                 if matches!(ev, InputEvent::Change) {
-                    let query = this.search_input.read(cx).value().to_string();
-                    if !section_matches_query(this.active_section, &query)
-                        && let Some(first) = ALL_SECTIONS
-                            .into_iter()
-                            .find(|sec| section_matches_query(*sec, &query))
+                    let listed = this.listed_sections(cx);
+                    if let Some(first) = this.shown_section(&listed)
+                        && first != this.active_section
                     {
                         this.select_section(first, cx);
                         return;
