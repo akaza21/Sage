@@ -1,11 +1,11 @@
 use std::collections::HashSet;
 
-use rusqlite::{OptionalExtension, params};
+use rusqlite::params;
 use sage_core::{
     error::{AppError, AppResult},
     time::now_millis,
 };
-use sage_db::error::SqliteResultExt;
+use sage_db::query::Query;
 use serde_json::json;
 
 use crate::{
@@ -33,12 +33,10 @@ pub(crate) fn persist_layout_in(
     validate_layout(transaction, request)?;
     crate::side_chat_storage::validate_layout(transaction, request)?;
     let now = now_millis();
-    transaction
-        .execute(
-            "UPDATE workbench_tabs SET position=-position-1 WHERE project_id=?1",
-            [&request.project_id],
-        )
-        .db()?;
+    transaction.run(
+        "UPDATE workbench_tabs SET position=-position-1 WHERE project_id=?1",
+        [&request.project_id],
+    )?;
     for tab in &request.tabs {
         let title = if tab.kind == "chat" {
             durable_chat_title_in(transaction, &request.project_id, &tab.id)?
@@ -94,7 +92,7 @@ pub(crate) fn persist_layout_in(
                 ));
             }
         };
-        transaction.execute(
+        transaction.run(
             "INSERT INTO workbench_tabs
              (id, project_id, kind, title, position, pinned, dirty, status,
               metadata_json, created_at, updated_at)
@@ -120,34 +118,24 @@ pub(crate) fn persist_layout_in(
                 metadata.to_string(),
                 now
             ],
-        ).db()?;
+        )?;
         if tab.kind == "chat" {
             attach_chat_tab_in(transaction, &request.project_id, &tab.id, now)?;
         } else {
-            transaction
-                .execute(
-                    "DELETE FROM chat_tabs WHERE project_id=?1 AND tab_id=?2",
-                    params![request.project_id, tab.id],
-                )
-                .db()?;
+            transaction.run(
+                "DELETE FROM chat_tabs WHERE project_id=?1 AND tab_id=?2",
+                params![request.project_id, tab.id],
+            )?;
         }
     }
     let retained: HashSet<_> = request.tabs.iter().map(|tab| tab.id.as_str()).collect();
     let existing = {
-        let mut statement = transaction
-            .prepare(
-                "SELECT id FROM workbench_tabs WHERE project_id = ?1
+        let rows = transaction.rows(
+            "SELECT id FROM workbench_tabs WHERE project_id = ?1
              ORDER BY id LIMIT ?2",
-            )
-            .db()?;
-        let rows = statement
-            .query_map(
-                params![request.project_id, MAX_RESTORED_TABS as i64 + 1],
-                |row| row.get::<_, String>(0),
-            )
-            .db()?
-            .collect::<Result<Vec<_>, _>>()
-            .db()?;
+            params![request.project_id, MAX_RESTORED_TABS as i64 + 1],
+            |row| row.get::<_, String>(0),
+        )?;
         if rows.len() > MAX_RESTORED_TABS {
             return Err(AppError::ResourceLimit(format!(
                 "persisted project exceeds its {MAX_RESTORED_TABS}-tab limit"
@@ -159,23 +147,18 @@ pub(crate) fn persist_layout_in(
         .into_iter()
         .filter(|id| !retained.contains(id.as_str()))
     {
-        transaction
-            .execute(
-                "DELETE FROM chat_tabs WHERE project_id=?1 AND tab_id=?2",
-                params![request.project_id, stale_id],
-            )
-            .db()?;
-        transaction
-            .execute(
-                "DELETE FROM workbench_tabs
+        transaction.run(
+            "DELETE FROM chat_tabs WHERE project_id=?1 AND tab_id=?2",
+            params![request.project_id, stale_id],
+        )?;
+        transaction.run(
+            "DELETE FROM workbench_tabs
              WHERE project_id = ?1 AND id = ?2",
-                params![request.project_id, stale_id],
-            )
-            .db()?;
+            params![request.project_id, stale_id],
+        )?;
     }
-    transaction
-        .execute(
-            "INSERT INTO project_layouts
+    transaction.run(
+        "INSERT INTO project_layouts
          (project_id, active_tab_id, selected_root_id,
           selected_relative_path, updated_at)
          VALUES (?1, ?2, ?3, ?4, ?5)
@@ -184,18 +167,17 @@ pub(crate) fn persist_layout_in(
            selected_root_id = excluded.selected_root_id,
            selected_relative_path = excluded.selected_relative_path,
            updated_at = excluded.updated_at",
-            params![
-                request.project_id,
-                request.active_tab_id,
-                request.selected_root_id,
-                request
-                    .selected_resource
-                    .as_ref()
-                    .map(|resource| resource.relative_path.as_str()),
-                now
-            ],
-        )
-        .db()?;
+        params![
+            request.project_id,
+            request.active_tab_id,
+            request.selected_root_id,
+            request
+                .selected_resource
+                .as_ref()
+                .map(|resource| resource.relative_path.as_str()),
+            now
+        ],
+    )?;
     Ok(())
 }
 
@@ -217,14 +199,11 @@ pub(crate) fn validate_layout(
                 "project layout contains duplicate tab identity or position".into(),
             ));
         }
-        let existing_owner = transaction
-            .query_row(
-                "SELECT project_id FROM workbench_tabs WHERE id = ?1",
-                [&tab.id],
-                |row| row.get::<_, String>(0),
-            )
-            .optional()
-            .db()?;
+        let existing_owner = transaction.maybe(
+            "SELECT project_id FROM workbench_tabs WHERE id = ?1",
+            [&tab.id],
+            |row| row.get::<_, String>(0),
+        )?;
         if existing_owner
             .as_deref()
             .is_some_and(|owner| owner != request.project_id)

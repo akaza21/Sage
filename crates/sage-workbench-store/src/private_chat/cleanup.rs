@@ -1,4 +1,5 @@
 use super::*;
+use sage_db::query::Query;
 use std::path::Path;
 
 const MAX_ENTRIES: usize = 200_000;
@@ -26,12 +27,12 @@ pub(super) fn empty_projects_with_storage(
 ) -> AppResult<()> {
     let ids = {
         let connection = database.connection();
-        let mut statement = connection.prepare("SELECT id FROM projects p WHERE kind='privateChat' AND NOT EXISTS(SELECT 1 FROM chats WHERE project_id=p.id) ORDER BY updated_at,id LIMIT 64").db()?;
-        statement
-            .query_map([], |row| row.get::<_, String>(0))
-            .db()?
-            .collect::<Result<Vec<_>, _>>()
-            .db()?
+        connection.rows(
+            "SELECT id FROM projects p WHERE kind='privateChat' AND NOT EXISTS(SELECT 1 FROM chats
+            WHERE project_id=p.id) ORDER BY updated_at,id LIMIT 64",
+            [],
+            |row| row.get::<_, String>(0),
+        )?
     };
     if ids.is_empty() {
         return Ok(());
@@ -56,18 +57,26 @@ pub(super) fn empty_projects_with_storage(
         let claim = {
             let mut connection = database.write_connection()?;
             let transaction = connection.transaction().db()?;
-            let empty: bool = transaction.query_row("SELECT EXISTS(SELECT 1 FROM projects p WHERE id=?1 AND kind='privateChat' AND NOT EXISTS(SELECT 1 FROM chats WHERE project_id=p.id))", [&id], |row| row.get(0)).db()?;
+            let empty: bool = transaction.one(
+                "SELECT EXISTS(SELECT 1 FROM projects p
+                    WHERE id=?1 AND kind='privateChat' AND NOT EXISTS(SELECT 1 FROM chats
+                    WHERE project_id=p.id))",
+                [&id],
+                |row| row.get(0),
+            )?;
             if !empty {
                 continue;
             }
-            transaction.execute("UPDATE projects SET updated_at=(SELECT MAX(updated_at)+1 FROM projects) WHERE id=?1", [&id]).db()?;
-            let revision: i64 = transaction
-                .query_row(
-                    "SELECT updated_at FROM projects WHERE id=?1",
-                    [&id],
-                    |row| row.get(0),
-                )
-                .db()?;
+            transaction.run(
+                "UPDATE projects SET updated_at=(SELECT MAX(updated_at)+1
+                    FROM projects) WHERE id=?1",
+                [&id],
+            )?;
+            let revision: i64 = transaction.one(
+                "SELECT updated_at FROM projects WHERE id=?1",
+                [&id],
+                |row| row.get(0),
+            )?;
             let admitted = require_unreferenced(&transaction, &id, &folder);
             transaction.commit().db()?;
             admitted.map(|()| revision)
@@ -105,13 +114,18 @@ pub(super) fn empty_projects_with_storage(
             }
             let mut connection = database.write_connection()?;
             let transaction = connection.transaction().db()?;
-            let owned: bool = transaction.query_row("SELECT EXISTS(SELECT 1 FROM projects p WHERE id=?1 AND kind='privateChat' AND updated_at=?2 AND NOT EXISTS(SELECT 1 FROM chats WHERE project_id=p.id))", params![id, revision], |row| row.get(0)).db()?;
+            let owned: bool = transaction.one(
+                "SELECT EXISTS(SELECT 1 FROM projects p
+                    WHERE id=?1 AND kind='privateChat' AND updated_at=?2 AND NOT EXISTS(SELECT 1
+                    FROM chats WHERE project_id=p.id))",
+                params![id, revision],
+                |row| row.get(0),
+            )?;
             if owned {
                 require_unreferenced(&transaction, &id, &folder)?;
                 forget_empty(&transaction, &id)?;
             }
-            transaction.commit().db()?;
-            Ok(())
+            transaction.commit().db()
         })();
         if let Err(error) = result {
             failure.get_or_insert(error);
@@ -156,14 +170,21 @@ fn require_unreferenced(
 }
 
 fn forget_empty(transaction: &rusqlite::Transaction<'_>, id: &str) -> AppResult<()> {
-    transaction
-        .execute(
-            "UPDATE app_state SET active_project_id=NULL WHERE active_project_id=?1",
-            [id],
-        )
-        .db()?;
-    transaction.execute("DELETE FROM acp_project_usage WHERE project_id=?1 AND chat_count=0 AND session_count=0 AND turn_count=0 AND item_count=0 AND fact_count=0 AND payload_bytes=0", [id]).db()?;
-    transaction.execute("DELETE FROM projects WHERE id=?1 AND kind='privateChat' AND NOT EXISTS(SELECT 1 FROM chats WHERE project_id=?1)", [id]).db()?;
+    transaction.run(
+        "UPDATE app_state SET active_project_id=NULL WHERE active_project_id=?1",
+        [id],
+    )?;
+    transaction.run(
+        "DELETE FROM acp_project_usage
+            WHERE project_id=?1 AND chat_count=0 AND session_count=0 AND turn_count=0
+            AND item_count=0 AND fact_count=0 AND payload_bytes=0",
+        [id],
+    )?;
+    transaction.run(
+        "DELETE FROM projects WHERE id=?1 AND kind='privateChat'
+            AND NOT EXISTS(SELECT 1 FROM chats WHERE project_id=?1)",
+        [id],
+    )?;
     Ok(())
 }
 

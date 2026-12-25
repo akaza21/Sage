@@ -1,6 +1,7 @@
 use rusqlite::{Connection, params};
 use sage_core::error::AppResult;
 use sage_db::error::SqliteResultExt;
+use sage_db::query::Query;
 
 use sage_domain::project::{AgentRailChat, ProjectListItem};
 
@@ -47,21 +48,19 @@ fn rail_chat_set() -> String {
 }
 
 pub(crate) fn rail_chat_ids(connection: &Connection) -> AppResult<Vec<String>> {
-    let mut statement = connection
-        .prepare(&format!("SELECT tab_id FROM {}", rail_chat_set()))
-        .db()?;
-    let ids = statement
-        .query_map([], |row| row.get(0))
-        .db()?
-        .collect::<Result<Vec<String>, _>>()
-        .db()?;
+    let ids = connection.rows(
+        &format!("SELECT tab_id FROM {}", rail_chat_set()),
+        [],
+        |row| row.get(0),
+    )?;
     Ok(ids)
 }
 
 pub(super) fn load_project_list(connection: &Connection) -> AppResult<Vec<ProjectListItem>> {
     let mut statement = connection
         .prepare(
-            "SELECT p.id, p.name, COUNT(r.id), p.last_opened_at, (SELECT absolute_path FROM project_roots WHERE project_id=p.id ORDER BY ordinal LIMIT 1)
+            "SELECT p.id, p.name, COUNT(r.id), p.last_opened_at, (SELECT absolute_path
+                FROM project_roots WHERE project_id=p.id ORDER BY ordinal LIMIT 1)
          FROM projects p
          LEFT JOIN project_roots r ON r.project_id = p.id
          WHERE p.kind='user'

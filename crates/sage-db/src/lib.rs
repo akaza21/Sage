@@ -23,6 +23,11 @@ pub(crate) mod error;
 )]
 pub mod physical_storage;
 pub mod provider_usage;
+#[cfg(any(test, feature = "store-sql", feature = "test-support"))]
+pub mod query;
+#[cfg(not(any(test, feature = "store-sql", feature = "test-support")))]
+#[expect(unreachable_pub, reason = "pub under store-sql or test-support")]
+pub(crate) mod query;
 mod read_pool;
 
 #[cfg(any(test, feature = "test-support"))]

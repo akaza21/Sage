@@ -3,12 +3,13 @@ pub(crate) mod replace_record;
 mod snapshot_revision;
 pub(crate) mod store;
 
-use rusqlite::{OptionalExtension, params};
+use rusqlite::params;
 use sage_core::{
     error::{AppError, AppResult},
     time::now_millis,
 };
 use sage_db::error::SqliteResultExt;
+use sage_db::query::Query;
 
 use crate::workbench::restore::validate_resource_for_project;
 use sage_db::database::Database;
@@ -51,20 +52,18 @@ fn write_editor_buffer(
     if let Some(ack) = settled {
         return Ok(ack);
     }
-    let (other_count, other_bytes): (i64, i64) = transaction
-        .query_row(
-            "SELECT COUNT(*), COALESCE(SUM(buffer_byte_len), 0)
+    let (other_count, other_bytes): (i64, i64) = transaction.one(
+        "SELECT COUNT(*), COALESCE(SUM(buffer_byte_len), 0)
              FROM editor_buffers
              WHERE project_id = ?1
                AND NOT (root_id = ?2 AND relative_path = ?3)",
-            params![
-                project_id,
-                request.resource.root_id,
-                request.resource.relative_path
-            ],
-            |row| Ok((row.get(0)?, row.get(1)?)),
-        )
-        .db()?;
+        params![
+            project_id,
+            request.resource.root_id,
+            request.resource.relative_path
+        ],
+        |row| row.try_into(),
+    )?;
     if !stored && other_count >= MAX_DIRTY_BUFFERS {
         return Err(AppError::ResourceLimit(format!(
             "project already has the {MAX_DIRTY_BUFFERS}-buffer limit"
@@ -77,9 +76,8 @@ fn write_editor_buffer(
         )));
     }
     let updated_at = now_millis();
-    transaction
-        .execute(
-            "INSERT INTO editor_buffers (
+    transaction.run(
+        "INSERT INTO editor_buffers (
                project_id, root_id, relative_path, base_fingerprint,
                base_byte_len, base_modified_at, line_ending, buffer_content,
                buffer_byte_len, buffer_fingerprint, revision,
@@ -98,22 +96,21 @@ fn write_editor_buffer(
                revision = excluded.revision,
                pending_temp_path = NULL,
                updated_at = excluded.updated_at",
-            params![
-                project_id,
-                request.resource.root_id,
-                request.resource.relative_path,
-                request.base.fingerprint,
-                request.base.byte_len as i64,
-                request.base.modified_at.map(|value| value as i64),
-                stored_line_ending(&request.line_ending),
-                content,
-                byte_len,
-                buffer_fingerprint,
-                request.revision as i64,
-                updated_at,
-            ],
-        )
-        .db()?;
+        params![
+            project_id,
+            request.resource.root_id,
+            request.resource.relative_path,
+            request.base.fingerprint,
+            request.base.byte_len as i64,
+            request.base.modified_at.map(|value| value as i64),
+            stored_line_ending(&request.line_ending),
+            content,
+            byte_len,
+            buffer_fingerprint,
+            request.revision as i64,
+            updated_at,
+        ],
+    )?;
     set_matching_tab_dirty(
         &transaction,
         project_id,

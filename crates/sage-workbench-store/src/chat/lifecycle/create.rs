@@ -10,7 +10,7 @@ use sage_core::{
     limits::LIMITS,
     time::now_millis,
 };
-use sage_db::{database::Database, error::SqliteResultExt};
+use sage_db::{database::Database, error::SqliteResultExt, query::Query};
 use sage_domain::chat::ProjectLayoutRequest;
 
 pub trait ChatCreateStore {
@@ -126,13 +126,11 @@ fn create_chat_in(
     if let Some(parent) = parent {
         crate::side_chat_storage::validate_parent(transaction, project_id, parent)?;
     }
-    let active_project_id = transaction
-        .query_row(
-            "SELECT active_project_id FROM app_state WHERE singleton=1",
-            [],
-            |row| row.get::<_, Option<String>>(0),
-        )
-        .db()?;
+    let active_project_id = transaction.one(
+        "SELECT active_project_id FROM app_state WHERE singleton=1",
+        [],
+        |row| row.get::<_, Option<String>>(0),
+    )?;
     let source_is_active = active_project_id.as_deref() == Some(project_id);
     if source_is_active {
         if current_layout.tabs.len() >= MAX_RESTORED_TABS {
@@ -147,25 +145,21 @@ fn create_chat_in(
         }
         persist_layout_in(transaction, current_layout)?;
     } else {
-        let exists: bool = transaction
-            .query_row(
-                "SELECT EXISTS(SELECT 1 FROM projects WHERE id=?1)",
-                [project_id],
-                |row| row.get(0),
-            )
-            .db()?;
+        let exists: bool = transaction.one(
+            "SELECT EXISTS(SELECT 1 FROM projects WHERE id=?1)",
+            [project_id],
+            |row| row.get(0),
+        )?;
         if !exists {
             return Err(AppError::InvalidRequest(
                 "Chat does not belong to that Project".into(),
             ));
         }
-        let tab_count: i64 = transaction
-            .query_row(
-                "SELECT COUNT(*) FROM workbench_tabs WHERE project_id=?1",
-                [project_id],
-                |row| row.get(0),
-            )
-            .db()?;
+        let tab_count: i64 = transaction.one(
+            "SELECT COUNT(*) FROM workbench_tabs WHERE project_id=?1",
+            [project_id],
+            |row| row.get(0),
+        )?;
         if tab_count >= MAX_RESTORED_TABS as i64 {
             return Err(AppError::ResourceLimit(format!(
                 "project layout has reached its {MAX_RESTORED_TABS}-tab limit"
@@ -208,26 +202,22 @@ pub(crate) fn insert_chat_with_identity(
     chat_id: Option<&str>,
 ) -> AppResult<String> {
     crate::private_chat::admit_chat(transaction, project_id, parent)?;
-    let chat_count: i64 = transaction
-        .query_row(
-            "SELECT chat_count FROM acp_project_usage WHERE project_id=?1",
-            [project_id],
-            |row| row.get(0),
-        )
-        .db()?;
+    let chat_count: i64 = transaction.one(
+        "SELECT chat_count FROM acp_project_usage WHERE project_id=?1",
+        [project_id],
+        |row| row.get(0),
+    )?;
     if chat_count >= LIMITS.durable.chats_per_project as i64 {
         return Err(AppError::ResourceLimit(format!(
             "Project has reached its {}-Chat limit",
             LIMITS.durable.chats_per_project
         )));
     }
-    let store_chat_count: i64 = transaction
-        .query_row(
-            "SELECT chat_count FROM acp_store_usage WHERE singleton=1",
-            [],
-            |row| row.get(0),
-        )
-        .db()?;
+    let store_chat_count: i64 = transaction.one(
+        "SELECT chat_count FROM acp_store_usage WHERE singleton=1",
+        [],
+        |row| row.get(0),
+    )?;
     if store_chat_count >= LIMITS.durable.chats_global as i64 {
         return Err(AppError::ResourceLimit(format!(
             "Sage has reached its {}-Chat limit",
@@ -249,12 +239,10 @@ pub(crate) fn insert_chat_with_identity(
     );
     sage_acp_store::insert_chat_records(transaction, project_id, &chat_id, title, &metadata, now)?;
     require_one(
-        transaction
-            .execute(
-                "UPDATE project_layouts SET active_tab_id=?2,updated_at=?3 WHERE project_id=?1",
-                params![project_id, chat_id, now],
-            )
-            .db()?,
+        transaction.run(
+            "UPDATE project_layouts SET active_tab_id=?2,updated_at=?3 WHERE project_id=?1",
+            params![project_id, chat_id, now],
+        )?,
         if source_is_active {
             "active Project layout disappeared during Chat creation"
         } else {
@@ -262,25 +250,21 @@ pub(crate) fn insert_chat_with_identity(
         },
     )?;
     require_one(
-        transaction
-            .execute(
-                "UPDATE acp_project_usage
+        transaction.run(
+            "UPDATE acp_project_usage
              SET chat_count=chat_count+1,revision=revision+1
              WHERE project_id=?1 AND chat_count=?2",
-                params![project_id, chat_count],
-            )
-            .db()?,
+            params![project_id, chat_count],
+        )?,
         "Project Chat capacity changed during Chat creation",
     )?;
     require_one(
-        transaction
-            .execute(
-                "UPDATE acp_store_usage
+        transaction.run(
+            "UPDATE acp_store_usage
              SET chat_count=chat_count+1,revision=revision+1
              WHERE singleton=1 AND chat_count=?1",
-                [store_chat_count],
-            )
-            .db()?,
+            [store_chat_count],
+        )?,
         "global Chat capacity changed during Chat creation",
     )?;
     Ok(chat_id)

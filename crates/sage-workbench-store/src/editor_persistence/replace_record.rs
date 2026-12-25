@@ -4,6 +4,7 @@ use sage_core::{
     time::now_millis,
 };
 use sage_db::error::SqliteResultExt;
+use sage_db::query::Query;
 
 use super::{limits::preflight_dirty_recovery, set_matching_tab_dirty, stored_line_ending};
 use sage_db::database::Database;
@@ -40,31 +41,29 @@ impl ReplaceRecordStore for Database {
     ) -> AppResult<()> {
         let mut connection = self.write_connection()?;
         let transaction = connection.transaction().db()?;
-        let inserted = transaction
-            .execute(
-                "INSERT INTO editor_buffers (
+        let inserted = transaction.run(
+            "INSERT INTO editor_buffers (
                project_id, root_id, relative_path, base_fingerprint,
                base_byte_len, base_modified_at, line_ending, buffer_content,
                buffer_byte_len, buffer_fingerprint, revision,
                pending_temp_path, updated_at
              ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, 1, ?11, ?12)
              ON CONFLICT(project_id, root_id, relative_path) DO NOTHING",
-                params![
-                    project_id,
-                    buffer.resource.root_id,
-                    buffer.resource.relative_path,
-                    buffer.base_fingerprint,
-                    buffer.base_byte_len as i64,
-                    buffer.base_modified_at.map(|value| value as i64),
-                    stored_line_ending(&buffer.line_ending),
-                    buffer.content,
-                    buffer.content.len() as i64,
-                    buffer.buffer_fingerprint,
-                    buffer.pending_temp_path,
-                    now_millis(),
-                ],
-            )
-            .db()?;
+            params![
+                project_id,
+                buffer.resource.root_id,
+                buffer.resource.relative_path,
+                buffer.base_fingerprint,
+                buffer.base_byte_len as i64,
+                buffer.base_modified_at.map(|value| value as i64),
+                stored_line_ending(&buffer.line_ending),
+                buffer.content,
+                buffer.content.len() as i64,
+                buffer.buffer_fingerprint,
+                buffer.pending_temp_path,
+                now_millis(),
+            ],
+        )?;
         if inserted != 1 {
             return Err(AppError::InvalidRequest(
                 "it has unsaved changes in the editor".into(),
@@ -78,23 +77,20 @@ impl ReplaceRecordStore for Database {
                 other => other,
             });
         }
-        transaction.commit().db()?;
-        Ok(())
+        transaction.commit().db()
     }
 
     fn delete_replace_record(&self, project_id: &str, record: &ReplaceRecord) -> AppResult<()> {
-        self.write_connection()?
-            .execute(
-                &format!("DELETE FROM editor_buffers WHERE {MATCHES_RECORD}"),
-                params![
-                    project_id,
-                    record.resource.root_id,
-                    record.resource.relative_path,
-                    record.temp_path,
-                    record.fingerprint
-                ],
-            )
-            .db()?;
+        self.write_connection()?.run(
+            &format!("DELETE FROM editor_buffers WHERE {MATCHES_RECORD}"),
+            params![
+                project_id,
+                record.resource.root_id,
+                record.resource.relative_path,
+                record.temp_path,
+                record.fingerprint
+            ],
+        )?;
         Ok(())
     }
 
@@ -105,27 +101,25 @@ impl ReplaceRecordStore for Database {
         original: &str,
         original_fingerprint: &str,
     ) -> AppResult<()> {
-        self.write_connection()?
-            .execute(
-                &format!(
-                    "UPDATE editor_buffers
+        self.write_connection()?.run(
+            &format!(
+                "UPDATE editor_buffers
                  SET buffer_content = ?6, buffer_byte_len = ?7,
                      buffer_fingerprint = ?8, updated_at = ?9
                  WHERE {MATCHES_RECORD}"
-                ),
-                params![
-                    project_id,
-                    record.resource.root_id,
-                    record.resource.relative_path,
-                    record.temp_path,
-                    record.fingerprint,
-                    original,
-                    original.len() as i64,
-                    original_fingerprint,
-                    now_millis()
-                ],
-            )
-            .db()?;
+            ),
+            params![
+                project_id,
+                record.resource.root_id,
+                record.resource.relative_path,
+                record.temp_path,
+                record.fingerprint,
+                original,
+                original.len() as i64,
+                original_fingerprint,
+                now_millis()
+            ],
+        )?;
         Ok(())
     }
 
@@ -133,27 +127,24 @@ impl ReplaceRecordStore for Database {
         let mut connection = self.write_connection()?;
         let transaction = connection.transaction().db()?;
         let updated_at = now_millis();
-        let kept = transaction
-            .execute(
-                &format!(
-                    "UPDATE editor_buffers SET pending_temp_path = NULL, updated_at = ?6
+        let kept = transaction.run(
+            &format!(
+                "UPDATE editor_buffers SET pending_temp_path = NULL, updated_at = ?6
                  WHERE {MATCHES_RECORD}"
-                ),
-                params![
-                    project_id,
-                    record.resource.root_id,
-                    record.resource.relative_path,
-                    record.temp_path,
-                    record.fingerprint,
-                    updated_at
-                ],
-            )
-            .db()?;
+            ),
+            params![
+                project_id,
+                record.resource.root_id,
+                record.resource.relative_path,
+                record.temp_path,
+                record.fingerprint,
+                updated_at
+            ],
+        )?;
         if kept == 1 {
             set_matching_tab_dirty(&transaction, project_id, record.resource, true, updated_at)
                 .db()?;
         }
-        transaction.commit().db()?;
-        Ok(())
+        transaction.commit().db()
     }
 }

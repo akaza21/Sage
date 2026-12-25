@@ -6,6 +6,7 @@ use sage_core::{
     time::now_millis,
 };
 use sage_db::error::SqliteResultExt;
+use sage_db::query::Query;
 use uuid::Uuid;
 
 use super::seed::{active_project_in, insert_root, seed_empty_project};
@@ -118,13 +119,11 @@ fn create_project_with_intent(
             "project changed while the project was being created".into(),
         ));
     }
-    let count: i64 = transaction
-        .query_row(
-            "SELECT COUNT(*) FROM projects WHERE kind='user'",
-            [],
-            |row| row.get(0),
-        )
-        .db()?;
+    let count: i64 = transaction.one(
+        "SELECT COUNT(*) FROM projects WHERE kind='user'",
+        [],
+        |row| row.get(0),
+    )?;
     if count >= MAX_PROJECTS {
         return Err(AppError::ResourceLimit(format!(
             "project registry reached its {MAX_PROJECTS}-project limit"

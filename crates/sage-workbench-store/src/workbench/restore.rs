@@ -1,7 +1,7 @@
 use std::collections::{HashMap, HashSet};
 
-use rusqlite::{OptionalExtension, params};
-use sage_db::error::SqliteResultExt;
+use rusqlite::params;
+use sage_db::query::Query;
 
 pub(crate) mod tab_projection;
 mod tab_repository;
@@ -42,7 +42,7 @@ pub(crate) fn restore_layout(
         .collect::<HashMap<_, _>>();
     let tabs = load_tabs(connection, project_id, &root_map)?;
     let selection_bytes: i64 = connection
-        .query_row(
+        .maybe(
             "SELECT COALESCE(
                length(CAST(active_tab_id AS BLOB)), 0
              ) + COALESCE(
@@ -53,9 +53,7 @@ pub(crate) fn restore_layout(
              FROM project_layouts WHERE project_id = ?1",
             [project_id],
             |row| row.get(0),
-        )
-        .optional()
-        .db()?
+        )?
         .unwrap_or(0);
     if selection_bytes > MAX_LAYOUT_SELECTION_BYTES {
         return Err(AppError::ResourceLimit(
@@ -63,20 +61,12 @@ pub(crate) fn restore_layout(
         ));
     }
     let (configured_tab, configured_root, selected_relative_path) = connection
-        .query_row(
+        .maybe(
             "SELECT active_tab_id, selected_root_id, selected_relative_path
              FROM project_layouts WHERE project_id = ?1",
             [project_id],
-            |row| {
-                Ok((
-                    row.get::<_, Option<String>>(0)?,
-                    row.get::<_, Option<String>>(1)?,
-                    row.get::<_, Option<String>>(2)?,
-                ))
-            },
-        )
-        .optional()
-        .db()?
+            |row| <(Option<String>, Option<String>, Option<String>)>::try_from(row),
+        )?
         .unwrap_or((None, None, None));
     let active_tab_id = configured_tab
         .filter(|id| tabs.iter().any(|tab| &tab.id == id))
@@ -117,7 +107,7 @@ pub(crate) fn validate_resource_for_project(
     resource: &ResourceRef,
 ) -> AppResult<()> {
     let root = connection
-        .query_row(
+        .maybe(
             "SELECT id, project_id, absolute_path, ordinal
              FROM project_roots WHERE id = ?1 AND project_id = ?2",
             params![resource.root_id, project_id],
@@ -129,9 +119,7 @@ pub(crate) fn validate_resource_for_project(
                     ordinal: row.get(3)?,
                 })
             },
-        )
-        .optional()
-        .db()?
+        )?
         .ok_or_else(|| {
             AppError::InvalidRequest("layout resource root does not belong to its project".into())
         })?;
@@ -143,40 +131,36 @@ fn load_tabs(
     project_id: &str,
     roots: &HashMap<&str, &RootRecord>,
 ) -> AppResult<Vec<WorkbenchTab>> {
-    let count: i64 = connection
-        .query_row(
-            "SELECT COUNT(*) FROM (
+    let count: i64 = connection.one(
+        "SELECT COUNT(*) FROM (
            SELECT 1 FROM workbench_tabs
            WHERE project_id = ?1 LIMIT ?2
          )",
-            params![project_id, MAX_RESTORED_TABS as i64 + 1],
-            |row| row.get(0),
-        )
-        .db()?;
+        params![project_id, MAX_RESTORED_TABS as i64 + 1],
+        |row| row.get(0),
+    )?;
     if count > MAX_RESTORED_TABS as i64 {
         return Err(AppError::ResourceLimit(format!(
             "project exceeds its {MAX_RESTORED_TABS}-tab restore limit"
         )));
     }
-    let bytes: i64 = connection
-        .query_row(
-            "SELECT COALESCE(SUM(
+    let bytes: i64 = connection.one(
+        "SELECT COALESCE(SUM(
            length(CAST(id AS BLOB)) + length(CAST(kind AS BLOB))
            + length(CAST(title AS BLOB)) + length(CAST(metadata_json AS BLOB))
            + COALESCE(length(CAST(status AS BLOB)), 0)
          ), 0)
          FROM workbench_tabs WHERE project_id = ?1",
-            [project_id],
-            |row| row.get(0),
-        )
-        .db()?;
+        [project_id],
+        |row| row.get(0),
+    )?;
     if bytes > MAX_RESTORED_TAB_BYTES {
         return Err(AppError::ResourceLimit(
             "persisted tabs exceed restore count or byte limits".into(),
         ));
     }
-    let mut statement = connection
-        .prepare(&format!(
+    let rows = connection.rows(
+        &format!(
         "SELECT w.id, w.kind, w.title, w.position, w.pinned, w.dirty, w.status, w.metadata_json,
                 CASE
                   WHEN w.kind = 'chat' THEN COALESCE(c.updated_at, w.updated_at)
@@ -189,10 +173,9 @@ fn load_tabs(
          WHERE w.project_id = ?1
          ORDER BY w.position LIMIT ?2",
         crate::chat_queries::CHAT_FINISHED_AT
-    ))
-        .db()?;
-    let rows = statement
-        .query_map(params![project_id, MAX_RESTORED_TABS as i64 + 1], |row| {
+    ),
+        params![project_id, MAX_RESTORED_TABS as i64 + 1],
+        |row| {
             Ok((
                 row.get::<_, String>(0)?,
                 row.get::<_, String>(1)?,
@@ -205,10 +188,8 @@ fn load_tabs(
                 row.get::<_, Option<i64>>(8)?,
                 row.get::<_, Option<i64>>(9)?,
             ))
-        })
-        .db()?
-        .collect::<Result<Vec<_>, _>>()
-        .db()?;
+        },
+    )?;
     if rows.len() > MAX_RESTORED_TABS {
         return Err(AppError::ResourceLimit(format!(
             "project exceeds its {MAX_RESTORED_TABS}-tab restore limit"
@@ -340,16 +321,13 @@ fn prune_missing_clean_file_tabs(
     if !tabs.iter().any(|tab| tab.kind == "file" && !tab.dirty) {
         return Ok(tabs);
     }
-    let mut statement = connection
-        .prepare("SELECT root_id, relative_path FROM editor_buffers WHERE project_id = ?1")
-        .db()?;
-    let buffered: HashSet<(String, String)> = statement
-        .query_map([project_id], |row| {
-            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
-        })
-        .db()?
-        .collect::<Result<HashSet<_>, _>>()
-        .db()?;
+    let buffered = connection
+        .rows(
+            "SELECT root_id, relative_path FROM editor_buffers WHERE project_id = ?1",
+            [project_id],
+            |row| <(String, String)>::try_from(row),
+        )
+        .map(HashSet::<_>::from_iter)?;
     let mut workspaces: HashMap<&str, Option<Workspace>> = HashMap::new();
     let mut retained = Vec::with_capacity(tabs.len());
     for tab in tabs {

@@ -142,7 +142,8 @@ pub(crate) fn touch_visit(
 ) -> rusqlite::Result<bool> {
     let changed = transaction
         .prepare_cached(
-            "UPDATE browser_visits SET visited_at = max(visited_at, ?2), title = coalesce(?3, title) WHERE id = ?1",
+            "UPDATE browser_visits
+                SET visited_at = max(visited_at, ?2), title = coalesce(?3, title) WHERE id = ?1",
         )?
         .execute(params![id, visited_at, title.and_then(bounded_title)])?;
     Ok(changed == 1)
@@ -182,9 +183,7 @@ pub(crate) fn prune(transaction: &Transaction<'_>, now: i64) -> rusqlite::Result
             "SELECT visited_at, id FROM browser_visits
              ORDER BY visited_at DESC, id DESC LIMIT 1 OFFSET ?1",
         )?
-        .query_row(params![MAX_VISITS - 1], |row| {
-            Ok((row.get::<_, i64>(0)?, row.get::<_, i64>(1)?))
-        })
+        .query_row(params![MAX_VISITS - 1], |row| <(i64, i64)>::try_from(row))
         .optional()?;
     if let Some((visited_at, id)) = oldest_kept {
         transaction

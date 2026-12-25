@@ -4,7 +4,7 @@ use std::time::{Duration, Instant};
 
 use rusqlite::params;
 use sage_core::error::{AppError, AppResult};
-use sage_db::{database::Database, error::SqliteResultExt};
+use sage_db::{database::Database, error::SqliteResultExt, query::Query};
 use serde::{Deserialize, Serialize};
 
 use sage_acp_protocol::intent::NormalizedPayload;
@@ -215,13 +215,11 @@ fn load_title_matches(
 ) -> AppResult<Vec<ChatRow>> {
     if limits.max_chat_rows < usize::MAX {
         let count_limit = i64::try_from(limits.max_chat_rows.saturating_add(1)).unwrap_or(i64::MAX);
-        let total: i64 = connection
-            .query_row(
-                "SELECT COUNT(*) FROM (SELECT 1 FROM chats WHERE project_id=?1 LIMIT ?2)",
-                params![project_id, count_limit],
-                |row| row.get(0),
-            )
-            .db()?;
+        let total: i64 = connection.one(
+            "SELECT COUNT(*) FROM (SELECT 1 FROM chats WHERE project_id=?1 LIMIT ?2)",
+            params![project_id, count_limit],
+            |row| row.get(0),
+        )?;
         if total < 0 || total as usize > limits.max_chat_rows {
             return Err(AppError::ResourceLimit(
                 "Chat search Chat-row ceiling was exceeded".into(),
@@ -235,7 +233,8 @@ fn load_title_matches(
              ),c.updated_at,c.ordinal
              FROM chats c
              WHERE c.project_id=?1
-               AND c.id NOT IN (SELECT id FROM workbench_tabs WHERE json_extract(metadata_json,'$.ephemeral')=1)
+               AND c.id NOT IN (SELECT id FROM workbench_tabs
+               WHERE json_extract(metadata_json,'$.ephemeral')=1)
              ORDER BY c.updated_at DESC,c.ordinal DESC,c.id ASC",
         )
         .db()?;
@@ -267,16 +266,14 @@ fn preflight_items(
     limits: SearchLimits,
 ) -> AppResult<()> {
     let limit = i64::try_from(limits.max_item_rows.saturating_add(1)).unwrap_or(i64::MAX);
-    let (rows, bytes): (i64, i64) = connection
-        .query_row(
-            "SELECT COUNT(*),COALESCE(SUM(payload_bytes),0) FROM (
+    let (rows, bytes): (i64, i64) = connection.one(
+        "SELECT COUNT(*),COALESCE(SUM(payload_bytes),0) FROM (
            SELECT payload_bytes FROM items INDEXED BY idx_items_owner
            WHERE project_id=?1 LIMIT ?2
          )",
-            params![project_id, limit],
-            |row| Ok((row.get(0)?, row.get(1)?)),
-        )
-        .db()?;
+        params![project_id, limit],
+        |row| row.try_into(),
+    )?;
     if rows < 0 || rows as usize > limits.max_item_rows {
         return Err(AppError::ResourceLimit(
             "Chat search item-row ceiling was exceeded".into(),
