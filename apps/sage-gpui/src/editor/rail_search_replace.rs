@@ -1,18 +1,15 @@
 use std::time::{Duration, Instant};
 
-use gpui::{
-    AnyElement, Context, Entity, FocusHandle, KeyDownEvent, Task, Window, anchored, black,
-    deferred, div, point, prelude::*, px,
-};
+use gpui::{AnyElement, Context, Entity, FocusHandle, Task, Window, div, prelude::*, px};
 use gpui_component::input::InputState;
-use gpui_component::{Icon, IconName, StyledExt as _, h_flex, v_flex};
+use gpui_component::{Icon, IconName, h_flex, v_flex};
 use sage_core::error::AppResult;
 use sage_domain::resource::ResourceRef;
 use sage_workspace::search::replace::{ReplaceSpec, Replacer};
 
 use crate::runtime::{ReplaceReport, ReplacedFile};
 use crate::theme::SagePalette;
-use crate::ui::{ButtonTone, Dialog, ghost_icon_button, text_button};
+use crate::ui::{ButtonTone, Dialog, dialog_over_window, ghost_icon_button, text_button};
 
 use super::code_tab_find::plain_error;
 use super::rail::EditorRail;
@@ -354,9 +351,9 @@ impl SearchState {
     pub(super) fn render_question(
         &self,
         palette: SagePalette,
-        window: &Window,
+        window: &mut Window,
         cx: &mut Cx,
-    ) -> Option<impl IntoElement + use<>> {
+    ) -> Option<AnyElement> {
         let question = self.replace.question.as_ref()?;
         let answer = |replace: bool, cx: &mut Cx| {
             let rail = cx.weak_entity();
@@ -385,22 +382,6 @@ impl SearchState {
             ButtonTone::Plain,
             answer(false, cx),
         );
-        let viewport = window.viewport_size();
-        let scrim = v_flex()
-            .w(viewport.width)
-            .h(viewport.height)
-            .items_center()
-            .justify_center()
-            .occlude()
-            .bg(black().opacity(if palette.is_dark { 0.6 } else { 0.3 }))
-            .font_normal()
-            .on_key_down(cx.listener(|rail, event: &KeyDownEvent, window, cx| {
-                if event.keystroke.key == "escape" {
-                    cx.stop_propagation();
-                    rail.answer_question(false, window, cx);
-                }
-            }))
-            .child(dialog);
-        Some(deferred(anchored().position(point(px(0.0), px(0.0))).child(scrim)).with_priority(3))
+        Some(dialog_over_window(dialog, answer(false, cx), window, cx))
     }
 }

@@ -233,27 +233,19 @@ impl ExplorerState {
         } else {
             IconName::Folder
         };
-        let resource = row.entry.resource.clone();
-        let res_ren = row.entry.resource.clone();
-        let res_trash = row.entry.resource.clone();
-        let for_menu = row.entry.resource.clone();
-        let dragged = row.entry.resource.clone();
+        let [opened, renamed, trashed, for_menu, dragged] =
+            std::array::from_fn(|_| resource.clone());
         let title = SharedString::from(row.entry.name.clone());
         let name_for_ren = row.entry.name.clone();
         let change = self.change_of(&row.entry.resource);
         let change_color = change.map(|(_, tone)| tone.color(&palette));
         let color = if row.entry.ignored || is_cut {
             palette.text_dim
-        } else if let Some(color) = change_color {
-            color
         } else {
-            palette.text_primary
+            change_color.unwrap_or(palette.text_primary)
         };
         let leading_icon: AnyElement = if is_dir {
-            Icon::new(dir_icon)
-                .size(px(14.0))
-                .text_color(palette.text_secondary)
-                .into_any_element()
+            row_icon(dir_icon, palette).into_any_element()
         } else {
             render_file_icon(&row.entry.resource.relative_path, 14.0, &palette)
         };
@@ -304,17 +296,14 @@ impl ExplorerState {
             }))
             .on_click(cx.listener(move |this, _, window, cx| {
                 window.focus(&this.explorer.focus, cx);
-                this.explorer.selected_resource = Some(resource.clone());
+                let entry = opened.clone();
+                this.explorer.selected_resource = Some(entry.clone());
                 if is_dir {
-                    this.explorer.toggle_dir(
-                        &this.state,
-                        resource.root_id.clone(),
-                        resource.relative_path.clone(),
-                        cx,
-                    );
+                    let (root_id, path) = (entry.root_id, entry.relative_path);
+                    this.explorer.toggle_dir(&this.state, root_id, path, cx);
                 } else {
-                    let r = resource.clone();
-                    this.state.update(cx, |st, cx| st.open_file_tab(r, cx));
+                    this.state
+                        .update(cx, |state, cx| state.open_file_tab(entry, cx));
                 }
             }))
             .on_mouse_down(
@@ -380,7 +369,7 @@ impl ExplorerState {
                     panel_icon_button(id("rename"), IconName::Settings2, "Rename").on_click(
                         cx.listener(move |this, _, _, cx| {
                             this.explorer
-                                .start_rename(res_ren.clone(), name_for_ren.clone(), cx);
+                                .start_rename(renamed.clone(), name_for_ren.clone(), cx);
                         }),
                     ),
                 )
@@ -391,8 +380,7 @@ impl ExplorerState {
                         format!("Move to {TRASH_NAME}"),
                     )
                     .on_click(cx.listener(move |this, _, _, cx| {
-                        this.explorer
-                            .request_trash(&this.state, res_trash.clone(), is_dir, cx);
+                        this.request_trash(trashed.clone(), is_dir, cx);
                     })),
                 )
             })
