@@ -21,12 +21,13 @@ use super::turn_window::{TurnFrame, render_resting_turn};
 use crate::state::{LoadedChat, WorkbenchState, is_edit_made, resolve_harness_id_for_binding};
 use crate::theme::SagePalette;
 
-pub(super) struct LoadedChatBodyProps<'a> {
-    pub chat_id: Option<&'a str>,
+#[derive(Default, PartialEq)]
+pub(super) struct LoadedChatBodyProps {
+    pub chat_id: Option<String>,
     pub harness_brand: Option<sage_domain::harness::HarnessBrand>,
-    pub active_pid: Option<&'a str>,
+    pub active_pid: Option<String>,
     pub active_find: Option<FindMatch>,
-    pub find_query: Option<&'a str>,
+    pub find_query: Option<String>,
     pub shimmer_phase: f32,
 }
 
@@ -102,7 +103,7 @@ pub(super) struct ChronologicalTurnsRenderArgs<'a> {
     pub chat_key: &'a str,
     pub state_snap: &'a WorkbenchState,
     pub media: &'a ResolvedTurnMedia,
-    pub props: &'a LoadedChatBodyProps<'a>,
+    pub props: &'a LoadedChatBodyProps,
     pub chat_running: bool,
     pub has_pending_send: bool,
     pub cx: &'a App,
@@ -226,7 +227,7 @@ pub(super) fn render_chronological_turn_rows(
         pane_ref.selection.pending_highlight.as_ref(),
         pane,
     );
-    let access_is_read_only = args.props.chat_id.is_some_and(|id| {
+    let access_is_read_only = args.props.chat_id.as_deref().is_some_and(|id| {
         args.state_snap.effective_access_mode_for(id, false) == SessionAccessMode::ReadOnly
     });
     let make_ctx = |idx: usize, is_latest: bool, hide_user_bubble: bool| -> TurnRenderCtx<'_> {
@@ -248,6 +249,7 @@ pub(super) fn render_chronological_turn_rows(
             let in_flight = args
                 .props
                 .chat_id
+                .as_deref()
                 .is_some_and(|cid| args.state_snap.fork_rewind_in_flight.contains(cid));
             let parent_chat_exists = args.chat.page.forked_from.as_ref().is_none_or(|pid| {
                 let in_rail = args
@@ -295,7 +297,7 @@ pub(super) fn render_chronological_turn_rows(
             .unwrap_or_default()
         };
         TurnRenderCtx {
-            chat_id: args.props.chat_id,
+            chat_id: args.props.chat_id.as_deref(),
             harness_id: h.map(|x| x.id.as_str()),
             harness_brand: h.and_then(|x| x.brand).or(args.props.harness_brand),
             harness_display_name: h.map(|x| x.name.as_str()),
@@ -308,7 +310,7 @@ pub(super) fn render_chronological_turn_rows(
             hide_user_bubble,
             base_item_idx: base_offsets[idx],
             active_find: args.props.active_find,
-            find_query: args.props.find_query,
+            find_query: args.props.find_query.as_deref(),
             shimmer_phase: args.props.shimmer_phase,
             transcript_display: args.state_snap.transcript_display,
             turn_actions,
@@ -318,7 +320,7 @@ pub(super) fn render_chronological_turn_rows(
             resolved_attachment_names: &args.media.attachment_names[idx],
             turn_items: proj.items.as_slice(),
             artifact_ctx: ArtifactCardRenderCtx {
-                chat_id: args.props.chat_id,
+                chat_id: args.props.chat_id.as_deref(),
                 catalog: Some(pane_ref.artifact_card_cache.entries()),
                 thumb_cache: Some(&args.state_snap.html_thumb_cache),
                 narrow_pane,

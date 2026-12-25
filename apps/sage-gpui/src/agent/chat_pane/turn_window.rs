@@ -2,7 +2,7 @@ use std::collections::{HashMap, HashSet};
 use std::time::{Duration, Instant};
 
 use gpui::{
-    AnyElement, App, Context, Div, Entity, InteractiveElement as _, IntoElement as _, Pixels,
+    AnyElement, App, Context, Div, Entity, InteractiveElement as _, IntoElement, Pixels,
     ScrollHandle, Styled as _, Task, Window, canvas, px,
 };
 use gpui_component::text::TextViewState;
