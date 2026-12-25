@@ -4,10 +4,12 @@ use std::time::{Duration, Instant};
 
 use gpui::Context;
 use sage_acp_protocol::lifecycle::TurnState;
+use sage_core::error::AppError;
 use sage_domain::chat::WorkbenchWindowMode;
 use sage_repo_state::RefreshReason;
 
 use super::WorkbenchState;
+use super::earlier_edits::EarlierEdits;
 
 const CHAT_PAGE_REFRESH_MIN_INTERVAL: Duration = Duration::from_millis(50);
 
@@ -59,6 +61,7 @@ impl WorkbenchState {
     pub(super) fn queue_visible_chat_loads(&mut self) {
         let Some(project_id) = self.active_project.as_ref().map(|p| p.id.clone()) else {
             self.chat_pages.clear();
+            self.async_refresh.earlier_edits.clear();
             self.async_refresh.pending_visible_chat_loads.clear();
             self.runtime.set_shown_chats(std::iter::empty());
             return;
@@ -66,6 +69,9 @@ impl WorkbenchState {
         let visible = self.visible_chat_ids();
         self.sync_shown_chats();
         self.chat_pages.retain(|id, _| visible.contains(id));
+        self.async_refresh
+            .earlier_edits
+            .retain(|id, _| visible.contains(id));
         self.async_refresh
             .last_chat_page_refresh
             .retain(|id, _| visible.contains(id));
@@ -184,6 +190,7 @@ impl WorkbenchState {
         let rt = self.runtime.clone();
         let (pid, cid) = (project_id.to_owned(), chat_id.to_owned());
         let delay = rt.chat_page_load_delay();
+        let known = self.async_refresh.earlier_edits.get(chat_id).cloned();
         cx.spawn(async move |this, cx| {
             if let Some(wait) = delay {
                 cx.background_executor().timer(wait).await;
@@ -191,7 +198,11 @@ impl WorkbenchState {
             let (bg_pid, bg_cid) = (pid.clone(), cid.clone());
             let res = cx
                 .background_executor()
-                .spawn(async move { rt.load_chat_page(&bg_pid, &bg_cid) })
+                .spawn(async move {
+                    let page = rt.load_chat_page(&bg_pid, &bg_cid)?;
+                    let earlier = EarlierEdits::load(rt.database(), &page, known);
+                    Ok::<_, AppError>((page, earlier))
+                })
                 .await;
             let _ = this.update(cx, |s, cx| {
                 if s.async_refresh.chat_page_load_gen.get(&cid).copied() != Some(load_gen) {
@@ -201,7 +212,18 @@ impl WorkbenchState {
                     return;
                 }
                 match res {
-                    Ok(page) => s.apply_chat_page_update(&pid, &cid, page, from_projection, cx),
+                    Ok((page, earlier)) => {
+                        match earlier {
+                            Ok(earlier) => {
+                                let edits = &mut s.async_refresh.earlier_edits;
+                                edits.insert(cid.clone(), earlier);
+                            }
+                            Err(error) => {
+                                tracing::warn!(%error, "earlier edits of a chat were not read");
+                            }
+                        }
+                        s.apply_chat_page_update(&pid, &cid, page, from_projection, cx);
+                    }
                     Err(err) => {
                         s.chat_load_errors.insert(cid, err.to_string());
                     }
