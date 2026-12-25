@@ -232,6 +232,7 @@ impl WorkbenchView {
         state.update(cx, |s, cx| {
             s.root_focus_handle = Some(focus_handle.clone());
             s.keep_unsent_work(cx);
+            s.refresh_open_requests(cx);
         });
         crate::browser::remove_legacy_profile(&state, cx);
         let quit_persist_sub = cx.on_app_quit(|this, cx| {

@@ -26,6 +26,7 @@ pub struct OpenRequests {
     pub(super) held: Vec<HeldAnswer>,
     peeked_chats: Vec<String>,
     refresh_gen: u64,
+    pub(crate) loaded: bool,
     pub(crate) numbers: NumberKeys,
 }
 
@@ -174,6 +175,10 @@ impl WorkbenchState {
             let _ = this.update(cx, |state, cx| {
                 if state.open_requests.refresh_gen != refresh_gen {
                     return;
+                }
+                if !std::mem::replace(&mut state.open_requests.loaded, true) {
+                    state.rail_revision = state.rail_revision.wrapping_add(1);
+                    cx.notify();
                 }
                 match loaded {
                     Ok(list) => state.set_open_requests(list, cx),
