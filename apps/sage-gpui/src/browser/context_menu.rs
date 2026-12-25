@@ -6,8 +6,9 @@ pub(super) use nav_history::{NavHistoryEntry, NavHistoryMenu, render_nav_history
 pub(in crate::browser) use nav_history::{dismiss_menu_popover, nav_icon_btn};
 
 use gpui::{AnyElement, App, ClipboardItem, Context, SharedString, Window, point, px};
+use sage_browser::render_page_prompt;
 
-use crate::state::DRAFT_CHAT_KEY;
+use crate::state::{DRAFT_CHAT_KEY, citation_format::PAGE_LABEL};
 use crate::theme::SagePalette;
 
 use super::BrowserPane;
@@ -66,21 +67,17 @@ impl BrowserPane {
             .and_then(|u| u.host_str().map(str::to_owned))
             .unwrap_or_else(|| "page".to_owned());
         let selected = sage_browser::redact_console(hit.selected_text.trim());
-        let (label, payload, details) = if !selected.trim().is_empty() {
-            let s = selected.trim();
-            (
-                format!("Selection @ {host}"),
-                format!("Selected text from {url}:\n{s}"),
-                vec![s.chars().take(48).collect()],
-            )
+        let title = self.tab_title().unwrap_or_else(|| host.clone());
+        let title = sage_browser::redact_console(&title);
+        let (label, detail) = if selected.is_empty() {
+            (format!("{PAGE_LABEL}{title}"), format!("{title} ({host})"))
         } else {
-            let title = self.tab_title().unwrap_or_else(|| host.clone());
-            (
-                format!("Page: {title}"),
-                format!("Current browser page: {title} ({url})"),
-                vec![format!("{title} ({host})")],
-            )
+            let start = selected.chars().take(48).collect();
+            (format!("Selection @ {host}"), start)
         };
+        let mut payload = String::new();
+        render_page_prompt(&mut payload, &url, &title, &selected);
+        let payload = payload.trim_start().to_owned();
         let chat_key = self
             .state
             .read(cx)
@@ -88,7 +85,8 @@ impl BrowserPane {
             .clone()
             .unwrap_or_else(|| DRAFT_CHAT_KEY.to_owned());
         self.state.update(cx, |s, cx| {
-            let _ = s.push_rich_context_chip(&chat_key, label, payload, details, Vec::new(), cx);
+            let _ =
+                s.push_rich_context_chip(&chat_key, label, payload, vec![detail], Vec::new(), cx);
             cx.notify();
         });
     }
