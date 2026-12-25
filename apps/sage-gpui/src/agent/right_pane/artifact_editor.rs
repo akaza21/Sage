@@ -206,12 +206,6 @@ impl AgentRightPane {
         cx.notify();
     }
 
-    pub(super) fn close_artifact_menus(&mut self, cx: &mut Context<Self>) {
-        if self.artifact_editor.open_menu.take().is_some() {
-            cx.notify();
-        }
-    }
-
     pub(super) fn toggle_artifact_comments(&mut self, cx: &mut Context<Self>) {
         self.artifact_editor.comments_open = !self.artifact_editor.comments_open;
         self.artifact_annotations.focused_id = None;

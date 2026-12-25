@@ -75,63 +75,6 @@ pub struct ArtifactComment {
     pub body: String,
 }
 
-/// Inputs used to compute the single-row Claude Artifacts header presentation state.
-#[derive(Debug, Clone, Copy)]
-pub struct ArtifactHeaderInput<'a> {
-    pub kind: &'a str,
-    pub lang: &'a str,
-    pub title: &'a str,
-    pub version: u32,
-    pub version_count: u32,
-    pub is_dirty: bool,
-    pub staged_annotations: usize,
-}
-
-/// Pure, testable layout and visibility contract for the single-row Artifact header (`A1`).
-#[derive(Debug, Clone, PartialEq)]
-pub struct ArtifactHeaderModel {
-    pub height_px: f32,
-    /// Rendered only when `version_count >= 2` (e.g. `"v3"` paired with `⌄` and `"Version history"` tooltip).
-    pub version_chip_label: Option<String>,
-    pub version_tooltip: Option<&'static str>,
-    pub show_diff_tab: bool,
-    pub show_toc_toggle: bool,
-    pub comments_count: usize,
-    pub show_send_to_chat: bool,
-    pub send_label: Option<String>,
-}
-
-/// Computes the exact header visibility contract (`A1`):
-/// - Single compact `40px` row (zero fixed empty list gap).
-/// - Version chip renders ONLY when `version_count >= 2` as `v<N> ⌄` with `"Version history"` tooltip.
-/// - `Diff` tab shown only when edited or `version_count > 1`.
-/// - `Send to Chat` completely hidden when `staged_annotations == 0 && !is_dirty`.
-pub fn build_artifact_header_model(input: &ArtifactHeaderInput<'_>) -> ArtifactHeaderModel {
-    let version = input.version.max(1);
-    let version_count = input.version_count.max(version);
-    let show_send_to_chat = input.staged_annotations > 0 || input.is_dirty;
-    let send_label = show_send_to_chat.then(|| {
-        if input.staged_annotations > 0 {
-            format!("Send to Chat ({})", input.staged_annotations)
-        } else {
-            "Send to Chat".to_owned()
-        }
-    });
-    let show_toc_toggle = matches!(input.lang, "markdown" | "md")
-        || matches!(input.kind, "Doc" | "Plan" | "Note" | "Markdown");
-    let show_version_chip = version_count >= 2;
-    ArtifactHeaderModel {
-        height_px: ARTIFACT_HEADER_HEIGHT_PX,
-        version_chip_label: show_version_chip.then(|| format!("v{version}")),
-        version_tooltip: show_version_chip.then_some("Version history"),
-        show_diff_tab: input.is_dirty || version_count > 1,
-        show_toc_toggle,
-        comments_count: input.staged_annotations,
-        show_send_to_chat,
-        send_label,
-    }
-}
-
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MarkdownHeading {
     pub level: u8,
