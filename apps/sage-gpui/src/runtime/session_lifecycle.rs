@@ -107,9 +107,7 @@ pub fn plan_session_reuse(
 }
 
 pub(super) fn plan_page_session_reuse(page: &AcpChatPage, binding_id: &str) -> SessionReusePlan {
-    let current = page.current_session_id.as_ref();
-    let mut sessions = page.sessions.as_slice().iter();
-    plan_session_reuse(sessions.find(|s| Some(&s.id) == current), binding_id)
+    plan_session_reuse(page.current_session(), binding_id)
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -278,17 +276,9 @@ impl super::BackendRuntime {
                 .map_err(invalid_request)
         };
         let page = load()?;
-        let recovered = page.sessions.as_slice().iter().any(|session| {
-            Some(&session.id) == page.current_session_id.as_ref()
-                && session.runtime_epoch.is_some_and(|runtime_epoch| {
-                    self.inner.acp.recover_failed_session(&RuntimeOwner {
-                        project_id: project_id.clone(),
-                        chat_id: chat_id.clone(),
-                        session_id: session.id.clone(),
-                        runtime_epoch,
-                    })
-                })
-        });
+        let recovered = page
+            .current_owner()
+            .is_some_and(|owner| self.inner.acp.recover_failed_session(&owner));
         if recovered { load() } else { Ok(page) }
     }
 

@@ -134,12 +134,7 @@ impl WorkbenchState {
         page: &AcpChatPage,
         read_persisted: bool,
     ) -> Option<ChatComposerSelection> {
-        let sessions = page.sessions.as_slice();
-        let session = page
-            .current_session_id
-            .as_ref()
-            .and_then(|sid| sessions.iter().find(|s| &s.id == sid))
-            .or_else(|| sessions.last())?;
+        let session = page.current_or_last_session()?;
         let harness_id = super::composer::resolve_harness_id_for_binding(
             &self.harnesses,
             session.binding_id.as_str(),

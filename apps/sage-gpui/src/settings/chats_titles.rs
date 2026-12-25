@@ -13,9 +13,10 @@ use sage_workbench_store::{ArtifactPreferences, NotificationPreference};
 use super::SettingsView;
 use super::harness_readiness::default_selector_harnesses;
 use super::rows::{
-    choice_pills, choice_row, count_badge, muted_text, row_title, rows_card, switch_row,
+    choice_pills, choice_row, count_badge, muted_text, row_title, rows_section, switch_row,
+    wrapped_pills,
 };
-use super::ui::{card_row, card_section};
+use super::ui::card_row;
 use crate::theme::SagePalette;
 
 pub(super) fn render_default_model_row(
@@ -26,13 +27,16 @@ pub(super) fn render_default_model_row(
     cx: &mut Context<SettingsView>,
 ) -> AnyElement {
     let model_id = model.id.clone();
-    let ctx_badge = model.context_window.map(|w| format!("{}k", w / 1_000));
+    let is_default = model.is_default == Some(true);
+    let window = model.context_window.map(|tokens| {
+        let tokens = format!("{}k", tokens / 1_000);
+        muted_text(px(11.5), tokens, palette).font_family(mono.clone())
+    });
     h_flex()
         .id(SharedString::from(format!("chats-model-{}", model.id)))
         .h(px(28.0))
         .px(px(8.0))
         .gap_2()
-        .items_center()
         .justify_between()
         .rounded(px(6.0))
         .cursor_pointer()
@@ -43,7 +47,6 @@ pub(super) fn render_default_model_row(
         }))
         .child(
             h_flex()
-                .items_center()
                 .gap_2()
                 .min_w_0()
                 .child(div().w(px(14.0)).flex_shrink_0().when(active, |el| {
@@ -54,28 +57,21 @@ pub(super) fn render_default_model_row(
                     )
                 }))
                 .child(
-                    div()
-                        .text_size(px(12.5))
+                    muted_text(px(12.5), model.name.clone(), palette)
                         .text_color(if active {
                             palette.text_primary
                         } else {
                             palette.text_secondary
                         })
-                        .truncate()
-                        .child(model.name.clone()),
+                        .truncate(),
                 ),
         )
         .child(
             h_flex()
-                .items_center()
                 .gap(px(6.0))
                 .flex_shrink_0()
-                .when(model.is_default == Some(true), |el| {
-                    el.child(count_badge("default", palette))
-                })
-                .when_some(ctx_badge, |el, label| {
-                    el.child(muted_text(px(11.5), label, palette).font_family(mono.clone()))
-                }),
+                .children(is_default.then(|| count_badge("default", palette)))
+                .children(window),
         )
         .into_any_element()
 }
@@ -141,14 +137,14 @@ pub(super) fn render_title_settings_card(
             card_row()
                 .gap(px(10.0))
                 .child(row_title("Title Generation Model (Per Harness)", palette))
-                .child(h_flex().flex_wrap().gap(px(4.0)).children(choice_pills(
+                .child(wrapped_pills(choice_pills(
                     harness_choices,
                     &harness_id,
                     palette,
                     cx,
                     |this, id, _, cx| this.select_title_model_harness(id, cx),
                 )))
-                .child(h_flex().flex_wrap().gap(px(4.0)).children(choice_pills(
+                .child(wrapped_pills(choice_pills(
                     [auto].into_iter().chain(unknown).chain(known),
                     &saved_override,
                     palette,
@@ -160,10 +156,10 @@ pub(super) fn render_title_settings_card(
         );
     }
 
-    card_section(
+    rows_section(
         "Chat Titles",
-        Some("Automatic naming for new conversations and optional per-harness model overrides."),
-        rows_card(rows, palette),
+        "Automatic naming for new conversations and optional per-harness model overrides.",
+        rows,
         palette,
     )
 }
@@ -214,10 +210,10 @@ pub(super) fn render_notifications_and_artifacts_card(
         ),
     ];
 
-    card_section(
+    rows_section(
         "Notifications & Artifacts",
-        Some("Configure turn completion alerts and right-pane artifact presentation."),
-        rows_card(rows, palette),
+        "Configure turn completion alerts and right-pane artifact presentation.",
+        rows,
         palette,
     )
 }

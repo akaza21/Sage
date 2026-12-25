@@ -183,8 +183,7 @@ impl Notch {
                 .labeled(format!("{text} ({shortcut})"))
                 .on_click(cx.listener(move |this, _, _, cx| {
                     this.state.update(cx, |state, cx| {
-                        state.overlay = Some(opens);
-                        cx.notify();
+                        state.show_overlay(opens, cx);
                     });
                 }))
                 .child(

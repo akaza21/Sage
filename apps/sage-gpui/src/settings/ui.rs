@@ -8,14 +8,16 @@ use gpui::{
 use gpui_component::input::{Input, InputState};
 use gpui_component::{Icon, IconName, Sizable as _, StyledExt as _, h_flex, v_flex};
 
+use super::rows::{muted_text, row_title};
 pub(super) use super::ui_metrics::{
-    card_surface, format_mb, linear_card, metric_tile, utilization_bar,
+    card_surface, format_mb, linear_card, metric_tiles, utilization_bar,
 };
 use crate::theme::{SagePalette, density_px};
 pub(super) use crate::ui::{
     SegmentSize, action_button, divider, icon_button, section_header, section_heading,
     segment_pill, segmented_bar, status_badge, switch_control,
 };
+use crate::ui::{fold_icon, outlined_button};
 
 /// Wrapping page header with right-aligned action controls that never clip at narrow widths.
 pub(super) fn page_header_with_actions(
@@ -42,7 +44,6 @@ pub(super) fn page_header_with_actions(
         )
         .child(
             h_flex()
-                .items_center()
                 .flex_wrap()
                 .gap_2()
                 .flex_shrink_0()
@@ -64,13 +65,7 @@ pub(super) fn subsection_header(
         .gap(px(2.0))
         .child(section_heading(title, &palette))
         .when_some(subtitle, |col, sub| {
-            col.child(
-                div()
-                    .text_size(px(12.0))
-                    .line_height(px(17.0))
-                    .text_color(palette.text_muted)
-                    .child(sub),
-            )
+            col.child(muted_text(px(12.0), sub, palette).line_height(px(17.0)))
         })
 }
 
@@ -131,39 +126,21 @@ pub(super) fn setting_row(
     palette: SagePalette,
     control: impl IntoElement,
 ) -> Div {
-    let py = density_px(10.0, 13.0, 15.0);
-    h_flex()
-        .w_full()
+    let text = v_flex()
+        .flex_1()
+        .flex_basis(px(200.0))
         .min_w_0()
-        .px(px(16.0))
-        .py(px(py))
+        .gap(px(2.0))
+        .child(row_title(label, palette).line_height(px(18.0)))
+        .child(muted_text(px(12.0), description, palette).line_height(px(17.0)));
+    card_row()
+        .flex_row()
         .flex_wrap()
         .items_center()
         .justify_between()
         .gap_x_4()
         .gap_y_2()
-        .child(
-            v_flex()
-                .flex_1()
-                .flex_basis(px(200.0))
-                .min_w_0()
-                .gap(px(2.0))
-                .child(
-                    div()
-                        .text_size(px(13.0))
-                        .line_height(px(18.0))
-                        .font_medium()
-                        .text_color(palette.text_primary)
-                        .child(label),
-                )
-                .child(
-                    div()
-                        .text_size(px(12.0))
-                        .line_height(px(17.0))
-                        .text_color(palette.text_muted)
-                        .child(description),
-                ),
-        )
+        .child(text)
         .child(div().flex_shrink_0().max_w_full().child(control))
 }
 
@@ -179,7 +156,6 @@ pub(super) fn search_box(input: &Entity<InputState>, palette: SagePalette) -> Di
         .h(px(32.0))
         .px(px(10.0))
         .gap(px(7.0))
-        .items_center()
         .rounded(px(7.0))
         .bg(palette.subcard)
         .border_1()
@@ -207,24 +183,14 @@ pub(super) fn subtle_action_button(
     palette: SagePalette,
     on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> impl IntoElement {
-    h_flex()
-        .id(id.into())
+    outlined_button(id, label, &palette)
         .h(px(26.0))
         .px(px(9.0))
-        .items_center()
-        .flex_shrink_0()
-        .whitespace_nowrap()
         .rounded(px(6.0))
         .bg(palette.well())
-        .border_1()
-        .border_color(palette.hairline_strong)
         .text_size(px(11.5))
-        .font_medium()
         .text_color(palette.text_secondary)
-        .cursor_pointer()
-        .hover(move |s| s.bg(palette.row_hover).text_color(palette.text_primary))
         .on_click(on_click)
-        .child(label.into())
 }
 
 /// Bordered Settings icon control (e.g. refresh) on the shared accessible `ui::icon_button`.
@@ -269,7 +235,6 @@ pub(super) fn chevron_button(
         .h(px(26.0))
         .px(px(8.0))
         .gap(px(4.0))
-        .items_center()
         .flex_shrink_0()
         .whitespace_nowrap()
         .rounded(px(6.0))
@@ -286,13 +251,9 @@ pub(super) fn chevron_button(
         .on_click(on_click)
         .child(label.into())
         .child(
-            Icon::new(if expanded {
-                IconName::ChevronDown
-            } else {
-                IconName::ChevronRight
-            })
-            .size(px(13.0))
-            .text_color(palette.text_muted),
+            fold_icon(expanded)
+                .size(px(13.0))
+                .text_color(palette.text_muted),
         )
 }
 
@@ -302,26 +263,20 @@ pub(super) fn meta_kv(
     palette: SagePalette,
     mono: &SharedString,
 ) -> Div {
+    let value = muted_text(px(12.0), value, palette).text_color(palette.text_secondary);
     h_flex()
-        .items_center()
         .gap_3()
         .min_w_0()
         .child(
-            div()
+            muted_text(px(12.0), label, palette)
                 .w(px(116.0))
-                .flex_shrink_0()
-                .text_size(px(12.0))
-                .text_color(palette.text_muted)
-                .child(label),
+                .flex_shrink_0(),
         )
         .child(
-            div()
+            value
+                .font_family(mono.clone())
                 .flex_1()
                 .min_w_0()
-                .text_size(px(12.0))
-                .font_family(mono.clone())
-                .text_color(palette.text_secondary)
-                .truncate()
-                .child(value.into()),
+                .truncate(),
         )
 }

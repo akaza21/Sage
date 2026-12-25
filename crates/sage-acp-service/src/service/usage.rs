@@ -373,17 +373,7 @@ impl AcpService {
     }
 
     fn current_usage_cell(&self, page: &AcpChatPage) -> Option<std::sync::Arc<UsageCell>> {
-        let session = page
-            .sessions
-            .as_slice()
-            .iter()
-            .find(|session| Some(&session.id) == page.current_session_id.as_ref())?;
-        let owner = RuntimeOwner {
-            project_id: page.project_id.clone(),
-            chat_id: page.chat_id.clone(),
-            session_id: session.id.clone(),
-            runtime_epoch: session.runtime_epoch?,
-        };
+        let owner = page.current_owner()?;
         self.lane_for(&owner)?.runtime.usage.cell(&owner)
     }
 }

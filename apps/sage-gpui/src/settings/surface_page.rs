@@ -2,8 +2,7 @@ use gpui::{ClickEvent, Context, Div, ParentElement as _};
 use sage_workbench_store::SurfacePreferences;
 
 use super::SettingsView;
-use super::rows::{choice_row, page, rows_card, switch_row};
-use super::ui::card_section;
+use super::rows::{choice_row, page, rows_section, switch_row};
 use crate::theme::SagePalette;
 
 pub(super) fn render_surface(
@@ -83,17 +82,7 @@ pub(super) fn render_surface(
         "What Now shows, and how the sidebar behaves.",
         palette,
     )
-    .child(card_section(
-        "Sidebar",
-        None,
-        rows_card(sidebar, palette),
-        palette,
-    ))
-    .child(card_section("Now", None, rows_card(now, palette), palette))
-    .child(card_section(
-        "Notifications",
-        None,
-        rows_card(notifications, palette),
-        palette,
-    ))
+    .child(rows_section("Sidebar", None, sidebar, palette))
+    .child(rows_section("Now", None, now, palette))
+    .child(rows_section("Notifications", None, notifications, palette))
 }

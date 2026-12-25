@@ -71,26 +71,15 @@ impl AcpService {
 
     pub(super) fn compose_goal(&self, page: &mut AcpChatPage) {
         page.goal = GoalState::Unsupported;
-        let Some(session) = page
-            .sessions
-            .as_slice()
-            .iter()
-            .find(|session| Some(&session.id) == page.current_session_id.as_ref())
-        else {
-            return;
-        };
-        if !session.capabilities.goal.supported() {
+        if !page
+            .current_session()
+            .is_some_and(|session| session.capabilities.goal.supported())
+        {
             return;
         }
-        let Some(runtime_epoch) = session.runtime_epoch else {
+        let Some(owner) = page.current_owner() else {
             page.goal = GoalState::Offline;
             return;
-        };
-        let owner = RuntimeOwner {
-            project_id: page.project_id.clone(),
-            chat_id: page.chat_id.clone(),
-            session_id: session.id.clone(),
-            runtime_epoch,
         };
         page.goal = match self.lane_for(&owner) {
             Some(lane) if lane.runtime.for_owner(&owner).is_ok() => lane

@@ -152,7 +152,6 @@ pub(super) fn render_settings_nav_rail(
                         .h(px(28.0))
                         .px(px(8.0))
                         .gap(px(8.0))
-                        .items_center()
                         .rounded(px(7.0))
                         .cursor_pointer()
                         .when(selected, |el| {

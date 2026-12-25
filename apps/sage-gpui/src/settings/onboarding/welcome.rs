@@ -36,23 +36,16 @@ impl OnboardingView {
         let state = self.state.read(cx);
         let accent = &self.ui_appearance.dark_theme.accent;
         let active = active_curated_theme_id(state.theme, state.dark_preset, accent);
-        let (view, picking) = (cx.weak_entity(), cx.weak_entity());
         let themes = render_curated_theme_grid(
             "ob-theme",
             active,
             self.theme_grid_cols,
             palette,
-            move |columns, cx| {
-                let _ = view.update(cx, |this, cx| {
-                    this.theme_grid_cols = columns;
-                    cx.notify();
-                });
-            },
-            move |theme, window, cx| {
-                let _ = picking.update(cx, |this, cx| {
-                    save_curated_theme(&this.state, theme, &mut this.ui_appearance, window, cx);
-                    cx.notify();
-                });
+            cx,
+            |this, columns| this.theme_grid_cols = columns,
+            |this, theme, window, cx| {
+                save_curated_theme(&this.state, theme, &mut this.ui_appearance, window, cx);
+                cx.notify();
             },
         );
         v_flex()

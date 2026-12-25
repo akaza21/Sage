@@ -133,7 +133,7 @@ fn close(
     cx: &mut App,
 ) -> bool {
     let s = state.read(cx);
-    super::window_placement::persist_window_placement(&s.runtime, window, None);
+    super::window_placement::persist_window_placement(&s.runtime, window);
     let active_turns = s.active_turn_count();
     let running = active_turns + s.runtime.running_git_writers();
     match decide_window_close_for_platform(
@@ -153,9 +153,8 @@ fn close(
                 restore_window_from_tray(window);
             }
             state.update(cx, |s, cx| {
-                s.overlay = Some(ActiveOverlay::ConfirmQuit);
                 s.confirm_quit_running = running;
-                cx.notify();
+                s.show_overlay(ActiveOverlay::ConfirmQuit, cx);
             });
         }
     }
@@ -267,8 +266,7 @@ pub(crate) fn render_confirm_quit_modal(
             ButtonTone::Primary,
             move |window, cx| {
                 let active = tray_state.update(cx, |s, cx| {
-                    s.overlay = None;
-                    cx.notify();
+                    s.close_overlay(cx);
                     s.active_turn_count()
                 });
                 hide_window_to_tray(window, active, cx);
@@ -292,10 +290,7 @@ pub(crate) fn render_confirm_quit_modal(
         "Cancel",
         ButtonTone::Plain,
         move |_, cx| {
-            cancel_state.update(cx, |s, cx| {
-                s.overlay = None;
-                cx.notify();
-            });
+            cancel_state.update(cx, |s, cx| s.close_overlay(cx));
         },
     )
 }

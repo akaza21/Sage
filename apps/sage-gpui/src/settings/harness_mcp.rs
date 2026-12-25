@@ -93,7 +93,6 @@ impl McpServers {
             }
         });
         h_flex()
-            .items_center()
             .gap_3()
             .child(
                 v_flex()
@@ -185,7 +184,6 @@ impl Render for McpServers {
             .child(divider(palette))
             .child(
                 h_flex()
-                    .items_center()
                     .justify_between()
                     .child(drawer_title("MCP Servers", palette))
                     .child(refresh),

@@ -342,14 +342,16 @@ pub fn text_button(
 }
 
 pub fn outlined_button(
-    id: &'static str,
-    label: &'static str,
+    id: impl Into<SharedString>,
+    label: impl Into<SharedString>,
     palette: &SagePalette,
 ) -> Stateful<Div> {
     let (hover, focus) = (palette.fill_soft, palette.accent);
+    let (id, label) = (id.into(), label.into());
+    let selector = id.to_string();
     h_flex()
         .id(id)
-        .debug_selector(move || id.to_owned())
+        .debug_selector(move || selector)
         .flex_shrink_0()
         .h(px(32.0))
         .px(px(13.0))
@@ -363,7 +365,7 @@ pub fn outlined_button(
         .tab_index(0)
         .focus_visible(move |button| button.border_color(focus))
         .role(Role::Button)
-        .aria_label(label)
+        .aria_label(label.clone())
         .text_size(px(13.0))
         .font_medium()
         .text_color(palette.text_primary)

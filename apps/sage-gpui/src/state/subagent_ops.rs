@@ -7,7 +7,7 @@ mod delegation_view;
 use std::sync::Arc;
 
 use gpui::Context;
-use sage_acp_protocol::contract::RuntimeEpoch;
+use sage_acp_protocol::scheduler::RuntimeOwner;
 use sage_acp_service::ChildTranscriptRead;
 use sage_ui_model::{ChatViewModelCache, SubagentIdentity, SubagentOrigin, SubagentUiState};
 
@@ -32,10 +32,7 @@ pub struct SubagentTranscriptRequest {
 /// Backend coordinates for one async child-transcript read.
 pub(super) enum ChildLoad {
     Native {
-        project_id: String,
-        chat_id: String,
-        session_id: String,
-        epoch: RuntimeEpoch,
+        owner: RuntimeOwner,
         item_id: String,
         child_thread_id: String,
     },
@@ -120,39 +117,25 @@ impl WorkbenchState {
             });
             return (project_id, load);
         }
-        let lookup = self.chat_pages.get(parent_chat_id).and_then(|loaded| {
-            if let Some(found) = loaded.page.turns.as_slice().iter().find_map(|t| {
-                t.items
-                    .as_slice()
-                    .iter()
-                    .find(|it| it.id.as_str() == item_id)
-            }) {
-                return Some((
-                    found.project_id.as_str().to_owned(),
-                    found.session_id.as_str().to_owned(),
-                    found.runtime_epoch,
-                ));
-            }
-            let sid = loaded.page.current_session_id.as_ref()?;
-            let session = loaded
-                .page
-                .sessions
-                .as_slice()
-                .iter()
-                .find(|s| &s.id == sid)?;
-            let epoch = session.runtime_epoch?;
-            Some((
-                loaded.view.project_id.as_str().to_owned(),
-                sid.as_str().to_owned(),
-                epoch,
-            ))
+        let owner = self.chat_pages.get(parent_chat_id).and_then(|loaded| {
+            let page = &loaded.page;
+            let mut items = (page.turns.as_slice().iter()).flat_map(|turn| turn.items.as_slice());
+            items
+                .find(|item| item.id.as_str() == item_id)
+                .map(|item| RuntimeOwner {
+                    project_id: item.project_id.clone(),
+                    chat_id: page.chat_id.clone(),
+                    session_id: item.session_id.clone(),
+                    runtime_epoch: item.runtime_epoch,
+                })
+                .or_else(|| page.current_owner())
         });
-        let pid = lookup.as_ref().map(|l| l.0.clone()).or(project_id);
-        let load = lookup.map(|(pid, session_id, epoch)| ChildLoad::Native {
-            project_id: pid,
-            chat_id: parent_chat_id.to_owned(),
-            session_id,
-            epoch,
+        let pid = owner
+            .as_ref()
+            .map(|owner| owner.project_id.as_str().to_owned())
+            .or(project_id);
+        let load = owner.map(|owner| ChildLoad::Native {
+            owner,
             item_id: item_id.to_owned(),
             child_thread_id: child_thread_id.to_owned(),
         });
@@ -280,25 +263,13 @@ impl WorkbenchState {
         let rt = self.runtime.clone();
         cx.spawn(async move |this, cx| match load {
             ChildLoad::Native {
-                project_id,
-                chat_id,
-                session_id,
-                epoch,
+                owner,
                 item_id,
                 child_thread_id,
             } => {
                 let result = cx
                     .background_executor()
-                    .spawn(async move {
-                        rt.read_child_transcript(&crate::runtime::ChildTranscriptRequest {
-                            project_id: &project_id,
-                            chat_id: &chat_id,
-                            session_id: &session_id,
-                            runtime_epoch: epoch,
-                            item_id: &item_id,
-                            child_thread_id: &child_thread_id,
-                        })
-                    })
+                    .spawn(async move { rt.read_child_transcript(owner, item_id, child_thread_id) })
                     .await;
                 let _ = this.update(cx, |state, cx| {
                     state.finish_child_load(slot, req_gen, cx, |view| match result {

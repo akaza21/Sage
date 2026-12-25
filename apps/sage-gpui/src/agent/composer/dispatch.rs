@@ -205,8 +205,7 @@ pub(super) fn execute_slash_action(
         SlashAction::Changes => s.open_right_pane_lens(RightPaneLens::Changes, cx),
         SlashAction::Overview => s.show_overview(cx),
         SlashAction::Files => {
-            s.overlay = Some(ActiveOverlay::QuickOpen);
-            cx.notify();
+            s.show_overlay(ActiveOverlay::QuickOpen, cx);
         }
         SlashAction::Usage => s.start_quota_refresh_with_toast(cx),
         SlashAction::Editor => s.set_window_mode(WorkbenchWindowMode::Editor, cx),
