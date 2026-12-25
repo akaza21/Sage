@@ -239,6 +239,13 @@ fn linear_charcoal_and_light_pass_wcag_aa_contrast() {
             "light {fg_name} on card contrast {ratio:.2}:1 must be >= 4.5:1"
         );
     }
+
+    for palette in [dark, SagePalette::original_dark(), light] {
+        let sent_message = palette.card.blend(palette.accent_surface);
+        for text in [palette.text_primary, palette.text_secondary] {
+            assert!(contrast_ratio(text, sent_message) >= 4.5);
+        }
+    }
 }
 
 #[test]
