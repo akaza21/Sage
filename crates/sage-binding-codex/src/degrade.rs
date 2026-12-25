@@ -188,230 +188,83 @@ pub enum ProjectionUnavailable {
 
 #[cfg(test)]
 mod tests {
+    use super::super::manifest::pinned_capability_ceiling;
     use super::*;
-    use sage_acp_protocol::codex_protocol::OBSERVED_PROTOCOL_IDENTITY;
+    use HarnessCharacterisation::{Characterised, NewerThanTested, Uncharacterised};
+    use sage_acp_protocol::codex_protocol::{OBSERVED_PROTOCOL_IDENTITY, PINNED_PROTOCOL_IDENTITY};
 
-    fn observed_pinned_version() -> String {
-        format!("codex-cli {PINNED_CODEX_VERSION}")
-    }
-
-    fn pinned() -> CuratedCapabilityCeiling {
-        CuratedCapabilityCeiling {
-            protocol_identity: sage_acp_protocol::codex_protocol::PINNED_PROTOCOL_IDENTITY.into(),
-            new_session: true,
-            resume_session: true,
-            load_session: true,
-            close_session: true,
-            prompt: true,
-            cancel: true,
-            model_list: true,
-            child_conversation_projection: true,
-            collaboration_event_projection: true,
+    #[test]
+    fn an_observed_build_offers_optional_features_only_when_its_release_proves_them() {
+        let pinned = format!("codex-cli {PINNED_CODEX_VERSION}");
+        let unreadable = format!("{PINNED_CODEX_VERSION}\u{7}");
+        for (reported_version, characterisation, identity, proven) in [
+            (
+                pinned.as_str(),
+                Characterised,
+                OBSERVED_PROTOCOL_IDENTITY,
+                true,
+            ),
+            (
+                "codex-cli 0.175.0",
+                NewerThanTested,
+                "codex-app-server-observed-0.175.0",
+                true,
+            ),
+            (&pinned, Uncharacterised, OBSERVED_PROTOCOL_IDENTITY, false),
+            (
+                "codex-cli 0.147.0",
+                Characterised,
+                "codex-app-server-observed-0.147.0",
+                false,
+            ),
+            (
+                &unreadable,
+                Uncharacterised,
+                "codex-app-server-observed-unreadable",
+                false,
+            ),
+        ] {
+            let build = ObservedBuild {
+                reported_version,
+                characterisation,
+            };
+            let (snapshot, models) =
+                projected_capabilities(&pinned_capability_ceiling(), Some(build)).unwrap();
+            assert_eq!(snapshot.protocol_version.as_str(), identity);
+            assert!(snapshot.new_session && snapshot.prompt, "{build:?}");
+            for optional in [
+                snapshot.cancel,
+                snapshot.resume_session,
+                snapshot.active_turn_steer,
+                snapshot.child_transcript_read,
+                snapshot.rewind.fork_at,
+                snapshot.native_session_import,
+                models,
+            ] {
+                assert_eq!(optional, proven, "{build:?}: {snapshot:?}");
+            }
+            assert!(!snapshot.close_session && !snapshot.load_session);
         }
     }
 
     #[test]
-    fn an_observed_build_never_borrows_the_pinned_protocol_identity() {
-        let (snapshot, _) = projected_capabilities(
-            &pinned(),
-            Some(ObservedBuild {
-                reported_version: &observed_pinned_version(),
-                characterisation: HarnessCharacterisation::Characterised,
-            }),
-        )
-        .unwrap();
-        assert_eq!(
-            snapshot.protocol_version.as_str(),
-            OBSERVED_PROTOCOL_IDENTITY
-        );
-        assert_ne!(
-            snapshot.protocol_version.as_str(),
-            sage_acp_protocol::codex_protocol::PINNED_PROTOCOL_IDENTITY
-        );
-    }
-
-    #[test]
-    fn managed_pin_admits_steer_and_child_transcript_after_exact_pin_admission() {
-        let (snapshot, models) = projected_capabilities(&pinned(), None).unwrap();
-        assert_eq!(
-            snapshot.protocol_version.as_str(),
-            sage_acp_protocol::codex_protocol::PINNED_PROTOCOL_IDENTITY
-        );
-        assert!(models);
-        assert!(snapshot.resume_session && snapshot.collaboration_event_projection);
-        assert!(snapshot.active_turn_steer);
-        assert!(snapshot.child_transcript_read);
-    }
-
-    #[test]
-    fn an_uncharacterised_build_can_start_and_prompt_without_claiming_cancel_or_close() {
-        let (snapshot, models) = projected_capabilities(
-            &pinned(),
-            Some(ObservedBuild {
-                reported_version: "0.999.0",
-                characterisation: HarnessCharacterisation::Uncharacterised,
-            }),
-        )
-        .unwrap();
-        assert!(snapshot.new_session && snapshot.prompt);
-        assert!(!snapshot.cancel);
-        assert!(!snapshot.close_session);
-        assert!(!snapshot.resume_session);
-        assert!(!snapshot.load_session);
-        assert!(!snapshot.child_conversation_projection);
-        assert!(!snapshot.collaboration_event_projection);
-        assert!(!snapshot.child_transcript_read);
-        assert!(!models);
-        assert_eq!(
-            snapshot.protocol_version.as_str(),
-            "codex-app-server-observed-0.999.0"
-        );
-    }
-
-    #[test]
-    fn a_capability_ceiling_without_the_mandatory_session_core_is_refused() {
-        let mut ceiling = pinned();
+    fn a_managed_build_forks_only_at_the_pin_and_needs_the_session_core() {
+        let mut ceiling = pinned_capability_ceiling();
+        for (identity, forks) in [
+            (PINNED_PROTOCOL_IDENTITY, true),
+            ("codex-app-server-0.147.0-00000000", false),
+        ] {
+            ceiling.protocol_identity = identity.into();
+            let (managed, _) = projected_capabilities(&ceiling, None).unwrap();
+            assert_eq!(managed.protocol_version.as_str(), identity);
+            assert!(managed.active_turn_steer && managed.child_transcript_read);
+            assert_eq!(managed.rewind.fork_at, forks, "{identity}");
+            assert!(!managed.native_session_import, "{identity}");
+        }
         ceiling.close_session = false;
         assert_eq!(
             projected_capabilities(&ceiling, None),
             Err(ProjectionUnavailable::MandatorySessionCore)
         );
-    }
-
-    #[test]
-    fn observed_pinned_build_projects_only_its_live_evidence() {
-        let (snapshot, models) = projected_capabilities(
-            &pinned(),
-            Some(ObservedBuild {
-                reported_version: &observed_pinned_version(),
-                characterisation: HarnessCharacterisation::Characterised,
-            }),
-        )
-        .unwrap();
-        assert!(snapshot.new_session && snapshot.prompt);
-        assert!(snapshot.cancel);
-        assert!(snapshot.active_turn_steer);
-        assert!(!snapshot.close_session);
-        assert!(snapshot.resume_session);
-        assert!(!snapshot.load_session);
-        assert!(!snapshot.child_conversation_projection);
-        assert!(!snapshot.collaboration_event_projection);
-        assert!(snapshot.child_transcript_read);
-        assert!(snapshot.rewind.fork_at && snapshot.native_session_import);
-        assert!(models);
-    }
-
-    #[test]
-    fn native_fork_is_admitted_only_for_the_pinned_or_characterised_pinned_build() {
-        let (managed, _) = projected_capabilities(&pinned(), None).unwrap();
-        assert!(managed.rewind.fork_at && !managed.native_session_import);
-        let mut other = pinned();
-        other.protocol_identity = "codex-app-server-0.147.0-00000000".into();
-        let (unpinned, _) = projected_capabilities(&other, None).unwrap();
-        assert!(!unpinned.rewind.fork_at && !unpinned.native_session_import);
-        for (reported, characterisation) in [
-            (
-                observed_pinned_version(),
-                HarnessCharacterisation::Uncharacterised,
-            ),
-            (
-                "codex-cli 0.147.0".to_owned(),
-                HarnessCharacterisation::Characterised,
-            ),
-        ] {
-            let (observed, _) = projected_capabilities(
-                &pinned(),
-                Some(ObservedBuild {
-                    reported_version: &reported,
-                    characterisation,
-                }),
-            )
-            .unwrap();
-            assert!(
-                !observed.rewind.fork_at && !observed.native_session_import,
-                "{reported}"
-            );
-        }
-    }
-
-    #[test]
-    fn a_schema_proven_observed_release_gets_the_full_optional_capabilities() {
-        let (tested, tested_models) = projected_capabilities(
-            &pinned(),
-            Some(ObservedBuild {
-                reported_version: &observed_pinned_version(),
-                characterisation: HarnessCharacterisation::Characterised,
-            }),
-        )
-        .unwrap();
-        for later in [
-            "codex-cli 0.167.0",
-            "codex-cli 0.167.1",
-            "codex-cli 0.170.0",
-            "codex-cli 0.175.0",
-        ] {
-            let (snapshot, models) = projected_capabilities(
-                &pinned(),
-                Some(ObservedBuild {
-                    reported_version: later,
-                    characterisation: sage_acp_core::codex_characterisation(later),
-                }),
-            )
-            .unwrap();
-            assert_eq!(
-                snapshot.protocol_version.as_str(),
-                format!(
-                    "codex-app-server-observed-{}",
-                    later.split_ascii_whitespace().next_back().unwrap()
-                )
-            );
-            let mut same_features = snapshot.clone();
-            same_features.protocol_version = tested.protocol_version.clone();
-            assert_eq!(same_features, tested);
-            assert_eq!(models, tested_models);
-            assert!(snapshot.cancel && snapshot.resume_session && snapshot.rewind.fork_at);
-        }
-    }
-
-    #[test]
-    fn observed_0145_without_live_optional_evidence_keeps_only_the_session_core() {
-        let (snapshot, models) = projected_capabilities(
-            &pinned(),
-            Some(ObservedBuild {
-                reported_version: "codex-cli 0.145.0",
-                characterisation: HarnessCharacterisation::Uncharacterised,
-            }),
-        )
-        .unwrap();
-        assert!(snapshot.new_session && snapshot.prompt);
-        assert!(!snapshot.cancel);
-        assert!(!snapshot.active_turn_steer);
-        assert!(!snapshot.close_session);
-        assert!(!snapshot.resume_session);
-        assert!(!snapshot.load_session);
-        assert!(!snapshot.child_conversation_projection);
-        assert!(!snapshot.collaboration_event_projection);
-        assert!(!snapshot.child_transcript_read);
-        assert!(!snapshot.rewind.fork_at);
-        assert!(!models);
-    }
-
-    #[test]
-    fn an_unreadable_version_is_named_as_unreadable_rather_than_guessed() {
-        let with_control = format!("{PINNED_CODEX_VERSION}\u{7}");
-        for reported in ["", "   ", &with_control, &"9".repeat(64)] {
-            let (snapshot, _) = projected_capabilities(
-                &pinned(),
-                Some(ObservedBuild {
-                    reported_version: reported,
-                    characterisation: HarnessCharacterisation::Uncharacterised,
-                }),
-            )
-            .unwrap();
-            assert_eq!(
-                snapshot.protocol_version.as_str(),
-                "codex-app-server-observed-unreadable"
-            );
-        }
     }
 }

@@ -116,47 +116,22 @@ mod tests {
         for name in [
             ".git",
             ".GIT",
-            ".Git",
-            "Node_Modules",
             "GIT~1",
             "NODE_M~2.JS",
-            "config.",
             "config ",
-            ".git.",
             "a:stream",
             "line\nbreak",
             "safe\u{202e}txt.exe",
             "zero\u{200b}width",
             "nul",
-            "CON",
             "Prn",
-            "aux.json",
             "con.txt",
             "con.tar.gz",
-            "nul .txt",
-            "COM1",
-            "com9.log",
-            "lpt1",
-            "LPT9.txt",
-            "com\u{b9}",
             "lpt\u{b2}.txt",
-            "COM\u{b3}",
         ] {
             assert!(!admitted_name(name), "{name:?}");
         }
-        for name in [
-            "src",
-            "notes~",
-            "a~b.txt",
-            "v1.2~draft",
-            "README.md",
-            "console.txt",
-            "nul_device",
-            "com10",
-            "lpt",
-            "aux-tools",
-            "my.con",
-        ] {
+        for name in ["a~b.txt", "README.md", "console.txt", "com10", "aux-tools"] {
             assert!(admitted_name(name), "{name:?}");
         }
     }

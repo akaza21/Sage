@@ -36,12 +36,8 @@ pub(super) fn sole_item(batch: &AdapterBatch) -> (&NormalizedPayload, &ItemLifec
     (payload, lifecycle)
 }
 
-pub(super) fn count_events(batch: &AdapterBatch, wanted: impl Fn(&AdapterEvent) -> bool) -> usize {
-    batch.events().iter().filter(|event| wanted(event)).count()
-}
-
 pub(super) fn any_event(batch: &AdapterBatch, wanted: impl Fn(&AdapterEvent) -> bool) -> bool {
-    count_events(batch, wanted) > 0
+    batch.events().iter().any(wanted)
 }
 
 pub(super) fn resolve_permission(id: &str, decision: PermissionDecision) -> AdapterCommand {

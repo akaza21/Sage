@@ -334,7 +334,7 @@ impl SdkBridge {
     }
 }
 
-#[cfg(any(test, feature = "test-support"))]
+#[cfg(test)]
 pub(super) mod fixture;
 
 #[cfg(test)]

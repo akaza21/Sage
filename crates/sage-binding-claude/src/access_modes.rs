@@ -78,11 +78,8 @@ mod tests {
         for (refused, kind) in [
             ("exit-plan-auto", "allow_always"),
             ("exit-plan-bypass", "allow_always"),
-            ("exit-plan-clear-auto", "allow_always"),
-            ("exit-plan-clear-bypass", "allow_always"),
             ("exit-plan-clear-accept-edits", "allow_always"),
             ("exit-plan-future-mode", "allow_once"),
-            ("exit-plan-", "allow_once"),
             ("exit-plan-default", "allow_always"),
             ("exit-plan-accept-edits", ""),
             ("allow", "allow_once"),

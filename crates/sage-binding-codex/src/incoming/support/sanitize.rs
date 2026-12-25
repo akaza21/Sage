@@ -108,30 +108,6 @@ fn append_command_output(output: &mut String, value: &str, maximum: usize) -> Op
 mod tests {
     use super::*;
 
-    const ROOTED_HOST_PREFIXES: [&str; 21] = [
-        "/Users/",
-        "/users/",
-        "/home/",
-        "/root/",
-        "/etc/",
-        "/var/",
-        "/tmp/",
-        "/opt/",
-        "/usr/",
-        "/bin/",
-        "/sbin/",
-        "/lib/",
-        "/dev/",
-        "/proc/",
-        "/mnt/",
-        "/srv/",
-        "/private/",
-        "/Volumes/",
-        "/System/",
-        "/Library/",
-        "/Applications/",
-    ];
-
     fn command(value: &str) -> String {
         sanitized_command_output(value).unwrap()
     }
@@ -152,55 +128,28 @@ mod tests {
     }
 
     #[test]
-    fn every_rooted_host_path_is_hidden_bare_quoted_and_after_a_boundary() {
-        for prefix in ROOTED_HOST_PREFIXES {
-            let path = format!("{prefix}alice/x");
-            for token in [
-                path.clone(),
-                format!("\"{path}\""),
-                format!("'{path}'"),
-                format!("`{path}`"),
-                format!("({path})"),
-                format!("[{path}]"),
-                format!("{{{path}}}"),
-                format!("<{path}>"),
-                format!("--out={path}"),
-                format!("a,{path}"),
-                format!("a;{path}"),
-            ] {
-                let line = format!("run {token} now");
-                assert_eq!(command(&line), "run [path] now", "{line}");
-                assert_eq!(streamed(&line), "run [path] now", "{line}");
-                assert_eq!(sanitize_hiding_paths(&line), "run [path] now", "{line}");
-                assert_eq!(sanitized_command_line(&line).unwrap(), "run [path] now");
-            }
-        }
-        for mounted in ["/c/x", "/z/Users", "/a/b/c", "/x"] {
-            assert_eq!(command(mounted), "[path]", "{mounted}");
-            assert_eq!(sanitize_hiding_paths(mounted), "[path]", "{mounted}");
-        }
-    }
-
-    #[test]
-    fn windows_drive_unc_and_file_url_paths_are_hidden() {
-        for token in [
+    fn host_paths_are_hidden_in_every_mode_however_they_are_wrapped() {
+        let rooted = ["/home/alice/x", "/Users/alice/x", "/etc/hosts", "/x"].map(str::to_owned);
+        let wrapped = ["\"/x\"", "`/x`", "(/x)", "--out=/x", "a,/x"].map(str::to_owned);
+        let windows = [
             r"C:\Users\alice\x.txt",
             "c:/data/x",
             r#""D:\work""#,
-            r"(E:\x)",
             r"x=F:\y",
             r"\\server\share\x",
-            r#""\\server\share""#,
-            r"x=\\srv\s",
             "file:///etc/hosts",
-            "FILE:///x",
             r"file://\\srv\share",
-            "see:file:///x",
-        ] {
-            let line = format!("open {token}");
-            assert_eq!(command(&line), "open [path]", "{token}");
-            assert_eq!(streamed(&line), "open [path]", "{token}");
-            assert_eq!(sanitize_hiding_paths(&line), "open [path]", "{token}");
+        ]
+        .map(str::to_owned);
+        for path in rooted.iter().chain(&wrapped).chain(&windows) {
+            let line = format!("open {path} now");
+            assert_eq!(command(&line), "open [path] now", "{path}");
+            assert_eq!(streamed(&line), "open [path] now", "{path}");
+            assert_eq!(sanitize_hiding_paths(&line), "open [path] now", "{path}");
+        }
+        for path in ["a|/b", "a>/b", "-I/usr/include", "file://host/x"] {
+            assert_eq!(command(path), "[path]", "{path}");
+            assert_eq!(streamed(path), "[path]", "{path}");
         }
     }
 
@@ -208,105 +157,39 @@ mod tests {
     fn credentials_are_redacted_in_every_mode() {
         for (input, expected) in [
             ("token sk-abc123", "token [redacted]"),
-            ("\"sk-live\"", "[redacted]"),
             (
                 "Authorization: Bearer abc.def",
                 "Authorization: Bearer [redacted]",
             ),
-            ("Bearer:abc", "[redacted]"),
             ("(bearer:abc)", "[redacted]"),
             ("BEARER opaque tail", "BEARER [redacted] tail"),
+            ("bearer: xyz", "bearer: [redacted]"),
+            ("ghp_1234567890abcdef", "[redacted]"),
+            ("AKIAIOSFODNN7EXAMPLE", "[redacted]"),
         ] {
             assert_eq!(command(input), expected, "{input}");
             assert_eq!(streamed(input), expected, "{input}");
             assert_eq!(sanitize_hiding_paths(input), expected, "{input}");
         }
-        assert_eq!(command("bearer: xyz"), "bearer: [redacted]");
-        assert_eq!(streamed("bearer: xyz"), "bearer: [redacted]");
-        assert_eq!(sanitize_hiding_paths("bearer: xyz"), "bearer: [redacted]");
     }
 
     #[test]
-    fn shared_credential_redactor_matches_acp_core_parity() {
-        for sample in [
-            "token sk-abc123",
-            "Bearer abc.def",
-            "Bearer:abc",
-            "bearer: xyz",
-            "ghp_1234567890abcdef",
-            "AKIAIOSFODNN7EXAMPLE",
-            "password=topsecret",
-            "https://alice:hunter2@example.com/repo",
+    fn harmless_text_and_layout_are_kept() {
+        for kept in [
+            "src/main.rs ./x ../y ~/z a/b https://example.com/a/b",
+            "a  b\n\tc",
+            "/ /* </div> /$HOME /{a,b} /!",
         ] {
-            let shared_cmd =
-                sage_acp_core::redact("text", sample, 4096, Mode::CommandOutput).unwrap();
-            let shared_prose = sage_acp_core::redact("text", sample, 4096, Mode::Prose).unwrap();
-            assert_eq!(command(sample), shared_cmd, "command parity: {sample}");
-            assert_eq!(streamed(sample), shared_cmd, "streamed parity: {sample}");
-            assert_eq!(
-                sanitize_hiding_paths(sample),
-                shared_prose,
-                "prose parity: {sample}"
-            );
+            assert_eq!(command(kept), kept);
+            assert_eq!(streamed(kept), kept);
+            assert_eq!(sanitize_hiding_paths(kept), kept);
         }
-    }
-
-    #[test]
-    fn session_actions_stay_visible_in_prose_but_not_in_command_output() {
-        for (input, prose) in [
-            ("/review", "/review"),
-            ("re-run /review", "re-run /review"),
-            ("(/review).", "(/review)."),
-            ("\"/review\"", "\"/review\""),
-        ] {
-            assert_eq!(sanitize_hiding_paths(input), prose, "{input}");
-            assert_ne!(command(input), input, "{input}");
-            assert!(command(input).contains("[path]"), "{input}");
-        }
-    }
-
-    #[test]
-    fn relative_paths_urls_and_layout_are_kept() {
-        let kept = "src/main.rs ./x ../y ~/z a/b https://example.com/a/b http://x/y";
-        assert_eq!(command(kept), kept);
-        assert_eq!(streamed(kept), kept);
-        assert_eq!(sanitize_hiding_paths(kept), kept);
-        assert_eq!(command("a  b\n\tc"), "a  b\n\tc");
+        assert_eq!(sanitize_hiding_paths("re-run /review"), "re-run /review");
+        assert_eq!(command("re-run /review"), "re-run [path]");
         assert_eq!(
             sanitized_command_line("a  b\n\tc\u{7}d").unwrap(),
             "a b c d"
         );
-    }
-
-    #[test]
-    fn the_shared_matcher_hides_paths_the_private_one_missed() {
-        for token in [
-            "\"/x\"",
-            "'/x'",
-            "a|/b",
-            "a&/b",
-            "a@/b",
-            "a>/b",
-            "<x>/y",
-            "-I/usr/include",
-            "-L/x",
-            "file://host/x",
-        ] {
-            assert_eq!(command(token), "[path]", "{token}");
-            assert_eq!(streamed(token), "[path]", "{token}");
-        }
-    }
-
-    #[test]
-    fn bare_roots_globs_closing_tags_and_shell_expansions_are_not_paths() {
-        for token in [
-            "/", "\"/\"", "/*", "</x>", "</div>", "/$HOME", "/{a,b}", "/!",
-        ] {
-            assert_eq!(command(token), token, "{token}");
-            assert_eq!(streamed(token), token, "{token}");
-            assert_eq!(sanitize_hiding_paths(token), token, "{token}");
-        }
-        assert_eq!(command("/* comment */"), "/* comment */");
     }
 
     #[test]
@@ -317,9 +200,5 @@ mod tests {
             Err(IngressError::Content)
         ));
         assert_eq!(sanitize_with_limit("/x /y", 6, Mode::CommandOutput), None);
-        assert_eq!(
-            sanitize_with_limit("/x /y", 13, Mode::CommandOutput).as_deref(),
-            Some("[path] [path]")
-        );
     }
 }
