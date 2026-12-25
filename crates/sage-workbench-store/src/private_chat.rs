@@ -308,7 +308,10 @@ pub(crate) fn admit_chat(
     }
     let count: i64 = transaction.query_row("SELECT COUNT(*) FROM projects p JOIN chats c ON c.project_id=p.id WHERE p.kind='privateChat' AND c.id NOT LIKE 'side-%'", [], |row| row.get(0)).db()?;
     if count >= MAX_UNSCOPED_CHATS {
-        return Err(AppError::ResourceLimit("Sage has reached its 64 chats without a project limit. Delete a chat or choose a project.".into()));
+        return Err(AppError::ResourceLimit(format!(
+            "Sage already has {MAX_UNSCOPED_CHATS} chats without a project, the most it can hold. \
+             Archived ones count too. Delete one or choose a project, then try again."
+        )));
     }
     Ok(())
 }

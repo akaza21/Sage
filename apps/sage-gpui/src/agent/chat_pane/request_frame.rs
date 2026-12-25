@@ -81,7 +81,8 @@ impl RequestFrame<'_> {
             .child(
                 div()
                     .id(SharedString::from(format!("{id}-text")))
-                    .min_h(px(22.0))
+                    .debug_selector(|| "request-question".into())
+                    .flex_shrink_0()
                     .max_h(px(220.0))
                     .overflow_y_scroll()
                     .text_size(px(15.0))

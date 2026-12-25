@@ -105,6 +105,11 @@ and Sage uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- A long question from an agent is shown whole in the chat, also when its answers have explanations.
+- Now lists the subagents an agent started by itself under the only running thread, as Threads and Agent do.
+- A chat no longer keeps empty agent headings after background subagents report back, also in chats from before.
+- When a project or the chats without a project are full, Sage says so once, in plain words and with a way out.
+- The original request on the card over the code and under the chat's header leaves out the summary Sage added in Continue in Surface, and a very long one ends with "…".
 - An update of an agent no longer leaves Sage without it when the program you chose in Settings is gone. Sage uses the copy it finds, and Settings says so. A link you choose stays a link, so it follows updates.
 - Claude Code is found in every folder where the Claude desktop app for Windows keeps it. The folders of WinGet, Yarn, and pnpm 11 are searched on Windows, also when they are not on the search path.
 - When Codex is not signed in, a message no longer fails with "The chat session changed before sending". Sage says that Codex needs signing in, with a Sign in button beside it. Settings and the setup wizard show it too, and it goes away once you signed in and return to Sage.

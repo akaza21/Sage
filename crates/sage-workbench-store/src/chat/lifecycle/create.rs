@@ -136,9 +136,7 @@ fn create_chat_in(
     let source_is_active = active_project_id.as_deref() == Some(project_id);
     if source_is_active {
         if current_layout.tabs.len() >= MAX_RESTORED_TABS {
-            return Err(AppError::ResourceLimit(format!(
-                "project layout has reached its {MAX_RESTORED_TABS}-tab limit"
-            )));
+            return Err(crate::chat::project_is_full());
         }
         if current_layout.project_id != project_id {
             return Err(AppError::InvalidRequest(
@@ -167,9 +165,7 @@ fn create_chat_in(
             )
             .db()?;
         if tab_count >= MAX_RESTORED_TABS as i64 {
-            return Err(AppError::ResourceLimit(format!(
-                "project layout has reached its {MAX_RESTORED_TABS}-tab limit"
-            )));
+            return Err(crate::chat::project_is_full());
         }
     }
     let switch_to_created = chat_id.is_some() && !source_is_active;

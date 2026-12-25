@@ -22,11 +22,11 @@ pub(super) fn render_outline_rail(
 ) -> Option<impl IntoElement + use<>> {
     let chat = chat.filter(|_| s.transcript_display.show_chat_outline)?;
     let turns = pane_ref.earlier_turns.chronological_turns(chat);
-    let folded = compute_retry_folding(&turns).folded_into_next;
+    let without_row = compute_retry_folding(&turns, s.transcript_display).without_row;
     let turns: Vec<_> = turns
         .into_iter()
-        .zip(folded)
-        .filter_map(|(turn, folded)| (!folded).then_some(turn))
+        .zip(without_row)
+        .filter_map(|(turn, without_row)| (!without_row).then_some(turn))
         .collect();
     if turns.len() < MIN_TURNS {
         return None;
