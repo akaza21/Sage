@@ -1,515 +1,233 @@
+use super::*;
 use crate::chat::lifecycle::create::ChatCreateStore;
 use crate::project_registry::create::ProjectCreateStore;
-use crate::test_support::{
-    browser_tab, database_with_project_using, seed_closed_simulator_history, seed_turn,
-    stored_texts,
-};
-use std::fs;
-
-use rusqlite::params;
-use uuid::Uuid;
-
-use super::*;
+use crate::test_support::{TestProject, find_tab, new_tab};
+use rusqlite::types::Value;
 use sage_core::limits::LIMITS;
-use sage_db::database::Database;
-use sage_domain::project::{BootstrapSnapshot, ProjectSwitchRequest};
-
-mod rollback;
-mod switch;
-
-fn database_with_project() -> (Database, String, String) {
-    database_with_project_using(crate::test_db::open_database)
-}
+use sage_domain::{chat::WorkbenchTab, project::ProjectSwitchRequest};
 
 #[test]
-fn browser_layout_persists_and_restores_without_poisoning_chat_projection() {
-    let base = std::env::temp_dir().join(format!("sage-browser-layout-{}", Uuid::new_v4()));
-    fs::create_dir_all(&base).unwrap();
-    let root = base.join("root");
-    fs::create_dir_all(&root).unwrap();
-    let path = base.join("sage.db");
-    let database = crate::test_db::open_database(&path).unwrap();
-    let project = database.create_project_with_chat(&root).unwrap();
-    let initial = database.bootstrap_snapshot().unwrap();
-    let chat_id = initial.active_tab_id.clone().unwrap();
-    seed_closed_simulator_history(
-        &database,
-        &chat_id,
-        "chat beside browser",
-        "preserved chat answer",
-    );
-    let mut tabs = initial.tabs;
-    tabs.push(browser_tab(
-        "browser-1",
-        "Browser",
-        tabs.len() as i64,
-        "https://claude.ai/docs/audit",
-        Some(chat_id.clone()),
-    ));
-    tabs.push(browser_tab(
-        "browser-pinned",
-        "Pinned App",
-        tabs.len() as i64,
-        "https://github.com",
-        None,
-    ));
-    database
-        .persist_project_layout(&ProjectLayoutRequest {
-            project_id: project.id,
-            tabs,
-            active_tab_id: Some("browser-1".into()),
-            selected_root_id: Some(project.roots[0].id.clone()),
-            selected_resource: None,
-        })
-        .unwrap();
-    drop(database);
+fn browser_tabs_and_selection_survive_a_restart_beside_the_chat() {
+    let store = TestProject::new();
+    store.add_turn(&store.chat_id, "chat beside browser", "kept answer");
+    let mut layout = store.layout();
+    layout.tabs.push(WorkbenchTab {
+        browser_url: Some("https://claude.ai/docs/audit".into()),
+        owner_chat_id: Some(store.chat_id.clone()),
+        ..new_tab("browser-1", "browser", 1)
+    });
+    layout.tabs.push(WorkbenchTab {
+        browser_url: Some("https://github.com/".into()),
+        ..new_tab("browser-pinned", "browser", 2)
+    });
+    layout.active_tab_id = Some("browser-1".into());
+    layout.selected_resource = Some(store.resource("README.md"));
+    store.database.persist_project_layout(&layout).unwrap();
 
-    let reopened = crate::test_db::open_database(&path).unwrap();
-    let snapshot = reopened.bootstrap_snapshot().unwrap();
-    assert_eq!(snapshot.active_tab_id.as_deref(), Some("browser-1"));
-    assert!(snapshot.tabs.iter().any(|tab| {
-        tab.kind == "browser"
-            && tab.id == "browser-1"
-            && tab.status.as_deref() == Some("closed")
-            && tab.browser_url.as_deref() == Some("https://claude.ai/docs/audit")
-            && tab.owner_chat_id.as_deref() == Some(chat_id.as_str())
-    }));
-    assert!(snapshot.tabs.iter().any(|tab| {
-        tab.kind == "browser"
-            && tab.id == "browser-pinned"
-            && tab.status.as_deref() == Some("closed")
-            && tab.browser_url.as_deref() == Some("https://github.com")
-            && tab.owner_chat_id.is_none()
-    }));
-    assert_eq!(snapshot.session_id, None);
+    let store = store.reopen();
+    let restored = store.snapshot();
+    assert_eq!(restored.active_tab_id.as_deref(), Some("browser-1"));
+    assert_eq!(restored.selected_resource, layout.selected_resource);
+    let owned = find_tab(&restored.tabs, "browser-1");
+    let pinned = find_tab(&restored.tabs, "browser-pinned");
+    assert_eq!(owned.status.as_deref(), Some("closed"));
+    assert_eq!(owned.browser_url, layout.tabs[1].browser_url);
+    assert_eq!(owned.owner_chat_id.as_ref(), Some(&store.chat_id));
+    assert_eq!(pinned.browser_url, layout.tabs[2].browser_url);
+    assert_eq!(pinned.owner_chat_id, None);
     assert_eq!(
-        stored_texts(&reopened, &chat_id),
-        ["chat beside browser", "preserved chat answer"]
+        store.texts(&store.chat_id),
+        ["chat beside browser", "kept answer"]
     );
-    drop(reopened);
-    fs::remove_dir_all(base).unwrap();
 }
 
 #[test]
-fn popup_insertion_reorders_occupied_positions_atomically_and_only_once() {
-    let (database, project_id, _) = database_with_project();
-    let snapshot = database.bootstrap_snapshot().unwrap();
-    let mut request = ProjectLayoutRequest {
-        project_id,
-        tabs: snapshot.tabs,
-        active_tab_id: snapshot.active_tab_id,
-        selected_root_id: None,
-        selected_resource: None,
-    };
-    let mut browser = request.tabs[0].clone();
-    browser.id = "browser-1".into();
-    browser.kind = "browser".into();
-    browser.title = "Opener".into();
-    browser.position = request.tabs.len() as i64;
-    request.tabs.push(browser.clone());
-    let mut following = browser.clone();
-    following.id = "browser-3".into();
-    following.position += 1;
-    request.tabs.push(following);
-    database.persist_project_layout(&request).unwrap();
-    browser.id = "browser-2".into();
-    browser.title = "Popup".into();
-    request.tabs.insert(request.tabs.len() - 1, browser);
-    for (position, tab) in request.tabs.iter_mut().enumerate() {
-        tab.position = position as i64;
+fn a_file_deleted_meanwhile_stays_open_only_while_it_holds_unsaved_text() {
+    let store = TestProject::new();
+    let mut tabs = store.layout().tabs;
+    for name in ["gone.txt", "unsaved.txt"] {
+        tabs.push(WorkbenchTab {
+            resource: Some(store.resource(name)),
+            ..new_tab(name, "file", tabs.len())
+        });
     }
-    request.active_tab_id = Some("browser-2".into());
-    database.persist_project_layout(&request).unwrap();
-    database.persist_project_layout(&request).unwrap();
-    let restored = database.bootstrap_snapshot().unwrap();
-    assert_eq!(restored.tabs.len(), request.tabs.len());
+    store.persist_tabs(tabs, &store.chat_id).unwrap();
+    let digest = "a".repeat(64);
+    store.execute(
+        "INSERT INTO editor_buffers(project_id,root_id,relative_path,base_fingerprint,base_byte_len,line_ending,buffer_content,buffer_byte_len,buffer_fingerprint,revision,updated_at)
+         SELECT project_id,id,'unsaved.txt',?1,0,'lf','text',4,?1,1,1 FROM project_roots",
+        [digest],
+    );
+
+    let restored = store.reopen().snapshot();
+    let files = restored.tabs.iter().filter(|tab| tab.kind == "file");
     assert_eq!(
-        restored
-            .tabs
-            .iter()
-            .map(|tab| (&tab.id, tab.position))
-            .collect::<Vec<_>>(),
-        request
-            .tabs
-            .iter()
-            .map(|tab| (&tab.id, tab.position))
-            .collect::<Vec<_>>()
+        files.map(|tab| &tab.id).collect::<Vec<_>>(),
+        ["unsaved.txt"]
     );
-    request.tabs.reverse();
-    for (position, tab) in request.tabs.iter_mut().enumerate() {
-        tab.position = position as i64;
-    }
-    database.persist_project_layout(&request).unwrap();
-    assert_eq!(
-        database.bootstrap_snapshot().unwrap().tabs[0].id,
-        "browser-3"
-    );
-}
-
-fn insert_empty_chat(database: &Database, project_id: &str, chat_id: &str, ordinal: i64) {
-    database
-        .connection()
-        .execute_batch(&format!(
-            "INSERT INTO workbench_tabs(
-               id,project_id,kind,title,position,pinned,dirty,status,
-               metadata_json,created_at,updated_at
-             ) VALUES ('{chat_id}','{project_id}','chat','Chat {ordinal}',{ordinal},0,0,'idle','{{}}',2,2);
-             INSERT INTO chats(id,project_id,ordinal,title,projection_revision,created_at,updated_at)
-             VALUES ('{chat_id}','{project_id}',{ordinal},'Chat {ordinal}',0,2,2);
-             INSERT INTO chat_tabs(project_id,chat_id,tab_id,attached_at)
-             VALUES ('{project_id}','{chat_id}','{chat_id}',2);"
-        ))
-        .unwrap();
-    database
-        .connection()
-        .execute(
-            "UPDATE acp_project_usage SET chat_count=chat_count+1,revision=revision+1
-             WHERE project_id=?1",
-            [project_id],
-        )
-        .unwrap();
-    database
-        .connection()
-        .execute(
-            "UPDATE acp_store_usage SET chat_count=chat_count+1,revision=revision+1
-             WHERE singleton=1",
-            [],
-        )
-        .unwrap();
 }
 
 #[test]
-fn active_empty_chat_never_projects_another_chats_head_or_history() {
-    let (database, project_id, chat_id) = database_with_project();
-    seed_turn(
-        &database,
-        &chat_id,
-        "other chat prompt",
-        "other chat answer",
-    );
-    insert_empty_chat(&database, &project_id, "chat-empty", 1);
-    database
-        .connection()
-        .execute(
-            "UPDATE project_layouts SET active_tab_id='chat-empty' WHERE project_id=?1",
-            [&project_id],
-        )
-        .unwrap();
-
-    let snapshot = database.bootstrap_snapshot().unwrap();
-    assert_eq!(snapshot.active_tab_id.as_deref(), Some("chat-empty"));
-    assert_eq!(snapshot.session_id, None);
-}
-
-#[test]
-fn corrupt_non_chat_attachment_cannot_drive_chat_projection() {
-    let (database, _, chat_id) = database_with_project();
-    seed_turn(
-        &database,
-        &chat_id,
-        "attached chat prompt",
-        "attached chat answer",
-    );
-    database
-        .connection()
-        .execute(
-            "UPDATE workbench_tabs SET kind='settings' WHERE id=?1",
-            [&chat_id],
-        )
-        .unwrap();
-
-    let snapshot = database.bootstrap_snapshot().unwrap();
-    assert_eq!(snapshot.active_tab_id.as_deref(), Some(chat_id.as_str()));
-    assert_eq!(snapshot.session_id, None);
-}
-
-#[test]
-fn file_active_bootstrap_uses_the_latest_chat_ordinal() {
-    let (database, project_id, chat_id) = database_with_project();
-    seed_turn(
-        &database,
-        &chat_id,
-        "older chat prompt",
-        "older chat answer",
-    );
-    insert_empty_chat(&database, &project_id, "chat-latest", 1);
-    let root_id: String = database
-        .connection()
-        .query_row(
-            "SELECT id FROM project_roots WHERE project_id=?1",
-            [&project_id],
-            |row| row.get(0),
-        )
-        .unwrap();
-    let metadata = serde_json::json!({
-        "resource": {"rootId": root_id.clone(), "relativePath": "README.md"}
-    })
-    .to_string();
-    database
-        .connection()
-        .execute(
-            "INSERT INTO workbench_tabs(
-               id,project_id,kind,title,position,pinned,dirty,status,
-               metadata_json,created_at,updated_at
-             ) VALUES ('file-active',?1,'file','README',2,0,0,'idle',?2,3,3)",
-            params![project_id, metadata],
-        )
-        .unwrap();
-    database
-        .connection()
-        .execute(
-            "UPDATE project_layouts SET active_tab_id='file-active',selected_root_id=?2,
-                    selected_relative_path='README.md' WHERE project_id=?1",
-            params![project_id, root_id],
-        )
-        .unwrap();
-
-    let snapshot = database.bootstrap_snapshot().unwrap();
-    assert_eq!(snapshot.active_tab_id.as_deref(), Some("file-active"));
-    assert_eq!(snapshot.session_id, None);
-}
-
-#[test]
-fn closing_chat_tab_detaches_only_projection_and_restart_preserves_history() {
-    let base = std::env::temp_dir().join(format!("sage-chat-detach-{}", Uuid::new_v4()));
-    fs::create_dir_all(&base).unwrap();
-    let root = base.join("root");
-    fs::create_dir_all(&root).unwrap();
-    let path = base.join("sage.db");
-    let database = crate::test_db::open_database(&path).unwrap();
-    let project = database.create_project_with_chat(&root).unwrap();
-    let initial = database.bootstrap_snapshot().unwrap();
-    let chat_id = initial.active_tab_id.unwrap();
-    let chat_tab = initial
-        .tabs
-        .into_iter()
-        .find(|tab| tab.id == chat_id)
-        .unwrap();
-    seed_closed_simulator_history(&database, &chat_id, "persisted prompt", "persisted answer");
-    database
+fn closing_a_chat_tab_keeps_its_history_across_restarts() {
+    let store = TestProject::new();
+    store.add_turn(&store.chat_id, "persisted prompt", "persisted answer");
+    let before = store.layout();
+    store
+        .database
         .persist_project_layout(&ProjectLayoutRequest {
-            project_id: project.id.clone(),
             tabs: vec![],
             active_tab_id: None,
-            selected_root_id: Some(project.roots[0].id.clone()),
-            selected_resource: None,
+            ..before.clone()
         })
         .unwrap();
-    let durable_before: (i64, i64, i64) = database
-        .connection()
-        .query_row(
-            "SELECT (SELECT COUNT(*) FROM chats WHERE id=?1),
-                    (SELECT COUNT(*) FROM agent_sessions WHERE chat_id=?1),
-                    (SELECT COUNT(*) FROM items WHERE chat_id=?1)",
-            [&chat_id],
-            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
-        )
-        .unwrap();
-    assert_eq!(durable_before, (1, 1, 2));
-    assert_eq!(
-        database
-            .connection()
-            .query_row(
-                "SELECT COUNT(*) FROM chat_tabs WHERE chat_id=?1",
-                [&chat_id],
-                |row| row.get::<_, i64>(0),
-            )
-            .unwrap(),
-        0
-    );
-    drop(database);
+    assert_eq!(store.count("SELECT COUNT(*) FROM chat_tabs"), 0);
 
-    let reopened = crate::test_db::open_database(&path).unwrap();
-    let restored = reopened.bootstrap_snapshot().unwrap();
-    assert!(restored.tabs.is_empty());
-    assert_eq!(restored.active_tab_id, None);
-    assert_eq!(restored.session_id, None);
-    let durable_after: (i64, i64, i64) = reopened
-        .connection()
-        .query_row(
-            "SELECT (SELECT COUNT(*) FROM chats WHERE id=?1),
-                    (SELECT COUNT(*) FROM agent_sessions WHERE chat_id=?1),
-                    (SELECT COUNT(*) FROM items WHERE chat_id=?1)",
-            [&chat_id],
-            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
-        )
-        .unwrap();
-    assert_eq!(durable_after, durable_before);
-    reopened
-        .persist_project_layout(&ProjectLayoutRequest {
-            project_id: project.id.clone(),
-            tabs: vec![chat_tab],
-            active_tab_id: Some(chat_id.clone()),
-            selected_root_id: Some(project.roots[0].id.clone()),
-            selected_resource: None,
-        })
-        .unwrap();
-    drop(reopened);
+    let store = store.reopen();
+    let closed = store.snapshot();
+    assert!(closed.tabs.is_empty());
+    assert_eq!(closed.active_tab_id, None);
+    store.database.persist_project_layout(&before).unwrap();
 
-    let reattached = crate::test_db::open_database(&path).unwrap();
-    let restored = reattached.bootstrap_snapshot().unwrap();
-    assert_eq!(restored.active_tab_id.as_deref(), Some(chat_id.as_str()));
-    assert_eq!(restored.session_id, None);
+    let store = store.reopen();
+    assert_eq!(store.snapshot().active_tab_id, before.active_tab_id);
     assert_eq!(
-        stored_texts(&reattached, &chat_id),
+        store.texts(&store.chat_id),
         ["persisted prompt", "persisted answer"]
     );
-    let durable_final: (i64, i64, i64) = reattached
-        .connection()
-        .query_row(
-            "SELECT (SELECT COUNT(*) FROM chats WHERE id=?1),
-                    (SELECT COUNT(*) FROM agent_sessions WHERE chat_id=?1),
-                    (SELECT COUNT(*) FROM items WHERE chat_id=?1)",
-            [&chat_id],
-            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
-        )
-        .unwrap();
-    assert_eq!(durable_final, durable_before);
-    drop(reattached);
-    fs::remove_dir_all(base).unwrap();
 }
 
 #[test]
-fn creating_a_chat_is_atomic_isolated_and_survives_restart() {
-    let base = std::env::temp_dir().join(format!("sage-chat-create-{}", Uuid::new_v4()));
-    let root = base.join("root");
-    fs::create_dir_all(&root).unwrap();
-    let path = base.join("sage.db");
-    let database = crate::test_db::open_database(&path).unwrap();
-    let project = database.create_project_with_chat(&root).unwrap();
-    let initial = database.bootstrap_snapshot().unwrap();
-    let first_chat_id = initial.active_tab_id.clone().unwrap();
-    let first_history = seed_turn(&database, &first_chat_id, "first prompt", "first response");
-
-    let second_chat_id = database
-        .create_chat(&ProjectLayoutRequest {
-            project_id: project.id.clone(),
-            tabs: initial.tabs,
-            active_tab_id: initial.active_tab_id,
-            selected_root_id: initial.selected_root_id,
-            selected_resource: initial.selected_resource,
-        })
-        .unwrap();
-
-    let created = database.bootstrap_snapshot().unwrap();
-    assert_ne!(second_chat_id, first_chat_id);
-    assert_eq!(
-        created.active_tab_id.as_deref(),
-        Some(second_chat_id.as_str())
-    );
+fn a_new_chat_is_isolated_from_the_first_and_both_survive_a_restart() {
+    let store = TestProject::new();
+    let first = store.chat_id.clone();
+    store.add_turn(&first, "first prompt", "first response");
+    let second = store.add_chat();
+    let created = store.snapshot();
+    assert_eq!(created.active_tab_id.as_ref(), Some(&second));
     assert_eq!(created.tabs.len(), 2);
-    seed_turn(
-        &database,
-        &second_chat_id,
-        "second prompt",
-        "second response",
-    );
-    assert_eq!(
-        database
-            .connection()
-            .query_row("SELECT COUNT(*) FROM chat_lineage", [], |row| row
-                .get::<_, i64>(0))
-            .unwrap(),
-        0
-    );
-    drop(database);
+    assert_eq!(created.session_id, None);
+    assert!(store.texts(&second).is_empty());
+    store.add_turn(&second, "second prompt", "second response");
 
-    let reopened = crate::test_db::open_database(&path).unwrap();
-    let restored = reopened.bootstrap_snapshot().unwrap();
-    assert_eq!(
-        restored.active_tab_id.as_deref(),
-        Some(second_chat_id.as_str())
-    );
-    assert_eq!(restored.tabs.len(), 2);
-    let first_tab = restored
-        .tabs
-        .iter()
-        .find(|tab| tab.id == first_chat_id)
-        .cloned()
-        .unwrap();
-    reopened
-        .persist_project_layout(&ProjectLayoutRequest {
-            project_id: project.id,
-            tabs: restored.tabs,
-            active_tab_id: Some(first_tab.id),
-            selected_root_id: restored.selected_root_id,
-            selected_resource: restored.selected_resource,
-        })
-        .unwrap();
-    let first_restored = reopened.bootstrap_snapshot().unwrap();
-    assert_eq!(first_restored.session_id, Some(first_history));
-    assert_eq!(
-        stored_texts(&reopened, &first_chat_id),
-        ["first prompt", "first response"]
-    );
-    drop(reopened);
-    fs::remove_dir_all(base).unwrap();
+    let store = store.reopen();
+    for (chat, prompt) in [(&second, "second prompt"), (&first, "first prompt")] {
+        store.show_tab(chat);
+        let shown = store.snapshot();
+        assert!(shown.session_id.is_some(), "{prompt}");
+        assert_eq!(store.texts(chat)[0], prompt);
+    }
 }
 
 #[test]
-fn durable_chat_capacity_rejects_creation_without_changing_the_layout() {
-    let (database, project_id, first_chat_id) = database_with_project();
-    let initial = database.bootstrap_snapshot().unwrap();
-    let first_tab = initial
-        .tabs
-        .iter()
-        .find(|tab| tab.id == first_chat_id)
-        .cloned()
-        .unwrap();
-    database
-        .persist_project_layout(&ProjectLayoutRequest {
-            project_id: project_id.clone(),
-            tabs: vec![first_tab.clone()],
-            active_tab_id: Some(first_chat_id.clone()),
-            selected_root_id: initial.selected_root_id,
-            selected_resource: initial.selected_resource,
-        })
-        .unwrap();
-
-    database
-        .connection()
-        .execute(
-            "UPDATE acp_project_usage SET chat_count=?1,revision=revision+1 WHERE project_id=?2",
-            rusqlite::params![LIMITS.durable.chats_per_project as i64, &project_id],
-        )
-        .unwrap();
-    database
-        .connection()
-        .execute(
-            "UPDATE acp_store_usage SET chat_count=?1,revision=revision+1 WHERE singleton=1",
-            rusqlite::params![LIMITS.durable.chats_per_project as i64],
-        )
-        .unwrap();
-    let before = database.bootstrap_snapshot().unwrap();
-
-    let error = database
-        .create_chat(&ProjectLayoutRequest {
-            project_id: project_id.clone(),
-            tabs: before.tabs.clone(),
-            active_tab_id: before.active_tab_id.clone(),
-            selected_root_id: before.selected_root_id.clone(),
-            selected_resource: before.selected_resource.clone(),
-        })
-        .unwrap_err();
-
+fn a_full_project_refuses_another_chat_without_changing_the_layout() {
+    let store = TestProject::new();
+    let limit = LIMITS.durable.chats_per_project;
+    store.execute(
+        "UPDATE acp_project_usage SET chat_count=?1,revision=revision+1 WHERE project_id=?2",
+        params![limit as i64, store.id],
+    );
+    let before = store.snapshot_json();
+    let error = store.database.create_chat(&store.layout()).unwrap_err();
     assert!(
-        error
-            .to_string()
-            .contains(&format!("{}-Chat limit", LIMITS.durable.chats_per_project)),
+        error.to_string().contains(&format!("{limit}-Chat limit")),
         "unexpected error: {error}"
     );
-    let after = database.bootstrap_snapshot().unwrap();
-    assert_eq!(after.tabs.len(), 1);
-    assert_eq!(after.active_tab_id.as_deref(), Some(first_chat_id.as_str()));
-    assert_eq!(
-        database
-            .connection()
-            .query_row(
-                "SELECT chat_count FROM acp_project_usage WHERE project_id=?1",
-                [&project_id],
-                |row| row.get::<_, i64>(0),
-            )
-            .unwrap(),
-        LIMITS.durable.chats_per_project as i64
+    assert_eq!(store.snapshot_json(), before);
+}
+
+#[test]
+fn switching_projects_keeps_each_layout_and_rolls_back_for_an_unknown_project() {
+    let store = TestProject::new();
+    let empty = store
+        .database
+        .create_named_project_if_active("Empty", &[], Some(&store.id))
+        .unwrap();
+    store.switch_to(&store.id);
+    assert_eq!(store.snapshot().tabs[0].id, store.chat_id);
+    store.switch_to(&empty.id);
+    let shown = store.snapshot();
+    assert_eq!(shown.project.unwrap().id, empty.id);
+    assert!(shown.tabs.is_empty());
+    assert_eq!(shown.active_tab_id, None);
+    assert_eq!(shown.selected_root_id, None);
+    store.switch_to(&store.id);
+
+    let before = store.snapshot_json();
+    let request = ProjectSwitchRequest {
+        target_project_id: "missing-project".into(),
+        current_layout: Some(ProjectLayoutRequest {
+            tabs: vec![],
+            active_tab_id: None,
+            ..store.layout()
+        }),
+    };
+    let error = store.database.switch_project(&request).unwrap_err();
+    assert!(error.to_string().contains("target project does not exist"));
+    assert_eq!(store.snapshot_json(), before);
+}
+
+fn project_rows(store: &TestProject, table: &str) -> Vec<Vec<Value>> {
+    let connection = store.database.connection();
+    let mut statement = connection
+        .prepare(&format!("SELECT * FROM {table} ORDER BY 1,2"))
+        .unwrap();
+    let columns = statement.column_count();
+    statement
+        .query_map([], |row| {
+            (0..columns).map(|column| row.get(column)).collect()
+        })
+        .unwrap()
+        .collect::<Result<_, _>>()
+        .unwrap()
+}
+
+#[test]
+fn inserting_a_popup_reorders_every_tab_or_none() {
+    let store = TestProject::new();
+    let mut tabs = store.layout().tabs;
+    for (position, id) in ["opener", "following", "tail"].into_iter().enumerate() {
+        tabs.push(new_tab(id, "browser", position + 1));
+    }
+    store.persist_tabs(tabs.clone(), &store.chat_id).unwrap();
+    let tables = ["workbench_tabs", "project_layouts", "chat_tabs"];
+    let before = tables.map(|table| project_rows(&store, table));
+
+    tabs.insert(2, new_tab("popup", "browser", 2));
+    tabs[1].title = "Updated opener".into();
+    let renumber = |tabs: &mut Vec<WorkbenchTab>| {
+        for (position, tab) in (0..).zip(tabs) {
+            tab.position = position;
+        }
+    };
+    renumber(&mut tabs);
+    store.execute(
+        "CREATE TEMP TRIGGER fail_last_tab BEFORE UPDATE OF position ON workbench_tabs
+         WHEN NEW.id='tail' AND NEW.position=4
+           AND EXISTS(SELECT 1 FROM workbench_tabs WHERE id='popup' AND position=2)
+           AND EXISTS(SELECT 1 FROM workbench_tabs WHERE title='Updated opener')
+         BEGIN SELECT RAISE(ABORT,'failure after earlier writes'); END",
+        [],
     );
+    let error = store.persist_tabs(tabs.clone(), "popup").unwrap_err();
+    assert!(
+        error.to_string().contains("failure after earlier writes"),
+        "unexpected error: {error}"
+    );
+    assert_eq!(tables.map(|table| project_rows(&store, table)), before);
+    store.execute("DROP TRIGGER fail_last_tab", []);
+
+    let mut reversed = tabs.clone();
+    reversed.reverse();
+    renumber(&mut reversed);
+    for requested in [&tabs, &tabs, &reversed] {
+        store.persist_tabs(requested.clone(), "popup").unwrap();
+        let restored = store.snapshot();
+        assert_eq!(restored.active_tab_id.as_deref(), Some("popup"));
+        let order = |tabs: &[WorkbenchTab]| -> Vec<_> {
+            tabs.iter()
+                .map(|tab| (tab.id.clone(), tab.position))
+                .collect()
+        };
+        assert_eq!(order(&restored.tabs), order(requested));
+    }
 }

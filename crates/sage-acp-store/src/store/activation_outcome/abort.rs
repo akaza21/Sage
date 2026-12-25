@@ -35,16 +35,6 @@ impl ActivationAbortCategory {
             Self::RuntimeHandoffFailure => "runtimeHandoffFailure",
         }
     }
-
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn parse(value: &str) -> Option<Self> {
-        match value {
-            "launchFailure" => Some(Self::LaunchFailure),
-            "assemblyFailure" => Some(Self::AssemblyFailure),
-            "runtimeHandoffFailure" => Some(Self::RuntimeHandoffFailure),
-            _ => None,
-        }
-    }
 }
 
 pub fn abort_activation(

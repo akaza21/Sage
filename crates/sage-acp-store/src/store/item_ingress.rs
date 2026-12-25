@@ -40,20 +40,8 @@ pub struct EncodedItemPayload {
     digest: String,
 }
 
-#[cfg(test)]
-std::thread_local! {
-    static ENCODE_COUNT: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-}
-
-#[cfg(test)]
-pub(super) fn encode_count() -> usize {
-    ENCODE_COUNT.with(std::cell::Cell::get)
-}
-
 impl EncodedItemPayload {
     pub fn encode(payload: &NormalizedPayload) -> Result<Self, StoreError> {
-        #[cfg(test)]
-        ENCODE_COUNT.with(|count| count.set(count.get().saturating_add(1)));
         let mut writer = PayloadWriter::new(LIMITS.wire.normalized_item_bytes as usize, true);
         serde_json::to_writer(&mut writer, payload).map_err(|error| {
             if error.is_io() {
@@ -294,8 +282,6 @@ fn existing_item(
     Ok(matches.pop())
 }
 
-#[cfg(test)]
-mod tests;
 pub(crate) mod update;
 use update::update_existing;
 

@@ -190,20 +190,6 @@ impl AdapterBatchMutation {
     pub fn into_turn_cursor(self) -> AdapterTurnCursor {
         self.turn_cursor
     }
-
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn test_only(
-        projection_revision: ProjectionRevision,
-        disposition: MutationDisposition,
-        turn_cursor: AdapterTurnCursor,
-    ) -> Self {
-        Self {
-            projection_revision,
-            disposition,
-            turn_cursor,
-            child_projection_epoch: None,
-        }
-    }
 }
 
 impl AdapterInboundBatchCommand {

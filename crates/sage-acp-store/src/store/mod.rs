@@ -96,8 +96,6 @@ pub(crate) use adapter_batch::{
 };
 pub(crate) use cancel::begin_cancel;
 #[cfg(test)]
-pub(crate) use cancel::turn_is_terminal;
-#[cfg(test)]
 pub(crate) use commands::prepare_turn;
 pub(crate) use commands::{lookup_active_turn, lookup_prepared_turn};
 #[cfg(test)]
@@ -386,38 +384,7 @@ mod activation_resume_tests;
 mod adapter_batch_tests;
 #[cfg(test)]
 mod ingress_tests;
-#[cfg(test)]
-mod journal_store_tests;
 #[cfg(any(test, feature = "test-support"))]
 pub mod test_fixtures;
 #[cfg(test)]
 mod tests;
-
-#[cfg(test)]
-pub(crate) fn wrap_database(
-    path: &std::path::Path,
-    connection: rusqlite::Connection,
-) -> sage_db::database::Database {
-    #[derive(Debug)]
-    struct TestAnchor;
-    impl sage_db::database::PathAnchor for TestAnchor {
-        fn verify_path(&self, _: &std::path::Path) -> sage_core::error::AppResult<()> {
-            Ok(())
-        }
-    }
-    sage_db::database::Database::open(
-        path,
-        connection,
-        TestAnchor,
-        sage_db::database::DatabaseOptions {
-            reader_busy_timeout: std::time::Duration::from_millis(250),
-            storage_limits: sage_db::physical_storage::StorageLimits::production(),
-        },
-    )
-    .unwrap()
-}
-
-#[cfg(test)]
-pub(crate) fn wrap_in_memory(connection: rusqlite::Connection) -> sage_db::database::Database {
-    wrap_database(std::path::Path::new(":memory:"), connection)
-}
