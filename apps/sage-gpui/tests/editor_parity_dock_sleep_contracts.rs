@@ -10,6 +10,7 @@ use gpui::{
     AppContext as _, KeyUpEvent, Keystroke, Modifiers, MouseButton, MouseDownEvent, MouseUpEvent,
     TestAppContext, VisualTestContext,
 };
+use gpui_component::input::{Copy, SelectAll};
 use sage_domain::chat::WorkbenchWindowMode::{Agent, Editor};
 use sage_domain::resource::ResourceRef;
 use sage_gpui::runtime::BackendRuntime;
@@ -380,6 +381,23 @@ fn terminals_are_listed_beside_the_shell_from_the_second_one_on(cx: &mut TestApp
     wait_for(vcx, 1, "term-tab-close-1");
 
     vcx.update(|window, cx| window.focus(&terminal, cx));
+    let shown = |vcx: &mut VisualTestContext| {
+        vcx.dispatch_action(SelectAll);
+        vcx.dispatch_action(Copy);
+        let copied = vcx.read_from_clipboard().and_then(|copied| copied.text());
+        copied.unwrap_or_default()
+    };
+    vcx.simulate_input("echo old");
+    vcx.simulate_keystrokes("enter");
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while (shown(vcx).trim().rsplit_once("\nold")).is_none_or(|(_, prompt)| prompt.is_empty()) {
+        assert!(Instant::now() < deadline, "a prompt after the output");
+        settle(vcx);
+        std::thread::sleep(Duration::from_millis(25));
+    }
+    vcx.dispatch_action(TerminalCommand::Clear);
+    let left = shown(vcx);
+    assert!(!left.trim().is_empty() && !left.contains("old"), "{left:?}");
     vcx.simulate_keystrokes("secondary-shift-`");
     wait_for(vcx, 2, "term-tab-close-2");
     click(vcx, "term-shells");

@@ -105,6 +105,9 @@ and Sage uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- Default Thinking Effort in Settings > Chats shows the saved choice. Before, "Default" could show the level of the open chat, for example after a restart.
+- Clear Terminal keeps the prompt and what is typed there, and leaves a full-screen program alone. Before, the terminal stayed empty until `Enter`.
+- A waiting message that is edited and sent again keeps its place in the queue.
 - An update of an agent no longer leaves Sage without it when the program you chose in Settings is gone. Sage uses the copy it finds, and Settings says so. A link you choose stays a link, so it follows updates.
 - Claude Code is found in every folder where the Claude desktop app for Windows keeps it. The folders of WinGet, Yarn, and pnpm 11 are searched on Windows, also when they are not on the search path.
 - When Codex is not signed in, a message no longer fails with "The chat session changed before sending". Sage says that Codex needs signing in, with a Sign in button beside it. Settings and the setup wizard show it too, and it goes away once you signed in and return to Sage.

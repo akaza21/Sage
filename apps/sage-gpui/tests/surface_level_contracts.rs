@@ -1198,6 +1198,7 @@ fn board_moves_a_card_to_done_by_mouse_and_keyboard(cx: &mut TestAppContext) {
 
     bench.click("threads-grouping");
     bench.click("threads-grouping-By project");
+    assert!(!bench.shows("threads-grouping-By project"));
     let lane = format!("lane-project-{project_id}").leak();
     assert!(bench.is_card_in("t-2", lane) && bench.is_card_in("t-3", lane));
 }

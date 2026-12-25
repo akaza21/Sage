@@ -3,6 +3,8 @@
 use std::path::Path;
 
 use alacritty_terminal::grid::Scroll;
+use alacritty_terminal::term::TermMode;
+use alacritty_terminal::vte::ansi::{ClearMode, Handler as _};
 use gpui::{Action, ClickEvent, Context, Window};
 use sage_acp_protocol::contract::SageProjectId;
 use sage_core::win32_path::simplified;
@@ -247,7 +249,13 @@ impl TerminalDock {
     pub(crate) fn clear_active(&mut self, cx: &mut Context<Self>) {
         if let Some(tab) = self.active_tab_mut() {
             tab.term.selection = None;
-            tab.parser.advance(&mut tab.term, b"\x1b[2J\x1b[3J\x1b[H");
+            if !tab.term.mode().contains(TermMode::ALT_SCREEN) {
+                let prompt = tab.term.line_search_left(tab.term.grid().cursor.point);
+                let above = usize::try_from(prompt.line.0).unwrap_or_default();
+                tab.term.scroll_up(above);
+                tab.term.move_up(above);
+                tab.term.clear_screen(ClearMode::Saved);
+            }
             tab.term.scroll_display(Scroll::Bottom);
             cx.notify();
         }

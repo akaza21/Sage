@@ -1011,6 +1011,21 @@ fn the_menus_act_on_the_open_file_and_give_the_keyboard_back(cx: &mut TestAppCon
         let now = state.read_with(vcx, |s, _| s.editor_settings["editor.lineNumbers"].clone());
         assert_eq!(now, EditorValue::Text(expected));
     }
+    for (size, row) in [
+        (16, "editor-menu-Larger Code"),
+        (12, "editor-menu-Smaller Code"),
+    ] {
+        state.update(vcx, |s, cx| {
+            s.save_editor_setting("editor.fontSize", size.into(), cx);
+        });
+        settle(vcx);
+        click(vcx, "editor-menu-view");
+        click(vcx, "editor-menu-Appearance");
+        click(vcx, row);
+        assert!(vcx.debug_bounds(row).is_some(), "no size after {size}");
+        vcx.simulate_keystrokes("escape escape");
+        settle(vcx);
+    }
 
     focus_code_editor(vcx);
     vcx.simulate_input("three ");
