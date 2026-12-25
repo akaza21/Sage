@@ -327,7 +327,6 @@ impl Render for ChatPane {
         let shimmer_phase = ((has_live_turn || has_pending_send) && !cx.reduce_motion())
             .then(shimmer_phase_now)
             .unwrap_or(0.0);
-        let effective_pane_w = self.resize_anchor.measured_width_px().unwrap_or(pane_w);
         let snap = ChatPaneRenderSnapshot::capture(
             &self.state,
             SnapshotCaptureArgs {
@@ -335,7 +334,7 @@ impl Render for ChatPane {
                 slot_tag,
                 chat_id: chat_id.as_deref(),
                 is_split,
-                narrow: effective_pane_w <= 460.0,
+                narrow: self.resize_anchor.measured_width_px().unwrap_or(pane_w) <= 460.0,
                 overflow_open: self.crumb_overflow_open,
                 on_toggle_overflow: make_overflow_toggle(pane.clone()),
             },
