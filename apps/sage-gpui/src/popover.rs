@@ -415,7 +415,7 @@ pub fn render_popover_at(
 
 pub fn closing<V: 'static>(
     view: &Entity<V>,
-    close: fn(&mut V) -> bool,
+    close: impl Fn(&mut V) -> bool + Clone + 'static,
 ) -> impl Fn(&mut App) -> bool + Clone + 'static {
     let view = view.downgrade();
     move |cx| {
