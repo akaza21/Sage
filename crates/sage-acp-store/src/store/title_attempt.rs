@@ -195,7 +195,7 @@ fn claim_with_timing(
     let mut attempt = attempt;
     let pictures: u32 = transaction.query_row(
         "SELECT count(*) FROM items WHERE turn_id=?1 AND session_id=?2 AND origin='primary'
-         AND kind='image' AND external_item_id='sage-user-image'",
+         AND kind='image' AND json_extract(payload_json,'$.payload.source')='user'",
         params![attempt.anchor.as_str(), attempt.owner.session_id.as_str()],
         |row| row.get(0),
     )?;

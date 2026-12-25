@@ -1,7 +1,7 @@
 use std::ops::Range;
 
 use gpui::{Action, Context, Focusable as _, Window};
-use gpui_component::input::{EditorState, Enter, Redo, Undo};
+use gpui_component::input::{EditorState, Redo, Undo};
 
 use super::code_tab::CodeTabView;
 
@@ -66,37 +66,6 @@ impl CodeTabView {
             editor.set_selected_range_with_direction(selected, reversed, cx);
             let first = first.map(|(start, row)| (place(start), row));
             editor.set_scroll_y_f64(scroll_top - moved_by(editor, first, &text), cx);
-        });
-    }
-
-    pub(super) fn keep_line_ending_on_enter(
-        &mut self,
-        _: &Enter,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        if self.document.read(cx).doc_line_ending != "mixed" {
-            return;
-        }
-        let before = self.editor.read(cx).value();
-        cx.defer_in(window, move |view, window, cx| {
-            view.editor.update(cx, |editor, cx| {
-                let after = editor.value();
-                let (_, new) = changed_ranges(&before, &after);
-                let (added, rest) = (&after[new.clone()], &after[new.end..]);
-                let is_enter =
-                    added.starts_with('\n') && added.trim_matches(['\n', ' ', '\t']).is_empty();
-                let line = rest.split_inclusive('\n').next();
-                if !is_enter || !line.is_some_and(|line| line.ends_with("\r\n")) {
-                    return;
-                }
-                let cursor = editor.cursor();
-                let to_cursor = after.get(new.start..cursor).unwrap_or_default();
-                let cursor = cursor + to_cursor.matches('\n').count();
-                editor.set_selected_range(new, cx);
-                editor.replace(added.replace('\n', "\r\n"), window, cx);
-                editor.set_selected_range(cursor..cursor, cx);
-            });
         });
     }
 
