@@ -3,7 +3,7 @@
 
 use std::sync::Arc;
 
-use sage_acp_service::AcpService;
+use sage_acp_service::{AcpService, ArtifactChange};
 use sage_core::artifacts::{
     ArtifactAnnotation, ArtifactRecord, ArtifactSummary, CreateAnnotationInput, CreateArtifactInput,
 };
@@ -16,11 +16,14 @@ use super::{BackendEvent, BackendRuntime};
 pub(super) fn wire_artifacts_mcp(acp: &AcpService, events: &broadcast::Sender<BackendEvent>) {
     acp.enable_artifacts_mcp();
     let tx = events.clone();
-    acp.set_artifacts_notice_sink(Arc::new(move |ev| {
-        let _ = tx.send(BackendEvent::ArtifactsChanged {
-            project_id: ev.project_id,
-            chat_id: ev.chat_id,
-        });
+    acp.set_artifacts_notice_sink(Arc::new(move |notice| {
+        if matches!(notice.change, ArtifactChange::Saved { .. }) {
+            let _ = tx.send(BackendEvent::ArtifactsChanged {
+                project_id: notice.project_id.clone(),
+                chat_id: notice.chat_id.clone(),
+            });
+        }
+        let _ = tx.send(BackendEvent::ArtifactsNotice(notice));
     }));
 }
 

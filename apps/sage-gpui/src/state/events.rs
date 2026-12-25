@@ -6,7 +6,7 @@ use gpui::Context;
 use sage_domain::project::BootstrapSnapshot;
 use sage_workbench_store::{ProjectRegistryStore as _, chat_tab_exists};
 
-use super::{RightPaneLens, WorkbenchState};
+use super::WorkbenchState;
 use crate::runtime::BackendEvent;
 
 impl WorkbenchState {
@@ -188,8 +188,9 @@ impl WorkbenchState {
         self.sync_pull_requests_from_service();
     }
 
-    pub fn handle_backend_events(&mut self, events: Vec<BackendEvent>, cx: &mut Context<Self>) {
+    pub fn handle_backend_events(&mut self, mut events: Vec<BackendEvent>, cx: &mut Context<Self>) {
         self.flush_pending_chat_loads(cx);
+        events.retain(|event| !self.is_for_hidden_artifact(event));
         if events.is_empty() {
             return;
         }
@@ -260,18 +261,11 @@ impl WorkbenchState {
                     let is_active = self.active_chat_id.as_deref() == Some(chat_id.as_str());
                     if is_active {
                         self.sync_overview_db_artifacts_async(cx);
-                    }
-                    let auto_open = self
-                        .runtime
-                        .settings()
-                        .artifact_preferences()
-                        .ok()
-                        .is_none_or(|p| p.auto_open_artifacts);
-                    if is_active && auto_open {
-                        self.prepare_right_pane_lens(RightPaneLens::Artifacts, cx);
+                        self.auto_open_artifacts(cx);
                     }
                 }
             }
+            BackendEvent::ArtifactsNotice(notice) => self.apply_artifacts_notice(notice, cx),
             BackendEvent::OpenRequestsChanged => self.refresh_open_requests(cx),
             BackendEvent::HarnessesUpdated => {
                 self.harnesses = self.runtime.harness_definitions();

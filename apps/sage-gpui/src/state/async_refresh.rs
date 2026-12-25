@@ -173,6 +173,7 @@ impl WorkbenchState {
                     s.overview_artifacts.task = None;
                     if s.overview_artifacts.requested.as_ref() == Some(&key) {
                         s.overview_artifacts.requested = None;
+                        s.overview_artifacts.unsaved.drop_ended();
                     }
                     let same = s.active_project.as_ref().is_some_and(|p| p.id == key.0)
                         && s.active_chat_id.as_deref() == Some(key.1.as_str());

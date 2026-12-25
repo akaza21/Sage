@@ -44,6 +44,7 @@ mod steer;
 mod subagent_ops;
 mod threads;
 mod types;
+mod unsaved_artifacts;
 mod unsent_work;
 mod voice_ops;
 mod workbench_extras;

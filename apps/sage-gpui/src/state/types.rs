@@ -440,6 +440,7 @@ pub(crate) type DbArtifactsEntry = (
 /// and the right-pane Artifacts lens with zero duplicate loaders or caches.
 #[derive(Default)]
 pub(crate) struct OverviewArtifactsState {
+    pub unsaved: super::unsaved_artifacts::UnsavedArtifacts,
     pub db: Option<DbArtifactsEntry>,
     pub older: Option<(
         String,

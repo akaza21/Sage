@@ -358,12 +358,8 @@ impl StandardAcpRuntime {
             })
             .unwrap_or_default();
         if let Some(raw_input) = update.get("rawInput") {
-            self.artifact_stream.observe_raw_input(
-                tool_call_id,
-                tool_name,
-                raw_input,
-                Some(capability),
-            );
+            self.artifact_stream
+                .observe_raw_input(tool_call_id, tool_name, raw_input, capability);
         }
         if matches!(
             update.text("status"),

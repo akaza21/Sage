@@ -1,6 +1,5 @@
+use sage_core::artifacts::ArtifactKind;
 use serde_json::Value;
-
-use crate::artifact_types::ArtifactStreamEventV1;
 
 pub const ARTIFACT_TOOL_NAMES: [&str; 5] = [
     "sage_create_artifact",
@@ -25,12 +24,30 @@ impl std::fmt::Display for ArtifactToolError {
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UnsavedArtifact {
+    pub tool_call_id: String,
+    pub artifact_id: Option<String>,
+    pub title: Option<String>,
+    pub kind: Option<ArtifactKind>,
+    pub language: Option<String>,
+    pub content: String,
+    pub open: bool,
+    pub is_patch: bool,
+}
+
 pub trait ArtifactCapability: Send + Sync {
     fn call(&self, tool_name: &str, arguments: Value) -> Result<Value, ArtifactToolError>;
 
-    fn emit_stream(&self, _event: ArtifactStreamEventV1) {}
+    fn show_unsaved(&self, _artifact: UnsavedArtifact) {}
 
-    fn read_latest_content(&self, _artifact_id: &str) -> Option<String> {
+    fn patched_content(
+        &self,
+        _artifact_id: &str,
+        _find: Option<&str>,
+        _replace: Option<&str>,
+        _append: Option<&str>,
+    ) -> Option<String> {
         None
     }
 }
