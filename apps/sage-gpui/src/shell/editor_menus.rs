@@ -1,16 +1,16 @@
 mod items;
 
 use gpui::{
-    AnyElement, App, Context, Entity, FocusHandle, InteractiveElement as _, IntoElement,
-    MouseButton, ParentElement as _, Render, Role, SharedString, StatefulInteractiveElement as _,
-    Styled as _, Window, prelude::FluentBuilder as _, px, transparent_black,
+    AnyElement, Context, Entity, FocusHandle, InteractiveElement as _, IntoElement, MouseButton,
+    ParentElement as _, Render, Role, SharedString, StatefulInteractiveElement as _, Styled as _,
+    Window, prelude::FluentBuilder as _, px, transparent_black,
 };
 use gpui_component::{Icon, IconName, h_flex};
 
 use self::items::{Contents, TITLES, submenu};
 use crate::editor::EditorView;
 use crate::popover::{
-    BoundsCell, PopoverDismissRegistry, anchor_from_button_bounds, bounds_tracker,
+    BoundsCell, PopoverDismissRegistry, anchor_from_button_bounds, bounds_tracker, closing,
 };
 use crate::state::WorkbenchState;
 use crate::terminal::TerminalDock;
@@ -183,7 +183,7 @@ impl EditorMenus {
         let title = open.title;
         let button = &self.buttons[title.unwrap_or(0)];
         let at = anchor_from_button_bounds(button, window.mouse_position());
-        let (menus, closing) = (cx.weak_entity(), cx.weak_entity());
+        let menus = cx.weak_entity();
         let menu = ContextMenu::new(popover_id(title), at, open.groups.clone())
             .picks_first(open.picks_first)
             .beside(move |forward, window, cx| {
@@ -192,12 +192,7 @@ impl EditorMenus {
                 let next = Some((title + step) % TITLES.len());
                 let _ = menus.update(cx, |menus, cx| menus.open(next, true, window, cx));
             });
-        let close = move |cx: &mut App| {
-            let _ = closing.update(cx, |menus, cx| {
-                menus.open = None;
-                cx.notify();
-            });
-        };
+        let close = closing(&cx.entity(), |menus| menus.open.take().is_some());
         Some(menu.render(palette, window, close, cx))
     }
 }

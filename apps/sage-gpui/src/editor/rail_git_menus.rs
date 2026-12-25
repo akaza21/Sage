@@ -9,7 +9,7 @@ use sage_domain::file_operations::GitFileMutationAction;
 use sage_domain::repository::RootRepositoryStatus;
 use sage_domain::resource::ResourceRef;
 
-use crate::popover::{popover_surface, render_anchored_popover};
+use crate::popover::{closing, popover_surface, render_anchored_popover};
 use crate::theme::SagePalette;
 
 use super::git_rules::{
@@ -159,13 +159,7 @@ pub(super) fn render_more_menu(
         vec![remote_work, changes, stashes, commits],
     )
     .width(MORE_MENU_WIDTH);
-    let close = move |cx: &mut App| {
-        rail.update(cx, |rail, cx| {
-            if rail.git.more_menu_root.take().is_some() {
-                cx.notify();
-            }
-        });
-    };
+    let close = closing(&rail, |rail| rail.git.more_menu_root.take().is_some());
     Some(menu.render(p, window, close, cx))
 }
 
@@ -206,6 +200,7 @@ pub(super) fn render_recent_commits(
                 )
                 .child(
                     Button::new("scm-commits-back")
+                        .debug_selector(|| "scm-commits-back".into())
                         .xsmall()
                         .ghost()
                         .label("Back")
@@ -230,6 +225,7 @@ pub(super) fn render_recent_commits(
             panel = panel.child(
                 h_flex()
                     .id(SharedString::from(format!("scm-rc-{idx}")))
+                    .debug_selector(move || format!("scm-rc-{idx}"))
                     .px_1p5()
                     .py_0p5()
                     .gap_1p5()
@@ -258,20 +254,13 @@ pub(super) fn render_recent_commits(
             );
         }
     }
-    let rail = cx.entity();
     render_anchored_popover(
         MORE_MENU,
         div().absolute().top_full().right_0().mt(px(4.0)),
         panel.into_any_element(),
-        move |cx| {
-            rail.update(cx, |rail, cx| {
-                let open = rail.git.recent_commits_root.take().is_some();
-                if open {
-                    cx.notify();
-                }
-                open
-            })
-        },
+        closing(&cx.entity(), |rail| {
+            rail.git.recent_commits_root.take().is_some()
+        }),
         cx,
     )
 }

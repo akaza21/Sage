@@ -1,9 +1,9 @@
 //! Empty-state readiness actions and effort/manage footer bars for the cascading model menu.
 
 use gpui::{
-    AnyElement, Div, Entity, FontWeight, Hsla, InteractiveElement as _, IntoElement,
-    ParentElement as _, SharedString, Stateful, StatefulInteractiveElement as _, Styled as _, div,
-    prelude::FluentBuilder as _, px,
+    AnyElement, App, Context, Div, Entity, FontWeight, Hsla, InteractiveElement as _, IntoElement,
+    ParentElement as _, SharedString, Stateful, StatefulInteractiveElement as _, Styled as _,
+    Window, div, prelude::FluentBuilder as _, px,
 };
 use gpui_component::{Icon, IconName, h_flex, v_flex};
 use gpui_kit_assets::IconName as AssetIcon;
@@ -11,9 +11,20 @@ use sage_domain::harness::HarnessDefinition;
 
 use super::{ComposerView, ModelFlyout};
 use crate::popover::popover_menu_row_shell;
-use crate::state::{SettingsSection, WorkbenchState};
 use crate::theme::SagePalette;
-use crate::ui::copy_and_toast;
+use crate::ui::{copy_and_toast, ghost_icon_button, picks};
+
+pub(super) fn on_enter<V: 'static>(
+    view: &Entity<V>,
+    run: impl Fn(&mut V, &mut Context<V>) + 'static,
+) -> impl Fn(&bool, &mut Window, &mut App) + 'static {
+    let view = view.clone();
+    move |entered, _, cx| {
+        if *entered {
+            view.update(cx, |view, cx| run(view, cx));
+        }
+    }
+}
 
 pub(super) fn menu_row_hover(palette: &SagePalette) -> gpui::Hsla {
     if palette.is_dark {
@@ -39,7 +50,6 @@ pub(super) fn render_model_empty_state(
     slot_tag: &str,
     can_pick_for_chat: Option<&str>,
     palette: &SagePalette,
-    state: &Entity<WorkbenchState>,
     composer: &Entity<ComposerView>,
 ) -> AnyElement {
     let hover = menu_row_hover(palette);
@@ -48,123 +58,89 @@ pub(super) fn render_model_empty_state(
     let empty_state =
         crate::settings::ModelMenuEmptyState::classify(selected_harness, models_loading);
     let is_checking = empty_state == crate::settings::ModelMenuEmptyState::Checking;
-    let empty_msg = empty_state.message(harness_full);
+    let message = div()
+        .text_size(px(12.0))
+        .whitespace_normal()
+        .text_color(palette.text_muted)
+        .child(empty_state.message(harness_full));
 
-    let mut box_el = v_flex().child(if is_checking {
+    let spinner = is_checking.then(|| {
+        crate::loading::render_spinner(
+            SharedString::from(format!("model-check-spinner-{slot_tag}")),
+            crate::loading::SpinnerSize::Xs,
+            palette.text_muted,
+            true,
+        )
+    });
+    let mut box_el = v_flex().child(
         h_flex()
             .px(px(8.0))
             .py(px(6.0))
             .gap(px(6.0))
             .items_center()
-            .child(crate::loading::render_spinner(
-                SharedString::from(format!("model-check-spinner-{slot_tag}")),
-                crate::loading::SpinnerSize::Xs,
-                palette.text_muted,
-                true,
-            ))
-            .child(
-                div()
-                    .text_size(px(12.0))
-                    .whitespace_normal()
-                    .text_color(palette.text_muted)
-                    .child(empty_msg),
-            )
-            .into_any_element()
-    } else {
+            .children(spinner)
+            .child(message.min_w_0()),
+    );
+    let quiet = |id: &str, label: &'static str, color| {
         div()
+            .id(SharedString::from(format!("{id}-{slot_tag}")))
             .px(px(8.0))
-            .py(px(6.0))
-            .text_size(px(12.0))
-            .whitespace_normal()
-            .text_color(palette.text_muted)
-            .child(empty_msg)
-            .into_any_element()
-    });
+            .py(px(4.0))
+            .rounded(px(6.0))
+            .bg(palette.fill_soft)
+            .text_size(px(11.0))
+            .text_color(color)
+            .cursor_pointer()
+            .hover(move |s| s.bg(hover))
+            .child(label)
+    };
     if empty_state == crate::settings::ModelMenuEmptyState::NotInstalled {
-        let install_cmd = selected_harness.and_then(|h| h.install_command.clone());
-        let (loc_c, loc_hid, loc_name) = (
-            composer.clone(),
-            hid_cur.to_owned(),
-            harness_full.to_owned(),
-        );
+        let install = selected_harness.and_then(|h| h.install_command.clone());
+        let install = install.map(|command| {
+            quiet("m-copy-inst", "Copy install", palette.text_primary).on_click(picks(
+                composer,
+                move |c, _, cx| {
+                    let copied = "Copied install command.";
+                    copy_and_toast(&c.state, command.clone(), copied, cx);
+                },
+            ))
+        });
+        let (id, name) = (hid_cur.to_owned(), harness_full.to_owned());
+        let locate = quiet("m-locate", "Locate binary…", palette.text_secondary)
+            .on_click(picks(composer, move |c, window, cx| {
+                c.locate_harness_binary(id.clone(), name.clone(), window, cx)
+            }));
         box_el = box_el.child(
             h_flex()
                 .px(px(8.0))
                 .pb(px(4.0))
                 .gap(px(6.0))
                 .flex_wrap()
-                .when_some(install_cmd, |row, cmd| {
-                    let copy_st = state.clone();
-                    row.child(
-                        div()
-                            .id(SharedString::from(format!("m-copy-inst-{slot_tag}")))
-                            .px(px(8.0))
-                            .py(px(4.0))
-                            .rounded(px(6.0))
-                            .bg(palette.fill_soft)
-                            .text_size(px(11.0))
-                            .text_color(palette.text_primary)
-                            .cursor_pointer()
-                            .hover(move |s| s.bg(hover))
-                            .on_click(move |_, _, cx| {
-                                copy_and_toast(
-                                    &copy_st,
-                                    cmd.clone(),
-                                    "Copied install command.",
-                                    cx,
-                                );
-                            })
-                            .child("Copy install"),
-                    )
-                })
-                .child(
-                    div()
-                        .id(SharedString::from(format!("m-locate-{slot_tag}")))
-                        .px(px(8.0))
-                        .py(px(4.0))
-                        .rounded(px(6.0))
-                        .bg(palette.fill_soft)
-                        .text_size(px(11.0))
-                        .text_color(palette.text_secondary)
-                        .cursor_pointer()
-                        .hover(move |s| s.bg(hover))
-                        .on_click(move |_, win, cx| {
-                            let (hid, name) = (loc_hid.clone(), loc_name.clone());
-                            loc_c.update(cx, |c, cx| c.locate_harness_binary(hid, name, win, cx));
-                        })
-                        .child("Locate binary…"),
-                ),
+                .children(install)
+                .child(locate),
         );
     } else if empty_state == crate::settings::ModelMenuEmptyState::NeedsSignIn {
-        let (sign_st, sign_c, sign_hid) = (state.clone(), composer.clone(), hid_cur.to_owned());
-        box_el = box_el.child(
-            empty_state_button(
-                format!("m-signin-{slot_tag}"),
-                "Sign in".to_owned(),
-                palette,
-            )
-            .on_click(move |_, _, cx| {
-                sign_c.update(cx, |c, cx| c.close_popover_silent(cx));
-                sign_st.update(cx, |s, cx| {
-                    s.start_harness_sign_in_async(sign_hid.clone(), cx);
-                });
-            }),
+        let id = hid_cur.to_owned();
+        let button = empty_state_button(
+            format!("m-signin-{slot_tag}"),
+            "Sign in".to_owned(),
+            palette,
         );
+        box_el = box_el.child(button.on_click(picks(composer, move |c, _, cx| {
+            c.close_popover_silent(cx);
+            c.state
+                .update(cx, |s, cx| s.start_harness_sign_in_async(id.clone(), cx));
+        })));
     } else if empty_state == crate::settings::ModelMenuEmptyState::DefaultModel
         && let Some(chat_key) = can_pick_for_chat
     {
-        let (composer, chat_key) = (composer.clone(), chat_key.to_owned());
+        let chat_key = chat_key.to_owned();
         let label = format!("Use {harness_full}");
-        box_el = box_el.child(
-            empty_state_button(format!("m-use-{slot_tag}"), label, palette).on_click(
-                move |_, window, cx| {
-                    composer.update(cx, |c, cx| {
-                        c.commit_browsed_harness(&chat_key, cx);
-                        c.close_popover(window, cx);
-                    });
-                },
-            ),
-        );
+        let button = empty_state_button(format!("m-use-{slot_tag}"), label, palette);
+        box_el = box_el.child(button.on_click(picks(composer, move |c, window, cx| {
+            c.commit_browsed_harness(&chat_key, cx);
+            c.close_popover(window, cx);
+        })));
     }
     box_el.into_any_element()
 }
@@ -264,7 +240,6 @@ pub(super) fn render_effort_bar(
     palette: &SagePalette,
     composer: &Entity<ComposerView>,
 ) -> AnyElement {
-    let (eff_hover_c, eff_click_c) = (composer.clone(), composer.clone());
     div()
         .p(px(6.0))
         .border_t_1()
@@ -284,26 +259,19 @@ pub(super) fn render_effort_bar(
             .when(effort_open, |d| d.bg(palette.row_selected))
             .when(!supports_effort, |d| d.cursor_default())
             .when(supports_effort && hover_opens, |d| {
-                d.on_hover(move |&entered, _, cx| {
-                    if entered {
-                        eff_hover_c.update(cx, |c, cx| {
-                            c.set_model_flyout(ModelFlyout::Effort, true, cx)
-                        });
-                    }
-                })
+                d.on_hover(on_enter(composer, |c, cx| {
+                    c.set_model_flyout(ModelFlyout::Effort, true, cx);
+                }))
             })
             .when(supports_effort, |d| {
-                d.on_click(move |_, _, cx| {
-                    eff_click_c.update(cx, |c, cx| {
-                        let next = if !c.flyout_from_hover && c.model_flyout == ModelFlyout::Effort
-                        {
-                            ModelFlyout::None
-                        } else {
-                            ModelFlyout::Effort
-                        };
-                        c.set_model_flyout(next, false, cx);
-                    });
-                })
+                d.on_click(picks(composer, |c, _, cx| {
+                    let next = if !c.flyout_from_hover && c.model_flyout == ModelFlyout::Effort {
+                        ModelFlyout::None
+                    } else {
+                        ModelFlyout::Effort
+                    };
+                    c.set_model_flyout(next, false, cx);
+                }))
             })
             .child(
                 div()
@@ -321,17 +289,10 @@ pub(super) fn render_manage_bar(
     close_flyout_on_hover: bool,
     slot_tag: &str,
     palette: &SagePalette,
-    state: &Entity<WorkbenchState>,
     composer: &Entity<ComposerView>,
 ) -> AnyElement {
     let hover = menu_row_hover(palette);
-    let (manage_st, manage_c, refresh_st, close_fly_c) = (
-        state.clone(),
-        composer.clone(),
-        state.clone(),
-        composer.clone(),
-    );
-    let ref_hid = hid_cur.to_owned();
+    let harness_id = hid_cur.to_owned();
     h_flex()
         .id(SharedString::from(format!("m-manage-bar-{slot_tag}")))
         .p(px(6.0))
@@ -339,10 +300,10 @@ pub(super) fn render_manage_bar(
         .items_center()
         .border_t_1()
         .border_color(palette.hairline)
-        .on_hover(move |&entered, _, cx| {
-            if entered && close_flyout_on_hover {
-                close_fly_c.update(cx, |c, cx| c.set_model_flyout(ModelFlyout::None, false, cx));
-            }
+        .when(close_flyout_on_hover, |bar| {
+            bar.on_hover(on_enter(composer, |c, cx| {
+                c.set_model_flyout(ModelFlyout::None, false, cx);
+            }))
         })
         .child(
             h_flex()
@@ -355,12 +316,7 @@ pub(super) fn render_manage_bar(
                 .rounded(px(7.0))
                 .cursor_pointer()
                 .hover(move |s| s.bg(hover))
-                .on_click(move |_, _, cx| {
-                    manage_c.update(cx, |c, cx| c.close_popover_silent(cx));
-                    manage_st.update(cx, |s, cx| {
-                        s.open_settings_section(SettingsSection::Harnesses, cx);
-                    });
-                })
+                .on_click(picks(composer, ComposerView::manage_harnesses))
                 .child(div().w(px(14.0)).flex_shrink_0())
                 .child(
                     div()
@@ -370,28 +326,19 @@ pub(super) fn render_manage_bar(
                 ),
         )
         .child(
-            h_flex()
-                .id(SharedString::from(format!("m-refresh-{slot_tag}")))
-                .size(px(26.0))
-                .rounded(px(7.0))
-                .items_center()
-                .justify_center()
-                .cursor_pointer()
-                .hover(move |s| s.bg(hover))
-                .on_click(move |_, _, cx| {
-                    let ref_hid = ref_hid.clone();
-                    refresh_st.update(cx, |s, cx| {
-                        s.start_harness_refresh_with_toast("Refreshing harnesses…", cx);
-                        if !ref_hid.is_empty() {
-                            s.request_harness_models_async(ref_hid, cx);
-                        }
-                    });
-                })
-                .child(
-                    Icon::new(AssetIcon::RefreshCw)
-                        .size(px(12.0))
-                        .text_color(palette.text_muted),
-                ),
+            ghost_icon_button(
+                format!("m-refresh-{slot_tag}"),
+                AssetIcon::RefreshCw,
+                "Refresh harnesses",
+            )
+            .on_click(picks(composer, move |c, _, cx| {
+                c.state.update(cx, |s, cx| {
+                    s.start_harness_refresh_with_toast("Refreshing harnesses…", cx);
+                    if !harness_id.is_empty() {
+                        s.request_harness_models_async(harness_id.clone(), cx);
+                    }
+                });
+            })),
         )
         .into_any_element()
 }

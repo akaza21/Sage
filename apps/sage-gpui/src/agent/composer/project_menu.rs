@@ -2,22 +2,23 @@
 //! all configured projects by name and path, `+ New project`, `Don't work in a project`).
 
 use gpui::{
-    AnyElement, App, Entity, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _,
+    AnyElement, App, Entity, InteractiveElement as _, IntoElement, ParentElement as _,
     SharedString, StatefulInteractiveElement as _, Styled as _, div, prelude::FluentBuilder as _,
     px,
 };
 use gpui_component::input::InputState;
 use gpui_component::scroll::ScrollableElement as _;
-use gpui_component::{Icon, IconName, h_flex, v_flex};
+use gpui_component::{Icon, IconName, v_flex};
 use sage_domain::project::ProjectListItem;
 
 use super::branch_menu::branch_input_box;
+use super::popovers::{empty_hint, name_and_detail, picker_row};
 use super::queued::composer_popover_id;
 use super::{ComposerPopover, ComposerView};
 use crate::popover::{popover_surface, render_anchored_popover};
 use crate::state::{WorkbenchState, prompt_open_project_folder};
 use crate::theme::SagePalette;
-use crate::ui::{MenuRow, project_mark};
+use crate::ui::{MenuRow, picks, project_mark};
 
 pub(super) struct ProjectPopoverProps<'a> {
     pub projects: &'a [ProjectListItem],
@@ -43,7 +44,6 @@ pub(super) fn render_project_popover(
     props: &ProjectPopoverProps<'_>,
     filter_input: &Entity<InputState>,
     palette: &SagePalette,
-    state: &Entity<WorkbenchState>,
     composer: &Entity<ComposerView>,
 ) -> AnyElement {
     let ProjectPopoverProps {
@@ -53,95 +53,54 @@ pub(super) fn render_project_popover(
         filter_query,
         slot_tag,
     } = *props;
-    let hover = palette.row_hover;
     let needle = filter_query.trim().to_lowercase();
-    let (new_st, new_c, none_c) = (state.clone(), composer.clone(), composer.clone());
-
-    let mut list = v_flex()
-        .id(SharedString::from(format!("proj-pick-list-{slot_tag}")))
-        .max_h(px(220.0))
-        .gap(px(1.0))
-        .overflow_y_scrollbar();
-
-    let mut matched = 0usize;
-    for (idx, proj) in projects.iter().enumerate() {
-        if !project_matches_query(proj, &needle) {
-            continue;
-        }
-        matched += 1;
-        let on = !is_projectless && active_project_id == Some(proj.id.as_str());
-        let (pid, comp) = (proj.id.clone(), composer.clone());
-        let path_hint = proj.parent_path.clone();
-        list = list.child(
-            h_flex()
-                .id(SharedString::from(format!("proj-opt-{slot_tag}-{idx}")))
+    let rows: Vec<_> = projects
+        .iter()
+        .enumerate()
+        .filter(|(_, project)| project_matches_query(project, &needle))
+        .map(|(idx, project)| {
+            let on = !is_projectless && active_project_id == Some(project.id.as_str());
+            let (id, name) = (project.id.clone(), project.name.clone());
+            let check = on.then(|| {
+                Icon::new(IconName::Check)
+                    .size(px(13.0))
+                    .text_color(palette.text_primary)
+            });
+            picker_row(format!("proj-opt-{slot_tag}-{idx}"), palette)
+                .h_auto()
                 .min_h(px(36.0))
                 .px(px(8.0))
                 .py(px(4.0))
-                .gap(px(8.0))
-                .items_center()
-                .rounded(px(8.0))
-                .cursor_pointer()
-                .when(on, |d| d.bg(palette.row_selected))
-                .hover(move |s| s.bg(hover))
-                .on_click(move |_, win, cx| {
-                    comp.update(cx, |c, cx| {
-                        c.choose_project(Some(&pid), cx);
-                        c.close_popover(win, cx);
-                    });
-                })
-                .child(project_mark(&proj.name, px(20.0), palette))
-                .child(
-                    v_flex()
-                        .flex_1()
-                        .min_w_0()
-                        .gap(px(1.0))
-                        .child(
-                            div()
-                                .truncate()
-                                .text_size(px(12.5))
-                                .when(on, |d| d.font_weight(FontWeight::MEDIUM))
-                                .text_color(if on {
-                                    palette.text_primary
-                                } else {
-                                    palette.text_body
-                                })
-                                .child(proj.name.clone()),
-                        )
-                        .when_some(path_hint, |col, path| {
-                            col.child(
-                                div()
-                                    .truncate()
-                                    .text_size(px(10.5))
-                                    .text_color(palette.text_dim)
-                                    .child(path),
-                            )
-                        }),
-                )
-                .when(on, |r| {
-                    r.child(
-                        Icon::new(IconName::Check)
-                            .size(px(13.0))
-                            .text_color(palette.text_primary),
-                    )
-                }),
-        );
-    }
-
-    if matched == 0 {
-        list = list.child(
-            div()
-                .px(px(8.0))
-                .py(px(8.0))
-                .text_size(px(12.0))
-                .text_color(palette.text_dim)
-                .child(if projects.is_empty() {
-                    "No projects configured yet"
-                } else {
-                    "No matching projects"
-                }),
-        );
-    }
+                .when(on, |row| row.bg(palette.row_selected))
+                .on_click(picks(composer, move |c, window, cx| {
+                    c.choose_project(Some(&id), cx);
+                    c.close_popover(window, cx);
+                }))
+                .child(project_mark(&project.name, px(20.0), palette))
+                .child(name_and_detail(
+                    name,
+                    project.parent_path.clone(),
+                    on,
+                    palette,
+                ))
+                .children(check)
+        })
+        .collect();
+    let hint = rows.is_empty().then(|| {
+        let text = if projects.is_empty() {
+            "No projects configured yet"
+        } else {
+            "No matching projects"
+        };
+        empty_hint(text, palette).text_color(palette.text_dim)
+    });
+    let list = v_flex()
+        .id(SharedString::from(format!("proj-pick-list-{slot_tag}")))
+        .max_h(px(220.0))
+        .gap(px(1.0))
+        .overflow_y_scrollbar()
+        .children(rows)
+        .children(hint);
 
     popover_surface(palette)
         .w(px(304.0))
@@ -153,22 +112,18 @@ pub(super) fn render_project_popover(
         .child(
             MenuRow::new(format!("proj-new-{slot_tag}"), "New project")
                 .icon(IconName::Plus)
-                .build(palette)
-                .on_click(move |_, win, cx| {
-                    new_c.update(cx, |c, cx| c.close_popover(win, cx));
-                    prompt_open_project_folder(new_st.clone(), cx);
+                .on_pick(palette, composer, |c, window, cx| {
+                    c.close_popover(window, cx);
+                    prompt_open_project_folder(c.state.clone(), cx);
                 }),
         )
         .child(
             MenuRow::new(format!("proj-none-{slot_tag}"), "Don't work in a project")
                 .icon(IconName::Close)
                 .checked(is_projectless)
-                .build(palette)
-                .on_click(move |_, win, cx| {
-                    none_c.update(cx, |c, cx| {
-                        c.choose_project(None, cx);
-                        c.close_popover(win, cx);
-                    });
+                .on_pick(palette, composer, |c, window, cx| {
+                    c.choose_project(None, cx);
+                    c.close_popover(window, cx);
                 }),
         )
         .into_any_element()
@@ -200,7 +155,6 @@ pub(in crate::agent) fn render_hero_project_popover(
         },
         &filter_input,
         palette,
-        state,
         composer,
     );
     let dismiss_c = composer.clone();

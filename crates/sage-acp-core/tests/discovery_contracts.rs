@@ -12,7 +12,7 @@ use sage_acp_core::{
     enrich_installed_harness_versions_each_with_sources, revalidate_harness_version,
     validate_override_file,
 };
-use sage_test_support::temp_dir::TestTempDir;
+use sage_test_support::{temp_dir::TestTempDir, test_wait::serial_process_guard};
 
 fn temp_dir(label: &str) -> TestTempDir {
     TestTempDir::new(&format!("sage-disc-{label}"))
@@ -83,6 +83,7 @@ fn local_junctions_case_insensitive_bat_and_unc_rejection_contracts() {
 
 #[test]
 fn multiline_and_prerelease_version_parsing_contracts() {
+    let _environment = serial_process_guard();
     let root = temp_dir("version-parse");
 
     for (id, warning, line, expected) in [
@@ -135,6 +136,7 @@ fn multiline_and_prerelease_version_parsing_contracts() {
 
 #[test]
 fn multi_candidate_path_fallback_and_cache_retention_contract() {
+    let _environment = serial_process_guard();
     let root = temp_dir("path-fallback");
     let broken_dir = root.join("01-broken");
     let outdated_dir = root.join("02-outdated");
@@ -161,7 +163,8 @@ fn multi_candidate_path_fallback_and_cache_retention_contract() {
     let prev_path = std::env::var_os("PATH");
     let joined_path =
         std::env::join_paths([&broken_dir, &outdated_dir, &working_dir]).expect("join PATH");
-    // SAFETY: integration test binary runs this single PATH-mutating test; restored before return.
+    // SAFETY: only this test changes the environment. Tests that look at `PATH` hold the same guard,
+    // and all other reads go through `std::env`, which locks them.
     unsafe { std::env::set_var("PATH", &joined_path) };
 
     sage_acp_core::look_for_installed_harnesses();
@@ -178,7 +181,7 @@ fn multi_candidate_path_fallback_and_cache_retention_contract() {
     let cache = DisplayVersionCache::open_persisted(cache_path.clone());
     let enriched = enrich_installed_harness_versions_each_with_sources(&pi_present, &cache, |_| {});
 
-    // SAFETY: restores the original `PATH` captured at the start of this test.
+    // SAFETY: the guard is still held.
     unsafe {
         if let Some(prev) = prev_path {
             std::env::set_var("PATH", prev);
@@ -314,6 +317,7 @@ fn a_desktop_start_searches_the_missing_folders_after_its_own() {
 
 #[test]
 fn a_program_that_is_updated_or_removed_is_noticed_behind_its_launcher() {
+    let _environment = serial_process_guard();
     let root = temp_dir("programs");
     let (launcher, script) = (root.join("codex.cmd"), root.join("codex.js"));
     fs::write(&launcher, "@node  \"%~dp0\\codex.js\" %*").unwrap();

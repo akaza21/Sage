@@ -17,7 +17,7 @@ use crate::mermaid::zoom_stage::{ZoomStageOptions, ZoomStageState, render_zoom_s
 use crate::mermaid::{
     BOLD_SMALL_TEXT_SCALE_THRESHOLD, ViewportImageCrop, render_image_with_optional_overlay,
 };
-use crate::popover::BoundsCell;
+use crate::popover::{BoundsCell, closing};
 use crate::state::{LightboxImageItem, WorkbenchState};
 use crate::theme::SagePalette;
 
@@ -262,8 +262,6 @@ pub(super) fn render_lightbox_more_popover(
         DiagramDownloadKind::None
     };
 
-    let tr_close = track.clone();
-    let tr_dismiss = track.clone();
     render_diagram_actions_menu(
         DiagramActionsMenuSpec {
             menu_id: SharedString::from("lb-more-menu"),
@@ -280,22 +278,7 @@ pub(super) fn render_lightbox_more_popover(
                 .map(|(src, _)| (src.clone(), true)),
             wb: state.clone(),
             palette: p,
-            on_close: Rc::new(move |cx| {
-                tr_close.update(cx, |s, cx| {
-                    s.menu_open = false;
-                    cx.notify();
-                });
-            }),
-            on_dismiss: Box::new(move |cx| {
-                tr_dismiss.update(cx, |t, cx| {
-                    if std::mem::take(&mut t.menu_open) {
-                        cx.notify();
-                        true
-                    } else {
-                        false
-                    }
-                })
-            }),
+            close: Rc::new(closing(track, |shown| std::mem::take(&mut shown.menu_open))),
         },
         window,
         cx,
