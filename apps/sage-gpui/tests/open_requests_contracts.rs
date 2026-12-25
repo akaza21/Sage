@@ -32,6 +32,7 @@ use sage_gpui::ui::Status;
 use sage_test_support::TestTempDir;
 use sage_ui_model::{EditorReviewIntent, EditorReviewScope, RailAttention};
 use sage_workbench_store::{CleanupScope, DataCleanupStore as _, UnsentWorkRow};
+use sage_workspace::path_index::focus_project;
 use uuid::Uuid;
 
 const CAPABILITIES: &str = r#"{"schemaVersion":1,"protocolVersion":"1","newSession":true,"resumeSession":true,"loadSession":false,"closeSession":false,"prompt":true,"cancel":true,"nativeSessionFork":false,"activeTurnSteer":false,"childConversationProjection":false,"childTranscriptRead":false,"collaborationEventProjection":false,"multiRootExtensionSchemaId":null,"modelCount":0,"configCount":0}"#;
@@ -958,16 +959,37 @@ fn unsent_text_on_now_keeps_its_project_and_agent(cx: &mut TestAppContext) {
     install_every_agent(&mut now);
     let runtime = now.state.read_with(now.cx, |s, _| s.runtime.clone());
     let repos = TestTempDir::new("sage-open-requests");
-    let [chosen, other] = ["chosen", "other"].map(|name| {
-        let repo = repos.join(name);
-        std::fs::create_dir(&repo).unwrap();
-        runtime.create_project(&repo).unwrap().project.unwrap().id
-    });
+    let folders = ["chosen", "other"].map(|name| repos.join(name));
+    for folder in &folders {
+        std::fs::create_dir(folder).unwrap();
+        std::fs::write(folder.join("mentioned.rs"), "").unwrap();
+    }
+    let create = |folder| runtime.create_project(folder).unwrap().project.unwrap().id;
+    let chosen = create(&folders[0]);
+    let shared = runtime.add_project_root(&chosen, &folders[1]).unwrap();
+    let shared = format!("{}:mentioned.rs", shared.roots[1].name);
+    let other = create(&folders[1]);
     now.state.update(now.cx, |s, cx| {
         s.reload_bootstrap();
         assert_eq!(s.active_project.as_ref().unwrap().id, other);
         s.choose_new_thread_project(Some(&chosen), cx);
         s.select_harness_for_chat(NEW_THREAD_KEY, "antigravity".into(), cx);
+        s.set_composer_draft(NEW_THREAD_KEY, "an idea".into(), cx);
+    });
+    let others_open = std::thread::spawn(|| {
+        let started = std::time::Instant::now();
+        while started.elapsed() < Duration::from_millis(300) {
+            focus_project("another");
+        }
+    });
+    now.cx.simulate_input(&format!(" @{shared}"));
+    now.settle(0);
+    now.cx.simulate_keystrokes("tab");
+    now.settle(0);
+    others_open.join().unwrap();
+    now.state.update(now.cx, |s, cx| {
+        let mentioned = format!("an idea @{shared} ");
+        assert_eq!(s.composer_drafts[NEW_THREAD_KEY], mentioned);
         s.set_composer_draft(NEW_THREAD_KEY, "an idea".into(), cx);
     });
     now.settle(1_500);

@@ -243,9 +243,9 @@ fn setup_running_turn() -> (
     (db, intent, owner, prepared.turn_id)
 }
 
-fn start_journal(db: &Database) -> (JournalHandle, tokio::task::JoinHandle<()>) {
+fn start_journal(db: &Database) -> (JournalHandle, std::thread::JoinHandle<()>) {
     let (handle, runner) = JournalHandle::new(DatabaseAcpStore::new(db.clone()));
-    let running = tokio::task::spawn_blocking(move || runner.run_blocking());
+    let running = std::thread::spawn(move || runner.run_blocking());
     (handle, running)
 }
 
@@ -400,7 +400,7 @@ async fn s02_plan_and_parallel_subagent_running_batch_commits_without_scope_reje
 
     drop(journal);
     handle.shutdown();
-    runner.await.unwrap();
+    runner.join().unwrap();
 }
 
 #[tokio::test]
@@ -472,7 +472,7 @@ async fn s07_harness_started_followup_turn_opens_when_access_grant_is_registered
     drop(journal);
     drop(coordinator);
     handle.shutdown();
-    runner.await.unwrap();
+    runner.join().unwrap();
 }
 
 #[derive(Default)]
@@ -597,7 +597,7 @@ async fn a_subagents_requests_asked_again_each_turn_keep_the_session() {
         user_deny_note: None,
         now_millis: now,
     });
-    let ticket = handle.enqueue_one(JournalLane::Control, answering, now.unsigned_abs() + 5_000);
+    let ticket = handle.enqueue_one(JournalLane::Control, answering, 0);
     ticket.unwrap().committed().await.unwrap();
     pump.resolve_permission(&first, PermissionDecision::AllowOnce, now)
         .await
@@ -617,7 +617,7 @@ async fn a_subagents_requests_asked_again_each_turn_keep_the_session() {
 
     drop(pump);
     handle.shutdown();
-    runner.await.unwrap();
+    runner.join().unwrap();
     recover_after_restart(&mut db.write_connection().unwrap(), now).unwrap();
     assert_newest([
         ServerRequestState::ResolvedAllowed,
@@ -649,7 +649,7 @@ async fn only_a_message_claude_had_not_read_is_left_for_the_next_one() {
     }
     drop(pump);
     handle.shutdown();
-    runner.await.unwrap();
+    runner.join().unwrap();
     recover_after_restart(&mut db.write_connection().unwrap(), now).unwrap();
 
     let next = RuntimeEpoch::new(owner.runtime_epoch.get() + 1).unwrap();
@@ -693,7 +693,7 @@ async fn a_picture_sent_while_claude_works_reaches_it_and_stays_under_its_messag
     }
     drop(pump);
     handle.shutdown();
-    runner.await.unwrap();
+    runner.join().unwrap();
 
     let items = saved_items(&db, &owner);
     let [.., message, picture] = &items[..] else {
@@ -867,7 +867,7 @@ async fn codex_patches_that_delete_create_and_move_files_keep_the_turn() {
     }
     drop(pump);
     handle.shutdown();
-    runner.await.unwrap();
+    runner.join().unwrap();
     assert_eq!(refused, None);
     let files: Vec<_> = saved_items(&db, &owner)
         .iter()
@@ -918,6 +918,7 @@ async fn files_a_codex_command_changes_are_reported_and_other_edits_are_not() {
     git(&["add", "."]);
     git(&["commit", "-q", "-m", "second"]);
     write("dirty.txt", "mine\n");
+    sage_git::repository_boundary(&root).await.unwrap();
     let (db, intent, owner, _) = setup_running_turn();
     {
         let mut connection = db.write_connection().unwrap();
@@ -926,7 +927,7 @@ async fn files_a_codex_command_changes_are_reported_and_other_edits_are_not() {
         transaction.commit().unwrap();
     }
     let (handle, runner) = JournalHandle::new(DatabaseAcpStore::new(db.clone()));
-    let runner_task = tokio::task::spawn_blocking(move || runner.run_blocking());
+    let runner_task = std::thread::spawn(move || runner.run_blocking());
     let mut pump = prompted_codex(&handle, &intent, "root-1", &root).await;
     let frame = |method: &str, item: Value| {
         json!({"method":method,"params":{"threadId":"parent-session-1","turnId":"turn-1",
@@ -942,7 +943,17 @@ async fn files_a_codex_command_changes_are_reported_and_other_edits_are_not() {
             "path":path.trim_start_matches(r"\\?\"),"kind":{"type":"update","move_path":null},
             "diff":"@@ -1 +1 @@\n-again\n+patched\n"}]})
     };
-    let by_command: [(&str, &dyn Fn()); 3] = [
+    let index = std::cell::RefCell::default();
+    let break_git = || {
+        index.replace(std::fs::read(root.join(".git/index")).unwrap());
+        write(".git/index", "broken");
+    };
+    let repair_git = || std::fs::write(root.join(".git/index"), &*index.borrow()).unwrap();
+    let by_command: [(&str, &dyn Fn()); 6] = [
+        ("repairs", &|| {
+            repair_git();
+            write("missed.txt", "while the folder could not be read\n");
+        }),
         ("one", &|| {
             write("readme.txt", "again\n");
             write("dirty.txt", "mine\ntheirs\n");
@@ -953,7 +964,15 @@ async fn files_a_codex_command_changes_are_reported_and_other_edits_are_not() {
             std::fs::remove_file(root.join("gone.txt")).unwrap();
         }),
         ("two", &|| write("readme.txt", "patched\nand more\n")),
-        ("three", &|| git(&["commit", "-q", "-a", "-m", "third"])),
+        ("breaks", &|| {
+            write("missed too.txt", "text\n");
+            break_git();
+        }),
+        ("repairs again", &repair_git),
+        ("three", &|| {
+            git(&["commit", "-q", "-a", "-m", "third"]);
+            write("late.txt", "new\n");
+        }),
     ];
     let now = sage_core::time::now_millis();
     let mut push = async |frame: Value| {
@@ -961,12 +980,12 @@ async fn files_a_codex_command_changes_are_reported_and_other_edits_are_not() {
         pump.push_stdout_chunk(line.as_bytes(), now).await.unwrap();
     };
     let tasks = tokio::runtime::Handle::current().metrics();
-    let tasks_before = tasks.num_alive_tasks();
     let folder_is_read = async || {
-        while tasks.num_alive_tasks() > tasks_before {
+        while tasks.num_alive_tasks() > 0 {
             tokio::time::sleep(std::time::Duration::from_millis(10)).await;
         }
     };
+    break_git();
     push(frame("turn/started", Value::Null)).await;
     folder_is_read().await;
     for (id, change) in by_command {
@@ -989,7 +1008,7 @@ async fn files_a_codex_command_changes_are_reported_and_other_edits_are_not() {
     .await;
     drop(pump);
     handle.shutdown();
-    let _ = runner_task.await;
+    runner_task.join().unwrap();
     let (project, chat) = (owner.project_id.clone(), owner.chat_id.clone());
     let page = load_chat_page(&db.connection(), project, chat, None).unwrap();
     let files: Vec<_> = page
@@ -1018,6 +1037,7 @@ async fn files_a_codex_command_changes_are_reported_and_other_edits_are_not() {
         ("Edited windows.txt by command", 1, 1),
         ("Edited readme.txt by tool", 1, 1),
         ("Edited readme.txt by command", 1, 0),
+        ("Created late.txt by command", 1, 0),
     ];
     assert_eq!(
         files,
@@ -1107,5 +1127,5 @@ async fn a_subagent_working_after_its_parent_is_told_to_a_project_that_is_not_op
 
     drop(idle);
     handle.shutdown();
-    runner.await.unwrap();
+    runner.join().unwrap();
 }

@@ -64,6 +64,7 @@ mod tool_groups;
 mod tool_net_rows;
 mod tool_rows;
 mod tool_wording;
+mod transcript;
 mod turn;
 pub(super) mod turn_actions;
 mod turn_items;
@@ -170,6 +171,7 @@ pub(crate) struct ChatPane {
     last_live_turn_id: Option<String>,
     had_pending_send: bool,
     turn_window: turn_window::TurnWindow,
+    transcript: Entity<transcript::Transcript>,
     resize_anchor: resize_anchor::ResizeScrollTracker,
     pub(super) shimmer_task: Option<Task<()>>,
     pub(super) pending_shimmer_task: Option<Task<()>>,
@@ -190,8 +192,8 @@ impl ChatPane {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let pane = cx.weak_entity();
-        let composer = cx.new(|cx| ComposerView::new(state.clone(), slot, pane, window, cx));
+        let (pane, weak_pane) = (cx.entity(), cx.weak_entity());
+        let composer = cx.new(|cx| ComposerView::new(state.clone(), slot, weak_pane, window, cx));
         let find_input = cx.new(|cx| InputState::new(window, cx).placeholder("Find in chat…"));
         let approval_input = cx.new(|cx| {
             InputState::new(window, cx).placeholder("Or tell the agent what to do instead…")
@@ -271,6 +273,7 @@ impl ChatPane {
             last_live_turn_id: None,
             had_pending_send: false,
             turn_window: Default::default(),
+            transcript: cx.new(|cx| transcript::Transcript::new(&pane, cx)),
             resize_anchor: resize_anchor::ResizeScrollTracker::default(),
             shimmer_task: None,
             pending_shimmer_task: None,
@@ -314,10 +317,6 @@ impl Render for ChatPane {
             window,
             cx,
         );
-        let active_find = self.find_matches.get(self.find_match_idx).copied();
-        let active_find_query =
-            (show_find && !find_query.is_empty()).then_some(find_query.as_str());
-
         let (has_live_turn, has_pending_send, has_messages) =
             pending_turn::pane_activity_flags(self.state.read(cx), self.slot, chat_id.as_deref());
         self.sync_shimmer_timer(has_live_turn, cx);
@@ -349,14 +348,14 @@ impl Render for ChatPane {
         } else if has_messages || has_pending_send {
             self.chat_load_delay.reset();
             let props = LoadedChatBodyProps {
-                chat_id: chat_id.as_deref(),
+                chat_id: chat_id.clone(),
                 harness_brand: snap.harness_brand,
-                active_pid: snap.active_pid.as_deref(),
-                active_find,
-                find_query: active_find_query,
+                active_pid: snap.active_pid.clone(),
+                active_find: self.find_matches.get(self.find_match_idx).copied(),
+                find_query: Some(find_query).filter(|query| show_find && !query.is_empty()),
                 shimmer_phase,
             };
-            render_loaded_chat_body(self, &props, &palette, &pane, window, cx)
+            render_loaded_chat_body(self, props, &palette, &pane, window, cx)
         } else {
             load_state::render_unloaded_chat_body(
                 self,

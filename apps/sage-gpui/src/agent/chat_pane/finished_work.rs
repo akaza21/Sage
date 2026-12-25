@@ -1,12 +1,13 @@
 use std::collections::HashSet;
 
 use gpui::{
-    App, Div, Entity, InteractiveElement as _, IntoElement, ParentElement as _, Role, SharedString,
-    Stateful, StatefulInteractiveElement as _, Styled as _, div, px,
+    AnyElement, App, Div, Entity, InteractiveElement as _, IntoElement, ParentElement as _, Role,
+    SharedString, Stateful, StatefulInteractiveElement as _, Styled as _, div, px,
 };
 use gpui_component::{Icon, StyledExt as _, h_flex};
 use gpui_kit_assets::IconName as AssetIcon;
 use sage_acp_protocol::intent::SafeResourceLocation;
+use sage_acp_protocol::intent::session_event::{SessionNotice, SessionNoticeLevel};
 use sage_acp_protocol::lifecycle::TurnState;
 use sage_acp_store::FileChangeProjection;
 use sage_domain::resource::ResourceRef;
@@ -209,4 +210,64 @@ fn work_button(
         .rounded(px(7.0))
         .text_size(px(13.0))
         .child(label)
+}
+
+pub(super) fn render_session_notices(
+    chat: &LoadedChat,
+    chat_key: &str,
+    state: &WorkbenchState,
+    palette: &SagePalette,
+) -> Option<AnyElement> {
+    let is_shown = |notice: &&SessionNotice| {
+        let text = notice.text.as_str();
+        !notice.diagnostic
+            && !(notice.level == SessionNoticeLevel::Info && notice.usage_limit.is_some())
+            && (!text.starts_with(sage_acp_core::CODEX_REFUSES_EDITS_START)
+                || state.codex_refuses_edits_in(chat_key))
+            && text
+                .strip_suffix(crate::runtime::new_session::FORGETS_EARLIER_MESSAGES)
+                .is_none_or(|name| {
+                    (state.harness_for_chat(chat_key)).is_none_or(|harness| harness.name == name)
+                })
+    };
+    let notices = chat.page.session_notices.iter().filter(is_shown);
+    let notices: Vec<_> = notices.collect();
+    if notices.is_empty() {
+        return None;
+    }
+    let mut strip = conversation_column()
+        .flex()
+        .flex_col()
+        .debug_selector(|| "session-notices-strip".into())
+        .pb(px(4.0))
+        .gap(px(4.0));
+    for notice in notices.iter().rev().take(3) {
+        let tone = match notice.level {
+            SessionNoticeLevel::Error => palette.danger,
+            SessionNoticeLevel::Warning => palette.warning,
+            SessionNoticeLevel::Info => palette.text_muted,
+        };
+        strip = strip.child(
+            h_flex()
+                .px(px(10.0))
+                .py(px(5.0))
+                .gap(px(7.0))
+                .items_center()
+                .rounded(px(8.0))
+                .bg(palette.subcard)
+                .border_1()
+                .border_color(palette.hairline)
+                .child(div().size(px(6.0)).rounded_full().bg(tone).flex_shrink_0())
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .whitespace_normal()
+                        .text_size(px(11.5))
+                        .text_color(palette.text_secondary)
+                        .child(notice.text.as_str().to_owned()),
+                ),
+        );
+    }
+    Some(strip.into_any_element())
 }

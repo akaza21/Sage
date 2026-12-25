@@ -14,7 +14,7 @@ mod widgets;
 
 use gpui::{
     Context, Entity, Hsla, InteractiveElement as _, IntoElement, MouseButton, ParentElement,
-    Render, StyleRefinement, Styled, Subscription, Window, div, hsla, prelude::*, px,
+    Render, Styled, Subscription, Window, div, hsla, prelude::*, px,
 };
 use gpui_component::h_flex;
 use sage_domain::chat::{DEFAULT_SPLIT_PERCENT, WorkbenchWindowMode};
@@ -27,7 +27,6 @@ use crate::shell::splitter::{
 use crate::state::{AgentRightPaneMode, DRAFT_CHAT_KEY, NEW_THREAD_KEY, WorkbenchState};
 use crate::terminal::TerminalDock;
 use crate::theme::SagePalette;
-use crate::ui::cached_unless_screen_reader;
 
 pub(crate) use self::chat_actions::{
     archive_chat_with_undo, archived_place, confirm_delete_label, create_chat_in_project,
@@ -255,11 +254,7 @@ impl Render for AgentView {
                 .border_1()
                 .border_color(palette.hairline)
                 .overflow_hidden()
-                .child(cached_unless_screen_reader(
-                    chat.clone(),
-                    StyleRefinement::default().size_full(),
-                    window,
-                ))
+                .child(chat.clone())
         };
 
         let mut root = h_flex()
