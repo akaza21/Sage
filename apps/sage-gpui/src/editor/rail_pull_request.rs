@@ -9,7 +9,7 @@ use sage_workbench_store::{PullRequestChecks, PullRequestRecord, PullRequestRevi
 use crate::shell::overview_git_model::{forge_hint, pr_state_color, pr_state_icon, pr_state_label};
 use crate::state::WorkbenchState;
 use crate::theme::SagePalette;
-use crate::ui::{ghost_icon_button, words};
+use crate::ui::{ghost_icon_button, tinted_icon, words};
 
 use super::rail_git_agent_marks::agent_look;
 use super::rail_pull_request_files::{PullRequestFiles, pull_request_of_branch};
@@ -115,11 +115,13 @@ fn render_details(record: &PullRequestRecord, state: &WorkbenchState, palette: S
                 .text_size(px(13.0))
                 .font_weight(gpui::FontWeight::MEDIUM)
                 .child(
-                    Icon::new(pr_state_icon(record.state))
-                        .size(px(14.0))
-                        .mt(px(2.0))
-                        .flex_shrink_0()
-                        .text_color(pr_state_color(record.state, &palette)),
+                    tinted_icon(
+                        pr_state_icon(record.state),
+                        14.0,
+                        pr_state_color(record.state, &palette),
+                    )
+                    .mt(px(2.0))
+                    .flex_shrink_0(),
                 )
                 .child(div().min_w_0().child(format!("#{} {title}", record.number))),
         )

@@ -8,14 +8,14 @@ use gpui::{
 };
 use gpui_component::button::{Button, ButtonVariants as _};
 use gpui_component::input::{Copy, Paste, SelectAll};
-use gpui_component::{Icon, IconName, Sizable as _, h_flex, v_flex};
+use gpui_component::{IconName, Sizable as _, h_flex, v_flex};
 use sage_domain::chat::WorkbenchWindowMode;
 use sage_terminal::{MAX_COLUMNS, MAX_ROWS};
 use sage_workbench_store::EditorValue;
 
 use crate::editor::FindInFile;
 use crate::theme::{MONO_FONT_FAMILY, SagePalette};
-use crate::ui::words;
+use crate::ui::{tinted_icon, words};
 
 use super::ansi::extract_grid_snapshot;
 use super::find::render_find_bar;
@@ -163,11 +163,11 @@ fn render_viewport(
             .justify_center()
             .gap(px(8.0))
             .px(px(16.0))
-            .child(
-                Icon::new(IconName::SquareTerminal)
-                    .size(px(18.0))
-                    .text_color(palette.text_dim),
-            )
+            .child(tinted_icon(
+                IconName::SquareTerminal,
+                18.0,
+                palette.text_dim,
+            ))
             .child(
                 words(
                     13.0,

@@ -2,7 +2,7 @@ use gpui::{
     Context, Div, InteractiveElement as _, IntoElement, ParentElement as _, SharedString,
     StatefulInteractiveElement as _, Styled as _, div, px,
 };
-use gpui_component::{Icon, v_flex};
+use gpui_component::v_flex;
 use sage_workbench_store::PullRequestRecord;
 
 use super::Peek;
@@ -10,7 +10,7 @@ use super::content::{clickable_row, muted};
 use super::shown::Shown;
 use crate::shell::overview_git_model::{pr_state_color, pr_state_icon, pr_state_label};
 use crate::theme::SagePalette;
-use crate::ui::words;
+use crate::ui::{tinted_icon, words};
 
 const MAX_PULL_REQUESTS: usize = 6;
 const PULL_REQUEST_TEXT_HEIGHT: f32 = 60.0;
@@ -65,10 +65,7 @@ fn render_pull_request(
         ))
         .on_click(cx.listener(move |this, _, _, cx| this.open_url(url.clone(), cx)))
         .child(
-            Icon::new(pr_state_icon(state))
-                .size(px(14.0))
-                .flex_shrink_0()
-                .text_color(pr_state_color(state, palette)),
+            tinted_icon(pr_state_icon(state), 14.0, pr_state_color(state, palette)).flex_shrink_0(),
         )
         .child(
             v_flex()

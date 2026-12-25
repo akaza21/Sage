@@ -16,7 +16,7 @@ pub(super) use crate::ui::{
     SegmentSize, action_button, divider, icon_button, section_header, section_heading,
     segment_pill, segmented_bar, status_badge, switch_control,
 };
-use crate::ui::{fold_icon, outlined_button};
+use crate::ui::{fold_icon, outlined_button, tinted_icon};
 
 /// Wrapping page header with right-aligned action controls that never clip at narrow widths.
 pub(super) fn page_header_with_actions(
@@ -159,11 +159,7 @@ pub(super) fn search_box(input: &Entity<InputState>, palette: SagePalette) -> Di
         .bg(palette.subcard)
         .border_1()
         .border_color(palette.hairline)
-        .child(
-            Icon::new(IconName::Search)
-                .size(px(13.5))
-                .text_color(palette.text_muted),
-        )
+        .child(tinted_icon(IconName::Search, 13.5, palette.text_muted))
         .child(
             div().flex_1().min_w_0().text_size(px(12.5)).child(
                 Input::new(input)

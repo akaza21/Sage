@@ -9,6 +9,7 @@ use gpui_component::{Icon, IconName, Sizable as _, h_flex, input::Input};
 use gpui_kit_assets::IconName as AssetIcon;
 
 use crate::theme::SagePalette;
+use crate::ui::tinted_icon;
 
 pub(super) use super::context_menu::nav_icon_btn;
 use super::omnibox::{UrlSecurityKind, url_security_kind};
@@ -292,11 +293,7 @@ pub(super) fn render_toolbar(
                 .when(!pane.menu_open, |d| {
                     d.tooltip(|win, cx| Tooltip::new("More options").build(win, cx))
                 })
-                .child(
-                    Icon::new(IconName::Ellipsis)
-                        .size(px(14.0))
-                        .text_color(p.text_secondary),
-                )
+                .child(tinted_icon(IconName::Ellipsis, 14.0, p.text_secondary))
                 .on_click(cx.listener(|this, _, win, cx| {
                     this.menu_open = crate::popover::PopoverDismissRegistry::should_open_on_toggle(
                         "browser-menu",
@@ -371,11 +368,7 @@ pub(super) fn render_device_bar(
                         .border_color(p.hairline)
                         .hover(|h| h.bg(p.row_hover))
                         .on_click(cx.listener(|this, _, _, cx| this.toggle_rotate(cx)))
-                        .child(
-                            Icon::new(IconName::RotateCw)
-                                .size(px(12.0))
-                                .text_color(p.text_body),
-                        )
+                        .child(tinted_icon(IconName::RotateCw, 12.0, p.text_body))
                         .child(
                             div()
                                 .text_size(px(11.5))

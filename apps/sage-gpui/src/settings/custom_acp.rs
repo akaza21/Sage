@@ -3,7 +3,7 @@
 
 use gpui::{Context, Div, InteractiveElement as _, ParentElement, SharedString, Styled, div, px};
 use gpui_component::{
-    Icon, IconName, h_flex,
+    IconName, h_flex,
     input::{Input, Textarea},
     v_flex,
 };
@@ -15,6 +15,7 @@ use super::rows::{
 };
 use super::ui::{action_button, card_row, meta_kv};
 use crate::theme::SagePalette;
+use crate::ui::tinted_icon;
 
 pub(super) fn render_custom_acp_section(
     view: &SettingsView,
@@ -85,9 +86,7 @@ fn render_agent(
             this.remove_custom_acp_agent(removed_id.clone(), cx);
         }),
     );
-    let icon = Icon::new(IconName::SquareTerminal)
-        .size(px(16.0))
-        .text_color(palette.text_muted);
+    let icon = tinted_icon(IconName::SquareTerminal, 16.0, palette.text_muted);
     let title = h_flex()
         .gap(px(10.0))
         .min_w_0()

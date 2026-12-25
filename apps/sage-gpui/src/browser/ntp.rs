@@ -12,14 +12,14 @@ use gpui::{
 };
 use gpui_component::button::{Button, ButtonVariants as _};
 use gpui_component::input::Input;
-use gpui_component::{Icon, IconName, Sizable as _, h_flex, v_flex};
+use gpui_component::{IconName, Sizable as _, h_flex, v_flex};
 use sage_browser::BrowsingHistory;
 
 use crate::loading::{
     DelayedLoadTracker, DelayedPhase, SpinnerSize, render_skeleton, render_spinner_unfocused,
 };
 use crate::theme::SagePalette;
-use crate::ui::words;
+use crate::ui::{tinted_icon, words};
 
 use super::BrowserPane;
 use super::favicons::{hydrate_favicons_from_history, render_site_favicon};
@@ -158,11 +158,7 @@ pub(super) fn render_ntp(
                 .bg(p.composer)
                 .border_1()
                 .border_color(p.hairline_strong)
-                .child(
-                    Icon::new(IconName::Search)
-                        .size(px(14.0))
-                        .text_color(p.text_muted),
-                )
+                .child(tinted_icon(IconName::Search, 14.0, p.text_muted))
                 .child(
                     div().flex_1().min_w_0().child(
                         Input::new(&pane.ntp_input)

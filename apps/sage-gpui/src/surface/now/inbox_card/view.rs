@@ -6,7 +6,7 @@ use gpui::{
     Styled as _, Toggled, Window, canvas, div, point, prelude::FluentBuilder as _, px,
 };
 use gpui_component::input::Input;
-use gpui_component::{Icon, IconName, Sizable as _, StyledExt as _, h_flex, v_flex};
+use gpui_component::{IconName, Sizable as _, StyledExt as _, h_flex, v_flex};
 use sage_acp_store::ItemContent;
 
 use super::choice_row::{choice_row, key_badge, reply_pill, tick};
@@ -17,7 +17,7 @@ use crate::surface::now::model::InboxItem;
 use crate::surface::now::thread_rows::open_in_agent;
 use crate::theme::{SagePalette, harness_mark};
 use crate::ui::Labeled as _;
-use crate::ui::words;
+use crate::ui::{tinted_icon, words};
 
 const TEXT_ARRIVES: Duration = Duration::from_millis(300);
 const END_MARGIN: Pixels = px(76.0);
@@ -276,11 +276,7 @@ impl InboxCard {
                     .cursor_pointer()
                     .hover(move |s| s.bg(hover))
                     .on_click(cx.listener(|this, _, window, cx| this.send_reply(window, cx)))
-                    .child(
-                        Icon::new(IconName::ArrowUp)
-                            .size(px(13.0))
-                            .text_color(palette.text_secondary),
-                    ),
+                    .child(tinted_icon(IconName::ArrowUp, 13.0, palette.text_secondary)),
             )
     }
 }

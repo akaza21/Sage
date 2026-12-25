@@ -120,10 +120,7 @@ pub(super) fn side_bar_row(id: String, is_selected: bool, p: SagePalette) -> Sta
 }
 
 pub(super) fn row_icon(icon: impl Into<Icon>, p: SagePalette) -> Icon {
-    icon.into()
-        .size(px(14.0))
-        .flex_shrink_0()
-        .text_color(p.text_secondary)
+    crate::ui::tinted_icon(icon, 14.0, p.text_secondary).flex_shrink_0()
 }
 
 pub(super) fn count_pill(count: impl Into<SharedString>, p: SagePalette) -> Div {

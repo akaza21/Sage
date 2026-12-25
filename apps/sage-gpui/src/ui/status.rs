@@ -9,6 +9,7 @@ use gpui_component::{Icon, StyledExt as _, h_flex};
 use gpui_kit_assets::IconName as AssetIcon;
 use sage_ui_model::{ChatRailStatusViewModel, RailSessionStatus, SubagentUiState};
 
+use super::tinted_icon;
 use crate::theme::SagePalette;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -70,10 +71,7 @@ impl Status {
 
     pub fn icon(self, palette: &SagePalette) -> Icon {
         let (_, icon, color) = self.look(palette);
-        Icon::new(icon)
-            .size(px(14.0))
-            .flex_shrink_0()
-            .text_color(color)
+        tinted_icon(icon, 14.0, color).flex_shrink_0()
     }
 }
 

@@ -14,14 +14,14 @@ use gpui::{
     AnyElement, App, Entity, FontWeight, IntoElement, ParentElement, RenderOnce, SharedString,
     Styled, Window, prelude::*, px,
 };
-use gpui_component::{Icon, IconName, h_flex, v_flex};
+use gpui_component::{IconName, h_flex, v_flex};
 use sage_core::widget_spec::WidgetSpecError;
 
 use self::state::WidgetLocalState;
 pub use self::state::{sort_table_row_indices, stage_widget_action_prompt};
 use crate::state::WorkbenchState;
 use crate::theme::SagePalette;
-use crate::ui::words;
+use crate::ui::{tinted_icon, words};
 
 /// Entry point wired from `artifact_body.rs` for `ArtifactKind::Widget`.
 pub fn render_widget_artifact(
@@ -118,11 +118,7 @@ fn render_error_card(artifact_id: &str, err: &WidgetSpecError, p: &SagePalette) 
             h_flex()
                 .items_center()
                 .gap(px(6.0))
-                .child(
-                    Icon::new(IconName::TriangleAlert)
-                        .size(px(14.0))
-                        .text_color(p.danger),
-                )
+                .child(tinted_icon(IconName::TriangleAlert, 14.0, p.danger))
                 .child(
                     words(13.0, p.danger, "Invalid widget specification")
                         .font_weight(FontWeight::SEMIBOLD),

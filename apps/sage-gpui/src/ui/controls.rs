@@ -88,11 +88,8 @@ pub fn check_mark(on: bool, palette: SagePalette) -> Div {
         .border_1()
         .border_color(tone)
         .when(on, |mark| {
-            mark.bg(palette.accent).child(
-                Icon::new(IconName::Check)
-                    .size(px(12.0))
-                    .text_color(palette.text_inverse),
-            )
+            mark.bg(palette.accent)
+                .child(tinted_icon(IconName::Check, 12.0, palette.text_inverse))
         })
 }
 
@@ -205,11 +202,15 @@ pub fn action_button(
                 .hover(move |s| s.bg(palette.fill_soft))
                 .on_click(on_click)
         })
-        .child(Icon::new(icon).size(px(13.0)).text_color(if disabled {
-            palette.text_disabled
-        } else {
-            palette.text_secondary
-        }))
+        .child(tinted_icon(
+            icon,
+            13.0,
+            if disabled {
+                palette.text_disabled
+            } else {
+                palette.text_secondary
+            },
+        ))
         .child(label)
         .read_as_disabled(disabled)
 }
@@ -381,6 +382,10 @@ pub fn outlined_button(
         .font_medium()
         .text_color(palette.text_primary)
         .child(label)
+}
+
+pub fn tinted_icon(icon: impl Into<Icon>, size: f32, color: impl Into<Hsla>) -> Icon {
+    icon.into().size(px(size)).text_color(color.into())
 }
 
 /// The arrow of something that folds: down while open, right while closed.

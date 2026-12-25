@@ -8,11 +8,11 @@ use gpui::{
     ParentElement as _, StatefulInteractiveElement as _, Styled, div, prelude::FluentBuilder as _,
     px, relative,
 };
-use gpui_component::{Icon, IconName, Sizable as _, h_flex, input::Input};
+use gpui_component::{IconName, Sizable as _, h_flex, input::Input};
 use serde_json::{Value, json};
 
 use crate::theme::SagePalette;
-use crate::ui::words;
+use crate::ui::{tinted_icon, words};
 
 use super::BrowserPane;
 use super::chromium::{CdpError, ChromiumSession, FrameSnapshot};
@@ -363,11 +363,7 @@ pub(super) fn render_find_bar(
             }
             cx.stop_propagation();
         }))
-        .child(
-            Icon::new(IconName::Search)
-                .size(px(13.0))
-                .text_color(p.text_muted),
-        )
+        .child(tinted_icon(IconName::Search, 13.0, p.text_muted))
         .child(
             div().flex_1().min_w_0().child(
                 Input::new(&pane.find_input)

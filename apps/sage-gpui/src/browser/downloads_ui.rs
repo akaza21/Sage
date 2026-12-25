@@ -5,7 +5,7 @@ use gpui::{
     ParentElement, SharedString, StatefulInteractiveElement, Styled, div,
     prelude::FluentBuilder as _, px, relative, svg,
 };
-use gpui_component::{Icon, IconName, h_flex, v_flex};
+use gpui_component::{IconName, h_flex, v_flex};
 use gpui_kit_assets::IconName as AssetIcon;
 
 use crate::popover::popover_surface;
@@ -21,7 +21,7 @@ use super::downloads_actions::{
     cancel_download, clear_finished_downloads, discard_dangerous_download, keep_dangerous_download,
     open_download, remove_download, retry_download, show_download_in_folder,
 };
-use crate::ui::{toast, words};
+use crate::ui::{tinted_icon, toast, words};
 
 impl BrowserPane {
     /// Reliably opens the Downloads popover from `⋯ -> Downloads` (`M2`/`KK19`), clearing any
@@ -303,17 +303,15 @@ fn render_download_row(
                 .w_full()
                 .items_center()
                 .gap(px(6.0))
-                .child(
-                    Icon::new(
-                        if row.state == DownloadRowState::AwaitingDangerousDecision {
-                            IconName::TriangleAlert
-                        } else {
-                            IconName::File
-                        },
-                    )
-                    .size(px(13.0))
-                    .text_color(sub_color),
-                )
+                .child(tinted_icon(
+                    if row.state == DownloadRowState::AwaitingDangerousDecision {
+                        IconName::TriangleAlert
+                    } else {
+                        IconName::File
+                    },
+                    13.0,
+                    sub_color,
+                ))
                 .child(
                     words(12.0, p.text_primary, row.file_name)
                         .flex_1()

@@ -7,13 +7,13 @@ use gpui::{
     relative,
 };
 use gpui_component::button::{Button, ButtonVariants as _};
-use gpui_component::{Icon, IconName, Sizable as _, h_flex, v_flex};
+use gpui_component::{IconName, Sizable as _, h_flex, v_flex};
 use sage_core::widget_spec::{ActionVariant, ChecklistItem, TextStyle, WidgetTone};
 
 use super::state::{WidgetLocalState, stage_widget_action_prompt, tone_color, tone_surface};
 use crate::state::WorkbenchState;
 use crate::theme::{MONO_FONT_FAMILY, SagePalette};
-use crate::ui::words;
+use crate::ui::{tinted_icon, words};
 
 pub(super) fn render_kpi(
     label: &str,
@@ -225,11 +225,7 @@ pub(super) fn render_checklist(
             .border_color(if checked { p.accent } else { p.hairline_strong })
             .bg(if checked { p.accent } else { p.card })
             .when(checked, |d| {
-                d.child(
-                    Icon::new(IconName::Check)
-                        .size(px(10.0))
-                        .text_color(p.text_inverse),
-                )
+                d.child(tinted_icon(IconName::Check, 10.0, p.text_inverse))
             });
 
         list = list.child(

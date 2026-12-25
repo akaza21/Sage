@@ -5,7 +5,7 @@ use gpui::{
     prelude::*, px,
 };
 use gpui_component::input::Input;
-use gpui_component::{Icon, IconName, Sizable as _, StyledExt as _, h_flex, v_flex};
+use gpui_component::{IconName, Sizable as _, StyledExt as _, h_flex, v_flex};
 use sage_workbench_store::EditorValue;
 
 use super::editor_choices::{EditorOption, OptionControl};
@@ -13,7 +13,8 @@ use super::editor_options::{EditorOptions, Layer, OpenMenu, option_box};
 use crate::popover::{BoundsCell, anchor_from_button_bounds, bounds_tracker};
 use crate::theme::SagePalette;
 use crate::ui::{
-    ContextMenuItem, KeyboardStop as _, check_mark, copy_and_toast, ghost_icon_button, words,
+    ContextMenuItem, KeyboardStop as _, check_mark, copy_and_toast, ghost_icon_button, tinted_icon,
+    words,
 };
 
 const CONTROL_WIDTH_PX: f32 = 200.0;
@@ -229,11 +230,7 @@ impl EditorOptions {
                             );
                         }))
                         .child(label)
-                        .child(
-                            Icon::new(IconName::ChevronDown)
-                                .size(px(13.0))
-                                .text_color(palette.text_muted),
-                        ),
+                        .child(tinted_icon(IconName::ChevronDown, 13.0, palette.text_muted)),
                 )
             }
         }
