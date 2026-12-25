@@ -12,7 +12,7 @@ mod table;
 
 use gpui::{
     AnyElement, App, Entity, FontWeight, IntoElement, ParentElement, RenderOnce, SharedString,
-    Styled, Window, div, prelude::*, px,
+    Styled, Window, prelude::*, px,
 };
 use gpui_component::{Icon, IconName, h_flex, v_flex};
 use sage_core::widget_spec::WidgetSpecError;
@@ -21,6 +21,7 @@ use self::state::WidgetLocalState;
 pub use self::state::{sort_table_row_indices, stage_widget_action_prompt};
 use crate::state::WorkbenchState;
 use crate::theme::SagePalette;
+use crate::ui::words;
 
 /// Entry point wired from `artifact_body.rs` for `ArtifactKind::Widget`.
 pub fn render_widget_artifact(
@@ -70,20 +71,11 @@ impl RenderOnce for WidgetArtifactView {
                 .border_color(p.hairline)
                 .when_some(spec.title.as_deref(), |d, t| {
                     d.child(
-                        div()
-                            .text_size(px(15.0))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(p.text_primary)
-                            .child(t.to_owned()),
+                        words(15.0, p.text_primary, t.to_owned()).font_weight(FontWeight::SEMIBOLD),
                     )
                 })
                 .when_some(spec.subtitle.as_deref(), |d, s| {
-                    d.child(
-                        div()
-                            .text_size(px(12.0))
-                            .text_color(p.text_muted)
-                            .child(s.to_owned()),
-                    )
+                    d.child(words(12.0, p.text_muted, s.to_owned()))
                 })
         });
 
@@ -132,24 +124,15 @@ fn render_error_card(artifact_id: &str, err: &WidgetSpecError, p: &SagePalette) 
                         .text_color(p.danger),
                 )
                 .child(
-                    div()
-                        .text_size(px(13.0))
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(p.danger)
-                        .child("Invalid widget specification"),
+                    words(13.0, p.danger, "Invalid widget specification")
+                        .font_weight(FontWeight::SEMIBOLD),
                 ),
         )
-        .child(
-            div()
-                .text_size(px(12.0))
-                .text_color(p.text_primary)
-                .child(err.to_string()),
-        )
-        .child(
-            div()
-                .text_size(px(11.0))
-                .text_color(p.text_muted)
-                .child("Switch to Code view to inspect or fix the widget JSON."),
-        )
+        .child(words(12.0, p.text_primary, err.to_string()))
+        .child(words(
+            11.0,
+            p.text_muted,
+            "Switch to Code view to inspect or fix the widget JSON.",
+        ))
         .into_any_element()
 }

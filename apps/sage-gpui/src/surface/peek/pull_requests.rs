@@ -10,6 +10,7 @@ use super::content::{clickable_row, muted};
 use super::shown::Shown;
 use crate::shell::overview_git_model::{pr_state_color, pr_state_icon, pr_state_label};
 use crate::theme::SagePalette;
+use crate::ui::words;
 
 const MAX_PULL_REQUESTS: usize = 6;
 const PULL_REQUEST_TEXT_HEIGHT: f32 = 60.0;
@@ -74,12 +75,11 @@ fn render_pull_request(
                 .flex_1()
                 .min_w_0()
                 .gap(px(2.0))
-                .child(
-                    div()
-                        .text_size(px(13.0))
-                        .text_color(palette.text_primary)
-                        .child(format!("#{number} {title}")),
-                )
+                .child(words(
+                    13.0,
+                    palette.text_primary,
+                    format!("#{number} {title}"),
+                ))
                 .child(div().truncate().child(details.join(" · ")))
                 .children(linked.body_preview.clone().map(|description| {
                     let selector = format!("peek-pull-request-text-{number}");

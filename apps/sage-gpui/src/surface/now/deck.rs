@@ -13,6 +13,7 @@ use super::inbox_card::InboxCard;
 use super::model::{InboxItem, InboxOrder, NowModel};
 use crate::state::SurfacePage;
 use crate::theme::SagePalette;
+use crate::ui::words;
 
 const CARD_LEAVES: Duration = Duration::from_millis(150);
 const EDGES_STEP: Duration = Duration::from_millis(280);
@@ -25,7 +26,7 @@ fn ease_out(t: f32) -> f32 {
 
 fn text_button(id: &'static str, label: &'static str, palette: &SagePalette) -> Stateful<Div> {
     let hover = palette.text_primary;
-    div()
+    words(12.0, palette.text_secondary, label)
         .id(id)
         .debug_selector(move || id.to_owned())
         .role(Role::Button)
@@ -33,12 +34,9 @@ fn text_button(id: &'static str, label: &'static str, palette: &SagePalette) -> 
         .tab_index(0)
         .px(px(10.0))
         .cursor_pointer()
-        .text_size(px(12.0))
         .font_medium()
-        .text_color(palette.text_secondary)
         .hover(move |s| s.text_color(hover))
         .focus_visible(move |s| s.text_color(hover))
-        .child(label)
 }
 
 impl NowPage {

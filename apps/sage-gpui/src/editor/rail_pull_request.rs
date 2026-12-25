@@ -9,7 +9,7 @@ use sage_workbench_store::{PullRequestChecks, PullRequestRecord, PullRequestRevi
 use crate::shell::overview_git_model::{forge_hint, pr_state_color, pr_state_icon, pr_state_label};
 use crate::state::WorkbenchState;
 use crate::theme::SagePalette;
-use crate::ui::ghost_icon_button;
+use crate::ui::{ghost_icon_button, words};
 
 use super::rail_git_agent_marks::agent_look;
 use super::rail_pull_request_files::{PullRequestFiles, pull_request_of_branch};
@@ -124,13 +124,10 @@ fn render_details(record: &PullRequestRecord, state: &WorkbenchState, palette: S
                 .child(div().min_w_0().child(format!("#{} {title}", record.number))),
         )
         .child(
-            div()
+            words(12.0, muted, branches)
                 .mt(px(4.0))
                 .mb(px(10.0))
-                .ml(px(22.0))
-                .text_size(px(12.0))
-                .text_color(muted)
-                .child(branches),
+                .ml(px(22.0)),
         )
         .child(detail(checks_icon, checks_color, "Checks", checks, palette))
         .child(detail(

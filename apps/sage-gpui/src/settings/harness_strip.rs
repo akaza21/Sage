@@ -2,7 +2,7 @@
 //! explicit setup-issue banner, sign-in command strip, and install command strip.
 
 use gpui::{
-    AnyElement, Context, Div, Hsla, IntoElement, ParentElement, SharedString, Styled, div,
+    AnyElement, Context, Div, Hsla, IntoElement, ParentElement, SharedString, Styled,
     prelude::FluentBuilder, px,
 };
 use gpui_component::{Icon, IconName, Sizable as _, h_flex, v_flex};
@@ -12,6 +12,7 @@ use super::SettingsView;
 use super::rows::{copy_button, error_text};
 use super::ui::{action_button, status_badge};
 use crate::theme::SagePalette;
+use crate::ui::words;
 
 pub(super) struct InlineStripProps {
     pub display_path: Option<String>,
@@ -126,12 +127,9 @@ fn well(palette: SagePalette) -> Div {
 }
 
 fn well_text(text: String, color: Hsla, mono: &SharedString) -> Div {
-    div()
+    words(11.5, color, text)
         .flex_1()
         .min_w_0()
-        .text_size(px(11.5))
         .font_family(mono.clone())
-        .text_color(color)
         .truncate()
-        .child(text)
 }

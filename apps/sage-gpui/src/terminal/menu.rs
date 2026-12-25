@@ -15,7 +15,7 @@ use super::TerminalDock;
 use super::authority::HOME_TERMINAL_PROJECT_ID;
 use super::header::HEADER_HEIGHT;
 use super::header_menu::{HeaderMenu, dock_item};
-use crate::ui::{ContextMenu, ghost_icon_button};
+use crate::ui::{ContextMenu, ghost_icon_button, words};
 
 pub(super) fn render_other_projects_popover(
     dock: &TerminalDock,
@@ -71,13 +71,14 @@ pub(super) fn render_other_projects_popover(
                 .items_center()
                 .hover(|s| s.bg(palette.row_hover))
                 .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .truncate()
-                        .text_size(px(11.5))
-                        .text_color(palette.text_primary)
-                        .child(format!("{proj_name} · {shell_label}{status}")),
+                    words(
+                        11.5,
+                        palette.text_primary,
+                        format!("{proj_name} · {shell_label}{status}"),
+                    )
+                    .flex_1()
+                    .min_w_0()
+                    .truncate(),
                 )
                 .child(
                     ghost_icon_button(
@@ -103,12 +104,11 @@ pub(super) fn render_other_projects_popover(
                 .px(px(6.0))
                 .items_center()
                 .justify_between()
-                .child(
-                    div()
-                        .text_size(px(11.0))
-                        .text_color(palette.text_muted)
-                        .child("Terminals in other projects"),
-                )
+                .child(words(
+                    11.0,
+                    palette.text_muted,
+                    "Terminals in other projects",
+                ))
                 .child(
                     Button::new("term-other-close-all")
                         .ghost()
@@ -228,10 +228,7 @@ pub(super) fn render_paste_guard_bar(
                                 .text_color(palette.warning),
                         )
                         .child(
-                            div()
-                                .text_size(px(12.0))
-                                .text_color(palette.text_primary)
-                                .child(format!(
+                            words(12.0, palette.text_primary, format!(
                                     "Paste {total_lines} lines into terminal? Each line may run immediately."
                                 )),
                         ),
@@ -263,19 +260,11 @@ pub(super) fn render_paste_guard_bar(
                 ),
         )
         .child(
-            div()
-                .px(px(8.0))
-                .py(px(5.0))
-                .rounded(px(5.0))
-                .bg(palette.subcard)
-                .font_family(crate::theme::MONO_FONT_FAMILY)
-                .text_size(px(11.0))
-                .text_color(palette.text_secondary)
-                .child(if extra > 0 {
+            words(11.0, palette.text_secondary, if extra > 0 {
                     format!("{preview}\n… +{extra} more lines")
                 } else {
                     preview
-                }),
+                }).px(px(8.0)).py(px(5.0)).rounded(px(5.0)).bg(palette.subcard).font_family(crate::theme::MONO_FONT_FAMILY),
         )
         .into_any_element()
 }

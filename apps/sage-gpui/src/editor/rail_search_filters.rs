@@ -8,7 +8,7 @@ use sage_workspace::search::{WorkspaceSearchOptions, search_globs};
 
 use crate::runtime::MAX_SEARCH_MATCHES;
 use crate::theme::SagePalette;
-use crate::ui::{Labeled as _, check_mark};
+use crate::ui::{Labeled as _, check_mark, words};
 
 use super::code_tab_find_view::field;
 use super::rail::EditorRail;
@@ -63,12 +63,7 @@ impl SearchFilters {
         window: &Window,
         cx: &mut Context<EditorRail>,
     ) -> Div {
-        let caption = |text: &'static str| {
-            div()
-                .text_size(px(11.0))
-                .text_color(palette.text_muted)
-                .child(text)
-        };
+        let caption = |text: &'static str| words(11.0, palette.text_muted, text);
         let on = self.use_exclude_settings;
         let field = |input| h_flex().child(field(input, false, palette, window, cx));
         v_flex()

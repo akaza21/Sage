@@ -15,9 +15,9 @@ use url::Url;
 use crate::editor::image_tab::format_byte_size;
 use crate::state::WorkbenchState;
 use crate::theme::{MONO_FONT_FAMILY, SagePalette};
-use crate::ui::copy_and_toast;
 use crate::ui::ghost_icon_button;
 use crate::ui::toast;
+use crate::ui::{copy_and_toast, words};
 
 /// Formats duration in seconds as `MM:SS` or `HH:MM:SS`.
 pub fn format_media_duration(secs: f32) -> String {
@@ -128,12 +128,11 @@ pub fn render_video_viewer(
                         .text_color(p.accent_text),
                 ),
         )
-        .child(
-            div()
-                .text_size(px(11.0))
-                .text_color(p.text_muted)
-                .child("Zero idle video decoding · Open externally to play"),
-        );
+        .child(words(
+            11.0,
+            p.text_muted,
+            "Zero idle video decoding · Open externally to play",
+        ));
     render_media_card(
         &id_str,
         "Video",
@@ -200,33 +199,24 @@ fn render_media_card(
                         .items_center()
                         .min_w_0()
                         .child(
-                            div()
+                            words(10.5, p.accent_text, format.trim().to_ascii_uppercase())
                                 .px(px(6.0))
                                 .py(px(1.0))
                                 .rounded(px(4.0))
                                 .bg(p.row_selected)
-                                .text_size(px(10.5))
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .text_color(p.accent_text)
-                                .child(format.trim().to_ascii_uppercase()),
+                                .font_weight(FontWeight::SEMIBOLD),
                         )
                         .child(
-                            div()
-                                .text_size(px(12.5))
+                            words(12.5, p.text_primary, title.to_owned())
                                 .font_weight(FontWeight::SEMIBOLD)
-                                .text_color(p.text_primary)
-                                .truncate()
-                                .child(title.to_owned()),
+                                .truncate(),
                         ),
                 )
                 .when(!meta.is_empty(), |r| {
                     r.child(
-                        div()
+                        words(11.0, p.text_muted, meta)
                             .font_family(MONO_FONT_FAMILY)
-                            .text_size(px(11.0))
-                            .text_color(p.text_muted)
-                            .flex_shrink_0()
-                            .child(meta),
+                            .flex_shrink_0(),
                     )
                 }),
         )
@@ -236,12 +226,11 @@ fn render_media_card(
                 .items_center()
                 .justify_between()
                 .gap(px(8.0))
-                .child(
-                    div()
-                        .text_size(px(11.0))
-                        .text_color(p.text_dim)
-                        .child(format!("{kind} artifact · Zero idle RAM")),
-                )
+                .child(words(
+                    11.0,
+                    p.text_dim,
+                    format!("{kind} artifact · Zero idle RAM"),
+                ))
                 .child(
                     h_flex()
                         .gap(px(4.0))

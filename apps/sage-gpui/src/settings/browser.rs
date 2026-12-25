@@ -1,7 +1,7 @@
 //! Browser & Preview section for `SettingsView`: persisted browser preferences
 //! and pinned web apps list with inline Edit controls in Linear card grammar.
 
-use gpui::{Context, Div, ParentElement, SharedString, Styled, div, prelude::FluentBuilder, px};
+use gpui::{Context, Div, ParentElement, SharedString, Styled, prelude::FluentBuilder, px};
 use gpui_component::{ActiveTheme as _, IconName, StyledExt as _, h_flex, v_flex};
 use sage_workbench_store::{
     BrowserPreferences, PinnedAppAccess, PinnedAppRecord, PinnedAppScope, SearchEngine,
@@ -21,6 +21,7 @@ use super::ui::{
     status_badge,
 };
 use crate::theme::SagePalette;
+use crate::ui::words;
 
 pub(super) fn render_browser(
     view: &SettingsView,
@@ -162,7 +163,7 @@ fn render_pinned_app_row(
         PinnedAppAccess::ReadOnly => "Read-only",
         PinnedAppAccess::Interactive => "Interactive",
     };
-    let icon = div()
+    let icon = words(11.5, palette.text_primary, monogram)
         .size(px(26.0))
         .rounded_full()
         .bg(palette.row_selected)
@@ -172,10 +173,7 @@ fn render_pinned_app_row(
         .items_center()
         .justify_center()
         .flex_shrink_0()
-        .text_size(px(11.5))
-        .font_semibold()
-        .text_color(palette.text_primary)
-        .child(monogram);
+        .font_semibold();
     let url = muted_text(px(11.5), app.url.clone(), palette).font_family(mono.clone());
     let edit = action_button(
         format!("edit-pinned-app-{idx}"),

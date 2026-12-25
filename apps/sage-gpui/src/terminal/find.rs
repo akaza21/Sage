@@ -15,7 +15,7 @@ use crate::theme::SagePalette;
 
 use super::TerminalDock;
 use super::events::TerminalEventListener;
-use crate::ui::ghost_icon_button;
+use crate::ui::{ghost_icon_button, words};
 
 const MAX_FIND_MATCHES: usize = 512;
 
@@ -247,12 +247,9 @@ pub(super) fn render_find_bar(
             ),
         )
         .child(
-            div()
+            words(11.0, palette.text_muted, label)
                 .min_w(px(36.0))
-                .text_right()
-                .text_size(px(11.0))
-                .text_color(palette.text_muted)
-                .child(label),
+                .text_right(),
         )
         .child(
             ghost_icon_button("term-find-prev", IconName::ChevronUp, "Previous match")

@@ -13,6 +13,7 @@ use super::rows::muted_text;
 use super::ui::{action_button, divider};
 use crate::state::WorkbenchState;
 use crate::theme::SagePalette;
+use crate::ui::words;
 
 pub(super) struct McpServers {
     state: Entity<WorkbenchState>,
@@ -112,7 +113,7 @@ impl McpServers {
                             .child(detail),
                     ),
             )
-            .child(div().text_size(px(12.0)).text_color(color).child(status))
+            .child(words(12.0, color, status))
             .when_some(action, |row, (label, icon, control)| {
                 row.child(action_button(
                     format!("mcp-{}", server.name),

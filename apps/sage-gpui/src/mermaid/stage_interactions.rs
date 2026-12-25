@@ -21,6 +21,7 @@ pub use super::stage_callout::{
 use super::text_overlay::map_svg_point_to_box;
 use crate::popover::BoundsCell;
 use crate::theme::{SagePalette, UI_FONT_FAMILY};
+use crate::ui::words;
 
 const LOD_PILL_H: f32 = 18.0;
 const LOD_PAD_X: f32 = 6.0;
@@ -263,29 +264,20 @@ pub fn render_hover_callout_card(
         .shadow_md()
         .when_some(eb, |c, parent| {
             c.child(
-                div()
-                    .text_size(px(10.5))
+                words(10.5, p.text_muted, parent.to_owned())
                     .font_weight(FontWeight::MEDIUM)
-                    .text_color(p.text_muted)
-                    .truncate()
-                    .child(parent.to_owned()),
+                    .truncate(),
             )
         })
         .children(lines.into_iter().map(|line| {
-            div()
-                .text_size(px(12.5))
+            words(12.5, p.text_primary, line)
                 .line_height(px(16.5))
-                .text_color(p.text_primary)
                 .truncate()
-                .child(line)
         }))
         .when(fit_mode, |c| {
             c.child(
-                div()
-                    .debug_selector(|| "diag-hover-callout-hint".to_owned())
-                    .text_size(px(10.0))
-                    .text_color(p.text_muted)
-                    .child("Click to focus 100%"),
+                words(10.0, p.text_muted, "Click to focus 100%")
+                    .debug_selector(|| "diag-hover-callout-hint".to_owned()),
             )
         })
         .into_any_element()

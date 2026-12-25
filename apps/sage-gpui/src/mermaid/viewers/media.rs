@@ -21,8 +21,8 @@ use crate::agent::chat_pane::decode_data_url_image;
 use crate::editor::image_tab::{image_facts, render_checkerboard_backdrop};
 use crate::state::{LightboxImageItem, WorkbenchState};
 use crate::theme::SagePalette;
-use crate::ui::copy_and_toast;
 use crate::ui::ghost_icon_button;
+use crate::ui::{copy_and_toast, words};
 
 #[derive(Default)]
 struct ImageGridState {
@@ -112,23 +112,15 @@ impl RenderOnce for ImageViewerView {
                     .items_center()
                     .min_w_0()
                     .child(
-                        div()
+                        words(10.5, p.accent_text, self.mime)
                             .px(px(6.0))
                             .py(px(1.0))
                             .rounded(px(4.0))
                             .bg(p.row_selected)
-                            .text_size(px(10.5))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(p.accent_text)
-                            .child(self.mime),
+                            .font_weight(FontWeight::SEMIBOLD),
                     )
                     .when(!meta.is_empty(), |r| {
-                        r.child(
-                            div()
-                                .text_size(px(11.0))
-                                .text_color(p.text_muted)
-                                .child(meta),
-                        )
+                        r.child(words(11.0, p.text_muted, meta))
                     }),
             )
             .child(

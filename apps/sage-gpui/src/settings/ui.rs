@@ -56,7 +56,7 @@ pub(super) fn page_header_with_actions(
 /// Clean Title Case subsection heading (`15px` SemiBold) + optional `12px` muted subtitle,
 /// placed OUTSIDE and ABOVE each grouped Linear card.
 pub(super) fn subsection_header(
-    title: impl Into<SharedString>,
+    title: impl IntoElement,
     subtitle: Option<SharedString>,
     palette: SagePalette,
 ) -> Div {
@@ -71,7 +71,7 @@ pub(super) fn subsection_header(
 
 /// Subsection heading outside a card with right-aligned count badge or action control.
 pub(super) fn subsection_header_with_right(
-    title: impl Into<SharedString>,
+    title: impl IntoElement,
     subtitle: Option<SharedString>,
     right: impl IntoElement,
     palette: SagePalette,
@@ -96,7 +96,7 @@ pub(super) fn subsection_header_with_right(
 
 /// Pairs an external Title Case subsection heading with its unified Linear card.
 pub(super) fn card_section(
-    title: impl Into<SharedString>,
+    title: impl IntoElement,
     subtitle: Option<&'static str>,
     card: impl IntoElement,
     palette: SagePalette,
@@ -262,7 +262,7 @@ pub(super) fn chevron_button(
 
 pub(super) fn meta_kv(
     label: &'static str,
-    value: impl Into<SharedString>,
+    value: impl IntoElement,
     palette: SagePalette,
     mono: &SharedString,
 ) -> Div {

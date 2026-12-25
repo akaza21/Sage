@@ -12,6 +12,7 @@ use sage_workbench_store::{CommittedChange, PullRequestRecord, PullRequestState}
 use crate::state::{Comparison, WorkbenchState, committed_tab_id};
 use crate::theme::SagePalette;
 use crate::ui::Labeled as _;
+use crate::ui::words;
 
 use super::git_rules::usual_remote;
 use super::rail_git_graph_rows::{changed_file_row, note_row, ref_name};
@@ -140,7 +141,7 @@ impl PullRequestFiles {
         let (project_id, resource) = (compared.project_id.clone(), file.resource.clone());
         let lines = |count: Option<u64>, sign, color| {
             let text = count.map(|count| format!("{sign}{count}"));
-            let text = text.map(|text| div().text_size(px(12.0)).text_color(color).child(text));
+            let text = text.map(|text| words(12.0, color, text));
             text.map(gpui::Styled::flex_shrink_0)
         };
         let id = format!("pull-request-file-{path}");

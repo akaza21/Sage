@@ -8,7 +8,7 @@ use sage_domain::chat::WorkbenchWindowMode;
 use crate::popover::{popover_surface, render_anchored_popover};
 use crate::state::{MessageAction, ToastMessage, WorkbenchState};
 use crate::theme::SagePalette;
-use crate::ui::{ghost_icon_button, picks};
+use crate::ui::{ghost_icon_button, picks, words};
 
 pub(crate) const MESSAGE_LIST_ID: &str = "message-list";
 
@@ -172,11 +172,12 @@ pub(super) fn render_message_list(
                 .pr(px(6.0))
                 .gap(px(4.0))
                 .child(
-                    div()
-                        .flex_1()
-                        .text_size(px(13.0))
-                        .text_color(palette.text_secondary)
-                        .child(if is_empty { "No messages" } else { "Messages" }),
+                    words(
+                        13.0,
+                        palette.text_secondary,
+                        if is_empty { "No messages" } else { "Messages" },
+                    )
+                    .flex_1(),
                 )
                 .when(!is_empty, |header| {
                     header.child(

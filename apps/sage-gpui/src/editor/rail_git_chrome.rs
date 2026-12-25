@@ -15,7 +15,7 @@ use super::rail_git::GitRailState;
 use super::rail_git_menus::{render_more_menu, render_recent_commits};
 use super::rail_git_tree::{ScmViewMode, truncated_cap_banner_text};
 use super::rail_rows::pane_header;
-use crate::ui::{first_click, panel_icon_button};
+use crate::ui::{first_click, panel_icon_button, words};
 
 pub(super) fn render_changes_header(
     git: &GitRailState,
@@ -134,12 +134,13 @@ pub(super) fn render_truncated_cap_strip(p: SagePalette) -> AnyElement {
                 .text_color(p.warning),
         )
         .child(
-            div()
-                .flex_1()
-                .min_w_0()
-                .text_size(px(11.0))
-                .text_color(p.text_muted)
-                .child(truncated_cap_banner_text(MAX_GIT_CHANGES)),
+            words(
+                11.0,
+                p.text_muted,
+                truncated_cap_banner_text(MAX_GIT_CHANGES),
+            )
+            .flex_1()
+            .min_w_0(),
         )
         .into_any_element()
 }

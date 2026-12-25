@@ -17,6 +17,7 @@ use crate::surface::now::model::InboxItem;
 use crate::surface::now::thread_rows::open_in_agent;
 use crate::theme::{SagePalette, harness_mark};
 use crate::ui::Labeled as _;
+use crate::ui::words;
 
 const TEXT_ARRIVES: Duration = Duration::from_millis(300);
 const END_MARGIN: Pixels = px(76.0);
@@ -138,16 +139,11 @@ impl InboxCard {
                 v_flex()
                     .gap(px(6.0))
                     .when(several, |column| {
-                        column.child(
-                            div()
-                                .text_size(px(13.0))
-                                .text_color(palette.text_primary)
-                                .child({
-                                    let asked = question.question.as_str().trim();
-                                    let header = question.header.as_str().trim();
-                                    if asked.is_empty() { header } else { asked }.to_owned()
-                                }),
-                        )
+                        column.child(words(13.0, palette.text_primary, {
+                            let asked = question.question.as_str().trim();
+                            let header = question.header.as_str().trim();
+                            if asked.is_empty() { header } else { asked }.to_owned()
+                        }))
                     })
                     .children(options.iter().map(|option| {
                         let label = option.label.as_str().to_owned();
@@ -296,14 +292,11 @@ impl Render for InboxCard {
         let content = v_flex()
             .child(self.render_header(&palette, cx))
             .child(
-                div()
+                words(20.0, palette.text_primary, self.headline())
                     .mt(px(10.0))
                     .whitespace_normal()
-                    .text_size(px(20.0))
                     .line_height(px(28.0))
-                    .font_medium()
-                    .text_color(palette.text_primary)
-                    .child(self.headline()),
+                    .font_medium(),
             )
             .children(
                 self.render_details(&palette, cx)
@@ -325,18 +318,15 @@ impl Render for InboxCard {
             .when(question(&self.item).is_some(), |card| {
                 card.child(
                     h_flex().mt(px(10.0)).justify_end().child(
-                        div()
+                        words(12.0, palette.text_muted, "Dismiss question")
                             .id("now-dismiss")
                             .debug_selector(|| "now-dismiss".to_owned())
                             .role(Role::Button)
                             .aria_label("Dismiss question")
                             .tab_index(0)
                             .cursor_pointer()
-                            .text_size(px(12.0))
-                            .text_color(palette.text_muted)
                             .hover(move |s| s.text_color(hover))
                             .focus_visible(move |s| s.text_color(hover))
-                            .child("Dismiss question")
                             .on_click(cx.listener(|this, _, _, cx| this.dismiss(cx))),
                     ),
                 )

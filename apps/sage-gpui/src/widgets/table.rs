@@ -9,6 +9,7 @@ use gpui_component::{h_flex, v_flex};
 use super::state::{WidgetLocalState, sort_table_row_indices};
 use crate::mermaid::highlight::{HScrollHeight, ScrollbarMode, axis_locked_hscroll_box};
 use crate::theme::SagePalette;
+use crate::ui::words;
 
 pub(super) struct TableProps<'a> {
     pub(super) columns: &'a [String],
@@ -78,16 +79,13 @@ pub(super) fn render_table(
             );
         } else {
             header_row = header_row.child(
-                div()
+                words(11.5, p.text_secondary, text)
                     .flex_1()
                     .min_w(px(min_col))
                     .px(px(8.0))
                     .py(px(6.0))
-                    .text_size(px(11.5))
                     .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(p.text_secondary)
-                    .truncate()
-                    .child(text),
+                    .truncate(),
             );
         }
     }
@@ -104,15 +102,12 @@ pub(super) fn render_table(
             .when(display_idx % 2 == 1, |d| d.bg(p.fill_soft));
         for cell in row {
             r = r.child(
-                div()
+                words(12.0, p.text_body, cell.clone())
                     .flex_1()
                     .min_w(px(min_col))
                     .px(px(8.0))
                     .py(px(5.0))
-                    .text_size(px(12.0))
-                    .text_color(p.text_body)
-                    .truncate()
-                    .child(cell.clone()),
+                    .truncate(),
             );
         }
         body = body.child(r);
@@ -137,19 +132,12 @@ pub(super) fn render_table(
                     .border_b_1()
                     .border_color(p.hairline)
                     .child(
-                        div()
-                            .text_size(px(12.0))
+                        words(12.0, p.text_primary, cap.to_owned())
                             .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(p.text_primary)
-                            .truncate()
-                            .child(cap.to_owned()),
+                            .truncate(),
                     )
                     .child(
-                        div()
-                            .text_size(px(10.5))
-                            .text_color(p.text_muted)
-                            .flex_shrink_0()
-                            .child(format!("{} rows", rows.len())),
+                        words(10.5, p.text_muted, format!("{} rows", rows.len())).flex_shrink_0(),
                     ),
             )
         })

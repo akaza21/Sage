@@ -9,7 +9,7 @@ use super::EditorCommand;
 use crate::popover::popover_surface;
 use crate::shell::clean_search_snippet_markdown;
 use crate::state::{EditorSideAt, WorkbenchState};
-use crate::ui::{ghost_icon_button, text_button};
+use crate::ui::{ghost_icon_button, text_button, words};
 
 pub(super) fn render_original_request(
     state: &Entity<WorkbenchState>,
@@ -64,16 +64,13 @@ pub(super) fn render_original_request(
         .pr(px(10.0))
         .child(heading)
         .child(
-            div()
+            words(13.0, palette.text_body, request)
                 .id("original-request-text")
                 .mt(px(3.0))
                 .pr(px(8.0))
                 .max_h(px(160.0))
                 .overflow_y_scroll()
-                .text_size(px(13.0))
-                .line_height(px(20.0))
-                .text_color(palette.text_body)
-                .child(request),
+                .line_height(px(20.0)),
         )
         .when_some(answer, |card, answer| card.child(answer));
     Some(card.into_any_element())

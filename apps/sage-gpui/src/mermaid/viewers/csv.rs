@@ -18,8 +18,8 @@ pub use super::csv_parse::{
 };
 use crate::state::WorkbenchState;
 use crate::theme::{MONO_FONT_FAMILY, SagePalette};
-use crate::ui::copy_and_toast;
 use crate::ui::ghost_icon_button;
+use crate::ui::{copy_and_toast, words};
 
 struct CsvViewerState {
     sort: Option<CsvSort>,
@@ -102,26 +102,24 @@ impl RenderOnce for CsvViewerView {
                     .items_center()
                     .min_w_0()
                     .child(
-                        div()
+                        words(10.5, p.accent_text, kind_badge)
                             .px(px(6.0))
                             .py(px(1.0))
                             .rounded(px(4.0))
                             .bg(p.row_selected)
-                            .text_size(px(10.5))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(p.accent_text)
-                            .child(kind_badge),
+                            .font_weight(FontWeight::SEMIBOLD),
                     )
                     .child(
-                        div()
-                            .text_size(px(11.0))
-                            .text_color(p.text_muted)
-                            .truncate()
-                            .child(if table.truncated {
+                        words(
+                            11.0,
+                            p.text_muted,
+                            if table.truncated {
                                 format!("{count_text} (capped)")
                             } else {
                                 count_text
-                            }),
+                            },
+                        )
+                        .truncate(),
                     ),
             )
             .child(
@@ -190,14 +188,11 @@ fn render_table_body(
         .border_b_1()
         .border_color(p.hairline)
         .child(
-            div()
+            words(10.5, p.text_dim, "#")
                 .w(px(row_num_w))
                 .px(px(6.0))
                 .flex_shrink_0()
-                .text_right()
-                .text_size(px(10.5))
-                .text_color(p.text_dim)
-                .child("#"),
+                .text_right(),
         );
     for (col_idx, col_name) in table.headers.iter().enumerate() {
         let arrow = match sort {
@@ -276,28 +271,22 @@ fn render_table_body(
                         .border_color(p.hairline)
                         .when(vis_i % 2 == 1, |d| d.bg(p.subcard))
                         .child(
-                            div()
+                            words(10.5, p.text_dim, (row_idx + 1).to_string())
                                 .w(px(row_num_w))
                                 .px(px(6.0))
                                 .flex_shrink_0()
                                 .text_right()
-                                .font_family(MONO_FONT_FAMILY)
-                                .text_size(px(10.5))
-                                .text_color(p.text_dim)
-                                .child((row_idx + 1).to_string()),
+                                .font_family(MONO_FONT_FAMILY),
                         );
                     for cell in &table.rows[row_idx] {
                         r = r.child(
-                            div()
+                            words(11.5, p.text_body, cell.clone())
                                 .w(px(col_w))
                                 .px(px(8.0))
                                 .flex_shrink_0()
                                 .truncate()
                                 .border_l_1()
-                                .border_color(p.hairline)
-                                .text_size(px(11.5))
-                                .text_color(p.text_body)
-                                .child(cell.clone()),
+                                .border_color(p.hairline),
                         );
                     }
                     r.into_any_element()

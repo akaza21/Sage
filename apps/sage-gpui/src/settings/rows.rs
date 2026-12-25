@@ -22,7 +22,7 @@ pub(super) fn page(title: &'static str, subtitle: &'static str, palette: SagePal
 }
 
 pub(super) fn section_with_right(
-    title: impl Into<SharedString>,
+    title: impl IntoElement,
     subtitle: impl Into<SharedString>,
     right: impl IntoElement,
     card: impl IntoElement,
@@ -50,7 +50,7 @@ pub(super) fn rows_card(rows: impl IntoIterator<Item: IntoElement>, palette: Sag
 }
 
 pub(super) fn rows_section(
-    title: impl Into<SharedString>,
+    title: impl IntoElement,
     subtitle: impl Into<Option<&'static str>>,
     rows: impl IntoIterator<Item: IntoElement>,
     palette: SagePalette,
@@ -138,11 +138,7 @@ pub(super) fn choice_row<T: Clone + PartialEq + 'static>(
     )
 }
 
-pub(super) fn title_and_detail(
-    title: impl Into<SharedString>,
-    detail: Div,
-    palette: SagePalette,
-) -> Div {
+pub(super) fn title_and_detail(title: impl IntoElement, detail: Div, palette: SagePalette) -> Div {
     v_flex()
         .flex_1()
         .min_w_0()
@@ -212,15 +208,15 @@ pub(super) fn choice_chips<T: Copy + PartialEq + 'static>(
     h_flex().flex_wrap().gap(px(4.0)).children(chips)
 }
 
-pub(super) fn note_row(text: impl Into<SharedString>, palette: SagePalette) -> Div {
+pub(super) fn note_row(text: impl IntoElement, palette: SagePalette) -> Div {
     card_row().child(muted_text(px(12.5), text, palette))
 }
 
-pub(super) fn error_text(text: impl Into<SharedString>, palette: SagePalette) -> Div {
+pub(super) fn error_text(text: impl IntoElement, palette: SagePalette) -> Div {
     muted_text(px(12.0), text, palette).text_color(palette.danger)
 }
 
-pub(super) fn count_badge(text: impl Into<SharedString>, palette: SagePalette) -> Div {
+pub(super) fn count_badge(text: impl IntoElement, palette: SagePalette) -> Div {
     status_badge(text, palette.row_selected, palette.text_secondary)
 }
 

@@ -18,6 +18,7 @@ use crate::shell::{OpenSettings, with_keys};
 use crate::state::{SettingsSection, SurfacePage};
 use crate::theme::SagePalette;
 use crate::ui::Labeled as _;
+use crate::ui::words;
 
 fn page_items() -> [(SurfacePage, &'static str, Icon, &'static str); 5] {
     [
@@ -88,29 +89,23 @@ fn rail_item(
         .px(px(8.0))
         .accessibility_label(label.clone())
         .child(
-            div()
+            words(13.0, text_color, label)
                 .flex_1()
                 .min_w_0()
                 .pl(px(2.0))
                 .truncate()
-                .text_size(px(13.0))
-                .font_weight(FontWeight::MEDIUM)
-                .text_color(text_color)
-                .child(label),
+                .font_weight(FontWeight::MEDIUM),
         )
 }
 
 fn inbox_count(count: usize, palette: &SagePalette) -> Div {
-    div()
+    words(11.0, palette.warning, count.to_string())
         .debug_selector(|| "surface-rail-now-count".to_owned())
         .flex_shrink_0()
         .px(px(6.0))
         .rounded(px(5.0))
         .bg(palette.row_selected)
-        .text_size(px(11.0))
         .line_height(px(18.0))
-        .text_color(palette.warning)
-        .child(count.to_string())
 }
 
 fn pin_row(id: String, icon: Icon, title: &str, palette: SagePalette) -> Button {
@@ -128,14 +123,11 @@ fn pin_row(id: String, icon: Icon, title: &str, palette: SagePalette) -> Button 
         .labeled(title.clone())
         .child(icon.size(px(14.0)))
         .child(
-            div()
+            words(12.5, palette.text_primary, title)
                 .flex_1()
                 .min_w_0()
                 .pl(px(2.0))
-                .truncate()
-                .text_size(px(12.5))
-                .text_color(palette.text_primary)
-                .child(title),
+                .truncate(),
         )
 }
 
@@ -282,13 +274,10 @@ impl SurfaceView {
                         v_flex()
                             .flex_shrink_0()
                             .child(
-                                div()
+                                words(11.0, palette.text_muted, title)
                                     .pt(px(20.0))
                                     .pb(px(6.0))
-                                    .px(px(8.0))
-                                    .text_size(px(11.0))
-                                    .text_color(palette.text_muted)
-                                    .child(title),
+                                    .px(px(8.0)),
                             )
                             .children(rows)
                     }),

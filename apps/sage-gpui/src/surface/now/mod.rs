@@ -28,6 +28,7 @@ use crate::agent::{ChatSlot, ComposerView};
 use crate::loading::render_load_error_box;
 use crate::state::{SurfacePage, WorkbenchState};
 use crate::theme::{DarkThemePreset, SagePalette};
+use crate::ui::words;
 
 const STACK_BELOW_PX: f32 = 960.0;
 
@@ -314,12 +315,9 @@ impl NowPage {
                     .max_w(px(744.0))
                     .mx_auto()
                     .child(
-                        div()
+                        words(12.5, palette.text_secondary, "New thread")
                             .px(px(24.0))
-                            .text_size(px(12.5))
-                            .font_medium()
-                            .text_color(palette.text_secondary)
-                            .child("New thread"),
+                            .font_medium(),
                     )
                     .child(self.composer.clone()),
             )
@@ -327,13 +325,10 @@ impl NowPage {
 }
 
 fn page_title(title: &'static str, palette: &SagePalette) -> gpui::Div {
-    div()
+    words(30.0, palette.text_primary, title)
         .flex_shrink_0()
-        .text_size(px(30.0))
         .line_height(px(38.0))
         .font_semibold()
-        .text_color(palette.text_primary)
-        .child(title)
 }
 
 impl Render for NowPage {

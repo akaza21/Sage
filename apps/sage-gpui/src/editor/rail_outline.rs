@@ -16,7 +16,7 @@ use super::symbols::{DocumentSymbol, document_symbols};
 use crate::loading::render_list_skeleton;
 use crate::state::WorkbenchState;
 use crate::theme::SagePalette;
-use crate::ui::panel_icon_button;
+use crate::ui::{panel_icon_button, words};
 
 pub(super) struct JumpToLine(pub(super) usize);
 
@@ -178,13 +178,10 @@ impl Outline {
                     .text_color(palette.accent_text),
             )
             .child(
-                div()
+                words(13.0, palette.text_primary, symbol.name.clone())
                     .flex_1()
                     .min_w_0()
-                    .truncate()
-                    .text_size(px(13.0))
-                    .text_color(palette.text_primary)
-                    .child(symbol.name.clone()),
+                    .truncate(),
             )
             .into_any_element()
     }

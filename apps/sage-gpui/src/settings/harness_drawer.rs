@@ -236,7 +236,7 @@ fn save_and_reset(
     [save].into_iter().chain(reset).collect()
 }
 
-pub(super) fn drawer_title(text: impl Into<SharedString>, palette: SagePalette) -> Div {
+pub(super) fn drawer_title(text: impl IntoElement, palette: SagePalette) -> Div {
     muted_text(px(12.5), text, palette)
         .font_medium()
         .text_color(palette.text_primary)

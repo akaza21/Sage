@@ -10,7 +10,7 @@ use super::editor_options::{EditorOptions, Layer, OpenMenu, TabParts, option_box
 use crate::popover::{BoundsCell, anchor_from_button_bounds, bounds_tracker};
 use crate::state::SettingsSection;
 use crate::theme::SagePalette;
-use crate::ui::{ghost_icon_button, text_button};
+use crate::ui::{ghost_icon_button, text_button, words};
 
 impl EditorOptions {
     pub(super) fn render_head(
@@ -83,12 +83,9 @@ impl EditorOptions {
                     )
                     .when(is_searching, |search| {
                         search.child(
-                            div()
+                            words(12.0, palette.text_muted, count)
                                 .flex_shrink_0()
-                                .px(px(4.0))
-                                .text_size(px(12.0))
-                                .text_color(palette.text_muted)
-                                .child(count),
+                                .px(px(4.0)),
                         )
                     })
                     .child(

@@ -97,7 +97,7 @@ use super::TerminalDock;
 use super::header_menu::HeaderMenu;
 use super::output::{render_output_actions, render_panel_tabs};
 use super::registry::TerminalCapacityError;
-use crate::ui::panel_icon_button;
+use crate::ui::{panel_icon_button, words};
 
 pub(super) const HEADER_HEIGHT: f32 = 32.0;
 
@@ -262,12 +262,7 @@ pub(super) fn render_terminal_status_body(
                     .size(px(14.0))
                     .text_color(palette.warning),
             )
-            .child(
-                div()
-                    .text_size(px(12.5))
-                    .text_color(palette.text_primary)
-                    .child(err.clone()),
-            )
+            .child(words(12.5, palette.text_primary, err.clone()))
             .child(
                 Button::new("term-retry-start")
                     .ghost()
@@ -291,12 +286,7 @@ pub(super) fn render_terminal_status_body(
                 palette.text_muted,
                 true,
             ))
-            .child(
-                div()
-                    .text_size(px(12.5))
-                    .text_color(palette.text_muted)
-                    .child("Starting terminal…"),
-            )
+            .child(words(12.5, palette.text_muted, "Starting terminal…"))
             .into_any_element()
     }
 }

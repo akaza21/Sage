@@ -2,13 +2,13 @@
 //! chrome SVGs, and monochrome alpha-mask SVG layers for clockwise-draining split-arc
 //! dual-limit quota rings and composer context rings (each layer tinted via `.text_color`).
 
+use crate::ui::words;
 use std::borrow::Cow;
 use std::sync::{Arc, OnceLock};
 
 use gpui::{
     AnyElement, AssetSource, FontWeight, Hsla, Image, ImageFormat, ImageSource, IntoElement as _,
-    ObjectFit, ParentElement as _, SharedString, Styled as _, StyledImage as _, Svg, div, hsla,
-    img, px, svg,
+    ObjectFit, SharedString, Styled as _, StyledImage as _, Svg, hsla, img, px, svg,
 };
 use sage_domain::harness::HarnessBrand;
 use sage_ui_model::HarnessMark;
@@ -285,7 +285,7 @@ fn render_monogram_tile(letter: char, hue_seed: u32, size_px: f32, is_dark: bool
     let (bg, border, fg) = monogram_tile_colors(hue_seed, is_dark);
     let radius = (size_px * 0.28).max(3.0);
     let font_px = (size_px * 0.62).max(7.5);
-    div()
+    words(font_px, fg, letter.to_string())
         .size(px(size_px))
         .rounded(px(radius))
         .bg(bg)
@@ -295,11 +295,8 @@ fn render_monogram_tile(letter: char, hue_seed: u32, size_px: f32, is_dark: bool
         .items_center()
         .justify_center()
         .flex_shrink_0()
-        .text_size(px(font_px))
         .line_height(px(size_px))
         .font_weight(FontWeight::SEMIBOLD)
-        .text_color(fg)
-        .child(letter.to_string())
         .into_any_element()
 }
 

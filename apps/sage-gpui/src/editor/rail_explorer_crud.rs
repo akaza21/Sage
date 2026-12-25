@@ -1,7 +1,7 @@
 //! Explorer CRUD actions (New File, New Folder, Rename, Move to Trash) via `sage-workspace`.
 
 use gpui::{
-    AnyElement, App, AppContext as _, Context, Entity, Focusable as _, FontWeight, Window, div,
+    AnyElement, App, AppContext as _, Context, Entity, Focusable as _, FontWeight, Window,
     prelude::*, px,
 };
 use gpui_component::button::{Button, ButtonVariants as _};
@@ -17,7 +17,7 @@ use crate::theme::SagePalette;
 
 use super::rail::{EditorRail, project_and_runtime};
 use super::rail_explorer::{ExplorerCrudMode, ExplorerState};
-use crate::ui::{ButtonTone, Dialog, dialog_over_window, toast};
+use crate::ui::{ButtonTone, Dialog, dialog_over_window, toast, words};
 
 impl ExplorerState {
     pub(super) fn sync_crud_input(&mut self, window: &mut Window, cx: &mut Context<EditorRail>) {
@@ -102,12 +102,9 @@ impl ExplorerState {
                 .border_1()
                 .border_color(p.hairline_strong)
                 .child(
-                    div()
-                        .text_size(px(11.0))
+                    words(11.0, p.text_secondary, title)
                         .font_weight(FontWeight::MEDIUM)
-                        .text_color(p.text_secondary)
-                        .truncate()
-                        .child(title),
+                        .truncate(),
                 )
                 .child(Input::new(&self.crud_input).xsmall())
                 .child(
