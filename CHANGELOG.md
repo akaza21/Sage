@@ -105,6 +105,9 @@ and Sage uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- Default Thinking Effort in Settings > Chats shows the saved choice. Before, "Default" could show the level of the open chat, for example after a restart.
+- Clear Terminal keeps the prompt and what is typed there, and leaves a full-screen program alone. Before, the terminal stayed empty until `Enter`.
+- A waiting message that is edited and sent again keeps its place in the queue.
 - When Codex is not signed in, a message no longer fails with "The chat session changed before sending". Sage says that Codex needs signing in, with a Sign in button beside it. Settings and the setup wizard show it too, and it goes away once you signed in and return to Sage.
 - Search with `Ctrl/Cmd+K` finds threads outside the sidebar whatever capitals you type, like the search on the Threads page.
 - A project with more than 64 archived chats opens, and more chats can be archived in it. Finished subagents count too, so a project with many of them could stop Sage from loading any project.
