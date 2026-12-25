@@ -1,4 +1,4 @@
-use sage_acp_protocol::permissions::PermissionIntent;
+use sage_acp_protocol::{permissions::PermissionIntent, scheduler::RuntimeOwner};
 
 use super::{
     ActivityIngressCommand, AdapterStoreOwner, ItemIngressCommand, RequestStateCommand,
@@ -32,16 +32,32 @@ impl<'a> Owner<'a> {
     }
 }
 
+impl<'a> From<&'a RuntimeOwner> for Owner<'a> {
+    fn from(owner: &'a RuntimeOwner) -> Self {
+        Self::session(
+            owner.project_id.as_str(),
+            owner.chat_id.as_str(),
+            owner.session_id.as_str(),
+        )
+    }
+}
+
+impl<'a> From<&'a BrowserOperationProjection> for Owner<'a> {
+    fn from(operation: &'a BrowserOperationProjection) -> Self {
+        Self::session(
+            operation.project_id.as_str(),
+            operation.chat_id.as_str(),
+            operation.session_id.as_str(),
+        )
+        .with_turn(operation.turn_id.as_str())
+    }
+}
+
 macro_rules! turn_owners {
     ($($command:ty),+ $(,)?) => {
         $(impl<'a> From<&'a $command> for Owner<'a> {
             fn from(command: &'a $command) -> Self {
-                Self {
-                    project: command.project_id.as_str(),
-                    chat: command.chat_id.as_str(),
-                    session: command.session_id.as_str(),
-                    turn: Some(command.turn_id.as_str()),
-                }
+                Self::from(&command.owner).with_turn(command.turn_id.as_str())
             }
         })+
     };
@@ -50,7 +66,6 @@ macro_rules! turn_owners {
 turn_owners! {
     ActivityIngressCommand,
     AdapterStoreOwner,
-    BrowserOperationProjection,
     FilePairCommand,
     ItemIngressCommand,
     PermissionIntent,

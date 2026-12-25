@@ -52,11 +52,8 @@ fn replayed_items_and_activities_are_no_ops_and_the_first_terminal_state_wins() 
     };
     let provenance_json = serde_json::to_string(&provenance).unwrap();
     let activity = ActivityIngressCommand {
-        project_id: owner.project_id.clone(),
-        chat_id: owner.chat_id.clone(),
-        session_id: owner.session_id.clone(),
+        owner: owner.owner.clone(),
         turn_id: owner.turn_id.clone(),
-        runtime_epoch: owner.runtime_epoch,
         external_activity_id: ExternalId::new("external", "activity").unwrap(),
         activity_kind: RequiredText::new("kind", "subagent").unwrap(),
         parent_activity_id: None,

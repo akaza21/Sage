@@ -1,5 +1,5 @@
 use sage_acp_core::ReleaseVersion;
-use sage_acp_protocol::contract::SafeText;
+use sage_acp_protocol::{contract::SafeText, scheduler::RuntimeOwner};
 use sage_acp_store::ActivateSessionCommand;
 use sage_binding_acp::OPENCODE_BINDING_ID;
 use sage_binding_claude::sdk::CLAUDE_SDK_BINDING_ID;
@@ -15,16 +15,16 @@ impl AcpService {
         let identity = admitted.identity();
         let session = load_durable_session(
             &self.database,
-            &command.project_id,
-            &command.chat_id,
-            &command.session_id,
+            &command.owner.project_id,
+            &command.owner.chat_id,
+            &command.owner.session_id,
         )?;
         let continued = if session.state == "closed" {
             let head = sage_acp_store::load_unstarted_continuation(
                 &self.database,
-                command.project_id.as_str(),
-                command.chat_id.as_str(),
-                command.session_id.as_str(),
+                command.owner.project_id.as_str(),
+                command.owner.chat_id.as_str(),
+                command.owner.session_id.as_str(),
             );
             match head.map_err(store_error)? {
                 Some(linked) => linked,
@@ -40,10 +40,10 @@ impl AcpService {
             sage_acp_store::link_resumed_session(
                 &self.database,
                 sage_acp_store::ResumeEarlierSessionCommand {
-                    project_id: command.project_id.clone(),
-                    chat_id: command.chat_id.clone(),
+                    project_id: command.owner.project_id.clone(),
+                    chat_id: command.owner.chat_id.clone(),
                     expected_projection_revision: command.expected_projection_revision,
-                    earlier_session_id: command.session_id.clone(),
+                    earlier_session_id: command.owner.session_id.clone(),
                     binding_digest: identity.binding_digest_hex.to_owned(),
                     harness_version: SafeText::new("harnessVersion", identity.harness_version)
                         .map_err(|_| CodexSessionError::Intent)?,
@@ -51,14 +51,14 @@ impl AcpService {
                 },
             )
             .map_err(store_error)?
-        } else if restarts_after_undo(&self.database, &session, &command.session_id)? {
+        } else if restarts_after_undo(&self.database, &session, &command.owner.session_id)? {
             sage_acp_store::restart_undone_session(
                 &self.database,
                 sage_acp_store::RestartSessionCommand {
-                    project_id: command.project_id.clone(),
-                    chat_id: command.chat_id.clone(),
+                    project_id: command.owner.project_id.clone(),
+                    chat_id: command.owner.chat_id.clone(),
                     expected_projection_revision: command.expected_projection_revision,
-                    session_id: command.session_id.clone(),
+                    session_id: command.owner.session_id.clone(),
                     now_millis: command.now_millis,
                 },
             )
@@ -69,8 +69,11 @@ impl AcpService {
         let runtime_epoch = next_runtime_epoch(&self.database, &continued.session_id)?;
         Ok(ActivateSessionCommand {
             expected_projection_revision: continued.projection_revision,
-            session_id: continued.session_id,
-            runtime_epoch,
+            owner: RuntimeOwner {
+                session_id: continued.session_id,
+                runtime_epoch,
+                ..command.owner
+            },
             ..command
         })
     }

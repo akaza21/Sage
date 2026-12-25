@@ -55,23 +55,17 @@ fn open_harness_turn_in(
         command.expected_revision == EntityRevision::ZERO,
         "turnRevision",
     )?;
-    require_current_runtime(
-        transaction,
-        command.project_id.as_str(),
-        command.chat_id.as_str(),
-        command.session_id.as_str(),
-        command.runtime_epoch,
-    )?;
+    require_current_runtime(transaction, &command.owner)?;
     // Recording the Turn cannot stop an out-of-process harness, but declining
     // it here makes the runner cancel it instead of adopting it mid-switch.
-    ensure_repository_unleased(transaction, command.project_id.as_str())?;
+    ensure_repository_unleased(transaction, command.owner.project_id.as_str())?;
     let growth = Growth {
         turns: 1,
         ..Growth::default()
     };
-    usage::ensure_capacity(transaction, command.session_id.as_str(), growth)?;
+    usage::ensure_capacity(transaction, command.owner.session_id.as_str(), growth)?;
     let ordinal =
-        super::turn_admission::next_turn_ordinal(transaction, command.session_id.as_str())?;
+        super::turn_admission::next_turn_ordinal(transaction, command.owner.session_id.as_str())?;
     let write = SessionWrite::begin(transaction, command, command.now_millis)?;
     transaction.execute(
         "INSERT INTO turns (project_id,chat_id,session_id,id,runtime_epoch,ordinal,
@@ -79,12 +73,12 @@ fn open_harness_turn_in(
          VALUES (?1,?2,?3,?4,?5,?6,?4,'running','correlated',0,?7,?7)",
         turn_params![command, ordinal, command.now_millis],
     )?;
-    usage::record(transaction, command.session_id.as_str(), growth)?;
+    usage::record(transaction, command.owner.session_id.as_str(), growth)?;
     write.state_fact("harnessTurnStarted", command.turn_id.as_str(), "running")?;
     ensure_one(
         transaction.execute(
             "UPDATE agent_sessions SET state='active',revision=revision+1,updated_at=?2 WHERE id=?1",
-            params![command.session_id.as_str(), command.now_millis],
+            params![command.owner.session_id.as_str(), command.now_millis],
         )?,
         "session",
     )?;
@@ -113,7 +107,7 @@ fn existing_turn(
     let Some((session, state, delivery, revision, projection)) = row else {
         return Ok(None);
     };
-    require(session == command.session_id.as_str(), "turn")?;
+    require(session == command.owner.session_id.as_str(), "turn")?;
     Ok(Some(TurnMutation {
         state: TurnState::stored(&state)?,
         delivery_state: DeliveryState::stored(&delivery)?,

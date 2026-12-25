@@ -178,11 +178,11 @@ impl<A: HarnessAdapter, J: AdapterBatchJournal, R: ResourceMapper> AdapterPump<A
             .publisher
             .publish_committed_with(
                 sage_acp_core::ProjectionChangedV1 {
-                    project_id: self.intent.project_id.clone(),
-                    chat_id: self.intent.chat_id.clone(),
-                    session_id: self.intent.session_id.clone(),
-                    projection_revision,
                     child_projection_epoch,
+                    ..sage_acp_core::ProjectionChangedV1::for_owner(
+                        &self.intent.owner,
+                        projection_revision,
+                    )
                 },
                 turn_notice,
             )

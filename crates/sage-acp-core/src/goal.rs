@@ -170,9 +170,7 @@ impl NativeRpcIntent {
     }
 
     pub fn actual_bytes(&self) -> usize {
-        self.owner.project_id.as_str().len()
-            + self.owner.chat_id.as_str().len()
-            + self.owner.session_id.as_str().len()
+        self.owner.id_bytes()
             + std::mem::size_of::<RuntimeEpoch>()
             + match &self.request {
                 NativeRpcRequest::Goal(GoalAction::Set { objective }) => objective.len() + 1,

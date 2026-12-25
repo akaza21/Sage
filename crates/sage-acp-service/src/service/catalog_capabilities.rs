@@ -53,15 +53,9 @@ impl CatalogCapabilities {
         match result {
             Ok(CatalogRefresh::Applied(projection_revision)) => {
                 self.stored = Some(advertised);
-                let _ = self
-                    .publisher
-                    .publish_committed(sage_acp_core::ProjectionChangedV1 {
-                        project_id: self.owner.project_id.clone(),
-                        chat_id: self.owner.chat_id.clone(),
-                        session_id: self.owner.session_id.clone(),
-                        projection_revision,
-                        child_projection_epoch: 0,
-                    });
+                let _ = self.publisher.publish_committed(
+                    sage_acp_core::ProjectionChangedV1::for_owner(&self.owner, projection_revision),
+                );
             }
             Ok(CatalogRefresh::Unchanged) => self.stored = Some(advertised),
             Ok(CatalogRefresh::NotReady) => self.awaiting_ready = true,

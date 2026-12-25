@@ -3,6 +3,7 @@ use sage_acp_core::ProjectionChangedV1;
 use sage_acp_protocol::{
     contract::{RuntimeEpoch, SafeText, SageAgentSessionId, SageChatId, SageProjectId, SageTurnId},
     intent::{BindingId, CapabilitySnapshotV1, RewindTargets},
+    scheduler::RuntimeOwner,
 };
 use sage_acp_store::{StoreError, TurnUndoneCommand};
 
@@ -75,10 +76,12 @@ impl AcpService {
             SessionControlError::Refused(SafeText::new("controlSummary", error.to_string()).ok())
         })?;
         let command = TurnUndoneCommand {
-            project_id: project_id.clone(),
-            chat_id: chat_id.clone(),
-            session_id: session_id.clone(),
-            runtime_epoch,
+            owner: RuntimeOwner {
+                project_id: project_id.clone(),
+                chat_id: chat_id.clone(),
+                session_id: session_id.clone(),
+                runtime_epoch,
+            },
             turn_id: before,
             rewind_turns,
             harness_reverted: false,

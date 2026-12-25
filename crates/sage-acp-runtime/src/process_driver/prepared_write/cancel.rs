@@ -124,10 +124,7 @@ impl<H: HarnessProcess, J: AdapterBatchJournal> PreparedProcessWrite<H, J> {
         let owner = self.turn.driver.runtime_owner();
         let turn_id = self.turn.dispatch.turn_id();
         Some(CancelIntent {
-            project_id: owner.project_id.clone(),
-            chat_id: owner.chat_id.clone(),
-            session_id: owner.session_id.clone(),
-            runtime_epoch: owner.runtime_epoch,
+            owner: owner.clone(),
             turn_id: turn_id.clone(),
             client_message_id: RequiredText::new("clientMessageId", turn_id.as_str().to_owned())
                 .ok()?,

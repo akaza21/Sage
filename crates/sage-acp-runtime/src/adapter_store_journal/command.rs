@@ -39,10 +39,7 @@ pub(super) fn build_command(
     }
     AdapterInboundBatchCommand::new(
         AdapterStoreOwner {
-            project_id: intent.project_id.clone(),
-            chat_id: intent.chat_id.clone(),
-            session_id: intent.session_id.clone(),
-            runtime_epoch: intent.runtime_epoch,
+            owner: intent.owner.clone(),
             turn_id: intent.active_turn.turn_id.clone(),
             binding_digest: hex(&intent.binding_digest),
             external_session_id: intent.external_session_id.clone(),
@@ -258,11 +255,8 @@ fn convert(event: DurableAdapterEvent) -> Result<AdapterInboundEvent, PumpJourna
             now_millis,
         } => AdapterInboundEvent::Item(ItemIngressCommand {
             encoded_payload,
-            project_id: scope.project_id,
-            chat_id: scope.chat_id,
-            session_id: scope.session_id,
+            owner: scope.owner,
             turn_id: scope.turn_id,
-            runtime_epoch: scope.runtime_epoch,
             external_item_id,
             activity_id: None,
             payload,
@@ -338,11 +332,8 @@ fn convert(event: DurableAdapterEvent) -> Result<AdapterInboundEvent, PumpJourna
             new_text,
             now_millis,
         } => AdapterInboundEvent::FilePair(sage_acp_store::FilePairCommand {
-            project_id: scope.project_id,
-            chat_id: scope.chat_id,
-            session_id: scope.session_id,
+            owner: scope.owner,
             turn_id: scope.turn_id,
-            runtime_epoch: scope.runtime_epoch,
             external_item_id,
             old_text,
             new_text,
@@ -359,11 +350,8 @@ fn convert(event: DurableAdapterEvent) -> Result<AdapterInboundEvent, PumpJourna
             now_millis,
         } => AdapterInboundEvent::Item(ItemIngressCommand {
             encoded_payload: None,
-            project_id: scope.project_id,
-            chat_id: scope.chat_id,
-            session_id: scope.session_id,
+            owner: scope.owner,
             turn_id: scope.turn_id,
-            runtime_epoch: scope.runtime_epoch,
             external_item_id,
             activity_id: None,
             lifecycle: runtime_lifecycle(&payload).ok_or(reject(Reject::ScopeOrShape))?,
@@ -376,10 +364,7 @@ fn convert(event: DurableAdapterEvent) -> Result<AdapterInboundEvent, PumpJourna
 }
 
 pub(super) fn verify_scope(intent: &PumpIntent, scope: &TurnScope) -> Result<(), PumpJournalError> {
-    if scope.project_id == intent.project_id
-        && scope.chat_id == intent.chat_id
-        && scope.session_id == intent.session_id
-        && scope.runtime_epoch == intent.runtime_epoch
+    if scope.owner == intent.owner
         && scope.turn_id == intent.active_turn.turn_id
         && scope.binding_digest == hex(&intent.binding_digest)
     {

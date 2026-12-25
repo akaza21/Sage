@@ -50,7 +50,10 @@ impl ChatPane {
         cx.spawn(async move |_, cx| {
             if accepted.await != Ok(true) {
                 state.update(cx, |state, cx| {
-                    let (project, chat) = (target.project_id.as_str(), target.chat_id.as_str());
+                    let (project, chat) = (
+                        target.owner.project_id.as_str(),
+                        target.owner.chat_id.as_str(),
+                    );
                     state.reply_to_thread(project, chat, message, cx);
                 });
             }

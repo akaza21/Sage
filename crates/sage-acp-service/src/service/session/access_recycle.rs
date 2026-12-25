@@ -167,12 +167,12 @@ impl AcpService {
         let runtime_epoch = super::next_runtime_epoch(&self.database, &owner.session_id)
             .map_err(SessionDispatchError::Operation)?;
         let activate = ActivateSessionCommand {
-            project_id: owner.project_id,
-            chat_id: owner.chat_id,
+            owner: RuntimeOwner {
+                runtime_epoch,
+                ..owner
+            },
             expected_projection_revision,
             client_intent_id: ClientIntentId::new(),
-            session_id: owner.session_id,
-            runtime_epoch,
             artifact_digest: admitted.identity().artifact_digest.to_owned(),
             now_millis: sage_core::time::now_millis(),
         };
@@ -207,12 +207,9 @@ impl AcpService {
         let close_rev =
             fresh_projection_revision(&self.database, &owner.project_id, &owner.chat_id)?;
         let close_cmd = CloseSessionCommand {
-            project_id: owner.project_id.clone(),
-            chat_id: owner.chat_id.clone(),
+            owner: owner.clone(),
             expected_projection_revision: close_rev,
             client_intent_id: ClientIntentId::new(),
-            session_id: owner.session_id.clone(),
-            runtime_epoch: owner.runtime_epoch,
             now_millis: sage_core::time::now_millis(),
         };
         sage_core::blocking::in_place(|| self.close_session(close_cmd))
@@ -287,8 +284,8 @@ impl AcpService {
             let post_rev =
                 fresh_projection_revision(&self.database, &next.project_id, &next.chat_id)
                     .map_err(PromptSendError::not_started)?;
-            intent.command.session_id = next.session_id;
-            intent.command.runtime_epoch = next.runtime_epoch;
+            intent.command.owner.session_id = next.session_id;
+            intent.command.owner.runtime_epoch = next.runtime_epoch;
             intent.command.expected_projection_revision = post_rev;
         }
         Ok(intent)

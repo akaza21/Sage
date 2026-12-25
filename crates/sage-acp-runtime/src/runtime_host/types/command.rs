@@ -54,10 +54,7 @@ impl HostCommand {
 
     pub(in crate::runtime_host) fn actual_bytes(&self) -> usize {
         fn owner_bytes(owner: &RuntimeOwner) -> usize {
-            owner.project_id.as_str().len()
-                + owner.chat_id.as_str().len()
-                + owner.session_id.as_str().len()
-                + std::mem::size_of::<u64>()
+            owner.id_bytes() + std::mem::size_of::<u64>()
         }
         match self {
             Self::ConfigureSession(intent) | Self::ConfigureNextTurn(intent) => {

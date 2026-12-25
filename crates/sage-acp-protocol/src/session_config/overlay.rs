@@ -72,9 +72,7 @@ pub struct ConfigIntent {
 }
 impl ConfigIntent {
     pub fn actual_bytes(&self) -> usize {
-        self.owner.project_id.as_str().len()
-            + self.owner.chat_id.as_str().len()
-            + self.owner.session_id.as_str().len()
+        self.owner.id_bytes()
             + 16
             + match &self.mutation {
                 ConfigMutation::Mode(id) => id.as_str().len(),

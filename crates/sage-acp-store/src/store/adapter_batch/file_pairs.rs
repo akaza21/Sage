@@ -56,7 +56,7 @@ pub(super) fn apply_events(
                 return Err(StoreError::BatchShape);
             };
             super::scope::verify_item_scope(owner, item)?;
-            super::scope::verify_scope(owner, pair, pair.runtime_epoch, "adapterItemOwner")?;
+            super::scope::verify_scope(owner, pair, pair.owner.runtime_epoch, "adapterItemOwner")?;
             require(
                 item.external_item_id == pair.external_item_id,
                 "filePairItem",
@@ -172,9 +172,9 @@ fn record_retention_limited(
     retention: &RetentionDropSummary,
 ) -> Result<bool, StoreError> {
     tracing::warn!(
-        project_id = owner.project_id.as_str(),
-        chat_id = owner.chat_id.as_str(),
-        session_id = owner.session_id.as_str(),
+        project_id = owner.owner.project_id.as_str(),
+        chat_id = owner.owner.chat_id.as_str(),
+        session_id = owner.owner.session_id.as_str(),
         turn_id = owner.turn_id.as_str(),
         resource = retention.resource,
         limit = retention.limit,
@@ -208,7 +208,7 @@ fn record_retention_limited(
                 "ROLLBACK TO SAVEPOINT retention_fact; RELEASE SAVEPOINT retention_fact",
             )?;
             tracing::warn!(
-                session_id = owner.session_id.as_str(),
+                session_id = owner.owner.session_id.as_str(),
                 turn_id = owner.turn_id.as_str(),
                 resource,
                 limit,

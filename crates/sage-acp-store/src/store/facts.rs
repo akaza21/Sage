@@ -10,17 +10,34 @@ use super::{
     usage::{self, Growth},
 };
 
-macro_rules! turn_params {
-    ($command:expr $(, $more:expr)* $(,)?) => {
+macro_rules! owner_params {
+    ([$($lead:expr),*], $owner:expr $(, $more:expr)* $(,)?) => {
         rusqlite::params![
-            $command.project_id.as_str(),
-            $command.chat_id.as_str(),
-            $command.session_id.as_str(),
-            $command.turn_id.as_str(),
-            $command.runtime_epoch.get() as i64
+            $($lead,)*
+            $owner.project_id.as_str(),
+            $owner.chat_id.as_str(),
+            $owner.session_id.as_str(),
+            $owner.runtime_epoch.get() as i64
             $(, $more)*
         ]
     };
+    ($owner:expr $(, $more:expr)* $(,)?) => { owner_params![[], $owner $(, $more)*] };
+}
+pub(crate) use owner_params;
+
+macro_rules! turn_params {
+    ([$($lead:expr),*], $command:expr $(, $more:expr)* $(,)?) => {
+        rusqlite::params![
+            $($lead,)*
+            $command.owner.project_id.as_str(),
+            $command.owner.chat_id.as_str(),
+            $command.owner.session_id.as_str(),
+            $command.turn_id.as_str(),
+            $command.owner.runtime_epoch.get() as i64
+            $(, $more)*
+        ]
+    };
+    ($command:expr $(, $more:expr)* $(,)?) => { turn_params![[], $command $(, $more)*] };
 }
 pub(crate) use turn_params;
 

@@ -2,12 +2,10 @@ use rusqlite::{Transaction, params};
 
 use sage_acp_core::ActivityRole;
 use sage_acp_protocol::{
-    contract::{
-        EntityRevision, RequiredText, RuntimeEpoch, SageActivityId, SageAgentSessionId, SageChatId,
-        SageItemId, SageProjectId, SageTurnId,
-    },
+    contract::{EntityRevision, RequiredText, SageActivityId, SageItemId, SageTurnId},
     intent::{ActivityProvenanceV1, ExternalId},
     lifecycle::ActivityLifecycle,
+    scheduler::RuntimeOwner,
 };
 use sage_core::limits::LIMITS;
 
@@ -21,11 +19,8 @@ use super::{
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ActivityIngressCommand {
-    pub project_id: SageProjectId,
-    pub chat_id: SageChatId,
-    pub session_id: SageAgentSessionId,
+    pub owner: RuntimeOwner,
     pub turn_id: SageTurnId,
-    pub runtime_epoch: RuntimeEpoch,
     pub external_activity_id: ExternalId,
     pub activity_kind: RequiredText<128>,
     pub parent_activity_id: Option<SageActivityId>,
@@ -111,13 +106,9 @@ pub(super) fn apply_activity_ingress_in(
          external_activity_id,activity_kind,parent_activity_id,parent_item_id,role,lifecycle,depth,
          observed_sequence,provenance_json,revision,created_at,updated_at,terminal_at)
          VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,0,?16,?16,?17)",
-        params![
-            activity_id.as_str(),
-            command.project_id.as_str(),
-            command.chat_id.as_str(),
-            command.session_id.as_str(),
-            command.turn_id.as_str(),
-            command.runtime_epoch.get() as i64,
+        turn_params![
+            [activity_id.as_str()],
+            command,
             command.external_activity_id.as_str(),
             command.activity_kind.as_str(),
             command
@@ -172,8 +163,8 @@ fn existing_activity(
     )?;
     let rows = statement.query_map(
         params![
-            command.session_id.as_str(),
-            command.runtime_epoch.get() as i64,
+            command.owner.session_id.as_str(),
+            command.owner.runtime_epoch.get() as i64,
             command.activity_kind.as_str(),
             command.external_activity_id.as_str()
         ],
@@ -206,8 +197,8 @@ fn update_existing(
     existing: ExistingActivity,
     provenance: String,
 ) -> Result<ActivityIngressMutation, StoreError> {
-    if existing.project_id != command.project_id.as_str()
-        || existing.chat_id != command.chat_id.as_str()
+    if existing.project_id != command.owner.project_id.as_str()
+        || existing.chat_id != command.owner.chat_id.as_str()
         || existing.turn_id != command.turn_id.as_str()
         || existing.parent_activity.as_deref()
             != command.parent_activity_id.as_ref().map(|v| v.as_str())
@@ -310,6 +301,10 @@ fn duplicate(
     Ok(ActivityIngressMutation {
         activity_id: SageActivityId::parse(existing.id)
             .map_err(|_| StoreError::Corrupt("activity id"))?,
-        entity: duplicate_entity(transaction, command.session_id.as_str(), existing.revision)?,
+        entity: duplicate_entity(
+            transaction,
+            command.owner.session_id.as_str(),
+            existing.revision,
+        )?,
     })
 }

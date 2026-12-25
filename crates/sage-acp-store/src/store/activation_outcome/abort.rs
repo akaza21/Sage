@@ -1,6 +1,6 @@
 use sage_acp_protocol::{
-    contract::{RuntimeEpoch, SageAgentSessionId, SageChatId, SageProjectId},
     lifecycle::{Residency, SessionState},
+    scheduler::RuntimeOwner,
 };
 
 use super::{
@@ -9,10 +9,7 @@ use super::{
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AbortActivationCommand {
-    pub project_id: SageProjectId,
-    pub chat_id: SageChatId,
-    pub session_id: SageAgentSessionId,
-    pub runtime_epoch: RuntimeEpoch,
+    pub owner: RuntimeOwner,
     pub binding_digest: String,
     pub artifact_digest: String,
     pub category: ActivationAbortCategory,
@@ -44,15 +41,9 @@ pub fn abort_activation(
         return Err(StoreError::InvalidTransition("activationAbort"));
     }
     let transaction = connection.transaction()?;
-    let row = activation_row(
-        &transaction,
-        &command.project_id,
-        &command.chat_id,
-        &command.session_id,
-        command.runtime_epoch,
-    )?;
+    let row = activation_row(&transaction, &command.owner)?;
     verify_digests(&row, &command.binding_digest, &command.artifact_digest)?;
-    if row.latest_epoch != command.runtime_epoch.get() as i64 {
+    if row.latest_epoch != command.owner.runtime_epoch.get() as i64 {
         return Err(StoreError::InvalidTransition("activationAbort"));
     }
     let restored = match (
@@ -65,7 +56,7 @@ pub fn abort_activation(
             if row.exit_kind.as_deref() != Some(command.category.as_str()) {
                 return Err(StoreError::TerminalConflict("activationAbort"));
             }
-            return row.duplicate(command.session_id, command.runtime_epoch);
+            return row.duplicate(command.owner.session_id, command.owner.runtime_epoch);
         }
         _ => {
             return Err(StoreError::InvalidTransition("activationAbort"));
@@ -74,14 +65,9 @@ pub fn abort_activation(
     if row.epoch_state != "starting" {
         return Err(StoreError::InvalidTransition("activationAbort"));
     }
-    let change = ChatChange::begin(
-        &transaction,
-        &command.project_id,
-        &command.chat_id,
-        command.now_millis,
-    )?;
-    let session = &command.session_id;
-    let epoch = command.runtime_epoch;
+    let change = ChatChange::begin_for(&transaction, &command.owner, command.now_millis)?;
+    let session = &command.owner.session_id;
+    let epoch = command.owner.runtime_epoch;
     change.end_epoch(session, epoch, "aborted", command.category.as_str())?;
     let revision = change.move_session(session, row.session_revision, restored, Residency::Cold)?;
     let payload = serde_json::json!({

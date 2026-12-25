@@ -17,8 +17,7 @@ use sage_acp_protocol::scheduler::RuntimeOwner;
 use super::ChildTranscriptScope;
 use crate::projection::{AcpChatPage, ItemContent, ItemProjection};
 use crate::store::StoreError;
-use crate::store::facts::SessionWrite;
-use crate::store::owner::Owner;
+use crate::store::facts::{SessionWrite, owner_params};
 
 fn live(state: &str) -> bool {
     matches!(state, "running" | "pendingInit")
@@ -209,18 +208,15 @@ pub(super) fn record_child_state(
            turn_id=excluded.turn_id,turn_ordinal=excluded.turn_ordinal,state=excluded.state,
            spawn_ended=excluded.spawn_ended,ended_at=excluded.ended_at,
            ended_turns=excluded.ended_turns",
-        params![
-            scope.child_thread_id,
-            scope.owner.project_id.as_str(),
-            scope.owner.chat_id.as_str(),
-            scope.owner.session_id.as_str(),
-            scope.owner.runtime_epoch.get() as i64,
+        owner_params![
+            [scope.child_thread_id],
+            scope.owner,
             after.turn,
             after.ordinal,
             after.state,
             after.spawn_ended,
             after.ended_at,
-            serde_json::to_string(&ended_turns).expect("turn ids serialize"),
+            serde_json::to_string(&ended_turns).expect("turn ids serialize")
         ],
     )?;
     let Some((Some(row_state), true)) = row else {
@@ -232,12 +228,7 @@ pub(super) fn record_child_state(
     ) {
         return Ok(None);
     }
-    let owner = Owner::session(
-        scope.owner.project_id.as_str(),
-        scope.owner.chat_id.as_str(),
-        scope.owner.session_id.as_str(),
-    );
-    let write = SessionWrite::begin(transaction, owner, now_millis)?;
+    let write = SessionWrite::begin(transaction, &scope.owner, now_millis)?;
     write.publish_send_neutral()?;
     Ok(Some(write.projection))
 }
@@ -401,12 +392,7 @@ fn is_current_runtime(
            JOIN session_runtime_epochs e ON e.session_id=h.session_id
            WHERE h.project_id=?1 AND h.chat_id=?2 AND h.session_id=?3 AND e.runtime_epoch=?4
              AND e.state IN ('starting','running','terminating'))",
-        params![
-            owner.project_id.as_str(),
-            owner.chat_id.as_str(),
-            owner.session_id.as_str(),
-            owner.runtime_epoch.get() as i64,
-        ],
+        owner_params![owner],
         |row| row.get(0),
     )
 }
@@ -415,6 +401,7 @@ fn settle_lost_item(
     item: &mut ItemProjection,
     runs: &impl Fn(&RuntimeOwner) -> bool,
 ) -> Result<(), StoreError> {
+    let owner = item.owner();
     let ItemContent::Collaboration { agent_states, .. } = &mut item.content else {
         return Ok(());
     };
@@ -422,12 +409,7 @@ fn settle_lost_item(
         .as_slice()
         .iter()
         .any(|(_, state)| live(state.as_str()))
-        || runs(&RuntimeOwner {
-            project_id: item.project_id.clone(),
-            chat_id: item.chat_id.clone(),
-            session_id: item.session_id.clone(),
-            runtime_epoch: item.runtime_epoch,
-        })
+        || runs(&owner)
     {
         return Ok(());
     }

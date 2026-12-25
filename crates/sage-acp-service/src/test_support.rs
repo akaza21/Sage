@@ -1,3 +1,4 @@
+use sage_acp_protocol::scheduler::RuntimeOwner;
 use std::{future::Future, path::Path};
 
 use sage_core::error::AppResult;
@@ -21,16 +22,11 @@ pub fn open_database(path: &Path) -> AppResult<Database> {
 }
 
 #[cfg(test)]
-pub fn prepare_turn(
-    owner: &sage_acp_protocol::scheduler::RuntimeOwner,
-) -> sage_acp_store::PrepareTurnCommand {
+pub fn prepare_turn(owner: &RuntimeOwner) -> sage_acp_store::PrepareTurnCommand {
     use sage_acp_protocol::contract::{ClientIntentId, ProjectGeneration, ProjectionRevision};
     sage_acp_store::PrepareTurnCommand {
-        project_id: owner.project_id.clone(),
+        owner: owner.clone(),
         project_generation: ProjectGeneration::new(1).unwrap(),
-        chat_id: owner.chat_id.clone(),
-        session_id: owner.session_id.clone(),
-        runtime_epoch: owner.runtime_epoch,
         expected_projection_revision: ProjectionRevision::ZERO,
         client_intent_id: ClientIntentId::new(),
         prompt: sage_acp_core::Prompt::new("prompt", "hello").unwrap(),

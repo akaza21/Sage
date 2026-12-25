@@ -163,10 +163,7 @@ pub(super) fn build_active_dispatch(
         publisher: Arc::clone(publisher),
         lease: Some(lease),
         command: TurnMutationCommand {
-            project_id: command.project_id,
-            chat_id: command.chat_id,
-            session_id: command.session_id,
-            runtime_epoch: command.runtime_epoch,
+            owner: command.owner,
             turn_id: prepared.turn_id.clone(),
             expected_revision: prepared.turn_revision,
             now_millis: command.now_millis,

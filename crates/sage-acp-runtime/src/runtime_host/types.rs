@@ -101,12 +101,7 @@ pub struct HostPromptIntent {
 
 impl HostPromptIntent {
     pub fn owner(&self) -> RuntimeOwner {
-        RuntimeOwner {
-            project_id: self.command.project_id.clone(),
-            chat_id: self.command.chat_id.clone(),
-            session_id: self.command.session_id.clone(),
-            runtime_epoch: self.command.runtime_epoch,
-        }
+        self.command.owner.clone()
     }
 }
 
@@ -133,12 +128,7 @@ pub struct HostCloseIntent {
 
 impl HostCloseIntent {
     pub fn owner(&self) -> RuntimeOwner {
-        RuntimeOwner {
-            project_id: self.command.project_id.clone(),
-            chat_id: self.command.chat_id.clone(),
-            session_id: self.command.session_id.clone(),
-            runtime_epoch: self.command.runtime_epoch,
-        }
+        self.command.owner.clone()
     }
 }
 

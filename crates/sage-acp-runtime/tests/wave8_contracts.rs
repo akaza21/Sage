@@ -144,12 +144,14 @@ fn setup_running_turn() -> (
     let activated = activate_session(
         &mut conn,
         ActivateSessionCommand {
-            project_id: project_id.clone(),
-            chat_id: chat_id.clone(),
+            owner: RuntimeOwner {
+                project_id: project_id.clone(),
+                chat_id: chat_id.clone(),
+                session_id: started.session_id.clone(),
+                runtime_epoch: epoch,
+            },
             expected_projection_revision: started.projection_revision,
             client_intent_id: ClientIntentId::new(),
-            session_id: started.session_id.clone(),
-            runtime_epoch: epoch,
             artifact_digest: digest_hex.clone(),
             now_millis: 11,
         },
@@ -163,13 +165,16 @@ fn setup_running_turn() -> (
         .unwrap(),
     )
     .unwrap();
+    let owner = RuntimeOwner {
+        project_id: project_id.clone(),
+        chat_id: chat_id.clone(),
+        session_id: started.session_id.clone(),
+        runtime_epoch,
+    };
     let completed = complete_activation(
         &mut conn,
         CompleteActivationCommand {
-            project_id: project_id.clone(),
-            chat_id: chat_id.clone(),
-            session_id: started.session_id.clone(),
-            runtime_epoch,
+            owner: owner.clone(),
             binding_digest: digest_hex.clone(),
             artifact_digest: digest_hex,
             external_session_id: ext_session.clone(),
@@ -181,11 +186,8 @@ fn setup_running_turn() -> (
     let prepared = prepare_turn(
         &mut conn,
         PrepareTurnCommand {
-            project_id: project_id.clone(),
+            owner: owner.clone(),
             project_generation: ProjectGeneration::new(1).unwrap(),
-            chat_id: chat_id.clone(),
-            session_id: started.session_id.clone(),
-            runtime_epoch,
             expected_projection_revision: completed.projection_revision,
             client_intent_id: ClientIntentId::new(),
             prompt: sage_acp_core::Prompt::new("prompt", "explain architecture").unwrap(),
@@ -194,10 +196,7 @@ fn setup_running_turn() -> (
     )
     .unwrap();
     let cmd = TurnMutationCommand {
-        project_id: project_id.clone(),
-        chat_id: chat_id.clone(),
-        session_id: started.session_id.clone(),
-        runtime_epoch,
+        owner: owner.clone(),
         turn_id: prepared.turn_id.clone(),
         expected_revision: prepared.turn_revision,
         now_millis: 14,
@@ -225,19 +224,15 @@ fn setup_running_turn() -> (
     .unwrap();
     drop(conn);
 
-    let owner = RuntimeOwner {
-        project_id: project_id.clone(),
-        chat_id: chat_id.clone(),
-        session_id: started.session_id.clone(),
-        runtime_epoch,
-    };
     let intent = PumpIntent {
         binding_digest,
-        project_id,
-        chat_id,
-        session_id: started.session_id,
+        owner: RuntimeOwner {
+            project_id,
+            chat_id,
+            session_id: started.session_id,
+            runtime_epoch,
+        },
         external_session_id: ext_session,
-        runtime_epoch,
         active_turn: ActiveTurnIntent::store_minted(prepared.turn_id.clone()).unwrap(),
     };
     (db, intent, owner, prepared.turn_id)
@@ -251,10 +246,7 @@ fn start_journal(db: &Database) -> (JournalHandle, std::thread::JoinHandle<()>) 
 
 fn turn_scope(intent: &PumpIntent) -> TurnScope {
     TurnScope {
-        project_id: intent.project_id.clone(),
-        chat_id: intent.chat_id.clone(),
-        session_id: intent.session_id.clone(),
-        runtime_epoch: intent.runtime_epoch,
+        owner: intent.owner.clone(),
         turn_id: intent.active_turn.turn_id.clone(),
         binding_digest: hex_digest_of(intent.binding_digest),
     }
@@ -586,11 +578,8 @@ async fn a_subagents_requests_asked_again_each_turn_keep_the_session() {
     assert_newest([ServerRequestState::Received; 3]);
     let first = requests_newest_turn_first().swap_remove(0).0;
     let answering = StoreMutation::RequestState(RequestStateCommand {
-        project_id: owner.project_id.clone(),
-        chat_id: owner.chat_id.clone(),
-        session_id: owner.session_id.clone(),
+        owner: owner.clone(),
         turn_id: newest_turn.clone(),
-        runtime_epoch: owner.runtime_epoch,
         request_id: first.clone(),
         state: ServerRequestState::AllowPending,
         kept_answers: None,
@@ -722,7 +711,7 @@ async fn prompted_codex(
     let mut codex = CodexRuntime::fixture_with_identity(
         Platform::WindowsX86_64,
         intent.binding_digest,
-        intent.session_id.clone(),
+        intent.owner.session_id.clone(),
     );
     let user_agent = sage_binding_codex::test_identity::user_agent("sage", "unknown");
     let session = AdapterCommand::NewSession {

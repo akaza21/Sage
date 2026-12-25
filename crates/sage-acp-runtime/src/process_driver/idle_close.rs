@@ -172,7 +172,7 @@ fn candidate_from_source<H: HarnessProcess>(
         }
         IdleCloseBeginState::Candidate(candidate) => return Ok(candidate),
     };
-    if !command.is_for(&parts.owner) {
+    if command.owner != parts.owner {
         return Err(failure(
             rebuild_source(parts, dispatch, active_turn),
             CloseError::Intent,

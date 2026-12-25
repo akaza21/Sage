@@ -6,8 +6,9 @@ use super::{
 };
 use sage_acp_core::Prompt;
 use sage_acp_protocol::{
-    contract::ProjectGeneration,
+    contract::{ProjectGeneration, RuntimeEpoch, SageAgentSessionId, SageProjectId},
     lifecycle::{DeliveryState, ServerRequestState, TurnState},
+    scheduler::RuntimeOwner,
 };
 use sage_core::limits::LIMITS;
 
@@ -17,11 +18,13 @@ fn session() -> SageAgentSessionId {
 
 fn prompt(text: &str) -> PrepareTurnCommand {
     PrepareTurnCommand {
-        project_id: project(),
+        owner: RuntimeOwner {
+            project_id: project(),
+            chat_id: chat(),
+            session_id: session(),
+            runtime_epoch: RuntimeEpoch::new(1).unwrap(),
+        },
         project_generation: ProjectGeneration::new(3).unwrap(),
-        chat_id: chat(),
-        session_id: session(),
-        runtime_epoch: RuntimeEpoch::new(1).unwrap(),
         expected_projection_revision: ProjectionRevision::ZERO,
         client_intent_id: ClientIntentId::parse("intent-one").unwrap(),
         prompt: Prompt::new("prompt", text).unwrap(),
@@ -31,10 +34,12 @@ fn prompt(text: &str) -> PrepareTurnCommand {
 
 fn turn_command(turn: &str) -> TurnMutationCommand {
     TurnMutationCommand {
-        project_id: project(),
-        chat_id: chat(),
-        session_id: session(),
-        runtime_epoch: RuntimeEpoch::new(1).unwrap(),
+        owner: RuntimeOwner {
+            project_id: project(),
+            chat_id: chat(),
+            session_id: session(),
+            runtime_epoch: RuntimeEpoch::new(1).unwrap(),
+        },
         turn_id: SageTurnId::parse(turn).unwrap(),
         expected_revision: EntityRevision::ZERO,
         now_millis: 20,
@@ -309,7 +314,7 @@ fn a_failing_or_mixed_batch_writes_nothing() {
         Err(StoreError::Conflict("clientIntent"))
     ));
     let mut foreign = prompt("foreign");
-    foreign.project_id = SageProjectId::parse("project-two").unwrap();
+    foreign.owner.project_id = SageProjectId::parse("project-two").unwrap();
     let prepare = StoreMutation::PrepareTurn(prompt("first"));
     for mixed in [
         [prepare.clone(), StoreMutation::PrepareTurn(foreign)],
@@ -393,11 +398,13 @@ fn a_declined_request_advances_in_order_and_its_last_step_replays() {
         ),
     ] {
         let command = RequestStateCommand {
-            project_id: project(),
-            chat_id: chat(),
-            session_id: session(),
+            owner: RuntimeOwner {
+                project_id: project(),
+                chat_id: chat(),
+                session_id: session(),
+                runtime_epoch: owner.owner.runtime_epoch,
+            },
             turn_id: owner.turn_id.clone(),
-            runtime_epoch: owner.runtime_epoch,
             request_id: SageServerRequestId::parse("request-one").unwrap(),
             state,
             kept_answers: None,

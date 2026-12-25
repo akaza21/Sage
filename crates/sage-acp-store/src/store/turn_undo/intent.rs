@@ -2,6 +2,7 @@ use super::super::usage::{self, Growth};
 use super::*;
 use crate::store::store_error::require;
 use rusqlite::{Connection, OptionalExtension, Transaction, params};
+use sage_acp_protocol::scheduler::RuntimeOwner;
 use sage_db::database::Database;
 
 fn settlement_facts(command: &TurnUndoneCommand) -> i64 {
@@ -29,7 +30,7 @@ fn reservation_bytes(command: &TurnUndoneCommand) -> i64 {
         .to_string()
         .len();
     let recovery = serde_json::json!({"kind":"restartRecovery",
-        "entityId":command.session_id.as_str(),"state":"sessionFailed",
+        "entityId":command.owner.session_id.as_str(),"state":"sessionFailed",
         "turns":u64::MAX,"items":u64::MAX,"activities":u64::MAX,"requests":u64::MAX})
     .to_string()
     .len();
@@ -93,16 +94,18 @@ pub(crate) fn pending(
             Ok(PendingUndo {
                 sequence,
                 command: TurnUndoneCommand {
-                    project_id: SageProjectId::parse(project)
-                        .map_err(|_| StoreError::Corrupt("undo project"))?,
-                    chat_id: SageChatId::parse(chat)
-                        .map_err(|_| StoreError::Corrupt("undo chat"))?,
-                    session_id: SageAgentSessionId::parse(session)
-                        .map_err(|_| StoreError::Corrupt("undo session"))?,
+                    owner: RuntimeOwner {
+                        project_id: SageProjectId::parse(project)
+                            .map_err(|_| StoreError::Corrupt("undo project"))?,
+                        chat_id: SageChatId::parse(chat)
+                            .map_err(|_| StoreError::Corrupt("undo chat"))?,
+                        session_id: SageAgentSessionId::parse(session)
+                            .map_err(|_| StoreError::Corrupt("undo session"))?,
+                        runtime_epoch: epoch,
+                    },
                     turn_id: SageTurnId::parse(turn)
                         .map_err(|_| StoreError::Corrupt("undo turn"))?,
                     rewind_turns,
-                    runtime_epoch: epoch,
                     harness_reverted,
                     cut_at,
                     now_millis: 0,
@@ -119,21 +122,26 @@ pub fn start(database: &Database, command: &TurnUndoneCommand) -> Result<(), Sto
         .map_err(|_| StoreError::Corrupt("turn undo storage"))?;
     let tx = connection.transaction()?;
     let (project, chat, session) = (
-        command.project_id.as_str(),
-        command.chat_id.as_str(),
-        command.session_id.as_str(),
+        command.owner.project_id.as_str(),
+        command.owner.chat_id.as_str(),
+        command.owner.session_id.as_str(),
     );
     let running: bool = tx.query_row(
         "SELECT EXISTS(SELECT 1 FROM session_runtime_epochs e JOIN chat_session_heads h
          ON h.session_id=e.session_id WHERE h.project_id=?1 AND h.chat_id=?2
          AND e.session_id=?3 AND e.runtime_epoch=?4 AND e.state='running')",
-        params![project, chat, session, command.runtime_epoch.get() as i64],
+        params![
+            project,
+            chat,
+            session,
+            command.owner.runtime_epoch.get() as i64
+        ],
         |row| row.get(0),
     )?;
     if !running || pending(&tx, project, chat)?.is_some() || !command.matches_latest(&tx)? {
         return Err(StoreError::Conflict("undoIntent"));
     }
-    let payload = serde_json::json!({"state":"started", "runtimeEpoch":command.runtime_epoch.get(),
+    let payload = serde_json::json!({"state":"started", "runtimeEpoch":command.owner.runtime_epoch.get(),
         "harnessReverted":command.harness_reverted, "cutAt":command.cut_at,"rewindTurns":command.rewind_turns})
     .to_string();
     let write = SessionWrite::begin(&tx, command, command.now_millis)?;
@@ -166,7 +174,11 @@ pub(super) fn rollback_in(
     tx: &Transaction<'_>,
     command: &TurnUndoneCommand,
 ) -> Result<(), StoreError> {
-    let Some(mut intent) = pending(tx, command.project_id.as_str(), command.chat_id.as_str())?
+    let Some(mut intent) = pending(
+        tx,
+        command.owner.project_id.as_str(),
+        command.owner.chat_id.as_str(),
+    )?
     else {
         return Ok(());
     };
@@ -184,7 +196,7 @@ pub(super) fn release_reservation(
 ) -> Result<(), StoreError> {
     usage::record(
         tx,
-        command.session_id.as_str(),
+        command.owner.session_id.as_str(),
         Growth::facts(-settlement_facts(command), -reservation_bytes(command)),
     )
 }

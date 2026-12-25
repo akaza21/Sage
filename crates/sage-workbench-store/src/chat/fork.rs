@@ -88,13 +88,13 @@ fn stage_fork_chat(
     source: &ForkSource,
     external_session_id: &ExternalId,
 ) -> AppResult<String> {
-    let project = source.project_id.as_str();
+    let project = source.owner.project_id.as_str();
     validate_chat_identifier("Project ID", project)?;
     if current_layout.project_id != project
         || !current_layout
             .tabs
             .iter()
-            .any(|tab| tab.kind == "chat" && tab.id == source.chat_id.as_str())
+            .any(|tab| tab.kind == "chat" && tab.id == source.owner.chat_id.as_str())
     {
         return Err(AppError::InvalidRequest(
             "The forked Chat is not in the current Project layout".into(),
@@ -113,7 +113,7 @@ fn stage_fork_chat(
     let parent_title = chat_title(
         transaction,
         project,
-        source.chat_id.as_str(),
+        source.owner.chat_id.as_str(),
         "The forked Chat no longer exists",
     )?;
     let title = fork_title(&parent_title, titles.iter().map(String::as_str));
@@ -131,7 +131,7 @@ fn stage_fork_chat(
         transaction,
         project,
         &chat_id,
-        source.chat_id.as_str(),
+        source.owner.chat_id.as_str(),
         &title,
     )?;
     let child = SageChatId::parse(chat_id.clone())

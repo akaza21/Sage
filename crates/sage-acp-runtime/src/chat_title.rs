@@ -103,12 +103,7 @@ impl TitleScheduler {
         {
             return;
         }
-        let owner = sage_acp_protocol::scheduler::RuntimeOwner {
-            project_id: intent.project_id.clone(),
-            chat_id: intent.chat_id.clone(),
-            session_id: intent.session_id.clone(),
-            runtime_epoch: intent.runtime_epoch,
-        };
+        let owner = intent.owner.clone();
         self.start_with_timing(owner, intent.active_turn.turn_id.clone(), adapter, timing);
     }
 
@@ -300,15 +295,12 @@ impl TitleLane for TitleScheduler {
             .ok()
             .flatten()
         {
-            let _ = self
-                .publisher
-                .publish_committed(sage_acp_core::ProjectionChangedV1 {
-                    project_id: active.attempt.owner.project_id.clone(),
-                    chat_id: active.attempt.owner.chat_id.clone(),
-                    session_id: active.attempt.owner.session_id.clone(),
-                    projection_revision: revision,
-                    child_projection_epoch: 0,
-                });
+            let _ =
+                self.publisher
+                    .publish_committed(sage_acp_core::ProjectionChangedV1::for_owner(
+                        &active.attempt.owner,
+                        revision,
+                    ));
         }
         let mut followup = None;
         if !adapter.title_pending() {

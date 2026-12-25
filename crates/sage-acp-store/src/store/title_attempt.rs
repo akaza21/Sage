@@ -11,7 +11,7 @@ use sage_db::database::Database;
 
 use super::{
     StoreError,
-    facts::{SessionWrite, projection_from_i64},
+    facts::{SessionWrite, owner_params, projection_from_i64},
     owner::Owner,
 };
 
@@ -256,11 +256,7 @@ fn latest(
 
 impl TitleAttempt {
     fn owner(&self) -> Owner<'_> {
-        Owner::session(
-            self.owner.project_id.as_str(),
-            self.owner.chat_id.as_str(),
-            self.owner.session_id.as_str(),
-        )
+        Owner::from(&self.owner)
     }
 }
 
@@ -353,11 +349,8 @@ fn anchor_valid(connection: &Connection, attempt: &TitleAttempt) -> Result<bool,
     );
     Ok(connection.query_row(
         &sql,
-        params![
-            attempt.owner.project_id.as_str(),
-            attempt.owner.chat_id.as_str(),
-            attempt.owner.session_id.as_str(),
-            attempt.owner.runtime_epoch.get() as i64,
+        owner_params![
+            attempt.owner,
             attempt.anchor.as_str(),
             attempt.title,
             attempt.source

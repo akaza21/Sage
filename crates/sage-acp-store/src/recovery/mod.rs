@@ -1,8 +1,10 @@
 use rusqlite::{OptionalExtension, params};
 
 use crate::store::{
-    RecoverRuntimeCommand, RecoveryCandidate, StoreError, facts::SessionWrite,
-    load_recovery_candidates, owner::Owner, recordable_terminal_reason, store_error::ensure_one,
+    RecoverRuntimeCommand, RecoveryCandidate, StoreError,
+    facts::{SessionWrite, owner_params},
+    load_recovery_candidates, recordable_terminal_reason,
+    store_error::ensure_one,
     terminalize_recovery_epoch,
 };
 use sage_acp_core::sage_closed;
@@ -52,7 +54,7 @@ pub(crate) fn recover_runtime_after_zero_process(
     let candidates = load_recovery_candidates(connection)?;
     let report = match candidates
         .into_iter()
-        .find(|candidate| exact_candidate(candidate, &command))
+        .find(|candidate| candidate.owner == command.owner)
     {
         Some(candidate) => recover_candidate(
             connection,
@@ -63,13 +65,6 @@ pub(crate) fn recover_runtime_after_zero_process(
         None => replay_recovered_runtime(connection, &command),
     }?;
     Ok(report)
-}
-
-fn exact_candidate(candidate: &RecoveryCandidate, command: &RecoverRuntimeCommand) -> bool {
-    candidate.project_id == command.project_id
-        && candidate.chat_id == command.chat_id
-        && candidate.session_id == command.session_id
-        && candidate.runtime_epoch == command.runtime_epoch
 }
 
 /// Replays only an exact recovery postcondition. Returning the persisted
@@ -89,12 +84,7 @@ fn replay_recovered_runtime(
                        'waitingApproval','waitingUser','cancelling'))
              FROM agent_sessions s JOIN session_runtime_epochs e ON e.session_id=s.id
              WHERE s.project_id=?1 AND s.chat_id=?2 AND s.id=?3 AND e.runtime_epoch=?4",
-            params![
-                command.project_id.as_str(),
-                command.chat_id.as_str(),
-                command.session_id.as_str(),
-                command.runtime_epoch.get() as i64,
-            ],
+            owner_params![command.owner],
             |row| <(String, String, i64, String, Option<String>, bool, bool)>::try_from(row),
         )
         .optional()?;
@@ -136,7 +126,8 @@ fn recover_candidate(
         candidate.session_state,
         SessionState::Ready | SessionState::Active
     );
-    let rewind = crate::store::pending_thread_rewind(&transaction, candidate.session_id.as_str())?;
+    let rewind =
+        crate::store::pending_thread_rewind(&transaction, candidate.owner.session_id.as_str())?;
     // A pending cut proves the undo committed, not that a later prompt was
     // never delivered. Include terminal deliveryUnknown turns too: their
     // native effects remain uncertain even though they are no longer live.
@@ -149,8 +140,8 @@ fn recover_candidate(
                  WHERE t.session_id=?1 AND t.runtime_epoch=?2 AND t.ordinal>undone.ordinal
                    AND t.delivery_state NOT IN ('notWritten','zeroBytes'))",
                 params![
-                    candidate.session_id.as_str(),
-                    candidate.runtime_epoch.get() as i64,
+                    candidate.owner.session_id.as_str(),
+                    candidate.owner.runtime_epoch.get() as i64,
                     rewind.turn_id.as_str()
                 ],
                 |row| row.get::<_, bool>(0),
@@ -165,23 +156,18 @@ fn recover_candidate(
     if park && reason.reason == TurnTerminalReason::ProtocolError {
         crate::store::note_agent_ended(&transaction, &candidate, now_millis)?;
     }
-    let owner = Owner::session(
-        candidate.project_id.as_str(),
-        candidate.chat_id.as_str(),
-        candidate.session_id.as_str(),
-    );
-    let write = SessionWrite::begin(&transaction, owner, now_millis)?;
+    let write = SessionWrite::begin(&transaction, &candidate.owner, now_millis)?;
     let projection = write.projection;
     let terminal_turn = if park_undone {
         crate::store::terminalize_epoch(
             &write,
-            candidate.runtime_epoch,
+            candidate.owner.runtime_epoch,
             TurnState::Cancelled,
             "undoRecovery",
         )?;
         None
     } else {
-        terminalize_recovery_epoch(&write, candidate.runtime_epoch, reason)?
+        terminalize_recovery_epoch(&write, candidate.owner.runtime_epoch, reason)?
     };
     ensure_one(
         transaction.execute(
@@ -190,8 +176,8 @@ fn recover_candidate(
              WHERE session_id=?1 AND runtime_epoch=?2
                AND state IN ('starting','running','terminating')",
             params![
-                candidate.session_id.as_str(),
-                candidate.runtime_epoch.get() as i64,
+                candidate.owner.session_id.as_str(),
+                candidate.owner.runtime_epoch.get() as i64,
                 now_millis,
                 if park { "exited" } else { "failed" }
             ],
@@ -201,7 +187,7 @@ fn recover_candidate(
     if !park {
         transaction.execute(
             "DELETE FROM chat_session_heads WHERE session_id=?1",
-            [candidate.session_id.as_str()],
+            [candidate.owner.session_id.as_str()],
         )?;
     }
     ensure_one(
@@ -209,7 +195,7 @@ fn recover_candidate(
             "UPDATE agent_sessions SET state=?4, residency='cold', revision=revision+1,
                  projection_revision=?2, updated_at=?3, terminal_at=?5 WHERE id=?1",
             params![
-                candidate.session_id.as_str(),
+                candidate.owner.session_id.as_str(),
                 projection.get() as i64,
                 now_millis,
                 if park { "ready" } else { "failed" },
@@ -223,8 +209,8 @@ fn recover_candidate(
             "UPDATE chats SET projection_revision=?3, updated_at=?4
              WHERE project_id=?1 AND id=?2",
             params![
-                candidate.project_id.as_str(),
-                candidate.chat_id.as_str(),
+                candidate.owner.project_id.as_str(),
+                candidate.owner.chat_id.as_str(),
                 projection.get() as i64,
                 now_millis
             ],
@@ -248,7 +234,7 @@ fn resumes_conversation(
             "SELECT {} FROM agent_sessions WHERE id=?1",
             crate::store::session_head::RESUMABLE
         ),
-        [candidate.session_id.as_str()],
+        [candidate.owner.session_id.as_str()],
         |row| row.get(0),
     )?)
 }

@@ -1,5 +1,5 @@
 use sage_acp_core::{NativeRpcIntent, NativeRpcReply, NativeRpcRequest};
-use sage_acp_protocol::{intent::ExternalId, scheduler::RuntimeOwner};
+use sage_acp_protocol::intent::ExternalId;
 use sage_acp_runtime::HostError;
 use sage_acp_store::ForkSource;
 
@@ -27,12 +27,7 @@ pub enum ChatForkError {
 
 impl AcpService {
     pub fn fork_native_session(&self, source: &ForkSource) -> Result<ExternalId, ChatForkError> {
-        let owner = RuntimeOwner {
-            project_id: source.project_id.clone(),
-            chat_id: source.chat_id.clone(),
-            session_id: source.session_id.clone(),
-            runtime_epoch: source.runtime_epoch,
-        };
+        let owner = source.owner.clone();
         let host = self
             .host_for(&owner)
             .map_err(|_| ChatForkError::Unavailable)?;
@@ -71,12 +66,7 @@ impl AcpService {
         fork: &ExternalId,
         committed: bool,
     ) -> bool {
-        let owner = RuntimeOwner {
-            project_id: source.project_id.clone(),
-            chat_id: source.chat_id.clone(),
-            session_id: source.session_id.clone(),
-            runtime_epoch: source.runtime_epoch,
-        };
+        let owner = source.owner.clone();
         let Ok(host) = self.host_for(&owner) else {
             return false;
         };

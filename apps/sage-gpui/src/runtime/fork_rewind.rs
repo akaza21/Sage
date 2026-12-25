@@ -289,7 +289,7 @@ impl BackendRuntime {
                     && let Some(child_sid) = child_page.current_session_id
                 {
                     let _ = self.inner.settings.carry_chat_access(
-                        source.session_id.as_str(),
+                        source.owner.session_id.as_str(),
                         child_sid.as_str(),
                         sage_core::time::now_millis(),
                     );

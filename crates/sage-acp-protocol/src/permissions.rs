@@ -1,8 +1,6 @@
+use crate::scheduler::RuntimeOwner;
 use crate::{
-    contract::{
-        ContractError, RequiredText, RuntimeEpoch, SafeText, SageAgentSessionId,
-        SageServerRequestId, SageTurnId,
-    },
+    contract::{ContractError, RequiredText, SafeText, SageServerRequestId, SageTurnId},
     intent::ExternalId,
 };
 
@@ -91,11 +89,8 @@ impl std::fmt::Debug for DenyReason {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PermissionIntent {
     pub request_id: SageServerRequestId,
-    pub project_id: crate::contract::SageProjectId,
-    pub chat_id: crate::contract::SageChatId,
-    pub session_id: SageAgentSessionId,
+    pub owner: RuntimeOwner,
     pub turn_id: SageTurnId,
-    pub runtime_epoch: RuntimeEpoch,
     pub binding_digest: String,
     pub external_request_id: ExternalId,
     pub kind: RequiredText<128>,

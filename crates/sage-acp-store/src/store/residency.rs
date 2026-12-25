@@ -1,23 +1,21 @@
-use rusqlite::{OptionalExtension, params};
+use rusqlite::OptionalExtension;
 use sage_db::database::Database;
 
 use sage_acp_protocol::{
-    contract::{RequiredText, RuntimeEpoch, SageAgentSessionId, SageChatId, SageProjectId},
+    contract::RequiredText,
     lifecycle::{Residency, SessionState},
+    scheduler::RuntimeOwner,
 };
 
 use super::{
     StoreError,
     chat_change::{ChatChange, SessionMutation},
-    facts::commit,
+    facts::{commit, owner_params},
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ParkSessionCommand {
-    pub project_id: SageProjectId,
-    pub chat_id: SageChatId,
-    pub session_id: SageAgentSessionId,
-    pub runtime_epoch: RuntimeEpoch,
+    pub owner: RuntimeOwner,
     pub exit_kind: RequiredText<128>,
     pub now_millis: i64,
 }
@@ -42,12 +40,7 @@ pub(crate) fn park_session_after_zero_process_in(
             "SELECT s.state,e.state,s.revision,s.projection_revision,e.exit_kind
              FROM agent_sessions s JOIN session_runtime_epochs e ON e.session_id=s.id
              WHERE s.project_id=?1 AND s.chat_id=?2 AND s.id=?3 AND e.runtime_epoch=?4",
-            params![
-                command.project_id.as_str(),
-                command.chat_id.as_str(),
-                command.session_id.as_str(),
-                command.runtime_epoch.get() as i64
-            ],
+            owner_params![command.owner],
             |row| row.try_into(),
         )
         .optional()?
@@ -58,8 +51,8 @@ pub(crate) fn park_session_after_zero_process_in(
             return Err(StoreError::TerminalConflict("runtimeEpoch"));
         }
         return SessionMutation::duplicate(
-            command.session_id,
-            Some(command.runtime_epoch),
+            command.owner.session_id,
+            Some(command.owner.runtime_epoch),
             SessionState::Ready,
             row.2,
             row.3,
@@ -69,14 +62,9 @@ pub(crate) fn park_session_after_zero_process_in(
         return Err(StoreError::InvalidTransition("sessionPark"));
     }
 
-    let change = ChatChange::begin(
-        &transaction,
-        &command.project_id,
-        &command.chat_id,
-        command.now_millis,
-    )?;
-    let session = &command.session_id;
-    let epoch = command.runtime_epoch;
+    let change = ChatChange::begin_for(&transaction, &command.owner, command.now_millis)?;
+    let session = &command.owner.session_id;
+    let epoch = command.owner.runtime_epoch;
     change.end_epoch(session, epoch, "exited", command.exit_kind.as_str())?;
     let revision = change.move_session(session, row.2, SessionState::Ready, Residency::Cold)?;
     let payload = serde_json::json!({"runtimeEpoch": epoch.get()});

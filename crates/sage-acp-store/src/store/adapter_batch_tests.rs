@@ -8,6 +8,7 @@ use sage_acp_protocol::{
     contract::{ClientIntentId, EntityRevision, RequiredText, SafeText, SchemaVersionV1},
     intent::{ActivityProvenanceV1, ActivitySourceKind, ExternalId, NormalizedPayload},
     lifecycle::{ActivityLifecycle, DeliveryState, ItemLifecycle, TurnState},
+    scheduler::RuntimeOwner,
 };
 use sage_core::limits::LIMITS;
 
@@ -280,10 +281,12 @@ fn a_cancelled_turn_names_the_user_only_when_the_user_cancelled() {
         if user_cancelled {
             let command = BeginCancelCommand {
                 turn: TurnMutationCommand {
-                    project_id: project(),
-                    chat_id: chat(),
-                    session_id: fixture.owner.session_id.clone(),
-                    runtime_epoch: fixture.owner.runtime_epoch,
+                    owner: RuntimeOwner {
+                        project_id: project(),
+                        chat_id: chat(),
+                        session_id: fixture.owner.owner.session_id.clone(),
+                        runtime_epoch: fixture.owner.owner.runtime_epoch,
+                    },
                     turn_id: fixture.owner.turn_id.clone(),
                     expected_revision: EntityRevision::new(1).unwrap(),
                     now_millis: 6,

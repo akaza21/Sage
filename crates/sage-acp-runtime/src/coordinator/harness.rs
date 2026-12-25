@@ -23,10 +23,7 @@ impl<A: ProjectIntentAuthority> SendCoordinator<A> {
             return Err(prepare_failure(CoordinatorError::Intent));
         }
         let command = TurnMutationCommand {
-            project_id: owner.project_id.clone(),
-            chat_id: owner.chat_id.clone(),
-            session_id: owner.session_id.clone(),
-            runtime_epoch: owner.runtime_epoch,
+            owner: owner.clone(),
             turn_id: SageTurnId::new(),
             expected_revision: EntityRevision::ZERO,
             now_millis,
@@ -62,9 +59,9 @@ impl<A: ProjectIntentAuthority> SendCoordinator<A> {
         };
         if let Err(error) = publish(
             &self.publisher,
-            &dispatch.command.project_id,
-            &dispatch.command.chat_id,
-            &dispatch.command.session_id,
+            &dispatch.command.owner.project_id,
+            &dispatch.command.owner.chat_id,
+            &dispatch.command.owner.session_id,
             dispatch.accepted_projection_revision,
         ) {
             return Err(Box::new(PrepareFailure {
@@ -85,10 +82,7 @@ impl<A: ProjectIntentAuthority> SendCoordinator<A> {
         let notice = crate::adapter_pump::refused_turn_notice()
             .map_err(|_| CoordinatorError::JournalProtocol)?;
         let mutation = StoreMutation::SessionNotice(sage_acp_store::SessionNoticeCommand {
-            project_id: owner.project_id.clone(),
-            chat_id: owner.chat_id.clone(),
-            session_id: owner.session_id.clone(),
-            runtime_epoch: owner.runtime_epoch,
+            owner: owner.clone(),
             notice,
             now_millis,
         });

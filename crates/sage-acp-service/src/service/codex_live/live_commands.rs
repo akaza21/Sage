@@ -109,12 +109,7 @@ impl Lane<'_> {
         &self,
         command: sage_acp_store::CloseSessionCommand,
     ) -> Result<HostOutcome, CodexSessionError> {
-        let owner = RuntimeOwner {
-            project_id: command.project_id.clone(),
-            chat_id: command.chat_id.clone(),
-            session_id: command.session_id.clone(),
-            runtime_epoch: command.runtime_epoch,
-        };
+        let owner = command.owner.clone();
         let intent = HostCloseIntent { command };
         let host = match self.runtime.for_owner(&owner) {
             Ok(host) => host,

@@ -8,8 +8,8 @@ pub(super) fn update_existing(
     bytes: i64,
     file_revision: bool,
 ) -> Result<ItemIngressMutation, StoreError> {
-    if existing.project_id != command.project_id.as_str()
-        || existing.chat_id != command.chat_id.as_str()
+    if existing.project_id != command.owner.project_id.as_str()
+        || existing.chat_id != command.owner.chat_id.as_str()
         || existing.turn_id != command.turn_id.as_str()
         || existing.activity_id.as_deref() != command.activity_id.as_ref().map(|v| v.as_str())
     {
@@ -73,7 +73,7 @@ pub(super) fn update_existing(
         ])?;
     super::super::usage::record(
         transaction,
-        command.session_id.as_str(),
+        command.owner.session_id.as_str(),
         super::super::usage::Growth::items(0, delta),
     )?;
     let item_id =

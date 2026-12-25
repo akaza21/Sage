@@ -1,5 +1,5 @@
 use crate::store::store_error::require;
-use rusqlite::{OptionalExtension, Transaction, params};
+use rusqlite::{OptionalExtension, Transaction};
 
 use sage_acp_protocol::{
     intent::{ExternalId, NormalizedPayload},
@@ -7,7 +7,10 @@ use sage_acp_protocol::{
 };
 
 use super::{AdapterStoreOwner, MutationDisposition, StoreError};
-use crate::store::{ItemIngressCommand, facts::turn_params};
+use crate::store::{
+    ItemIngressCommand,
+    facts::{owner_params, turn_params},
+};
 
 /// An admitted parent Item and its native child identity commit together.
 /// The display collaboration payload does not grant this authority. The
@@ -45,10 +48,10 @@ pub(super) fn apply(
         .optional()?;
     match existing_owner {
         Some((project, chat, session, epoch, parent))
-            if project == owner.project_id.as_str()
-                && chat == owner.chat_id.as_str()
-                && session == owner.session_id.as_str()
-                && epoch == owner.runtime_epoch.get() as i64
+            if project == owner.owner.project_id.as_str()
+                && chat == owner.owner.chat_id.as_str()
+                && session == owner.owner.session_id.as_str()
+                && epoch == owner.owner.runtime_epoch.get() as i64
                 && parent == owner.external_session_id.as_str() => {}
         Some(_) => {
             return Err(StoreError::Conflict("childThreadOwner"));
@@ -59,14 +62,11 @@ pub(super) fn apply(
                  (native_child_thread_id,project_id,chat_id,session_id,runtime_epoch,
                   parent_thread_id,source,created_at)
                  VALUES(?1,?2,?3,?4,?5,?6,'codexSubAgentActivity',?7)",
-                params![
-                    child.as_str(),
-                    owner.project_id.as_str(),
-                    owner.chat_id.as_str(),
-                    owner.session_id.as_str(),
-                    owner.runtime_epoch.get() as i64,
+                owner_params![
+                    [child.as_str()],
+                    owner.owner,
                     owner.external_session_id.as_str(),
-                    item.now_millis,
+                    item.now_millis
                 ],
             )?;
         }

@@ -24,6 +24,7 @@ use sage_acp_protocol::lifecycle::{
     Residency, ServerRequestState, SessionState, ToolState, TurnState, TurnTerminalReason,
 };
 use sage_acp_protocol::permissions::PermissionDecision;
+use sage_acp_protocol::scheduler::RuntimeOwner;
 use sage_acp_store::{
     AcpChatPage, ItemContent, PENDING_CAPABILITIES_JSON, PermissionRequestSource, PlanEntry,
     PlanEntryState, SessionProjection, TextRole, ToolPresentation, TurnProjection, hex_digest,
@@ -1666,10 +1667,12 @@ fn an_agent_picked_again_remembers_the_chat_and_gets_what_it_missed() {
             sage_acp_store::record_turn_undone(
                 rt.database(),
                 &sage_acp_store::TurnUndoneCommand {
-                    project_id: page.project_id.clone(),
-                    chat_id: page.chat_id.clone(),
-                    session_id: turn.session_id.clone(),
-                    runtime_epoch: turn.runtime_epoch,
+                    owner: RuntimeOwner {
+                        project_id: page.project_id.clone(),
+                        chat_id: page.chat_id.clone(),
+                        session_id: turn.session_id.clone(),
+                        runtime_epoch: turn.runtime_epoch,
+                    },
                     turn_id: turn.id.clone(),
                     rewind_turns: Vec::new(),
                     harness_reverted: true,
@@ -2627,11 +2630,8 @@ fn a_typed_message_answers_an_open_question_and_reaches_the_agent_once(cx: &mut 
         settle(vcx);
         if already_answered {
             rt.resolve_permission(sage_acp_service::PermissionDecisionIntent {
-                project_id: target.project_id,
-                chat_id: target.chat_id,
-                session_id: target.session_id,
+                owner: target.owner,
                 turn_id: target.turn_id,
-                runtime_epoch: target.runtime_epoch,
                 request_id: target.request_id,
                 decision: PermissionDecision::DENY,
             })
@@ -2677,11 +2677,8 @@ fn a_question_codex_asks_while_it_works_is_answered_during_the_turn_or_ends_with
         let [target] = targets().try_into().ok().expect("one card");
         let answers = serde_json::json!([{"questionId": "0", "selectedOption": "SQLite"}]);
         rt.resolve_permission(sage_acp_service::PermissionDecisionIntent {
-            project_id: target.project_id,
-            chat_id: target.chat_id,
-            session_id: target.session_id,
+            owner: target.owner,
             turn_id: target.turn_id,
-            runtime_epoch: target.runtime_epoch,
             request_id: target.request_id,
             decision: PermissionDecision::Answer(serde_json::from_value(answers).unwrap()),
         })

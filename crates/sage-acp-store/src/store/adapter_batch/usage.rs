@@ -96,13 +96,13 @@ pub(crate) fn collect_provider_turn_spends(
     let session_meta: Option<(String, Option<String>)> = connection
         .query_row(
             "SELECT binding_id, model_id FROM agent_sessions WHERE id = ?1",
-            [owner.session_id.as_str()],
+            [owner.owner.session_id.as_str()],
             |row| row.try_into(),
         )
         .optional()
         .ok()
         .flatten();
-    let runtime_epoch = i64::try_from(owner.runtime_epoch.get()).unwrap_or(0);
+    let runtime_epoch = i64::try_from(owner.owner.runtime_epoch.get()).unwrap_or(0);
     let has_authoritative_spend = command
         .events()
         .iter()
@@ -120,7 +120,7 @@ pub(crate) fn collect_provider_turn_spends(
                     continue;
                 };
                 out.push(TurnSpendInput {
-                    session_id: owner.session_id.as_str().to_owned(),
+                    session_id: owner.owner.session_id.as_str().to_owned(),
                     runtime_epoch,
                     turn_id: owner.turn_id.as_str().to_owned(),
                     harness_id,
@@ -145,7 +145,7 @@ pub(crate) fn collect_provider_turn_spends(
                     )
                 });
                 out.push(TurnSpendInput {
-                    session_id: owner.session_id.as_str().to_owned(),
+                    session_id: owner.owner.session_id.as_str().to_owned(),
                     runtime_epoch,
                     turn_id: owner.turn_id.as_str().to_owned(),
                     harness_id,

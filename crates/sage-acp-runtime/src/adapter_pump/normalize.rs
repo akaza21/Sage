@@ -42,7 +42,7 @@ impl<A: HarnessAdapter, J: AdapterBatchJournal, R: ResourceMapper> AdapterPump<A
             "runtimeItemId",
             format!(
                 "sage-runtime-{}-{}",
-                self.intent.runtime_epoch.get(),
+                self.intent.owner.runtime_epoch.get(),
                 self.next_synthetic_item
             ),
         )

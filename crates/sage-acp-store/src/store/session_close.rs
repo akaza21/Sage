@@ -34,9 +34,9 @@ impl ClosingRow {
                 "SELECT state,revision,projection_revision FROM agent_sessions
                  WHERE project_id=?1 AND chat_id=?2 AND id=?3",
                 params![
-                    command.project_id.as_str(),
-                    command.chat_id.as_str(),
-                    command.session_id.as_str()
+                    command.owner.project_id.as_str(),
+                    command.owner.chat_id.as_str(),
+                    command.owner.session_id.as_str()
                 ],
                 |row| row.try_into(),
             )
@@ -51,8 +51,8 @@ impl ClosingRow {
 
     fn duplicate(self, command: CloseSessionCommand) -> Result<SessionMutation, StoreError> {
         SessionMutation::duplicate(
-            command.session_id,
-            Some(command.runtime_epoch),
+            command.owner.session_id,
+            Some(command.owner.runtime_epoch),
             self.state,
             self.revision,
             self.projection_revision,
@@ -76,13 +76,13 @@ pub fn close_session(
     }
     let change = ChatChange::begin_on_view(
         &transaction,
-        &command.project_id,
-        &command.chat_id,
+        &command.owner.project_id,
+        &command.owner.chat_id,
         command.expected_projection_revision,
         command.now_millis,
     )?;
-    let session = &command.session_id;
-    let epoch = command.runtime_epoch;
+    let session = &command.owner.session_id;
+    let epoch = command.owner.runtime_epoch;
     let epoch_state = epoch_state(&transaction, &command)?;
     require(
         matches!(epoch_state.as_str(), "starting" | "running" | "terminating"),
@@ -129,14 +129,9 @@ pub fn finalize_close_after_zero_process(
     if row.state != SessionState::Closing || epoch_state != "terminating" {
         return Err(StoreError::InvalidTransition("closeFinalize"));
     }
-    let change = ChatChange::begin(
-        &transaction,
-        &command.project_id,
-        &command.chat_id,
-        command.now_millis,
-    )?;
-    let session = &command.session_id;
-    let epoch = command.runtime_epoch;
+    let change = ChatChange::begin_for(&transaction, &command.owner, command.now_millis)?;
+    let session = &command.owner.session_id;
+    let epoch = command.owner.runtime_epoch;
     terminalize_epoch(
         &change.write(session),
         epoch,
@@ -161,8 +156,8 @@ fn epoch_state(
         .query_row(
             "SELECT state FROM session_runtime_epochs WHERE session_id=?1 AND runtime_epoch=?2",
             params![
-                command.session_id.as_str(),
-                command.runtime_epoch.get() as i64
+                command.owner.session_id.as_str(),
+                command.owner.runtime_epoch.get() as i64
             ],
             |row| row.get(0),
         )
@@ -180,16 +175,16 @@ fn ensure_same_intent(
              WHERE project_id=?1 AND chat_id=?2 AND session_id=?3 AND kind='sessionCloseIntent'
                AND json_extract(payload_json,'$.clientIntentId')=?4 LIMIT 1",
             params![
-                command.project_id.as_str(),
-                command.chat_id.as_str(),
-                command.session_id.as_str(),
+                command.owner.project_id.as_str(),
+                command.owner.chat_id.as_str(),
+                command.owner.session_id.as_str(),
                 command.client_intent_id.as_str()
             ],
             |row| row.get(0),
         )
         .optional()?;
     require(
-        epoch == Some(command.runtime_epoch.get() as i64),
+        epoch == Some(command.owner.runtime_epoch.get() as i64),
         "clientIntent",
     )?;
     Ok(())

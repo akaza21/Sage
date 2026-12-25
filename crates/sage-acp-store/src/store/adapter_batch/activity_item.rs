@@ -40,11 +40,8 @@ pub(super) fn apply(
     let activity = super::super::activity_ingress::apply_activity_ingress_in(
         transaction,
         super::super::ActivityIngressCommand {
-            project_id: owner.project_id.clone(),
-            chat_id: owner.chat_id.clone(),
-            session_id: owner.session_id.clone(),
+            owner: owner.owner.clone(),
             turn_id: owner.turn_id.clone(),
-            runtime_epoch: owner.runtime_epoch,
             external_activity_id: external_activity_id.clone(),
             activity_kind: activity_kind.clone(),
             parent_activity_id,

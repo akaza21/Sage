@@ -6,8 +6,11 @@
 
 use rusqlite::{Connection, OptionalExtension, Transaction, params};
 
-use sage_acp_protocol::contract::{
-    ProjectionRevision, RuntimeEpoch, SageAgentSessionId, SageChatId, SageProjectId, SageTurnId,
+use sage_acp_protocol::{
+    contract::{
+        ProjectionRevision, RuntimeEpoch, SageAgentSessionId, SageChatId, SageProjectId, SageTurnId,
+    },
+    scheduler::RuntimeOwner,
 };
 
 use super::{
@@ -51,12 +54,9 @@ sage_core::text_enum! {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TurnUndoneCommand {
-    pub project_id: SageProjectId,
-    pub chat_id: SageChatId,
-    pub session_id: SageAgentSessionId,
     /// The runtime that undid the Turn; until a later one runs a Turn, a
     /// rewind it leaves pending is not yet applied.
-    pub runtime_epoch: RuntimeEpoch,
+    pub owner: RuntimeOwner,
     pub turn_id: SageTurnId,
     /// Exact visible suffix, newest first, capped at the renderer's 100 retained turns.
     /// Empty for the legacy last-turn file undo.
@@ -79,9 +79,9 @@ impl TurnUndoneCommand {
 
     fn matches_latest(&self, connection: &Connection) -> Result<bool, StoreError> {
         let (project, chat, session, turn) = (
-            self.project_id.as_str(),
-            self.chat_id.as_str(),
-            self.session_id.as_str(),
+            self.owner.project_id.as_str(),
+            self.owner.chat_id.as_str(),
+            self.owner.session_id.as_str(),
             self.turn_id.as_str(),
         );
         if self.rewind_turns.is_empty() {
@@ -126,7 +126,7 @@ pub(super) fn undo_payload_for(
 ) -> String {
     serde_json::json!({"kind":TURN_UNDONE,"entityId":turn.as_str(),
         "state":"committed","thread":thread.as_str(),
-        "runtimeEpoch":command.runtime_epoch.get(),"cutAt":command.cut_at})
+        "runtimeEpoch":command.owner.runtime_epoch.get(),"cutAt":command.cut_at})
     .to_string()
 }
 
@@ -135,9 +135,9 @@ pub(super) fn record_turn_undone_in(
     command: &TurnUndoneCommand,
 ) -> Result<RecordedUndo, StoreError> {
     let (project, chat, session, turn) = (
-        command.project_id.as_str(),
-        command.chat_id.as_str(),
-        command.session_id.as_str(),
+        command.owner.project_id.as_str(),
+        command.owner.chat_id.as_str(),
+        command.owner.session_id.as_str(),
         command.turn_id.as_str(),
     );
     let recorded: Option<String> = transaction

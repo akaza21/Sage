@@ -59,7 +59,7 @@ pub(super) fn record_send_observation_in(
 ) -> Result<TurnMutation, StoreError> {
     let StoredTurn {
         state, delivery, ..
-    } = StoredTurn::load(transaction, &command, command.runtime_epoch)?;
+    } = StoredTurn::load(transaction, &command, command.owner.runtime_epoch)?;
     let (next_state, next_delivery, fact) = match (observation, state, delivery) {
         (SendObservation::ProcessLost, TurnState::Failed, DeliveryState::NotWritten) => {
             (state, delivery, "sendFailedBeforeWrite")
@@ -172,7 +172,7 @@ pub(super) fn record_send_observation_in(
         terminal_reason::record_in(
             transaction,
             (&command).into(),
-            command.runtime_epoch,
+            command.owner.runtime_epoch,
             &outcome,
             command.now_millis,
         )?;
@@ -200,11 +200,11 @@ pub(super) fn transition_turn_in(
     next_delivery: DeliveryState,
     fact_kind: &'static str,
 ) -> Result<TurnMutation, StoreError> {
-    let stored = StoredTurn::load(transaction, &command, command.runtime_epoch)?;
+    let stored = StoredTurn::load(transaction, &command, command.owner.runtime_epoch)?;
     let (current_state, current_delivery) = (stored.state, stored.delivery);
     if current_state.is_terminal() {
         if current_state == next_state && current_delivery == next_delivery {
-            return stored.duplicate(transaction, command.session_id.as_str());
+            return stored.duplicate(transaction, command.owner.session_id.as_str());
         }
         return Err(StoreError::TerminalConflict("turn"));
     }

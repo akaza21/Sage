@@ -5,7 +5,10 @@ use crate::store::{
 };
 use rusqlite::Connection;
 use sage_acp_core::{StderrRing, TreeExit, runtime_lost};
-use sage_acp_protocol::contract::{RuntimeEpoch, SageAgentSessionId, SageChatId};
+use sage_acp_protocol::{
+    contract::{RuntimeEpoch, SageAgentSessionId, SageChatId},
+    scheduler::RuntimeOwner,
+};
 
 fn running_turn() -> Connection {
     turn_in("running", "correlated")
@@ -25,10 +28,12 @@ fn turn_in(state: &str, delivery: &str) -> Connection {
 
 fn lost(terminal_reason: TurnTerminalOutcome) -> RecoverRuntimeCommand {
     RecoverRuntimeCommand {
-        project_id: project(),
-        chat_id: chat(),
-        session_id: SageAgentSessionId::parse("session-one").unwrap(),
-        runtime_epoch: RuntimeEpoch::new(1).unwrap(),
+        owner: RuntimeOwner {
+            project_id: project(),
+            chat_id: chat(),
+            session_id: SageAgentSessionId::parse("session-one").unwrap(),
+            runtime_epoch: RuntimeEpoch::new(1).unwrap(),
+        },
         terminal_reason,
         now_millis: 50,
     }
@@ -176,13 +181,13 @@ fn a_lost_runtime_ends_only_its_own_tree_and_replays() {
     let mut connection = running_turn();
     add_live_trees(&connection, 1);
     let mut command = lost(TurnTerminalReason::HarnessExited.into());
-    command.session_id = SageAgentSessionId::parse("session-foreign").unwrap();
+    command.owner.session_id = SageAgentSessionId::parse("session-foreign").unwrap();
     assert!(matches!(
         recover_runtime_after_zero_process(&mut connection, command.clone()),
         Err(StoreError::Conflict("runtimeRecovery"))
     ));
-    command.chat_id = SageChatId::parse("chat-2").unwrap();
-    command.session_id = SageAgentSessionId::parse("session-2").unwrap();
+    command.owner.chat_id = SageChatId::parse("chat-2").unwrap();
+    command.owner.session_id = SageAgentSessionId::parse("session-2").unwrap();
     recover_runtime_after_zero_process(&mut connection, command).unwrap();
     assert_eq!(running_trees(&connection), ["session-one"]);
 

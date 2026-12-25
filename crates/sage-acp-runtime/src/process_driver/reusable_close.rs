@@ -61,12 +61,9 @@ impl<H: HarnessProcess, J: AdapterBatchJournal> ReusableCloseBeginState<H, J> {
         parts: CompletedDriverParts<H, J>,
     ) -> Result<ReusableClosingState<H, J>, Box<CloseFailure<Self>>> {
         let command = CloseSessionCommand {
-            project_id: parts.owner.project_id.clone(),
-            chat_id: parts.owner.chat_id.clone(),
+            owner: parts.owner.clone(),
             expected_projection_revision: sage_acp_protocol::contract::ProjectionRevision::ZERO,
             client_intent_id: sage_acp_protocol::contract::ClientIntentId::new(),
-            session_id: parts.owner.session_id.clone(),
-            runtime_epoch: parts.owner.runtime_epoch,
             now_millis: sage_core::time::now_millis(),
         };
         Self {
@@ -82,7 +79,7 @@ impl<H: HarnessProcess, J: AdapterBatchJournal> ReusableCloseBeginState<H, J> {
     pub(crate) async fn begin(
         mut self,
     ) -> Result<ReusableClosingState<H, J>, Box<CloseFailure<Self>>> {
-        if !self.command.is_for(&self.parts.owner) {
+        if self.command.owner != self.parts.owner {
             return Err(failure(self, CloseError::Intent));
         }
         if !self.close_committed {

@@ -7,11 +7,8 @@ impl crate::ActivatedSession {
     ) -> Self {
         Self {
             binding_digest,
-            project_id: owner.project_id,
-            chat_id: owner.chat_id,
-            session_id: owner.session_id,
+            owner,
             external_session_id,
-            runtime_epoch: owner.runtime_epoch,
             capabilities,
             models: Vec::new(),
             next_model_cursor: None,

@@ -13,6 +13,7 @@ use sage_acp_core::{
 use sage_acp_protocol::{
     contract::{RuntimeEpoch, SageAgentSessionId, SageChatId, SageProjectId, SageTurnId},
     intent::ExternalId,
+    scheduler::RuntimeOwner,
 };
 use sage_acp_runtime::{
     ProjectionPublishError, ProjectionPublishStatus, ProjectionPublisher, TurnNotice,
@@ -102,11 +103,13 @@ fn seed_completed_chat(db: &Database) -> (PumpIntent, SageChatId) {
     tx.commit().unwrap();
     let intent = PumpIntent {
         binding_digest: [0; 32],
-        project_id: proj,
-        chat_id: chat.clone(),
-        session_id: session,
+        owner: RuntimeOwner {
+            project_id: proj,
+            chat_id: chat.clone(),
+            session_id: session,
+            runtime_epoch: RuntimeEpoch::new(1).unwrap(),
+        },
         external_session_id: ExternalId::new("externalSessionId", "ext-1").unwrap(),
-        runtime_epoch: RuntimeEpoch::new(1).unwrap(),
         active_turn: ActiveTurnIntent::store_minted(turn).unwrap(),
     };
     (intent, chat)

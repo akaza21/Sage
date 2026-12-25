@@ -57,11 +57,8 @@ pub(super) fn convert(event: DurableAdapterEvent) -> AdapterInboundEvent {
     AdapterInboundEvent::ChildThreadItem {
         item: ItemIngressCommand {
             encoded_payload: None,
-            project_id: scope.project_id,
-            chat_id: scope.chat_id,
-            session_id: scope.session_id,
+            owner: scope.owner,
             turn_id: scope.turn_id,
-            runtime_epoch: scope.runtime_epoch,
             external_item_id,
             activity_id: None,
             payload,
