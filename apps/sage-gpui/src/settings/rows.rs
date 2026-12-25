@@ -1,6 +1,6 @@
 use gpui::{
-    App, ClickEvent, Context, Div, Hsla, IntoElement, ParentElement, Pixels, SharedString,
-    Stateful, Styled, Window, div, prelude::FluentBuilder, px,
+    AnyElement, App, ClickEvent, Context, Div, Hsla, IntoElement, ParentElement, Pixels,
+    SharedString, Stateful, Styled, Window, div, prelude::FluentBuilder, px,
 };
 use gpui_component::{IconName, Sizable as _, StyledExt as _, h_flex, input::Input, v_flex};
 
@@ -9,8 +9,9 @@ use super::ui::{
     SegmentSize, action_button, card_row, divider, linear_card, section_header, segment_pill,
     segmented_bar, setting_row, status_badge, subsection_header_with_right, switch_control,
 };
+use crate::popover::filter_chip;
 use crate::theme::SagePalette;
-use crate::ui::copy_and_toast;
+use crate::ui::{confirm_buttons, copy_and_toast};
 
 pub(super) fn page(title: &'static str, subtitle: &'static str, palette: SagePalette) -> Div {
     v_flex()
@@ -122,6 +123,80 @@ pub(crate) fn muted_text(
         .text_size(size.into())
         .text_color(palette.text_muted)
         .child(text.into())
+}
+
+pub(super) fn title_and_detail(
+    title: impl Into<SharedString>,
+    detail: Div,
+    palette: SagePalette,
+) -> Div {
+    v_flex()
+        .flex_1()
+        .min_w_0()
+        .gap(px(2.0))
+        .child(row_title(title, palette).truncate())
+        .child(detail.truncate())
+}
+
+pub(super) fn item_row(text: Div, buttons: Div) -> Div {
+    h_flex()
+        .w_full()
+        .px(px(16.0))
+        .py(px(11.0))
+        .justify_between()
+        .gap_3()
+        .child(text)
+        .child(buttons.flex_shrink_0().gap(px(6.0)))
+}
+
+pub(super) fn delete_button<D>(
+    view: &SettingsView,
+    id: String,
+    (label, confirm_label): (&'static str, String),
+    busy: bool,
+    palette: SagePalette,
+    cx: &Context<SettingsView>,
+    delete: D,
+) -> AnyElement
+where
+    D: Fn(&mut SettingsView, &mut Context<SettingsView>) + 'static,
+{
+    if view.confirm_delete.as_ref() != Some(&id) {
+        let asking = id.clone();
+        let ask = cx.listener(move |view, _, _, cx| {
+            view.confirm_delete = Some(asking.clone());
+            cx.notify();
+        });
+        return action_button(id, label, IconName::Delete, busy, palette, ask).into_any_element();
+    }
+    let answer = |delete: Option<D>| {
+        let view = cx.weak_entity();
+        move |_: &mut Window, cx: &mut App| {
+            let _ = view.update(cx, |view, cx| {
+                view.confirm_delete = None;
+                if let Some(delete) = delete.as_ref().filter(|_| !busy) {
+                    delete(view, cx);
+                }
+                cx.notify();
+            });
+        }
+    };
+    let (keep, delete) = (answer(None), answer(Some(delete)));
+    confirm_buttons(&id, confirm_label, palette, None, keep, delete).into_any_element()
+}
+
+pub(super) fn choice_chips<T: Copy + PartialEq + 'static>(
+    choices: impl IntoIterator<Item = (String, &'static str, T)>,
+    chosen: T,
+    palette: SagePalette,
+    cx: &Context<SettingsView>,
+    choose: fn(&mut SettingsView, T, &mut Context<SettingsView>),
+) -> Div {
+    let chips = choices.into_iter().map(|(id, label, value)| {
+        let pick = cx.listener(move |view, _, _, cx| choose(view, value, cx));
+        filter_chip(id, label, value == chosen, true, &palette, pick)
+    });
+    h_flex().flex_wrap().gap(px(4.0)).children(chips)
 }
 
 pub(super) fn note_row(text: impl Into<SharedString>, palette: SagePalette) -> Div {

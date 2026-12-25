@@ -1,11 +1,8 @@
 //! Off-UI-thread pinned app update mutations, inline pinned app editor,
-//! delete confirmation controls, and preview runtime card for `settings/browser.rs`.
+//! and preview runtime card for `settings/browser.rs`.
 
-use gpui::{
-    AnyElement, Context, Div, InteractiveElement, IntoElement, ParentElement, SharedString,
-    StatefulInteractiveElement, Styled, prelude::FluentBuilder, px,
-};
-use gpui_component::{Icon, IconName, Sizable as _, StyledExt as _, h_flex, v_flex};
+use gpui::{AnyElement, Context, Div, IntoElement, ParentElement, Styled, px};
+use gpui_component::{h_flex, v_flex};
 use sage_workbench_store::{
     PINNED_APPS_FILE_NAME, PinnedAppAccess, PinnedAppError, PinnedAppPatch, PinnedAppRecord,
     PinnedAppScope, PinnedAppStore,
@@ -13,7 +10,8 @@ use sage_workbench_store::{
 
 use super::SettingsView;
 use super::rows::{choice_pills, muted_text};
-use super::ui::{card_row, inline_pill, segmented_bar, switch_control};
+use super::ui::{card_row, segmented_bar, switch_control};
+use crate::loading::render_skeleton;
 use crate::runtime::{BackendEvent, BackendRuntime};
 use crate::theme::SagePalette;
 use crate::ui::toast;
@@ -25,26 +23,11 @@ pub(super) fn two_line_skeleton_row(
     palette: &SagePalette,
     visible: bool,
 ) -> Div {
-    card_row().child(
-        v_flex()
-            .gap(px(8.0))
-            .child(crate::loading::render_skeleton(
-                SharedString::from(format!("{id_prefix}-1")),
-                px(w1),
-                px(14.0),
-                px(4.0),
-                palette,
-                visible,
-            ))
-            .child(crate::loading::render_skeleton(
-                SharedString::from(format!("{id_prefix}-2")),
-                px(w2),
-                px(12.0),
-                px(4.0),
-                palette,
-                visible,
-            )),
-    )
+    let lines = [(1, w1, 14.0), (2, w2, 12.0)].map(|(line, width, height)| {
+        let id = format!("{id_prefix}-{line}");
+        render_skeleton(id, px(width), px(height), px(4.0), palette, visible)
+    });
+    card_row().child(v_flex().gap(px(8.0)).children(lines))
 }
 
 pub(super) fn render_pinned_app_editor(
@@ -159,70 +142,6 @@ pub(super) fn render_pinned_app_editor(
         .into_any_element()
 }
 
-pub(super) fn render_delete_controls(
-    app_id: String,
-    idx: usize,
-    confirming: bool,
-    loading: bool,
-    palette: SagePalette,
-    cx: &mut Context<SettingsView>,
-) -> AnyElement {
-    if !confirming {
-        return inline_pill()
-            .id(SharedString::from(format!("delete-pinned-app-{idx}")))
-            .gap(px(4.0))
-            .text_color(palette.text_muted)
-            .when(!loading, |el| {
-                el.cursor_pointer()
-                    .hover(move |s| s.bg(palette.danger_surface).text_color(palette.danger))
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.confirm_delete_pinned = Some(app_id.clone());
-                        cx.notify();
-                    }))
-            })
-            .child(Icon::new(IconName::Delete).xsmall())
-            .child("Remove")
-            .into_any_element();
-    }
-
-    let confirm_btn = inline_pill()
-        .id(SharedString::from(format!("confirm-delete-pinned-{idx}")))
-        .bg(palette.danger_surface)
-        .border_1()
-        .border_color(palette.danger)
-        .font_medium()
-        .text_color(palette.danger)
-        .when(!loading, |el| {
-            el.cursor_pointer()
-                .hover(move |s| s.bg(palette.danger).text_color(gpui::white()))
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    this.delete_pinned_app(app_id.clone(), cx);
-                }))
-        })
-        .child("Confirm");
-
-    let cancel_btn = inline_pill()
-        .id(SharedString::from(format!("cancel-delete-pinned-{idx}")))
-        .bg(palette.row_selected)
-        .border_1()
-        .border_color(palette.hairline_strong)
-        .text_color(palette.text_secondary)
-        .cursor_pointer()
-        .hover(move |s| s.bg(palette.fill_soft).text_color(palette.text_primary))
-        .on_click(cx.listener(|this, _, _, cx| {
-            this.confirm_delete_pinned = None;
-            cx.notify();
-        }))
-        .child("Cancel");
-
-    h_flex()
-        .items_center()
-        .gap(px(6.0))
-        .child(confirm_btn)
-        .child(cancel_btn)
-        .into_any_element()
-}
-
 impl SettingsView {
     pub(super) fn update_pinned_app_patch(
         &mut self,
@@ -245,7 +164,6 @@ impl SettingsView {
     }
 
     pub(super) fn delete_pinned_app(&mut self, app_id: String, cx: &mut Context<Self>) {
-        self.confirm_delete_pinned = None;
         self.change_pinned_apps(
             move |runtime, project_id| runtime.delete_pinned_app(&app_id, project_id),
             ("Removed pinned web app.", "Failed to delete pinned app"),

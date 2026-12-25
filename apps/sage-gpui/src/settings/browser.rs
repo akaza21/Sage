@@ -1,10 +1,7 @@
 //! Browser & Preview section for `SettingsView`: persisted browser preferences
 //! and pinned web apps list with inline Edit controls in Linear card grammar.
 
-use gpui::{
-    Context, Div, InteractiveElement as _, ParentElement, SharedString, Styled, div,
-    prelude::FluentBuilder, px,
-};
+use gpui::{Context, Div, ParentElement, SharedString, Styled, div, prelude::FluentBuilder, px};
 use gpui_component::{ActiveTheme as _, IconName, StyledExt as _, h_flex, v_flex};
 use sage_workbench_store::{
     BrowserPreferences, PinnedAppAccess, PinnedAppRecord, PinnedAppScope, SearchEngine,
@@ -14,9 +11,10 @@ use super::SettingsView;
 use super::browser_data::render_browser_privacy_section;
 use super::browser_downloads::render_browser_downloads_section;
 use super::browser_history::render_browser_history_section;
-use super::browser_ops::{render_delete_controls, render_pinned_app_editor, two_line_skeleton_row};
+use super::browser_ops::{render_pinned_app_editor, two_line_skeleton_row};
 use super::rows::{
-    count_badge, muted_text, note_row, row_title, rows_card, section_with_right, switch_row,
+    choice_chips, count_badge, delete_button, muted_text, note_row, rows_card, section_with_right,
+    switch_row, title_and_detail,
 };
 use super::ui::{
     action_button, card_row, card_section, icon_action_button, page_header_with_actions,
@@ -30,38 +28,28 @@ pub(super) fn render_browser(
     cx: &mut Context<SettingsView>,
 ) -> Div {
     let mono = cx.theme().mono_font_family.clone();
-    let (active_project_id, project_name) = {
-        let s = view.state.read(cx);
-        (
-            s.active_project.as_ref().map(|p| p.id.clone()),
-            s.active_project.as_ref().map(|p| p.name.clone()),
-        )
-    };
-    let scope_note = match project_name {
-        Some(name) => format!("Showing global pinned apps and apps pinned to {name}."),
+    let active_project = view.state.read(cx).active_project.as_ref();
+    let active_project_id = active_project.map(|project| project.id.clone());
+    let scope_note = match active_project {
+        Some(project) => {
+            format!(
+                "Showing global pinned apps and apps pinned to {}.",
+                project.name
+            )
+        }
         None => "Showing global pinned apps (no active project selected).".to_owned(),
     };
     let show_full_url = view.browser_prefs.show_full_url;
-    let search_engine = view.browser_prefs.search_engine;
-
-    let mut engine_chips = h_flex().items_center().gap(px(4.0));
-    for eng in SearchEngine::ALL {
-        let eid = eng.as_str();
-        engine_chips = engine_chips.child(
-            div()
-                .debug_selector(move || format!("browser-engine-{eid}"))
-                .child(crate::popover::filter_chip(
-                    SharedString::from(format!("browser-engine-{eid}")),
-                    eng.label(),
-                    search_engine == eng,
-                    true,
-                    &palette,
-                    cx.listener(move |this, _, _, cx| {
-                        this.update_browser_prefs(|p| p.search_engine = eng, cx);
-                    }),
-                )),
-        );
-    }
+    let engine_chips = choice_chips(
+        SearchEngine::ALL.map(|engine| {
+            let id = format!("browser-engine-{}", engine.as_str());
+            (id, engine.label(), engine)
+        }),
+        view.browser_prefs.search_engine,
+        palette,
+        cx,
+        |view, engine, cx| view.update_browser_prefs(|p| p.search_engine = engine, cx),
+    );
 
     let prefs_rows = [
         switch_row(
@@ -102,16 +90,13 @@ pub(super) fn render_browser(
             palette,
         ));
     }
-    for (idx, app) in view.pinned_apps.iter().enumerate() {
-        let flags = PinnedRowFlags {
-            idx,
-            confirming: view.confirm_delete_pinned.as_deref() == Some(app.id.as_str()),
-            editing: view.editing_pinned_app_id.as_deref() == Some(app.id.as_str()),
-            active_project_id: active_project_id.as_deref(),
-            loading: view.pinned_apps_loading,
-        };
-        pinned_rows.push(render_pinned_app_row(app, flags, palette, &mono, cx));
-    }
+    let project_id = active_project_id.as_deref();
+    let apps = view.pinned_apps.iter().enumerate();
+    pinned_rows.extend(
+        apps.map(|(idx, app)| {
+            render_pinned_app_row(view, app, idx, project_id, palette, &mono, cx)
+        }),
+    );
 
     v_flex()
         .gap(px(24.0))
@@ -148,40 +133,25 @@ pub(super) fn render_browser(
         ))
 }
 
-struct PinnedRowFlags<'a> {
-    idx: usize,
-    confirming: bool,
-    editing: bool,
-    active_project_id: Option<&'a str>,
-    loading: bool,
-}
-
 fn render_pinned_app_row(
+    view: &SettingsView,
     app: &PinnedAppRecord,
-    flags: PinnedRowFlags<'_>,
+    idx: usize,
+    active_project_id: Option<&str>,
     palette: SagePalette,
     mono: &SharedString,
     cx: &mut Context<SettingsView>,
 ) -> Div {
-    let PinnedRowFlags {
-        idx,
-        confirming,
-        editing,
-        active_project_id,
-        loading,
-    } = flags;
-    let app_id = app.id.clone();
-    let edit_id = app.id.clone();
+    let loading = view.pinned_apps_loading;
+    let editing = view.editing_pinned_app_id.as_ref() == Some(&app.id);
+    let (edit_id, delete_id) = (app.id.clone(), app.id.clone());
     let monogram = app
         .icon_value
         .clone()
         .filter(|val| !val.is_empty() && !val.starts_with("data:"))
         .unwrap_or_else(|| {
-            app.title
-                .chars()
-                .next()
-                .map(|c| c.to_uppercase().to_string())
-                .unwrap_or_else(|| "A".to_owned())
+            let first = app.title.chars().next().unwrap_or('A');
+            first.to_uppercase().to_string()
         });
     let scope_label = match app.scope {
         PinnedAppScope::Global => "Global",
@@ -192,87 +162,74 @@ fn render_pinned_app_row(
         PinnedAppAccess::ReadOnly => "Read-only",
         PinnedAppAccess::Interactive => "Interactive",
     };
+    let icon = div()
+        .size(px(26.0))
+        .rounded_full()
+        .bg(palette.row_selected)
+        .border_1()
+        .border_color(palette.hairline_strong)
+        .flex()
+        .items_center()
+        .justify_center()
+        .flex_shrink_0()
+        .text_size(px(11.5))
+        .font_semibold()
+        .text_color(palette.text_primary)
+        .child(monogram);
+    let url = muted_text(px(11.5), app.url.clone(), palette).font_family(mono.clone());
+    let edit = action_button(
+        format!("edit-pinned-app-{idx}"),
+        if editing { "Done" } else { "Edit" },
+        IconName::Settings2,
+        loading,
+        palette,
+        cx.listener(move |this, _, _, cx| {
+            this.editing_pinned_app_id = (!editing).then(|| edit_id.clone());
+            cx.notify();
+        }),
+    );
+    let remove = delete_button(
+        view,
+        format!("delete-pinned-app-{}", app.id),
+        ("Remove", "Confirm".to_owned()),
+        loading,
+        palette,
+        cx,
+        move |this, cx| this.delete_pinned_app(delete_id.clone(), cx),
+    );
+    let keep_alive = app
+        .keep_alive
+        .then(|| status_badge("Keep alive", palette.accent_surface, palette.accent_text));
 
     card_row()
         .gap(px(10.0))
         .child(
             h_flex()
-                .items_center()
                 .justify_between()
                 .flex_wrap()
                 .gap_2()
                 .child(
                     h_flex()
-                        .items_center()
                         .gap(px(10.0))
                         .flex_1()
                         .min_w(px(200.0))
-                        .child(
-                            div()
-                                .size(px(26.0))
-                                .rounded_full()
-                                .bg(palette.row_selected)
-                                .border_1()
-                                .border_color(palette.hairline_strong)
-                                .flex()
-                                .items_center()
-                                .justify_center()
-                                .flex_shrink_0()
-                                .text_size(px(11.5))
-                                .font_semibold()
-                                .text_color(palette.text_primary)
-                                .child(monogram),
-                        )
-                        .child(
-                            v_flex()
-                                .flex_1()
-                                .min_w_0()
-                                .gap(px(1.5))
-                                .child(row_title(app.title.clone(), palette).truncate())
-                                .child(
-                                    muted_text(px(11.5), app.url.clone(), palette)
-                                        .font_family(mono.clone())
-                                        .truncate(),
-                                ),
-                        ),
+                        .child(icon)
+                        .child(title_and_detail(app.title.clone(), url, palette)),
                 )
                 .child(
                     h_flex()
-                        .items_center()
                         .flex_wrap()
                         .gap(px(6.0))
                         .flex_shrink_0()
                         .child(count_badge(scope_label, palette))
                         .child(status_badge(access_label, palette.card, palette.text_muted))
-                        .when(app.keep_alive, |row| {
-                            row.child(status_badge(
-                                "Keep alive",
-                                palette.accent_surface,
-                                palette.accent_text,
-                            ))
-                        })
-                        .child(action_button(
-                            format!("edit-pinned-app-{idx}"),
-                            if editing { "Done" } else { "Edit" },
-                            IconName::Settings2,
-                            loading,
-                            palette,
-                            cx.listener(move |this, _, _, cx| {
-                                if this.editing_pinned_app_id.as_deref() == Some(edit_id.as_str()) {
-                                    this.editing_pinned_app_id = None;
-                                } else {
-                                    this.editing_pinned_app_id = Some(edit_id.clone());
-                                }
-                                cx.notify();
-                            }),
-                        ))
-                        .child(render_delete_controls(
-                            app_id, idx, confirming, loading, palette, cx,
-                        )),
+                        .children(keep_alive)
+                        .child(edit)
+                        .child(remove),
                 ),
         )
-        .when(editing, |el| {
-            el.child(render_pinned_app_editor(
+        .when(editing, |row| {
+            row.child(render_pinned_app_editor(
                 app,
                 idx,
                 active_project_id,

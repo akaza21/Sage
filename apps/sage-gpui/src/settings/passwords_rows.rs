@@ -1,18 +1,17 @@
 //! Credential row and confirmation controls for the Settings -> Passwords section.
 
 use gpui::{
-    AnyElement, Context, Div, InteractiveElement, IntoElement, ParentElement, SharedString,
+    AnyElement, Context, Div, InteractiveElement, ParentElement, SharedString,
     StatefulInteractiveElement, Styled, prelude::FluentBuilder, px,
 };
-use gpui_component::{Icon, IconName, Sizable as _, StyledExt as _, h_flex, v_flex};
+use gpui_component::{Icon, IconName, h_flex};
 use sage_browser::CredentialSummary;
 
 use super::SettingsView;
-use super::rows::{muted_text, row_title, rows_card};
-use super::ui::{card_section, inline_pill, status_badge};
+use super::rows::{copy_button, delete_button, item_row, muted_text, rows_card, title_and_detail};
+use super::ui::{action_button, card_section, status_badge};
 use crate::runtime::ExternalVaultProvider;
 use crate::theme::SagePalette;
-use crate::ui::copy_and_toast;
 
 pub(super) fn render_provider_card(
     view: &SettingsView,
@@ -22,31 +21,33 @@ pub(super) fn render_provider_card(
 ) -> Div {
     let rows = ExternalVaultProvider::ALL.map(|provider| {
         let selected = view.vault_provider == provider;
-        let (desc, badge, avail) = match provider {
-            ExternalVaultProvider::LocalOnly => (
-                "Encrypted vault stored on this Windows account",
-                if local_supported {
-                    "Available"
-                } else {
-                    "Windows only"
-                },
-                local_supported,
-            ),
-            _ => {
-                let ok = view
-                    .cli_statuses
-                    .iter()
-                    .any(|s| s.provider == provider && s.available);
-                let d = match provider {
-                    ExternalVaultProvider::OnePassword => {
-                        "Reads matching site logins via 1Password CLI"
-                    }
-                    ExternalVaultProvider::Bitwarden => "Uses your unlocked Bitwarden CLI session",
-                    ExternalVaultProvider::Rbw => "Uses the local Bitwarden helper (rbw)",
-                    ExternalVaultProvider::LocalOnly => "",
-                };
-                (d, if ok { "Detected" } else { "Not installed" }, ok)
-            }
+        let desc = match provider {
+            ExternalVaultProvider::LocalOnly => "Encrypted vault stored on this Windows account",
+            ExternalVaultProvider::OnePassword => "Reads matching site logins via 1Password CLI",
+            ExternalVaultProvider::Bitwarden => "Uses your unlocked Bitwarden CLI session",
+            ExternalVaultProvider::Rbw => "Uses the local Bitwarden helper (rbw)",
+        };
+        let is_local = provider == ExternalVaultProvider::LocalOnly;
+        let available = if is_local {
+            local_supported
+        } else {
+            view.has_vault_cli(provider)
+        };
+        let badge = match (is_local, available) {
+            (true, true) => "Available",
+            (true, false) => "Windows only",
+            (false, true) => "Detected",
+            (false, false) => "Not installed",
+        };
+        let (badge_bg, badge_fg) = if available {
+            (palette.diff_add_bg, palette.success)
+        } else {
+            (palette.card, palette.text_muted)
+        };
+        let (icon, icon_color) = if selected {
+            (IconName::CircleCheck, palette.accent_text)
+        } else {
+            (IconName::EyeOff, palette.text_muted)
         };
         h_flex()
             .id(SharedString::from(format!(
@@ -56,7 +57,6 @@ pub(super) fn render_provider_card(
             .w_full()
             .px(px(16.0))
             .py(px(12.0))
-            .items_center()
             .justify_between()
             .gap_3()
             .cursor_pointer()
@@ -65,45 +65,17 @@ pub(super) fn render_provider_card(
             .on_click(cx.listener(move |this, _, _, cx| this.select_vault_provider(provider, cx)))
             .child(
                 h_flex()
-                    .items_center()
                     .gap(px(12.0))
                     .flex_1()
                     .min_w_0()
-                    .child(
-                        Icon::new(if selected {
-                            IconName::CircleCheck
-                        } else {
-                            IconName::EyeOff
-                        })
-                        .size(px(16.0))
-                        .text_color(if selected {
-                            palette.accent_text
-                        } else {
-                            palette.text_muted
-                        }),
-                    )
-                    .child(
-                        v_flex()
-                            .flex_1()
-                            .min_w_0()
-                            .gap(px(2.0))
-                            .child(row_title(provider.label(), palette))
-                            .child(muted_text(px(12.0), desc, palette).truncate()),
-                    ),
+                    .child(Icon::new(icon).size(px(16.0)).text_color(icon_color))
+                    .child(title_and_detail(
+                        provider.label(),
+                        muted_text(px(12.0), desc, palette),
+                        palette,
+                    )),
             )
-            .child(status_badge(
-                badge,
-                if avail {
-                    palette.diff_add_bg
-                } else {
-                    palette.card
-                },
-                if avail {
-                    palette.success
-                } else {
-                    palette.text_muted
-                },
-            ))
+            .child(status_badge(badge, badge_bg, badge_fg))
     });
 
     card_section(
@@ -118,185 +90,79 @@ pub(super) fn render_provider_card(
 
 pub(super) fn render_delete_all(
     view: &SettingsView,
-    p: SagePalette,
+    palette: SagePalette,
     cx: &mut Context<SettingsView>,
 ) -> AnyElement {
-    if !view.confirm_delete_all_passwords {
-        return inline_pill()
-            .id("passwords-delete-all")
-            .border_1()
-            .border_color(p.hairline_strong)
-            .text_color(p.danger)
-            .cursor_pointer()
-            .hover(move |s| s.bg(p.danger_surface))
-            .on_click(cx.listener(|this, _, _, cx| {
-                this.confirm_delete_all_passwords = true;
-                cx.notify();
-            }))
-            .child(Icon::new(IconName::Delete).xsmall())
-            .child("Delete All")
-            .into_any_element();
-    }
-    h_flex()
-        .gap(px(6.0))
-        .child(
-            inline_pill()
-                .id("passwords-delete-all-confirm")
-                .bg(p.danger_surface)
-                .border_1()
-                .border_color(p.danger)
-                .font_medium()
-                .text_color(p.danger)
-                .cursor_pointer()
-                .hover(move |s| s.bg(p.danger).text_color(gpui::white()))
-                .on_click(cx.listener(|this, _, _, cx| {
-                    this.run_vault_op(
-                        |rt| rt.passwords().delete_all().map_err(|e| e.to_string()),
-                        "Deleted all saved passwords.",
-                        SettingsView::refresh_passwords_overview,
-                        cx,
-                    );
-                }))
-                .child("Confirm Delete All"),
-        )
-        .child(
-            inline_pill()
-                .id("passwords-delete-all-cancel")
-                .bg(p.row_selected)
-                .border_1()
-                .border_color(p.hairline_strong)
-                .text_color(p.text_secondary)
-                .cursor_pointer()
-                .hover(move |s| s.bg(p.fill_soft).text_color(p.text_primary))
-                .on_click(cx.listener(|this, _, _, cx| {
-                    this.confirm_delete_all_passwords = false;
-                    cx.notify();
-                }))
-                .child("Cancel"),
-        )
-        .into_any_element()
+    delete_button(
+        view,
+        "passwords-delete-all".to_owned(),
+        ("Delete All", "Confirm Delete All".to_owned()),
+        view.passwords_op_busy,
+        palette,
+        cx,
+        |this, cx| {
+            this.run_vault_op(
+                |rt| rt.passwords().delete_all().map_err(|e| e.to_string()),
+                "Deleted all saved passwords.",
+                SettingsView::refresh_passwords_overview,
+                cx,
+            );
+        },
+    )
 }
 
 pub(super) fn render_credential_row(
+    view: &SettingsView,
     entry: &CredentialSummary,
-    idx: usize,
-    confirming: bool,
-    p: SagePalette,
+    palette: SagePalette,
     mono: &SharedString,
     cx: &mut Context<SettingsView>,
 ) -> Div {
-    let (id_copy, id_del, username) = (entry.id.clone(), entry.id.clone(), entry.username.clone());
-    let shown_name = if username.is_empty() {
-        "(no username)".to_owned()
-    } else {
-        username.clone()
+    let busy = view.passwords_op_busy;
+    let (copied_id, deleted_id, username) =
+        (entry.id.clone(), entry.id.clone(), entry.username.clone());
+    let shown_name = match username.as_str() {
+        "" => "(no username)",
+        name => name,
     };
-    h_flex()
-        .w_full()
-        .px(px(16.0))
-        .py(px(11.0))
-        .items_center()
-        .justify_between()
-        .gap_3()
-        .child(
-            v_flex()
-                .flex_1()
-                .min_w_0()
-                .gap(px(2.0))
-                .child(row_title(entry.origin.clone(), p).truncate())
-                .child(
-                    muted_text(px(11.5), shown_name, p)
-                        .font_family(mono.clone())
-                        .truncate(),
-                ),
-        )
-        .child(
-            h_flex()
-                .items_center()
-                .gap(px(4.0))
-                .flex_shrink_0()
-                .child(
-                    inline_pill()
-                        .id(SharedString::from(format!("pw-copy-user-{idx}")))
-                        .text_color(p.text_secondary)
-                        .cursor_pointer()
-                        .hover(move |s| s.bg(p.row_hover).text_color(p.text_primary))
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            copy_and_toast(&this.state, username.clone(), "Copied username.", cx);
-                        }))
-                        .child(Icon::new(IconName::User).xsmall())
-                        .child("Copy user"),
-                )
-                .child(
-                    inline_pill()
-                        .id(SharedString::from(format!("pw-copy-pass-{idx}")))
-                        .text_color(p.text_secondary)
-                        .cursor_pointer()
-                        .hover(move |s| s.bg(p.row_hover).text_color(p.text_primary))
-                        .on_click(cx.listener(move |this, _, window, cx| {
-                            this.copy_credential_password(id_copy.clone(), window, cx)
-                        }))
-                        .child(Icon::new(IconName::Copy).xsmall())
-                        .child("Copy password"),
-                )
-                .child(render_row_delete(id_del, idx, confirming, p, cx)),
-        )
-}
-
-fn render_row_delete(
-    id_del: String,
-    idx: usize,
-    confirming: bool,
-    p: SagePalette,
-    cx: &mut Context<SettingsView>,
-) -> AnyElement {
-    if !confirming {
-        return inline_pill()
-            .id(SharedString::from(format!("pw-del-{idx}")))
-            .text_color(p.text_muted)
-            .cursor_pointer()
-            .hover(move |s| s.bg(p.danger_surface).text_color(p.danger))
-            .on_click(cx.listener(move |this, _, _, cx| {
-                this.confirm_delete_credential = Some(id_del.clone());
-                cx.notify();
-            }))
-            .child(Icon::new(IconName::Delete).xsmall())
-            .into_any_element();
-    }
-    h_flex()
-        .gap(px(4.0))
-        .child(
-            inline_pill()
-                .id(SharedString::from(format!("pw-del-confirm-{idx}")))
-                .bg(p.danger_surface)
-                .border_1()
-                .border_color(p.danger)
-                .text_color(p.danger)
-                .cursor_pointer()
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    let id = id_del.clone();
-                    this.run_vault_op(
-                        move |rt| rt.passwords().delete(&id).map_err(|e| e.to_string()),
-                        "Deleted saved password.",
-                        SettingsView::refresh_passwords_overview,
-                        cx,
-                    );
-                }))
-                .child("Confirm"),
-        )
-        .child(
-            inline_pill()
-                .id(SharedString::from(format!("pw-del-cancel-{idx}")))
-                .bg(p.row_selected)
-                .border_1()
-                .border_color(p.hairline_strong)
-                .text_color(p.text_secondary)
-                .cursor_pointer()
-                .on_click(cx.listener(|this, _, _, cx| {
-                    this.confirm_delete_credential = None;
-                    cx.notify();
-                }))
-                .child("Cancel"),
-        )
-        .into_any_element()
+    let shown_name = muted_text(px(11.5), shown_name.to_owned(), palette).font_family(mono.clone());
+    let copy_user = copy_button(
+        format!("pw-copy-user-{}", entry.id),
+        "Copy user",
+        username,
+        "Copied username.",
+        palette,
+        cx,
+    );
+    let copy_password = action_button(
+        format!("pw-copy-pass-{}", entry.id),
+        "Copy password",
+        IconName::Copy,
+        busy,
+        palette,
+        cx.listener(move |this, _, window, cx| {
+            this.copy_credential_password(copied_id.clone(), window, cx);
+        }),
+    );
+    let delete = delete_button(
+        view,
+        format!("pw-del-{}", entry.id),
+        ("Delete", "Confirm".to_owned()),
+        busy,
+        palette,
+        cx,
+        move |this, cx| {
+            let id = deleted_id.clone();
+            this.run_vault_op(
+                move |rt| rt.passwords().delete(&id).map_err(|e| e.to_string()),
+                "Deleted saved password.",
+                SettingsView::refresh_passwords_overview,
+                cx,
+            );
+        },
+    );
+    item_row(
+        title_and_detail(entry.origin.clone(), shown_name, palette),
+        h_flex().child(copy_user).child(copy_password).child(delete),
+    )
 }
