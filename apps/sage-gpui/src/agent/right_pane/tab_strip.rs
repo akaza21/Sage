@@ -9,7 +9,7 @@ use gpui::{
     StatefulInteractiveElement, Styled, div, hsla, prelude::*, px,
 };
 use gpui_component::button::Button;
-use gpui_component::{Icon, IconName, h_flex};
+use gpui_component::{IconName, h_flex};
 use sage_ui_model::HarnessMark;
 
 use super::AgentRightPane;
@@ -18,7 +18,7 @@ use super::header_model::{
 };
 use crate::state::{RightPaneLens, WorkbenchState};
 use crate::theme::{SagePalette, harness_mark};
-use crate::ui::{Labeled as _, ghost_icon_button};
+use crate::ui::{Labeled as _, ghost_icon_button, tinted_icon, words};
 
 fn strip_icon_btn(id: &'static str, icon: IconName, tip: &'static str) -> Button {
     ghost_icon_button(id, icon, tip).tooltip_show_delay(std::time::Duration::from_millis(180))
@@ -295,10 +295,7 @@ fn render_tab_pill(
         }
         None => match lens_icon(lens, subagent.as_ref().map(|m| m.mark)) {
             LensIcon::Mark(mark) => harness_mark(&mark, 12.0, p),
-            LensIcon::Icon(icon) => Icon::new(icon)
-                .size(px(13.0))
-                .text_color(fg)
-                .into_any_element(),
+            LensIcon::Icon(icon) => tinted_icon(icon, 13.0, fg).into_any_element(),
         },
     };
 
@@ -330,15 +327,7 @@ fn render_tab_pill(
             });
         })
         .child(leading_icon)
-        .child(
-            div()
-                .flex_1()
-                .min_w_0()
-                .truncate()
-                .text_size(px(12.0))
-                .text_color(fg)
-                .child(spec.label),
-        )
+        .child(words(12.0, fg, spec.label).flex_1().min_w_0().truncate())
         .when_some(subagent_dot, |d, dot_color| {
             d.child(
                 div()

@@ -18,7 +18,9 @@ use super::artifact_model::{
     ArtifactHeaderModel, ArtifactMenuKind, ArtifactViewMode, artifact_kind_icon,
 };
 use super::artifacts::ChatArtifact;
-use crate::ui::{Labeled as _, SegmentSize, ghost_icon_button, segment_pill, segmented_bar};
+use crate::ui::{
+    Labeled as _, SegmentSize, ghost_icon_button, segment_pill, segmented_bar, tinted_icon, words,
+};
 
 /// Renders the compact single-row (`40px`) Claude Artifacts header with zero wasted vertical gap.
 pub(super) fn render_artifact_header(
@@ -63,19 +65,18 @@ fn render_title(
         .gap(px(6.0))
         .items_center()
         .child(
-            Icon::new(artifact_kind_icon(sel.kind, sel.lang.as_str()))
-                .size(px(13.5))
-                .text_color(p.accent_text)
-                .flex_shrink_0(),
+            tinted_icon(
+                artifact_kind_icon(sel.kind, sel.lang.as_str()),
+                13.5,
+                p.accent_text,
+            )
+            .flex_shrink_0(),
         )
         .child(
-            div()
+            words(12.5, p.text_primary, sel.title.clone())
                 .min_w_0()
                 .truncate()
-                .text_size(px(12.5))
-                .font_weight(FontWeight::MEDIUM)
-                .text_color(p.text_primary)
-                .child(sel.title.clone()),
+                .font_weight(FontWeight::MEDIUM),
         );
 
     // Ultra-compact headers fold the pill into `Copy ⌄` (`Version history (vN)`).
@@ -110,11 +111,7 @@ fn render_title(
                 t.toggle_artifact_menu(ArtifactMenuKind::Versions, win, cx);
             }))
             .child(ver_label.clone())
-            .child(
-                Icon::new(IconName::ChevronDown)
-                    .size(px(10.0))
-                    .text_color(p.text_muted),
-            )
+            .child(tinted_icon(IconName::ChevronDown, 10.0, p.text_muted))
     });
 
     h_flex()

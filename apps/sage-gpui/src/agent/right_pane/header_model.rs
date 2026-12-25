@@ -1,7 +1,10 @@
 //! Pure view-model helpers for the Agent right-pane header strip, toolbar tooltips,
 //! and non-focus-stealing background artifact notifications (`S-11`, `S-20`).
 
-use crate::state::RightPaneLens;
+use sage_domain::repository::FileChange;
+
+use crate::runtime::MAX_GIT_CHANGES;
+use crate::state::{RightPaneLens, WorkbenchState, git_status_is_staged, git_status_is_unstaged};
 
 /// One rendered tab pill in the right-pane header strip.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -197,6 +200,9 @@ pub(super) enum ChangeScope {
 }
 
 impl ChangeScope {
+    pub(super) const ALL: [Self; 4] =
+        [Self::ThisTurn, Self::ThisChat, Self::Unstaged, Self::Staged];
+
     pub(super) const fn label(self) -> &'static str {
         match self {
             Self::ThisTurn => "This turn",
@@ -214,6 +220,28 @@ impl ChangeScope {
             Self::Staged => "No staged changes in this workspace.",
         }
     }
+}
+
+/// Collects file changes for `scope`.
+///
+/// `ThisTurn` and `ThisChat` are strictly chat-scoped via `chat_edited_files` and never fall back
+/// to workspace-wide Git status. Only `Unstaged` and `Staged` read repository status entries.
+pub(super) fn collect_changes(s: &WorkbenchState, scope: ChangeScope) -> Vec<FileChange> {
+    let mut changes = match scope {
+        ChangeScope::ThisTurn => s.right_pane_this_turn().1,
+        ChangeScope::ThisChat => s.active_chat_edited_files(false),
+        ChangeScope::Unstaged | ChangeScope::Staged => {
+            let listed = |change: &&FileChange| match scope {
+                ChangeScope::Staged => git_status_is_staged(&change.index_status),
+                _ => git_status_is_unstaged(&change.worktree_status),
+            };
+            let repos = s.repositories.roots.iter();
+            let changes = repos.flat_map(|repo| &repo.changes).filter(listed);
+            changes.take(MAX_GIT_CHANGES).cloned().collect()
+        }
+    };
+    changes.truncate(MAX_GIT_CHANGES);
+    changes
 }
 
 #[derive(Clone)]

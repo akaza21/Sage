@@ -16,6 +16,7 @@ use crate::popover::{
 };
 use crate::state::RightPaneLens;
 use crate::theme::SagePalette;
+use crate::ui::words;
 
 use super::AgentRightPane;
 
@@ -224,21 +225,12 @@ pub(super) fn render_browser_tab_hover_preview(
             v_flex()
                 .gap(px(1.0))
                 .child(
-                    div()
-                        .text_size(px(12.0))
+                    words(12.0, p.text_primary, title)
                         .font_semibold()
-                        .text_color(p.text_primary)
-                        .truncate()
-                        .child(title),
+                        .truncate(),
                 )
                 .when_some(host, |col, h| {
-                    col.child(
-                        div()
-                            .text_size(px(11.0))
-                            .text_color(p.text_muted)
-                            .truncate()
-                            .child(h),
-                    )
+                    col.child(words(11.0, p.text_muted, h).truncate())
                 }),
         )
         .when_some(thumb, |col, image| {

@@ -294,8 +294,8 @@ impl Render for AgentRightPane {
             .state
             .update(cx, |s, _| s.pending_right_pane_folder.take())
         {
-            let st = self.state.clone();
-            self.file_tree.sync_and_reveal(rid, rel, &st, window, cx);
+            self.file_tree
+                .sync_and_reveal(rid, rel, &self.state, window, cx);
         }
         let (lens, expanded, palette, tabs_len, active_tab_ix) = {
             let s = self.state.read(cx);
@@ -330,9 +330,7 @@ impl Render for AgentRightPane {
             RightPaneLens::Changes => {
                 changes = self.sync_changes(expanded, window, cx);
             }
-            RightPaneLens::Files => self
-                .file_tree
-                .sync_for_active_project(&self.state.clone(), cx),
+            RightPaneLens::Files => self.file_tree.sync_for_active_project(&self.state, cx),
             RightPaneLens::NewTab => {
                 self.sync_db_artifacts_async(cx);
             }
@@ -359,9 +357,7 @@ impl Render for AgentRightPane {
                 changes::render_changes_view(self, &changes, expanded, &palette, cx)
             }
             RightPaneLens::Files => self.file_tree.render(self, &palette, cx),
-            RightPaneLens::NewTab => {
-                new_tab::render_new_tab(self, self.state.read(cx), &palette, window, cx)
-            }
+            RightPaneLens::NewTab => new_tab::render_new_tab(self, &palette, window, cx),
             RightPaneLens::Browser(id) => self
                 .browsers
                 .get(&id)

@@ -9,6 +9,7 @@ use gpui_kit_assets::IconName as AssetIcon;
 use crate::file_icons::render_file_icon;
 use crate::popover::popover_menu_row_shell;
 use crate::theme::SagePalette;
+use crate::ui::words;
 
 use super::AgentRightPane;
 use super::artifact_model::{ArtifactOrigin, artifact_kind_icon};
@@ -156,12 +157,9 @@ fn artifact_row(
     })
     .when(notes > 0, |row| row.child(pill_badge(notes.to_string(), p)))
     .child(
-        div()
+        words(12.0, p.text_muted, kind)
             .flex_shrink_0()
-            .text_size(px(12.0))
-            .font_weight(FontWeight::NORMAL)
-            .text_color(p.text_muted)
-            .child(kind),
+            .font_weight(FontWeight::NORMAL),
     )
     .into_any_element()
 }

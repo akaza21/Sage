@@ -29,7 +29,7 @@ use crate::theme::SagePalette;
 use super::AgentRightPane;
 use super::artifact_model::hash_artifact_text;
 use super::artifacts::ChatArtifact;
-use crate::ui::{ghost_icon_button, outlined_button};
+use crate::ui::{ghost_icon_button, outlined_button, words};
 
 /// Seam payload passed to [`render_artifact_body`] for multi-format viewer dispatch
 /// (`DiagramCanvas`/`Csv`/`Html`/`Code`/`Media`), scope-isolated Markdown selection, and the
@@ -254,13 +254,7 @@ pub(super) fn render_save_bar(
         .w_full()
         .items_center()
         .gap(px(6.0))
-        .child(
-            div()
-                .text_size(px(11.0))
-                .text_color(p.text_muted)
-                .flex_shrink_0()
-                .child("Workspace path"),
-        )
+        .child(words(11.0, p.text_muted, "Workspace path").flex_shrink_0())
         .child(
             div()
                 .flex_1()
@@ -322,13 +316,10 @@ fn render_overwrite_banner(
         .border_1()
         .border_color(p.danger)
         .child(
-            div()
+            words(11.0, p.danger, format!("File already exists: {path}"))
                 .flex_1()
                 .min_w_0()
-                .truncate()
-                .text_size(px(11.0))
-                .text_color(p.danger)
-                .child(format!("File already exists: {path}")),
+                .truncate(),
         )
         .child(
             h_flex()

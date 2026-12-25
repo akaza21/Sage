@@ -8,7 +8,7 @@ use gpui::{
 };
 use gpui_component::input::{InputState, TextareaState};
 use gpui_component::scroll::ScrollableElement as _;
-use gpui_component::{Icon, IconName, h_flex, v_flex};
+use gpui_component::{IconName, h_flex, v_flex};
 use gpui_kit_assets::IconName as AssetIcon;
 
 use crate::editor::diff_model::{DiffSide, PreparedDiff, PreparedDiffRow};
@@ -23,8 +23,8 @@ use super::artifact_editor::{
     MAX_COMMENTS, MAX_DIFF_DISPLAY_LINES, MAX_DRAFTS, extract_comment_quote,
 };
 use super::popovers::render_comment_refs;
-use crate::ui::ghost_icon_button;
 use crate::ui::toast;
+use crate::ui::{ghost_icon_button, tinted_icon, words};
 
 pub(super) fn new_artifact_editor(
     window: &mut Window,
@@ -167,17 +167,14 @@ pub(super) fn render_comments_drawer(
     let title = h_flex()
         .gap(px(6.0))
         .items_center()
+        .child(tinted_icon(AssetIcon::MessageSquare, 12.0, p.accent_text))
         .child(
-            Icon::new(AssetIcon::MessageSquare)
-                .size(px(12.0))
-                .text_color(p.accent_text),
-        )
-        .child(
-            div()
-                .text_size(px(11.0))
-                .font_weight(FontWeight::SEMIBOLD)
-                .text_color(p.text_primary)
-                .child(format!("Comments ({})", comments.len())),
+            words(
+                11.0,
+                p.text_primary,
+                format!("Comments ({})", comments.len()),
+            )
+            .font_weight(FontWeight::SEMIBOLD),
         );
     let close = ghost_icon_button(
         "rp-art-comments-close",

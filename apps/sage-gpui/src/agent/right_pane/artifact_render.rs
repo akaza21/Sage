@@ -24,6 +24,7 @@ use crate::agent::chat_pane::selectable_md::{
 };
 use crate::mermaid::viewers::{ArtifactViewerKind, HtmlThumbKey, render_html_preview};
 use crate::theme::{MONO_FONT_FAMILY, SagePalette};
+use crate::ui::words;
 
 use super::artifact_body::{
     ArtifactBodyHooks, render_artifact_body, render_reference_button, render_save_bar,
@@ -353,14 +354,15 @@ fn render_code_mode(
 ) -> AnyElement {
     let (lines, chars) = (current.lines().count().max(1), current.chars().count());
     let gutter_open = pane.artifact_editor.code_gutter_open;
-    let state_lbl = div()
-        .text_size(px(11.0))
-        .text_color(if is_dirty {
+    let state_lbl = words(
+        11.0,
+        if is_dirty {
             p.accent_text
         } else {
             p.text_muted
-        })
-        .child(if is_dirty { "Modified" } else { "Source" });
+        },
+        if is_dirty { "Modified" } else { "Source" },
+    );
     let toggle_btn = Button::new("rp-art-code-gutter-toggle")
         .xsmall()
         .ghost()
@@ -374,11 +376,8 @@ fn render_code_mode(
             t.artifact_editor.code_gutter_open = !t.artifact_editor.code_gutter_open;
             cx.notify();
         }));
-    let stats = div()
-        .text_size(px(11.0))
-        .font_family(MONO_FONT_FAMILY)
-        .text_color(p.text_dim)
-        .child(format!("{lines} lines · {chars} chars"));
+    let stats = words(11.0, p.text_dim, format!("{lines} lines · {chars} chars"))
+        .font_family(MONO_FONT_FAMILY);
     let status = h_flex()
         .flex_shrink_0()
         .items_center()

@@ -12,7 +12,7 @@ use crate::theme::SagePalette;
 
 use super::AgentRightPane;
 use crate::ui::Labeled as _;
-use crate::ui::ghost_icon_button;
+use crate::ui::{ghost_icon_button, tinted_icon, words};
 
 fn tab_mini_icon_btn(
     id: impl Into<SharedString>,
@@ -57,9 +57,7 @@ pub(super) fn tab_close_btn(
         dbg,
         "Close tab",
         (!always_visible).then_some(group_name),
-        Icon::new(gpui_component::IconName::Close)
-            .size(px(10.0))
-            .text_color(p.text_muted),
+        tinted_icon(gpui_component::IconName::Close, 10.0, p.text_muted),
         p,
         on_click,
     )
@@ -94,13 +92,15 @@ pub(super) fn render_browser_audio_btn(
     p: &SagePalette,
 ) -> AnyElement {
     let dbg_audio = format!("rp-tab-browser-{bid}-audio");
-    let icon = Icon::new(if muted {
-        AssetIcon::VolumeX
-    } else {
-        AssetIcon::Volume2
-    })
-    .size(px(11.0))
-    .text_color(if muted { p.text_muted } else { p.accent });
+    let icon = tinted_icon(
+        if muted {
+            AssetIcon::VolumeX
+        } else {
+            AssetIcon::Volume2
+        },
+        11.0,
+        if muted { p.text_muted } else { p.accent },
+    );
     tab_mini_icon_btn(
         dbg_audio.clone(),
         Some(dbg_audio),
@@ -123,13 +123,15 @@ pub(super) fn render_browser_tab_pin_btn(
 ) -> AnyElement {
     let is_pinned = matched_app_id.is_some();
     let pin_id = format!("rp-tab-browser-{bid}-pin");
-    let icon = Icon::new(if is_pinned {
-        AssetIcon::PinOff
-    } else {
-        AssetIcon::Pin
-    })
-    .size(px(10.5))
-    .text_color(if is_pinned { p.accent } else { p.text_muted });
+    let icon = tinted_icon(
+        if is_pinned {
+            AssetIcon::PinOff
+        } else {
+            AssetIcon::Pin
+        },
+        10.5,
+        if is_pinned { p.accent } else { p.text_muted },
+    );
     tab_mini_icon_btn(
         pin_id.clone(),
         Some(pin_id),
@@ -195,12 +197,7 @@ pub(super) fn render_terminal_tab_pill(
                 cx.notify();
             });
         })
-        .child(
-            Icon::new(gpui_component::IconName::SquareTerminal)
-                .size(px(13.0))
-                .flex_shrink_0()
-                .text_color(fg),
-        )
+        .child(tinted_icon(gpui_component::IconName::SquareTerminal, 13.0, fg).flex_shrink_0())
         .child(if is_renaming {
             let dock_esc = pane.terminal_dock.clone();
             div()
@@ -221,13 +218,10 @@ pub(super) fn render_terminal_tab_pill(
                 )
                 .into_any_element()
         } else {
-            div()
+            words(12.0, fg, label)
                 .flex_1()
                 .min_w_0()
                 .truncate()
-                .text_size(px(12.0))
-                .text_color(fg)
-                .child(label)
                 .into_any_element()
         })
         .child(tab_close_btn(

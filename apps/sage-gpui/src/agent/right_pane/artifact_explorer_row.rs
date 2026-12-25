@@ -5,11 +5,12 @@ use gpui::{
     Styled, div, prelude::*, px,
 };
 use gpui_component::button::{Button, ButtonVariants as _};
-use gpui_component::{Icon, Sizable as _, v_flex};
+use gpui_component::{Sizable as _, v_flex};
 
 use crate::file_icons::render_file_icon;
 use crate::popover::popover_menu_row_shell;
 use crate::theme::SagePalette;
+use crate::ui::{tinted_icon, words};
 
 use super::AgentRightPane;
 use super::artifact_model::{ArtifactOrigin, artifact_kind_icon};
@@ -38,9 +39,7 @@ pub(super) fn render_catalog_row(
         ArtifactOrigin::WorkspaceFile { resource, .. } => {
             render_file_icon(&resource.relative_path, 13.0, p)
         }
-        _ => Icon::new(artifact_kind_icon(art.kind, &art.lang))
-            .size(px(13.0))
-            .text_color(p.accent_text)
+        _ => tinted_icon(artifact_kind_icon(art.kind, &art.lang), 13.0, p.accent_text)
             .flex_shrink_0()
             .into_any_element(),
     };
@@ -119,14 +118,7 @@ pub(super) fn render_catalog_row(
                         .child(art.title.clone()),
                 )
                 .when_some(subtitle, |col, sub| {
-                    col.child(
-                        div()
-                            .min_w_0()
-                            .truncate()
-                            .text_size(px(10.5))
-                            .text_color(p.text_muted)
-                            .child(sub),
-                    )
+                    col.child(words(10.5, p.text_muted, sub).min_w_0().truncate())
                 }),
         )
         .when(art.version_count >= 2, |r| {

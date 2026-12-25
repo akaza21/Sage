@@ -9,7 +9,7 @@ use gpui::{
 use gpui_component::button::{Button, ButtonVariants as _};
 use gpui_component::input::{Input, InputState};
 use gpui_component::scroll::ScrollableElement as _;
-use gpui_component::{Icon, IconName, Sizable as _, h_flex, v_flex};
+use gpui_component::{IconName, Sizable as _, h_flex, v_flex};
 
 use crate::theme::SagePalette;
 
@@ -21,7 +21,7 @@ use super::artifact_explorer_row::render_catalog_row;
 use super::artifact_model::ARTIFACT_HEADER_HEIGHT_PX;
 use super::artifacts::ChatArtifact;
 use super::popovers::pill_badge;
-use crate::ui::ghost_icon_button;
+use crate::ui::{ghost_icon_button, tinted_icon, words};
 
 pub(super) struct ArtifactExplorerState {
     pub(super) open: bool,
@@ -131,13 +131,7 @@ fn render_explorer_header(
             h_flex()
                 .items_center()
                 .gap(px(6.0))
-                .child(
-                    div()
-                        .text_size(px(12.5))
-                        .font_weight(FontWeight::MEDIUM)
-                        .text_color(p.text_primary)
-                        .child("Artifacts"),
-                )
+                .child(words(12.5, p.text_primary, "Artifacts").font_weight(FontWeight::MEDIUM))
                 .child(pill_badge(page.total_unfiltered.to_string(), p)),
         )
         .when_some(back_btn, |row, btn| row.child(btn))
@@ -284,17 +278,10 @@ fn render_grouped_list(
                     h_flex()
                         .items_center()
                         .gap(px(5.0))
+                        .child(tinted_icon(section.group.icon(), 12.0, p.text_muted))
                         .child(
-                            Icon::new(section.group.icon())
-                                .size(px(12.0))
-                                .text_color(p.text_muted),
-                        )
-                        .child(
-                            div()
-                                .text_size(px(11.0))
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .text_color(p.text_muted)
-                                .child(section.group.label()),
+                            words(11.0, p.text_muted, section.group.label())
+                                .font_weight(FontWeight::SEMIBOLD),
                         ),
                 )
                 .child(pill_badge(section.total_in_group.to_string(), p)),
