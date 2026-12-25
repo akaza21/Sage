@@ -1208,6 +1208,17 @@ fn w48_b2_tab_hover_anchor_dismiss_menu_order_and_history_grouping(cx: &mut gpui
     draw(&mut bp_vcx);
     assert!(bp_vcx.debug_bounds("browser-menu-find").is_none());
     press_enter(&mut bp_vcx);
+    for keys in ["down down down", "down"] {
+        bp_vcx.simulate_keystrokes(keys);
+        press_enter(&mut bp_vcx);
+    }
+    bp_vcx.simulate_keystrokes("escape");
+    draw(&mut bp_vcx);
+    assert!(
+        bp_vcx.debug_bounds("browser-menu-find").is_none(),
+        "Reset zoom switches itself off and keeps the keyboard"
+    );
+    press_enter(&mut bp_vcx);
     bp_vcx.simulate_keystrokes("down");
     press_enter(&mut bp_vcx);
     assert!(

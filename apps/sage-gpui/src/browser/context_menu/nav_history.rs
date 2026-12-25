@@ -28,9 +28,8 @@ pub(in crate::browser) fn nav_icon_btn(
     icon_button(id, icon.into().size(px(14.0)).text_color(fg), tip)
         .debug_selector(move || id.into())
         .when(!enabled, |d| d.cursor_default())
-        .when(enabled, |d| {
-            d.hover(|h| h.bg(p.row_hover)).keyboard_stop(&p)
-        })
+        .keyboard_stop(&p)
+        .when(enabled, |d| d.hover(|h| h.bg(p.row_hover)))
 }
 
 pub(in crate::browser) fn dismiss_menu_popover(

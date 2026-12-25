@@ -2085,10 +2085,11 @@ fn typing_goes_on_after_every_change_of_level(cx: &mut TestAppContext) {
         bench.settle();
         bench.read(|s| s.composer_drafts.get(box_of).cloned().unwrap_or_default())
     };
+    assert_eq!(typed(&mut bench, &chat), "a", "right after the start");
     for (round, from) in [(1, editor), (2, surface)] {
         bench.press(from);
         bench.press(agent);
-        assert_eq!(typed(&mut bench, &chat), "a".repeat(round));
+        assert_eq!(typed(&mut bench, &chat), "a".repeat(round + 1));
         bench.press(editor);
         bench.press(surface);
         assert_eq!(typed(&mut bench, "__new_thread__"), "a".repeat(round));
@@ -2097,5 +2098,5 @@ fn typing_goes_on_after_every_change_of_level(cx: &mut TestAppContext) {
     bench.vcx.update(|window, cx| window.focus_next(cx));
     bench.press(editor);
     bench.press(agent);
-    assert_eq!(typed(&mut bench, &chat), "aaa", "left on a button");
+    assert_eq!(typed(&mut bench, &chat), "aaaa", "left on a button");
 }

@@ -72,7 +72,7 @@ pub(super) fn render_toolbar(
     };
     let sec_icon = render_security_icon(security, sec_size, sec_color);
     let reload_or_stop = if loading {
-        nav_icon_btn("browser-stop", IconName::Close, "Stop loading", true, p)
+        nav_icon_btn("browser-reload", IconName::Close, "Stop loading", true, p)
             .debug_selector(|| "browser-stop".into())
             .on_click(cx.listener(|this, _, _, cx| this.stop_loading(cx)))
     } else {
@@ -162,9 +162,6 @@ pub(super) fn render_toolbar(
                 .bg(p.composer)
                 .border_1()
                 .border_color(p.hairline_strong)
-                .capture_key_down(cx.listener(|this, ev: &gpui::KeyDownEvent, window, cx| {
-                    this.on_toolbar_url_key_down(ev, window, cx);
-                }))
                 .when(show_sec_badge, |bar| {
                     bar.child(
                         div()
@@ -204,6 +201,11 @@ pub(super) fn render_toolbar(
                 .child(
                     div()
                         .id("browser-url-input-wrap")
+                        .capture_key_down(cx.listener(
+                            |this, ev: &gpui::KeyDownEvent, window, cx| {
+                                this.on_toolbar_url_key_down(ev, window, cx);
+                            },
+                        ))
                         .relative()
                         .flex_1()
                         .min_w_0()

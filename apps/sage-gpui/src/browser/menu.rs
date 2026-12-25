@@ -274,11 +274,8 @@ fn zoom_seg_btn(
         .flex()
         .items_center()
         .justify_center()
-        .when(enabled, |d| {
-            d.cursor_pointer()
-                .hover(|h| h.bg(p.row_hover))
-                .menu_stop(label, &p)
-        })
+        .menu_stop(label, &p)
+        .when(enabled, |d| d.cursor_pointer().hover(|h| h.bg(p.row_hover)))
         .child(Icon::new(icon).size(px(12.0)).text_color(fg))
 }
 

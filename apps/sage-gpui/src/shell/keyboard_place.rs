@@ -35,6 +35,21 @@ impl WorkbenchView {
         }
     }
 
+    pub(super) fn give_first_keyboard(
+        root: &FocusHandle,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        window.focus(root, cx);
+        cx.defer_in(window, |this, window, cx| {
+            if this.focus_handle.is_focused(window)
+                && let Some(place) = this.usual_place(cx)
+            {
+                window.focus(&place, cx);
+            }
+        });
+    }
+
     pub(super) fn usual_place(&self, cx: &App) -> Option<FocusHandle> {
         let state = self.state.read(cx);
         if state.overlay.is_some() || state.lightbox.is_some() || state.chat_find_open {

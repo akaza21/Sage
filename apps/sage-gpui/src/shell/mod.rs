@@ -233,7 +233,7 @@ impl WorkbenchView {
             )
         });
         let focus_handle = cx.focus_handle();
-        window.focus(&focus_handle, cx);
+        Self::give_first_keyboard(&focus_handle, window, cx);
         let root_focus_sub = cx.on_focus(&focus_handle, window, Self::give_keyboard_to_editor);
         state.update(cx, |s, cx| {
             s.root_focus_handle = Some(focus_handle.clone());
