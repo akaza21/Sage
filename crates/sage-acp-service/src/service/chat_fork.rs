@@ -1,5 +1,5 @@
 use sage_acp_core::{NativeRpcIntent, NativeRpcReply, NativeRpcRequest};
-use sage_acp_protocol::intent::ExternalId;
+use sage_acp_protocol::{intent::ExternalId, session_control::SessionControl};
 use sage_acp_runtime::HostError;
 use sage_acp_store::ForkSource;
 
@@ -27,32 +27,16 @@ pub enum ChatForkError {
 
 impl AcpService {
     pub fn fork_native_session(&self, source: &ForkSource) -> Result<ExternalId, ChatForkError> {
-        let owner = source.owner.clone();
         let host = self
-            .host_for(&owner)
+            .host_for(&source.owner)
             .map_err(|_| ChatForkError::Unavailable)?;
-        let result = host.native_rpc(NativeRpcIntent {
-            owner: owner.clone(),
-            request: match &source.target {
-                Some(target) => NativeRpcRequest::Control(
-                    sage_acp_protocol::session_control::SessionControl::ForkAt {
-                        target: target.clone(),
-                    },
-                ),
-                None => NativeRpcRequest::ForkSession,
-            },
-        });
-        if matches!(
-            result,
-            Err(HostError::Unavailable
-                | HostError::Closed
-                | HostError::Deadline
-                | HostError::DeliveryUnknown
-                | HostError::RecoveryRequired)
-        ) {
-            self.retain_config_effect_recovery(owner, host);
-        }
-        match fork_reply(result) {
+        let request = match &source.target {
+            Some(target) => NativeRpcRequest::Control(SessionControl::ForkAt {
+                target: target.clone(),
+            }),
+            None => NativeRpcRequest::ForkSession,
+        };
+        match fork_reply(self.native_rpc(&source.owner, &host, request, false)) {
             Err(ChatForkError::Rejected) if source.target.is_some() => {
                 Err(ChatForkError::EarlierAnswer)
             }

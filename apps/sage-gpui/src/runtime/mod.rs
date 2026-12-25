@@ -118,9 +118,9 @@ pub enum BackendEvent {
     RepoStateChanged {
         project_id: Option<String>,
     },
-    QuotaUpdated(sage_acp_service::ProviderUsageSummaryDto),
+    QuotaUpdated(sage_db::provider_usage::ProviderUsageSummary),
     QuotaProbeFinished {
-        summary: Option<sage_acp_service::ProviderUsageSummaryDto>,
+        summary: Option<sage_db::provider_usage::ProviderUsageSummary>,
         error: Option<String>,
     },
     VoiceProgress(VoiceProgressDto),

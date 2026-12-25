@@ -10,7 +10,7 @@ use gpui::{
 };
 use gpui_component::{IconName, h_flex, v_flex};
 use gpui_kit_assets::IconName as AssetIcon;
-use sage_acp_service::{HarnessQuotaDto, ProviderUsageSummaryDto, QuotaWindowDto};
+use sage_db::provider_usage::{HarnessQuotaSummary, ProviderUsageSummary, QuotaWindowSummary};
 use sage_domain::harness::{HarnessBrand, HarnessDefinition};
 
 pub(super) use super::usage_bars::UsageRowView as QuotaRowView;
@@ -63,7 +63,7 @@ pub(super) fn provider_spec(
 pub(super) fn build_provider_quota_view(
     brand: HarnessBrand,
     harnesses: &[HarnessDefinition],
-    usage: Option<&ProviderUsageSummaryDto>,
+    usage: Option<&ProviderUsageSummary>,
     now_ms: i64,
 ) -> ProviderQuotaView {
     let (display_name, binding_id, fallback_hint) =
@@ -84,7 +84,7 @@ pub(super) fn build_provider_quota_view(
         format!("No usage reported yet. If you are signed out: {sign_in_hint}")
     };
 
-    let quota: Option<&HarnessQuotaDto> = usage.and_then(|u| {
+    let quota: Option<&HarnessQuotaSummary> = usage.and_then(|u| {
         u.quotas.iter().find(|q| {
             q.harness_id == binding_id
                 || def.is_some_and(|d| {
@@ -174,7 +174,7 @@ pub(super) fn build_provider_quota_view(
     }
 }
 
-fn format_window_label(brand: HarnessBrand, w: &QuotaWindowDto) -> String {
+fn format_window_label(brand: HarnessBrand, w: &QuotaWindowSummary) -> String {
     if let Some(lbl) = w.label.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
         return match (brand, lbl) {
             (HarnessBrand::Claude, "5h") => "5-hour".to_owned(),

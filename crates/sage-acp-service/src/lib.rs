@@ -102,9 +102,6 @@ pub use service::standard_auth::{
     StandardAcpAuthFailure, StandardAcpAuthOutcome, TerminalSignInLaunch,
     execute_authenticate as execute_standard_auth,
 };
-pub use service::usage::{
-    HarnessQuotaDto, ProviderSpendDto, ProviderUsageSummaryDto, QuotaWindowDto, SpendTotalsDto,
-};
 pub use service::usage_probe::{QuotaProbeTrigger, should_probe_harness_quota};
 pub use service::{
     AcpHost, AcpHostError, AcpService, ChatForkError, ChildTranscriptRead,

@@ -24,7 +24,7 @@ use gpui::{
     ParentElement as _, Render, SharedString, Styled as _, Subscription, Task, Window, div, px,
 };
 use gpui_component::h_flex;
-use sage_acp_service::ProviderUsageSummaryDto;
+use sage_db::provider_usage::ProviderUsageSummary;
 use sage_domain::chat::WorkbenchWindowMode;
 use sage_domain::harness::HarnessBrand;
 use sage_workbench_store::{SurfacePreferences, UiTheme};
@@ -83,7 +83,7 @@ struct SurfaceRenderSig {
     dark_preset: DarkThemePreset,
     device_name: String,
     harnesses: Vec<(Option<HarnessBrand>, String, bool, bool)>,
-    provider_usage: Option<ProviderUsageSummaryDto>,
+    provider_usage: Option<ProviderUsageSummary>,
     in_inbox: usize,
     pins: Vec<PinnedThread>,
 }

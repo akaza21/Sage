@@ -11,7 +11,8 @@ use sage_acp_core::{KNOWN_HARNESS_SPECS, KnownHarnessSpec};
 use sage_acp_protocol::usage::UsageProbeOutcome;
 use sage_core::error::AppResult;
 
-use super::{AcpService, usage::ProviderUsageSummaryDto};
+use super::AcpService;
+use sage_db::provider_usage::ProviderUsageSummary;
 
 /// Why a provider quota probe was requested (`W4`).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -48,7 +49,7 @@ impl AcpService {
     pub fn probe_provider_quotas_with_trigger(
         &self,
         trigger: &QuotaProbeTrigger,
-    ) -> AppResult<ProviderUsageSummaryDto> {
+    ) -> AppResult<ProviderUsageSummary> {
         let app_focused = !sage_acp_core::visibility::is_window_minimized();
         if !app_focused {
             return self.provider_usage();
@@ -105,7 +106,7 @@ impl AcpService {
 
     /// Reads any cached in-memory probed usage snapshots for harnesses not yet persisted in SQLite
     /// without re-stamping fresher stored timestamps, then returns the persisted summary.
-    pub fn cached_provider_quotas(&self) -> AppResult<ProviderUsageSummaryDto> {
+    pub fn cached_provider_quotas(&self) -> AppResult<ProviderUsageSummary> {
         let summary = self.provider_usage()?;
         let stored: HashSet<&str> = summary
             .quotas

@@ -53,7 +53,7 @@ use std::time::Instant;
 
 use gpui::Task;
 use sage_acp_protocol::access_mode::SessionAccessMode;
-use sage_acp_service::ProviderUsageSummaryDto;
+use sage_db::provider_usage::ProviderUsageSummary;
 use sage_domain::chat::{AgentChatSplit, WorkbenchWindowMode};
 use sage_domain::harness::{HarnessDefinition, ModelOption};
 use sage_domain::project::{ProjectListItem, ProjectSummary};
@@ -107,7 +107,7 @@ pub struct WorkbenchState {
     pub window_mode: WorkbenchWindowMode,
     pub theme: UiTheme,
     pub dark_preset: DarkThemePreset,
-    pub provider_usage: Option<ProviderUsageSummaryDto>,
+    pub provider_usage: Option<ProviderUsageSummary>,
     pub device_prefs: DevicePreferences,
     pub sidebar_enrichment: SidebarEnrichment,
     pub transcript_display: TranscriptDisplayPrefs,
