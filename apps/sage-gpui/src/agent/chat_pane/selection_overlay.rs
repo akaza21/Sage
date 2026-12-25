@@ -24,6 +24,8 @@ use crate::state::{
 use crate::theme::SagePalette;
 use crate::ui::{copy_and_toast, toast};
 
+type CloseCard = Rc<dyn Fn(&mut Window, &mut App)>;
+
 pub(super) struct ChatSelectionState {
     pub(super) active_selection: Option<SelectionCapture>,
     body_bounds: Rc<Cell<Bounds<Pixels>>>,
@@ -245,7 +247,7 @@ impl ChatPane {
             on_cancel: Rc::new(move |_, cx| {
                 let _ = closing.update(cx, |pane, cx| pane.close_comment_card(cx));
             }),
-            on_delete: deleted.map(|(chat_key, chip)| -> Rc<dyn Fn(&mut Window, &mut App)> {
+            on_delete: deleted.map(|(chat_key, chip)| -> CloseCard {
                 Rc::new(move |_, cx| {
                     let _ = pane.update(cx, |pane, cx| {
                         pane.state
