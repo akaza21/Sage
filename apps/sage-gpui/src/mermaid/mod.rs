@@ -35,14 +35,14 @@ pub use canvas::{
     DiagramCanvasOptions, render_diagram_canvas, render_diagram_canvas_with_options,
     render_mermaid_card, render_svg_card,
 };
-pub(crate) use canvas_menu::{
-    DiagramActionsMenuSpec, DiagramDownloadKind, render_diagram_actions_menu,
-};
+pub(crate) use canvas_header::menu_button;
+pub(crate) use canvas_menu::DiagramMenu;
 pub use card::{
     DiagramCache, DiagramCacheKey, DiagramEntryState, MAX_CACHE_BYTES, diagram_cache_bytes,
     make_diagram_cache_key, measure_diagram_natural_size,
 };
-pub use export::{encode_bgra_png, prepare_export_svg};
+pub(crate) use export::SavedPicture;
+pub use export::prepare_export_svg;
 pub(crate) use markdown::is_text_drawing;
 pub use markdown::{
     JumpAnchorSlot, SegmentedFindCtx, may_contain_diagram, needs_segments,

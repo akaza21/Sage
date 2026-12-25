@@ -150,7 +150,8 @@ pub(super) fn finalize_capture_png(
         } else {
             (w, h, bgra)
         };
-    let png = crate::mermaid::encode_bgra_png(ow, oh, &encoded_bgra)?;
+    let png = sage_workbench_store::encode_bgra_png(ow, oh, &encoded_bgra)
+        .map_err(|error| error.to_string())?;
     admit_screenshot(ow, oh, png.len()).map_err(|e| format!("{e:?}"))?;
     Ok(png)
 }

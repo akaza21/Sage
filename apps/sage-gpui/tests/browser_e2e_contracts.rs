@@ -764,7 +764,7 @@ fn comments_end_with_the_page_and_attach_a_bounded_number_of_pictures(cx: &mut T
     vcx.run_until_parked();
     assert!(!commenting(vcx));
 
-    let picture = sage_gpui::mermaid::encode_bgra_png(96, 96, &[200; 96 * 96 * 4]).unwrap();
+    let picture = sage_workbench_store::encode_bgra_png(96, 96, &[200; 96 * 96 * 4]).unwrap();
     state.update(vcx, |s, cx| {
         for _ in 0..2 {
             let kind = sage_acp_protocol::intent::ImageMediaType::Png;
