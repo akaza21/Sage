@@ -17,7 +17,7 @@ use super::header::FindMatch;
 use super::image_cache::ResolvedTurnMedia;
 use super::turn::render_turn;
 use super::turn_items::TurnRenderCtx;
-use crate::state::{LoadedChat, WorkbenchState, resolve_harness_id_for_binding};
+use crate::state::{LoadedChat, WorkbenchState, is_edit_made, resolve_harness_id_for_binding};
 use crate::theme::SagePalette;
 
 pub(super) struct LoadedChatBodyProps<'a> {
@@ -162,10 +162,15 @@ pub(super) fn render_chronological_turn_rows(
     for idx in (0..total_turns).rev() {
         let (_, proj, _) = &chrono_turns[idx];
         let sid = proj.session_id.as_str();
-        let (changes, _) = super::format::collect_turn_file_changes(proj.items.as_slice());
+        let made = proj.items.as_slice().iter().filter(|it| is_edit_made(it));
+        let changes = made.filter_map(|it| match &it.content {
+            ItemContent::FileChangeDiff { changes, .. } => Some(changes.as_slice()),
+            _ => None,
+        });
+        let mut changes = changes.flatten();
         let has_commands = sess_commands.get(sid).copied().unwrap_or(false)
-            || changes.iter().any(|change| change.by_command);
-        let this_has_files = changes.iter().any(|change| !change.by_command)
+            || changes.clone().any(|change| change.by_command);
+        let this_has_files = changes.any(|change| !change.by_command)
             || proj.items.as_slice().iter().any(|it| {
                 it.tool_state == Some(sage_acp_protocol::lifecycle::ToolState::Completed)
                     && matches!(

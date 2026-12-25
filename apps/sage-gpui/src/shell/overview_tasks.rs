@@ -259,6 +259,7 @@ fn render_proceed_button(
 pub(super) fn render_surfaces(
     state: &Entity<WorkbenchState>,
     changed_count: usize,
+    command_count: usize,
     total_add: u64,
     total_del: u64,
     palette: SagePalette,
@@ -299,6 +300,14 @@ pub(super) fn render_surfaces(
                         .text_color(palette.text_primary)
                         .child("Changes"),
                 )
+                .when(command_count > 0, |r| {
+                    r.child(
+                        div()
+                            .text_size(px(11.0))
+                            .text_color(palette.text_muted)
+                            .child(format!("{command_count} by command")),
+                    )
+                })
                 .child(div().flex_1())
                 .when(total_add > 0 || total_del > 0, |r| {
                     r.child(

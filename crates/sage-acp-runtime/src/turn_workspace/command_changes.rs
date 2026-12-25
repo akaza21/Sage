@@ -147,7 +147,10 @@ impl TreeBeforeCommand {
                 {
                     let (root, index) = (self.root.clone(), changes.len());
                     let version = format!("{head}:{path}");
-                    committed.spawn(async move { (index, committed_text(&root, &version).await) });
+                    let has_crlf = text.as_str().is_none_or(|text| text.contains("\r\n"));
+                    committed.spawn(async move {
+                        (index, committed_text(&root, &version, has_crlf).await)
+                    });
                     FileText::Unreadable
                 }
                 (None, _) => FileText::Missing,
@@ -195,15 +198,16 @@ fn nanos(time: SystemTime) -> Option<u64> {
     u64::try_from(time.duration_since(UNIX_EPOCH).ok()?.as_nanos()).ok()
 }
 
-async fn committed_text(root: &Path, version: &str) -> FileText {
-    run_git(
-        root,
-        &["cat-file", "--filters", version],
-        DIFF_SIDE_BYTES_MAX,
-    )
-    .await
-    .ok()
-    .filter(|output| output.succeeded() && !output.stdout_truncated && !output.stdout.contains(&0))
-    .and_then(|output| String::from_utf8(output.stdout).ok())
-    .map_or(FileText::Unreadable, FileText::Text)
+async fn committed_text(root: &Path, version: &str, has_crlf: bool) -> FileText {
+    let keep_lf = ["-c", "core.autocrlf=input"];
+    let settings = if has_crlf { &[][..] } else { &keep_lf };
+    let args = [settings, &["cat-file", "--filters", version]].concat();
+    run_git(root, &args, DIFF_SIDE_BYTES_MAX)
+        .await
+        .ok()
+        .filter(|output| {
+            output.succeeded() && !output.stdout_truncated && !output.stdout.contains(&0)
+        })
+        .and_then(|output| String::from_utf8(output.stdout).ok())
+        .map_or(FileText::Unreadable, FileText::Text)
 }
