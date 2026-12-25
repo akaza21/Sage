@@ -30,6 +30,8 @@ fn main() {
     let rt = BackendRuntime::open_in(profile).unwrap();
     let proj = rt.create_project(&repo).unwrap().project.unwrap();
     let chat = rt.create_chat(&proj.id).unwrap();
+    rt.rename_chat(&proj.id, &chat, "Plan the release").unwrap();
+    let untitled_chat = rt.create_chat(&proj.id).unwrap();
     rt.upsert_chat_artifact(&sage_core::artifacts::CreateArtifactInput {
         id: "plan".into(),
         project_id: proj.id.clone(),
@@ -72,6 +74,8 @@ fn main() {
                         pr(102, "Ship polish", S::Merged),
                     ],
                 );
+                s.composer_drafts
+                    .insert(untitled_chat, "Not sent yet".into());
                 s.select_chat(chat, cx);
                 s
             });
@@ -245,7 +249,12 @@ fn unnamed_buttons(surface: &str, json: &str) -> Vec<String> {
             ("Button", "Model: "),
             ("Button", "Access: "),
         ],
-        "surface/threads" | "surface/projects" | "surface/recents" => &[("ListBoxOption", "")],
+        "surface/threads" => &[
+            ("ListBoxOption", "Plan the release"),
+            ("ListBoxOption", "New chat"),
+        ],
+        "surface/projects" => &[("ListBoxOption", "repo")],
+        "surface/recents" => &[("ListBoxOption", "Plan the release")],
         "settings/Appearance" => &[
             ("Tab", "Keyboard Shortcuts"),
             ("RadioButton", "Linear Charcoal"),
@@ -256,7 +265,7 @@ fn unnamed_buttons(surface: &str, json: &str) -> Vec<String> {
     for (role, name) in expected {
         let named = |n: &serde_json::Value| {
             let label = n["aria"]["label"].as_str().unwrap_or_default();
-            n["aria"]["role"] == *role && !label.is_empty() && label.starts_with(name)
+            n["aria"]["role"] == *role && label.starts_with(name)
         };
         if !nodes.values().any(named) {
             missing.push(format!("{surface}: no {role} named {name:?}"));
