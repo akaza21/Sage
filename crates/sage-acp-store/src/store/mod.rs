@@ -97,6 +97,7 @@ pub(crate) use adapter_batch::{
 pub(crate) use cancel::begin_cancel;
 #[cfg(test)]
 pub(crate) use cancel::turn_is_terminal;
+pub(crate) use chat_change::SessionMutation;
 #[cfg(test)]
 pub(crate) use commands::prepare_turn;
 pub(crate) use commands::{lookup_active_turn, lookup_prepared_turn};
@@ -128,8 +129,8 @@ pub(crate) use session_close::{
 };
 pub(crate) use session_surface::SessionEventCommand;
 pub(crate) use sessions::{
-    ActivateSessionCommand, CloseSessionCommand, SessionMutation, StartSessionCommand,
-    activate_session, start_session,
+    ActivateSessionCommand, CloseSessionCommand, StartSessionCommand, activate_session,
+    start_session,
 };
 pub(crate) use store_error::StoreError;
 pub(crate) use terminal::apply_turn_terminal;

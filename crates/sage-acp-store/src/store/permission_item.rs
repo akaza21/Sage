@@ -3,10 +3,7 @@ use rusqlite::{Transaction, params};
 use sage_acp_protocol::permissions::PermissionIntent;
 use sage_core::limits::LIMITS;
 
-use super::{
-    StoreError,
-    facts::{append_fact_payload, check_add},
-};
+use super::{StoreError, facts::append_fact_payload, store_error::check_add};
 
 pub(super) fn ensure_request_capacity(
     transaction: &Transaction<'_>,

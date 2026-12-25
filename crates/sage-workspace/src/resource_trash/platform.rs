@@ -58,8 +58,6 @@ use unix as system;
 #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
 mod recycle;
 #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
-use recycle::parent_path;
-#[cfg(any(windows, target_os = "linux", target_os = "macos"))]
 pub(super) use recycle::{observe_identity, recycle_one};
 #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
 pub(super) use system::ResourceTrashAuthority;
@@ -97,11 +95,7 @@ pub(super) fn observe_identity(
     source_name: &str,
     kind: TrashResourceKind,
 ) -> AppResult<ResourceTrashIdentity> {
-    let parent = if authority.relative_path.is_empty() {
-        authority.root.to_owned()
-    } else {
-        authority.root.join(authority.relative_path)
-    };
+    let parent = parent_path(authority.root, authority.relative_path);
     let source = parent.join(source_name);
     let metadata = std::fs::symlink_metadata(&source)?;
     let kind_matches = match kind {
@@ -124,4 +118,12 @@ pub(super) fn observe_identity(
         )));
     }
     Ok(identity)
+}
+
+fn parent_path(root: &Path, parent_relative: &str) -> std::path::PathBuf {
+    if parent_relative.is_empty() {
+        root.to_path_buf()
+    } else {
+        root.join(parent_relative)
+    }
 }

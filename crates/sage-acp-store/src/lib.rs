@@ -94,6 +94,7 @@ pub use store::browser_operations::write::{
 };
 pub use store::cancel::{begin_cancel, turn_is_terminal};
 pub use store::catalog_capabilities::{CatalogRefresh, refresh_catalog_capabilities};
+pub use store::chat_change::SessionMutation;
 pub use store::chat_fork::{ForkSource, fork_source, install_fork, is_temporary};
 pub use store::chat_fork_lineage::{
     ForkLineage, chat_exists, fork_lineage_for_child, rebind_fork_external_session,
@@ -169,6 +170,7 @@ pub use store::service_queries::{
 pub use store::session_close::{
     FinalizeCloseCommand, close_session, finalize_close_after_zero_process,
 };
+pub use store::session_head::PENDING_CAPABILITIES_JSON;
 pub use store::session_head::{
     ChatSession, EndedHead, current_or_last_session, ended_head, forgets_earlier_messages,
     runs_next_send, session_chat_and_binding,
@@ -186,8 +188,8 @@ pub use store::session_surface::{
 };
 pub use store::session_switch::{ReplaceSessionHeadCommand, replace_session_head};
 pub use store::sessions::{
-    ActivateSessionCommand, CloseSessionCommand, PENDING_CAPABILITIES_JSON, SessionMutation,
-    StartSessionCommand, activate_session, start_session,
+    ActivateSessionCommand, CloseSessionCommand, StartSessionCommand, activate_session,
+    start_session,
 };
 pub use store::snapshots::FilePairCommand;
 pub use store::store_error::StoreError;

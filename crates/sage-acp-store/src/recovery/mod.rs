@@ -1,8 +1,8 @@
 use rusqlite::{OptionalExtension, params};
 
 use crate::store::{
-    RecoverRuntimeCommand, RecoveryCandidate, StoreError, facts::ensure_one,
-    load_recovery_candidates, next_projection_revision, recordable_terminal_reason,
+    RecoverRuntimeCommand, RecoveryCandidate, StoreError, load_recovery_candidates,
+    next_projection_revision, recordable_terminal_reason, store_error::ensure_one,
     terminalize_recovery_epoch,
 };
 use sage_acp_core::sage_closed;

@@ -3,7 +3,7 @@ use sage_core::limits::LIMITS;
 
 use super::{
     StoreError,
-    facts::{check_add, ensure_one},
+    store_error::{check_add, ensure_one},
 };
 
 /// What a write adds to the counters of its session, its Project and the whole

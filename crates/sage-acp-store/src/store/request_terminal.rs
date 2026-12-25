@@ -2,10 +2,9 @@ use rusqlite::{OptionalExtension, Transaction, params};
 
 use super::{
     EntityMutation, RequestStateCommand, StoreError,
-    facts::{
-        commit, ensure_one, entity_revision_from_i64, next_projection_revision, publish_projection,
-    },
+    facts::{commit, entity_revision_from_i64, next_projection_revision, publish_projection},
     state::{parse_request_state, request_state_text},
+    store_error::ensure_one,
     terminal::{append_entity_fact, applied, duplicate},
 };
 

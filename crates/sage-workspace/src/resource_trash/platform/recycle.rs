@@ -1,24 +1,13 @@
-use std::{
-    path::{Path, PathBuf},
-    sync::Arc,
-};
+use std::{path::Path, sync::Arc};
 
 use sage_core::error::{AppError, AppResult};
 use sage_domain::{file_operations::TrashResourceKind, project::DirectoryListing};
 
 use super::{
-    ParentAuthority, ResourceTrashIdentity, TrashObservation,
+    ParentAuthority, ResourceTrashIdentity, TrashObservation, parent_path,
     system::{ResourceTrashAuthority, open_authority, recycle, source_absent},
 };
 use crate::{resource_trash::TRASH_NAME, root_identity_path};
-
-pub(super) fn parent_path(root: &Path, parent_relative: &str) -> PathBuf {
-    if parent_relative.is_empty() {
-        root.to_path_buf()
-    } else {
-        root.join(parent_relative)
-    }
-}
 
 fn identity(authority: &ResourceTrashAuthority) -> ResourceTrashIdentity {
     ResourceTrashIdentity {

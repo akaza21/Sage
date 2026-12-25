@@ -215,7 +215,7 @@ fn commit_decline_in(
         });
     }
     if matches!(existing.state.as_str(), "received" | "asked") {
-        super::facts::ensure_one(
+        super::store_error::ensure_one(
             transaction.execute(
                 "UPDATE server_requests SET state='declinePending',revision=revision+1,
                  updated_at=?2 WHERE id=?1",
@@ -224,7 +224,7 @@ fn commit_decline_in(
             "request",
         )?;
     }
-    super::facts::ensure_one(
+    super::store_error::ensure_one(
         transaction.execute(
             "UPDATE server_requests SET state='declineCommitted',revision=revision+1,
              updated_at=?2 WHERE id=?1",
