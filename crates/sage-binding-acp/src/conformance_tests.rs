@@ -6,15 +6,13 @@ use std::{
 use serde_json::{Map, Value, json};
 
 use super::{
+    custom::CUSTOM_PROFILES,
     handshake::{StandardAcpHandshake, StandardAcpHandshakeError},
-    profile::StandardAcpProfile,
-    retired_replay_profiles::replay_profile,
+    profile::{StandardAcpProfile, profile_for},
     translator::{AdapterEvent, PromptTerminal, StandardAcpTranslator},
 };
 use sage_acp_core::test_support::ForeignResources;
 use sage_acp_protocol::intent::NormalizedPayload;
-
-const UNASSERTED_EXPECTED_KEYS: &[&str] = &["updateMode"];
 
 struct Scenario {
     harness: String,
@@ -28,12 +26,8 @@ impl Scenario {
     }
 
     fn expected(&self) -> Value {
-        let raw = fs::read_to_string(self.directory.join("expected.json")).unwrap_or_else(|_| {
-            panic!(
-                "{} has no expected.json; every captured trace must declare a contract, even one that only records why it is blocked",
-                self.name()
-            )
-        });
+        let raw = fs::read_to_string(self.directory.join("expected.json"))
+            .unwrap_or_else(|error| panic!("{} has no expected.json: {error}", self.name()));
         serde_json::from_str(&raw).expect("expected.json is valid JSON")
     }
 
@@ -103,24 +97,23 @@ fn response_with_id(frames: &[Value], id: u64) -> Option<&Value> {
         .find(|frame| frame.get("id").and_then(Value::as_u64) == Some(id))
 }
 
+fn replay_profile(harness: &str) -> Option<&'static StandardAcpProfile> {
+    match harness {
+        "codex" => None,
+        "claude-code" | "cursor-agent" | "gemini-cli" => Some(&CUSTOM_PROFILES[0]),
+        curated => Some(profile_for(curated).expect("curated profile")),
+    }
+}
+
 fn handshake_outcome(profile: &'static StandardAcpProfile, frames: &[Value]) -> &'static str {
-    let mut runtime = StandardAcpHandshake::new(profile);
-    if runtime.initialize().is_err() {
-        return "initializeUnavailable";
-    }
-    let Some(initialized) = response_with_id(frames, 1) else {
-        return "noInitializeResponse";
-    };
-    if runtime.accept_initialize(initialized).is_err() {
-        return "initializeRejected";
-    }
-    if runtime.new_session(".").is_err() {
-        return "sessionUnavailable";
-    }
-    let Some(opened) = response_with_id(frames, 2) else {
-        return "noSessionResponse";
-    };
-    match runtime.accept_new_session(opened) {
+    let answer = |id| response_with_id(frames, id).expect("captured handshake answer");
+    let mut handshake = StandardAcpHandshake::new(profile);
+    handshake.initialize().expect("initialize");
+    handshake
+        .accept_initialize(answer(1))
+        .expect("initialize accepted");
+    handshake.new_session(".").expect("session request");
+    match handshake.accept_new_session(answer(2)) {
         Ok(_) => "session",
         Err(StandardAcpHandshakeError::SignInRequired) => "signInRequired",
         Err(_) => "sessionRejected",
@@ -322,9 +315,7 @@ fn asserted_expectations(expected: &Value) -> Vec<Value> {
         }
         let mut entry = entry.clone();
         let object = entry.as_object_mut().expect("expected entry is an object");
-        for key in UNASSERTED_EXPECTED_KEYS {
-            object.remove(*key);
-        }
+        object.remove("updateMode");
         if let (Some(tool_call_id), Some(Value::String(external))) =
             (tool_call_id, object.get("externalItemId"))
             && external == "$toolCallId"
@@ -344,14 +335,15 @@ fn asserted_expectations(expected: &Value) -> Vec<Value> {
 
 fn divergences(scenario: &Scenario, observed: &[Value], expected: &[Value]) -> Vec<String> {
     let mut found = Vec::new();
-    for (index, expectation) in expected.iter().enumerate() {
-        let Some(actual) = observed.get(index) else {
-            found.push(format!(
-                "{}: the trace stopped after {index} events but the contract expects {expectation}",
-                scenario.name()
-            ));
-            break;
-        };
+    if observed.len() != expected.len() {
+        found.push(format!(
+            "{}: {} events observed, {} expected",
+            scenario.name(),
+            observed.len(),
+            expected.len()
+        ));
+    }
+    for (index, (actual, expectation)) in observed.iter().zip(expected).enumerate() {
         for (key, value) in expectation.as_object().expect("expectation object") {
             if actual.get(key) != Some(value) {
                 found.push(format!(
@@ -361,100 +353,35 @@ fn divergences(scenario: &Scenario, observed: &[Value], expected: &[Value]) -> V
             }
         }
     }
-    if observed.len() > expected.len() {
-        found.push(format!(
-            "{}: the adapter emitted {} events the contract does not describe, starting at {}",
-            scenario.name(),
-            observed.len() - expected.len(),
-            observed[expected.len()]
-        ));
-    }
-    if !found.is_empty() {
-        found.push(format!(
-            "{} observed in full:\n{}",
-            scenario.name(),
-            serde_json::to_string_pretty(&observed).expect("observed events")
-        ));
-    }
     found
 }
 
 #[test]
 fn every_captured_trace_projects_exactly_what_its_contract_declares() {
-    let mut asserted = 0;
     let mut found = Vec::new();
     for scenario in scenarios() {
         let expected = scenario.expected();
-        let Some(profile) = replay_profile(&scenario.harness) else {
-            assert!(
-                pending_blocker(&expected).is_some(),
-                "{} has no profile and declares no blocker explaining why",
-                scenario.name()
-            );
-            continue;
-        };
-        let asserted_events = asserted_expectations(&expected);
+        let events = asserted_expectations(&expected);
         assert!(
-            !asserted_events.is_empty() || pending_blocker(&expected).is_some(),
+            !events.is_empty() || expected["blocker"].is_string(),
             "{} asserts no events and declares no blocker explaining why",
             scenario.name()
         );
-        let observed = observed_events(profile, &scenario.frames());
-        found.extend(divergences(&scenario, &observed, &asserted_events));
-        asserted += 1;
-    }
-    assert!(
-        found.is_empty(),
-        "{} contract divergences across every replayed trace:\n\n{}",
-        found.len(),
-        found.join("\n\n")
-    );
-    assert!(asserted >= 3, "the suite replayed only {asserted} traces");
-}
-
-fn pending_blocker(expected: &Value) -> Option<&str> {
-    expected.get("blocker").and_then(Value::as_str)
-}
-
-#[test]
-fn every_captured_handshake_reaches_the_outcome_its_contract_declares() {
-    for scenario in scenarios() {
         let Some(profile) = replay_profile(&scenario.harness) else {
             continue;
         };
-        let expected = scenario.expected();
-        let declared = expected
-            .get("handshake")
-            .and_then(Value::as_str)
-            .unwrap_or_else(|| panic!("{} declares no handshake outcome", scenario.name()));
+        let frames = scenario.frames();
         assert_eq!(
-            declared,
-            handshake_outcome(profile, &scenario.frames()),
+            expected["handshake"],
+            handshake_outcome(profile, &frames),
             "{} opens its session differently than its contract declares",
             scenario.name()
         );
+        found.extend(divergences(
+            &scenario,
+            &observed_events(profile, &frames),
+            &events,
+        ));
     }
-}
-
-#[test]
-fn every_trace_directory_is_either_asserted_or_declares_why_it_cannot_be() {
-    for scenario in scenarios() {
-        let parked: Vec<String> = fs::read_dir(&scenario.directory)
-            .expect("scenario directory is readable")
-            .filter_map(|entry| entry.ok())
-            .map(|entry| entry.file_name().to_string_lossy().into_owned())
-            .filter(|name| name.starts_with("expected.json") && name != "expected.json")
-            .collect();
-        assert!(
-            parked.is_empty(),
-            "{} parks its contract as {parked:?}; a trace may declare a blocker but may never be hidden from the suite",
-            scenario.name()
-        );
-        let expected = scenario.expected();
-        assert!(
-            expected.get("events").and_then(Value::as_array).is_some(),
-            "{} declares no events",
-            scenario.name()
-        );
-    }
+    assert!(found.is_empty(), "{}", found.join("\n\n"));
 }

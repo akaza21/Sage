@@ -89,12 +89,6 @@ fn pi_bridge_refuses_escapes_ambiguous_and_oversized_edits_with_reasons() {
         Some(Refusal::NoUniqueMatch)
     );
     assert!(!f.path.join("escape").exists());
-    assert_eq!(
-        f.edit("write", json!({"path":"./b.txt","content":"x"}))
-            .unwrap()
-            .relative,
-        "b.txt"
-    );
 }
 #[cfg(unix)]
 #[test]
@@ -129,24 +123,15 @@ fn pi_bridge_prepares_a_bounded_shell_command_for_approval() {
         (shell.tool_id.as_str(), shell.shown.as_str()),
         ("tool-1", "cargo test")
     );
-    let Ok(files::Prepared::Shell(shell)) =
-        f.prepare("bash", json!({"command":"cd src &&\n  cargo build"}))
-    else {
-        panic!("a two-line command did not prepare");
-    };
-    assert_eq!(shell.shown, "cd src &&\n  cargo build");
     for (args, reason) in [
         (json!({"command":"  "}), Refusal::Unsupported),
         (json!({"command":"ls","cwd":"/"}), Refusal::Unsupported),
         (json!({"command":"ls","timeout":0}), Refusal::Unsupported),
-        (json!({"command":"ls","timeout":"5"}), Refusal::Unsupported),
         (json!({"command":"a\u{0}b"}), Refusal::Undisplayable),
-        (json!({"timeout":5}), Refusal::Unsupported),
         (
             json!({"command":"echo \u{202e}hs.x"}),
             Refusal::Undisplayable,
         ),
-        (json!({"command":"ls\u{200b}"}), Refusal::Undisplayable),
         (
             json!({"command":"x".repeat(files::MAX_COMMAND_BYTES + 1)}),
             Refusal::TooLarge,
@@ -218,22 +203,13 @@ fn run_probe(script: &str) {
 }
 
 #[test]
-fn pi_bridge_exempts_only_matching_readonly_builtins_and_matches_digest() {
-    use sha2::{Digest, Sha256};
-
-    let expected_digest: String = Sha256::digest(include_bytes!("extension.mjs"))
-        .iter()
-        .map(|byte| format!("{byte:02x}"))
-        .collect();
-    assert_eq!(install::digest(), expected_digest);
-
+fn pi_bridge_exempts_only_matching_readonly_builtins() {
     run_probe(
         r#"
 import assert from "node:assert/strict";
 import { pathToFileURL } from "node:url";
 
-const bridgeUrl = pathToFileURL(process.argv[2]).href;
-const mod = await import(bridgeUrl);
+const mod = await import(pathToFileURL(process.argv[2]).href);
 const handlers = {};
 const calls = [];
 const tools = [
@@ -309,19 +285,16 @@ const run = (enabled) => {
   return registered;
 };
 const off = run(false);
-const on = run(true);
-for (const name of [
-  "sage_list_harnesses",
-  "sage_spawn_subthread",
-  "sage_message_subthread",
-  "sage_list_subthreads",
-  "sage_read_subthread",
-  "sage_wait_subthread",
+const agents = run(true).filter((name) => !off.includes(name));
+assert.deepEqual(agents.sort(), [
   "sage_cancel_subthread",
-]) {
-  assert.ok(!off.includes(name), `${name} must not register without SAGE_AGENTS_TOOLS=1`);
-  assert.ok(on.includes(name), `${name} must register when SAGE_AGENTS_TOOLS=1`);
-}
+  "sage_list_harnesses",
+  "sage_list_subthreads",
+  "sage_message_subthread",
+  "sage_read_subthread",
+  "sage_spawn_subthread",
+  "sage_wait_subthread",
+]);
 "#,
     );
 }

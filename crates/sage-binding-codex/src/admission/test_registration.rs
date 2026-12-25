@@ -35,9 +35,4 @@ impl CodexBindingRegistration {
         };
         std::fs::write(&binding.entrypoint().path, b"@echo off\r\nrem drifted\r\n").unwrap();
     }
-
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn same_authority(&self, other: &Self) -> bool {
-        Arc::ptr_eq(&self.authority, &other.authority)
-    }
 }

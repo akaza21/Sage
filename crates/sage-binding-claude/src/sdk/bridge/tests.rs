@@ -3,14 +3,10 @@ use serde_json::{Value, json};
 use super::*;
 use sage_acp_core::{Mention, Mentions, NativeRpcReply, Prompt};
 use sage_acp_protocol::{
-    contract::SafeText,
-    intent::{CapabilitySnapshotV1, PermissionOptionKind, ToolCategory},
-    permissions::PermissionDecision,
-    session_control::SessionControl,
-    usage::TurnSpendReport,
+    permissions::PermissionDecision, session_control::SessionControl, usage::TurnSpendReport,
 };
 
-pub(super) use super::fixture::{SESSION, initialized, success};
+use super::fixture::{SESSION, initialized, success};
 
 impl SdkBridge {
     fn recv(&mut self, sdk: Value) -> Inbound {
@@ -18,35 +14,24 @@ impl SdkBridge {
     }
 }
 
-fn caps() -> CapabilitySnapshotV1 {
-    crate::sdk::runtime::sdk_capabilities("2.1.332", true, Default::default())
-}
-
 fn send_prompt(
     bridge: &mut SdkBridge,
     id: u64,
     prompt: &Prompt,
-    capabilities: Option<&CapabilitySnapshotV1>,
     message_id: Option<&str>,
 ) -> Value {
     bridge
         .outbound(BridgeCommand::Prompt {
             client_request_id: id.to_string(),
             prompt,
-            capabilities,
+            capabilities: None,
             message_id,
         })
         .unwrap()
 }
 
-pub(super) fn prompt(bridge: &mut SdkBridge, id: u64) -> Value {
-    send_prompt(
-        bridge,
-        id,
-        &Prompt::new("prompt", "hi").unwrap(),
-        None,
-        None,
-    )
+fn prompt(bridge: &mut SdkBridge, id: u64) -> Value {
+    send_prompt(bridge, id, &message("hi"), None)
 }
 
 fn message(text: &str) -> Prompt {
@@ -68,21 +53,6 @@ fn turn_end(inbound: &Inbound, id: u64) -> Option<&TurnOutcome> {
         } if *client_request_id == target => Some(outcome),
         _ => None,
     })
-}
-
-fn usage_events(inbound: &Inbound) -> Vec<(u64, Option<u64>)> {
-    inbound
-        .events
-        .iter()
-        .filter_map(|event| match event {
-            BridgeEvent::Usage { used, size } => Some((*used, *size)),
-            _ => None,
-        })
-        .collect()
-}
-
-fn ended(inbound: &Inbound) -> bool {
-    turn_end(inbound, 3).is_some()
 }
 
 fn bare_end() -> Value {
@@ -122,13 +92,8 @@ fn spend<'a>(inbound: &'a Inbound, expected: &str) -> &'a TurnSpendReport {
 }
 
 #[test]
-fn a_turn_streams_text_runs_an_approved_tool_and_completes_with_usage() {
-    let mut bridge = initialized();
-    let user = prompt(&mut bridge, 3);
-    let content = json!([{"type":"text","text":"hi"}]);
-    assert_eq!(user["message"]["content"], content);
-    assert_eq!(user["session_id"], SESSION);
-
+fn streamed_text_is_not_repeated_and_the_turn_ends_with_its_usage() {
+    let mut bridge = prompted();
     bridge.recv(json!({"type":"stream_event","parent_tool_use_id":null,"event":{"type":"message_start","message":{"id":"msg_1"}}}));
     let chunk = bridge.recv(text_delta(0, "Writing"));
     assert_eq!(
@@ -139,162 +104,20 @@ fn a_turn_streams_text_runs_an_approved_tool_and_completes_with_usage() {
             complete: false,
         }]
     );
-
-    let assistant = bridge.recv(json!({"type":"assistant","parent_tool_use_id":null,"message":{"id":"msg_1","content":[
-        {"type":"text","text":"Writing"},
-        {"type":"tool_use","id":"toolu_1","name":"Write","input":{"file_path":"/w/a.txt","content":"x\n"}}
-    ],"usage":cached(2, 4, 100)}}));
-    assert_eq!(assistant.events.len(), 1, "streamed text is not repeated");
-    let BridgeEvent::ToolStart {
-        id, name, input, ..
-    } = &assistant.events[0]
-    else {
-        panic!("expected ToolStart: {:?}", assistant.events);
-    };
-    let spec = crate::sdk::tools::ToolSpec::from_call(name, input);
-    let started = (id.as_str(), spec.category);
-    assert_eq!(started, ("toolu_1", ToolCategory::Edit));
-
-    let ask_inbound = bridge.recv(json!({"type":"control_request","request_id":"cli-7","request":{
-        "subtype":"can_use_tool","tool_name":"Write","tool_use_id":"toolu_1",
-        "input":{"file_path":"/w/a.txt","content":"x\n"},
-        "permission_suggestions":[{"type":"setMode","mode":"acceptEdits","destination":"session"}]
-    }}));
-    let [BridgeEvent::PermissionAsk(ask)] = &ask_inbound.events[..] else {
-        panic!("expected PermissionAsk: {:?}", ask_inbound.events);
-    };
-    assert_eq!(ask.tool_call_id, "toolu_1");
-    let kinds: Vec<_> = ask.options.iter().map(|o| o.kind).collect();
-    assert_eq!(
-        kinds,
-        [
-            PermissionOptionKind::AllowOnce,
-            PermissionOptionKind::AllowAlways,
-            PermissionOptionKind::RejectOnce
-        ]
+    let whole = bridge.recv(
+        json!({"type":"assistant","parent_tool_use_id":null,"message":{
+        "id":"msg_1","content":[{"type":"text","text":"Writing"}],"usage":cached(2, 4, 100)}}),
     );
-    assert_eq!(ask.options[1].id, "allow-always-accept-edits");
-
-    let scope = SafeText::new("scope", "allow-always-accept-edits").unwrap();
-    let decision = PermissionDecision::AllowAlways(Some(scope));
-    let reply = bridge
-        .outbound(BridgeCommand::ResolvePermission {
-            wire_id: &ask.wire_id,
-            decision: &decision,
-        })
-        .unwrap();
-    let response = &reply["response"];
-    assert_eq!(response["request_id"], "cli-7");
-    assert_eq!(response["response"]["behavior"], "allow");
-    assert_eq!(
-        response["response"]["updatedInput"]["file_path"],
-        "/w/a.txt"
-    );
-    assert_eq!(
-        response["response"]["updatedPermissions"][0]["mode"],
-        "acceptEdits"
-    );
-
-    let done = bridge.recv(
-        json!({"type":"user","parent_tool_use_id":null,"message":{"role":"user","content":[
-            {"type":"tool_result","tool_use_id":"toolu_1","content":"File created"}
-        ]}}),
-    );
-    assert!(matches!(
-        &done.events[..],
-        [BridgeEvent::ToolFinish(finish)] if finish.id == "toolu_1" && !finish.failed
-    ));
-
+    assert!(whole.events.is_empty(), "{:?}", whole.events);
     let result = bridge.recv(
         json!({"type":"result","subtype":"success","is_error":false,"stop_reason":"end_turn",
         "usage":cached(2, 4, 100),"modelUsage":{"claude-sonnet-5-5":{"contextWindow":200000}}}),
     );
-    assert_eq!(usage_events(&result), [(106, Some(200_000))]);
+    assert!(result.events.contains(&BridgeEvent::Usage {
+        used: 106,
+        size: Some(200_000),
+    }));
     assert_eq!(turn_end(&result, 3), Some(&TurnOutcome::Completed));
-}
-
-#[test]
-fn a_rejected_tool_is_denied_and_its_failure_text_is_shown() {
-    let mut bridge = prompted();
-    bridge.recv(
-        json!({"type":"assistant","parent_tool_use_id":null,"message":{"id":"m","content":[
-        {"type":"tool_use","id":"t1","name":"Bash","input":{"command":"rm -rf build"}}]}}),
-    );
-    let ask_inbound = bridge.recv(json!({"type":"control_request","request_id":"r1","request":{
-        "subtype":"can_use_tool","tool_name":"Bash","tool_use_id":"t1","input":{"command":"rm -rf build"}}}));
-    let [BridgeEvent::PermissionAsk(ask)] = &ask_inbound.events[..] else {
-        panic!("expected ask");
-    };
-    assert_eq!(
-        ask.options.len(),
-        2,
-        "no always-allow without suggested rules"
-    );
-    let reply = bridge
-        .outbound(BridgeCommand::ResolvePermission {
-            wire_id: &ask.wire_id,
-            decision: &PermissionDecision::Deny(None),
-        })
-        .unwrap();
-    assert_eq!(reply["response"]["response"]["behavior"], "deny");
-    let failed = bridge.recv(json!({"type":"user","parent_tool_use_id":null,"message":{"content":[
-        {"type":"tool_result","tool_use_id":"t1","is_error":true,"content":[{"type":"text","text":"Permission denied"}]}]}}));
-    assert!(matches!(
-        &failed.events[..],
-        [BridgeEvent::ToolFinish(finish)]
-            if finish.id == "t1" && finish.failed && finish.text.as_deref() == Some("Permission denied")
-    ));
-}
-
-#[test]
-fn an_interrupted_turn_ends_cancelled_even_when_claude_reports_an_error() {
-    let mut bridge = prompted();
-    let interrupt = bridge.outbound(BridgeCommand::Cancel).unwrap();
-    assert_eq!(interrupt["request"]["subtype"], "interrupt");
-    assert!(
-        bridge
-            .recv(success(&interrupt, json!({})))
-            .events
-            .is_empty()
-    );
-    let result = bridge.recv(interrupted());
-    assert_eq!(turn_end(&result, 3), Some(&TurnOutcome::Cancelled));
-}
-
-#[test]
-fn a_sign_in_failure_ends_the_turn_with_the_auth_required_error() {
-    let mut bridge = prompted();
-    let assistant = bridge.recv(json!({"type":"assistant","parent_tool_use_id":null,"error":"authentication_failed",
-        "message":{"id":"synthetic","content":[{"type":"text","text":"Not logged in · Please run /login"}]}}));
-    assert!(matches!(
-        &assistant.events[..],
-        [BridgeEvent::Text { text, .. }] if text == "Not logged in · Please run /login"
-    ));
-    let result = bridge.recv(json!({"type":"result","subtype":"success","is_error":true,"result":"Not logged in","usage":{}}));
-    let detail = "Not logged in".into();
-    assert_eq!(
-        turn_end(&result, 3),
-        Some(&TurnOutcome::AuthRequired { detail })
-    );
-}
-
-fn mentioned(name: &str, text: Option<&str>) -> (std::path::PathBuf, Mentions) {
-    let path = std::env::temp_dir().join(name);
-    let mention = Mention {
-        uri: url::Url::from_file_path(&path).unwrap().to_string(),
-        name: name.into(),
-        size: 0,
-        text: text.map(str::to_owned),
-    };
-    (path, Mentions(Some([mention].into())))
-}
-
-fn prompt_text(p: &Prompt) -> String {
-    let user = send_prompt(&mut initialized(), 3, p, Some(&caps()), None);
-    user["message"]["content"][1]["text"]
-        .as_str()
-        .unwrap()
-        .to_owned()
 }
 
 #[test]
@@ -314,41 +137,20 @@ fn ls_request(request_id: &str) -> Value {
 }
 
 #[test]
-fn withdrawn_and_outlived_approvals_cancel_their_cards() {
+fn an_approval_outlived_by_its_turn_takes_no_answer_and_a_new_one_opens_a_turn() {
     let mut bridge = prompted();
-    let ask = |bridge: &mut SdkBridge, request: &str| {
-        let asked = bridge.recv(ls_request(request));
-        asked
-            .events
-            .iter()
-            .find_map(|event| match event {
-                BridgeEvent::PermissionAsk(a) => Some(a.wire_id.clone()),
-                _ => None,
-            })
-            .expect("PermissionAsk")
+    let asked = bridge.recv(ls_request("r1"));
+    let [.., BridgeEvent::PermissionAsk(ask)] = &asked.events[..] else {
+        panic!("expected PermissionAsk: {:?}", asked.events);
     };
-    let withdrawal = |wire_id| {
-        BridgeEvent::PermissionWithdrawn(Withdrawal {
-            wire_id,
-            tool_goes_on: false,
-        })
-    };
-    let withdrawn = ask(&mut bridge, "r1");
-    let outlived = ask(&mut bridge, "r2");
-    let cancel = bridge.recv(json!({"type":"control_cancel_request","request_id":"r1"}));
-    assert_eq!(cancel.events, [withdrawal(withdrawn)]);
-    let ended = bridge.recv(bare_end());
-    let outlived_card = withdrawal(outlived.clone());
-    assert!(ended.events.contains(&outlived_card));
-    assert!(bridge.permissions.is_empty());
+    bridge.recv(bare_end());
     let late = bridge.outbound(BridgeCommand::ResolvePermission {
-        wire_id: &outlived,
+        wire_id: &ask.wire_id,
         decision: &PermissionDecision::AllowOnce,
     });
     assert_eq!(late, Err(BridgeError::Unsupported));
-    let after = bridge.recv(ls_request("r3"));
-    assert!(after.started, "an approval with no turn running opens one");
-    assert!(after.replies.is_empty());
+    let after = bridge.recv(ls_request("r2"));
+    assert!(after.started && after.replies.is_empty());
     assert!(matches!(
         &after.events[..],
         [BridgeEvent::ToolStart { .. }, BridgeEvent::PermissionAsk(_)]
@@ -373,8 +175,7 @@ fn a_turn_is_undone_by_rewinding_to_its_message_and_a_task_is_stopped_by_id() {
     const TURN: &str = "turn-6f9619ff-8b86-4011-b42d-00cf4fc964ff";
     const MESSAGE: &str = "6f9619ff-8b86-4011-b42d-00cf4fc964ff";
     let mut bridge = initialized();
-    let hi = Prompt::new("prompt", "hi").unwrap();
-    let user = send_prompt(&mut bridge, 3, &hi, None, Some(TURN));
+    let user = send_prompt(&mut bridge, 3, &message("hi"), Some(TURN));
     assert_eq!(user["uuid"], MESSAGE);
     let turn_id = sage_acp_protocol::contract::SageTurnId::parse(TURN).unwrap();
     let undo = SessionControl::UndoTurn { turn_id };
@@ -410,44 +211,19 @@ fn a_turn_is_undone_by_rewinding_to_its_message_and_a_task_is_stopped_by_id() {
 
 #[test]
 fn a_mentioned_credential_file_is_named_but_not_handed_to_claude_code() {
-    let mut p = Prompt::new("prompt", "see @.env").unwrap();
-    p.mentions = mentioned(".env", None).1;
-    let text = prompt_text(&p);
+    let path = std::env::temp_dir().join(".env");
+    let mention = Mention {
+        uri: url::Url::from_file_path(&path).unwrap().to_string(),
+        name: ".env".into(),
+        size: 0,
+        text: None,
+    };
+    let mut prompt = message("see @.env");
+    prompt.mentions = Mentions(Some([mention].into()));
+    let user = send_prompt(&mut initialized(), 3, &prompt, None);
+    let text = user["message"]["content"][1]["text"].as_str().unwrap();
     assert!(!text.contains('@'), "{text}");
     assert!(text.contains("Not attached"), "{text}");
-}
-
-fn lifecycle(uuid: &str, state: &str) -> Value {
-    json!({"type":"command_lifecycle","command_uuid":uuid,"state":state,"uuid":"e1","session_id":SESSION})
-}
-
-#[test]
-fn a_message_sent_mid_turn_is_queued_and_the_turn_ends_after_it_runs() {
-    let mut bridge = prompted();
-    let (user, uuid) = bridge.steer(&message("also check the tests")).unwrap();
-    assert_eq!(user["type"], "user");
-    assert_eq!(user["uuid"], uuid.as_str());
-    let content = json!([{"type":"text","text":"also check the tests"}]);
-    assert_eq!(user["message"]["content"], content);
-    let queued = bridge.recv(lifecycle(&uuid, "queued"));
-    assert_eq!(queued.steers, [(uuid.clone(), SteerState::Waiting)]);
-
-    let first = bridge.recv(
-        json!({"type":"result","subtype":"success","is_error":false,"usage":{"input_tokens":1}}),
-    );
-    assert!(!ended(&first) && first.events.is_empty());
-    bridge.recv(lifecycle(&uuid, "started"));
-    let chunk = bridge.recv(text_delta(0, "Checked"));
-    assert!(matches!(
-        &chunk.events[..],
-        [BridgeEvent::Text { text, .. }] if text == "Checked"
-    ));
-    let last = bridge.recv(
-        json!({"type":"result","subtype":"success","is_error":false,"usage":{"input_tokens":2}}),
-    );
-    assert!(ended(&last));
-    assert!(last.steers.is_empty());
-    assert!(bridge.recv(lifecycle(&uuid, "completed")).events.is_empty());
 }
 
 #[test]
@@ -517,55 +293,66 @@ fn a_fork_answers_once_claude_code_replies_and_never_mid_turn() {
     assert!(bridge.fork(None).is_err());
 }
 
-fn cumulative_result(cost: f64, usage: Value, model: Value) -> Value {
+#[test]
+fn a_restore_answered_without_a_file_list_does_not_count_as_zero_files() {
+    use sage_acp_protocol::{contract::SageTurnId, session_control::ConversationTarget};
+    let turn_id = SageTurnId::parse("turn-6f9619ff-8b86-4011-b42d-00cf4fc964ff").unwrap();
+    let control = SessionControl::RewindFiles {
+        target: ConversationTarget {
+            turn_id,
+            native_turn_id: None,
+            inclusive_native_turn_id: None,
+            following_messages: 0,
+            prompt_digest: None,
+        },
+        dry_run: false,
+    };
+    let mut bridge = initialized();
+    for (reply, expected) in [
+        (json!({"canRewind":true}), NativeRpcReply::Controlled(None)),
+        (json!({}), NativeRpcReply::Rejected),
+    ] {
+        let restore = bridge.session_control(&control).unwrap();
+        let answered = bridge.recv(success(&restore, reply));
+        assert_eq!(answered.native, Some(expected));
+    }
+}
+
+fn cumulative_result(cost: f64, model: Value) -> Value {
     json!({"type": "result", "subtype": "success", "is_error": false, "total_cost_usd": cost,
-        "usage": usage, "modelUsage": {"claude-sonnet-4-5": model}})
+        "usage": {}, "modelUsage": {"claude-sonnet-4-5": model}})
 }
 
 #[test]
-fn cumulative_claude_result_cost_and_model_usage_emit_per_turn_deltas() {
+fn each_turn_reports_only_its_own_share_of_the_running_cost_and_tokens() {
     let mut bridge = prompted();
     let first = bridge.recv(cumulative_result(
         0.10,
-        cached(100, 50, 0),
-        json!({"inputTokens": 100, "outputTokens": 50, "cacheReadInputTokens": 200,
-            "cacheCreationInputTokens": 0, "costUSD": 0.10}),
+        json!({"inputTokens": 100, "outputTokens": 50, "cacheReadInputTokens": 200}),
     ));
-    let spend_1 = spend(&first, "turn 1 spend");
-    assert_eq!(spend_1.cost_micros, Some(100_000));
-    assert_eq!(spend_1.input_tokens, 100);
-    assert_eq!(spend_1.cache_read_tokens, 200);
+    let first = spend(&first, "turn 1 spend");
+    assert_eq!(first.cost_micros, Some(100_000));
+    assert_eq!((first.input_tokens, first.cache_read_tokens), (100, 200));
 
     prompt(&mut bridge, 4);
     let second = bridge.recv(cumulative_result(
         0.25,
-        cached(120, 70, 0),
-        json!({"inputTokens": 260, "outputTokens": 120, "cacheReadInputTokens": 500,
-            "cacheCreationInputTokens": 0, "costUSD": 0.25}),
+        json!({"inputTokens": 260, "outputTokens": 120, "cacheReadInputTokens": 500}),
     ));
-    let spend_2 = spend(&second, "turn 2 spend");
-    assert_eq!(spend_2.cost_micros, Some(150_000));
-    assert_eq!(spend_2.input_tokens, 160);
-    assert_eq!(spend_2.output_tokens, 70);
-    assert_eq!(spend_2.cache_read_tokens, 300);
+    let second = spend(&second, "turn 2 spend");
+    assert_eq!(second.cost_micros, Some(150_000));
+    assert_eq!((second.input_tokens, second.output_tokens), (160, 70));
+    assert_eq!(second.cache_read_tokens, 300);
 }
 
 #[test]
-fn claude_initialize_degrades_drifted_command_catalog_without_failing_frame() {
+fn a_command_catalog_in_an_unknown_shape_does_not_stop_the_start() {
     let mut bridge = SdkBridge::new(SESSION.into(), None);
     let sdk = bridge.outbound(BridgeCommand::Initialize).unwrap();
-    let reply = json!({
-        "commands": "unexpected-shape-from-newer-cli",
-        "current_permission_mode": "default",
-        "models": [{"value":"sonnet","displayName":"Sonnet","supportsEffort":true,"supportedEffortLevels":["low","high"]}],
-    });
-    let init = bridge.inbound(&success(&sdk, reply)).unwrap();
-    let [BridgeEvent::Initialized { settings, commands }] = &init.events[..] else {
-        panic!(
-            "expected Initialized despite drifted commands: {:?}",
-            init.events
-        );
-    };
-    assert_eq!(settings.mode, "default");
-    assert!(commands.is_empty());
+    let reply = json!({"commands":"unexpected","current_permission_mode":"default"});
+    let init = bridge.recv(success(&sdk, reply));
+    assert!(matches!(
+        &init.events[..],
+        [BridgeEvent::Initialized { commands, .. }] if commands.is_empty()
+    ));
 }

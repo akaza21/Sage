@@ -70,20 +70,6 @@ pub struct CodexRuntime {
 }
 
 impl CodexRuntime {
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn enable_observed_goal_for_test(&mut self) {
-        self.inner.enable_observed_goal_for_test();
-        self.inner.goal_updated(&serde_json::json!({
-            "objective":"Continue bounded work","status":"active",
-            "tokensUsed":0,"timeUsedSeconds":0,"createdAt":1795300000,"updatedAt":1795300005
-        }));
-    }
-
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn learn_child_for_test(&mut self, child: &str) {
-        self.inner.learn_child_for_test(child);
-    }
-
     fn translate(
         &mut self,
         disposition: IngressDisposition,
