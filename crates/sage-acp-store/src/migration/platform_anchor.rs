@@ -112,8 +112,6 @@ fn open_sqlite_anchor(path: &Path, writable: bool, create_new: bool) -> AppResul
     use windows_sys::Win32::Storage::FileSystem::{FILE_SHARE_READ, FILE_SHARE_WRITE};
 
     sage_core::files::reject_path_alias(path)?;
-    #[cfg(test)]
-    run_before_anchor_open(path);
     let mut options = OpenOptions::new();
     options.read(true).write(writable).create_new(create_new);
     // SQLite may reopen for reads/writes, but withholding delete sharing pins
@@ -161,12 +159,6 @@ fn file_identity(file: &File) -> AppResult<NativeFileIdentity> {
     }
     // SAFETY: the successful call initialized the output structure.
     let information = unsafe { information.assume_init() };
-    #[cfg(test)]
-    if FORCE_NEXT_REPARSE.with(|forced| forced.replace(false)) {
-        return Err(AppError::InvalidRequest(
-            "SQLite migration handle resolves to a reparse point".into(),
-        ));
-    }
     identity_from_information(&information)
 }
 
@@ -186,37 +178,6 @@ fn identity_from_information(
         file_index: (u64::from(information.nFileIndexHigh) << 32)
             | u64::from(information.nFileIndexLow),
     })
-}
-
-#[cfg(all(windows, test))]
-type BeforeAnchorOpen = Option<Box<dyn FnOnce(&Path)>>;
-
-#[cfg(all(windows, test))]
-thread_local! {
-    static BEFORE_ANCHOR_OPEN: std::cell::RefCell<BeforeAnchorOpen> =
-        std::cell::RefCell::new(None);
-    static FORCE_NEXT_REPARSE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
-}
-
-#[cfg(all(windows, test))]
-fn run_before_anchor_open(path: &Path) {
-    BEFORE_ANCHOR_OPEN.with(|hook| {
-        if let Some(hook) = hook.borrow_mut().take() {
-            hook(path);
-        }
-    });
-}
-
-#[cfg(all(windows, test))]
-pub(super) fn inject_anchor_open_reparse<F>(hook: F)
-where
-    F: FnOnce(&Path) + 'static,
-{
-    BEFORE_ANCHOR_OPEN.with(|slot| {
-        assert!(slot.borrow().is_none(), "anchor-open test hook already set");
-        *slot.borrow_mut() = Some(Box::new(hook));
-    });
-    FORCE_NEXT_REPARSE.with(|forced| forced.set(true));
 }
 
 #[cfg(unix)]

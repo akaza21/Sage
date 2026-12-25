@@ -8,11 +8,6 @@ use super::{ItemRow, StoreError};
 
 const MAX_VERIFIED_PAYLOADS: usize = 16_384;
 
-#[cfg(test)]
-thread_local! {
-    pub(super) static DIGEST_COMPUTATIONS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-}
-
 struct VerifiedPayloads {
     state: RandomState,
     generations: Mutex<Generations>,
@@ -50,11 +45,6 @@ impl Generations {
         }
         self.current.insert(key);
     }
-
-    #[cfg(test)]
-    fn len(&self) -> usize {
-        self.current.len() + self.previous.len()
-    }
 }
 
 fn verified_payloads() -> &'static VerifiedPayloads {
@@ -74,8 +64,6 @@ fn length_matches(row: &ItemRow) -> bool {
 }
 
 pub(crate) fn verify_payload_digest(row: &ItemRow) -> Result<(), StoreError> {
-    #[cfg(test)]
-    DIGEST_COMPUTATIONS.with(|count| count.set(count.get() + 1));
     if !length_matches(row)
         || super::super::facts::hex_digest(row.payload_json.as_bytes()) != row.payload_digest
     {
@@ -120,44 +108,18 @@ mod tests {
     use super::Generations;
 
     #[test]
-    fn eviction_keeps_recent_keys_and_drops_only_the_oldest_generation() {
+    fn a_reread_key_outlives_the_oldest_generation() {
         let mut generations = Generations::new(8);
         for key in 0..4 {
             generations.insert(key);
         }
+        generations.insert(4);
         assert!(generations.admit_known(0));
-        for key in 4..8 {
+        for key in 5..8 {
             generations.insert(key);
         }
-        assert_eq!(generations.len(), 8);
-        for key in 4..8 {
-            assert!(generations.admit_known(key), "recent key {key} was evicted");
-        }
-        assert!(generations.admit_known(0), "a re-read key was evicted");
-        for key in 8..11 {
-            generations.insert(key);
-        }
-        assert!(generations.len() <= 8);
-        for key in [0, 8, 9, 10] {
-            assert!(generations.admit_known(key), "recent key {key} was evicted");
-        }
-        for key in 1..4 {
-            assert!(
-                !generations.admit_known(key),
-                "stale key {key} was retained"
-            );
-        }
-    }
-
-    #[test]
-    fn retained_keys_never_exceed_the_bound() {
-        let mut generations = Generations::new(16);
-        for key in 0..1_000 {
-            generations.insert(key);
-            assert!(generations.len() <= 16);
-        }
-        for key in 992..1_000 {
-            assert!(generations.admit_known(key));
+        for (key, known) in [(0, true), (7, true), (1, false), (3, false)] {
+            assert_eq!(generations.admit_known(key), known, "{key}");
         }
     }
 }

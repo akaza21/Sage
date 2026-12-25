@@ -1,12 +1,3 @@
-//! Contracts for normalized pull-request storage in `settings.db`:
-//! 1. Legacy per-chat `chat_pull_requests` rows move once, behind a
-//!    `VACUUM INTO` backup, into one `(host, repo, number)` row plus links;
-//!    a known state wins over `unknown`, and reopening is idempotent.
-//! 2. One successful upsert updates every linked chat (`G10`); a failure only
-//!    records its reason and never overwrites state.
-//! 3. `retain_overview_chats` drops links of deleted chats and prunes pull
-//!    requests no chat links (`BB22`).
-
 use rusqlite::Connection;
 use sage_test_support::TestTempDir;
 use sage_workbench_store::{PullRequestRecord, PullRequestState, SettingsStore};
