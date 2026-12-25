@@ -979,10 +979,14 @@ fn new_chat_leaves_an_empty_side_thread_alone(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn leaving_a_project_that_cannot_be_read_keeps_its_chats(cx: &mut TestAppContext) {
-    let bench = open_bench(cx);
+    let mut bench = open_bench(cx);
+    let (rt, project_id) = (bench.rt.clone(), bench.project_id.clone());
     let chats = || {
-        let layout = bench.rt.database().project_layout(&bench.project_id);
-        layout.unwrap().tabs.len()
+        rt.database()
+            .project_layout(&project_id)
+            .unwrap()
+            .tabs
+            .len()
     };
     let opened = chats();
     let other = bench.base.join("other");
@@ -1012,8 +1016,26 @@ fn leaving_a_project_that_cannot_be_read_keeps_its_chats(cx: &mut TestAppContext
         .rename_chat(&bench.project_id, &bench.chat_b, "Kept")
         .unwrap();
 
-    bench.rt.switch_project(&other.id).unwrap();
+    bench.state.update(bench.vcx, |state, _| {
+        (state.active_project, state.active_chat_id) = (None, None);
+        state.projects.clear();
+        state.reload_bootstrap();
+        state.window_mode = WorkbenchWindowMode::Surface;
+    });
+    bench.settle();
+    bench.click("surface-rail-projects");
+    assert!(bench.vcx.debug_bounds("surface-projects-error").is_some());
+    bench.click(format!("surface-row-{}", other.id).leak());
+    let in_other = |s: &WorkbenchState| {
+        let open = s.active_project.as_ref().map(|open| open.id.clone());
+        (s.bootstrap_error.clone(), open)
+    };
+    assert_eq!(bench.read(in_other), (None, Some(other.id.clone())));
     assert_eq!(chats(), opened);
+
+    bench.rt.switch_project(&bench.project_id).unwrap_err();
+    let reopened = bench.rt.bootstrap().unwrap().project.unwrap();
+    assert_eq!(reopened.id, other.id);
 }
 
 #[gpui::test]
