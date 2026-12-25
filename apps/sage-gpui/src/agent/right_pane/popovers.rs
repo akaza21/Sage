@@ -12,7 +12,6 @@ use crate::state::{WorkbenchState, git_status_is_staged, git_status_is_unstaged}
 use crate::theme::SagePalette;
 
 use super::AgentRightPane;
-use super::changes::counts_this_chat;
 use super::header_model::ChangeScope;
 use crate::ui::{MenuRow, ghost_icon_button, menu_caption, menu_separator, switch_track};
 
@@ -36,17 +35,16 @@ pub(super) fn render_popover(
     p: &SagePalette,
     cx: &mut Context<AgentRightPane>,
 ) -> AnyElement {
-    let (counts, is_counting, expanded) = {
+    let (counts, expanded) = {
         let s = pane.state.read(cx);
         (
             scope_counts(s, pane.scope, active_count),
-            counts_this_chat(s),
             s.right_pane_expanded,
         )
     };
     let (card, anchor) = match kind {
         RightPopover::Scope => (
-            render_scope_popover(pane, &counts, is_counting, p, cx),
+            render_scope_popover(pane, &counts, p, cx),
             div().absolute().top(px(82.0)).left(px(8.0)),
         ),
         RightPopover::ViewOpts => (
@@ -76,17 +74,12 @@ pub(super) fn render_popover(
 fn render_scope_popover(
     pane: &AgentRightPane,
     counts: &[(ChangeScope, usize); 4],
-    is_counting: bool,
     p: &SagePalette,
     cx: &Context<AgentRightPane>,
 ) -> AnyElement {
     let mut menu = popover_surface(p).w(px(200.0)).p(px(4.0));
     for &(scope, count) in counts {
         let on = pane.scope == scope;
-        let count_label = match scope {
-            ChangeScope::ThisChat if is_counting => format!("{count}+"),
-            _ => count.to_string(),
-        };
         let ent = cx.entity();
         menu = menu.child(
             popover_menu_row_shell(SharedString::from(format!("rp-scope-{scope:?}")), p)
@@ -122,7 +115,7 @@ fn render_scope_popover(
                     div()
                         .text_size(px(12.0))
                         .text_color(p.text_muted)
-                        .child(count_label),
+                        .child(count.to_string()),
                 )
                 .child(div().w(px(14.0)).flex().items_center().when(on, |d| {
                     d.child(

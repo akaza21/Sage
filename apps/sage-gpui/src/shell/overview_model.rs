@@ -40,7 +40,6 @@ pub(super) struct OverviewModel {
     pub artifact_rows: Vec<OverviewArtifactRow>,
     pub artifact_count: usize,
     pub changed_count: usize,
-    pub is_counting: bool,
     pub command_count: usize,
     pub total_add: u64,
     pub total_del: u64,
@@ -66,7 +65,6 @@ impl OverviewModel {
         model.total_add = files.iter().filter_map(|f| f.additions).sum();
         model.total_del = files.iter().filter_map(|f| f.deletions).sum();
         model.changed_count = files.len();
-        model.is_counting = active_cid.is_some_and(|id| snap.is_counting_edits(id));
         model.command_count = files.iter().filter(|f| f.by_command).count();
 
         let catalog = snap.active_chat_artifact_catalog();

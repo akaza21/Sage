@@ -27,16 +27,6 @@ impl EarlierEdits {
 }
 
 impl WorkbenchState {
-    pub fn is_counting_edits(&self, chat_id: &str) -> bool {
-        self.chat_pages.get(chat_id).is_some_and(|chat| {
-            let earlier = self.async_refresh.earlier_edits.get(chat_id);
-            !holds_whole_chat(&chat.page)
-                && !earlier.is_some_and(|earlier| {
-                    earlier.count.is_none() && earlier.fits(chat.page.turns.as_slice())
-                })
-        })
-    }
-
     pub(super) fn keep_earlier_edits(
         &mut self,
         chat_id: &str,

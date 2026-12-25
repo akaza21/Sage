@@ -41,13 +41,10 @@ pub fn review_bar_nav_state(
         .active_resource
         .as_ref()
         .and_then(|res| files.iter().position(|r| r == res));
-    let is_counting =
-        session.scope == EditorReviewScope::ThisChat && st.is_counting_edits(&session.chat_id);
-    let more = if is_counting { "+" } else { "" };
     let counter = match (total, index) {
-        (0, _) => format!("0 of 0{more}"),
-        (_, Some(idx)) => format!("{} of {total}{more}", idx + 1),
-        (_, None) => format!("- of {total}{more}"),
+        (0, _) => "0 of 0".to_owned(),
+        (_, Some(idx)) => format!("{} of {total}", idx + 1),
+        (_, None) => format!("- of {total}"),
     };
     let (prev, next) = match (total, index) {
         (0, _) => (None, None),
