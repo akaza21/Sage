@@ -136,6 +136,6 @@ All Claude tool calls map into `ToolCategory` (`crates/sage-binding-claude/src/s
 ## 8. Gaps Addressed in This Integration
 
 1. Parse `rate_limits.limits[]` (`session`, `weekly_all`, `weekly_scoped` with `scope.model.display_name`) as forward-compatible fallback alongside `five_hour`/`seven_day`/`model_scoped` in `crates/sage-binding-claude/src/sdk/bridge/usage.rs`.
-2. Wire `AcpService` + `apps/sage-gpui` runtime to invoke startup/refresh `probe_usage` and push `ProviderUsageSummaryDto` into GPUI's left-rail Claude split-arc ring and headerless compact popover (`5-hour`, `Weekly`, `Fable`).
+2. Wire `AcpService` + `apps/sage-gpui` runtime to invoke startup/refresh `probe_usage` and push `ProviderUsageSummary` into GPUI's left-rail Claude split-arc ring and headerless compact popover (`5-hour`, `Weekly`, `Fable`).
 3. Surface pre-session probed slash commands (`probe::known_commands`) alongside live session commands in GPUI's `/` popover so `/` works immediately even on a cold `New chat`.
 4. Ensure Claude `Read` tool results with base64 images AND image file paths feed the unified `Viewed images` filmstrip and Lightbox in GPUI.
