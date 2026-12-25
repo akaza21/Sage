@@ -1,7 +1,7 @@
 //! Zero-exposure exact-origin Autofill popover and CDP injection flow for `BrowserPane`.
 
 use gpui::{
-    AnyElement, Context, InteractiveElement, IntoElement, ParentElement, SharedString,
+    AnyElement, AppContext as _, Context, InteractiveElement, ParentElement, SharedString,
     StatefulInteractiveElement, Styled, div, prelude::FluentBuilder as _, px,
 };
 use gpui_component::{
@@ -14,7 +14,7 @@ use super::worker::WorkerCommand;
 use crate::popover::popover_surface;
 use crate::runtime::{OriginCredential, exact_autofill_origin};
 use crate::theme::SagePalette;
-use crate::ui::toast;
+use crate::ui::{toast, words};
 
 impl BrowserPane {
     pub(super) fn current_autofill_origin(&self) -> Option<String> {
@@ -60,12 +60,10 @@ impl BrowserPane {
         }
         self.autofill_probe_origin = Some(probe_key.clone());
         self.autofill_has_saved = false;
-        let probe_origin = origin;
         self.autofill_probe_task = Some(cx.spawn(async move |this, cx| {
             // P2-2: check local vault or configured external provider (never invokes external CLI).
             let has = cx
-                .background_executor()
-                .spawn(async move { runtime.has_autofill_source_for_origin(&probe_origin) })
+                .background_spawn(async move { runtime.has_autofill_source_for_origin(&origin) })
                 .await;
             let _ = this.update(cx, |this, cx| {
                 if this.autofill_probe_origin.as_deref() == Some(probe_key.as_str()) {
@@ -114,23 +112,16 @@ impl BrowserPane {
 
         self.autofill_task = Some(cx.spawn(async move |this, cx| {
             let res = cx
-                .background_executor()
-                .spawn(async move { runtime.list_credentials_for_origin(&url) })
+                .background_spawn(async move { runtime.list_credentials_for_origin(&url) })
                 .await;
             let _ = this.update(cx, |this, cx| {
                 this.autofill_loading = false;
                 this.autofill_task = None;
                 this.autofill_delay.reset();
-                match res {
-                    Ok(items) => {
-                        this.autofill_items = items;
-                        this.autofill_error = None;
-                    }
-                    Err(err) => {
-                        this.autofill_items.clear();
-                        this.autofill_error = Some(err);
-                    }
-                }
+                (this.autofill_items, this.autofill_error) = match res {
+                    Ok(items) => (items, None),
+                    Err(err) => (Vec::new(), Some(err)),
+                };
                 cx.notify();
             });
         }));
@@ -149,17 +140,12 @@ impl BrowserPane {
 
         self.autofill_task = Some(cx.spawn(async move |this, cx| {
             let resolved = cx
-                .background_executor()
-                .spawn(async move { runtime.resolve_secret_for_autofill(&cred) })
+                .background_spawn(async move { runtime.resolve_secret_for_autofill(&cred) })
                 .await;
             let (username, password) = match resolved {
                 Ok(pair) => pair,
                 Err(err) => {
-                    let _ = this.update(cx, |this, cx| {
-                        this.autofill_task = None;
-                        toast(&this.state, err, true, cx);
-                        cx.notify();
-                    });
+                    let _ = this.update(cx, |this, cx| this.end_autofill(err, true, cx));
                     return;
                 }
             };
@@ -171,18 +157,11 @@ impl BrowserPane {
             let (tx, rx) = oneshot::channel();
             let submitted = this.update(cx, |this, cx| {
                 if this.current_autofill_origin().as_deref() != Some(expected_origin.as_str()) {
-                    this.autofill_task = None;
-                    toast(
-                        &this.state,
-                        "Page origin changed; autofill cancelled.",
-                        true,
-                        cx,
-                    );
+                    this.end_autofill("Page origin changed; autofill cancelled.", true, cx);
                     return false;
                 }
                 let Some(worker) = &this.worker else {
-                    this.autofill_task = None;
-                    toast(&this.state, "Live browser engine is not running.", true, cx);
+                    this.end_autofill("Live browser engine is not running.", true, cx);
                     return false;
                 };
                 worker.submit_command(
@@ -199,35 +178,33 @@ impl BrowserPane {
             if !matches!(submitted, Ok(true)) {
                 return;
             }
-            let outcome = rx.await;
-            let _ = this.update(cx, |this, cx| {
-                this.autofill_task = None;
-                match outcome {
-                    Ok(Ok(res)) if res.filled_password => {
-                        let msg = if res.filled_username {
-                            format!("Autofilled login for {display_user}")
-                        } else {
-                            format!("Autofilled password for {display_user}")
-                        };
-                        toast(&this.state, msg, false, cx);
-                    }
-                    Ok(Ok(_)) => toast(
-                        &this.state,
-                        "No visible password input found on this page.",
-                        true,
-                        cx,
-                    ),
-                    Ok(Err(err)) => toast(&this.state, err, true, cx),
-                    Err(_) => toast(
-                        &this.state,
-                        "Autofill was interrupted before completing.",
-                        true,
-                        cx,
-                    ),
+            let (words, is_error) = match rx.await {
+                Ok(Ok(res)) if res.filled_password => {
+                    let filled = if res.filled_username {
+                        "login"
+                    } else {
+                        "password"
+                    };
+                    (format!("Autofilled {filled} for {display_user}"), false)
                 }
-                cx.notify();
-            });
+                Ok(Ok(_)) => (
+                    "No visible password input found on this page.".to_owned(),
+                    true,
+                ),
+                Ok(Err(err)) => (err, true),
+                Err(_) => (
+                    "Autofill was interrupted before completing.".to_owned(),
+                    true,
+                ),
+            };
+            let _ = this.update(cx, |this, cx| this.end_autofill(words, is_error, cx));
         }));
+    }
+
+    fn end_autofill(&mut self, words: impl Into<String>, is_error: bool, cx: &mut Context<Self>) {
+        self.autofill_task = None;
+        toast(&self.state, words, is_error, cx);
+        cx.notify();
     }
 }
 
@@ -253,20 +230,8 @@ pub(super) fn render_autofill_popover(
                     v_flex()
                         .flex_1()
                         .min_w_0()
-                        .child(
-                            div()
-                                .text_size(px(12.5))
-                                .font_medium()
-                                .text_color(p.text_primary)
-                                .child("Autofill"),
-                        )
-                        .child(
-                            div()
-                                .text_size(px(11.0))
-                                .text_color(p.text_muted)
-                                .truncate()
-                                .child(origin_label),
-                        ),
+                        .child(words(12.5, p.text_primary, "Autofill").font_medium())
+                        .child(words(11.0, p.text_muted, origin_label).truncate()),
                 )
                 .child(
                     div()
@@ -302,12 +267,7 @@ pub(super) fn render_autofill_popover(
                             p.text_muted,
                             pane.visible,
                         ))
-                        .child(
-                            div()
-                                .text_size(px(12.0))
-                                .text_color(p.text_muted)
-                                .child(txt),
-                        ),
+                        .child(words(12.0, p.text_muted, txt)),
                 )
             })
         })
@@ -322,13 +282,7 @@ pub(super) fn render_autofill_popover(
                             .xsmall()
                             .text_color(p.warning),
                     )
-                    .child(
-                        div()
-                            .flex_1()
-                            .text_size(px(11.5))
-                            .text_color(p.text_secondary)
-                            .child(err),
-                    ),
+                    .child(words(11.5, p.text_secondary, err).flex_1()),
             )
         })
         .when(
@@ -337,11 +291,12 @@ pub(super) fn render_autofill_popover(
                 && pane.autofill_items.is_empty(),
             |el| {
                 el.child(
-                    div()
-                        .py(px(8.0))
-                        .text_size(px(12.0))
-                        .text_color(p.text_muted)
-                        .child("No saved accounts match this exact origin."),
+                    words(
+                        12.0,
+                        p.text_muted,
+                        "No saved accounts match this exact origin.",
+                    )
+                    .py(px(8.0)),
                 )
             },
         )
@@ -376,29 +331,22 @@ pub(super) fn render_autofill_popover(
                                     .text_color(p.text_secondary),
                             )
                             .child(
-                                div()
+                                words(12.0, p.text_primary, label)
                                     .flex_1()
                                     .min_w_0()
-                                    .text_size(px(12.0))
-                                    .text_color(p.text_primary)
-                                    .truncate()
-                                    .child(label),
+                                    .truncate(),
                             )
                             .child(
-                                div()
+                                words(10.5, p.text_muted, cred.source.badge())
                                     .px(px(6.0))
                                     .py(px(1.0))
                                     .rounded_full()
                                     .bg(p.row_selected)
-                                    .text_size(px(10.5))
-                                    .text_color(p.text_muted)
-                                    .flex_shrink_0()
-                                    .child(cred.source.badge()),
+                                    .flex_shrink_0(),
                             )
                     })),
             )
-        })
-        .into_any_element();
+        });
     super::context_menu::dismiss_menu_popover(
         "browser-autofill",
         div().absolute().top(px(44.0)).right(px(36.0)),

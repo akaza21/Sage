@@ -249,6 +249,13 @@ pub fn change_counts<N: std::fmt::Display>(added: N, removed: N, palette: &SageP
         .child(count(format!("−{removed}"), palette.danger))
 }
 
+pub fn words(size: f32, color: impl Into<Hsla>, text: impl Into<SharedString>) -> Div {
+    div()
+        .text_size(px(size))
+        .text_color(color.into())
+        .child(text.into())
+}
+
 /// `1px` full-width hairline.
 pub fn divider(palette: SagePalette) -> Div {
     div().h(px(1.0)).w_full().bg(palette.hairline)

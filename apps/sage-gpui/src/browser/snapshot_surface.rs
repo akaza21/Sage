@@ -3,8 +3,8 @@
 //! pointer or keyboard input to CDP.
 
 use gpui::{
-    AnyElement, Context, ImageSource, InteractiveElement, IntoElement, ParentElement, Styled,
-    canvas, div, img, px,
+    AnyElement, AppContext as _, Context, ImageSource, InteractiveElement, IntoElement,
+    ParentElement, Styled, canvas, div, img, px,
 };
 use gpui_component::v_flex;
 use sage_core::sync::lock;
@@ -194,12 +194,10 @@ impl BrowserPane {
                 lock(&cache).put_for_freeze(SnapshotKey::PinnedApp(app_id.clone()), rec.clone());
             if inserted {
                 let disk_dir = profile_dir.join("browser-snapshots");
-                cx.background_executor()
-                    .spawn(async move {
-                        let _ =
-                            write_pinned_to_disk_checked(&disk_dir, &app_id, &rec, Some(write_gen));
-                    })
-                    .detach();
+                cx.background_spawn(async move {
+                    let _ = write_pinned_to_disk_checked(&disk_dir, &app_id, &rec, Some(write_gen));
+                })
+                .detach();
             }
             inserted
         } else if let Some(tid) = self.browser_tab_id {
@@ -317,8 +315,7 @@ impl BrowserPane {
         let svg = cx.svg_renderer();
         self.snapshot_decode_task = Some(cx.spawn(async move |this, cx| {
             let decoded = cx
-                .background_executor()
-                .spawn(async move {
+                .background_spawn(async move {
                     let rec = lookup_shared_snapshot(&profile_dir, &key, &expected, dark_mode)?;
                     decode_snapshot_record(&rec, &svg)
                 })
