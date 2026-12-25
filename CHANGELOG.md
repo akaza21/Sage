@@ -108,6 +108,10 @@ and Sage uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Sage does not switch the branch under an agent that is working in the same folder, and says why. Other worktrees are free.
 - Rewinding a chat asks first when its files changed and the agent cannot put them back, and says that they stay as they are. Before, Codex chats were rewound at the first click.
 - When a rewind cannot restore the files, the message names the file that changed.
+- A chat that starts with a picture gets a title about its message, not an answer to it.
+- A thread says `Running` as soon as its first message is on its way, also after Undo.
+- When Sage stops a turn because the agent used a tool you had not approved, the chat says so. The details stay one click away.
+- In Source Control, the name of a file no longer covers the row's buttons once the pointer is on them.
 - Antigravity: after Sage stops a turn because a tool ran without approval, the next message is sent again instead of failing. The message names the tool.
 - When you change the agent in a chat and come back, the first agent goes on in its old conversation and gets the messages it missed. Of files attached in those messages it gets only the names. An agent that is new to the chat says before you send that it will not know the earlier messages.
 - An attached text file shows as a chip in the sent message; `Show full message` shows its content. Plan titles in Overview no longer show backticks.

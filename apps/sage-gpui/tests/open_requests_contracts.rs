@@ -3644,6 +3644,7 @@ fn a_first_message_that_could_not_be_sent_stays_in_threads_and_on_now(cx: &mut T
     }
     let chat = now.state.update(now.cx, |s, cx| {
         let chat = s.pending_send_turns.keys().next().cloned().unwrap();
+        assert_eq!(s.thread_status(&chat), Some(Status::Running));
         let failed = sage_gpui::runtime::BackendEvent::SendFailed {
             chat_id: chat.clone(),
             prompt: "Fix the login".into(),
