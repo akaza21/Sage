@@ -296,6 +296,9 @@ impl ChromiumSession {
 
     pub(super) fn start_screencast(&mut self) -> Result<(), CdpError> {
         self.ensure_front(true);
+        if self.screencast_active {
+            return Ok(());
+        }
         let vp = self.physical_viewport();
         let params = json!({
             "format": "jpeg", "quality": 90,
