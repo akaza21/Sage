@@ -3,8 +3,8 @@ use std::collections::HashSet;
 use serde_json::{Value, json};
 
 use sage_acp_core::{
-    AdapterEgress, AdapterRuntimeError, EgressResolution, EgressToken, NativeRead, NativeRpcReply,
-    NativeSessionSummary, NativeSessionsPage,
+    AdapterEgress, AdapterRuntimeError, EgressResolution, EgressToken, MessageFields, NativeRead,
+    NativeRpcReply, NativeSessionSummary, NativeSessionsPage, OrAdapterError,
 };
 
 use super::{StandardAcpRuntime, ingress::path_norm, outbound};
@@ -39,12 +39,12 @@ impl StandardAcpRuntime {
             return Err(AdapterRuntimeError::UnsupportedCommand);
         }
         let cwd_path = sage_core::win32_path::simplified(&self.workspace_root);
-        let cwd = cwd_path.to_str().ok_or(AdapterRuntimeError::Operation)?;
+        let cwd = cwd_path.to_str().or_operation()?;
         let id = self
             .next_request_id
             .checked_add(1)
             .filter(|id| *id <= i64::MAX as u64)
-            .ok_or(AdapterRuntimeError::Operation)?;
+            .or_operation()?;
         let mut params = json!({ "cwd": cwd });
         if let Some(cursor) = cursor
             .as_deref()
@@ -98,9 +98,7 @@ impl StandardAcpRuntime {
         let Some(pending) = &self.pending_native_read else {
             return false;
         };
-        if value.get("method").is_some()
-            || value.get("id").and_then(Value::as_u64) != Some(pending.request_id)
-        {
+        if value.get("method").is_some() || value.number("id") != Some(pending.request_id) {
             return false;
         }
         let pending = self
@@ -137,8 +135,7 @@ pub(super) fn parse_listed_sessions(
     let result = value.get("result")?.as_object()?;
     let rows = result.get("sessions")?.as_array()?;
     let next_cursor = result
-        .get("nextCursor")
-        .and_then(Value::as_str)
+        .text("nextCursor")
         .filter(|cursor| !cursor.is_empty() && cursor.len() <= MAX_CURSOR_BYTES)
         .map(str::to_owned);
 
@@ -152,8 +149,7 @@ pub(super) fn parse_listed_sessions(
             continue;
         };
         let Some(thread_id) = row
-            .get("sessionId")
-            .and_then(Value::as_str)
+            .text("sessionId")
             .filter(|id| !id.is_empty() && id.len() <= 512)
         else {
             continue;
@@ -161,7 +157,7 @@ pub(super) fn parse_listed_sessions(
         if excluded.contains(thread_id) || !seen.insert(thread_id.to_owned()) {
             continue;
         }
-        let Some(raw_cwd) = row.get("cwd").and_then(Value::as_str) else {
+        let Some(raw_cwd) = row.text("cwd") else {
             continue;
         };
         let Some(normalized) = path_norm::normalize_acp_path(raw_cwd) else {
@@ -174,10 +170,7 @@ pub(super) fn parse_listed_sessions(
         if !matches_root {
             continue;
         }
-        let raw_title = row
-            .get("title")
-            .and_then(Value::as_str)
-            .unwrap_or("Imported session");
+        let raw_title = row.text("title").unwrap_or("Imported session");
         let title = normalized_label_text::<MAX_SESSION_TITLE_CHARS>("sessionTitle", raw_title)
             .map(|safe| safe.as_str().to_owned())
             .unwrap_or_else(|_| "Imported session".to_owned());

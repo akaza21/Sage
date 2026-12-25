@@ -2,8 +2,8 @@ use serde_json::Value;
 
 use sage_acp_core::{
     AdapterEgress, AdapterEvent, AdapterRuntimeError, AvailableCommand, CommandDispatch,
-    CommandPanel, CommandSource, CommandSourceInfo, NativeControl, Prompt, SessionAction,
-    place_commands, wire_text,
+    CommandPanel, CommandSource, CommandSourceInfo, NativeControl, OrAdapterError, Prompt,
+    SessionAction, place_commands, wire_text,
 };
 
 use super::super::{PiRuntime, RequestKind};
@@ -86,7 +86,7 @@ fn with_builtins(value: &Value) -> Result<Vec<AvailableCommand>, AdapterRuntimeE
             CommandDispatch::Builtin,
         )?,
     ];
-    let listed = value.as_array().ok_or(AdapterRuntimeError::Frame)?;
+    let listed = value.as_array().or_frame()?;
     let commands = builtins
         .into_iter()
         .map(Ok)

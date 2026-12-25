@@ -1,6 +1,8 @@
 use super::super::{PiRuntime, TurnIntent};
 use crate::{AdapterError, AdapterOutput, decode::Record, translator::PendingUiRequest};
-use sage_acp_core::{AdapterBatch, AdapterEgress, AdapterEvent, AdapterRuntimeError};
+use sage_acp_core::{
+    AdapterBatch, AdapterEgress, AdapterEvent, AdapterRuntimeError, OrAdapterError,
+};
 use sage_acp_protocol::{contract::RequiredText, lifecycle::TurnState};
 
 mod state;
@@ -23,11 +25,7 @@ impl PiRuntime {
         while index < self.questions.queued.len() {
             if self.questions.queued[index].remaining_ms(self.translator.question_now()) == Some(0)
             {
-                let pending = self
-                    .questions
-                    .queued
-                    .remove(index)
-                    .ok_or(AdapterRuntimeError::Operation)?;
+                let pending = self.questions.queued.remove(index).or_operation()?;
                 replies.push(self.cancel_dialog_reply(pending.id)?);
             } else {
                 index += 1;
@@ -88,10 +86,7 @@ impl PiRuntime {
         if self.active_turn.is_some() {
             return self.permission_event(id, digest);
         }
-        let session = self
-            .external_session
-            .clone()
-            .ok_or(AdapterRuntimeError::Operation)?;
+        let session = self.external_session.clone().or_operation()?;
         self.questions.start();
         Ok(AdapterEvent::TurnStarted {
             id: self.identity(session, None, None),
@@ -106,10 +101,7 @@ impl PiRuntime {
             return Err(AdapterRuntimeError::Operation);
         }
         self.questions.adopt();
-        let pending = self
-            .translator
-            .pending_ui()
-            .ok_or(AdapterRuntimeError::Operation)?;
+        let pending = self.translator.pending_ui().or_operation()?;
         let (id, digest) = (pending.id.clone(), pending.digest);
         self.active_turn = Some(TurnIntent::new(
             super::identity::external("piQuestionTurn", client.as_str().to_owned())?,
@@ -181,10 +173,7 @@ impl PiRuntime {
         if !self.questions.idle_turn() {
             return Ok(None);
         }
-        let pending = self
-            .translator
-            .take_pending_ui()
-            .ok_or(AdapterRuntimeError::Operation)?;
+        let pending = self.translator.take_pending_ui().or_operation()?;
         self.questions.visible = None;
         self.questions.cancel();
         self.questions.reply_pending = true;
@@ -299,12 +288,8 @@ impl PiRuntime {
                 identity: None,
                 diagnostic: false,
                 level: SessionNoticeLevel::Warning,
-                text: RequiredText::new("noticeText", text)
-                    .map_err(|_| AdapterRuntimeError::Frame)?,
-                source: Some(
-                    RequiredText::new("noticeSource", "Pi")
-                        .map_err(|_| AdapterRuntimeError::Frame)?,
-                ),
+                text: RequiredText::new("noticeText", text).or_frame()?,
+                source: Some(RequiredText::new("noticeSource", "Pi").or_frame()?),
             })),
         )
     }

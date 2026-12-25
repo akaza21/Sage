@@ -1,3 +1,4 @@
+use sage_acp_core::MessageFields;
 use serde_json::{Map, Value};
 
 use sage_acp_protocol::lifecycle::{ItemLifecycle, ServerRequestState, TerminalUpdate, TurnState};
@@ -15,10 +16,7 @@ pub(super) fn turn_completed(
 ) -> Result<IngressDisposition, IngressError> {
     let thread_id = text(params, "threadId", 512)?;
     adapter.expect_thread(thread_id).map_err(identity)?;
-    let turn = params
-        .get("turn")
-        .and_then(Value::as_object)
-        .ok_or(IngressError::Malformed)?;
+    let turn = params.object("turn").ok_or(IngressError::Malformed)?;
     let external = text(turn, "id", 512)?;
     adapter.expect_turn(external).map_err(identity)?;
     let state = match text(turn, "status", 32)? {

@@ -1,3 +1,4 @@
+use sage_acp_core::MessageFields;
 use std::collections::HashSet;
 
 use serde_json::Value;
@@ -34,16 +35,8 @@ impl SdkBridge {
         if !spawns(name) || self.subagents.len() >= OPEN_CHILDREN {
             return false;
         }
-        let text = |key: &str, max| {
-            input
-                .get(key)
-                .and_then(Value::as_str)
-                .and_then(|text| prose(text, max))
-        };
-        let background = input
-            .get("run_in_background")
-            .and_then(Value::as_bool)
-            .unwrap_or(false);
+        let text = |key: &str, max| input.text(key).and_then(|text| prose(text, max));
+        let background = input.flag("run_in_background").unwrap_or(false);
         self.subagents.insert(
             id.to_owned(),
             Subagent {
@@ -63,22 +56,18 @@ impl SdkBridge {
     }
 
     pub(super) fn nested(&mut self, sdk: &Value, inbound: &mut Inbound) {
-        let Some(key) = sdk.get("parent_tool_use_id").and_then(Value::as_str) else {
+        let Some(key) = sdk.text("parent_tool_use_id") else {
             return;
         };
         let Some(subagent) = self.subagents.get_mut(key) else {
             return;
         };
-        if let Some(agent) = sdk.get("agent_id").and_then(Value::as_str) {
+        if let Some(agent) = sdk.text("agent_id") {
             subagent.task_id.get_or_insert_with(|| agent.to_owned());
         }
         let message = &sdk["message"];
-        let blocks = message
-            .get("content")
-            .and_then(Value::as_array)
-            .into_iter()
-            .flatten();
-        match sdk.get("type").and_then(Value::as_str) {
+        let blocks = message.list("content").into_iter().flatten();
+        match sdk.text("type") {
             Some("assistant") => {
                 let message_id = sdk
                     .get("uuid")
@@ -86,9 +75,9 @@ impl SdkBridge {
                     .and_then(Value::as_str)
                     .unwrap_or("message");
                 for (index, block) in blocks.enumerate() {
-                    match block.get("type").and_then(Value::as_str) {
+                    match block.text("type") {
                         Some("text") => {
-                            let Some(text) = block.get("text").and_then(Value::as_str) else {
+                            let Some(text) = block.text("text") else {
                                 continue;
                             };
                             if self.subagents.get(key).is_some_and(|sub| sub.handed_back) {
@@ -126,7 +115,7 @@ impl SdkBridge {
                 }
             }
             Some("tool_progress") => {
-                let Some(id) = sdk.get("tool_use_id").and_then(Value::as_str) else {
+                let Some(id) = sdk.text("tool_use_id") else {
                     return;
                 };
                 if !self.child_tools.contains_key(id) {
@@ -148,7 +137,7 @@ impl SdkBridge {
             }
             Some("user") => {
                 for block in blocks {
-                    let Some(id) = block.get("tool_use_id").and_then(Value::as_str) else {
+                    let Some(id) = block.text("tool_use_id") else {
                         continue;
                     };
                     if self
@@ -161,7 +150,7 @@ impl SdkBridge {
                     let Some((_, name)) = self.child_tools.remove(id) else {
                         continue;
                     };
-                    let failed = block.get("is_error").and_then(Value::as_bool) == Some(true);
+                    let failed = block.flag("is_error") == Some(true);
                     inbound.children.push(BridgeChildEvent::ToolFinish {
                         key: key.to_owned(),
                         id: id.to_owned(),
@@ -176,10 +165,7 @@ impl SdkBridge {
     }
 
     fn child_tool(&mut self, key: &str, block: &Value, inbound: &mut Inbound) {
-        let (Some(id), Some(name)) = (
-            block.get("id").and_then(Value::as_str),
-            block.get("name").and_then(Value::as_str),
-        ) else {
+        let (Some(id), Some(name)) = (block.text("id"), block.text("name")) else {
             return;
         };
         if name == "SubagentHandback" {
@@ -342,7 +328,7 @@ impl SdkBridge {
     }
 
     pub(super) fn subagent_task(&mut self, sdk: &Value, inbound: &mut Inbound) {
-        let field = |key: &str| sdk.get(key).and_then(Value::as_str);
+        let field = |key: &str| sdk.text(key);
         let Some(task_id) = field("task_id") else {
             return;
         };
@@ -391,7 +377,7 @@ fn extract_handback_report(input: Option<&Value>) -> Option<String> {
     for key in [
         "report", "summary", "result", "output", "message", "text", "content",
     ] {
-        if let Some(text) = map.get(key).and_then(Value::as_str) {
+        if let Some(text) = map.text(key) {
             let trimmed = text.trim();
             if !trimmed.is_empty() {
                 return Some(trimmed.to_owned());

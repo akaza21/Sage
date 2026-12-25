@@ -5,7 +5,7 @@ use super::{AdapterError, CodexAdapter, RequestKind};
 
 const MAX_ABANDONED_LISTS: usize = 4;
 use crate::request::OutgoingRequest;
-use sage_acp_core::{CodexMcpPage, McpAuthUrl, McpInventory, NativeRpcReply};
+use sage_acp_core::{CodexMcpPage, McpAuthUrl, McpInventory, MessageFields, NativeRpcReply};
 use sage_acp_protocol::{contract::SafeText, session_control::SessionControl};
 use sage_core::text::truncate_utf8;
 
@@ -166,12 +166,7 @@ impl CodexAdapter {
         let removed = self.take_pending(id);
         debug_assert_eq!(removed, Some(kind));
         if let Some(error) = response.get("error") {
-            return NativeRpcReply::ControlRefused(
-                error
-                    .get("message")
-                    .and_then(Value::as_str)
-                    .and_then(reason),
-            );
+            return NativeRpcReply::ControlRefused(error.text("message").and_then(reason));
         }
         let result = response.get("result");
         match kind {

@@ -4,7 +4,7 @@ use serde_json::Value;
 
 use sage_acp_protocol::intent::{MAX_PLAN_ENTRIES, NormalizedPlanEntry, NormalizedPlanState};
 
-use sage_acp_core::normalized_label_text;
+use sage_acp_core::{MessageFields, normalized_label_text};
 
 use super::{BridgeEvent, Inbound, SdkBridge, notices::clip};
 
@@ -55,8 +55,7 @@ fn status(value: Option<&str>) -> Option<NormalizedPlanState> {
 
 fn text(value: &Value, key: &str, max: usize) -> Option<String> {
     value
-        .get(key)
-        .and_then(Value::as_str)
+        .text(key)
         .filter(|text| !text.trim().is_empty())
         .map(|text| clip(text, max))
 }
@@ -72,7 +71,7 @@ impl TaskPlan {
                 let Some(task) = text(input, "taskId", ID_BYTES) else {
                     return true;
                 };
-                let raw = input.get("status").and_then(Value::as_str);
+                let raw = input.text("status");
                 Call::Update {
                     id: task,
                     subject: text(input, "subject", LABEL_BYTES),
@@ -175,7 +174,7 @@ impl TaskPlan {
                         id,
                         subject,
                         active_form,
-                        status: status(entry.get("status").and_then(Value::as_str))
+                        status: status(entry.text("status"))
                             .unwrap_or(NormalizedPlanState::Pending),
                     });
                 }

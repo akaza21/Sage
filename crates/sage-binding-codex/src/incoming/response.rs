@@ -1,5 +1,6 @@
 use super::*;
 use crate::state::{TurnBinding, TurnStartFailure};
+use sage_acp_core::MessageFields;
 
 pub(crate) const INVALID_REQUEST: i64 = -32600;
 
@@ -8,10 +9,7 @@ pub(super) fn response<M: ResourceMapper + ?Sized>(
     object: &Map<String, Value>,
     mapper: &M,
 ) -> Result<IngressDisposition, IngressError> {
-    let id = object
-        .get("id")
-        .and_then(Value::as_u64)
-        .ok_or(IngressError::Malformed)?;
+    let id = object.number("id").ok_or(IngressError::Malformed)?;
     if adapter.take_rate_limits_tombstone(id)
         || adapter.take_terminals_tombstone(id)
         || adapter.take_mcp_tombstone(id)
@@ -24,8 +22,7 @@ pub(super) fn response<M: ResourceMapper + ?Sized>(
         debug_assert_eq!(removed, Some(kind));
         return Ok(
             match object
-                .get("result")
-                .and_then(Value::as_object)
+                .object("result")
                 .filter(|_| !object.contains_key("error"))
                 .and_then(|result| parse_models(result).ok())
             {
@@ -40,7 +37,7 @@ pub(super) fn response<M: ResourceMapper + ?Sized>(
     }
     if kind == RequestKind::SkillsList {
         adapter.take_pending(id);
-        let result = object.get("result").and_then(Value::as_object);
+        let result = object.object("result");
         adapter.skills_result(result.filter(|_| !object.contains_key("error")));
         return Ok(IngressDisposition::IgnoredLate);
     }
@@ -76,8 +73,7 @@ pub(super) fn response<M: ResourceMapper + ?Sized>(
         }
         return Ok(IngressDisposition::UsageRead(
             object
-                .get("result")
-                .and_then(Value::as_object)
+                .object("result")
                 .and_then(super::rate_limits::RateLimits::read),
         ));
     }
@@ -112,10 +108,7 @@ pub(super) fn response<M: ResourceMapper + ?Sized>(
             });
         }
         let code = error.get("code").and_then(Value::as_i64);
-        let message = error
-            .get("message")
-            .and_then(Value::as_str)
-            .unwrap_or("Codex request failed");
+        let message = error.text("message").unwrap_or("Codex request failed");
         if matches!(kind, RequestKind::Resume | RequestKind::Start) {
             let lower = message.to_ascii_lowercase();
             let auth_refusal = code == Some(-32000)
@@ -186,7 +179,7 @@ pub(super) fn response<M: ResourceMapper + ?Sized>(
         };
     }
     if kind == RequestKind::GoalGet {
-        let result = object.get("result").and_then(Value::as_object);
+        let result = object.object("result");
         adapter
             .goal_get_result(id, result.and_then(|result| result.get("goal")))
             .map_err(|_| IngressError::Malformed)?;
@@ -204,10 +197,7 @@ pub(super) fn response<M: ResourceMapper + ?Sized>(
             IngressDisposition::GoalMutationRejected
         });
     }
-    let result = object
-        .get("result")
-        .and_then(Value::as_object)
-        .ok_or(IngressError::Malformed)?;
+    let result = object.object("result").ok_or(IngressError::Malformed)?;
     if !kind.starts_turn() {
         let removed = adapter.take_pending(id);
         debug_assert_eq!(removed, Some(kind));
@@ -217,10 +207,7 @@ pub(super) fn response<M: ResourceMapper + ?Sized>(
             capabilities: adapter.accept_initialize(result).map_err(capability)?,
         },
         RequestKind::Start | RequestKind::Resume => {
-            let thread = result
-                .get("thread")
-                .and_then(Value::as_object)
-                .ok_or(IngressError::Malformed)?;
+            let thread = result.object("thread").ok_or(IngressError::Malformed)?;
             let external = text(thread, "id", 512)?;
             let id = adapter.bind_thread(external).map_err(identity)?;
             adapter.adopt_thread_plans(
@@ -231,12 +218,10 @@ pub(super) fn response<M: ResourceMapper + ?Sized>(
                     == Some("plan"),
             );
             let current_model = result
-                .get("model")
-                .and_then(Value::as_str)
+                .text("model")
                 .and_then(|value| RequiredText::new("model", value.to_owned()).ok());
             let current_effort = result
-                .get("reasoningEffort")
-                .and_then(Value::as_str)
+                .text("reasoningEffort")
                 .and_then(|value| RequiredText::new("reasoningEffort", value.to_owned()).ok());
             IncomingEvent::SessionReady {
                 id,
@@ -245,10 +230,7 @@ pub(super) fn response<M: ResourceMapper + ?Sized>(
             }
         }
         RequestKind::Read => {
-            let thread = result
-                .get("thread")
-                .and_then(Value::as_object)
-                .ok_or(IngressError::Malformed)?;
+            let thread = result.object("thread").ok_or(IngressError::Malformed)?;
             let external = text(thread, "id", 512)?;
             let id = adapter.bind_thread(external).map_err(identity)?;
             IncomingEvent::SessionLoaded { id }
@@ -258,10 +240,7 @@ pub(super) fn response<M: ResourceMapper + ?Sized>(
             return Ok(IngressDisposition::IgnoredLate);
         }
         RequestKind::TurnStart | RequestKind::Review => {
-            let turn = result
-                .get("turn")
-                .and_then(Value::as_object)
-                .ok_or(IngressError::Malformed)?;
+            let turn = result.object("turn").ok_or(IngressError::Malformed)?;
             let external = text(turn, "id", 512)?;
             adapter.accept_thread_access(id);
             let (id, binding) = adapter
@@ -333,8 +312,7 @@ pub(super) fn response<M: ResourceMapper + ?Sized>(
         RequestKind::Start | RequestKind::Resume | RequestKind::Read
     ) {
         let external = result
-            .get("thread")
-            .and_then(Value::as_object)
+            .object("thread")
             .and_then(|thread| thread.get("id"))
             .and_then(Value::as_str)
             .ok_or(IngressError::Malformed)?;

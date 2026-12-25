@@ -1,6 +1,6 @@
 use serde_json::{Map, Value};
 
-use sage_acp_core::normalized_label_text;
+use sage_acp_core::{MessageFields, normalized_label_text};
 use sage_acp_protocol::contract::SafeText;
 
 pub(super) struct McpToolInfo {
@@ -11,7 +11,7 @@ pub(super) struct McpToolInfo {
 }
 
 pub(super) fn tool_name_candidates(update: &Map<String, Value>) -> impl Iterator<Item = &str> {
-    let meta = update.get("_meta").and_then(Value::as_object);
+    let meta = update.object("_meta");
     [
         update.get("name"),
         meta.and_then(|m| m.get("toolName")),
@@ -26,7 +26,7 @@ pub(super) fn tool_name_candidates(update: &Map<String, Value>) -> impl Iterator
 }
 
 pub(super) fn mcp_title_tool_name(update: &Map<String, Value>) -> Option<&str> {
-    let title = update.get("title").and_then(Value::as_str)?.trim();
+    let title = update.text("title")?.trim();
     if title.len() >= 9 && title[..9].eq_ignore_ascii_case("mcp tool ") {
         let rest = title[9..].trim();
         return (!rest.is_empty()).then_some(rest);
@@ -76,7 +76,7 @@ fn call_mcp_tool_info(update: &Map<String, Value>) -> Option<McpToolInfo> {
     if !is_call_mcp {
         return None;
     }
-    let input = update.get("rawInput").and_then(Value::as_object)?;
+    let input = update.object("rawInput")?;
     let raw_server = first_non_empty(input, &["ServerName", "server_name", "server"])?;
     let raw_summary = first_non_empty(input, &["toolSummary"]);
     let raw_tool = first_non_empty(input, &["ToolName", "tool_name", "tool"]);
@@ -102,8 +102,7 @@ pub(super) fn mcp_tool_info(
         return Some(info);
     }
     let summary = update
-        .get("rawInput")
-        .and_then(Value::as_object)
+        .object("rawInput")
         .and_then(|input| input.get("toolSummary"))
         .and_then(Value::as_str)
         .map(str::trim)
@@ -132,14 +131,12 @@ pub(super) fn mcp_tool_info(
         return None;
     }
     let raw_server = update
-        .get("_meta")
-        .and_then(Value::as_object)
+        .object("_meta")
         .and_then(|meta| meta.get("mcpServer"))
         .and_then(Value::as_str)
         .or_else(|| {
             update
-                .get("rawInput")
-                .and_then(Value::as_object)
+                .object("rawInput")
                 .and_then(|input| {
                     input
                         .get("ServerName")
@@ -154,8 +151,7 @@ pub(super) fn mcp_tool_info(
     let raw_tool = title_mcp_tool
         .or_else(|| {
             update
-                .get("title")
-                .and_then(Value::as_str)
+                .text("title")
                 .map(str::trim)
                 .filter(|title| !title.is_empty() && !is_raw_mcp_title(title))
         })

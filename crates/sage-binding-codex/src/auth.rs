@@ -5,7 +5,7 @@ use crate::{
     incoming::{IncomingEvent, IngressDisposition},
     state::CodexAdapter,
 };
-use sage_acp_core::{Frame, NoResources, OutboundFrame};
+use sage_acp_core::{Frame, MessageFields, NoResources, OutboundFrame};
 use sage_acp_protocol::contract::{RuntimeEpoch, SageAgentSessionId};
 use sage_core::limits::LIMITS;
 
@@ -214,17 +214,15 @@ impl CodexAuthProtocol {
         expected_id: u64,
     ) -> Result<(NativeLoginId, NativeAuthUrl), CodexAuthError> {
         let result = response_result(frame, expected_id)?;
-        if result.len() != 3 || result.get("type").and_then(Value::as_str) != Some("chatgpt") {
+        if result.len() != 3 || result.text("type") != Some("chatgpt") {
             return Err(CodexAuthError::Protocol);
         }
         let login_id = result
-            .get("loginId")
-            .and_then(Value::as_str)
+            .text("loginId")
             .ok_or(CodexAuthError::Protocol)
             .and_then(NativeLoginId::parse)?;
         let auth_url = result
-            .get("authUrl")
-            .and_then(Value::as_str)
+            .text("authUrl")
             .ok_or(CodexAuthError::Protocol)
             .and_then(NativeAuthUrl::parse)?;
         Ok((login_id, auth_url))
@@ -251,7 +249,7 @@ impl CodexAuthProtocol {
         if result.len() != 1 {
             return Err(CodexAuthError::Protocol);
         }
-        match result.get("status").and_then(Value::as_str) {
+        match result.text("status") {
             Some("canceled") => Ok(true),
             Some("notFound") => Ok(false),
             _ => Err(CodexAuthError::Protocol),
@@ -294,15 +292,14 @@ fn response_result(frame: &Frame, expected: u64) -> Result<Map<String, Value>, C
     crate::incoming::validate_shape(&value).map_err(|_| CodexAuthError::Protocol)?;
     let object = value.as_object().ok_or(CodexAuthError::Protocol)?;
     if object.len() != 2
-        || object.get("id").and_then(Value::as_u64) != Some(expected)
+        || object.number("id") != Some(expected)
         || object.contains_key("error")
         || object.contains_key("method")
     {
         return Err(CodexAuthError::Protocol);
     }
     object
-        .get("result")
-        .and_then(Value::as_object)
+        .object("result")
         .cloned()
         .ok_or(CodexAuthError::Protocol)
 }

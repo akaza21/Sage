@@ -1,3 +1,4 @@
+use sage_acp_core::MessageFields;
 use serde_json::{Map, Value};
 
 use sage_acp_protocol::{
@@ -118,7 +119,7 @@ pub(super) fn declared_tool_state(
     } else {
         ToolState::InProgress
     };
-    let Some(raw) = item.get("status").and_then(Value::as_str) else {
+    let Some(raw) = item.text("status") else {
         return fallback;
     };
     parse_tool_state(raw).unwrap_or_else(|| {
@@ -128,8 +129,7 @@ pub(super) fn declared_tool_state(
 }
 
 pub(super) fn lenient_tool_state(item: &Map<String, Value>, lifecycle: ItemLifecycle) -> ToolState {
-    item.get("status")
-        .and_then(Value::as_str)
+    item.text("status")
         .and_then(parse_tool_state)
         .unwrap_or(if lifecycle.is_terminal() {
             ToolState::Completed
@@ -204,11 +204,11 @@ pub(super) fn tool_with_summary_status(
 }
 
 pub(super) fn collaboration(item: &Map<String, Value>) -> Result<ItemNormalization, IngressError> {
-    let is_call = item.get("type").and_then(Value::as_str) == Some("collabAgentToolCall");
+    let is_call = item.text("type") == Some("collabAgentToolCall");
     let operation = if is_call {
-        item.get("tool").and_then(Value::as_str)
+        item.text("tool")
     } else {
-        item.get("kind").and_then(Value::as_str)
+        item.text("kind")
     }
     .filter(|value| {
         matches!(
@@ -231,15 +231,14 @@ pub(super) fn collaboration(item: &Map<String, Value>) -> Result<ItemNormalizati
     let agent_key = if is_call {
         None
     } else {
-        item.get("agentThreadId").and_then(Value::as_str)
+        item.text("agentThreadId")
     }
     .filter(|value| !value.is_empty() && value.len() <= 512)
     .map(|value| SafeText::new("agentKey", value))
     .transpose()
     .map_err(content)?;
     let receiver_ids = item
-        .get("receiverThreadIds")
-        .and_then(Value::as_array)
+        .list("receiverThreadIds")
         .into_iter()
         .flatten()
         .take(32)
@@ -248,7 +247,7 @@ pub(super) fn collaboration(item: &Map<String, Value>) -> Result<ItemNormalizati
         .map(|value| SafeText::new("agentKey", value))
         .collect::<Result<Vec<_>, _>>()
         .map_err(content)?;
-    let states = item.get("agentsStates").and_then(Value::as_object);
+    let states = item.object("agentsStates");
     let agent_states = receiver_ids
         .iter()
         .filter_map(|id| {
@@ -299,7 +298,7 @@ pub(super) fn collaboration(item: &Map<String, Value>) -> Result<ItemNormalizati
 }
 
 fn subagent_display_label(item: &Map<String, Value>) -> &str {
-    let Some(raw) = item.get("agentPath").and_then(Value::as_str) else {
+    let Some(raw) = item.text("agentPath") else {
         return "Subagent";
     };
     if raw.is_empty()
@@ -342,8 +341,7 @@ fn spawn_text<const N: usize>(
     allow_meta: bool,
     field: &'static str,
 ) -> Option<SafeText<N>> {
-    item.get(field)
-        .and_then(Value::as_str)
+    item.text(field)
         .filter(|value| {
             allow_meta
                 && !value.is_empty()

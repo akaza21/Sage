@@ -1,3 +1,4 @@
+use sage_acp_core::MessageFields;
 use serde_json::{Map, Value};
 
 use sage_acp_protocol::lifecycle::{ItemLifecycle, TurnState};
@@ -16,10 +17,7 @@ pub(super) fn verify_first_user_message(
         .expect_thread(text(params, "threadId", 512)?)
         .map_err(identity)?;
     let turn = text(params, "turnId", 512)?;
-    let item = params
-        .get("item")
-        .and_then(Value::as_object)
-        .ok_or(IngressError::Malformed)?;
+    let item = params.object("item").ok_or(IngressError::Malformed)?;
     if text(item, "type", 64)? != "userMessage" {
         return Err(IngressError::Identity);
     }

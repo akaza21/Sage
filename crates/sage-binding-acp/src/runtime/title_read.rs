@@ -1,5 +1,5 @@
 use super::StandardAcpRuntime;
-use sage_acp_core::{AdapterEgress, AdapterRuntimeError, EgressToken};
+use sage_acp_core::{AdapterEgress, AdapterRuntimeError, EgressToken, OrAdapterError};
 use serde_json::{Value, json};
 use std::time::{Duration, Instant};
 
@@ -39,7 +39,7 @@ impl StandardAcpRuntime {
         true
     }
     pub(super) fn begin_title_read(&mut self) -> Result<(), AdapterRuntimeError> {
-        let active = self.active.as_ref().ok_or(AdapterRuntimeError::Operation)?;
+        let active = self.active.as_ref().or_operation()?;
         let during_turn = active.turn.is_some();
         let pending_blocked = if during_turn {
             self.pending.values().any(|request| {

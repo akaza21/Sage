@@ -1,3 +1,4 @@
+use sage_acp_core::MessageFields;
 use serde_json::{Map, Value};
 
 use sage_acp_protocol::{
@@ -84,11 +85,10 @@ pub(super) fn normalize_item<M: ResourceMapper + ?Sized>(
         "userMessage" => Ok(None),
         "agentMessage" => {
             let cleaned = item
-                .get("text")
-                .and_then(Value::as_str)
+                .text("text")
                 .map(|t| crate::runtime::snapshots::strip_browser_directives(t, false));
             let val = cleaned.as_deref().map(Value::from);
-            let phase = match item.get("phase").and_then(Value::as_str) {
+            let phase = match item.text("phase") {
                 Some("commentary") => Some(TextPhase::Commentary),
                 Some("final_answer" | "finalAnswer") => Some(TextPhase::FinalAnswer),
                 _ => None,
@@ -135,8 +135,7 @@ fn image_view<M: ResourceMapper + ?Sized>(
     lifecycle: ItemLifecycle,
 ) -> Result<ItemNormalization, IngressError> {
     let locations = item
-        .get("path")
-        .and_then(Value::as_str)
+        .text("path")
         .filter(|path| is_well_formed_read_path(path))
         .map(|absolute| mapped_location(absolute, mapper))
         .map(|location| BoundedVec::new("imageViewLocations", vec![location]))
@@ -162,7 +161,7 @@ fn other_item(
 ) -> Result<ItemNormalization, IngressError> {
     let title = ["title", "name", "tool"]
         .into_iter()
-        .find_map(|field| item.get(field).and_then(Value::as_str))
+        .find_map(|field| item.text(field))
         .map(sanitize);
     tool_with_summary_status(ToolPresentationInput {
         category: ToolCategory::Other,
@@ -181,22 +180,14 @@ fn other_item(
 
 fn reasoning(item: &Map<String, Value>) -> Result<Option<ItemNormalization>, IngressError> {
     let parts: Vec<&str> = item
-        .get("summary")
-        .and_then(Value::as_array)
+        .list("summary")
         .into_iter()
         .flatten()
-        .filter_map(|entry| {
-            entry
-                .as_str()
-                .or_else(|| entry.get("text").and_then(Value::as_str))
-        })
+        .filter_map(|entry| entry.as_str().or_else(|| entry.text("text")))
         .collect();
-    let duration_ms = match (
-        item.get("startedAtMs").and_then(Value::as_u64),
-        item.get("completedAtMs").and_then(Value::as_u64),
-    ) {
+    let duration_ms = match (item.number("startedAtMs"), item.number("completedAtMs")) {
         (Some(start), Some(end)) if end >= start => Some(end - start),
-        _ => item.get("durationMs").and_then(Value::as_u64),
+        _ => item.number("durationMs"),
     };
     let joined = parts.join("\n\n");
     if joined.is_empty() && duration_ms.is_none() {
@@ -223,15 +214,13 @@ fn command_execution<M: ResourceMapper + ?Sized>(
 ) -> Result<ItemNormalization, IngressError> {
     let roots = mapper.lexical_roots();
     let command = item
-        .get("command")
-        .and_then(Value::as_str)
+        .text("command")
         .filter(|value| !value.is_empty() && !value.contains('\0'))
         .map(|value| sanitized_command_line_with_roots(value, &roots))
         .transpose()?
         .filter(|value| !value.is_empty());
     let output = item
-        .get("aggregatedOutput")
-        .and_then(Value::as_str)
+        .text("aggregatedOutput")
         .map(|value| {
             sanitized_command_output(value).and_then(|value| {
                 retain_command_output(&value)
@@ -241,12 +230,11 @@ fn command_execution<M: ResourceMapper + ?Sized>(
         })
         .transpose()?;
     let locations = item
-        .get("commandActions")
-        .and_then(Value::as_array)
+        .list("commandActions")
         .filter(|actions| actions.len() == 1)
         .and_then(|actions| actions[0].as_object())
-        .filter(|action| action.get("type").and_then(Value::as_str) == Some("read"))
-        .and_then(|action| action.get("path").and_then(Value::as_str))
+        .filter(|action| action.text("type") == Some("read"))
+        .and_then(|action| action.text("path"))
         .filter(|path| is_well_formed_read_path(path))
         .map(|absolute| mapped_location(absolute, mapper))
         .map(|location| BoundedVec::new("commandLocations", vec![location]))
@@ -307,8 +295,7 @@ fn image_generation<M: ResourceMapper + ?Sized>(
 ) -> Result<Option<ItemNormalization>, IngressError> {
     let has_failure = item.get("failure").is_some_and(|v| !v.is_null());
     let mapped_saved = item
-        .get("savedPath")
-        .and_then(Value::as_str)
+        .text("savedPath")
         .filter(|path| is_well_formed_read_path(path))
         .map(|absolute| mapped_location(absolute, mapper));
     let has_usable_saved = matches!(
@@ -363,18 +350,13 @@ fn image_generation<M: ResourceMapper + ?Sized>(
         .map_err(content)?
         .unwrap_or_default();
     let input_summary = item
-        .get("revisedPrompt")
-        .and_then(Value::as_str)
+        .text("revisedPrompt")
         .map(sanitize)
         .as_deref()
         .and_then(bounded_summary);
     let output_summary = item
         .get("failure")
-        .and_then(|failure| {
-            failure
-                .as_str()
-                .or_else(|| failure.get("message").and_then(Value::as_str))
-        })
+        .and_then(|failure| failure.as_str().or_else(|| failure.text("message")))
         .map(sanitize)
         .as_deref()
         .and_then(bounded_summary);

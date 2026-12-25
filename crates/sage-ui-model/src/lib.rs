@@ -11,6 +11,7 @@ pub use chat_turn::{
     ChatViewModel, ChatViewModelCache, MAX_CHAT_VIEW_TURNS, MAX_TOOL_ROLLUP_ITEMS,
     ToolRollupFamily, ToolRollupView, TurnViewModel, project_chat_page,
 };
+pub use chat_turn_projection::is_user_prompt;
 pub use composer::{
     ComposerAvailabilityInput, ComposerHarnessDiscoveryPhase, ComposerViewModel,
     MAX_EFFECTIVE_PROMPT_BYTES, SESSION_PROMPT_REFUSAL, is_transient_wait_reason,

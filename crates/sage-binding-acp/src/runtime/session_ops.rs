@@ -1,7 +1,7 @@
 use serde_json::{Value, json};
 
 use sage_acp_core::{
-    AdapterBatch, AdapterEgress, AdapterEvent as SharedEvent, AdapterRuntimeError,
+    AdapterBatch, AdapterEgress, AdapterEvent as SharedEvent, AdapterRuntimeError, OrAdapterError,
 };
 use sage_acp_protocol::{
     contract::RequiredText,
@@ -97,9 +97,7 @@ pub(super) fn negotiate_initialize_capabilities(
         ),
         prompt_images: ceiling.prompt_images
             && sage_acp_protocol::intent::offers_prompt_capability(value, "image"),
-        ..CapabilitySnapshotV1::new(
-            RequiredText::new("protocolVersion", "1").map_err(|_| AdapterRuntimeError::Frame)?,
-        )
+        ..CapabilitySnapshotV1::new(RequiredText::new("protocolVersion", "1").or_frame()?)
     };
     Ok((capabilities, supports_additional_directories))
 }
@@ -111,12 +109,11 @@ impl StandardAcpRuntime {
         model: Option<ModelId>,
     ) -> Result<AdapterEgress, AdapterRuntimeError> {
         let additional = self.begin_session_open(|offers| offers.new_session)?;
-        let root = RequiredText::<16_384>::new("nativeRoot", native_root)
-            .map_err(|_| AdapterRuntimeError::Operation)?;
+        let root = RequiredText::<16_384>::new("nativeRoot", native_root).or_operation()?;
         let value = self
             .handshake
             .new_session_with_dirs(root.as_str(), &additional)
-            .map_err(|_| AdapterRuntimeError::Operation)?;
+            .or_operation()?;
         let egress = self.reserve(PendingRequest::NewSession, value)?;
         self.pending_initial_model = model.clone();
         self.sign_in.remember_open(PendingSessionOpen::New {
@@ -133,12 +130,11 @@ impl StandardAcpRuntime {
         model: Option<ModelId>,
     ) -> Result<AdapterEgress, AdapterRuntimeError> {
         let additional = self.begin_session_open(|offers| offers.resume_session)?;
-        let root = RequiredText::<16_384>::new("nativeRoot", native_root)
-            .map_err(|_| AdapterRuntimeError::Operation)?;
+        let root = RequiredText::<16_384>::new("nativeRoot", native_root).or_operation()?;
         let value = self
             .handshake
             .resume_session(external_session_id.as_str(), root.as_str(), &additional)
-            .map_err(|_| AdapterRuntimeError::Operation)?;
+            .or_operation()?;
         let egress = self.reserve(
             PendingRequest::ResumeSession {
                 expected_id: external_session_id.clone(),
@@ -160,11 +156,11 @@ impl StandardAcpRuntime {
     ) -> Result<AdapterEgress, AdapterRuntimeError> {
         let additional = self.begin_session_open(|offers| offers.load_session)?;
         let cwd_path = sage_core::win32_path::simplified(&self.workspace_root);
-        let cwd = cwd_path.to_str().ok_or(AdapterRuntimeError::Operation)?;
+        let cwd = cwd_path.to_str().or_operation()?;
         let value = self
             .handshake
             .load_session(external_session_id.as_str(), cwd, &additional)
-            .map_err(|_| AdapterRuntimeError::Operation)?;
+            .or_operation()?;
         let egress = self.reserve(
             PendingRequest::LoadSession {
                 expected_id: external_session_id.clone(),
@@ -217,9 +213,9 @@ impl StandardAcpRuntime {
                 self.pending_initial_model = None;
                 return self.sign_in_required();
             }
-            accepted => accepted.map_err(handshake_error).and_then(|id| {
-                ExternalId::new("externalSessionId", id).map_err(|_| AdapterRuntimeError::Frame)
-            })?,
+            accepted => accepted
+                .map_err(handshake_error)
+                .and_then(|id| ExternalId::new("externalSessionId", id).or_frame())?,
         };
         let result = value.get("result").unwrap_or(&Value::Null);
         let config = parse_session_config(result, None);

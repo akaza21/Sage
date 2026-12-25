@@ -1,6 +1,6 @@
 use serde_json::json;
 
-use sage_acp_core::{AdapterEgress, AdapterRuntimeError, EgressToken};
+use sage_acp_core::{AdapterEgress, AdapterRuntimeError, EgressToken, OrAdapterError};
 use sage_acp_protocol::{contract::SageServerRequestId, permissions::PermissionDecision};
 
 use super::super::{DenyIntent, DenyStage, PiRuntime};
@@ -37,20 +37,20 @@ impl PiRuntime {
             self.questions.visible = None;
             self.questions.settling = Some(request_id.as_str().to_owned());
             return sage_acp_core::resolve_later_permission(request_id, &decision, Some(reply))
-                .map_err(|_| AdapterRuntimeError::LaterPermissionMiss)?
-                .ok_or(AdapterRuntimeError::LaterPermissionMiss);
+                .or_later_permission_miss()?
+                .or_later_permission_miss();
         }
         let reply = match decision {
             PermissionDecision::Ask => {
                 let _ = sage_acp_core::resolve_later_permission(request_id, &decision, None)
-                    .map_err(|_| AdapterRuntimeError::LaterPermissionMiss)?;
+                    .or_later_permission_miss()?;
                 return Err(AdapterRuntimeError::Operation);
             }
             PermissionDecision::AllowOnce => {
                 let pending = self
                     .translator
                     .take_pending_ui()
-                    .ok_or(AdapterRuntimeError::LaterPermissionMiss)?;
+                    .or_later_permission_miss()?;
                 let body = match pending.method.as_str() {
                     "confirm" => serde_json::json!({
                         "type": "extension_ui_response",
@@ -62,9 +62,8 @@ impl PiRuntime {
                         return Err(AdapterRuntimeError::LaterPermissionMiss);
                     }
                 };
-                let bytes = serde_json::to_vec(&body).map_err(|_| AdapterRuntimeError::Frame)?;
-                let frame = sage_acp_core::OutboundFrame::new(bytes)
-                    .map_err(|_| AdapterRuntimeError::Frame)?;
+                let bytes = serde_json::to_vec(&body).or_frame()?;
+                let frame = sage_acp_core::OutboundFrame::new(bytes).or_frame()?;
                 AdapterEgress::new(frame, EgressToken::protocol_notification())
             }
             PermissionDecision::AllowAlways(_) | PermissionDecision::Answer(_) => {
@@ -79,26 +78,24 @@ impl PiRuntime {
                 let pending = self
                     .translator
                     .take_pending_ui()
-                    .ok_or(AdapterRuntimeError::LaterPermissionMiss)?;
+                    .or_later_permission_miss()?;
                 let frame = sage_acp_core::OutboundFrame::new(
                     serde_json::to_vec(
                         &json!({"type":"extension_ui_response","id":pending.id,"cancelled":true}),
                     )
-                    .map_err(|_| AdapterRuntimeError::Frame)?,
+                    .or_frame()?,
                 )
-                .map_err(|_| AdapterRuntimeError::Frame)?;
+                .or_frame()?;
                 AdapterEgress::new(frame, EgressToken::protocol_notification())
             }
-            PermissionDecision::Deny(_) => self
-                .mandatory_abort()?
-                .ok_or(AdapterRuntimeError::Operation)?,
+            PermissionDecision::Deny(_) => self.mandatory_abort()?.or_operation()?,
         };
         self.questions.reply_pending = true;
         self.questions.visible = None;
         self.questions.settling = Some(request_id.as_str().to_owned());
         sage_acp_core::resolve_later_permission(request_id, &decision, Some(reply))
-            .map_err(|_| AdapterRuntimeError::LaterPermissionMiss)?
-            .ok_or(AdapterRuntimeError::LaterPermissionMiss)
+            .or_later_permission_miss()?
+            .or_later_permission_miss()
     }
 }
 
@@ -141,9 +138,8 @@ impl PiRuntime {
                 return Err(AdapterRuntimeError::UnsupportedCommand);
             }
         };
-        let bytes = serde_json::to_vec(&body).map_err(|_| AdapterRuntimeError::Frame)?;
-        let frame =
-            sage_acp_core::OutboundFrame::new(bytes).map_err(|_| AdapterRuntimeError::Frame)?;
+        let bytes = serde_json::to_vec(&body).or_frame()?;
+        let frame = sage_acp_core::OutboundFrame::new(bytes).or_frame()?;
         Ok(Some(AdapterEgress::new(
             frame,
             EgressToken::protocol_notification(),
@@ -160,7 +156,7 @@ impl PiRuntime {
             .translator
             .pending_ui()
             .filter(|pending| pending.id == id.as_str())
-            .ok_or(AdapterRuntimeError::Operation)?;
+            .or_operation()?;
         let mut offered = pending.offered_option_kinds();
         let confirmation = pending
             .form
@@ -190,7 +186,7 @@ impl PiRuntime {
                         }
                         payload
                     })
-                    .ok_or(AdapterRuntimeError::Frame)
+                    .or_frame()
             })
             .transpose()?;
         let always_allow_scopes = self
@@ -277,19 +273,18 @@ impl PiRuntime {
                             None => "Pi extension gate is awaiting your decision".into(),
                         },
                     )
-                    .map_err(|_| AdapterRuntimeError::Frame)?,
+                    .or_frame()?,
                     always_allow_scopes: BoundedVec::new(
                         "alwaysAllowScopes",
                         always_allow_scopes.into_iter().collect(),
                     )
-                    .map_err(|_| AdapterRuntimeError::Frame)?,
+                    .or_frame()?,
                     accepts_deny_reason: self
                         .bridge
                         .as_ref()
                         .is_some_and(|bridge| bridge.pending.is_some()),
                     offered_option_kinds: Some(
-                        BoundedVec::new("permissionOptionKinds", offered)
-                            .map_err(|_| AdapterRuntimeError::Frame)?,
+                        BoundedVec::new("permissionOptionKinds", offered).or_frame()?,
                     ),
                     reason: None,
                     is_plan_approval: false,

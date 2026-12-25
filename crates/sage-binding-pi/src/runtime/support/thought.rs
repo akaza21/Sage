@@ -2,7 +2,7 @@ use super::super::{PiRuntime, TurnIntent};
 use super::stream::closed_snapshot;
 use crate::TerminalOutcome;
 use sage_acp_core::ReplyStream;
-use sage_acp_core::{AdapterEvent, AdapterRuntimeError};
+use sage_acp_core::{AdapterEvent, AdapterRuntimeError, OrAdapterError};
 use sage_acp_protocol::{
     contract::{RequiredText, SafeText},
     intent::{ExternalId, NormalizedPayload},
@@ -47,7 +47,7 @@ impl PiRuntime {
                 "thoughtSummary",
                 closed_snapshot(&mut turn.thought_snapshot)?,
             )
-            .map_err(|_| AdapterRuntimeError::Frame)?;
+            .or_frame()?;
             replies.push((
                 id,
                 NormalizedPayload::ThoughtSummary {
@@ -65,10 +65,7 @@ impl PiRuntime {
 
     pub(super) fn start_thought(&mut self) -> Result<AdapterEvent, AdapterRuntimeError> {
         let id = self.next_local_item("thought")?;
-        let turn = self
-            .active_turn
-            .as_mut()
-            .ok_or(AdapterRuntimeError::Operation)?;
+        let turn = self.active_turn.as_mut().or_operation()?;
         if turn.thought_id.is_some() {
             return Err(AdapterRuntimeError::Operation);
         }
@@ -79,8 +76,7 @@ impl PiRuntime {
             ItemLifecycle::Started,
             None,
             NormalizedPayload::ThoughtSummary {
-                summary: SafeText::new("thoughtSummary", "")
-                    .map_err(|_| AdapterRuntimeError::Frame)?,
+                summary: SafeText::new("thoughtSummary", "").or_frame()?,
                 duration_ms: None,
                 estimated_tokens: None,
             },
@@ -91,10 +87,7 @@ impl PiRuntime {
         &mut self,
         outcome: TerminalOutcome,
     ) -> Result<Option<AdapterEvent>, AdapterRuntimeError> {
-        let turn = self
-            .active_turn
-            .as_mut()
-            .ok_or(AdapterRuntimeError::Operation)?;
+        let turn = self.active_turn.as_mut().or_operation()?;
         let Some(id) = turn.thought_id.take() else {
             return Ok(None);
         };
@@ -104,18 +97,15 @@ impl PiRuntime {
             TerminalOutcome::Cancelled | TerminalOutcome::Interrupted => ItemLifecycle::Cancelled,
             TerminalOutcome::Failed => ItemLifecycle::Failed,
         };
-        Ok(Some(
-            self.item(
-                id,
-                lifecycle,
-                None,
-                NormalizedPayload::ThoughtSummary {
-                    summary: SafeText::new("thoughtSummary", summary)
-                        .map_err(|_| AdapterRuntimeError::Frame)?,
-                    duration_ms: None,
-                    estimated_tokens: None,
-                },
-            )?,
-        ))
+        Ok(Some(self.item(
+            id,
+            lifecycle,
+            None,
+            NormalizedPayload::ThoughtSummary {
+                summary: SafeText::new("thoughtSummary", summary).or_frame()?,
+                duration_ms: None,
+                estimated_tokens: None,
+            },
+        )?))
     }
 }

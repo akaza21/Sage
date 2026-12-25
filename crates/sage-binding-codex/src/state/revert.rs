@@ -2,7 +2,7 @@ use super::{AdapterError, CodexAdapter, RequestKind};
 use serde_json::Value;
 
 use crate::request::OutgoingRequest;
-use sage_acp_core::NativeRpcReply;
+use sage_acp_core::{MessageFields, NativeRpcReply};
 use sage_acp_protocol::contract::SafeText;
 use sage_core::text::truncate_utf8;
 
@@ -78,8 +78,7 @@ impl CodexAdapter {
             return NativeRpcReply::Controlled(None);
         };
         let mut reason = error
-            .get("message")
-            .and_then(Value::as_str)
+            .text("message")
             .unwrap_or("Codex could not undo the turn.")
             .to_owned();
         truncate_utf8(&mut reason, 512);

@@ -1,4 +1,6 @@
-use sage_acp_core::{AdapterBatch, AdapterEvent, AdapterRuntimeError, ResourceMapper};
+use sage_acp_core::{
+    AdapterBatch, AdapterEvent, AdapterRuntimeError, OrAdapterError, ResourceMapper,
+};
 use sage_acp_protocol::{
     contract::{BoundedVec, SafeText},
     intent::{SafeResourceLocation, ToolExecution, UnavailableResourceReason},
@@ -34,7 +36,7 @@ impl PiRuntime {
             .as_ref()
             .and_then(|turn| turn.tools.get(&tool_id))
             .cloned()
-            .ok_or(AdapterRuntimeError::Operation)?;
+            .or_operation()?;
         if let (
             Some(label),
             NormalizedPayload::ToolCall {
@@ -225,7 +227,7 @@ pub(super) fn tool_start_payload(
                 "locations",
                 vec![location],
             )
-            .map_err(|_| AdapterRuntimeError::Frame)?,
+            .or_frame()?,
             None => Default::default(),
         };
         (category, label, locations, input_summary)
@@ -233,8 +235,7 @@ pub(super) fn tool_start_payload(
     Ok(NormalizedPayload::ToolCall {
         execution,
         category,
-        label: sage_acp_core::normalized_label_text::<512>("toolLabel", &label)
-            .map_err(|_| AdapterRuntimeError::Frame)?,
+        label: sage_acp_core::normalized_label_text::<512>("toolLabel", &label).or_frame()?,
         input_summary,
         output_summary: None,
         locations,

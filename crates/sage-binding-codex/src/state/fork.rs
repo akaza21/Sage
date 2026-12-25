@@ -2,7 +2,7 @@ use serde_json::Value;
 
 use super::{AdapterError, CodexAdapter, RequestKind};
 use crate::request::OutgoingRequest;
-use sage_acp_core::NativeRpcReply;
+use sage_acp_core::{MessageFields, NativeRpcReply};
 use sage_acp_protocol::intent::ExternalId;
 
 pub(crate) const MAX_UNRELEASED_FORKS: usize = 8;
@@ -363,7 +363,7 @@ pub(crate) fn fork_reply(value: &Value, source: Option<&str>) -> NativeRpcReply 
         (Some(Value::String(from)), Some(source)) => from == source,
         _ => false,
     };
-    match thread.get("id").and_then(Value::as_str) {
+    match thread.text("id") {
         Some(id) if lineage_matches && Some(id) != source => {
             ExternalId::new("externalSessionId", id.to_owned())
                 .map_or(NativeRpcReply::Rejected, NativeRpcReply::Forked)

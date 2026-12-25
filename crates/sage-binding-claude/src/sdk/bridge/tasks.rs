@@ -1,3 +1,4 @@
+use sage_acp_core::MessageFields;
 use std::collections::VecDeque;
 
 use serde_json::Value;
@@ -46,7 +47,7 @@ impl Tasks {
         };
         let flag = bool_field("is_backgrounded");
         let id = clip(id, ID_BYTES);
-        let last = sdk.get("subtype").and_then(Value::as_str) == Some("task_notification");
+        let last = sdk.text("subtype") == Some("task_notification");
         let index = match self.seen.iter().position(|task| task.id == id) {
             Some(index) => index,
             None if last => return None,
@@ -85,7 +86,7 @@ impl Tasks {
 
 impl SdkBridge {
     pub(super) fn task(&mut self, sdk: &Value, inbound: &mut Inbound) {
-        let field = |key: &str| sdk.get(key).and_then(Value::as_str);
+        let field = |key: &str| sdk.text(key);
         let Some(id) = field("task_id") else {
             return;
         };
@@ -93,7 +94,7 @@ impl SdkBridge {
             return;
         };
         let label = task.label.as_deref().unwrap_or("Background task");
-        let status = field("status").or_else(|| sdk["patch"].get("status").and_then(Value::as_str));
+        let status = field("status").or_else(|| sdk["patch"].text("status"));
         let state = match status {
             Some("completed") => SessionActivityState::Completed,
             Some("failed") => SessionActivityState::Failed,
@@ -104,12 +105,7 @@ impl SdkBridge {
         let progress = field("summary")
             .map(str::to_owned)
             .or_else(|| field("last_tool_name").map(|tool| format!("Using {tool}")))
-            .or_else(|| {
-                sdk["patch"]
-                    .get("error")
-                    .and_then(Value::as_str)
-                    .map(str::to_owned)
-            });
+            .or_else(|| sdk["patch"].text("error").map(str::to_owned));
         if matches!(
             state,
             SessionActivityState::Completed | SessionActivityState::Failed

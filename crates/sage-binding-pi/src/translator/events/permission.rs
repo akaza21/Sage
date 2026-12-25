@@ -1,6 +1,6 @@
 use super::super::{ANSWER_ID, PendingUiRequest, PiTranslator};
 use crate::{AdapterError, AdapterOutput, decode::external_id};
-use sage_acp_core::{display, plain_options};
+use sage_acp_core::{MessageFields, display, plain_options};
 use sage_acp_protocol::{
     contract::{BoundedVec, RequiredText},
     intent::{
@@ -19,12 +19,9 @@ impl PiTranslator {
             .active
             .as_ref()
             .is_some_and(|turn| turn.authority_denied && turn.lifecycle.terminal().is_none());
-        let method = value
-            .get("method")
-            .and_then(Value::as_str)
-            .unwrap_or_default();
+        let method = value.text("method").unwrap_or_default();
         if method == "notify" {
-            let level = match value.get("notifyType").and_then(Value::as_str) {
+            let level = match value.text("notifyType") {
                 Some("error") => SessionNoticeLevel::Error,
                 Some("warning") => SessionNoticeLevel::Warning,
                 _ => SessionNoticeLevel::Info,
@@ -50,10 +47,7 @@ impl PiTranslator {
             return Ok(vec![AdapterOutput::DialogCancelled { external_id: id }]);
         }
         if method == "select" {
-            let values = value
-                .get("options")
-                .and_then(Value::as_array)
-                .ok_or(AdapterError::Malformed)?;
+            let values = value.list("options").ok_or(AdapterError::Malformed)?;
             if values.len() > 50 {
                 return Ok(vec![AdapterOutput::DialogRefused { external_id: id }]);
             }
@@ -74,7 +68,7 @@ impl PiTranslator {
             method: method.to_owned(),
             form,
             received_at: self.question_now(),
-            timeout_ms: value.get("timeout").and_then(Value::as_u64).map(|timeout| {
+            timeout_ms: value.number("timeout").map(|timeout| {
                 timeout
                     .min(sage_acp_protocol::intent::user_input::USER_INPUT_MAX_AUTO_RESOLUTION_MS)
             }),
@@ -86,8 +80,7 @@ impl PiTranslator {
 
 fn question(method: &str, value: &Value) -> Option<UserInputRequest> {
     let title = value
-        .get("title")
-        .and_then(Value::as_str)
+        .text("title")
         .filter(|title| !title.trim().is_empty())?;
     let mut question = UserInputQuestion::text(
         RequiredText::new("userInputQuestionId", ANSWER_ID).ok()?,
@@ -96,26 +89,18 @@ fn question(method: &str, value: &Value) -> Option<UserInputRequest> {
     );
     match method {
         "input" => {
-            question.question = display(
-                "userInputQuestion",
-                value
-                    .get("placeholder")
-                    .and_then(Value::as_str)
-                    .unwrap_or(""),
-            )?;
+            question.question =
+                display("userInputQuestion", value.text("placeholder").unwrap_or(""))?;
             question.header = display("userInputHeader", title)?;
         }
         "confirm" => {
             question.kind = UserInputKind::Confirm;
-            question.question = display(
-                "userInputQuestion",
-                value.get("message").and_then(Value::as_str).unwrap_or(""),
-            )?;
+            question.question = display("userInputQuestion", value.text("message").unwrap_or(""))?;
             question.header = display("userInputHeader", title)?;
         }
         "editor" => {
             question.kind = UserInputKind::Multiline;
-            question.initial_text = match value.get("prefill").and_then(Value::as_str) {
+            question.initial_text = match value.text("prefill") {
                 Some(text) if !text.is_empty() => Some(display("userInputInitialText", text)?),
                 _ => None,
             };
@@ -129,7 +114,7 @@ fn question(method: &str, value: &Value) -> Option<UserInputRequest> {
     }
     Some(UserInputRequest {
         questions: BoundedVec::new("userInputQuestions", vec![question]).ok()?,
-        auto_resolution_ms: value.get("timeout").and_then(Value::as_u64),
+        auto_resolution_ms: value.number("timeout"),
         url: None,
     })
 }

@@ -10,7 +10,7 @@ use super::{
     PermissionAsk, PermissionChoice, SdkBridge, Withdrawal,
 };
 use crate::option_admitted;
-use sage_acp_core::refused;
+use sage_acp_core::{MessageFields, refused};
 use sage_acp_protocol::{intent::PermissionOptionKind, permissions::PermissionDecision};
 
 const REASON_MAX_BYTES: usize = 2048;
@@ -29,10 +29,7 @@ impl SdkBridge {
         request: &Value,
         inbound: &mut Inbound,
     ) -> Result<(), BridgeError> {
-        let name = request
-            .get("tool_name")
-            .and_then(Value::as_str)
-            .ok_or(BridgeError::Frame)?;
+        let name = request.text("tool_name").ok_or(BridgeError::Frame)?;
         if !self.prompted {
             inbound.replies.push(decision(request_id, deny(NO_TURN)));
             return Ok(());
@@ -59,8 +56,7 @@ impl SdkBridge {
             _ => (None, None),
         };
         let suggestions = request
-            .get("permission_suggestions")
-            .and_then(Value::as_array)
+            .list("permission_suggestions")
             .map(|rules| admitted_suggestions(rules))
             .filter(|rules| !rules.is_empty());
         let accepts_edits = suggestions
@@ -68,8 +64,7 @@ impl SdkBridge {
             .is_some_and(|rules| rules.iter().any(|rule| rule["type"] == "setMode"));
         let suggestions = suggestions.map(Value::Array);
         let tool_call_id = request
-            .get("tool_use_id")
-            .and_then(Value::as_str)
+            .text("tool_use_id")
             .map_or_else(|| format!("permission-{request_id}"), str::to_owned);
         if !self.tools.contains_key(&tool_call_id) {
             if self.tools.len() >= MAX_TRACKED_TOOLS {
@@ -135,10 +130,7 @@ impl SdkBridge {
                 suggestions,
                 questions: question_texts,
                 plan_exit: name == "ExitPlanMode",
-                agent: request
-                    .get("agent_id")
-                    .and_then(Value::as_str)
-                    .map(str::to_owned),
+                agent: request.text("agent_id").map(str::to_owned),
                 tool: tool_call_id.clone(),
                 request: request.clone(),
                 form: None,
@@ -169,10 +161,7 @@ impl SdkBridge {
         sdk: &Value,
         inbound: &mut Inbound,
     ) -> Result<(), BridgeError> {
-        let request_id = sdk
-            .get("request_id")
-            .and_then(Value::as_str)
-            .ok_or(BridgeError::Frame)?;
+        let request_id = sdk.text("request_id").ok_or(BridgeError::Frame)?;
         let asked = (self.permissions.iter())
             .find(|(_, permission)| permission.request_id == request_id)
             .map(|(wire_id, _)| wire_id.clone());

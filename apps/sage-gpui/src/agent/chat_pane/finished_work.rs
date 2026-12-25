@@ -218,10 +218,14 @@ pub(super) fn render_session_notices(
     state: &WorkbenchState,
     palette: &SagePalette,
 ) -> Option<AnyElement> {
+    let now_seconds = sage_core::time::now_millis() / 1_000;
     let is_shown = |notice: &&SessionNotice| {
         let text = notice.text.as_str();
         !notice.diagnostic
-            && !(notice.level == SessionNoticeLevel::Info && notice.usage_limit.is_some())
+            && (notice.usage_limit.as_ref()).is_none_or(|limit| {
+                notice.level != SessionNoticeLevel::Info
+                    && limit.resets_at.is_none_or(|at| at > now_seconds)
+            })
             && (!text.starts_with(sage_acp_core::CODEX_REFUSES_EDITS_START)
                 || state.codex_refuses_edits_in(chat_key))
             && text

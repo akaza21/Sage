@@ -9,8 +9,8 @@ use sha2::{Digest, Sha256};
 
 use sage_acp_core::{
     AdapterRuntimeError, ArtifactExpectation, BoundedEnvironment, BoundedOsArgs, LaunchSpec,
-    ReleaseVersion, characterise_against, contained_launch_spec, digest_identity, hex,
-    inherited_environment, set_variable,
+    OrAdapterError, ReleaseVersion, characterise_against, contained_launch_spec, digest_identity,
+    hex, inherited_environment, set_variable,
 };
 use sage_acp_core::{DiscoveredPiLaunch, PiLaunchDiscovery};
 use sage_domain::harness::HarnessCharacterisation;
@@ -137,26 +137,23 @@ impl AdmittedPiBinding {
         launch_model: Option<&str>,
         launch_thinking: Option<&str>,
     ) -> Result<LaunchSpec, AdapterRuntimeError> {
-        self.revalidate()
-            .map_err(|_| AdapterRuntimeError::LaunchUnavailable)?;
-        root.revalidate()
-            .map_err(|_| AdapterRuntimeError::LaunchUnavailable)?;
+        self.revalidate().or_launch_unavailable()?;
+        root.revalidate().or_launch_unavailable()?;
         let mut node_sha256 = [0_u8; 32];
         for (index, byte) in node_sha256.iter_mut().enumerate() {
             *byte = u8::from_str_radix(
                 self.launch
                     .node_sha256
                     .get(index * 2..index * 2 + 2)
-                    .ok_or(AdapterRuntimeError::LaunchUnavailable)?,
+                    .or_launch_unavailable()?,
                 16,
             )
-            .map_err(|_| AdapterRuntimeError::LaunchUnavailable)?;
+            .or_launch_unavailable()?;
         }
         let identity = digest_identity(self.binding_digest);
         let mut fixed_args = vec![self.launch.entrypoint_path.clone().into_os_string()];
         fixed_args.extend(pi_launch_args(
-            super::bridge::install::installed(self.harness_version())
-                .map_err(|_| AdapterRuntimeError::LaunchUnavailable)?,
+            super::bridge::install::installed(self.harness_version()).or_launch_unavailable()?,
         ));
         if let Some(model) = launch_model {
             append_model_args(&mut fixed_args, model);
@@ -175,8 +172,8 @@ impl AdmittedPiBinding {
                 node_sha256,
                 self.node_byte_len,
             )
-            .map_err(|_| AdapterRuntimeError::LaunchUnavailable)?,
-            BoundedOsArgs::new(fixed_args).map_err(|_| AdapterRuntimeError::LaunchUnavailable)?,
+            .or_launch_unavailable()?,
+            BoundedOsArgs::new(fixed_args).or_launch_unavailable()?,
             BoundedEnvironment::new({
                 let mut env = inherited_environment();
                 if artifact_tools {
@@ -187,7 +184,7 @@ impl AdmittedPiBinding {
                 }
                 env
             })
-            .map_err(|_| AdapterRuntimeError::LaunchUnavailable)?,
+            .or_launch_unavailable()?,
             root,
         ))
     }

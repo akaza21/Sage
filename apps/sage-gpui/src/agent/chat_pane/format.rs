@@ -376,7 +376,7 @@ pub fn collect_turn_file_changes(items: &[ItemProjection]) -> (Vec<FileChangePro
 /// Turn/plan state inputs controlling whether Overview `Tasks` renders a plan `Proceed` button.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct PlanProceedGate {
-    pub is_latest_turn: bool,
+    pub is_latest_prompt: bool,
     pub chat_running: bool,
     pub vm_failed: bool,
     pub vm_stopped: bool,
@@ -387,9 +387,9 @@ pub struct PlanProceedGate {
     pub total: usize,
 }
 
-/// Returns `true` only when the latest turn completed cleanly with remaining plan steps.
+/// Returns `true` only when the turn of the latest prompt completed cleanly with remaining plan steps.
 pub fn should_show_plan_proceed(gate: PlanProceedGate) -> bool {
-    gate.is_latest_turn
+    gate.is_latest_prompt
         && !gate.chat_running
         && !gate.vm_failed
         && !gate.vm_stopped

@@ -1,4 +1,4 @@
-use sage_acp_core::AdapterRuntimeError;
+use sage_acp_core::{AdapterRuntimeError, OrAdapterError};
 use sage_acp_protocol::intent::NormalizedPayload;
 use sage_core::limits::LIMITS;
 
@@ -11,14 +11,11 @@ impl PiRuntime {
         mut payload: NormalizedPayload,
         terminal: bool,
     ) -> Result<(), AdapterRuntimeError> {
-        let turn = self
-            .active_turn
-            .as_mut()
-            .ok_or(AdapterRuntimeError::Operation)?;
+        let turn = self.active_turn.as_mut().or_operation()?;
         let payload_bytes = |payload: &NormalizedPayload| {
             serde_json::to_vec(payload)
                 .map(|bytes| bytes.len())
-                .map_err(|_| AdapterRuntimeError::Frame)
+                .or_frame()
         };
         let previous = turn
             .tools

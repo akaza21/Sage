@@ -1,7 +1,7 @@
-use serde_json::{Value, json};
+use serde_json::json;
 
 use super::{CodexAuthError, CodexAuthProtocol, CodexAuthRequest, response_result};
-use sage_acp_core::Frame;
+use sage_acp_core::{Frame, MessageFields};
 
 const API_KEY_BYTES: usize = 4_096;
 
@@ -47,7 +47,7 @@ impl CodexAuthProtocol {
         expected_id: u64,
     ) -> Result<(), CodexAuthError> {
         let result = response_result(frame, expected_id)?;
-        if result.len() == 1 && result.get("type").and_then(Value::as_str) == Some("apiKey") {
+        if result.len() == 1 && result.text("type") == Some("apiKey") {
             Ok(())
         } else {
             Err(CodexAuthError::Protocol)

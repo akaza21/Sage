@@ -1,6 +1,6 @@
 use serde_json::{Map, Value, json};
 
-use sage_acp_core::{DenseSchema, Frame, StructuralError, compact_dense_frame};
+use sage_acp_core::{DenseSchema, Frame, MessageFields, StructuralError, compact_dense_frame};
 
 const BOUNDED_LOCATIONS_KEEP: usize = 32;
 
@@ -63,10 +63,7 @@ pub(crate) fn try_compact_dense_frame(
 
     let params = object.get_mut("params").and_then(Value::as_object_mut)?;
     let update = params.get_mut("update").and_then(Value::as_object_mut)?;
-    let update_kind = update
-        .get("sessionUpdate")
-        .and_then(Value::as_str)?
-        .to_owned();
+    let update_kind = update.text("sessionUpdate")?.to_owned();
 
     match update_kind.as_str() {
         "tool_call" | "tool_call_update" => {
@@ -118,10 +115,7 @@ fn normalize_compacted_tool_update(update: &mut Map<String, Value>, update_kind:
     {
         locations.truncate(BOUNDED_LOCATIONS_KEEP);
     }
-    let preview_from_raw = update
-        .get("rawOutput")
-        .and_then(Value::as_str)
-        .map(str::to_owned);
+    let preview_from_raw = update.text("rawOutput").map(str::to_owned);
     if preview_from_raw.is_some() {
         update.remove("rawOutput");
     }

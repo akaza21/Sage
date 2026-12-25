@@ -1,4 +1,6 @@
-use sage_acp_core::{AdapterRuntimeError, BoundedEnvironment, LaunchSpec, LaunchableRuntime};
+use sage_acp_core::{
+    AdapterRuntimeError, BoundedEnvironment, LaunchSpec, LaunchableRuntime, OrAdapterError,
+};
 
 use super::{
     super::{AcpLaunchAuthority, environment::launch_environment},
@@ -7,14 +9,8 @@ use super::{
 
 impl LaunchableRuntime for StandardAcpRuntime {
     fn launch_spec(&mut self) -> Result<LaunchSpec, AdapterRuntimeError> {
-        let project_root = self
-            .project_root
-            .take()
-            .ok_or(AdapterRuntimeError::LaunchUnavailable)?;
-        let binding = self
-            .source
-            .refresh_binding()
-            .ok_or(AdapterRuntimeError::LaunchUnavailable)?;
+        let project_root = self.project_root.take().or_launch_unavailable()?;
+        let binding = self.source.refresh_binding().or_launch_unavailable()?;
         if binding.binding_digest() != self.binding_digest
             || !std::ptr::eq(binding.profile(), self.profile)
         {
@@ -38,14 +34,12 @@ impl LaunchableRuntime for StandardAcpRuntime {
                 .iter()
                 .take(sage_acp_core::MAX_ADDITIONAL_DIRS)
             {
-                extra
-                    .revalidate()
-                    .map_err(|_| AdapterRuntimeError::LaunchUnavailable)?;
+                extra.revalidate().or_launch_unavailable()?;
                 let simplified = sage_core::win32_path::simplified(extra.as_path());
                 let path_str = simplified
                     .to_str()
                     .filter(|value| !value.is_empty())
-                    .ok_or(AdapterRuntimeError::LaunchUnavailable)?;
+                    .or_launch_unavailable()?;
                 profile_args.push(flag.to_owned());
                 profile_args.push(path_str.to_owned());
             }
@@ -53,7 +47,7 @@ impl LaunchableRuntime for StandardAcpRuntime {
         AcpLaunchAuthority::from_admitted_binding_with_args(
             &binding,
             self.runtime_epoch.get(),
-            BoundedEnvironment::new(entries).map_err(|_| AdapterRuntimeError::LaunchUnavailable)?,
+            BoundedEnvironment::new(entries).or_launch_unavailable()?,
             profile_args,
         )?
         .into_launch_spec(project_root)

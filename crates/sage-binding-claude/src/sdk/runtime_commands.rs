@@ -12,8 +12,8 @@ use super::super::{
 };
 use super::{ActiveTurn, ClaudeSdkRuntime, InflightOutcome, SdkBridge, sdk_frame};
 use sage_acp_core::{
-    AdapterCommand, AdapterEgress, AdapterRuntimeError, EgressToken, resolve_later_permission,
-    session_mode,
+    AdapterCommand, AdapterEgress, AdapterRuntimeError, EgressToken, OrAdapterError,
+    resolve_later_permission, session_mode,
 };
 
 impl ClaudeSdkRuntime {
@@ -26,7 +26,7 @@ impl ClaudeSdkRuntime {
         }
         match command {
             AdapterCommand::Steer { prompt, .. } => {
-                let bridge = self.bridge.as_mut().ok_or(AdapterRuntimeError::Operation)?;
+                let bridge = self.bridge.as_mut().or_operation()?;
                 self.steering.egress(bridge, &prompt)
             }
             AdapterCommand::Initialize => self.start_initialize(),
@@ -58,8 +58,8 @@ impl ClaudeSdkRuntime {
                 let sdk = self
                     .bridge()?
                     .outbound(BridgeCommand::Cancel)
-                    .map_err(|_| AdapterRuntimeError::Operation)?;
-                let sent = SdkBridge::sent(&sdk).ok_or(AdapterRuntimeError::Frame)?;
+                    .or_operation()?;
+                let sent = SdkBridge::sent(&sdk).or_frame()?;
                 let frame = match sdk_frame(&sdk) {
                     Ok(frame) => frame,
                     Err(error) => {
@@ -95,11 +95,8 @@ impl ClaudeSdkRuntime {
         command: BridgeCommand,
         outcome: InflightOutcome,
     ) -> Result<AdapterEgress, AdapterRuntimeError> {
-        let sdk = self
-            .bridge()?
-            .outbound(command)
-            .map_err(|_| AdapterRuntimeError::Operation)?;
-        let sent = SdkBridge::sent(&sdk).ok_or(AdapterRuntimeError::Frame)?;
+        let sdk = self.bridge()?.outbound(command).or_operation()?;
+        let sent = SdkBridge::sent(&sdk).or_frame()?;
         let frame = match sdk_frame(&sdk) {
             Ok(frame) => frame,
             Err(error) => {
@@ -121,8 +118,7 @@ impl ClaudeSdkRuntime {
         if self.active.is_some() || self.pending_session_open.is_some() {
             return Err(AdapterRuntimeError::UnsupportedCommand);
         }
-        RequiredText::<16_384>::new("nativeRoot", native_root)
-            .map_err(|_| AdapterRuntimeError::Operation)?;
+        RequiredText::<16_384>::new("nativeRoot", native_root).or_operation()?;
         let egress = self.send_request(BridgeCommand::StartSession, InflightOutcome::Session)?;
         self.pending_session_open = Some(expected_id);
         Ok(egress)
@@ -135,24 +131,20 @@ impl ClaudeSdkRuntime {
         access_mode: sage_acp_protocol::access_mode::SessionAccessMode,
     ) -> Result<AdapterEgress, AdapterRuntimeError> {
         self.require_capability(|value| value.prompt)?;
-        let native_mode = session_mode(CLAUDE_SDK_BINDING_ID, access_mode)
-            .ok_or(AdapterRuntimeError::Operation)?;
-        let active = self.active.as_ref().ok_or(AdapterRuntimeError::Operation)?;
+        let native_mode = session_mode(CLAUDE_SDK_BINDING_ID, access_mode).or_operation()?;
+        let active = self.active.as_ref().or_operation()?;
         if active.turn.is_some() || !active.config.in_mode(native_mode) {
             return Err(AdapterRuntimeError::Operation);
         }
-        let seq = self
-            .next_turn_seq
-            .checked_add(1)
-            .ok_or(AdapterRuntimeError::Operation)?;
+        let seq = self.next_turn_seq.checked_add(1).or_operation()?;
         let client_request_id = seq.to_string();
-        let external_turn_id = ExternalId::new("externalTurnId", format!("prompt-{seq}"))
-            .map_err(|_| AdapterRuntimeError::Operation)?;
+        let external_turn_id =
+            ExternalId::new("externalTurnId", format!("prompt-{seq}")).or_operation()?;
         let capabilities = self.capabilities.clone();
         let sdk = self
             .bridge
             .as_mut()
-            .ok_or(AdapterRuntimeError::Operation)?
+            .or_operation()?
             .outbound(BridgeCommand::Prompt {
                 client_request_id: client_request_id.clone(),
                 prompt: &prompt,
@@ -160,7 +152,7 @@ impl ClaudeSdkRuntime {
                 message_id: Some(client_message_id.as_str()),
             })
             .map_err(|_| AdapterRuntimeError::UnsupportedCommand)?;
-        let sent = SdkBridge::sent(&sdk).ok_or(AdapterRuntimeError::Frame)?;
+        let sent = SdkBridge::sent(&sdk).or_frame()?;
         let frame = match sdk_frame(&sdk) {
             Ok(frame) => frame,
             Err(error) => {
@@ -180,7 +172,7 @@ impl ClaudeSdkRuntime {
         let prev_mode = self.selected_mode;
         self.selected_mode = Some(native_mode);
         self.sanctioned_mode = None;
-        let active = self.active.as_mut().ok_or(AdapterRuntimeError::Operation)?;
+        let active = self.active.as_mut().or_operation()?;
         active.turn = Some(ActiveTurn {
             client_request_id,
             external_turn_id,
@@ -202,7 +194,7 @@ impl ClaudeSdkRuntime {
             let record = self
                 .denials
                 .get(request_id.as_str())
-                .ok_or(AdapterRuntimeError::LaterPermissionMiss)?;
+                .or_later_permission_miss()?;
             if record.state != DenialState::Pending {
                 return Err(AdapterRuntimeError::LaterPermissionMiss);
             }
@@ -213,15 +205,15 @@ impl ClaudeSdkRuntime {
         };
         if matches!(decision, PermissionDecision::Ask) {
             let _ = resolve_later_permission(&request_id, &decision, None)
-                .map_err(|_| AdapterRuntimeError::LaterPermissionMiss)?;
+                .or_later_permission_miss()?;
             return Err(AdapterRuntimeError::Operation);
         }
-        let external = ExternalId::new("permissionRequest", request_id.as_str())
-            .map_err(|_| AdapterRuntimeError::LaterPermissionMiss)?;
+        let external =
+            ExternalId::new("permissionRequest", request_id.as_str()).or_later_permission_miss()?;
         let (reply_kind, chosen, token) = match decision {
             PermissionDecision::Ask => unreachable!(),
             PermissionDecision::AllowOnce => {
-                let option_id = allow_once.ok_or(AdapterRuntimeError::Operation)?;
+                let option_id = allow_once.or_operation()?;
                 (
                     PermissionReply::AllowOnce,
                     Some(option_id),
@@ -229,7 +221,7 @@ impl ClaudeSdkRuntime {
                 )
             }
             PermissionDecision::AllowAlways(_) => {
-                let option_id = allow_always_match.ok_or(AdapterRuntimeError::Operation)?;
+                let option_id = allow_always_match.or_operation()?;
                 (
                     PermissionReply::AllowAlways,
                     Some(option_id),
@@ -262,7 +254,7 @@ impl ClaudeSdkRuntime {
                 BridgeError::Unsupported => AdapterRuntimeError::UnsupportedCommand,
                 _ => AdapterRuntimeError::Frame,
             })?;
-        let sent = SdkBridge::sent(&sdk).ok_or(AdapterRuntimeError::Frame)?;
+        let sent = SdkBridge::sent(&sdk).or_frame()?;
         let frame = match sdk_frame(&sdk) {
             Ok(frame) => frame,
             Err(error) => {
@@ -278,8 +270,8 @@ impl ClaudeSdkRuntime {
         }
         let egress = AdapterEgress::new(frame, token.clone());
         let wrapped = resolve_later_permission(&request_id, &decision, Some(egress))
-            .map_err(|_| AdapterRuntimeError::LaterPermissionMiss)?
-            .ok_or(AdapterRuntimeError::LaterPermissionMiss)?;
+            .or_later_permission_miss()?
+            .or_later_permission_miss()?;
         self.push_inflight(token, sent, InflightOutcome::Other);
         Ok(wrapped)
     }
@@ -303,7 +295,7 @@ impl ClaudeSdkRuntime {
                 wire_id: request_id.as_str(),
             })
             .map_err(|_| AdapterRuntimeError::PermissionIntent)?;
-        let sent = SdkBridge::sent(&sdk).ok_or(AdapterRuntimeError::MandatoryDenyTeardown)?;
+        let sent = SdkBridge::sent(&sdk).or_teardown()?;
         let frame = match sdk_frame(&sdk) {
             Ok(frame) => frame,
             Err(_) => {

@@ -7,7 +7,7 @@ pub(super) use overview_subagents::render_subagents_section;
 
 use gpui::{
     Entity, InteractiveElement as _, IntoElement, ParentElement as _,
-    StatefulInteractiveElement as _, Styled as _, px,
+    StatefulInteractiveElement as _, Styled as _, px, relative,
 };
 use gpui_component::h_flex;
 use gpui_kit_assets::IconName as AssetIcon;
@@ -44,6 +44,10 @@ pub(super) struct OverviewBgTask {
 
 const MAX_BG_TASKS: usize = 6;
 
+fn on_one_line(command: &str) -> String {
+    command.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
 /// Collects Background Tasks strictly from real session background activities and live
 /// background terminals (never ordinary foreground Execute tool calls).
 pub(super) fn collect_bg_tasks(
@@ -59,7 +63,9 @@ pub(super) fn collect_bg_tasks(
     activities.sort_by_key(|activity| activity.state != ActivityState::Running);
     let activities = activities.into_iter().map(|activity| {
         let status = match activity.state {
-            ActivityState::Running => "running",
+            ActivityState::Running => {
+                (activity.progress.as_ref()).map_or("running", |progress| progress.as_str())
+            }
             ActivityState::Completed => "done",
             ActivityState::Failed => "failed",
             ActivityState::Cancelled => "stopped",
@@ -68,16 +74,14 @@ pub(super) fn collect_bg_tasks(
         let command = command.filter(|line| !line.trim().is_empty());
         let owner = owner.clone().filter(|_| activity.stoppable);
         OverviewBgTask {
-            label: command.unwrap_or(activity.label.as_str()).to_owned(),
-            status: (activity.progress.as_ref())
-                .map_or(status, |progress| progress.as_str())
-                .to_owned(),
+            label: on_one_line(command.unwrap_or(activity.label.as_str())),
+            status: status.to_owned(),
             running: activity.state == ActivityState::Running,
             stop_action: owner.map(|owner| BgTaskStopAction::Activity(owner, activity.key.clone())),
         }
     });
     let terminals = terminals.iter().map(|terminal| OverviewBgTask {
-        label: terminal.command.clone(),
+        label: on_one_line(&terminal.command),
         status: "running".to_owned(),
         running: true,
         stop_action: (owner.clone())
@@ -116,7 +120,13 @@ pub(super) fn render_bg_tasks_section(
                     .font_family(MONO_FONT_FAMILY)
                     .text_size(px(11.5)),
             )
-            .child(words(10.5, status_color, task.status.clone()).flex_shrink_0())
+            .child(
+                words(10.5, status_color, task.status.clone())
+                    .debug_selector(move || format!("ov-bg-status-{idx}"))
+                    .flex_shrink_0()
+                    .max_w(relative(0.4))
+                    .truncate(),
+            )
             .children(stop)
     });
     let section = counted_section("Background Tasks", tasks.len(), rows, palette)?;

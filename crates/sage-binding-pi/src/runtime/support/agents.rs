@@ -6,7 +6,7 @@ use serde_json::{Value, json};
 
 use crate::bridge::Refusal;
 use sage_acp_core::{
-    AdapterBatch, AdapterEgress, AdapterRuntimeError, EgressToken, is_agents_tool,
+    AdapterBatch, AdapterEgress, AdapterRuntimeError, EgressToken, OrAdapterError, is_agents_tool,
 };
 
 use super::super::PiRuntime;
@@ -76,13 +76,13 @@ impl PiRuntime {
         body: &str,
     ) -> Result<AdapterBatch, AdapterRuntimeError> {
         let error_reply = |message: &str| -> Result<AdapterBatch, AdapterRuntimeError> {
-            let payload = serde_json::to_string(&json!({ "ok": false, "error": message }))
-                .map_err(|_| AdapterRuntimeError::Frame)?;
+            let payload =
+                serde_json::to_string(&json!({ "ok": false, "error": message })).or_frame()?;
             AdapterBatch::new(
                 Vec::new(),
                 vec![reply(id, &payload, EgressToken::protocol_notification())?],
             )
-            .map_err(|_| AdapterRuntimeError::Frame)
+            .or_frame()
         };
         if body.len() > AGENTS_PI_FRAME_BYTES {
             return error_reply(Refusal::TooLarge.message());
@@ -133,6 +133,6 @@ impl PiRuntime {
             return error_reply("Sub-agent worker unavailable.");
         }
         self.pending_agents.in_flight += 1;
-        AdapterBatch::new(Vec::new(), Vec::new()).map_err(|_| AdapterRuntimeError::Frame)
+        AdapterBatch::new(Vec::new(), Vec::new()).or_frame()
     }
 }

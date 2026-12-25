@@ -1,7 +1,7 @@
 use serde_json::Value;
 
 use crate::{AdapterError, AdapterOutput, decode::Record};
-use sage_acp_core::canonical_artifact_tool_name;
+use sage_acp_core::{MessageFields, canonical_artifact_tool_name};
 
 use super::super::PiRuntime;
 
@@ -132,19 +132,12 @@ impl PiRuntime {
             .get("contentIndex")
             .or_else(|| event.get("content_index"))
             .and_then(Value::as_u64);
-        match event.get("type").and_then(Value::as_str)? {
+        match event.text("type")? {
             "toolcall_start" => {
                 let content_index = content_index?;
                 let block = assistant_content_block(value, event, Some(content_index))?;
-                let tool_call_id = block
-                    .get("id")
-                    .and_then(Value::as_str)
-                    .filter(|s| !s.is_empty())?
-                    .to_owned();
-                let tool_name = block
-                    .get("name")
-                    .and_then(Value::as_str)
-                    .and_then(canonical_artifact_tool_name)?;
+                let tool_call_id = block.text("id").filter(|s| !s.is_empty())?.to_owned();
+                let tool_name = block.text("name").and_then(canonical_artifact_tool_name)?;
                 Some(PiArtifactStreamEvent::ToolCallStart {
                     content_index,
                     tool_call_id,
@@ -156,11 +149,7 @@ impl PiRuntime {
                 if !self.artifact_stream.tracks_index(content_index) {
                     return None;
                 }
-                let delta = event
-                    .get("delta")
-                    .and_then(Value::as_str)
-                    .filter(|s| !s.is_empty())?
-                    .to_owned();
+                let delta = event.text("delta").filter(|s| !s.is_empty())?.to_owned();
                 Some(PiArtifactStreamEvent::ToolCallDelta {
                     content_index,
                     delta,
@@ -168,15 +157,8 @@ impl PiRuntime {
             }
             "toolcall_end" => {
                 let block = assistant_content_block(value, event, content_index)?;
-                let tool_call_id = block
-                    .get("id")
-                    .and_then(Value::as_str)
-                    .filter(|s| !s.is_empty())?
-                    .to_owned();
-                let tool_name = block
-                    .get("name")
-                    .and_then(Value::as_str)
-                    .and_then(canonical_artifact_tool_name)?;
+                let tool_call_id = block.text("id").filter(|s| !s.is_empty())?.to_owned();
+                let tool_name = block.text("name").and_then(canonical_artifact_tool_name)?;
                 Some(PiArtifactStreamEvent::ToolCallEnd {
                     content_index,
                     tool_call_id,

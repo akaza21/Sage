@@ -1,3 +1,4 @@
+use sage_acp_core::MessageFields;
 use serde_json::{Map, Value};
 
 use super::tool_classify::is_side_effect_other_tool_name;
@@ -246,8 +247,7 @@ impl StandardAcpTranslator {
 fn is_side_effect_other_tool(update: &Map<String, Value>) -> bool {
     tool_name_candidates(update).any(is_side_effect_other_tool_name)
         || update
-            .get("title")
-            .and_then(Value::as_str)
+            .text("title")
             .is_some_and(is_side_effect_other_tool_name)
 }
 
@@ -255,8 +255,8 @@ fn canonical_mcp_tool_name<'a>(
     update: &'a Map<String, Value>,
     expected_server: &str,
 ) -> Option<&'a str> {
-    let explicit_mcp = update.get("kind").and_then(Value::as_str) == Some("mcp");
-    let meta = update.get("_meta").and_then(Value::as_object);
+    let explicit_mcp = update.text("kind") == Some("mcp");
+    let meta = update.object("_meta");
     for candidate in [
         update.get("name"),
         meta.and_then(|m| m.get("toolName")),
@@ -283,7 +283,7 @@ fn canonical_mcp_tool_name<'a>(
     if !explicit_mcp {
         return None;
     }
-    let title = update.get("title").and_then(Value::as_str)?.trim();
+    let title = update.text("title")?.trim();
     let body = title
         .strip_prefix("Run ")
         .or_else(|| title.strip_prefix("run "))

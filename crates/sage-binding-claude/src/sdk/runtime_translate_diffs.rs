@@ -12,7 +12,9 @@ use sage_acp_protocol::{
 use sage_core::limits::{DIFF_SIDE_BYTES_MAX, LIMITS};
 
 use super::super::tools::{ToolDiff, ToolSpec};
-use sage_acp_core::{AdapterEvent, AdapterIdentity, AdapterRuntimeError, ResourceMapper};
+use sage_acp_core::{
+    AdapterEvent, AdapterIdentity, AdapterRuntimeError, OrAdapterError, ResourceMapper,
+};
 use sage_acp_core::{normalized_label_text, push_pending_change, sanitize_permission_cwd};
 
 const DIFFS_PER_TURN: usize = LIMITS.wire.items_per_turn as usize;
@@ -96,7 +98,7 @@ impl DiffStore {
             }
             let key: ExternalId =
                 RequiredText::new("externalItemId", format!("{}:diff:{index}", row.as_str()))
-                    .map_err(|_| AdapterRuntimeError::Frame)?;
+                    .or_frame()?;
             let mapped = resources.map_existing(&diff.path);
             let existing_before = diff.old_text.is_none().then(|| {
                 mapped
@@ -122,8 +124,7 @@ impl DiffStore {
                 },
                 Err(reason) => SafeResourceLocation::unavailable(*reason),
             };
-            let summary = SafeText::new("fileSummary", op.describe(&resource))
-                .map_err(|_| AdapterRuntimeError::Frame)?;
+            let summary = SafeText::new("fileSummary", op.describe(&resource)).or_frame()?;
             let payload = NormalizedPayload::file_summary_only(
                 FileChangeFacts {
                     resource: resource.clone(),
@@ -237,8 +238,8 @@ impl DiffStore {
                 };
                 diff.mapped = Some(fresh);
             }
-            let summary = SafeText::new("fileSummary", diff.operation.describe(&diff.resource))
-                .map_err(|_| AdapterRuntimeError::Frame)?;
+            let summary =
+                SafeText::new("fileSummary", diff.operation.describe(&diff.resource)).or_frame()?;
             let facts = FileChangeFacts {
                 resource: diff.resource.clone(),
                 summary,

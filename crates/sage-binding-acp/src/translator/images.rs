@@ -1,3 +1,4 @@
+use sage_acp_core::MessageFields;
 use serde_json::{Map, Value};
 
 use sage_acp_protocol::{intent::ImageMediaType, lifecycle::ItemLifecycle};
@@ -12,21 +13,14 @@ impl StandardAcpTranslator {
         update: &Map<String, Value>,
         content: &Map<String, Value>,
     ) -> Result<AdapterEvent, TranslationError> {
-        if content
-            .get("uri")
-            .and_then(Value::as_str)
-            .is_some_and(|uri| !uri.is_empty())
-        {
+        if content.text("uri").is_some_and(|uri| !uri.is_empty()) {
             return self.rejected_image(ImageAdmitError::UnsupportedMediaType);
         }
-        let media_type = content
-            .get("mimeType")
-            .and_then(Value::as_str)
-            .and_then(ImageMediaType::parse);
+        let media_type = content.text("mimeType").and_then(ImageMediaType::parse);
         let Some(media_type) = media_type else {
             return self.rejected_image(ImageAdmitError::UnsupportedMediaType);
         };
-        let encoded = content.get("data").and_then(Value::as_str).unwrap_or("");
+        let encoded = content.text("data").unwrap_or("");
         let payload = match admit_image_parts(media_type, encoded) {
             Ok(payload) => payload,
             Err(reason) => return self.rejected_image(reason),

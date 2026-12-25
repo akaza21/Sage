@@ -1,6 +1,8 @@
 use serde_json::{Map, Value, json};
 
-use sage_acp_core::{DenseSchema, Frame, StructuralError, compact_dense_frame};
+use sage_acp_core::{
+    DenseSchema, Frame, MessageFields, OrAdapterError, StructuralError, compact_dense_frame,
+};
 
 pub(super) enum DensePiFrame {
     Compacted(Value),
@@ -16,9 +18,8 @@ pub(super) fn cancel_ui_batch(
         "id": id,
         "cancelled": true
     }))
-    .map_err(|_| sage_acp_core::AdapterRuntimeError::Frame)?;
-    let outbound = sage_acp_core::OutboundFrame::new(bytes)
-        .map_err(|_| sage_acp_core::AdapterRuntimeError::Frame)?;
+    .or_frame()?;
+    let outbound = sage_acp_core::OutboundFrame::new(bytes).or_frame()?;
     sage_acp_core::AdapterBatch::new(
         vec![sage_acp_core::AdapterEvent::IgnoredLate],
         vec![sage_acp_core::AdapterEgress::new(
@@ -34,11 +35,7 @@ pub(super) fn try_compact_dense_event(
 ) -> Option<DensePiFrame> {
     let (mut value, report) = compact_dense_frame(frame, error, &DenseSchema::PI)?;
     let object = value.as_object_mut()?;
-    let kind = object
-        .get("type")
-        .and_then(Value::as_str)?
-        .trim()
-        .to_owned();
+    let kind = object.text("type")?.trim().to_owned();
     if kind.is_empty() || kind.len() > 128 || kind.contains('\0') {
         return None;
     }
@@ -47,8 +44,7 @@ pub(super) fn try_compact_dense_event(
         "response" | "extension_error" => None,
         "extension_ui_request" => {
             let id = object
-                .get("id")
-                .and_then(Value::as_str)
+                .text("id")
                 .filter(|id| !id.is_empty() && id.len() <= 512)?;
             tracing::warn!(
                 structural_error = error.diagnostic_label(),

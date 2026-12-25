@@ -7,10 +7,11 @@
 
 use std::collections::HashSet;
 
+use sage_acp_protocol::intent::session_event::SessionActivityState;
 use sage_acp_store::{ItemContent, PlanEntry, PlanEntryState};
 use sage_domain::harness::HarnessBrand;
 use sage_ui_model::{
-    HarnessMark, IdentitySource, SubagentIdentity, SubagentOrigin, SubagentUiState,
+    HarnessMark, IdentitySource, SubagentIdentity, SubagentOrigin, SubagentUiState, is_user_prompt,
     transcript_subagents,
 };
 
@@ -76,8 +77,8 @@ impl OverviewModel {
         };
         model.goal = extract_overview_goal(chat);
         model.referenced_threads = forked_from(snap, chat).into_iter().collect();
-        model.collect_plan(chat);
         model.subagents = collect_subagents(snap, chat);
+        model.collect_plan(chat);
         let is_of_chat = snap.overview_terminals_chat_id == snap.active_chat_id;
         let terminals = is_of_chat.then_some(snap.overview_terminals.as_slice());
         model.bg_tasks = collect_bg_tasks(chat, terminals.unwrap_or_default());
@@ -139,17 +140,30 @@ impl OverviewModel {
             return;
         };
         self.plan_steps = entries.to_vec();
-        self.plan_turn_ended = turn.terminal_at.is_some()
-            || turn.state.is_terminal()
-            || turn.terminal_reason.is_some();
+        let is_latest_prompt = !(turns[..idx].iter())
+            .flat_map(|newer| newer.items.as_slice())
+            .any(is_user_prompt);
+        let subagents_work = (self.subagents.iter()).any(|agent| agent.ui_state.is_active())
+            || (chat.page.session_surface.iter())
+                .flat_map(|surface| &surface.activities)
+                .any(|activity| {
+                    activity.kind.as_str() == "subagent"
+                        && activity.state == SessionActivityState::Running
+                });
+        let still_working =
+            subagents_work || is_latest_prompt && chat.view.cancellable_turn_id.is_some();
+        self.plan_turn_ended = !still_working
+            && (turn.terminal_at.is_some()
+                || turn.state.is_terminal()
+                || turn.terminal_reason.is_some());
         let vm = chat.view.turns.iter().find(|vm| vm.id == turn.id);
         let done = entries
             .iter()
             .filter(|e| e.state == PlanEntryState::Completed)
             .count();
         let show = should_show_plan_proceed(PlanProceedGate {
-            is_latest_turn: idx == 0,
-            chat_running: chat.view.cancellable_turn_id.is_some(),
+            is_latest_prompt,
+            chat_running: subagents_work || chat.view.cancellable_turn_id.is_some(),
             vm_failed: vm.is_some_and(|v| v.failed),
             vm_stopped: vm.is_some_and(|v| v.stopped),
             has_failure_item: vm.is_some_and(|v| v.failure_item_id.is_some()),

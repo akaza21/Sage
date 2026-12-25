@@ -1,7 +1,9 @@
 use super::super::state::ScopedExternalId;
 use super::{CodexRuntime, identity};
 use sage_acp_core::OutboundFrame;
-use sage_acp_core::{AdapterEgress, AdapterEvent, AdapterRuntimeError, EgressToken};
+use sage_acp_core::{
+    AdapterEgress, AdapterEvent, AdapterRuntimeError, EgressToken, OrAdapterError,
+};
 use sage_acp_protocol::contract::RequiredText;
 
 impl CodexRuntime {
@@ -81,8 +83,7 @@ impl CodexRuntime {
         };
         match self.inner.start_mcp_refresh(id) {
             Ok(request) => {
-                let frame =
-                    OutboundFrame::new(request.bytes).map_err(|_| AdapterRuntimeError::Frame)?;
+                let frame = OutboundFrame::new(request.bytes).or_frame()?;
                 Ok(Some(AdapterEgress::new(
                     frame,
                     EgressToken::native_rpc_continuation(id),

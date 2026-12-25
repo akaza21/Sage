@@ -1,6 +1,6 @@
 use serde_json::{Map, Value};
 
-use sage_acp_core::browse_tool_summary;
+use sage_acp_core::{MessageFields, browse_tool_summary};
 use sage_acp_protocol::{
     contract::{BoundedVec, RequiredText, SafeText},
     intent::{ExternalId, NormalizedPayload, SafeResourceLocation, ToolCategory},
@@ -39,8 +39,7 @@ impl StandardAcpTranslator {
             return Ok(events);
         }
         let base_category = update
-            .get("kind")
-            .and_then(Value::as_str)
+            .text("kind")
             .map_or(ToolCategory::Other, ToolCategory::from_wire);
         let mcp = mcp_tool_info(update, base_category == ToolCategory::Mcp);
         let category = refine_category(base_category, update, mcp.as_ref(), resources);

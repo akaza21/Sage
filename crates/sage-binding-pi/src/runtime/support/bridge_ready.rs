@@ -1,6 +1,6 @@
 use super::super::PiRuntime;
 use crate::bridge::install;
-use sage_acp_core::{AdapterBatch, AdapterRuntimeError};
+use sage_acp_core::{AdapterBatch, AdapterRuntimeError, MessageFields};
 use serde::Deserialize;
 
 const STATUS_BYTES: usize = 1024;
@@ -29,8 +29,7 @@ struct UserMessage {
 
 fn body<'a, T: Deserialize<'a>>(value: &'a serde_json::Value) -> Option<T> {
     value
-        .get("statusText")
-        .and_then(serde_json::Value::as_str)
+        .text("statusText")
         .filter(|body| body.len() <= STATUS_BYTES)
         .and_then(|body| serde_json::from_str(body).ok())
 }
@@ -128,8 +127,7 @@ impl PiRuntime {
             return AdapterBatch::new(Vec::new(), Vec::new());
         }
         let valid = value
-            .get("statusText")
-            .and_then(serde_json::Value::as_str)
+            .text("statusText")
             .filter(|body| body.len() <= 128)
             .and_then(|body| serde_json::from_str::<Ready>(body).ok())
             .is_some_and(|ready| ready.version == 1 && ready.digest == install::digest());

@@ -1,3 +1,4 @@
+use sage_acp_core::MessageFields;
 use serde_json::{Map, Value};
 
 use sage_acp_protocol::usage::{MAX_USAGE_WINDOWS, UsageSnapshot};
@@ -30,8 +31,8 @@ pub struct RateLimits {
 
 impl RateLimits {
     pub(crate) fn read(result: &Map<String, Value>) -> Option<Self> {
-        let default = result.get("rateLimits").and_then(Value::as_object);
-        let by_id = result.get("rateLimitsByLimitId").and_then(Value::as_object);
+        let default = result.object("rateLimits");
+        let by_id = result.object("rateLimitsByLimitId");
         let default_key = default.and_then(|default| {
             by_id?
                 .iter()
@@ -39,7 +40,7 @@ impl RateLimits {
                 .map(|(key, _)| key.as_str())
         });
         let mut limits = Self {
-            ordinary_usage_allowed: result.get("ordinaryUsageAllowed").and_then(Value::as_bool),
+            ordinary_usage_allowed: result.flag("ordinaryUsageAllowed"),
             ..Self::default()
         };
         if let Some(default) = default.and_then(|value| bucket(value, default_key)) {
@@ -183,8 +184,7 @@ fn bucket(value: &Map<String, Value>, key: Option<&str>) -> Option<RateLimitBuck
 
 fn text(value: &Map<String, Value>, key: &str) -> Option<String> {
     value
-        .get(key)
-        .and_then(Value::as_str)
+        .text(key)
         .filter(|text| text.len() <= 128)
         .map(str::to_owned)
 }

@@ -1,3 +1,4 @@
+use sage_acp_core::MessageFields;
 use std::time::Duration;
 use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncReadExt, BufReader};
 
@@ -32,7 +33,7 @@ pub async fn read_title(stdout: impl AsyncRead + Unpin) -> Option<String> {
         let Ok(value) = serde_json::from_slice::<serde_json::Value>(trimmed) else {
             continue;
         };
-        let Some(kind) = value.get("type").and_then(serde_json::Value::as_str) else {
+        let Some(kind) = value.text("type") else {
             continue;
         };
         match kind {
@@ -50,9 +51,7 @@ pub async fn read_title(stdout: impl AsyncRead + Unpin) -> Option<String> {
             }
             "message_end" if value["message"]["role"] == "assistant" => {
                 let message = &value["message"];
-                let stop = message
-                    .get("stopReason")
-                    .and_then(serde_json::Value::as_str);
+                let stop = message.text("stopReason");
                 if !matches!(stop, Some("stop" | "end_turn")) {
                     tracing::info!(reason = ?stop, "Isolated Pi title assistant failed");
                     return None;

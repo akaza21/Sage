@@ -1,6 +1,6 @@
 use serde_json::{Map, Value, json};
 
-use sage_acp_core::question_payload;
+use sage_acp_core::{MessageFields, question_payload};
 use sage_acp_protocol::{
     contract::{BoundedVec, RequiredText, SafeText},
     intent::user_input::{UserInputOption, UserInputQuestion, UserInputRequest},
@@ -86,7 +86,7 @@ pub(in crate::incoming) fn asked_in_message(
 fn async_questions(questions: &Value) -> Option<UserInputRequest> {
     let questions = questions.as_array()?.iter().enumerate();
     let questions = questions.map(|(index, question)| {
-        let options = question.get("options").and_then(Value::as_array);
+        let options = question.list("options");
         let options = options.into_iter().flatten();
         let options =
             options.filter(|label| label.as_str().is_some_and(|label| label.len() <= 256));
@@ -158,9 +158,9 @@ fn question(value: &Value) -> Option<UserInputQuestion> {
         allows_other: flag(value, "isOther")?,
         secret: flag(value, "isSecret")?,
         ..UserInputQuestion::text(
-            RequiredText::new("userInputQuestionId", string(value, "id")?).ok()?,
-            SafeText::new("userInputHeader", sanitize(string(value, "header")?)).ok()?,
-            SafeText::new("userInputQuestion", sanitize(string(value, "question")?)).ok()?,
+            RequiredText::new("userInputQuestionId", value.text("id")?).ok()?,
+            SafeText::new("userInputHeader", sanitize(value.text("header")?)).ok()?,
+            SafeText::new("userInputQuestion", sanitize(value.text("question")?)).ok()?,
         )
     })
 }
@@ -168,18 +168,14 @@ fn question(value: &Value) -> Option<UserInputQuestion> {
 fn option(value: &Value) -> Option<UserInputOption> {
     let value = value.as_object()?;
     Some(UserInputOption {
-        label: RequiredText::new("userInputOptionLabel", string(value, "label")?).ok()?,
+        label: RequiredText::new("userInputOptionLabel", value.text("label")?).ok()?,
         description: SafeText::new(
             "userInputOptionDescription",
-            sanitize(string(value, "description")?),
+            sanitize(value.text("description")?),
         )
         .ok()?,
         value: None,
     })
-}
-
-fn string<'a>(value: &'a Map<String, Value>, key: &str) -> Option<&'a str> {
-    value.get(key)?.as_str()
 }
 
 fn flag(value: &Map<String, Value>, key: &str) -> Option<bool> {

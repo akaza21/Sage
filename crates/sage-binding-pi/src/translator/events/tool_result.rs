@@ -1,6 +1,6 @@
 use serde_json::Value;
 
-use sage_acp_core::{ToolInsertOutcome, ToolLookup};
+use sage_acp_core::{MessageFields, ToolInsertOutcome, ToolLookup};
 use sage_core::text::clip_utf8;
 
 use crate::{
@@ -158,20 +158,14 @@ pub(super) fn tool_text(result: Option<&Value>) -> Result<Option<String>, Adapte
     let Some(result) = result else {
         return Ok(None);
     };
-    let content = result
-        .get("content")
-        .and_then(Value::as_array)
-        .ok_or(AdapterError::Malformed)?;
+    let content = result.list("content").ok_or(AdapterError::Malformed)?;
     let max_raw = sage_core::limits::LIMITS.wire.frame_bytes as usize;
     let mut text = String::new();
     for block in content {
-        if block.get("type").and_then(Value::as_str) != Some("text") {
+        if block.text("type") != Some("text") {
             continue;
         }
-        let part = block
-            .get("text")
-            .and_then(Value::as_str)
-            .ok_or(AdapterError::Malformed)?;
+        let part = block.text("text").ok_or(AdapterError::Malformed)?;
         let remaining = max_raw.saturating_sub(text.len());
         if remaining == 0 {
             break;
@@ -196,26 +190,17 @@ pub(super) fn tool_images(result: Option<&Value>) -> Result<Vec<AdapterOutput>, 
     let Some(result) = result else {
         return Ok(Vec::new());
     };
-    let content = result
-        .get("content")
-        .and_then(Value::as_array)
-        .ok_or(AdapterError::Malformed)?;
+    let content = result.list("content").ok_or(AdapterError::Malformed)?;
     let mut images = Vec::new();
     for block in content {
-        if block.get("type").and_then(Value::as_str) != Some("image") {
+        if block.text("type") != Some("image") {
             continue;
         }
         if images.len() >= 4 {
             break;
         }
-        let media_type = block
-            .get("mimeType")
-            .and_then(Value::as_str)
-            .ok_or(AdapterError::Malformed)?;
-        let data = block
-            .get("data")
-            .and_then(Value::as_str)
-            .ok_or(AdapterError::Malformed)?;
+        let media_type = block.text("mimeType").ok_or(AdapterError::Malformed)?;
+        let data = block.text("data").ok_or(AdapterError::Malformed)?;
         if media_type.len() > 64 || data.len() > sage_acp_protocol::intent::IMAGE_BASE64_MAX {
             images.push(AdapterOutput::Unsupported {
                 kind: "pi_image_oversize".into(),
@@ -246,8 +231,7 @@ pub(super) fn shell_command(name: &str, args: Option<&Value>) -> Option<String> 
 pub(super) fn tool_detail(name: &str, args: Option<&Value>) -> Option<String> {
     let obj = args?.as_object()?;
     let pick_str = |key: &str| {
-        obj.get(key)
-            .and_then(Value::as_str)
+        obj.text(key)
             .map(str::trim)
             .filter(|s| !s.is_empty() && !s.contains('\0'))
     };
@@ -259,8 +243,7 @@ pub(super) fn tool_detail(name: &str, args: Option<&Value>) -> Option<String> {
         "codemode" => pick_str("code").map(str::to_owned),
         "ask_question" => pick_str("question")
             .or_else(|| {
-                obj.get("questions")
-                    .and_then(Value::as_array)
+                obj.list("questions")
                     .and_then(|arr| arr.first())
                     .and_then(|q| q.get("question").or_else(|| q.get("prompt")).or(Some(q)))
                     .and_then(Value::as_str)

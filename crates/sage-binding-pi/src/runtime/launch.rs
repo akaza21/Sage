@@ -1,4 +1,6 @@
-use sage_acp_core::{ActivationMode, AdapterRuntimeError, LaunchSpec, LaunchableRuntime};
+use sage_acp_core::{
+    ActivationMode, AdapterRuntimeError, LaunchSpec, LaunchableRuntime, OrAdapterError,
+};
 use sage_acp_protocol::{
     contract::RuntimeEpoch,
     session_config::{ConfigMutation, ConfigValue},
@@ -59,7 +61,7 @@ impl LaunchableRuntime for PiRuntime {
         let spec = self
             .launch
             .as_mut()
-            .ok_or(AdapterRuntimeError::LaunchUnavailable)?
+            .or_launch_unavailable()?
             .launch_spec(epoch)?;
         self.title_launch = super::super::title_launch::TitleLaunch::capture(&spec);
         Ok(spec)

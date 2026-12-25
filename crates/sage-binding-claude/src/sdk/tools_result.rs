@@ -1,6 +1,6 @@
 use serde_json::Value;
 
-use sage_acp_core::{normalized_label_text, sanitize_command_summary_with_roots};
+use sage_acp_core::{MessageFields, normalized_label_text, sanitize_command_summary_with_roots};
 use sage_acp_protocol::{
     contract::{BoundedVec, RequiredText, SafeText},
     intent::{
@@ -28,7 +28,7 @@ pub(in crate::sdk) fn plan_entries(name: &str, input: &Value) -> Option<Vec<Norm
                 "skipped" => NormalizedPlanState::Skipped,
                 _ => return None,
             };
-            let content = match todo.get("activeForm").and_then(Value::as_str) {
+            let content = match todo.text("activeForm") {
                 Some(active) if state == NormalizedPlanState::InProgress => active,
                 _ => todo.get("content")?.as_str()?,
             };
@@ -46,8 +46,8 @@ pub(in crate::sdk) fn result_text(content: Option<&Value>) -> Option<String> {
         Value::Array(blocks) => {
             let text = blocks
                 .iter()
-                .filter(|block| block.get("type").and_then(Value::as_str) == Some("text"))
-                .filter_map(|block| block.get("text").and_then(Value::as_str))
+                .filter(|block| block.text("type") == Some("text"))
+                .filter_map(|block| block.text("text"))
                 .collect::<Vec<_>>()
                 .join("\n");
             (!text.is_empty()).then_some(text)
@@ -68,22 +68,22 @@ pub(in crate::sdk) fn result_images(
         if out.len() >= 4 {
             break;
         }
-        if block.get("type").and_then(Value::as_str) != Some("image") {
+        if block.text("type") != Some("image") {
             continue;
         }
-        let Some(source) = block.get("source").and_then(Value::as_object) else {
+        let Some(source) = block.object("source") else {
             continue;
         };
-        if source.get("type").and_then(Value::as_str) != Some("base64") {
+        if source.text("type") != Some("base64") {
             continue;
         }
-        let media_type = match source.get("media_type").and_then(Value::as_str) {
+        let media_type = match source.text("media_type") {
             Some("image/png") => ImageMediaType::Png,
             Some("image/jpeg") => ImageMediaType::Jpeg,
             Some("image/webp") => ImageMediaType::Webp,
             _ => continue,
         };
-        let Some(data) = source.get("data").and_then(Value::as_str) else {
+        let Some(data) = source.text("data") else {
             continue;
         };
         if let Ok(payload) = sage_images::admit::admit_image_parts(media_type, data) {
@@ -245,7 +245,7 @@ pub(in crate::sdk) fn extract_web_sources(
         .and_then(Value::as_array)
     {
         for entry in results {
-            if let Some(items) = entry.get("content").and_then(Value::as_array) {
+            if let Some(items) = entry.list("content") {
                 push_json_sources(items, &mut out);
             } else {
                 push_json_source_obj(entry, &mut out);
@@ -273,8 +273,8 @@ fn push_json_sources(items: &[Value], out: &mut Vec<WebSource>) {
 }
 
 fn push_json_source_obj(item: &Value, out: &mut Vec<WebSource>) {
-    if let Some(url) = item.get("url").and_then(Value::as_str) {
-        WebSource::push_unique(out, item.get("title").and_then(Value::as_str), url);
+    if let Some(url) = item.text("url") {
+        WebSource::push_unique(out, item.text("title"), url);
     }
 }
 

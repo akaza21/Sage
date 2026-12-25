@@ -1,5 +1,5 @@
 use crate::normalize_transcript_item;
-use sage_acp_core::ResourceMapper;
+use sage_acp_core::{MessageFields, ResourceMapper};
 use sage_acp_protocol::codex_protocol::{ChildItem, ChildTextRole, ChildTurn, MAX_ITEMS};
 use sage_acp_protocol::{contract::SafeText, intent::NormalizedPayload, lifecycle::ItemLifecycle};
 use serde_json::Value;
@@ -35,15 +35,14 @@ fn page_result(wire: &[u8], request_id: u64) -> Result<Value, ChildTranscriptErr
     }
     let mut value: Value =
         serde_json::from_slice(wire).map_err(|_| ChildTranscriptError::Malformed)?;
-    if value.get("id").and_then(Value::as_u64) != Some(request_id) || value.get("method").is_some()
-    {
+    if value.number("id") != Some(request_id) || value.get("method").is_some() {
         return Err(ChildTranscriptError::Malformed);
     }
     if let Some(error) = value.get("error") {
         return Err(
             if value.get("result").is_none()
                 && error.get("code").and_then(Value::as_i64).is_some()
-                && error.get("message").and_then(Value::as_str).is_some()
+                && error.text("message").is_some()
             {
                 ChildTranscriptError::Rejected
             } else {
@@ -77,13 +76,12 @@ pub(crate) fn normalize_sessions_page(
 ) -> Result<NativeSessionsPage, ChildTranscriptError> {
     let result = page_result(wire, request_id)?;
     let threads = result
-        .get("data")
-        .and_then(Value::as_array)
+        .list("data")
         .filter(|threads| threads.len() <= SESSION_PAGE)
         .ok_or(ChildTranscriptError::Malformed)?;
     let mut sessions = Vec::with_capacity(threads.len());
     for thread in threads {
-        if thread.get("ephemeral").and_then(Value::as_bool) != Some(false)
+        if thread.flag("ephemeral") != Some(false)
             || !thread.get("parentThreadId").is_none_or(Value::is_null)
         {
             continue;
@@ -116,28 +114,22 @@ pub(crate) fn normalize_turns_page<M: ResourceMapper + ?Sized>(
     mapper: &M,
 ) -> Result<NativeTurnsPage, ChildTranscriptError> {
     let result = page_result(wire, request_id)?;
-    let turns = result
-        .get("data")
-        .and_then(Value::as_array)
-        .ok_or(ChildTranscriptError::Malformed)?;
+    let turns = result.list("data").ok_or(ChildTranscriptError::Malformed)?;
     if turns.len() > TURN_PAGE {
         return Err(ChildTranscriptError::Capacity);
     }
     let mut total_items = 0usize;
     let mut normalized_turns = Vec::with_capacity(turns.len());
     for turn in turns {
-        if turn.get("itemsView").and_then(Value::as_str) != Some("full") {
+        if turn.text("itemsView") != Some("full") {
             return Err(ChildTranscriptError::Malformed);
         }
         let id = bounded_id(turn.get("id"))?;
-        let status = match turn.get("status").and_then(Value::as_str) {
+        let status = match turn.text("status") {
             Some(status @ ("completed" | "interrupted" | "failed" | "inProgress")) => status,
             _ => return Err(ChildTranscriptError::Malformed),
         };
-        let items = turn
-            .get("items")
-            .and_then(Value::as_array)
-            .ok_or(ChildTranscriptError::Malformed)?;
+        let items = turn.list("items").ok_or(ChildTranscriptError::Malformed)?;
         total_items = total_items
             .checked_add(items.len())
             .ok_or(ChildTranscriptError::Capacity)?;
@@ -152,10 +144,7 @@ pub(crate) fn normalize_turns_page<M: ResourceMapper + ?Sized>(
             } else {
                 ItemLifecycle::Completed
             };
-            let kind = item
-                .get("type")
-                .and_then(Value::as_str)
-                .ok_or(ChildTranscriptError::Malformed)?;
+            let kind = item.text("type").ok_or(ChildTranscriptError::Malformed)?;
             let normalized = match kind {
                 "userMessage" => Some((
                     normalize_child_user_message(
@@ -256,15 +245,14 @@ pub(crate) fn normalize_child_user_message(
 
 fn user_text(item: &serde_json::Map<String, Value>) -> Result<String, ChildTranscriptError> {
     let content = item
-        .get("content")
-        .and_then(Value::as_array)
+        .list("content")
         .ok_or(ChildTranscriptError::Malformed)?;
     if content.len() > 64 {
         return Err(ChildTranscriptError::Capacity);
     }
     let mut text = String::new();
     for part in content {
-        if part.get("type").and_then(Value::as_str) == Some("text") {
+        if part.text("type") == Some("text") {
             let value = bounded_text(part.get("text"))?;
             if !text.is_empty() {
                 text.push('\n');

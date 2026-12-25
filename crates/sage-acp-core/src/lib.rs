@@ -24,9 +24,11 @@ mod host_tools;
 mod intent_validation;
 mod later_permission;
 mod mcp;
+mod message_fields;
 mod native_launch;
 mod native_probe;
 mod node_engine;
+mod or_adapter_error;
 mod package_manifest;
 mod payload;
 mod pending_change;
@@ -182,12 +184,14 @@ pub use mcp::{
     BrowserStdio, JsonRpcEnvelope, McpAdmission, McpChangedV1, McpChannel, McpDescriptorError,
     McpEnv, McpHeader, McpNoticeSink, McpServerDescriptor,
 };
+pub use message_fields::MessageFields;
 pub use native_launch::{
     MAX_ADDITIONAL_DIRS, agent_environment, contained_launch_spec, digest_identity,
     inherited_environment, set_variable,
 };
 pub use native_probe::{LineProbe, cache_entry, exchange_lines, profile_directory};
 pub use node_engine::{parse_node_version, satisfies};
+pub use or_adapter_error::OrAdapterError;
 pub use package_manifest::{
     PackageManifestError, declared_test_commands_for_project, read_bounded_package_manifest,
 };
