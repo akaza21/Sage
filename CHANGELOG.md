@@ -114,10 +114,12 @@ and Sage uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - In Source Control, the name of a file no longer covers the row's buttons once the pointer is on them.
 - Antigravity: after Sage stops a turn because a tool ran without approval, the next message is sent again instead of failing. The message names the tool.
 - When you change the agent in a chat and come back, the first agent goes on in its old conversation and gets the messages it missed. Of files attached in those messages it gets only the names. An agent that is new to the chat says before you send that it will not know the earlier messages.
+- The note that an agent does not remember the earlier messages shows only for the agent it is about, and is gone once that agent goes on with what it missed.
+- `New chat` keeps the project of a folder you just opened, instead of starting without one.
 - An attached text file shows as a chip in the sent message; `Show full message` shows its content. Plan titles in Overview no longer show backticks.
 - The agent menu can also pick an agent that lists no models.
 - Attaching a file that may hold passwords or keys, such as `.env`, says so at the message box before you send.
-- Antigravity: Plan mode no longer stops when the agent writes its own plan, and the plan shows with "Implement plan".
+- Antigravity: Plan mode no longer stops when the agent writes its own plan, and the plan shows with "Implement plan", whatever the agent calls its file.
 - Back and Forward find a chat again after it was moved to a project, such as one started with `Ctrl+N`.
 - Undo to this point also puts the pictures of the message back into the message box.
 - The ages on Now, Threads, and Recents go on while nothing else changes.

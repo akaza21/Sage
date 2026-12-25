@@ -37,6 +37,32 @@ pub struct UnsentPrompt {
 }
 
 impl WorkbenchState {
+    pub fn create_new_chat(&mut self, cx: &mut Context<Self>) {
+        let open_folder = (self.active_project.as_ref())
+            .map(|project| project.id.clone())
+            .filter(|_| !self.is_active_project_private());
+        match (open_folder, self.active_chat_id.clone()) {
+            (Some(project_id), None) => {
+                self.record_one_nav_step(|s| s.create_chat_in_project(&project_id, cx));
+            }
+            (Some(project_id), Some(chat_id))
+                if self.is_unstarted_draft_chat(&chat_id)
+                    && !self.holds_unsent_content(&chat_id)
+                    && !self.belongs_to_a_thread(&project_id, &chat_id) =>
+            {
+                self.set_window_mode(WorkbenchWindowMode::Agent, cx);
+                self.seed_chat_selection_from_page(&chat_id);
+                if (self.chat_selections.get(&chat_id)).is_none_or(|sel| sel.access_mode.is_none())
+                {
+                    self.apply_new_chat_defaults_to_chat(&chat_id, cx);
+                }
+                self.request_composer_focus();
+                cx.notify();
+            }
+            _ => self.create_projectless_new_chat(cx),
+        }
+    }
+
     pub(crate) fn is_started_thread(&self, chat: &AgentRailChat) -> bool {
         !is_reusable_empty_rail_draft(chat)
             || self.pending_send_turns.contains_key(&chat.id)
