@@ -151,7 +151,7 @@ fn pinned_codex_uses_captured_read_only_spellings_per_request_shape() {
     let value: Value = serde_json::from_slice(&start.bytes).unwrap();
     assert_eq!(value["method"], "thread/start");
     assert_eq!(value["params"]["sandbox"], "read-only");
-    assert_eq!(value["params"]["approvalPolicy"], "never");
+    assert_eq!(value["params"]["approvalPolicy"], "on-request");
     assert_eq!(value["params"]["ephemeral"], false);
     assert!(value["params"].get("runtimeWorkspaceRoots").is_none());
     assert_eq!(
@@ -176,7 +176,7 @@ fn pinned_codex_uses_captured_read_only_spellings_per_request_shape() {
     let client = RequiredText::new("client", "client-read-only").unwrap();
     let turn = candidate.prompt(2, &prompt, &client).unwrap();
     let turn: Value = serde_json::from_slice(&turn.bytes).unwrap();
-    assert_eq!(turn["params"]["approvalPolicy"], "never");
+    assert_eq!(turn["params"]["approvalPolicy"], "on-request");
     assert_eq!(turn["params"]["sandboxPolicy"]["type"], "readOnly");
     assert_eq!(turn["params"]["sandboxPolicy"]["networkAccess"], false);
 
@@ -185,7 +185,7 @@ fn pinned_codex_uses_captured_read_only_spellings_per_request_shape() {
     let thread = RequiredText::new("thread", "thread-resume").unwrap();
     let resume = resume_adapter.resume(3, &thread, &root, None).unwrap();
     let resume: Value = serde_json::from_slice(&resume.bytes).unwrap();
-    assert_eq!(resume["params"]["approvalPolicy"], "never");
+    assert_eq!(resume["params"]["approvalPolicy"], "on-request");
     assert_eq!(resume["params"]["sandbox"], "read-only");
     let caps = candidate.effective_capabilities().unwrap();
     assert!(caps.new_session && caps.resume_session && caps.prompt && caps.cancel);

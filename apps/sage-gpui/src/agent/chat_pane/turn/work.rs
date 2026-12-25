@@ -145,7 +145,7 @@ impl<'a> TurnWork<'a> {
         {
             return vec![plan];
         }
-        let note = render_plan_user_feedback_note(self.turn, self.palette);
+        let note = render_plan_user_feedback_note(self.turn, item, self.palette);
         [self.render_item(idx, item)]
             .into_iter()
             .chain(note)

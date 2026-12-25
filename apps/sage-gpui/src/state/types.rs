@@ -56,6 +56,7 @@ pub struct ChatComposerSelection {
     pub model_id: Option<String>,
     pub effort: Option<String>,
     pub access_mode: Option<SessionAccessMode>,
+    pub access_before_plan: Option<SessionAccessMode>,
 }
 
 /// Original raw draft + attachments held while an async prompt send is in flight so

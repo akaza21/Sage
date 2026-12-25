@@ -521,6 +521,33 @@ fn plan_mode_shows_the_agents_own_plan_file_and_still_stops_every_other_write() 
             if summary.as_str().trim() == "# Fix both tests"
     )));
 
+    begin_turn_in_mode(&mut fix, SessionAccessMode::AcceptEdits, "msg-implement");
+    for (path, files) in [
+        (folder.join("walkthrough.md"), 0),
+        (fix.root.join("notes.md"), 1),
+    ] {
+        std::fs::write(&path, "# Done\n").unwrap();
+        let path = text(path);
+        let update = json!({"sessionUpdate":"tool_call","toolCallId":path,"name":"write_file",
+            "kind":"edit","status":"completed","title":"File","locations":[{"path":path}],
+            "content":[{"type":"diff","path":path,"oldText":null,"newText":"# Done\n"}]});
+        let written = fix.runtime.ingest(
+            &frame(json!({"jsonrpc":"2.0","method":"session/update","params":{"sessionId":SESSION,"update":update}})),
+            &Mapper,
+        );
+        let written = written.unwrap();
+        let shown = written.events().iter().filter(|event| {
+            matches!(
+                event,
+                AdapterEvent::Item {
+                    payload: NormalizedPayload::FileChangeDiff { .. },
+                    ..
+                }
+            )
+        });
+        assert_eq!(shown.count(), files, "{path}: {:?}", written.events());
+    }
+
     for case in [
         "other-session",
         "parent",

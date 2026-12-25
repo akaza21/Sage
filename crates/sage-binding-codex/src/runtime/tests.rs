@@ -1094,12 +1094,12 @@ fn planning_stays_read_only_and_ends_with_the_next_message() {
         }}),
         "a thread that was planning before a restart",
     );
-    for (index, (access, sandbox, mode)) in [
-        (WorkspaceWrite, "workspaceWrite", Some("default")),
-        (Plan, "readOnly", Some("plan")),
-        (Plan, "readOnly", Some("plan")),
-        (WorkspaceWrite, "workspaceWrite", Some("default")),
-        (WorkspaceWrite, "workspaceWrite", None),
+    for (index, (access, approval, sandbox, mode)) in [
+        (WorkspaceWrite, "never", "workspaceWrite", Some("default")),
+        (Plan, "on-request", "readOnly", Some("plan")),
+        (Plan, "on-request", "readOnly", Some("plan")),
+        (WorkspaceWrite, "never", "workspaceWrite", Some("default")),
+        (WorkspaceWrite, "never", "workspaceWrite", None),
     ]
     .into_iter()
     .enumerate()
@@ -1108,7 +1108,7 @@ fn planning_stays_read_only_and_ends_with_the_next_message() {
             .command(prompt_command("go", format!("client-{index}"), access))
             .unwrap();
         let sent: Value = serde_json::from_slice(egress.frame().payload()).unwrap();
-        assert_eq!(sent["params"]["approvalPolicy"], "never");
+        assert_eq!(sent["params"]["approvalPolicy"], approval);
         assert_eq!(sent["params"]["sandboxPolicy"]["type"], sandbox);
         assert_eq!(
             sent["params"].get("collaborationMode"),

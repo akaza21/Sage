@@ -180,7 +180,10 @@ pub fn admitted_modes(
     }
     let rows: &[(SessionAccessMode, &str)] = match binding {
         "codex-app-server" if characterised => &[
-            (ReadOnly, "Read workspace files; no writes or network."),
+            (
+                ReadOnly,
+                "Reads workspace files. Codex asks before it writes, uses the network or runs a command outside its read-only sandbox.",
+            ),
             (
                 WorkspaceWrite,
                 "Edits and commands run without asking inside the workspace and temp folders; no network access.",
