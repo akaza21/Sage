@@ -10,8 +10,8 @@ use gpui_component::scroll::ScrollableElement as _;
 use gpui_component::{IconName, h_flex, v_flex};
 
 use super::ComposerView;
-use crate::agent::chat_pane::annotations::truncate_quote_preview;
 use crate::popover::popover_surface;
+use crate::state::citation_format::quote_preview;
 use crate::state::{CitationSource, ComposerContextChip, PendingArtifactFocus, WorkbenchState};
 use crate::theme::SagePalette;
 use crate::ui::{Labeled as _, ghost_icon_button};
@@ -69,7 +69,7 @@ pub(super) fn render_citations_popover(
         };
         let (st_rm, st_open, comp_edit) = (state.clone(), state.clone(), composer.clone());
         let (key_rm, cid_rm, cid_edit) = (chat_key.to_owned(), chip.id.clone(), chip.id.clone());
-        let quote = truncate_quote_preview(&meta.quote, 180);
+        let quote = quote_preview(&meta.quote, 180);
         let source_lbl = meta.source_label.clone();
         let comment = meta.comment.clone();
         let action_btn = if meta.source == CitationSource::Artifact {

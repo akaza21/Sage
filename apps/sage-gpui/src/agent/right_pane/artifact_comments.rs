@@ -2,47 +2,46 @@ use std::hash::{DefaultHasher, Hash, Hasher};
 use std::sync::Arc;
 
 use gpui::{
-    AnyElement, Context, InteractiveElement as _, IntoElement, MouseButton, ParentElement as _,
-    Styled as _, div, px,
+    AnyElement, Context, Div, InteractiveElement as _, IntoElement, MouseButton,
+    ParentElement as _, Stateful, StatefulInteractiveElement as _, Styled as _, Window, div,
+    prelude::FluentBuilder as _, px,
 };
 use gpui_component::button::{Button, ButtonVariants as _};
 use gpui_component::input::Input;
 use gpui_component::scroll::ScrollableElement as _;
-use gpui_component::{Sizable as _, h_flex, v_flex};
-use sage_core::time::now_millis;
+use gpui_component::{IconName, Sizable as _, StyledExt as _, h_flex, v_flex};
+use sage_core::artifacts::ArtifactAnnotation;
 
-use crate::agent::chat_pane::annotations::{
-    AnnotationItem, AnnotationPanelCallbacks, AnnotationPanelProps, AnnotationStatus,
-    render_annotation_panel,
-};
 use crate::agent::chat_pane::selectable_md::{
-    AnnotationMark, AnnotationMarkKind, AnnotationMarks, occurrence_from_anchor,
+    AnnotationMark, AnnotationMarks, occurrence_from_anchor,
 };
 use crate::browser::SandboxAnnotationMark;
+use crate::state::citation_format::quote_preview;
 use crate::theme::SagePalette;
-use crate::ui::{toast, words};
+use crate::ui::{fold_icon, ghost_icon_button, tinted_icon, toast, words};
 
 use super::AgentRightPane;
-use super::artifact_annotations::{ArtifactAnnotationsState, on_pane, on_pane_id};
+use super::artifact_annotations::ArtifactAnnotationsState;
 use super::artifact_db_ops::AnnotationDbOp;
 use super::artifact_model::CommentSide;
 use super::artifacts::ChatArtifact;
 
-fn mark_meta(version: Option<u64>) -> String {
-    version.map_or_else(|| "You · Open".into(), |v| format!("You · Open · v{v}"))
+fn mark_meta(note: &ArtifactAnnotation) -> String {
+    format!("You · Open · v{}", note.version)
 }
 
-fn sandbox_items<'a>(
-    annotations: &'a ArtifactAnnotationsState,
+fn sandbox_notes(
+    annotations: &ArtifactAnnotationsState,
     artifact_id: &str,
     version: u64,
     pinned: bool,
-) -> Vec<&'a AnnotationItem> {
-    let mut open = annotations.store.open_items_for(artifact_id);
+) -> Vec<ArtifactAnnotation> {
+    let is_shown = |note: &ArtifactAnnotation| u64::try_from(note.version) == Ok(version);
+    let mut open = annotations.store.open_notes_for(artifact_id);
     if pinned {
-        open.retain(|i| i.version.is_none_or(|v| v == version));
+        open.retain(is_shown);
     } else {
-        open.sort_by_key(|i| i.version != Some(version));
+        open.sort_by_key(|note| !is_shown(note));
     }
     open
 }
@@ -53,7 +52,7 @@ pub(super) fn sandbox_marks_key(
     version: u64,
     pinned: bool,
 ) -> u64 {
-    let open = sandbox_items(annotations, artifact_id, version, pinned);
+    let open = sandbox_notes(annotations, artifact_id, version, pinned);
     if open.is_empty() {
         return 0;
     }
@@ -71,14 +70,14 @@ pub(super) fn sandbox_marks(
     version: u64,
     pinned: bool,
 ) -> Vec<SandboxAnnotationMark> {
-    sandbox_items(annotations, artifact_id, version, pinned)
+    sandbox_notes(annotations, artifact_id, version, pinned)
         .into_iter()
         .map(|i| SandboxAnnotationMark {
-            id: i.id.clone(),
-            quote: i.quote.clone(),
-            comment: i.comment.clone(),
-            meta: mark_meta(i.version),
+            meta: mark_meta(&i),
             occurrence: occurrence_from_anchor(&i.anchor),
+            id: i.id,
+            quote: i.quote,
+            comment: i.comment,
         })
         .collect()
 }
@@ -92,15 +91,14 @@ impl AgentRightPane {
         let mut marks: Vec<AnnotationMark> = self
             .artifact_annotations
             .store
-            .open_items_for(artifact_id)
+            .open_notes_for(artifact_id)
             .into_iter()
             .map(|i| AnnotationMark {
-                id: i.id.clone(),
-                quote: i.quote.clone(),
-                comment: i.comment.clone(),
-                meta: mark_meta(i.version),
+                footer: format!("{} · Click to open in Comments", mark_meta(&i)),
                 occurrence: occurrence_from_anchor(&i.anchor),
-                kind: AnnotationMarkKind::ArtifactComment,
+                id: i.id,
+                quote: i.quote,
+                comment: i.comment,
             })
             .collect();
         if let Some(pending) = self.artifact_annotations.pending_mark_for(artifact_id, cx) {
@@ -129,7 +127,7 @@ impl AgentRightPane {
 
     pub(super) fn save_edit_artifact_annotation(&mut self, id: String, cx: &mut Context<Self>) {
         let target = self.artifact_annotations.store.get(&id);
-        let target = target.map(|i| i.target_id.clone()).filter(|target| {
+        let target = target.map(|i| i.artifact_id.clone()).filter(|target| {
             self.resolve_active_artifact(cx)
                 .is_some_and(|(_, art)| art.from_db && art.id == *target)
         });
@@ -137,13 +135,12 @@ impl AgentRightPane {
             return;
         }
         let notes = &mut self.artifact_annotations;
-        let text = notes.edit_input.read(cx).value().to_string();
-        match notes.store.edit_comment(&id, text) {
-            Ok(updated) => {
+        let text = notes.edit_input.read(cx).value();
+        match notes.store.edit_comment(&id, &text) {
+            Ok(edited) => {
                 notes.editing_id = None;
-                if let Some(target) = target.filter(|_| updated)
-                    && let Some(comment) = notes.store.get(&id).map(|i| i.comment.clone())
-                {
+                let comment = edited.map(|note| note.comment.clone());
+                if let Some((target, comment)) = target.zip(comment) {
                     let op = AnnotationDbOp::UpdateComment { id, comment };
                     self.enqueue_annotation_db_op(target, op, cx);
                 }
@@ -153,103 +150,309 @@ impl AgentRightPane {
         }
     }
 
-    pub(super) fn render_artifact_annotations_panel(
+    fn start_edit_artifact_annotation(
+        &mut self,
+        id: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let notes = &mut self.artifact_annotations;
+        if let Some(note) = notes.store.get(id) {
+            let comment = note.comment.clone();
+            notes.editing_id = Some(id.to_owned());
+            notes.edit_input.update(cx, |input, cx| {
+                input.set_value(comment, window, cx);
+                input.focus(window, cx);
+            });
+            cx.notify();
+        }
+    }
+
+    fn change_artifact_note(
+        &mut self,
+        artifact: &(String, bool),
+        change: impl FnOnce(&mut ArtifactAnnotationsState) -> Option<AnnotationDbOp>,
+        cx: &mut Context<Self>,
+    ) {
+        let (artifact_id, from_db) = artifact;
+        if !self.can_enqueue_annotation_db_op(*from_db, cx) {
+            return;
+        }
+        if let Some(op) = change(&mut self.artifact_annotations) {
+            if *from_db {
+                self.enqueue_annotation_db_op(artifact_id.clone(), op, cx);
+            }
+            cx.notify();
+        }
+    }
+
+    pub(super) fn render_comments_drawer(
         &self,
         sel: &ChatArtifact,
-        empty_hint: &str,
+        empty_hint: &'static str,
         send_label: Option<&str>,
         p: &SagePalette,
         cx: &Context<Self>,
     ) -> AnyElement {
-        let notes = &self.artifact_annotations;
-        let mut items: Vec<AnnotationItem> = notes
-            .store
-            .items_for(&sel.id)
-            .into_iter()
-            .cloned()
-            .collect();
-        let focused = notes.focused_id.as_deref();
-        items.sort_by_key(|i| Some(i.id.as_str()) != focused);
-        let (resolved_in, deleted_in, from_db) = (sel.id.clone(), sel.id.clone(), sel.from_db);
-        let ent = cx.entity().downgrade();
-        let cb = AnnotationPanelCallbacks {
-            on_toggle_collapse: on_pane(&ent, |t, _, cx| t.toggle_artifact_comments(cx)),
-            on_toggle_show_resolved: on_pane(&ent, |t, _, cx| {
-                t.artifact_annotations.show_resolved = !t.artifact_annotations.show_resolved;
-                cx.notify();
-            }),
-            on_toggle_resolve: on_pane_id(&ent, move |t, id, _, cx| {
-                if !t.can_enqueue_annotation_db_op(from_db, cx) {
-                    return;
-                }
-                let notes = &mut t.artifact_annotations;
-                if let Some(status) = notes.store.toggle_resolved(&id, now_millis()) {
-                    if from_db {
-                        let resolved = status == AnnotationStatus::Resolved;
-                        let op = AnnotationDbOp::Resolve(vec![(id, resolved)]);
-                        t.enqueue_annotation_db_op(resolved_in.clone(), op, cx);
-                    }
-                    cx.notify();
-                }
-            }),
-            on_start_edit: on_pane_id(&ent, |t, id, win, cx| {
-                let notes = &mut t.artifact_annotations;
-                if let Some(body) = notes.store.get(&id).map(|i| i.comment.clone()) {
-                    notes.editing_id = Some(id);
-                    notes.edit_input.update(cx, |inp, cx| {
-                        inp.set_value(body, win, cx);
-                        inp.focus(win, cx);
-                    });
-                    cx.notify();
-                }
-            }),
-            on_save_edit: on_pane_id(&ent, |t, id, _, cx| t.save_edit_artifact_annotation(id, cx)),
-            on_cancel_edit: on_pane(&ent, |t, _, cx| {
-                t.artifact_annotations.editing_id = None;
-                cx.notify();
-            }),
-            on_delete: on_pane_id(&ent, move |t, id, _, cx| {
-                if !t.can_enqueue_annotation_db_op(from_db, cx) {
-                    return;
-                }
-                let notes = &mut t.artifact_annotations;
-                if notes.store.delete(&id) {
-                    if notes.editing_id.as_ref() == Some(&id) {
-                        notes.editing_id = None;
-                    }
-                    if from_db {
-                        let op = AnnotationDbOp::Delete(id);
-                        t.enqueue_annotation_db_op(deleted_in.clone(), op, cx);
-                    }
-                    cx.notify();
-                }
-            }),
-            on_send_to_chat: on_pane(&ent, |t, _, cx| t.send_artifact_feedback_to_chat(cx)),
-        };
-        let panel = render_annotation_panel(
-            &AnnotationPanelProps {
-                id_prefix: "rp-art",
-                collapsed: false,
-                show_resolved: notes.show_resolved,
-                annotations: &items,
-                empty_hint,
-                editing_id: notes.editing_id.as_deref(),
-                edit_input: Some(&notes.edit_input),
-                focused_id: focused,
-                send_label,
-            },
-            p,
-            cb,
-        );
+        let state = &self.artifact_annotations;
+        let mut notes = state.store.notes_for(&sel.id);
+        notes.sort_by_key(|note| Some(&note.id) != state.focused_id.as_ref());
+        let (resolved, open): (Vec<_>, Vec<_>) = notes.into_iter().partition(|note| note.resolved);
+        let (open_count, resolved_count) = (open.len(), resolved.len());
+        let card = |note: &ArtifactAnnotation| self.render_note(sel, note, p, cx);
+        let hover = p.row_hover;
+
+        let toggle = h_flex()
+            .id("rp-art-ann-panel-toggle")
+            .gap(px(6.0))
+            .cursor_pointer()
+            .px(px(4.0))
+            .py(px(3.0))
+            .rounded(px(6.0))
+            .hover(move |s| s.bg(hover))
+            .on_click(cx.listener(|this, _, _, cx| this.toggle_artifact_comments(cx)))
+            .child(tinted_icon(fold_icon(true), 13.0, p.text_muted))
+            .child(words(12.0, p.text_primary, "Comments").font_semibold())
+            .when(open_count > 0, |row| {
+                row.child(
+                    words(10.5, p.accent_text, open_count.to_string())
+                        .px(px(6.0))
+                        .py(px(1.0))
+                        .rounded_full()
+                        .bg(p.accent_surface)
+                        .font_semibold(),
+                )
+            })
+            .when(resolved_count > 0, |row| {
+                let count = format!("· {resolved_count} resolved");
+                row.child(words(10.5, p.text_muted, count))
+            });
+        let header = h_flex()
+            .w_full()
+            .h(px(36.0))
+            .px(px(10.0))
+            .gap(px(6.0))
+            .justify_between()
+            .bg(p.subcard)
+            .border_t_1()
+            .border_color(p.hairline)
+            .child(toggle)
+            .when(open_count > 0, |row| {
+                let label = send_label.map(str::to_owned);
+                let label = label.unwrap_or_else(|| format!("Send to Chat ({open_count})"));
+                row.child(
+                    Button::new("rp-art-ann-send")
+                        .debug_selector(|| "rp-art-ann-send".into())
+                        .xsmall()
+                        .primary()
+                        .icon(IconName::ArrowUp)
+                        .label(label)
+                        .on_click(
+                            cx.listener(|this, _, _, cx| this.send_artifact_feedback_to_chat(cx)),
+                        ),
+                )
+            });
+        let body = v_flex()
+            .w_full()
+            .p(px(10.0))
+            .gap(px(8.0))
+            .when(open_count + resolved_count == 0, |body| {
+                body.child(words(12.0, p.text_muted, empty_hint).py(px(8.0)))
+            })
+            .children(open.iter().map(card))
+            .when(resolved_count > 0, |body| {
+                body.child(
+                    h_flex()
+                        .id("rp-art-ann-resolved-hdr")
+                        .gap(px(5.0))
+                        .pt(px(4.0))
+                        .cursor_pointer()
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.artifact_annotations.show_resolved ^= true;
+                            cx.notify();
+                        }))
+                        .child(tinted_icon(
+                            fold_icon(state.show_resolved),
+                            12.0,
+                            p.text_muted,
+                        ))
+                        .child(
+                            words(11.0, p.text_muted, format!("Resolved ({resolved_count})"))
+                                .font_medium(),
+                        ),
+                )
+                .when(state.show_resolved, |body| {
+                    body.children(resolved.iter().map(card))
+                })
+            });
         div()
-            .id(("rp-art-annotations-panel-wrap", notes.focus_nonce))
+            .id(("rp-art-annotations-panel-wrap", state.focus_nonce))
             .debug_selector(|| "rp-art-comments-drawer".into())
             .flex_shrink_0()
             .max_h(px(280.0))
             .overflow_y_scrollbar()
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-            .child(panel)
+            .child(v_flex().w_full().bg(p.card).child(header).child(body))
             .into_any_element()
+    }
+
+    fn render_note(
+        &self,
+        sel: &ChatArtifact,
+        note: &ArtifactAnnotation,
+        p: &SagePalette,
+        cx: &Context<Self>,
+    ) -> Stateful<Div> {
+        let state = &self.artifact_annotations;
+        let (id, resolved) = (note.id.clone(), note.resolved);
+        let artifact = (sel.id.clone(), sel.from_db);
+        let is_editing = state.editing_id.as_ref() == Some(&id);
+        let focused = state.focused_id.as_ref() == Some(&id);
+        let ghost = |name: &str, label| {
+            Button::new(format!("rp-art-ann-{name}-{id}"))
+                .xsmall()
+                .ghost()
+                .label(label)
+        };
+        let (resolve_icon, resolve) = if resolved {
+            (IconName::Undo2, "Reopen")
+        } else {
+            (IconName::CircleCheck, "Resolve")
+        };
+        let (toggled, edited, saved) = (id.clone(), id.clone(), id.clone());
+        let (deleted, toggled_in) = (id.clone(), artifact.clone());
+        let actions = h_flex()
+            .gap(px(4.0))
+            .child(
+                ghost("resolve", resolve)
+                    .icon(resolve_icon)
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        let resolve = |state: &mut ArtifactAnnotationsState| {
+                            let resolved = state.store.toggle_resolved(&toggled)?;
+                            Some(AnnotationDbOp::Resolve(vec![(toggled.clone(), resolved)]))
+                        };
+                        this.change_artifact_note(&toggled_in, resolve, cx);
+                    })),
+            )
+            .when(!is_editing, |row| {
+                let selector = format!("rp-art-ann-edit-{id}");
+                row.child(
+                    ghost("edit", "Edit")
+                        .debug_selector(move || selector)
+                        .on_click(cx.listener(move |this, _, window, cx| {
+                            this.start_edit_artifact_annotation(&edited, window, cx);
+                        })),
+                )
+            })
+            .child(
+                ghost_icon_button(
+                    format!("rp-art-ann-del-{id}"),
+                    IconName::Delete,
+                    "Delete comment",
+                )
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    let delete = |state: &mut ArtifactAnnotationsState| {
+                        state.editing_id.take_if(|editing| *editing == deleted);
+                        let is_gone = state.store.delete(&deleted);
+                        is_gone.then(|| AnnotationDbOp::Delete(deleted.clone()))
+                    };
+                    this.change_artifact_note(&artifact, delete, cx);
+                })),
+            );
+        let comment = if is_editing {
+            v_flex()
+                .w_full()
+                .gap(px(6.0))
+                .child(
+                    div()
+                        .w_full()
+                        .px(px(6.0))
+                        .py(px(2.0))
+                        .rounded(px(6.0))
+                        .bg(p.composer)
+                        .border_1()
+                        .border_color(p.accent)
+                        .child(Input::new(&state.edit_input).small().appearance(false)),
+                )
+                .child(
+                    h_flex()
+                        .justify_end()
+                        .gap(px(4.0))
+                        .child(ghost("edit-cancel", "Cancel").on_click(cx.listener(
+                            |this, _, _, cx| {
+                                this.artifact_annotations.editing_id = None;
+                                cx.notify();
+                            },
+                        )))
+                        .child(
+                            Button::new(format!("rp-art-ann-edit-save-{id}"))
+                                .debug_selector(|| "ann-edit-save".into())
+                                .xsmall()
+                                .primary()
+                                .label("Save")
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    this.save_edit_artifact_annotation(saved.clone(), cx);
+                                })),
+                        ),
+                )
+        } else {
+            let color = if resolved {
+                p.text_muted
+            } else {
+                p.text_primary
+            };
+            words(12.0, color, note.comment.clone()).w_full().min_w_0()
+        };
+        let meta = h_flex()
+            .gap(px(5.0))
+            .when(!note.anchor.trim().is_empty(), |row| {
+                row.child(
+                    words(10.0, p.accent_text, note.anchor.clone())
+                        .px(px(5.0))
+                        .py(px(1.0))
+                        .rounded(px(4.0))
+                        .bg(p.accent_surface)
+                        .font_semibold(),
+                )
+            })
+            .when(resolved, |row| {
+                row.child(words(10.0, p.success, "Resolved"))
+            });
+        let (border, quote_border) = if resolved {
+            (p.hairline, p.hairline_strong)
+        } else {
+            (p.hairline_strong, p.accent)
+        };
+        let quote = quote_preview(&note.quote, 120);
+        v_flex()
+            .id(format!("rp-art-ann-card-{id}"))
+            .w_full()
+            .p(px(9.0))
+            .gap(px(6.0))
+            .rounded(px(9.0))
+            .bg(p.subcard)
+            .border_1()
+            .border_color(if focused { p.accent } else { border })
+            .when(focused, |card| {
+                card.debug_selector(move || format!("ann-focused-card-{id}"))
+            })
+            .when(resolved, |card| card.opacity(0.76))
+            .child(
+                h_flex()
+                    .w_full()
+                    .justify_between()
+                    .gap(px(6.0))
+                    .child(meta)
+                    .child(actions),
+            )
+            .child(
+                words(11.0, p.text_muted, format!("“{quote}”"))
+                    .w_full()
+                    .pl(px(8.0))
+                    .border_l_2()
+                    .border_color(quote_border),
+            )
+            .child(comment)
     }
 }
 

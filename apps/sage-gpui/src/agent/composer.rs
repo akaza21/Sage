@@ -53,7 +53,9 @@ pub use self::footer::{FooterLayoutSpec, resolve_footer_layout};
 pub use self::inline_popovers::ranked_slash_entries;
 pub use self::model_flyouts::composer_bar_harnesses;
 pub(in crate::agent) use self::project_menu::render_hero_project_popover;
-pub(in crate::agent) use self::voice_bar::render_scrolling_waveform;
+pub(in crate::agent) use self::voice_bar::{
+    dictated_words, redraw_while_dictating, render_scrolling_waveform, round_button,
+};
 pub use self::voice_bar::{split_voice_display_segments, voice_active_word_color};
 
 pub(in crate::agent) type EditCitationCallback = Rc<dyn Fn(String, &mut Window, &mut App)>;

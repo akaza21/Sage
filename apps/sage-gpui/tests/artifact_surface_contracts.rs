@@ -30,10 +30,9 @@ use sage_gpui::agent::artifact_surface::{
     merge_chat_artifacts, validate_relative_artifact_path, write_artifact_file,
 };
 use sage_gpui::agent::selectable_md::{
-    ActiveSelectionScope, AnnotationMark, AnnotationMarkKind, AnnotationMarks, ChatScopeSlot,
-    SelectableMarkdown, SelectionScope, annotation_mark_ranges, link_annotation_marks,
-    link_annotation_marks_with_spans, occurrence_index_for_range, scope_container,
-    slice_marks_for_segment,
+    ActiveSelectionScope, AnnotationMark, AnnotationMarks, ChatScopeSlot, SelectableMarkdown,
+    SelectionScope, link_annotation_marks, mark_ranges, occurrence_index_for_range,
+    scope_container, slice_marks_for_segment,
 };
 use sage_gpui::mermaid::viewers::EphemeralHtmlServer;
 use sage_gpui::runtime::BackendRuntime;
@@ -413,9 +412,8 @@ fn mark(id: &str, quote: &str, occurrence: usize) -> AnnotationMark {
         id: id.into(),
         quote: quote.into(),
         comment: "comment".into(),
-        meta: "You".into(),
+        footer: "You".into(),
         occurrence,
-        kind: AnnotationMarkKind::ArtifactComment,
     }
 }
 
@@ -441,7 +439,7 @@ fn a_comment_marks_the_same_words_that_were_selected(cx: &mut TestAppContext) {
         ("Ship **it** Friday", "it Friday", "Ship **it** Friday"),
         ("one\ntwo", "one\ntwo", "one\ntwo"),
     ] {
-        let out = link_annotation_marks(source, &[mark("a", quote, 0)]);
+        let (out, _) = link_annotation_marks(source, &[mark("a", quote, 0)]);
         assert_eq!(out, linked, "{source:?}");
     }
 
@@ -459,13 +457,13 @@ fn a_comment_marks_the_same_words_that_were_selected(cx: &mut TestAppContext) {
     ] {
         let mut marks = Vec::new();
         for (n, start) in starts.iter().enumerate() {
-            let (linked, _) = link_annotation_marks_with_spans(source, &marks);
+            let (linked, _) = link_annotation_marks(source, &marks);
             let selected = linked.find(start).unwrap();
             let occurrence = occurrence_index_for_range(&linked, quote, selected);
             assert_eq!(occurrence, n, "{start}");
             marks.push(mark(start, quote, occurrence));
         }
-        let (linked, spans) = link_annotation_marks_with_spans(source, &marks);
+        let (linked, spans) = link_annotation_marks(source, &marks);
         let view = cx.new(|cx| TextViewState::markdown(&linked, cx));
         cx.run_until_parked();
         let text = view.read_with(cx, |view, _| view.rendered_text());
@@ -479,13 +477,15 @@ fn a_comment_marks_the_same_words_that_were_selected(cx: &mut TestAppContext) {
         marks: Arc::new(vec![mark("a", "note", 0), mark("b", "note", 1)]),
         on_click: Arc::new(|_, _, _| {}),
     };
-    let second = slice_marks_for_segment(&marks, "second note", "first note\n");
+    let mut seen = [0, 0];
+    slice_marks_for_segment(&marks, "first note\n", &mut seen);
+    let second = slice_marks_for_segment(&marks, "second note", &mut seen);
     let [only] = &second.marks[..] else {
         panic!("one mark in the second segment");
     };
     assert_eq!((only.id.as_ref(), only.occurrence), ("b", 0));
     let overlapping = ["it Friday", "Friday and", "launch", "absent"].map(|q| mark("a", q, 0));
-    let ranges = annotation_mark_ranges("Ship it Friday and launch", &overlapping);
+    let ranges = mark_ranges("Ship it Friday and launch", None, &overlapping, &[]);
     assert_eq!(ranges, [5..14, 19..25]);
 }
 

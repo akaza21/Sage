@@ -9,7 +9,7 @@ use gpui_component::{Icon, IconName, h_flex};
 use gpui_kit_assets::IconName as AssetIcon;
 
 use super::{ComposerPopover, ComposerView};
-use crate::agent::chat_pane::annotations::truncate_quote_preview;
+use crate::state::citation_format::quote_preview;
 use crate::state::{
     CitationSource, ComposerCitationMeta, ComposerContextChip, PendingArtifactFocus, WorkbenchState,
 };
@@ -20,7 +20,7 @@ const MAX_INLINE_DESKTOP: usize = 2;
 const MAX_INLINE_NARROW: usize = 1;
 
 fn citation_tooltip(meta: &ComposerCitationMeta) -> SharedString {
-    let preview = truncate_quote_preview(&meta.quote, 160);
+    let preview = quote_preview(&meta.quote, 160);
     match (meta.source_label.as_deref(), meta.comment.as_deref()) {
         (Some(src), Some(comment)) => format!("{src}: \"{preview}\"\nComment: {comment}").into(),
         (Some(src), None) => format!("{src}: \"{preview}\"").into(),
@@ -89,7 +89,7 @@ pub(super) fn render_citation_chips_row(
             continue;
         };
         let has_comment = meta.comment.is_some();
-        let quote_label = truncate_quote_preview(&meta.quote, 56);
+        let quote_label = quote_preview(&meta.quote, 56);
         let tip = citation_tooltip(meta);
         let (st_rm, st_open, comp_click) = (state.clone(), state.clone(), composer.clone());
         let (key_rm, cid_rm, cid_click) = (chat_key.to_owned(), chip.id.clone(), chip.id.clone());
@@ -97,7 +97,7 @@ pub(super) fn render_citation_chips_row(
         let comment_snippet = show_inline_comment
             .then_some(meta.comment.as_deref())
             .flatten()
-            .map(|c| truncate_quote_preview(c, 28));
+            .map(|c| quote_preview(c, 28));
 
         let pill = h_flex()
             .id(SharedString::from(format!(

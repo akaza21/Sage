@@ -6,62 +6,20 @@
 #[path = "voice_waveform.rs"]
 mod waveform;
 
-use std::time::Duration;
-
 use gpui::{
-    AnyElement, Context, Entity, HighlightStyle, InteractiveElement as _, IntoElement as _,
-    ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled as _, StyledText,
-    div, prelude::FluentBuilder as _, px,
+    AnyElement, Entity, InteractiveElement as _, IntoElement as _, ParentElement as _,
+    SharedString, StatefulInteractiveElement as _, Styled as _, div, prelude::FluentBuilder as _,
+    px,
 };
 use gpui_component::{Icon, IconName, h_flex};
 
-pub(crate) use self::waveform::render_scrolling_waveform;
+pub(crate) use self::waveform::{
+    dictated_words, redraw_while_dictating, render_scrolling_waveform, round_button,
+};
 pub use self::waveform::{split_voice_display_segments, voice_active_word_color};
 use super::ComposerView;
-use crate::agent::slot_chat_key;
 use crate::state::VoiceLiveMetrics;
 use crate::theme::SagePalette;
-use crate::ui::Labeled as _;
-
-const WAVEFORM_TICK_MS: u64 = 33;
-
-/// Runs a smooth 33 ms (~30 fps) redraw timer ONLY while this composer slot is actively dictating.
-pub(super) fn sync_voice_meter_timer(
-    composer: &mut ComposerView,
-    dictating: bool,
-    cx: &mut Context<ComposerView>,
-) {
-    if dictating {
-        if composer.voice_meter_task.is_none() {
-            composer.voice_meter_task = Some(cx.spawn(async move |this, cx| {
-                loop {
-                    cx.background_executor()
-                        .timer(Duration::from_millis(WAVEFORM_TICK_MS))
-                        .await;
-                    let keep = this
-                        .update(cx, |comp, cx| {
-                            let s = comp.state.read(cx);
-                            let key = slot_chat_key(s, comp.slot);
-                            let active =
-                                s.voice_state.dictating_chat_id.as_deref() == Some(key.as_str());
-                            if active {
-                                cx.notify();
-                            } else {
-                                comp.voice_meter_task = None;
-                            }
-                            active
-                        })
-                        .unwrap_or(false);
-                    if !keep {
-                        break;
-                    }
-                }
-            }));
-        }
-    } else {
-        composer.voice_meter_task = None;
-    }
-}
 
 pub(super) struct VoiceBarProps<'a> {
     pub slot_tag: &'a str,
@@ -95,14 +53,14 @@ pub(super) fn render_voice_transcript_area(
     palette: &SagePalette,
 ) -> AnyElement {
     let slot_tag = props.slot_tag;
-    let (confirmed, active_tail) = split_voice_display_segments(
+    let words = split_voice_display_segments(
         props.draft_text,
         props.stable_partial_text,
         props.unstable_tail_text,
         props.partial_text,
     );
     let active_blue = voice_active_word_color(palette);
-    let caret_color = palette.text_primary.opacity(caret_opacity(&props.metrics));
+    let caret = caret_opacity(&props.metrics);
 
     let body = div()
         .w_full()
@@ -111,7 +69,7 @@ pub(super) fn render_voice_transcript_area(
         .text_size(px(13.5))
         .line_height(px(21.0));
 
-    let content = if confirmed.is_empty() && active_tail.is_empty() {
+    let content = if words.0.is_empty() && words.1.is_empty() {
         let pulse_phase = ((props.metrics.elapsed_ms / 240) % 4) as f32;
         let dot_opacity = 0.45 + 0.55 * (1.0 - ((pulse_phase - 1.5).abs() / 1.5));
         let status_label = if props.metrics.stopping {
@@ -140,39 +98,8 @@ pub(super) fn render_voice_transcript_area(
             )
             .into_any_element()
     } else {
-        let mut text = String::new();
-        let mut highlights = Vec::new();
-        if !confirmed.is_empty() {
-            text.push_str(&confirmed);
-        }
-        if !active_tail.is_empty() {
-            if !text.is_empty() {
-                text.push(' ');
-            }
-            let tail_start = text.len();
-            text.push_str(&active_tail);
-            let tail_end = text.len();
-            highlights.push((
-                tail_start..tail_end,
-                HighlightStyle {
-                    color: Some(active_blue),
-                    ..Default::default()
-                },
-            ));
-        }
-        text.push('\u{200A}');
-        let caret_start = text.len();
-        text.push('|');
-        let caret_end = text.len();
-        highlights.push((
-            caret_start..caret_end,
-            HighlightStyle {
-                color: Some(caret_color),
-                ..Default::default()
-            },
-        ));
         body.text_color(palette.text_primary)
-            .child(StyledText::new(text).with_highlights(highlights))
+            .child(dictated_words(words, caret, palette))
             .into_any_element()
     };
 
@@ -226,27 +153,24 @@ pub(super) fn render_voice_dictation_footer(
         .gap(px(10.0))
         .items_center()
         .child(
-            h_flex()
-                .id(SharedString::from(format!("comp-voice-cancel-{slot_tag}")))
-                .size(px(32.0))
-                .flex_shrink_0()
-                .rounded_full()
-                .bg(palette.row_hover)
-                .border_1()
-                .border_color(palette.hairline_strong)
-                .items_center()
-                .justify_center()
-                .cursor_pointer()
-                .hover(move |s| s.bg(row_selected))
-                .labeled("Cancel dictation")
-                .on_click(move |_, win, cx| {
-                    cancel_c.update(cx, |c, cx| c.cancel_voice_dictation(win, cx));
-                })
-                .child(
-                    Icon::new(IconName::Close)
-                        .size(px(14.0))
-                        .text_color(palette.text_primary),
-                ),
+            round_button(
+                format!("comp-voice-cancel-{slot_tag}"),
+                32.0,
+                "Cancel dictation",
+            )
+            .bg(palette.row_hover)
+            .border_1()
+            .border_color(palette.hairline_strong)
+            .cursor_pointer()
+            .hover(move |s| s.bg(row_selected))
+            .on_click(move |_, win, cx| {
+                cancel_c.update(cx, |c, cx| c.cancel_voice_dictation(win, cx));
+            })
+            .child(
+                Icon::new(IconName::Close)
+                    .size(px(14.0))
+                    .text_color(palette.text_primary),
+            ),
         )
         .child(
             h_flex()
@@ -266,48 +190,40 @@ pub(super) fn render_voice_dictation_footer(
                 .items_center()
                 .flex_shrink_0()
                 .child(
-                    h_flex()
-                        .id(SharedString::from(format!("comp-voice-stop-{slot_tag}")))
-                        .size(px(32.0))
-                        .rounded_full()
-                        .bg(palette.row_selected)
-                        .border_1()
-                        .border_color(stop_border)
-                        .items_center()
-                        .justify_center()
-                        .when(stopping, |b| b.opacity(0.55))
-                        .when(!stopping, |b| {
-                            b.cursor_pointer().hover(move |s| s.bg(fill_active))
-                        })
-                        .labeled("Stop & keep text")
-                        .on_click(move |_, win, cx| {
-                            if !stopping {
-                                stop_c.update(cx, |c, cx| c.stop_voice_and_keep(win, cx));
-                            }
-                        })
-                        .child(
-                            div()
-                                .size(px(10.0))
-                                .rounded(px(2.5))
-                                .bg(palette.text_primary),
-                        ),
+                    round_button(
+                        format!("comp-voice-stop-{slot_tag}"),
+                        32.0,
+                        "Stop & keep text",
+                    )
+                    .bg(palette.row_selected)
+                    .border_1()
+                    .border_color(stop_border)
+                    .when(stopping, |b| b.opacity(0.55))
+                    .when(!stopping, |b| {
+                        b.cursor_pointer().hover(move |s| s.bg(fill_active))
+                    })
+                    .on_click(move |_, win, cx| {
+                        if !stopping {
+                            stop_c.update(cx, |c, cx| c.stop_voice_and_keep(win, cx));
+                        }
+                    })
+                    .child(
+                        div()
+                            .size(px(10.0))
+                            .rounded(px(2.5))
+                            .bg(palette.text_primary),
+                    ),
                 )
                 .child(
-                    h_flex()
-                        .id(SharedString::from(format!("comp-voice-send-{slot_tag}")))
-                        .size(px(32.0))
-                        .rounded_full()
+                    round_button(format!("comp-voice-send-{slot_tag}"), 32.0, "Stop & send")
                         .bg(if send_enabled {
                             palette.text_primary
                         } else {
                             palette.text_primary.opacity(0.32)
                         })
-                        .items_center()
-                        .justify_center()
                         .when(send_enabled, |b| {
                             b.cursor_pointer().hover(|s| s.opacity(0.9))
                         })
-                        .labeled("Stop & send")
                         .on_click(move |_, win, cx| {
                             if send_enabled {
                                 send_c.update(cx, |c, cx| c.stop_voice_and_send(win, cx));
