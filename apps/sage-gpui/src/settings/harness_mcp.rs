@@ -41,20 +41,27 @@ impl McpServers {
         let runtime = self.state.read(cx).runtime.clone();
         let harness_id = self.harness_id.clone();
         let reconnects = matches!(control, SessionControl::ReconnectMcpServer { .. });
-        let answer = cx
-            .background_executor()
-            .spawn(async move { runtime.control_mcp_servers(&harness_id, control) });
+        let answer = cx.background_executor().spawn(async move {
+            let answer = runtime.control_mcp_servers(&harness_id, control);
+            if !reconnects {
+                return (None, answer);
+            }
+            let listed = runtime.control_mcp_servers(&harness_id, SessionControl::ReadMcpServers);
+            (answer.err(), listed)
+        });
         self.asking = Some(cx.spawn(async move |this, cx| {
-            let answer = answer.await;
+            let (failed, answer) = answer.await;
             let _ = this.update(cx, |this, cx| {
                 this.asking = None;
                 match answer {
-                    _ if reconnects => this.ask(SessionControl::ReadMcpServers, cx),
                     Ok(NativeRpcReply::McpServers(listed)) => {
-                        this.note = listed
-                            .servers
-                            .is_empty()
-                            .then(|| "This agent has no MCP servers.".into());
+                        let servers = &listed.servers;
+                        let none = || "This agent has no MCP servers.".into();
+                        this.note = failed
+                            .filter(|why| {
+                                !servers.iter().any(|one| one.error.as_ref() == Some(why))
+                            })
+                            .or_else(|| servers.is_empty().then(none));
                         this.listed = listed;
                     }
                     Ok(NativeRpcReply::McpSignIn(url)) => {
@@ -62,7 +69,7 @@ impl McpServers {
                         cx.open_url(url.as_str());
                     }
                     Ok(_) => {}
-                    Err(problem) => this.note = Some(problem),
+                    Err(problem) => this.note = Some(failed.unwrap_or(problem)),
                 }
                 cx.notify();
             });

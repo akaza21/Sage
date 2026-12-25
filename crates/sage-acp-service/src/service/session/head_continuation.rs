@@ -1,6 +1,7 @@
 use sage_acp_core::ReleaseVersion;
 use sage_acp_protocol::contract::SafeText;
 use sage_acp_store::ActivateSessionCommand;
+use sage_binding_acp::OPENCODE_BINDING_ID;
 use sage_binding_claude::sdk::CLAUDE_SDK_BINDING_ID;
 
 use super::{super::AcpService, CodexSessionError, DurableSession, load_durable_session};
@@ -102,7 +103,9 @@ fn resumes_sessions(
         .map_err(CodexSessionError::Binding)
 }
 
-/// A later release, or another copy of the same one, resumes a chat by the agent's own id.
+/// A later release resumes a chat by the agent's own id. So does another copy of the same
+/// OpenCode release. For other agents a new digest can also mean another config folder,
+/// where the chat does not exist.
 fn continues_on_installed_copy(
     session: &DurableSession,
     binding_id: &str,
@@ -113,7 +116,8 @@ fn continues_on_installed_copy(
         && binding_id != CLAUDE_SDK_BINDING_ID
         && session.harness_version.as_deref().is_some_and(|stored| {
             precedes(stored, harness_version)
-                || (stored == harness_version
+                || (binding_id == OPENCODE_BINDING_ID
+                    && stored == harness_version
                     && !stored.is_empty()
                     && session.binding_digest != binding_digest)
         })
@@ -149,9 +153,9 @@ mod tests {
 
     #[test]
     fn a_chat_continues_on_another_copy_of_its_release_or_a_later_one() {
-        let continues = |stored: &str, installed: &str, digest: &str| {
+        let continues = |binding: &str, stored: &str, installed: &str, digest: &str| {
             let session = DurableSession {
-                binding_id: "codex".into(),
+                binding_id: binding.into(),
                 binding_digest: "saved".into(),
                 harness_version: Some(stored.into()),
                 model_id: None,
@@ -160,12 +164,14 @@ mod tests {
                 state: "ready".into(),
                 residency: "cold".into(),
             };
-            continues_on_installed_copy(&session, "codex", installed, digest)
+            continues_on_installed_copy(&session, binding, installed, digest)
         };
-        assert!(continues("0.180.0", "0.181.0", "saved"));
-        assert!(continues("0.180.0", "0.180.0", "other"));
-        assert!(!continues("0.180.0", "0.180.0", "saved"));
-        assert!(!continues("0.180.0", "0.179.0", "other"));
-        assert!(!continues("", "", "other"));
+        let open_code = OPENCODE_BINDING_ID;
+        assert!(continues("codex", "0.180.0", "0.181.0", "saved"));
+        assert!(!continues("codex", "0.180.0", "0.180.0", "other"));
+        assert!(continues(open_code, "0.180.0", "0.180.0", "other"));
+        assert!(!continues(open_code, "0.180.0", "0.180.0", "saved"));
+        assert!(!continues(open_code, "0.180.0", "0.179.0", "other"));
+        assert!(!continues(open_code, "", "", "other"));
     }
 }
