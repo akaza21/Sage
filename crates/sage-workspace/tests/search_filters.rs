@@ -1,19 +1,11 @@
-//! Editor Search contracts through the real `search_workspaces` engine (no mocks):
-//! 1. The `files to include` / `files to exclude` fields and the "Use exclude settings and
-//!    ignore files" toggle decide which files are searched; globs match at any depth unless
-//!    `./` anchors them to the root (VS Code semantics).
-//! 2. Results cap at `MAX_SEARCH_RESULTS` with `truncated`, and the control's live count
-//!    reaches the cap.
-//! 3. A cancelled search returns no hits.
-
 use std::fs;
 
-use sage_core::error::AppError;
+use sage_core::error::{AppError, AppResult};
 use sage_test_support::temp_dir::TestTempDir as TempDir;
 use sage_workspace::{
     Workspace,
     search::{
-        SearchControl, WorkspaceSearchOptions,
+        SearchControl, WorkspaceSearchMatch, WorkspaceSearchOptions,
         replace::{ReplaceSpec, Replacer},
         search_globs, search_workspaces,
         types::MAX_SEARCH_RESULTS,
@@ -25,11 +17,11 @@ const FIXTURE: &[&str] = &[
     "apps/web/src/search/panel.rs",
     "apps/web/tests/unit.rs",
     "crates/core/lib.rs",
+    "docs/guide.md",
     "src/lib.rs",
     "src/nested/mod.rs",
     "tests/e2e.rs",
-    "docs/guide.md",
-    "build/out.rs",
+    "tmp/out.rs",
 ];
 
 fn fixture() -> TempDir {
@@ -39,7 +31,7 @@ fn fixture() -> TempDir {
         fs::create_dir_all(file.parent().unwrap()).unwrap();
         fs::write(file, "let needle = 1; // needle\n").unwrap();
     }
-    fs::write(dir.path().join(".gitignore"), "build/\n").unwrap();
+    fs::write(dir.path().join(".gitignore"), "tmp/\n").unwrap();
     dir
 }
 
@@ -48,145 +40,53 @@ fn search(
     query: &str,
     options: &WorkspaceSearchOptions,
     control: &SearchControl,
-) -> sage_core::error::AppResult<(Vec<String>, bool)> {
+) -> AppResult<(Vec<WorkspaceSearchMatch>, bool)> {
     let workspace = Workspace::open("project-filters", "root-1", dir.path()).unwrap();
-    let (hits, truncated) = search_workspaces(&[workspace], query, options, control)?;
-    let mut paths: Vec<String> = hits.into_iter().map(|h| h.resource.relative_path).collect();
-    paths.sort();
-    Ok((paths, truncated))
+    search_workspaces(&[workspace], query, options, control)
 }
 
 #[test]
 fn include_exclude_fields_and_ignore_toggle_select_searched_files() {
     let dir = fixture();
-    let all_tracked = [
-        "apps/web/main.rs",
-        "apps/web/src/search/panel.rs",
-        "apps/web/tests/unit.rs",
-        "crates/core/lib.rs",
-        "docs/guide.md",
-        "src/lib.rs",
-        "src/nested/mod.rs",
-        "tests/e2e.rs",
-    ];
+    let main = "apps/web/main.rs";
+    let panel = "apps/web/src/search/panel.rs";
+    let unit = "apps/web/tests/unit.rs";
+    let tracked = &FIXTURE[..8];
     let cases: &[(&str, &str, bool, &[&str])] = &[
-        ("", "", true, &all_tracked),
-        (
-            "apps/**",
-            "",
-            true,
-            &[
-                "apps/web/main.rs",
-                "apps/web/src/search/panel.rs",
-                "apps/web/tests/unit.rs",
-            ],
-        ),
-        (
-            "apps",
-            "tests",
-            true,
-            &["apps/web/main.rs", "apps/web/src/search/panel.rs"],
-        ),
-        (
-            "*.rs, !tests/**",
-            "",
-            true,
-            &[
-                "apps/web/main.rs",
-                "apps/web/src/search/panel.rs",
-                "crates/core/lib.rs",
-                "src/lib.rs",
-                "src/nested/mod.rs",
-            ],
-        ),
-        (
-            "apps/**",
-            "tests/**",
-            true,
-            &["apps/web/main.rs", "apps/web/src/search/panel.rs"],
-        ),
-        ("./crates/**", "", true, &["crates/core/lib.rs"]),
-        (
-            "apps/**/search/*.rs",
-            "",
-            true,
-            &["apps/web/src/search/panel.rs"],
-        ),
-        (
-            "./apps/*/src/**",
-            "",
-            true,
-            &["apps/web/src/search/panel.rs"],
-        ),
-        (
-            "./apps/**/panel.rs",
-            "",
-            true,
-            &["apps/web/src/search/panel.rs"],
-        ),
-        ("./src/*.rs", "", true, &["src/lib.rs"]),
-        (
-            "",
-            "./tests/**",
-            true,
-            &[
-                "apps/web/main.rs",
-                "apps/web/src/search/panel.rs",
-                "apps/web/tests/unit.rs",
-                "crates/core/lib.rs",
-                "docs/guide.md",
-                "src/lib.rs",
-                "src/nested/mod.rs",
-            ],
-        ),
-        (
-            "",
-            "*.md, apps/web/main.rs",
-            true,
-            &[
-                "apps/web/src/search/panel.rs",
-                "apps/web/tests/unit.rs",
-                "crates/core/lib.rs",
-                "src/lib.rs",
-                "src/nested/mod.rs",
-                "tests/e2e.rs",
-            ],
-        ),
-        (
-            "",
-            "",
-            false,
-            &[
-                "apps/web/main.rs",
-                "apps/web/src/search/panel.rs",
-                "apps/web/tests/unit.rs",
-                "build/out.rs",
-                "crates/core/lib.rs",
-                "docs/guide.md",
-                "src/lib.rs",
-                "src/nested/mod.rs",
-                "tests/e2e.rs",
-            ],
-        ),
-        ("build", "", false, &["build/out.rs"]),
-        ("build", "", true, &[]),
+        ("", "", false, tracked),
+        ("", "", true, FIXTURE),
+        ("tmp", "", false, &[]),
+        ("tmp", "", true, &["tmp/out.rs"]),
+        ("apps/**", "", false, &[main, panel, unit]),
+        ("apps", "tests", false, &[main, panel]),
+        ("apps/**", "tests/**", false, &[main, panel]),
+        ("*.md, !apps/**", "", false, &["docs/guide.md"]),
+        ("./crates/**", "", false, &["crates/core/lib.rs"]),
+        ("apps/**/search/*.rs", "", false, &[panel]),
+        ("./apps/*/src/**", "", false, &[panel]),
+        ("./src/*.rs", "", false, &["src/lib.rs"]),
+        ("", "./tests/**", false, &tracked[..7]),
+        ("", "*.rs, docs/none", false, &["docs/guide.md"]),
     ];
-    for (include, exclude, use_exclude_settings, expected) in cases {
+    for (include, exclude, include_ignored, expected) in cases {
+        let case = format!("include={include:?} exclude={exclude:?} ignored={include_ignored}");
         let (include_patterns, exclude_patterns) = search_globs(include, exclude);
         let options = WorkspaceSearchOptions {
             include_patterns,
             exclude_patterns,
-            include_ignored: !use_exclude_settings,
+            include_ignored: *include_ignored,
             ..Default::default()
         };
-        let (mut paths, truncated) = search(&dir, "needle", &options, &SearchControl::default())
-            .unwrap_or_else(|e| panic!("include={include:?} exclude={exclude:?}: {e}"));
+        let (hits, truncated) = search(&dir, "needle", &options, &SearchControl::default())
+            .unwrap_or_else(|error| panic!("{case}: {error}"));
+        let mut paths: Vec<_> = hits
+            .into_iter()
+            .map(|hit| hit.resource.relative_path)
+            .collect();
+        paths.sort();
         paths.dedup();
-        assert_eq!(
-            paths, *expected,
-            "include={include:?} exclude={exclude:?} excludes={use_exclude_settings}"
-        );
-        assert!(!truncated);
+        assert_eq!(paths, *expected, "{case}");
+        assert!(!truncated, "{case}");
     }
 }
 
@@ -195,11 +95,9 @@ fn results_cap_with_live_count_and_cancelled_search_returns_nothing() {
     let dir = fixture();
     let many = "overflow-needle\n".repeat(MAX_SEARCH_RESULTS + 10);
     fs::write(dir.path().join("docs/many.txt"), many).unwrap();
-    let workspace = Workspace::open("project-filters", "root-1", dir.path()).unwrap();
     let control = SearchControl::default();
     let options = WorkspaceSearchOptions::default();
-    let (hits, truncated) =
-        search_workspaces(&[workspace], "overflow-needle", &options, &control).unwrap();
+    let (hits, truncated) = search(&dir, "overflow-needle", &options, &control).unwrap();
     assert_eq!(hits.len(), MAX_SEARCH_RESULTS);
     assert!(truncated);
     assert_eq!(control.matches_found(), MAX_SEARCH_RESULTS);
@@ -217,14 +115,12 @@ fn a_shortened_line_never_previews_a_replacement_that_would_not_be_written() {
     let dir = TempDir::new("sage-search-preview");
     let long = format!("foo=12;{}end\n", "y".repeat(400));
     fs::write(dir.path().join("a.txt"), format!("foo=12;yend\n{long}")).unwrap();
-    let workspace = Workspace::open("project-filters", "root-1", dir.path()).unwrap();
     let query = r"foo=(\d+);y+end$";
     let options = WorkspaceSearchOptions {
         use_regex: true,
         ..Default::default()
     };
-    let control = SearchControl::default();
-    let (hits, _) = search_workspaces(&[workspace], query, &options, &control).unwrap();
+    let (hits, _) = search(&dir, query, &options, &SearchControl::default()).unwrap();
     let replacer = Replacer::new(&ReplaceSpec {
         query: query.into(),
         replacement: "[$1]".into(),

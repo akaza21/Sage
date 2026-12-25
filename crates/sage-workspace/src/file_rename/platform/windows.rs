@@ -172,8 +172,7 @@ mod buffer_tests {
 
     #[test]
     fn held_rename_reaches_the_exact_target_for_every_alignment() {
-        let root = std::env::temp_dir().join(format!("sage-rename-nul-{}", uuid::Uuid::new_v4()));
-        std::fs::create_dir_all(&root).unwrap();
+        let root = sage_test_support::temp_dir::TestTempDir::new("sage-rename-nul");
         for suffix in ["", "a", "ab", "abc"] {
             let before = root.join("before.txt");
             let after = root.join(format!("after{suffix}.txt"));
@@ -183,6 +182,5 @@ mod buffer_tests {
             assert!(!before.exists());
             assert_eq!(std::fs::read(&after).unwrap(), b"retained");
         }
-        std::fs::remove_dir_all(root).unwrap();
     }
 }

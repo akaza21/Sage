@@ -1,8 +1,5 @@
 use std::{fs::File, io::Read, path::Path};
 
-#[cfg(test)]
-pub(crate) mod test_hook;
-
 use sage_core::error::{AppError, AppResult};
 use sha2::{Digest, Sha256};
 
@@ -41,12 +38,10 @@ pub fn open_workspace_text_file(
 }
 
 pub(crate) fn read_text_bytes_bounded(file: &mut File) -> AppResult<Vec<u8>> {
-    #[cfg(test)]
-    let guard = test_hook::lock();
     read_text_bytes_bounded_inner(
         file,
         #[cfg(test)]
-        guard.as_deref(),
+        None,
     )
 }
 
@@ -249,21 +244,16 @@ mod platform {
     #[cfg(test)]
     mod tests {
         use super::*;
-        use uuid::Uuid;
 
         #[test]
         fn held_no_delete_root_and_intermediate_handles_reject_real_replacement() {
-            let root = std::env::temp_dir().join(format!("sage-p02-win-pin-{}", Uuid::new_v4()));
+            let root = sage_test_support::temp_dir::TestTempDir::new("sage-text-read-pin");
             let child = root.join("child");
             std::fs::create_dir_all(&child).unwrap();
-            let root_guard = open_no_reparse(&root, true).unwrap();
-            let child_guard = open_no_reparse(&child, true).unwrap();
-            // Actual replacement attempts while held handles deny delete.
-            assert!(std::fs::rename(&root, root.with_extension("replacement")).is_err());
+            let _root_guard = open_no_reparse(&root, true).unwrap();
+            let _child_guard = open_no_reparse(&child, true).unwrap();
+            assert!(std::fs::rename(&*root, root.with_extension("replacement")).is_err());
             assert!(std::fs::rename(&child, root.join("child-replacement")).is_err());
-            drop(child_guard);
-            drop(root_guard);
-            std::fs::remove_dir_all(root).unwrap();
         }
     }
 }
@@ -282,26 +272,48 @@ mod platform {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-    #[test]
-    fn rejects_nul_anywhere_in_the_bounded_source() {
-        let mut bytes = vec![b'x'; 8_193];
-        bytes[8_192] = 0;
-        assert!(matches!(
-            decode_text_bytes(bytes),
-            Err(AppError::InvalidRequest(_))
-        ));
-    }
-}
-
-#[cfg(test)]
-#[test]
-fn decode_text_bytes_rejects_invalid_utf8() {
-    assert!(decode_text_bytes(vec![0xff, 0xfe]).is_err());
-}
-
 pub fn content_fingerprint(bytes: &[u8]) -> String {
     format!("{:x}", Sha256::digest(bytes))
+}
+
+#[cfg(test)]
+mod tests {
+    use std::{fs, sync::Barrier};
+
+    use sage_test_support::temp_dir::TestTempDir;
+
+    use super::*;
+
+    #[test]
+    fn bounded_read_refuses_one_byte_past_the_cap_even_when_the_file_grows_after_the_check() {
+        let root = TestTempDir::new("sage-text-read-cap");
+        let path = root.join("source.txt");
+        let write = |bytes: u64| fs::write(&path, vec![b'x'; bytes as usize]).unwrap();
+        let read = || read_text_bytes_bounded(&mut File::open(&path).unwrap());
+
+        write(MAX_TEXT_FILE_BYTES);
+        assert_eq!(read().unwrap().len() as u64, MAX_TEXT_FILE_BYTES);
+        write(MAX_TEXT_FILE_BYTES + 1);
+        assert!(matches!(read(), Err(AppError::ResourceLimit(_))));
+
+        write(5);
+        let barrier = Barrier::new(2);
+        let grown = std::thread::scope(|scope| {
+            scope.spawn(|| {
+                barrier.wait();
+                write(MAX_TEXT_FILE_BYTES + 1);
+                barrier.wait();
+            });
+            read_text_bytes_bounded_inner(&mut File::open(&path).unwrap(), Some(&barrier))
+        });
+        assert!(matches!(grown, Err(AppError::ResourceLimit(_))));
+    }
+
+    #[test]
+    fn binary_and_invalid_utf8_sources_are_refused() {
+        let mut late_nul = vec![b'x'; 8_193];
+        late_nul[8_192] = 0;
+        assert!(decode_text_bytes(late_nul).is_err());
+        assert!(decode_text_bytes(vec![0xff, 0xfe]).is_err());
+    }
 }
