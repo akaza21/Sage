@@ -1,7 +1,7 @@
 use sage_core::artifacts::{ArtifactKind, MAX_CONTENT_BYTES};
 use sage_core::widget_spec::{WidgetSpecError, parse_and_validate_widget};
 
-use super::mcp::ArtifactsPortError;
+use sage_acp_core::ArtifactToolError;
 
 /// Strict MCP boundary validation for artifact content (`AGENTS.md`):
 /// - Enforces bounded payload size and rejects NUL bytes.
@@ -11,14 +11,14 @@ use super::mcp::ArtifactsPortError;
 pub fn validate_artifact_payload(
     kind: ArtifactKind,
     content: &str,
-) -> Result<(), ArtifactsPortError> {
+) -> Result<(), ArtifactToolError> {
     if content.contains('\0') {
-        return Err(ArtifactsPortError::InvalidParams(
+        return Err(ArtifactToolError::InvalidParams(
             "artifact content must not contain NUL bytes".into(),
         ));
     }
     if content.len() > MAX_CONTENT_BYTES {
-        return Err(ArtifactsPortError::Capacity(format!(
+        return Err(ArtifactToolError::Capacity(format!(
             "artifact content exceeds {MAX_CONTENT_BYTES} bytes (512 KiB)"
         )));
     }
@@ -37,9 +37,9 @@ pub fn validate_artifact_payload(
         ArtifactKind::Widget => {
             parse_and_validate_widget(content).map_err(|err| match err {
                 WidgetSpecError::PayloadTooLarge { .. } => {
-                    ArtifactsPortError::Capacity(err.to_string())
+                    ArtifactToolError::Capacity(err.to_string())
                 }
-                other => ArtifactsPortError::InvalidParams(other.to_string()),
+                other => ArtifactToolError::InvalidParams(other.to_string()),
             })?;
         }
         ArtifactKind::Markdown | ArtifactKind::Mermaid | ArtifactKind::Csv | ArtifactKind::Code => {
@@ -48,46 +48,46 @@ pub fn validate_artifact_payload(
     Ok(())
 }
 
-fn reject_local_file_and_unc_refs(label: &str, content: &str) -> Result<(), ArtifactsPortError> {
+fn reject_local_file_and_unc_refs(label: &str, content: &str) -> Result<(), ArtifactToolError> {
     let normalized = normalize_for_uri_scan(content);
     if contains_file_scheme(&normalized) {
-        return Err(ArtifactsPortError::InvalidParams(format!(
+        return Err(ArtifactToolError::InvalidParams(format!(
             "{label} artifact payload rejected: local file:// URI is not permitted"
         )));
     }
     if contains_unc_path(content) || contains_unc_path(&normalized) {
-        return Err(ArtifactsPortError::InvalidParams(format!(
+        return Err(ArtifactToolError::InvalidParams(format!(
             "{label} artifact payload rejected: UNC path is not permitted"
         )));
     }
     if contains_local_drive_attr_ref(&normalized) {
-        return Err(ArtifactsPortError::InvalidParams(format!(
+        return Err(ArtifactToolError::InvalidParams(format!(
             "{label} artifact payload rejected: local drive path reference is not permitted"
         )));
     }
     Ok(())
 }
 
-fn reject_unsafe_svg_vectors(content: &str) -> Result<(), ArtifactsPortError> {
+fn reject_unsafe_svg_vectors(content: &str) -> Result<(), ArtifactToolError> {
     let lower = content.to_ascii_lowercase();
     let compact = normalize_for_uri_scan(content);
     if lower.contains("<script") || compact.contains("<script") {
-        return Err(ArtifactsPortError::InvalidParams(
+        return Err(ArtifactToolError::InvalidParams(
             "SVG artifact payload rejected: <script> elements are not permitted".into(),
         ));
     }
     if lower.contains("<foreignobject") || compact.contains("<foreignobject") {
-        return Err(ArtifactsPortError::InvalidParams(
+        return Err(ArtifactToolError::InvalidParams(
             "SVG artifact payload rejected: <foreignObject> elements are not permitted".into(),
         ));
     }
     if compact.contains("javascript:") {
-        return Err(ArtifactsPortError::InvalidParams(
+        return Err(ArtifactToolError::InvalidParams(
             "SVG artifact payload rejected: javascript: URIs are not permitted".into(),
         ));
     }
     if has_inline_event_handler(&lower) {
-        return Err(ArtifactsPortError::InvalidParams(
+        return Err(ArtifactToolError::InvalidParams(
             "SVG artifact payload rejected: inline event handlers are not permitted".into(),
         ));
     }

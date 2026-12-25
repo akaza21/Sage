@@ -712,10 +712,7 @@ fn mcp_widget_artifact_lifecycle_and_boundary_validation_contract() {
         "x".repeat(sage_core::widget_spec::MAX_WIDGET_JSON_BYTES + 64)
     );
     let err = sage_acp_service::validate_artifact_payload(ArtifactKind::Widget, &huge).unwrap_err();
-    assert!(matches!(
-        err,
-        sage_acp_service::ArtifactsPortError::Capacity(_)
-    ));
+    assert!(matches!(err, sage_acp_core::ArtifactToolError::Capacity(_)));
     let huge_mcp = direct_call(
         &server,
         "sage_create_artifact",

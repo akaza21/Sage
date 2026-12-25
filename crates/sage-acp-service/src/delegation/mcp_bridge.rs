@@ -1,17 +1,8 @@
-use serde_json::{Value, json};
+use serde_json::Value;
 
 use super::MAX_LINE_BYTES;
 use crate::delegation::{AGENTS_MCP_ADDR_ENV, AGENTS_MCP_BRIDGE_ARG, AGENTS_MCP_TOKEN_ENV};
 use crate::mcp_tcp::run_stdio_tcp_bridge_if_requested;
-
-pub(super) fn jsonrpc_error_frame(id: &Value, code: i32, message: &str) -> Vec<u8> {
-    serde_json::to_vec(&json!({
-        "jsonrpc": "2.0",
-        "id": id,
-        "error": { "code": code, "message": message }
-    }))
-    .unwrap_or_default()
-}
 
 pub(super) fn parse_request_id(trimmed: &str) -> Option<Value> {
     let val = serde_json::from_str::<Value>(trimmed).ok()?;
