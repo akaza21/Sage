@@ -268,8 +268,19 @@ fn the_newest_claude_desktop_bundle_is_found() {
         std::fs::create_dir_all(&folder).unwrap();
         std::fs::write(folder.join("claude.exe"), b"stub").unwrap();
     }
-    let found = discover_windows_claude_desktop_bundle(temp.path()).unwrap();
-    assert!(found.ends_with("2.10.0/aaaa1111/claude.exe"), "{found:?}");
+    let roaming = temp.path().join("Roaming");
+    let newest = || discover_windows_claude_desktop_bundle(temp.path(), &roaming).unwrap();
+    assert!(newest().ends_with("2.10.0/aaaa1111/claude.exe"));
+    let store_app = "Packages/Claude_pzs8sxrjxfjjc/LocalCache/Roaming/Claude";
+    for (data, version) in [
+        (roaming.join("Claude"), "2.11.0"),
+        (temp.path().join(store_app), "2.12.0"),
+    ] {
+        let folder = data.join("claude-code").join(version);
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::write(folder.join("claude.exe"), b"stub").unwrap();
+        assert_eq!(newest(), folder.join("claude.exe"));
+    }
 }
 
 #[test]
