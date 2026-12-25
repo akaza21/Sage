@@ -219,10 +219,7 @@ fn progress(run: &Map<String, Value>, status: RunStatus) -> Option<String> {
 
 fn run_identity(run_id: &str) -> Result<ExternalId, IngressError> {
     let digest = Sha256::digest(run_id.as_bytes());
-    let hex = digest[..16]
-        .iter()
-        .map(|byte| format!("{byte:02x}"))
-        .collect::<String>();
+    let hex = sage_acp_core::hex(&digest[..16]);
     ExternalId::new("hookRunId", format!("hook-{hex}")).map_err(content)
 }
 

@@ -1,21 +1,13 @@
-use std::{
-    path::PathBuf,
-    sync::{Arc, Mutex, MutexGuard},
-};
+use std::{path::PathBuf, sync::Arc};
 
 use super::{AdmittedCodexBinding, CodexAdmissionUnavailable};
 use crate::CodexModelCatalog;
+use sage_acp_core::Admission;
 use sage_domain::harness::ModelOption;
 
 #[derive(Debug)]
-pub(crate) enum CodexRegistrationState {
-    Admitted(Arc<AdmittedCodexBinding>),
-    Unavailable(CodexAdmissionUnavailable),
-}
-
-#[derive(Debug)]
 pub(crate) struct CodexRegistrationAuthority {
-    pub(super) state: Mutex<CodexRegistrationState>,
+    pub(super) state: Admission<AdmittedCodexBinding, CodexAdmissionUnavailable>,
     pub(super) models: CodexModelCatalog,
 }
 
@@ -25,78 +17,53 @@ pub struct CodexBindingRegistration {
 }
 
 impl CodexBindingRegistration {
+    pub(super) fn starting(
+        state: Result<Arc<AdmittedCodexBinding>, CodexAdmissionUnavailable>,
+    ) -> Self {
+        Self {
+            authority: Arc::new(CodexRegistrationAuthority {
+                state: Admission::new(state, CodexAdmissionUnavailable::Drift),
+                models: Default::default(),
+            }),
+        }
+    }
+
     pub fn authenticate_observed(
         &self,
         executable: PathBuf,
         version: String,
         codex_home: Option<String>,
     ) -> Result<Arc<AdmittedCodexBinding>, CodexAdmissionUnavailable> {
-        if self.is_fixture_only() {
-            return Err(CodexAdmissionUnavailable::IndependentAdmission);
-        }
-        let candidate = Arc::new(AdmittedCodexBinding::admit_observed(
-            executable, version, codex_home,
-        )?);
-        let mut state = self.lock_state();
-        match &*state {
-            CodexRegistrationState::Unavailable(
-                CodexAdmissionUnavailable::IndependentAdmission | CodexAdmissionUnavailable::Drift,
-            ) => {
-                *state = CodexRegistrationState::Admitted(Arc::clone(&candidate));
-                Ok(candidate)
-            }
-            CodexRegistrationState::Admitted(binding)
-                if binding.is_observed() && !binding.is_same_installation(&candidate) =>
-            {
-                *state = CodexRegistrationState::Admitted(Arc::clone(&candidate));
-                Ok(candidate)
-            }
-            CodexRegistrationState::Unavailable(reason) => Err(*reason),
-            CodexRegistrationState::Admitted(binding) => Ok(Arc::clone(binding)),
-        }
+        let candidate = AdmittedCodexBinding::admit_observed(executable, version, codex_home)?;
+        self.authority.state.update(|state| {
+            let replaced = match state {
+                Err(reason) => matches!(
+                    reason,
+                    CodexAdmissionUnavailable::IndependentAdmission
+                        | CodexAdmissionUnavailable::Drift
+                ),
+                Ok(binding) => binding.is_observed() && !binding.is_same_installation(&candidate),
+            };
+            replaced.then(|| Ok(Arc::new(candidate)))
+        })
     }
 
     pub fn is_available(&self) -> bool {
-        matches!(*self.lock_state(), CodexRegistrationState::Admitted(_))
-    }
-
-    fn is_fixture_only(&self) -> bool {
-        false
+        self.authority.state.is_available()
     }
 
     pub fn admitted(&self) -> Option<Arc<AdmittedCodexBinding>> {
-        match &*self.lock_state() {
-            CodexRegistrationState::Admitted(binding) => Some(Arc::clone(binding)),
-            CodexRegistrationState::Unavailable(_) => None,
-        }
+        self.authority.state.current().ok()
     }
 
     pub fn unavailable(&self) -> Option<CodexAdmissionUnavailable> {
-        match *self.lock_state() {
-            CodexRegistrationState::Admitted(_) => None,
-            CodexRegistrationState::Unavailable(reason) => Some(reason),
-        }
+        self.authority.state.unavailable()
     }
 
     pub fn refresh(&self) -> Result<Arc<AdmittedCodexBinding>, CodexAdmissionUnavailable> {
-        let candidate = match &*self.lock_state() {
-            CodexRegistrationState::Admitted(binding) => Arc::clone(binding),
-            CodexRegistrationState::Unavailable(reason) => return Err(*reason),
-        };
-        let validation = candidate.revalidate();
-        let mut state = self.lock_state();
-        match &*state {
-            CodexRegistrationState::Admitted(current) if Arc::ptr_eq(current, &candidate) => {
-                if validation.is_err() {
-                    *state = CodexRegistrationState::Unavailable(CodexAdmissionUnavailable::Drift);
-                    Err(CodexAdmissionUnavailable::Drift)
-                } else {
-                    Ok(candidate)
-                }
-            }
-            CodexRegistrationState::Admitted(_) => Err(CodexAdmissionUnavailable::Drift),
-            CodexRegistrationState::Unavailable(reason) => Err(*reason),
-        }
+        self.authority
+            .state
+            .recheck(|binding| binding.revalidate().is_ok())
     }
 
     pub fn model_catalog(&self) -> &CodexModelCatalog {
@@ -130,25 +97,14 @@ impl CodexBindingRegistration {
     }
 
     pub fn invalidate_drift(&self) {
-        *self.lock_state() = CodexRegistrationState::Unavailable(CodexAdmissionUnavailable::Drift);
+        self.authority
+            .state
+            .set(Err(CodexAdmissionUnavailable::Drift));
     }
 
     pub(crate) fn clear_absent(&self) {
-        if self.is_fixture_only() {
-            return;
-        }
-        *self.lock_state() =
-            CodexRegistrationState::Unavailable(CodexAdmissionUnavailable::IndependentAdmission);
-    }
-
-    pub(super) fn lock_state(&self) -> MutexGuard<'_, CodexRegistrationState> {
-        match self.authority.state.lock() {
-            Ok(state) => state,
-            Err(poisoned) => {
-                let mut state = poisoned.into_inner();
-                *state = CodexRegistrationState::Unavailable(CodexAdmissionUnavailable::Drift);
-                state
-            }
-        }
+        self.authority
+            .state
+            .set(Err(CodexAdmissionUnavailable::IndependentAdmission));
     }
 }

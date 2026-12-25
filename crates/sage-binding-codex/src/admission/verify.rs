@@ -76,7 +76,3 @@ pub(super) fn observed_binding_digest(
     }
     digest.finalize().into()
 }
-
-pub(super) fn sha256_hex(digest: [u8; 32]) -> String {
-    digest.iter().map(|byte| format!("{byte:02x}")).collect()
-}
