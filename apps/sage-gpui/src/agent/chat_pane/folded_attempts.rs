@@ -43,9 +43,10 @@ fn is_foldable_failed_attempt(vm: &TurnViewModel, proj: &TurnProjection) -> bool
 fn shows_nothing(vm: &TurnViewModel, turn: &TurnProjection, prefs: TranscriptDisplayPrefs) -> bool {
     let items = turn.items.as_slice();
     let is_seen = |item: &ItemProjection| {
-        vm.working_item_ids.contains(&item.id)
-            && is_working_item_visible(item, prefs)
-            && !is_grouped_subagent_item(item)
+        matches!(item.content, ItemContent::Image { .. })
+            || vm.working_item_ids.contains(&item.id)
+                && is_working_item_visible(item, prefs)
+                && !is_grouped_subagent_item(item)
     };
     vm.terminal
         && vm.prompt_item_ids.is_empty()

@@ -7,7 +7,7 @@ use gpui::{
     TestAppContext, VisualTestContext, point, px, size,
 };
 use sage_acp_protocol::access_mode::SessionAccessMode;
-use sage_acp_protocol::intent::ImageMediaType;
+use sage_acp_protocol::intent::{ImageMediaType, ImageSource};
 use sage_acp_protocol::permissions::PermissionDecision;
 use sage_acp_protocol::{
     contract::{BoundedVec, SafeText, SageItemId, SageTurnId},
@@ -1326,14 +1326,28 @@ fn a_finished_turn_without_anything_to_show_has_no_row(cx: &mut TestAppContext) 
     let (chat, _) = finished_chat(&mut now, "Fixed");
     let empty = Uuid::new_v4().to_string();
     let row: &'static str = format!("turn-row-{empty}").leak();
-    let states = [(TurnState::Running, true), (TurnState::Completed, false)];
-    for (at, (state, is_shown)) in states.into_iter().enumerate() {
+    let picture = ItemContent::Image {
+        media_type: ImageMediaType::Png,
+        data_url: SafeText::new("image", "data:image/png;base64,iVBORw0KGgo=").unwrap(),
+        source: ImageSource::Agent,
+    };
+    let states = [
+        (TurnState::Running, None, true),
+        (TurnState::Completed, None, false),
+        (TurnState::Completed, Some(picture), true),
+    ];
+    for (at, (state, content, is_shown)) in states.into_iter().enumerate() {
         change_turns(&now.state, &chat, now.cx, |turns| {
-            turns.drain(..at);
+            turns.drain(..at.min(1));
             let mut reported = turns[0].clone();
+            let mut item = reported.items.as_slice()[0].clone();
             reported.id = SageTurnId::parse(empty.clone()).unwrap();
             reported.state = state;
-            reported.items = BoundedVec::new("items", Vec::new()).unwrap();
+            let items = content.map(|content| {
+                item.content = content;
+                item
+            });
+            reported.items = BoundedVec::new("items", items.into_iter().collect()).unwrap();
             turns.insert(0, reported);
         });
         assert_eq!(now.shows(row), is_shown, "{state:?}");
