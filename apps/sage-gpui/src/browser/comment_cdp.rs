@@ -59,6 +59,34 @@ impl CommentDrag {
     }
 }
 
+impl CommentPickResult {
+    fn capture(
+        session: &mut ChromiumSession,
+        picked: PickedElement,
+        readable_label: String,
+        page: &PageElement,
+        svg: &SvgRenderer,
+    ) -> Self {
+        let (rect, scroll) = (page.rect, page.viewport);
+        let screenshot_png = session
+            .capture_masked_png(rect, svg)
+            .inspect_err(|reason| tracing::warn!(%reason, "annotation screenshot capture withheld"))
+            .ok();
+        Self {
+            picked,
+            readable_label,
+            screenshot_withheld: screenshot_png.is_none(),
+            screenshot_png,
+            doc_rect: (
+                rect.x + scroll.x,
+                rect.y + scroll.y,
+                rect.width,
+                rect.height,
+            ),
+        }
+    }
+}
+
 impl ChromiumSession {
     pub(super) fn hover_comment_node(
         &mut self,
@@ -137,7 +165,13 @@ impl ChromiumSession {
             .map_err(|e| CdpError::Command(e.to_string()))?;
         let readable_label = readable_element_label(&page, role, &name, false);
         self.audio.last_scroll = (page.viewport.x, page.viewport.y);
-        Ok(self.capture_pick(picked, readable_label, &page, svg))
+        Ok(CommentPickResult::capture(
+            self,
+            picked,
+            readable_label,
+            &page,
+            svg,
+        ))
     }
 
     fn refuse_in_sandbox(&self) -> Result<(), CdpError> {
@@ -198,33 +232,13 @@ impl ChromiumSession {
         let picked = pick_element(&page, "region", "selected area", tab_id, &self.last_url)
             .map_err(|e| CdpError::Command(e.to_string()))?;
         let readable_label = readable_element_label(&page, "region", "selected area", true);
-        Ok(self.capture_pick(picked, readable_label, &page, svg))
-    }
-
-    fn capture_pick(
-        &mut self,
-        picked: PickedElement,
-        readable_label: String,
-        page: &PageElement,
-        svg: &SvgRenderer,
-    ) -> CommentPickResult {
-        let (rect, scroll) = (page.rect, page.viewport);
-        let screenshot_png = self
-            .capture_masked_png(rect, svg)
-            .inspect_err(|reason| tracing::warn!(%reason, "annotation screenshot capture withheld"))
-            .ok();
-        CommentPickResult {
+        Ok(CommentPickResult::capture(
+            self,
             picked,
             readable_label,
-            screenshot_withheld: screenshot_png.is_none(),
-            screenshot_png,
-            doc_rect: (
-                rect.x + scroll.x,
-                rect.y + scroll.y,
-                rect.width,
-                rect.height,
-            ),
-        }
+            &page,
+            svg,
+        ))
     }
 
     pub(super) fn eval_isolated_or_main(&mut self, expression: &str) -> Result<Value, CdpError> {
