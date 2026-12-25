@@ -26,15 +26,14 @@ pub(super) fn render_artifact_list(
     chat_id: &str,
     p: &SagePalette,
     cx: &Context<AgentRightPane>,
-) -> Option<AnyElement> {
+) -> Option<impl IntoElement + use<>> {
     if artifacts.len() < 2 {
         return None;
     }
-    let selected_at = artifacts.iter().position(|a| a.id == selected_id)?;
     let listed = artifacts
         .iter()
         .enumerate()
-        .filter(|(at, _)| *at < MAX_LISTED || *at == selected_at)
+        .filter(|(at, a)| *at < MAX_LISTED || a.id == selected_id)
         .map(|(_, artifact)| {
             artifact_row(pane, artifact, artifact.id == selected_id, chat_id, p, cx)
         });
@@ -64,8 +63,7 @@ pub(super) fn render_artifact_list(
             .flex_shrink_0()
             .border_b_1()
             .border_color(p.hairline)
-            .child(list)
-            .into_any_element(),
+            .child(list),
     )
 }
 
@@ -98,6 +96,25 @@ fn row(
         })
 }
 
+pub(super) fn opens_artifact(
+    row: Stateful<Div>,
+    pane: &AgentRightPane,
+    artifact: &ChatArtifact,
+    cx: &Context<AgentRightPane>,
+) -> Stateful<Div> {
+    if let ArtifactOrigin::WorkspaceFile { resource, .. } = &artifact.origin {
+        let (file, state) = (resource.clone(), pane.state.clone());
+        return row.on_click(move |_, _, cx| {
+            state.update(cx, |s, cx| s.open_file_in_editor(file.clone(), cx));
+        });
+    }
+    let id = artifact.id.clone();
+    row.on_click(cx.listener(move |t, _, _, cx| {
+        t.artifact_explorer.open = false;
+        t.select_artifact(id.clone(), cx);
+    }))
+}
+
 fn artifact_row(
     pane: &AgentRightPane,
     artifact: &ChatArtifact,
@@ -108,32 +125,22 @@ fn artifact_row(
 ) -> AnyElement {
     let draft = pane.artifact_editor.draft_for(chat_id, &artifact.id);
     let dirty = draft.is_some_and(|d| d.is_dirty());
-    let notes = draft.map_or(0, |d| d.comments.len())
-        + pane.artifact_annotations.open_count_for(&artifact.id);
+    let notes = pane.open_comments_on(chat_id, &artifact.id);
     let row = row(
         format!("rp-art-pick-{}", artifact.id),
         artifact.title.clone(),
         selected,
         p,
     );
-    let row = match &artifact.origin {
+    let row = opens_artifact(row, pane, artifact, cx).child(match &artifact.origin {
         ArtifactOrigin::WorkspaceFile { resource, .. } => {
-            let (file, state) = (resource.clone(), pane.state.clone());
-            row.on_click(move |_, _, cx| {
-                state.update(cx, |s, cx| s.open_file_in_editor(file.clone(), cx));
-            })
-            .child(render_file_icon(&resource.relative_path, 14.0, p))
+            render_file_icon(&resource.relative_path, 14.0, p)
         }
-        _ => {
-            let id = artifact.id.clone();
-            row.on_click(cx.listener(move |t, _, _, cx| t.select_artifact(id.clone(), cx)))
-                .child(
-                    Icon::new(artifact_kind_icon(artifact.kind, &artifact.lang))
-                        .size(px(14.0))
-                        .flex_shrink_0(),
-                )
-        }
-    };
+        _ => Icon::new(artifact_kind_icon(artifact.kind, &artifact.lang))
+            .size(px(14.0))
+            .flex_shrink_0()
+            .into_any_element(),
+    });
     let kind = if artifact.version_count >= 2 {
         format!("{} · v{}", artifact.kind, artifact.version.max(1))
     } else {

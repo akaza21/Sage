@@ -329,8 +329,7 @@ fn a_site_tab_shows_only_in_the_chat_it_was_opened_in(cx: &mut TestAppContext) {
     let rt = BackendRuntime::open_in(root.join("profile")).unwrap();
     let other = rt.create_project(&other_repo).unwrap().project.unwrap().id;
     let project = rt.create_project(&repo).unwrap().project.unwrap().id;
-    let [a, b, c] = [(); 3].map(|()| rt.create_chat(&project).unwrap());
-    rt.persist_active_chat_id(&project, &a);
+    let [b, c, a] = [(); 3].map(|()| rt.create_chat(&project).unwrap());
     let url = "https://en.wikipedia.org/wiki/Edo";
     let app = rt.add_pinned_app("Edo", url, None).unwrap().1.remove(0);
     let from_older_version = sage_workbench_store::PersistedBrowserTab {

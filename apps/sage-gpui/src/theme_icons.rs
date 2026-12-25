@@ -72,7 +72,6 @@ gpui_kit_assets::icon_assets!(
         Lightbulb,
         List,
         ListChecks,
-        ListFilter,
         ListTree,
         ListX,
         Lock,
@@ -103,6 +102,8 @@ gpui_kit_assets::icon_assets!(
         Trash,
         Undo2,
         UnfoldVertical,
+        Volume2,
+        VolumeX,
         WholeWord,
         Wrench,
         X
