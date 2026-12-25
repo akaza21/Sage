@@ -3,7 +3,7 @@ use std::ffi::OsString;
 use super::CodexRuntime;
 use sage_acp_core::{
     AdapterRuntimeError, ArtifactExpectation, BoundedEnvironment, BoundedOsArgs, LaunchSpec,
-    contained_launch_spec, digest_identity,
+    contained_launch_spec, digest_identity, set_variable,
 };
 
 impl CodexRuntime {
@@ -11,18 +11,14 @@ impl CodexRuntime {
         self.launch_authority.revalidate()?;
         let binding = self.launch_authority.binding()?;
         let entrypoint = binding.entrypoint();
-        let mut environment: Vec<_> = binding
-            .launch_environment()
-            .iter()
-            .map(|(key, value)| (OsString::from(key), OsString::from(value)))
-            .collect();
-        environment.extend(
-            self.mcp
-                .codex_environment()
-                .map_err(|_| AdapterRuntimeError::LaunchUnavailable)?
-                .into_iter()
-                .map(|(key, value)| (OsString::from(key), OsString::from(value))),
-        );
+        let mut environment = binding.launch_environment();
+        for (key, value) in self
+            .mcp
+            .codex_environment()
+            .map_err(|_| AdapterRuntimeError::LaunchUnavailable)?
+        {
+            set_variable(&mut environment, &key, value);
+        }
         let binding_id = digest_identity(binding.binding_digest());
         let runtime_epoch = self.inner.runtime_epoch().get();
         #[cfg(windows)]

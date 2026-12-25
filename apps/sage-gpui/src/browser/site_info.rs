@@ -3,11 +3,11 @@
 
 use gpui::{
     AnyElement, Context, InteractiveElement, IntoElement, ParentElement,
-    StatefulInteractiveElement, Styled, div, prelude::FluentBuilder as _, px,
+    StatefulInteractiveElement, Styled, Window, div, prelude::FluentBuilder as _, px,
 };
 use gpui_component::{IconName, StyledExt as _, h_flex, v_flex};
 
-use crate::popover::{bounds_tracker, popover_surface};
+use crate::popover::popover_surface;
 use crate::state::SettingsSection;
 use crate::theme::SagePalette;
 
@@ -143,6 +143,7 @@ pub(super) fn render_site_info_popover(
 pub(super) fn render_pane_popovers(
     pane: &BrowserPane,
     p: SagePalette,
+    window: &mut Window,
     cx: &mut Context<BrowserPane>,
 ) -> Vec<AnyElement> {
     let mut out = Vec::new();
@@ -168,9 +169,8 @@ pub(super) fn render_pane_popovers(
         out.push(super::context_menu::render_nav_history_popover(menu, p, cx));
     }
     if let Some(menu) = &pane.page_context_menu {
-        out.push(bounds_tracker(menu.container_bounds.clone()));
         out.push(super::context_menu::render_page_context_menu(
-            pane, menu, p, cx,
+            pane, menu, p, window, cx,
         ));
     }
     out
@@ -196,7 +196,7 @@ impl BrowserPane {
                 self.nav_history_menu.take().is_some(),
             ),
             (
-                "browser-page-context",
+                super::context_menu::PAGE_MENU_ID,
                 self.page_context_menu.take().is_some(),
             ),
         ];

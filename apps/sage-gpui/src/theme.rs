@@ -191,6 +191,10 @@ fn alpha_rgb(hex: u32, alpha: f32) -> Hsla {
 }
 
 impl SagePalette {
+    pub fn well(&self) -> Hsla {
+        if self.is_dark { self.card } else { self.window }
+    }
+
     /// Default dark theme: crisp neutral Linear Charcoal.
     pub fn dark() -> Self {
         Self::linear_charcoal()

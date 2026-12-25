@@ -1,5 +1,4 @@
 use std::{
-    ffi::OsString,
     io::{self, Write},
     process::{Child, ChildStdin, Command, Stdio},
     sync::{
@@ -84,11 +83,7 @@ fn spawn_probe_transport<'a>(
         return None;
     }
     binding.revalidate().ok()?;
-    let environment: Vec<(OsString, OsString)> = binding
-        .launch_environment()
-        .iter()
-        .map(|(key, value)| (OsString::from(key), OsString::from(value)))
-        .collect();
+    let environment = binding.launch_environment();
     let mut command = Command::new(&binding.entrypoint().path);
     command
         .arg("app-server")

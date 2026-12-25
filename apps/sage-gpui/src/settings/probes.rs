@@ -27,10 +27,7 @@ impl SettingsView {
 
     pub(super) fn refresh_harness_models(&mut self, cx: &mut Context<Self>) {
         let target_id = self.effective_default_harness_id(cx);
-        let (runtime, sig) = {
-            let s = self.state.read(cx);
-            (s.runtime.clone(), harness_signature(&s.harnesses))
-        };
+        let sig = harness_signature(&self.state.read(cx).harnesses);
         self.models_seq = self.models_seq.wrapping_add(1);
         let seq = self.models_seq;
         self.harness_signature = sig;
@@ -46,33 +43,26 @@ impl SettingsView {
 
         self.harness_models_for = Some(harness_id.clone());
         self.harness_models_loading = true;
-        cx.notify();
-
-        let hid_for_cache = harness_id.clone();
-        self.models_task = Some(cx.spawn(async move |this, cx| {
-            let models = cx
-                .background_executor()
-                .spawn(async move { runtime.models_for_harness(&harness_id) })
-                .await;
-            let _ = this.update(cx, |this, cx| {
+        let asked = harness_id.clone();
+        self.models_task = self.in_background(
+            cx,
+            move |runtime| runtime.models_for_harness(&asked),
+            move |this, models, cx| {
                 if this.models_seq != seq {
                     return;
                 }
                 if !models.is_empty() {
                     let cached = models.clone();
-                    let hid = hid_for_cache.clone();
                     this.state.update(cx, |s, cx| {
-                        s.cache_harness_models(hid, cached);
+                        s.cache_harness_models(harness_id, cached);
                         cx.notify();
                     });
                 }
                 this.harness_models = models;
                 this.harness_models_loaded = true;
                 this.harness_models_loading = false;
-                this.models_task = None;
-                cx.notify();
-            });
-        }));
+            },
+        );
     }
 
     pub(super) fn sync_resources_auto_poll(&mut self, cx: &mut Context<Self>) {
@@ -121,50 +111,32 @@ impl SettingsView {
             return;
         }
         self.resources_loading = true;
-        let runtime = self.state.read(cx).runtime.clone();
-        cx.notify();
-
-        self.resource_task = Some(cx.spawn(async move |this, cx| {
-            let (snap, terminals) = cx
-                .background_executor()
-                .spawn(async move {
-                    let snap = runtime.sample_resources();
-                    let terminals = runtime.terminals().active_session_count().unwrap_or(0);
-                    (snap, terminals)
-                })
-                .await;
-            let _ = this.update(cx, |this, cx| {
-                this.resource_snapshot = Some(snap);
+        self.resource_task = self.in_background(
+            cx,
+            |runtime| {
+                let terminals = runtime.terminals().active_session_count().unwrap_or(0);
+                (runtime.sample_resources(), terminals)
+            },
+            |this, (snapshot, terminals), _| {
+                this.resource_snapshot = Some(snapshot);
                 this.active_terminals = terminals;
                 this.resources_loading = false;
-                this.resource_task = None;
-                cx.notify();
-            });
-        }));
+            },
+        );
     }
 
     pub(super) fn refresh_pinned_apps(&mut self, cx: &mut Context<Self>) {
-        let (runtime, project_id) = {
-            let s = self.state.read(cx);
-            (
-                s.runtime.clone(),
-                s.active_project.as_ref().map(|p| p.id.clone()),
-            )
-        };
+        let project_id = self.active_project_id(cx);
         self.pinned_project_id = project_id.clone();
         self.confirm_delete_pinned = None;
         self.pinned_apps_loading = true;
         self.browser_data
             .pinned_delay
             .start(cx, |view| &mut view.browser_data.pinned_delay);
-        cx.notify();
-
-        self.pinned_apps_task = Some(cx.spawn(async move |this, cx| {
-            let outcome = cx
-                .background_executor()
-                .spawn(async move { runtime.pinned_apps(project_id.as_deref()) })
-                .await;
-            let _ = this.update(cx, |this, cx| {
+        self.pinned_apps_task = self.in_background(
+            cx,
+            move |runtime| runtime.pinned_apps(project_id.as_deref()),
+            |this, outcome, cx| {
                 match outcome {
                     Ok((_, apps)) => this.pinned_apps = apps,
                     Err(err) => {
@@ -176,46 +148,8 @@ impl SettingsView {
                 this.pinned_apps_loaded = true;
                 this.pinned_apps_loading = false;
                 this.browser_data.pinned_delay.reset();
-                this.pinned_apps_task = None;
-                cx.notify();
-            });
-        }));
-    }
-
-    pub(super) fn delete_pinned_app(&mut self, app_id: String, cx: &mut Context<Self>) {
-        let (runtime, project_id) = {
-            let s = self.state.read(cx);
-            (
-                s.runtime.clone(),
-                s.active_project.as_ref().map(|p| p.id.clone()),
-            )
-        };
-        self.confirm_delete_pinned = None;
-        self.pinned_apps_loading = true;
-        cx.notify();
-
-        self.pinned_apps_task = Some(cx.spawn(async move |this, cx| {
-            let result = cx
-                .background_executor()
-                .spawn(async move { runtime.delete_pinned_app(&app_id, project_id.as_deref()) })
-                .await;
-            let _ = this.update(cx, |this, cx| {
-                this.pinned_apps_loaded = true;
-                this.pinned_apps_loading = false;
-                this.pinned_apps_task = None;
-                match result {
-                    Ok(apps) => {
-                        this.pinned_apps = apps;
-                        toast(&this.state, "Removed pinned web app.", false, cx);
-                    }
-                    Err(err) => {
-                        let msg = format!("Failed to delete pinned app: {err}");
-                        toast(&this.state, msg, true, cx);
-                    }
-                }
-                cx.notify();
-            });
-        }));
+            },
+        );
     }
 
     pub(super) fn refresh_voice_status(&mut self, cx: &mut Context<Self>) {
@@ -223,28 +157,20 @@ impl SettingsView {
             return;
         }
         self.voice_loading = true;
-        let runtime = self.state.read(cx).runtime.clone();
-        cx.notify();
-
-        self.voice_task = Some(cx.spawn(async move |this, cx| {
-            let (prefs, probe, devices) = cx
-                .background_executor()
-                .spawn(async move {
-                    let prefs = runtime.settings().voice_preferences().unwrap_or_default();
-                    let probe = VoiceRuntimeStatus::probe(runtime.profile_dir());
-                    let devices = runtime.voice_input_devices();
-                    (prefs, probe, devices)
-                })
-                .await;
-            let _ = this.update(cx, |this, cx| {
+        self.voice_task = self.in_background(
+            cx,
+            |runtime| {
+                let prefs = runtime.settings().voice_preferences().unwrap_or_default();
+                let probe = VoiceRuntimeStatus::probe(runtime.profile_dir());
+                (prefs, probe, runtime.voice_input_devices())
+            },
+            |this, (prefs, probe, devices), _| {
                 this.voice_prefs = prefs;
                 this.voice_probe = Some(probe);
                 this.voice_devices = devices;
                 this.voice_loading = false;
-                this.voice_task = None;
-                cx.notify();
-            });
-        }));
+            },
+        );
     }
 
     pub(super) fn refresh_passwords_section(&mut self, cx: &mut Context<Self>) {
@@ -362,43 +288,25 @@ impl SettingsView {
         refresh: bool,
         cx: &mut Context<Self>,
     ) {
-        if self.passwords_op_busy {
+        if std::mem::replace(&mut self.passwords_op_busy, true) {
             return;
         }
-        let runtime = self.state.read(cx).runtime.clone();
         self.confirm_delete_credential = None;
         self.confirm_delete_all_passwords = false;
-        self.passwords_op_busy = true;
-        cx.notify();
-        self.passwords_op_task = Some(cx.spawn(async move |this, cx| {
-            let res = cx
-                .background_executor()
-                .spawn(async move { work(runtime) })
-                .await;
-            let _ = this.update(cx, |this, cx| {
-                this.passwords_op_busy = false;
-                this.passwords_op_task = None;
-                match res {
-                    Ok(()) => {
-                        if clear_csv {
-                            this.passwords_can_delete_csv = false;
-                        }
-                        toast(&this.state, ok_msg, false, cx);
-                        if refresh {
-                            this.refresh_passwords_overview(cx);
-                        } else {
-                            cx.notify();
-                        }
-                    }
-                    Err(err) => {
-                        if clear_csv {
-                            this.passwords_can_delete_csv = false;
-                        }
-                        toast(&this.state, err, true, cx);
-                        cx.notify();
+        self.passwords_op_task = self.in_background(cx, work, move |this, res, cx| {
+            this.passwords_op_busy = false;
+            if clear_csv {
+                this.passwords_can_delete_csv = false;
+            }
+            match res {
+                Ok(()) => {
+                    toast(&this.state, ok_msg, false, cx);
+                    if refresh {
+                        this.refresh_passwords_overview(cx);
                     }
                 }
-            });
-        }));
+                Err(err) => toast(&this.state, err, true, cx),
+            }
+        });
     }
 }

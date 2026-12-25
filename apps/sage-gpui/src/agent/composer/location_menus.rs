@@ -12,6 +12,7 @@ use super::ComposerView;
 use crate::popover::popover_surface;
 use crate::state::{SettingsSection, WorkbenchState};
 use crate::theme::SagePalette;
+use crate::ui::MenuRow;
 
 fn os_platform_label() -> &'static str {
     if cfg!(target_os = "windows") {
@@ -206,34 +207,16 @@ pub(super) fn render_device_popover(
 
     pop.child(crate::ui::menu_separator(palette))
         .child(
-            crate::popover::popover_menu_row_shell(
-                SharedString::from(format!("dev-rename-{slot_tag}")),
-                palette,
-            )
-            .on_click(move |_, _, cx| {
-                rename_c.update(cx, |c, cx| c.close_popover_silent(cx));
-                rename_st.update(cx, |s, cx| {
-                    s.open_settings_section(SettingsSection::Appearance, cx);
-                });
-            })
-            .child(
-                Icon::new(AssetIcon::Pencil)
-                    .size(px(13.0))
-                    .text_color(palette.text_muted),
-            )
-            .child(
-                div()
-                    .flex_1()
-                    .text_size(px(12.0))
-                    .text_color(palette.text_body)
-                    .child("Rename this device"),
-            )
-            .child(
-                div()
-                    .text_size(px(11.0))
-                    .text_color(palette.text_dim)
-                    .child(local_name),
-            ),
+            MenuRow::new(format!("dev-rename-{slot_tag}"), "Rename this device")
+                .icon(AssetIcon::Pencil)
+                .shortcut(local_name)
+                .build(palette)
+                .on_click(move |_, _, cx| {
+                    rename_c.update(cx, |c, cx| c.close_popover_silent(cx));
+                    rename_st.update(cx, |s, cx| {
+                        s.open_settings_section(SettingsSection::Appearance, cx);
+                    });
+                }),
         )
         .child(
             h_flex()

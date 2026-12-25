@@ -10,7 +10,9 @@ pub struct CustomAcpAgent {
     pub name: String,
     pub executable: String,
     pub args: Vec<String>,
-    pub env: Vec<String>,
+    /// Variable names an agent was saved with before every agent got the whole environment. They
+    /// only stay part of its binding, so its saved chats continue.
+    pub saved_env_names: Vec<String>,
 }
 
 pub fn custom_acp_number(id: &str) -> Option<u32> {

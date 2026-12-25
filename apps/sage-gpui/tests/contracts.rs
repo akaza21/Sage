@@ -2454,7 +2454,6 @@ fn harness_override_verification_and_custom_acp_contract() {
             name: "Rejected Cmd Shim".into(),
             executable: shim.display().to_string(),
             args: vec!["--acp".into()],
-            env: vec![],
         })
         .is_err(),
         "custom ACP must reject .cmd shims on Windows to match admission"
@@ -2466,7 +2465,6 @@ fn harness_override_verification_and_custom_acp_contract() {
             name: "Local Test Agent".into(),
             executable: real_exe.display().to_string(),
             args: vec!["--acp".into()],
-            env: vec!["MY_API_KEY".into()],
         })
         .expect("save custom acp agent");
     assert_eq!(agents.len(), 1);

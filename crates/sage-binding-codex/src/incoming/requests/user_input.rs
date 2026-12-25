@@ -1,19 +1,22 @@
 use serde_json::{Map, Value, json};
 
+use sage_acp_core::question_payload;
 use sage_acp_protocol::{
     contract::{BoundedVec, RequiredText, SafeText},
-    intent::{
-        NormalizedPayload, PermissionOptionKind, ToolCategory,
-        user_input::{UserInputOption, UserInputQuestion, UserInputRequest},
-    },
+    intent::user_input::{UserInputOption, UserInputQuestion, UserInputRequest},
 };
-use sage_core::limits::LIMITS;
 
 use super::super::{
     IncomingEvent, IngressDisposition, IngressError, record_unprojected,
     support::{identity, sanitize, text},
 };
-use super::{CodexAdapter, PendingServerRequest, USER_INPUT_METHOD, project_server_request, reply};
+use super::{
+    ASYNC_USER_INPUT_TOOL, CodexAdapter, PendingServerRequest, USER_INPUT_METHOD,
+    project_server_request, reply,
+};
+
+const ASYNC_OPTIONS_MAX: usize = 32;
+const SUMMARY: &str = "Answer the agent's questions";
 
 pub(super) fn request(
     adapter: &mut CodexAdapter,
@@ -28,27 +31,8 @@ pub(super) fn request(
     let Some(turn) = adapter.turn_that_asks(thread, turn).map_err(identity)? else {
         return Ok(IncomingEvent::HostToolReply { bytes }.into());
     };
-    let payload = parse(params).map(|request| NormalizedPayload::PermissionRequest {
-        category: ToolCategory::Other,
-        summary: SafeText::new("permissionSummary", "Answer the agent's questions")
-            .expect("fixed summary"),
-        always_allow_scopes: Default::default(),
-        accepts_deny_reason: false,
-        offered_option_kinds: Some(
-            BoundedVec::new(
-                "permissionOptionKinds",
-                vec![PermissionOptionKind::RejectOnce],
-            )
-            .expect("fixed permission choices"),
-        ),
-        reason: None,
-        user_input: Some(Box::new(request)),
-        is_plan_approval: false,
-    });
-    let Some(payload) = payload.filter(|payload| {
-        serde_json::to_vec(payload)
-            .is_ok_and(|json| json.len() <= LIMITS.wire.permission_payload_bytes as usize)
-    }) else {
+    let payload = parse(params).and_then(|request| question_payload(SUMMARY, None, request));
+    let Some(payload) = payload else {
         record_unprojected(USER_INPUT_METHOD);
         return Ok(IncomingEvent::HostToolReply { bytes }.into());
     };
@@ -65,6 +49,59 @@ pub(super) fn request(
             requested_permissions: None,
         },
     )
+}
+
+pub(in crate::incoming) fn asked_in_message(
+    adapter: &mut CodexAdapter,
+    turn: &str,
+    item: &str,
+    questions: &Value,
+) -> Result<Vec<IncomingEvent>, IngressError> {
+    let asked = json!({"id": item, "questions": questions});
+    let Some((object, request)) = asked.as_object().zip(async_questions(questions)) else {
+        return Ok(Vec::new());
+    };
+    let Some(payload) = question_payload(SUMMARY, None, request.clone()) else {
+        return Ok(Vec::new());
+    };
+    let asked = project_server_request(
+        adapter,
+        PendingServerRequest {
+            object,
+            method: ASYNC_USER_INPUT_TOOL,
+            turn,
+            item,
+            bytes: Vec::new(),
+            payload,
+            form: Some(Box::new(request)),
+            requested_permissions: None,
+        },
+    )?;
+    Ok(match asked {
+        IngressDisposition::Events(events) => events,
+        _ => Vec::new(),
+    })
+}
+
+fn async_questions(questions: &Value) -> Option<UserInputRequest> {
+    let questions = questions.as_array()?.iter().enumerate();
+    let questions = questions.map(|(index, question)| {
+        let options = question.get("options").and_then(Value::as_array);
+        let options = options.into_iter().flatten();
+        let options =
+            options.filter(|label| label.as_str().is_some_and(|label| label.len() <= 256));
+        let options = options
+            .take(ASYNC_OPTIONS_MAX)
+            .map(|label| json!({"label": label, "description": ""}));
+        json!({
+            "id": index.to_string(),
+            "header": "",
+            "question": question["title"],
+            "isOther": true,
+            "options": options.collect::<Vec<_>>(),
+        })
+    });
+    parse(json!({"questions": questions.collect::<Vec<_>>()}).as_object()?)
 }
 
 fn parse(params: &Map<String, Value>) -> Option<UserInputRequest> {

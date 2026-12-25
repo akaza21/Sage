@@ -2,7 +2,7 @@
 
 use std::path::Path;
 
-use gpui::{AnyElement, Context, IntoElement, ParentElement, Styled, prelude::FluentBuilder, px};
+use gpui::{Context, Div, ParentElement, Styled, prelude::FluentBuilder, px};
 use gpui_component::{IconName, h_flex};
 use sage_voice::{
     MicrophonePermissionStatus as MicPerm, VoicePaths, current_ort_runtime_spec,
@@ -46,7 +46,7 @@ pub(super) fn render_permission_row(
     view: &SettingsView,
     palette: SagePalette,
     cx: &mut Context<SettingsView>,
-) -> AnyElement {
+) -> Div {
     let perm = view
         .voice_probe
         .as_ref()
@@ -93,7 +93,7 @@ pub(super) fn render_permission_row(
                 on_click,
             ))
         });
-    setting_row("Microphone Access", desc, palette, controls).into_any_element()
+    setting_row("Microphone Access", desc, palette, controls)
 }
 
 impl SettingsView {

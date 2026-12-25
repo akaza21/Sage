@@ -97,7 +97,7 @@ fn start(weak: Weak<Inner>, project_id: String) {
     };
     let roots: Vec<(String, PathBuf)> = roots
         .into_iter()
-        .filter(|root| root.path.join(".git").exists())
+        .filter(|root| root.path.is_dir())
         .take(MAX_WATCHED_ROOTS)
         .map(|root| (root.root_id, root.path))
         .collect();

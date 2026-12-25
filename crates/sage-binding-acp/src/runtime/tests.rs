@@ -212,7 +212,8 @@ fn a_cancelled_turn_cancels_its_pending_elicitation() {
     let reply = fixture
         .runtime
         .cancel_permission(&request)
-        .expect("cancel reply");
+        .expect("cancel reply")
+        .expect("a reply frame");
     assert!(reply.token().cancelled_permission_request().is_some());
     fixture
         .runtime

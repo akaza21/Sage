@@ -6,12 +6,11 @@ use gpui::{
 use gpui_component::scroll::Scrollbar;
 use gpui_component::text::TextView;
 use gpui_component::{StyledExt as _, h_flex, v_flex};
+use sage_acp_protocol::intent::ToolCategory;
 
-use super::approval::{
-    extract_plan_markdown_body, is_hidden_command_summary, is_plan_approval_card,
-};
+use super::approval::{extract_plan_markdown_body, hides_part, is_plan_approval_card};
 use super::md_style::chat_text_view_style;
-use crate::requests::is_cut;
+use crate::requests::{change_lines, is_cut, is_file_change};
 use crate::theme::{MONO_FONT_FAMILY, SagePalette};
 
 #[derive(Default)]
@@ -24,6 +23,7 @@ pub(crate) struct Summary<'a> {
     pub slot_tag: &'a str,
     pub item_id: &'a str,
     pub text: &'a str,
+    pub category: ToolCategory,
     pub is_plan_approval: bool,
     pub opened_height: Option<Pixels>,
 }
@@ -51,8 +51,8 @@ impl SummaryBox {
             ..
         } = summary;
         let is_plan = is_plan_approval_card(summary.is_plan_approval, text);
-        let is_hidden_cmd = is_hidden_command_summary(text);
-        let closed_height = px(if is_plan { 260.0 } else { 140.0 });
+        let is_hidden_cmd = hides_part(text, summary.category);
+        let closed_height = px(if is_plan { 260.0 } else { 146.0 });
         let height = if self.shown_all {
             summary.opened_height
         } else {
@@ -105,7 +105,13 @@ impl SummaryBox {
                         .font_family(MONO_FONT_FAMILY)
                         .text_size(px(12.0))
                         .line_height(px(18.0))
-                        .child((*text).to_owned())
+                        .map(|text_box| {
+                            if is_file_change(summary.category) {
+                                text_box.child(change_lines(text, palette))
+                            } else {
+                                text_box.child((*text).to_owned())
+                            }
+                        })
                 }
             });
         let note_height = if cut { 26.0 } else { 0.0 };

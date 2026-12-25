@@ -4,8 +4,36 @@ use gpui::{
 };
 use gpui_component::{Icon, IconName, StyledExt as _, h_flex, v_flex};
 
+use sage_acp_protocol::intent::ToolCategory;
+
 use super::RequestCard;
 use crate::theme::{MONO_FONT_FAMILY, SagePalette};
+
+pub(crate) fn is_file_change(category: ToolCategory) -> bool {
+    matches!(
+        category,
+        ToolCategory::Edit | ToolCategory::Create | ToolCategory::Delete
+    )
+}
+
+pub(crate) fn line_sign(line: &str) -> Option<char> {
+    line.chars().next().filter(|sign| " +-".contains(*sign))
+}
+
+pub(crate) fn change_lines(text: &str, palette: &SagePalette) -> Div {
+    let (added, removed) = (palette.diff_add_bg, palette.diff_del_bg);
+    v_flex().children(text.lines().map(|line| {
+        let fill = match line_sign(line) {
+            Some('+') => Some(added),
+            Some('-') => Some(removed),
+            _ => None,
+        };
+        div()
+            .min_h(px(18.0))
+            .when_some(fill, |row, fill| row.bg(fill))
+            .child(line.to_owned())
+    }))
+}
 
 pub(crate) fn request_text(card: &RequestCard, question_px: f32, palette: &SagePalette) -> Div {
     v_flex()
@@ -24,10 +52,16 @@ pub(crate) fn request_text(card: &RequestCard, question_px: f32, palette: &SageP
                     .text_size(px(12.5))
                     .line_height(px(19.0))
                     .text_color(palette.text_secondary)
-                    .when(card.context_is_code, |context| {
+                    .when(card.context_is_code || card.context_is_change, |context| {
                         context.font_family(MONO_FONT_FAMILY).text_size(px(12.0))
                     })
-                    .child(card.context.clone()),
+                    .map(|context| {
+                        if card.context_is_change {
+                            context.child(change_lines(&card.context, palette))
+                        } else {
+                            context.child(card.context.clone())
+                        }
+                    }),
             )
         })
 }

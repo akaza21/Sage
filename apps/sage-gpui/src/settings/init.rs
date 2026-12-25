@@ -26,12 +26,12 @@ pub(super) fn render_section_body(
     palette: SagePalette,
     cx: &mut Context<SettingsView>,
 ) -> AnyElement {
-    match display_section {
+    let page = match display_section {
         Some(SettingsSection::Appearance) => sections::render_appearance(view, palette, cx),
         Some(SettingsSection::Surface) => surface_page::render_surface(view, palette, cx),
-        Some(SettingsSection::Editor) => view.editor_options.clone().into_any_element(),
-        Some(SettingsSection::Shortcuts) => view.shortcuts.clone().into_any_element(),
-        Some(SettingsSection::Harnesses) => harnesses::render_harnesses(view, palette, cx),
+        Some(SettingsSection::Editor) => return view.editor_options.clone().into_any_element(),
+        Some(SettingsSection::Shortcuts) => return view.shortcuts.clone().into_any_element(),
+        Some(SettingsSection::Harnesses) => return harnesses::render_harnesses(view, palette, cx),
         Some(SettingsSection::Chats) => chats_page::render_chats(view, palette, cx),
         Some(SettingsSection::Voice) => voice::render_voice(view, palette, cx),
         Some(SettingsSection::Browser) => browser::render_browser(view, palette, cx),
@@ -42,9 +42,9 @@ pub(super) fn render_section_body(
             .p_4()
             .text_sm()
             .text_color(palette.text_muted)
-            .child("No settings match your filter.")
-            .into_any_element(),
-    }
+            .child("No settings match your filter."),
+    };
+    page.into_any_element()
 }
 
 pub(super) struct SettingsInputs {
@@ -56,7 +56,6 @@ pub(super) struct SettingsInputs {
     pub custom_acp_name_input: Entity<InputState>,
     pub custom_acp_exe_input: Entity<InputState>,
     pub custom_acp_args_input: Entity<TextareaState>,
-    pub custom_acp_env_input: Entity<InputState>,
 }
 
 impl SettingsInputs {
@@ -90,8 +89,6 @@ impl SettingsInputs {
                     .auto_grow(2, 5)
                     .placeholder("--acp\n--stdio")
             }),
-            custom_acp_env_input: cx
-                .new(|cx| InputState::new(window, cx).placeholder("e.g. OPENAI_API_KEY, MY_TOKEN")),
         }
     }
 }

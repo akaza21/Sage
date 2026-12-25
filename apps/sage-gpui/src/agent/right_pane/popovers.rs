@@ -214,7 +214,7 @@ fn scope_counts(
     let this_turn = if active_scope == ChangeScope::ThisTurn {
         active_count
     } else {
-        s.right_pane_this_turn_files().len().min(MAX_GIT_CHANGES)
+        s.right_pane_this_turn().1.len().min(MAX_GIT_CHANGES)
     };
     let this_chat = if active_scope == ChangeScope::ThisChat {
         active_count

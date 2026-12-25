@@ -11,9 +11,9 @@ use sage_acp_protocol::{
 };
 use sage_core::limits::{DIFF_SIDE_BYTES_MAX, LIMITS};
 
-use super::super::tools::ToolDiff;
-use sage_acp_core::normalized_label_text;
+use super::super::tools::{ToolDiff, ToolSpec};
 use sage_acp_core::{AdapterEvent, AdapterIdentity, AdapterRuntimeError, ResourceMapper};
+use sage_acp_core::{normalized_label_text, push_pending_change, sanitize_permission_cwd};
 
 const DIFFS_PER_TURN: usize = LIMITS.wire.items_per_turn as usize;
 
@@ -68,9 +68,10 @@ impl DiffStore {
         resources: &dyn ResourceMapper,
     ) -> Option<SafeText<512>> {
         let first = diffs.first()?;
-        let op = match first.old_text.as_deref() {
-            None => FileChangeOperation::Created,
-            Some(_) => FileChangeOperation::Updated,
+        let op = if first.old_text.is_some() || resources.map_existing(&first.path).is_ok() {
+            FileChangeOperation::Updated
+        } else {
+            FileChangeOperation::Created
         };
         let mapped = map_diff_resource(&first.path, resources);
         let raw = file_action_label(op, &mapped);
@@ -106,6 +107,7 @@ impl DiffStore {
             let (old_text, op) = match (&diff.old_text, existing_before.flatten()) {
                 (Some(old), _) => (old.clone(), FileChangeOperation::Updated),
                 (None, Some(existing)) => (existing, FileChangeOperation::Updated),
+                (None, None) if mapped.is_ok() => (String::new(), FileChangeOperation::Updated),
                 (None, None) => (String::new(), FileChangeOperation::Created),
             };
             let counts = line_change_counts(&old_text, &diff.new_text);
@@ -330,6 +332,40 @@ impl DiffStore {
         self.clear();
         Ok(())
     }
+}
+
+pub(super) fn pending_file_change(
+    spec: &ToolSpec,
+    resources: &dyn ResourceMapper,
+) -> Option<String> {
+    let first = spec.diffs.first()?;
+    let mapped = resources.map_existing(&first.path);
+    let replaces_all = first.old_text.is_none() && spec.name != "NotebookEdit";
+    let verb = match &mapped {
+        _ if !replaces_all => "Edit",
+        Ok(_) => "Overwrite",
+        Err(UnavailableResourceReason::Missing) => "Create",
+        Err(_) => "Write",
+    };
+    let target = match map_diff_resource(&first.path, resources) {
+        SafeResourceLocation::Resource { resource } => {
+            Some(resource.relative_path.as_str().to_owned())
+        }
+        SafeResourceLocation::Unavailable { .. } => {
+            sanitize_permission_cwd(&first.path, &resources.lexical_roots())
+        }
+    };
+    let mut text = format!("{verb} {}?", target.as_deref().unwrap_or("a file"));
+    let before = mapped
+        .ok()
+        .filter(|_| replaces_all)
+        .and_then(|file| resources.read_diff_context(&file));
+    for diff in &spec.diffs {
+        let old = diff.old_text.as_ref().or(before.as_ref());
+        let old = old.map_or("", String::as_str);
+        push_pending_change(&mut text, &diff.path, old, &diff.new_text);
+    }
+    Some(text)
 }
 
 fn map_diff_resource(path: &str, resources: &dyn ResourceMapper) -> SafeResourceLocation {

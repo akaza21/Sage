@@ -62,7 +62,7 @@ Replace the coarse `available` / `unavailable` / `not_installed` presentation in
 When Sage launches on a fresh profile (`onboarding_completed == false` in `settings.db`), open a clean centered Setup Wizard modal before the main chat workspace. Users can also re-open it anytime from **Settings -> Harnesses -> Run setup wizard**.
 
 #### Step 1: Detect and enable harnesses
-- Runs automatic discovery across `PATH`, known local install roots (npm, pnpm, bun, Volta, Scoop, Cargo, `%LOCALAPPDATA%\agy\bin`, `%USERPROFILE%\.local\bin`), and detects partial/broken installs when helpful.
+- Runs automatic discovery across `PATH`, the saved Windows `Path`, known local install roots (npm, pnpm, Yarn, bun, Volta, fnm, Scoop, Cargo, `%LOCALAPPDATA%\agy\bin`, `%USERPROFILE%\.local\bin`), and detects partial/broken installs when helpful.
 - Displays a compact checklist of supported harnesses (**Claude Code**, **Codex**, **Antigravity**, **Pi**, plus **Add custom path / ACP agent**):
   - **Ready** harnesses show a green badge, detected version, and an **Enabled** toggle (on by default).
   - **Needs sign-in** harnesses show an amber badge and a **Sign in** button (runs the exact login command in a terminal or copies it) plus **Re-check**.

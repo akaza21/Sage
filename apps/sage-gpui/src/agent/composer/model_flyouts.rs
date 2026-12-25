@@ -6,21 +6,14 @@ use gpui::{
     px,
 };
 use gpui_component::scroll::ScrollableElement as _;
-use gpui_component::{Icon, IconName, h_flex, v_flex};
+use gpui_component::{h_flex, v_flex};
 use sage_domain::harness::{HarnessBrand, HarnessDefinition, ModelOption};
 
+use super::model_menu_parts::{RowMark, menu_row_hover, model_menu_row, opens_more};
 use super::{ComposerView, ModelFlyout};
 use crate::agent::brand_color;
 use crate::state::WorkbenchState;
 use crate::theme::{SagePalette, harness_mark_tinted};
-
-pub(super) fn menu_row_hover(palette: &SagePalette) -> gpui::Hsla {
-    if palette.is_dark {
-        palette.fill_soft
-    } else {
-        palette.row_hover
-    }
-}
 
 pub fn composer_bar_harnesses<'a>(
     harnesses: &'a [HarnessDefinition],
@@ -152,16 +145,6 @@ pub(super) fn render_harness_bar(
     bar
 }
 
-pub(super) fn cap_effort(raw: &str) -> String {
-    if raw.eq_ignore_ascii_case("xhigh") {
-        return "Extra".to_owned();
-    }
-    let mut ch = raw.chars();
-    ch.next()
-        .map(|c| format!("{}{}", c.to_uppercase(), ch.as_str()))
-        .unwrap_or_else(|| "Auto".to_owned())
-}
-
 fn fmt_window_hint(tokens: u32) -> String {
     if tokens >= 1_000_000 {
         format!("{}M", tokens / 1_000_000)
@@ -208,12 +191,13 @@ pub(super) fn render_model_row(
     let st = state.clone();
     let comp = composer.clone();
     let hover_c = composer.clone();
-    let dbg = props.id.clone();
-    let check_dbg = format!("{dbg}-check");
-
-    crate::popover::popover_menu_row_shell(SharedString::from(props.id), palette)
-        .debug_selector(move || dbg.clone())
-        .rounded(px(8.0))
+    let color = if selected {
+        palette.text_primary
+    } else {
+        palette.text_body
+    };
+    let mark = RowMark::Check.when(selected);
+    model_menu_row(props.id, mark, model.name.clone(), color, palette)
         .when(close_flyout_on_hover, |d| {
             d.on_hover(move |&entered, _, cx| {
                 if entered {
@@ -227,33 +211,6 @@ pub(super) fn render_model_row(
                 c.commit_model_selection(&ckey, mid.clone(), win, cx);
             });
         })
-        .child(
-            h_flex()
-                .w(px(14.0))
-                .justify_center()
-                .flex_shrink_0()
-                .when(selected, |d| {
-                    d.debug_selector(move || check_dbg.clone()).child(
-                        Icon::new(IconName::Check)
-                            .size(px(13.0))
-                            .text_color(palette.text_primary),
-                    )
-                }),
-        )
-        .child(
-            div()
-                .flex_1()
-                .min_w_0()
-                .truncate()
-                .text_size(px(12.5))
-                .when(selected, |d| d.font_weight(FontWeight::MEDIUM))
-                .text_color(if selected {
-                    palette.text_primary
-                } else {
-                    palette.text_body
-                })
-                .child(model.name.clone()),
-        )
         .when_some(model.context_window, |row, win| {
             row.child(
                 div()
@@ -316,12 +273,19 @@ pub(super) fn render_more_models_card(
     if !props.older_models.is_empty() {
         let hover_old = composer.clone();
         let click_old = composer.clone();
+        let color = if props.older_open {
+            palette.text_primary
+        } else {
+            palette.text_body
+        };
         card = card.child(
-            crate::popover::popover_menu_row_shell(
-                SharedString::from(format!("m-older-btn-{}", props.slot_tag)),
+            model_menu_row(
+                format!("m-older-btn-{}", props.slot_tag),
+                RowMark::Dot.when(props.in_older),
+                "Older models",
+                color,
                 palette,
             )
-            .rounded(px(8.0))
             .when(props.older_open, |d| d.bg(palette.row_selected))
             .on_hover(move |&entered, _, cx| {
                 if entered {
@@ -338,31 +302,7 @@ pub(super) fn render_more_models_card(
                     c.set_model_flyout(next, false, cx);
                 });
             })
-            .child(
-                h_flex()
-                    .w(px(14.0))
-                    .justify_center()
-                    .flex_shrink_0()
-                    .when(props.in_older, |d| {
-                        d.child(div().size(px(5.0)).rounded_full().bg(palette.accent))
-                    }),
-            )
-            .child(
-                div()
-                    .flex_1()
-                    .text_size(px(12.5))
-                    .text_color(if props.older_open {
-                        palette.text_primary
-                    } else {
-                        palette.text_body
-                    })
-                    .child("Older models"),
-            )
-            .child(
-                Icon::new(IconName::ChevronRight)
-                    .size(px(12.0))
-                    .text_color(palette.text_dim),
-            ),
+            .child(opens_more(palette)),
         );
     }
     card

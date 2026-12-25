@@ -6,17 +6,18 @@ use gpui::{
     SharedString, StatefulInteractiveElement as _, Styled as _, div, prelude::FluentBuilder as _,
     px,
 };
-use gpui_component::input::{Input, InputState};
+use gpui_component::input::InputState;
 use gpui_component::scroll::ScrollableElement as _;
-use gpui_component::{Icon, IconName, Sizable as _, h_flex, v_flex};
+use gpui_component::{Icon, IconName, h_flex, v_flex};
 use sage_domain::project::ProjectListItem;
 
+use super::branch_menu::branch_input_box;
 use super::queued::composer_popover_id;
 use super::{ComposerPopover, ComposerView};
 use crate::popover::{popover_surface, render_anchored_popover};
 use crate::state::{WorkbenchState, prompt_open_project_folder};
 use crate::theme::SagePalette;
-use crate::ui::project_mark;
+use crate::ui::{MenuRow, project_mark};
 
 pub(super) struct ProjectPopoverProps<'a> {
     pub projects: &'a [ProjectListItem],
@@ -146,91 +147,29 @@ pub(super) fn render_project_popover(
         .w(px(304.0))
         .max_w_full()
         .gap(px(3.0))
-        .child(
-            h_flex()
-                .h(px(34.0))
-                .px(px(10.0))
-                .gap(px(8.0))
-                .items_center()
-                .rounded(px(8.0))
-                .bg(palette.composer)
-                .border_1()
-                .border_color(palette.hairline_strong)
-                .child(
-                    Icon::new(IconName::Search)
-                        .size(px(14.0))
-                        .flex_shrink_0()
-                        .text_color(palette.text_muted),
-                )
-                .child(
-                    div().flex_1().min_w_0().child(
-                        Input::new(filter_input)
-                            .small()
-                            .appearance(false)
-                            .bordered(false)
-                            .cleanable(true)
-                            .text_size(px(13.0))
-                            .p_0(),
-                    ),
-                ),
-        )
+        .child(branch_input_box(filter_input, true, true, palette))
         .child(list)
         .child(crate::ui::menu_separator(palette))
         .child(
-            crate::popover::popover_menu_row_shell(
-                SharedString::from(format!("proj-new-{slot_tag}")),
-                palette,
-            )
-            .on_click(move |_, win, cx| {
-                new_c.update(cx, |c, cx| c.close_popover(win, cx));
-                prompt_open_project_folder(new_st.clone(), cx);
-            })
-            .child(
-                Icon::new(IconName::Plus)
-                    .size(px(14.0))
-                    .text_color(palette.text_muted),
-            )
-            .child(
-                div()
-                    .text_size(px(12.5))
-                    .text_color(palette.text_body)
-                    .child("New project"),
-            ),
+            MenuRow::new(format!("proj-new-{slot_tag}"), "New project")
+                .icon(IconName::Plus)
+                .build(palette)
+                .on_click(move |_, win, cx| {
+                    new_c.update(cx, |c, cx| c.close_popover(win, cx));
+                    prompt_open_project_folder(new_st.clone(), cx);
+                }),
         )
         .child(
-            crate::popover::popover_menu_row_shell(
-                SharedString::from(format!("proj-none-{slot_tag}")),
-                palette,
-            )
-            .on_click(move |_, win, cx| {
-                none_c.update(cx, |c, cx| {
-                    c.choose_project(None, cx);
-                    c.close_popover(win, cx);
-                });
-            })
-            .child(
-                Icon::new(IconName::Close)
-                    .size(px(13.0))
-                    .text_color(palette.text_muted),
-            )
-            .child(
-                div()
-                    .flex_1()
-                    .text_size(px(12.5))
-                    .text_color(if is_projectless {
-                        palette.text_primary
-                    } else {
-                        palette.text_body
-                    })
-                    .child("Don't work in a project"),
-            )
-            .when(is_projectless, |r| {
-                r.child(
-                    Icon::new(IconName::Check)
-                        .size(px(13.0))
-                        .text_color(palette.text_primary),
-                )
-            }),
+            MenuRow::new(format!("proj-none-{slot_tag}"), "Don't work in a project")
+                .icon(IconName::Close)
+                .checked(is_projectless)
+                .build(palette)
+                .on_click(move |_, win, cx| {
+                    none_c.update(cx, |c, cx| {
+                        c.choose_project(None, cx);
+                        c.close_popover(win, cx);
+                    });
+                }),
         )
         .into_any_element()
 }

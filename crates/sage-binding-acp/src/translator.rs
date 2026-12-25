@@ -32,7 +32,7 @@ mod permission_text;
 mod permissions;
 mod structural_tools;
 mod terminal;
-mod tool_classify;
+pub(crate) mod tool_classify;
 mod tool_detail;
 mod tool_execution;
 mod tool_input;

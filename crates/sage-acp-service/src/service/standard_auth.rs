@@ -88,8 +88,7 @@ fn prepare_terminal_launch(
     binding
         .revalidate()
         .map_err(|_| StandardAcpAuthFailure::BindingUnavailable)?;
-    let environment =
-        binding_environment(binding).ok_or(StandardAcpAuthFailure::BindingUnavailable)?;
+    let environment = binding_environment(binding);
     let cwd = profile_directory(&environment).ok_or(StandardAcpAuthFailure::ProfileUnavailable)?;
     let args = terminal_args(binding, method);
     Ok(TerminalSignInLaunch {

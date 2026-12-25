@@ -4,34 +4,33 @@
 #[path = "voice_permission.rs"]
 mod permission;
 
-use gpui::{
-    AnyElement, Context, IntoElement, ParentElement, Styled, div, prelude::FluentBuilder, px,
-};
+use gpui::{Context, Div, ParentElement, Styled, div, prelude::FluentBuilder, px};
 use gpui_component::{ActiveTheme as _, IconName, h_flex, v_flex};
+use sage_workbench_store::VoicePreferences;
 
 pub(super) use self::permission::VoiceRuntimeStatus;
 use super::SettingsView;
+use super::rows::{choice_row, error_text, muted_text, page, rows_card, section_with_right};
 use super::ui::{
-    SegmentSize, action_button, card_row, card_section, divider, format_mb, icon_action_button,
-    linear_card, meta_kv, section_header, segment_pill, segmented_bar, setting_row, status_badge,
-    subsection_header_with_right, utilization_bar,
+    action_button, card_row, card_section, divider, format_mb, icon_action_button, linear_card,
+    meta_kv, status_badge, utilization_bar,
 };
 use crate::theme::SagePalette;
 use crate::ui::toast;
 
-const IDLE_UNLOAD_OPTIONS: &[(Option<u32>, &str)] = &[
-    (Some(0), "Immediate"),
-    (Some(60), "1 min"),
-    (Some(300), "5 min"),
-    (Some(900), "15 min"),
-    (None, "Never"),
+const IDLE_UNLOAD_OPTIONS: [(&str, &str, Option<u32>); 5] = [
+    ("voice-idle-0", "Immediate", Some(0)),
+    ("voice-idle-1", "1 min", Some(60)),
+    ("voice-idle-2", "5 min", Some(300)),
+    ("voice-idle-3", "15 min", Some(900)),
+    ("voice-idle-4", "Never", None),
 ];
 
 pub(super) fn render_voice(
     view: &SettingsView,
     palette: SagePalette,
     cx: &mut Context<SettingsView>,
-) -> AnyElement {
+) -> Div {
     let mono = cx.theme().mono_font_family.clone();
     let prefs = &view.voice_prefs;
     let voice_ui = view.state.read(cx).voice_state.clone();
@@ -162,7 +161,7 @@ pub(super) fn render_voice(
                 .child(meta_kv("Local Cache", files_text, palette, &mono))
                 .when_some(progress_block, |el, block| el.child(block))
                 .when_some(voice_ui.error.clone(), |el, err| {
-                    el.child(div().text_size(px(12.0)).text_color(palette.danger).child(err))
+                    el.child(error_text(err, palette))
                 }),
         )
         .child(divider(palette))
@@ -174,12 +173,13 @@ pub(super) fn render_voice(
                     .flex_wrap()
                     .gap_2()
                     .child(
-                        div()
-                            .flex_1()
-                            .min_w(px(200.0))
-                            .text_size(px(12.0))
-                            .text_color(palette.text_muted)
-                            .child("Verified offline downloads. Uses no memory until you start dictation."),
+                        muted_text(
+                            px(12.0),
+                            "Verified offline downloads. Uses no memory until you start dictation.",
+                            palette,
+                        )
+                        .flex_1()
+                        .min_w(px(200.0)),
                     )
                     .child(
                         h_flex()
@@ -228,142 +228,82 @@ pub(super) fn render_voice(
             ),
         );
 
-    let prefs_card = linear_card(palette)
-        .child(permission::render_permission_row(view, palette, cx))
-        .child(divider(palette))
-        .child(setting_row(
+    let default_device = (
+        "voice-dev-default".to_owned(),
+        "System Default".to_owned(),
+        None,
+    );
+    let devices = view
+        .voice_devices
+        .iter()
+        .take(6)
+        .enumerate()
+        .map(|(i, dev)| {
+            let suffix = if dev.is_default { " (default)" } else { "" };
+            let label = format!("{}{suffix}", dev.name);
+            (format!("voice-dev-{i}"), label, Some(dev.id.clone()))
+        });
+    let preference_rows = [
+        permission::render_permission_row(view, palette, cx),
+        choice_row(
             "Input Device",
             "Microphone used when starting dictation from the composer.",
+            [default_device].into_iter().chain(devices),
+            &prefs.input_device_id,
             palette,
-            segmented_bar(palette)
-                .child(segment_pill(
-                    "voice-dev-default",
-                    "System Default",
-                    None,
-                    prefs.input_device_id.is_none(),
-                    SegmentSize::Regular,
-                    palette,
-                    cx.listener(|this, _, _, cx| this.select_voice_input_device(None, cx)),
-                ))
-                .children(
-                    view.voice_devices
-                        .iter()
-                        .take(6)
-                        .enumerate()
-                        .map(|(i, dev)| {
-                            let id = dev.id.clone();
-                            let active = prefs.input_device_id.as_deref() == Some(dev.id.as_str());
-                            let label = if dev.is_default {
-                                format!("{} (default)", dev.name)
-                            } else {
-                                dev.name.clone()
-                            };
-                            segment_pill(
-                                format!("voice-dev-{i}"),
-                                label,
-                                None,
-                                active,
-                                SegmentSize::Regular,
-                                palette,
-                                cx.listener(move |this, _, _, cx| {
-                                    this.select_voice_input_device(Some(id.clone()), cx);
-                                }),
-                            )
-                        }),
-                ),
-        ))
-        .child(divider(palette))
-        .child(setting_row(
+            cx,
+            |this, device, _, cx| {
+                this.change_voice_prefs("microphone", |p| p.input_device_id = device, cx);
+            },
+        ),
+        choice_row(
             "Idle Model Unload",
             "Free speech engine memory automatically after inactivity.",
+            IDLE_UNLOAD_OPTIONS,
+            &prefs.idle_unload_secs,
             palette,
-            segmented_bar(palette).children(IDLE_UNLOAD_OPTIONS.iter().enumerate().map(
-                |(idx, (secs, label))| {
-                    let target = *secs;
-                    segment_pill(
-                        format!("voice-idle-{idx}"),
-                        *label,
-                        None,
-                        prefs.idle_unload_secs == target,
-                        SegmentSize::Regular,
-                        palette,
-                        cx.listener(move |this, _, _, cx| {
-                            this.set_voice_idle_unload(target, cx);
-                        }),
-                    )
-                },
-            )),
-        ));
+            cx,
+            |this, secs, _, cx| {
+                this.change_voice_prefs("voice settings", |p| p.idle_unload_secs = secs, cx);
+            },
+        ),
+    ];
 
-    v_flex()
-        .gap(px(24.0))
-        .child(section_header(
-            "Voice",
-            "Offline speech-to-text models, microphone selection, and idle memory release.",
-            palette,
-        ))
-        .child(
-            v_flex()
-                .w_full()
-                .min_w_0()
-                .gap(px(10.0))
-                .child(subsection_header_with_right(
-                    "Speech Engine",
-                    Some("Local speech engine status and downloaded voice models.".into()),
-                    status_badge(badge_label, badge_bg, badge_fg),
-                    palette,
-                ))
-                .child(worker_card),
-        )
-        .child(card_section(
-            "Dictation Preferences",
-            Some("Choose your input microphone and idle memory release policy."),
-            prefs_card,
-            palette,
-        ))
-        .into_any_element()
+    page(
+        "Voice",
+        "Offline speech-to-text models, microphone selection, and idle memory release.",
+        palette,
+    )
+    .child(section_with_right(
+        "Speech Engine",
+        "Local speech engine status and downloaded voice models.",
+        status_badge(badge_label, badge_bg, badge_fg),
+        worker_card,
+        palette,
+    ))
+    .child(card_section(
+        "Dictation Preferences",
+        Some("Choose your input microphone and idle memory release policy."),
+        rows_card(preference_rows, palette),
+        palette,
+    ))
 }
 
 impl SettingsView {
-    pub(super) fn set_voice_idle_unload(
+    fn change_voice_prefs(
         &mut self,
-        idle_unload_secs: Option<u32>,
+        what: &str,
+        change: impl FnOnce(&mut VoicePreferences),
         cx: &mut Context<Self>,
     ) {
-        let runtime = self.state.read(cx).runtime.clone();
         let mut next = self.voice_prefs.clone();
-        next.idle_unload_secs = idle_unload_secs;
-        match runtime.settings().set_voice_preferences(next) {
-            Ok(saved) => {
-                runtime.set_voice_idle_unload(saved.idle_unload_secs);
-                self.voice_prefs = saved;
-                cx.notify();
-            }
-            Err(err) => {
-                let msg = format!("Failed to save voice settings: {err}");
-                toast(&self.state, msg, true, cx);
-            }
-        }
-    }
-
-    pub(super) fn select_voice_input_device(
-        &mut self,
-        device_id: Option<String>,
-        cx: &mut Context<Self>,
-    ) {
-        let runtime = self.state.read(cx).runtime.clone();
-        let mut next = self.voice_prefs.clone();
-        next.input_device_id = device_id;
-        match runtime.settings().set_voice_preferences(next) {
-            Ok(saved) => {
-                self.voice_prefs = saved;
-                cx.notify();
-            }
-            Err(err) => {
-                let msg = format!("Failed to save microphone: {err}");
-                toast(&self.state, msg, true, cx)
-            }
-        }
+        change(&mut next);
+        let saved = self.settings(cx).set_voice_preferences(next);
+        self.keep_saved(what, saved, cx, |this, saved, cx| {
+            let runtime = &this.state.read(cx).runtime;
+            runtime.set_voice_idle_unload(saved.idle_unload_secs);
+            this.voice_prefs = saved;
+        });
     }
 
     pub(super) fn start_voice_download(&mut self, cx: &mut Context<Self>) {

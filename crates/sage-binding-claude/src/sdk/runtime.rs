@@ -311,8 +311,8 @@ impl HarnessAdapter for ClaudeSdkRuntime {
     fn cancel_permission(
         &mut self,
         request_id: &SageServerRequestId,
-    ) -> Result<AdapterEgress, AdapterRuntimeError> {
-        self.cancel_permission_inner(request_id)
+    ) -> Result<Option<AdapterEgress>, AdapterRuntimeError> {
+        self.cancel_permission_inner(request_id).map(Some)
     }
 
     fn ingest(

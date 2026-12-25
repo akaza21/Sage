@@ -215,11 +215,7 @@ pub(super) fn subtle_action_button(
         .flex_shrink_0()
         .whitespace_nowrap()
         .rounded(px(6.0))
-        .bg(if palette.is_dark {
-            palette.card
-        } else {
-            palette.window
-        })
+        .bg(palette.well())
         .border_1()
         .border_color(palette.hairline_strong)
         .text_size(px(11.5))

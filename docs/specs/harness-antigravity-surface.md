@@ -15,7 +15,7 @@
   - Verifies dotted-numeric version `>= 1.5.1`, canonical regular executable file, SHA-256, and byte length.
   - Revalidates before every launch or probe; fails closed on drift.
   - Launch args: `agy acp` (+ optional `--sandbox`, `--add-dir <path>`; note `--process-per-session` is no longer required for HTTP MCP in `agy 1.5.26+`, though kept compatible when older versions or isolation require it).
-  - Passthrough environment (`ANTIGRAVITY_PASSTHROUGH_ENV`): `GEMINI_API_KEY`, `GOOGLE_GEMINI_BASE_URL`, `AGY_ADC_AUTH`, `GOOGLE_CLOUD_PROJECT`, `GOOGLE_CLOUD_LOCATION`, `GOOGLE_CLOUD_QUOTA_PROJECT`, `GOOGLE_APPLICATION_CREDENTIALS`.
+  - Environment: the user's whole environment (`sage_acp_core::inherited_environment`) plus `ANTIGRAVITY_LAUNCH_ENV`; it carries `GEMINI_API_KEY` and the Vertex AI variables when they are set.
 - **Process Containment:** Both `agy acp` sessions and `agy` CLI probes (`antigravity_probe.rs`) run inside `ProcessTree` (Windows Job Object) / `ProcessGroup` (Unix) with strict timeout and zero-orphan cleanup.
 
 ---

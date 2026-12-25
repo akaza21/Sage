@@ -58,6 +58,7 @@ pub(crate) struct Edit {
     pub old: String,
     pub new: String,
     pub created: bool,
+    pub replaces: bool,
 }
 
 pub(crate) struct Shell {
@@ -113,13 +114,11 @@ fn shell(workspace: &Workspace, request: Request) -> Result<Shell, Refusal> {
         return Err(Refusal::TooLarge);
     }
 
-    if command.chars().any(sage_acp_core::is_hidden_format)
-        || command.lines().any(|line| line.trim().is_empty())
-    {
+    if command.chars().any(sage_acp_core::is_hidden_format) {
         return Err(Refusal::Undisplayable);
     }
     let roots = [workspace.root()];
-    let shown = sage_acp_core::sanitize_command_summary_with_roots(command, &roots)
+    let shown = sage_acp_core::sanitize_permission_command_with_roots(command, &roots)
         .map_err(|_| Refusal::Undisplayable)?;
     Ok(Shell {
         tool_id: request.tool_call_id,
@@ -166,6 +165,7 @@ fn prepare_edit(workspace: &Workspace, request: Request) -> Result<Edit, Refusal
         old,
         new,
         created,
+        replaces,
     })
 }
 

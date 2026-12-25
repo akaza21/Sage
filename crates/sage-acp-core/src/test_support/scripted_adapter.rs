@@ -327,9 +327,9 @@ impl HarnessAdapter for ScriptedAdapter {
     fn cancel_permission(
         &mut self,
         request_id: &SageServerRequestId,
-    ) -> Result<AdapterEgress, AdapterRuntimeError> {
+    ) -> Result<Option<AdapterEgress>, AdapterRuntimeError> {
         match self.on_cancel_permission.as_mut() {
-            Some(f) => f(request_id),
+            Some(f) => f(request_id).map(Some),
             None => Err(AdapterRuntimeError::UnsupportedCommand),
         }
     }
