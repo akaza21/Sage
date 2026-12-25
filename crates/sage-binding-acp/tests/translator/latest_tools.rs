@@ -191,7 +191,7 @@ fn mcp_tools_classify_as_mcp_and_project_sanitized_inputs_and_outputs() {
 
 #[test]
 fn read_file_falls_back_to_raw_input_locations_and_sanitized_input_summary() {
-    let root = TestTempDir::new("sage-read-loc");
+    let root = TestTempDir::new_canonical("sage-read-loc");
     std::fs::create_dir_all(root.join("src")).unwrap();
     std::fs::write(root.join("src/lib.rs"), "pub fn hi() {}\n").unwrap();
     let mapper = NativeResourceMapper::new([ConfiguredResourceRoot {
@@ -225,10 +225,8 @@ fn read_file_falls_back_to_raw_input_locations_and_sanitized_input_summary() {
         [SafeResourceLocation::Resource { resource }] if resource.relative_path.as_str() == "src/lib.rs"
     ));
 
-    let shown = read(
-        "missing",
-        json!({"file_path": root.join("src").join("missing.rs")}),
-    );
+    let missing = sage_core::win32_path::simplified(&root.join("src").join("missing.rs"));
+    let shown = read("missing", json!({"file_path": missing}));
     assert_eq!(shown.label, "Read src/missing.rs");
     assert!(matches!(
         shown.locations.as_slice(),
