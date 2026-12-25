@@ -1,4 +1,4 @@
-use rusqlite::{Connection, OptionalExtension, Transaction, params, params_from_iter};
+use rusqlite::{Connection, OptionalExtension, Row, Transaction, params, params_from_iter};
 use serde::{Deserialize, Serialize};
 
 pub(crate) const MAX_VISITS: i64 = 10_000;
@@ -196,6 +196,15 @@ pub(crate) fn prune(transaction: &Transaction<'_>, now: i64) -> rusqlite::Result
     Ok(())
 }
 
+fn visit(row: &Row<'_>) -> rusqlite::Result<Visit> {
+    Ok(Visit {
+        id: row.get(0)?,
+        url: row.get(1)?,
+        title: row.get(2)?,
+        visited_at: row.get(3)?,
+    })
+}
+
 pub(crate) fn page(
     connection: &Connection,
     search: &str,
@@ -215,14 +224,7 @@ pub(crate) fn page(
          LIMIT ?4",
     )?;
     let mut visits = statement
-        .query_map(params![visited_at, id, pattern, limit + 1], |row| {
-            Ok(Visit {
-                id: row.get(0)?,
-                url: row.get(1)?,
-                title: row.get(2)?,
-                visited_at: row.get(3)?,
-            })
-        })?
+        .query_map(params![visited_at, id, pattern, limit + 1], visit)?
         .collect::<rusqlite::Result<Vec<_>>>()?;
     let next = if visits.len() > limit as usize {
         visits.truncate(limit as usize);
@@ -279,14 +281,7 @@ pub(crate) fn highlights(
          LIMIT ?1",
     )?;
     let recent = recent_stmt
-        .query_map(params![recent_limit], |row| {
-            Ok(Visit {
-                id: row.get(0)?,
-                url: row.get(1)?,
-                title: row.get(2)?,
-                visited_at: row.get(3)?,
-            })
-        })?
+        .query_map(params![recent_limit], visit)?
         .collect::<rusqlite::Result<Vec<_>>>()?;
 
     Ok(HistoryHighlights { frequent, recent })
