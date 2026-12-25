@@ -2,7 +2,7 @@ use std::path::{Path, PathBuf};
 
 pub(crate) mod file_types;
 
-use super::io::Deadline;
+use super::{io::Deadline, placeholder};
 
 use file_types::RESERVED_STEMS;
 
