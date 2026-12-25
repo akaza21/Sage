@@ -759,6 +759,67 @@ fn a_page_waiting_for_the_next_one_keeps_drawing_and_follows_the_pane_width(
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+#[gpui::test]
+fn the_last_change_after_a_resize_is_always_drawn(cx: &mut gpui::TestAppContext) {
+    let _serial = serial_shared_host();
+    let (dir, _rt, _state, mut vcx, bp) = mount_browser_tab(cx, "sage-last-change", 81);
+    let addr = serve_loopback(|_| {
+        (
+            "text/html",
+            "<!doctype html><title>Resize</title><body style='background:#fff'><script>\
+             let wait=70;onresize=()=>{document.body.style.background='#fff';\
+             setTimeout(()=>{document.body.style.background='#00c800'},wait);\
+             wait=wait<190?wait+10:70}</script></body>",
+        )
+    });
+    vcx.simulate_scale_factor_change(1.0);
+    vcx.simulate_resize(gpui::size(gpui::px(700.0), gpui::px(600.0)));
+    pump_frame(&mut vcx);
+    bp.update_in(&mut vcx, |b, w, cx| {
+        b.load_url(format!("http://{addr}/"), w, cx)
+    });
+    assert!(wait_for(&mut vcx, 20, |v| {
+        bp.read_with(v, |b, _| b.tab_title().as_deref() == Some("Resize"))
+    }));
+    let shows_last_change = |v: &VisualTestContext| {
+        bp.read_with(v, |b, _| b.preview_thumbnail())
+            .is_some_and(|img| {
+                let size = img.size(0);
+                let (w, h) = (
+                    u32::from(size.width) as usize,
+                    u32::from(size.height) as usize,
+                );
+                img.as_bytes(0)
+                    .is_some_and(|px| px[(h / 2 * w + w / 2) * 4 + 2] < 60)
+            })
+    };
+    for zoom in [100, 150] {
+        if zoom == 150 {
+            let menu = vcx.debug_bounds("browser-menu-trigger").expect("menu");
+            vcx.simulate_click(menu.center(), Modifiers::none());
+            pump_frame(&mut vcx);
+            for _ in 0..2 {
+                let plus = vcx.debug_bounds("browser-zoom-in").expect("zoom in");
+                vcx.simulate_click(plus.center(), Modifiers::none());
+                pump_frame(&mut vcx);
+            }
+            vcx.simulate_keystrokes("escape");
+        }
+        for step in 0..13 {
+            let width = if step % 2 == 0 { 840.0 } else { 700.0 };
+            vcx.simulate_resize(gpui::size(gpui::px(width), gpui::px(600.0)));
+            pump_frame(&mut vcx);
+            vcx.executor().advance_clock(Duration::from_millis(150));
+            std::thread::sleep(Duration::from_millis(500));
+            assert!(
+                wait_for(&mut vcx, 1, |v| shows_last_change(v)),
+                "zoom {zoom}, step {step}: the last change is missing"
+            );
+        }
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// PR03-LIVE-D1 contract: at 150% zoom with three tabs in the shared host, four narrow/wide resize
 /// cycles, each after a Settings round trip (hide, lifecycle freeze of every hidden tab, theme
 /// flip, show + wake, then an immediate resize), keep the page live: its resize handler re-lays it

@@ -264,6 +264,7 @@ impl ChromiumSession {
                 .ok_or_else(|| CdpError::Timeout("Browser capture timed out".into()))
         };
         self.drain_and_process_events();
+        self.audio.pending_screencast = None;
         if let Err(err) = self.read_nav_state_timeout(rem()?)
             && err.is_transport()
         {
@@ -287,9 +288,14 @@ impl ChromiumSession {
             self.audio.last_scroll = (m.page_x, m.page_y);
         }
         let scroll = Some(self.audio.last_scroll);
-        // W54-P3-2: drain pre-capture screencast frames so none paint out of order after capture.
         self.drain_and_process_events();
-        self.audio.pending_screencast = None;
+        if self.zoom > 1.0
+            && let Some(msg) = self.audio.pending_screencast.take()
+            && self.settle_echo.is_some()
+            && !self.is_settle_echo(&msg)
+        {
+            self.audio.pending_screencast = Some(msg);
+        }
         let b64 = shot["data"].as_str().ok_or_else(|| {
             CdpError::Command("CDP screenshot response missing image data".into())
         })?;
@@ -316,6 +322,7 @@ impl ChromiumSession {
             .settle_capture_at
             .take()
             .is_some_and(|t| t.elapsed() < Duration::from_millis(500))
+            && self.zoom > 1.0
         {
             self.settle_echo = Some(None);
         }
@@ -371,6 +378,9 @@ impl ChromiumSession {
             v.map(f64::to_bits).hash(&mut h);
         }
         let hash = h.finish();
+        if echo.is_none() {
+            self.input_frame_due = Some(Instant::now());
+        }
         let repeat = echo.is_none_or(|first| first == hash);
         self.settle_echo = repeat.then_some(Some(hash));
         repeat
