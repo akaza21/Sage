@@ -1,3 +1,4 @@
+use sage_core::sync::lock;
 use std::{
     collections::BTreeMap,
     future::Future,
@@ -379,10 +380,4 @@ fn finish_authoritative_bootstrap(state: &mut State) {
     state.active_stream_project = None;
     state.greatest_revisions.clear();
     state.bootstrap_ack_pending = false;
-}
-
-fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
-    mutex
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
 }

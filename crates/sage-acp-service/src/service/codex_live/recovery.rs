@@ -1,3 +1,4 @@
+use sage_core::sync::lock;
 use std::{sync::MutexGuard, time::Instant};
 
 use crate::service::{CodexSessionError, live_lanes::Lane};
@@ -13,9 +14,7 @@ use super::{
 
 impl Lane<'_> {
     pub(super) fn recovery_slot(&self) -> MutexGuard<'_, Option<PendingCodexRecovery>> {
-        self.codex_recovery
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
+        lock(&self.codex_recovery)
     }
 
     pub(super) fn retain_codex_recovery(&self, recovery: PendingCodexRecovery) {

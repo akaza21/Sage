@@ -152,18 +152,12 @@ pub struct AcpService {
 impl AcpService {
     #[cfg(all(test, windows))]
     fn record_shutdown_stage(&self, stage: &'static str) {
-        *self
-            .last_shutdown_stage
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner) = stage;
+        *sage_core::sync::lock(&self.last_shutdown_stage) = stage;
     }
 
     #[cfg(all(test, windows))]
     pub(super) fn record_cancel_stage(&self, stage: &'static str) {
-        *self
-            .last_cancel_stage
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner) = stage;
+        *sage_core::sync::lock(&self.last_cancel_stage) = stage;
     }
 
     #[cfg(any(test, feature = "test-support"))]

@@ -18,10 +18,7 @@ pub(super) fn migrate(connection: &Connection) -> AppResult<()> {
 
 impl SettingsStore {
     pub fn onboarding_completed(&self) -> AppResult<bool> {
-        let connection = self
-            .0
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let connection = self.lock();
         let stored: Option<i64> = connection
             .query_row(
                 "SELECT completed FROM onboarding_state WHERE singleton = 1",
@@ -34,10 +31,7 @@ impl SettingsStore {
     }
 
     pub fn set_onboarding_completed(&self, completed: bool) -> AppResult<bool> {
-        let connection = self
-            .0
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let connection = self.lock();
         connection
             .execute(
                 "INSERT INTO onboarding_state(singleton, completed) VALUES (1, ?1)

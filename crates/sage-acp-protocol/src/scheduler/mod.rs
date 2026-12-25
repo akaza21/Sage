@@ -1,3 +1,4 @@
+use sage_core::sync::lock;
 use std::{
     sync::{Arc, Mutex},
     time::Instant,
@@ -205,9 +206,7 @@ impl Scheduler {
     }
 
     fn lock(&self) -> std::sync::MutexGuard<'_, State> {
-        self.inner
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
+        lock(&self.inner)
     }
 }
 
@@ -409,12 +408,6 @@ fn take_token(state: &mut State) -> Result<u64, SchedulerError> {
         .filter(|next| *next <= i64::MAX as u64)
         .ok_or(SchedulerError::TokenExhausted)?;
     Ok(token)
-}
-
-fn lock(inner: &Mutex<State>) -> std::sync::MutexGuard<'_, State> {
-    inner
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
 #[cfg(test)]

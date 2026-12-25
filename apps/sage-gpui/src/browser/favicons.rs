@@ -18,8 +18,8 @@ use gpui::{
 use gpui_component::{Icon, IconName};
 use sage_browser::{BrowsingHistory, admit_favicon_png};
 
-use super::cdp_wire::lock;
 use super::omnibox_rules::origin_of_url;
+use sage_core::sync::lock;
 
 const MAX_CACHED_FAVICONS: usize = 256;
 

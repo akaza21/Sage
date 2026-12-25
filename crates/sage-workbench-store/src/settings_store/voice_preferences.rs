@@ -82,10 +82,7 @@ pub(super) fn migrate(connection: &Connection) -> AppResult<()> {
 
 impl SettingsStore {
     pub fn voice_preferences(&self) -> AppResult<VoicePreferences> {
-        let connection = self
-            .0
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let connection = self.lock();
         let row = connection
             .query_row(
                 "SELECT selected_model, input_device_id, idle_unload_secs
@@ -109,10 +106,7 @@ impl SettingsStore {
 
     pub fn set_voice_preferences(&self, value: VoicePreferences) -> AppResult<VoicePreferences> {
         let validated = validate_preferences(value)?;
-        let connection = self
-            .0
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let connection = self.lock();
         connection
             .execute(
                 "INSERT INTO voice_preferences(singleton, selected_model, input_device_id, idle_unload_secs)

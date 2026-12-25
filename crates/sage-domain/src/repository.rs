@@ -77,61 +77,27 @@ pub struct RootRepositoryStatus {
 
 impl RootRepositoryStatus {
     pub fn unavailable(root_id: impl Into<String>, message: impl Into<String>) -> Self {
-        Self {
-            root_id: root_id.into(),
-            state: "unavailable".into(),
-            branch: None,
-            upstream: None,
-            ahead: 0,
-            behind: 0,
-            branches: Vec::new(),
-            branches_truncated: false,
-            recent_commits: Vec::new(),
-            recent_commits_truncated: false,
-            remotes: Vec::new(),
-            remotes_truncated: false,
-            merge_in_progress: false,
-            rebase_in_progress: false,
-            cherry_pick_in_progress: false,
-            revert_in_progress: false,
-            changes: Vec::new(),
-            truncated: false,
-            changes_overflowed: false,
-            elapsed_ms: 0,
-            message: Some(message.into()),
-        }
+        Self::without_repository(root_id, "unavailable", 0, Some(message.into()))
     }
 
     pub fn not_repository(root_id: impl Into<String>, elapsed_ms: u64) -> Self {
-        Self {
-            root_id: root_id.into(),
-            state: "notRepository".into(),
-            branch: None,
-            upstream: None,
-            ahead: 0,
-            behind: 0,
-            branches: Vec::new(),
-            branches_truncated: false,
-            recent_commits: Vec::new(),
-            recent_commits_truncated: false,
-            remotes: Vec::new(),
-            remotes_truncated: false,
-            merge_in_progress: false,
-            rebase_in_progress: false,
-            cherry_pick_in_progress: false,
-            revert_in_progress: false,
-            changes: Vec::new(),
-            truncated: false,
-            changes_overflowed: false,
-            elapsed_ms,
-            message: None,
-        }
+        Self::without_repository(root_id, "notRepository", elapsed_ms, None)
     }
 
     pub fn repository_subdirectory(root_id: impl Into<String>, elapsed_ms: u64) -> Self {
+        let message = "This folder is inside a parent Git repository; select the repository top level for Source Control.";
+        Self::without_repository(root_id, "notRepository", elapsed_ms, Some(message.into()))
+    }
+
+    fn without_repository(
+        root_id: impl Into<String>,
+        state: &str,
+        elapsed_ms: u64,
+        message: Option<String>,
+    ) -> Self {
         Self {
             root_id: root_id.into(),
-            state: "notRepository".into(),
+            state: state.into(),
             branch: None,
             upstream: None,
             ahead: 0,
@@ -150,10 +116,7 @@ impl RootRepositoryStatus {
             truncated: false,
             changes_overflowed: false,
             elapsed_ms,
-            message: Some(
-                "This folder is inside a parent Git repository; select the repository top level for Source Control."
-                    .into(),
-            ),
+            message,
         }
     }
 }

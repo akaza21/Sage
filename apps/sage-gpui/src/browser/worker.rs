@@ -11,13 +11,13 @@ use std::time::{Duration, Instant};
 
 use super::cdp_input::ScrollPending;
 use super::cdp_pipe::{CdpError, CdpPipeBus};
-use super::cdp_wire::lock;
 use super::chromium::ChromiumSession;
 use super::preview_fallback::{BrowserNavError, LaunchError};
 pub(super) use super::warm_start::{
     StartMode, ViewportSpec, WorkerBatch, WorkerCommand, WorkerLaunch, WorkerOutbox,
 };
 use super::worker_dispatch::{WorkerCtx, enqueue_worker_command};
+use sage_core::sync::lock;
 
 type LiveBusSlot = Arc<Mutex<Option<(Arc<CdpPipeBus>, String)>>>;
 

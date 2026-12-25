@@ -8,6 +8,7 @@
 
 pub mod artifacts;
 pub mod chat_search_index;
+pub mod columns;
 pub mod database;
 #[cfg(any(test, feature = "store-sql", feature = "test-support"))]
 mod database_guards;

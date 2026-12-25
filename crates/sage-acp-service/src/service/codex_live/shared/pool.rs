@@ -1,3 +1,4 @@
+use sage_core::sync::lock;
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
@@ -36,10 +37,7 @@ impl CodexSharedHostPool {
         }
         let key = SharedHostKey::from_spec(binding_digest, spec);
         let candidates = {
-            let guard = self
-                .0
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            let guard = lock(&self.0);
             guard.buckets.get(&key).cloned().unwrap_or_default()
         };
         for host in candidates {
@@ -62,10 +60,7 @@ impl CodexSharedHostPool {
         let (handshake_deadline, cleanup_deadline) = deadlines;
         let key = SharedHostKey::from_spec(binding_digest, spec);
         let host_id = {
-            let mut guard = self
-                .0
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            let mut guard = lock(&self.0);
             guard.next_id = guard.next_id.wrapping_add(1);
             guard.next_id
         };
@@ -87,20 +82,14 @@ impl CodexSharedHostPool {
         };
         let pipes = LeasePipes::from_admitted(admitted);
         if poolable {
-            let mut guard = self
-                .0
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            let mut guard = lock(&self.0);
             guard.buckets.entry(key).or_default().push(host);
         }
         Ok((pipes, poolable))
     }
 
     pub(super) fn remove_host(&self, key: &SharedHostKey, host_id: u64) {
-        let mut guard = self
-            .0
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut guard = lock(&self.0);
         let empty = match guard.buckets.get_mut(key) {
             Some(list) => {
                 list.retain(|host| host.id() != host_id);
@@ -115,10 +104,7 @@ impl CodexSharedHostPool {
 
     pub(crate) fn shutdown_all(&self, deadline: Instant) {
         let hosts: Vec<Arc<CodexSharedHost>> = {
-            let mut guard = self
-                .0
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            let mut guard = lock(&self.0);
             guard
                 .buckets
                 .drain()

@@ -2,6 +2,7 @@
 //! cache (`<profile_dir>/browser-snapshots/<sha256-hex(app_id)>.jpg` + bounded `index.json`).
 //! Leaf module: depends only on `fetch` and `omnibox_rules` (zero cycles).
 
+use sage_core::sync::lock;
 use std::fs::{self, OpenOptions};
 use std::io::Write as _;
 use std::path::Path;
@@ -266,7 +267,7 @@ fn write_disk_index(dir: &Path, entries: &[DiskEntry]) -> bool {
 }
 
 pub(super) fn disk_stats_in(dir: &Path) -> (usize, usize) {
-    let _g = DISK_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let _g = lock(&DISK_LOCK);
     let entries = read_disk_index(dir);
     (entries.len(), entries.iter().map(|e| e.bytes).sum())
 }
@@ -283,7 +284,7 @@ pub fn write_pinned_to_disk_checked(
     {
         return false;
     }
-    let _g = DISK_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let _g = lock(&DISK_LOCK);
     if expected_gen.is_some_and(|g| CLEAR_GEN.load(Ordering::Acquire) != g) {
         return false;
     }
@@ -333,7 +334,7 @@ pub(super) fn load_pinned_from_disk_in(
     expected_url_or_origin: &str,
     dark_mode: bool,
 ) -> Option<SnapshotRecord> {
-    let _g = DISK_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let _g = lock(&DISK_LOCK);
     if is_symlink_or_reparse(dir) {
         return None;
     }
@@ -371,7 +372,7 @@ pub(super) fn load_pinned_from_disk_in(
 }
 
 fn remove_disk_entries(dir: &Path, pred: impl Fn(&DiskEntry) -> bool, direct: Option<String>) {
-    let _g = DISK_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let _g = lock(&DISK_LOCK);
     if is_symlink_or_reparse(dir) || !dir.is_dir() {
         return;
     }
@@ -404,7 +405,7 @@ pub(super) fn remove_origin_disk_entries(dir: &Path, origin: &str) {
 }
 
 pub(super) fn clear_disk_dir(dir: &Path) {
-    let _g = DISK_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let _g = lock(&DISK_LOCK);
     if is_symlink_or_reparse(dir) || !dir.is_dir() {
         return;
     }

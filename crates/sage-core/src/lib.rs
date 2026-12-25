@@ -16,6 +16,7 @@ pub mod files;
 pub mod limits;
 pub mod profile_dir;
 pub mod rt;
+pub mod sync;
 pub mod text;
 pub mod time;
 pub mod widget_spec;

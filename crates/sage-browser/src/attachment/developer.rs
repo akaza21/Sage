@@ -1,3 +1,4 @@
+use sage_core::sync::lock;
 use std::collections::HashMap;
 use std::sync::{
     Arc, Mutex,
@@ -35,10 +36,7 @@ pub(super) struct DeveloperAccess {
 impl DeveloperAccess {
     pub(super) fn new(events: Arc<DeveloperRegistry>, label: &str) -> Self {
         let tab = {
-            let mut tabs = events
-                .tabs
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            let mut tabs = lock(&events.tabs);
             tabs.retain(|_, tab| tab.strong_count() != 0);
             match tabs.get(label).and_then(std::sync::Weak::upgrade) {
                 Some(tab) => tab,

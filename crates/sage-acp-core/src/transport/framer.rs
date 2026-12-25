@@ -126,6 +126,27 @@ impl IncrementalFrameDecoder {
         self.drain_pending()
     }
 
+    /// Reads exactly one bounded frame and keeps any further frames of the
+    /// same chunk for the next call.
+    pub(crate) fn read_frame(
+        &mut self,
+        input: &mut impl std::io::Read,
+    ) -> Result<Option<Frame>, FrameError> {
+        let mut chunk = [0_u8; 8 * 1024];
+        loop {
+            if let Some(frame) = self.drain_pending()? {
+                return Ok(Some(frame));
+            }
+            let read = input.read(&mut chunk).map_err(|_| FrameError::Io)?;
+            if read == 0 {
+                return self.finish();
+            }
+            if let Some(frame) = self.push_chunk(&chunk[..read])? {
+                return Ok(Some(frame));
+            }
+        }
+    }
+
     pub fn drain_pending(&mut self) -> Result<Option<Frame>, FrameError> {
         while self.pending_cursor < self.pending.len() {
             let byte = self.pending[self.pending_cursor];

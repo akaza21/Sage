@@ -48,10 +48,7 @@ impl SettingsStore {
                 "draft command catalog exceeds its bound".into(),
             ));
         }
-        let mut connection = self
-            .0
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut connection = self.lock();
         let transaction = connection.transaction().db()?;
         let stored: Option<String> = transaction
             .query_row(
@@ -86,10 +83,7 @@ impl SettingsStore {
 
     pub fn draft_commands(&self, harness_id: &str, project_id: &str) -> AppResult<Option<String>> {
         admitted(harness_id, project_id)?;
-        let connection = self
-            .0
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let connection = self.lock();
         connection
             .query_row(
                 "SELECT commands_json FROM draft_command_catalogs WHERE harness_id = ?1

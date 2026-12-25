@@ -1,3 +1,4 @@
+use sage_core::sync::lock;
 use std::{
     future::Future,
     pin::Pin,
@@ -111,10 +112,7 @@ impl AcpService {
     }
 
     pub fn set_artifacts_notice_sink(&self, sink: crate::artifacts_mcp::ArtifactsNoticeSink) {
-        *self
-            .artifacts_notice_sink
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(sink);
+        *lock(&self.artifacts_notice_sink) = Some(sink);
     }
 
     pub(super) fn attach_artifacts_mcp(

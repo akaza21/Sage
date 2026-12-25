@@ -13,9 +13,10 @@ use sage_domain::harness::ModelOption;
 use serde::{Deserialize, Serialize};
 
 use sage_acp_core::{
-    BINARY_PROBE_FAILURE_BACKOFF_MS, BinaryFileIdentity, lock, now_epoch_ms, read_binary_identity,
+    BINARY_PROBE_FAILURE_BACKOFF_MS, BinaryFileIdentity, now_epoch_ms, read_binary_identity,
     write_json_atomic,
 };
+use sage_core::sync::lock;
 #[cfg(unix)]
 use sage_process::process_group::ProcessGroup;
 #[cfg(windows)]

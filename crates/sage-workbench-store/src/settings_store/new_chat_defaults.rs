@@ -65,10 +65,7 @@ pub(super) fn admitted_new_chat_defaults(value: &NewChatDefaults) -> AppResult<(
 
 impl SettingsStore {
     pub fn new_chat_defaults(&self) -> AppResult<NewChatDefaults> {
-        let connection = self
-            .0
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let connection = self.lock();
         let stored = connection
             .query_row(
                 "SELECT harness_id, model_id, effort FROM new_chat_defaults WHERE singleton = 1",
@@ -88,10 +85,7 @@ impl SettingsStore {
 
     pub fn set_new_chat_defaults(&self, value: NewChatDefaults) -> AppResult<NewChatDefaults> {
         admitted_new_chat_defaults(&value)?;
-        let connection = self
-            .0
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let connection = self.lock();
         match value.harness_id.as_deref() {
             None => {
                 connection

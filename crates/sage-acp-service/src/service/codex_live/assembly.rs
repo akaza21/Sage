@@ -1,3 +1,4 @@
+use sage_core::sync::lock;
 use std::{
     sync::{Arc, atomic::AtomicU64},
     time::Instant,
@@ -204,10 +205,7 @@ impl Lane<'_> {
         let runner = LiveRunnerHandle::new(Arc::clone(&mailbox), control);
         #[cfg(test)]
         let finish_park_failure = {
-            let mut failure = self
-                .runtime_port_finish_park_failure
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            let mut failure = lock(&self.runtime_port_finish_park_failure);
             std::mem::take(&mut *failure)
         };
         #[cfg(test)]
@@ -292,10 +290,7 @@ impl Lane<'_> {
             operation_deadline,
             cleanup_deadline,
         ) {
-            let active = active
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .take();
+            let active = lock(&active).take();
             return Err(self
                 .recover_runner_start(&abort, failure, host, runner, active)
                 .await);

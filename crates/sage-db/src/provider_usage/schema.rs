@@ -1,3 +1,4 @@
+use crate::columns::has_column;
 use std::path::Path;
 
 use rusqlite::Connection;
@@ -84,16 +85,7 @@ pub(super) fn configure_connection(connection: &Connection) -> AppResult<()> {
 }
 
 fn migrate_quota_window_labels(connection: &Connection) -> AppResult<()> {
-    let mut stmt = connection
-        .prepare("PRAGMA table_info(harness_quota_windows)")
-        .db()?;
-    let has_label = stmt
-        .query_map([], |row| row.get::<_, String>(1))
-        .db()?
-        .filter_map(Result::ok)
-        .any(|col| col == "label");
-    drop(stmt);
-    if has_label {
+    if has_column(connection, "harness_quota_windows", "label")? {
         return Ok(());
     }
     connection
@@ -123,16 +115,7 @@ fn migrate_quota_window_labels(connection: &Connection) -> AppResult<()> {
 }
 
 fn migrate_quota_credits(connection: &Connection) -> AppResult<()> {
-    let mut stmt = connection
-        .prepare("PRAGMA table_info(harness_quota_snapshots)")
-        .db()?;
-    let has_credits = stmt
-        .query_map([], |row| row.get::<_, String>(1))
-        .db()?
-        .filter_map(Result::ok)
-        .any(|col| col == "remaining_credits");
-    drop(stmt);
-    if has_credits {
+    if has_column(connection, "harness_quota_snapshots", "remaining_credits")? {
         return Ok(());
     }
     connection

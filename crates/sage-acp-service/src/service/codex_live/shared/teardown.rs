@@ -1,3 +1,4 @@
+use sage_core::sync::lock;
 use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
@@ -31,10 +32,7 @@ impl CodexSharedHost {
     }
 
     pub(super) fn wait_lease_exit(&self, slot: LeaseSlot) -> Result<TreeExit, LaunchError> {
-        let mut inner = self
-            .inner
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut inner = lock(&self.inner);
         loop {
             if let Some(exit) = inner.os_exit {
                 return Ok(exit);
@@ -80,10 +78,7 @@ impl CodexSharedHost {
             };
         }
         let claim_winner = {
-            let mut inner = self
-                .inner
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            let mut inner = lock(&self.inner);
             if !inner.os_zero_claimed {
                 inner.os_zero_claimed = true;
                 true
@@ -95,10 +90,7 @@ impl CodexSharedHost {
             let os_res = self.os_control.wait_zero_before(deadline);
             self.join_io_threads();
             let cached = os_res.as_ref().map(|(exit, _)| *exit).map_err(|e| *e);
-            let mut inner = self
-                .inner
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            let mut inner = lock(&self.inner);
             inner.os_zero_result = Some(cached);
             self.cv.notify_all();
             drop(inner);
@@ -109,10 +101,7 @@ impl CodexSharedHost {
                 )
             })
         } else {
-            let mut inner = self
-                .inner
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            let mut inner = lock(&self.inner);
             while inner.os_zero_result.is_none() {
                 let now = Instant::now();
                 if now >= deadline {
@@ -136,10 +125,7 @@ impl CodexSharedHost {
         slot: LeaseSlot,
         exit: Option<TreeExit>,
     ) -> (Vec<Value>, bool, bool) {
-        let mut inner = self
-            .inner
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut inner = lock(&self.inner);
         let mut outgoing = Vec::new();
         if let Some(entry) = inner.leases.get_mut(&slot) {
             entry.tx = None;

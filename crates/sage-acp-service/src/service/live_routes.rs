@@ -1,3 +1,4 @@
+use sage_core::sync::lock;
 use std::{
     sync::Arc,
     time::{Duration, Instant},
@@ -225,12 +226,8 @@ impl AcpService {
     }
 
     pub(in crate::service) fn has_retained_recovery(&self) -> bool {
-        self.lanes().any(|lane| {
-            lane.codex_recovery
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .is_some()
-        })
+        self.lanes()
+            .any(|lane| lock(&lane.codex_recovery).is_some())
     }
 }
 

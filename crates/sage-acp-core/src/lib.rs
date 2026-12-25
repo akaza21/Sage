@@ -184,7 +184,7 @@ pub use native_launch::{
     MAX_ADDITIONAL_DIRS, agent_environment, contained_launch_spec, digest_identity,
     inherited_environment, set_variable,
 };
-pub use native_probe::{LineProbe, cache_entry, exchange_lines, lock, profile_directory};
+pub use native_probe::{LineProbe, cache_entry, exchange_lines, profile_directory};
 pub use node_engine::{parse_node_version, satisfies};
 pub use package_manifest::{
     PackageManifestError, declared_test_commands_for_project, read_bounded_package_manifest,

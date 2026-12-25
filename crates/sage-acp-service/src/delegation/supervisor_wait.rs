@@ -1,3 +1,4 @@
+use sage_core::sync::lock;
 use std::collections::{HashMap, HashSet};
 use std::sync::{
     Arc, Mutex,
@@ -70,9 +71,7 @@ struct WaiterGuard {
 impl WaiterGuard {
     fn acquire(waiters: &Arc<Mutex<HashMap<String, Arc<Notify>>>>, parent_chat_id: &str) -> Self {
         let notify = {
-            let mut guard = waiters
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            let mut guard = lock(waiters);
             guard
                 .entry(parent_chat_id.to_owned())
                 .or_insert_with(|| Arc::new(Notify::new()))
@@ -88,10 +87,7 @@ impl WaiterGuard {
 
 impl Drop for WaiterGuard {
     fn drop(&mut self) {
-        let mut guard = self
-            .waiters
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut guard = lock(&self.waiters);
         if let Some(entry) = guard.get(&self.parent_chat_id)
             && Arc::ptr_eq(entry, &self.notify)
             && Arc::strong_count(entry) <= 2
@@ -212,11 +208,7 @@ fn load_wait_targets(
         .as_ref()
         .map(|r| r.admitted_harnesses())
         .unwrap_or_default();
-    let stalled_set = ctx
-        .stalled
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
-        .clone();
+    let stalled_set = lock(ctx.stalled).clone();
     let mut out = Vec::with_capacity(target_ids.len());
     for id in target_ids {
         let found = all

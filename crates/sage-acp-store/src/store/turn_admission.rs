@@ -58,3 +58,18 @@ pub(super) fn ensure_repository_unleased(
     }
     Ok(())
 }
+
+pub(super) fn next_turn_ordinal(
+    transaction: &rusqlite::Transaction<'_>,
+    session: &str,
+) -> Result<i64, StoreError> {
+    let ordinal = transaction.query_row(
+        "SELECT COALESCE(MAX(ordinal), -1) + 1 FROM turns WHERE session_id=?1",
+        [session],
+        |row| row.get(0),
+    )?;
+    if ordinal < 0 {
+        return Err(StoreError::CounterExhausted);
+    }
+    Ok(ordinal)
+}

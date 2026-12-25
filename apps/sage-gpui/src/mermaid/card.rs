@@ -2,6 +2,7 @@
 //! with deterministic GPU atlas eviction, zero cached budget refusals, and display-sized
 //! rasterization) plus shared clipboard toast helper.
 
+use sage_core::sync::lock;
 use std::collections::hash_map::DefaultHasher;
 use std::collections::{HashMap, VecDeque};
 use std::hash::{Hash, Hasher};
@@ -333,7 +334,7 @@ impl DiagramCache {
 fn advance_frame_gen(cx: &mut App) {
     let dropped = {
         let budget = MAX_CACHE_BYTES.saturating_sub(shared_viewport_pool_bytes());
-        let mut st = cache_lock().lock().unwrap_or_else(|e| e.into_inner());
+        let mut st = lock(cache_lock());
         st.advance_frame_within(budget)
     };
     drop_all(dropped, cx);
@@ -347,7 +348,7 @@ pub(super) fn evict_inline_to_budget(
     cx: &mut App,
 ) {
     let dropped = {
-        let mut st = cache_lock().lock().unwrap_or_else(|e| e.into_inner());
+        let mut st = lock(cache_lock());
         let cutoff = st.frame_gen.saturating_sub(1);
         st.evict_prior_except(cutoff, CACHE_CAP, target_max, Some(protect))
     };
@@ -356,10 +357,7 @@ pub(super) fn evict_inline_to_budget(
 
 /// Returns total currently resident bytes in the shared inline diagram cache.
 pub fn diagram_cache_bytes() -> usize {
-    cache_lock()
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .total_bytes()
+    lock(cache_lock()).total_bytes()
 }
 
 /// Computes and caches the intrinsic SVG `(width, height)` of a Mermaid or raw SVG diagram
@@ -370,7 +368,7 @@ pub fn measure_diagram_natural_size(source: &str, raw: bool, dark: bool) -> Opti
     source.hash(&mut hasher);
     let key = (hasher.finish(), source.len(), raw);
     {
-        let guard = cache_lock().lock().unwrap_or_else(|e| e.into_inner());
+        let guard = lock(cache_lock());
         if let Some(&(_, dims)) = guard.measured_sizes.iter().find(|(k, _)| *k == key) {
             return dims;
         }
@@ -386,10 +384,7 @@ pub fn measure_diagram_natural_size(source: &str, raw: bool, dark: bool) -> Opti
         }
     }
     let dims = super::raster::compute_diagram_natural_size(source, raw, dark);
-    cache_lock()
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .record_measured_size(key, dims);
+    lock(cache_lock()).record_measured_size(key, dims);
     dims
 }
 
@@ -402,7 +397,7 @@ pub(super) fn retry_cached_diagram(
 ) {
     let key = make_diagram_cache_key(src, dark, raw, scale_factor);
     let dropped = {
-        let mut st = cache_lock().lock().unwrap_or_else(|e| e.into_inner());
+        let mut st = lock(cache_lock());
         st.retry_key(key)
     };
     drop_all(dropped, cx);
@@ -419,7 +414,7 @@ pub(super) fn cached_diagram(
     let key = make_diagram_cache_key(src, dark, raw, spec.scale_factor);
     let (sched, result, spawn, dropped) = {
         let budget = MAX_CACHE_BYTES.saturating_sub(shared_viewport_pool_bytes());
-        let mut st = cache_lock().lock().unwrap_or_else(|e| e.into_inner());
+        let mut st = lock(cache_lock());
         st.lookup_or_pend_within(key, budget)
     };
     drop_all(dropped, cx);
@@ -438,7 +433,7 @@ pub(super) fn cached_diagram(
             }
             cx.update(|cx| {
                 let budget = MAX_CACHE_BYTES.saturating_sub(shared_viewport_pool_bytes());
-                let mut st = cache_lock().lock().unwrap_or_else(|e| e.into_inner());
+                let mut st = lock(cache_lock());
                 let dropped = st.finish_within(key, out, budget);
                 drop(st);
                 drop_all(dropped, cx);

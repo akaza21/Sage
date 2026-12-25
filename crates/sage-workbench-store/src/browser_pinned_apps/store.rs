@@ -209,7 +209,7 @@ impl PinnedAppStore {
 }
 
 fn open_connection(path: &str) -> rusqlite::Result<Connection> {
-    let _open_guard = OPEN_SERIALIZER.lock().unwrap_or_else(|e| e.into_inner());
+    let _open_guard = sage_core::sync::lock(&OPEN_SERIALIZER);
     let mut conn = Connection::open(path)?;
     conn.pragma_update(None, "busy_timeout", 5000)?;
     let mode: String = conn.pragma_query_value(None, "journal_mode", |r| r.get(0))?;

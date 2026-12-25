@@ -1,3 +1,4 @@
+use sage_core::sync::lock;
 use std::borrow::Cow;
 use std::collections::hash_map::DefaultHasher;
 use std::collections::{HashMap, HashSet};
@@ -13,7 +14,7 @@ mod restore;
 mod target;
 mod writer;
 
-use self::writer::{Change, NotKept, Writer, lock};
+use self::writer::{Change, NotKept, Writer};
 
 use super::{
     ComposerAttachment, ComposerContextChip, NEW_THREAD_KEY, QueuedPrompt, WorkbenchState,

@@ -1,5 +1,6 @@
 //! Serialized, coalescing off-UI-thread writer for `WorkbenchLayout` SQLite persistence (`T1.4`).
 
+use sage_core::sync::lock;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Condvar, LazyLock, Mutex};
@@ -29,7 +30,7 @@ fn write_layout(runtime: &BackendRuntime, layout: WorkbenchLayout) {
 
 pub(super) fn enqueue_layout(runtime: BackendRuntime, layout: WorkbenchLayout) {
     let key = runtime.browser_profile_dir();
-    let mut state = LAYOUT_QUEUE.0.lock().unwrap_or_else(|p| p.into_inner());
+    let mut state = lock(&LAYOUT_QUEUE.0);
     if !state.pending.contains_key(&key) && state.pending.len() >= MAX_PENDING_STORES {
         drop(state);
         return write_layout(&runtime, layout);
@@ -52,7 +53,7 @@ pub(super) fn enqueue_layout(runtime: BackendRuntime, layout: WorkbenchLayout) {
 fn drain_loop() {
     loop {
         let next = {
-            let mut state = LAYOUT_QUEUE.0.lock().unwrap_or_else(|p| p.into_inner());
+            let mut state = lock(&LAYOUT_QUEUE.0);
             state.in_flight = None;
             let Some(key) = state.pending.keys().next().cloned() else {
                 state.running = false;
@@ -72,7 +73,7 @@ fn drain_loop() {
 /// Waits up to 2 s for any queued or in-flight layout write for `key` to commit (`PBP-1`).
 pub(super) fn flush_for(key: &Path) {
     let deadline = Instant::now() + Duration::from_secs(2);
-    let mut state = LAYOUT_QUEUE.0.lock().unwrap_or_else(|p| p.into_inner());
+    let mut state = lock(&LAYOUT_QUEUE.0);
     while state.pending.contains_key(key) || state.in_flight.as_deref() == Some(key) {
         let Some(rem) = deadline.checked_duration_since(Instant::now()) else {
             break;

@@ -1,3 +1,4 @@
+use sage_core::sync::lock;
 use std::collections::{HashMap, HashSet};
 #[cfg(any(test, debug_assertions, feature = "test-support"))]
 use std::sync::atomic::AtomicU64;
@@ -125,60 +126,36 @@ impl DelegationHandle {
         when
     }
     pub fn set_runner(&self, runner: Arc<dyn ChildRunner>) {
-        *self
-            .runner
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(runner);
+        *lock(&self.runner) = Some(runner);
     }
 
     pub fn set_notice_sink(&self, sink: DelegationNoticeSink) {
-        *self
-            .notice_sink
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(sink);
+        *lock(&self.notice_sink) = Some(sink);
     }
 
     pub fn runner(&self) -> Option<Arc<dyn ChildRunner>> {
-        self.runner
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .clone()
+        lock(&self.runner).clone()
     }
 
     pub fn is_stalled(&self, child_chat_id: &str) -> bool {
-        self.stalled
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .contains(child_chat_id)
+        lock(&self.stalled).contains(child_chat_id)
     }
 
     pub fn is_tracked_active_child(&self, child_chat_id: &str) -> bool {
-        self.active_children
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .contains(child_chat_id)
+        lock(&self.active_children).contains(child_chat_id)
     }
 
     pub(super) fn track_active_child(&self, child_chat_id: &str) {
-        self.active_children
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .insert(child_chat_id.to_owned());
+        lock(&self.active_children).insert(child_chat_id.to_owned());
     }
 
     pub(super) fn untrack_active_child(&self, child_chat_id: &str) {
-        self.active_children
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .remove(child_chat_id);
+        lock(&self.active_children).remove(child_chat_id);
     }
 
     #[cfg(any(test, debug_assertions, feature = "test-support"))]
     pub fn waiter_count(&self) -> usize {
-        self.waiters
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .len()
+        lock(&self.waiters).len()
     }
 
     pub fn notify_turn_notice(&self, project_id: String, chat_id: String) {

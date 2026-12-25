@@ -1,3 +1,4 @@
+use sage_core::sync::lock;
 use std::{
     ffi::OsString,
     path::Path,
@@ -15,7 +16,7 @@ use sage_core::limits::LIMITS;
 use sage_domain::harness::ModelOption;
 
 use sage_acp_core::MAX_COMMANDS;
-use sage_acp_core::{AvailableCommand, LineProbe, exchange_lines, lock, place_commands};
+use sage_acp_core::{AvailableCommand, LineProbe, exchange_lines, place_commands};
 
 const PROBE_TIMEOUT: Duration = Duration::from_secs(20);
 const REQUEST_ID: &str = "sage-model-probe";

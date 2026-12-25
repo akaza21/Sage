@@ -4,6 +4,7 @@ use std::sync::{
 };
 
 use sage_core::error::{AppError, AppResult};
+use sage_core::sync::lock;
 
 use sage_domain::{
     file_operations::TrashResourceKind, project::DirectoryListing, resource::ResourceRef,
@@ -40,10 +41,7 @@ pub struct ResourceTrashMarker {
 
 impl ResourceTrashMarker {
     fn retain(&self, authority: Arc<platform::ResourceTrashAuthority>) {
-        *self
-            .authority
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(authority);
+        *lock(&self.authority) = Some(authority);
     }
 
     pub(crate) fn record_mutation_started(&self) {

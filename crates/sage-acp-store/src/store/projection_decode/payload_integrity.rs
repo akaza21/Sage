@@ -1,7 +1,8 @@
+use sage_core::sync::lock;
 use std::{
     collections::{HashSet, hash_map::RandomState},
     hash::BuildHasher,
-    sync::{Mutex, OnceLock, PoisonError},
+    sync::{Mutex, OnceLock},
 };
 
 use super::{ItemRow, StoreError};
@@ -86,20 +87,13 @@ pub(super) fn admit_payload(row: &ItemRow) -> Result<(), StoreError> {
         row.payload_bytes,
         row.payload_digest.as_str(),
     ));
-    let mut generations = verified
-        .generations
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner);
+    let mut generations = lock(&verified.generations);
     if generations.admit_known(key) {
         return Ok(());
     }
     drop(generations);
     verify_payload_digest(row)?;
-    verified
-        .generations
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner)
-        .insert(key);
+    lock(&verified.generations).insert(key);
     Ok(())
 }
 

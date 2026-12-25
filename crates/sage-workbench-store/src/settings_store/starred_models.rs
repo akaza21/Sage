@@ -37,10 +37,7 @@ fn validate_key(field: &str, value: &str, max_bytes: usize) -> AppResult<String>
 
 impl SettingsStore {
     pub fn starred_models(&self) -> AppResult<BTreeMap<String, Vec<String>>> {
-        let connection = self
-            .0
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let connection = self.lock();
         let mut statement = connection
             .prepare(
                 "SELECT binding_id, model_id FROM starred_models
@@ -70,10 +67,7 @@ impl SettingsStore {
     ) -> AppResult<Vec<String>> {
         let binding_id = validate_key("bindingId", binding_id, MAX_BINDING_ID_BYTES)?;
         let model_id = validate_key("modelId", model_id, MAX_MODEL_ID_BYTES)?;
-        let connection = self
-            .0
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let connection = self.lock();
         if starred {
             connection
                 .execute(

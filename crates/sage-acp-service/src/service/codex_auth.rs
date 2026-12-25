@@ -1,3 +1,4 @@
+use sage_core::sync::lock;
 use std::sync::{
     Arc, Mutex,
     atomic::{AtomicBool, AtomicU64, Ordering},
@@ -67,10 +68,7 @@ impl CodexAuthManager {
     }
 
     pub fn snapshot(&self, scope: CodexAuthScope) -> CodexAuthResponse {
-        let state = *self
-            .state
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let state = *lock(&self.state);
         response(scope, state)
     }
 
@@ -213,10 +211,7 @@ impl CodexAuthManager {
     }
 
     fn clear_cancel(&self) {
-        *self
-            .cancel
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner) = None;
+        *lock(&self.cancel) = None;
     }
 
     fn publish(&self, phase: CodexAuthPhase) -> AuthState {
@@ -224,20 +219,12 @@ impl CodexAuthManager {
             phase,
             revision: self.next_revision.fetch_add(1, Ordering::AcqRel),
         };
-        *self
-            .state
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner) = state;
+        *lock(&self.state) = state;
         state
     }
 
     pub fn invalidate(&self) {
-        if let Some(active) = self
-            .cancel
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .as_ref()
-        {
+        if let Some(active) = lock(&self.cancel).as_ref() {
             active.store(true, Ordering::Release);
         }
         self.clear_cancel();

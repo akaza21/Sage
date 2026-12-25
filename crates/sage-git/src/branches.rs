@@ -2,6 +2,7 @@ use std::path::PathBuf;
 
 use sage_core::error::{AppError, AppResult};
 
+use crate::parse::{require_nul_records, trim_trailing_newlines};
 use sage_workspace::Workspace;
 
 pub(crate) const MAX_LOCAL_BRANCHES: usize = 500;
@@ -182,7 +183,7 @@ pub(crate) fn valid_branch_name(name: &str) -> bool {
 
 fn branch_records(bytes: &[u8], output_truncated: bool) -> AppResult<Vec<&str>> {
     let fields = if bytes.contains(&0) {
-        complete_nul_records(bytes, output_truncated)?
+        require_nul_records(bytes, output_truncated, "branch")?
             .split(|byte| *byte == 0)
             .collect::<Vec<_>>()
     } else {
@@ -195,28 +196,4 @@ fn branch_records(bytes: &[u8], output_truncated: bool) -> AppResult<Vec<&str>> 
                 .map_err(|_| AppError::Git("Git returned a non-UTF-8 branch name".into()))
         })
         .collect()
-}
-
-fn trim_trailing_newlines(bytes: &[u8]) -> &[u8] {
-    let mut end = bytes.len();
-    while end > 0 && matches!(bytes[end - 1], b'\n' | b'\r') {
-        end -= 1;
-    }
-    &bytes[..end]
-}
-
-fn complete_nul_records(bytes: &[u8], output_truncated: bool) -> AppResult<&[u8]> {
-    if bytes.is_empty() {
-        return Ok(bytes);
-    }
-    if !output_truncated && !bytes.ends_with(&[0]) {
-        return Err(AppError::Git("Git branch list record is incomplete".into()));
-    }
-    if !output_truncated {
-        return Ok(bytes);
-    }
-    Ok(bytes
-        .iter()
-        .rposition(|byte| *byte == 0)
-        .map_or(&[][..], |last| &bytes[..=last]))
 }

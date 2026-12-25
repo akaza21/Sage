@@ -7,6 +7,7 @@ use std::{
 use rusqlite::Connection;
 use sage_core::error::{AppError, AppResult};
 
+use crate::columns::has_column;
 use crate::error::SqliteResultExt;
 use sage_core::files::reject_path_alias;
 
@@ -146,20 +147,6 @@ fn upgrade_schema_if_needed(connection: &Connection) -> AppResult<()> {
     }
     connection.execute_batch("PRAGMA foreign_keys = ON;").db()?;
     Ok(())
-}
-
-fn has_column(connection: &Connection, table: &str, column: &str) -> AppResult<bool> {
-    let mut stmt = connection
-        .prepare(&format!("PRAGMA table_info({table})"))
-        .db()?;
-    let mut rows = stmt.query([]).db()?;
-    while let Some(row) = rows.next().db()? {
-        let name: String = row.get(1).db()?;
-        if name == column {
-            return Ok(true);
-        }
-    }
-    Ok(false)
 }
 
 pub(super) fn reject_sidecar_aliases(database_path: &Path) -> AppResult<()> {

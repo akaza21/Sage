@@ -1,4 +1,5 @@
 use super::*;
+use sage_core::sync::lock;
 
 impl RuntimeHost {
     pub(crate) fn try_notify_turn_started(
@@ -180,10 +181,7 @@ impl RuntimeHost {
         &self,
         timeout: Duration,
     ) -> Result<(), HostError> {
-        let mut thread = self
-            .thread
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut thread = lock(&self.thread);
         let Some(worker) = thread.as_mut() else {
             return Ok(());
         };

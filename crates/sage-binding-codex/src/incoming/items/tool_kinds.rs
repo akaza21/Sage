@@ -44,11 +44,7 @@ pub(super) fn mcp_tool(
             .as_deref()
             .and_then(clipped_output),
     };
-    let input_summary = item
-        .get("arguments")
-        .filter(|value| !value.is_null())
-        .and_then(sage_acp_core::compact_json)
-        .and_then(|text| bounded_summary(&text));
+    let input_summary = arguments_summary(item);
     let mcp_server = server
         .filter(|_| tool.is_some())
         .map(|server| SafeText::new("mcpServer", server))
@@ -132,11 +128,7 @@ pub(super) fn dynamic_tool(
         None => raw_tool.to_owned(),
     };
     let label = bounded_label(Some(&sanitize(&display)), "Tool");
-    let input_summary = item
-        .get("arguments")
-        .filter(|value| !value.is_null())
-        .and_then(sage_acp_core::compact_json)
-        .and_then(|text| bounded_summary(&text));
+    let input_summary = arguments_summary(item);
     let output_summary = dynamic_tool_output(item.get("contentItems"))
         .as_deref()
         .and_then(clipped_output);
@@ -369,6 +361,13 @@ fn clipped_output(text: &str) -> Option<String> {
         }
         bounded_output_summary(&format!("{}{TRUNCATED}", clip_utf8(text, limit)))
     })
+}
+
+fn arguments_summary(item: &Map<String, Value>) -> Option<String> {
+    item.get("arguments")
+        .filter(|value| !value.is_null())
+        .and_then(sage_acp_core::compact_json)
+        .and_then(|text| bounded_summary(&text))
 }
 
 fn dynamic_tool_output(items: Option<&Value>) -> Option<String> {

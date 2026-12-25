@@ -2,6 +2,7 @@
 //! and bounded `ParsedSvg` (`usvg::Tree`) LRU cache (hard `<= 4`-entry + `<= 2 MB` raw input
 //! SVG byte cap, cleared on idle teardown) shared by Artifact Pane and Lightbox.
 
+use sage_core::sync::lock;
 use std::collections::VecDeque;
 use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
@@ -133,7 +134,7 @@ impl ParsedSvgLru {
 
 /// Returns `(entries, raw_svg_bytes, hits, misses)` for the bounded `ParsedSvg` LRU cache.
 pub fn parsed_svg_cache_stats() -> (usize, usize, u64, u64) {
-    let g = parsed_lru().lock().unwrap_or_else(|e| e.into_inner());
+    let g = lock(parsed_lru());
     (g.entries.len(), g.total_bytes, g.hits, g.misses)
 }
 
@@ -161,9 +162,7 @@ pub fn cached_parsed_svg_bytes(
         bold_small_text: !raw && !eff_shapes && bold_small_text,
         shapes_only: eff_shapes,
     };
-    parsed_lru()
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
+    lock(parsed_lru())
         .entries
         .iter()
         .rev()
@@ -173,7 +172,7 @@ pub fn cached_parsed_svg_bytes(
 
 /// Clears the bounded `ParsedSvg` LRU cache and resets hit/miss counters.
 pub fn clear_parsed_svg_cache() {
-    *parsed_lru().lock().unwrap_or_else(|e| e.into_inner()) = ParsedSvgLru::default();
+    *lock(parsed_lru()) = ParsedSvgLru::default();
 }
 
 pub(super) fn content_hash(src: &str) -> u64 {
@@ -312,10 +311,7 @@ pub(super) fn resolve_parsed_tree(
         bold_small_text: false,
         shapes_only: false,
     };
-    let existing = parsed_lru()
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .peek_any_weight(probe);
+    let existing = lock(parsed_lru()).peek_any_weight(probe);
     let (dims, full_svg, text_boxes, hit_index, prev_failed) = if let Some(e) = existing {
         (
             (e.width, e.height, e.kind),
@@ -351,12 +347,7 @@ pub(super) fn resolve_parsed_tree(
         shapes_only: true,
         ..probe
     };
-    let get_cached = |k| {
-        parsed_lru()
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .get_exact(k)
-    };
+    let get_cached = |k| lock(parsed_lru()).get_exact(k);
     let build_full = |full: Arc<Vec<u8>>, boxes, hi, failed| {
         let svg = if raw {
             Arc::clone(&full)
@@ -406,7 +397,7 @@ pub(super) fn resolve_parsed_tree(
         (parsed, false)
     };
     let (text_overlay, hit_index) = (entry.text_overlay.clone(), entry.hit_index.clone());
-    let mut g = parsed_lru().lock().unwrap_or_else(|e| e.into_inner());
+    let mut g = lock(parsed_lru());
     if hit {
         g.hits = g.hits.saturating_add(1);
     } else {

@@ -57,19 +57,13 @@ impl RuntimeHost {
     fn record_shutdown_phase(&self, _phase: &'static str) {
         #[cfg(any(test, feature = "test-support"))]
         {
-            *self
-                .last_shutdown_phase
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner) = _phase;
+            *sage_core::sync::lock(&self.last_shutdown_phase) = _phase;
         }
     }
 
     #[cfg(all(any(test, feature = "test-support"), windows))]
     pub fn last_shutdown_phase(&self) -> &'static str {
-        *self
-            .last_shutdown_phase
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
+        *sage_core::sync::lock(&self.last_shutdown_phase)
     }
 
     pub(crate) fn shutdown_before(&self, deadline: Instant) -> Result<(), HostError> {

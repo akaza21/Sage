@@ -327,27 +327,42 @@ fn verify_owner(
         });
     }
     if let Some(parent) = &command.parent_activity_id {
-        let parent_ok: bool = transaction.query_row(
-            "SELECT EXISTS(SELECT 1 FROM session_activities WHERE id=?1 AND project_id=?2
-             AND chat_id=?3 AND session_id=?4 AND turn_id=?5 AND runtime_epoch=?6)",
-            params![
-                parent.as_str(),
-                command.project_id.as_str(),
-                command.chat_id.as_str(),
-                command.session_id.as_str(),
-                command.turn_id.as_str(),
-                command.runtime_epoch.get() as i64
+        require_activity(
+            transaction,
+            parent,
+            [
+                &command.project_id.as_str(),
+                &command.chat_id.as_str(),
+                &command.session_id.as_str(),
+                &command.turn_id.as_str(),
+                &(command.runtime_epoch.get() as i64),
             ],
-            |row| row.get(0),
+            "parentActivity",
         )?;
-        if !parent_ok {
-            return Err(StoreError::Conflict {
-                resource: "parentActivity",
-            });
-        }
     }
     Ok(())
 }
+
+/// `owner` is the project, Chat, session, Turn and runtime epoch.
+pub(super) fn require_activity(
+    transaction: &Transaction<'_>,
+    activity: &SageActivityId,
+    [project, chat, session, turn, epoch]: [&dyn rusqlite::ToSql; 5],
+    resource: &'static str,
+) -> Result<(), StoreError> {
+    let owned: bool = transaction.query_row(
+        "SELECT EXISTS(SELECT 1 FROM session_activities WHERE id=?1 AND project_id=?2
+         AND chat_id=?3 AND session_id=?4 AND turn_id=?5 AND runtime_epoch=?6)",
+        params![activity.as_str(), project, chat, session, turn, epoch],
+        |row| row.get(0),
+    )?;
+    if owned {
+        Ok(())
+    } else {
+        Err(StoreError::Conflict { resource })
+    }
+}
+
 fn append_activity_fact(
     transaction: &Transaction<'_>,
     command: &ActivityIngressCommand,

@@ -6,7 +6,7 @@ use std::{
 use sage_acp_protocol::{access_mode::SessionAccessMode, usage::UsageSnapshot};
 use sage_domain::harness::ModelOption;
 
-use sage_acp_core::lock;
+use sage_core::sync::lock;
 
 use super::{probe, probe_usage_only};
 use crate::{

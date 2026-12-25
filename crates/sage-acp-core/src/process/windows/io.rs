@@ -56,22 +56,8 @@ impl StdoutEndpoint {
         self.input.read(target).map_err(|_| LaunchError::Io)
     }
 
-    /// Reads exactly one bounded frame while preserving any additional frames
-    /// already present in the same native pipe chunk for the next call.
     pub fn read_frame(&mut self) -> Result<Option<Frame>, FrameError> {
-        let mut chunk = [0_u8; 8 * 1024];
-        loop {
-            if let Some(frame) = self.decoder.drain_pending()? {
-                return Ok(Some(frame));
-            }
-            let read = self.input.read(&mut chunk).map_err(|_| FrameError::Io)?;
-            if read == 0 {
-                return self.decoder.finish();
-            }
-            if let Some(frame) = self.decoder.push_chunk(&chunk[..read])? {
-                return Ok(Some(frame));
-            }
-        }
+        self.decoder.read_frame(&mut self.input)
     }
 }
 

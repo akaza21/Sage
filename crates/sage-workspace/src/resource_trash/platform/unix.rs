@@ -15,10 +15,10 @@ use std::{
 
 use sage_core::error::{AppError, AppResult};
 
-use crate::{RootIdentity, resource_trash::TRASH_NAME, root_identity_metadata, root_identity_path};
-use sage_domain::{file_operations::TrashResourceKind, project::DirectoryListing};
+use crate::{RootIdentity, resource_trash::TRASH_NAME, root_identity_metadata};
+use sage_domain::file_operations::TrashResourceKind;
 
-use super::{ParentAuthority, ResourceTrashIdentity, TrashIdentityProof, TrashObservation};
+use super::{ParentAuthority, TrashIdentityProof, parent_path};
 
 #[cfg(target_os = "linux")]
 mod freedesktop;
@@ -32,21 +32,11 @@ use macos::move_to_trash;
 
 #[derive(Debug)]
 pub(in crate::resource_trash) struct ResourceTrashAuthority {
-    proof: TrashIdentityProof,
+    pub(super) proof: TrashIdentityProof,
     source_path: PathBuf,
     parent: File,
     name: CString,
     _source: File,
-}
-
-impl ResourceTrashAuthority {
-    fn identity(&self) -> ResourceTrashIdentity {
-        ResourceTrashIdentity {
-            root: self.proof.root,
-            parent: self.proof.parent,
-            source: self.proof.source,
-        }
-    }
 }
 
 fn c_name(name: &str) -> AppResult<CString> {
@@ -198,15 +188,7 @@ fn open_source(parent: &File, name: &CStr, kind: TrashResourceKind) -> AppResult
     Ok(source)
 }
 
-fn parent_path(root: &Path, parent_relative: &str) -> PathBuf {
-    if parent_relative.is_empty() {
-        root.to_path_buf()
-    } else {
-        root.join(parent_relative)
-    }
-}
-
-fn open_authority(
+pub(super) fn open_authority(
     parent_authority: ParentAuthority<'_>,
     source_name: &str,
     kind: TrashResourceKind,
@@ -229,29 +211,6 @@ fn open_authority(
     });
     verify_visible_source(&authority)?;
     Ok(authority)
-}
-
-pub(in crate::resource_trash) fn observe_identity(
-    parent_authority: ParentAuthority<'_>,
-    source_name: &str,
-    kind: TrashResourceKind,
-) -> AppResult<ResourceTrashIdentity> {
-    Ok(open_authority(parent_authority, source_name, kind)?.identity())
-}
-
-fn verify_visible_authority(
-    authority: &ResourceTrashAuthority,
-    root: &Path,
-    parent_relative: &str,
-) -> AppResult<()> {
-    if root_identity_path(root)? != authority.proof.root
-        || root_identity_path(&parent_path(root, parent_relative))? != authority.proof.parent
-    {
-        return Err(AppError::InvalidRequest(format!(
-            "{TRASH_NAME} path authority changed during reconciliation"
-        )));
-    }
-    Ok(())
 }
 
 fn verify_visible_source(authority: &ResourceTrashAuthority) -> AppResult<()> {
@@ -341,57 +300,20 @@ fn verify_still_empty(authority: &ResourceTrashAuthority) -> AppResult<()> {
     Ok(())
 }
 
-fn observe_listing<L>(
-    authority: &ResourceTrashAuthority,
-    root: &Path,
-    parent_relative: &str,
-    list_after: L,
-) -> AppResult<DirectoryListing>
-where
-    L: FnOnce() -> AppResult<DirectoryListing>,
-{
-    verify_visible_authority(authority, root, parent_relative)?;
-    let listing = list_after()?;
-    verify_visible_authority(authority, root, parent_relative)?;
-    Ok(listing)
-}
-
-fn source_absent(authority: &ResourceTrashAuthority) -> bool {
+pub(super) fn source_absent(authority: &ResourceTrashAuthority) -> bool {
     let missing = |result: std::io::Result<()>| matches!(result, Err(error) if error.kind() == std::io::ErrorKind::NotFound);
     missing(stat_at(&authority.parent, &authority.name).map(drop))
         && missing(std::fs::symlink_metadata(&authority.source_path).map(drop))
 }
 
-pub(in crate::resource_trash) fn recycle_one<C, P, L>(
-    parent_authority: ParentAuthority<'_>,
-    source_name: &str,
-    kind: TrashResourceKind,
-    expected_identity: ResourceTrashIdentity,
+pub(super) fn recycle<C>(
+    authority: &Arc<ResourceTrashAuthority>,
     mutation_started: C,
-    preflight: P,
-    list_after: L,
-) -> AppResult<TrashObservation>
+) -> AppResult<Option<String>>
 where
     C: FnOnce(Arc<ResourceTrashAuthority>) + Send + 'static,
-    P: FnOnce() -> AppResult<()>,
-    L: FnOnce() -> AppResult<DirectoryListing>,
 {
-    let root = parent_authority.root;
-    let parent_relative = parent_authority.relative_path;
-    preflight()?;
-    let authority = open_authority(parent_authority, source_name, kind)?;
-    if authority.identity() != expected_identity {
-        return Err(AppError::InvalidRequest(format!(
-            "{TRASH_NAME} source identity changed after durable intent admission"
-        )));
-    }
-    verify_visible_source(&authority)?;
-    verify_still_empty(&authority)?;
-    let warning = move_to_trash(&authority, mutation_started)?;
-    let listing = observe_listing(&authority, root, parent_relative, list_after);
-    Ok(TrashObservation {
-        warning,
-        listing,
-        source_absent_confirmed: source_absent(&authority),
-    })
+    verify_visible_source(authority)?;
+    verify_still_empty(authority)?;
+    move_to_trash(authority, mutation_started)
 }

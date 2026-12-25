@@ -1,3 +1,4 @@
+use sage_core::sync::lock;
 use std::collections::VecDeque;
 use std::io::Write;
 use std::net::{Shutdown, TcpStream};
@@ -101,9 +102,7 @@ impl AgentsMcpTcpHost {
 }
 
 fn write_reply(writer: &Arc<Mutex<TcpStream>>, reply: &[u8]) -> bool {
-    let mut g = writer
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let mut g = lock(writer);
     g.write_all(reply).is_ok() && g.write_all(b"\n").is_ok() && g.flush().is_ok()
 }
 
@@ -299,10 +298,7 @@ fn handle_tcp_connection<P: AgentsOrchestrationPort>(
         wait.token.cancel();
         let _ = wait.handle.join();
     }
-    let _ = writer
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
-        .shutdown(Shutdown::Both);
+    let _ = lock(&writer).shutdown(Shutdown::Both);
     drop(rx);
     let _ = reader_handle.join();
 }
