@@ -143,6 +143,7 @@ pub(crate) async fn collect_diff_entries(
                 additions: None,
                 deletions: None,
                 blob_hash: None,
+                by_command: false,
             });
         }
     }
@@ -210,6 +211,7 @@ pub(crate) fn parse_name_status(
             additions: None,
             deletions: None,
             blob_hash: None,
+            by_command: false,
         });
     }
     Ok((changes, truncated))

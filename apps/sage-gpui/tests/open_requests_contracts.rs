@@ -3715,6 +3715,32 @@ fn a_file_lists_each_thread_that_edited_it_and_its_last_agent_until_the_commit()
     assert!(marked().is_empty());
 }
 
+#[test]
+fn a_new_branch_waits_until_no_agent_works_in_the_folder() {
+    let dirs = ["profile", "repo"].map(|name| {
+        std::env::temp_dir().join(format!("sage-new-branch-{name}-{}", Uuid::new_v4()))
+    });
+    std::fs::create_dir_all(&dirs[1]).unwrap();
+    git_in(&dirs[1], &["init", "-q", "-b", "main"]);
+    git_in(&dirs[1], &["commit", "-q", "--allow-empty", "-m", "Start"]);
+    let rt = BackendRuntime::open_in(dirs[0].clone()).unwrap();
+    let project = rt.create_project(&dirs[1]).unwrap().project.unwrap();
+    let chat = rt.create_chat(&project.id).unwrap();
+    seed_turn(&rt, &project.id, &chat, "running", now_millis());
+    let made = rt.git_create_branch(&project.id, &project.roots[0].id, "new", None);
+    let head = std::fs::read_to_string(dirs[1].join(".git/HEAD")).unwrap();
+    drop(rt);
+    for dir in &dirs {
+        let _ = std::fs::remove_dir_all(dir);
+    }
+    let refused = made.unwrap_err().to_string();
+    assert!(
+        refused.contains("Can't switch branches while an agent is working"),
+        "{refused}"
+    );
+    assert_eq!(head, "ref: refs/heads/main\n");
+}
+
 #[gpui::test]
 fn what_a_chat_changed_is_still_shown_after_the_commit(cx: &mut TestAppContext) {
     let mut now = open_now(cx, &[]);
