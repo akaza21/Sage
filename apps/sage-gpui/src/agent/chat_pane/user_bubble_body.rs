@@ -13,8 +13,8 @@ use gpui_component::v_flex;
 use super::find_registry::find_case_insensitive_ranges;
 use super::items::FindHighlight;
 use super::md_style::{CODE_BLOCK_MONO_FONT, code_block_font_fallbacks};
-use super::text_drawing::is_text_drawing;
 use crate::mermaid::highlight::unwrapped_lines;
+use crate::mermaid::is_text_drawing;
 use crate::theme::SagePalette;
 
 /// One parsed slice of a user prompt bubble.

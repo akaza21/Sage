@@ -11,21 +11,7 @@ use gpui_component::text::TextView;
 use super::md_style::{chat_text_view, render_code_block_corner, text_drawing_view};
 use super::user_bubble_body::{UserBubbleSegment, parse_user_bubble_segments};
 use crate::mermaid::highlight::unwrapped_lines;
-use crate::mermaid::{MarkdownSegment, split_mermaid_blocks};
-
-fn is_drawn_line(line: &str) -> bool {
-    let line = line.trim();
-    let framed = |edge: char| line.len() > 2 && line.starts_with(edge) && line.ends_with(edge);
-    framed('|')
-        || (framed('+') && line.contains("--"))
-        || line.chars().any(|c| ('\u{2500}'..='\u{259f}').contains(&c))
-}
-
-/// Whether wrapping `code` would break a picture made of characters.
-pub(crate) fn is_text_drawing(code: &str) -> bool {
-    let drawn = code.lines().filter(|line| is_drawn_line(line)).count();
-    drawn > 1 || drawn == 1 && code.lines().count() == 1
-}
+use crate::mermaid::{MarkdownSegment, is_text_drawing, split_mermaid_blocks};
 
 /// Draws the code box around `view`, which shows the one fenced block in `fence`.
 pub(super) fn render_text_drawing(id: &str, fence: &str, view: AnyElement, cx: &App) -> AnyElement {

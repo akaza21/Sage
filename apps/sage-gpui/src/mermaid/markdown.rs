@@ -12,11 +12,24 @@ use gpui_component::{IconName, h_flex, v_flex};
 use super::canvas::{render_mermaid_card, render_svg_card};
 use super::{MAX_DIAGRAMS_PER_MESSAGE, MarkdownSegment};
 use crate::agent::chat_pane::selectable_md::{SelectableMarkdown, SelectionScope};
-use crate::agent::chat_pane::text_drawing::is_text_drawing;
 use crate::state::WorkbenchState;
 use crate::theme::SagePalette;
 use crate::ui::copy_and_toast;
 use crate::ui::ghost_icon_button;
+
+fn is_drawn_line(line: &str) -> bool {
+    let line = line.trim();
+    let framed = |edge: char| line.len() > 2 && line.starts_with(edge) && line.ends_with(edge);
+    framed('|')
+        || (framed('+') && line.contains("--"))
+        || line.chars().any(|c| ('\u{2500}'..='\u{259f}').contains(&c))
+}
+
+/// Whether wrapping `code` would break a picture made of characters.
+pub(crate) fn is_text_drawing(code: &str) -> bool {
+    let drawn = code.lines().filter(|line| is_drawn_line(line)).count();
+    drawn > 1 || drawn == 1 && code.lines().count() == 1
+}
 
 /// Fast zero-allocation pre-check before running `split_mermaid_blocks` (`X5`).
 pub fn may_contain_diagram(markdown: &str) -> bool {

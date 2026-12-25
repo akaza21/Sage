@@ -50,6 +50,7 @@ pub use export::{
     encode_bgra_png, export_diagram_png, export_diagram_png_from_source, export_diagram_svg,
     prepare_export_svg,
 };
+pub(crate) use markdown::is_text_drawing;
 pub use markdown::{
     JumpAnchorSlot, SegmentedFindCtx, may_contain_diagram, needs_segments,
     render_markdown_with_mermaid, split_mermaid_blocks,
