@@ -9,7 +9,7 @@ use sage_resource_monitor::{
 
 use super::SettingsView;
 use super::probes::RESOURCES_AUTO_POLL_INTERVAL_SECS;
-use super::rows::{muted_text, note_row, rows_card};
+use super::rows::{muted_text, note_row, row_title, rows_card};
 use super::ui::{
     card_row, card_section, card_surface, format_mb, icon_action_button, linear_card, metric_tile,
     page_header_with_actions, utilization_bar,
@@ -221,11 +221,7 @@ fn render_categories(
         card_row()
             .gap(px(7.0))
             .child(usage_line(
-                div()
-                    .text_size(px(12.5))
-                    .font_medium()
-                    .text_color(palette.text_primary)
-                    .child(format!("{label} ({})", agg.process_count)),
+                row_title(format!("{label} ({})", agg.process_count), palette).text_size(px(12.5)),
                 format!(
                     "{} · {} CPU",
                     format_mb(agg.current_rss_bytes),
@@ -289,12 +285,9 @@ fn render_process_row(
                 .gap(px(8.0))
                 .min_w_0()
                 .child(
-                    div()
+                    row_title(proc_item.name, palette)
                         .text_size(px(12.5))
-                        .font_medium()
-                        .text_color(palette.text_primary)
-                        .truncate()
-                        .child(proc_item.name),
+                        .truncate(),
                 )
                 .child(
                     muted_text(px(11.5), format!("PID {}", proc_item.pid), palette)
