@@ -16,7 +16,9 @@ use sage_workbench_store::ProjectRegistryStore;
 
 use crate::service::{
     AcpService, ChatRuntimeRelease, CodexSessionError, SessionDispatchError,
-    explicit_close_deadline, project_roots::ProjectRoots, registry::BindingProjectRoot,
+    explicit_close_deadline,
+    project_roots::ProjectRoots,
+    registry::{AdmittedBindingRecord, BindingProjectRoot},
 };
 
 struct DatabaseProjectRoots<'a> {
@@ -150,17 +152,28 @@ impl AcpService {
             )?,
         };
         let pre_rev = fresh_projection_revision(&self.database, &owner.project_id, &owner.chat_id)?;
-        let next_epoch = super::next_runtime_epoch(&self.database, &owner.session_id)
+        self.activate_with_access(admitted, owner, pre_rev, project_root, want_full_access)
+            .await
+    }
+
+    async fn activate_with_access(
+        &self,
+        admitted: AdmittedBindingRecord<'_>,
+        owner: RuntimeOwner,
+        expected_projection_revision: ProjectionRevision,
+        project_root: BindingProjectRoot,
+        want_full_access: bool,
+    ) -> Result<RuntimeOwner, SessionDispatchError> {
+        let runtime_epoch = super::next_runtime_epoch(&self.database, &owner.session_id)
             .map_err(SessionDispatchError::Operation)?;
-        let artifact_digest = admitted.identity().artifact_digest.to_owned();
         let activate = ActivateSessionCommand {
             project_id: owner.project_id,
             chat_id: owner.chat_id,
-            expected_projection_revision: pre_rev,
+            expected_projection_revision,
             client_intent_id: ClientIntentId::new(),
             session_id: owner.session_id,
-            runtime_epoch: next_epoch,
-            artifact_digest,
+            runtime_epoch,
+            artifact_digest: admitted.identity().artifact_digest.to_owned(),
             now_millis: sage_core::time::now_millis(),
         };
         self.activate_head_session_with_full_access(
@@ -240,30 +253,20 @@ impl AcpService {
             )
             .await
             .map_err(SessionDispatchError::Operation)?;
-        let next_epoch = super::next_runtime_epoch(&self.database, &started.session_id)
-            .map_err(SessionDispatchError::Operation)?;
         let admitted_act = self
             .resolve_session_binding(binding_id)
             .map_err(|_| SessionDispatchError::Binding)?;
-        let artifact_digest = admitted_act.identity().artifact_digest.to_owned();
-        let activate = ActivateSessionCommand {
-            project_id: owner.project_id,
-            chat_id: owner.chat_id,
-            expected_projection_revision: started.projection_revision,
-            client_intent_id: ClientIntentId::new(),
-            session_id: started.session_id,
-            runtime_epoch: next_epoch,
-            artifact_digest,
-            now_millis: sage_core::time::now_millis(),
-        };
-        self.activate_head_session_with_full_access(
+        self.activate_with_access(
             admitted_act,
-            activate,
+            RuntimeOwner {
+                session_id: started.session_id,
+                ..owner
+            },
+            started.projection_revision,
             project_root,
-            Some(want_full_access),
+            want_full_access,
         )
         .await
-        .map_err(SessionDispatchError::Operation)
     }
 
     pub(crate) fn recycle_for_access_mode_if_needed(

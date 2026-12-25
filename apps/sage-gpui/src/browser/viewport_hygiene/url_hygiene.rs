@@ -1,5 +1,6 @@
 //! Prompt and SQLite-persistence URL sanitization helpers.
 
+use sage_core::text::clip_utf8;
 use url::Url;
 
 /// Clears userinfo and strips sensitive query parameters in place while preserving remaining
@@ -58,11 +59,7 @@ pub fn sanitize_url_for_prompt(raw: &str) -> String {
 pub fn sanitize_url_for_persistence(raw: &str, max_bytes: usize) -> String {
     let cleaned = sanitize_url_for_prompt(raw);
     let no_frag = cleaned.split('#').next().unwrap_or(&cleaned);
-    let mut end = max_bytes.min(no_frag.len());
-    while !no_frag.is_char_boundary(end) {
-        end -= 1;
-    }
-    no_frag[..end].to_owned()
+    clip_utf8(no_frag, max_bytes).to_owned()
 }
 
 const BENIGN_PARAM_KEYS: &[&str] = &[

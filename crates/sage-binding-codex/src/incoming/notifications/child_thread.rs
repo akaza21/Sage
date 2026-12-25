@@ -3,6 +3,7 @@ use serde_json::{Map, Value};
 use sage_acp_protocol::intent::ExternalId;
 use sage_acp_protocol::lifecycle::ItemLifecycle;
 use sage_acp_protocol::lifecycle::TurnState;
+use sage_core::text::clip_utf8;
 
 use super::super::{files_to_approve, support::text};
 use super::{
@@ -215,10 +216,7 @@ fn clipped_child_user_message(
             if remaining == 0 {
                 break;
             }
-            let mut end = chunk.len().min(remaining);
-            while end > 0 && !chunk.is_char_boundary(end) {
-                end -= 1;
-            }
+            let end = clip_utf8(chunk, remaining).len();
             clipped.push_str(&chunk[..end]);
             if end < chunk.len() {
                 break;

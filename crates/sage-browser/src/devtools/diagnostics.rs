@@ -2,6 +2,7 @@ use std::collections::VecDeque;
 
 use crate::{BrowserFailure, ConsoleEntry, NetworkEntry, redact_console, redact_url};
 use sage_core::limits::BROWSER_LIMITS;
+use sage_core::text::clip_utf8;
 
 #[derive(Debug, Default)]
 pub struct DiagnosticRings {
@@ -44,11 +45,12 @@ impl DiagnosticRings {
         self.next_console = cursor;
         self.console.push_back(ConsoleEntry {
             cursor,
-            level: bounded(
+            level: clip_utf8(
                 &redact_console(level),
                 BROWSER_LIMITS.diagnostic_level_bytes,
-            ),
-            text: bounded(&redact_console(text), BROWSER_LIMITS.diagnostic_text_bytes),
+            )
+            .to_owned(),
+            text: clip_utf8(&redact_console(text), BROWSER_LIMITS.diagnostic_text_bytes).to_owned(),
         });
         trim(&mut self.console);
     }
@@ -64,8 +66,8 @@ impl DiagnosticRings {
         self.next_network = cursor;
         self.network.push_back(NetworkEntry {
             cursor,
-            method: bounded(&redact_console(method), BROWSER_LIMITS.key_bytes),
-            url: bounded(&redact_url(url), BROWSER_LIMITS.url_bytes),
+            method: clip_utf8(&redact_console(method), BROWSER_LIMITS.key_bytes).to_owned(),
+            url: clip_utf8(&redact_url(url), BROWSER_LIMITS.url_bytes).to_owned(),
             status,
         });
         trim(&mut self.network);
@@ -90,14 +92,6 @@ impl DiagnosticRings {
             entry.cursor
         })
     }
-}
-
-fn bounded(value: &str, cap: usize) -> String {
-    let mut end = value.len().min(cap);
-    while !value.is_char_boundary(end) {
-        end -= 1;
-    }
-    value[..end].to_owned()
 }
 
 fn trim<T>(ring: &mut VecDeque<T>) {

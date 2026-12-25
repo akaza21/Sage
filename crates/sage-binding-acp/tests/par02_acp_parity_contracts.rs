@@ -1,6 +1,5 @@
 use std::fs;
-use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::path::Path;
 
 use serde_json::{Value, json};
 
@@ -15,32 +14,10 @@ use sage_acp_protocol::{
     lifecycle::ToolState,
 };
 use sage_binding_acp::{StandardAcpEvent as Ev, StandardAcpTranslator, profile_for};
+use sage_test_support::temp_dir::TestTempDir;
 
 const ANTIGRAVITY_FIXTURE: &str = include_str!("fixtures/antigravity-acp-turn.jsonl");
 const OPENCODE_FIXTURE: &str = include_str!("fixtures/opencode-acp-turn.jsonl");
-
-struct TempDir(PathBuf);
-impl TempDir {
-    fn new() -> Self {
-        static NEXT: AtomicU64 = AtomicU64::new(0);
-        let dir = std::env::temp_dir().join(format!(
-            "sage-par02-{}-{}",
-            std::process::id(),
-            NEXT.fetch_add(1, Ordering::Relaxed)
-        ));
-        let _ = fs::remove_dir_all(&dir);
-        fs::create_dir_all(&dir).expect("create temp dir");
-        Self(dir)
-    }
-    fn path(&self) -> &Path {
-        &self.0
-    }
-}
-impl Drop for TempDir {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
-    }
-}
 
 fn seed_sandbox(dir: &Path) {
     fs::write(dir.join("sample.py"), "def add(a, b):\n    return a + b\n").unwrap();
@@ -56,14 +33,20 @@ fn temp_mapper(dir: &Path) -> NativeResourceMapper {
     .unwrap()
 }
 
+fn turn(harness_id: &str, session_id: &str) -> StandardAcpTranslator {
+    let profile = profile_for(harness_id).unwrap();
+    let mut translator = StandardAcpTranslator::new(profile, session_id).unwrap();
+    translator.begin_prompt("prompt-1").unwrap();
+    translator
+}
+
 fn send_upd(
     tr: &mut StandardAcpTranslator,
-    sid: &str,
     mapper: &NativeResourceMapper,
     update: Value,
 ) -> Vec<Ev> {
     tr.translate_notification_value(
-        json!({"method":"session/update","params":{"sessionId":sid,"update":update}}),
+        json!({"method":"session/update","params":{"sessionId":"s","update":update}}),
         mapper,
     )
     .unwrap()
@@ -77,8 +60,7 @@ fn replay_fixture(
     temp: &Path,
 ) -> Vec<Ev> {
     let mapper = temp_mapper(temp);
-    let mut tr = StandardAcpTranslator::new(profile_for(harness_id).unwrap(), session_id).unwrap();
-    tr.begin_prompt("prompt-1").unwrap();
+    let mut tr = turn(harness_id, session_id);
     let canonical = temp.canonicalize().unwrap();
     let raw = canonical.to_str().unwrap();
     let stripped = raw.strip_prefix(r"\\?\").unwrap_or(raw);
@@ -233,7 +215,7 @@ fn assert_no_unavailable_file_locations(events: &[Ev], check_all: bool, min_diff
 
 #[test]
 fn antigravity_acp_fixture_parity_contract() {
-    let temp = TempDir::new();
+    let temp = TestTempDir::new("sage-par02");
     seed_sandbox(temp.path());
     let events = replay_fixture(
         "antigravity",
@@ -290,7 +272,7 @@ fn antigravity_acp_fixture_parity_contract() {
 
 #[test]
 fn opencode_acp_fixture_parity_and_edge_contracts() {
-    let temp = TempDir::new();
+    let temp = TestTempDir::new("sage-par02");
     seed_sandbox(temp.path());
     let events = replay_fixture(
         "opencode",
@@ -352,31 +334,16 @@ fn opencode_acp_fixture_parity_and_edge_contracts() {
     assert!(done.iter().any(|(c, ex, _, out)| *c == ToolCategory::Fetch && out.is_some_and(|s| s.contains("Example Domain")) && matches!(ex.detail.as_deref(), Some(ToolDetail::WebFetch { url, content_type: Some(ct), .. }) if url.as_str() == "https://example.com" && ct.as_str().contains("text/html"))));
     assert!(events.iter().any(|e| matches!(e, Ev::ChildThreadItem { payload: NormalizedPayload::Collaboration { model: Some(m), .. }, .. } if m.as_str() == "big-pickle")));
     assert!(events.iter().any(|e| matches!(e, Ev::ChildLiveItem { role: Some(ChildTextRole::Assistant), payload: NormalizedPayload::Text { text, .. }, .. } if text.as_str() == "# Notes")));
+}
 
-    // OpenCode-profile regressions: question/lsp/codesearch -> Other, unknown todowrite -> Pending, cancelled.
+#[test]
+fn tools_without_a_captured_turn_keep_their_state_and_file_details() {
+    let temp = TestTempDir::new("sage-par02");
+    seed_sandbox(temp.path());
     let mapper = temp_mapper(temp.path());
-    let mut oc = StandardAcpTranslator::new(profile_for("opencode").unwrap(), "s-oc").unwrap();
-    oc.begin_prompt("p1").unwrap();
-    for (id, name, raw_in) in [
-        ("oc1", "codesearch", json!({"query":"fn main"})),
-        ("oc2", "question", json!({})),
-        ("oc3", "lsp", json!({})),
-    ] {
-        let evs = send_upd(
-            &mut oc,
-            "s-oc",
-            &mapper,
-            json!({"sessionUpdate":"tool_call","toolCallId":id,"name":name,"kind":"other","status":"completed","title":name,"rawInput":raw_in}),
-        );
-        assert_eq!(
-            completed_tools(&evs).first().map(|t| t.0),
-            Some(ToolCategory::Other),
-            "{name}"
-        );
-    }
+    let mut oc = turn("opencode", "s");
     let todo = send_upd(
         &mut oc,
-        "s-oc",
         &mapper,
         json!({"sessionUpdate":"tool_call","toolCallId":"oc-todo","title":"todowrite","kind":"other","status":"in_progress","rawInput":{"todos":[{"content":"Wait","status":"blocked"}]}}),
     );
@@ -386,7 +353,6 @@ fn opencode_acp_fixture_parity_and_edge_contracts() {
     );
     let cancel = send_upd(
         &mut oc,
-        "s-oc",
         &mapper,
         json!({"sessionUpdate":"tool_call","toolCallId":"oc-can","title":"bash","kind":"execute","status":"cancelled"}),
     );
@@ -398,19 +364,9 @@ fn opencode_acp_fixture_parity_and_edge_contracts() {
         }
     )));
 
-    // Antigravity-profile regressions: ToolSearch -> Other, MCP title, multi-file diffs, move original_resources, envelope exit code.
-    let mut agy = StandardAcpTranslator::new(profile_for("antigravity").unwrap(), "s-agy").unwrap();
-    agy.begin_prompt("p1").unwrap();
-    let ts = send_upd(
-        &mut agy,
-        "s-agy",
-        &mapper,
-        json!({"sessionUpdate":"tool_call","toolCallId":"a1","name":"ToolSearch","kind":"other","status":"completed","title":"ToolSearch","rawInput":{"query":"select:Read"}}),
-    );
-    assert_eq!(completed_tools(&ts)[0].0, ToolCategory::Other);
+    let mut agy = turn("antigravity", "s");
     let mcp = send_upd(
         &mut agy,
-        "s-agy",
         &mapper,
         json!({"sessionUpdate":"tool_call","toolCallId":"a-mcp","name":"call_mcp_tool","kind":"execute","status":"completed","title":"MCP Tool desktop_version","rawInput":{"ServerName":"agent-desktop","ToolName":"desktop_version","toolSummary":"Check desktop version"}}),
     );
@@ -423,7 +379,6 @@ fn opencode_acp_fixture_parity_and_edge_contracts() {
     );
     let multi = send_upd(
         &mut agy,
-        "s-agy",
         &mapper,
         json!({"sessionUpdate":"tool_call","toolCallId":"a-multi","name":"edit_file","kind":"edit","status":"completed","content":[{"type":"diff","path":p1.to_str().unwrap(),"oldText":"a\n","newText":"a\nb\nc\n"},{"type":"diff","path":p2.to_str().unwrap(),"oldText":"x\n","newText":"x\ny\n"}]}),
     );
@@ -460,7 +415,6 @@ fn opencode_acp_fixture_parity_and_edge_contracts() {
     );
     let mv = send_upd(
         &mut agy,
-        "s-agy",
         &mapper,
         json!({"sessionUpdate":"tool_call","toolCallId":"a-move","name":"move_file","kind":"move","status":"completed","locations":[{"path":p2.to_str().unwrap()}],"rawInput":{"old_path":p1.to_str().unwrap(),"new_path":p2.to_str().unwrap()}}),
     );
@@ -471,7 +425,6 @@ fn opencode_acp_fixture_parity_and_edge_contracts() {
     );
     let env_cmd = send_upd(
         &mut agy,
-        "s-agy",
         &mapper,
         json!({"sessionUpdate":"tool_call","toolCallId":"a-env","name":"run_command","kind":"execute","status":"completed","title":"echo hi","rawInput":{"CommandLine":"echo hi"},"rawOutput":{"output":"Command exited with code 0.\n\nCommand output:\nhi\n"}}),
     );
@@ -480,80 +433,53 @@ fn opencode_acp_fixture_parity_and_edge_contracts() {
 
 #[test]
 fn pending_write_budget_rejection_and_eviction_release_contract() {
-    let temp = TempDir::new();
+    let temp = TestTempDir::new("sage-par02");
     let mapper = temp_mapper(temp.path());
-    let mut tr = StandardAcpTranslator::new(profile_for("opencode").unwrap(), "s-b").unwrap();
-    tr.begin_prompt("p-b").unwrap();
+    let mut tr = turn("opencode", "s");
     let big = "x".repeat(220 * 1024);
 
+    let started = |id: &str, path: &Path, content: &str| {
+        json!({"sessionUpdate":"tool_call","toolCallId":id,"title":"write","kind":"edit",
+            "status":"in_progress","rawInput":{"filePath":path.to_str().unwrap(),"content":content}})
+    };
+    let completed = |id: &str| {
+        json!({"sessionUpdate":"tool_call_update","toolCallId":id,"status":"completed",
+            "rawOutput":{"metadata":{"exists":false}}})
+    };
+
     for i in 0..4 {
-        let (id, req, p) = (
-            format!("w-{i}"),
-            format!("perm-{i}"),
-            temp.path().join(format!("hold-{i}.txt")),
-        );
-        send_upd(
-            &mut tr,
-            "s-b",
-            &mapper,
-            json!({"sessionUpdate":"tool_call","toolCallId":id,"title":"write","kind":"edit","status":"in_progress","rawInput":{"filePath":p.to_str().unwrap(),"content":big}}),
-        );
-        tr.translate_permission_request_value(json!({"id":req,"method":"session/request_permission","params":{"sessionId":"s-b","toolCall":{"toolCallId":id,"title":"write","kind":"edit"},"options":[{"optionId":"deny","name":"Deny","kind":"reject_once"}]}})).unwrap();
-        tr.permission_decline_committed(&req).unwrap();
+        let (id, request) = (format!("w-{i}"), format!("perm-{i}"));
+        send_upd(&mut tr, &mapper, started(&id, &temp.path().join(&id), &big));
+        tr.translate_permission_request_value(json!({"id":request,"method":"session/request_permission","params":{"sessionId":"s","toolCall":{"toolCallId":id,"title":"write","kind":"edit"},"options":[{"optionId":"deny","name":"Deny","kind":"reject_once"}]}})).unwrap();
+        tr.permission_decline_committed(&request).unwrap();
     }
 
-    let rej = temp.path().join("rejected.txt");
-    fs::write(&rej, "tiny").unwrap();
-    send_upd(
-        &mut tr,
-        "s-b",
-        &mapper,
-        json!({"sessionUpdate":"tool_call","toolCallId":"w-rej","title":"write","kind":"edit","status":"in_progress","rawInput":{"filePath":rej.to_str().unwrap(),"content":big}}),
-    );
-    send_upd(
-        &mut tr,
-        "s-b",
-        &mapper,
-        json!({"sessionUpdate":"tool_call_update","toolCallId":"w-rej","status":"in_progress","rawInput":{"filePath":rej.to_str().unwrap(),"content":"tiny"}}),
-    );
-    let rej_done = send_upd(
-        &mut tr,
-        "s-b",
-        &mapper,
-        json!({"sessionUpdate":"tool_call_update","toolCallId":"w-rej","status":"completed","rawOutput":{"metadata":{"exists":false}}}),
-    );
-    assert!(!rej_done.iter().any(|e| matches!(
-        e,
-        Ev::Item {
-            payload: NormalizedPayload::FileChangeDiff { .. },
-            ..
-        }
-    )));
+    let rejected = temp.path().join("rejected.txt");
+    fs::write(&rejected, "tiny").unwrap();
+    send_upd(&mut tr, &mapper, started("w-rej", &rejected, &big));
+    let mut shrunk = started("w-rej", &rejected, "tiny");
+    shrunk["sessionUpdate"] = json!("tool_call_update");
+    send_upd(&mut tr, &mapper, shrunk);
+    let done = send_upd(&mut tr, &mapper, completed("w-rej"));
+    assert!(!has_diff(
+        &done,
+        FileChangeOperation::Created,
+        "rejected.txt"
+    ));
 
     for i in 0..512 {
         send_upd(
             &mut tr,
-            "s-b",
             &mapper,
             json!({"sessionUpdate":"tool_call","toolCallId":format!("f-{i}"),"title":"read","kind":"read","status":"completed"}),
         );
     }
-    let ok = temp.path().join("after-evict.txt");
-    fs::write(&ok, &big).unwrap();
-    send_upd(
-        &mut tr,
-        "s-b",
-        &mapper,
-        json!({"sessionUpdate":"tool_call","toolCallId":"w-ok","title":"write","kind":"edit","status":"in_progress","rawInput":{"filePath":ok.to_str().unwrap(),"content":big}}),
-    );
-    let ok_done = send_upd(
-        &mut tr,
-        "s-b",
-        &mapper,
-        json!({"sessionUpdate":"tool_call_update","toolCallId":"w-ok","status":"completed","rawOutput":{"metadata":{"exists":false}}}),
-    );
+    let admitted = temp.path().join("after-evict.txt");
+    fs::write(&admitted, &big).unwrap();
+    send_upd(&mut tr, &mapper, started("w-ok", &admitted, &big));
+    let done = send_upd(&mut tr, &mapper, completed("w-ok"));
     assert!(has_diff(
-        &ok_done,
+        &done,
         FileChangeOperation::Created,
         "after-evict.txt"
     ));

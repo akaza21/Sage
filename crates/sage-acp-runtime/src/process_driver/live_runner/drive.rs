@@ -5,7 +5,7 @@ use sage_acp_core::TreeExit;
 
 use super::{
     ControlMessage, FirstTurnWorkerContext, FirstTurnWorkerState, HarnessProcess, RunnerAction,
-    RunnerExit, WorkerState, acknowledge_terminal,
+    RunnerExit, acknowledge_terminal,
     classification::{control_kind, log_unexpected_mailbox},
     closing,
     configuration::{
@@ -18,7 +18,7 @@ use super::{
 mod active;
 
 pub(super) async fn drive<H: HarnessProcess, Auth: ProjectIntentAuthority>(
-    mut state: WorkerState<H>,
+    mut state: FirstTurnWorkerState<H>,
     context: &FirstTurnWorkerContext<Auth>,
     host: Weak<RuntimeHost>,
 ) -> RunnerExit<H> {

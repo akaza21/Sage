@@ -95,7 +95,7 @@ impl BackendRuntime {
         };
         let started = started_res.map_err(|e| {
             tracing::warn!(replace_head, raw_error = ?e, "session start/switch failed");
-            AppError::InvalidRequest(e.user_message())
+            format_activation_error(self, &req.binding_id, e)
         })?;
         if let Some(choice) = effort_choice
             && !self.inner.acp.remember_start_choice(

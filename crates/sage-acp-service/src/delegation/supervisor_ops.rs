@@ -348,28 +348,14 @@ impl DelegationHandle {
         child_chat_id: String,
         allow_for_chat: bool,
     ) -> Result<bool, DelegationError> {
-        let (tx, rx) = tokio::sync::oneshot::channel();
-        self.tx
-            .send(SupervisorCmd::ApproveSpawn {
-                project_id,
-                parent_chat_id,
-                child_chat_id,
-                allow_for_chat,
-                reply: tx,
-            })
-            .await
-            .map_err(|_| {
-                DelegationError::new(
-                    DelegationErrorCode::Internal,
-                    "Delegation supervisor unavailable",
-                )
-            })?;
-        rx.await.map_err(|_| {
-            DelegationError::new(
-                DelegationErrorCode::Internal,
-                "Delegation supervisor dropped reply",
-            )
-        })?
+        self.ask(|reply| SupervisorCmd::ApproveSpawn {
+            project_id,
+            parent_chat_id,
+            child_chat_id,
+            allow_for_chat,
+            reply,
+        })
+        .await
     }
 
     pub async fn decline_spawn(

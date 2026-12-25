@@ -2,8 +2,8 @@ use std::sync::{Arc, Mutex};
 
 use sage_acp_core::{ArtifactCapability, ArtifactRecordDto, ArtifactSummaryDto, ArtifactToolError};
 use sage_core::artifacts::{
-    ArtifactKind, CreateArtifactInput, MAX_ANNOTATIONS_PER_ARTIFACT, MAX_CONTENT_BYTES,
-    UpdateArtifactInput,
+    ArtifactKind, ArtifactRecord, CreateArtifactInput, MAX_ANNOTATIONS_PER_ARTIFACT,
+    MAX_CONTENT_BYTES, UpdateArtifactInput,
 };
 use sage_core::error::AppError;
 use sage_core::time::now_millis;
@@ -11,9 +11,8 @@ use sage_db::artifacts::ArtifactStore;
 use serde_json::Value;
 
 use super::mcp::{
-    ArtifactsMcpPort, ArtifactsPortError, CreateArtifactArgs, CreateArtifactResult,
-    EmptyArtifactArgs, PatchArtifactArgs, ReadArtifactArgs, UpdateArtifactArgs,
-    UpdateArtifactResult,
+    ArtifactsMcpPort, CreateArtifactArgs, PatchArtifactArgs, ReadArtifactArgs, SavedArtifact,
+    UpdateArtifactArgs, call_artifact_tool,
 };
 use super::sanitize::validate_artifact_payload;
 use super::{ArtifactsChangedNotice, ArtifactsNoticeSink};
@@ -56,12 +55,43 @@ impl StoreArtifactsPort {
         }
     }
 
+    fn latest(&self, artifact_id: &str) -> Result<ArtifactRecord, ArtifactToolError> {
+        self.store
+            .read_artifact(&self.project_id, &self.chat_id, artifact_id, None)
+            .map_err(map_store_error)
+    }
+
+    fn publish_version(
+        &self,
+        kind: ArtifactKind,
+        args: UpdateArtifactArgs,
+    ) -> Result<SavedArtifact, ArtifactToolError> {
+        validate_artifact_payload(kind, &args.content)?;
+        let now_ms = now_millis();
+        self.store
+            .update_artifact(&UpdateArtifactInput {
+                project_id: self.project_id.clone(),
+                chat_id: self.chat_id.clone(),
+                turn_id: None,
+                id: args.artifact_id.clone(),
+                content: args.content,
+                summary: args.summary,
+                title: args.title,
+                now_ms,
+            })
+            .map_err(map_store_error)?;
+        self.resolve_annotations(&args.artifact_id, args.resolved_annotation_ids, now_ms)?;
+        let record = self.latest(&args.artifact_id)?;
+        self.emit_changed(&record.summary.id, record.summary.version);
+        Ok(saved_artifact(record))
+    }
+
     fn resolve_annotations(
         &self,
         artifact_id: &str,
         ids: Option<Vec<String>>,
         now_ms: i64,
-    ) -> Result<(), ArtifactsPortError> {
+    ) -> Result<(), ArtifactToolError> {
         let Some(ids) = ids else {
             return Ok(());
         };
@@ -85,7 +115,7 @@ impl ArtifactsMcpPort for StoreArtifactsPort {
     fn create_artifact(
         &self,
         args: CreateArtifactArgs,
-    ) -> Result<CreateArtifactResult, ArtifactsPortError> {
+    ) -> Result<SavedArtifact, ArtifactToolError> {
         let kind = ArtifactKind::parse(&args.kind).map_err(map_store_error)?;
         validate_artifact_payload(kind, &args.content)?;
         let id = match args
@@ -121,89 +151,38 @@ impl ArtifactsMcpPort for StoreArtifactsPort {
             })
             .map_err(map_store_error)?;
         self.emit_changed(&record.summary.id, record.summary.version);
-        Ok(CreateArtifactResult {
-            artifact_id: record.summary.id.clone(),
-            id: record.summary.id,
-            version: record.summary.version,
-            title: record.summary.title,
-            kind: record.summary.kind.into(),
-            language: record.summary.language,
-            summary: record.summary.summary,
-            file_path: record.summary.file_path,
-            unresolved_annotation_count: record.summary.unresolved_annotation_count,
-            updated_at: record.summary.updated_at,
-        })
+        Ok(saved_artifact(record))
     }
 
     fn update_artifact(
         &self,
         args: UpdateArtifactArgs,
-    ) -> Result<UpdateArtifactResult, ArtifactsPortError> {
-        let existing = self
-            .store
-            .read_artifact(&self.project_id, &self.chat_id, &args.artifact_id, None)
-            .map_err(map_store_error)?;
-        validate_artifact_payload(existing.summary.kind, &args.content)?;
-        let now_ms = now_millis();
-        self.store
-            .update_artifact(&UpdateArtifactInput {
-                project_id: self.project_id.clone(),
-                chat_id: self.chat_id.clone(),
-                turn_id: None,
-                id: args.artifact_id.clone(),
-                content: args.content,
-                summary: args.summary,
-                title: args.title,
-                now_ms,
-            })
-            .map_err(map_store_error)?;
-        self.resolve_annotations(&args.artifact_id, args.resolved_annotation_ids, now_ms)?;
-        let record = self
-            .store
-            .read_artifact(&self.project_id, &self.chat_id, &args.artifact_id, None)
-            .map_err(map_store_error)?;
-        self.emit_changed(&record.summary.id, record.summary.version);
-        Ok(to_update_result(record))
+    ) -> Result<SavedArtifact, ArtifactToolError> {
+        let existing = self.latest(&args.artifact_id)?;
+        self.publish_version(existing.summary.kind, args)
     }
 
-    fn patch_artifact(
-        &self,
-        args: PatchArtifactArgs,
-    ) -> Result<UpdateArtifactResult, ArtifactsPortError> {
-        let existing = self
-            .store
-            .read_artifact(&self.project_id, &self.chat_id, &args.artifact_id, None)
-            .map_err(map_store_error)?;
+    fn patch_artifact(&self, args: PatchArtifactArgs) -> Result<SavedArtifact, ArtifactToolError> {
+        let existing = self.latest(&args.artifact_id)?;
         let patched = apply_patch(
             &existing.content,
             args.find.as_deref(),
             args.replace.as_deref(),
             args.append.as_deref(),
         )?;
-        validate_artifact_payload(existing.summary.kind, &patched)?;
-        let now_ms = now_millis();
-        self.store
-            .update_artifact(&UpdateArtifactInput {
-                project_id: self.project_id.clone(),
-                chat_id: self.chat_id.clone(),
-                turn_id: None,
-                id: args.artifact_id.clone(),
+        self.publish_version(
+            existing.summary.kind,
+            UpdateArtifactArgs {
+                artifact_id: args.artifact_id,
                 content: patched,
-                summary: args.summary,
                 title: args.title,
-                now_ms,
-            })
-            .map_err(map_store_error)?;
-        self.resolve_annotations(&args.artifact_id, args.resolved_annotation_ids, now_ms)?;
-        let record = self
-            .store
-            .read_artifact(&self.project_id, &self.chat_id, &args.artifact_id, None)
-            .map_err(map_store_error)?;
-        self.emit_changed(&record.summary.id, record.summary.version);
-        Ok(to_update_result(record))
+                summary: args.summary,
+                resolved_annotation_ids: args.resolved_annotation_ids,
+            },
+        )
     }
 
-    fn list_artifacts(&self) -> Result<Vec<ArtifactSummaryDto>, ArtifactsPortError> {
+    fn list_artifacts(&self) -> Result<Vec<ArtifactSummaryDto>, ArtifactToolError> {
         self.store
             .list_artifacts(&self.project_id, &self.chat_id)
             .map_err(map_store_error)
@@ -213,7 +192,7 @@ impl ArtifactsMcpPort for StoreArtifactsPort {
     fn read_artifact(
         &self,
         args: ReadArtifactArgs,
-    ) -> Result<ArtifactRecordDto, ArtifactsPortError> {
+    ) -> Result<ArtifactRecordDto, ArtifactToolError> {
         self.store
             .read_artifact(
                 &self.project_id,
@@ -233,57 +212,16 @@ impl ArtifactCapability for StoreArtifactsPort {
         } else {
             arguments
         };
-        match tool_name {
-            "sage_create_artifact" => {
-                let args: CreateArtifactArgs = serde_json::from_value(arguments)
-                    .map_err(|err| ArtifactToolError::InvalidParams(err.to_string()))?;
-                let res = self.create_artifact(args).map_err(map_cap_error)?;
-                serde_json::to_value(res)
-                    .map_err(|err| ArtifactToolError::Unavailable(err.to_string()))
-            }
-            "sage_update_artifact" => {
-                let args: UpdateArtifactArgs = serde_json::from_value(arguments)
-                    .map_err(|err| ArtifactToolError::InvalidParams(err.to_string()))?;
-                let res = self.update_artifact(args).map_err(map_cap_error)?;
-                serde_json::to_value(res)
-                    .map_err(|err| ArtifactToolError::Unavailable(err.to_string()))
-            }
-            "sage_patch_artifact" => {
-                let args: PatchArtifactArgs = serde_json::from_value(arguments)
-                    .map_err(|err| ArtifactToolError::InvalidParams(err.to_string()))?;
-                let res = self.patch_artifact(args).map_err(map_cap_error)?;
-                serde_json::to_value(res)
-                    .map_err(|err| ArtifactToolError::Unavailable(err.to_string()))
-            }
-            "sage_list_artifacts" => {
-                let _: EmptyArtifactArgs = serde_json::from_value(arguments)
-                    .map_err(|err| ArtifactToolError::InvalidParams(err.to_string()))?;
-                let items = self.list_artifacts().map_err(map_cap_error)?;
-                Ok(serde_json::json!({ "artifacts": items }))
-            }
-            "sage_read_artifact" => {
-                let args: ReadArtifactArgs = serde_json::from_value(arguments)
-                    .map_err(|err| ArtifactToolError::InvalidParams(err.to_string()))?;
-                let rec = self.read_artifact(args).map_err(map_cap_error)?;
-                serde_json::to_value(rec)
-                    .map_err(|err| ArtifactToolError::Unavailable(err.to_string()))
-            }
-            _ => Err(ArtifactToolError::InvalidParams(format!(
-                "unknown artifact tool '{tool_name}'"
-            ))),
-        }
+        call_artifact_tool(self, tool_name, arguments)
     }
 
     fn read_latest_content(&self, artifact_id: &str) -> Option<String> {
-        self.store
-            .read_artifact(&self.project_id, &self.chat_id, artifact_id, None)
-            .ok()
-            .map(|r| r.content)
+        self.latest(artifact_id).ok().map(|record| record.content)
     }
 }
 
-fn to_update_result(record: sage_core::artifacts::ArtifactRecord) -> UpdateArtifactResult {
-    UpdateArtifactResult {
+fn saved_artifact(record: ArtifactRecord) -> SavedArtifact {
+    SavedArtifact {
         artifact_id: record.summary.id.clone(),
         id: record.summary.id,
         version: record.summary.version,
@@ -302,28 +240,26 @@ fn apply_patch(
     find: Option<&str>,
     replace: Option<&str>,
     append: Option<&str>,
-) -> Result<String, ArtifactsPortError> {
+) -> Result<String, ArtifactToolError> {
     let has_find = find.is_some();
     let has_append = append.is_some_and(|text| !text.is_empty());
     if !has_find && !has_append {
-        return Err(ArtifactsPortError::InvalidParams(
+        return Err(ArtifactToolError::InvalidParams(
             "sage_patch_artifact requires either 'find'+'replace' or non-empty 'append'".into(),
         ));
     }
     let mut content = current.to_owned();
     if let Some(needle) = find {
         if needle.is_empty() {
-            return Err(ArtifactsPortError::InvalidParams(
+            return Err(ArtifactToolError::InvalidParams(
                 "'find' must not be empty".into(),
             ));
         }
         let replacement = replace.ok_or_else(|| {
-            ArtifactsPortError::InvalidParams(
-                "'replace' is required when 'find' is provided".into(),
-            )
+            ArtifactToolError::InvalidParams("'replace' is required when 'find' is provided".into())
         })?;
         let pos = content.find(needle).ok_or_else(|| {
-            ArtifactsPortError::InvalidParams(
+            ArtifactToolError::InvalidParams(
                 "exact 'find' text was not found in the latest artifact version".into(),
             )
         })?;
@@ -336,25 +272,17 @@ fn apply_patch(
         content.push_str(extra);
     }
     if content.len() > MAX_CONTENT_BYTES {
-        return Err(ArtifactsPortError::Capacity(format!(
+        return Err(ArtifactToolError::Capacity(format!(
             "patched artifact content exceeds {MAX_CONTENT_BYTES} bytes"
         )));
     }
     Ok(content)
 }
 
-fn map_store_error(error: AppError) -> ArtifactsPortError {
+fn map_store_error(error: AppError) -> ArtifactToolError {
     match error {
-        AppError::InvalidRequest(msg) => ArtifactsPortError::InvalidParams(msg),
-        AppError::ResourceLimit(msg) => ArtifactsPortError::Capacity(msg),
-        other => ArtifactsPortError::Unavailable(other.to_string()),
-    }
-}
-
-fn map_cap_error(error: ArtifactsPortError) -> ArtifactToolError {
-    match error {
-        ArtifactsPortError::InvalidParams(msg) => ArtifactToolError::InvalidParams(msg),
-        ArtifactsPortError::Capacity(msg) => ArtifactToolError::Capacity(msg),
-        ArtifactsPortError::Unavailable(msg) => ArtifactToolError::Unavailable(msg),
+        AppError::InvalidRequest(msg) => ArtifactToolError::InvalidParams(msg),
+        AppError::ResourceLimit(msg) => ArtifactToolError::Capacity(msg),
+        other => ArtifactToolError::Unavailable(other.to_string()),
     }
 }

@@ -12,8 +12,6 @@ use sage_acp_protocol::{
 use super::{AdapterError, ModelSummary, Operation, Outbound, PiTranslator};
 
 mod construct;
-#[cfg(any(test, feature = "test-support"))]
-pub(crate) mod fixtures;
 mod ingress;
 mod launch;
 mod request_types;

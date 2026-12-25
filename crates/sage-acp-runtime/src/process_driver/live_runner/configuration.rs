@@ -7,7 +7,7 @@ use sage_acp_store::AdapterTurnCursor;
 use super::super::WorkerCommand;
 use super::{
     DriverStep, FirstTurnWorkerContext, FirstTurnWorkerState, HarnessProcess, RunnerAction,
-    WorkerEnvelope, WorkerState, terminal_cursor,
+    WorkerEnvelope, terminal_cursor,
 };
 
 pub(super) struct PendingConfig {
@@ -118,7 +118,7 @@ pub(super) fn settle_pending_config(
 }
 
 pub(super) async fn handle_worker<H: HarnessProcess, Auth: ProjectIntentAuthority>(
-    mut state: WorkerState<H>,
+    mut state: FirstTurnWorkerState<H>,
     context: &FirstTurnWorkerContext<Auth>,
     envelope: WorkerEnvelope,
     pending_config: &mut Option<PendingConfig>,

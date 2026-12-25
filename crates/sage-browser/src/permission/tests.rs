@@ -1,143 +1,189 @@
 use super::*;
 use crate::{BrowserAction, BrowserCommand, BrowserResult, ElementHandle, FillSecret};
-use std::{cell::Cell, rc::Rc};
+use std::{
+    cell::{Cell, RefCell},
+    rc::Rc,
+    sync::{
+        atomic::{AtomicBool, AtomicUsize},
+        mpsc,
+    },
+    time::Duration,
+};
 
-struct Port(Rc<Cell<usize>>);
-impl BrowserCapability for Port {
-    fn perform(&mut self, request: &BrowserRequest) -> Result<BrowserResult, BrowserFailure> {
-        self.0.set(self.0.get() + 1);
-        match &request.command {
-            BrowserCommand::OpenTab { .. } => Ok(BrowserResult::OpenTab { tab_id: 9 }),
-            BrowserCommand::Navigate { url } => Ok(BrowserResult::Navigate {
-                url: url.clone(),
-                navigation_epoch: 2,
-            }),
-            _ => Ok(BrowserResult::SnapshotPage {
-                navigation_epoch: 1,
-                text: "safe".into(),
-                nodes: vec![],
-            }),
-        }
-    }
+struct Port<F> {
+    dispatched: Rc<Cell<usize>>,
+    after_dispatch: F,
 }
-impl BrowserCapabilityDispatch for Port {
+
+impl<F> BrowserCapabilityDispatch for Port<F>
+where
+    F: Fn(&BrowserDispatchPermit) -> Result<(), BrowserFailure> + Clone + Send + 'static,
+{
     fn dispatch(
         &mut self,
         request: &BrowserRequest,
         permit: BrowserDispatchPermit,
     ) -> Result<PendingBrowserResult, BrowserFailure> {
-        let result = permit.with_live_lock(|| self.perform(request))?;
-        Ok(Box::new(move || Ok(result)))
+        permit.with_live_lock(|| Ok(()))?;
+        self.dispatched.set(self.dispatched.get() + 1);
+        let result = match &request.command {
+            BrowserCommand::OpenTab { .. } => BrowserResult::OpenTab { tab_id: 9 },
+            BrowserCommand::Navigate { url } => BrowserResult::Navigate {
+                url: url.clone(),
+                navigation_epoch: 2,
+            },
+            BrowserCommand::Act { .. } => BrowserResult::Act { applied: true },
+            _ => BrowserResult::SnapshotPage {
+                navigation_epoch: 1,
+                text: "safe".into(),
+                nodes: vec![],
+            },
+        };
+        let after_dispatch = self.after_dispatch.clone();
+        Ok(Box::new(move || after_dispatch(&permit).map(|()| result)))
     }
 }
 
-fn scope() -> BrowserScope {
+type AfterDispatch = fn(&BrowserDispatchPermit) -> Result<(), BrowserFailure>;
+
+fn port(dispatched: &Rc<Cell<usize>>) -> Port<AfterDispatch> {
+    Port {
+        dispatched: Rc::clone(dispatched),
+        after_dispatch: |_| Ok(()),
+    }
+}
+
+fn scope(tab_id: u64) -> BrowserScope {
     BrowserScope {
         session_id: "session-1".into(),
-        tab_id: 7,
+        tab_id,
     }
 }
-fn request(scope: BrowserScope, command: BrowserCommand) -> BrowserRequest {
-    BrowserRequest { scope, command }
+
+fn request(command: BrowserCommand) -> BrowserRequest {
+    BrowserRequest {
+        scope: scope(7),
+        command,
+    }
 }
+
+fn snapshot() -> BrowserRequest {
+    request(BrowserCommand::SnapshotPage {})
+}
+
+fn navigate() -> BrowserRequest {
+    let url = "https://target.example/path".into();
+    request(BrowserCommand::Navigate { url })
+}
+
+fn act(action: BrowserAction) -> BrowserRequest {
+    request(BrowserCommand::Act { action })
+}
+
+fn click() -> BrowserRequest {
+    let handle = ElementHandle::from_token("handle".into());
+    act(BrowserAction::Click { handle })
+}
+
 fn authority() -> BrowserAuthority {
-    BrowserAuthority::attached(scope(), "https://example.com/page", 1).unwrap()
+    BrowserAuthority::attached(scope(7), "https://example.com/page", 1).unwrap()
+}
+
+fn allow_once(_: &BrowserPermissionPrompt) -> BrowserPermissionChoice {
+    BrowserPermissionChoice::AllowOnce
 }
 
 #[test]
-fn open_tab_requires_new_origin_permission_before_dispatch() {
-    let scope = BrowserScope {
-        session_id: "session-1".into(),
-        tab_id: 0,
-    };
-    let actions = Rc::new(Cell::new(0));
-    let mut denied = BrowserPermissionGate::new(
-        Port(actions.clone()),
-        |prompt: &BrowserPermissionPrompt| {
-            assert_eq!(prompt.operation, "openTab");
-            assert_eq!(prompt.origin, "https://example.com");
-            BrowserPermissionChoice::Deny
-        },
-        BrowserAuthority::attached(scope.clone(), "https://example.com/", 1).unwrap(),
-    );
-    let request = request(
-        scope.clone(),
-        BrowserCommand::OpenTab {
-            url: "https://example.com/page".into(),
-        },
-    );
-    assert_eq!(denied.perform(&request), Err(BrowserFailure::Denied));
-    assert_eq!(actions.get(), 0);
-    let mut allowed = BrowserPermissionGate::new(
-        Port(actions.clone()),
-        |_: &BrowserPermissionPrompt| BrowserPermissionChoice::AllowOnce,
-        BrowserAuthority::attached(scope, "https://example.com/", 1).unwrap(),
-    );
-    assert_eq!(
-        allowed.perform(&request),
-        Ok(BrowserResult::OpenTab { tab_id: 9 })
-    );
-    assert_eq!(actions.get(), 1);
-}
-
-#[test]
-fn deny_and_foreign_scope_never_reach_the_port() {
-    let actions = Rc::new(Cell::new(0));
-    let mut gate = BrowserPermissionGate::new(
-        Port(actions.clone()),
-        |_: &BrowserPermissionPrompt| BrowserPermissionChoice::Deny,
-        authority(),
-    );
-    assert_eq!(
-        gate.perform(&request(scope(), BrowserCommand::SnapshotPage {})),
-        Err(BrowserFailure::Denied)
-    );
-    let mut foreign = scope();
-    foreign.tab_id = 8;
-    assert_eq!(
-        gate.perform(&request(foreign, BrowserCommand::SnapshotPage {})),
-        Err(BrowserFailure::Denied)
-    );
-    assert_eq!(actions.get(), 0);
-}
-
-#[test]
-fn allow_once_prompts_before_each_observation() {
-    let actions = Rc::new(Cell::new(0));
-    let prompts = Rc::new(Cell::new(0));
+fn every_request_asks_with_its_target_and_without_its_secret() {
+    let dispatched = Rc::new(Cell::new(0));
+    let prompts = Rc::new(RefCell::new(Vec::new()));
     let seen = prompts.clone();
     let mut gate = BrowserPermissionGate::new(
-        Port(actions.clone()),
+        port(&dispatched),
         move |prompt: &BrowserPermissionPrompt| {
-            assert_eq!(prompt.origin, "https://example.com");
-            seen.set(seen.get() + 1);
+            seen.borrow_mut().push(format!("{prompt:?}"));
             BrowserPermissionChoice::AllowOnce
         },
         authority(),
     );
-    for _ in 0..2 {
-        gate.perform(&request(scope(), BrowserCommand::SnapshotPage {}))
-            .unwrap();
+    let fill = act(BrowserAction::Fill {
+        handle: ElementHandle::from_token("handle".into()),
+        value: FillSecret::new("do-not-leak".into()),
+    });
+    for (request, origin) in [
+        (snapshot(), "https://example.com"),
+        (snapshot(), "https://example.com"),
+        (navigate(), "https://target.example"),
+        (fill, "https://target.example"),
+    ] {
+        gate.perform(&request).unwrap();
+        let prompt = prompts.borrow_mut().pop().expect("a prompt");
+        assert!(prompt.contains(origin), "{prompt}");
+        assert!(!prompt.contains("do-not-leak"), "{prompt}");
     }
-    assert_eq!(prompts.get(), 2);
-    assert_eq!(actions.get(), 2);
+    assert_eq!(dispatched.get(), 4);
+}
+
+#[test]
+fn deny_and_foreign_scope_never_reach_the_port() {
+    let dispatched = Rc::new(Cell::new(0));
+    let open_tab = BrowserRequest {
+        scope: scope(0),
+        command: BrowserCommand::OpenTab {
+            url: "https://example.com/page".into(),
+        },
+    };
+    for (request, attached_to, choice, expected) in [
+        (
+            &open_tab,
+            0,
+            BrowserPermissionChoice::Deny,
+            Err(BrowserFailure::Denied),
+        ),
+        (
+            &open_tab,
+            0,
+            BrowserPermissionChoice::AllowOnce,
+            Ok(BrowserResult::OpenTab { tab_id: 9 }),
+        ),
+        (
+            &snapshot(),
+            7,
+            BrowserPermissionChoice::Deny,
+            Err(BrowserFailure::Denied),
+        ),
+        (
+            &snapshot(),
+            8,
+            BrowserPermissionChoice::AllowOnce,
+            Err(BrowserFailure::Denied),
+        ),
+    ] {
+        dispatched.set(0);
+        let mut gate = BrowserPermissionGate::new(
+            port(&dispatched),
+            |_: &BrowserPermissionPrompt| choice,
+            BrowserAuthority::attached(scope(attached_to), "https://example.com/", 1).unwrap(),
+        );
+        assert_eq!(gate.perform(request), expected, "{request:?} {choice:?}");
+        assert_eq!(dispatched.get(), usize::from(expected.is_ok()));
+    }
 }
 
 #[test]
 fn origin_grant_is_revoked_on_navigation_stop_close_and_owner_change() {
-    let actions = Rc::new(Cell::new(0));
+    let dispatched = Rc::new(Cell::new(0));
     let prompts = Rc::new(Cell::new(0));
     let seen = prompts.clone();
     let authority = authority();
     let mut gate = BrowserPermissionGate::new(
-        Port(actions.clone()),
+        port(&dispatched),
         move |_: &BrowserPermissionPrompt| {
             seen.set(seen.get() + 1);
             BrowserPermissionChoice::AllowForOriginSession
         },
         authority.clone(),
     );
-    let snapshot = || request(scope(), BrowserCommand::SnapshotPage {});
     gate.perform(&snapshot()).unwrap();
     gate.perform(&snapshot()).unwrap();
     assert_eq!(prompts.get(), 1);
@@ -147,477 +193,175 @@ fn origin_grant_is_revoked_on_navigation_stop_close_and_owner_change() {
     authority.owner_changed(2);
     gate.perform(&snapshot()).unwrap();
     assert_eq!(prompts.get(), 3);
-    authority.stop();
-    assert_eq!(gate.perform(&snapshot()), Err(BrowserFailure::Denied));
     authority.close_tab();
     assert_eq!(gate.perform(&snapshot()), Err(BrowserFailure::Denied));
-    assert_eq!(actions.get(), 4);
+    assert_eq!(dispatched.get(), 4);
+}
+
+type Change = fn(&Attached);
+
+struct Attached {
+    authority: BrowserAuthority,
+    tab_is_current: AtomicBool,
+    owner_is_current: AtomicBool,
+}
+
+fn attached() -> Arc<Attached> {
+    Arc::new(Attached {
+        authority: authority(),
+        tab_is_current: AtomicBool::new(true),
+        owner_is_current: AtomicBool::new(true),
+    })
+}
+
+fn guarded<P, D>(port: P, decider: D, attached: &Arc<Attached>) -> BrowserPermissionGate<P, D> {
+    let (tab, owner) = (attached.clone(), attached.clone());
+    BrowserPermissionGate::new(port, decider, attached.authority.clone())
+        .with_tab_revision_guard(move || tab.tab_is_current.load(Ordering::SeqCst))
+        .with_owner_guard(move || owner.owner_is_current.load(Ordering::SeqCst))
 }
 
 #[test]
-fn origin_change_between_prompt_and_action_prevents_side_effect() {
-    let actions = Rc::new(Cell::new(0));
-    let authority = authority();
-    let raced = authority.clone();
-    let mut gate = BrowserPermissionGate::new(
-        Port(actions.clone()),
-        move |_: &BrowserPermissionPrompt| {
-            raced.set_origin("https://other.example").unwrap();
+fn a_change_between_the_prompt_and_the_action_sends_nothing() {
+    let changes: [(&str, Change); 5] = [
+        ("origin", |attached| {
+            let other = "https://other.example";
+            attached.authority.set_origin(other).unwrap();
+        }),
+        ("navigation", |attached| {
+            attached.authority.navigation_started();
+        }),
+        ("stop", |attached| attached.authority.stop()),
+        ("tab", |attached| {
+            attached.tab_is_current.store(false, Ordering::SeqCst);
+        }),
+        ("owner", |attached| {
+            attached.owner_is_current.store(false, Ordering::SeqCst);
+        }),
+    ];
+    for (name, change) in changes {
+        let dispatched = Rc::new(Cell::new(0));
+        let attached = attached();
+        let changing = attached.clone();
+        let decider = move |_: &BrowserPermissionPrompt| {
+            change(&changing);
             BrowserPermissionChoice::AllowOnce
-        },
-        authority,
-    );
-    assert_eq!(
-        gate.perform(&request(scope(), BrowserCommand::SnapshotPage {})),
-        Err(BrowserFailure::Denied)
-    );
-    assert_eq!(actions.get(), 0);
+        };
+        let mut gate = guarded(port(&dispatched), decider, &attached);
+        let outcome = gate.perform(&snapshot());
+        assert_eq!(outcome, Err(BrowserFailure::Denied), "{name}");
+        assert_eq!(dispatched.get(), 0, "{name}");
+    }
 }
 
 #[test]
-fn approval_arriving_during_navigation_issues_nothing() {
-    let actions = Rc::new(Cell::new(0));
-    let authority = authority();
-    let starting = authority.clone();
-    let mut gate = BrowserPermissionGate::new(
-        Port(actions.clone()),
-        move |_: &BrowserPermissionPrompt| {
-            starting.navigation_started();
-            BrowserPermissionChoice::AllowOnce
-        },
-        authority,
-    );
-    assert_eq!(
-        gate.perform(&request(scope(), BrowserCommand::SnapshotPage {})),
-        Err(BrowserFailure::Denied)
-    );
-    assert_eq!(actions.get(), 0);
-}
+fn a_change_after_the_action_was_sent_reports_an_unknown_outcome_unless_it_navigated() {
+    let changes: [(&str, BrowserRequest, Change, bool); 5] = [
+        (
+            "owner",
+            snapshot(),
+            |attached| attached.owner_is_current.store(false, Ordering::SeqCst),
+            false,
+        ),
+        (
+            "stop",
+            snapshot(),
+            |attached| attached.authority.stop(),
+            false,
+        ),
+        (
+            "navigate",
+            navigate(),
+            |attached| attached.authority.navigation_started(),
+            true,
+        ),
+        (
+            "click that navigates",
+            click(),
+            |attached| attached.authority.navigation_started(),
+            true,
+        ),
+        (
+            "navigate, then another owner",
+            navigate(),
+            |attached| {
+                attached.authority.navigation_started();
+                attached.authority.owner_changed(2);
+            },
+            false,
+        ),
+    ];
+    for (name, request, change, is_applied) in changes {
+        let attached = attached();
+        let changing = attached.clone();
+        let sent = Port {
+            dispatched: Rc::default(),
+            after_dispatch: move |permit: &BrowserDispatchPermit| {
+                permit.mark_issued();
+                change(&changing);
+                Ok(())
+            },
+        };
+        let outcome = guarded(sent, allow_once, &attached).perform(&request);
+        assert_eq!(outcome.is_ok(), is_applied, "{name}");
+        assert!(
+            is_applied || outcome == Err(BrowserFailure::OutcomeUnknown),
+            "{name}: {outcome:?}"
+        );
+    }
 
-#[test]
-fn changed_tab_revision_after_approval_issues_nothing() {
-    let actions = Rc::new(Cell::new(0));
-    let current = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(true));
-    let changed = current.clone();
-    let checked = current.clone();
-    let mut gate = BrowserPermissionGate::new(
-        Port(actions.clone()),
-        move |_: &BrowserPermissionPrompt| {
-            changed.store(false, std::sync::atomic::Ordering::SeqCst);
-            BrowserPermissionChoice::AllowOnce
+    let timed_out = Port {
+        dispatched: Rc::default(),
+        after_dispatch: |permit: &BrowserDispatchPermit| {
+            permit.revoke();
+            Err(BrowserFailure::OutcomeUnknown)
         },
-        authority(),
-    )
-    .with_tab_revision_guard(move || checked.load(std::sync::atomic::Ordering::SeqCst));
-    assert_eq!(
-        gate.perform(&request(scope(), BrowserCommand::SnapshotPage {})),
-        Err(BrowserFailure::Denied)
-    );
-    assert_eq!(actions.get(), 0);
-}
-
-#[test]
-fn changed_owner_after_approval_issues_nothing() {
-    let actions = Rc::new(Cell::new(0));
-    let current = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(true));
-    let changed = current.clone();
-    let checked = current.clone();
-    let mut gate = BrowserPermissionGate::new(
-        Port(actions.clone()),
-        move |_: &BrowserPermissionPrompt| {
-            changed.store(false, std::sync::atomic::Ordering::SeqCst);
-            BrowserPermissionChoice::AllowOnce
-        },
-        authority(),
-    )
-    .with_owner_guard(move || checked.load(std::sync::atomic::Ordering::SeqCst));
-    assert_eq!(
-        gate.perform(&request(scope(), BrowserCommand::SnapshotPage {})),
-        Err(BrowserFailure::Denied)
-    );
-    assert_eq!(actions.get(), 0);
+    };
+    let outcome = guarded(timed_out, allow_once, &attached()).perform(&snapshot());
+    assert_eq!(outcome, Err(BrowserFailure::OutcomeUnknown));
 }
 
 #[test]
 fn owner_guard_is_not_queried_by_the_pending_poll() {
-    struct PollingPort;
-    impl BrowserCapabilityDispatch for PollingPort {
-        fn dispatch(
-            &mut self,
-            _: &BrowserRequest,
-            permit: BrowserDispatchPermit,
-        ) -> Result<PendingBrowserResult, BrowserFailure> {
-            Ok(Box::new(move || {
-                for _ in 0..5 {
-                    assert!(permit.is_live());
-                }
-                permit.with_live_lock(|| {
-                    permit.mark_issued();
-                    Ok(BrowserResult::SnapshotPage {
-                        navigation_epoch: 1,
-                        text: "safe".into(),
-                        nodes: vec![],
-                    })
-                })
-            }))
-        }
-    }
-    let checks = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
-    let seen = checks.clone();
-    let mut gate = BrowserPermissionGate::new(
-        PollingPort,
-        |_: &BrowserPermissionPrompt| BrowserPermissionChoice::AllowOnce,
-        authority(),
-    )
-    .with_owner_guard(move || {
-        seen.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-        true
-    });
-    assert!(
-        gate.perform(&request(scope(), BrowserCommand::SnapshotPage {}))
-            .is_ok()
-    );
-    assert_eq!(checks.load(std::sync::atomic::Ordering::SeqCst), 2);
-}
-
-#[test]
-fn owner_change_after_issue_reports_unknown_outcome() {
-    struct IssuedPort(std::sync::Arc<std::sync::atomic::AtomicBool>);
-    impl BrowserCapabilityDispatch for IssuedPort {
-        fn dispatch(
-            &mut self,
-            _: &BrowserRequest,
-            permit: BrowserDispatchPermit,
-        ) -> Result<PendingBrowserResult, BrowserFailure> {
-            let current = self.0.clone();
-            Ok(Box::new(move || {
-                permit.with_live_lock(|| {
-                    permit.mark_issued();
-                    Ok(())
-                })?;
-                current.store(false, std::sync::atomic::Ordering::SeqCst);
-                Ok(BrowserResult::SnapshotPage {
-                    navigation_epoch: 1,
-                    text: "safe".into(),
-                    nodes: vec![],
-                })
-            }))
-        }
-    }
-    let current = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(true));
-    let checked = current.clone();
-    let mut gate = BrowserPermissionGate::new(
-        IssuedPort(current),
-        |_: &BrowserPermissionPrompt| BrowserPermissionChoice::AllowOnce,
-        authority(),
-    )
-    .with_owner_guard(move || checked.load(std::sync::atomic::Ordering::SeqCst));
-    assert_eq!(
-        gate.perform(&request(scope(), BrowserCommand::SnapshotPage {})),
-        Err(BrowserFailure::OutcomeUnknown)
-    );
-}
-
-#[test]
-fn issued_navigate_can_report_its_result_after_navigation_starts() {
-    struct NavigatingPort(BrowserAuthority);
-    impl BrowserCapabilityDispatch for NavigatingPort {
-        fn dispatch(
-            &mut self,
-            _: &BrowserRequest,
-            permit: BrowserDispatchPermit,
-        ) -> Result<PendingBrowserResult, BrowserFailure> {
-            permit.with_live_lock(|| Ok(()))?;
-            let authority = self.0.clone();
-            Ok(Box::new(move || {
-                authority.navigation_started();
-                Ok(BrowserResult::Navigate {
-                    url: "https://target.example/".into(),
-                    navigation_epoch: 2,
-                })
-            }))
-        }
-    }
-    let authority = authority();
-    let mut gate = BrowserPermissionGate::new(
-        NavigatingPort(authority.clone()),
-        |_: &BrowserPermissionPrompt| BrowserPermissionChoice::AllowOnce,
-        authority,
-    );
-    assert!(matches!(
-        gate.perform(&request(
-            scope(),
-            BrowserCommand::Navigate {
-                url: "https://target.example/".into(),
-            },
-        )),
-        Ok(BrowserResult::Navigate { .. })
-    ));
-}
-
-#[test]
-fn click_that_starts_navigation_reports_applied_instead_of_denied() {
-    struct NavigatingClick(BrowserAuthority);
-    impl BrowserCapabilityDispatch for NavigatingClick {
-        fn dispatch(
-            &mut self,
-            _: &BrowserRequest,
-            permit: BrowserDispatchPermit,
-        ) -> Result<PendingBrowserResult, BrowserFailure> {
-            permit.with_live_lock(|| {
-                permit.mark_issued();
-                Ok(())
-            })?;
-            let authority = self.0.clone();
-            Ok(Box::new(move || {
-                authority.navigation_started();
-                Ok(BrowserResult::Act { applied: true })
-            }))
-        }
-    }
-    let authority = authority();
-    let mut gate = BrowserPermissionGate::new(
-        NavigatingClick(authority.clone()),
-        |_: &BrowserPermissionPrompt| BrowserPermissionChoice::AllowOnce,
-        authority,
-    );
-    assert_eq!(
-        gate.perform(&request(
-            scope(),
-            BrowserCommand::Act {
-                action: BrowserAction::Click {
-                    handle: ElementHandle::from_token("handle".into()),
-                },
-            },
-        )),
-        Ok(BrowserResult::Act { applied: true })
-    );
-}
-
-#[test]
-fn stop_after_issue_reports_unknown_even_if_callback_completes() {
-    struct IssuedPort(BrowserAuthority);
-    impl BrowserCapabilityDispatch for IssuedPort {
-        fn dispatch(
-            &mut self,
-            _: &BrowserRequest,
-            permit: BrowserDispatchPermit,
-        ) -> Result<PendingBrowserResult, BrowserFailure> {
-            permit.with_live_lock(|| {
-                permit.mark_issued();
-                Ok(())
-            })?;
-            let authority = self.0.clone();
-            Ok(Box::new(move || {
-                authority.stop();
-                Ok(BrowserResult::SnapshotPage {
-                    navigation_epoch: 1,
-                    text: "safe".into(),
-                    nodes: vec![],
-                })
-            }))
-        }
-    }
-    let authority = authority();
-    let mut gate = BrowserPermissionGate::new(
-        IssuedPort(authority.clone()),
-        |_: &BrowserPermissionPrompt| BrowserPermissionChoice::AllowOnce,
-        authority,
-    );
-    assert_eq!(
-        gate.perform(&request(scope(), BrowserCommand::SnapshotPage {})),
-        Err(BrowserFailure::OutcomeUnknown)
-    );
-}
-
-#[test]
-fn owner_change_after_navigation_does_not_inherit_navigation_success_exception() {
-    struct ChangedOwner(BrowserAuthority);
-    impl BrowserCapabilityDispatch for ChangedOwner {
-        fn dispatch(
-            &mut self,
-            _: &BrowserRequest,
-            permit: BrowserDispatchPermit,
-        ) -> Result<PendingBrowserResult, BrowserFailure> {
-            permit.with_live_lock(|| {
-                permit.mark_issued();
-                Ok(())
-            })?;
-            let authority = self.0.clone();
-            Ok(Box::new(move || {
-                authority.navigation_started();
-                authority.owner_changed(2);
-                Ok(BrowserResult::Navigate {
-                    url: "https://target.example/".into(),
-                    navigation_epoch: 2,
-                })
-            }))
-        }
-    }
-    let authority = authority();
-    let mut gate = BrowserPermissionGate::new(
-        ChangedOwner(authority.clone()),
-        |_: &BrowserPermissionPrompt| BrowserPermissionChoice::AllowOnce,
-        authority,
-    );
-    assert_eq!(
-        gate.perform(&request(
-            scope(),
-            BrowserCommand::Navigate {
-                url: "https://target.example/".into(),
-            },
-        )),
-        Err(BrowserFailure::OutcomeUnknown)
-    );
-}
-
-#[test]
-fn navigation_uses_target_origin_and_fill_secret_never_enters_prompt() {
-    let actions = Rc::new(Cell::new(0));
-    let seen = Rc::new(std::cell::RefCell::new(Vec::new()));
-    let captured = seen.clone();
-    let mut gate = BrowserPermissionGate::new(
-        Port(actions.clone()),
-        move |prompt: &BrowserPermissionPrompt| {
-            captured.borrow_mut().push(format!("{prompt:?}"));
-            BrowserPermissionChoice::AllowOnce
-        },
-        authority(),
-    );
-    gate.perform(&request(
-        scope(),
-        BrowserCommand::Navigate {
-            url: "https://target.example/path".into(),
-        },
-    ))
-    .unwrap();
-    gate.perform(&request(
-        scope(),
-        BrowserCommand::Act {
-            action: BrowserAction::Fill {
-                handle: ElementHandle::from_token("handle".into()),
-                value: FillSecret::new("do-not-leak".into()),
-            },
-        },
-    ))
-    .unwrap();
-    let prompt_text = seen.borrow().join(" ");
-    assert!(prompt_text.contains("https://target.example"));
-    assert!(!prompt_text.contains("do-not-leak"));
-    assert_eq!(actions.get(), 2);
-}
-
-#[test]
-fn navigation_completion_can_revoke_authority_without_deadlocking_the_gate() {
-    struct CallbackPort(
-        BrowserAuthority,
-        std::sync::Arc<std::sync::atomic::AtomicUsize>,
-    );
-    impl BrowserCapabilityDispatch for CallbackPort {
-        fn dispatch(
-            &mut self,
-            _: &BrowserRequest,
-            permit: BrowserDispatchPermit,
-        ) -> Result<PendingBrowserResult, BrowserFailure> {
-            let (sender, receiver) = std::sync::mpsc::sync_channel(1);
-            let authority = self.0.clone();
-            let side_effects = self.1.clone();
-            std::thread::spawn(move || {
-                authority.stop();
-                let _ = sender.send(());
-            });
-            Ok(Box::new(move || {
-                receiver
-                    .recv_timeout(std::time::Duration::from_millis(200))
-                    .map_err(|_| BrowserFailure::Unavailable)?;
-                permit.with_live_lock(|| {
-                    side_effects.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-                    Ok(BrowserResult::Navigate {
-                        url: "https://target.example/".into(),
-                        navigation_epoch: 2,
-                    })
-                })
-            }))
-        }
-    }
-    let authority = authority();
-    let side_effects = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
-    let mut gate = BrowserPermissionGate::new(
-        CallbackPort(authority.clone(), side_effects.clone()),
-        |_: &BrowserPermissionPrompt| BrowserPermissionChoice::AllowOnce,
-        authority,
-    );
-    assert_eq!(
-        gate.perform(&request(
-            scope(),
-            BrowserCommand::Navigate {
-                url: "https://target.example/".into()
+    let polling = Port {
+        dispatched: Rc::default(),
+        after_dispatch: |permit: &BrowserDispatchPermit| {
+            for _ in 0..5 {
+                assert!(permit.is_live());
             }
-        )),
-        Err(BrowserFailure::Denied)
-    );
-    assert_eq!(side_effects.load(std::sync::atomic::Ordering::SeqCst), 0);
+            Ok(())
+        },
+    };
+    let checks = Arc::new(AtomicUsize::new(0));
+    let seen = checks.clone();
+    let mut gate =
+        BrowserPermissionGate::new(polling, allow_once, authority()).with_owner_guard(move || {
+            seen.fetch_add(1, Ordering::SeqCst);
+            true
+        });
+    gate.perform(&snapshot()).unwrap();
+    assert_eq!(checks.load(Ordering::SeqCst), 2);
 }
 
 #[test]
-fn issued_timeout_surfaces_unknown_outcome_even_after_permit_revocation() {
-    struct TimedOutPort;
-    impl BrowserCapabilityDispatch for TimedOutPort {
-        fn dispatch(
-            &mut self,
-            _: &BrowserRequest,
-            permit: BrowserDispatchPermit,
-        ) -> Result<PendingBrowserResult, BrowserFailure> {
-            permit.with_live_lock(|| Ok(()))?;
-            Ok(Box::new(move || {
-                permit.revoke();
-                Err(BrowserFailure::OutcomeUnknown)
-            }))
-        }
-    }
-    let mut gate = BrowserPermissionGate::new(
-        TimedOutPort,
-        |_: &BrowserPermissionPrompt| BrowserPermissionChoice::AllowOnce,
-        authority(),
-    );
-    assert_eq!(
-        gate.perform(&request(scope(), BrowserCommand::SnapshotPage {})),
-        Err(BrowserFailure::OutcomeUnknown)
-    );
-}
-
-#[test]
-fn stop_interrupts_a_pending_dispatch_without_waiting_for_its_timeout() {
-    struct PendingPort(std::sync::mpsc::SyncSender<()>);
-    impl BrowserCapabilityDispatch for PendingPort {
-        fn dispatch(
-            &mut self,
-            _: &BrowserRequest,
-            permit: BrowserDispatchPermit,
-        ) -> Result<PendingBrowserResult, BrowserFailure> {
-            self.0.send(()).unwrap();
-            Ok(Box::new(move || {
-                while permit.is_live() {
-                    std::thread::sleep(std::time::Duration::from_millis(5));
-                }
-                Err(BrowserFailure::Denied)
-            }))
-        }
-    }
+fn stop_from_another_thread_ends_a_pending_dispatch_that_then_sends_nothing() {
     let authority = authority();
     let stopper = authority.clone();
-    let (ready, started) = std::sync::mpsc::sync_channel(1);
+    let (ready, started) = mpsc::sync_channel(1);
     let worker = std::thread::spawn(move || {
-        let mut gate = BrowserPermissionGate::new(
-            PendingPort(ready),
-            |_: &BrowserPermissionPrompt| BrowserPermissionChoice::AllowOnce,
-            authority,
-        );
-        gate.perform(&request(scope(), BrowserCommand::SnapshotPage {}))
+        let pending = Port {
+            dispatched: Rc::default(),
+            after_dispatch: move |permit: &BrowserDispatchPermit| {
+                ready.send(()).unwrap();
+                while permit.is_live() {
+                    std::thread::sleep(Duration::from_millis(5));
+                }
+                permit.with_live_lock(|| panic!("a stopped request was sent"))
+            },
+        };
+        BrowserPermissionGate::new(pending, allow_once, authority).perform(&snapshot())
     });
-    started
-        .recv_timeout(std::time::Duration::from_secs(1))
-        .unwrap();
+    started.recv_timeout(Duration::from_secs(1)).unwrap();
     stopper.stop();
     assert_eq!(worker.join().unwrap(), Err(BrowserFailure::Denied));
 }

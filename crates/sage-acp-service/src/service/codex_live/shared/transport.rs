@@ -1,11 +1,6 @@
-use std::sync::Arc;
-use std::time::Instant;
-
-use crate::service::codex_operation::CodexOperationCancellation;
 use sage_acp_core::EgressTransport;
-use sage_acp_core::{FrameWriteOutcome, OutboundFrame, StdinEndpoint, StdoutEndpoint, TreeExit};
-use sage_acp_runtime::{BlockingStdout, RunnerControl, StdinTransport};
-use sage_binding_codex::CodexDiscoveryRunError;
+use sage_acp_core::{FrameWriteOutcome, OutboundFrame, StdinEndpoint, StdoutEndpoint};
+use sage_acp_runtime::{BlockingStdout, StdinTransport};
 use sage_process::error::LaunchError;
 
 use super::lease::{SharedCodexStdin, SharedCodexStdout};
@@ -50,27 +45,5 @@ impl BlockingStdout for CodexStdout {
             Self::Direct(stdout) => stdout.read(target),
             Self::Shared(stdout) => stdout.read_chunk(target),
         }
-    }
-}
-
-pub(in crate::service) struct RunnerCancellation(RunnerControl);
-
-impl RunnerCancellation {
-    pub(in crate::service) fn arc(control: RunnerControl) -> Arc<dyn CodexOperationCancellation> {
-        Arc::new(Self(control))
-    }
-}
-
-impl CodexOperationCancellation for RunnerCancellation {
-    fn request_parent_shutdown_until(
-        &self,
-        deadline: Instant,
-    ) -> Result<(), CodexDiscoveryRunError> {
-        if Instant::now() >= deadline {
-            return Err(CodexDiscoveryRunError::Timeout);
-        }
-        self.0
-            .request_termination(TreeExit::ParentShutdown)
-            .map_err(|_| CodexDiscoveryRunError::Cleanup)
     }
 }

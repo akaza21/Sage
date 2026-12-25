@@ -5,6 +5,7 @@
 
 use std::ffi::OsString;
 
+use sage_core::text::truncate_utf8;
 use sage_workbench_store::{
     PullRequestChecks, PullRequestRecord, PullRequestReview, PullRequestState,
 };
@@ -338,10 +339,6 @@ fn compact_body_preview(raw: &str) -> String {
             break;
         }
     }
-    let mut end = out.len().min(MAX_BODY_PREVIEW_BYTES);
-    while !out.is_char_boundary(end) {
-        end -= 1;
-    }
-    out.truncate(end);
+    truncate_utf8(&mut out, MAX_BODY_PREVIEW_BYTES);
     out
 }

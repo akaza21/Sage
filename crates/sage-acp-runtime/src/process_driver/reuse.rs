@@ -236,24 +236,7 @@ impl<H: HarnessProcess, J: AdapterBatchJournal> CompletedDriverParts<H, J> {
         let Some(lease) = self.lease.as_mut() else {
             return;
         };
-        let Ok(exit_kind) =
-            sage_acp_protocol::contract::RequiredText::new("exitKind", "hostShutdown")
-        else {
-            return;
-        };
-        let _ = lease
-            .park_after_zero_process(
-                sage_acp_store::ParkSessionCommand {
-                    project_id: self.owner.project_id.clone(),
-                    chat_id: self.owner.chat_id.clone(),
-                    session_id: self.owner.session_id.clone(),
-                    runtime_epoch: self.owner.runtime_epoch,
-                    exit_kind,
-                    now_millis: sage_core::time::now_millis(),
-                },
-                proof,
-            )
-            .await;
+        let _ = lease.park_after_shutdown(proof).await;
     }
 
     pub(crate) async fn prepare_and_bind<Auth: ProjectIntentAuthority>(

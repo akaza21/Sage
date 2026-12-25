@@ -1,3 +1,4 @@
+use sage_core::text::clip_utf8;
 use std::{
     collections::HashMap,
     sync::{
@@ -326,13 +327,13 @@ impl<P: DevtoolsPort> BrowserCapability for DevtoolsCapability<P> {
 
 pub(crate) fn combine_snapshot_text(main: String, embedded: &str, max_bytes: usize) -> String {
     if embedded.is_empty() {
-        return truncate_utf8(&main, max_bytes).to_owned();
+        return clip_utf8(&main, max_bytes).to_owned();
     }
     let sep = if main.is_empty() { "" } else { "\n\n" };
     let reserve = embedded.len().saturating_add(sep.len()).min(max_bytes / 2);
     let main_cap = max_bytes.saturating_sub(reserve);
     let mut out = if main.len() > main_cap {
-        truncate_utf8(&main, main_cap).to_owned()
+        clip_utf8(&main, main_cap).to_owned()
     } else {
         main
     };
@@ -349,17 +350,9 @@ fn append_embedded_text(base: &mut String, embedded: &str, max_bytes: usize) {
     if remaining == 0 {
         return;
     }
-    let slice = truncate_utf8(embedded, remaining);
+    let slice = clip_utf8(embedded, remaining);
     if !slice.is_empty() {
         base.push_str(sep);
         base.push_str(slice);
     }
-}
-
-fn truncate_utf8(value: &str, max_bytes: usize) -> &str {
-    let mut end = value.len().min(max_bytes);
-    while !value.is_char_boundary(end) {
-        end -= 1;
-    }
-    &value[..end]
 }

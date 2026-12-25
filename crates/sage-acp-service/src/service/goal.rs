@@ -121,22 +121,7 @@ fn goal_reply(
     match result {
         Ok(NativeRpcReply::GoalApplied) => Ok(None),
         Ok(NativeRpcReply::GoalCommand(command)) => Ok(Some(command)),
-        Ok(
-            NativeRpcReply::TurnsPage(_)
-            | NativeRpcReply::SessionsPage(_)
-            | NativeRpcReply::TooLarge
-            | NativeRpcReply::Rejected
-            | NativeRpcReply::Forked(_)
-            | NativeRpcReply::Released
-            | NativeRpcReply::UsageRead
-            | NativeRpcReply::BackgroundTerminals(_)
-            | NativeRpcReply::TerminalsStopped
-            | NativeRpcReply::Controlled(_)
-            | NativeRpcReply::ControlRefused(_)
-            | NativeRpcReply::FileRewindPlan(_)
-            | NativeRpcReply::McpServers(_)
-            | NativeRpcReply::McpSignIn(_),
-        ) => Err(sage_acp_runtime::HostError::RecoveryRequired),
+        Ok(_) => Err(sage_acp_runtime::HostError::RecoveryRequired),
         Err(error) => Err(error),
     }
 }

@@ -155,7 +155,7 @@ impl CodexAuthManager {
             runtime_epoch,
             prepared.deadline,
             cancel,
-            |control| active.register_control(control),
+            |control| active.register_control(control.into()),
         )?;
         let outcome = match prepared.action {
             CodexAuthAction::Observe => run_account_protocol(

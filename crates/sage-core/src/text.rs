@@ -9,6 +9,10 @@ pub fn clip_utf8(text: &str, max_bytes: usize) -> &str {
     &text[..end]
 }
 
+pub fn truncate_utf8(text: &mut String, max_bytes: usize) {
+    text.truncate(clip_utf8(text, max_bytes).len());
+}
+
 /// Overwrites every byte in `bytes` with zero using volatile writes and a
 /// compiler fence so secret buffers are not optimized away before release.
 pub fn wipe_bytes(bytes: &mut [u8]) {

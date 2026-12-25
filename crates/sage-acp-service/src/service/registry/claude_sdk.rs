@@ -1,10 +1,7 @@
 use std::sync::Arc;
 
 use sage_acp_core::RuntimeFactory;
-use sage_acp_protocol::{
-    contract::{RequiredText, SchemaVersionV1},
-    intent::CapabilitySnapshotV1,
-};
+use sage_acp_protocol::{contract::RequiredText, intent::CapabilitySnapshotV1};
 use sage_binding_claude::sdk::{
     CLAUDE_SDK_BINDING_ID, ClaudeSdkBindingRegistration, ClaudeSdkRuntimeFactory,
 };
@@ -58,20 +55,9 @@ fn capabilities(
 
 fn ceiling(version: &str) -> Result<CapabilitySnapshotV1, RegistryAdmissionUnavailable> {
     Ok(CapabilitySnapshotV1 {
-        schema_version: SchemaVersionV1,
-        protocol_version: RequiredText::new("protocolVersion", "1")
-            .map_err(|_| RegistryAdmissionUnavailable::Drift)?,
-        new_session: true,
         resume_session: true,
-        load_session: false,
-        close_session: false,
-        prompt: true,
-        cancel: true,
         rewind: sage_binding_claude::sdk::rewind_capability(version),
         native_session_compact: true,
-        native_session_import: false,
-        native_review: false,
-        native_background_terminals: false,
         background_task_output_read: true,
         goal: sage_acp_protocol::intent::GoalCapabilities {
             set: true,
@@ -79,16 +65,15 @@ fn ceiling(version: &str) -> Result<CapabilitySnapshotV1, RegistryAdmissionUnava
             ..Default::default()
         },
         active_turn_steer: true,
-        child_conversation_projection: false,
         child_transcript_read: true,
         permission_reject_reason: true,
         model_change_during_turn: true,
-        collaboration_event_projection: false,
-        multi_root_extension_schema_id: None,
-        model_count: 0,
         prompt_resources: true,
         prompt_images: true,
-        config_count: 0,
+        ..CapabilitySnapshotV1::new(
+            RequiredText::new("protocolVersion", "1")
+                .map_err(|_| RegistryAdmissionUnavailable::Drift)?,
+        )
     })
 }
 

@@ -24,9 +24,7 @@ pub use close::{
 };
 pub(crate) use driver::DriverStep;
 pub use driver::ProcessAdapterDriver;
-pub(super) use idle_close::{
-    IdleCloseBeginState, IdleCloseError, IdleCloseFailure, IdleClosingState, IdleZeroState,
-};
+pub(super) use idle_close::{IdleCloseBeginState, IdleClosingState, IdleZeroState};
 pub use live_runner::{
     ActivationStartFailure, LiveRunnerExit, LiveRunnerHandle, RunnerStartSubstep,
 };

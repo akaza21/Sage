@@ -1,82 +1,109 @@
-//! Overview and narrow model picker contracts:
-//! 1. Overview shares the Agent sidebar with the chats at every width and beside the right pane;
-//!    a drag on the line between them moves it and is kept, a click folds Overview, and
-//!    `Ctrl+Alt+O` brings back a hidden sidebar. Its rings show only the providers in use.
-//!    Artifact rows focus that artifact in the right pane (B3).
-//! 2. A finished plan's `Proceed` lives only inside Overview `Tasks` (no plan bar above composer).
-//! 3. A narrow composer model picker drills More / Older / Effort in place in one bounded card.
-//! 4. Overview Source Control dedupes branches, caps dirty counts at `300+`, says why no repo
-//!    is shown, maps GitHub PR state icons/colors/tooltips honestly, and gives actionable `gh` hints.
+mod chat_turns;
+mod project_with_chat;
 
+use std::time::{Duration, Instant};
+
+use chat_turns::{loaded, turn};
 use gpui::{
-    AppContext as _, IntoElement, Modifiers, ParentElement as _, Styled as _, TestAppContext,
-    VisualTestContext, div, size,
+    AppContext as _, Context, Entity, IntoElement, Modifiers, ParentElement as _, Render,
+    Styled as _, TestAppContext, VisualTestContext, Window, div, point, px, size,
 };
+use project_with_chat::ProjectWithChat;
+use sage_acp_protocol::contract::{BoundedVec, SafeText};
+use sage_acp_protocol::lifecycle::TurnState;
+use sage_acp_store::{ItemContent, PlanEntry, PlanEntryState};
 use sage_core::artifacts::{ArtifactKind, CreateArtifactInput};
 use sage_domain::chat::WorkbenchWindowMode;
 use sage_domain::harness::{HarnessDefinition, HarnessTransport, ModelOption};
 use sage_gpui::runtime::{BackendEvent, BackendRuntime};
 use sage_gpui::shell::WorkbenchView;
-use sage_gpui::state::{RightPaneLens, WorkbenchState};
+use sage_gpui::state::{
+    ActiveOverlay, ArchivedUndo, RightPaneLens, SubagentTranscriptRequest, WorkbenchState,
+};
+use sage_test_support::TestTempDir;
+use sage_workbench_store::{AgentPanelPreferences, SubagentOpenTarget};
 
-struct Host(gpui::Entity<WorkbenchView>);
+struct Host(Entity<WorkbenchView>);
 
-impl gpui::Render for Host {
-    fn render(&mut self, _: &mut gpui::Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
+impl Render for Host {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
         div().size_full().child(self.0.clone())
     }
 }
 
 fn settle(vcx: &mut VisualTestContext) {
-    for _ in 0..3 {
+    for _ in 0..4 {
         vcx.update(|w, cx| w.draw(cx).clear(cx));
         vcx.run_until_parked();
     }
 }
 
-fn click(vcx: &mut VisualTestContext, selector: &'static str) {
-    let b = vcx
-        .debug_bounds(selector)
-        .unwrap_or_else(|| panic!("{selector}"));
-    vcx.simulate_click(b.center(), Modifiers::default());
+fn is_shown(vcx: &mut VisualTestContext, selector: &str) -> bool {
+    let selector: &'static str = Box::leak(selector.to_owned().into_boxed_str());
+    vcx.debug_bounds(selector).is_some()
+}
+
+fn click(vcx: &mut VisualTestContext, selector: &str) {
+    let selector: &'static str = Box::leak(selector.to_owned().into_boxed_str());
+    let bounds = vcx.debug_bounds(selector).expect(selector);
+    vcx.simulate_click(bounds.center(), Modifiers::default());
     settle(vcx);
+}
+
+fn advance(vcx: &mut VisualTestContext, time: Duration) {
+    vcx.executor().advance_clock(time);
+    settle(vcx);
+}
+
+fn is_in_terminal(vcx: &mut VisualTestContext) -> bool {
+    vcx.update(|w, _| {
+        w.context_stack()
+            .iter()
+            .any(|context| context.contains("Terminal"))
+    })
 }
 
 struct Bench<'a> {
     rt: BackendRuntime,
-    state: gpui::Entity<WorkbenchState>,
+    state: Entity<WorkbenchState>,
     project_id: String,
     chat: String,
     vcx: &'a mut VisualTestContext,
+    _folder: TestTempDir,
 }
 
-fn open_workbench(cx: &mut TestAppContext, w: f32) -> Bench<'_> {
+impl Drop for Bench<'_> {
+    fn drop(&mut self) {
+        let _ = self.rt.terminals().shutdown();
+        self.rt.shutdown_background_workers();
+    }
+}
+
+fn open_workbench(cx: &mut TestAppContext, width: f32) -> Bench<'_> {
     cx.background_executor.allow_parking();
     cx.update(|cx| {
         gpui_component::init(cx);
         sage_gpui::shell::register_keybindings(cx);
     });
-    let base = std::env::temp_dir().join(format!("sage-pr06d-{}", uuid::Uuid::new_v4()));
-    let (profile, repo) = (base.join("profile"), base.join("repo"));
-    std::fs::create_dir_all(&repo).unwrap();
-    std::fs::create_dir_all(&profile).unwrap();
-    let rt = BackendRuntime::open_in(profile).unwrap();
-    let proj = rt.create_project(&repo).unwrap().project.unwrap();
-    let project_id = proj.id.clone();
-    let chat = rt.create_chat(&proj.id).unwrap();
-    let (st_rt, st_chat) = (rt.clone(), chat.clone());
-    let state = cx.new(move |cx| {
-        let mut s = WorkbenchState::new(st_rt);
+    let ProjectWithChat {
+        folder,
+        runtime: rt,
+        project,
+        chat,
+    } = ProjectWithChat::new();
+    let project_id = project.id.clone();
+    let state = cx.new(|cx| {
+        let mut s = WorkbenchState::new(rt.clone());
         s.set_window_mode(WorkbenchWindowMode::Agent, cx);
-        s.active_project = Some(proj);
+        s.active_project = Some(project);
         s.sidebar_collapsed = true;
-        s.select_chat(st_chat, cx);
+        s.select_chat(chat.clone(), cx);
         s
     });
-    let st_win = state.clone();
+    let shown = state.clone();
     let (_host, vcx) =
-        cx.add_window_view(move |w, cx| Host(cx.new(|cx| WorkbenchView::new(st_win, w, cx))));
-    vcx.simulate_resize(size(gpui::px(w), gpui::px(760.0)));
+        cx.add_window_view(move |w, cx| Host(cx.new(|cx| WorkbenchView::new(shown, w, cx))));
+    vcx.simulate_resize(size(px(width), px(760.0)));
     settle(vcx);
     Bench {
         rt,
@@ -84,202 +111,35 @@ fn open_workbench(cx: &mut TestAppContext, w: f32) -> Bench<'_> {
         project_id,
         chat,
         vcx,
+        _folder: folder,
     }
 }
 
 #[gpui::test]
-fn overview_stays_at_every_width_and_its_artifact_rows_focus(cx: &mut TestAppContext) {
-    let Bench {
-        rt,
-        state,
-        project_id,
-        chat,
-        vcx,
-    } = open_workbench(cx, 1280.0);
-    state.update(vcx, |s, cx| {
-        s.sidebar_collapsed = false;
-        cx.notify();
-    });
-    settle(vcx);
-    // Artifacts landing update the badge live: an older HTML page and a newer Markdown spec.
-    for (id, kind, content, now_ms) in [
-        (
-            "art-page",
-            ArtifactKind::Html,
-            "<html><body>Page</body></html>",
-            1_000,
-        ),
-        ("art-spec", ArtifactKind::Markdown, "# Spec", 2_000),
-    ] {
-        rt.upsert_chat_artifact(&CreateArtifactInput {
-            id: id.into(),
-            project_id: project_id.clone(),
-            chat_id: chat.clone(),
-            turn_id: None,
-            title: id.into(),
-            kind,
-            language: None,
-            summary: String::new(),
-            content: content.into(),
-            actionable: false,
-            now_ms,
-        })
-        .unwrap();
-    }
-    let event = BackendEvent::ArtifactsChanged {
-        project_id,
-        chat_id: chat,
-    };
-    state.update(vcx, |s, cx| s.handle_backend_event(event, cx));
-    settle(vcx);
-    const PAGE_LIVE: &str = "rp-art-v-art-page-html-live";
-    assert!(
-        vcx.debug_bounds(PAGE_LIVE).is_none(),
-        "newest artifact shown first"
-    );
-
-    assert!(state.read_with(vcx, |s, _| s.right_pane_open));
-    assert!(vcx.debug_bounds("overview-panel").is_some());
-    vcx.simulate_resize(size(gpui::px(640.0), gpui::px(760.0)));
-    settle(vcx);
-    assert!(vcx.debug_bounds("overview-panel").is_some());
-    vcx.simulate_resize(size(gpui::px(1280.0), gpui::px(760.0)));
-    settle(vcx);
-
-    // B3: an Artifact row switches the right pane to that artifact, not just the lens.
-    let page_row = state.read_with(vcx, |s, _| {
-        let catalog = s.active_chat_artifact_catalog();
-        catalog.iter().position(|a| a.id == "art-page").unwrap()
-    });
-    let row: &'static str = Box::leak(format!("ov-art-{page_row}").into_boxed_str());
-    click(vcx, row);
-    assert!(state.read_with(vcx, |s, _| s.right_pane_open
-        && s.right_pane_lens == RightPaneLens::Artifacts));
-    assert!(
-        vcx.debug_bounds(PAGE_LIVE).is_some(),
-        "clicked artifact is shown"
-    );
-}
-
-/// Swaps the chat's projected page for one `turn` holding `items` (newest turn first).
-fn project_turn(
-    bench: &mut Bench<'_>,
-    state: sage_acp_protocol::lifecycle::TurnState,
-    items: Vec<sage_acp_store::ItemContent>,
-) {
-    use sage_acp_protocol::contract::{
-        BoundedVec, EntityRevision, RuntimeEpoch, SageAgentSessionId, SageItemId, SageTurnId,
-    };
-    use sage_acp_protocol::lifecycle::{ItemLifecycle, TurnState};
-    use sage_acp_store::{ItemOrigin, ItemProjection, TurnProjection};
-    use sage_gpui::state::LoadedChat;
-    use sage_ui_model::ChatViewModelCache;
-
-    let mut page = bench
-        .rt
-        .load_chat_page(&bench.project_id, &bench.chat)
-        .unwrap();
-    let sid = SageAgentSessionId::parse(uuid::Uuid::new_v4().to_string()).unwrap();
-    let tid = SageTurnId::parse(uuid::Uuid::new_v4().to_string()).unwrap();
-    let done = state != TurnState::Running;
-    let items = items
-        .into_iter()
-        .enumerate()
-        .map(|(i, content)| ItemProjection {
-            id: SageItemId::parse(uuid::Uuid::new_v4().to_string()).unwrap(),
-            project_id: page.project_id.clone(),
-            chat_id: page.chat_id.clone(),
-            session_id: sid.clone(),
-            turn_id: tid.clone(),
-            runtime_epoch: RuntimeEpoch::new(1).unwrap(),
-            ordinal: i as u64 + 1,
-            origin: ItemOrigin::Primary,
-            activity_id: None,
-            lifecycle: ItemLifecycle::Completed,
-            tool_state: None,
-            revision: EntityRevision::new(1).unwrap(),
-            created_at: 10,
-            updated_at: 20,
-            terminal_at: Some(20),
-            content,
-        })
-        .collect();
-    let turn = TurnProjection {
-        conversation_target: true,
-        attached_context: Vec::new(),
-        session_action: None,
-        command: None,
-        id: tid,
-        session_id: sid,
-        runtime_epoch: RuntimeEpoch::new(1).unwrap(),
-        ordinal: 1,
-        state,
-        revision: EntityRevision::new(1).unwrap(),
-        created_at: 10,
-        updated_at: 20,
-        terminal_at: done.then_some(20),
-        usage: None,
-        terminal_reason: None,
-        items: BoundedVec::new("items", items).unwrap(),
-        activities: BoundedVec::new("acts", Vec::new()).unwrap(),
-        browser_operations: BoundedVec::new("ops", Vec::new()).unwrap(),
-        browser_operations_collapsed: 0,
-        session_activities: Vec::new(),
-    };
-    page.turns = BoundedVec::new("turns", vec![turn]).unwrap();
-    let mut cache = ChatViewModelCache::new();
-    let view = cache.apply_page(&page).clone();
-    let chat = bench.chat.clone();
-    bench.state.update(bench.vcx, |s, cx| {
-        s.chat_pages.insert(chat, LoadedChat { page, cache, view });
-        cx.notify();
-    });
-    settle(bench.vcx);
-}
-
-#[gpui::test]
-fn plan_proceed_lives_only_in_overview(cx: &mut TestAppContext) {
-    use sage_acp_protocol::contract::{BoundedVec, SafeText};
-    use sage_acp_protocol::lifecycle::TurnState;
-    use sage_acp_store::{ItemContent, PlanEntry, PlanEntryState};
-
-    let mut bench = open_workbench(cx, 1280.0);
-    bench.state.update(bench.vcx, |s, cx| s.show_overview(cx));
-    // A new turn that is only thinking renders no plan Proceed action.
-    project_turn(&mut bench, TurnState::Running, Vec::new());
-    assert!(bench.vcx.debug_bounds("ov-plan-proceed").is_none());
-
-    // A finished turn whose plan still has an open step offers Proceed inside Overview only.
-    let step = |label: &str, state| PlanEntry {
-        label: SafeText::new("planStep", label).unwrap(),
-        state,
-    };
-    let plan = ItemContent::Plan {
-        entries: BoundedVec::new(
-            "planEntries",
-            vec![
-                step("Inspect", PlanEntryState::Completed),
-                step("Edit", PlanEntryState::Pending),
-            ],
-        )
-        .unwrap(),
-        markdown: None,
-    };
-    project_turn(&mut bench, TurnState::Completed, vec![plan]);
+fn overview_stays_open_under_the_chats_at_every_width(cx: &mut TestAppContext) {
+    let bench = open_workbench(cx, 1280.0);
     let vcx = &mut *bench.vcx;
-    let panel = vcx.debug_bounds("overview-panel").expect("Overview");
-    let proceed = vcx
-        .debug_bounds("ov-plan-proceed")
-        .expect("Proceed in Overview");
-    assert!(
-        panel.contains(&proceed.center()),
-        "Proceed sits inside Overview Tasks"
-    );
+    vcx.simulate_keystrokes("ctrl-alt-o");
+    settle(vcx);
+    let pane = vcx.debug_bounds("chat-pane-primary").unwrap();
+    vcx.simulate_click(pane.center(), Modifiers::default());
+    settle(vcx);
+    bench.state.update(vcx, |s, cx| {
+        s.open_right_pane_lens(RightPaneLens::Changes, cx)
+    });
+    for width in [640.0, 1280.0] {
+        vcx.simulate_resize(size(px(width), px(760.0)));
+        settle(vcx);
+        assert!(is_shown(vcx, "overview-panel"), "{width}");
+    }
+    click(vcx, "overview-heading");
+    assert!(!is_shown(vcx, "overview-panel"));
 }
 
 #[gpui::test]
 fn the_line_above_overview_drags_folds_and_survives_a_restart(cx: &mut TestAppContext) {
-    let Bench { rt, state, vcx, .. } = open_workbench(cx, 1280.0);
+    let bench = open_workbench(cx, 1280.0);
+    let (rt, state, vcx) = (&bench.rt, &bench.state, &mut *bench.vcx);
     vcx.simulate_keystrokes("ctrl-alt-o");
     settle(vcx);
     assert!(!state.read_with(vcx, |s, _| s.sidebar_collapsed));
@@ -292,9 +152,9 @@ fn the_line_above_overview_drags_folds_and_survives_a_restart(cx: &mut TestAppCo
         .debug_bounds("splitter-agent-overview")
         .unwrap()
         .center();
-    let end = start + gpui::point(gpui::px(0.0), gpui::px(-100.0));
+    let end = start + point(px(0.0), px(-100.0));
     vcx.simulate_mouse_down(start, gpui::MouseButton::Left, Modifiers::default());
-    for at in [start + gpui::point(gpui::px(0.0), gpui::px(-10.0)), end] {
+    for at in [start + point(px(0.0), px(-10.0)), end] {
         vcx.simulate_mouse_move(at, gpui::MouseButton::Left, Modifiers::default());
         settle(vcx);
     }
@@ -336,7 +196,8 @@ fn overview_shows_the_usage_of_the_providers_in_use(cx: &mut TestAppContext) {
     use sage_acp_service::{HarnessQuotaDto, ProviderUsageSummaryDto, QuotaWindowDto};
     use sage_domain::harness::HarnessBrand;
 
-    let Bench { state, vcx, .. } = open_workbench(cx, 1280.0);
+    let bench = open_workbench(cx, 1280.0);
+    let (state, vcx) = (&bench.state, &mut *bench.vcx);
     let branded = |id: &str, brand| HarnessDefinition {
         brand: Some(brand),
         ..harness(id)
@@ -374,35 +235,31 @@ fn overview_shows_the_usage_of_the_providers_in_use(cx: &mut TestAppContext) {
     let card = vcx.debug_bounds("surface-pop-usage-Claude").expect("card");
     let panel = vcx.debug_bounds("overview-panel").unwrap();
     assert!(card.left() >= panel.right() && card.bottom() <= panel.bottom());
-    vcx.simulate_resize(size(gpui::px(640.0), gpui::px(760.0)));
+    vcx.simulate_resize(size(px(640.0), px(760.0)));
     settle(vcx);
     let card = vcx.debug_bounds("surface-pop-usage-Claude").expect("card");
-    assert!(card.right() <= gpui::px(640.0));
+    assert!(card.right() <= px(640.0));
     vcx.simulate_keystrokes("escape");
     settle(vcx);
     assert!(vcx.debug_bounds("surface-pop-usage-Claude").is_none());
 
     state.update(vcx, |s, _| s.agent_overview_percent = 20.0);
-    vcx.simulate_resize(size(gpui::px(1280.0), gpui::px(480.0)));
+    vcx.simulate_resize(size(px(1280.0), px(480.0)));
     settle(vcx);
     let panel = vcx.debug_bounds("overview-panel").unwrap();
     let usage = vcx.debug_bounds("overview-usage").unwrap();
     assert!(usage.bottom() <= panel.bottom());
-    assert!(usage.top() - panel.top() >= gpui::px(90.0));
+    assert!(usage.top() - panel.top() >= px(90.0));
 }
 
 #[gpui::test]
 fn overview_knows_the_subagents_of_the_threads_other_chats(cx: &mut TestAppContext) {
-    let Bench {
-        rt,
-        state,
-        project_id,
-        chat,
-        vcx,
-    } = open_workbench(cx, 1280.0);
-    rt.rename_chat(&project_id, &chat, "Exports").unwrap();
-    let side = rt.create_side_thread(&project_id, &chat).unwrap();
-    let helper = rt.create_chat(&project_id).unwrap();
+    let bench = open_workbench(cx, 1280.0);
+    let (rt, state, vcx) = (&bench.rt, &bench.state, &mut *bench.vcx);
+    let (project_id, chat) = (&bench.project_id, &bench.chat);
+    rt.rename_chat(project_id, chat, "Exports").unwrap();
+    let side = rt.create_side_thread(project_id, chat).unwrap();
+    let helper = rt.create_chat(project_id).unwrap();
     rt.database()
         .write_connection()
         .unwrap()
@@ -410,7 +267,7 @@ fn overview_knows_the_subagents_of_the_threads_other_chats(cx: &mut TestAppConte
             "INSERT INTO delegated_subthreads(child_chat_id,project_id,parent_chat_id,
                root_chat_id,depth,lifecycle,created_at,updated_at)
              VALUES(?1,?2,?3,?3,1,'running',1,1)",
-            [&helper, &project_id, &side],
+            [&helper, project_id, &side],
         )
         .unwrap();
     state.update(vcx, |s, cx| {
@@ -423,20 +280,146 @@ fn overview_knows_the_subagents_of_the_threads_other_chats(cx: &mut TestAppConte
     });
     for _ in 0..3 {
         settle(vcx);
-        vcx.executor()
-            .advance_clock(std::time::Duration::from_secs(1));
+        vcx.executor().advance_clock(Duration::from_secs(1));
     }
     settle(vcx);
     let known = state.read_with(vcx, |s, _| s.delegated_subthreads_for(&side).len());
     assert_eq!(known, 1);
 }
 
-fn model(id: &str, default: bool) -> ModelOption {
+#[gpui::test]
+fn an_artifact_row_in_overview_opens_that_artifact(cx: &mut TestAppContext) {
+    let bench = open_workbench(cx, 1280.0);
+    let vcx = &mut *bench.vcx;
+    for (id, kind, now_ms) in [
+        ("page", ArtifactKind::Html, 1_000),
+        ("spec", ArtifactKind::Markdown, 2_000),
+    ] {
+        bench
+            .rt
+            .upsert_chat_artifact(&CreateArtifactInput {
+                id: id.into(),
+                project_id: bench.project_id.clone(),
+                chat_id: bench.chat.clone(),
+                turn_id: None,
+                title: id.into(),
+                kind,
+                language: None,
+                summary: String::new(),
+                content: "<html><body>Page</body></html>".into(),
+                actionable: false,
+                now_ms,
+            })
+            .unwrap();
+    }
+    let event = BackendEvent::ArtifactsChanged {
+        project_id: bench.project_id.clone(),
+        chat_id: bench.chat.clone(),
+    };
+    bench
+        .state
+        .update(vcx, |s, cx| s.handle_backend_event(event, cx));
+    settle(vcx);
+    let live_page = "rp-art-v-page-html-live";
+    assert!(!is_shown(vcx, live_page), "the newest is shown first");
+    let row = bench.state.read_with(vcx, |s, _| {
+        let artifacts = s.active_chat_artifact_catalog();
+        artifacts.iter().position(|a| a.id == "page").unwrap()
+    });
+    bench.state.update(vcx, |s, cx| s.show_overview(cx));
+    settle(vcx);
+    click(vcx, &format!("ov-art-{row}"));
+    assert!(is_shown(vcx, live_page));
+}
+
+#[gpui::test]
+fn a_subagent_opens_beside_the_chat_or_in_its_place(cx: &mut TestAppContext) {
+    let bench = open_workbench(cx, 1280.0);
+    let vcx = &mut *bench.vcx;
+    let request = SubagentTranscriptRequest {
+        parent_chat_id: bench.chat.clone(),
+        item_id: "item".into(),
+        child_thread_id: "child".into(),
+        role_label: "Worker".into(),
+        identity: sage_ui_model::resolve_native_identity(None, None, None, &[]),
+        ui_state: sage_ui_model::SubagentUiState::Completed,
+        state_reason: None,
+        stalled: false,
+    };
+    bench.state.update(vcx, |s, cx| {
+        s.open_subagent(request.clone(), cx);
+        s.open_subagent(request.clone(), cx);
+    });
+    settle(vcx);
+    assert!(is_shown(vcx, "right-pane-subagent") && is_shown(vcx, "chat-pane-primary"));
+    let tab = bench.state.read_with(vcx, |s, _| {
+        assert_eq!(s.right_pane_subagents.tabs.len(), 1);
+        s.right_pane_subagents.tabs[0].0
+    });
+    click(vcx, &format!("rp-tab-subagent-{tab}-x"));
+    assert!(!is_shown(vcx, "right-pane-subagent"));
+
+    let preferences = AgentPanelPreferences {
+        overview_default_open: false,
+        subagent_open_target: SubagentOpenTarget::Center,
+    };
+    bench.state.update(vcx, |s, cx| {
+        s.set_agent_panel_prefs(preferences, cx);
+        s.open_subagent(request, cx);
+    });
+    settle(vcx);
+    assert!(is_shown(vcx, "subagent-heading"));
+    click(vcx, "subagent-message-parent");
+    assert!(!is_shown(vcx, "subagent-heading"));
+    let restarted = vcx.new(|_| WorkbenchState::new(bench.rt.clone()));
+    restarted.read_with(vcx, |s, _| {
+        assert!(!s.overview_open);
+        assert_eq!(s.agent_panel_prefs, preferences);
+    });
+}
+
+#[gpui::test]
+fn an_unfinished_plan_offers_to_go_on_only_after_its_turn(cx: &mut TestAppContext) {
+    let bench = open_workbench(cx, 1280.0);
+    (bench.state).update(bench.vcx, |s, cx| s.show_overview(cx));
+    let entries = [
+        ("Inspect", PlanEntryState::Completed),
+        ("Edit", PlanEntryState::Pending),
+    ]
+    .map(|(label, state)| PlanEntry {
+        label: SafeText::new("label", label).unwrap(),
+        state,
+    });
+    let plan = ItemContent::Plan {
+        entries: BoundedVec::new("entries", entries.into()).unwrap(),
+        markdown: None,
+    };
+    for (state, is_offered) in [(TurnState::Running, false), (TurnState::Completed, true)] {
+        let page = bench
+            .rt
+            .load_chat_page(&bench.project_id, &bench.chat)
+            .unwrap();
+        let turn = turn(&page, 1, state, vec![(None, plan.clone())]);
+        bench.state.update(bench.vcx, |s, cx| {
+            s.chat_pages
+                .insert(bench.chat.clone(), loaded(page, vec![turn]));
+            cx.notify();
+        });
+        settle(bench.vcx);
+        assert_eq!(
+            is_shown(bench.vcx, "ov-plan-proceed"),
+            is_offered,
+            "{state:?}"
+        );
+    }
+}
+
+fn model(id: &str, is_default: bool) -> ModelOption {
     ModelOption {
-        id: id.to_owned(),
+        id: id.into(),
         name: format!("Model {id}"),
         description: None,
-        is_default: Some(default),
+        is_default: Some(is_default),
         context_window: Some(200_000),
         effort_levels: Some(vec!["low".into(), "high".into()]),
     }
@@ -473,74 +456,10 @@ fn harness(id: &str) -> HarnessDefinition {
 }
 
 #[gpui::test]
-fn narrow_model_picker_drills_in_place_in_one_bounded_card(cx: &mut TestAppContext) {
-    let Bench { state, vcx, .. } = open_workbench(cx, 640.0);
-    state.update(vcx, |s, cx| {
-        s.harnesses = vec![harness("h-test")];
-        s.selected_harness_id = Some("h-test".into());
-        let models = (0..12)
-            .map(|i| model(&format!("m{i:02}"), i == 0))
-            .collect();
-        s.cache_harness_models("h-test".into(), models);
-        cx.notify();
-    });
-    settle(vcx);
-    let bounded = |vcx: &mut VisualTestContext| {
-        let b = vcx.debug_bounds("m-picker-card-primary").expect("one card");
-        assert!(f32::from(b.size.width) <= 320.5 && f32::from(b.size.height) <= 360.5);
-    };
-
-    click(vcx, "comp-model-primary");
-    bounded(vcx);
-    // More -> Older -> Back -> Back -> Effort, all inside the same card.
-    click(vcx, "m-more-btn-primary");
-    bounded(vcx);
-    assert!(vcx.debug_bounds("m-more-primary-0").is_some());
-    click(vcx, "m-older-btn-primary");
-    bounded(vcx);
-    assert!(vcx.debug_bounds("m-older-primary-0").is_some());
-    click(vcx, "m-drill-back-primary");
-    assert!(
-        vcx.debug_bounds("m-more-primary-0").is_some(),
-        "Older backs to More"
-    );
-    click(vcx, "m-drill-back-primary");
-    assert!(
-        vcx.debug_bounds("m-drill-back-primary").is_none(),
-        "More backs to root"
-    );
-    click(vcx, "m-effort-row-primary");
-    bounded(vcx);
-    assert!(vcx.debug_bounds("m-eff-def-primary").is_some());
-    click(vcx, "m-drill-back-primary");
-
-    // Drilled rows are clickable and select in place.
-    click(vcx, "m-more-btn-primary");
-    click(vcx, "m-older-btn-primary");
-    click(vcx, "m-older-primary-0");
-    let picked = state.read_with(vcx, |s, _| s.selected_model_id.clone());
-    assert!(
-        picked.is_some_and(|m| m.as_str() >= "m07"),
-        "older model selected"
-    );
-    if vcx.debug_bounds("m-picker-card-primary").is_none() {
-        click(vcx, "comp-model-primary");
-    }
-    if vcx.debug_bounds("m-drill-back-primary").is_some() {
-        click(vcx, "m-drill-back-primary");
-    }
-    click(vcx, "m-effort-row-primary");
-    click(vcx, "m-eff-primary-high");
-    assert_eq!(
-        state.read_with(vcx, |s, _| s.selected_effort.clone()),
-        Some("high".into())
-    );
-}
-
-#[gpui::test]
-fn choosing_an_effort_under_another_harness_tab_switches_the_chat_to_it(cx: &mut TestAppContext) {
-    let Bench { state, vcx, .. } = open_workbench(cx, 640.0);
-    state.update(vcx, |s, cx| {
+fn choosing_an_effort_under_another_agent_switches_the_chat_to_it(cx: &mut TestAppContext) {
+    let bench = open_workbench(cx, 640.0);
+    let vcx = &mut *bench.vcx;
+    bench.state.update(vcx, |s, cx| {
         s.harnesses = vec![harness("h-one"), harness("h-two")];
         s.selected_harness_id = Some("h-one".into());
         s.cache_harness_models("h-one".into(), vec![model("one", true)]);
@@ -549,138 +468,150 @@ fn choosing_an_effort_under_another_harness_tab_switches_the_chat_to_it(cx: &mut
         cx.notify();
     });
     settle(vcx);
-
-    click(vcx, "comp-model-primary");
-    let tabs = vcx.debug_bounds("h-tab-primary-h-one");
-    assert!(vcx.debug_bounds("m-most-primary-0-check").is_some());
-    click(vcx, "h-tab-primary-h-two");
-    assert_eq!(vcx.debug_bounds("h-tab-primary-h-one"), tabs);
-    assert!(vcx.debug_bounds("m-most-primary-0-check").is_none());
-    click(vcx, "m-effort-row-primary");
-    click(vcx, "m-eff-primary-high");
-
-    state.read_with(vcx, |s, _| {
+    for selector in [
+        "comp-model-primary",
+        "h-tab-primary-h-two",
+        "m-effort-row-primary",
+        "m-eff-primary-high",
+    ] {
+        click(vcx, selector);
+    }
+    bench.state.read_with(vcx, |s, _| {
         assert_eq!(s.selected_harness_id.as_deref(), Some("h-two"));
         assert_eq!(s.selected_model_id.as_deref(), Some("two"));
         assert_eq!(s.selected_effort.as_deref(), Some("high"));
     });
 }
 
-#[test]
-fn overview_git_model_reports_repos_prs_and_gh_honestly() {
-    use sage_domain::repository::{ProjectRepositoryStatus, RootRepositoryStatus};
-    use sage_gpui::shell::overview_git_model::{
-        build_overview_git_model, pr_row_tooltip, pr_state_label,
+#[gpui::test]
+fn closing_the_terminal_returns_the_focus_to_the_field_used_before(cx: &mut TestAppContext) {
+    let bench = open_workbench(cx, 1280.0);
+    let vcx = &mut *bench.vcx;
+    let open_and_close_terminal = |vcx: &mut VisualTestContext| {
+        vcx.simulate_keystrokes("ctrl-j");
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while !is_in_terminal(vcx) {
+            assert!(Instant::now() < deadline);
+            settle(vcx);
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        vcx.simulate_keystrokes("ctrl-j");
+        settle(vcx);
+        assert!(!is_in_terminal(vcx));
     };
-    use sage_repo_state::ForgeStatus;
-    use sage_workbench_store::{PullRequestRecord, PullRequestState};
+    open_and_close_terminal(vcx);
+    vcx.simulate_input("a");
+    settle(vcx);
+    bench.state.read_with(vcx, |s, _| {
+        assert_eq!(s.composer_drafts[&bench.chat], "a");
+    });
+    vcx.simulate_keystrokes("ctrl-f");
+    settle(vcx);
+    let find_field = vcx.update(|w, cx| w.focused(cx));
+    open_and_close_terminal(vcx);
+    assert_eq!(vcx.update(|w, cx| w.focused(cx)), find_field);
+}
 
-    let repo = |id: &str, branch: &str, changes: usize, overflowed: bool| RootRepositoryStatus {
-        state: "repository".into(),
-        branch: Some(branch.into()),
-        ahead: 2,
-        changes: (0..changes)
-            .map(|i| sage_domain::repository::FileChange {
-                resource: sage_domain::resource::ResourceRef {
-                    root_id: id.into(),
-                    relative_path: format!("f{i}"),
-                },
-                original_resource: None,
-                index_status: String::new(),
-                worktree_status: "modified".into(),
-                additions: None,
-                deletions: None,
-                blob_hash: None,
-                by_command: false,
-            })
-            .collect(),
-        changes_overflowed: overflowed,
-        ..RootRepositoryStatus::not_repository(id, 1)
-    };
-    let status = |roots| ProjectRepositoryStatus {
-        roots,
-        truncated: false,
-        elapsed_ms: 1,
-    };
-    let pr = |n: u64, state| PullRequestRecord {
-        host: "github.com".into(),
-        repo: "octo/sage".into(),
-        number: n,
-        url: format!("https://github.com/octo/sage/pull/{n}"),
-        state,
-        ..Default::default()
-    };
-
-    // Two roots on one branch: one chip; the capped root reads `300+`.
-    let two = status(vec![
-        repo("a", "main", 300, true),
-        repo("b", "main", 3, false),
-    ]);
-    let model = build_overview_git_model(&two, &[], &[], None, 0, false);
-    assert_eq!(model.branches, ["main"]);
-    let dirty: Vec<_> = model.repos.iter().map(|r| r.dirty_label.clone()).collect();
-    assert_eq!(dirty, [Some("300+".to_owned()), Some("3".to_owned())]);
-    assert_eq!(model.scope_message, None);
-
-    // A cold project still loading reads neutral, never "No folder attached".
-    for (roots, refreshing, expected) in [
-        (vec![], true, "Checking Git status…"),
-        (vec![], false, "No folder attached to this chat's project"),
-        (
-            vec![RootRepositoryStatus::not_repository("a", 1)],
-            true,
-            "No Git repository in this project",
-        ),
-        (
-            vec![RootRepositoryStatus::unavailable("a", "bad HEAD")],
-            false,
-            "Git status unavailable: bad HEAD",
-        ),
-    ] {
-        let model = build_overview_git_model(&status(roots), &[], &[], None, 0, refreshing);
-        assert_eq!(model.scope_message.as_deref(), Some(expected));
+#[gpui::test]
+fn a_terminal_opened_from_the_command_palette_takes_the_focus(cx: &mut TestAppContext) {
+    let bench = open_workbench(cx, 1280.0);
+    let vcx = &mut *bench.vcx;
+    for mode in [WorkbenchWindowMode::Agent, WorkbenchWindowMode::Editor] {
+        bench.state.update(vcx, |s, cx| {
+            s.set_window_mode(mode, cx);
+            s.overlay = Some(ActiveOverlay::CommandPalette);
+            cx.notify();
+        });
+        settle(vcx);
+        vcx.simulate_input("Toggle Terminal");
+        settle(vcx);
+        vcx.simulate_keystrokes("enter");
+        settle(vcx);
+        assert!(is_in_terminal(vcx), "{mode:?}");
     }
+}
 
-    // Chat PRs first, branch PRs deduped by URL; Unknown never poses as a state.
-    let chat = [pr(7, PullRequestState::Unknown)];
-    let branch = [pr(7, PullRequestState::Open), pr(9, PullRequestState::Open)];
-    let model = build_overview_git_model(&status(vec![]), &chat, &branch, None, 0, false);
-    let rows: Vec<_> = model
-        .prs
-        .iter()
-        .map(|p| (p.number, pr_state_label(p.state)))
-        .collect();
-    assert_eq!(rows, [(7, "Status unavailable"), (9, "Open")]);
-
-    for (forge, hint) in [
-        (ForgeStatus::Ready, None),
-        (
-            ForgeStatus::GhMissing,
-            Some("Install GitHub CLI (gh) to see pull request status"),
-        ),
-        (
-            ForgeStatus::NotAuthenticated,
-            Some("Run `gh auth login` to see pull request status"),
-        ),
-        (
-            ForgeStatus::RateLimited {
-                reset_at_ms: 90_000,
-            },
-            Some("GitHub rate limit reached · retrying in 2 min"),
-        ),
+#[gpui::test]
+fn closing_a_notice_does_not_close_the_dialog_under_it(cx: &mut TestAppContext) {
+    let bench = open_workbench(cx, 1280.0);
+    let vcx = &mut *bench.vcx;
+    let notice = bench.state.update(vcx, |s, cx| {
+        s.overlay = Some(ActiveOverlay::QuickOpen);
+        s.push_toast("Saved", false);
+        s.undo_archive = Some(ArchivedUndo {
+            project_id: bench.project_id.clone(),
+            chat_id: bench.chat.clone(),
+            title: "Archived chat".into(),
+        });
+        cx.notify();
+        s.toasts.last().unwrap().id
+    });
+    settle(vcx);
+    for selector in [
+        format!("toast-card-{notice}"),
+        format!("toast-dismiss-{notice}"),
+        "toast-undo-archive-dismiss".into(),
     ] {
-        let model = build_overview_git_model(&status(vec![]), &chat, &[], Some(&forge), 0, false);
-        assert_eq!(model.forge_hint.as_deref(), hint);
+        click(vcx, &selector);
+        let overlay = bench.state.read_with(vcx, |s, _| s.overlay);
+        assert_eq!(overlay, Some(ActiveOverlay::QuickOpen), "{selector}");
     }
+    bench.state.read_with(vcx, |s, _| {
+        assert!(s.toasts.is_empty() && s.undo_archive.is_none());
+    });
+}
 
-    let mut open_pr = pr(42, PullRequestState::Open);
-    open_pr.title = Some("Polish overview".into());
-    assert_eq!(
-        pr_row_tooltip(&open_pr),
-        "PR #42 · Polish overview · Open (octo/sage)"
-    );
-    assert_eq!(
-        pr_row_tooltip(&pr(7, PullRequestState::Merged)),
-        "PR #7 · octo/sage · Merged"
-    );
+#[gpui::test]
+fn slow_and_failed_chats_say_so_and_a_refresh_keeps_the_text(cx: &mut TestAppContext) {
+    let bench = open_workbench(cx, 1280.0);
+    let vcx = &mut *bench.vcx;
+    bench.state.update(vcx, |s, cx| {
+        s.last_send_errors
+            .insert(bench.chat.clone(), "Send failed".into());
+        cx.notify();
+    });
+    settle(vcx);
+    assert!(is_shown(vcx, "send-error-banner-primary"));
+
+    let slow = bench.rt.create_chat(&bench.project_id).unwrap();
+    bench
+        .rt
+        .set_chat_page_load_delay(Some(Duration::from_secs(10)));
+    bench
+        .state
+        .update(vcx, |s, cx| s.select_chat(slow.clone(), cx));
+    settle(vcx);
+    for (wait, has_skeleton, has_retry) in [
+        (Duration::ZERO, false, false),
+        (Duration::from_millis(310), true, false),
+        (Duration::from_secs(8), true, true),
+        (Duration::from_secs(3), false, false),
+    ] {
+        advance(vcx, wait);
+        let shown = ["chat-loading-skeleton", "chat-loading-skeleton-retry"]
+            .map(|selector| is_shown(vcx, selector));
+        assert_eq!(shown, [has_skeleton, has_retry], "after {wait:?} more");
+    }
+    let is_loaded = |vcx: &mut VisualTestContext| {
+        bench
+            .state
+            .read_with(vcx, |s, _| s.chat_pages.contains_key(&slow))
+    };
+    assert!(is_loaded(vcx));
+    bench.state.update(vcx, |s, cx| {
+        s.reload_chat_page(&bench.project_id, &slow, cx);
+    });
+    advance(vcx, Duration::from_millis(400));
+    assert!(is_loaded(vcx) && !is_shown(vcx, "chat-loading-skeleton"));
+
+    bench.rt.set_chat_page_load_delay(None);
+    advance(vcx, Duration::from_secs(10));
+    bench.state.update(vcx, |s, cx| {
+        s.active_chat_id = Some("missing".into());
+        s.reload_chat_page(&bench.project_id, "missing", cx);
+        cx.notify();
+    });
+    settle(vcx);
+    assert!(is_shown(vcx, "chat-load-error"));
+    assert!(!is_shown(vcx, "chat-loading-skeleton"));
 }

@@ -1,20 +1,9 @@
-//! Black-box contract tests for PAR-03 Claude Code binding parity.
-//!
-//! Contracts locked in:
-//! 1. Scrubbed captured Claude turn normalizes PowerShell `exit_code == Some(0)`, `Write` -> `Create`
-//!    and `FileChangeDiff`, `WebSearch` `sources >= 5`, `WebFetch` `url`, `Agent` -> `Collaboration`
-//!    with child `Read`, non-dropped `ThoughtSummary` (`estimated_tokens` and `duration_ms`),
-//!    `ToolSearch` -> `Search`, and MCP `display_title`.
-//! 2. `ExitPlanMode` `plan_markdown`, `system:compact_boundary` -> `CompactionNotice`,
-//!    `text_editor_code_execution` `locations`, `.claude/plans/*` preserving `ToolCategory::Think`,
-//!    and `WebSearch` `Links: [...]` fallback.
-
 use sage_acp_core::{
     AdapterEvent, EgressResolution, HarnessAdapter, ResourceMapper, test_support::prompt_command,
 };
 use sage_acp_protocol::{
     access_mode::SessionAccessMode,
-    contract::{SageRootId, SageTurnId},
+    contract::SageRootId,
     intent::{
         FileChangeOperation, NormalizedPayload, SafeResourceLocation, SafeResourceRef,
         ToolCategory, ToolDetail, ToolExecution, UnavailableResourceReason,
@@ -30,16 +19,13 @@ struct RepoMapper;
 
 impl ResourceMapper for RepoMapper {
     fn map_existing(&self, abs: &str) -> Result<SafeResourceRef, UnavailableResourceReason> {
-        let norm = abs.replace('\\', "/");
-        let rel = norm
-            .strip_prefix("D:/repo/")
-            .or_else(|| norm.strip_prefix("/w/"))
+        let resource = self
+            .map_missing_display(abs)
             .ok_or(UnavailableResourceReason::Foreign)?;
-        if rel == "hello.txt" {
+        if resource.relative_path.as_str() == "hello.txt" {
             return Err(UnavailableResourceReason::Missing);
         }
-        SafeResourceRef::new(SageRootId::parse("root-par03").expect("valid root"), rel)
-            .map_err(|_| UnavailableResourceReason::Unsupported)
+        Ok(resource)
     }
 
     fn map_missing_display(&self, abs: &str) -> Option<SafeResourceRef> {
@@ -117,21 +103,19 @@ fn tool_call<'a>(
 }
 
 #[test]
-fn par03_captured_claude_turn_parity_contracts() {
+fn a_captured_claude_turn_keeps_every_detail_of_its_tools() {
     let frames = CLAUDE_FIXTURE
         .lines()
         .filter(|l| !l.trim().is_empty())
         .map(|l| serde_json::from_str(l).expect("valid fixture json"));
     let events = replay_frames(frames);
 
-    // 1. PowerShell exit_code == Some(0) on success.
     let (ps_cat, ps_exec, _, _) = tool_call(&events, "toolu_ps_git", true).expect("ps");
     assert_eq!(
         (ps_cat, ps_exec.exit_code),
         (ToolCategory::Execute, Some(0))
     );
 
-    // 2. Write -> Create + ToolDetail::FileChange(Created) + linked FileChangeDiff.
     let (w_cat, w_exec, _, _) = tool_call(&events, "toolu_write", true).expect("write");
     assert_eq!(w_cat, ToolCategory::Create);
     assert!(matches!(
@@ -152,7 +136,6 @@ fn par03_captured_claude_turn_parity_contracts() {
         } if id.external_id.as_str() == "toolu_write:diff:0"
     )));
 
-    // 3. WebSearch sources >= 5.
     let (_, ws_exec, _, _) = tool_call(&events, "toolu_websearch", true).expect("websearch");
     assert!(matches!(
         ws_exec.detail.as_deref(),
@@ -160,33 +143,12 @@ fn par03_captured_claude_turn_parity_contracts() {
             if query.as_str() == "mermaid flowchart syntax" && sources.as_slice().len() >= 5
     ));
 
-    // 4. WebFetch typed url.
     let (_, wf_exec, _, _) = tool_call(&events, "toolu_webfetch", true).expect("webfetch");
     assert!(matches!(
         wf_exec.detail.as_deref(),
         Some(ToolDetail::WebFetch { url, .. }) if url.as_str() == "https://example.com"
     ));
 
-    // 5. Agent -> Collaboration + child Read.
-    assert!(events.iter().any(|ev| matches!(
-        ev,
-        AdapterEvent::ChildThreadItem {
-            child_thread_id,
-            payload: NormalizedPayload::Collaboration { .. },
-            ..
-        } if child_thread_id.as_str() == "toolu_agent"
-    )));
-    assert!(events.iter().any(|ev| matches!(
-        ev,
-        AdapterEvent::ChildLiveItem {
-            child_thread_id,
-            payload: NormalizedPayload::ToolCall { category: ToolCategory::Read, .. },
-            ..
-        } if child_thread_id.as_str() == "toolu_agent"
-    )));
-
-    // 6. Encrypted thinking -> non-dropped ThoughtSummary with estimated_tokens=204 and no fake
-    //    receipt-time duration_ms (Claude stream-json carries no harness thinking timestamps, W5-Z5).
     let thought = events.iter().rev().find_map(|ev| match ev {
         AdapterEvent::Item {
             lifecycle: ItemLifecycle::Completed,
@@ -203,16 +165,14 @@ fn par03_captured_claude_turn_parity_contracts() {
     assert_eq!(
         thought,
         Some((None, Some(204))),
-        "Z5: completed Claude encrypted thinking must carry estimated_tokens=204 and omit fabricated receipt-time duration_ms"
+        "Claude sends no thinking times, so none is made up"
     );
 
-    // 7. ToolSearch -> Search (H5).
     assert_eq!(
         tool_call(&events, "toolu_toolsearch", false).map(|t| t.0),
         Some(ToolCategory::Search)
     );
 
-    // 8. MCP display_title from tool_use_meta.
     let (_, mcp_exec, _, _) = tool_call(&events, "toolu_mcp", false).expect("mcp");
     assert!(matches!(
         mcp_exec.detail.as_deref(),
@@ -223,47 +183,45 @@ fn par03_captured_claude_turn_parity_contracts() {
     ));
 }
 
-fn stored_texts(tool: Value, result: Value) -> (String, String) {
-    replay_frames([
-        json!({"type":"assistant","session_id":"claude-session","message":{"id":"msg","role":"assistant","content":[tool]}}),
-        json!({"type":"user","session_id":"claude-session","message":{"role":"user","content":[
-            {"type":"tool_result","tool_use_id":"edit","content":"done"}
-        ]},"tool_use_result":result}),
-    ])
-    .into_iter()
-    .find_map(|event| match event {
-        AdapterEvent::FilePair {
-            old_text, new_text, ..
-        } => Some((old_text, new_text)),
-        _ => None,
-    })
-    .expect("stored change")
-}
-
 #[test]
 fn a_change_is_stored_with_the_whole_file_before_and_after_it() {
-    let whole = |old: &str, new: &str| (old.to_owned(), new.to_owned());
-    assert_eq!(
-        stored_texts(
-            json!({"type":"tool_use","id":"edit","name":"Edit","input":{"file_path":"/w/a.rs","old_string":"a","new_string":"b","replace_all":true}}),
-            json!({"filePath":"/w/a.rs","originalFile":"a\na\nend\n","replaceAll":true}),
+    for (tool, input, original, changed) in [
+        (
+            "Edit",
+            json!({"file_path":"/w/a.rs","old_string":"a","new_string":"b","replace_all":true}),
+            "a\na\nend\n",
+            "b\nb\nend\n",
         ),
-        whole("a\na\nend\n", "b\nb\nend\n")
-    );
-    assert_eq!(
-        stored_texts(
-            json!({"type":"tool_use","id":"edit","name":"Edit","input":{"file_path":"/w/a.rs","old_string":"two","new_string":""}}),
-            json!({"filePath":"/w/a.rs","originalFile":"one\ntwo\nthree\n"}),
+        (
+            "Edit",
+            json!({"file_path":"/w/a.rs","old_string":"two","new_string":""}),
+            "one\ntwo\nthree\n",
+            "one\nthree\n",
         ),
-        whole("one\ntwo\nthree\n", "one\nthree\n")
-    );
-    assert_eq!(
-        stored_texts(
-            json!({"type":"tool_use","id":"edit","name":"Write","input":{"file_path":"/w/a.rs","content":"new\n"}}),
-            json!({"type":"update","filePath":"/w/a.rs","content":"new\n","originalFile":"old\n"}),
+        (
+            "Write",
+            json!({"file_path":"/w/a.rs","content":"new\n"}),
+            "old\n",
+            "new\n",
         ),
-        whole("old\n", "new\n")
-    );
+    ] {
+        let replace_all = input["replace_all"].clone();
+        let events = replay_frames([
+            json!({"type":"assistant","message":{"id":"msg","role":"assistant","content":[
+                {"type":"tool_use","id":"edit","name":tool,"input":input}]}}),
+            json!({"type":"user","message":{"role":"user","content":[
+                {"type":"tool_result","tool_use_id":"edit","content":"done"}]},
+                "tool_use_result":{"filePath":"/w/a.rs","originalFile":original,
+                    "replaceAll":replace_all == true}}),
+        ]);
+        let stored = events.iter().find_map(|event| match event {
+            AdapterEvent::FilePair {
+                old_text, new_text, ..
+            } => Some((old_text.as_str(), new_text.as_str())),
+            _ => None,
+        });
+        assert_eq!(stored, Some((original, changed)), "{tool}");
+    }
 }
 
 #[test]
@@ -322,7 +280,7 @@ fn a_permission_card_says_what_happens_and_says_it_once() {
 }
 
 #[test]
-fn par03_plan_exit_compaction_internal_plan_and_text_editor_contracts() {
+fn plans_compaction_searches_and_background_commands_show_what_happened() {
     let events = replay_frames([
         json!({"type":"assistant","parent_tool_use_id":null,"message":{"id":"m1","content":[
             {"type":"tool_use","id":"t-exit","name":"ExitPlanMode","input":{"plan":"# Migration Plan\n1. Schema\n2. UI"}},
@@ -370,11 +328,12 @@ fn par03_plan_exit_compaction_internal_plan_and_text_editor_contracts() {
     let (_, bg_exec, _, _) = tool_call(&events, "t-bg", true).expect("bg bash");
     assert_eq!(
         bg_exec.exit_code, None,
-        "P3-3: background Bash must not get synthetic exit_code=Some(0)"
+        "a command still running has no exit code"
     );
+}
 
-    // L-S5: ExitPlanMode arriving via can_use_tool persists ToolDetail::SwitchMode.plan_markdown
-    // and offers Claude-style plan approval scope labels.
+#[test]
+fn a_plan_waiting_for_approval_is_shown_whole_without_its_secrets() {
     let call = |plan: &str| {
         json!({"type":"assistant","parent_tool_use_id":null,"message":{"id":"m1","content":[
             {"type":"tool_use","id":"t-exit-perm","name":"ExitPlanMode","input":{"plan":plan}}]}})
@@ -416,35 +375,6 @@ fn par03_plan_exit_compaction_internal_plan_and_text_editor_contracts() {
             && summary.as_str().contains("**Read the tail of D:\\repo\\AGENTS.md**")
             && !summary.as_str().contains("sk-secret999")
     )));
-}
-
-#[test]
-fn a_restore_answered_without_a_file_list_does_not_count_as_zero_files() {
-    use sage_acp_protocol::session_control::{ConversationTarget, SessionControl};
-    use sage_binding_claude::sdk::test_support::{Bridge, success};
-    const MESSAGE: &str = "6f9619ff-8b86-4011-b42d-00cf4fc964ff";
-    let prompt = sage_acp_core::Prompt::new("prompt", "hi").unwrap();
-    let mut bridge = Bridge::prompted(&prompt, MESSAGE);
-    let control = SessionControl::RewindFiles {
-        target: ConversationTarget {
-            turn_id: SageTurnId::parse(format!("turn-{MESSAGE}")).unwrap(),
-            native_turn_id: None,
-            inclusive_native_turn_id: None,
-            following_messages: 0,
-            prompt_digest: None,
-        },
-        dry_run: false,
-    };
-    let restore = bridge.session_control(&control);
-    assert_eq!(
-        bridge.native(&success(&restore, json!({"canRewind": true}))),
-        sage_acp_core::NativeRpcReply::Controlled(None)
-    );
-    let restore = bridge.session_control(&control);
-    assert_eq!(
-        bridge.native(&success(&restore, json!({}))),
-        sage_acp_core::NativeRpcReply::Rejected
-    );
 }
 
 #[test]

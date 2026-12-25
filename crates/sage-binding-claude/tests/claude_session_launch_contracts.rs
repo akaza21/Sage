@@ -1,11 +1,3 @@
-//! Black-box contract tests for Claude Code session launch.
-//!
-//! Contracts locked in:
-//! 1. A managed-policy `permissions.deny` echo wider than the wire array cap
-//!    (700 entries) does not abort `session/new`: the session opens ready.
-//! 2. Wire budgets stay enforced (an echo past the node budget fails strict
-//!    ingress) yet the pump's structural recovery still opens the session.
-
 use sage_acp_core::{AdapterCommand, AdapterEvent, EgressResolution, HarnessAdapter};
 use sage_binding_claude::sdk::test_support::{Mapper, frame, runtime_at};
 use serde_json::{Value, json};

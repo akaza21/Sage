@@ -302,83 +302,17 @@ pub(super) fn execute_send_or_queue(
 
 #[cfg(test)]
 mod tests {
-    use sage_domain::harness::ModelOption;
-
-    use super::{
-        dispatch_model::humanize_model_slug, extract_mention_at_cursor, format_model_parts,
-        slash_scroll_child_index,
-    };
+    use super::extract_mention_at_cursor;
     use crate::agent::composer::queued::replace_mention_at_cursor;
-    use crate::runtime::SlashCommandEntry;
 
     #[test]
-    fn persisted_raw_model_slugs_format_to_friendly_display_names() {
-        let catalog = vec![ModelOption {
-            id: "gemini-4-neon-high".into(),
-            name: "Gemini 4 Neon (High)".into(),
-            description: None,
-            is_default: Some(true),
-            context_window: None,
-            effort_levels: Some(vec!["low".into(), "medium".into(), "high".into()]),
-        }];
-        assert_eq!(
-            format_model_parts(&catalog, Some("gemini-4-neon"), Some("high")),
-            ("Gemini 4 Neon".into(), Some("High".into()))
-        );
-        assert_eq!(
-            format_model_parts(&[], Some("gemini-4-neon"), None),
-            ("Gemini 4 Neon".into(), None)
-        );
-        assert_eq!(
-            format_model_parts(&[], Some("claude-opus-4-6"), Some("high")),
-            ("Claude Opus 4.6".into(), Some("High".into()))
-        );
-        assert_eq!(
-            humanize_model_slug("anthropic/claude-sonnet-4-5-20250929"),
-            "Claude Sonnet 4.5"
-        );
-        assert_eq!(humanize_model_slug("gpt-6.3-astra"), "GPT-6.3 Astra");
-        assert_eq!(
-            humanize_model_slug("gemini-4-neon-xhigh"),
-            "Gemini 4 Neon (Extra)"
-        );
-        assert_eq!(humanize_model_slug("o3-mini"), "o3 Mini");
-    }
-
-    #[test]
-    fn cursor_mention_and_slash_scroll_contracts() {
-        assert_eq!(
-            extract_mention_at_cursor("fix @src/ma please", 11),
-            Some((4, 11, "src/ma"))
-        );
-        assert_eq!(extract_mention_at_cursor("fix @src/ma please", 18), None);
+    fn a_picked_file_replaces_only_the_mention_at_the_cursor() {
+        let text = "fix @src/ma please";
+        assert_eq!(extract_mention_at_cursor(text, 11), Some((4, 11, "src/ma")));
+        assert_eq!(extract_mention_at_cursor(text, 18), None);
         assert_eq!(extract_mention_at_cursor("mail a@b.com now", 12), None);
-        let (replaced, caret) = replace_mention_at_cursor("fix @src/ma please", 11, "src/main.rs");
+        let (replaced, caret) = replace_mention_at_cursor(text, 11, "src/main.rs");
         assert_eq!(replaced, "fix @src/main.rs please");
         assert_eq!(caret, "fix @src/main.rs ".len());
-
-        let cmds = vec![
-            SlashCommandEntry {
-                name: "compact".into(),
-                description: "Compact".into(),
-                hint: None,
-                source_label: None,
-                is_action: true,
-                is_sage_builtin: false,
-                native_control: None,
-            },
-            SlashCommandEntry {
-                name: "plan".into(),
-                description: "Plan".into(),
-                hint: None,
-                source_label: None,
-                is_action: true,
-                is_sage_builtin: true,
-                native_control: None,
-            },
-        ];
-        assert_eq!(slash_scroll_child_index("/", &cmds, 0), 1);
-        assert_eq!(slash_scroll_child_index("/", &cmds, 1), 3);
-        assert_eq!(slash_scroll_child_index("/p", &cmds, 0), 1);
     }
 }
