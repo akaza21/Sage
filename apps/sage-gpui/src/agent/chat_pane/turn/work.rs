@@ -68,8 +68,7 @@ impl<'a> TurnWork<'a> {
             self.pane_ref.slot.tag(),
             self.turn.id.as_str()
         );
-        let find_expanded =
-            self.pane_ref.find_temp_expanded_turn.as_deref() == Some(turn_key.as_str());
+        let find_expanded = self.pane_ref.find.opened_turn.as_deref() == Some(turn_key.as_str());
         let (turn_start, turn_end) =
             resolved_turn_work_bounds(self.turn, sage_core::time::now_millis());
         let mut fold = WorkFold {

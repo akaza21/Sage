@@ -6,13 +6,13 @@ use gpui::{
 };
 use gpui_component::{h_flex, v_flex};
 
+use super::super::ChatSlot;
 use super::super::composer::{ComposerView, render_hero_project_popover};
-use super::super::{ChatSlot, resolve_slot_chat_id};
 use super::ChatPane;
-use super::header::{HeaderRenderProps, render_header, slot_owns_chat_controls};
+use super::header::{HeaderRenderProps, render_header};
 use super::pane_ops;
 use super::pinned_request::render_pinned_request;
-use super::selectable_md::{ActiveSelectionScope, ChatScopeSlot, SelectionScope};
+use super::selectable_md::{ActiveSelectionScope, SelectionScope};
 use super::selection_scope::printable_type_to_focus_text;
 use crate::shell::{OpenCommandPalette, SwitchToEditorMode, keys_of};
 use crate::state::{ReferencedThreadReturn, SubagentTranscriptView, WorkbenchState};
@@ -173,7 +173,7 @@ pub(super) fn make_overflow_toggle(
 }
 
 pub(super) fn register_chat_selection_listener(slot_tag: &str, cx: &mut gpui::Context<ChatPane>) {
-    let scope = SelectionScope::ChatPane(ChatScopeSlot::from_tag(slot_tag));
+    let scope = SelectionScope::chat(slot_tag);
     let weak = cx.entity().downgrade();
     ActiveSelectionScope::set_listener(
         scope,
@@ -190,13 +190,24 @@ pub(super) fn register_chat_selection_listener(slot_tag: &str, cx: &mut gpui::Co
 }
 
 impl ChatPane {
+    pub(super) fn keep_transcript_focus(
+        &mut self,
+        window: &mut gpui::Window,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        let focus = &self.selection.transcript_focus;
+        if window.focus_lost_restore_target(cx).as_ref() == Some(focus) {
+            window.focus(focus, cx);
+        }
+    }
+
     pub(super) fn handle_transcript_key_down(
         &mut self,
         ev: &gpui::KeyDownEvent,
         window: &mut gpui::Window,
         cx: &mut gpui::Context<Self>,
     ) {
-        let scope = SelectionScope::ChatPane(ChatScopeSlot::from_tag(self.slot.tag()));
+        let scope = self.scope();
         if self.scroll_on_key(ev, cx) {
             return;
         }
@@ -211,13 +222,7 @@ impl ChatPane {
         {
             return;
         }
-        let blocked = {
-            let s = self.state.read(cx);
-            let cid = resolve_slot_chat_id(s, self.slot);
-            s.overlay.is_some()
-                || (s.chat_find_open && slot_owns_chat_controls(s, self.slot, cid.as_deref()))
-        };
-        if blocked {
+        if self.state.read(cx).overlay.is_some() || self.find_is_shown(cx) {
             return;
         }
         cx.stop_propagation();

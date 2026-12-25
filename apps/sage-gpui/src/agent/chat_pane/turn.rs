@@ -25,10 +25,10 @@ use super::error_format::{format_turn_error_for_turn_state, shows_terminal_banne
 use super::file_edits::{FILES_SHOWN_AT_FIRST, FileEditsProps, render_file_edits_card};
 use super::format::{collect_turn_file_changes, format_work_duration, resolved_turn_work_bounds};
 use super::images_strip::{ViewedImagesProps, images_sent_with, render_viewed_images_section};
-use super::items::AssistantMdProps;
+use super::items::{AnswerFooter, render_answer_footer};
 use super::shimmer::render_working_turn_indicator;
 use super::subagent_group::render_turn_subagents;
-use super::turn_items::{TurnRenderCtx, render_final_md};
+use super::turn_items::TurnRenderCtx;
 use super::user_bubble::{UserBubbleProps, render_user_bubble};
 use crate::theme::{SagePalette, harness_mark};
 
@@ -184,23 +184,28 @@ pub(super) fn render_turn(
         let retry_prompt = (!ctx.read_only && !ctx.chat_running && vm.terminal)
             .then_some(first_prompt)
             .flatten();
-        col = col.child(render_final_md(
-            pane_ref,
-            &AssistantMdProps {
-                slot_tag,
-                item_id: aid.as_str(),
-                turn_id: turn.id.as_str(),
-                session_id: turn.session_id.as_str(),
-                text: text.as_str(),
-                completed_at: item.terminal_at.unwrap_or(item.updated_at),
-                retry_prompt,
-                chat_id: ctx.chat_id,
-                actions: ctx.turn_actions,
-                hl,
-                annotation_marks: ctx.annotation_marks,
-            },
+        let answer = pane_ref.render_answer_text(
+            "md",
+            (aid.as_str(), text.as_str()),
+            hl,
+            ctx.annotation_marks,
+            palette.text_body,
             palette,
-        ));
+        );
+        let footer = AnswerFooter {
+            slot_tag,
+            item_id: aid.as_str(),
+            turn_id: turn.id.as_str(),
+            session_id: turn.session_id.as_str(),
+            text: text.as_str(),
+            completed_at: item.terminal_at.unwrap_or(item.updated_at),
+            retry_prompt,
+            chat_id: ctx.chat_id,
+            actions: ctx.turn_actions,
+        };
+        let footer = render_answer_footer(&footer, pane_ref.state.clone(), palette);
+        let answer = v_flex().w_full().gap(px(6.0)).child(answer);
+        col = col.child(answer.child(footer));
     }
 
     col = col.children(work.after_answer);

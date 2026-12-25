@@ -44,10 +44,8 @@ pub use card::{
 pub(crate) use export::SavedPicture;
 pub use export::prepare_export_svg;
 pub(crate) use markdown::is_text_drawing;
-pub use markdown::{
-    JumpAnchorSlot, SegmentedFindCtx, may_contain_diagram, needs_segments,
-    render_markdown_with_mermaid, split_mermaid_blocks,
-};
+pub(crate) use markdown::{ChatMarkdown, diagram_segments};
+pub use markdown::{JumpAnchorSlot, needs_segments, split_mermaid_blocks};
 pub use normalize::{
     BOLD_SMALL_TEXT_SCALE_THRESHOLD, DIAGRAM_NATURAL_FONT_PX, DiagramDisplayLayout,
     MAX_LIGHTBOX_RASTER_PIXELS, ViewportRasterPlan, ViewportRasterSpec,

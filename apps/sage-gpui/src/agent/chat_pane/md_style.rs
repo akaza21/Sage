@@ -6,10 +6,11 @@
 mod table_footer;
 
 use gpui::{
-    AnyElement, App, AppContext as _, Bounds, ClipboardItem, ElementId, Entity, FontFallbacks,
-    Hsla, InteractiveElement as _, IntoElement as _, Overflow, ParentElement as _, Pixels,
-    ScrollHandle, SharedString, StatefulInteractiveElement as _, StyleRefinement, Styled as _,
-    Subscription, Window, div, hsla, prelude::FluentBuilder as _, px, transparent_black,
+    AnyElement, App, AppContext as _, Bounds, ClipboardItem, Context, ElementId, Entity,
+    FontFallbacks, Hsla, InteractiveElement as _, IntoElement as _, Overflow, ParentElement as _,
+    Pixels, ScrollHandle, SharedString, StatefulInteractiveElement as _, StyleRefinement,
+    Styled as _, Subscription, Window, div, hsla, prelude::FluentBuilder as _, px,
+    transparent_black,
 };
 use gpui_component::text::{RangeHighlight, RenderedText, TextView, TextViewState, TextViewStyle};
 use gpui_component::{ActiveTheme as _, Icon, IconName, Theme, h_flex};
@@ -184,55 +185,45 @@ pub(super) fn render_code_block_corner(
         .into_any_element()
 }
 
-/// Applies inline Find-in-chat `RangeHighlight` spans to `tv_state` and optionally reveals the
-/// active match line inside its enclosing scroll container.
-pub(super) fn sync_markdown_find_highlights(
-    tv_state: &Entity<TextViewState>,
-    query_lower: Option<&str>,
-    active_occurrence: Option<usize>,
-    should_reveal: bool,
-    cx: &mut App,
-) {
-    let Some(needle) = query_lower.filter(|q| !q.is_empty()) else {
-        tv_state.update(cx, |s, cx| s.clear_range_highlights(cx));
-        return;
+pub(super) fn find_background(is_active: bool, is_dark: bool) -> Hsla {
+    let (hue, saturation, lightness, alpha) = match (is_active, is_dark) {
+        (false, true) => (42.0, 0.85, 0.55, 0.28),
+        (false, false) => (45.0, 0.95, 0.55, 0.36),
+        (true, true) => (32.0, 0.95, 0.55, 0.62),
+        (true, false) => (32.0, 0.95, 0.52, 0.58),
     };
-    let rendered = tv_state.read(cx).rendered_text();
-    let ranges = find_case_insensitive_ranges(rendered.as_str(), needle);
-    if ranges.is_empty() {
-        tv_state.update(cx, |s, cx| s.clear_range_highlights(cx));
-        return;
+    hsla(hue / 360.0, saturation, lightness, alpha)
+}
+
+#[derive(Clone, PartialEq)]
+pub(super) struct ShownFind {
+    pub query: SharedString,
+    pub occurrence: Option<usize>,
+    pub jump_nonce: u64,
+}
+
+impl ShownFind {
+    fn paint(&self, view: &Entity<TextViewState>, reveals: bool, cx: &mut App) {
+        let shown = view.read(cx).rendered_text();
+        let ranges = find_case_insensitive_ranges(shown.as_str(), &self.query);
+        let is_dark = cx.theme().is_dark();
+        let current = self.occurrence.and_then(|ix| ranges.get(ix).cloned());
+        let highlights: Vec<_> = (ranges.into_iter().enumerate())
+            .map(|(ix, range)| {
+                let is_active = self.occurrence == Some(ix);
+                RangeHighlight::new(range, find_background(is_active, is_dark))
+            })
+            .collect();
+        view.update(cx, |view, cx| {
+            if highlights.is_empty() {
+                return view.clear_range_highlights(cx);
+            }
+            let _ = view.set_range_highlights(highlights, cx);
+            if let Some(range) = current.filter(|_| reveals) {
+                let _ = view.reveal_range(range, cx);
+            }
+        });
     }
-    let is_dark = cx.theme().is_dark();
-    let inactive_bg = if is_dark {
-        hsla(42.0 / 360.0, 0.85, 0.55, 0.28)
-    } else {
-        hsla(45.0 / 360.0, 0.95, 0.55, 0.36)
-    };
-    let active_bg = if is_dark {
-        hsla(32.0 / 360.0, 0.95, 0.55, 0.62)
-    } else {
-        hsla(32.0 / 360.0, 0.95, 0.52, 0.58)
-    };
-    let active_range = active_occurrence.and_then(|idx| ranges.get(idx).cloned());
-    let highlights: Vec<RangeHighlight> = ranges
-        .into_iter()
-        .enumerate()
-        .map(|(idx, range)| {
-            let bg = if active_occurrence == Some(idx) {
-                active_bg
-            } else {
-                inactive_bg
-            };
-            RangeHighlight::new(range, bg)
-        })
-        .collect();
-    tv_state.update(cx, |s, cx| {
-        let _ = s.set_range_highlights(highlights, cx);
-        if should_reveal && let Some(range) = active_range {
-            let _ = s.reveal_range(range, cx);
-        }
-    });
 }
 
 /// Scrolls an enclosing `overflow_y_scroll` container so `line_bounds` (in window coordinates)
@@ -260,24 +251,76 @@ pub(super) fn scroll_handle_reveal_bounds(
     }
 }
 
-pub(super) struct FindSyncSpec {
-    pub query: Option<SharedString>,
-    pub active_occurrence: Option<usize>,
-    pub jump_nonce: u64,
-    pub known_view: Option<Entity<TextViewState>>,
-}
-
 struct RetainedMarkdown {
     raw_text: SharedString,
     table_columns: usize,
     preserve_soft_breaks: bool,
-    last_find_query: Option<SharedString>,
-    last_find_occurrence: Option<usize>,
-    last_find_jump_nonce: u64,
-    last_revealed_nonce: u64,
-    last_find_rendered: Option<RenderedText>,
+    find: Option<ShownFind>,
+    revealed_nonce: u64,
+    rendered: Option<RenderedText>,
     state: Entity<TextViewState>,
     _parse_sub: Subscription,
+}
+
+impl RetainedMarkdown {
+    fn awaits_reveal(&self) -> bool {
+        (self.find.as_ref()).is_some_and(|find| {
+            find.occurrence.is_some()
+                && !matches!(find.jump_nonce, 0)
+                && find.jump_nonce != self.revealed_nonce
+        })
+    }
+
+    fn on_parsed(&mut self, scope: SelectionScope, cx: &mut Context<Self>) {
+        let rendered = self.state.read(cx).rendered_text();
+        if self.rendered.as_ref() == Some(&rendered) {
+            return;
+        }
+        let reveals = self.awaits_reveal();
+        if let Some(find) = &self.find {
+            if reveals && !rendered.is_empty() {
+                self.revealed_nonce = find.jump_nonce;
+                TranscriptScrollOwner::drop_intercept(scope, cx);
+            }
+            find.paint(&self.state, reveals, cx);
+        }
+        self.rendered = Some(rendered);
+        RenderedFindRegistry::notify_scope_dirty(scope, cx);
+    }
+
+    fn show_find(
+        &mut self,
+        find: Option<ShownFind>,
+        scope: SelectionScope,
+        has_new_text: bool,
+        cx: &mut App,
+    ) {
+        let Some(find) = find else {
+            if self.find.take().is_some() {
+                (self.revealed_nonce, self.rendered) = (0, None);
+                (self.state).update(cx, |view, cx| view.clear_range_highlights(cx));
+            }
+            return;
+        };
+        let rendered = self.state.read(cx).rendered_text();
+        let was_parsed = self.rendered.as_ref() != Some(&rendered);
+        let last_nonce = self.find.as_ref().map_or(0, |last| last.jump_nonce);
+        if !has_new_text && !was_parsed && self.find.as_ref() == Some(&find) {
+            return;
+        }
+        let is_new_jump = find.jump_nonce != last_nonce;
+        let find = self.find.insert(find).clone();
+        let reveals = find.occurrence.is_some()
+            && find.jump_nonce != 0
+            && (is_new_jump || was_parsed && find.jump_nonce != self.revealed_nonce);
+        if reveals && !rendered.is_empty() {
+            self.revealed_nonce = find.jump_nonce;
+            TranscriptScrollOwner::drop_intercept(scope, cx);
+            TranscriptScrollOwner::arm_find_reveal(scope, cx);
+        }
+        self.rendered = Some(rendered);
+        find.paint(&self.state, reveals, cx);
+    }
 }
 
 fn prepare_markdown_source(raw: &str, preserve_soft_breaks: bool) -> String {
@@ -290,137 +333,56 @@ fn prepare_markdown_source(raw: &str, preserve_soft_breaks: bool) -> String {
     }
 }
 
-/// Synchronizes a keyed retained `TextViewState` and counts its table columns, doing zero
-/// `rendered_text()` hashing when Find is inactive (`S-74`) and using `gpui-base`'s O(1)
-/// `RenderedText` revision equality to refresh Find counts and highlights whenever an async >4 KiB
-/// Markdown parse finishes (`S-62`).
+/// The kept view of a text, up to date with its words and with Find, and the columns of its
+/// widest table.
 pub(super) fn sync_retained_markdown(
     id: &ElementId,
     text: SharedString,
     scope: SelectionScope,
     preserve_soft_breaks: bool,
-    find: FindSyncSpec,
+    (find, known_view): (Option<ShownFind>, Option<Entity<TextViewState>>),
     window: &mut Window,
     cx: &mut App,
 ) -> (Entity<TextViewState>, usize) {
     let state_key = SharedString::from(format!("smd-state/{id}"));
-    let initial_raw = text.clone();
+    let raw_text = text.clone();
     let retained = window.use_keyed_state(state_key, cx, move |_, cx| {
-        let processed = prepare_markdown_source(initial_raw.as_str(), preserve_soft_breaks);
-        let state = find
-            .known_view
-            .unwrap_or_else(|| cx.new(|cx| TextViewState::markdown(processed.as_str(), cx)));
+        let source = prepare_markdown_source(&raw_text, preserve_soft_breaks);
+        let state = known_view.unwrap_or_else(|| cx.new(|cx| TextViewState::markdown(&source, cx)));
         state.update(cx, |state, cx| {
             state.clear_range_highlights(cx);
-            state.set_text(processed.as_str(), cx);
+            state.set_text(&source, cx);
         });
-        let initial_rendered = state.read(cx).rendered_text();
-        let parse_sub = cx.observe(
-            &state,
-            move |retained: &mut RetainedMarkdown, tv_state, cx| {
-                let cur_rendered = tv_state.read(cx).rendered_text();
-                if retained.last_find_rendered.as_ref() == Some(&cur_rendered) {
-                    return;
-                }
-                retained.last_find_rendered = Some(cur_rendered);
-                if let Some(query) = retained.last_find_query.clone().filter(|q| !q.is_empty()) {
-                    let reveal = retained.last_find_jump_nonce != 0
-                        && retained.last_find_jump_nonce != retained.last_revealed_nonce
-                        && retained.last_find_occurrence.is_some();
-                    if reveal && !tv_state.read(cx).rendered_text().is_empty() {
-                        retained.last_revealed_nonce = retained.last_find_jump_nonce;
-                        TranscriptScrollOwner::drop_intercept(scope, cx);
-                    }
-                    sync_markdown_find_highlights(
-                        &tv_state,
-                        Some(query.as_str()),
-                        retained.last_find_occurrence,
-                        reveal,
-                        cx,
-                    );
-                }
-                RenderedFindRegistry::notify_scope_dirty(scope, cx);
-            },
-        );
         RetainedMarkdown {
-            table_columns: table_columns(&initial_raw),
-            raw_text: initial_raw,
+            table_columns: table_columns(&raw_text),
+            raw_text,
             preserve_soft_breaks,
-            last_find_query: None,
-            last_find_occurrence: None,
-            last_find_jump_nonce: 0,
-            last_revealed_nonce: 0,
-            last_find_rendered: Some(initial_rendered),
+            find: None,
+            revealed_nonce: 0,
+            rendered: Some(state.read(cx).rendered_text()),
+            _parse_sub: cx.observe(&state, move |retained: &mut RetainedMarkdown, _, cx| {
+                retained.on_parsed(scope, cx);
+            }),
             state,
-            _parse_sub: parse_sub,
         }
     });
-
-    let (tv_state, text_changed, find_changed, jump_changed, had_find_query, prev_rendered) = {
-        let cur = retained.read(cx);
-        let text_changed = cur.raw_text != text || cur.preserve_soft_breaks != preserve_soft_breaks;
-        let jump_changed = cur.last_find_jump_nonce != find.jump_nonce;
-        let find_changed = cur.last_find_query != find.query
-            || cur.last_find_occurrence != find.active_occurrence
-            || jump_changed;
-        (
-            cur.state.clone(),
-            text_changed,
-            find_changed,
-            jump_changed,
-            cur.last_find_query.is_some(),
-            cur.last_find_rendered.clone(),
-        )
-    };
-    if text_changed {
-        let next_raw = text.clone();
-        let processed = prepare_markdown_source(next_raw.as_str(), preserve_soft_breaks);
-        retained.update(cx, |r, _| {
-            r.table_columns = table_columns(&next_raw);
-            r.raw_text = next_raw;
-            r.preserve_soft_breaks = preserve_soft_breaks;
-            r.last_find_rendered = None;
-        });
-        tv_state.update(cx, |state, cx| state.set_text(processed.as_str(), cx));
+    let last = retained.read(cx);
+    let has_new_text = last.raw_text != text || last.preserve_soft_breaks != preserve_soft_breaks;
+    if !has_new_text && find.is_none() && last.find.is_none() {
+        return (last.state.clone(), last.table_columns);
     }
-    let columns = retained.read(cx).table_columns;
-    if find.query.is_none() {
-        if had_find_query {
-            retained.update(cx, |r, _| {
-                r.last_find_query = None;
-                r.last_find_occurrence = None;
-                r.last_find_jump_nonce = 0;
-                r.last_revealed_nonce = 0;
-                r.last_find_rendered = None;
-            });
-            sync_markdown_find_highlights(&tv_state, None, None, false, cx);
+    retained.update(cx, |retained, cx| {
+        if has_new_text {
+            let source = prepare_markdown_source(&text, preserve_soft_breaks);
+            retained.table_columns = table_columns(&text);
+            retained.raw_text = text;
+            retained.preserve_soft_breaks = preserve_soft_breaks;
+            (retained.state).update(cx, |state, cx| state.set_text(&source, cx));
         }
-        return (tv_state, columns);
-    }
-    let cur_rendered = tv_state.read(cx).rendered_text();
-    let parsed_changed = prev_rendered.as_ref() != Some(&cur_rendered);
-    if text_changed || find_changed || parsed_changed {
-        let q = find.query.clone();
-        let occ = find.active_occurrence;
-        let nonce = find.jump_nonce;
-        let should_reveal = nonce != 0
-            && occ.is_some()
-            && (jump_changed || (parsed_changed && nonce != retained.read(cx).last_revealed_nonce));
-        let revealed_now = should_reveal && !cur_rendered.is_empty();
-        if revealed_now {
-            TranscriptScrollOwner::drop_intercept(scope, cx);
-            TranscriptScrollOwner::arm_find_reveal(scope, cx);
+        retained.show_find(find, scope, has_new_text, cx);
+        if has_new_text && retained.find.is_none() {
+            retained.rendered = None;
         }
-        retained.update(cx, |r, _| {
-            r.last_find_query = q.clone();
-            r.last_find_occurrence = occ;
-            r.last_find_jump_nonce = nonce;
-            if revealed_now {
-                r.last_revealed_nonce = nonce;
-            }
-            r.last_find_rendered = Some(cur_rendered);
-        });
-        sync_markdown_find_highlights(&tv_state, q.as_deref(), occ, should_reveal, cx);
-    }
-    (tv_state, columns)
+        (retained.state.clone(), retained.table_columns)
+    })
 }

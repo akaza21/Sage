@@ -5,8 +5,8 @@
 use std::rc::Rc;
 
 use gpui::{
-    AnyElement, App, ElementId, Entity, IntoElement, ParentElement as _, RenderOnce, ScrollHandle,
-    SharedString, Styled as _, Window, prelude::FluentBuilder as _,
+    AnyElement, App, Div, ElementId, Entity, IntoElement, ParentElement as _, RenderOnce,
+    ScrollHandle, SharedString, Styled as _, Window, prelude::FluentBuilder as _, px,
 };
 use gpui_component::text::TextView;
 
@@ -17,7 +17,7 @@ use super::annotations::marks::{
 use super::find_registry::RenderedFindRegistry;
 use super::md_links::{MarkdownLinkTarget, handle_markdown_link_click, resolve_cached_link};
 use super::md_style::{
-    FindSyncSpec, chat_text_view, scroll_handle_reveal_bounds, sync_retained_markdown,
+    ShownFind, chat_text_view, scroll_handle_reveal_bounds, sync_retained_markdown,
     text_drawing_view,
 };
 use super::selection_scope::{
@@ -25,6 +25,38 @@ use super::selection_scope::{
 };
 use super::text_drawing::render_text_drawing;
 use crate::state::WorkbenchState;
+use crate::theme::SagePalette;
+
+/// What Find in chat marks in one item: its words, and the part and place of the current match.
+#[derive(Debug, Clone, Copy, Default)]
+pub(crate) struct FindHighlight<'a> {
+    pub(super) query: Option<&'a str>,
+    pub(super) active: Option<(usize, usize)>,
+    pub(super) jump_nonce: u64,
+}
+
+impl FindHighlight<'_> {
+    pub(super) fn is_match(&self) -> bool {
+        self.query.is_some()
+    }
+
+    pub(super) fn is_active(&self) -> bool {
+        self.active.is_some()
+    }
+
+    pub(crate) fn frame(&self, body: Div, palette: &SagePalette) -> Div {
+        if !self.is_match() {
+            return body;
+        }
+        let body = body.px(px(10.0)).py(px(8.0)).rounded(px(10.0));
+        let body = body.border_color(palette.accent);
+        if self.is_active() {
+            body.border_2()
+        } else {
+            body.border_1()
+        }
+    }
+}
 
 /// Scope-isolated rich Markdown element backed by a retained `Entity<TextViewState>`.
 #[derive(IntoElement)]
@@ -35,10 +67,8 @@ pub struct SelectableMarkdown {
     preserve_soft_breaks: bool,
     keeps_lines: bool,
     state: Option<Entity<WorkbenchState>>,
-    find_query: Option<SharedString>,
-    active_find_occurrence: Option<usize>,
-    find_jump_nonce: u64,
-    find_item: Option<(SharedString, usize)>,
+    item: Option<(SharedString, usize)>,
+    find: Option<ShownFind>,
     reveal_scroll: Option<ScrollHandle>,
     on_selection_change: Option<SelectionCaptureCallback>,
     marks: Option<AnnotationMarks>,
@@ -57,10 +87,8 @@ impl SelectableMarkdown {
             preserve_soft_breaks: !matches!(scope, SelectionScope::ArtifactPane),
             keeps_lines: false,
             state: None,
-            find_query: None,
-            active_find_occurrence: None,
-            find_jump_nonce: 0,
-            find_item: None,
+            item: None,
+            find: None,
             reveal_scroll: None,
             on_selection_change: None,
             marks: None,
@@ -78,24 +106,21 @@ impl SelectableMarkdown {
         self
     }
 
-    pub fn find_highlight(
+    /// Makes this text part `segment` of `item_id`, which Find in chat can search and mark.
+    pub(crate) fn find_in(
         mut self,
-        query: Option<SharedString>,
-        active_occurrence: Option<usize>,
+        item_id: &str,
+        segment: usize,
+        find: FindHighlight<'_>,
+        scroll_handle: ScrollHandle,
     ) -> Self {
-        self.find_query = query.filter(|q| !q.is_empty());
-        self.active_find_occurrence = active_occurrence;
-        self
-    }
-
-    pub fn find_jump_nonce(mut self, nonce: u64) -> Self {
-        self.find_jump_nonce = nonce;
-        self
-    }
-
-    pub fn find_item(mut self, item_id: impl Into<SharedString>, seg_idx: usize) -> Self {
-        self.find_item = Some((item_id.into(), seg_idx));
-        self
+        self.item = Some((item_id.to_owned().into(), segment));
+        self.find = find.query.map(|query| ShownFind {
+            query: query.to_owned().into(),
+            occurrence: (find.active).and_then(|(at, nth)| (at == segment).then_some(nth)),
+            jump_nonce: find.jump_nonce,
+        });
+        self.reveal_in(scroll_handle)
     }
 
     pub fn reveal_in(mut self, scroll_handle: ScrollHandle) -> Self {
@@ -118,8 +143,7 @@ impl SelectableMarkdown {
 
 impl RenderOnce for SelectableMarkdown {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let _ = ActiveSelectionScope::ensure(cx);
-        let has_find_query = self.find_query.is_some();
+        let has_find_query = self.find.is_some();
         let (text, linked_spans): (SharedString, LinkedSpans) = match &self.marks {
             Some(m) if !m.marks.is_empty() => {
                 let (linked, spans) = link_annotation_marks(&self.text, &m.marks);
@@ -148,34 +172,25 @@ impl RenderOnce for SelectableMarkdown {
             ) as SelectionCaptureCallback
         });
         let scope_src = text.clone();
-        let known_view = self.find_item.as_ref().and_then(|(item_id, segment)| {
-            RenderedFindRegistry::views_for_item(self.scope, item_id, cx)
-                .into_iter()
-                .find_map(|(index, view)| (index == *segment).then_some(view))
+        let item = self.item.as_ref();
+        let known_view = item.and_then(|(item_id, segment)| {
+            RenderedFindRegistry::view_of(self.scope, item_id, *segment, cx)
         });
+        let item_key = item.map(|(item_id, segment)| transcript_block_key(item_id, *segment));
         let (tv_state, columns) = sync_retained_markdown(
             &self.id,
             text,
             self.scope,
             self.preserve_soft_breaks,
-            FindSyncSpec {
-                query: self.find_query,
-                active_occurrence: self.active_find_occurrence,
-                jump_nonce: self.find_jump_nonce,
-                known_view,
-            },
+            (self.find, known_view),
             window,
             cx,
         );
-        let item_key = self
-            .find_item
-            .as_ref()
-            .map(|(item_id, seg_idx)| transcript_block_key(item_id.as_str(), *seg_idx));
-        if let Some((item_id, seg_idx)) = self.find_item {
+        if let Some((item_id, segment)) = self.item {
             RenderedFindRegistry::register_view(
                 self.scope,
-                item_id.as_str(),
-                seg_idx,
+                &item_id,
+                segment,
                 tv_state.downgrade(),
                 has_find_query,
                 cx,

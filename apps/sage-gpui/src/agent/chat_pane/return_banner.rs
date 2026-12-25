@@ -37,7 +37,6 @@ pub(super) struct RenderLifecycleSync<'a> {
     pub(super) chat_id: Option<&'a str>,
     pub(super) revision: u64,
     pub(super) show_find: bool,
-    pub(super) find_query: &'a str,
 }
 
 pub(super) fn sync_render_lifecycle(
@@ -72,15 +71,7 @@ pub(super) fn sync_render_lifecycle(
     pane_ref.subagent_ctx.is_narrow = pane_width < 560.0;
     pane_ref.dismiss_composer_if_scrolled_out(cx);
     pane_ref.sync_pending_approval_state(sync.chat_id, window, cx);
-    if sync.show_find {
-        pane_ref.sync_find_cache(sync.chat_id, sync.revision, sync.find_query, cx);
-        pane_ref.flush_pending_find_enter_jump(cx);
-    } else {
-        pane_ref.find_matches.clear();
-        pane_ref.find_match_items.clear();
-        pane_ref.find_cache_key = None;
-        pane_ref.find_parse_cache.clear();
-    }
+    pane_ref.sync_find(sync.show_find, sync.chat_id, sync.revision, cx);
 }
 
 pub(super) fn render_transcript(

@@ -13,7 +13,8 @@ use gpui_kit_assets::IconName as AssetIcon;
 
 use super::ChatPane;
 use super::format::{clamp_prompt_preview, format_relative_clock};
-use super::items::{FindHighlight, copy_button};
+use super::items::copy_button;
+use super::md_view::FindHighlight;
 use super::turn_actions::{
     RewindControlProps, TurnMessageActions, retry_turn_button, rewind_turn_control,
 };
@@ -56,7 +57,7 @@ pub(super) fn render_user_bubble(
     st: Entity<WorkbenchState>,
     palette: &SagePalette,
 ) -> AnyElement {
-    let effective_expanded = props.expanded || props.hl.is_active;
+    let effective_expanded = props.expanded || props.hl.is_active();
     let (own_text, files) = sage_acp_core::split_attached_files(props.text);
     let (preview, is_cut) = clamp_prompt_preview(&own_text);
     let is_clamped = is_cut || !files.is_empty();
@@ -143,12 +144,12 @@ pub(super) fn render_user_bubble(
         .rounded(px(20.0))
         .bg(palette.accent_surface)
         .border_1()
-        .border_color(if props.hl.is_match {
+        .border_color(if props.hl.is_match() {
             palette.accent
         } else {
             palette.accent_surface
         })
-        .when(props.hl.is_active, |d| d.border_2())
+        .when(props.hl.is_active(), |d| d.border_2())
         .children(props.jump_anchor.clone().map(bounds_tracker))
         .child(body_el)
         .when(

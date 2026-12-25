@@ -319,9 +319,11 @@ fn find_goes_to_a_match_on_enter_and_never_moves_the_chat_later(cx: &mut TestApp
     assert!((text_top(vcx) - before).abs() < 24.0);
 }
 
-fn add_finished_turns(rt: &BackendRuntime, page: &AcpChatPage, count: u32) {
+fn add_finished_turns(rt: &BackendRuntime, page: &AcpChatPage, count: u32, role: &str) {
     let (project, chat) = (page.project_id.as_str(), page.chat_id.as_str());
-    let message = r#"{"kind":"text","payload":{"role":"user","text":"A message of the history"}}"#;
+    let message = format!(
+        r#"{{"kind":"text","payload":{{"role":"{role}","text":"A message of the history"}}}}"#
+    );
     let conn = rt.database().write_connection().unwrap();
     conn.execute_batch(&format!(
         "PRAGMA foreign_keys=OFF;
@@ -353,7 +355,7 @@ fn add_finished_turns(rt: &BackendRuntime, page: &AcpChatPage, count: u32) {
 #[gpui::test]
 fn scrolling_through_a_long_history_never_jumps(cx: &mut TestAppContext) {
     let (_folder, rt, page) = empty_chat();
-    add_finished_turns(&rt, &page, 150);
+    add_finished_turns(&rt, &page, 150, "user");
     let page = rt
         .load_chat_page(page.project_id.as_str(), page.chat_id.as_str())
         .unwrap();
@@ -426,9 +428,40 @@ fn scrolling_through_a_long_history_never_jumps(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn page_keys_work_after_the_message_you_clicked_is_unloaded(cx: &mut TestAppContext) {
+    let (_folder, rt, page) = empty_chat();
+    add_finished_turns(&rt, &page, 150, "assistant");
+    let page = rt
+        .load_chat_page(page.project_id.as_str(), page.chat_id.as_str())
+        .unwrap();
+    let (_state, vcx) = show_chat(cx, rt, page);
+    let clicked = "md-primary-item-turn-150";
+    let text = vcx.debug_bounds(clicked).unwrap().origin;
+    vcx.simulate_click(text + point(px(20.0), px(8.0)), Modifiers::none());
+    for _ in 0..60 {
+        if vcx.debug_bounds("jump-latest-primary").is_none() {
+            wheel(vcx, 6_000.0);
+            settle(vcx);
+        }
+    }
+    assert!(vcx.debug_bounds("jump-latest-primary").is_some());
+    assert_eq!(vcx.debug_bounds(clicked), None);
+    let shown = (1..=150).find_map(|turn| {
+        let row: &'static str = format!("turn-row-turn-{turn}").leak();
+        let top = vcx.debug_bounds(row)?.top();
+        (top > px(80.0)).then_some((row, top))
+    });
+    let (row, before) = shown.unwrap();
+    vcx.simulate_keystrokes("pagedown");
+    settle(vcx);
+    let after = vcx.debug_bounds(row).map(|row| row.top());
+    assert!(after.is_none_or(|after| after < before - px(100.0)));
+}
+
+#[gpui::test]
 fn a_mark_for_every_message_you_sent_leads_to_it(cx: &mut TestAppContext) {
     let (_folder, rt, page) = empty_chat();
-    add_finished_turns(&rt, &page, 150);
+    add_finished_turns(&rt, &page, 150, "user");
     let page = rt.load_chat_page(page.project_id.as_str(), page.chat_id.as_str());
     let (state, vcx) = show_chat(cx, rt, page.unwrap());
     vcx.update(|_, cx| {
@@ -822,7 +855,7 @@ fn fork_and_rewind_are_offered_only_where_they_can_work() {
 #[gpui::test]
 fn rewind_asks_what_to_restore_and_an_agent_without_fork_does_nothing(cx: &mut TestAppContext) {
     let (_folder, rt, mut page) = empty_chat();
-    add_finished_turns(&rt, &page, 1);
+    add_finished_turns(&rt, &page, 1, "user");
     let edit = ItemContent::ToolCall {
         presentation: ToolPresentation::Edit {
             label: words("Edit src/lib.rs"),

@@ -12,8 +12,8 @@ use sage_domain::harness::HarnessDefinition;
 
 use super::ChatPane;
 use super::artifact_card::ArtifactCardRenderCtx;
+use super::find::FindMatch;
 use super::folded_attempts::compute_retry_folding;
-use super::header::FindMatch;
 use super::image_cache::ResolvedTurnMedia;
 use super::turn::render_turn;
 use super::turn_items::TurnRenderCtx;

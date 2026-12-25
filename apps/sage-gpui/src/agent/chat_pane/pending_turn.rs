@@ -8,7 +8,7 @@ use gpui_component::{h_flex, v_flex};
 use sage_domain::harness::HarnessDefinition;
 
 use super::ChatPane;
-use super::items::FindHighlight;
+use super::md_view::FindHighlight;
 use super::shimmer::render_shimmer_text;
 use super::turn::render_reply_author;
 use super::user_bubble::{UserBubbleProps, UserImageChip, render_user_bubble};

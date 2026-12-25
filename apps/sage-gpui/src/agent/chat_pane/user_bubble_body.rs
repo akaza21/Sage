@@ -6,13 +6,13 @@
 
 use gpui::{
     AnyElement, HighlightStyle, IntoElement as _, ParentElement as _, SharedString, Styled as _,
-    StyledText, div, hsla, prelude::FluentBuilder as _, px,
+    StyledText, div, prelude::FluentBuilder as _, px,
 };
 use gpui_component::v_flex;
 
 use super::find_registry::find_case_insensitive_ranges;
-use super::items::FindHighlight;
-use super::md_style::{CODE_BLOCK_MONO_FONT, code_block_font_fallbacks};
+use super::md_style::{CODE_BLOCK_MONO_FONT, code_block_font_fallbacks, find_background};
+use super::md_view::FindHighlight;
 use crate::mermaid::highlight::unwrapped_lines;
 use crate::mermaid::is_text_drawing;
 use crate::theme::SagePalette;
@@ -129,7 +129,7 @@ pub fn parse_user_bubble_segments(text: &str) -> Vec<UserBubbleSegment> {
 
 /// Counts case-insensitive Find matches on the exact segments rendered by `render_user_bubble_body`
 /// (prose + code block language labels and code bodies, excluding stripped fence delimiter lines).
-pub fn count_user_bubble_find_matches(text: &str, needle_lower: &str) -> usize {
+pub(super) fn count_user_bubble_find_matches(text: &str, needle_lower: &str) -> usize {
     if needle_lower.is_empty() || text.is_empty() {
         return 0;
     }
@@ -165,29 +165,15 @@ pub(super) fn highlighted_text_el(
     if ranges.is_empty() {
         return text.into_any_element();
     }
-    let inactive_bg = if is_dark {
-        hsla(42.0 / 360.0, 0.85, 0.55, 0.28)
-    } else {
-        hsla(45.0 / 360.0, 0.95, 0.55, 0.36)
-    };
-    let active_bg = if is_dark {
-        hsla(32.0 / 360.0, 0.95, 0.55, 0.62)
-    } else {
-        hsla(32.0 / 360.0, 0.95, 0.52, 0.58)
-    };
     let runs: Vec<_> = ranges
         .into_iter()
         .enumerate()
         .map(|(i, range)| {
-            let bg = if hl.active_occurrence == Some(occ_offset + i) {
-                active_bg
-            } else {
-                inactive_bg
-            };
+            let is_active = hl.active.is_some_and(|(_, at)| at == occ_offset + i);
             (
                 range,
                 HighlightStyle {
-                    background_color: Some(bg),
+                    background_color: Some(find_background(is_active, is_dark)),
                     ..Default::default()
                 },
             )

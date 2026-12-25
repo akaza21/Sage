@@ -11,6 +11,7 @@ pub use super::md_preprocess::{
     ParsedPlanChecklist, PlanStepKind, escape_markdown_inline, format_plan_checklist_markdown,
     parse_plan_checklist_markdown, preprocess_chat_markdown,
 };
+pub(crate) use super::md_view::FindHighlight;
 pub use super::md_view::SelectableMarkdown;
 pub use super::selection_scope::{
     ActiveSelectionScope, ChatScopeSlot, SelectionCapture, SelectionCaptureCallback,

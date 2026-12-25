@@ -3,8 +3,7 @@
 
 use std::sync::Arc;
 
-use gpui::{AnyElement, Entity, Image, IntoElement, ParentElement, Styled, div, px};
-use gpui_component::v_flex;
+use gpui::{AnyElement, Entity, Hsla, Image, IntoElement, div};
 use sage_acp_protocol::lifecycle::ServerRequestState;
 use sage_acp_store::{ItemContent, ItemProjection};
 use sage_domain::harness::{HarnessBrand, HarnessDefinition};
@@ -19,23 +18,17 @@ use super::artifact_card::ArtifactCardRenderCtx;
 use super::cards::{ToolItemProps, render_tool_item};
 use super::display_prefs::{default_tool_expanded, resolve_disclosure};
 use super::error_format::format_turn_error_for_harness;
+use super::find::FindMatch;
 use super::format::{format_work_duration, turn_work_bounds};
-use super::header::FindMatch;
 use super::image_cache::CollectedImage;
 use super::images_strip::images_sent_with;
-use super::items::{
-    AssistantMdProps, FindHighlight, WorkingMdProps, render_assistant_footer,
-    render_assistant_markdown, render_info_pill, render_working_markdown,
-};
+use super::items::render_info_pill;
+use super::md_view::FindHighlight;
 use super::rollup::{ThoughtRenderProps, render_thought};
-use super::selectable_md::SelectionScope;
 use super::subagent_row::{SubagentRowProps, render_subagent_row};
 use super::tool_extra::{render_compaction_notice, render_unsupported_pill};
 use super::user_bubble::{UserBubbleProps, render_user_bubble};
-use crate::mermaid::{
-    SegmentedFindCtx, may_contain_diagram, needs_segments, render_markdown_with_mermaid,
-    split_mermaid_blocks,
-};
+use crate::mermaid::ChatMarkdown;
 use crate::theme::SagePalette;
 
 pub(super) struct TurnRenderCtx<'a> {
@@ -171,12 +164,12 @@ pub(super) fn render_working_item(
                 render_resolved_permission_pill(item, palette)
             }
         }
-        ItemContent::Text { text, .. } => render_working_md(
-            pane_ref,
-            item.id.as_str(),
-            text.as_str(),
+        ItemContent::Text { text, .. } => pane_ref.render_answer_text(
+            "wmd",
+            (item.id.as_str(), text.as_str()),
             hl,
             ctx.annotation_marks,
+            palette.text_secondary,
             palette,
         ),
         ItemContent::Error { message, .. } => {
@@ -278,100 +271,28 @@ pub(super) fn render_working_item(
     }
 }
 
-pub(super) fn render_final_md(
-    pane: &ChatPane,
-    props: &AssistantMdProps<'_>,
-    p: &SagePalette,
-) -> AnyElement {
-    if may_contain_diagram(props.text) {
-        let segs = split_mermaid_blocks(props.text);
-        if needs_segments(&segs) {
-            let id_pre = format!("md-{}-{}", props.slot_tag, props.item_id);
-            let scope = SelectionScope::chat(props.slot_tag);
-            return v_flex()
-                .w_full()
-                .gap(px(6.0))
-                .child(render_markdown_with_mermaid(
-                    &id_pre,
-                    segs,
-                    None,
-                    Some(SegmentedFindCtx {
-                        item_id: props.item_id,
-                        is_match: props.hl.is_match,
-                        is_active: props.hl.is_active,
-                        query: props.hl.query,
-                        active_seg: props.hl.active_seg,
-                        active_occurrence: props.hl.active_occurrence,
-                        jump_nonce: props.hl.jump_nonce,
-                        scroll_handle: pane.scroll_handle.clone(),
-                        jump_anchor: pane
-                            .turn_window
-                            .jump_anchor
-                            .as_ref()
-                            .map(|(id, c)| (id.as_str(), c.clone())),
-                        annotation_marks: props.annotation_marks,
-                    }),
-                    scope,
-                    pane.state.clone(),
-                    p,
-                ))
-                .child(render_assistant_footer(props, pane.state.clone(), p))
-                .into_any_element();
-        }
-    }
-    render_assistant_markdown(props, pane.scroll_handle.clone(), pane.state.clone(), p)
-}
-
-pub(super) fn render_working_md(
-    pane: &ChatPane,
-    id: &str,
-    text: &str,
-    hl: FindHighlight<'_>,
-    annotation_marks: Option<&ScopedAnnotationMarks>,
-    p: &SagePalette,
-) -> AnyElement {
-    let tag = pane.slot.tag();
-    if may_contain_diagram(text) {
-        let segs = split_mermaid_blocks(text);
-        if needs_segments(&segs) {
-            let id_pre = format!("wmd-{tag}-{id}");
-            let scope = SelectionScope::chat(tag);
-            return render_markdown_with_mermaid(
-                &id_pre,
-                segs,
-                None,
-                Some(SegmentedFindCtx {
-                    item_id: id,
-                    is_match: hl.is_match,
-                    is_active: hl.is_active,
-                    query: hl.query,
-                    active_seg: hl.active_seg,
-                    active_occurrence: hl.active_occurrence,
-                    jump_nonce: hl.jump_nonce,
-                    scroll_handle: pane.scroll_handle.clone(),
-                    jump_anchor: pane
-                        .turn_window
-                        .jump_anchor
-                        .as_ref()
-                        .map(|(aid, c)| (aid.as_str(), c.clone())),
-                    annotation_marks,
-                }),
-                scope,
-                pane.state.clone(),
-                p,
-            );
-        }
-    }
-    render_working_markdown(
-        &WorkingMdProps {
-            slot_tag: tag,
-            item_id: id,
-            text,
-            hl,
+impl ChatPane {
+    /// The text of an answer. `prefix` keeps the final answer and the work before it apart.
+    pub(super) fn render_answer_text(
+        &self,
+        prefix: &str,
+        (item_id, text): (&str, &str),
+        find: FindHighlight<'_>,
+        annotation_marks: Option<&ScopedAnnotationMarks>,
+        color: Hsla,
+        palette: &SagePalette,
+    ) -> AnyElement {
+        let jump = self.turn_window.jump_anchor.as_ref();
+        let block = ChatMarkdown {
+            id: format!("{prefix}-{}-{item_id}", self.slot.tag()),
+            item_id,
+            find,
+            scope: self.scope(),
+            scroll_handle: self.scroll_handle.clone(),
+            jump_anchor: jump.map(|(item, slot)| (item.as_str(), slot.clone())),
             annotation_marks,
-        },
-        pane.scroll_handle.clone(),
-        pane.state.clone(),
-        p,
-    )
+            color,
+        };
+        block.render(text, &self.state, palette)
+    }
 }
