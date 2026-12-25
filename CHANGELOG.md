@@ -107,6 +107,8 @@ and Sage uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 - A page in the browser no longer freezes while the next page is loading. It keeps drawing, reacts to clicks and scrolling, and fills the pane when the pane changes width, so the scrollbar stays at the edge.
 - The last change on a page in the browser is always drawn after the pane changes width. Before, an old picture could stay until the page changed again.
+- An update of an agent no longer leaves Sage without it when the program you chose in Settings is gone. Sage uses the copy it finds, and Settings says so. A link you choose stays a link, so it follows updates.
+- Claude Code is found in every folder where the Claude desktop app for Windows keeps it. The folders of WinGet, Yarn, and pnpm 11 are searched on Windows, also when they are not on the search path.
 - When Codex is not signed in, a message no longer fails with "The chat session changed before sending". Sage says that Codex needs signing in, with a Sign in button beside it. Settings and the setup wizard show it too, and it goes away once you signed in and return to Sage.
 - Search with `Ctrl/Cmd+K` finds threads outside the sidebar whatever capitals you type, like the search on the Threads page.
 - A project with more than 64 archived chats opens, and more chats can be archived in it. Finished subagents count too, so a project with many of them could stop Sage from loading any project.
