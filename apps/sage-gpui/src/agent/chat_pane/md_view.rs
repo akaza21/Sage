@@ -156,7 +156,7 @@ impl RenderOnce for SelectableMarkdown {
             ) as SelectionCaptureCallback
         });
         let scope_src = text.clone();
-        let tv_state = sync_retained_markdown(
+        let (tv_state, wide_table) = sync_retained_markdown(
             &self.id,
             text,
             self.scope,
@@ -219,7 +219,7 @@ impl RenderOnce for SelectableMarkdown {
             if self.keeps_lines {
                 text_drawing_view(text_view)
             } else {
-                chat_text_view(text_view)
+                chat_text_view(text_view, wide_table)
             },
             self.scope,
             self.reveal_scroll,
