@@ -148,6 +148,7 @@ pub struct AdapterPump<A, J, R> {
     waiting_steers: Vec<(u64, SteeredItems)>,
     steer_response: Option<bool>,
     next_turn_started: bool,
+    command_files: normalize::CommandFiles,
 }
 
 const STDOUT_PREAMBLE_MAX_LINES: u32 = 16;
@@ -232,6 +233,7 @@ impl<A: HarnessAdapter, J: AdapterBatchJournal, R: ResourceMapper> AdapterPump<A
             waiting_steers: Vec::new(),
             steer_response: None,
             next_turn_started: false,
+            command_files: normalize::CommandFiles::default(),
         }
     }
 

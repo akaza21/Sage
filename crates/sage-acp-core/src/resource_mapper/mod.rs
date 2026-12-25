@@ -18,6 +18,7 @@ mod content_digest;
 mod diff_context;
 mod missing_display;
 pub use content_digest::{ContentProbe, ContentState};
+pub use diff_context::read_diff_text;
 
 /// Native-only configuration input. Absolute paths never cross the IPC or
 /// durable normalized-item boundary.
@@ -197,6 +198,11 @@ impl ResourceMapper for NativeResourceMapper {
             .iter()
             .map(|root| root.native_root.as_path())
             .collect()
+    }
+
+    fn resource_in_root(&self, root: &Path, relative_path: &str) -> Option<SafeResourceRef> {
+        let root = self.roots.iter().find(|known| known.native_root == root)?;
+        SafeResourceRef::new(root.root_id.clone(), relative_path).ok()
     }
 }
 

@@ -141,6 +141,7 @@ pub(super) fn render_model_popover(
             selected_harness,
             props.models_loading,
             slot_tag,
+            (!props.is_chosen_harness).then_some(props.chat_key),
             palette,
             state,
             composer,

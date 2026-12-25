@@ -1830,6 +1830,7 @@ fn transcript_duration_prompt_clamp_and_tool_grouping_contract() {
                 .unwrap(),
             },
             operation: op,
+            by_command: false,
             original_resource: None,
             summary: SafeText::new("s", "").unwrap(),
             additions: Some(add),

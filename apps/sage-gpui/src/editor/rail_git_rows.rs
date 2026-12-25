@@ -1,8 +1,8 @@
 //! File and folder rows of the change groups, with their actions and the question before a discard.
 
 use gpui::{
-    AnyElement, ClickEvent, Context, Div, FontWeight, SharedString, Stateful, div, prelude::*, px,
-    transparent_black,
+    AnyElement, ClickEvent, Context, Div, FontWeight, Role, SharedString, Stateful, div,
+    prelude::*, px, transparent_black,
 };
 use gpui_component::button::Button;
 use gpui_component::{Icon, IconName, h_flex};
@@ -103,6 +103,10 @@ impl ChangeRows<'_> {
         }
     }
 
+    fn points_at_actions(&self, row: &str) -> bool {
+        self.git.pointed_actions.as_deref() == Some(row)
+    }
+
     fn row_id(&self, path: &str) -> String {
         format!("scm-{}-{}:{path}", self.group.key(), self.root_id)
     }
@@ -133,7 +137,11 @@ impl ChangeRows<'_> {
         );
         let row = self
             .row_shell(&id, depth, false, cx)
-            .labeled(folder.dir.clone())
+            .role(Role::Button)
+            .aria_label(folder.dir.clone())
+            .when(!self.points_at_actions(&id), |row| {
+                row.labeled(folder.dir.clone())
+            })
             .aria_expanded(!collapsed)
             .on_click(cx.listener(move |rail, _, _, cx| {
                 rail.git
@@ -177,7 +185,9 @@ impl ChangeRows<'_> {
         };
         let row = self
             .row_shell(&id, depth, selected, cx)
-            .labeled(label)
+            .role(Role::Button)
+            .aria_label(label.clone())
+            .when(!self.points_at_actions(&id), |row| row.labeled(label))
             .on_click(cx.listener(move |rail, event: &ClickEvent, _, cx| {
                 let resource = resource.clone();
                 if event.is_keyboard() {
@@ -273,7 +283,18 @@ impl ChangeRows<'_> {
         let p = self.palette;
         let group = SharedString::from(id.to_owned());
         let buttons = self.actions(id, files, open, cx).into_iter();
+        let row_id = id.to_owned();
         let actions = h_flex()
+            .id("actions")
+            .on_hover(cx.listener(move |rail, is_pointed: &bool, _, cx| {
+                let pointed = &mut rail.git.pointed_actions;
+                if *is_pointed {
+                    *pointed = Some(row_id.clone());
+                } else if pointed.as_ref() == Some(&row_id) {
+                    *pointed = None;
+                }
+                cx.notify();
+            }))
             .absolute()
             .top_0()
             .h_full()

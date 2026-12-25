@@ -54,3 +54,56 @@ pub fn line_delta(old: &str, new: &str) -> (u64, u64) {
         (old.len() - head - tail) as u64,
     )
 }
+
+impl super::NormalizedPayload {
+    /// Summary-only file change: no pair is retained. `truncated` marks an
+    /// over-cap admission; legacy rows decode with `truncated == false` and
+    /// render as typed unavailable, never fabricated text.
+    pub fn file_summary_only(facts: FileChangeFacts, truncated: bool) -> Self {
+        Self::FileChangeDiff {
+            resource: facts.resource,
+            summary: facts.summary,
+            additions: facts.additions,
+            deletions: facts.deletions,
+            truncated,
+            snapshot_revision: 0,
+            old_bytes: 0,
+            new_bytes: 0,
+            content_digest: String::new(),
+            pair_available: false,
+            operation: facts.operation,
+            by_command: false,
+        }
+    }
+
+    /// Admitted pair metadata. The texts live as BLOBs in
+    /// `acp_file_change_snapshots`; only lengths and digest stay inline.
+    pub fn file_admitted(
+        facts: FileChangeFacts,
+        snapshot_revision: u64,
+        side_bytes: (u64, u64),
+        content_digest: String,
+    ) -> Self {
+        Self::FileChangeDiff {
+            resource: facts.resource,
+            summary: facts.summary,
+            additions: facts.additions,
+            deletions: facts.deletions,
+            truncated: false,
+            snapshot_revision,
+            old_bytes: side_bytes.0,
+            new_bytes: side_bytes.1,
+            content_digest,
+            pair_available: true,
+            operation: facts.operation,
+            by_command: false,
+        }
+    }
+
+    pub fn found_by_command(mut self, found: bool) -> Self {
+        if let Self::FileChangeDiff { by_command, .. } = &mut self {
+            *by_command = found;
+        }
+        self
+    }
+}

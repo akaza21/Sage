@@ -4,12 +4,8 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use sage_core::{
-    error::{AppError, AppResult},
-    win32_path::authority_path_key,
-};
+use sage_core::{error::AppResult, win32_path::authority_path_key};
 
-const MAX_REPOSITORY_PATH_BYTES: usize = 32 * 1024;
 const PROBE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(3);
 const PROBE_FLOOR: std::time::Duration = std::time::Duration::from_millis(250);
 pub(super) const TOTAL_PROBE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
@@ -17,14 +13,15 @@ pub(super) const TOTAL_PROBE_TIMEOUT: std::time::Duration = std::time::Duration:
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct FolderIdentity {
     folder: PathBuf,
-    repository: Option<OsString>,
+    working_tree: Option<OsString>,
 }
 
 impl FolderIdentity {
     pub(super) fn overlaps(&self, other: &Self) -> bool {
-        self.folder.starts_with(&other.folder)
-            || other.folder.starts_with(&self.folder)
-            || matches!((&self.repository, &other.repository), (Some(a), Some(b)) if a == b)
+        match (&self.working_tree, &other.working_tree) {
+            (Some(own), Some(other)) => own == other,
+            _ => self.folder.starts_with(&other.folder) || other.folder.starts_with(&self.folder),
+        }
     }
 }
 
@@ -56,17 +53,10 @@ async fn identify(root: &Path) -> AppResult<FolderIdentity> {
     for ancestor in canonical.ancestors() {
         let dot_git = ancestor.join(".git");
         match tokio::fs::symlink_metadata(&dot_git).await {
-            Ok(metadata) if metadata.is_dir() => {
-                let common = tokio::fs::canonicalize(&dot_git).await?;
-                return Ok(FolderIdentity {
-                    folder,
-                    repository: Some(authority_path_key(&common)),
-                });
-            }
             Ok(_) => {
                 return Ok(FolderIdentity {
                     folder,
-                    repository: Some(common_directory(ancestor).await?),
+                    working_tree: Some(authority_path_key(ancestor)),
                 });
             }
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
@@ -75,31 +65,8 @@ async fn identify(root: &Path) -> AppResult<FolderIdentity> {
     }
     Ok(FolderIdentity {
         folder,
-        repository: None,
+        working_tree: None,
     })
-}
-
-async fn common_directory(working_tree: &Path) -> AppResult<OsString> {
-    let output = sage_git::run_git(
-        working_tree,
-        &["rev-parse", "--path-format=absolute", "--git-common-dir"],
-        MAX_REPOSITORY_PATH_BYTES,
-    )
-    .await?;
-    if !output.succeeded() || output.stdout_truncated {
-        return Err(AppError::Git("Git could not resolve the repository".into()));
-    }
-    let path = std::str::from_utf8(&output.stdout)
-        .map_err(|_| AppError::Git("Git repository path is not valid UTF-8".into()))?
-        .trim_end_matches(['\r', '\n']);
-    if path.is_empty() || !Path::new(path).is_absolute() {
-        return Err(AppError::Git(
-            "Git returned an invalid repository path".into(),
-        ));
-    }
-    Ok(authority_path_key(
-        &tokio::fs::canonicalize(Path::new(path)).await?,
-    ))
 }
 
 pub(super) async fn classify(

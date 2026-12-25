@@ -169,8 +169,8 @@ pub use store::service_queries::session::{
 };
 pub use store::service_queries::{
     browser_mcp_session_state_row, browser_turn_is_live, current_browser_owner_row,
-    load_cut_off_turn_texts, probe_child_transcript, server_request_kind,
-    visible_text_item_payload,
+    load_cut_off_turn_texts, load_texts_missed_by_agent, probe_child_transcript,
+    server_request_kind, visible_text_item_payload,
 };
 pub use store::session_close::{
     FinalizeCloseCommand, close_session, finalize_close_after_zero_process,
@@ -224,14 +224,12 @@ pub use store::turn_undo::{
 };
 pub use store::workspace_queries::{
     ActiveWorkspaceCapture, PendingWorkspaceCaptureRow, TurnEditScopeInputs,
-    discard_terminal_workspace_staging_scopes, load_turn_workspace_context,
-    pending_workspace_captures, pending_workspace_captures_for_active_turn,
-    save_terminal_workspace_json, turn_edit_scope_inputs,
+    discard_terminal_workspace_staging_scopes, pending_workspace_captures,
+    pending_workspace_captures_for_active_turn, save_terminal_workspace_json,
 };
 pub use store::workspace_settle::{
-    MAX_ACTIVE_BASELINES, TurnWorkspaceChange, TurnWorkspaceChanges, TurnWorkspaceOperation,
-    forget_unprepared, invalidate_active, load_workspace_changes, publish_baseline_failure,
-    publish_baseline_serialized, remember_serialized, settle_terminal,
+    TurnWorkspaceChange, TurnWorkspaceChanges, TurnWorkspaceOperation, invalidate_active,
+    settle_terminal,
 };
 pub use store::{
     AcpStore, BeginCancelCommand, EntityMutation, MutationDisposition, PrepareTurnCommand,

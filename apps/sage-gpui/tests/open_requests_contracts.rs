@@ -1490,7 +1490,7 @@ fn unsent_text_on_now_keeps_its_project_and_agent(cx: &mut TestAppContext) {
     });
     install_every_agent(&mut now);
     now.settle(0);
-    assert!(now.shows("target-gone"));
+    assert!(now.shows("composer-notice"));
     let unsent = || UnsentPrompt {
         prompt: "an idea".into(),
         plan_mode: false,
@@ -1508,13 +1508,13 @@ fn unsent_text_on_now_keeps_its_project_and_agent(cx: &mut TestAppContext) {
         s.harnesses.retain(|agent| agent.id != "antigravity");
     });
     now.settle(0);
-    assert!(now.shows("target-gone"), "the agent is gone too");
+    assert!(now.shows("composer-notice"), "the agent is gone too");
     now.state.update(now.cx, |s, cx| {
         assert!(s.start_thread(unsent(), false, cx).is_err());
         s.select_harness_for_chat(NEW_THREAD_KEY, "codex".into(), cx);
     });
     now.settle(0);
-    assert!(!now.shows("target-gone"));
+    assert!(!now.shows("composer-notice"));
 }
 
 #[gpui::test]
@@ -3644,6 +3644,7 @@ fn a_first_message_that_could_not_be_sent_stays_in_threads_and_on_now(cx: &mut T
     }
     let chat = now.state.update(now.cx, |s, cx| {
         let chat = s.pending_send_turns.keys().next().cloned().unwrap();
+        assert_eq!(s.thread_status(&chat), Some(Status::Running));
         let failed = sage_gpui::runtime::BackendEvent::SendFailed {
             chat_id: chat.clone(),
             prompt: "Fix the login".into(),

@@ -37,6 +37,7 @@ pub(super) fn render_model_empty_state(
     selected_harness: Option<&HarnessDefinition>,
     models_loading: bool,
     slot_tag: &str,
+    can_pick_for_chat: Option<&str>,
     palette: &SagePalette,
     state: &Entity<WorkbenchState>,
     composer: &Entity<ComposerView>,
@@ -137,24 +138,31 @@ pub(super) fn render_model_empty_state(
     } else if empty_state == crate::settings::ModelMenuEmptyState::NeedsSignIn {
         let (sign_st, sign_c, sign_hid) = (state.clone(), composer.clone(), hid_cur.to_owned());
         box_el = box_el.child(
-            h_flex().px(px(8.0)).pb(px(4.0)).child(
-                div()
-                    .id(SharedString::from(format!("m-signin-{slot_tag}")))
-                    .px(px(9.0))
-                    .py(px(4.0))
-                    .rounded(px(6.0))
-                    .bg(palette.accent)
-                    .text_size(px(11.5))
-                    .text_color(palette.text_inverse)
-                    .cursor_pointer()
-                    .hover(move |s| s.bg(palette.accent_hover))
-                    .on_click(move |_, _, cx| {
-                        sign_c.update(cx, |c, cx| c.close_popover_silent(cx));
-                        sign_st.update(cx, |s, cx| {
-                            s.start_harness_sign_in_async(sign_hid.clone(), cx);
-                        });
-                    })
-                    .child("Sign in"),
+            empty_state_button(
+                format!("m-signin-{slot_tag}"),
+                "Sign in".to_owned(),
+                palette,
+            )
+            .on_click(move |_, _, cx| {
+                sign_c.update(cx, |c, cx| c.close_popover_silent(cx));
+                sign_st.update(cx, |s, cx| {
+                    s.start_harness_sign_in_async(sign_hid.clone(), cx);
+                });
+            }),
+        );
+    } else if empty_state == crate::settings::ModelMenuEmptyState::DefaultModel
+        && let Some(chat_key) = can_pick_for_chat
+    {
+        let (composer, chat_key) = (composer.clone(), chat_key.to_owned());
+        let label = format!("Use {harness_full}");
+        box_el = box_el.child(
+            empty_state_button(format!("m-use-{slot_tag}"), label, palette).on_click(
+                move |_, window, cx| {
+                    composer.update(cx, |c, cx| {
+                        c.commit_browsed_harness(&chat_key, cx);
+                        c.close_popover(window, cx);
+                    });
+                },
             ),
         );
     }
@@ -218,6 +226,24 @@ pub(super) fn opens_more(palette: &SagePalette) -> Icon {
     Icon::new(IconName::ChevronRight)
         .size(px(12.0))
         .text_color(palette.text_dim)
+}
+
+fn empty_state_button(id: String, label: String, palette: &SagePalette) -> Stateful<Div> {
+    let hover = palette.accent_hover;
+    div()
+        .id(SharedString::from(id))
+        .mx(px(8.0))
+        .mb(px(4.0))
+        .self_start()
+        .px(px(9.0))
+        .py(px(4.0))
+        .rounded(px(6.0))
+        .bg(palette.accent)
+        .text_size(px(11.5))
+        .text_color(palette.text_inverse)
+        .cursor_pointer()
+        .hover(move |s| s.bg(hover))
+        .child(label)
 }
 
 pub(super) fn render_effort_bar(

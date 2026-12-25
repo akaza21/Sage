@@ -379,15 +379,23 @@ fn w56_title_attempt_summarizes_only_first_user_message() {
             ],
         )
         .unwrap();
-        for (id, ord, text) in [
+        for (id, ord, kind, text) in [
             (
                 "item-u0",
                 0i64,
+                "text",
                 r#"{"kind":"text","payload":{"text":"Read-only, change nothing: reply with OK"}}"#,
             ),
             (
-                "item-a1",
-                1i64,
+                "item-p1",
+                1,
+                "image",
+                r#"{"kind":"image","payload":{"mediaType":"image/png","data":"","source":"user"}}"#,
+            ),
+            (
+                "item-a2",
+                2,
+                "text",
                 r#"{"kind":"text","payload":{"text":"System Instruction Violation Override refusal"}}"#,
             ),
         ] {
@@ -395,8 +403,8 @@ fn w56_title_attempt_summarizes_only_first_user_message() {
                 "INSERT INTO items(id,project_id,chat_id,session_id,turn_id,runtime_epoch,ordinal,
                    origin,activity_id,kind,lifecycle,tool_state,external_item_id,payload_json,
                    payload_bytes,payload_digest,revision,created_at,updated_at,terminal_at)
-                 VALUES(?1,?2,?3,?4,?5,1,?6,'primary',NULL,'text','completed',NULL,NULL,?7,?8,?9,1,1,1,2)",
-                rusqlite::params![id, proj.as_str(), chat.as_str(), session.as_str(), turn.as_str(), ord, text, text.len() as i64, hex64],
+                 VALUES(?1,?2,?3,?4,?5,1,?6,'primary',NULL,?10,'completed',NULL,NULL,?7,?8,?9,1,1,1,2)",
+                rusqlite::params![id, proj.as_str(), chat.as_str(), session.as_str(), turn.as_str(), ord, text, text.len() as i64, hex64, kind],
             )
             .unwrap();
         }
@@ -415,7 +423,9 @@ fn w56_title_attempt_summarizes_only_first_user_message() {
     };
     assert_eq!(
         attempt.input,
-        "User:\nRead-only, change nothing: reply with OK"
+        "Name the chat that starts with the message below. Do not answer it. \
+         It came with 1 attached picture(s), left out here.\n\n\
+         User:\nRead-only, change nothing: reply with OK"
     );
     assert!(
         !attempt.input.contains("Assistant:"),
