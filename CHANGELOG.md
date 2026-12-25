@@ -105,6 +105,11 @@ and Sage uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- A long question from an agent is shown whole in the chat, also when its answers have explanations.
+- Now lists the subagents an agent started by itself under the only running thread, as Threads and Agent do.
+- A chat no longer keeps empty agent headings after background subagents report back, also in chats from before.
+- When a project or the chats without a project are full, Sage says so once, in plain words and with a way out.
+- The original request on the card over the code and under the chat's header leaves out the summary Sage added in Continue in Surface, and a very long one ends with "…".
 - Default Thinking Effort in Settings > Chats shows the saved choice. Before, "Default" could show the level of the open chat, for example after a restart.
 - Clear Terminal keeps the prompt and what is typed there, and leaves a full-screen program alone. Before, the terminal stayed empty until `Enter`.
 - A waiting message that is edited and sent again keeps its place in the queue.

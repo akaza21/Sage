@@ -186,9 +186,7 @@ fn restore_tab(
     chat: &str,
 ) -> AppResult<()> {
     if layout.tabs.len() >= MAX_RESTORED_TABS {
-        return Err(AppError::ResourceLimit(format!(
-            "project layout has reached its {MAX_RESTORED_TABS}-tab limit"
-        )));
+        return Err(crate::chat::project_is_full());
     }
     let title = chat_title_on_project(
         transaction,
@@ -288,9 +286,7 @@ fn restore_foreign_chat(
         )
         .db()?;
     if tab_count >= MAX_RESTORED_TABS as i64 {
-        return Err(AppError::ResourceLimit(format!(
-            "project layout has reached its {MAX_RESTORED_TABS}-tab limit"
-        )));
+        return Err(crate::chat::project_is_full());
     }
     let title = chat_title_on_project(
         transaction,

@@ -8,6 +8,7 @@ pub(super) const MAX_CITATION_QUOTE_BYTES: usize = 1024;
 pub(super) const MAX_CITATION_COMMENT_BYTES: usize = 2048;
 pub(super) const MAX_CITATION_LABEL_BYTES: usize = 160;
 pub const LINE_COMMENT_LABEL: &str = "Comment · ";
+pub(super) const CONTEXT_START: &str = "[Context: ";
 const CITATION_CHIP_PREVIEW_CHARS: usize = 56;
 
 fn truncate_utf8_bytes(input: &str, max_bytes: usize) -> String {
@@ -123,7 +124,7 @@ pub fn compose_prompt(
         {
             Some(format!("{comment}\n(Comment on `{place}`)"))
         } else {
-            Some(format!("[Context: {}]\n{}", c.label, c.payload))
+            Some(format!("{CONTEXT_START}{}]\n{}", c.label, c.payload))
         }
     };
     let (carried, others): (Vec<_>, Vec<_>) = chips.iter().partition(|c| c.is_carried());

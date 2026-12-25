@@ -215,7 +215,9 @@ pub(super) fn only_thread(
                 .text_size(px(12.5))
                 .text_color(palette.text_secondary)
                 .children(thread.subagents.iter().map(|(id, title, status)| {
+                    let selector = format!("now-subagent-{id}");
                     h_flex()
+                        .debug_selector(move || selector)
                         .gap(px(7.0))
                         .items_center()
                         .child(status_mark(
