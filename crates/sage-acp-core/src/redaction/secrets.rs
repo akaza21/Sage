@@ -36,7 +36,9 @@ impl PasswordCliContext {
         }
         *self = match (*self, classify_password_cli(token)) {
             (Self::None, Self::None) if is_git(token) => Self::Git,
-            (Self::Git, Self::None) if ["push", "branch", "add", "stash"].contains(&token) => {
+            (Self::Git | Self::GitPlainUser, Self::None)
+                if ["push", "branch", "add", "stash"].contains(&token) =>
+            {
                 Self::GitPlainUser
             }
             (Self::GitPlainUser, Self::None) if !token.starts_with('-') => Self::Git,

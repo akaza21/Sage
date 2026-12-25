@@ -147,8 +147,7 @@ pub(super) fn offered_answers(
 ) -> Div {
     let hides_text = pane_ref.answering.summary.hides_text();
     let choices: Vec<_> = offered(&offer.choices, hides_text).collect();
-    let last = choices.len().saturating_sub(1);
-    let selected = pane_ref.answering.selected.min(last);
+    let selected = pane_ref.answering.selected(offer, choices.len());
     let picking = pane_ref.answering.picked.is_some();
     let slot_tag = pane_ref.slot.tag();
     let buttons = choices.into_iter().enumerate().map(|(index, choice)| {

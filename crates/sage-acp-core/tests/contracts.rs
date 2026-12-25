@@ -669,7 +669,7 @@ fn a_branch_name_after_git_push_is_shown_and_a_login_is_not() {
             .as_str()
             .to_owned()
     };
-    let push = "git add -u && git push -u origin main";
+    let push = "git stash push -u -m wip && git push -u origin main";
     assert_eq!(shown(push), push);
     for login in [
         "git push && http -u hunter2 x",

@@ -11,16 +11,18 @@ pub(super) fn target_absent(path: &Path) -> bool {
 }
 
 pub(super) fn asks_for_new_file(request: &Value, root: &Path) -> bool {
-    let only_path = |list: &str| {
-        let entries = request.pointer(list)?.as_array()?;
-        let [entry] = entries.as_slice() else {
-            return None;
-        };
-        entry.get("path")?.as_str()
+    let entries = |list: &str| {
+        let entries = request.pointer(list).and_then(Value::as_array);
+        entries.into_iter().flatten()
     };
-    only_path("/params/toolCall/content")
-        .or_else(|| only_path("/params/toolCall/locations"))
-        .is_some_and(|path| target_absent(&root.join(path)))
+    let mut files: Vec<_> = entries("/params/toolCall/content")
+        .filter(|entry| entry["type"] == "diff")
+        .collect();
+    if files.is_empty() {
+        files.extend(entries("/params/toolCall/locations"));
+    }
+    matches!(files.as_slice(), [file]
+        if file["path"].as_str().is_some_and(|path| target_absent(&root.join(path))))
 }
 
 pub(super) fn created_file_content(

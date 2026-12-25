@@ -56,7 +56,7 @@ impl RequestCard {
         let asked = if self.is_plan {
             first_line(&self.context)
         } else {
-            let text = self.context.trim();
+            let text = notes_beside(self.context.trim());
             let line = clip_utf8(text.lines().next().unwrap_or_default(), MAX_LINE_BYTES);
             let more = if line.len() < text.len() { " …" } else { "" };
             format!("{}{more}", line.trim_end())
@@ -225,6 +225,14 @@ pub(crate) fn single_question(input: &UserInputRequest) -> Option<&UserInputQues
         }
         _ => None,
     }
+}
+
+pub(crate) fn notes_beside(command: &str) -> String {
+    ["(cwd: ", "(network: ", "(runs without a sandbox)"]
+        .iter()
+        .fold(command.to_owned(), |text, note| {
+            text.replace(&format!("\n{note}"), &format!(" {note}"))
+        })
 }
 
 pub(crate) fn offered(

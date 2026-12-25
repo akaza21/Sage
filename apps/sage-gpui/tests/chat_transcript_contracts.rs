@@ -2422,7 +2422,9 @@ fn wave38_owner_and_approval_contracts(cx: &mut gpui::TestAppContext) {
     assert!(vcx.debug_bounds("perm-opt-deny-selected").is_some());
     assert!(vcx.debug_bounds("perm-opt-allow-idle").is_none());
     vcx.executor().advance_clock(Duration::from_millis(400));
-    let show_all = vcx.debug_bounds("perm-opt-show-all-idle").unwrap();
+    vcx.simulate_keystrokes("up");
+    vcx.update(|w, cx| w.draw(cx).clear(cx));
+    let show_all = vcx.debug_bounds("perm-opt-show-all-selected").unwrap();
     vcx.simulate_click(show_all.center(), gpui::Modifiers::none());
     for _ in 0..3 {
         vcx.update(|w, cx| w.draw(cx).clear(cx));

@@ -411,6 +411,12 @@ fn a_new_file_is_asked_about_as_new_and_an_empty_one_as_an_edit() {
         let call = json!({"toolCallId": name, "title": format!("Edited {name}"), "kind": "edit",
             "locations": [{"path": path}],
             "content": [{"type": "diff", "path": path, "oldText": "", "newText": "hello\n"}]});
+        let mut two_files = call.clone();
+        two_files["toolCallId"] = json!(format!("two-{name}"));
+        let diffs = two_files["content"].as_array_mut().unwrap();
+        diffs.push(json!({"type": "diff", "path": "/w/b.txt", "oldText": "a", "newText": "b"}));
+        let batch = ingest_tool_and_permission(&mut fix, req_id + 10, two_files);
+        assert!(!format!("{:?}", batch.events()).contains("Create "));
         let batch = ingest_tool_and_permission(&mut fix, req_id, call);
         let summary = batch.events().iter().find_map(|event| match event {
             AdapterEvent::PermissionRequest { payload, .. } => Some(serde_json::to_value(payload)),

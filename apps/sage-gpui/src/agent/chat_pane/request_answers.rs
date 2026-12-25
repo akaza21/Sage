@@ -18,10 +18,20 @@ use crate::state::PermissionTarget;
 
 #[derive(Default)]
 pub(super) struct Answering {
-    pub(super) selected: usize,
+    pub(super) selected: Option<(usize, bool)>,
     pub(super) picked: Option<Task<()>>,
     pub(super) summary: SummaryBox,
     pub(super) missing_answer_message: Option<u64>,
+}
+
+impl Answering {
+    pub(super) fn selected(&self, offer: &Offer, offered: usize) -> usize {
+        let hides_text = self.summary.hides_text();
+        self.selected
+            .filter(|(_, hid_text)| *hid_text == hides_text)
+            .map_or(offer.suggested, |(index, _)| index)
+            .min(offered.saturating_sub(1))
+    }
 }
 
 pub(super) struct Offer {
@@ -29,6 +39,7 @@ pub(super) struct Offer {
     pub(super) choices: Vec<RequestChoice>,
     pub(super) asks_question: bool,
     hidden: bool,
+    suggested: usize,
 }
 
 impl Offer {
@@ -66,6 +77,7 @@ impl Offer {
             choices,
             asks_question: asked.is_some(),
             hidden: hides_part(summary.as_str(), *category),
+            suggested: default_selection_for_item(item),
         })
     }
 
@@ -101,7 +113,7 @@ impl ChatPane {
 
     pub(super) fn show_all(&mut self, cx: &mut Context<Self>) {
         self.answering.summary.show_all();
-        self.answering.selected = self.drawn_request(cx).map_or(0, default_selection_for_item);
+        self.answering.picked = None;
         self.approval_shown_at = cx.background_executor().now();
         cx.notify();
     }
@@ -151,7 +163,7 @@ impl ChatPane {
     }
 
     fn select(&mut self, index: usize, offer: &Offer, window: &mut Window, cx: &mut Context<Self>) {
-        self.answering.selected = index;
+        self.answering.selected = Some((index, self.answering.summary.hides_text()));
         if let Some(field) = self.reply_field(offer.asks_question).cloned() {
             field.update(cx, |field, cx| {
                 if !field.value().is_empty() {
@@ -184,7 +196,7 @@ impl ChatPane {
         let hides_text = self.answering.summary.hides_text();
         let choices: Vec<_> = offered(&offer.choices, hides_text).collect();
         let last = choices.len().saturating_sub(1);
-        let selected = self.answering.selected.min(last);
+        let selected = self.answering.selected(&offer, choices.len());
         let number = key.parse::<usize>().ok().and_then(|n| n.checked_sub(1));
         match (key, number) {
             (_, Some(index)) if index < choices.len() => {
