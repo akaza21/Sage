@@ -221,9 +221,8 @@ impl BackendRuntime {
             .build()
             .map_err(|err| AppError::InvalidRequest(format!("tokio runtime init failed: {err}")))?;
 
-        let db_path = profile_dir.join("sage.db");
         let database = open_migrated_database(
-            &db_path,
+            &profile_dir.join("sage.db"),
             DatabaseOptions {
                 reader_busy_timeout: sage_workbench_store::READER_BUSY_TIMEOUT,
                 storage_limits: StorageLimits::production(),
@@ -405,11 +404,10 @@ impl BackendRuntime {
     }
 
     pub fn bootstrap(&self) -> AppResult<BootstrapSnapshot> {
-        let harnesses = &self.inner.harnesses;
         let mut snapshot = self
             .inner
             .database
-            .bootstrap_snapshot_with_catalog(harnesses)?;
+            .bootstrap_snapshot_with_catalog(&self.inner.harnesses)?;
         self.list_archived_threads(&mut snapshot)?;
         Ok(snapshot)
     }
