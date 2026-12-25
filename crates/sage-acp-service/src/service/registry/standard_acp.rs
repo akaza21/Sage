@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use crate::service::registry::{AuthProvider, ModelProvider};
+use crate::service::registry::AuthProvider;
 use sage_acp_core::RuntimeFactory;
 use sage_acp_protocol::{
     contract::{BoundedVec, RequiredText, SafeText},
@@ -16,7 +16,7 @@ use super::{
 };
 use sage_acp_core::CustomAcpAgent;
 
-pub(super) fn launch_factory(
+fn launch_factory(
     binding: AdmittedBinding,
     root: BindingProjectRoot,
     mcp: sage_acp_core::McpAdmission,
@@ -49,7 +49,7 @@ pub(super) fn launch_factory_with_full_access(
     )
 }
 
-pub(super) fn capabilities(
+fn capabilities(
     binding: &AdmittedBinding,
 ) -> Result<CapabilitySnapshotV1, RegistryAdmissionUnavailable> {
     let AdmittedBinding::StandardAcp { binding, .. } = binding else {
@@ -83,20 +83,27 @@ pub(super) fn capabilities(
 pub(super) fn custom_record(registration: Arc<CustomAcpRegistration>) -> BindingRecord {
     let profile = registration.profile();
     BindingRecord {
-        harness_id: profile.harness_id,
-        binding_id: profile.binding_id,
-        wire: None,
-        root_policy: RootPolicy::StandardAcp,
-        session_operations_enabled: true,
-        admission: Admission::CustomAcp(registration),
-        launch_factory,
-        supported_capabilities: capabilities,
-        turn_dispatch: crate::service::AcpService::send_session_turn,
-        cancel_dispatch: crate::service::AcpService::cancel_session_turn,
-        launch_effort: None,
-        model_provider: ModelProvider::NoAccountModels,
         auth_provider: AuthProvider::StandardAcp,
+        ..record(
+            profile.harness_id,
+            profile.binding_id,
+            Admission::CustomAcp(registration),
+        )
     }
+}
+
+pub(super) fn record(
+    harness_id: &'static str,
+    binding_id: &'static str,
+    admission: Admission,
+) -> BindingRecord {
+    BindingRecord::new(
+        (harness_id, binding_id),
+        RootPolicy::StandardAcp,
+        admission,
+        launch_factory,
+        capabilities,
+    )
 }
 
 pub(super) fn launch_effort_option(model: &ModelOption, effort: &str) -> Option<ConfigOption> {

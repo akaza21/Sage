@@ -155,37 +155,25 @@ pub(crate) fn restore_then_cut<S>(
             dry_run: false,
         });
         match restore {
-            Ok(NativeRpcReply::FileRewindPlan(files)) => restored_summary(planned, &files),
-            Ok(NativeRpcReply::Controlled(_)) => match plan(target, control) {
+            Ok(NativeRpcReply::FileRewindPlan(files)) => Ok(restored_summary(planned, &files)),
+            Ok(NativeRpcReply::Controlled(_)) => Ok(match plan(target, control) {
                 Ok(left) => rechecked_summary(planned, &left),
                 Err(_) => SafeText::new("controlSummary", RESTORED_UNCHECKED).ok(),
-            },
-            Ok(_) => {
-                return Err(FileRewindFailure::Staged {
-                    staged,
-                    restored: false,
-                    error: SessionControlError::RecoveryRequired(None),
-                });
-            }
-            Err(error) => {
-                return Err(FileRewindFailure::Staged {
-                    staged,
-                    restored: false,
-                    error,
-                });
-            }
+            }),
+            Ok(_) => Err((false, SessionControlError::RecoveryRequired(None))),
+            Err(error) => Err((false, error)),
         }
     } else {
-        SafeText::new("controlSummary", "No files needed restoring").ok()
+        Ok(SafeText::new("controlSummary", "No files needed restoring").ok())
     };
-    match control(cut) {
-        Ok(NativeRpcReply::Controlled(_)) => Ok((staged, summary, restored)),
-        Ok(_) => Err(FileRewindFailure::Staged {
-            staged,
-            restored,
-            error: SessionControlError::RecoveryRequired(None),
-        }),
-        Err(error) => Err(FileRewindFailure::Staged {
+    let done = summary.and_then(|summary| match control(cut) {
+        Ok(NativeRpcReply::Controlled(_)) => Ok(summary),
+        Ok(_) => Err((restored, SessionControlError::RecoveryRequired(None))),
+        Err(error) => Err((restored, error)),
+    });
+    match done {
+        Ok(summary) => Ok((staged, summary, restored)),
+        Err((restored, error)) => Err(FileRewindFailure::Staged {
             staged,
             restored,
             error,

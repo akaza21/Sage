@@ -1,15 +1,13 @@
 use std::sync::Arc;
 
 use sage_acp_core::MAX_CUSTOM_ACP_AGENTS;
-use sage_acp_protocol::codex_protocol::PINNED_PROTOCOL_IDENTITY;
 use sage_binding_acp::{
     ANTIGRAVITY_BINDING_ID, AntigravityAdmissionUnavailable, AntigravityBindingRegistration,
     CustomAcpRegistration, CustomAcpUnavailable, OPENCODE_BINDING_ID, OpenCodeAdmissionUnavailable,
     OpenCodeBindingRegistration,
 };
 use sage_binding_codex::{
-    CODEX_BINDING_ID, CODEX_SCHEMA_SHA256, CodexAdmissionUnavailable, CodexBindingRegistration,
-    startup_codex_binding_registration,
+    CodexAdmissionUnavailable, CodexBindingRegistration, startup_codex_binding_registration,
 };
 
 pub(crate) mod access;
@@ -128,56 +126,24 @@ impl BindingRegistry {
         antigravity: AntigravityBindingRegistration,
     ) -> Self {
         Self {
-            codex: BindingRecord {
-                harness_id: "codex",
-                binding_id: CODEX_BINDING_ID,
-                wire: Some(WireIdentity {
-                    protocol: PINNED_PROTOCOL_IDENTITY,
-                    schema_sha256: CODEX_SCHEMA_SHA256,
-                }),
-                root_policy: RootPolicy::Codex,
-                session_operations_enabled: true,
-                admission: Admission::Codex(codex),
-                launch_factory: codex::launch_factory,
-                supported_capabilities: codex::capabilities,
-                turn_dispatch: crate::service::AcpService::send_session_turn,
-                cancel_dispatch: crate::service::AcpService::cancel_session_turn,
-                launch_effort: Some(sage_binding_codex::launch_effort_option),
-                model_provider: ModelProvider::CodexAccount,
-                auth_provider: AuthProvider::Codex,
-            },
+            codex: codex::record(codex),
             claude_sdk: claude_sdk::record(Arc::new(
                 sage_binding_claude::sdk::ClaudeSdkBindingRegistration::startup(),
             )),
-            opencode: BindingRecord {
-                harness_id: "opencode",
-                binding_id: OPENCODE_BINDING_ID,
-                wire: None,
-                root_policy: RootPolicy::StandardAcp,
-                session_operations_enabled: true,
-                admission: Admission::OpenCode(Arc::new(opencode)),
-                launch_factory: standard_acp::launch_factory,
-                supported_capabilities: standard_acp::capabilities,
-                turn_dispatch: crate::service::AcpService::send_session_turn,
-                cancel_dispatch: crate::service::AcpService::cancel_session_turn,
-                launch_effort: None,
-                model_provider: ModelProvider::NoAccountModels,
-                auth_provider: AuthProvider::None,
-            },
+            opencode: standard_acp::record(
+                "opencode",
+                OPENCODE_BINDING_ID,
+                Admission::OpenCode(Arc::new(opencode)),
+            ),
             antigravity: BindingRecord {
-                harness_id: "antigravity",
-                binding_id: ANTIGRAVITY_BINDING_ID,
-                wire: None,
-                root_policy: RootPolicy::StandardAcp,
-                session_operations_enabled: true,
-                admission: Admission::Antigravity(Arc::new(antigravity)),
-                launch_factory: standard_acp::launch_factory,
-                supported_capabilities: standard_acp::capabilities,
-                turn_dispatch: crate::service::AcpService::send_session_turn,
-                cancel_dispatch: crate::service::AcpService::cancel_session_turn,
                 launch_effort: Some(standard_acp::launch_effort_option),
                 model_provider: ModelProvider::CuratedCliProbe,
                 auth_provider: AuthProvider::StandardAcp,
+                ..standard_acp::record(
+                    "antigravity",
+                    ANTIGRAVITY_BINDING_ID,
+                    Admission::Antigravity(Arc::new(antigravity)),
+                )
             },
             pi_native: pi_native::record(Arc::new(
                 sage_binding_pi::native_admission::PiBindingRegistration::startup(),
@@ -278,30 +244,23 @@ impl BindingRegistry {
         .then_some("claude-code")
     }
 
-    fn builtin_records(&self) -> [&BindingRecord; 5] {
-        [
+    fn records(&self) -> impl Iterator<Item = &BindingRecord> {
+        let records = [
             &self.codex,
             &self.claude_sdk,
             &self.opencode,
             &self.antigravity,
             &self.pi_native,
         ]
+        .into_iter()
+        .chain(&self.custom);
+        #[cfg(any(test, feature = "test-support"))]
+        let records = records.chain(&self.test_binding);
+        records
     }
 
     pub fn for_harness(&self, id: &str) -> Option<&BindingRecord> {
-        if let Some(r) = self
-            .builtin_records()
-            .into_iter()
-            .chain(self.custom.iter())
-            .find(|r| r.serves_harness(id))
-        {
-            return Some(r);
-        }
-        #[cfg(any(test, feature = "test-support"))]
-        if let Some(r) = self.test_binding.as_ref().filter(|r| r.harness_id() == id) {
-            return Some(r);
-        }
-        None
+        self.records().find(|record| record.serves_harness(id))
     }
 
     pub fn resolve(
@@ -314,23 +273,9 @@ impl BindingRegistry {
     }
 
     pub fn route(&self, binding_id: &str) -> Result<&BindingRecord, RegistryUnavailable> {
-        if let Some(r) = self
-            .builtin_records()
-            .into_iter()
-            .chain(self.custom.iter())
-            .find(|r| r.serves_binding(binding_id))
-        {
-            return Ok(r);
-        }
-        #[cfg(any(test, feature = "test-support"))]
-        if let Some(r) = self
-            .test_binding
-            .as_ref()
-            .filter(|r| r.binding_id() == binding_id)
-        {
-            return Ok(r);
-        }
-        Err(RegistryUnavailable::UnknownBinding)
+        self.records()
+            .find(|record| record.serves_binding(binding_id))
+            .ok_or(RegistryUnavailable::UnknownBinding)
     }
 }
 
@@ -374,20 +319,10 @@ impl BindingRegistry {
         registry.test_binding = Some(BindingRecord {
             harness_id: "registry-test",
             binding_id: test_support::TEST_BINDING_ID,
-            wire: Some(WireIdentity {
-                protocol: PINNED_PROTOCOL_IDENTITY,
-                schema_sha256: CODEX_SCHEMA_SHA256,
-            }),
-            root_policy: RootPolicy::Codex,
-            session_operations_enabled: true,
-            admission: Admission::Codex(test_binding),
             launch_factory: test_support::launch_factory,
-            supported_capabilities: codex::capabilities,
             turn_dispatch: test_support::turn_dispatch,
             cancel_dispatch: test_support::cancel_dispatch,
-            launch_effort: Some(sage_binding_codex::launch_effort_option),
-            model_provider: ModelProvider::CodexAccount,
-            auth_provider: AuthProvider::Codex,
+            ..codex::record(test_binding)
         });
         registry
     }

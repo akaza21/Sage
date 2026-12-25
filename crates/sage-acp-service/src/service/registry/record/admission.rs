@@ -5,7 +5,9 @@ use sage_domain::harness::{
     HarnessCharacterisation, ModelOption, OfferedAuthKind, OfferedAuthMethod,
 };
 
-use sage_binding_acp::{CUSTOM_ACP_POLICY_ID, StandardAcpBindingSource};
+use sage_binding_acp::{
+    AdmittedStandardAcpBinding, CUSTOM_ACP_POLICY_ID, StandardAcpBindingSource,
+};
 
 use super::{
     Admission, AdmittedBinding, AdmittedBindingRecord, BindingRecord, BoundBuild,
@@ -115,24 +117,15 @@ impl BindingRecord {
                 .map_err(|_| RegistryAdmissionUnavailable::Drift)?,
             Admission::OpenCode(admission) => admission
                 .refresh()
-                .map(|binding| AdmittedBinding::StandardAcp {
-                    source: Arc::clone(admission) as Arc<dyn StandardAcpBindingSource>,
-                    binding,
-                })
+                .map(|binding| standard_acp(admission, binding))
                 .map_err(RegistryAdmissionUnavailable::OpenCode)?,
             Admission::Antigravity(admission) => admission
                 .refresh()
-                .map(|binding| AdmittedBinding::StandardAcp {
-                    source: Arc::clone(admission) as Arc<dyn StandardAcpBindingSource>,
-                    binding,
-                })
+                .map(|binding| standard_acp(admission, binding))
                 .map_err(RegistryAdmissionUnavailable::Antigravity)?,
             Admission::CustomAcp(admission) => admission
                 .refresh()
-                .map(|binding| AdmittedBinding::StandardAcp {
-                    source: Arc::clone(admission) as Arc<dyn StandardAcpBindingSource>,
-                    binding,
-                })
+                .map(|binding| standard_acp(admission, binding))
                 .map_err(RegistryAdmissionUnavailable::CustomAcp)?,
             Admission::PiNative(admission) => admission
                 .refresh()
@@ -214,5 +207,15 @@ impl BindingRecord {
                 forbidden_modes: Vec::new(),
             }),
         }
+    }
+}
+
+fn standard_acp<S: StandardAcpBindingSource + 'static>(
+    source: &Arc<S>,
+    binding: Arc<AdmittedStandardAcpBinding>,
+) -> AdmittedBinding {
+    AdmittedBinding::StandardAcp {
+        source: Arc::clone(source) as Arc<dyn StandardAcpBindingSource>,
+        binding,
     }
 }

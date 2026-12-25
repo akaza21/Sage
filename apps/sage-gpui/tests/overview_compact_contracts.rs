@@ -213,7 +213,7 @@ fn the_line_above_overview_drags_folds_and_survives_a_restart(cx: &mut TestAppCo
 
 #[gpui::test]
 fn overview_shows_the_usage_of_the_providers_in_use(cx: &mut TestAppContext) {
-    use sage_acp_service::{HarnessQuotaDto, ProviderUsageSummaryDto, QuotaWindowDto};
+    use sage_db::provider_usage::{HarnessQuotaSummary, ProviderUsageSummary, QuotaWindowSummary};
     use sage_domain::harness::HarnessBrand;
 
     let bench = open_workbench(cx, 1280.0);
@@ -229,14 +229,14 @@ fn overview_shows_the_usage_of_the_providers_in_use(cx: &mut TestAppContext) {
             branded("codex", HarnessBrand::Codex),
         ];
         s.selected_harness_id = Some("claude".into());
-        s.provider_usage = Some(ProviderUsageSummaryDto {
-            quotas: vec![HarnessQuotaDto {
+        s.provider_usage = Some(ProviderUsageSummary {
+            quotas: vec![HarnessQuotaSummary {
                 harness_id: "claude".into(),
                 plan: None,
                 limit_reached: false,
                 remaining_credits: None,
                 updated_at_ms: 0,
-                windows: vec![QuotaWindowDto {
+                windows: vec![QuotaWindowSummary {
                     label: None,
                     window_minutes: 300,
                     used_percent: 38.0,

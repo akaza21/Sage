@@ -96,10 +96,8 @@ impl<P: AgentsOrchestrationPort> AgentsMcpServer<P> {
 }
 
 fn encode_tool<T: Serialize>(result: Result<T, DelegationError>) -> Result<Value, DelegationError> {
-    result.and_then(|v| {
-        serde_json::to_value(v)
-            .map_err(|e| DelegationError::new(DelegationErrorCode::Internal, e.to_string()))
-    })
+    result
+        .and_then(|v| serde_json::to_value(v).map_err(|e| DelegationError::internal(e.to_string())))
 }
 
 fn decode_tool<A: for<'de> Deserialize<'de>, T: Serialize>(

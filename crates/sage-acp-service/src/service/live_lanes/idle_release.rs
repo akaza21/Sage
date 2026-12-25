@@ -10,7 +10,7 @@ use std::{
 
 use sage_acp_protocol::{contract::SageChatId, scheduler::RuntimeOwner};
 
-use super::{AcpService, ActivationClaim, explicit_close_deadline};
+use super::{AcpService, explicit_close_deadline};
 use crate::service::background_terminals::TerminalsError;
 
 const HIDDEN_IDLE: Duration = Duration::from_secs(2 * 60);
@@ -171,14 +171,9 @@ impl AcpService {
             return false;
         }
         let lane = &self.lanes[index];
-        if lane
-            .activating
-            .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
-            .is_err()
-        {
+        let Some(_claim) = lane.claim() else {
             return false;
-        }
-        let _claim = ActivationClaim { lane };
+        };
         let unchanged = lane
             .scheduler
             .active()

@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use sage_acp_core::{NativeRead, NativeRpcIntent, NativeRpcReply, NativeRpcRequest};
+use sage_acp_core::{NativeRead, NativeRpcReply, NativeRpcRequest};
 use sage_acp_protocol::{
     codex_protocol::{ChildTurn, MAX_ITEMS, MAX_TURNS},
     scheduler::RuntimeOwner,
@@ -36,16 +36,7 @@ impl AcpService {
         host: &Arc<RuntimeHost>,
         read: NativeRead,
     ) -> Result<NativeRpcReply, NativeReadError> {
-        let result = host.native_rpc(NativeRpcIntent {
-            owner: owner.clone(),
-            request: NativeRpcRequest::Read(read),
-        });
-        if let Err(error) = &result
-            && super::session_control::needs_recovery(error, true)
-        {
-            self.retain_config_effect_recovery(owner.clone(), Arc::clone(host));
-        }
-        page_reply(result)
+        page_reply(self.native_rpc(owner, host, NativeRpcRequest::Read(read), true))
     }
 
     pub(super) fn read_turn_pages(

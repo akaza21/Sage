@@ -14,10 +14,7 @@ use serde_json::Value;
 #[path = "mcp_bridge.rs"]
 mod mcp_bridge;
 pub use mcp_bridge::run_agents_mcp_bridge_if_requested;
-use mcp_bridge::{
-    is_cancel_notification, is_matching_cancel_notification, parse_request_id,
-    parse_wait_subthread_request_id,
-};
+use mcp_bridge::{Incoming, classify, parse_request_id};
 
 use super::mcp::{AgentsMcpServer, AgentsOrchestrationPort};
 use super::supervisor_wait::WaitCancelToken;
@@ -255,34 +252,33 @@ fn handle_tcp_connection<P: AgentsOrchestrationPort>(
         }
         reap_and_advance_wait(&mut active_wait, &mut pending_waits, &server, &writer, &tx);
 
-        if is_cancel_notification(&frame) {
-            if let Some(wait) = &active_wait
-                && is_matching_cancel_notification(&frame, &wait.request_id)
-            {
-                wait.token.cancel();
+        match classify(&frame) {
+            Incoming::Cancel(cancelled) => {
+                let cancels = |id: &Value| cancelled.is_null() || cancelled == *id;
+                if let Some(wait) = &active_wait
+                    && cancels(&wait.request_id)
+                {
+                    wait.token.cancel();
+                }
+                pending_waits.retain(|(id, _)| !cancels(id));
+                continue;
             }
-            pending_waits.retain(|(id, _)| !is_matching_cancel_notification(&frame, id));
-            continue;
-        }
-
-        if let Some(req_id) = parse_wait_subthread_request_id(&frame) {
-            if active_wait.is_some() {
-                if pending_waits.len() >= MAX_QUEUED_WAITS {
-                    let err = rpc_error(
-                        &req_id,
-                        -32000,
-                        "Too many concurrent sage_wait_subthread calls queued on this connection",
-                    );
-                    if !write_reply(&writer, &err) {
-                        break;
-                    }
-                } else {
-                    pending_waits.push_back((req_id, frame));
+            Incoming::Wait(req_id) if pending_waits.len() >= MAX_QUEUED_WAITS => {
+                let err = rpc_error(
+                    &req_id,
+                    -32000,
+                    "Too many concurrent sage_wait_subthread calls queued on this connection",
+                );
+                if !write_reply(&writer, &err) {
+                    break;
                 }
                 continue;
             }
-            active_wait = spawn_wait_worker(&server, &writer, &tx, req_id, frame);
-            continue;
+            Incoming::Wait(req_id) => {
+                pending_waits.push_back((req_id, frame));
+                continue;
+            }
+            Incoming::Other => {}
         }
 
         // Answer non-wait frames immediately while any wait is in flight (S2).

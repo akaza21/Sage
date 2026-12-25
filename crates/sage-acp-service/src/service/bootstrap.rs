@@ -113,10 +113,6 @@ impl AcpService {
             codex_runtime_release_fail_once: std::sync::atomic::AtomicBool::new(false),
             #[cfg(test)]
             codex_runtime_release_fail_always: std::sync::atomic::AtomicBool::new(false),
-            #[cfg(all(test, windows))]
-            last_shutdown_stage: std::sync::Mutex::new("none"),
-            #[cfg(all(test, windows))]
-            last_cancel_stage: std::sync::Mutex::new("none"),
             #[cfg(test)]
             runtime_port_finish_park_failure: std::sync::Mutex::new(false),
         };
