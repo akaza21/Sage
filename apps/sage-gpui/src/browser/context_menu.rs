@@ -8,7 +8,7 @@ pub(in crate::browser) use nav_history::{dismiss_menu_popover, nav_icon_btn};
 use gpui::{AnyElement, App, ClipboardItem, Context, SharedString, Window, point, px};
 use sage_browser::render_page_prompt;
 
-use crate::state::{DRAFT_CHAT_KEY, PAGE_LABEL};
+use crate::state::{DRAFT_CHAT_KEY, citation_format::PAGE_LABEL};
 use crate::theme::SagePalette;
 
 use super::BrowserPane;

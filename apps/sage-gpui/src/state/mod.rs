@@ -74,9 +74,7 @@ pub use changes::{
     git_status_is_staged, git_status_is_unstaged,
 };
 pub(crate) use changes::{chat_edited_files_for_filter, is_edit_made};
-pub use citation_format::{
-    LINE_COMMENT_LABEL, PAGE_LABEL, compose_prompt, format_citation_payload,
-};
+pub use citation_format::{LINE_COMMENT_LABEL, compose_prompt, format_citation_payload};
 pub use clipboard::{ClipboardPastePayload, classify_clipboard_paste};
 pub use composer::{
     DRAFT_CHAT_KEY, HarnessAccessSwitchOutcome, MAX_ATTACHMENTS, NEW_THREAD_KEY,
