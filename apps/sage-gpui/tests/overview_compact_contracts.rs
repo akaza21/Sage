@@ -9,9 +9,12 @@ use gpui::{
     Styled as _, TestAppContext, VisualTestContext, Window, div, point, px, size,
 };
 use project_with_chat::ProjectWithChat;
-use sage_acp_protocol::contract::{BoundedVec, SafeText};
+use sage_acp_protocol::contract::{BoundedVec, RequiredText, SafeText};
+use sage_acp_protocol::intent::session_event::{
+    SessionActivityState as Activity, SessionActivityView, SessionSurfaceView,
+};
 use sage_acp_protocol::lifecycle::TurnState;
-use sage_acp_store::{ItemContent, PlanEntry, PlanEntryState};
+use sage_acp_store::{ItemContent, PlanEntry, PlanEntryState, TextRole};
 use sage_core::artifacts::{ArtifactKind, CreateArtifactInput};
 use sage_domain::chat::WorkbenchWindowMode;
 use sage_domain::harness::{HarnessDefinition, HarnessTransport, ModelOption};
@@ -441,24 +444,65 @@ fn an_unfinished_plan_offers_to_go_on_only_after_its_turn(cx: &mut TestAppContex
         entries: BoundedVec::new("entries", entries.into()).unwrap(),
         markdown: None,
     };
-    for (state, is_offered) in [(TurnState::Running, false), (TurnState::Completed, true)] {
-        let page = bench
+    let says = |role| ItemContent::Text {
+        role,
+        text: SafeText::new("text", "Go on").unwrap(),
+        phase: None,
+    };
+    let own_turn = Some(says(TextRole::Assistant));
+    let next_prompt = Some(says(TextRole::User));
+    let ended = "The command ended after it printed a long summary of everything it did";
+    for (state, newer, activity, is_offered) in [
+        (TurnState::Running, None, None, false),
+        (TurnState::Completed, None, None, true),
+        (TurnState::Completed, own_turn, None, true),
+        (TurnState::Completed, next_prompt, None, false),
+        (
+            TurnState::Completed,
+            None,
+            Some(("subagent", Activity::Running)),
+            false,
+        ),
+        (
+            TurnState::Completed,
+            None,
+            Some(("backgroundTask", Activity::Completed)),
+            true,
+        ),
+    ] {
+        let mut page = bench
             .rt
             .load_chat_page(&bench.project_id, &bench.chat)
             .unwrap();
-        let turn = turn(&page, 1, state, vec![(None, plan.clone())]);
+        let newer = newer.map(|said| turn(&page, 2, TurnState::Completed, vec![(None, said)]));
+        let planned = turn(&page, 1, state, vec![(None, plan.clone())]);
+        let turns = newer.into_iter().chain([planned]).collect();
+        page.session_surface = activity.map(|(kind, state)| SessionSurfaceView {
+            activities: vec![SessionActivityView {
+                key: "activity".into(),
+                kind: RequiredText::new("kind", kind).unwrap(),
+                label: RequiredText::new("label", ended).unwrap(),
+                state,
+                progress: RequiredText::new("progress", ended).ok(),
+                command_line: None,
+                stoppable: false,
+            }],
+            ..SessionSurfaceView::default()
+        });
         bench.state.update(bench.vcx, |s, cx| {
-            s.chat_pages
-                .insert(bench.chat.clone(), loaded(page, vec![turn]));
+            s.chat_pages.insert(bench.chat.clone(), loaded(page, turns));
             cx.notify();
         });
         settle(bench.vcx);
         assert_eq!(
             is_shown(bench.vcx, "ov-plan-proceed"),
             is_offered,
-            "{state:?}"
+            "{state:?} {activity:?}"
         );
     }
+    let status = bench.vcx.debug_bounds("ov-bg-status-0").unwrap();
+    let panel = bench.vcx.debug_bounds("overview-panel").unwrap();
+    assert!(status.right() <= panel.right(), "{status:?} {panel:?}");
 }
 
 fn model(id: &str, is_default: bool) -> ModelOption {

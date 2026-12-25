@@ -160,9 +160,11 @@ impl UsageCell {
     }
 
     /// Merges a single rate-limit window into any existing snapshot while preserving
-    /// sibling windows and plan metadata, then notifies any attached observer.
+    /// sibling windows and plan metadata, then tells any attached observer about that window only,
+    /// as the siblings may be older than what another session of the account has stored.
     pub fn upsert_window(&self, limit_reached: bool, window: UsageWindow) {
-        let updated_snapshot = {
+        let windows = vec![window.clone()];
+        let limit_reached = {
             let mut guard = self.lock();
             match &mut *guard {
                 UsageState::Usage { snapshot } => {
@@ -185,25 +187,26 @@ impl UsageCell {
                     } else if snapshot.windows.len() < MAX_USAGE_WINDOWS {
                         snapshot.windows.push(window);
                     }
-                    snapshot.clone()
+                    snapshot.limit_reached
                 }
                 state => {
-                    let snapshot = UsageSnapshot {
-                        plan: None,
-                        limit_reached,
-                        windows: vec![window],
-                        session: None,
-                        remaining_credits: None,
-                    };
                     *state = UsageState::Usage {
-                        snapshot: snapshot.clone(),
+                        snapshot: UsageSnapshot {
+                            limit_reached,
+                            windows: windows.clone(),
+                            ..UsageSnapshot::default()
+                        },
                     };
-                    snapshot
+                    limit_reached
                 }
             }
         };
         if let Some(observer) = self.observer_handle() {
-            observer(&updated_snapshot);
+            observer(&UsageSnapshot {
+                limit_reached,
+                windows,
+                ..UsageSnapshot::default()
+            });
         }
     }
 
