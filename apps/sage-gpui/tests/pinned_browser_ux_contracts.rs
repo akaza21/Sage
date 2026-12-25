@@ -120,7 +120,7 @@ fn a1_a2_a3_b1_f2_f8_pinned_ux_restart_and_sso_contracts(cx: &mut TestAppContext
     });
     let tid = st_ops
         .update(&mut vcx, |s, cx| {
-            s.open_or_focus_pinned_app(app2.id.clone(), app2.url.clone(), app2.scope, cx)
+            s.open_or_focus_pinned_app(app2.id.clone(), app2.url.clone(), cx)
         })
         .unwrap();
     st_ops.update(&mut vcx, |s, cx| {
@@ -162,21 +162,8 @@ fn a1_a2_a3_b1_f2_f8_pinned_ux_restart_and_sso_contracts(cx: &mut TestAppContext
             Some(app2.id.as_str())
         );
         assert_eq!(
-            s.open_or_focus_pinned_app(app2.id.clone(), app2.url.clone(), app2.scope, cx),
+            s.open_or_focus_pinned_app(app2.id.clone(), app2.url.clone(), cx),
             Some(tid)
-        );
-        // Global cross-project reuse re-homes tab to Project B without spawning a duplicate.
-        s.active_project = Some(proj("proj-b", "Project B"));
-        assert_eq!(
-            s.open_or_focus_pinned_app(app2.id.clone(), app2.url.clone(), app2.scope, cx),
-            Some(tid)
-        );
-        assert_eq!(
-            (
-                s.browser_tabs.len(),
-                s.browser_tab_meta(tid).unwrap().project_id.as_deref()
-            ),
-            (1, Some("proj-b"))
         );
         s.flush_browser_tab_persistence();
     });
@@ -184,7 +171,7 @@ fn a1_a2_a3_b1_f2_f8_pinned_ux_restart_and_sso_contracts(cx: &mut TestAppContext
     let st_reopen = cx.new(|_| {
         let mut s = WorkbenchState::new(rt.clone());
         s.window_mode = WorkbenchWindowMode::Agent;
-        s.active_project = Some(proj("proj-b", "Project B"));
+        s.active_project = Some(proj("proj-a", "Project A"));
         s
     });
     st_reopen.update(&mut vcx, |s, cx| {
@@ -202,7 +189,7 @@ fn a1_a2_a3_b1_f2_f8_pinned_ux_restart_and_sso_contracts(cx: &mut TestAppContext
             Some(app2.id.as_str())
         );
         assert_eq!(
-            s.open_or_focus_pinned_app(app2.id.clone(), app2.url.clone(), app2.scope, cx),
+            s.open_or_focus_pinned_app(app2.id.clone(), app2.url.clone(), cx),
             Some(tid)
         );
         assert_eq!(s.browser_tabs.len(), 1);
@@ -239,6 +226,102 @@ fn a1_a2_a3_b1_f2_f8_pinned_ux_restart_and_sso_contracts(cx: &mut TestAppContext
     );
     vcx.update(|w, _| w.remove_window());
     vcx.run_until_parked();
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[gpui::test]
+fn a_site_tab_shows_only_in_the_chat_it_was_opened_in(cx: &mut TestAppContext) {
+    let root = std::env::temp_dir().join(format!("sage-tab-owner-{}", uuid::Uuid::new_v4()));
+    let (repo, other_repo) = (root.join("repo"), root.join("other"));
+    fs::create_dir_all(&repo).unwrap();
+    fs::create_dir_all(&other_repo).unwrap();
+    let rt = BackendRuntime::open_in(root.join("profile")).unwrap();
+    let other = rt.create_project(&other_repo).unwrap().project.unwrap().id;
+    let project = rt.create_project(&repo).unwrap().project.unwrap().id;
+    let [a, b, c] = [(); 3].map(|()| rt.create_chat(&project).unwrap());
+    rt.persist_active_chat_id(&project, &a);
+    let url = "https://en.wikipedia.org/wiki/Edo";
+    let app = rt.add_pinned_app("Edo", url, None).unwrap().1.remove(0);
+    let from_older_version = sage_workbench_store::PersistedBrowserTab {
+        id: 1,
+        project_id: Some(project.clone()),
+        chat_id: None,
+        url: Some(url.into()),
+        title: None,
+        position: 0,
+        is_active: false,
+        pinned_app_id: Some(app.id.clone()),
+    };
+    rt.settings()
+        .upsert_browser_tab(&from_older_version)
+        .unwrap();
+    let site = RightPaneLens::Browser(1);
+
+    let st = cx.new(|_| WorkbenchState::new(rt.clone()));
+    let in_b = st.update(cx, |s, cx| {
+        assert_eq!(s.active_chat_id.as_ref(), Some(&a));
+        assert_eq!(
+            s.right_pane_tabs,
+            [site],
+            "an older tab goes to the open chat"
+        );
+        s.open_right_pane_lens(site, cx);
+
+        s.select_chat(b.clone(), cx);
+        assert!(s.right_pane_tabs.is_empty());
+        assert_eq!(s.right_pane_lens, RightPaneLens::NewTab);
+        let in_b = s
+            .open_or_focus_pinned_app(app.id.clone(), app.url.clone(), cx)
+            .unwrap();
+        assert_ne!(
+            in_b, 1,
+            "opening the app here leaves the other chat's tab there"
+        );
+        let popup = s.open_browser_tab_after(Some(1), Some("https://a.test/".into()), cx);
+        assert_eq!(s.right_pane_tabs, [RightPaneLens::Browser(in_b)]);
+        s.close_right_pane_tab(RightPaneLens::Browser(popup.unwrap()), cx);
+        assert_eq!(s.right_pane_lens, RightPaneLens::Browser(in_b));
+
+        s.select_chat(a.clone(), cx);
+        assert_eq!(
+            (&s.right_pane_tabs[..], s.right_pane_lens),
+            (&[site][..], site)
+        );
+
+        s.open_chat_to_side(c.clone(), cx);
+        s.focus_visible_chat(c.clone(), cx);
+        s.open_right_pane_lens(RightPaneLens::Files, cx);
+        s.close_split_slot(&c, cx);
+        assert_eq!(
+            s.right_pane_tabs,
+            [site],
+            "closing a side shows the other chat's tabs"
+        );
+        s.select_chat(b.clone(), cx);
+        s.flush_browser_tab_persistence();
+        in_b
+    });
+
+    let st = cx.new(|_| WorkbenchState::new(rt.clone()));
+    st.update(cx, |s, cx| {
+        assert_eq!(s.active_chat_id.as_ref(), Some(&b));
+        assert_eq!(s.right_pane_lens, RightPaneLens::Browser(in_b));
+        s.select_chat(a.clone(), cx);
+        assert_eq!(
+            (&s.right_pane_tabs[..], s.right_pane_lens),
+            (&[site][..], site)
+        );
+        s.move_thread(&project, &other, "other", &a, cx);
+    });
+    cx.run_until_parked();
+    st.update(cx, |s, cx| {
+        assert!(s.select_chat_in_project(&other, a.clone(), cx));
+        assert_eq!(s.right_pane_tabs, [site], "a moved chat keeps its tabs");
+        s.purge_chat_ephemeral_state(&a, cx);
+        s.flush_browser_tab_persistence();
+    });
+    let saved = rt.settings().load_browser_tabs().unwrap();
+    assert_eq!(saved.iter().map(|t| t.id).collect::<Vec<_>>(), [in_b]);
     let _ = fs::remove_dir_all(&root);
 }
 

@@ -47,7 +47,7 @@ impl ChromiumSession {
         } else {
             thread::sleep(Duration::from_millis(80));
         }
-        let snap = self.capture_frame()?;
+        let snap = self.capture_frame_with_timeout(super::cdp_pipe::INPUT_TIMEOUT)?;
         self.settle_capture_at = Some(Instant::now());
         if streaming {
             let _ = self.start_screencast();
@@ -57,7 +57,7 @@ impl ChromiumSession {
 
     pub(super) fn set_color_scheme(&mut self, dark_mode: bool) -> Result<FrameSnapshot, CdpError> {
         self.dark_mode = dark_mode;
-        self.send_cdp(
+        self.send_cdp_async(
             "Emulation.setEmulatedMedia",
             emulated_color_scheme_params(dark_mode),
         )?;

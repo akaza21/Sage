@@ -65,8 +65,8 @@ impl WorkbenchState {
         {
             self.runtime.persist_active_chat_id(&pid, &chat_id);
         }
-        let prev = self.active_chat_id.replace(chat_id.clone());
-        self.sync_right_pane_tabs_for_chat(prev.as_deref(), Some(&chat_id));
+        self.active_chat_id = Some(chat_id);
+        self.sync_right_pane_tabs();
         self.reload_visible_chats(cx);
         self.refresh_visible_delegated_subthreads_async(cx);
         self.sync_active_selection_fields();
@@ -178,6 +178,7 @@ impl WorkbenchState {
             if let Some(survivor) = transition.survivor {
                 self.reset_per_chat_transients(&survivor);
                 self.active_chat_id = Some(survivor);
+                self.sync_right_pane_tabs();
             }
             self.reload_visible_chats(cx);
             self.refresh_visible_delegated_subthreads_async(cx);

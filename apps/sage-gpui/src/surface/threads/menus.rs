@@ -182,7 +182,8 @@ impl ThreadsPage {
             let label = grouping.label();
             let row = MenuRow::new(format!("threads-grouping-{label}"), label)
                 .checked(grouping == self.board.grouping);
-            menu_item(row, index, palette, cx, move |this, cx| {
+            menu_item(row, index, palette, cx, move |this: &mut Self, cx| {
+                this.close_menu(cx);
                 this.set_grouping(grouping, cx);
             })
         });

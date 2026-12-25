@@ -344,6 +344,7 @@ impl WorkbenchState {
                                 state.active_project = snap.project;
                                 state.show_active_folder_tabs();
                                 state.active_chat_id = Some(chat_id.clone());
+                                state.sync_right_pane_tabs();
                             }
                             state
                                 .async_refresh
