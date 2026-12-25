@@ -9,9 +9,9 @@ use sage_acp_protocol::{
 use super::super::{
     ActivateSessionCommand, AdapterInboundEvent, AdapterStoreOwner, CompleteActivationCommand,
     ItemIngressCommand, activate_session, adapter_batch::apply_adapter_inbound_batch,
-    complete_activation, facts, load_chat_page, start_session,
+    complete_activation, facts, start_session,
 };
-use super::{Fixture, batch, capabilities, chat, fixture, migrated_fixture, project, setup, start};
+use super::{Fixture, batch, capabilities, chat, migrated_fixture, project, setup, start};
 
 pub fn item(owner: &AdapterStoreOwner, external: &str) -> ItemIngressCommand {
     let payload = NormalizedPayload::Text {
@@ -166,80 +166,4 @@ pub fn activating() -> (
     };
     let negotiated = serde_json::from_str(&capabilities()).unwrap();
     (connection, owner, negotiated, complete)
-}
-
-pub fn snapshot_fixture() -> Fixture {
-    let fixture = fixture();
-    fixture
-        .connection
-        .pragma_update(None, "foreign_keys", true)
-        .unwrap();
-    fixture
-}
-
-pub fn pair_count(fixture: &Fixture) -> i64 {
-    fixture
-        .connection
-        .query_row(
-            "SELECT COUNT(*) FROM acp_file_change_snapshots",
-            [],
-            |row| row.get(0),
-        )
-        .unwrap()
-}
-
-pub fn projected_change(
-    connection: &rusqlite::Connection,
-) -> crate::projection::FileChangeProjection {
-    load_chat_page(connection, project(), chat(), None)
-        .unwrap()
-        .turns
-        .as_slice()
-        .iter()
-        .flat_map(|turn| turn.items.as_slice())
-        .find_map(|item| match &item.content {
-            crate::projection::ItemContent::FileChangeDiff { changes, .. } => {
-                Some(changes.as_slice()[0].clone())
-            }
-            _ => None,
-        })
-        .expect("the file change is projected")
-}
-
-pub fn assert_reconciled(fixture: &Fixture) {
-    let expected: (i64, i64) = fixture
-        .connection
-        .query_row(
-            "SELECT COALESCE((SELECT SUM(payload_bytes) FROM items),0)
-          + COALESCE((SELECT SUM(old_bytes+new_bytes) FROM acp_file_change_snapshots),0),
-          COALESCE((SELECT SUM(payload_bytes) FROM session_facts),0)",
-            [],
-            |row| Ok((row.get(0)?, row.get(1)?)),
-        )
-        .unwrap();
-    let session: (i64, i64) = fixture
-        .connection
-        .query_row(
-            "SELECT item_bytes,payload_bytes FROM acp_session_usage",
-            [],
-            |row| Ok((row.get(0)?, row.get(1)?)),
-        )
-        .unwrap();
-    let global: (i64, i64) = fixture
-        .connection
-        .query_row(
-            "SELECT item_bytes,shared_payload_bytes FROM acp_store_usage",
-            [],
-            |row| Ok((row.get(0)?, row.get(1)?)),
-        )
-        .unwrap();
-    let project: i64 = fixture
-        .connection
-        .query_row("SELECT payload_bytes FROM acp_project_usage", [], |row| {
-            row.get(0)
-        })
-        .unwrap();
-    assert_eq!(session, (expected.0, expected.0 + expected.1));
-    assert_eq!(global, session);
-    assert_eq!(project, session.1);
 }

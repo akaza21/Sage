@@ -21,10 +21,6 @@ pub fn ready_runtime(root: &Path, epoch: u64, label: &str, version: &str) -> Nat
     ready_runtime_with_mode(root, epoch, label, version, true, "build")
 }
 
-pub fn switching_runtime(root: &Path, epoch: u64, label: &str, version: &str) -> NativeRuntime {
-    ready_runtime_with_mode(root, epoch, label, version, true, "plan")
-}
-
 pub fn ready_runtime_with_mode(
     root: &Path,
     epoch: u64,
@@ -178,59 +174,4 @@ pub fn admitted_factory(
     ));
     let binding = registration.admitted().expect("admitted binding");
     StandardAcpRuntimeFactory::from_admitted_binding(registration, binding, project_root)
-}
-
-pub fn workspace_permission_case(
-    root: &Path,
-    label: &str,
-    kind: &str,
-    target: Option<&str>,
-    access_mode: sage_acp_protocol::access_mode::SessionAccessMode,
-) -> sage_acp_core::AdapterBatch {
-    let mut runtime = ready_runtime(root, 37, label, OPENCODE_OBSERVED_VERSION);
-    let prompt = runtime
-        .command(sage_acp_core::test_support::prompt_command(
-            "run a tool",
-            label,
-            access_mode,
-        ))
-        .expect("prompt command");
-    runtime
-        .resolve_egress(prompt.into_token(), EgressResolution::Written)
-        .expect("prompt written");
-    runtime
-        .ingest(
-            &frame(serde_json::json!({
-                "jsonrpc":"2.0","method":"session/update","params":{
-                    "sessionId":"synthetic-session","update":{
-                        "sessionUpdate":"tool_call","toolCallId":"workspace-tool",
-                        "title":"tool","kind":kind,"status":"pending","locations":[],"rawInput":{}
-                    }
-                }
-            })),
-            &Mapper,
-        )
-        .expect("tool call");
-    let locations = target.map_or(
-        serde_json::json!([]),
-        |path| serde_json::json!([{"path":path}]),
-    );
-    let raw_input = target.map_or(
-        serde_json::json!({"command":"pwd"}),
-        |path| serde_json::json!({"filepath":path}),
-    );
-    runtime
-        .ingest(
-            &frame(serde_json::json!({
-                "jsonrpc":"2.0","id":0,"method":"session/request_permission","params":{
-                    "sessionId":"synthetic-session",
-                    "toolCall":{"toolCallId":"workspace-tool","title":"tool","kind":kind,
-                        "status":"pending","locations":locations,"rawInput":raw_input},
-                    "options":[{"optionId":"once","kind":"allow_once","name":"Allow once"},
-                        {"optionId":"reject","kind":"reject_once","name":"Reject"}]
-                }
-            })),
-            &Mapper,
-        )
-        .expect("permission request")
 }

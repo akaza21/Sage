@@ -41,4 +41,3 @@ sage-test-support.workspace = true
 
 [features]
 test-support = ["sage-acp-core/test-support", "sage-project/test-support"]
-e2e = []

@@ -162,7 +162,7 @@ pub(super) type RetainedActivationConstruction<A, J, R> =
     Result<ActivationPump<A, J, R>, Box<(A, J, R, ActivationPumpError)>>;
 
 impl<A: HarnessAdapter, J: ActivationJournal, R: ResourceMapper> ActivationPump<A, J, R> {
-    #[cfg(any(test, all(windows, feature = "fixture")))]
+    #[cfg(test)]
     pub fn new(
         adapter: A,
         journal: J,

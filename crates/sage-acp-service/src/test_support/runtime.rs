@@ -9,91 +9,7 @@ use std::{
 
 mod engine;
 
-use super::{ChatCreateStore, ProjectCreateStore, WorkbenchStore};
-use crate::service::AcpService;
-use sage_acp_protocol::{
-    contract::{ClientIntentId, RuntimeEpoch, SageChatId, SageProjectId},
-    scheduler::RuntimeOwner,
-};
-use sage_acp_store::{ActivateSessionCommand, StartSessionCommand};
-
-pub async fn seat_ready_session(
-    service: &AcpService,
-    project_id: SageProjectId,
-    chat_id: SageChatId,
-    label: &str,
-) -> RuntimeOwner {
-    seat_ready_session_with(service, project_id, chat_id, label, test_capabilities()).await
-}
-
-pub async fn seat_ready_session_with(
-    service: &AcpService,
-    project_id: SageProjectId,
-    chat_id: SageChatId,
-    label: &str,
-    capabilities: sage_acp_protocol::intent::CapabilitySnapshotV1,
-) -> RuntimeOwner {
-    let revision = service
-        .load_chat_page(project_id.clone(), chat_id.clone(), None)
-        .unwrap()
-        .projection_revision;
-    let started = service
-        .lane_at(0)
-        .sessions
-        .start_session(
-            StartSessionCommand::for_test(
-                project_id.clone(),
-                chat_id.clone(),
-                &format!("{label}-recovery"),
-            )
-            .revision(revision)
-            .digest("31".repeat(32))
-            .now(sage_core::time::now_millis()),
-        )
-        .await
-        .unwrap();
-    let owner = RuntimeOwner {
-        project_id: project_id.clone(),
-        chat_id: chat_id.clone(),
-        session_id: started.session_id.clone(),
-        runtime_epoch: RuntimeEpoch::new(1).unwrap(),
-    };
-    let mut lease = service
-        .lane_at(0)
-        .sessions
-        .activate_session(ActivateSessionCommand {
-            project_id,
-            chat_id,
-            expected_projection_revision: started.projection_revision,
-            client_intent_id: ClientIntentId::new(),
-            session_id: started.session_id,
-            runtime_epoch: owner.runtime_epoch,
-            artifact_digest: "32".repeat(32),
-            now_millis: sage_core::time::now_millis(),
-        })
-        .await
-        .unwrap();
-    lease
-        .complete_activation(sage_acp_store::CompleteActivationCommand {
-            project_id: owner.project_id.clone(),
-            chat_id: owner.chat_id.clone(),
-            session_id: owner.session_id.clone(),
-            runtime_epoch: owner.runtime_epoch,
-            binding_digest: "31".repeat(32),
-            artifact_digest: "32".repeat(32),
-            external_session_id: sage_acp_protocol::intent::ExternalId::new(
-                "session",
-                format!("{label}-external"),
-            )
-            .unwrap(),
-            capabilities_json: serde_json::to_string(&capabilities).unwrap(),
-            now_millis: sage_core::time::now_millis(),
-        })
-        .await
-        .unwrap();
-    drop(lease);
-    owner
-}
+use sage_acp_protocol::{contract::ClientIntentId, scheduler::RuntimeOwner};
 
 #[derive(Clone, Copy)]
 pub enum OperationFailure {
@@ -216,25 +132,6 @@ impl TestRuntime {
             terminals: None,
         }
     }
-
-    pub fn delayed_first_steer(
-        pending: Arc<Mutex<Option<sage_acp_runtime::SteerCompletionSink>>>,
-        attempts: Arc<AtomicUsize>,
-    ) -> Self {
-        Self {
-            script: Some((
-                OperationFailure::Cancel,
-                Arc::new(Mutex::new(OperationTrace::default())),
-            )),
-            pending_steer: Some(pending),
-            steer_attempts: Some(attempts),
-            ..Self::default()
-        }
-    }
-}
-
-pub fn test_capabilities() -> sage_acp_protocol::intent::CapabilitySnapshotV1 {
-    sage_acp_core::test_support::default_capabilities()
 }
 
 pub struct RetryingShutdownRecovery {
@@ -253,63 +150,6 @@ impl sage_acp_runtime::RuntimeShutdownRecovery for RetryingShutdownRecovery {
             Ok(sage_acp_core::ZeroProcessToken::for_test(self.epoch))
         }
     }
-}
-
-pub async fn ready_runtime_fixture(label: &str) -> (AcpService, RuntimeOwner) {
-    ready_runtime_fixture_with(label, test_capabilities()).await
-}
-
-pub async fn ready_runtime_fixture_with(
-    label: &str,
-    capabilities: sage_acp_protocol::intent::CapabilitySnapshotV1,
-) -> (AcpService, RuntimeOwner) {
-    let database = crate::test_support::open_database(std::path::Path::new(":memory:")).unwrap();
-    let root = std::env::current_dir().unwrap().canonicalize().unwrap();
-    let project = database.create_project_with_chat(&root).unwrap();
-    let bootstrap = database.bootstrap_snapshot().unwrap();
-    let project_id = SageProjectId::parse(project.id).unwrap();
-    let parent = bootstrap.active_tab_id.unwrap();
-    let chat = if label.starts_with("side-") {
-        database
-            .create_chat_with_parent(
-                project_id.as_str(),
-                &sage_domain::chat::ProjectLayoutRequest {
-                    project_id: project_id.as_str().to_owned(),
-                    tabs: bootstrap.tabs,
-                    active_tab_id: Some(parent.clone()),
-                    selected_root_id: bootstrap.selected_root_id,
-                    selected_resource: bootstrap.selected_resource,
-                },
-                Some(&parent),
-            )
-            .unwrap()
-    } else {
-        parent
-    };
-    let chat_id = SageChatId::parse(chat).unwrap();
-    let service = AcpService::new(database).unwrap();
-    let owner = seat_ready_session_with(&service, project_id, chat_id, label, capabilities).await;
-    (service, owner)
-}
-
-pub fn assert_recovered_runtime_is_cold(service: &AcpService, owner: &RuntimeOwner) {
-    let page = service
-        .load_chat_page(owner.project_id.clone(), owner.chat_id.clone(), None)
-        .unwrap();
-    let session = page
-        .sessions
-        .as_slice()
-        .iter()
-        .find(|session| session.id == owner.session_id)
-        .unwrap();
-    assert_eq!(
-        session.state,
-        sage_acp_protocol::lifecycle::SessionState::Failed
-    );
-    assert_eq!(
-        session.residency,
-        sage_acp_protocol::lifecycle::Residency::Cold
-    );
 }
 
 pub fn prepare_turn(owner: &RuntimeOwner) -> sage_acp_store::PrepareTurnCommand {

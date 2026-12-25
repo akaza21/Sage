@@ -2,6 +2,7 @@ use std::{borrow::Cow, fmt::Write, path::Path};
 
 #[path = "command_summary/exact.rs"]
 mod exact;
+mod path_check;
 #[path = "command_summary/set_aside.rs"]
 mod set_aside;
 #[path = "command_summary/token_redaction.rs"]

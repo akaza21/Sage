@@ -154,7 +154,6 @@ impl BrowserPane {
             downloads_open: false,
             nav_history_menu: None,
             page_context_menu: None,
-            page_context_seq: 0,
             last_downloads_rev: 0,
             downloads_watch_task: None,
             find_open: false,

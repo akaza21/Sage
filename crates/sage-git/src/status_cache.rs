@@ -14,7 +14,7 @@ use crate::{
     history::RecentCommitList,
     in_progress::InProgress,
     remotes::RemoteList,
-    status::NumstatByPath,
+    status::StatusCounts,
 };
 
 const MAX_CACHED_REPOS: usize = 32;
@@ -40,7 +40,7 @@ pub(crate) struct CachedRefMetadata {
 #[derive(Clone)]
 struct CachedNumstat {
     key: (u64, u64, u64),
-    stats: NumstatByPath,
+    stats: StatusCounts,
     truncated: bool,
 }
 
@@ -151,7 +151,7 @@ pub(crate) fn put_ref_metadata(root: &Path, metadata: CachedRefMetadata) {
     entry.ref_metadata = Some(metadata);
 }
 
-pub(crate) fn get_numstat(root: &Path, key: (u64, u64, u64)) -> Option<(NumstatByPath, bool)> {
+pub(crate) fn get_numstat(root: &Path, key: (u64, u64, u64)) -> Option<(StatusCounts, bool)> {
     let guard = cache().lock().unwrap_or_else(|e| e.into_inner());
     guard
         .repos
@@ -164,7 +164,7 @@ pub(crate) fn get_numstat(root: &Path, key: (u64, u64, u64)) -> Option<(NumstatB
 pub(crate) fn put_numstat(
     root: &Path,
     key: (u64, u64, u64),
-    stats: &NumstatByPath,
+    stats: &StatusCounts,
     truncated: bool,
 ) {
     let mut guard = cache().lock().unwrap_or_else(|e| e.into_inner());

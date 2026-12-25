@@ -65,12 +65,6 @@ impl SessionTreeLease {
         if let Err(error) = validate_mutation(&self.owner, &committed) {
             return Err((error, proof));
         }
-        #[cfg(feature = "fixture")]
-        if committed.disposition == sage_acp_store::MutationDisposition::Applied
-            && let Some(observation) = &self.characterization_observation
-        {
-            observation.record(sage_acp_core::CharacterizationObservationEvent::CloseCommitted);
-        }
         if let Err(error) =
             self.coordinator
                 .publish(&self.owner.project_id, &self.owner.chat_id, &committed)
@@ -119,7 +113,7 @@ impl SessionTreeLease {
             .await
     }
 
-    #[cfg(any(test, all(windows, feature = "fixture")))]
+    #[cfg(test)]
     pub(super) async fn commit_terminal(
         &mut self,
         mutation: StoreMutation,

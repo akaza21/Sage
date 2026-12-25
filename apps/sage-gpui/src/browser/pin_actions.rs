@@ -232,10 +232,6 @@ impl BrowserPane {
         cx.notify();
     }
 
-    pub fn is_url_pinned(&self, url: &str) -> bool {
-        match_pinned_app(&self.pinned_apps, None, url).is_some()
-    }
-
     /// Removes a pinned web app by its exact SQLite `app_id`, clearing bound tab identities and
     /// scrubbing its cached snapshot (`A2`, `A3`, `T1.2`).
     pub(crate) fn unpin_app_by_id_for_state(

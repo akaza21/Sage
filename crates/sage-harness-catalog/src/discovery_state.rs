@@ -144,13 +144,6 @@ impl DiscoveryState {
         progress.snapshot = DiscoverySnapshot::Discovered(items);
     }
 
-    #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn replace(&self, discovered: Vec<InstalledHarness>) {
-        let mut progress = self.write();
-        progress.sources.clear();
-        progress.snapshot = DiscoverySnapshot::Discovered(discovered);
-    }
-
     pub(crate) fn find(&self, harness_id: &str) -> Option<InstalledHarness> {
         self.find_with_source(harness_id)
             .map(|(harness, _)| harness)

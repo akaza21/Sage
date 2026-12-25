@@ -5,8 +5,6 @@ pub fn known_commands() -> &'static sage_acp_core::KnownCommandTable {
 }
 
 pub const PI_VERSION: &str = "1.5.0";
-#[cfg(all(windows, feature = "fixture", debug_assertions))]
-pub(crate) const PI_SOURCE_COMMIT: &str = "f9a26365568127461c47a07a37dcb42c140a3ac5";
 
 #[derive(Debug, Clone, Copy)]
 pub(super) struct LaunchAdmission {
@@ -26,11 +24,7 @@ impl LaunchAdmission {
         }
     }
 
-    #[cfg(any(
-        test,
-        feature = "test-support",
-        all(windows, feature = "fixture", debug_assertions)
-    ))]
+    #[cfg(any(test, feature = "test-support"))]
     pub(super) const fn fixture() -> Self {
         Self::read_only()
     }

@@ -66,7 +66,7 @@ pub use delegation::wire::{
 pub use delegation::{
     AGENTS_MCP_BRIDGE_ARG, access_mode_wire, access_rank, clamp_access_mode, parse_access_mode,
 };
-pub use error::{BrowserAttachmentError, BrowserTabQueryError, PickedImageError, PromptDraftError};
+pub use error::{BrowserAttachmentError, BrowserTabQueryError};
 pub use ipc::{
     AcpCapacityResource, AcpConflictResource, AcpIpcError, AcpUnavailableReason,
     ActivateAcpSessionRequest, CancelAcpTurnRequest, CloseAcpSessionRequest, CodexAuthPhase,
@@ -94,18 +94,6 @@ pub use service::browser_permission::{
 };
 pub use service::file_rewind::FileRewindPreview;
 pub use service::project_roots::ProjectRoots;
-pub use service::prompt_files::draft::DraftOwner;
-pub use service::prompt_files::limits::{DISPATCH_OVER, IMAGE_OVER_COUNT};
-pub use service::prompt_files::picked_images::{
-    DraftImage, PickedImage, PreparedImage, for_draft as draft_picked_images,
-    prepare as prepare_picked_images, prepare_image, store as store_picked_images, store_image,
-    unstore as unstore_picked_images,
-};
-pub use service::prompt_files::read::{Picked, read_picked};
-pub use service::prompt_files::{
-    FileStages, FileSummary, PASTED_TEXT_NAME, RetryOrigin, Selection, StagedFiles, attachment,
-    release_detached, retry_origin,
-};
 pub use service::registry::access::{
     admitted_access_modes_for_binding, bound_access_modes, governs_session_modes, lists_mode,
     offers_mode, resolve_turn_mode_for_binding, session_mode_for_binding, turn_mode_for_binding,
@@ -121,8 +109,8 @@ pub use service::registry::{
 };
 #[cfg(all(any(test, feature = "test-support"), windows))]
 pub use service::registry::{
-    TEST_BINDING_ID, take_test_cancel_dispatch_for_test, take_test_close_dispatch_for_test,
-    take_test_factory_construction_for_test, take_test_turn_dispatch_for_test,
+    TEST_BINDING_ID, take_test_cancel_dispatch_for_test, take_test_factory_construction_for_test,
+    take_test_turn_dispatch_for_test,
 };
 #[cfg(any(test, feature = "test-support"))]
 pub use service::standard_auth::terminal_args_for_test as standard_auth_terminal_args_for_test;
@@ -143,11 +131,6 @@ pub use service::{
     NativeReadError, PermissionDecisionIntent, PermissionDecisionResponse, PreparedCodexAuth,
     PreparedCodexDiscovery, QueueError, ServiceHostConfig, SessionDispatchError,
     UndoneRelaunchError, explicit_close_deadline,
-};
-#[cfg(all(windows, feature = "fixture"))]
-pub use service::{
-    CHARACTERIZATION_BINDING_DIGEST, CHARACTERIZATION_BINDING_ID, CharacterizationArtifact,
-    CharacterizationBinding, CharacterizationCase, CharacterizationError,
 };
 pub use transcript_quote::{
     QuoteKind, QuoteSourceMismatch, TranscriptQuoteContext, validate_quote_sources,

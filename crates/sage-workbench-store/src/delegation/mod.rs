@@ -97,10 +97,6 @@ impl SubthreadState {
             Self::Completed | Self::Failed | Self::Cancelled | Self::TimedOut | Self::Orphaned
         )
     }
-
-    pub fn is_active(self) -> bool {
-        !self.is_settled()
-    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

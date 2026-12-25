@@ -365,21 +365,6 @@ impl AcpService {
         }
     }
 
-    pub async fn preview_file_rewind(
-        &self,
-        owner: &RuntimeOwner,
-        before: &SageTurnId,
-    ) -> Result<Option<FileRewindPreview>, SessionControlError> {
-        if !offers_file_rewind(self.session_rewind(owner)?) {
-            return Ok(None);
-        }
-        let target = self.rewind_target(owner, before)?;
-        let files = plan(&target, &mut |control| {
-            self.session_control_reply(owner.clone(), control)
-        })?;
-        self.check_files(owner, before, files).await.map(Some)
-    }
-
     pub(super) fn session_rewind(
         &self,
         owner: &RuntimeOwner,

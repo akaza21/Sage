@@ -109,9 +109,6 @@ pub trait AdapterBatchJournal: Send {
         async { Err(PumpJournalError::Rejected(JournalRejectReason::Other)) }
     }
 
-    #[cfg(feature = "fixture")]
-    fn first_normalized_item_accepted(&mut self) {}
-
     fn try_rebind(self, _intent: PumpIntent) -> Result<Self, (Self, PumpJournalError)>
     where
         Self: Sized,

@@ -32,16 +32,6 @@ pub struct ResourceTrashIdentity {
     source: RootIdentity,
 }
 
-impl ResourceTrashIdentity {
-    pub fn component_bytes(self) -> ([u8; 24], [u8; 24], [u8; 24]) {
-        (
-            self.root.stable_bytes(),
-            self.parent.stable_bytes(),
-            self.source.stable_bytes(),
-        )
-    }
-}
-
 #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
 #[derive(Debug, Clone, Copy)]
 struct TrashIdentityProof {
@@ -76,12 +66,12 @@ pub(super) struct ResourceTrashAuthority;
 #[cfg(windows)]
 mod windows;
 #[cfg(windows)]
-pub(super) use windows::{observe_identity, observe_recovery, recycle_one};
+pub(super) use windows::{observe_identity, recycle_one};
 
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 mod unix;
 #[cfg(any(target_os = "linux", target_os = "macos"))]
-pub(super) use unix::{ResourceTrashAuthority, observe_identity, observe_recovery, recycle_one};
+pub(super) use unix::{ResourceTrashAuthority, observe_identity, recycle_one};
 
 pub(crate) const SUPPORTED: bool = cfg!(any(windows, target_os = "linux", target_os = "macos"));
 

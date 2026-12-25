@@ -6,7 +6,7 @@ use gpui_component::{scroll::ScrollableElement as _, v_flex};
 use gpui_kit_assets::IconName as AssetIcon;
 
 use super::super::page_menu::{PageMenu, menu_item};
-use super::super::thread_menu::{MENU_EDGE, MENU_ROW_H, MENU_W, THREAD_MENU_SIZE, thread_menu};
+use super::super::thread_menu::{MENU_W, thread_menu};
 use super::ThreadsPage;
 use super::board::Grouping;
 use super::filter::ProjectFilter;
@@ -101,7 +101,7 @@ impl ThreadsPage {
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         let menu = self.menu.as_ref()?;
-        let (content, height, anchor) = match menu {
+        let (content, anchor) = match menu {
             OpenMenu::SavedViews => {
                 return Some(self.render_saved_views(self.bounds.get()?.size, palette, window, cx));
             }
@@ -111,7 +111,6 @@ impl ThreadsPage {
                     popover_surface(palette)
                         .w(px(MENU_W))
                         .child(self.render_grouping_rows(palette, cx)),
-                    Grouping::EACH.len() as f32 * MENU_ROW_H + MENU_EDGE,
                     anchor_from_button_bounds(&self.grouping_button, bounds.center()),
                 )
             }
@@ -121,18 +120,15 @@ impl ThreadsPage {
                     popover_surface(palette)
                         .w(px(MENU_W))
                         .child(self.render_order_rows(palette, cx)),
-                    (ThreadOrder::EACH.len() + 1) as f32 * MENU_ROW_H + MENU_EDGE,
                     anchor_from_button_bounds(&self.order_button, bounds.center()),
                 )
             }
             OpenMenu::Projects => {
-                let rows = self.table.projects.len() + 1;
                 let bounds = self.project_button.get()?;
                 (
                     popover_surface(palette)
                         .w(px(MENU_W))
                         .child(self.render_project_rows(palette, cx)),
-                    (rows as f32 * MENU_ROW_H).min(MAX_PROJECTS_H) + MENU_EDGE,
                     anchor_from_button_bounds(&self.project_button, bounds.center()),
                 )
             }
@@ -148,7 +144,6 @@ impl ThreadsPage {
                         this.mark_all_done(cx);
                     })
                 });
-                let height = THREAD_MENU_SIZE.1 + mark_all.iter().len() as f32 * MENU_ROW_H;
                 (
                     thread_menu(
                         thread,
@@ -159,21 +154,18 @@ impl ThreadsPage {
                         palette,
                         cx,
                     ),
-                    height,
                     *anchor,
                 )
             }
         };
-        PageMenu {
+        let menu = PageMenu {
             id: menu.popover_id(),
             anchor,
             width: MENU_W,
-            height,
-            page: &self.bounds,
             focus: &self.menu_focus,
             close: Self::close_menu,
-        }
-        .render(content, window, cx)
+        };
+        Some(menu.render(content, window, cx))
     }
 
     fn render_grouping_rows(&self, palette: &SagePalette, cx: &Context<Self>) -> AnyElement {

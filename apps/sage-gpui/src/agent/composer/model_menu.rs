@@ -7,20 +7,19 @@ use std::collections::HashSet;
 
 use gpui::{
     AnyElement, Entity, InteractiveElement as _, IntoElement, MouseButton, ParentElement as _,
-    SharedString, StatefulInteractiveElement as _, Styled as _, div, prelude::FluentBuilder as _,
-    px,
+    StatefulInteractiveElement as _, Styled as _, div, prelude::FluentBuilder as _, px,
 };
-use gpui_component::{Icon, IconName, h_flex, v_flex};
+use gpui_component::{h_flex, v_flex};
 use sage_domain::harness::{HarnessDefinition, ModelOption};
 
 use super::model_drill::{DRILL_CARD_MAX_H, DRILL_CARD_W, DrillProps, render_drill_body};
 use super::model_flyouts::{
-    HarnessBarProps, ModelRowProps, MoreModelsProps, cap_effort, composer_bar_harnesses,
-    render_harness_bar, render_model_row, render_more_models_card, render_older_models_card,
+    HarnessBarProps, ModelRowProps, MoreModelsProps, composer_bar_harnesses, render_harness_bar,
+    render_model_row, render_more_models_card, render_older_models_card,
 };
 use super::model_menu_parts::{
-    render_effort_bar, render_effort_card, render_effort_rows, render_manage_bar,
-    render_model_empty_state,
+    RowMark, cap_effort, model_menu_row, opens_more, render_effort_bar, render_effort_card,
+    render_effort_rows, render_manage_bar, render_model_empty_state,
 };
 use super::{ComposerView, ModelFlyout};
 use crate::state::WorkbenchState;
@@ -165,11 +164,14 @@ pub(super) fn render_model_popover(
     if !more_models.is_empty() {
         let (hover_c, click_c) = (composer.clone(), composer.clone());
         let more_id = format!("m-more-btn-{slot_tag}");
-        let more_dbg = more_id.clone();
+        let color = if more_open {
+            palette.text_primary
+        } else {
+            palette.text_body
+        };
+        let mark = RowMark::Dot.when(in_more);
         models_sec = models_sec.child(
-            crate::popover::popover_menu_row_shell(SharedString::from(more_id), palette)
-                .debug_selector(move || more_dbg.clone())
-                .rounded(px(8.0))
+            model_menu_row(more_id, mark, "More models", color, palette)
                 .when(more_open, |d| d.bg(palette.row_selected))
                 .when(!props.narrow, |d| {
                     d.on_hover(move |&entered, _, cx| {
@@ -195,31 +197,7 @@ pub(super) fn render_model_popover(
                         c.set_model_flyout(next, false, cx);
                     });
                 })
-                .child(
-                    h_flex()
-                        .w(px(14.0))
-                        .justify_center()
-                        .flex_shrink_0()
-                        .when(in_more, |d| {
-                            d.child(div().size(px(5.0)).rounded_full().bg(palette.accent))
-                        }),
-                )
-                .child(
-                    div()
-                        .flex_1()
-                        .text_size(px(12.5))
-                        .text_color(if more_open {
-                            palette.text_primary
-                        } else {
-                            palette.text_body
-                        })
-                        .child("More models"),
-                )
-                .child(
-                    Icon::new(IconName::ChevronRight)
-                        .size(px(12.0))
-                        .text_color(palette.text_dim),
-                ),
+                .child(opens_more(palette)),
         );
     }
 

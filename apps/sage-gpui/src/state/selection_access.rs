@@ -40,11 +40,6 @@ pub(super) struct AccessStepDown {
 }
 
 impl WorkbenchState {
-    pub fn effective_access_mode(&self, plan_mode: bool) -> SessionAccessMode {
-        let key = self.active_chat_id.as_deref().unwrap_or(DRAFT_CHAT_KEY);
-        self.effective_access_mode_for(key, plan_mode)
-    }
-
     pub fn effective_access_mode_for(&self, chat_key: &str, plan_mode: bool) -> SessionAccessMode {
         let sel = self.selection_for_chat(chat_key);
         let admitted = self

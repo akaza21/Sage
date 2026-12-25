@@ -27,7 +27,6 @@ pub(super) struct LightboxKeyTrack {
     pub hi_res_requested: Option<crate::state::LightboxHiResKey>,
     pub last_discrete_gen: u64,
     pub menu_open: bool,
-    pub modal_bounds: BoundsCell,
     pub more_btn_bounds: BoundsCell,
 }
 
@@ -39,7 +38,6 @@ impl Default for LightboxKeyTrack {
             hi_res_requested: None,
             last_discrete_gen: 0,
             menu_open: false,
-            modal_bounds: Rc::new(Cell::new(None)),
             more_btn_bounds: Rc::new(Cell::new(None)),
         }
     }
@@ -231,10 +229,7 @@ pub(super) fn render_lightbox_more_popover(
 
     let (current, decoded, track, state, p) =
         (ctx.current, ctx.decoded, ctx.track, ctx.state, ctx.palette);
-    let (container_bounds, button_bounds) = {
-        let t = track.read(cx);
-        (t.modal_bounds.clone(), t.more_btn_bounds.clone())
-    };
+    let button_bounds = track.read(cx).more_btn_bounds.clone();
     let is_diagram = current.diagram_source.is_some();
     let copy_payload = current
         .diagram_source
@@ -273,7 +268,6 @@ pub(super) fn render_lightbox_more_popover(
         DiagramActionsMenuSpec {
             menu_id: SharedString::from("lb-more-menu"),
             id_prefix: "lb-m".to_owned(),
-            container_bounds,
             button_bounds,
             copy_label,
             copy_payload,

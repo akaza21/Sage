@@ -59,11 +59,6 @@ impl DatabaseError {
     pub fn new(error: impl std::error::Error + Send + Sync + 'static) -> Self {
         Self(Box::new(error))
     }
-
-    /// The driver's error, for callers that tell SQLite failures apart.
-    pub fn downcast_ref<E: std::error::Error + 'static>(&self) -> Option<&E> {
-        self.0.downcast_ref()
-    }
 }
 
 impl std::fmt::Display for DatabaseError {

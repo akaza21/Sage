@@ -135,10 +135,6 @@ impl ActiveSelectionScope {
         }
     }
 
-    pub fn register_view(scope: SelectionScope, view: WeakEntity<TextViewState>, cx: &mut App) {
-        Self::register_view_with_source(scope, view, None, None, cx);
-    }
-
     pub(crate) fn register_view_with_source(
         scope: SelectionScope,
         view: WeakEntity<TextViewState>,
@@ -337,10 +333,6 @@ impl ActiveSelectionScope {
 
     pub fn clear_scope(scope: SelectionScope, cx: &mut App) {
         Self::clear_views(Some(scope), cx);
-    }
-
-    pub fn clear_all(cx: &mut App) {
-        Self::clear_views(None, cx);
     }
 
     fn clear_views(target: Option<SelectionScope>, cx: &mut App) {

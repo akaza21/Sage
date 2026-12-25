@@ -38,17 +38,6 @@ const ARCHIVED: &str = "NOT EXISTS(SELECT 1 FROM chat_tabs t WHERE t.chat_id=c.i
     AND NOT EXISTS(SELECT 1 FROM workbench_tabs w WHERE w.project_id=c.project_id AND w.id=c.id)";
 
 pub trait DataCleanupStore {
-    fn admit_cleanup(&self, project: &str, scope: CleanupScope) -> AppResult<()>;
-
-    fn still_in_scope(&self, project: &str, chat: &str, scope: CleanupScope) -> bool;
-
-    fn cleanup_chat_ids(
-        &self,
-        project: &str,
-        scope: CleanupScope,
-        limit: i64,
-    ) -> AppResult<Vec<String>>;
-
     fn clean_up(&self, project: &str, scope: CleanupScope) -> AppResult<CleanupOutcome>;
 }
 
@@ -59,34 +48,6 @@ pub struct CleanupOutcome {
 }
 
 impl DataCleanupStore for Database {
-    fn admit_cleanup(&self, project: &str, scope: CleanupScope) -> AppResult<()> {
-        validate_chat_identifier("Project ID", project)?;
-        admit_project(&self.connection(), project, scope, false)
-    }
-
-    fn still_in_scope(&self, project: &str, chat: &str, scope: CleanupScope) -> bool {
-        let archived = scope_condition(scope);
-        self.connection()
-            .query_row(
-                &format!(
-                    "SELECT EXISTS(SELECT 1 FROM chats c WHERE c.project_id=?1 AND c.id=?2 AND {archived})"
-                ),
-                params![project, chat],
-                |row| row.get(0),
-            )
-            .unwrap_or(false)
-    }
-
-    fn cleanup_chat_ids(
-        &self,
-        project: &str,
-        scope: CleanupScope,
-        limit: i64,
-    ) -> AppResult<Vec<String>> {
-        validate_chat_identifier("Project ID", project)?;
-        chat_page(&self.connection(), project, scope, false, limit)
-    }
-
     fn clean_up(&self, project: &str, scope: CleanupScope) -> AppResult<CleanupOutcome> {
         validate_chat_identifier("Project ID", project)?;
         admit_project(&self.connection(), project, scope, true)?;

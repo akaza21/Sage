@@ -56,10 +56,6 @@ impl QuestionClock {
     pub fn now(&self) -> std::time::Instant {
         *self.0.lock().unwrap()
     }
-
-    pub fn advance_ms(&self, millis: u64) {
-        *self.0.lock().unwrap() += std::time::Duration::from_millis(millis);
-    }
 }
 
 pub fn frame(value: Value) -> Frame {

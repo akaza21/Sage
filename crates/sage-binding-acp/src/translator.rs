@@ -16,8 +16,6 @@ use super::{
     profile::StandardAcpProfile,
     surface::{SessionUpdateKind, UNKNOWN_NOTIFICATION_REASON, UnmappedUpdate, unmapped_update},
 };
-#[cfg(any(test, feature = "test-support"))]
-use sage_acp_core::decode_frame;
 
 mod async_activity;
 mod coalesce;
@@ -166,16 +164,6 @@ impl StandardAcpTranslator {
         self.clear_turn_items();
         self.pending_prompt = Some(request_id.as_str().to_owned());
         Ok(())
-    }
-
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn translate_notification(
-        &mut self,
-        raw: &[u8],
-        resources: &impl ResourceMapper,
-    ) -> Result<Vec<AdapterEvent>, TranslationError> {
-        let frame = decode_frame(raw)?;
-        self.translate_notification_value(frame, resources)
     }
 
     pub fn translate_notification_value(

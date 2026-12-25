@@ -155,11 +155,7 @@ impl PiTranslator {
         Self::admitted(epoch, LaunchAdmission::read_only())
     }
 
-    #[cfg(any(
-        test,
-        feature = "test-support",
-        all(windows, feature = "fixture", debug_assertions)
-    ))]
+    #[cfg(any(test, feature = "test-support"))]
     pub(crate) fn fixture_admitted(epoch: u64) -> Self {
         Self::admitted(epoch, LaunchAdmission::fixture())
     }

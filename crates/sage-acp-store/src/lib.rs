@@ -24,11 +24,6 @@ pub use db::{
 pub use migration::complete_v4_upgrade_for_test;
 #[cfg(any(test, feature = "test-support"))]
 pub use migration::fingerprint::CURRENT_SCHEMA_VERSION;
-#[cfg(all(any(test, feature = "test-support"), windows, feature = "fixture"))]
-pub use migration::fixture_observation::{
-    FIXTURE_RETIREMENT_FAILPOINTS, FixtureBackupFailpointObservation, FixtureRetirementObservation,
-    fixture_backup_failpoint_observation, fixture_retirement_observation,
-};
 #[cfg(any(test, feature = "test-support"))]
 pub use migration::fixture_observation::{
     FixtureInsufficientSpaceObservation, fixture_insufficient_space_observation,
@@ -120,7 +115,9 @@ pub use store::edit_disposition::{
     AgentEditDisposition, AgentEditDispositionState, record_agent_edit_disposition_in,
 };
 pub use store::facts::{append_fact_payload, hex_digest};
-pub use store::file_edits::{FileEdit, file_edits, last_edit_of_each_file};
+pub use store::file_edits::{
+    FileEdit, SavedEdit, chat_file_edits, file_edits, last_edit_of_each_file,
+};
 pub use store::harness_turn::open_harness_turn;
 pub use store::history::{load_chat_page_reserving, load_fork_history};
 pub use store::history_sessions::permission_requests_supported;
@@ -167,12 +164,12 @@ pub use store::send::{begin_send, record_send_observation};
 pub use store::service_queries::session::{
     ColdRewindPlan, DurableSessionRow, chat_intent_snapshot_row, chat_projection_revision,
     durable_session_row, external_session_capabilities_json, load_cold_rewind_plan,
-    pending_permission_payload_json, retry_origin_row, session_binding_and_external,
-    session_capabilities_by_id, session_max_runtime_epoch, session_runtime_has_completed_turn,
+    pending_permission_payload_json, session_binding_and_external, session_capabilities_by_id,
+    session_max_runtime_epoch, session_runtime_has_completed_turn,
 };
 pub use store::service_queries::{
     browser_mcp_session_state_row, browser_turn_is_live, current_browser_owner_row,
-    load_cut_off_turn_texts, probe_child_transcript, read_file_snapshot, server_request_kind,
+    load_cut_off_turn_texts, probe_child_transcript, server_request_kind,
     visible_text_item_payload,
 };
 pub use store::session_close::{

@@ -184,7 +184,7 @@ impl DriverMailbox {
         }
     }
 
-    #[cfg(any(test, feature = "test-support", feature = "fixture"))]
+    #[cfg(any(test, feature = "test-support"))]
     pub fn try_push_chunk(&self, chunk: Vec<u8>) -> Result<(), MailboxError> {
         if chunk.is_empty() || chunk.len() > reader_chunk_limit() {
             return Err(MailboxError::InvalidChunk);
@@ -340,7 +340,7 @@ impl DriverMailbox {
                 .all_items_match(|message| matches!(message, ControlMessage::Worker(_)))
     }
 
-    #[cfg(any(test, all(feature = "test-support", feature = "fixture")))]
+    #[cfg(test)]
     pub(super) fn retained_usage(&self) -> ((usize, usize), (usize, usize)) {
         let state = self.lock();
         (state.queue.data_usage(), state.queue.control_usage())

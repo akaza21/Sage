@@ -247,25 +247,3 @@ pub fn session_runtime_has_completed_turn(
         |row| row.get::<_, i64>(0),
     )? != 0)
 }
-
-pub fn retry_origin_row(
-    database: &Database,
-    project_id: &str,
-    chat_id: &str,
-    turn_id: &str,
-) -> Result<Option<(String, Option<String>)>, StoreError> {
-    Ok(database
-        .connection()
-        .query_row(
-            concat!(
-                "SELECT t.client_intent_id, i.payload_json
-                 FROM turns t LEFT JOIN items i ON i.turn_id=t.id AND i.ordinal=0 AND i.kind='text'
-                   AND ",
-                crate::store::prompted_turn!("t.session_id", "t.id"),
-                " WHERE t.id=?1 AND t.project_id=?2 AND t.chat_id=?3"
-            ),
-            params![turn_id, project_id, chat_id],
-            |row| Ok((row.get(0)?, row.get(1)?)),
-        )
-        .optional()?)
-}

@@ -113,7 +113,7 @@ fn with_pinned_source<T>(
     Ok(result)
 }
 
-#[cfg(any(test, all(windows, feature = "fixture", feature = "test-support")))]
+#[cfg(test)]
 pub(super) fn verify_retained_pair(paths: &MigrationPaths) -> AppResult<()> {
     load_retained_pair(paths).map(|_| ())
 }

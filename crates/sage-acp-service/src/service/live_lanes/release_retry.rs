@@ -10,13 +10,6 @@ use super::{AcpService, ChatRuntimeRelease, explicit_close_deadline};
 const LANE_BUSY_RETRY: Duration = Duration::from_millis(25);
 
 impl AcpService {
-    pub fn chat_holds_recovery(&self, project: &SageProjectId, chat: &SageChatId) -> bool {
-        self.lanes.iter().any(|lane| {
-            lane.recovery_owner()
-                .is_some_and(|owner| &owner.project_id == project && &owner.chat_id == chat)
-        })
-    }
-
     pub async fn release_project_runtimes(
         &self,
         project: &SageProjectId,

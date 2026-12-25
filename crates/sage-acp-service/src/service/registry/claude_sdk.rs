@@ -26,21 +26,10 @@ pub(super) fn record(registration: Arc<ClaudeSdkBindingRegistration>) -> Binding
         supported_capabilities: capabilities,
         turn_dispatch: crate::service::AcpService::send_session_turn,
         cancel_dispatch: crate::service::AcpService::cancel_session_turn,
-        close_dispatch: crate::service::AcpService::close_session,
         launch_effort: Some(sage_binding_claude::sdk::launch_effort_option),
         model_provider: ModelProvider::ClaudeAdapter,
         auth_provider: AuthProvider::Claude,
     }
-}
-
-#[cfg(all(windows, feature = "fixture", debug_assertions))]
-pub(super) fn fixture_record(
-    selection: sage_acp_core::FixtureSelection,
-) -> Result<BindingRecord, sage_acp_core::AdapterRuntimeError> {
-    let registration = ClaudeSdkBindingRegistration::desktop_fixture(selection)?;
-    let mut record = record(Arc::new(registration));
-    record.auth_provider = AuthProvider::None;
-    Ok(record)
 }
 
 fn launch_factory(

@@ -37,7 +37,6 @@ pub(crate) mod pull_requests;
 pub(crate) mod review_authorship;
 pub(crate) mod review_snapshots;
 pub(crate) mod saved_thread_views;
-mod side_chat;
 pub(crate) mod sidebar_enrichment;
 mod starred_models;
 pub(crate) mod surface_preferences;

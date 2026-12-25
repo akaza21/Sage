@@ -310,7 +310,6 @@ impl Lane<'_> {
             &runner,
             &self.codex_recovery,
             Arc::clone(&active),
-            Arc::clone(&self.file_stages),
             self.app_host().cloned(),
             #[cfg(any(debug_assertions, feature = "diagnostics"))]
             Arc::clone(&self.codex_runtime_identity),

@@ -108,49 +108,11 @@ impl ScriptedAdapter {
         }
     }
 
-    pub fn with_batches(mut self, batches: impl Into<VecDeque<AdapterBatch>>) -> Self {
-        self.batches = batches.into();
-        self
-    }
-
-    pub fn with_empty_ingest_error(mut self, error: AdapterRuntimeError) -> Self {
-        self.empty_ingest_error = error;
-        self
-    }
-
-    pub fn with_next_request(mut self, next_request: u64) -> Self {
-        self.next_request = next_request;
-        self
-    }
-
-    pub fn with_resolutions(mut self, resolutions: Arc<Mutex<Vec<EgressResolution>>>) -> Self {
-        self.resolutions = resolutions;
-        self
-    }
-
-    pub fn with_capabilities(mut self, capabilities: CapabilitySnapshotV1) -> Self {
-        self.capabilities = Some(Box::new(move || Some(capabilities.clone())));
-        self
-    }
-
     pub fn with_capabilities_fn(
         mut self,
         f: impl Fn() -> Option<CapabilitySnapshotV1> + Send + 'static,
     ) -> Self {
         self.capabilities = Some(Box::new(f));
-        self
-    }
-
-    pub fn with_refusal_detail(mut self, detail: Option<RefusalDetail>) -> Self {
-        self.refusal_detail = Some(Box::new(move || detail.clone()));
-        self
-    }
-
-    pub fn with_refusal_detail_fn(
-        mut self,
-        f: impl Fn() -> Option<RefusalDetail> + Send + 'static,
-    ) -> Self {
-        self.refusal_detail = Some(Box::new(f));
         self
     }
 
@@ -183,14 +145,6 @@ impl ScriptedAdapter {
         self
     }
 
-    pub fn on_goal_get(
-        mut self,
-        f: impl FnMut() -> AdapterOptionalEgress + Send + 'static,
-    ) -> Self {
-        self.goal_get = Some(Box::new(f));
-        self
-    }
-
     pub fn on_configure(
         mut self,
         f: impl FnMut(&ConfigIntent) -> AdapterOptionalEgress + Send + 'static,
@@ -204,11 +158,6 @@ impl ScriptedAdapter {
         f: impl FnMut() -> Result<AdapterEgress, AdapterRuntimeError> + Send + 'static,
     ) -> Self {
         self.read_usage = Some(Box::new(f));
-        self
-    }
-
-    pub fn on_abandon_passive_read(mut self, f: impl FnMut() + Send + 'static) -> Self {
-        self.abandon_passive_read = Some(Box::new(f));
         self
     }
 

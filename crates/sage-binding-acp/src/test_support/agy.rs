@@ -26,38 +26,6 @@ pub struct AgyM3Fixture {
     _cleanup: Option<Box<dyn Any + Send + Sync>>,
 }
 
-#[cfg(test)]
-pub fn make_agy_fixture(label: &str, extra_count: usize, mcp: McpAdmission) -> AgyM3Fixture {
-    let base = sage_test_support::temp_dir::TestTempDir::new(&format!("sage-agy-m3-{label}"));
-    let mut fix = make_agy_fixture_in(label, base.path(), extra_count, mcp);
-    fix._cleanup = Some(Box::new(base));
-    fix
-}
-
-#[cfg(test)]
-pub fn make_agy_fixture_with_client_read(
-    label: &str,
-    extra_count: usize,
-    mcp: McpAdmission,
-) -> AgyM3Fixture {
-    static READ_ENABLED_PROFILE: std::sync::LazyLock<crate::StandardAcpProfile> =
-        std::sync::LazyLock::new(|| {
-            let mut profile = *crate::profile_for("antigravity").expect("antigravity profile");
-            profile.client_capabilities.read_text_file = true;
-            profile
-        });
-    let base = sage_test_support::temp_dir::TestTempDir::new(&format!("sage-agy-m3-{label}"));
-    let mut fix = make_agy_fixture_in_with_profile(
-        label,
-        base.path(),
-        extra_count,
-        mcp,
-        Some(&*READ_ENABLED_PROFILE),
-    );
-    fix._cleanup = Some(Box::new(base));
-    fix
-}
-
 pub fn make_agy_fixture_in(
     label: &str,
     base: &Path,
@@ -221,27 +189,4 @@ pub fn init_and_open(fix: &mut AgyM3Fixture, advertise_additional_dirs: bool) ->
             .any(|ev| matches!(ev, AdapterEvent::SessionReady { loaded: false, .. }))
     );
     sent
-}
-
-pub fn send_commands(fix: &mut AgyM3Fixture, names: &[&str]) {
-    let commands: Vec<Value> = names
-        .iter()
-        .map(|name| json!({"name": name, "description": format!("Run /{name}")}))
-        .collect();
-    fix.runtime
-        .ingest(
-            &frame(json!({
-                "jsonrpc": "2.0",
-                "method": "session/update",
-                "params": {
-                    "sessionId": SESSION,
-                    "update": {
-                        "sessionUpdate": "available_commands_update",
-                        "availableCommands": commands
-                    }
-                }
-            })),
-            &Mapper,
-        )
-        .expect("commands update");
 }

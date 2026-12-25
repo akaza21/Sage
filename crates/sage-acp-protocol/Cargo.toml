@@ -23,8 +23,6 @@ uuid.workspace = true
 
 [features]
 default = []
-# The native replay catalogue (B22) for the adversarial ACP fixture.
-fixture = []
 # Test-only lookups the app's tests read. Enabled only from
 # `[dev-dependencies]`, never from `[dependencies]`.
 test-support = []

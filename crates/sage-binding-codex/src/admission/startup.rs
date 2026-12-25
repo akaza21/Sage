@@ -14,8 +14,6 @@ pub fn startup_codex_binding_registration() -> CodexBindingRegistration {
                 CodexAdmissionUnavailable::IndependentAdmission,
             )),
             models: Default::default(),
-            #[cfg(all(windows, feature = "fixture", debug_assertions))]
-            fixture_only: false,
         }),
     }
 }
