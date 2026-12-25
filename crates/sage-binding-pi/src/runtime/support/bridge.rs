@@ -31,7 +31,22 @@ pub(super) fn reply(
     ))
 }
 
+pub(super) fn refused_reply(id: &str, message: &str) -> Result<AdapterBatch, AdapterRuntimeError> {
+    let payload = serde_json::to_string(&json!({ "ok": false, "error": message })).or_frame()?;
+    AdapterBatch::new(
+        Vec::new(),
+        vec![reply(id, &payload, EgressToken::protocol_notification())?],
+    )
+    .or_frame()
+}
+
 impl PiRuntime {
+    pub(super) fn is_running_tool(&self, tool_call_id: &str) -> bool {
+        self.active_turn
+            .as_ref()
+            .is_some_and(|turn| turn.tools.contains_key(tool_call_id))
+    }
+
     pub fn enable_bridge(&mut self, workspace: sage_workspace::Workspace) {
         self.bridge = Some(Bridge::new(workspace));
         self.translator.bridge_tools = true;

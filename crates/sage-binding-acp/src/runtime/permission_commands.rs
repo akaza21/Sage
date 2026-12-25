@@ -194,10 +194,7 @@ impl StandardAcpRuntime {
         if !self.pending.contains_key(&id) || self.delivery_unknown.is_some() {
             return Err(AdapterRuntimeError::EgressIntent);
         }
-        if matches!(
-            resolution,
-            EgressResolution::QueueRejected | EgressResolution::WriteZeroBytes
-        ) {
+        if resolution.is_unsent() {
             let pending = self.pending.remove(&id).or_egress_intent()?;
             match pending {
                 PendingRequest::Prompt => self.rollback_prompt(id)?,

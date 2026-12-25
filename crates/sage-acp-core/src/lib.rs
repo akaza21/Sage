@@ -29,10 +29,12 @@ mod message_fields;
 mod native_launch;
 mod native_probe;
 mod node_engine;
+mod open_replies;
 mod or_adapter_error;
 mod package_manifest;
 mod payload;
 mod pending_change;
+mod permission_wording;
 mod probe_cache;
 mod process;
 mod projection_events;
@@ -194,6 +196,7 @@ pub use native_launch::{
 };
 pub use native_probe::{LineProbe, exchange_lines, profile_directory};
 pub use node_engine::{parse_node_version, satisfies};
+pub use open_replies::{OpenReplies, ShownReply};
 pub use or_adapter_error::OrAdapterError;
 pub use package_manifest::{
     PackageManifestError, declared_test_commands_for_project, read_bounded_package_manifest,
@@ -202,6 +205,7 @@ pub use payload::{
     PayloadMeasurement, PayloadWriter, digest_from_hex, hex, permission_payload_fits,
 };
 pub use pending_change::{push_pending_change, push_pending_patch};
+pub use permission_wording::{pending_file_action, text_under_label};
 pub use probe_cache::{ProbeCache, known_or_probe};
 pub use process::EntryPointKind;
 #[cfg(any(debug_assertions, feature = "diagnostics"))]

@@ -114,12 +114,7 @@ impl PiRuntime {
         resolution: EgressResolution,
     ) -> Result<(), AdapterRuntimeError> {
         let id = token.cancelled_permission_request().or_egress_intent()?;
-        if matches!(
-            resolution,
-            EgressResolution::QueueRejected
-                | EgressResolution::WriteZeroBytes
-                | EgressResolution::DeliveryUnknown
-        ) {
+        if resolution.is_undelivered() {
             self.poison();
             return Err(AdapterRuntimeError::MandatoryDenyTeardown);
         }

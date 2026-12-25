@@ -92,12 +92,7 @@ impl CodexRuntime {
                 .or_teardown();
         }
         if let Some(request_id) = token.cancelled_permission_request() {
-            if matches!(
-                resolution,
-                EgressResolution::QueueRejected
-                    | EgressResolution::WriteZeroBytes
-                    | EgressResolution::DeliveryUnknown
-            ) {
+            if resolution.is_undelivered() {
                 return Err(AdapterRuntimeError::MandatoryDenyTeardown);
             }
             return self
@@ -108,12 +103,7 @@ impl CodexRuntime {
         let Some((request_id, replay)) = token.deny_request() else {
             return Err(AdapterRuntimeError::EgressIntent);
         };
-        if matches!(
-            resolution,
-            EgressResolution::QueueRejected
-                | EgressResolution::WriteZeroBytes
-                | EgressResolution::DeliveryUnknown
-        ) {
+        if resolution.is_undelivered() {
             return Err(AdapterRuntimeError::MandatoryDenyTeardown);
         }
         if replay {

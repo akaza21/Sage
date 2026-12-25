@@ -44,6 +44,14 @@ impl ToolSpec {
         let mut plan_text = None;
         let mut generic_label = false;
 
+        let path_if_none = |paths: &mut Vec<String>| {
+            if let Some(path) = text("path")
+                && paths.is_empty()
+            {
+                paths.push(path.to_owned());
+            }
+        };
+
         let (category, label) = match name {
             "Read" | "FileRead" | "Write" | "FileWrite" | "Edit" | "FileEdit" | "MultiEdit"
                 if file_path.is_some_and(is_claude_internal_plan_path) =>
@@ -114,30 +122,18 @@ impl ToolSpec {
                 ),
             ),
             "LS" => {
-                if let Some(path) = text("path")
-                    && paths.is_empty()
-                {
-                    paths.push(path.to_owned());
-                }
+                path_if_none(&mut paths);
                 (ToolCategory::List, titled("List", text("path")))
             }
             "Grep" => {
-                if let Some(path) = text("path")
-                    && paths.is_empty()
-                {
-                    paths.push(path.to_owned());
-                }
+                path_if_none(&mut paths);
                 input_detail = text("pattern")
                     .filter(|p| !p.trim().is_empty())
                     .map(str::to_owned);
                 (ToolCategory::Search, titled("Search", text("pattern")))
             }
             "Glob" => {
-                if let Some(path) = text("path")
-                    && paths.is_empty()
-                {
-                    paths.push(path.to_owned());
-                }
+                path_if_none(&mut paths);
                 input_detail = text("pattern")
                     .filter(|p| !p.trim().is_empty())
                     .map(str::to_owned);
@@ -166,11 +162,7 @@ impl ToolSpec {
                 (ToolCategory::Execute, titled("Run code", raw_cmd))
             }
             "text_editor_code_execution" => {
-                if let Some(path) = text("path")
-                    && paths.is_empty()
-                {
-                    paths.push(path.to_owned());
-                }
+                path_if_none(&mut paths);
                 (ToolCategory::Edit, titled("Edit", text("path")))
             }
             "Task" | "Agent" => (
@@ -184,11 +176,7 @@ impl ToolSpec {
             }
             "EnterPlanMode" => (ToolCategory::SwitchMode, "Enter plan mode".to_owned()),
             "EnterWorktree" => {
-                if let Some(path) = text("path")
-                    && paths.is_empty()
-                {
-                    paths.push(path.to_owned());
-                }
+                path_if_none(&mut paths);
                 (
                     ToolCategory::SwitchMode,
                     titled("Enter worktree", text("name").or_else(|| text("path"))),

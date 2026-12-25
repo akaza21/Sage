@@ -149,12 +149,7 @@ impl PiRuntime {
         if replay {
             return Err(AdapterRuntimeError::EgressIntent);
         }
-        if matches!(
-            resolution,
-            EgressResolution::QueueRejected
-                | EgressResolution::WriteZeroBytes
-                | EgressResolution::DeliveryUnknown
-        ) {
+        if resolution.is_undelivered() {
             self.poison();
             return Err(AdapterRuntimeError::MandatoryDenyTeardown);
         }

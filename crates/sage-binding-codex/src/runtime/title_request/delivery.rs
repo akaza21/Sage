@@ -43,7 +43,7 @@ impl CodexRuntime {
             return true;
         }
         use EgressResolution::*;
-        if matches!(resolution, QueueRejected | WriteZeroBytes | DeliveryUnknown) {
+        if resolution.is_undelivered() {
             request.result = Some(None);
             if resolution == DeliveryUnknown {
                 request.cancelled = true;
