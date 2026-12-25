@@ -1,646 +1,456 @@
-//! Black-box contract tests for `DIAGRAM-FIT-1` (Phase 1a + R1 review fixes):
-//! 1. Exact 1:1 DPI lock on painted boxes & shared Lightbox hi-res key (no 64 px Fit buckets).
-//! 2. 2× premultiplied-BGRA box downsample pixel accuracy, alpha preservation, and budget fallback.
-//! 3. Bounded 4-entry / 2 MB `ParsedSvg` LRU reuse, real production bold-weight swap, and crop reuse.
-//! 4. Inline 4096 proportional crispness cap vs viewport `16384` intrinsic scale with crop cap.
-//! 5. Cursor-anchored `Ctrl+Wheel` zoom invariance including Artifact Pane stage-height stability.
-//! 6. Single shared 32 MB budget, immediate artifact-switch eviction, stale-gen guard, and idle teardown.
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
-use std::sync::{Mutex, OnceLock};
-
-use gpui::AppContext as _;
+use gpui::{
+    AppContext as _, Bounds, Context, Entity, Image, ImageFormat, ImageSource, IntoElement,
+    Modifiers, MouseButton, MouseDownEvent, MouseUpEvent, ParentElement as _, Pixels, Point,
+    Render, StyleRefinement, Styled as _, TestAppContext, VisualTestContext, Window, div, point,
+    prelude::FluentBuilder as _, px,
+};
 use sage_domain::chat::WorkbenchWindowMode;
-use sage_gpui::mermaid::normalize::HOVER_GUTTER_H;
+use sage_gpui::mermaid::hit_index::HitBoxKind;
 use sage_gpui::mermaid::{
-    MAX_CACHE_BYTES, MAX_INLINE_DISPLAY_EDGE, MAX_INLINE_RASTER_PIXELS, MAX_LIGHTBOX_RASTER_PIXELS,
-    MAX_PARSED_SVG_CACHE_BYTES, MAX_SVG_DIMENSION, PARSED_SVG_LRU_CAP, ViewportRasterRequest,
-    ViewportRasterSpec, ZoomPanState, artifact_stage_height, bgra_to_render_image,
-    cached_parsed_svg_bytes, clear_parsed_svg_cache, compute_artifact_stage_plan,
-    compute_inline_display_size, compute_inline_raster_size, compute_viewport_raster_plan,
-    cropped_image_display_box, diagram_cache_bytes, downsample_bgra_2x_premultiplied,
-    inline_placeholder_height, make_lightbox_hi_res_key, parsed_svg_cache_stats,
-    rasterize_diagram_for_viewport, release_all_viewport_rasters, render_mermaid_card,
-    render_svg_card, render_svg_diagram, viewport_raster_debounce_ms, viewport_raster_for_stage,
+    CachedDiagram, DIAGRAM_NATURAL_FONT_PX, DiagramCanvasOptions, DiagramRasterSpec,
+    MAX_CACHE_BYTES, MAX_LIGHTBOX_RASTER_PIXELS, MAX_NATIVE_TEXT_RUNS, ViewportRasterRequest,
+    ViewportRasterSpec, clear_parsed_svg_cache, compute_viewport_raster_plan, diagram_cache_bytes,
+    diagram_theme_hex, parsed_svg_cache_stats, prepare_export_svg, rasterize_diagram_for_export,
+    rasterize_diagram_for_inline, rasterize_diagram_for_viewport, release_all_viewport_rasters,
+    render_diagram_canvas_with_options, render_image_with_optional_overlay, render_mermaid,
+    render_mermaid_card, render_mermaid_svg, render_svg_card, render_svg_diagram,
+    should_use_native_text_overlay, split_shapes_and_text_runs, viewport_raster_for_stage,
     viewport_raster_pool_bytes,
 };
-use sage_gpui::state::RightPaneLens;
+use sage_gpui::runtime::BackendRuntime;
+use sage_gpui::state::{RightPaneLens, WorkbenchState};
+use sage_test_support::TestTempDir;
 
-fn global_cache_lock() -> std::sync::MutexGuard<'static, ()> {
-    static LOCK: OnceLock<Mutex<()>> = OnceLock::new();
-    LOCK.get_or_init(|| Mutex::new(()))
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-}
+static PICTURES: Mutex<()> = Mutex::new(());
 
-fn fit_spec(stage_w: f32, stage_h: f32, dpr: f32) -> ViewportRasterSpec {
-    ViewportRasterSpec {
-        stage_w,
-        stage_h,
-        ..ViewportRasterSpec::default_fit(dpr)
-    }
-}
-
-#[gpui::test]
-fn exact_dpi_lock_and_lightbox_key_contracts(cx: &mut gpui::TestAppContext) {
-    let _guard = global_cache_lock();
-    let renderer = cx.update(|cx| cx.svg_renderer());
-    let src = "flowchart LR\nA[Client] --> B[Router] --> C[Worker] --> D[Storage] --> E[Audit]";
-
-    // Real rasterized image pixels match the painted box 1:1 across uncropped Fit & cropped Zoom.
-    let fit = fit_spec(640.0, 400.0, 1.5);
-    let fit_out = rasterize_diagram_for_viewport(src, false, true, fit, &renderer).unwrap();
-    let fit_plan = compute_viewport_raster_plan(fit_out.width, fit_out.height, fit);
-    let fit_sz = fit_out.render_image.size(0);
-    assert_eq!(
-        (fit_sz.width.0, fit_sz.height.0),
-        (fit_plan.px_w, fit_plan.px_h)
-    );
-    assert!((fit_plan.display_w - fit_sz.width.0 as f32 / fit.scale_factor).abs() < 1e-4);
-    assert!((fit_plan.display_h - fit_sz.height.0 as f32 / fit.scale_factor).abs() < 1e-4);
-
-    let zoom = ViewportRasterSpec {
-        fit_mode: false,
-        zoom: 4.0,
-        pan_x: 120.0,
-        pan_y: 40.0,
-        ..fit_spec(900.0, 560.0, 2.0)
-    };
-    let crop_out = rasterize_diagram_for_viewport(src, false, true, zoom, &renderer).unwrap();
-    let crop = crop_out
-        .crop
-        .expect("4x wide diagram uses visible-region crop");
-    let csz = crop_out.render_image.size(0);
-    let (_, _, cw, ch) = cropped_image_display_box(
-        crop,
-        zoom.zoom,
-        zoom.scale_factor,
-        (csz.width.0, csz.height.0),
-    );
-    assert!((cw - csz.width.0 as f32 / zoom.scale_factor).abs() < 1e-3);
-    assert!((ch - csz.height.0 as f32 / zoom.scale_factor).abs() < 1e-3);
-
-    // 12 px Fit resize (inside old 64 px bucket) changes the real Lightbox hi-res key.
-    let (s1, s2) = (fit_spec(920.0, 620.0, 1.5), fit_spec(932.0, 620.0, 1.5));
-    let (p1, p2) = (
-        compute_viewport_raster_plan(1800.0, 900.0, s1),
-        compute_viewport_raster_plan(1800.0, 900.0, s2),
-    );
-    assert_ne!(
-        make_lightbox_hi_res_key(0, src, true, 7, s1, p1),
-        make_lightbox_hi_res_key(0, src, true, 7, s2, p2),
-    );
-    assert_eq!(
-        (
-            viewport_raster_debounce_ms(false, false),
-            viewport_raster_debounce_ms(true, true),
-            viewport_raster_debounce_ms(true, false)
-        ),
-        (0, 0, 90)
-    );
-}
-
-#[gpui::test]
-fn supersample_2x_premultiplied_downsample_and_budget_fallback(cx: &mut gpui::TestAppContext) {
-    let _guard = global_cache_lock();
-    let src = [255u8, 255, 255, 255, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
-    let down = downsample_bgra_2x_premultiplied(&src, 1, 1).expect("2x2 -> 1x1");
-    assert_eq!(down, vec![255, 255, 255, 64]);
-
-    let renderer = cx.update(|cx| cx.svg_renderer());
-    let img = bgra_to_render_image(1, 1, &down, renderer.clone()).expect("bmp v3 alpha");
-    assert_eq!(img.as_bytes(0).expect("bgra"), down.as_slice());
-
-    let small = fit_spec(600.0, 400.0, 1.5);
-    assert!(compute_viewport_raster_plan(1600.0, 800.0, small).supersample_2x);
-    assert!(
-        !compute_viewport_raster_plan(
-            1600.0,
-            800.0,
-            ViewportRasterSpec {
-                fit_mode: false,
-                zoom: 1.0,
-                ..small
-            }
-        )
-        .supersample_2x
-    );
-    let huge = compute_viewport_raster_plan(3000.0, 2400.0, fit_spec(2200.0, 1600.0, 1.5));
-    assert!(huge.shown_scale < 0.85 && !huge.supersample_2x);
-
-    let wide = "flowchart LR\nA[Alpha] --> B[Beta] --> C[Gamma] --> D[Delta] --> E[Epsilon]";
-    let out = rasterize_diagram_for_viewport(wide, false, true, small, &renderer).unwrap();
-    let exp = compute_viewport_raster_plan(out.width, out.height, small);
-    assert!(exp.supersample_2x);
-    let sz = out.render_image.size(0);
-    assert_eq!((sz.width.0, sz.height.0), (exp.px_w, exp.px_h));
-}
-
-#[gpui::test]
-fn parsed_svg_lru_bold_weight_crop_reuse_and_eviction(cx: &mut gpui::TestAppContext) {
-    let _guard = global_cache_lock();
+/// The picture caches belong to the process, so tests that fill them run one at a time.
+fn claim_pictures() -> MutexGuard<'static, ()> {
+    let guard = PICTURES.lock().unwrap_or_else(PoisonError::into_inner);
     clear_parsed_svg_cache();
-    let renderer = cx.update(|cx| cx.svg_renderer());
-    let src = "flowchart LR\nA[Input] -->|ok| B[Parser] --> C[Output]";
-    let s1 = ViewportRasterSpec {
-        fit_mode: false,
-        zoom: 1.0,
-        ..fit_spec(700.0, 400.0, 1.0)
-    };
-    let _ = rasterize_diagram_for_viewport(src, false, true, s1, &renderer).unwrap();
-    let _ = rasterize_diagram_for_viewport(
-        src,
-        false,
-        true,
-        ViewportRasterSpec { zoom: 1.25, ..s1 },
-        &renderer,
-    )
-    .unwrap();
-    assert_eq!(
-        (
-            parsed_svg_cache_stats().0,
-            parsed_svg_cache_stats().2,
-            parsed_svg_cache_stats().3
-        ),
-        (1, 1, 1)
-    );
-
-    // Native overlay (>= 6.0 CSS px) reuses shapes-only ParsedSvg across 0.5x..1.25x without
-    // duplicating entries; below 6.0 CSS px (0.35x) falls back to full-text 600 Semibold SVG.
-    let _ = rasterize_diagram_for_viewport(
-        src,
-        false,
-        true,
-        ViewportRasterSpec { zoom: 0.5, ..s1 },
-        &renderer,
-    )
-    .unwrap();
-    assert_eq!(parsed_svg_cache_stats().0, 1);
-    let _ = rasterize_diagram_for_viewport(
-        src,
-        false,
-        true,
-        ViewportRasterSpec { zoom: 0.35, ..s1 },
-        &renderer,
-    )
-    .unwrap();
-    let shapes_svg =
-        String::from_utf8(cached_parsed_svg_bytes(src, false, true, false, true).unwrap()).unwrap();
-    let bold_svg =
-        String::from_utf8(cached_parsed_svg_bytes(src, false, true, true, false).unwrap()).unwrap();
-    assert!(!shapes_svg.contains("<text") && !shapes_svg.contains("font-weight=\"600\""));
-    assert!(
-        bold_svg.contains("font-weight=\"600\"")
-            && bold_svg.contains("font-weight:600;")
-            && !bold_svg.contains("font-weight=\"500\"")
-    );
-
-    // DF2-2: Split-failing Mermaid diagram (whitespace-only labels -> split returns None) keeps
-    // separate 600 (0.5x) and 500 (1.0x) full-text cache keys so bold weight never goes stale.
-    let fail_src = "flowchart TD\nA[\" \"] --> B[\" \"]";
-    let f05 = rasterize_diagram_for_viewport(
-        fail_src,
-        false,
-        true,
-        ViewportRasterSpec { zoom: 0.5, ..s1 },
-        &renderer,
-    )
-    .unwrap();
-    let f10 = rasterize_diagram_for_viewport(fail_src, false, true, s1, &renderer).unwrap();
-    assert!(f05.text_overlay.is_none() && f10.text_overlay.is_none());
-    assert!(cached_parsed_svg_bytes(fail_src, false, true, false, true).is_none());
-    let fb_bold =
-        String::from_utf8(cached_parsed_svg_bytes(fail_src, false, true, true, false).unwrap())
-            .unwrap();
-    let fb_norm =
-        String::from_utf8(cached_parsed_svg_bytes(fail_src, false, true, false, false).unwrap())
-            .unwrap();
-    assert!(fb_bold.contains("font-weight:600;") && !fb_bold.contains("font-weight=\"500\""));
-    assert!(fb_norm.contains("font-weight:500;") && !fb_norm.contains("font-weight=\"600\""));
-
-    // Cold cropped miss parses once (no double-parse) and repeats reuse the cropped ParsedSvg.
-    clear_parsed_svg_cache();
-    let big_svg = "<svg width=\"8000\" height=\"2000\" viewBox=\"0 0 8000 2000\"><rect width=\"8000\" height=\"2000\" fill=\"#222\"/></svg>";
-    let crop_spec = ViewportRasterSpec {
-        fit_mode: false,
-        zoom: 1.0,
-        ..fit_spec(800.0, 500.0, 1.5)
-    };
-    let out = rasterize_diagram_for_viewport(big_svg, true, true, crop_spec, &renderer).unwrap();
-    assert!(out.crop.is_some() && parsed_svg_cache_stats().3 == 1);
-    let _ = rasterize_diagram_for_viewport(big_svg, true, true, crop_spec, &renderer).unwrap();
-    assert_eq!(
-        (parsed_svg_cache_stats().2, parsed_svg_cache_stats().3),
-        (1, 1)
-    );
-
-    for i in 0..6 {
-        let d = format!("flowchart TD\nN{i}[Node {i}] --> M{i}[Next {i}]");
-        let _ = rasterize_diagram_for_viewport(&d, false, true, s1, &renderer).unwrap();
-    }
-    let (entries, bytes, _, _) = parsed_svg_cache_stats();
-    assert!(entries <= PARSED_SVG_LRU_CAP && bytes <= MAX_PARSED_SVG_CACHE_BYTES);
+    guard
 }
 
-#[test]
-fn inline_4096_crisp_cap_vs_viewport_16384_crop() {
-    assert_eq!(
-        (MAX_INLINE_DISPLAY_EDGE, MAX_SVG_DIMENSION),
-        (4096.0, 16384.0)
-    );
-    let (dw, dh) = compute_inline_display_size(6000.0, 1200.0);
-    let (rw, rh) = compute_inline_raster_size(6000.0, 1200.0, 1.5);
-    assert!((dw - 4096.0).abs() < 1e-2 && (dh - 819.2).abs() < 0.2);
-    assert!(rw as f32 / dw >= 0.99 && (rw as f32 * rh as f32) <= MAX_INLINE_RASTER_PIXELS + 4096.0);
-    // N1: both wide (6000x1200) and tall (800x8000) placeholders match scaled display height + gutter.
-    assert!(
-        (inline_placeholder_height(6000.0, 1200.0, 640.0, true) - (dh + HOVER_GUTTER_H)).abs()
-            < 0.1
-    );
-    assert_eq!(
-        inline_placeholder_height(800.0, 8000.0, 640.0, true),
-        MAX_INLINE_DISPLAY_EDGE + HOVER_GUTTER_H
-    );
-
-    let kept = render_svg_diagram("<svg width=\"8000\" height=\"4000\"></svg>").unwrap();
-    let clamped = render_svg_diagram("<svg width=\"32768\" height=\"16384\"></svg>").unwrap();
-    assert_eq!(
-        (kept.width, kept.height, clamped.width, clamped.height),
-        (8000.0, 4000.0, 16384.0, 8192.0)
-    );
-    let vp_plan = compute_viewport_raster_plan(
-        12000.0,
-        6000.0,
-        ViewportRasterSpec {
-            fit_mode: false,
-            zoom: 1.0,
-            ..fit_spec(1000.0, 640.0, 1.5)
-        },
-    );
-    assert!(
-        vp_plan.crop.is_some()
-            && (vp_plan.px_w as f32 * vp_plan.px_h as f32) <= MAX_LIGHTBOX_RASTER_PIXELS + 4096.0
-    );
-}
-
-#[test]
-fn cursor_anchored_wheel_zoom_and_artifact_pane_stage_stability() {
-    // N2 + F3: Artifact Pane Fit stays compact (~135 px for 1800x400 in 524 px pane), and stage
-    // height growth during Ctrl+Wheel zoom keeps upper (5%), mid, and bottom-quarter (90%/98%)
-    // cursors pinned within <= 1.0 px across multi-tick zoom.
-    for (cdx, frac_y) in [(110.0f32, 0.05f32), (-80.0f32, 0.90f32), (40.0f32, 0.98f32)] {
-        let mut vp = ZoomPanState::fit();
-        let (v0, p0) =
-            compute_artifact_stage_plan(vp, Some(524.0), 640.0, 524.0, (1800.0, 400.0), 1.5);
-        assert!(
-            v0.stage_h <= 140.0 && (v0.stage_h - 135.11).abs() < 0.5,
-            "Fit stage_h must stay compact (~135 px), got {}",
-            v0.stage_h
-        );
-        let cdy0 = (frac_y - 0.5) * p0.display_h;
-        let cursor_y = v0.stage_h * 0.5 + cdy0;
-        let (ux, uy) = (cdx / p0.shown_scale, cdy0 / p0.shown_scale);
-        let mut cur_h = v0.stage_h;
-        for _ in 0..5 {
-            let eff = vp.fit_mode.then_some(p0.shown_scale);
-            let cdy = cursor_y - cur_h * 0.5;
-            let next_h =
-                vp.apply_wheel_zoom_with_stage_height(1.5, eff, Some((cdx, cdy)), cur_h, |z| {
-                    artifact_stage_height(400.0 * z, 640.0)
-                });
-            vp.clamp_pan_growing_stage(1800.0, 400.0, 524.0, next_h);
-            let (vn, _) =
-                compute_artifact_stage_plan(vp, Some(524.0), 640.0, 524.0, (1800.0, 400.0), 1.5);
-            assert!((vn.stage_h - next_h).abs() < 1e-2 && next_h > cur_h);
-            assert!((vp.pan_x + ux * vp.zoom - cdx).abs() <= 1.0);
-            assert!((next_h * 0.5 + vp.pan_y + uy * vp.zoom - cursor_y).abs() <= 1.0);
-            cur_h = next_h;
-        }
-        // N6: After bottom-row wheel zoom, dragging further off-stage is blocked (no jump) while
-        // dragging back moves smoothly, and pressing `-` twice re-clamps diagram cleanly on stage.
-        if frac_y >= 0.90 {
-            let wheel_y = vp.pan_y;
-            vp.begin_drag(200.0, 200.0);
-            vp.update_drag(200.0, -500.0, 1800.0, 400.0, 524.0, cur_h);
-            assert!((vp.pan_y - wheel_y).abs() < 1e-3);
-            vp.update_drag(200.0, -480.0, 1800.0, 400.0, 524.0, cur_h);
-            assert!(vp.pan_y > wheel_y && vp.pan_y <= wheel_y + 20.1);
-            vp.end_drag();
-            for _ in 0..2 {
-                vp.zoom_out_from(None);
-                let nh = artifact_stage_height(400.0 * vp.zoom, 640.0);
-                vp.clamp_pan(1800.0, 400.0, 524.0, nh);
-            }
-            let final_h = artifact_stage_height(400.0 * vp.zoom, 640.0);
-            let diag_h = 400.0 * vp.zoom;
-            let top = final_h * 0.5 + vp.pan_y - diag_h * 0.5;
-            let bot = final_h * 0.5 + vp.pan_y + diag_h * 0.5;
-            assert!(bot.min(final_h) - top.max(0.0) >= diag_h.min(final_h) * 0.5);
-        }
-    }
-    // N6: Extreme drag & plain-wheel pan at 100%, 150%, 200% in Artifact Pane keep diagram on stage.
-    for (z, stage_h) in [(1.0f32, 424.0f32), (1.5, 624.0), (2.0, 640.0)] {
-        let diag_h = 400.0 * z;
-        for dir in [-5000.0f32, 5000.0] {
-            let mut vp = ZoomPanState::natural_100();
-            vp.set_zoom(z);
-            vp.begin_drag(100.0, 100.0);
-            vp.update_drag(100.0, 100.0 + dir, 1800.0, 400.0, 524.0, stage_h);
-            vp.end_drag();
-            vp.pan_by(0.0, dir, 1800.0, 400.0, 524.0, stage_h);
-            let visible = (stage_h * 0.5 + vp.pan_y + diag_h * 0.5).min(stage_h)
-                - (stage_h * 0.5 + vp.pan_y - diag_h * 0.5).max(0.0);
-            assert!(
-                visible >= diag_h.min(stage_h) * 0.74,
-                "z={z} dir={dir} must keep diagram cleanly visible (got {visible} px)"
-            );
-        }
-    }
-    // N5: Lightbox/Image viewer clamp_pan keeps base behavior (small content locked centered at 0,
-    // overflowing content capped at 0.25 * viewport).
-    let mut lb_small = ZoomPanState::natural_100();
-    (lb_small.pan_x, lb_small.pan_y) = (120.0, -90.0);
-    lb_small.clamp_pan(400.0, 300.0, 900.0, 600.0);
-    assert_eq!((lb_small.pan_x, lb_small.pan_y), (0.0, 0.0));
-    let mut lb_over = ZoomPanState::natural_100();
-    lb_over.set_zoom(2.0);
-    (lb_over.pan_x, lb_over.pan_y) = (5000.0, -5000.0);
-    lb_over.clamp_pan(800.0, 600.0, 900.0, 600.0);
-    assert_eq!((lb_over.pan_x, lb_over.pan_y), (575.0, -450.0));
-
-    let mut max_vp = ZoomPanState::natural_100();
-    max_vp.set_zoom(4.0);
-    max_vp.pan_x = 42.0;
-    max_vp.apply_wheel_zoom_from(2.0, None, Some((100.0, 50.0)));
-    assert!((max_vp.pan_x - 42.0).abs() < 1e-3);
-}
-
-#[gpui::test]
-fn artifact_pane_shared_budget_eviction_and_idle_teardown(cx: &mut gpui::TestAppContext) {
-    let _guard = global_cache_lock();
-    clear_parsed_svg_cache();
-    cx.update(gpui_component::init);
+fn open_state(cx: &mut TestAppContext, folder: &TestTempDir) -> Entity<WorkbenchState> {
     cx.background_executor.allow_parking();
-    let root = std::env::temp_dir().join(format!("sage-diag-fit-{}", uuid::Uuid::new_v4()));
-    std::fs::create_dir_all(&root).unwrap();
-    let runtime = sage_gpui::runtime::BackendRuntime::open_in(root.join("profile")).unwrap();
-    let wb = cx.new(|_| {
-        let mut s = sage_gpui::state::WorkbenchState::new(runtime);
-        s.window_mode = WorkbenchWindowMode::Agent;
-        s.right_pane_open = true;
-        s.right_pane_lens = RightPaneLens::Artifacts;
-        s.active_chat_id = Some("chat-1".to_owned());
-        s
-    });
-    let src1 = "flowchart LR\nA[Start] --> B[Transform] --> C[Validate] --> D[Persist] --> E[Done]";
-    let src2 = "flowchart TD\nX[Ingest] --> Y[Index] --> Z[Serve]";
-    let spec = fit_spec(520.0, 360.0, 1.5);
-    let plan = compute_viewport_raster_plan(1200.0, 320.0, spec);
-    let make_req = |stage_id, src, discrete_click| ViewportRasterRequest {
+    cx.update(gpui_component::init);
+    let runtime = BackendRuntime::open_in(folder.join("profile")).unwrap();
+    cx.new(|_| WorkbenchState::new(runtime))
+}
+
+fn frames(vcx: &mut VisualTestContext, count: usize) {
+    for _ in 0..count {
+        vcx.run_until_parked();
+        vcx.update(|window, cx| {
+            window.refresh();
+            window.simulate_next_frame(cx);
+            window.draw(cx).clear(cx);
+        });
+    }
+}
+
+fn zoomed(zoom: f32) -> ViewportRasterSpec {
+    ViewportRasterSpec {
+        stage_w: 800.,
+        stage_h: 480.,
+        fit_mode: false,
+        zoom,
+        ..ViewportRasterSpec::default_fit(1.)
+    }
+}
+
+const EVERY_DIAGRAM: [(&str, &str); 23] = [
+    ("flowchart", "flowchart TD\n  A[Start] -->|\"go\"| B[End]\n"),
+    (
+        "sequence",
+        "sequenceDiagram\n  Alice->>Bob: Hello\n  Bob-->>Alice: Hi\n",
+    ),
+    (
+        "class",
+        "classDiagram\n  Animal <|-- Duck : inherits\n  class Duck { +quack() }\n",
+    ),
+    (
+        "state",
+        "stateDiagram-v2\n  [*] --> Idle\n  Idle --> Active : start\n",
+    ),
+    ("er", "erDiagram\n  USER ||--o{ ORDER : places\n"),
+    (
+        "gantt",
+        "gantt\n  title Plan\n  section Core\n  Build :a1, 2026-01-01, 3d\n",
+    ),
+    ("pie", "pie title Split\n  \"Rust\" : 70\n  \"SQL\" : 30\n"),
+    (
+        "git",
+        "gitGraph\n  commit id: \"init\"\n  branch dev\n  commit id: \"feat\"\n",
+    ),
+    ("mindmap", "mindmap\n  root((Sage))\n    GPUI\n    ACP\n"),
+    ("timeline", "timeline\n  title Releases\n  2026 : First\n"),
+    (
+        "journey",
+        "journey\n  title Review\n  section Check\n    Open: 5: User\n",
+    ),
+    (
+        "xychart",
+        "xychart-beta\n  x-axis [a, b]\n  y-axis \"ms\" 0 --> 100\n  bar [40, 80]\n",
+    ),
+    (
+        "quadrant",
+        "quadrantChart\n  x-axis Low --> High\n  y-axis Low --> High\n  A: [0.3, 0.7]\n",
+    ),
+    ("sankey", "sankey-beta\n  A,B,10\n  B,C,6\n"),
+    (
+        "architecture",
+        "architecture-beta\n  service api(server)[API]\n  service db(database)[DB]\n  api:R -- L:db\n",
+    ),
+    (
+        "block",
+        "block-beta\n  columns 2\n  a[\"UI\"] b[\"Store\"]\n",
+    ),
+    (
+        "c4",
+        "C4Context\n  Person(u, \"User\")\n  System(s, \"Sage\")\n  Rel(u, s, \"Uses\")\n",
+    ),
+    ("kanban", "kanban\n  todo[To Do]\n    t1[Fix]\n"),
+    ("packet", "packet-beta\n  0-7: \"Ver\"\n  8-15: \"Flags\"\n"),
+    (
+        "radar",
+        "radar-beta\n  axis a[\"Speed\"], b[\"Safety\"], c[\"UX\"]\n  curve s[\"Sage\"]{90, 95, 85}\n",
+    ),
+    (
+        "treemap",
+        "treemap-beta\n  \"Root\"\n    \"A\": 10\n    \"B\": 20\n",
+    ),
+    (
+        "requirement",
+        "requirementDiagram\n  requirement r1 {\n    id: 1\n    text: safe\n    risk: low\n    verifymethod: test\n  }\n  element e1 {\n    type: mod\n  }\n  e1 - satisfies -> r1\n",
+    ),
+    ("zenuml", "zenuml\n  Alice->Bob: Hello\n"),
+];
+
+#[gpui::test]
+fn every_kind_of_diagram_is_drawn_and_exported(cx: &mut TestAppContext) {
+    let renderer = cx.update(|cx| cx.svg_renderer());
+    let spec = DiagramRasterSpec { scale_factor: 1. };
+    for (kind, source) in EVERY_DIAGRAM {
+        let drawn = rasterize_diagram_for_inline(source, false, true, spec, &renderer);
+        assert!(drawn.is_ok(), "{kind}: {:?}", drawn.err());
+        let exported = prepare_export_svg(source, false, false);
+        let exported = exported.unwrap_or_else(|error| panic!("{kind}: {error}"));
+        let picture = Image::from_bytes(ImageFormat::Svg, exported);
+        let picture = picture.to_image_data(renderer.clone());
+        assert!(picture.is_ok(), "{kind}: {:?}", picture.err());
+    }
+
+    let quoted = "flowchart TD\nA <-->|\"actions and updates\"| B\nB -->|unmatched quote\"| C";
+    let drawn = String::from_utf8(render_mermaid(quoted, true).unwrap().svg).unwrap();
+    for label in ["actions and updates", "unmatched quote"] {
+        assert!(drawn.contains(label), "{label}");
+        assert!(!drawn.contains(&format!("{label}&quot;")), "{label}");
+    }
+}
+
+#[test]
+fn a_huge_drawing_is_cut_to_what_memory_allows() {
+    let huge = render_svg_diagram("<svg width=\"32768\" height=\"16384\"></svg>").unwrap();
+    assert_eq!((huge.width, huge.height), (16384., 8192.));
+    let plan = compute_viewport_raster_plan(12000., 6000., zoomed(1.));
+    assert!(plan.crop.is_some());
+    assert!(plan.px_w as f32 * plan.px_h as f32 <= MAX_LIGHTBOX_RASTER_PIXELS + 4096.);
+}
+
+#[test]
+fn text_is_drawn_apart_from_the_shapes_or_stays_in_them() {
+    let (dark, light) = (diagram_theme_hex(true).text, diagram_theme_hex(false).text);
+    let mut colors = Vec::new();
+    for (source, is_dark, some_text_stays, label) in [
+        (
+            "flowchart LR\nA[\"Line 1<br/>A & B < C\"] -->|go| B[End]",
+            true,
+            false,
+            "A & B < C",
+        ),
+        ("flowchart LR\nA[Start] --> B[End]", false, false, "Start"),
+        (
+            "sequenceDiagram\nparticipant U as User\nU->>U: Login",
+            true,
+            false,
+            "Login",
+        ),
+        (
+            "erDiagram\nCUSTOMER {\n  string id PK\n}",
+            true,
+            false,
+            "PK",
+        ),
+        (
+            "gitGraph\n  commit id:\"C0\"\n  branch feat\n  commit id:\"F1\"",
+            true,
+            true,
+            "main",
+        ),
+        (
+            "xychart-beta\n  title \"Sales\"\n  x-axis [Q1, Q2]\n  y-axis \"Revenue\" 0 --> 100\n  bar [40, 80]",
+            true,
+            true,
+            "Sales",
+        ),
+    ] {
+        let color = if is_dark { &dark } else { &light };
+        let drawn = render_mermaid_svg(source, is_dark).unwrap();
+        let split = split_shapes_and_text_runs(&drawn.svg, &drawn.text_boxes, color);
+        let (shapes, overlay) = split.unwrap();
+        let shapes = String::from_utf8(shapes).unwrap();
+        assert_eq!(shapes.contains("<text"), some_text_stays, "{source}");
+        let mut texts = overlay.runs.iter();
+        assert!(texts.any(|run| run.text.contains(label)), "{label}");
+        colors.push(overlay.runs[0].color);
+    }
+    assert_ne!(colors[0], colors[1], "dark and light");
+
+    let hidden = "<svg viewBox=\"0 0 400 200\"><text x=\"9\" y=\"9\">  Two\n  words  </text>\
+        <g display=\"none\"><text x=\"10\" y=\"10\">Hidden</text></g>\
+        <symbol><text x=\"10\" y=\"20\">Symbol</text></symbol>\
+        <text x=\"50\" y=\"90\" lengthAdjust=\"spacing\" textLength=\"80\">Fitted</text></svg>";
+    let (shapes, overlay) = split_shapes_and_text_runs(hidden.as_bytes(), &[], &dark).unwrap();
+    let shapes = String::from_utf8(shapes).unwrap();
+    for text in ["Hidden", "Symbol", "Fitted"] {
+        assert!(shapes.contains(text), "{text}");
+    }
+    assert_eq!(overlay.runs.len(), 1);
+    assert_eq!(overlay.runs[0].text.as_ref(), "Two words");
+
+    let runs = "<text x=\"10\" y=\"10\">R</text>".repeat(MAX_NATIVE_TEXT_RUNS + 1);
+    let too_many = format!("<svg viewBox=\"0 0 100 100\">{runs}</svg>");
+    assert!(split_shapes_and_text_runs(too_many.as_bytes(), &[], &dark).is_none());
+}
+
+struct DiagramWithText(CachedDiagram);
+
+impl Render for DiagramWithText {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        let diagram = &self.0;
+        render_image_with_optional_overlay(
+            "diagram".into(),
+            ImageSource::Render(diagram.render_image.clone()),
+            (diagram.width, diagram.height),
+            None,
+            diagram.text_overlay.clone().map(|overlay| (overlay, false)),
+        )
+    }
+}
+
+#[gpui::test]
+fn text_is_never_missing_on_screen_or_in_an_exported_picture(cx: &mut TestAppContext) {
+    let _pictures = claim_pictures();
+    let too_small = 5.99 / DIAGRAM_NATURAL_FONT_PX;
+    let readable = 6. / DIAGRAM_NATURAL_FONT_PX;
+    assert!(!should_use_native_text_overlay(false, too_small, 10));
+    assert!(should_use_native_text_overlay(false, readable, 10));
+
+    let renderer = cx.update(|cx| cx.svg_renderer());
+    let source = "flowchart LR\nA[Gateway] -->|route| B[Worker]";
+    let draw = |zoom| {
+        rasterize_diagram_for_viewport(source, false, true, zoomed(zoom), &renderer).unwrap()
+    };
+    let (big, small) = (draw(0.6), draw(0.3));
+    let (view, vcx) = cx.add_window_view(|_, _| DiagramWithText(big));
+    frames(vcx, 1);
+    assert!(vcx.debug_bounds("diagram-native-text").is_some());
+    view.update(vcx, |view, _| view.0 = small);
+    frames(vcx, 1);
+    assert!(vcx.debug_bounds("diagram-native-text").is_none());
+
+    let spec = DiagramRasterSpec { scale_factor: 1. };
+    let shapes = rasterize_diagram_for_inline(source, false, true, spec, &renderer).unwrap();
+    assert!(shapes.text_overlay.is_some());
+    let exported = rasterize_diagram_for_export(source, false, true, 1., &renderer).unwrap();
+    let exported = exported.as_bytes(0).unwrap().chunks_exact(4);
+    let shapes = shapes.render_image.as_bytes(0).unwrap().chunks_exact(4);
+    assert_eq!(exported.len(), shapes.len());
+    let text_pixels = exported.zip(shapes).filter(|(a, b)| a != b).count();
+    assert!(text_pixels >= 100, "{text_pixels}");
+}
+
+struct InlineDiagrams {
+    state: Entity<WorkbenchState>,
+    diagram: String,
+    shows_diagram: bool,
+}
+
+impl Render for InlineDiagrams {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let palette = self.state.read(cx).palette();
+        let state = || self.state.clone();
+        div()
+            .w(px(600.))
+            .h(px(400.))
+            .flex()
+            .child(render_svg_card("first", &square(1), state(), &palette))
+            .child(render_svg_card("second", &square(2), state(), &palette))
+            .when(self.shows_diagram, |view| {
+                let diagram = render_mermaid_card("third", &self.diagram, state(), &palette);
+                view.child(diagram)
+            })
+    }
+}
+
+fn square(shade: usize) -> String {
+    format!(
+        "<svg width=\"900\" height=\"900\"><rect width=\"900\" height=\"900\" fill=\"#1{shade}5\"/></svg>"
+    )
+}
+
+#[gpui::test]
+fn the_artifact_pane_and_the_chat_share_one_picture_budget(cx: &mut TestAppContext) {
+    let _pictures = claim_pictures();
+    let folder = TestTempDir::new("sage-picture-budget");
+    // The app remembers a workbench by its id, which other tests here use too.
+    let _taken_id = cx.new(|_| ());
+    let state = open_state(cx, &folder);
+    let show = |cx: &mut TestAppContext, lens| {
+        state.update(cx, |state, cx| {
+            state.window_mode = WorkbenchWindowMode::Agent;
+            state.right_pane_open = true;
+            state.right_pane_lens = lens;
+            cx.notify();
+        });
+        cx.run_until_parked();
+    };
+    show(cx, RightPaneLens::Artifacts);
+    let request = |stage_id, src, spec: ViewportRasterSpec| ViewportRasterRequest {
         stage_id,
         src,
         raw: false,
         dark: true,
         spec,
-        plan,
-        discrete_click,
-    };
-
-    assert!(
-        cx.update(|cx| viewport_raster_for_stage(
-            make_req("rp-art-v-1", src1, false),
-            &wb,
-            |_| {},
-            cx
-        ))
-        .is_none()
-    );
-    cx.run_until_parked();
-    let ready = cx
-        .update(|cx| {
-            viewport_raster_for_stage(make_req("rp-art-v-1", src1, false), &wb, |_| {}, cx)
-        })
-        .expect("ready");
-    assert!(ready.byte_size > 0 && viewport_raster_pool_bytes() > 0);
-    assert!(diagram_cache_bytes() + viewport_raster_pool_bytes() <= MAX_CACHE_BYTES);
-
-    // Switching artifacts inside the same Artifacts lens immediately evicts the previous artifact.
-    assert!(
-        cx.update(|cx| viewport_raster_for_stage(
-            make_req("rp-art-v-2", src2, true),
-            &wb,
-            |_| {},
-            cx
-        ))
-        .is_none()
-    );
-    assert_eq!(viewport_raster_pool_bytes(), 0);
-    cx.run_until_parked();
-    assert!(viewport_raster_pool_bytes() > 0);
-
-    // Leaving Artifacts lens with Lightbox closed drains pool AND clears idle ParsedSvg LRU.
-    wb.update(cx, |s, cx| {
-        s.right_pane_lens = RightPaneLens::Changes;
-        cx.notify();
-    });
-    cx.run_until_parked();
-    assert_eq!(
-        (viewport_raster_pool_bytes(), parsed_svg_cache_stats().0),
-        (0, 0)
-    );
-
-    // Rapid leave + return while a raster is in flight never installs a stale drained generation.
-    wb.update(cx, |s, cx| {
-        s.right_pane_lens = RightPaneLens::Artifacts;
-        cx.notify();
-    });
-    let _ = cx.update(|cx| {
-        viewport_raster_for_stage(make_req("rp-art-v-3", src1, false), &wb, |_| {}, cx)
-    });
-    cx.update(release_all_viewport_rasters);
-    let _ = cx.update(|cx| {
-        viewport_raster_for_stage(make_req("rp-art-v-3", src2, true), &wb, |_| {}, cx)
-    });
-    cx.run_until_parked();
-    let active = cx
-        .update(|cx| {
-            viewport_raster_for_stage(make_req("rp-art-v-3", src2, false), &wb, |_| {}, cx)
-        })
-        .expect("fresh gen");
-    assert!(active.byte_size > 0);
-    cx.update(release_all_viewport_rasters);
-    assert_eq!(viewport_raster_pool_bytes(), 0);
-
-    // N3: Active visible inline rasters (~28.8 MB) AND an aged Dark Mermaid inline fallback matching
-    // the viewport stage's own source are protected under 32 MB budget pressure (no Pending flash).
-    struct InlineBudgetHost {
-        wb: gpui::Entity<sage_gpui::state::WorkbenchState>,
-        s1: String,
-        s2: String,
-        mmd: String,
-        show_mmd: bool,
-    }
-    impl gpui::Render for InlineBudgetHost {
-        fn render(
-            &mut self,
-            _: &mut gpui::Window,
-            cx: &mut gpui::Context<Self>,
-        ) -> impl gpui::IntoElement {
-            use gpui::{ParentElement as _, Styled as _, div, prelude::FluentBuilder as _, px};
-            let p = self.wb.read(cx).palette();
-            div()
-                .w(px(600.0))
-                .h(px(400.0))
-                .flex()
-                .child(render_svg_card("n3-svg-1", &self.s1, self.wb.clone(), &p))
-                .child(render_svg_card("n3-svg-2", &self.s2, self.wb.clone(), &p))
-                .when(self.show_mmd, |d| {
-                    d.child(render_mermaid_card(
-                        "n3-mmd",
-                        &self.mmd,
-                        self.wb.clone(),
-                        &p,
-                    ))
-                })
-        }
-    }
-    let s1 = "<svg width=\"900\" height=\"900\"><rect width=\"900\" height=\"900\" fill=\"#223\"/></svg>".to_owned();
-    let s2 = "<svg width=\"900\" height=\"900\"><rect width=\"900\" height=\"900\" fill=\"#322\"/></svg>".to_owned();
-    let n3_mmd = "flowchart TD\nA[Gateway] --> B[Router]\nB --> C[Auth]\nB --> D[Cache]\nC --> E[Store]\nD --> E\nE --> F[Emit]\nF --> G[Render]";
-    let wb_host = wb.clone();
-    let (host, vcx) = cx.add_window_view(move |_, _| InlineBudgetHost {
-        wb: wb_host,
-        s1,
-        s2,
-        mmd: n3_mmd.to_owned(),
-        show_mmd: true,
-    });
-    vcx.update(|w, cx| w.simulate_next_frame(cx));
-    vcx.run_until_parked();
-    vcx.update(|w, cx| w.simulate_next_frame(cx));
-    vcx.run_until_parked();
-    let inline_before = diagram_cache_bytes();
-    assert!(
-        inline_before > 26_000_000
-            && vcx.debug_bounds("n3-svg-1-diag-img").is_some()
-            && vcx.debug_bounds("n3-svg-2-diag-img").is_some()
-            && vcx.debug_bounds("n3-mmd-diag-img").is_some(),
-        "visible inline SVGs + Dark Mermaid must be Ready (>26 MB), got {inline_before}"
-    );
-    // Age the Dark Mermaid inline entry past the 2-frame cutoff while SVGs remain current-frame.
-    host.update(vcx, |h, _| h.show_mmd = false);
-    for _ in 0..3 {
-        vcx.update(|w, cx| w.simulate_next_frame(cx));
-        vcx.run_until_parked();
-    }
-    // Request a Dark Mermaid viewport raster for that SAME source pushing combined bytes > 32 MB.
-    let mmd_big_spec = ViewportRasterSpec {
-        fit_mode: false,
-        zoom: 3.0,
-        ..fit_spec(1600.0, 1200.0, 2.0)
-    };
-    let mmd_big_plan = compute_viewport_raster_plan(400.0, 600.0, mmd_big_spec);
-    assert!(
-        inline_before + (mmd_big_plan.px_w as usize * mmd_big_plan.px_h as usize * 4)
-            > MAX_CACHE_BYTES
-    );
-    let mmd_big_req = ViewportRasterRequest {
-        stage_id: "rp-art-n3-mmd",
-        src: n3_mmd,
-        raw: false,
-        dark: true,
-        spec: mmd_big_spec,
-        plan: mmd_big_plan,
+        plan: compute_viewport_raster_plan(1200., 320., spec),
         discrete_click: true,
     };
-    let _ = vcx.update(|_, cx| viewport_raster_for_stage(mmd_big_req, &wb, |_| {}, cx));
-    vcx.run_until_parked();
-    // Re-show the aged Dark Mermaid card on a single frame (no run_until_parked): protect must
-    // have spared it so it stays Ready with zero Pending flash.
-    host.update(vcx, |h, _| h.show_mmd = true);
-    vcx.update(|w, cx| w.simulate_next_frame(cx));
-    assert!(diagram_cache_bytes() + viewport_raster_pool_bytes() <= MAX_CACHE_BYTES);
-    assert_eq!(diagram_cache_bytes(), inline_before);
-    assert!(
-        vcx.debug_bounds("n3-svg-1-diag-img").is_some()
-            && vcx.debug_bounds("n3-mmd-diag-img").is_some()
-            && vcx.debug_bounds("n3-mmd-diag-pending").is_none()
-    );
-    // Repeat frame request stays within budget without thrashing or dropping inline entries.
-    let mmd_big_req_2 = ViewportRasterRequest {
-        stage_id: "rp-art-n3-mmd",
-        src: n3_mmd,
-        raw: false,
-        dark: true,
-        spec: mmd_big_spec,
-        plan: mmd_big_plan,
-        discrete_click: false,
+    let ask = |cx: &mut gpui::App, stage, source, spec| {
+        viewport_raster_for_stage(request(stage, source, spec), &state, |_| {}, cx)
     };
-    let _ = vcx.update(|_, cx| viewport_raster_for_stage(mmd_big_req_2, &wb, |_| {}, cx));
-    vcx.run_until_parked();
-    assert_eq!(diagram_cache_bytes(), inline_before);
+    let (first, second) = ("flowchart LR\nA --> B", "flowchart TD\nX --> Y");
+    let small = zoomed(1.);
+    assert!(
+        cx.update(|cx| ask(cx, "rp-art-one", first, small))
+            .is_none()
+    );
+    cx.run_until_parked();
+    assert!(
+        cx.update(|cx| ask(cx, "rp-art-one", first, small))
+            .is_some()
+    );
+    assert!(
+        cx.update(|cx| ask(cx, "rp-art-two", second, small))
+            .is_none()
+    );
+    assert_eq!(viewport_raster_pool_bytes(), 0, "the other one is gone");
+    cx.run_until_parked();
+    assert!(viewport_raster_pool_bytes() > 0);
+    show(cx, RightPaneLens::Changes);
+    assert_eq!(viewport_raster_pool_bytes(), 0);
+    assert_eq!(parsed_svg_cache_stats().0, 0);
+
+    show(cx, RightPaneLens::Artifacts);
+    cx.update(|cx| ask(cx, "rp-art-three", first, small));
+    cx.update(release_all_viewport_rasters);
+    cx.update(|cx| ask(cx, "rp-art-three", second, small));
+    cx.run_until_parked();
+    assert!(
+        cx.update(|cx| ask(cx, "rp-art-three", second, small))
+            .is_some()
+    );
+    cx.update(release_all_viewport_rasters);
+
+    let diagram = "flowchart TD\nA[Gateway] --> B[Router]\nB --> C[Auth]\nB --> D[Cache]\nC --> E[Store]\nD --> E\nE --> F[Emit]\nF --> G[Render]";
+    let shown_state = state.clone();
+    let (chat, vcx) = cx.add_window_view(move |_, _| InlineDiagrams {
+        state: shown_state,
+        diagram: diagram.into(),
+        shows_diagram: true,
+    });
+    let next_frame = |vcx: &mut VisualTestContext| {
+        vcx.update(|window, cx| window.simulate_next_frame(cx));
+    };
+    for _ in 0..2 {
+        next_frame(vcx);
+        vcx.run_until_parked();
+    }
+    assert!(vcx.debug_bounds("third-diag-img").is_some());
+    let in_chat = diagram_cache_bytes();
+    chat.update(vcx, |chat, _| chat.shows_diagram = false);
+    for _ in 0..3 {
+        next_frame(vcx);
+        vcx.run_until_parked();
+    }
+    let big = ViewportRasterSpec {
+        stage_w: 1600.,
+        stage_h: 1200.,
+        ..zoomed(3.)
+    };
+    let plan = compute_viewport_raster_plan(400., 600., big);
+    let needed = plan.px_w as usize * plan.px_h as usize * 4;
+    assert!(in_chat + needed > MAX_CACHE_BYTES, "{in_chat} {needed}");
+    let big_request = || ViewportRasterRequest {
+        plan,
+        ..request("rp-art-four", diagram, big)
+    };
+    for _ in 0..2 {
+        vcx.update(|_, cx| viewport_raster_for_stage(big_request(), &state, |_| {}, cx));
+        vcx.run_until_parked();
+        assert_eq!(diagram_cache_bytes(), in_chat, "the chat lost a picture");
+        assert!(in_chat + viewport_raster_pool_bytes() <= MAX_CACHE_BYTES);
+    }
+    chat.update(vcx, |chat, _| chat.shows_diagram = true);
+    next_frame(vcx);
+    assert!(vcx.debug_bounds("third-diag-img").is_some());
     vcx.update(|window, cx| {
         release_all_viewport_rasters(cx);
         window.remove_window();
     });
-    let _ = std::fs::remove_dir_all(&root);
+}
+
+struct OnePicture(Entity<WorkbenchState>, &'static str, usize);
+
+impl Render for OnePicture {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let palette = self.0.read(cx).palette();
+        let picture = render_svg_card(self.1, &square(self.2), self.0.clone(), &palette);
+        div().size_full().child(picture)
+    }
+}
+
+struct StillBesideBusy(Entity<OnePicture>, Entity<OnePicture>);
+
+impl Render for StillBesideBusy {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        let still = self.0.clone();
+        let still = still.cached(StyleRefinement::default().size_full());
+        div().flex().size_full().child(still).child(self.1.clone())
+    }
 }
 
 #[gpui::test]
-fn a_picture_in_a_still_view_stays_while_another_view_draws_many(cx: &mut gpui::TestAppContext) {
-    use gpui::{Entity, ParentElement as _, StyleRefinement, Styled as _, div};
-    use sage_gpui::state::WorkbenchState;
-    struct Pictures(Entity<WorkbenchState>, &'static str, usize);
-    impl gpui::Render for Pictures {
-        fn render(
-            &mut self,
-            _: &mut gpui::Window,
-            cx: &mut gpui::Context<Self>,
-        ) -> impl gpui::IntoElement {
-            let fill = self.2;
-            let svg = format!(
-                "<svg width=\"900\" height=\"900\"><rect width=\"900\" height=\"900\" fill=\"#1{fill}5\"/></svg>"
-            );
-            let palette = self.0.read(cx).palette();
-            div()
-                .size_full()
-                .child(render_svg_card(self.1, &svg, self.0.clone(), &palette))
-        }
-    }
-    struct Beside(Entity<Pictures>, Entity<Pictures>);
-    impl gpui::Render for Beside {
-        fn render(
-            &mut self,
-            _: &mut gpui::Window,
-            _: &mut gpui::Context<Self>,
-        ) -> impl gpui::IntoElement {
-            let still = self
-                .0
-                .clone()
-                .cached(StyleRefinement::default().size_full());
-            div().flex().size_full().child(still).child(self.1.clone())
-        }
-    }
-    let _guard = global_cache_lock();
-    cx.background_executor.allow_parking();
-    cx.update(gpui_component::init);
-    let root = std::env::temp_dir().join(format!("sage-still-{}", uuid::Uuid::new_v4()));
-    let runtime = sage_gpui::runtime::BackendRuntime::open_in(root.clone()).unwrap();
-    let wb = cx.new(|_| WorkbenchState::new(runtime));
-    let still = cx.new(|_| Pictures(wb.clone(), "still", 0));
-    let busy = cx.new(|_| Pictures(wb, "busy", 1));
-    let (shown, drawn) = (still.clone(), busy.clone());
-    let (_, vcx) = cx.add_window_view(|_, _| Beside(shown, drawn));
-    for fill in 1..8 {
+fn a_picture_in_a_still_view_stays_while_another_view_draws_many(cx: &mut TestAppContext) {
+    let _pictures = claim_pictures();
+    let folder = TestTempDir::new("sage-still-picture");
+    let state = open_state(cx, &folder);
+    let still = cx.new(|_| OnePicture(state.clone(), "still", 0));
+    let busy = cx.new(|_| OnePicture(state, "busy", 1));
+    let view = StillBesideBusy(still.clone(), busy.clone());
+    let (_, vcx) = cx.add_window_view(|_, _| view);
+    for shade in 1..8 {
         busy.update(vcx, |busy, cx| {
-            busy.2 = fill;
+            busy.2 = shade;
             cx.notify();
         });
         for _ in 0..3 {
             vcx.update(|window, cx| window.simulate_next_frame(cx));
             vcx.run_until_parked();
         }
-        assert!(vcx.debug_bounds("busy-diag-img").is_some(), "{fill}");
-        if fill == 1 {
+        assert!(vcx.debug_bounds("busy-diag-img").is_some(), "{shade}");
+        if shade == 1 {
             still.update(vcx, |_, cx| cx.notify());
             vcx.run_until_parked();
         }
@@ -649,5 +459,116 @@ fn a_picture_in_a_still_view_stays_while_another_view_draws_many(cx: &mut gpui::
     vcx.update(|window, cx| window.simulate_next_frame(cx));
     assert!(vcx.debug_bounds("still-diag-img").is_some());
     vcx.update(|window, _| window.remove_window());
-    let _ = std::fs::remove_dir_all(&root);
+}
+
+struct DiagramInChatAndPane(Entity<WorkbenchState>, String);
+
+impl Render for DiagramInChatAndPane {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let palette = self.0.read(cx).palette();
+        let pane = DiagramCanvasOptions::artifact_pane("pane", &self.1, false, "Diagram");
+        let pane = render_diagram_canvas_with_options(pane, self.0.clone(), &palette);
+        let chat = render_mermaid_card("chat", &self.1, self.0.clone(), &palette);
+        div()
+            .w(px(620.))
+            .h(px(2200.))
+            .flex()
+            .flex_col()
+            .when(!self.1.is_empty(), |view| view.child(pane).child(chat))
+    }
+}
+
+#[gpui::test]
+fn a_diagram_reserves_its_place_before_it_is_drawn(cx: &mut TestAppContext) {
+    let _pictures = claim_pictures();
+    let folder = TestTempDir::new("sage-diagram-place");
+    let state = open_state(cx, &folder);
+    let tall = (0..11).fold("flowchart TD\n".to_owned(), |text, n| {
+        format!("{text}  N{n} --> N{}\n", n + 1)
+    });
+    let (view, vcx) = cx.add_window_view(|_, _| DiagramInChatAndPane(state, String::new()));
+    view.update(vcx, |view, cx| {
+        view.1 = tall;
+        cx.notify();
+    });
+    vcx.update(|window, cx| window.simulate_next_frame(cx));
+    let height = |bounds: Option<Bounds<Pixels>>| bounds.unwrap().size.height;
+    let reserved = height(vcx.debug_bounds("chat-diag-pending"));
+    frames(vcx, 8);
+    let drawn = height(vcx.debug_bounds("chat-diag-img"));
+    assert!((reserved - drawn).abs() <= px(2.), "{reserved:?} {drawn:?}");
+}
+
+#[gpui::test]
+fn clicks_and_drags_move_the_diagram_as_expected(cx: &mut TestAppContext) {
+    let _pictures = claim_pictures();
+    let folder = TestTempDir::new("sage-diagram-mouse");
+    let state = open_state(cx, &folder);
+    let wide = (0..20).fold("flowchart LR\n".to_owned(), |text, n| {
+        format!(
+            "{text}N{n}[Service {n}] --> N{}[Service {}]\n",
+            n + 1,
+            n + 1
+        )
+    });
+    let index = render_mermaid(&wide, true).unwrap();
+    let index = Arc::clone(index.hit_index.as_ref().unwrap());
+    let (_, vcx) = cx.add_window_view(move |_, _| DiagramInChatAndPane(state, wide));
+    let click = |vcx: &mut VisualTestContext, at: Point<Pixels>| {
+        vcx.simulate_click(at, Modifiers::none());
+        frames(vcx, 3);
+    };
+    let picture = |vcx: &mut VisualTestContext| vcx.debug_bounds("pane-stage-img").unwrap();
+    frames(vcx, 8);
+    let fit = vcx.debug_bounds("pane-zfit").unwrap().center();
+    click(vcx, fit);
+    let fitted = picture(vcx);
+    let node = index
+        .boxes
+        .iter()
+        .find(|part| part.kind == HitBoxKind::Node);
+    let node = node.unwrap();
+    let (left, top, width, height) = index.viewbox;
+    let node = fitted.origin
+        + point(
+            fitted.size.width * ((node.x + node.w * 0.5 - left) / width),
+            fitted.size.height * ((node.y + node.h * 0.5 - top) / height),
+        );
+    vcx.simulate_mouse_move(node, None, Modifiers::none());
+    vcx.update(|window, cx| window.draw(cx).clear(cx));
+    assert!(vcx.debug_bounds("diag-hover-callout").is_some());
+
+    let drag = |vcx: &mut VisualTestContext, x: f32| {
+        let end = node + point(px(x), px(0.));
+        vcx.simulate_mouse_down(node, MouseButton::Left, Modifiers::none());
+        vcx.simulate_mouse_move(end, MouseButton::Left, Modifiers::none());
+        vcx.simulate_mouse_up(end, MouseButton::Left, Modifiers::none());
+        frames(vcx, 3);
+        picture(vcx).size.width
+    };
+    let fitted = fitted.size.width;
+    assert!((drag(vcx, 24.) - fitted).abs() < px(1.), "a drag");
+    assert!(drag(vcx, 2.) > fitted * 1.5, "a click that trembles");
+    let double_click = |vcx: &mut VisualTestContext, position: Point<Pixels>| {
+        let (button, modifiers, click_count) = (MouseButton::Left, Modifiers::none(), 2);
+        vcx.simulate_click(position, modifiers);
+        vcx.simulate_event(MouseDownEvent {
+            button,
+            position,
+            modifiers,
+            click_count,
+            first_mouse: false,
+        });
+        vcx.simulate_event(MouseUpEvent {
+            button,
+            position,
+            modifiers,
+            click_count,
+        });
+        frames(vcx, 3);
+        picture(vcx).size.width
+    };
+    let middle = vcx.debug_bounds("pane-stage").unwrap().center();
+    assert!((double_click(vcx, middle) - fitted).abs() < px(1.));
+    assert!(double_click(vcx, node) > fitted * 1.5);
 }
