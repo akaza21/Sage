@@ -2,15 +2,16 @@
 
 use gpui::{Bounds, Pixels, ScrollDelta, ScrollEvent};
 
-pub const MIN_ZOOM: f32 = 0.25;
-pub const MAX_ZOOM: f32 = 4.0;
-pub const ZOOM_STEP: f32 = 0.25;
-pub const ARTIFACT_STAGE_PAD_PX: f32 = 12.0;
-pub const DRAG_THRESHOLD_PX: f32 = 4.0;
+use super::normalize::{STAGE_PAD_PX, ViewportRasterSpec};
+
+pub(super) const MIN_ZOOM: f32 = 0.25;
+pub(super) const MAX_ZOOM: f32 = 4.0;
+pub(super) const ZOOM_STEP: f32 = 0.25;
+pub(super) const DRAG_THRESHOLD_PX: f32 = 4.0;
 
 /// Computes the framed Artifact Pane stage height from displayed diagram height and max cap (`N2`).
-pub fn artifact_stage_height(display_h: f32, max_stage_h: f32) -> f32 {
-    (display_h + ARTIFACT_STAGE_PAD_PX * 2.0).clamp(120.0, max_stage_h.max(120.0))
+pub(super) fn artifact_stage_height(display_h: f32, max_stage_h: f32) -> f32 {
+    (display_h + STAGE_PAD_PX * 2.0).clamp(120.0, max_stage_h.max(120.0))
 }
 
 /// Interactive zoom & pan viewport state (`25%`..=`400%`, fit mode, bounded drag-to-pan).
@@ -52,6 +53,22 @@ impl ZoomPanState {
         Self {
             fit_mode: false,
             ..Self::fit()
+        }
+    }
+
+    pub fn raster_spec(
+        &self,
+        (stage_w, stage_h): (f32, f32),
+        scale_factor: f32,
+    ) -> ViewportRasterSpec {
+        ViewportRasterSpec {
+            stage_w,
+            stage_h,
+            fit_mode: self.fit_mode,
+            zoom: self.zoom,
+            pan_x: self.pan_x,
+            pan_y: self.pan_y,
+            scale_factor,
         }
     }
 
@@ -419,7 +436,7 @@ fn clamp_axis_without_jump(prev: f32, next: f32, limit: f32) -> f32 {
 }
 
 /// Extracts normalized vertical wheel lines from a GPUI `ScrollEvent` (positive = zoom in).
-pub fn scroll_event_zoom_lines(ev: &ScrollEvent) -> f32 {
+pub(super) fn scroll_event_zoom_lines(ev: &ScrollEvent) -> f32 {
     match ev.delta {
         ScrollDelta::Lines(pt) => pt.y,
         ScrollDelta::Pixels(pt) => f32::from(pt.y) / 48.0,

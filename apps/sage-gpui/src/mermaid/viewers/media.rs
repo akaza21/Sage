@@ -69,14 +69,7 @@ impl RenderOnce for ImageViewerView {
                 )
             })
             .unwrap_or((640.0, 380.0));
-        let layout = compute_diagram_display_layout(
-            nat_w,
-            nat_h,
-            (vw - 24.0).max(120.0),
-            (vh - 24.0).max(120.0),
-            vp.fit_mode,
-            vp.zoom,
-        );
+        let layout = compute_diagram_display_layout(nat_w, nat_h, (vw, vh), vp.fit_mode, vp.zoom);
         let (base_w, base_h) = (nat_w, nat_h);
         let meta = image_facts(self.byte_len, self.dimensions);
         let copy_text = self.data_url.clone().unwrap_or_else(|| self.label.clone());

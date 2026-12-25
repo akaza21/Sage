@@ -1,385 +1,256 @@
-//! Exact-DPI viewport rasterizer, 2× premultiplied-BGRA supersampled box downsampler,
-//! and bounded `ParsedSvg` (`usvg::Tree`) LRU cache (hard `<= 4`-entry + `<= 2 MB` raw input
-//! SVG byte cap, cleared on idle teardown) shared by Artifact Pane and Lightbox.
-
-use sage_core::sync::lock;
 use std::collections::VecDeque;
-use std::collections::hash_map::DefaultHasher;
-use std::hash::{Hash, Hasher};
-use std::sync::{Arc, Mutex, OnceLock};
+use std::hash::{DefaultHasher, Hash, Hasher};
+use std::sync::{Arc, Mutex};
 
-use gpui::{ParsedSvg, RenderImage, SvgRenderer};
+use gpui::{ParsedSvg, SvgRenderer};
+use sage_core::sync::lock;
 
 use super::hit_index::DiagramHitIndex;
 use super::normalize::{ViewportRasterPlan, ViewportRasterSpec, compute_viewport_raster_plan};
 use super::svg_safe::{
-    find_svg_open_tag, parse_svg_dimensions, parse_svg_locked, parse_viewbox_rect,
+    Rect, find_svg_open_tag, parse_svg_dimensions, parse_svg_locked, parse_viewbox_rect,
+    without_attrs,
 };
 use super::svg_theme::{diagram_theme_hex, with_mermaid_text_weight};
 use super::text_extract::{DiagramTextOverlay, split_shapes_and_text_runs};
 use super::text_overlay::should_use_native_text_overlay;
-use super::{render_mermaid_svg, render_svg_diagram};
+use super::{RenderedDiagram, render_diagram};
 
-pub const PARSED_SVG_LRU_CAP: usize = 4;
-/// Hard raw input SVG byte cap across the `<= 4` cached `ParsedSvg` entries (not a heap profiler
-/// measurement; the cache is also cleared on idle teardown when Lightbox & Artifacts close, `F6`).
-pub const MAX_PARSED_SVG_CACHE_BYTES: usize = 2 * 1024 * 1024;
-
-#[derive(Clone)]
-pub struct CachedDiagram {
-    pub render_image: Arc<RenderImage>,
-    pub width: f32,
-    pub height: f32,
-    pub byte_size: usize,
-    pub kind: &'static str,
-    pub crop: Option<(f32, f32, f32, f32)>,
-    pub text_overlay: Option<Arc<DiagramTextOverlay>>,
-    pub hit_index: Option<Arc<DiagramHitIndex>>,
-}
+const PARSED_SVG_LRU_CAP: usize = 4;
+const MAX_PARSED_SVG_CACHE_BYTES: usize = 2 * 1024 * 1024;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub struct ParsedSvgCacheKey {
-    pub content_hash: u64,
-    pub content_len: usize,
-    pub dark: bool,
-    pub raw: bool,
-    pub theme_fp: u32,
-    pub bold_small_text: bool,
-    pub shapes_only: bool,
+pub struct DiagramId {
+    pub(super) text: (u64, usize),
+    pub(super) raw: bool,
+    pub(super) dark: bool,
+    theme: u32,
 }
 
-type CropKey = (i32, i32, i32, i32);
+impl DiagramId {
+    pub fn of(src: &str, raw: bool, dark: bool) -> Self {
+        let mut hasher = DefaultHasher::new();
+        src.hash(&mut hasher);
+        Self {
+            text: (hasher.finish(), src.len()),
+            raw,
+            dark: !raw && dark,
+            theme: if raw {
+                0
+            } else {
+                crate::theme::active_diagram_theme_fingerprint(dark)
+            },
+        }
+    }
+}
+
+pub(super) fn text_and_hit_bytes(
+    text: Option<&DiagramTextOverlay>,
+    hits: Option<&DiagramHitIndex>,
+) -> usize {
+    text.map_or(0, DiagramTextOverlay::estimated_bytes)
+        + hits.map_or(0, DiagramHitIndex::estimated_bytes)
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Drawn {
+    Shapes,
+    Whole { bold: bool },
+}
 
 #[derive(Clone)]
 struct ParsedSvgEntry {
-    parsed: Option<Arc<ParsedSvg>>,
-    last_crop: Option<(CropKey, Arc<ParsedSvg>)>,
-    full_svg: Arc<Vec<u8>>,
-    svg: Arc<Vec<u8>>,
-    text_boxes: Arc<Vec<(f32, f32, f32, f32)>>,
+    key: (DiagramId, Drawn),
+    diagram: Arc<RenderedDiagram>,
+    changed_svg: Option<Arc<Vec<u8>>>,
     text_overlay: Option<Arc<DiagramTextOverlay>>,
-    hit_index: Option<Arc<DiagramHitIndex>>,
     split_failed: bool,
-    width: f32,
-    height: f32,
-    kind: &'static str,
-    svg_bytes: usize,
+    parsed: Option<Arc<ParsedSvg>>,
+    last_crop: Option<([i32; 4], Arc<ParsedSvg>)>,
+    bytes: usize,
 }
 
-pub(super) struct ResolvedParsedTree {
-    pub tree: Arc<ParsedSvg>,
-    pub width: f32,
-    pub height: f32,
-    pub kind: &'static str,
-    pub plan: ViewportRasterPlan,
-    pub text_overlay: Option<Arc<DiagramTextOverlay>>,
-    pub hit_index: Option<Arc<DiagramHitIndex>>,
+impl ParsedSvgEntry {
+    fn new(
+        key: (DiagramId, Drawn),
+        diagram: Arc<RenderedDiagram>,
+        changed_svg: Option<Vec<u8>>,
+        text_overlay: Option<DiagramTextOverlay>,
+        split_failed: bool,
+    ) -> Self {
+        let bytes = diagram.svg.len()
+            + changed_svg.as_ref().map_or(0, Vec::len)
+            + diagram.text_boxes.len() * std::mem::size_of::<Rect>()
+            + text_and_hit_bytes(text_overlay.as_ref(), diagram.hit_index.as_deref());
+        Self {
+            key,
+            diagram,
+            changed_svg: changed_svg.map(Arc::new),
+            text_overlay: text_overlay.map(Arc::new),
+            split_failed,
+            parsed: None,
+            last_crop: None,
+            bytes,
+        }
+    }
+
+    fn svg(&self) -> &[u8] {
+        self.changed_svg.as_deref().unwrap_or(&self.diagram.svg)
+    }
+
+    fn tree(
+        &mut self,
+        crop: Option<Rect>,
+        renderer: &SvgRenderer,
+    ) -> Result<(Arc<ParsedSvg>, bool), String> {
+        let Some(crop) = crop else {
+            if let Some(tree) = &self.parsed {
+                return Ok((Arc::clone(tree), true));
+            }
+            let tree = Arc::new(parse_svg_locked(self.svg(), renderer)?);
+            self.parsed = Some(Arc::clone(&tree));
+            return Ok((tree, false));
+        };
+        let (x, y, w, h) = crop;
+        let place = [x, y, w, h].map(|side| (side * 100.0).round() as i32);
+        if let Some((cached, tree)) = &self.last_crop
+            && *cached == place
+        {
+            return Ok((Arc::clone(tree), true));
+        }
+        let cropped = crop_svg_viewbox(self.svg(), crop);
+        let svg = cropped.as_deref().unwrap_or(self.svg());
+        let tree = Arc::new(parse_svg_locked(svg, renderer)?);
+        self.last_crop = Some((place, Arc::clone(&tree)));
+        Ok((tree, false))
+    }
 }
 
-#[derive(Default)]
 struct ParsedSvgLru {
-    entries: VecDeque<(ParsedSvgCacheKey, ParsedSvgEntry)>,
-    total_bytes: usize,
+    entries: VecDeque<ParsedSvgEntry>,
     hits: u64,
     misses: u64,
 }
 
-static PARSED_SVG_LRU: OnceLock<Mutex<ParsedSvgLru>> = OnceLock::new();
-
-fn parsed_lru() -> &'static Mutex<ParsedSvgLru> {
-    PARSED_SVG_LRU.get_or_init(|| Mutex::new(ParsedSvgLru::default()))
-}
+static PARSED_SVGS: Mutex<ParsedSvgLru> = Mutex::new(ParsedSvgLru {
+    entries: VecDeque::new(),
+    hits: 0,
+    misses: 0,
+});
 
 impl ParsedSvgLru {
-    fn get_exact(&mut self, key: ParsedSvgCacheKey) -> Option<ParsedSvgEntry> {
-        let pos = self.entries.iter().position(|(k, _)| *k == key)?;
-        let item = self.entries.remove(pos)?;
-        let out = item.1.clone();
-        self.entries.push_back(item);
-        Some(out)
+    fn total_bytes(&self) -> usize {
+        self.entries.iter().map(|entry| entry.bytes).sum()
     }
 
-    fn peek_any_weight(&self, b: ParsedSvgCacheKey) -> Option<ParsedSvgEntry> {
-        self.entries.iter().rev().find_map(|(k, v)| {
-            (k.content_hash == b.content_hash
-                && k.content_len == b.content_len
-                && k.dark == b.dark
-                && k.raw == b.raw
-                && k.theme_fp == b.theme_fp)
-                .then(|| v.clone())
-        })
+    fn find(&self, matches: impl Fn(&(DiagramId, Drawn)) -> bool) -> Option<ParsedSvgEntry> {
+        self.entries.iter().rev().find(|e| matches(&e.key)).cloned()
     }
 
-    fn insert(&mut self, key: ParsedSvgCacheKey, entry: ParsedSvgEntry) {
-        if let Some(pos) = self.entries.iter().position(|(k, _)| *k == key)
-            && let Some((_, old)) = self.entries.remove(pos)
-        {
-            self.total_bytes = self.total_bytes.saturating_sub(old.svg_bytes);
-        }
-        if entry.svg_bytes > MAX_PARSED_SVG_CACHE_BYTES {
+    fn insert(&mut self, entry: ParsedSvgEntry) {
+        self.entries.retain(|old| old.key != entry.key);
+        if entry.bytes > MAX_PARSED_SVG_CACHE_BYTES {
             return;
         }
         while self.entries.len() >= PARSED_SVG_LRU_CAP
-            || self.total_bytes.saturating_add(entry.svg_bytes) > MAX_PARSED_SVG_CACHE_BYTES
+            || self.total_bytes() + entry.bytes > MAX_PARSED_SVG_CACHE_BYTES
         {
-            let Some((_, old)) = self.entries.pop_front() else {
-                break;
-            };
-            self.total_bytes = self.total_bytes.saturating_sub(old.svg_bytes);
+            self.entries.pop_front();
         }
-        self.total_bytes = self.total_bytes.saturating_add(entry.svg_bytes);
-        self.entries.push_back((key, entry));
+        self.entries.push_back(entry);
     }
 }
 
-/// Returns `(entries, raw_svg_bytes, hits, misses)` for the bounded `ParsedSvg` LRU cache.
 pub fn parsed_svg_cache_stats() -> (usize, usize, u64, u64) {
-    let g = lock(parsed_lru());
-    (g.entries.len(), g.total_bytes, g.hits, g.misses)
+    let cache = lock(&PARSED_SVGS);
+    let count = cache.entries.len();
+    (count, cache.total_bytes(), cache.hits, cache.misses)
 }
 
-/// Clears the bounded `ParsedSvg` LRU cache and resets hit/miss counters.
 pub fn clear_parsed_svg_cache() {
-    *lock(parsed_lru()) = ParsedSvgLru::default();
+    let mut cache = lock(&PARSED_SVGS);
+    cache.entries.clear();
+    (cache.hits, cache.misses) = (0, 0);
 }
 
-pub(super) fn content_hash(src: &str) -> u64 {
-    let mut h = DefaultHasher::new();
-    src.hash(&mut h);
-    h.finish()
-}
-
-fn strip_open_attr(tag: &str, name: &str) -> String {
-    let lower = tag.to_ascii_lowercase();
-    let mut pos = 0usize;
-    while let Some(rel) = lower[pos..].find(name) {
-        let (start, end) = (pos + rel, pos + rel + name.len());
-        if start > 0
-            && lower.as_bytes()[start - 1].is_ascii_whitespace()
-            && let Some(val) = tag[end..]
-                .trim_start()
-                .strip_prefix('=')
-                .map(str::trim_start)
-            && let Some(q) = val.bytes().next().filter(|&b| b == b'"' || b == b'\'')
-            && let Some(q_end) = val[1..].find(q as char)
-        {
-            return format!(
-                "{}{}",
-                &tag[..start - 1],
-                &tag[tag.len() - val.len() + 2 + q_end..]
-            );
-        }
-        pos = end;
-    }
-    tag.to_owned()
-}
-
-fn crop_svg_viewbox(svg: &[u8], crop: (f32, f32, f32, f32)) -> Option<Vec<u8>> {
+fn crop_svg_viewbox(svg: &[u8], (x, y, w, h): Rect) -> Option<Vec<u8>> {
     let text = std::str::from_utf8(svg).ok()?;
     let (start, end) = find_svg_open_tag(text)?;
-    let orig_tag = &text[start..=end];
-    let (orig_w, orig_h) = parse_svg_dimensions(orig_tag);
-    let (ox, oy, sx, sy) = match parse_viewbox_rect(orig_tag) {
-        Some((vx, vy, vw, vh)) => (vx, vy, vw / orig_w.max(1.0), vh / orig_h.max(1.0)),
-        None => (0.0, 0.0, 1.0, 1.0),
-    };
-    let (cx, cy, cw, ch) = crop;
-    let cleaned = strip_open_attr(
-        &strip_open_attr(&strip_open_attr(orig_tag, "viewbox"), "width"),
-        "height",
+    let tag = &text[start..end];
+    let (full_w, full_h) = parse_svg_dimensions(&text[start..=end]);
+    let (left, top, box_w, box_h) = parse_viewbox_rect(tag).unwrap_or((0.0, 0.0, full_w, full_h));
+    let (scale_x, scale_y) = (box_w / full_w, box_h / full_h);
+    let cropped = format!(
+        "{}{} width=\"{w:.2}\" height=\"{h:.2}\" viewBox=\"{:.2} {:.2} {:.2} {:.2}\"{}",
+        &text[..start],
+        without_attrs(tag, &["viewbox", "width", "height"]),
+        left + x * scale_x,
+        top + y * scale_y,
+        (w * scale_x).max(1.0),
+        (h * scale_y).max(1.0),
+        &text[end..],
     );
-    let close_idx = cleaned.len().saturating_sub(1);
-    let insert = format!(
-        " width=\"{cw:.2}\" height=\"{ch:.2}\" viewBox=\"{:.2} {:.2} {:.2} {:.2}\"",
-        ox + cx * sx,
-        oy + cy * sy,
-        (cw * sx).max(1.0),
-        (ch * sy).max(1.0),
-    );
-    Some(
-        format!(
-            "{}{}{}{}{}",
-            &text[..start],
-            &cleaned[..close_idx],
-            insert,
-            &cleaned[close_idx..],
-            &text[end + 1..],
-        )
-        .into_bytes(),
-    )
+    Some(cropped.into_bytes())
 }
 
-fn quantize_crop(c: (f32, f32, f32, f32)) -> CropKey {
-    (
-        (c.0 * 100.0).round() as i32,
-        (c.1 * 100.0).round() as i32,
-        (c.2 * 100.0).round() as i32,
-        (c.3 * 100.0).round() as i32,
-    )
-}
-
-type EntryExtras = (
-    Arc<Vec<(f32, f32, f32, f32)>>,
+type ResolvedTree = (
+    Arc<ParsedSvg>,
+    ViewportRasterPlan,
+    Arc<RenderedDiagram>,
     Option<Arc<DiagramTextOverlay>>,
-    Option<Arc<DiagramHitIndex>>,
-    bool,
-    (f32, f32, &'static str),
 );
 
-fn make_entry(full_svg: Arc<Vec<u8>>, svg: Arc<Vec<u8>>, x: EntryExtras) -> ParsedSvgEntry {
-    let (text_boxes, text_overlay, hit_index, split_failed, dims) = x;
-    let full_extra = if Arc::ptr_eq(&svg, &full_svg) {
-        0
-    } else {
-        full_svg.len()
-    };
-    let ov_b = text_overlay
-        .as_deref()
-        .map_or(0, DiagramTextOverlay::estimated_bytes);
-    let hi_b = hit_index
-        .as_deref()
-        .map_or(0, DiagramHitIndex::estimated_bytes);
-    let box_b = text_boxes.len() * std::mem::size_of::<(f32, f32, f32, f32)>();
-    ParsedSvgEntry {
-        parsed: None,
-        last_crop: None,
-        svg_bytes: svg.len() + full_extra + ov_b + hi_b + box_b,
-        full_svg,
-        svg,
-        text_boxes,
-        text_overlay,
-        hit_index,
-        split_failed,
-        width: dims.0,
-        height: dims.1,
-        kind: dims.2,
-    }
-}
-
-/// Resolves cached SVG + `ParsedSvg` without double-parsing cropped cold misses (`F7`) and
-/// preserves exact `bold_small_text` keys when `split_shapes_and_text_runs` fails closed (`DF2-2`).
 pub(super) fn resolve_parsed_tree(
     src: &str,
     raw: bool,
     dark: bool,
     spec: ViewportRasterSpec,
-    svg_renderer: &SvgRenderer,
-) -> Result<ResolvedParsedTree, String> {
-    let theme_fp = if raw {
-        0
+    renderer: &SvgRenderer,
+) -> Result<ResolvedTree, String> {
+    let id = DiagramId::of(src, raw, dark);
+    let known = lock(&PARSED_SVGS).find(|(known, _)| *known == id);
+    let (diagram, split_failed) = match known {
+        Some(entry) => (entry.diagram, entry.split_failed),
+        None => (Arc::new(render_diagram(src, raw, dark)?), false),
+    };
+    let plan = compute_viewport_raster_plan(diagram.width, diagram.height, spec);
+    let cached = |key| lock(&PARSED_SVGS).find(|known| *known == key);
+    let shapes = || {
+        let key = (id, Drawn::Shapes);
+        cached(key).or_else(|| {
+            let color = diagram_theme_hex(dark).text;
+            let (svg, text) =
+                split_shapes_and_text_runs(&diagram.svg, &diagram.text_boxes, &color)?;
+            let diagram = Arc::clone(&diagram);
+            Some(ParsedSvgEntry::new(
+                key,
+                diagram,
+                Some(svg),
+                Some(text),
+                false,
+            ))
+        })
+    };
+    let wants_shapes = should_use_native_text_overlay(raw, plan.shown_scale, 1) && !split_failed;
+    let mut entry = wants_shapes.then(shapes).flatten().unwrap_or_else(|| {
+        let bold = !raw && plan.bold_small_text;
+        let key = (id, Drawn::Whole { bold });
+        cached(key).unwrap_or_else(|| {
+            let svg = (!raw)
+                .then(|| with_mermaid_text_weight(&diagram.svg, bold))
+                .flatten();
+            let split_failed = split_failed || wants_shapes;
+            ParsedSvgEntry::new(key, Arc::clone(&diagram), svg, None, split_failed)
+        })
+    });
+    let (tree, was_parsed) = entry.tree(plan.crop, renderer)?;
+    let text_overlay = entry.text_overlay.clone();
+    let mut cache = lock(&PARSED_SVGS);
+    if was_parsed {
+        cache.hits += 1;
     } else {
-        crate::theme::active_diagram_theme_fingerprint(dark)
-    };
-    let probe = ParsedSvgCacheKey {
-        content_hash: content_hash(src),
-        content_len: src.len(),
-        dark: !raw && dark,
-        raw,
-        theme_fp,
-        bold_small_text: false,
-        shapes_only: false,
-    };
-    let existing = lock(parsed_lru()).peek_any_weight(probe);
-    let (dims, full_svg, text_boxes, hit_index, prev_failed) = if let Some(e) = existing {
-        (
-            (e.width, e.height, e.kind),
-            e.full_svg,
-            e.text_boxes,
-            e.hit_index,
-            e.split_failed,
-        )
-    } else {
-        let d = if raw {
-            render_svg_diagram(src)?
-        } else {
-            render_mermaid_svg(src, dark)?
-        };
-        (
-            (d.width, d.height, d.kind),
-            Arc::new(d.svg),
-            Arc::new(d.text_boxes),
-            d.hit_index,
-            false,
-        )
-    };
-    let (width, height, kind) = dims;
-    let plan = compute_viewport_raster_plan(width, height, spec);
-    let want_shapes = should_use_native_text_overlay(raw, plan.shown_scale, 1);
-    let full_key = ParsedSvgCacheKey {
-        bold_small_text: !raw && plan.bold_small_text,
-        shapes_only: false,
-        ..probe
-    };
-    let shapes_key = ParsedSvgCacheKey {
-        bold_small_text: false,
-        shapes_only: true,
-        ..probe
-    };
-    let get_cached = |k| lock(parsed_lru()).get_exact(k);
-    let build_full = |full: Arc<Vec<u8>>, boxes, hi, failed| {
-        let svg = if raw {
-            Arc::clone(&full)
-        } else {
-            with_mermaid_text_weight(&full, full_key.bold_small_text)
-                .map_or_else(|| Arc::clone(&full), Arc::new)
-        };
-        make_entry(full, svg, (boxes, None, hi, failed, dims))
-    };
-    let (key, mut entry) = if want_shapes && !prev_failed {
-        if let Some(e) = get_cached(shapes_key) {
-            (shapes_key, e)
-        } else if let Some((s, ov)) =
-            split_shapes_and_text_runs(&full_svg, &text_boxes, &diagram_theme_hex(dark).text)
-        {
-            let ex = (text_boxes, Some(Arc::new(ov)), hit_index, false, dims);
-            (shapes_key, make_entry(full_svg, Arc::new(s), ex))
-        } else {
-            let e = get_cached(full_key)
-                .unwrap_or_else(|| build_full(full_svg, text_boxes, hit_index, true));
-            (full_key, e)
-        }
-    } else {
-        let e = get_cached(full_key)
-            .unwrap_or_else(|| build_full(full_svg, text_boxes, hit_index, prev_failed));
-        (full_key, e)
-    };
-    let (tree, hit) = if let Some(crop) = plan.crop {
-        let qk = quantize_crop(crop);
-        if let Some((ck, ref cached_tree)) = entry.last_crop
-            && ck == qk
-        {
-            (Arc::clone(cached_tree), true)
-        } else {
-            let cropped = crop_svg_viewbox(&entry.svg, crop);
-            let parsed = Arc::new(parse_svg_locked(
-                cropped.as_deref().unwrap_or(&entry.svg),
-                svg_renderer,
-            )?);
-            entry.last_crop = Some((qk, Arc::clone(&parsed)));
-            (parsed, false)
-        }
-    } else if let Some(ref cached_tree) = entry.parsed {
-        (Arc::clone(cached_tree), true)
-    } else {
-        let parsed = Arc::new(parse_svg_locked(&entry.svg, svg_renderer)?);
-        entry.parsed = Some(Arc::clone(&parsed));
-        (parsed, false)
-    };
-    let (text_overlay, hit_index) = (entry.text_overlay.clone(), entry.hit_index.clone());
-    let mut g = lock(parsed_lru());
-    if hit {
-        g.hits = g.hits.saturating_add(1);
-    } else {
-        g.misses = g.misses.saturating_add(1);
+        cache.misses += 1;
     }
-    g.insert(key, entry);
-    Ok(ResolvedParsedTree {
-        tree,
-        width,
-        height,
-        kind,
-        plan,
-        text_overlay,
-        hit_index,
-    })
+    cache.insert(entry);
+    Ok((tree, plan, diagram, text_overlay))
 }

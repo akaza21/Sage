@@ -37,7 +37,7 @@ pub fn should_use_native_text_overlay(raw: bool, shown_scale: f32, run_count: us
 
 /// Computes the quarter-pixel quantized screen font size proportional to `scale_y` (`DF2-1`).
 /// Never inflates above `svg_font_size * scale_y`, and returns `None` below `1.0 px`.
-pub fn compute_overlay_font_px(svg_font_size: f32, scale_y: f32) -> Option<f32> {
+pub(super) fn compute_overlay_font_px(svg_font_size: f32, scale_y: f32) -> Option<f32> {
     let raw = svg_font_size * scale_y;
     if !raw.is_finite() || raw < MIN_PAINT_FONT_PX {
         return None;
@@ -47,7 +47,7 @@ pub fn compute_overlay_font_px(svg_font_size: f32, scale_y: f32) -> Option<f32> 
 
 /// Resolves native GPUI font weight preserving visual hierarchy (`500 < 600 < 700+`) and
 /// stepping every tier up one notch when `bold_small_text` is active (`DF2-5`).
-pub fn resolve_overlay_font_weight(run_weight: u16, bold_small_text: bool) -> FontWeight {
+pub(super) fn resolve_overlay_font_weight(run_weight: u16, bold_small_text: bool) -> FontWeight {
     if bold_small_text {
         if run_weight >= 700 {
             FontWeight::EXTRA_BOLD
@@ -71,7 +71,7 @@ pub fn resolve_overlay_font_weight(run_weight: u16, bold_small_text: bool) -> Fo
 
 /// Maps an SVG viewBox user-space point `(ux, uy)` (including negative viewBox origins)
 /// into painted GPUI box coordinates.
-pub fn map_svg_point_to_box(
+pub(super) fn map_svg_point_to_box(
     ux: f32,
     uy: f32,
     viewbox: (f32, f32, f32, f32),
@@ -86,7 +86,7 @@ pub fn map_svg_point_to_box(
 
 /// Computes the top-left GPUI `ShapedLine::paint` origin locked to `line_height = ascent + descent`
 /// (where `padding_top == 0` so the alphabetic baseline lands at `origin.y + ascent`).
-pub fn compute_run_paint_origin(
+pub(super) fn compute_run_paint_origin(
     anchor: TextAnchor,
     baseline: TextBaseline,
     sx: f32,
@@ -110,7 +110,7 @@ pub fn compute_run_paint_origin(
 
 /// Computes exact CSS `(left, top, width, height)` for a cropped viewport raster overlay,
 /// locking to `(img_px / scale_factor)` whenever the crop was not area-clamped.
-pub fn cropped_image_display_box(
+pub(super) fn cropped_image_display_box(
     crop: (f32, f32, f32, f32),
     effective_scale: f32,
     scale_factor: f32,
@@ -141,7 +141,7 @@ pub fn cropped_image_display_box(
 
 /// Paints extracted Mermaid text runs via GPUI's native DirectWrite / CoreText `TextSystem`
 /// aligned 1:1 to the parent `(display_w, display_h)` diagram box.
-pub fn render_native_text_overlay(
+pub(super) fn render_native_text_overlay(
     overlay: Arc<DiagramTextOverlay>,
     bold_small_text: bool,
 ) -> AnyElement {
