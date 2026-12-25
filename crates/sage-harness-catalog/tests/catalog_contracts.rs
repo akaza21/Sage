@@ -228,10 +228,29 @@ fn model_listing_digest_gate_and_codex_drift_invalidation() {
             effort_levels: Some(vec!["low".into()]),
         }]
     };
-    listed.refresh(listed.generation(), [0; 32], models());
+    listed.refresh(listed.generation(), [0; 32], Some(models()));
     assert!(cat.known_models("codex").unwrap().is_empty());
-    listed.refresh(listed.generation(), binding.binding_digest(), models());
+    listed.refresh(
+        listed.generation(),
+        binding.binding_digest(),
+        Some(models()),
+    );
     assert_eq!(cat.known_models("codex").unwrap()[0].id, "gpt-6.1-sol");
+    let asks_to_sign_in = || {
+        by_id(&cat.definitions(), "codex")
+            .sign_in
+            .as_ref()
+            .is_some_and(|sign_in| sign_in.offered_methods.is_some())
+    };
+    assert!(!asks_to_sign_in());
+    listed.refresh(listed.generation(), binding.binding_digest(), None);
+    assert!(asks_to_sign_in());
+    listed.refresh(
+        listed.generation(),
+        binding.binding_digest(),
+        Some(models()),
+    );
+    assert!(!asks_to_sign_in());
     write_file(&exe, b"changed-codex");
     assert_eq!(
         cat.refresh_codex_registration(),

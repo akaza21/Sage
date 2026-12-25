@@ -107,6 +107,7 @@ and Sage uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- When Codex is not signed in, a message no longer fails with "The chat session changed before sending". Sage says that Codex needs signing in, with a Sign in button beside it. Settings and the setup wizard show it too, and it goes away once you signed in and return to Sage.
 - Gemini CLI, Cursor Agent and Oh My Pi are listed as not supported yet, because Sage can't start chats with them. Before, they said "Needs setup" once installed, and offered to install and sign in.
 - Search with `Ctrl/Cmd+K` finds threads outside the sidebar whatever capitals you type, like the search on the Threads page.
 - Sage does not switch the branch under an agent that is working in the same folder, and says why. Other worktrees are free.

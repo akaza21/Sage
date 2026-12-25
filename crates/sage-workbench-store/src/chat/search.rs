@@ -145,7 +145,7 @@ fn search_with_limits(
                 database,
                 connection,
                 &request.project_id,
-                &needle,
+                &query,
                 &mut matched,
                 started,
                 limits.deadline,

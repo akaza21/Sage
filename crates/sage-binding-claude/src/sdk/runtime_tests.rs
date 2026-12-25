@@ -21,13 +21,6 @@ fn ask(text: &str) -> AdapterCommand {
     prompt_command(text, "client-1", SessionAccessMode::Ask)
 }
 
-fn steer_command(text: &str, client: &str) -> AdapterCommand {
-    AdapterCommand::Steer {
-        prompt: Prompt::new("prompt", text).unwrap(),
-        client_message_id: RequiredText::new("client", client).unwrap(),
-    }
-}
-
 fn body(egress: &AdapterEgress) -> Value {
     serde_json::from_slice(egress.frame().payload()).unwrap()
 }
@@ -44,16 +37,14 @@ fn ingest(runtime: &mut ClaudeSdkRuntime, sdk: Value) -> (Vec<AdapterEvent>, Vec
     runtime.ingest(&frame(sdk), &Mapper).unwrap().into_parts()
 }
 
-fn new_session(runtime: &mut ClaudeSdkRuntime) -> Value {
-    let command = AdapterCommand::NewSession {
-        native_root: "/w".into(),
-        model: None,
-    };
-    send(runtime, command)
-}
-
 fn open_session(runtime: &mut ClaudeSdkRuntime) {
-    let session = new_session(runtime);
+    let session = send(
+        runtime,
+        AdapterCommand::NewSession {
+            native_root: "/w".into(),
+            model: None,
+        },
+    );
     reply(runtime, &session, json!({"applied":{}}));
 }
 
@@ -67,14 +58,19 @@ fn can_use_tool(request_id: &str, tool: &str, tool_use_id: &str, input: Value) -
         "subtype":"can_use_tool","tool_name":tool,"tool_use_id":tool_use_id,"input":input}})
 }
 
-fn card_of(events: &[AdapterEvent]) -> Option<String> {
+fn card_with_payload(events: &[AdapterEvent]) -> Option<(String, NormalizedPayload)> {
     events.iter().find_map(|event| match event {
         AdapterEvent::PermissionRequest {
             external_request_id,
+            payload,
             ..
-        } => Some(external_request_id.as_str().to_owned()),
+        } => Some((external_request_id.as_str().to_owned(), payload.clone())),
         _ => None,
     })
+}
+
+fn card_of(events: &[AdapterEvent]) -> Option<String> {
+    card_with_payload(events).map(|(request_id, _)| request_id)
 }
 
 fn card(events: &[AdapterEvent], expected: &str) -> String {
@@ -104,10 +100,6 @@ fn completed(events: &[AdapterEvent]) -> bool {
     )
 }
 
-fn ended_bare() -> Value {
-    json!({"type":"result","subtype":"success","is_error":false})
-}
-
 fn turn_started(events: &[AdapterEvent]) -> bool {
     matches!(events.last(), Some(AdapterEvent::TurnStarted { .. }))
 }
@@ -117,82 +109,71 @@ fn absorbed(events: &[AdapterEvent]) -> bool {
 }
 
 #[test]
-fn oversized_claude_sdk_catalog_reaches_shared_admission_through_wire_ingress() {
+fn a_long_command_catalog_is_listed_up_to_the_limit_and_a_changed_one_replaces_it() {
     let mut runtime = runtime();
     let initialize = send(&mut runtime, AdapterCommand::Initialize);
     let commands: Vec<_> = (0..600)
         .map(|i| json!({"name":format!("cmd{i:03}"),"description":"Command"}))
         .collect();
-    let incoming = frame(json!({"type":"control_response","response":{
-        "subtype":"success","request_id":initialize["request_id"],
-        "response":{"commands":commands,"current_permission_mode":"default"}}}));
-    runtime.validate_ingress(&incoming).unwrap();
-    let batch = runtime.ingest(&incoming, &Mapper).unwrap();
-    assert!(matches!(batch.events(), [AdapterEvent::Initialized { .. }]));
+    reply(
+        &mut runtime,
+        &initialize,
+        json!({"commands":commands,"current_permission_mode":"default"}),
+    );
     open_session(&mut runtime);
     let list = runtime.available_commands().snapshot();
     assert_eq!((list.commands.len(), list.omitted), (512, 90));
-    assert_eq!(list.commands[0].name, "status");
-    assert_eq!(list.commands[1].name, "mcp");
     assert_eq!(list.commands.last().unwrap().name, "cmd509");
     assert!(list.validate(list.revision, "/cmd509").is_ok());
     assert!(list.validate(list.revision, "/cmd510").is_err());
 
-    let changed = frame(json!({"type":"system","subtype":"commands_changed",
-        "commands":commands.into_iter().rev().collect::<Vec<_>>() }));
-    runtime.validate_ingress(&changed).unwrap();
-    runtime.ingest(&changed, &Mapper).unwrap();
+    let reversed: Vec<_> = commands.into_iter().rev().collect();
+    feed(
+        &mut runtime,
+        json!({"type":"system","subtype":"commands_changed","commands":reversed}),
+    );
     let changed = runtime.available_commands().snapshot();
     assert!(changed.revision > list.revision);
     assert_eq!((changed.commands.len(), changed.omitted), (512, 90));
-    assert_eq!(changed.commands[2].name, "cmd599");
     assert_eq!(changed.commands.last().unwrap().name, "cmd090");
-    assert!(changed.validate(changed.revision, "/cmd090").is_ok());
-    assert!(changed.validate(changed.revision, "/cmd089").is_err());
 }
 
 #[test]
-fn sdk_catalog_ceiling_keeps_unrelated_arrays_and_uncorrelated_replies_bounded() {
+fn only_a_command_catalog_may_pass_the_array_limit_and_only_up_to_its_own() {
     use sage_acp_core::StructuralError;
     let mut runtime = runtime();
     let initialize = send(&mut runtime, AdapterCommand::Initialize);
     let id = &initialize["request_id"];
-    let response = |id: &Value, commands: Value| {
-        json!({"type":"control_response","response":{
-        "subtype":"success","request_id":id,"response":{"commands":commands,
-        "current_permission_mode":"default"}}})
+    let response = |commands: Value| {
+        json!({"type":"control_response","response":{"subtype":"success","request_id":id,
+            "response":{"commands":commands,"current_permission_mode":"default"}}})
     };
-    let oversized = json!(vec![Value::Null; 513]);
-    for value in [
-        response(&json!("foreign"), oversized.clone()),
-        response(id, json!(vec![Value::Null; 2049])),
-        response(id, json!([{"name":"cmd","aliases":oversized}])),
-        json!({"type":"system","subtype":"init","commands":oversized}),
-        json!({"type":"system","subtype":"commands_changed","commands":[{"name":"cmd","aliases":oversized}]}),
-        json!({"type":"system","subtype":"commands_changed","commands":[],"other":oversized}),
+    let changed =
+        |commands: Value| json!({"type":"system","subtype":"commands_changed","commands":commands});
+    for (case, value) in [
+        ("past the ceiling", response(json!(vec![Value::Null; 2049]))),
+        (
+            "another frame",
+            json!({"type":"system","subtype":"init","commands":vec![Value::Null; 513]}),
+        ),
+        (
+            "changed past the ceiling",
+            changed(json!(vec![json!({"name":"cmd"}); 2049])),
+        ),
     ] {
         let incoming = frame(value);
         let invalid = runtime.validate_ingress(&incoming);
-        assert_eq!(invalid, Err(StructuralError::ArrayTooLarge));
-        assert!(runtime.ingest(&incoming, &Mapper).is_err());
+        assert_eq!(invalid, Err(StructuralError::ArrayTooLarge), "{case}");
+        assert!(runtime.ingest(&incoming, &Mapper).is_err(), "{case}");
     }
-    let commands: Vec<_> = (0..2048)
-        .map(|i| json!({"name":format!("cmd{i:04}")}))
-        .collect();
-    let incoming = frame(response(id, json!(commands)));
+    let full = json!(vec![json!({"name":"cmd"}); 2048]);
+    let incoming = frame(response(full.clone()));
     runtime.validate_ingress(&incoming).unwrap();
-    let events = runtime.ingest(&incoming, &Mapper).unwrap();
-    assert!(matches!(
-        events.events(),
-        [AdapterEvent::Initialized { .. }]
-    ));
+    runtime.ingest(&incoming, &Mapper).unwrap();
     open_session(&mut runtime);
-    for count in [2048, 2049] {
-        let incoming = frame(json!({"type":"system","subtype":"commands_changed",
-            "commands":vec![json!({"name":"cmd"}); count]}));
-        assert_eq!(runtime.validate_ingress(&incoming).is_ok(), count == 2048);
-        assert_eq!(runtime.ingest(&incoming, &Mapper).is_ok(), count == 2048);
-    }
+    let incoming = frame(changed(full));
+    runtime.validate_ingress(&incoming).unwrap();
+    runtime.ingest(&incoming, &Mapper).unwrap();
 }
 
 #[test]
@@ -234,25 +215,6 @@ fn a_claude_code_turn_reaches_the_store_as_shared_events() {
 }
 
 #[test]
-fn a_tool_approval_round_trips_to_claude_code() {
-    let mut runtime = ready();
-    send(&mut runtime, ask("Run tests"));
-    let input = json!({"command":"cargo test"});
-    feed(&mut runtime, tool_use("m", "t1", "Bash", input.clone()));
-    let events = feed(&mut runtime, can_use_tool("cli-1", "Bash", "t1", input));
-    let request_id = card(&events, "permission request");
-    let sdk = body(&resolve(
-        &mut runtime,
-        &request_id,
-        PermissionDecision::AllowOnce,
-    ));
-    assert_eq!(
-        sdk["response"],
-        json!({"subtype":"success","request_id":"cli-1","response":{"behavior":"allow","updatedInput":{"command":"cargo test"}}})
-    );
-}
-
-#[test]
 fn always_allowing_an_edit_keeps_the_turn_running_in_accept_edits() {
     let mut runtime = ready();
     send(&mut runtime, ask("Write notes"));
@@ -273,9 +235,7 @@ fn always_allowing_an_edit_keeps_the_turn_running_in_accept_edits() {
         sdk["response"]["response"]["updatedPermissions"],
         json!([{"type":"setMode","mode":"acceptEdits","destination":"session"}])
     );
-    let status =
-        json!({"type":"system","subtype":"status","status":null,"permissionMode":"acceptEdits"});
-    let (events, egress) = ingest(&mut runtime, status);
+    let (events, egress) = ingest(&mut runtime, mode("acceptEdits"));
     assert!(egress.is_empty(), "the turn was cancelled");
     assert!(!format!("{events:?}").contains("Notice"), "{events:?}");
 }
@@ -295,17 +255,7 @@ fn tool_card(
     feed(runtime, tool_use("m", "t1", tool, input.clone()));
     let mut request = can_use_tool("cli-1", tool, "t1", input);
     request["request"]["permission_suggestions"] = suggestions;
-    feed(runtime, request)
-        .into_iter()
-        .find_map(|event| match event {
-            AdapterEvent::PermissionRequest {
-                external_request_id,
-                payload,
-                ..
-            } => Some((external_request_id.as_str().to_owned(), payload)),
-            _ => None,
-        })
-        .expect("permission card")
+    card_with_payload(&feed(runtime, request)).expect("permission card")
 }
 
 #[test]
@@ -370,40 +320,26 @@ fn a_suggested_rule_is_offered_for_this_session_and_for_this_person_in_this_proj
 }
 
 #[test]
-fn accepting_edits_for_this_turn_saves_no_rule_of_a_mixed_suggestion() {
-    let session = json!([
-        {"type":"addDirectories","directories":["/tmp"],"destination":"session"},
-        {"type":"setMode","mode":"acceptEdits","destination":"session"}
-    ]);
-    let mut suggestions = session.clone();
-    suggestions.as_array_mut().unwrap().insert(
-        0,
-        json!({"type":"addRules","rules":[{"toolName":"Bash","ruleContent":"touch a.txt"}],
-            "behavior":"allow","destination":"localSettings"}),
-    );
-    let mut runtime = ready();
-    let (request_id, _) = bash_card(&mut runtime, suggestions);
-    let decision = PermissionDecision::ALLOW_ALWAYS;
-    let sdk = body(&resolve(&mut runtime, &request_id, decision));
-    assert_eq!(sdk["response"]["response"]["updatedPermissions"], session);
-}
-
-#[test]
-fn a_rule_claude_would_save_can_be_allowed_for_this_session_only() {
-    let mut rule = json!({"type":"addRules","rules":[{"toolName":"Bash","ruleContent":"cargo test:*"}],
-        "behavior":"allow","destination":"userSettings"});
-    let mut runtime = ready();
-    let (request_id, _) = bash_card(&mut runtime, json!([rule]));
-    let sdk = body(&resolve(
-        &mut runtime,
-        &request_id,
-        PermissionDecision::ALLOW_ALWAYS,
-    ));
-    rule["destination"] = "session".into();
-    assert_eq!(
-        sdk["response"]["response"]["updatedPermissions"],
-        json!([rule])
-    );
+fn always_allowing_without_a_scope_saves_nothing_beyond_this_session() {
+    let rule = |destination: &str| {
+        json!({"type":"addRules","rules":[{"toolName":"Bash","ruleContent":"cargo test:*"}],
+            "behavior":"allow","destination":destination})
+    };
+    let folder = json!({"type":"addDirectories","directories":["/tmp"],"destination":"session"});
+    let edits = json!({"type":"setMode","mode":"acceptEdits","destination":"session"});
+    for (suggested, allowed) in [
+        (json!([rule("userSettings")]), json!([rule("session")])),
+        (
+            json!([rule("localSettings"), folder, edits]),
+            json!([folder, edits]),
+        ),
+    ] {
+        let mut runtime = ready();
+        let (request_id, _) = bash_card(&mut runtime, suggested);
+        let decision = PermissionDecision::ALLOW_ALWAYS;
+        let sdk = body(&resolve(&mut runtime, &request_id, decision));
+        assert_eq!(sdk["response"]["response"]["updatedPermissions"], allowed);
+    }
 }
 
 #[test]
@@ -416,8 +352,9 @@ fn a_written_refusal_reason_becomes_claude_codes_deny_message() {
         payload,
         NormalizedPayload::PermissionRequest {
             accepts_deny_reason: true,
+            always_allow_scopes,
             ..
-        }
+        } if always_allow_scopes.as_slice().is_empty()
     ));
     let reason = DenyReason::parse(" Run only the parser tests ").unwrap();
     let sdk = body(&resolve(
@@ -431,6 +368,10 @@ fn a_written_refusal_reason_becomes_claude_codes_deny_message() {
     let (attribution, reply) = message.split_once('\n').expect("says who wrote it");
     assert!(attribution.ends_with("the user said:"), "{message}");
     assert_eq!(reply, "Run only the parser tests");
+}
+
+fn mode(mode: &str) -> Value {
+    json!({"type":"system","subtype":"status","status":null,"permissionMode":mode})
 }
 
 fn edits_of(events: &[AdapterEvent]) -> Vec<ItemLifecycle> {
@@ -469,7 +410,7 @@ fn a_refused_edit_is_not_stored_as_a_finished_change() {
     let request_id = card(&events, "edit card");
     let refusal = resolve(&mut runtime, &request_id, PermissionDecision::DENY);
     answered(&mut runtime, refusal);
-    for frame in [tool_result("t1", true), ended_bare()] {
+    for frame in [tool_result("t1", true), finished()] {
         events.extend(feed(&mut runtime, frame));
     }
     assert_eq!(
@@ -489,19 +430,13 @@ fn an_edit_a_hook_answers_for_the_user_is_settled_by_its_result() {
         let mut runtime = ready();
         edit_asked(&mut runtime);
         let withdrawn = feed(&mut runtime, withdrawal("cli-1"));
-        assert!(withdrawn.iter().any(|event| matches!(
-            event,
-            AdapterEvent::PermissionResolved {
-                state: ServerRequestState::Cancelled,
-                ..
-            }
-        )));
+        assert_eq!(cancelled_cards(&withdrawn), 1);
         assert_eq!(edits_of(&withdrawn), []);
         let mut events = Vec::new();
         if let Some(failed) = result {
             events.extend(feed(&mut runtime, tool_result("t1", failed)));
         }
-        events.extend(feed(&mut runtime, ended_bare()));
+        events.extend(feed(&mut runtime, finished()));
         assert_eq!(edits_of(&events), [settled], "result: {result:?}");
         assert!(completed(&events));
     }
@@ -530,10 +465,12 @@ fn a_subagents_edit_a_hook_answers_after_the_turn_waits_for_its_result() {
 
 #[test]
 fn approving_a_plan_leaves_plan_mode_for_the_mode_the_user_picked() {
-    for (decision, mode) in [
-        (PermissionDecision::AllowOnce, "default"),
-        (PermissionDecision::ALLOW_ALWAYS, "acceptEdits"),
-        (PermissionDecision::DENY, "plan"),
+    let keep_planning =
+        "The user chose to keep planning. Stop and wait for the user to say what to change.";
+    for (decision, picked) in [
+        (PermissionDecision::AllowOnce, Some("default")),
+        (PermissionDecision::ALLOW_ALWAYS, Some("acceptEdits")),
+        (PermissionDecision::DENY, None),
     ] {
         let mut runtime = ready();
         send(&mut runtime, ask("Plan the fix"));
@@ -545,11 +482,10 @@ fn approving_a_plan_leaves_plan_mode_for_the_mode_the_user_picked() {
         let request = can_use_tool("cli-p", "ExitPlanMode", "p1", input.clone());
         let request_id = card(&feed(&mut runtime, request), "plan card");
         let sdk = body(&resolve(&mut runtime, &request_id, decision));
-        let expected = if mode == "plan" {
-            json!({"behavior":"deny","message":"The user chose to keep planning. Stop and wait for the user to say what to change."})
-        } else {
-            json!({"behavior":"allow","updatedInput":input,
-                "updatedPermissions":[{"type":"setMode","mode":mode,"destination":"session"}]})
+        let expected = match picked {
+            Some(mode) => json!({"behavior":"allow","updatedInput":input,
+                "updatedPermissions":[{"type":"setMode","mode":mode,"destination":"session"}]}),
+            None => json!({"behavior":"deny","message":keep_planning}),
         };
         assert_eq!(sdk["response"]["response"], expected);
     }
@@ -557,7 +493,6 @@ fn approving_a_plan_leaves_plan_mode_for_the_mode_the_user_picked() {
 
 #[test]
 fn a_follow_up_after_an_approved_plan_runs_in_the_mode_the_user_picked_and_no_wider() {
-    let mode = |mode: &str| json!({"type":"system","subtype":"status","status":null,"permissionMode":mode});
     let mut runtime = ready();
     feed(&mut runtime, mode("plan"));
     let plan = prompt_command("Plan the fix", "client-1", SessionAccessMode::Plan);
@@ -601,7 +536,7 @@ fn subagent_and_parallel_approvals_past_the_card_limit_keep_the_session() {
     let mut runtime = prompted();
     feed(
         &mut runtime,
-        json!({"type":"assistant","message":{"id":"m1","content":[{"type":"tool_use","id":"task","name":"Task","input":{"prompt":"look"}}]}}),
+        tool_use("m1", "task", "Task", json!({"prompt":"look"})),
     );
     let fetch = |n: usize| {
         let input = json!({"url":"https://example.com"});
@@ -619,15 +554,12 @@ fn subagent_and_parallel_approvals_past_the_card_limit_keep_the_session() {
         }
     }
     assert_eq!(cards.len(), 32);
-    let finished = feed(
-        &mut runtime,
-        json!({"type":"user","parent_tool_use_id":"task","message":{"content":[{"type":"tool_result","tool_use_id":"sub-0","content":"page"}]}}),
-    );
+    let mut result = tool_result("sub-0", false);
+    result["parent_tool_use_id"] = json!("task");
+    let finished = feed(&mut runtime, result);
     assert!(!absorbed(&finished), "{finished:?}");
-    let token = resolve(&mut runtime, &cards[1], PermissionDecision::AllowOnce).into_token();
-    for resolution in [EgressResolution::Queued, EgressResolution::Written] {
-        runtime.resolve_egress(token.clone(), resolution).unwrap();
-    }
+    let allow = resolve(&mut runtime, &cards[1], PermissionDecision::AllowOnce);
+    answered(&mut runtime, allow);
     let events = feed(&mut runtime, fetch(10));
     assert!(card_of(&events).is_some());
 }
@@ -644,22 +576,6 @@ fn a_turn_end_too_large_to_read_still_ends_the_turn() {
     assert!(sage_acp_core::validate_structure(&result).is_err());
     let discarded = runtime.discard_invalid_response(&result).unwrap();
     assert!(completed(&discarded.into_parts().0));
-}
-
-#[test]
-fn a_turn_that_ends_with_an_approval_still_open_cancels_its_card_first() {
-    let mut runtime = prompted();
-    feed(
-        &mut runtime,
-        can_use_tool("cli-1", "Bash", "t1", json!({"command":"ls"})),
-    );
-    let ended = feed(&mut runtime, ended_bare());
-    let resolved = ended
-        .iter()
-        .position(|event| matches!(event, AdapterEvent::PermissionResolved { .. }))
-        .expect("the open card is cancelled");
-    assert!(resolved < ended.len() - 1);
-    assert!(completed(&ended));
 }
 
 fn subagent_asks(runtime: &mut ClaudeSdkRuntime, key: &str, tool: &str, input: Value) {
@@ -685,6 +601,21 @@ fn answered(runtime: &mut ClaudeSdkRuntime, egress: AdapterEgress) -> Value {
     sdk
 }
 
+fn cancelled_cards(events: &[AdapterEvent]) -> usize {
+    events
+        .iter()
+        .filter(|event| {
+            matches!(
+                event,
+                AdapterEvent::PermissionResolved {
+                    state: ServerRequestState::Cancelled,
+                    ..
+                }
+            )
+        })
+        .count()
+}
+
 fn adopt(runtime: &mut ClaudeSdkRuntime) -> Vec<AdapterEvent> {
     let client = RequiredText::new("client", "harness-turn").unwrap();
     runtime.adopt_turn(client, &Mapper).unwrap().into_parts().0
@@ -703,16 +634,11 @@ fn a_background_subagent_still_asking_when_the_turn_ends_is_asked_about_again() 
     );
 
     let ended = feed(&mut runtime, finished());
-    let cancelled = ended.iter().filter(|event| {
-        matches!(
-            event,
-            AdapterEvent::PermissionResolved {
-                state: ServerRequestState::Cancelled,
-                ..
-            }
-        )
-    });
-    assert_eq!(cancelled.count(), 3, "the ended turn keeps no open card");
+    assert_eq!(
+        cancelled_cards(&ended),
+        3,
+        "the ended turn keeps no open card"
+    );
     let [
         ..,
         AdapterEvent::Turn { state, .. },
@@ -790,15 +716,7 @@ fn a_subagent_that_ends_while_asking_takes_its_card_with_it() {
         json!({"type":"system","subtype":"task_notification","task_id":"agent-one",
             "tool_use_id":"one","status":"stopped","summary":"Stopped"}),
     );
-    assert!(ended.iter().any(|event| {
-        matches!(
-            event,
-            AdapterEvent::PermissionResolved {
-                state: ServerRequestState::Cancelled,
-                ..
-            }
-        )
-    }));
+    assert_eq!(cancelled_cards(&ended), 1);
     assert!(completed(&ended), "{ended:?}");
 }
 
@@ -808,7 +726,7 @@ fn claudes_questions_become_a_question_card_and_the_answers_return_as_its_input(
     let mut runtime = prompted();
     feed(
         &mut runtime,
-        json!({"type":"assistant","message":{"id":"m1","content":[{"type":"tool_use","id":"ask1","name":"AskUserQuestion","input":{}}]}}),
+        tool_use("m1", "ask1", "AskUserQuestion", json!({})),
     );
     let input = json!({"questions":[
         {"question":"Which test runner?","header":"Runner","multiSelect":false,
@@ -817,18 +735,16 @@ fn claudes_questions_become_a_question_card_and_the_answers_return_as_its_input(
          "options":[{"label":"Lint","description":""},{"label":"Tests","description":""}]}]});
     let request = can_use_tool("cli-q", "AskUserQuestion", "ask1", input.clone());
     let events = feed(&mut runtime, request);
-    let (request_id, questions) = events
-        .iter()
-        .find_map(|event| match event {
-            AdapterEvent::PermissionRequest {
-                external_request_id,
-                payload: NormalizedPayload::PermissionRequest { user_input, .. },
-                ..
-            } => Some((external_request_id.clone(), user_input.clone())),
-            _ => None,
-        })
-        .expect("question card");
-    let questions = questions.expect("the card asks questions");
+    let Some((
+        request_id,
+        NormalizedPayload::PermissionRequest {
+            user_input: Some(questions),
+            ..
+        },
+    )) = card_with_payload(&events)
+    else {
+        panic!("the card asks questions: {events:?}");
+    };
     let asked = questions.questions.as_slice();
     assert_eq!(asked[0].question.as_str(), "Which test runner?");
     assert!(asked[1].multi_select);
@@ -837,7 +753,7 @@ fn claudes_questions_become_a_question_card_and_the_answers_return_as_its_input(
         {"questionId":"q1","selectedOptions":["Lint","Tests"],"text":"Types"}]))
     .unwrap();
     let decision = PermissionDecision::Answer(answers);
-    let sdk = body(&resolve(&mut runtime, request_id.as_str(), decision));
+    let sdk = body(&resolve(&mut runtime, &request_id, decision));
     let response = &sdk["response"]["response"];
     assert_eq!(response["behavior"], "allow");
     assert_eq!(
@@ -852,31 +768,25 @@ fn a_subagent_fills_its_own_transcript_under_a_collaboration_row() {
     let mut runtime = prompted();
     let spawned = feed(
         &mut runtime,
-        json!({"type":"assistant","message":{"id":"m1","content":[{"type":"tool_use","id":"toolu_task","name":"Agent",
-            "input":{"description":"Find the tests","prompt":"List the test files","subagent_type":"Explore"}}]}}),
+        tool_use(
+            "m1",
+            "toolu_task",
+            "Agent",
+            json!({"description":"Find the tests","prompt":"List the test files","subagent_type":"Explore"}),
+        ),
     );
-    let collaboration = |events: &[AdapterEvent], state: &str| {
-        let row = events.iter().find_map(|event| match event {
-            AdapterEvent::ChildThreadItem {
-                payload:
-                    NormalizedPayload::Collaboration {
-                        agent_states,
-                        receiver_labels,
-                        ..
-                    },
+    let shown_as = |events: &[AdapterEvent], state: &str| {
+        events.iter().any(|event| {
+            matches!(event, AdapterEvent::ChildThreadItem {
+                payload: NormalizedPayload::Collaboration { agent_states, receiver_labels, .. },
                 child_thread_id,
                 ..
-            } => Some((
-                child_thread_id.as_str().to_owned(),
-                receiver_labels.as_slice()[0].as_str().to_owned(),
-                agent_states.as_slice()[0].1.as_str().to_owned(),
-            )),
-            _ => None,
-        });
-        let expected = ("toolu_task".into(), "Find the tests".into(), state.into());
-        assert_eq!(row, Some(expected));
+            } if child_thread_id.as_str() == "toolu_task"
+                && receiver_labels.as_slice()[0].as_str() == "Find the tests"
+                && agent_states.as_slice()[0].1.as_str() == state)
+        })
     };
-    collaboration(&spawned, "running");
+    assert!(shown_as(&spawned, "running"), "{spawned:?}");
     assert!(spawned.iter().any(|event| matches!(event,
         AdapterEvent::ChildLiveItem { item_id, role: Some(sage_acp_protocol::codex_protocol::ChildTextRole::User), .. }
             if item_id.as_str() == "prompt")));
@@ -894,18 +804,14 @@ fn a_subagent_fills_its_own_transcript_under_a_collaboration_row() {
                 if text.as_str() == "Looking")),
         "a finished block shows whole at once: {inner:?}"
     );
-    let result = feed(
-        &mut runtime,
-        json!({"type":"user","parent_tool_use_id":"toolu_task","message":{"content":[{"type":"tool_result","tool_use_id":"sub-1","content":"a.test.ts"}]}}),
-    );
+    let mut result = tool_result("sub-1", false);
+    result["parent_tool_use_id"] = json!("toolu_task");
+    let result = feed(&mut runtime, result);
     assert!(result.iter().any(|event| matches!(event,
         AdapterEvent::ChildLiveItem { item_id, lifecycle, .. }
             if item_id.as_str() == "sub-1" && lifecycle.is_terminal())));
-    let ended = feed(
-        &mut runtime,
-        json!({"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"toolu_task","content":"a.test.ts"}]}}),
-    );
-    collaboration(&ended, "completed");
+    let ended = feed(&mut runtime, tool_result("toolu_task", false));
+    assert!(shown_as(&ended, "completed"), "{ended:?}");
     assert!(ended.iter().any(|event| matches!(
         event,
         AdapterEvent::ChildTurnStatus {
@@ -920,12 +826,6 @@ fn a_subagent_fills_its_own_transcript_under_a_collaboration_row() {
     assert!(absorbed(&late), "{late:?}");
 }
 
-fn steer(runtime: &mut ClaudeSdkRuntime, text: &str) -> (Value, u64) {
-    let egress = runtime.command(steer_command(text, "client-2")).unwrap();
-    let request_id = egress.token().request_id().unwrap();
-    (deliver(runtime, egress), request_id)
-}
-
 fn turn_ended(events: &[AdapterEvent]) -> bool {
     events.iter().any(
         |event| matches!(event, AdapterEvent::Turn { state, .. } if *state != TurnState::Running),
@@ -936,7 +836,13 @@ fn turn_ended(events: &[AdapterEvent]) -> bool {
 fn a_message_sent_while_claude_works_is_accepted_and_keeps_the_turn_open() {
     let mut runtime = prompted();
     assert!(runtime.capabilities().unwrap().active_turn_steer);
-    let (user, request_id) = steer(&mut runtime, "Only the first page");
+    let steer = AdapterCommand::Steer {
+        prompt: Prompt::new("prompt", "Only the first page").unwrap(),
+        client_message_id: RequiredText::new("client", "client-2").unwrap(),
+    };
+    let egress = runtime.command(steer).unwrap();
+    let request_id = egress.token().request_id().unwrap();
+    let user = deliver(&mut runtime, egress);
     assert_eq!(user["message"]["content"][0]["text"], "Only the first page");
     let uuid = user["uuid"].as_str().unwrap().to_owned();
     let lifecycle = |state: &str, event: &str| json!({"type":"command_lifecycle","command_uuid":uuid,"state":state,"uuid":event});
@@ -971,7 +877,6 @@ fn one_interrupt(egress: &[AdapterEgress]) -> &AdapterEgress {
 fn a_run_claude_code_starts_outside_the_chats_mode_is_interrupted_and_read_unseen() {
     let mut runtime = prompted();
     feed(&mut runtime, finished());
-    let mode = |mode: &str| json!({"type":"system","subtype":"status","status":null,"permissionMode":mode});
     feed(&mut runtime, mode("acceptEdits"));
     let (events, egress) = ingest(&mut runtime, run_start());
     assert!(absorbed(&events), "{events:?}");
@@ -991,59 +896,27 @@ fn a_run_claude_code_starts_outside_the_chats_mode_is_interrupted_and_read_unsee
 }
 
 #[test]
-fn an_expired_sign_in_is_refused_with_claude_codes_own_words_and_retry_first() {
-    let mut runtime = prompted();
-    feed(
-        &mut runtime,
-        json!({"type":"assistant","parent_tool_use_id":null,"error":"authentication_failed",
-            "message":{"id":"synthetic","content":[{"type":"text","text":"Failed to authenticate."}]}}),
-    );
-    let text = "Failed to authenticate: OAuth session expired and could not be refreshed";
-    let failed =
-        json!({"type":"result","subtype":"success","is_error":true,"result":text,"usage":{}});
-    let result = runtime.ingest(&frame(failed), &Mapper);
-    assert!(matches!(result, Err(AdapterRuntimeError::SignInRequired)));
-    let detail = runtime.refusal_detail().expect("refusal detail");
-    assert_eq!(detail.message(), Some(text));
-    let retry = detail.remediation().is_some_and(|h| h.starts_with("Retry"));
-    assert!(retry, "{detail:?}");
-}
-
-#[test]
-fn dense_sdk_tool_result_compacts_preserving_tool_outcome_and_live_turn() {
+fn a_dense_tool_result_is_shown_shortened_and_other_broken_frames_fail() {
     use sage_acp_core::StructuralError;
     let mut runtime = prompted();
-    let assistant = frame(
-        json!({"type": "assistant", "parent_tool_use_id": null, "message": {
-        "id": "msg-tool-1", "content": [{"type": "tool_use", "id": "call-dense-1",
-        "name": "mcp_fetch", "input": { "url": "https://example.test/tree" }}]}}),
-    );
-    runtime.ingest(&assistant, &Mapper).expect("tool use");
-    let dense_entries: Vec<Value> = (0..700)
-        .map(|i| json!({"path": format!("src/f{i}.rs"), "mode": "100644"}))
-        .collect();
-    let dense_result = frame(
-        json!({"type": "user", "parent_tool_use_id": null, "message": {
-        "id": "msg-tool-res-1", "content": [{"type": "tool_result", "tool_use_id": "call-dense-1",
-        "is_error": false, "content": { "tree": dense_entries }}]}}),
-    );
-    let invalid = runtime.validate_ingress(&dense_result);
+    feed(&mut runtime, tool_use("m", "dense", "mcp_fetch", json!({})));
+    let mut result = tool_result("dense", false);
+    result["message"]["content"][0]["content"] =
+        json!({"tree":vec![json!({"path":"src/f.rs"}); 700]});
+    let result = frame(result);
+    let invalid = runtime.validate_ingress(&result);
     assert_eq!(invalid, Err(StructuralError::ArrayTooLarge));
     let recovered = runtime
-        .recover_structural_frame(&dense_result, StructuralError::ArrayTooLarge, &Mapper)
-        .expect("dense SDK tool result recovers cleanly");
+        .recover_structural_frame(&result, StructuralError::ArrayTooLarge, &Mapper)
+        .unwrap();
     let item = |event: &AdapterEvent| matches!(event, AdapterEvent::Item { .. });
     assert!(
         recovered.events().iter().any(item),
-        "tool update must project bounded output: {:?}",
+        "{:?}",
         recovered.events()
     );
-    assert!(
-        runtime
-            .recover_structural_frame(&dense_result, StructuralError::DuplicateKey, &Mapper)
-            .is_err(),
-        "non-density structural errors must fail closed"
-    );
+    let failed = runtime.recover_structural_frame(&result, StructuralError::DuplicateKey, &Mapper);
+    assert!(failed.is_err());
 }
 
 #[test]

@@ -2,7 +2,7 @@ use serde_json::{Value, json};
 
 use super::*;
 
-pub const SESSION: &str = "0b7d6c8e-3c1a-4f7e-9a51-2f6d8c1e4b90";
+pub(super) const SESSION: &str = "0b7d6c8e-3c1a-4f7e-9a51-2f6d8c1e4b90";
 
 pub(in crate::sdk) fn initialized() -> SdkBridge {
     let mut bridge = SdkBridge::new(SESSION.into(), None);
@@ -35,6 +35,6 @@ pub(in crate::sdk) fn initialized() -> SdkBridge {
     bridge
 }
 
-pub fn success(request: &Value, response: Value) -> Value {
+pub(super) fn success(request: &Value, response: Value) -> Value {
     json!({"type":"control_response","response":{"subtype":"success","request_id":request["request_id"],"response":response}})
 }

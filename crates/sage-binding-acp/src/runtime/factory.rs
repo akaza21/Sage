@@ -40,17 +40,13 @@ impl StandardAcpRuntimeFactory {
         binding: Arc<AdmittedStandardAcpBinding>,
         project_root: ProjectRootAuthority,
     ) -> Self {
-        Self::with_mcp(source, binding, project_root, McpAdmission::default())
-    }
-
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn with_mcp(
-        source: Arc<dyn StandardAcpBindingSource>,
-        binding: Arc<AdmittedStandardAcpBinding>,
-        project_root: ProjectRootAuthority,
-        mcp: McpAdmission,
-    ) -> Self {
-        Self::with_mcp_and_additional_roots(source, binding, project_root, Vec::new(), mcp)
+        Self::with_mcp_and_additional_roots(
+            source,
+            binding,
+            project_root,
+            Vec::new(),
+            McpAdmission::default(),
+        )
     }
 
     pub fn with_mcp_and_additional_roots(
@@ -109,40 +105,10 @@ impl RuntimeFactory for StandardAcpRuntimeFactory {
     }
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 impl StandardAcpRuntimeFactory {
     pub(crate) fn with_agent_home(mut self, home: PathBuf) -> Self {
         self.agent_home = Some(home);
         self
-    }
-
-    pub(crate) fn construct_with_profile(
-        self,
-        profile: &'static super::super::StandardAcpProfile,
-        runtime_epoch: RuntimeEpoch,
-        session_id: SageAgentSessionId,
-    ) -> NativeRuntime {
-        let Self {
-            source,
-            binding,
-            project_root,
-            additional_roots,
-            mcp,
-            full_access,
-            agent_home,
-        } = self;
-        NativeRuntime::new(
-            StandardAcpRuntime::new(
-                profile,
-                source,
-                binding.binding_digest(),
-                runtime_epoch,
-                session_id,
-                (project_root, additional_roots),
-                mcp,
-            )
-            .with_full_access(full_access)
-            .with_agent_home(agent_home),
-        )
     }
 }

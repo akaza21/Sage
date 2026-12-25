@@ -393,79 +393,53 @@ mod tests {
     use super::*;
 
     #[test]
-    fn admits_every_release_from_the_supported_minimum() {
-        for (version, admitted) in [
-            ("2.1.319", true),
-            ("2.1.300", true),
-            ("2.1.400", true),
-            ("2.2.0", true),
-            ("3.0.0", true),
-            ("2.1.320-beta.1", true),
-            ("2.1.299", false),
-            ("2.1.300-rc.1", false),
-            ("2.1", false),
-        ] {
-            assert_eq!(
-                version_characterisation(version).runs_tested_features(),
-                admitted,
-                "{version}"
-            );
-        }
-    }
-
-    #[test]
-    fn the_2_1_line_is_tested_and_later_lines_are_newer_than_tested() {
+    fn every_release_from_the_supported_minimum_runs_and_only_the_2_1_line_is_tested() {
         use HarnessCharacterisation::{Characterised, NewerThanTested, Uncharacterised};
         for (version, expected) in [
             ("2.1.300", Characterised),
-            ("2.1.319", Characterised),
             ("2.1.1000", Characterised),
             ("2.1.320-beta.1", NewerThanTested),
             ("2.2.0", NewerThanTested),
             ("3.0.0", NewerThanTested),
             ("2.1.299", Uncharacterised),
+            ("2.1.300-rc.1", Uncharacterised),
+            ("2.1", Uncharacterised),
         ] {
-            assert_eq!(version_characterisation(version), expected, "{version}");
+            let found = version_characterisation(version);
+            assert_eq!(found, expected, "{version}");
+            let runs = expected != Uncharacterised;
+            assert_eq!(found.runs_tested_features(), runs, "{version}");
         }
     }
 
     #[test]
     fn a_missing_or_unsupported_cli_is_reported_not_admitted() {
+        use ClaudeSdkAdmissionUnavailable::{
+            Absent, DiscoveryPending, VersionUnreadable, VersionUnsupported,
+        };
         let registration = ClaudeSdkBindingRegistration::startup();
-        assert_eq!(
-            registration.unavailable(),
-            Some(ClaudeSdkAdmissionUnavailable::DiscoveryPending)
-        );
+        assert_eq!(registration.unavailable(), Some(DiscoveryPending));
         registration.apply_discovery(None);
-        assert_eq!(
-            registration.unavailable(),
-            Some(ClaudeSdkAdmissionUnavailable::Absent)
-        );
-        registration.apply_discovery(Some(&InstalledHarness {
-            id: "claude-code",
-            executable: PathBuf::from("/nonexistent/claude"),
-            version: Some("2.0.1".into()),
-        }));
-        assert_eq!(
-            registration.unavailable(),
-            Some(ClaudeSdkAdmissionUnavailable::VersionUnsupported)
-        );
-        assert_eq!(
-            HarnessUnavailableReason::from(ClaudeSdkAdmissionUnavailable::VersionUnsupported),
-            HarnessUnavailableReason::VersionTooOld
-        );
-        registration.apply_discovery(Some(&InstalledHarness {
-            id: "claude-code",
-            executable: PathBuf::from("/nonexistent/claude"),
-            version: Some("2.1".into()),
-        }));
-        assert_eq!(
-            registration.unavailable(),
-            Some(ClaudeSdkAdmissionUnavailable::VersionUnreadable)
-        );
-        assert_eq!(
-            HarnessUnavailableReason::from(ClaudeSdkAdmissionUnavailable::VersionUnreadable),
-            HarnessUnavailableReason::CandidateInvalid
-        );
+        assert_eq!(registration.unavailable(), Some(Absent));
+        for (version, unavailable, shown) in [
+            (
+                "2.0.1",
+                VersionUnsupported,
+                HarnessUnavailableReason::VersionTooOld,
+            ),
+            (
+                "2.1",
+                VersionUnreadable,
+                HarnessUnavailableReason::CandidateInvalid,
+            ),
+        ] {
+            registration.apply_discovery(Some(&InstalledHarness {
+                id: "claude-code",
+                executable: PathBuf::from("/nonexistent/claude"),
+                version: Some(version.into()),
+            }));
+            assert_eq!(registration.unavailable(), Some(unavailable), "{version}");
+            assert_eq!(HarnessUnavailableReason::from(unavailable), shown);
+        }
     }
 }

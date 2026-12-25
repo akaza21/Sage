@@ -277,24 +277,6 @@ impl OutgoingRequest {
         )
     }
 
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn turn_start(
-        id: u64,
-        thread_id: &RequiredText<512>,
-        prompt: &Prompt,
-        client_message_id: &RequiredText<512>,
-    ) -> Result<Self, RequestError> {
-        Self::turn_start_with_access_mode(
-            id,
-            thread_id,
-            prompt,
-            client_message_id,
-            sage_acp_protocol::access_mode::SessionAccessMode::ReadOnly,
-            TurnPolicySurface::Supported,
-            TurnSettings::default(),
-        )
-    }
-
     pub(crate) fn turn_start_with_access_mode(
         id: u64,
         thread_id: &RequiredText<512>,

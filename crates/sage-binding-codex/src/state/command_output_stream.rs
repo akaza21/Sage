@@ -39,8 +39,6 @@ pub(crate) struct CommandOutputStream {
     pending: String,
     redact_next: bool,
     discarding_token: bool,
-    #[cfg(any(test, feature = "test-support"))]
-    fail_next_chunk_reserve: bool,
 }
 
 impl fmt::Debug for CommandOutputStream {
@@ -75,8 +73,6 @@ impl CommandOutputStream {
             pending: String::new(),
             redact_next: false,
             discarding_token: false,
-            #[cfg(any(test, feature = "test-support"))]
-            fail_next_chunk_reserve: false,
         }
     }
 
@@ -273,10 +269,6 @@ impl CommandOutputStream {
     }
 
     fn reserve_chunk_slot(&mut self) -> Result<(), CommandOutputStreamError> {
-        #[cfg(any(test, feature = "test-support"))]
-        if std::mem::take(&mut self.fail_next_chunk_reserve) {
-            return Err(CommandOutputStreamError::Allocation);
-        }
         self.chunks
             .try_reserve(1)
             .map_err(|_| CommandOutputStreamError::Allocation)

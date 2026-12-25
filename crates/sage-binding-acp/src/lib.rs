@@ -19,8 +19,6 @@ mod translator;
 #[cfg(test)]
 mod conformance_tests;
 #[cfg(test)]
-mod retired_replay_profiles;
-#[cfg(test)]
 mod tests;
 
 pub(crate) use admission::admit;
