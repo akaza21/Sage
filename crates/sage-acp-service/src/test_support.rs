@@ -1,4 +1,3 @@
-use sage_acp_protocol::scheduler::RuntimeOwner;
 use std::{future::Future, path::Path};
 
 use sage_core::error::AppResult;
@@ -22,7 +21,9 @@ pub fn open_database(path: &Path) -> AppResult<Database> {
 }
 
 #[cfg(test)]
-pub fn prepare_turn(owner: &RuntimeOwner) -> sage_acp_store::PrepareTurnCommand {
+pub fn prepare_turn(
+    owner: &sage_acp_protocol::scheduler::RuntimeOwner,
+) -> sage_acp_store::PrepareTurnCommand {
     use sage_acp_protocol::contract::{ClientIntentId, ProjectGeneration, ProjectionRevision};
     sage_acp_store::PrepareTurnCommand {
         owner: owner.clone(),
