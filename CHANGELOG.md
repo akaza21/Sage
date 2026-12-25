@@ -110,6 +110,7 @@ and Sage uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- A page in the browser stays sharp above 100% zoom. Before, its text turned slightly blurry a moment after the page loaded.
 - A long question from an agent is shown whole in the chat, also when its answers have explanations.
 - Now lists the subagents an agent started by itself under the only running thread, as Threads and Agent do.
 - A chat no longer keeps empty agent headings after background subagents report back, also in chats from before.
