@@ -6,8 +6,9 @@
 use std::collections::HashSet;
 
 use gpui::{
-    AnyElement, Context, FontWeight, InteractiveElement, IntoElement, ParentElement, SharedString,
-    StatefulInteractiveElement, Styled, Task, div, prelude::FluentBuilder as _, px,
+    AnyElement, AppContext as _, Context, FontWeight, InteractiveElement, IntoElement,
+    ParentElement, SharedString, StatefulInteractiveElement, Styled, Task, div,
+    prelude::FluentBuilder as _, px,
 };
 use gpui_component::button::{Button, ButtonVariants as _};
 use gpui_component::input::Input;
@@ -18,6 +19,7 @@ use crate::loading::{
     DelayedLoadTracker, DelayedPhase, SpinnerSize, render_skeleton, render_spinner_unfocused,
 };
 use crate::theme::SagePalette;
+use crate::ui::words;
 
 use super::BrowserPane;
 use super::favicons::{hydrate_favicons_from_history, render_site_favicon};
@@ -105,8 +107,7 @@ impl BrowserPane {
         }
         self.ntp.refresh_task = Some(cx.spawn(async move |this, cx| {
             let (ports, recent) = cx
-                .background_executor()
-                .spawn(async move {
+                .background_spawn(async move {
                     hydrate_favicons_from_history(&history, &svg);
                     let ports = super::fetch::cached_local_dev_servers(
                         super::fetch::COMMON_DEV_PORTS,
@@ -348,32 +349,19 @@ fn ntp_link_row(
         .on_click(cx.listener(move |this, _, window, cx| this.load_url(target.clone(), window, cx)))
         .child(render_site_favicon(Some(url), 14.0, p.text_muted))
         .child(
-            div()
+            words(12.0, if pill { p.text_primary } else { p.text_body }, label)
                 .flex_1()
                 .min_w_0()
-                .truncate()
-                .text_size(px(12.0))
-                .text_color(if pill { p.text_primary } else { p.text_body })
-                .child(label),
+                .truncate(),
         )
         .when_some(host_hint, |d, hint| {
-            d.child(
-                div()
-                    .max_w(px(160.0))
-                    .truncate()
-                    .text_size(px(11.0))
-                    .text_color(p.text_muted)
-                    .child(hint),
-            )
+            d.child(words(11.0, p.text_muted, hint).max_w(px(160.0)).truncate())
         })
 }
 
 fn section_heading(title: &'static str, p: SagePalette) -> AnyElement {
-    div()
-        .text_size(px(11.0))
+    words(11.0, p.text_muted, title)
         .font_weight(FontWeight::SEMIBOLD)
-        .text_color(p.text_muted)
-        .child(title)
         .into_any_element()
 }
 

@@ -13,7 +13,7 @@ use crate::theme::SagePalette;
 
 use super::BrowserPane;
 use super::comment_cdp::CommentDrag;
-use crate::ui::Labeled as _;
+use crate::ui::{Labeled as _, words};
 
 const OUTLINE_BLUE: u32 = 0x3b82f6;
 const SEND_BLUE: u32 = 0x2563eb;
@@ -57,11 +57,12 @@ pub(super) fn render_ask_harness_pill(
         )
         .when(!compact, |d| {
             d.child(
-                div()
-                    .text_size(px(12.0))
-                    .font_medium()
-                    .text_color(if commenting { blue } else { p.text_primary })
-                    .child(ask_label),
+                words(
+                    12.0,
+                    if commenting { blue } else { p.text_primary },
+                    ask_label,
+                )
+                .font_medium(),
             )
         })
         .into_any_element()
@@ -303,16 +304,9 @@ fn render_floating_toolbar(
                         cx.stop_propagation();
                     }),
                 )
-                .child(div().text_size(px(12.0)).text_color(muted).child("⋮⋮")),
+                .child(words(12.0, muted, "⋮⋮")),
         )
-        .child(
-            div()
-                .px(px(4.0))
-                .text_size(px(12.0))
-                .font_medium()
-                .text_color(fg)
-                .child(status),
-        )
+        .child(words(12.0, fg, status).px(px(4.0)).font_medium())
         .child(div().w(px(1.0)).h(px(16.0)).bg(rgba(0xffffff22)))
         .child(
             bar_icon_btn(

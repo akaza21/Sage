@@ -12,6 +12,7 @@ use gpui_component::{Icon, IconName, Sizable as _, h_flex, input::Input};
 use serde_json::{Value, json};
 
 use crate::theme::SagePalette;
+use crate::ui::words;
 
 use super::BrowserPane;
 use super::chromium::{CdpError, ChromiumSession, FrameSnapshot};
@@ -377,16 +378,13 @@ pub(super) fn render_find_bar(
         )
         .when_some(badge, |el, (txt, is_zero)| {
             el.child(
-                div()
+                words(11.0, if is_zero { p.danger } else { p.text_secondary }, txt)
                     .id("browser-find-badge")
                     .debug_selector(|| "browser-find-badge".into())
                     .px(px(6.0))
                     .py(px(2.0))
                     .rounded(px(5.0))
-                    .bg(p.row_selected)
-                    .text_size(px(11.0))
-                    .text_color(if is_zero { p.danger } else { p.text_secondary })
-                    .child(txt),
+                    .bg(p.row_selected),
             )
         })
         .child(step_btn(

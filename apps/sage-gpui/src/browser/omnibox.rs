@@ -1,8 +1,8 @@
 //! Interactive omnibox input handlers and anchored history suggestions popover (`BP-2`).
 
 use gpui::{
-    AnyElement, Context, InteractiveElement, IntoElement, KeyDownEvent, ParentElement,
-    SharedString, StatefulInteractiveElement, Styled, Task, Window, div,
+    AnyElement, AppContext as _, Context, InteractiveElement, IntoElement, KeyDownEvent,
+    ParentElement, SharedString, StatefulInteractiveElement, Styled, Task, Window, div,
     prelude::FluentBuilder as _, px,
 };
 use gpui_component::h_flex;
@@ -18,7 +18,7 @@ pub use super::omnibox_rules::{
     format_display_url, looks_like_url, query_history_suggestions, resolve_omnibox_input,
     sanitize_history_url, search_url, url_security_kind,
 };
-use crate::ui::toast;
+use crate::ui::{toast, words};
 
 /// Disposable omnibox suggestions state owned by `BrowserPane` (`BP-2`).
 #[derive(Default)]
@@ -31,6 +31,13 @@ pub(super) struct OmniboxState {
     pub(super) selected: Option<usize>,
     pub(super) task: Option<Task<()>>,
     pub(super) seq: u64,
+}
+
+impl OmniboxState {
+    fn selected_url(&self) -> Option<String> {
+        let hit = self.suggestions.get(self.selected?)?;
+        Some(hit.url.clone())
+    }
 }
 
 impl BrowserPane {
@@ -123,11 +130,7 @@ impl BrowserPane {
                 }
             }
             InputEvent::PressEnter { .. } => {
-                let selected_url = self
-                    .omnibox
-                    .selected
-                    .and_then(|idx| self.omnibox.suggestions.get(idx))
-                    .map(|s| s.url.clone());
+                let selected_url = self.omnibox.selected_url();
                 let raw = self.ntp_input.read(cx).value().to_string();
                 self.close_omnibox_suggestions(cx);
                 if selected_url.is_some() || !raw.trim().is_empty() {
@@ -140,11 +143,7 @@ impl BrowserPane {
     }
 
     fn submit_url_bar_enter(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let selected_url = self
-            .omnibox
-            .selected
-            .and_then(|idx| self.omnibox.suggestions.get(idx))
-            .map(|s| s.url.clone());
+        let selected_url = self.omnibox.selected_url();
         let raw = self.url_input.read(cx).value().to_string();
         self.close_omnibox_suggestions(cx);
         self.submit_omnibox_input(raw, selected_url, window, cx);
@@ -193,25 +192,14 @@ impl BrowserPane {
             return;
         }
         let len = self.omnibox.suggestions.len();
-        match ev.keystroke.key.as_str() {
-            "down" => {
-                self.omnibox.selected = Some(match self.omnibox.selected {
-                    Some(i) => (i + 1) % len,
-                    None => 0,
-                });
-                cx.stop_propagation();
-                cx.notify();
-            }
-            "up" => {
-                self.omnibox.selected = Some(match self.omnibox.selected {
-                    Some(0) | None => len - 1,
-                    Some(i) => i - 1,
-                });
-                cx.stop_propagation();
-                cx.notify();
-            }
-            _ => {}
-        }
+        let next = match (ev.keystroke.key.as_str(), self.omnibox.selected) {
+            ("down", selected) => selected.map_or(0, |i| (i + 1) % len),
+            ("up", selected) => (selected.unwrap_or(0) + len - 1) % len,
+            _ => return,
+        };
+        self.omnibox.selected = Some(next);
+        cx.stop_propagation();
+        cx.notify();
     }
 
     pub(super) fn close_omnibox_suggestions(&mut self, cx: &mut Context<Self>) {
@@ -241,8 +229,7 @@ impl BrowserPane {
         let history = self.state.read(cx).runtime.browsing_history();
         self.omnibox.task = Some(cx.spawn(async move |this, cx| {
             let hits = cx
-                .background_executor()
-                .spawn(async move { query_history_suggestions(&history, &query) })
+                .background_spawn(async move { query_history_suggestions(&history, &query) })
                 .await;
             let _ = this.update(cx, |pane, cx| {
                 let still_focused = if for_ntp {
@@ -272,11 +259,8 @@ impl BrowserPane {
             return;
         }
         let show_full = self.state.read(cx).browser_prefs.show_full_url;
-        let target = self
-            .current_url
-            .as_deref()
-            .map(|u| format_display_url(u, show_full))
-            .unwrap_or_default();
+        let url = self.current_url.as_deref().unwrap_or_default();
+        let target = format_display_url(url, show_full);
         if self.url_input.read(cx).value().as_str() != target.as_str() {
             self.set_url_input_value(target, window, cx);
         }
@@ -367,21 +351,15 @@ pub(crate) fn render_history_suggestion_row(
             p.text_muted,
         ))
         .child(
-            div()
+            words(12.0, p.text_primary, item.title.clone())
                 .flex_1()
                 .min_w_0()
-                .truncate()
-                .text_size(px(12.0))
-                .text_color(p.text_primary)
-                .child(item.title.clone()),
+                .truncate(),
         )
         .child(
-            div()
+            words(11.0, p.text_muted, url_label)
                 .max_w(px(180.0))
-                .truncate()
-                .text_size(px(11.0))
-                .text_color(p.text_muted)
-                .child(url_label),
+                .truncate(),
         )
 }
 
@@ -390,9 +368,7 @@ pub(super) fn render_omnibox_suggestions(
     p: SagePalette,
     cx: &mut Context<BrowserPane>,
 ) -> AnyElement {
-    let card = build_suggestions_card(pane, "browser-omni-hit", false, p, cx)
-        .w(px(360.0))
-        .max_w(px(520.0));
+    let card = build_suggestions_card(pane, "browser-omni-hit", false, p, cx).max_w(px(520.0));
     let anchor = div()
         .absolute()
         .top(px(40.0))
@@ -401,7 +377,7 @@ pub(super) fn render_omnibox_suggestions(
     super::context_menu::dismiss_menu_popover(
         "browser-omnibox-popover",
         anchor,
-        h_flex().w_full().child(card.w_full()).into_any_element(),
+        h_flex().w_full().child(card),
         |this| {
             let was = this.omnibox.open;
             this.omnibox.open = false;

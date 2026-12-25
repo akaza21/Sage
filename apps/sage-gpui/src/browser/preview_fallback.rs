@@ -12,6 +12,7 @@ use gpui_component::{
 use url::Url;
 
 use crate::theme::SagePalette;
+use crate::ui::words;
 
 use super::BrowserPane;
 
@@ -231,46 +232,20 @@ pub(super) fn render_browser_error_page(
                         .size(px(28.0))
                         .text_color(p.text_muted),
                 )
-                .child(
-                    div()
-                        .text_size(px(18.0))
-                        .font_semibold()
-                        .text_color(p.text_primary)
-                        .child(err.heading.clone()),
-                )
-                .child(
-                    div()
-                        .text_size(px(13.0))
-                        .text_color(p.text_secondary)
-                        .whitespace_normal()
-                        .child(err.detail.clone()),
-                )
+                .child(words(18.0, p.text_primary, err.heading.clone()).font_semibold())
+                .child(words(13.0, p.text_secondary, err.detail.clone()).whitespace_normal())
                 .when(!err.suggestions.is_empty(), |col| {
                     col.child(
                         v_flex()
                             .gap(px(4.0))
                             .pt(px(2.0))
-                            .child(
-                                div()
-                                    .text_size(px(12.0))
-                                    .text_color(p.text_muted)
-                                    .child("Try:"),
-                            )
+                            .child(words(12.0, p.text_muted, "Try:"))
                             .children(err.suggestions.iter().map(|tip| {
-                                div()
-                                    .pl(px(12.0))
-                                    .text_size(px(12.0))
-                                    .text_color(p.text_secondary)
-                                    .child(format!("• {tip}"))
+                                words(12.0, p.text_secondary, format!("• {tip}")).pl(px(12.0))
                             })),
                     )
                 })
-                .child(
-                    div()
-                        .text_size(px(11.0))
-                        .text_color(p.text_dim)
-                        .child(err.code.clone()),
-                )
+                .child(words(11.0, p.text_dim, err.code.clone()))
                 .when(!reload_url.is_empty(), |col| {
                     col.child(
                         h_flex().pt(px(6.0)).child(

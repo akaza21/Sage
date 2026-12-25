@@ -250,8 +250,7 @@ impl BrowserPane {
             if super::downloads::bind_downloads_history(history.clone()) {
                 cx.spawn(async move |this, cx| {
                     let rows = cx
-                        .background_executor()
-                        .spawn(async move {
+                        .background_spawn(async move {
                             history
                                 .list_downloads()
                                 .unwrap_or_default()
@@ -334,8 +333,9 @@ impl BrowserPane {
             let owner_hwnd = extract_win32_hwnd(window);
             cx.spawn(async move |this, cx| {
                 let initial_dir = cx
-                    .background_executor()
-                    .spawn(async move { resolve_save_as_initial_dir(configured_dir.as_deref()) })
+                    .background_spawn(async move {
+                        resolve_save_as_initial_dir(configured_dir.as_deref())
+                    })
                     .await;
                 let filter = ALL_FILES_SAVE_FILTER;
                 let picked =
