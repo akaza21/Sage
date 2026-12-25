@@ -183,11 +183,11 @@ pub(super) fn render_user_bubble(
                             }),
                     );
                 }
-                d.child(row.children(files.into_iter().map(|label| {
+                d.child(row.children(files.into_iter().map(|file| {
                     let icon = Icon::new(AssetIcon::FileText)
                         .size(px(13.0))
                         .text_color(palette.accent_text);
-                    attached_chip(icon.into_any_element(), label, palette)
+                    attached_chip(icon.into_any_element(), file.label.to_owned(), palette)
                 })))
             },
         )

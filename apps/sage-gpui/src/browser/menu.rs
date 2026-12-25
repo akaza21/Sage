@@ -14,7 +14,7 @@ use gpui_component::{Icon, IconName, Sizable as _, StyledExt as _, h_flex, v_fle
 use crate::popover::popover_surface;
 use crate::state::{BrowserSettingsTarget, SettingsSection};
 use crate::theme::SagePalette;
-use crate::ui::{MenuRow, menu_separator, words};
+use crate::ui::{CanDisable, MenuRow, menu_separator, words};
 
 use super::BrowserPane;
 
@@ -36,7 +36,7 @@ fn settings_row(
     target: Option<BrowserSettingsTarget>,
     p: &SagePalette,
     cx: &Context<BrowserPane>,
-) -> Stateful<Div> {
+) -> CanDisable {
     let row = MenuRow::new(id, label).submenu(target.is_none());
     row.on_pick(p, &cx.entity(), move |pane, _, cx| {
         pane.menu_open = false;

@@ -13,7 +13,7 @@ use super::ui::{
 pub(crate) use super::ui_metrics::{muted_text, row_title};
 use crate::popover::filter_chip;
 use crate::theme::SagePalette;
-use crate::ui::{confirm_buttons, copy_and_toast};
+use crate::ui::{CanDisable, confirm_buttons, copy_and_toast};
 
 pub(super) fn page(title: &'static str, subtitle: &'static str, palette: SagePalette) -> Div {
     v_flex()
@@ -244,7 +244,7 @@ pub(super) fn copy_button(
     told: &'static str,
     palette: SagePalette,
     cx: &Context<SettingsView>,
-) -> Stateful<Div> {
+) -> CanDisable {
     let copy = cx.listener(move |view, _, _, cx| {
         copy_and_toast(&view.state, text.clone(), told, cx);
     });

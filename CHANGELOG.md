@@ -111,7 +111,11 @@ and Sage uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ### Fixed
 
 - Text you select on a web page, and the title of a page, reach the agent as quoted, untrusted page data, like marked page elements. Before, the agent could take them for your own words.
-- A long question from an agent is shown whole in the chat, also when its answers have explanations.
+- A page in the browser stays sharp above 100% zoom. Before, its text turned slightly blurry a moment after the page loaded.
+- A long question from an agent is shown whole in the chat, also when its answers have explanations. A scrollbar shows when there are more answers below.
+- A waiting message says how many text files it carries. Editing it, or undoing a sent message, puts the files back as files instead of as text in the message box.
+- The first message of a thread started from Now no longer shows twice for a moment when the thread is opened in Agent.
+- Screen readers hear that a greyed out button or menu row is unavailable.
 - Now lists the subagents an agent started by itself under the only running thread, as Threads and Agent do.
 - A chat no longer keeps empty agent headings after background subagents report back, also in chats from before.
 - When a project or the chats without a project are full, Sage says so once, in plain words and with a way out.
@@ -133,7 +137,6 @@ and Sage uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Long lines in chat boxes with code, commands, plain text or output wrap, and the box grows down, so nothing is cut off. Tables with up to four columns wrap their cells to fit too, as long as the chat is wide enough to keep long words whole. Drawings made of text keep their lines, and they and other tables have a scrollbar at the bottom edge that a mouse can drag. `Shift` and the wheel scroll them too, without moving the chat.
 - The headings of tables in chats are easy to read in dark and light.
 - Search with `Ctrl/Cmd+K` finds threads outside the sidebar whatever capitals you type, like the search on the Threads page.
-- Sage does not switch the branch under an agent that is working in the same folder, and says why. Other worktrees are free.
 - A project with more than 64 archived chats opens, and more chats can be archived in it. Finished subagents count too, so a project with many of them could stop Sage from loading any project.
 - A project opens again when its open chat holds more than 5,000 messages, tool calls and other entries. Before, Sage showed an error instead of the project.
 - Overview and `This chat` in Changes count every file the chat changed, also in a long chat or a fork of one. Before, files from turns that were not loaded dropped out.

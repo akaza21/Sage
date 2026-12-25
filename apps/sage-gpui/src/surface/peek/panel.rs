@@ -13,7 +13,7 @@ use super::pull_requests::render_pull_requests;
 use super::shown::Shown;
 use super::{FADE_OUT, Peek, PeekEvent};
 use crate::theme::SagePalette;
-use crate::ui::{SETTLE, icon_button, quiet_button, words};
+use crate::ui::{ReadAsDisabled as _, SETTLE, icon_button, quiet_button, words};
 
 const WIDTH: f32 = 470.0;
 const FULL_WIDTH_BELOW: f32 = 860.0;
@@ -88,6 +88,7 @@ impl Peek {
                         cx.listener(move |_, _, _, cx| cx.emit(PeekEvent::Step { forward })),
                     )
                 })
+                .read_as_disabled(!enabled)
         };
         h_flex()
             .absolute()

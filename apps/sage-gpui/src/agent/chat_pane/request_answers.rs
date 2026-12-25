@@ -1,4 +1,4 @@
-use gpui::{App, Context, Entity, KeyDownEvent, Task, Window};
+use gpui::{App, Context, Entity, KeyDownEvent, ScrollHandle, Task, Window};
 use gpui_component::input::InputState;
 use sage_acp_protocol::intent::user_input::{UserInputQuestion, UserInputRequest};
 use sage_acp_protocol::permissions::PermissionDecision;
@@ -21,6 +21,7 @@ pub(super) struct Answering {
     pub(super) selected: Option<(usize, bool)>,
     pub(super) picked: Option<Task<()>>,
     pub(super) summary: SummaryBox,
+    pub(super) scroll: ScrollHandle,
     pub(super) missing_answer_message: Option<u64>,
 }
 

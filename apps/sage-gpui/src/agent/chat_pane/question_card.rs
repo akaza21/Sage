@@ -6,7 +6,7 @@ use gpui::{
     div, prelude::FluentBuilder as _, px,
 };
 use gpui_component::input::{InputEvent, InputState};
-use gpui_component::scroll::ScrollableElement as _;
+use gpui_component::scroll::{Scrollbar, ScrollbarMode};
 use gpui_component::{StyledExt as _, h_flex, v_flex};
 use sage_acp_protocol::intent::user_input::{UserInputQuestion, UserInputRequest};
 use sage_acp_protocol::permissions::PermissionDecision;
@@ -167,12 +167,22 @@ pub(super) fn render_question_card(
     }
     let has_parts = request.url.is_some() || single.is_none() || above.is_some();
     let parts = has_parts.then(|| {
-        div()
-            .id("request-parts")
+        let scroll = &pane_ref.answering.scroll;
+        v_flex()
+            .relative()
+            .mr(px(-12.0))
             .max_h(px(360.0))
             .min_h(px(36.0))
-            .overflow_y_scrollbar()
-            .child(parts.children(above))
+            .child(
+                div()
+                    .id("request-parts")
+                    .min_h_0()
+                    .pr(px(12.0))
+                    .track_scroll(scroll)
+                    .overflow_y_scroll()
+                    .child(parts.children(above)),
+            )
+            .child(Scrollbar::vertical(scroll).mode(ScrollbarMode::Always))
             .into_any_element()
     });
 

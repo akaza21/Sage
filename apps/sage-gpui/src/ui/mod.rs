@@ -4,6 +4,7 @@
 //! uses.
 
 mod cached_view;
+mod can_disable;
 mod context_menu;
 mod controls;
 mod dialog;
@@ -19,6 +20,7 @@ mod status;
 mod toast;
 
 pub use cached_view::cached_unless_screen_reader;
+pub use can_disable::{CanDisable, ReadAsDisabled};
 pub use context_menu::{ContextMenu, ContextMenuItem};
 pub use controls::{
     SegmentSize, action_button, change_counts, check_mark, confirm_buttons, divider, first_click,

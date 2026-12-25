@@ -1,8 +1,8 @@
 //! Browser right-click Back/Forward history dropdown (`T3`, `P3-2`, ref `21-back-history.png`).
 
 use gpui::{
-    AnyElement, Context, Div, InteractiveElement, IntoElement, ParentElement, SharedString,
-    Stateful, StatefulInteractiveElement, Styled, div, prelude::FluentBuilder as _, px,
+    AnyElement, Context, InteractiveElement, IntoElement, ParentElement, SharedString,
+    StatefulInteractiveElement, Styled, div, prelude::FluentBuilder as _, px,
 };
 use gpui_component::Icon;
 
@@ -11,7 +11,7 @@ use crate::theme::SagePalette;
 
 use super::super::BrowserPane;
 use super::super::worker::WorkerCommand;
-use crate::ui::{icon_button, words};
+use crate::ui::{CanDisable, ReadAsDisabled as _, icon_button, words};
 
 pub(in crate::browser) fn nav_icon_btn(
     id: &'static str,
@@ -19,7 +19,7 @@ pub(in crate::browser) fn nav_icon_btn(
     tip: &'static str,
     enabled: bool,
     p: SagePalette,
-) -> Stateful<Div> {
+) -> CanDisable {
     let fg = if enabled {
         p.text_secondary
     } else {
@@ -29,6 +29,7 @@ pub(in crate::browser) fn nav_icon_btn(
         .debug_selector(move || id.into())
         .when(!enabled, |d| d.cursor_default())
         .when(enabled, |d| d.hover(|h| h.bg(p.row_hover)))
+        .read_as_disabled(!enabled)
 }
 
 pub(in crate::browser) fn dismiss_menu_popover(
