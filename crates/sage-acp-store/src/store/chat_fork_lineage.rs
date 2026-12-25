@@ -9,8 +9,8 @@ use sage_db::database::Database;
 
 use super::{
     StoreError,
-    facts::next_projection_revision,
-    sessions::{ensure_one, update_chat},
+    facts::{ensure_one, next_projection_revision},
+    sessions::update_chat,
 };
 
 /// Durable parent lineage recorded when a Chat was forked (`P2-1`, `P2-3`).

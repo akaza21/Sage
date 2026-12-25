@@ -63,6 +63,7 @@ pub(crate) mod threads;
 pub(crate) mod turn_activity_facts;
 pub(crate) mod turn_admission;
 pub(crate) mod turn_undo;
+mod usage;
 pub(crate) mod workspace_queries;
 pub(crate) mod workspace_settle;
 
@@ -341,9 +342,7 @@ fn commit_batch(
         };
         results.push(result);
     }
-    transaction
-        .commit()
-        .map_err(|_| StoreError::CommitUnknown)?;
+    facts::commit(transaction)?;
     Ok(StoreCommit {
         projection_revision,
         results,

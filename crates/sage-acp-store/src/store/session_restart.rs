@@ -14,7 +14,7 @@ use sage_acp_protocol::{
 
 use super::{
     MutationDisposition, StoreError,
-    facts::{append_fact_payload, entity_revision_from_i64, next_projection_revision},
+    facts::{append_fact_payload, commit, entity_revision_from_i64, next_projection_revision},
     session_head::{HeadSession, install_head_session},
     session_resume::{ParkedSession, close_parked, unstarted_continuation},
     sessions::{
@@ -159,9 +159,7 @@ pub fn restart_undone_session(
         projection,
         command.now_millis,
     )?;
-    transaction
-        .commit()
-        .map_err(|_| StoreError::CommitUnknown)?;
+    commit(transaction)?;
     Ok(SessionMutation {
         session_id,
         runtime_epoch: None,

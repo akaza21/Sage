@@ -12,7 +12,9 @@ use sage_acp_protocol::contract::{
 
 use super::{
     StoreError,
-    facts::{append_fact_payload, next_projection_revision, publish_send_neutral_projection},
+    facts::{
+        append_fact_payload, commit, next_projection_revision, publish_send_neutral_projection,
+    },
 };
 
 /// SQL predicate: the Turn whose session and id are the given columns has
@@ -107,9 +109,7 @@ pub fn record_turn_undone(
         .map_err(|_| StoreError::Corrupt("turn undo storage"))?;
     let transaction = connection.transaction()?;
     let recorded = record_turn_undone_in(&transaction, command)?;
-    transaction
-        .commit()
-        .map_err(|_| StoreError::CommitUnknown)?;
+    commit(transaction)?;
     Ok(recorded)
 }
 

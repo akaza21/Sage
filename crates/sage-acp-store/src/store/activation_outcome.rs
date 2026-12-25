@@ -12,11 +12,10 @@ use sage_core::limits::LIMITS;
 
 use super::{
     MutationDisposition, StoreError,
-    facts::{append_fact_payload, entity_revision_from_i64, next_projection_revision},
-    sessions::{
-        PENDING_CAPABILITIES_JSON, SessionMutation, ensure_one, update_chat_projection,
-        valid_digest,
+    facts::{
+        append_fact_payload, commit, ensure_one, entity_revision_from_i64, next_projection_revision,
     },
+    sessions::{PENDING_CAPABILITIES_JSON, SessionMutation, update_chat_projection, valid_digest},
     state::session_state_text,
 };
 
@@ -177,9 +176,7 @@ pub fn complete_activation(
         &command.chat_id,
         projection,
     )?;
-    transaction
-        .commit()
-        .map_err(|_| StoreError::CommitUnknown)?;
+    commit(transaction)?;
     Ok(SessionMutation {
         session_id: command.session_id,
         runtime_epoch: Some(command.runtime_epoch),
@@ -283,9 +280,7 @@ pub(crate) fn fail_activation(
         &command.chat_id,
         projection,
     )?;
-    transaction
-        .commit()
-        .map_err(|_| StoreError::CommitUnknown)?;
+    commit(transaction)?;
     Ok(SessionMutation {
         session_id: command.session_id,
         runtime_epoch: Some(command.runtime_epoch),

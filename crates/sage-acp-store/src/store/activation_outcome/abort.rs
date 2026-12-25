@@ -158,9 +158,7 @@ pub fn abort_activation(
         &command.chat_id,
         projection,
     )?;
-    transaction
-        .commit()
-        .map_err(|_| StoreError::CommitUnknown)?;
+    crate::store::facts::commit(transaction)?;
     Ok(SessionMutation {
         session_id: command.session_id,
         runtime_epoch: Some(command.runtime_epoch),

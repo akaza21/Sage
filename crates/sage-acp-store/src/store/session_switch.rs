@@ -13,11 +13,13 @@ use sage_acp_protocol::{
 
 use super::{
     MutationDisposition, StoreError,
-    facts::{append_fact_payload, entity_revision_from_i64, next_projection_revision},
+    facts::{
+        append_fact_payload, commit, ensure_one, entity_revision_from_i64, next_projection_revision,
+    },
     session_head::{HeadSession, install_head_session, resumable_conversation},
     sessions::{
         PENDING_CAPABILITIES_JSON, SessionMutation, StartSessionCommand, append_intent_fact,
-        ensure_one, ensure_session_capacity, update_chat, validate_chat_revision, validate_start,
+        ensure_session_capacity, update_chat, validate_chat_revision, validate_start,
     },
     terminal::append_entity_fact,
 };
@@ -244,9 +246,7 @@ pub fn replace_session_head(
         projection,
         start.now_millis,
     )?;
-    transaction
-        .commit()
-        .map_err(|_| StoreError::CommitUnknown)?;
+    commit(transaction)?;
     Ok(SessionMutation {
         session_id,
         runtime_epoch: None,

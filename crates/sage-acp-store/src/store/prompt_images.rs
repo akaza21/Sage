@@ -69,7 +69,11 @@ pub(super) fn insert_user_images(
                 command.now_millis
             ],
         )?;
-        super::item_usage::update(transaction, &usage, 1, bytes)?;
+        super::usage::record(
+            transaction,
+            usage.session_id.as_str(),
+            super::usage::Growth::items(1, bytes),
+        )?;
     }
     Ok(())
 }

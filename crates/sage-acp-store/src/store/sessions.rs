@@ -15,8 +15,8 @@ pub const PENDING_CAPABILITIES_JSON: &str = r#"{"schemaVersion":1,"protocolVersi
 use super::{
     MutationDisposition, StoreError,
     facts::{
-        append_fact_payload, check_add, entity_revision_from_i64, next_projection_revision,
-        projection_from_i64,
+        append_fact_payload, check_add, commit, ensure_one, entity_revision_from_i64,
+        next_projection_revision, projection_from_i64,
     },
     session_head::{HeadSession, install_head_session},
 };
@@ -155,9 +155,7 @@ pub fn start_session(
         projection,
         command.now_millis,
     )?;
-    transaction
-        .commit()
-        .map_err(|_| StoreError::CommitUnknown)?;
+    commit(transaction)?;
     Ok(SessionMutation {
         session_id,
         runtime_epoch: None,
@@ -247,9 +245,7 @@ pub fn activate_session(
         projection,
         command.now_millis,
     )?;
-    transaction
-        .commit()
-        .map_err(|_| StoreError::CommitUnknown)?;
+    commit(transaction)?;
     Ok(SessionMutation {
         session_id: command.session_id,
         runtime_epoch: Some(command.runtime_epoch),
@@ -399,14 +395,6 @@ pub(super) fn update_chat_projection(
         )?,
         "chat",
     )
-}
-
-pub(super) fn ensure_one(changed: usize, resource: &'static str) -> Result<(), StoreError> {
-    if changed == 1 {
-        Ok(())
-    } else {
-        Err(StoreError::Corrupt(resource))
-    }
 }
 
 pub(super) fn valid_digest(value: &str) -> bool {

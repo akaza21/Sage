@@ -6,56 +6,7 @@ use sage_core::limits::LIMITS;
 use super::{
     StoreError,
     facts::{append_fact_payload, check_add},
-    sessions::ensure_one,
 };
-
-pub(super) fn ensure_capacity(
-    transaction: &Transaction<'_>,
-    intent: &PermissionIntent,
-    bytes: i64,
-) -> Result<(), StoreError> {
-    let session: (i64, i64, i64) = transaction.query_row(
-        "SELECT item_count,item_bytes,payload_bytes FROM acp_session_usage WHERE session_id=?1",
-        [intent.session_id.as_str()],
-        |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
-    )?;
-    let global: (i64, i64, i64) = transaction.query_row(
-        "SELECT item_count,item_bytes,shared_payload_bytes FROM acp_store_usage WHERE singleton=1",
-        [],
-        |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
-    )?;
-    check_add(
-        session.0,
-        1,
-        LIMITS.durable.items_per_session,
-        "sessionItems",
-    )?;
-    check_add(
-        session.1,
-        bytes,
-        LIMITS.durable.item_bytes_per_session,
-        "sessionItemBytes",
-    )?;
-    check_add(
-        session.2,
-        bytes,
-        LIMITS.durable.shared_payload_bytes_global,
-        "sessionPayload",
-    )?;
-    check_add(global.0, 1, LIMITS.durable.items_global, "globalItems")?;
-    check_add(
-        global.1,
-        bytes,
-        LIMITS.durable.item_bytes_global,
-        "globalItemBytes",
-    )?;
-    check_add(
-        global.2,
-        bytes,
-        LIMITS.durable.shared_payload_bytes_global,
-        "globalPayload",
-    )
-}
 
 pub(super) fn ensure_request_capacity(
     transaction: &Transaction<'_>,
@@ -150,37 +101,6 @@ pub(super) fn ensure_absent(
             resource: "permissionItemIdentity",
         })
     }
-}
-
-pub(super) fn update_usage(
-    transaction: &Transaction<'_>,
-    intent: &PermissionIntent,
-    bytes: i64,
-) -> Result<(), StoreError> {
-    ensure_one(
-        transaction.execute(
-            "UPDATE acp_session_usage SET item_count=item_count+1,item_bytes=item_bytes+?2,
-             payload_bytes=payload_bytes+?2,revision=revision+1 WHERE session_id=?1",
-            params![intent.session_id.as_str(), bytes],
-        )?,
-        "session usage",
-    )?;
-    ensure_one(
-        transaction.execute(
-            "UPDATE acp_project_usage SET item_count=item_count+1,payload_bytes=payload_bytes+?2,
-             revision=revision+1 WHERE project_id=?1",
-            params![intent.project_id.as_str(), bytes],
-        )?,
-        "project usage",
-    )?;
-    ensure_one(
-        transaction.execute(
-            "UPDATE acp_store_usage SET item_count=item_count+1,item_bytes=item_bytes+?1,
-             shared_payload_bytes=shared_payload_bytes+?1,revision=revision+1 WHERE singleton=1",
-            [bytes],
-        )?,
-        "global usage",
-    )
 }
 
 pub(super) fn verify_pair(

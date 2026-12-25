@@ -7,10 +7,10 @@ use sage_acp_protocol::{
 
 use super::{
     MutationDisposition, StoreError,
-    facts::{entity_revision_from_i64, next_projection_revision},
+    facts::{commit, ensure_one, entity_revision_from_i64, next_projection_revision},
     sessions::{
-        CloseSessionCommand, SessionMutation, append_intent_fact, ensure_one,
-        update_chat_projection, validate_chat_revision,
+        CloseSessionCommand, SessionMutation, append_intent_fact, update_chat_projection,
+        validate_chat_revision,
     },
     terminalize::terminalize_epoch,
 };
@@ -105,9 +105,7 @@ pub fn close_session(
         &command.chat_id,
         next_projection,
     )?;
-    transaction
-        .commit()
-        .map_err(|_| StoreError::CommitUnknown)?;
+    commit(transaction)?;
     Ok(SessionMutation {
         session_id: command.session_id,
         runtime_epoch: Some(command.runtime_epoch),
@@ -192,9 +190,7 @@ pub fn finalize_close_after_zero_process(
         &command.chat_id,
         next_projection,
     )?;
-    transaction
-        .commit()
-        .map_err(|_| StoreError::CommitUnknown)?;
+    commit(transaction)?;
     Ok(SessionMutation {
         session_id: command.session_id,
         runtime_epoch: Some(command.runtime_epoch),

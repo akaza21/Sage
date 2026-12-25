@@ -17,12 +17,12 @@ use sage_acp_protocol::{
 use super::{
     MutationDisposition, StoreError,
     facts::{
-        append_fact_payload, entity_revision_from_i64, next_projection_revision,
-        projection_from_i64,
+        append_fact_payload, commit, ensure_one, entity_revision_from_i64,
+        next_projection_revision, projection_from_i64,
     },
     session_head::{HeadSession, install_head_session},
     sessions::{
-        PENDING_CAPABILITIES_JSON, SessionMutation, ensure_one, ensure_session_capacity,
+        PENDING_CAPABILITIES_JSON, SessionMutation, ensure_session_capacity,
         update_chat_projection, valid_digest, validate_chat_revision,
     },
     terminal::append_entity_fact,
@@ -155,9 +155,7 @@ pub fn link_resumed_session(
         &command.chat_id,
         projection,
     )?;
-    transaction
-        .commit()
-        .map_err(|_| StoreError::CommitUnknown)?;
+    commit(transaction)?;
     Ok(SessionMutation {
         session_id,
         runtime_epoch: None,

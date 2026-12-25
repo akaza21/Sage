@@ -8,8 +8,10 @@ use sage_acp_protocol::{
 
 use super::{
     MutationDisposition, StoreError,
-    facts::{append_fact_payload, entity_revision_from_i64, next_projection_revision},
-    sessions::{SessionMutation, ensure_one, update_chat_projection},
+    facts::{
+        append_fact_payload, commit, ensure_one, entity_revision_from_i64, next_projection_revision,
+    },
+    sessions::{SessionMutation, update_chat_projection},
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -145,9 +147,7 @@ pub(crate) fn park_session_after_zero_process_in(
         &command.chat_id,
         projection,
     )?;
-    transaction
-        .commit()
-        .map_err(|_| StoreError::CommitUnknown)?;
+    commit(transaction)?;
     Ok(SessionMutation {
         session_id: command.session_id,
         runtime_epoch: Some(command.runtime_epoch),

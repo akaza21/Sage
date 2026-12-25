@@ -13,9 +13,9 @@ use sage_acp_protocol::{
 
 use super::{
     StoreError,
-    facts::{append_fact_payload, next_projection_revision},
+    facts::{append_fact_payload, ensure_one, next_projection_revision},
     session_head::{HeadSession, install_head_session},
-    sessions::{ensure_one, ensure_session_capacity, update_chat},
+    sessions::{ensure_session_capacity, update_chat},
 };
 
 /// A validated loaded-history target of the Chat's live head session.
