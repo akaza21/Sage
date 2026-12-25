@@ -17,8 +17,7 @@ use sage_acp_store::{AcpChatPage, PrepareTurnCommand};
 use sage_core::error::{AppError, AppResult};
 use sage_workbench_store::ProjectRegistryStore as _;
 
-use super::session_lifecycle::invalid_request as bad_req;
-use super::{BackendEvent, BackendRuntime, RuntimeInner};
+use super::{BackendEvent, BackendRuntime, RuntimeInner, invalid_request};
 
 /// Parses `/goal <objective>`, `/goal pause`, or `/goal clear` into a native `GoalAction`.
 pub(super) fn parse_slash_goal_action(raw: &str) -> Option<GoalAction> {
@@ -50,26 +49,25 @@ pub(super) fn build_session_prompt(
     prompt_text: &str,
     raw_images: &[(ImageMediaType, Vec<u8>)],
 ) -> AppResult<Prompt> {
-    let mut prompt = if prompt_text.starts_with('/')
-        && let Some(state) = inner.acp.available_commands(owner)
-    {
-        let list = state.snapshot();
-        if let Some(listed) = list.find(list.revision, prompt_text) {
-            build_command_prompt(listed, prompt_text, list.revision)?
-        } else {
-            Prompt::new("prompt", prompt_text)
-                .map_err(|e| AppError::InvalidRequest(e.to_string()))?
-        }
-    } else {
-        Prompt::new("prompt", prompt_text).map_err(|e| AppError::InvalidRequest(e.to_string()))?
+    let commands = prompt_text
+        .starts_with('/')
+        .then(|| inner.acp.available_commands(owner))
+        .flatten()
+        .map(|state| state.snapshot());
+    let listed = commands
+        .as_ref()
+        .and_then(|list| Some((list.find(list.revision, prompt_text)?, list.revision)));
+    let mut prompt = match listed {
+        Some((command, revision)) => build_command_prompt(command, prompt_text, revision)?,
+        None => Prompt::new("prompt", prompt_text).map_err(invalid_request)?,
     };
     if !raw_images.is_empty() {
         let images = sage_acp_service::prepare_prompt_images(binding_id, raw_images)?;
         if sage_acp_service::requires_prompt_image_echo_fit(binding_id)
             && !images.echo_fits(prompt.as_str())
         {
-            return Err(AppError::InvalidRequest(
-                "Attached images exceed this harness's prompt frame size limit.".into(),
+            return Err(invalid_request(
+                "Attached images exceed this harness's prompt frame size limit.",
             ));
         }
         inner.sent_originals.keep(&images);
@@ -125,20 +123,19 @@ pub fn build_command_prompt(
         .filter(|s| !s.is_empty());
     let mut prompt = match listed.dispatch {
         CommandDispatch::Panel(_) => {
-            return Err(AppError::InvalidRequest(
-                "This command opens a panel and sends nothing.".into(),
+            return Err(invalid_request(
+                "This command opens a panel and sends nothing.",
             ));
         }
         CommandDispatch::Action => {
-            let action = SessionAction::from_command(&listed.name, input).ok_or_else(|| {
-                AppError::InvalidRequest("This command does not take that input.".into())
-            })?;
-            let mut prompt = Prompt::new("sessionAction", action.prompt_text())
-                .map_err(|e| AppError::InvalidRequest(e.to_string()))?;
+            let action = SessionAction::from_command(&listed.name, input)
+                .ok_or_else(|| invalid_request("This command does not take that input."))?;
+            let mut prompt =
+                Prompt::new("sessionAction", action.prompt_text()).map_err(invalid_request)?;
             prompt.action = Some(action);
             prompt
         }
-        _ => Prompt::new("command", text).map_err(|e| AppError::InvalidRequest(e.to_string()))?,
+        _ => Prompt::new("command", text).map_err(invalid_request)?,
     };
     prompt.command_revision = Some(revision);
     prompt.command = Some(CommandMark {
@@ -171,17 +168,13 @@ impl BackendRuntime {
         chat_id: &str,
         session_id: &str,
     ) -> AppResult<(AcpChatPage, RuntimeOwner)> {
-        let project_id = SageProjectId::parse(project_id).map_err(bad_req)?;
-        let chat_id = SageChatId::parse(chat_id).map_err(bad_req)?;
-        let session_id = SageAgentSessionId::parse(session_id).map_err(bad_req)?;
-        let page = self
-            .inner
-            .acp
-            .load_chat_page(project_id, chat_id, None)
-            .map_err(bad_req)?;
+        let project_id = SageProjectId::parse(project_id).map_err(invalid_request)?;
+        let chat_id = SageChatId::parse(chat_id).map_err(invalid_request)?;
+        let session_id = SageAgentSessionId::parse(session_id).map_err(invalid_request)?;
+        let page = self.fresh_page(&project_id, &chat_id)?;
         let owner = page
             .session_owner(&session_id)
-            .ok_or_else(|| bad_req("Session not active."))?;
+            .ok_or_else(|| invalid_request("Session not active."))?;
         Ok((page, owner))
     }
 
@@ -197,11 +190,11 @@ impl BackendRuntime {
         let (_, owner) = self.running_session(project_id, chat_id, session_id)?;
         let intent = HostCancelIntent {
             owner,
-            turn_id: SageTurnId::parse(turn_id).map_err(bad_req)?,
+            turn_id: SageTurnId::parse(turn_id).map_err(invalid_request)?,
             client_intent_id: ClientIntentId::new(),
             now_millis: sage_core::time::now_millis(),
         };
-        let binding = BindingId::new("bindingId", binding_id).map_err(bad_req)?;
+        let binding = BindingId::new("bindingId", binding_id).map_err(invalid_request)?;
         self.inner
             .acp
             .dispatch_session_cancel(&binding, intent)
@@ -236,10 +229,7 @@ impl BackendRuntime {
                 .delegation()
                 .cancel_descendants(project_id.clone(), chat_id.clone(), "parentStopped".into())
                 .await;
-            emit_rt.emit(BackendEvent::ProjectionChanged {
-                project_id: project_id.clone(),
-                chat_id: chat_id.clone(),
-            });
+            emit_rt.chat_changed(&project_id, &chat_id);
             emit_rt.emit(BackendEvent::SubthreadsChanged {
                 project_id,
                 parent_chat_id: chat_id,
@@ -276,8 +266,7 @@ impl BackendRuntime {
         } else {
             format!("/{} {input}", goal_cmd.name.as_str())
         };
-        let mut prompt = Prompt::new("command", cmd_text)
-            .map_err(|e| AppError::InvalidRequest(e.to_string()))?;
+        let mut prompt = Prompt::new("command", cmd_text).map_err(invalid_request)?;
         prompt.command_revision = Some(goal_cmd.revision);
         prompt.command = Some(CommandMark {
             name: goal_cmd.name.as_str().to_owned(),
@@ -301,15 +290,15 @@ impl BackendRuntime {
                 let (page, owner) = rt.running_session(&project_id, &chat_id, &session_id)?;
                 let session = page
                     .session(&owner.session_id)
-                    .ok_or_else(|| bad_req("Session not found."))?;
+                    .ok_or_else(|| invalid_request("Session not found."))?;
                 if let Some(goal_cmd) = rt
                     .inner
                     .acp
                     .mutate_goal(owner.clone(), action)
-                    .map_err(|e| bad_req(format!("Goal update failed: {e}")))?
+                    .map_err(|e| invalid_request(format!("Goal update failed: {e}")))?
                 {
                     let prompt = Self::build_goal_command_prompt(&goal_cmd)?;
-                    let generation = ProjectGeneration::new(1).map_err(bad_req)?;
+                    let generation = ProjectGeneration::new(1).map_err(invalid_request)?;
                     let intent = HostPromptIntent {
                         command: PrepareTurnCommand {
                             owner,
@@ -331,10 +320,7 @@ impl BackendRuntime {
                 Ok(())
             })();
             match res {
-                Ok(()) => rt.emit(BackendEvent::ProjectionChanged {
-                    project_id,
-                    chat_id,
-                }),
+                Ok(()) => rt.chat_changed(&project_id, &chat_id),
                 Err(err) => rt.emit(BackendEvent::Toast {
                     message: err.to_string(),
                     is_error: true,

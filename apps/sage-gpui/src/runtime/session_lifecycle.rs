@@ -7,13 +7,13 @@ use sage_acp_protocol::contract::{
 use sage_acp_protocol::intent::BindingId;
 use sage_acp_protocol::lifecycle::{Residency, SessionState};
 use sage_acp_protocol::scheduler::RuntimeOwner;
-use sage_acp_protocol::session_config::{
-    ConfigId, ConfigIntent, ConfigKind, ConfigMutation, ConfigValue, SessionConfig,
-};
+use sage_acp_protocol::session_config::{ConfigMutation, SessionConfig};
 use sage_acp_store::{AcpChatPage, ActivateSessionCommand, SessionProjection};
 use sage_core::error::{AppError, AppResult};
 
-use super::model_discovery::DirectProjectRoots;
+use super::invalid_request;
+use super::live_config::{Choice, Offer, choose, offer, poll, wanted};
+use super::model_discovery::{DirectProjectRoots, format_activation_error};
 
 const MODEL_OPTIONS_POLLS: usize = 1_200;
 
@@ -31,6 +31,15 @@ pub(super) struct ColdActivateRequest<'a> {
     pub session_id: &'a SageAgentSessionId,
     pub runtime_epoch: RuntimeEpoch,
     pub want_full_access: bool,
+}
+
+impl ColdActivateError {
+    pub(super) fn report(self, rt: &super::BackendRuntime, binding: &BindingId) -> AppError {
+        match self {
+            Self::Setup(error) => error,
+            Self::Session(error) => format_activation_error(rt, binding.as_str(), error),
+        }
+    }
 }
 
 /// How `send_prompt_inner` should obtain an active runtime for a chat turn.
@@ -118,55 +127,26 @@ pub enum ModelSelection {
     Change(ConfigMutation),
 }
 
-fn is_model_key(key: &str) -> bool {
-    key == "model"
-}
-
 /// Evaluates whether `config` already matches `requested_model` or needs a `ConfigMutation`.
 pub fn select_model_option(
     config: &SessionConfig,
     requested_model: Option<&str>,
     existing_model_id: Option<&str>,
 ) -> ModelSelection {
-    let Some(target) = requested_model.map(str::trim).filter(|m| !m.is_empty()) else {
+    let Some(target) = wanted(requested_model) else {
         return ModelSelection::Current;
     };
-    let Some(option) = config.config_options.as_slice().iter().find(|opt| {
-        opt.category
-            .as_ref()
-            .is_some_and(|c| is_model_key(c.as_str()))
-            || is_model_key(opt.id.as_str())
-    }) else {
-        if config
-            .unreported
-            .as_slice()
-            .iter()
-            .any(|id| is_model_key(id.as_str()))
-        {
-            return ModelSelection::PendingUnreported;
-        }
-        return if existing_model_id == Some(target) {
-            ModelSelection::Current
-        } else {
-            ModelSelection::NotOffered
-        };
+    let option = match offer(config, |key| key == "model") {
+        Offer::Option(option) => option,
+        Offer::Unreported => return ModelSelection::PendingUnreported,
+        Offer::Missing if existing_model_id == Some(target) => return ModelSelection::Current,
+        Offer::Missing => return ModelSelection::NotOffered,
     };
-    if let ConfigKind::Select { current_value, .. } = &option.kind
-        && current_value.as_str() == target
-    {
-        return ModelSelection::Current;
+    match choose(config, option, target) {
+        Choice::Current => ModelSelection::Current,
+        Choice::NotOffered => ModelSelection::NotOffered,
+        Choice::Change(mutation) => ModelSelection::Change(mutation),
     }
-    let Ok(id) = ConfigId::new("value", target) else {
-        return ModelSelection::NotOffered;
-    };
-    let value = ConfigValue::Select { value: id };
-    if config.validate_value(option.id.as_str(), &value).is_err() {
-        return ModelSelection::NotOffered;
-    }
-    ModelSelection::Change(ConfigMutation::Option {
-        config_id: option.id.clone(),
-        value,
-    })
 }
 
 /// Applies the requested model to an existing active session before effort configuration.
@@ -176,45 +156,41 @@ pub(super) async fn apply_session_model(
     requested_model: Option<&str>,
     existing_model_id: Option<&str>,
 ) -> AppResult<()> {
-    let Some(target) = requested_model.map(str::trim).filter(|m| !m.is_empty()) else {
+    let Some(target) = wanted(requested_model) else {
         return Ok(());
     };
+    let select =
+        |config: &SessionConfig| select_model_option(config, Some(target), existing_model_id);
+    let in_use = |config: &SessionConfig| select(config) == ModelSelection::Current;
     if existing_model_id == Some(target)
-        && inner.acp.live_session_config(owner).is_none_or(|o| {
-            o.removed
-                || select_model_option(&o.config, Some(target), existing_model_id)
-                    == ModelSelection::Current
-        })
+        && inner
+            .live_config(owner)
+            .is_none_or(|live| in_use(&live.config))
     {
         return Ok(());
     }
-    let mut overlay = None;
-    for _ in 0..MODEL_OPTIONS_POLLS {
-        let cur = inner.acp.live_session_config(owner).filter(|o| !o.removed);
-        if let Some(o) = cur
-            && select_model_option(&o.config, Some(target), existing_model_id)
-                != ModelSelection::PendingUnreported
-        {
-            overlay = Some(o);
-            break;
-        }
-        if !inner.acp.session_is_live(owner) {
-            return Err(AppError::InvalidRequest(
-                "The agent stopped while it was starting. Try sending again.".into(),
-            ));
-        }
-        tokio::time::sleep(std::time::Duration::from_millis(25)).await;
-    }
-    let Some(overlay) = overlay else {
-        return Err(AppError::InvalidRequest(
-            "Timed out waiting for harness model options.".into(),
+    let reported = || {
+        let live = inner
+            .live_config(owner)
+            .filter(|live| select(&live.config) != ModelSelection::PendingUnreported);
+        live.map(Some)
+            .or_else(|| (!inner.acp.session_is_live(owner)).then_some(None))
+    };
+    let Some(overlay) = poll(MODEL_OPTIONS_POLLS, reported).await else {
+        return Err(invalid_request(
+            "Timed out waiting for harness model options.",
         ));
     };
-    let mutation = match select_model_option(&overlay.config, Some(target), existing_model_id) {
+    let Some(overlay) = overlay else {
+        return Err(invalid_request(
+            "The agent stopped while it was starting. Try sending again.",
+        ));
+    };
+    let mutation = match select(&overlay.config) {
         ModelSelection::Current => return Ok(()),
         ModelSelection::PendingUnreported => {
-            return Err(AppError::InvalidRequest(
-                "Timed out waiting for harness model options.".into(),
+            return Err(invalid_request(
+                "Timed out waiting for harness model options.",
             ));
         }
         ModelSelection::NotOffered => {
@@ -224,28 +200,10 @@ pub(super) async fn apply_session_model(
         }
         ModelSelection::Change(mutation) => mutation,
     };
+    let timed_out = format!("Timed out switching session model to '{target}'.");
     inner
-        .acp
-        .configure_session(ConfigIntent {
-            owner: owner.clone(),
-            expected_config_revision: overlay.config_revision,
-            mutation,
-        })
-        .map_err(|e| AppError::InvalidRequest(format!("set model failed: {e:?}")))?;
-    for _ in 0..80 {
-        let ready = inner.acp.live_session_config(owner).is_some_and(|o| {
-            !o.removed
-                && select_model_option(&o.config, Some(target), existing_model_id)
-                    == ModelSelection::Current
-        });
-        if ready {
-            return Ok(());
-        }
-        tokio::time::sleep(std::time::Duration::from_millis(25)).await;
-    }
-    Err(AppError::InvalidRequest(format!(
-        "Timed out switching session model to '{target}'."
-    )))
+        .change_setting(owner, &overlay, mutation, ("model", timed_out), in_use)
+        .await
 }
 
 impl super::BackendRuntime {
@@ -269,12 +227,7 @@ impl super::BackendRuntime {
         project_id: &SageProjectId,
         chat_id: &SageChatId,
     ) -> AppResult<AcpChatPage> {
-        let load = || {
-            self.inner
-                .acp
-                .load_chat_page(project_id.clone(), chat_id.clone(), None)
-                .map_err(invalid_request)
-        };
+        let load = || self.fresh_page(project_id, chat_id);
         let page = load()?;
         let recovered = page
             .current_owner()
@@ -293,10 +246,7 @@ impl super::BackendRuntime {
         let _ = tokio::task::spawn_blocking(move || rt.rediscover_harnesses_blocking()).await;
         self.inner.acp.resolve_session_binding(binding).map_err(|e| {
             tracing::warn!(binding_id = binding.as_str(), raw_error = ?e, "binding unavailable");
-            AppError::InvalidRequest(
-                "The selected harness is unavailable. Check Settings, Harnesses and try again."
-                    .into(),
-            )
+            invalid_request("The selected harness is unavailable. Check Settings, Harnesses and try again.")
         })
     }
 
@@ -323,8 +273,8 @@ impl super::BackendRuntime {
             .project_root(&self.inner.database, &roots)
             .map_err(|e| {
                 tracing::warn!(raw_error = ?e, "project root admission failed");
-                ColdActivateError::Setup(AppError::InvalidRequest(
-                    "Project folder is unavailable. Reopen the project and try again.".into(),
+                ColdActivateError::Setup(invalid_request(
+                    "Project folder is unavailable. Reopen the project and try again.",
                 ))
             })?;
         let cmd = ActivateSessionCommand {
@@ -369,10 +319,6 @@ impl super::BackendRuntime {
     }
 }
 
-pub(super) fn invalid_request(err: impl std::fmt::Display) -> AppError {
-    AppError::InvalidRequest(err.to_string())
-}
-
 pub(super) fn session_control_err(err: sage_acp_core::SessionControlError) -> AppError {
     use sage_acp_core::SessionControlError;
     match err {
@@ -381,16 +327,16 @@ pub(super) fn session_control_err(err: sage_acp_core::SessionControlError) -> Ap
             AppError::InvalidRequest(msg.as_str().to_owned())
         }
         SessionControlError::Refused(None) => {
-            AppError::InvalidRequest("The harness declined to rewind this turn.".into())
+            invalid_request("The harness declined to rewind this turn.")
         }
-        SessionControlError::Unavailable => AppError::InvalidRequest(
-            "Rewind is not available for this turn in the current session state.".into(),
-        ),
-        SessionControlError::RecoveryRequired(None) => AppError::InvalidRequest(
-            "Rewind could not be confirmed; reload the chat and try again.".into(),
-        ),
-        SessionControlError::Late => AppError::InvalidRequest(
-            "This turn changed before rewind ran; reload and try again.".into(),
-        ),
+        SessionControlError::Unavailable => {
+            invalid_request("Rewind is not available for this turn in the current session state.")
+        }
+        SessionControlError::RecoveryRequired(None) => {
+            invalid_request("Rewind could not be confirmed; reload the chat and try again.")
+        }
+        SessionControlError::Late => {
+            invalid_request("This turn changed before rewind ran; reload and try again.")
+        }
     }
 }

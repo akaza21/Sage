@@ -30,35 +30,23 @@ impl GpuiChildRunner {
             .ok_or_else(|| RunnerError::Unavailable("Sage runtime closed".into()))
     }
 
-    fn resolve_binding_id(
-        rt: &BackendRuntime,
-        project_id: &str,
-        chat_id: &str,
-        explicit: Option<&str>,
-    ) -> Result<String, RunnerError> {
-        if let Some(binding) = explicit.filter(|s| !s.trim().is_empty()) {
-            return Ok(binding.to_owned());
+    fn binding_for(rt: &BackendRuntime, req: &ChildTurnRequest) -> Result<String, RunnerError> {
+        let explicit = req.binding_id.as_ref().filter(|s| !s.trim().is_empty());
+        if let Some(binding) = explicit {
+            return Ok(binding.clone());
         }
-        if let Ok(page) = rt.load_chat_page(project_id, chat_id)
-            && let Some(sess) = page.current_session()
-        {
-            return Ok(sess.binding_id.as_str().to_owned());
-        }
-        Err(RunnerError::Unavailable(
-            "No harness binding attached to chat".into(),
-        ))
+        let page = rt.load_chat_page(&req.project_id, &req.chat_id).ok();
+        page.as_ref()
+            .and_then(|page| page.current_session())
+            .map(|session| session.binding_id.as_str().to_owned())
+            .ok_or_else(|| RunnerError::Unavailable("No harness binding attached to chat".into()))
     }
 }
 
 impl ChildRunner for GpuiChildRunner {
     fn start_turn(&self, req: ChildTurnRequest) -> Result<DispatchReceipt, RunnerError> {
         let rt = self.upgrade()?;
-        let binding_id = Self::resolve_binding_id(
-            &rt,
-            &req.project_id,
-            &req.chat_id,
-            req.binding_id.as_deref(),
-        )?;
+        let binding_id = Self::binding_for(&rt, &req)?;
         let access_mode = rt
             .resolve_delegated_access_mode(
                 &req.project_id,
@@ -83,10 +71,7 @@ impl ChildRunner for GpuiChildRunner {
             .tokio
             .block_on(rt.send_prompt_with_intent(&send_req, intent_id, &cancelled))
             .map_err(|err| RunnerError::LaunchFailed(err.public_message().to_owned()))?;
-        rt.emit(BackendEvent::ProjectionChanged {
-            project_id: req.project_id,
-            chat_id: req.chat_id,
-        });
+        rt.chat_changed(&req.project_id, &req.chat_id);
         Ok(DispatchReceipt {
             receipt_id: req.client_intent_id,
             mode: DispatchMode::StartedTurn,
@@ -130,12 +115,7 @@ impl ChildRunner for GpuiChildRunner {
 
     fn enqueue(&self, req: ChildTurnRequest) -> Result<DispatchReceipt, RunnerError> {
         let rt = self.upgrade()?;
-        let binding_id = Self::resolve_binding_id(
-            &rt,
-            &req.project_id,
-            &req.chat_id,
-            req.binding_id.as_deref(),
-        )?;
+        let binding_id = Self::binding_for(&rt, &req)?;
         let queue_pos = rt
             .inner
             .database
@@ -329,9 +309,8 @@ impl BackendRuntime {
             parent_chat_id,
             "Approve sub-agent failed",
             move |d, pid, parent| async move {
-                d.approve_spawn(pid, parent, child_chat_id, allow_for_chat)
-                    .await
-                    .map(|_| ())
+                let approved = d.approve_spawn(pid, parent, child_chat_id, allow_for_chat);
+                approved.await.map(drop)
             },
         );
     }
@@ -348,9 +327,7 @@ impl BackendRuntime {
             parent_chat_id,
             "Decline sub-agent failed",
             move |d, pid, parent| async move {
-                d.decline_spawn(pid, parent, child_chat_id)
-                    .await
-                    .map(|_| ())
+                d.decline_spawn(pid, parent, child_chat_id).await.map(drop)
             },
         );
     }
@@ -369,7 +346,7 @@ impl BackendRuntime {
             move |d, pid, parent| async move {
                 d.cancel_subthread(pid, parent, child_chat_id, true, "userStopped".into(), true)
                     .await
-                    .map(|_| ())
+                    .map(drop)
             },
         );
     }

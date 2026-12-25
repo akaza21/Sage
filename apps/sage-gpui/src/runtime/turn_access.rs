@@ -10,7 +10,7 @@ use sage_acp_protocol::scheduler::RuntimeOwner;
 use sage_core::error::AppResult;
 
 use super::model_discovery::SendPromptRequest;
-use super::{BackendRuntime, RuntimeInner};
+use super::{BackendRuntime, RuntimeInner, invalid_request};
 
 const MAX_TRACKED_ACCESS_ORDERS: usize = 256;
 static NEXT_ACCESS_SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
@@ -101,7 +101,7 @@ fn saved_access(
     chat_id: &str,
 ) -> AppResult<Option<SessionAccessMode>> {
     let session = sage_acp_store::current_or_last_session(&inner.database, project_id, chat_id)
-        .map_err(super::session_lifecycle::invalid_request)?;
+        .map_err(invalid_request)?;
     inner.settings.newest_chat_access(
         chat_id,
         session.as_ref().map_or(&[], |s| &s.chat_session_ids),
@@ -167,8 +167,8 @@ pub(super) fn resolve_delegated_turn_access_mode(
 ) -> AppResult<SessionAccessMode> {
     let base = match requested {
         Some(mode) if !sage_acp_core::child_can_use(binding_id, mode) => {
-            return Err(sage_core::error::AppError::InvalidRequest(
-                "A Codex child agent can't use this access mode.".into(),
+            return Err(invalid_request(
+                "A Codex child agent can't use this access mode.",
             ));
         }
         Some(mode) => mode,
@@ -224,7 +224,7 @@ impl BackendRuntime {
     ) -> AppResult<Option<SessionAccessMode>> {
         let intent =
             sage_acp_store::turn_client_intent_id(&self.inner.database, session_id, turn_id)
-                .map_err(super::session_lifecycle::invalid_request)?;
+                .map_err(invalid_request)?;
         intent.map_or(Ok(None), |intent| self.inner.settings.turn_access(&intent))
     }
 
@@ -286,7 +286,7 @@ impl BackendRuntime {
         }
         let session =
             sage_acp_store::current_or_last_session(&self.inner.database, project_id, chat_id)
-                .map_err(super::session_lifecycle::invalid_request)?;
+                .map_err(invalid_request)?;
         if let Some(session) = session {
             persist_session_access(&self.inner.settings, &session.session_id, mode)?;
             self.inner.settings.clear_chat_draft_access(chat_id)?;

@@ -4,16 +4,15 @@ use sage_acp_protocol::intent::{BindingId, ModelId};
 use sage_acp_protocol::scheduler::RuntimeOwner;
 use sage_acp_service::{AdmittedBindingRecord, BindingProjectRoot};
 use sage_acp_store::{AcpChatPage, StartSessionCommand};
-use sage_core::error::{AppError, AppResult};
+use sage_core::error::AppResult;
 
+use super::live_config::wanted;
 use super::model_discovery::{
     DirectProjectRoots, SendPromptRequest, format_activation_error, resolve_launch_effort_choice,
     resolve_launch_model_for_session,
 };
-use super::session_lifecycle::{
-    ColdActivateError, ColdActivateRequest, invalid_request as invalid,
-};
-use super::{BackendEvent, BackendRuntime};
+use super::session_lifecycle::ColdActivateRequest;
+use super::{BackendEvent, BackendRuntime, invalid_request};
 
 pub(crate) const FORGETS_EARLIER_MESSAGES: &str =
     " started a new conversation in this chat and does not remember the messages before it.";
@@ -28,17 +27,14 @@ impl BackendRuntime {
         page: AcpChatPage,
         replace_head: bool,
     ) -> AppResult<(AcpChatPage, SageAgentSessionId, RuntimeEpoch)> {
-        let requested_model = req
-            .model_id
-            .as_deref()
-            .filter(|m| !m.trim().is_empty())
-            .and_then(|m| ModelId::new("modelId", m).ok());
-        let effort_requested = req.effort.as_deref().is_some_and(|e| !e.trim().is_empty());
+        let requested_model = wanted(req.model_id.as_deref())
+            .and_then(|_| ModelId::new("modelId", req.model_id.as_deref()?).ok());
+        let effort_requested = wanted(req.effort.as_deref()).is_some();
         let (parsed_model, discovered) = resolve_launch_model_for_session(
             &self.inner,
             roots,
             &admitted,
-            &BindingId::new("bindingId", &req.binding_id).map_err(invalid)?,
+            &BindingId::new("bindingId", &req.binding_id).map_err(invalid_request)?,
             project_root,
             requested_model,
             effort_requested,
@@ -47,10 +43,8 @@ impl BackendRuntime {
         if discovered
             && let Some(models) = admitted.launch_models(false)
             && let Some(hid) = self
-                .harness_definitions()
-                .into_iter()
-                .find(|h| h.binding_id.as_deref() == Some(admitted.binding_id()))
-                .map(|h| h.id)
+                .harness_of(admitted.binding_id())
+                .map(|harness| harness.id)
         {
             let _ = self.inner.settings.remember_harness_models(
                 &hid,
@@ -70,7 +64,7 @@ impl BackendRuntime {
             req.effort.as_deref(),
         )?;
         let canonical_binding =
-            BindingId::new("bindingId", admitted.binding_id()).map_err(invalid)?;
+            BindingId::new("bindingId", admitted.binding_id()).map_err(invalid_request)?;
         let start = StartSessionCommand {
             project_id: page.project_id.clone(),
             chat_id: page.chat_id.clone(),
@@ -82,18 +76,14 @@ impl BackendRuntime {
             model_id: parsed_model,
             now_millis: sage_core::time::now_millis(),
         };
-        let started_res = if replace_head {
-            self.inner
-                .acp
-                .switch_session(admitted, project_root, start, true)
+        let acp = &self.inner.acp;
+        let started = if replace_head {
+            acp.switch_session(admitted, project_root, start, true)
                 .await
         } else {
-            self.inner
-                .acp
-                .start_session(admitted, project_root, start)
-                .await
-        };
-        let started = started_res.map_err(|e| {
+            acp.start_session(admitted, project_root, start).await
+        }
+        .map_err(|e| {
             tracing::warn!(replace_head, raw_error = ?e, "session start/switch failed");
             format_activation_error(self, &req.binding_id, e)
         })?;
@@ -104,21 +94,15 @@ impl BackendRuntime {
                 &choice.offered,
             )
         {
-            return Err(AppError::InvalidRequest(
-                "The chosen thinking level could not be kept. Send again.".into(),
+            return Err(invalid_request(
+                "The chosen thinking level could not be kept. Send again.",
             ));
         }
-        let page = self
-            .inner
-            .acp
-            .load_chat_page(page.project_id, page.chat_id, None)
-            .map_err(invalid)?;
+        let page = self.fresh_page(&page.project_id, &page.chat_id)?;
         let epoch = page
             .session(&started.session_id)
             .and_then(|s| s.runtime_epoch.or(s.next_runtime_epoch))
-            .ok_or_else(|| {
-                AppError::InvalidRequest("New session has no activatable epoch.".into())
-            })?;
+            .ok_or_else(|| invalid_request("New session has no activatable epoch."))?;
         Ok((page, started.session_id, epoch))
     }
 
@@ -145,12 +129,7 @@ impl BackendRuntime {
             want_full_access: req.access_mode == SessionAccessMode::FullAccess,
         })
         .await
-        .map_err(|error| match error {
-            ColdActivateError::Session(error) => {
-                format_activation_error(self, &req.binding_id, error)
-            }
-            ColdActivateError::Setup(error) => error,
-        })
+        .map_err(|error| error.report(self, binding))
     }
 
     pub(super) fn warn_if_messages_forgotten(&self, req: &SendPromptRequest, owner: &RuntimeOwner) {
@@ -183,9 +162,7 @@ impl BackendRuntime {
         text: impl FnOnce(&str) -> String,
     ) {
         let harness = self
-            .harness_definitions()
-            .into_iter()
-            .find(|h| h.binding_id.as_deref() == Some(&req.binding_id))
+            .harness_of(&req.binding_id)
             .map_or_else(|| "The agent".to_owned(), |h| h.name);
         if let Err(error) = self.inner.acp.warn_in_chat(owner, text(&harness)) {
             tracing::warn!(?error, "chat notice was not recorded");

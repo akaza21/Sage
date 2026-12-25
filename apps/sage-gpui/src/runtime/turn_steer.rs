@@ -4,12 +4,11 @@
 use sage_acp_protocol::contract::{RequiredText, SageTurnId};
 use sage_acp_protocol::intent::BindingId;
 use sage_acp_runtime::HostSteerIntent;
-use sage_core::error::{AppError, AppResult};
+use sage_core::error::AppResult;
 
 use super::model_discovery::{SaveFirst, SteerTurnRequest};
-use super::session_lifecycle::invalid_request as bad_req;
 use super::turn_ops::build_session_prompt;
-use super::{BackendEvent, BackendRuntime};
+use super::{BackendEvent, BackendRuntime, invalid_request};
 
 impl BackendRuntime {
     /// Dispatches a continuous mid-turn follow-up via native `dispatch_session_steer` when the
@@ -24,10 +23,7 @@ impl BackendRuntime {
                     chat_id: req.chat_id.clone(),
                     queue_id: req.queue_id,
                 });
-                rt.emit(BackendEvent::ProjectionChanged {
-                    project_id: req.project_id,
-                    chat_id: req.chat_id,
-                });
+                rt.chat_changed(&req.project_id, &req.chat_id);
             } else {
                 rt.emit(BackendEvent::SteerFallback {
                     chat_id: req.chat_id,
@@ -45,9 +41,9 @@ impl BackendRuntime {
         if req.plans_under.is_some()
             && self.turn_access(&req.session_id, &req.turn_id)? != req.plans_under
         {
-            return Err(bad_req("the running Turn is not planning"));
+            return Err(invalid_request("the running Turn is not planning"));
         }
-        let turn_id = SageTurnId::parse(&req.turn_id).map_err(bad_req)?;
+        let turn_id = SageTurnId::parse(&req.turn_id).map_err(invalid_request)?;
         let (_, owner) = self.running_session(&req.project_id, &req.chat_id, &req.session_id)?;
         let prompt = build_session_prompt(
             &self.inner,
@@ -56,11 +52,12 @@ impl BackendRuntime {
             &req.prompt_text,
             &req.images,
         )?;
-        let binding = BindingId::new("bindingId", &req.binding_id).map_err(bad_req)?;
+        let binding = BindingId::new("bindingId", &req.binding_id).map_err(invalid_request)?;
         let msg_id = explicit_message_id
             .map(str::to_owned)
             .unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
-        let client_message_id = RequiredText::new("clientMessageId", msg_id).map_err(bad_req)?;
+        let client_message_id =
+            RequiredText::new("clientMessageId", msg_id).map_err(invalid_request)?;
         self.inner
             .acp
             .dispatch_session_steer(
@@ -73,6 +70,6 @@ impl BackendRuntime {
                 },
             )
             .map(|_| ())
-            .map_err(|_| AppError::InvalidRequest("steer unavailable".into()))
+            .map_err(|_| invalid_request("steer unavailable"))
     }
 }
