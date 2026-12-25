@@ -1,6 +1,6 @@
 use serde_json::{Map, Value};
 
-use sage_acp_core::{sanitize_command_summary_with_roots, sanitized_content_output};
+use sage_acp_core::{compact_json, sanitize_command_summary_with_roots, sanitized_content_output};
 use sage_acp_protocol::{contract::SafeText, intent::ToolCategory};
 
 use super::ResourceMapper;
@@ -166,7 +166,7 @@ pub(super) fn structured_input_summary(
                 .or_else(|| input.get("arguments"))
                 .filter(|v| !v.is_null());
             if let Some(args) = args {
-                compact_value_summary(args)
+                compact_json(args)
             } else {
                 let filtered: Map<String, Value> = input
                     .iter()
@@ -186,7 +186,7 @@ pub(super) fn structured_input_summary(
                     .collect();
                 (!filtered.is_empty())
                     .then(|| Value::Object(filtered))
-                    .and_then(|v| compact_value_summary(&v))
+                    .and_then(|v| compact_json(&v))
             }
         }
         ToolCategory::Think => first_non_empty(
@@ -272,7 +272,7 @@ pub(super) fn structured_input_summary(
             ],
         )
         .map(str::to_owned)
-        .or_else(|| compact_value_summary(&Value::Object(input.clone()))),
+        .or_else(|| compact_json(&Value::Object(input.clone()))),
         _ => None,
     }?;
     let roots = resources.lexical_roots();
@@ -313,27 +313,4 @@ pub(crate) const PATH_KEYS: [&str; 11] = [
 pub(super) fn raw_input_path(update: &Map<String, Value>) -> Option<&str> {
     let input = update.get("rawInput").and_then(Value::as_object)?;
     first_non_empty(input, &PATH_KEYS)
-}
-
-fn compact_value_summary(val: &Value) -> Option<String> {
-    if val.as_object().is_some_and(Map::is_empty) {
-        return None;
-    }
-    let raw = match val {
-        Value::String(s) => s.clone(),
-        other => serde_json::to_string(other).ok()?,
-    };
-    let trimmed = raw.trim();
-    if trimmed.is_empty() || trimmed == "{}" {
-        return None;
-    }
-    let mut end = trimmed.len().min(512);
-    while end > 0 && !trimmed.is_char_boundary(end) {
-        end -= 1;
-    }
-    Some(if end < trimmed.len() {
-        format!("{}…", &trimmed[..end])
-    } else {
-        trimmed.to_owned()
-    })
 }

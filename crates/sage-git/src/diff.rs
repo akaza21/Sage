@@ -14,9 +14,8 @@ use crate::{
     diff_parse::{added_file_diff, parse_unified_diff},
     ensure_success,
     oid::admit_oid,
-    repository_boundary, run_git,
-    status::NumstatByPath,
-    status_cache,
+    parse::NumstatByPath,
+    repository_boundary, run_git, status_cache,
 };
 use sage_domain::{editor::FileDiff, repository::FileChange, resource::ResourceRef};
 use sage_workspace::{Workspace, open_workspace_text_file};

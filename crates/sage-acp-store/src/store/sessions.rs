@@ -7,6 +7,7 @@ use sage_acp_protocol::{
     },
     intent::{BindingId, ModelId},
     lifecycle::{Residency, SessionState},
+    scheduler::RuntimeOwner,
 };
 use sage_core::limits::LIMITS;
 
@@ -53,6 +54,15 @@ pub struct CloseSessionCommand {
     pub session_id: SageAgentSessionId,
     pub runtime_epoch: RuntimeEpoch,
     pub now_millis: i64,
+}
+
+impl CloseSessionCommand {
+    pub fn is_for(&self, owner: &RuntimeOwner) -> bool {
+        self.project_id == owner.project_id
+            && self.chat_id == owner.chat_id
+            && self.session_id == owner.session_id
+            && self.runtime_epoch == owner.runtime_epoch
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

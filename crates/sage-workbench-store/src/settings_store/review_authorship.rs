@@ -3,6 +3,7 @@
 use std::collections::{HashMap, HashSet};
 
 use sage_core::error::{AppError, AppResult};
+use sage_core::text::clip_utf8;
 use sage_domain::resource::ResourceRef;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -281,10 +282,7 @@ pub(super) fn bound_excerpt(
         *remaining_total -= text.len();
         return (Some(text.to_owned()), false);
     }
-    let mut end = cap;
-    while end > 0 && !text.is_char_boundary(end) {
-        end -= 1;
-    }
+    let end = clip_utf8(text, cap).len();
     *remaining_total -= end;
     (Some(text[..end].to_owned()), true)
 }

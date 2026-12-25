@@ -88,6 +88,13 @@ impl<H: HarnessProcess, J: AdapterBatchJournal> PreparedProcessWrite<H, J> {
         }
     }
 
+    fn fail(self, error: impl Into<PreparedWriteError>) -> Box<PreparedWriteFailure<Self>> {
+        Box::new(PreparedWriteFailure {
+            state: self,
+            error: error.into(),
+        })
+    }
+
     pub(crate) fn mark_durable_mutation_unknown(mut self) -> Self {
         self.durable_mutation_unknown = true;
         let _ = self.turn.driver.request_host_termination();
@@ -103,10 +110,7 @@ impl<H: HarnessProcess, J: AdapterBatchJournal> PreparedProcessWrite<H, J> {
         now_millis: i64,
     ) -> Result<(Self, sage_acp_store::TurnMutation), Box<PreparedWriteFailure<Self>>> {
         if !self.durable_mutation_unknown {
-            return Err(Box::new(PreparedWriteFailure {
-                state: self,
-                error: PreparedWriteError::Intent,
-            }));
+            return Err(self.fail(PreparedWriteError::Intent));
         }
         let mutation = match self
             .turn
@@ -116,10 +120,7 @@ impl<H: HarnessProcess, J: AdapterBatchJournal> PreparedProcessWrite<H, J> {
         {
             Ok(mutation) => mutation,
             Err(error) => {
-                return Err(Box::new(PreparedWriteFailure {
-                    state: self,
-                    error: error.into(),
-                }));
+                return Err(self.fail(error));
             }
         };
         self.durable_mutation_unknown = false;
@@ -132,10 +133,7 @@ impl<H: HarnessProcess, J: AdapterBatchJournal> PreparedProcessWrite<H, J> {
         now_millis: i64,
     ) -> Result<Self, Box<PreparedWriteFailure<Self>>> {
         if self.durable_mutation_unknown {
-            return Err(Box::new(PreparedWriteFailure {
-                state: self,
-                error: PreparedWriteError::Intent,
-            }));
+            return Err(self.fail(PreparedWriteError::Intent));
         }
         let turn_id = self.turn.dispatch.turn_id().clone();
         let terminal_reason = self.turn.driver.terminal_outcome();
@@ -145,16 +143,10 @@ impl<H: HarnessProcess, J: AdapterBatchJournal> PreparedProcessWrite<H, J> {
             .observe(observation, terminal_reason, now_millis)
             .await;
         if let Err(error) = durable {
-            return Err(Box::new(PreparedWriteFailure {
-                state: self,
-                error: error.into(),
-            }));
+            return Err(self.fail(error));
         }
         if let Err(error) = self.delivery.accept_observation(&turn_id, observation) {
-            return Err(Box::new(PreparedWriteFailure {
-                state: self,
-                error: error.into(),
-            }));
+            return Err(self.fail(error));
         }
         if observation == SendObservation::CompleteBytes {
             self.turn.driver.title_started();
@@ -172,16 +164,10 @@ impl<H: HarnessProcess, J: AdapterBatchJournal> PreparedProcessWrite<H, J> {
     ) -> Result<Self, Box<PreparedWriteFailure<Self>>> {
         let turn_id = self.turn.dispatch.turn_id().clone();
         if let Err(error) = self.turn.dispatch.retry_projection() {
-            return Err(Box::new(PreparedWriteFailure {
-                state: self,
-                error: error.into(),
-            }));
+            return Err(self.fail(error));
         }
         if let Err(error) = self.delivery.accept_observation(&turn_id, observation) {
-            return Err(Box::new(PreparedWriteFailure {
-                state: self,
-                error: error.into(),
-            }));
+            return Err(self.fail(error));
         }
         if observation == SendObservation::CompleteBytes {
             self.turn.driver.title_started();
@@ -194,16 +180,10 @@ impl<H: HarnessProcess, J: AdapterBatchJournal> PreparedProcessWrite<H, J> {
         cursor: &AdapterTurnCursor,
     ) -> Result<Self, Box<PreparedWriteFailure<Self>>> {
         if !cursor.state().is_terminal() || cursor.turn_id() != self.turn.dispatch.turn_id() {
-            return Err(Box::new(PreparedWriteFailure {
-                state: self,
-                error: PreparedWriteError::Intent,
-            }));
+            return Err(self.fail(PreparedWriteError::Intent));
         }
         if let Err(error) = self.turn.dispatch.accept_adapter_commit(cursor) {
-            return Err(Box::new(PreparedWriteFailure {
-                state: self,
-                error: error.into(),
-            }));
+            return Err(self.fail(error));
         }
         Ok(self)
     }
@@ -218,10 +198,7 @@ impl<H: HarnessProcess, J: AdapterBatchJournal> PreparedProcessWrite<H, J> {
             return Ok(self);
         }
         if let Err(error) = self.turn.dispatch.accept_adapter_commit(&cursor) {
-            return Err(Box::new(PreparedWriteFailure {
-                state: self,
-                error: error.into(),
-            }));
+            return Err(self.fail(error));
         }
         Ok(self)
     }
@@ -289,30 +266,12 @@ impl<H: HarnessProcess, J: AdapterBatchJournal> PreparedProcessWrite<H, J> {
     }
 
     pub(crate) async fn park_after_zero(&mut self, token: sage_acp_core::ZeroProcessToken) {
-        let owner = self.turn.driver.owner.clone();
-        let Ok(proof) = token.try_into_coordinator_proof(owner.clone()) else {
+        let Ok(proof) = token.try_into_coordinator_proof(self.turn.driver.owner.clone()) else {
             return;
         };
         let Some(lease) = self.turn.driver.lease.as_mut() else {
             return;
         };
-        let Ok(exit_kind) =
-            sage_acp_protocol::contract::RequiredText::new("exitKind", "hostShutdown")
-        else {
-            return;
-        };
-        let _ = lease
-            .park_after_zero_process(
-                sage_acp_store::ParkSessionCommand {
-                    project_id: owner.project_id.clone(),
-                    chat_id: owner.chat_id.clone(),
-                    session_id: owner.session_id.clone(),
-                    runtime_epoch: owner.runtime_epoch,
-                    exit_kind,
-                    now_millis: sage_core::time::now_millis(),
-                },
-                proof,
-            )
-            .await;
+        let _ = lease.park_after_shutdown(proof).await;
     }
 }

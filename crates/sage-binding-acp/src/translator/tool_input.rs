@@ -7,6 +7,7 @@ use sage_acp_protocol::{
     intent::{SafeResourceLocation, ToolCategory, UnavailableResourceReason},
 };
 use sage_core::limits::LIMITS;
+use sage_core::text::clip_utf8;
 
 pub(super) fn command_input_patch(
     category: ToolCategory,
@@ -215,12 +216,5 @@ fn bounded_json(value: &Value, max_bytes: usize) -> Option<String> {
     if trimmed.is_empty() || trimmed == "{}" || trimmed == "[]" {
         return None;
     }
-    if trimmed.len() <= max_bytes {
-        return Some(trimmed.to_owned());
-    }
-    let mut end = max_bytes;
-    while end > 0 && !trimmed.is_char_boundary(end) {
-        end -= 1;
-    }
-    Some(trimmed[..end].to_owned())
+    Some(clip_utf8(trimmed, max_bytes).to_owned())
 }

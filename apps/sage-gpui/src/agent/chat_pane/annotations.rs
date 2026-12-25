@@ -19,6 +19,7 @@ pub mod popover;
 pub mod voice_strip;
 
 use sage_core::artifacts::ArtifactAnnotation;
+use sage_core::text::clip_utf8;
 
 pub use self::composer::{
     AnnotationComposerCallbacks, AnnotationComposerView, AnnotationEditSeed,
@@ -308,7 +309,7 @@ fn sanitize_bounded_multiline(raw: &str, max_bytes: usize) -> String {
         .chars()
         .filter(|&c| c == '\n' || c == '\t' || !c.is_control())
         .collect();
-    truncate_utf8_bytes(&cleaned, max_bytes)
+    clip_utf8(&cleaned, max_bytes).to_owned()
 }
 
 fn sanitize_bounded_single_line(raw: &str, max_bytes: usize) -> String {
@@ -318,16 +319,5 @@ fn sanitize_bounded_single_line(raw: &str, max_bytes: usize) -> String {
         .map(|c| if c == '\n' || c == '\r' { ' ' } else { c })
         .filter(|c| !c.is_control())
         .collect();
-    truncate_utf8_bytes(&cleaned, max_bytes)
-}
-
-fn truncate_utf8_bytes(input: &str, max_bytes: usize) -> String {
-    if input.len() <= max_bytes {
-        return input.to_owned();
-    }
-    let mut end = max_bytes;
-    while end > 0 && !input.is_char_boundary(end) {
-        end -= 1;
-    }
-    input[..end].to_owned()
+    clip_utf8(&cleaned, max_bytes).to_owned()
 }

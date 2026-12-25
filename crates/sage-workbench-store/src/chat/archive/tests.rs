@@ -69,7 +69,7 @@ fn archiving_the_open_chat_shows_the_next_then_the_previous_and_keeps_the_last()
 }
 
 #[test]
-fn full_archive_and_full_layout_refuse_one_more_chat_without_mutation() {
+fn a_full_layout_refuses_a_restore_and_many_archived_chats_take_one_more() {
     let store = TestProject::new();
     let archived = store.add_chat();
     archive(&store, &archived).unwrap();
@@ -90,18 +90,16 @@ fn full_archive_and_full_layout_refuse_one_more_chat_without_mutation() {
     tabs.truncate(1);
     store.persist_tabs(tabs, &store.chat_id).unwrap();
     let open = store.add_chat();
-    for ordinal in 3..MAX_ARCHIVED_CHATS + 2 {
+    for ordinal in 3..67 {
         store.execute(
             "INSERT INTO chats(
                id,project_id,ordinal,title,projection_revision,created_at,updated_at
              ) VALUES ('archived-'||?2,?1,?2,'Chat: old',0,2,2)",
-            params![store.id, ordinal as i64],
+            params![store.id, ordinal],
         );
     }
-    let before = store.snapshot_json();
-    let error = archive(&store, &open).unwrap_err();
-    assert!(matches!(error, AppError::ResourceLimit(_)));
-    assert_eq!(store.snapshot_json(), before);
+    archive(&store, &open).unwrap();
+    assert_eq!(store.snapshot().projects[0].rail_archived.len(), 66);
 }
 
 #[test]

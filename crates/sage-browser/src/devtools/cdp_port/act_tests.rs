@@ -184,9 +184,11 @@ fn annotate_busy_on_another_tab_still_removes_the_cursor_dot() {
 }
 
 #[test]
-fn a_stopped_dispatch_draws_no_marker() {
+fn a_stopped_dispatch_draws_no_marker_but_still_releases_its_objects() {
     let page = Page::default();
     page.stopped.store(true, Ordering::SeqCst);
     let (_, port) = press(page);
     assert!(port.transport.sent(false).is_empty());
+    crate::release_developer_objects(&port.transport);
+    assert_eq!(port.transport.sent(false), ["Runtime.releaseObjectGroup"]);
 }

@@ -1,6 +1,7 @@
 //! Pure citation bounding, preview truncation, and composer prompt serialization helpers.
 
 use sage_acp_core::attached_file_part;
+use sage_core::text::clip_utf8;
 
 use super::{CitationSource, ComposerAttachment, ComposerCitationMeta, ComposerContextChip};
 
@@ -10,24 +11,13 @@ pub(super) const MAX_CITATION_LABEL_BYTES: usize = 160;
 pub const LINE_COMMENT_LABEL: &str = "Comment · ";
 const CITATION_CHIP_PREVIEW_CHARS: usize = 56;
 
-fn truncate_utf8_bytes(input: &str, max_bytes: usize) -> String {
-    if input.len() <= max_bytes {
-        return input.to_owned();
-    }
-    let mut end = max_bytes;
-    while end > 0 && !input.is_char_boundary(end) {
-        end -= 1;
-    }
-    input[..end].to_owned()
-}
-
 pub(super) fn sanitize_multiline_bounded(raw: &str, max_bytes: usize) -> String {
     let cleaned: String = raw
         .trim()
         .chars()
         .filter(|&c| c == '\n' || c == '\t' || !c.is_control())
         .collect();
-    truncate_utf8_bytes(&cleaned, max_bytes)
+    clip_utf8(&cleaned, max_bytes).to_owned()
 }
 
 pub(super) fn sanitize_single_line_bounded(raw: &str, max_bytes: usize) -> String {
@@ -37,7 +27,7 @@ pub(super) fn sanitize_single_line_bounded(raw: &str, max_bytes: usize) -> Strin
         .map(|c| if c == '\n' || c == '\r' { ' ' } else { c })
         .filter(|c| !c.is_control())
         .collect();
-    truncate_utf8_bytes(&cleaned, max_bytes)
+    clip_utf8(&cleaned, max_bytes).to_owned()
 }
 
 pub(super) fn citation_chip_label(quote: &str) -> String {

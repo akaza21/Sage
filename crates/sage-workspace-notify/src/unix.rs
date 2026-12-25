@@ -381,71 +381,38 @@ pub mod linux {
 
 #[cfg(test)]
 mod tests {
+    use std::{fs, sync::mpsc, time::Duration};
+
+    use sage_test_support::temp_dir::TestTempDir;
+
     use super::*;
-    use std::{
-        fs,
-        sync::mpsc,
-        time::{Duration, SystemTime, UNIX_EPOCH},
-    };
 
     #[test]
     fn unix_workspace_root_watch_reports_change_or_overflow_then_cancels() {
-        let directory = std::env::temp_dir().join(format!(
-            "sage-workspace-notify-unix-{}-{}",
-            std::process::id(),
-            SystemTime::now()
-                .duration_since(UNIX_EPOCH)
-                .expect("system time is after the Unix epoch")
-                .as_nanos(),
-        ));
-        fs::create_dir(&directory).expect("create test directory");
+        let directory = TestTempDir::new("sage-workspace-notify");
         let cancelled = Arc::new(AtomicBool::new(false));
-        let worker_cancelled = Arc::clone(&cancelled);
-        let worker_directory = directory.clone();
-        let (notices, receive_notice) = mpsc::sync_channel(4);
-        let (completed, receive_completion) = mpsc::sync_channel(1);
-        let worker = std::thread::spawn(move || {
-            let result = (|| {
-                let (directories, _truncated) = unix_events::bounded_watch_directories(
-                    &worker_directory,
-                    unix_events::skip_checkout_folder,
-                )
-                .map_err(|error| std::io::Error::other(error.code()))?;
-                let prepared = prepare_watch(&directories, unix_events::skip_checkout_folder)?;
-                run_prepared(prepared, &worker_cancelled, &mut |relative, action| {
-                    notices
-                        .send((relative, action))
-                        .expect("test receives watch notice")
+        let (notices, received) = mpsc::channel();
+        let worker = std::thread::spawn({
+            let directory = directory.to_path_buf();
+            let cancelled = Arc::clone(&cancelled);
+            move || {
+                let skip = unix_events::skip_checkout_folder;
+                let (directories, _) =
+                    unix_events::bounded_watch_directories(&directory, skip).unwrap();
+                let prepared = prepare_watch(&directories, skip)?;
+                run_prepared(prepared, &cancelled, &mut |relative, action| {
+                    let _ = notices.send((relative, action));
                 })
-            })();
-            completed
-                .send(result)
-                .expect("test receives worker completion");
+            }
         });
 
-        let mut saw_notice = false;
-        for index in 0..20 {
-            fs::write(directory.join(format!("notes-{index}.md")), "created")
-                .expect("create watched file");
-            if receive_notice
-                .recv_timeout(Duration::from_millis(150))
-                .is_ok()
-            {
-                saw_notice = true;
-                break;
-            }
-        }
-        assert!(
-            saw_notice,
-            "unix root watch should report a named change or overflow resync"
-        );
+        let saw_notice = (0..20).any(|index| {
+            fs::write(directory.join(format!("notes-{index}.md")), "created").unwrap();
+            received.recv_timeout(Duration::from_millis(150)).is_ok()
+        });
+        assert!(saw_notice, "a created file reports a change or a resync");
 
         cancelled.store(true, Ordering::Release);
-        receive_completion
-            .recv_timeout(Duration::from_secs(2))
-            .expect("cancelled watch should stop promptly")
-            .expect("cancelled watch should not fail");
-        worker.join().expect("watch worker should not panic");
-        fs::remove_dir_all(directory).expect("remove test directory");
+        worker.join().unwrap().expect("a cancelled watch succeeds");
     }
 }

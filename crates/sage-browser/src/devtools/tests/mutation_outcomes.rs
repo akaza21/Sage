@@ -1,5 +1,5 @@
 use super::*;
-use crate::{ElementHandle, FillSecret};
+use crate::FillSecret;
 
 #[derive(Clone)]
 struct MutatingPort {
@@ -16,7 +16,7 @@ impl MutatingPort {
 
 impl DevtoolsPort for MutatingPort {
     fn snapshot(&mut self) -> Result<(DocumentStamp, Vec<NativeNode>), BrowserFailure> {
-        let (stamp, mut nodes) = FakePort.snapshot()?;
+        let (stamp, mut nodes) = FakePort::default().snapshot()?;
         nodes[0].name = self.name.lock().unwrap().clone();
         Ok((stamp, nodes))
     }
@@ -77,14 +77,6 @@ fn mutations(handle: ElementHandle) -> Vec<BrowserCommand> {
 
 #[test]
 fn mutations_retire_shared_snapshot_handles_on_every_outcome() {
-    let scope = BrowserScope {
-        session_id: "session-1".into(),
-        tab_id: 1,
-    };
-    let request = |command| BrowserRequest {
-        scope: scope.clone(),
-        command,
-    };
     for failure in [
         None,
         Some(BrowserFailure::Capacity),
@@ -97,32 +89,18 @@ fn mutations_retire_shared_snapshot_handles_on_every_outcome() {
                 failure,
                 name: Arc::new(Mutex::new("Continue".into())),
             };
-            let mut cached = DevtoolsCapability::new(scope.clone(), port);
-            let BrowserResult::SnapshotPage { nodes, .. } = cached
-                .perform(&request(BrowserCommand::SnapshotPage {}))
-                .unwrap()
-            else {
-                panic!("expected snapshot")
-            };
-            let handle = nodes[0].handle.clone();
+            let mut cached = DevtoolsCapability::new(scope(), port);
+            let handle = snapshot(&mut cached)[0].handle.clone();
             let command = mutations(handle.clone()).swap_remove(index);
             let mut dispatched = cached.clone();
             let outcome = dispatched.perform(&request(command.clone()));
             assert_eq!(outcome.as_ref().err().copied(), failure, "{command:?}");
             assert_eq!(
-                cached.perform(&request(BrowserCommand::Act {
-                    action: BrowserAction::Click { handle },
-                })),
+                cached.perform(&click(&handle)),
                 Err(BrowserFailure::StaleHandle),
                 "{command:?}, {failure:?}"
             );
-            let BrowserResult::SnapshotPage { nodes, .. } = cached
-                .perform(&request(BrowserCommand::SnapshotPage {}))
-                .unwrap()
-            else {
-                panic!("expected snapshot")
-            };
-            assert_eq!(nodes[0].name, "Delete account");
+            assert_eq!(snapshot(&mut cached)[0].name, "Delete account");
         }
     }
 }

@@ -11,12 +11,12 @@ use sha2::{Digest, Sha256};
 const MAX_AUTH_LINE_BYTES: usize = 256;
 const AUTH_READ_TIMEOUT: Duration = Duration::from_secs(2);
 
-pub(crate) struct ActiveConnectionGuard {
+struct ActiveConnectionGuard {
     active: Arc<AtomicUsize>,
 }
 
 impl ActiveConnectionGuard {
-    pub(crate) fn try_acquire(active: &Arc<AtomicUsize>, max: usize) -> Option<Self> {
+    fn try_acquire(active: &Arc<AtomicUsize>, max: usize) -> Option<Self> {
         let mut cur = active.load(Ordering::Acquire);
         loop {
             if cur >= max {
@@ -49,7 +49,7 @@ fn ct_eq_digest(a: &[u8; 32], b: &[u8; 32]) -> bool {
 }
 
 pub(crate) struct LoopbackMcpListener {
-    pub(crate) listener: TcpListener,
+    listener: TcpListener,
     pub(crate) addr: String,
     pub(crate) token: String,
     pub(crate) token_digest: [u8; 32],
@@ -74,6 +74,40 @@ impl LoopbackMcpListener {
             token,
             token_digest,
         })
+    }
+
+    /// Runs each connection on its own thread until `is_alive` says stop.
+    pub(crate) fn serve<Connection: FnOnce() + Send + 'static>(
+        self,
+        thread_name: &str,
+        max_connections: usize,
+        is_alive: impl Fn() -> bool,
+        connection: impl Fn(TcpStream) -> Connection,
+    ) {
+        let active = Arc::new(AtomicUsize::new(0));
+        while is_alive() {
+            let stream = match self.listener.accept() {
+                Ok((stream, _)) => stream,
+                Err(error) if error.kind() == io::ErrorKind::WouldBlock => {
+                    std::thread::sleep(Duration::from_millis(250));
+                    continue;
+                }
+                Err(_) => break,
+            };
+            if !is_alive() {
+                break;
+            }
+            let Some(guard) = ActiveConnectionGuard::try_acquire(&active, max_connections) else {
+                continue;
+            };
+            let run = connection(stream);
+            let _ = std::thread::Builder::new()
+                .name(thread_name.to_owned())
+                .spawn(move || {
+                    let _guard = guard;
+                    run();
+                });
+        }
     }
 
     pub(crate) fn child_env(&self, addr_env: &str, token_env: &str) -> Vec<(String, String)> {

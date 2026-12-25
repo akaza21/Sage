@@ -97,10 +97,8 @@ impl SessionTreeLease {
         command: sage_acp_store::AbortActivationCommand,
         proof: ZeroProcessProof,
     ) -> Result<SessionMutation, (SessionCoordinatorError, ZeroProcessProof)> {
-        if let Err(error) = self.validate_proof(&proof) {
-            return Err((error, proof));
-        }
-        if let Err(error) = self.validate(
+        if let Err(error) = self.validate_zero(
+            &proof,
             &command.project_id,
             &command.chat_id,
             &command.session_id,
@@ -118,10 +116,8 @@ impl SessionTreeLease {
         command: sage_acp_store::AbortActivationCommand,
         proof: ZeroProcessProof,
     ) -> Result<SessionMutation, (SessionCoordinatorError, ZeroProcessProof)> {
-        if let Err(error) = self.validate_proof(&proof) {
-            return Err((error, proof));
-        }
-        if let Err(error) = self.validate(
+        if let Err(error) = self.validate_zero(
+            &proof,
             &command.project_id,
             &command.chat_id,
             &command.session_id,
@@ -129,32 +125,12 @@ impl SessionTreeLease {
         ) {
             return Err((error, proof));
         }
-        let committed = match self.coordinator.commit_blocking(
+        let committed = self.coordinator.commit_blocking(
             JournalLane::Control,
             StoreMutation::AbortActivation(command),
-        ) {
-            Ok(committed) => committed,
-            Err(error) => return Err((error, proof)),
-        };
-        if let Err(error) = validate_mutation(&self.owner, &committed) {
-            return Err((error, proof));
-        }
-        if let Err(error) =
-            self.coordinator
-                .publish(&self.owner.project_id, &self.owner.chat_id, &committed)
-        {
-            return Err((error, proof));
-        }
-        let Some(tree) = self.tree.take() else {
-            return Err((SessionCoordinatorError::Converged, proof));
-        };
-        match tree.zero_process_converged_retained() {
-            Ok(()) => Ok(committed),
-            Err((tree, error)) => {
-                self.tree = Some(tree);
-                Err((error.into(), proof))
-            }
-        }
+        );
+        self.converge_committed(committed)
+            .map_err(|error| (error, proof))
     }
 
     pub(super) fn validate_proof(
@@ -165,6 +141,18 @@ impl SessionTreeLease {
             return Err(SessionCoordinatorError::Intent);
         }
         Ok(())
+    }
+
+    pub(super) fn validate_zero(
+        &self,
+        proof: &ZeroProcessProof,
+        project: &SageProjectId,
+        chat: &SageChatId,
+        session: &SageAgentSessionId,
+        epoch: RuntimeEpoch,
+    ) -> Result<(), SessionCoordinatorError> {
+        self.validate_proof(proof)?;
+        self.validate(project, chat, session, epoch)
     }
 
     pub(super) fn validate(

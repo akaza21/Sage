@@ -102,21 +102,7 @@ fn fork_reply(result: Result<NativeRpcReply, HostError>) -> Result<ExternalId, C
         Ok(NativeRpcReply::Forked(external)) => Ok(external),
         Ok(NativeRpcReply::TooLarge) => Err(ChatForkError::TooLarge),
         Ok(NativeRpcReply::Rejected) => Err(ChatForkError::Rejected),
-        Ok(
-            NativeRpcReply::GoalApplied
-            | NativeRpcReply::GoalCommand(_)
-            | NativeRpcReply::TurnsPage(_)
-            | NativeRpcReply::SessionsPage(_)
-            | NativeRpcReply::Released
-            | NativeRpcReply::UsageRead
-            | NativeRpcReply::BackgroundTerminals(_)
-            | NativeRpcReply::TerminalsStopped
-            | NativeRpcReply::Controlled(_)
-            | NativeRpcReply::ControlRefused(_)
-            | NativeRpcReply::FileRewindPlan(_)
-            | NativeRpcReply::McpServers(_)
-            | NativeRpcReply::McpSignIn(_),
-        ) => Err(ChatForkError::RecoveryRequired),
+        Ok(_) => Err(ChatForkError::RecoveryRequired),
         Err(HostError::Intent | HostError::State) => Err(ChatForkError::Unavailable),
         Err(HostError::Capacity) => Err(ChatForkError::TooManyForks),
         Err(_) => Err(ChatForkError::RecoveryRequired),

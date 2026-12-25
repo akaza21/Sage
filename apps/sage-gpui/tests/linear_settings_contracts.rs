@@ -455,20 +455,19 @@ fn harness_readiness_default_consistency_resources_and_modal_dimensions_contract
     ];
 
     // S-52: unavailable configured default falls back deterministically to first installed
-    // available harness, never jumping to transient selected_harness_id ("codex").
+    // available harness.
     assert_eq!(
-        resolve_displayed_default_harness_id(&harnesses, &[], Some("claude-code"), Some("codex")),
+        resolve_displayed_default_harness_id(&harnesses, &[], Some("claude-code")),
         Some("antigravity")
     );
     assert_eq!(
-        resolve_displayed_default_harness_id(&harnesses, &[], Some("codex"), Some("antigravity")),
+        resolve_displayed_default_harness_id(&harnesses, &[], Some("codex")),
         Some("codex")
     );
     assert_eq!(
         resolve_displayed_default_harness_id(
             &harnesses,
             &["antigravity".into()],
-            Some("antigravity"),
             Some("antigravity"),
         ),
         Some("codex")
@@ -477,7 +476,6 @@ fn harness_readiness_default_consistency_resources_and_modal_dimensions_contract
         resolve_displayed_default_harness_id(
             &[claude_missing.clone(), gemini_setup.clone()],
             &[],
-            Some("claude-code"),
             Some("claude-code"),
         ),
         None

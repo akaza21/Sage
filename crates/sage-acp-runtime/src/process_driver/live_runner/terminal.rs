@@ -3,7 +3,6 @@ use std::sync::Weak;
 use crate::{HostError, RuntimeHost, TerminalNotification};
 use sage_acp_store::AdapterTurnCursor;
 
-use super::WorkerState;
 use crate::process_driver::{FirstTurnWorkerState, HarnessProcess, WorkerCommand, WorkerEnvelope};
 
 pub(super) struct PendingTerminal {
@@ -12,7 +11,7 @@ pub(super) struct PendingTerminal {
 }
 
 pub(super) fn queue<H: HarnessProcess>(
-    state: &WorkerState<H>,
+    state: &FirstTurnWorkerState<H>,
     host: &Weak<RuntimeHost>,
     notified: &Option<AdapterTurnCursor>,
     pending: &mut Option<PendingTerminal>,

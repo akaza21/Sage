@@ -3,12 +3,13 @@
 //! `Configure >` controls, inline command strip, and expandable `Configure` drawer.
 
 use gpui::{
-    AnyElement, Context, Hsla, IntoElement, ParentElement, SharedString, Styled, div,
-    prelude::FluentBuilder, px,
+    AnyElement, Context, Div, Hsla, InteractiveElement as _, IntoElement, ParentElement,
+    SharedString, Stateful, StatefulInteractiveElement as _, Styled, div, prelude::FluentBuilder,
+    px,
 };
-use gpui_component::{IconName, StyledExt as _, h_flex, v_flex};
+use gpui_component::{Icon, IconName, StyledExt as _, h_flex, v_flex};
 use sage_acp_service::ProviderUsageSummaryDto;
-use sage_domain::harness::{HarnessBinarySource, HarnessBrand, HarnessDefinition};
+use sage_domain::harness::{HarnessBinarySource, HarnessDefinition};
 
 use super::SettingsView;
 use super::harness_drawer::render_harness_drawer;
@@ -17,11 +18,11 @@ use super::harness_readiness::{
     classify_harness_readiness, format_unavailable_reason,
 };
 use super::harness_strip::{InlineStripProps, render_inline_strip};
+use super::rows::{copy_button, muted_text, row_title};
 use super::ui::{
     action_button, card_row, chevron_button, status_badge, subtle_action_button, switch_control,
 };
-use crate::theme::{SagePalette, harness_mark_tinted};
-use crate::ui::copy_and_toast;
+use crate::theme::{SagePalette, harness_icon};
 
 pub(super) fn render_harness_row(
     view: &SettingsView,
@@ -32,17 +33,13 @@ pub(super) fn render_harness_row(
     mono: &SharedString,
     cx: &mut Context<SettingsView>,
 ) -> AnyElement {
-    let dot_color = brand_dot_color(harness.brand, palette);
     let card_state = classify_harness_readiness(harness);
     let supported = card_state != HarnessCardState::NotSupported;
     let enabled = view.ui_appearance.is_harness_enabled(&harness.id);
-    let saved_ov = view
-        .harness_overrides
-        .iter()
-        .find(|ov| ov.harness_id == harness.id);
-    let is_custom_bin = harness.binary_source == Some(HarnessBinarySource::Override)
-        || saved_ov.and_then(|o| o.binary_path.as_ref()).is_some();
-    let has_custom_cfg = saved_ov.and_then(|o| o.config_dir.as_ref()).is_some();
+    let (saved_bin, saved_cfg) = view.saved_override(&harness.id);
+    let is_custom_bin =
+        harness.binary_source == Some(HarnessBinarySource::Override) || saved_bin.is_some();
+    let has_custom_cfg = saved_cfg.is_some();
     let configurable = (supported || is_custom_bin || has_custom_cfg)
         && sage_acp_core::known_harness_spec(&harness.id).is_some();
     let expanded = configurable && view.expanded_harness_id.as_deref() == Some(harness.id.as_str());
@@ -64,10 +61,7 @@ pub(super) fn render_harness_row(
         .update
         .as_ref()
         .map(|u| format!("Update {}", u.latest_version));
-    let display_path = harness
-        .resolved_path
-        .clone()
-        .or_else(|| saved_ov.and_then(|o| o.binary_path.clone()));
+    let display_path = harness.resolved_path.clone().or(saved_bin);
 
     let subtitle_text = match card_state {
         HarnessCardState::Ready => display_path.clone().unwrap_or_else(|| summary.clone()),
@@ -75,24 +69,17 @@ pub(super) fn render_harness_row(
     };
     let subtitle_is_path = card_state == HarnessCardState::Ready && display_path.is_some();
 
-    let (status_badge_spec, show_status_pill) = match card_state {
-        HarnessCardState::Ready => ((palette.diff_add_bg, palette.success, "Ready"), false),
-        HarnessCardState::Detecting => (
-            (palette.row_selected, palette.text_muted, "Checking…"),
-            true,
-        ),
-        HarnessCardState::NeedsSignIn => (
-            (palette.row_selected, palette.warning, "Sign-in needed"),
-            true,
-        ),
-        HarnessCardState::NeedsSetup => (
-            (palette.danger_surface, palette.danger, "Needs setup"),
-            true,
-        ),
-        HarnessCardState::NotInstalled | HarnessCardState::NotSupported => (
-            (palette.row_selected, palette.text_muted, "Not installed"),
-            false,
-        ),
+    let status_pill = match card_state {
+        HarnessCardState::Detecting => {
+            Some(("Checking…", palette.row_selected, palette.text_muted))
+        }
+        HarnessCardState::NeedsSignIn => {
+            Some(("Sign-in needed", palette.row_selected, palette.warning))
+        }
+        HarnessCardState::NeedsSetup => {
+            Some(("Needs setup", palette.danger_surface, palette.danger))
+        }
+        _ => None,
     };
 
     let hid = harness.id.clone();
@@ -147,16 +134,11 @@ pub(super) fn render_harness_row(
                                 .min_w(px(220.0))
                                 .items_center()
                                 .gap(px(12.0))
-                                .child(div().flex_shrink_0().child(harness_mark_tinted(
-                                    &sage_ui_model::HarnessMark::from_harness(
-                                        harness.brand,
-                                        &harness.name,
-                                        harness.binding_id.as_deref().or(Some(harness.id.as_str())),
-                                    ),
-                                    18.0,
-                                    dot_color,
-                                    &palette,
-                                )))
+                                .child(
+                                    div()
+                                        .flex_shrink_0()
+                                        .child(harness_icon(harness, 18.0, &palette)),
+                                )
                                 .child(
                                     v_flex()
                                         .flex_1()
@@ -167,20 +149,11 @@ pub(super) fn render_harness_row(
                                                 .items_center()
                                                 .flex_wrap()
                                                 .gap(px(6.0))
-                                                .child(
-                                                    div()
-                                                        .text_size(px(13.0))
-                                                        .font_medium()
-                                                        .text_color(palette.text_primary)
-                                                        .child(harness.name.clone()),
-                                                )
+                                                .child(row_title(harness.name.clone(), palette))
                                                 .when_some(version_text, |el, ver| {
                                                     el.child(
-                                                        div()
-                                                            .text_size(px(11.5))
-                                                            .font_family(mono.clone())
-                                                            .text_color(palette.text_muted)
-                                                            .child(ver),
+                                                        muted_text(px(11.5), ver, palette)
+                                                            .font_family(mono.clone()),
                                                     )
                                                 })
                                                 .when(show_default_badge, |el| {
@@ -197,8 +170,7 @@ pub(super) fn render_harness_row(
                                                         palette.success,
                                                     ))
                                                 })
-                                                .when(show_status_pill, |el| {
-                                                    let (bg, fg, label) = status_badge_spec;
+                                                .when_some(status_pill, |el, (label, bg, fg)| {
                                                     el.child(status_badge(label, bg, fg))
                                                 })
                                                 .when_some(update_pill, |el, up| {
@@ -210,14 +182,11 @@ pub(super) fn render_harness_row(
                                                 }),
                                         )
                                         .child(
-                                            div()
-                                                .text_size(px(12.0))
+                                            muted_text(px(12.0), subtitle_text, palette)
                                                 .line_height(px(16.5))
                                                 .when(subtitle_is_path, |el| {
                                                     el.font_family(mono.clone()).truncate()
-                                                })
-                                                .text_color(palette.text_muted)
-                                                .child(subtitle_text),
+                                                }),
                                         ),
                                 ),
                         )
@@ -259,20 +228,15 @@ pub(super) fn render_harness_row(
                                     ))
                                 })
                                 .when_some(copy_install_cmd, |row, cmd| {
-                                    row.child(action_button(
-                                        format!("hc-card-install-{}", harness.id),
+                                    let id = format!("hc-card-install-{}", harness.id);
+                                    let told = "Copied install command.";
+                                    row.child(copy_button(
+                                        id,
                                         "Copy install",
-                                        IconName::Copy,
-                                        false,
+                                        cmd,
+                                        told,
                                         palette,
-                                        cx.listener(move |this, _, _, cx| {
-                                            copy_and_toast(
-                                                &this.state,
-                                                cmd.clone(),
-                                                "Copied install command.",
-                                                cx,
-                                            );
-                                        }),
+                                        cx,
                                     ))
                                 })
                                 .when(configurable, |row| {
@@ -351,13 +315,52 @@ pub(super) fn render_harness_row(
         .into_any_element()
 }
 
-pub(super) fn brand_dot_color(brand: Option<HarnessBrand>, palette: SagePalette) -> Hsla {
-    match brand {
-        Some(HarnessBrand::Claude) => palette.brand_claude,
-        Some(HarnessBrand::Codex) => palette.brand_codex,
-        Some(HarnessBrand::Antigravity) => palette.brand_antigravity,
-        Some(HarnessBrand::Pi) => palette.brand_pi,
-        Some(HarnessBrand::OpenCode) => palette.accent,
-        None => palette.text_muted,
-    }
+pub(super) fn harness_pill(
+    id: &str,
+    harness: &HarnessDefinition,
+    active: bool,
+    hover_border: Hsla,
+    palette: SagePalette,
+    cx: &Context<SettingsView>,
+) -> Stateful<Div> {
+    let target_id = harness.id.clone();
+    let id = format!("{id}-{target_id}");
+    h_flex()
+        .id(SharedString::from(id.clone()))
+        .debug_selector(move || id)
+        .h(px(28.0))
+        .px(px(10.0))
+        .gap(px(6.0))
+        .items_center()
+        .rounded(px(7.0))
+        .border_1()
+        .cursor_pointer()
+        .when(active, |el| {
+            el.bg(palette.row_selected)
+                .border_color(palette.hairline_strong)
+                .text_color(palette.text_primary)
+                .font_medium()
+        })
+        .when(!active, |el| {
+            el.bg(palette.well())
+                .border_color(palette.hairline)
+                .text_color(palette.text_secondary)
+                .hover(move |s| {
+                    s.bg(palette.row_hover)
+                        .border_color(hover_border)
+                        .text_color(palette.text_primary)
+                })
+        })
+        .on_click(cx.listener(move |this, _, _, cx| {
+            this.select_default_harness(target_id.clone(), cx);
+        }))
+        .child(harness_icon(harness, 14.0, &palette))
+        .child(div().text_size(px(12.0)).child(harness.name.clone()))
+        .when(active, |el| {
+            el.child(
+                Icon::new(IconName::Check)
+                    .size(px(11.5))
+                    .text_color(palette.accent_text),
+            )
+        })
 }

@@ -184,26 +184,25 @@ fn looks_signed_out(bytes: &[u8]) -> bool {
         || lower.contains("error: authentication required")
 }
 
-pub(crate) fn parse_usage_output(bytes: &[u8]) -> Option<UsageSnapshot> {
+fn unspent_reply(bytes: &[u8]) -> Option<Value> {
     let root: Value = serde_json::from_slice(bytes).ok()?;
-    if root
-        .get("num_turns")
-        .and_then(Value::as_u64)
-        .is_some_and(|turns| turns > 0)
-    {
-        return None;
-    }
-    let data = root
-        .pointer("/command/data")
+    let turns = root.get("num_turns").and_then(Value::as_u64);
+    (turns.unwrap_or(0) == 0).then_some(root)
+}
+
+fn reply_data(root: &Value) -> Option<&serde_json::Map<String, Value>> {
+    root.pointer("/command/data")
         .or_else(|| root.get("data"))
-        .unwrap_or(&root)
-        .as_object()?;
+        .unwrap_or(root)
+        .as_object()
+}
+
+pub(crate) fn parse_usage_output(bytes: &[u8]) -> Option<UsageSnapshot> {
+    let root = unspent_reply(bytes)?;
+    let data = reply_data(&root)?;
     let groups = data.get("groups").and_then(Value::as_array)?;
 
-    let mut snapshot = UsageSnapshot {
-        plan: None,
-        ..UsageSnapshot::default()
-    };
+    let mut snapshot = UsageSnapshot::default();
 
     for group in groups {
         if snapshot.windows.len() >= MAX_USAGE_WINDOWS {
@@ -265,19 +264,8 @@ pub(crate) fn parse_usage_output(bytes: &[u8]) -> Option<UsageSnapshot> {
 }
 
 pub(crate) fn parse_credits_output(bytes: &[u8]) -> Option<f64> {
-    let root: Value = serde_json::from_slice(bytes).ok()?;
-    if root
-        .get("num_turns")
-        .and_then(Value::as_u64)
-        .is_some_and(|turns| turns > 0)
-    {
-        return None;
-    }
-    let data = root
-        .pointer("/command/data")
-        .or_else(|| root.get("data"))
-        .unwrap_or(&root)
-        .as_object()?;
+    let root = unspent_reply(bytes)?;
+    let data = reply_data(&root)?;
     data.get("remaining_credits")
         .or_else(|| data.get("remainingCredits"))
         .and_then(Value::as_f64)
