@@ -7,14 +7,8 @@ use std::{
 use sage_core::error::{AppError, AppResult};
 
 use super::{
-    SearchControl, WorkspaceSearchOptions,
-    engine::{SearchEngine, TestClock},
-    interactive_engine, search_globs, search_workspaces_with,
-    test_support::request,
-    types::{
-        SearchLimitReason, SearchLimits, SearchRoot, SearchRootSource, SearchRootState,
-        WorkspaceSearchRequest, WorkspaceSearchResponse,
-    },
+    SearchControl, WorkspaceSearchOptions, engine::TestClock, interactive_engine, search_globs,
+    search_workspaces_with,
 };
 use crate::Workspace;
 
@@ -28,115 +22,27 @@ fn tree() -> PathBuf {
     path.canonicalize().unwrap()
 }
 
-fn search(
-    engine: &SearchEngine,
-    path: &Path,
-    token: Option<String>,
-) -> AppResult<WorkspaceSearchResponse> {
-    engine.search(
-        WorkspaceSearchRequest {
-            continuation_token: token,
-            ..request("needle")
-        },
-        vec![SearchRoot {
-            root_id: "root-test".into(),
-            root_name: "fixture".into(),
-            source: SearchRootSource::Available(
-                Workspace::open("project-test", "root-test", path).unwrap(),
-            ),
-        }],
-    )
-}
-
-fn slow_engine(path: &Path, threads: usize) -> SearchEngine {
-    let mut engine = SearchEngine::new(SearchLimits::default());
-    engine.threads = threads;
-    // Listing the whole folder would take six seconds, past the helper's
-    // run deadline. Only this folder advances time, independent of scheduling.
-    engine.test_clock = Some(
-        TestClock::new(Duration::ZERO)
-            .with_slow_listing(path.join("slow"), Duration::from_millis(100)),
-    );
-    engine
-}
-
 #[test]
-fn listing_deadline_keeps_matches_and_a_usable_continuation() {
+fn listing_stops_at_the_deadline_and_keeps_what_was_found() {
     let path = tree();
     for threads in [1, 2] {
-        let engine = slow_engine(&path, threads);
+        let mut engine = interactive_engine(&SearchControl::default());
+        engine.threads = threads;
+        engine.test_clock =
+            Some(TestClock::new().with_slow_listing(path.join("slow"), Duration::from_millis(500)));
         let started = engine.now();
-        let first = search(&engine, &path, None).unwrap();
-        assert_eq!(
-            engine.time_since(started),
-            Duration::from_secs(2),
-            "listing did not stop at the phase deadline with {threads} threads"
-        );
-        assert!(first.truncated);
-        assert_eq!(first.limit_reasons, [SearchLimitReason::Time]);
-        assert_eq!(first.roots[0].state, SearchRootState::Partial);
-        assert_eq!(first.roots[0].files_scanned, 1);
-        assert_eq!(first.roots[0].error_count, 0);
-        let found = first
-            .matches
-            .iter()
-            .map(|found| found.resource.relative_path.as_str())
-            .collect::<Vec<_>>();
-        assert_eq!(found, ["a.txt"]);
-        let token = first
-            .continuation_token
-            .expect("partial matches can continue");
-
-        let mut fast = SearchEngine::new(SearchLimits {
-            max_duration: sage_test_support::test_wait::BUDGET,
-            ..SearchLimits::default()
-        });
-        fast.threads = threads;
-        let continued = search(&fast, &path, Some(token)).unwrap();
-        assert!(!continued.truncated);
-        assert!(continued.continuation_token.is_none());
-        let found = continued
-            .matches
-            .into_iter()
-            .map(|found| found.resource.relative_path)
-            .collect::<Vec<_>>();
-        let expected = (0..60)
-            .map(|file| format!("slow/f{file:02}.txt"))
-            .collect::<Vec<_>>();
-        assert_eq!(found, expected);
-    }
-    fs::remove_dir_all(path).unwrap();
-}
-
-#[test]
-fn listing_deadline_bounds_continuation_replay() {
-    let path = tree();
-    let mut fast = SearchEngine::new(SearchLimits {
-        max_results: 2,
-        max_duration: sage_test_support::test_wait::BUDGET,
-        ..SearchLimits::default()
-    });
-    fast.threads = 2;
-    let first = search(&fast, &path, None).unwrap();
-    assert_eq!(
-        first.matches.last().unwrap().resource.relative_path,
-        "slow/f00.txt"
-    );
-    let token = first.continuation_token.unwrap();
-    for threads in [1, 2] {
-        let engine = slow_engine(&path, threads);
-        let started = engine.now();
-        let error = search(&engine, &path, Some(token.clone())).unwrap_err();
-        assert_eq!(
-            engine.time_since(started),
-            Duration::from_secs(2),
-            "replay listing did not stop at the phase deadline with {threads} threads"
-        );
-        assert!(
-            error
-                .to_string()
-                .contains("workspace search continuation is stale")
-        );
+        let workspace = Workspace::open("project-test", "root-test", &path).unwrap();
+        let (matches, truncated) = search_workspaces_with(
+            &[workspace],
+            "needle",
+            &WorkspaceSearchOptions::default(),
+            &engine,
+        )
+        .unwrap();
+        assert_eq!(engine.time_since(started), Duration::from_secs(10));
+        assert!(truncated);
+        assert_eq!(matches.len(), 1);
+        assert_eq!(matches[0].resource.relative_path, "a.txt");
     }
     fs::remove_dir_all(path).unwrap();
 }
@@ -187,21 +93,16 @@ fn run_filtered(
     engine.test_clock = Some(clock);
     let started = engine.now();
     let ws = Workspace::open("project-test", "root-test", path).unwrap();
-    let res = search_workspaces_with(
-        "project-test",
-        vec![ws],
-        "SessionActivity",
-        &options,
-        &engine,
-    )
-    .map(|(hits, truncated)| {
-        (
-            hits.into_iter()
-                .map(|h| h.resource.relative_path)
-                .collect::<Vec<_>>(),
-            truncated,
-        )
-    });
+    let res = search_workspaces_with(&[ws], "SessionActivity", &options, &engine).map(
+        |(hits, truncated)| {
+            (
+                hits.into_iter()
+                    .map(|h| h.resource.relative_path)
+                    .collect::<Vec<_>>(),
+                truncated,
+            )
+        },
+    );
     (res, engine.time_since(started))
 }
 
@@ -217,7 +118,7 @@ fn cold_filtered_search_matches_warm_and_prunes_excluded_subtrees() {
         let (cold, cold_dt) = run_filtered(
             &path,
             threads,
-            TestClock::new(Duration::ZERO)
+            TestClock::new()
                 .with_slow_listing(path.join("crates/cold"), Duration::from_millis(100)),
             &ctrl,
         );
@@ -225,13 +126,13 @@ fn cold_filtered_search_matches_warm_and_prunes_excluded_subtrees() {
         assert_eq!(cold_dt, Duration::from_millis(2_500));
         assert!(!cold_trunc && cold_paths == expected);
 
-        let (warm, _) = run_filtered(&path, threads, TestClock::new(Duration::ZERO), &ctrl);
+        let (warm, _) = run_filtered(&path, threads, TestClock::new(), &ctrl);
         assert_eq!(warm.unwrap(), (cold_paths, false));
 
         let (pruned, pruned_dt) = run_filtered(
             &path,
             threads,
-            TestClock::new(Duration::ZERO)
+            TestClock::new()
                 .with_slow_listing(path.join("apps/sage-gpui/tests"), Duration::from_secs(20)),
             &ctrl,
         );
@@ -249,7 +150,7 @@ fn cold_filtered_search_aborts_promptly_when_cancelled() {
         let (res, elapsed) = run_filtered(
             &path,
             threads,
-            TestClock::new(Duration::ZERO)
+            TestClock::new()
                 .with_slow_listing(path.join("crates/cold"), Duration::from_millis(100))
                 .cancel_after_slow_entries(ctrl.clone(), 3),
             &ctrl,

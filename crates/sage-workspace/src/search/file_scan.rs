@@ -5,9 +5,9 @@ use sage_domain::resource::ResourceRef;
 
 use super::{
     contained_file::{ContainedFile, open_contained_file},
-    engine::{RootCounters, SearchBudget, SearchEngine},
+    engine::{SearchBudget, SearchEngine},
     literal_match::LiteralQuery,
-    types::{SearchLimitReason, WorkspaceSearchMatch, push_reason},
+    types::WorkspaceSearchMatch,
 };
 
 /// A NUL byte within this leading window marks a File as binary, matching Git.
@@ -115,57 +115,29 @@ impl SearchEngine {
         scan: FileScan,
         matches: &mut Vec<WorkspaceSearchMatch>,
         budget: &mut SearchBudget,
-        counters: &mut RootCounters,
     ) {
-        let (byte_len, body) = match scan {
-            FileScan::Unopened => {
-                counters.error_count += 1;
-                counters.partial = true;
-                return;
-            }
-            FileScan::Opened { byte_len, body } => (byte_len, body),
-        };
-        if byte_len > self.limits.max_file_bytes {
-            counters.skipped_files += 1;
-            counters.partial = true;
-            push_reason(&mut budget.reasons, SearchLimitReason::FileSize);
+        let FileScan::Opened { byte_len, body } = scan else {
+            budget.truncated = true;
             return;
-        }
+        };
+        let FileBody::Read { len, text } = body else {
+            budget.truncated = true;
+            return;
+        };
         if budget.bytes_scanned.saturating_add(byte_len) > self.limits.max_total_bytes {
-            push_reason(&mut budget.reasons, SearchLimitReason::Bytes);
-            counters.partial = true;
+            budget.truncated = true;
             return;
         }
-        let (len, text) = match body {
-            FileBody::Read { len, text } => (len, text),
-            // `NotRead` cannot reach here: both of its causes returned above.
-            FileBody::NotRead | FileBody::Unreadable => {
-                counters.error_count += 1;
-                counters.partial = true;
-                return;
-            }
-        };
         budget.bytes_scanned += len;
-        counters.bytes_scanned += len;
-        counters.files_scanned += 1;
         match text {
-            // Binary files are skipped like symlinks: counted, while the search
-            // stays complete. Text that is not UTF-8 was not
-            // searched, so it still marks the root partial.
-            TextScan::Binary => counters.skipped_files += 1,
-            TextScan::NotUtf8 => {
-                counters.skipped_files += 1;
-                counters.partial = true;
-            }
+            // Binary files are skipped like symlinks, while the search stays
+            // complete. Text that is not UTF-8 was not searched.
+            TextScan::Binary => {}
+            TextScan::NotUtf8 => budget.truncated = true,
             TextScan::Text(found) => {
-                for found in found {
-                    matches.push(found);
-                    if matches.len() == self.limits.max_results {
-                        push_reason(&mut budget.reasons, SearchLimitReason::Results);
-                        counters.partial = true;
-                        return;
-                    }
-                }
+                let room = self.limits.max_results - matches.len();
+                matches.extend(found.into_iter().take(room));
+                budget.truncated |= matches.len() == self.limits.max_results;
             }
         }
     }
@@ -198,7 +170,7 @@ impl SearchEngine {
     }
 }
 
-pub(super) fn stamp_fingerprint(matches: &mut [WorkspaceSearchMatch], content: &str) {
+fn stamp_fingerprint(matches: &mut [WorkspaceSearchMatch], content: &str) {
     if matches.is_empty() {
         return;
     }

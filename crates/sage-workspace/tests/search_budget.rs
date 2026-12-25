@@ -1,7 +1,5 @@
 use std::{fs, io::Write, path::Path, time::Instant};
 
-use serde_json::Value;
-
 use sage_test_support::{
     factories::{percentile_95, read_runtime_budget_ms},
     temp_dir::TestTempDir as TempDir,
@@ -12,14 +10,8 @@ use sage_workspace::{
         self, IndexInputs,
         query::{Outcome, QuickOpenQuery},
     },
-    search::{
-        helper_process,
-        helper_protocol::{HelperRequest, HelperRoot, run_stdio_helper_if_requested},
-        types::WorkspaceSearchRequest,
-    },
+    search::{SearchControl, WorkspaceSearchOptions, search_workspaces},
 };
-use serde_json::json;
-use tokio::sync::oneshot;
 use uuid::Uuid;
 
 struct ProjectIndexGuard(String);
@@ -154,56 +146,25 @@ fn search_first_batch_p95_stays_within_budget() {
 
     let workspace = Workspace::open("project-test", "root-budget", fixture.path())
         .expect("open fixture workspace");
-    let search_request: WorkspaceSearchRequest = serde_json::from_value(json!({
-        "requestId": "request-budget",
-        "projectId": "project-test",
-        "expectedTransitionEpoch": 0,
-        "query": "sageBudgetSearchNeedle",
-    }))
-    .expect("construct workspace search request");
-    let make_request = || {
-        HelperRequest::new(
-            search_request.clone(),
-            vec![HelperRoot {
-                root_id: "root-budget".into(),
-                root_name: "fixture".into(),
-                project_id: "project-test".into(),
-                absolute_path: workspace.root().to_path_buf(),
-            }],
-            None,
-        )
-    };
-
-    let runtime = tokio::runtime::Runtime::new().expect("create tokio runtime");
+    let workspaces = [workspace];
     let run_once = || {
-        runtime.block_on(async {
-            let (_cancel, receiver) = oneshot::channel();
-            helper_process::run(make_request(), receiver).await
-        })
+        let (matches, _) = search_workspaces(
+            &workspaces,
+            "sageBudgetSearchNeedle",
+            &WorkspaceSearchOptions::default(),
+            &SearchControl::default(),
+        )
+        .expect("search the workspace");
+        assert_eq!(matches.len(), expected_matches);
     };
-
-    let warmup = run_once().expect("warmup workspace search");
-    let warmup_json = serde_json::to_value(&warmup).expect("serialize warmup response");
-    assert_eq!(
-        warmup_json
-            .get("matches")
-            .and_then(Value::as_array)
-            .map(Vec::len),
-        Some(expected_matches)
-    );
+    run_once();
 
     let iterations = 20;
     let mut samples_ms = Vec::with_capacity(iterations);
     for _ in 0..iterations {
         let started = Instant::now();
-        let response = run_once().expect("workspace search batch");
-        let elapsed_ms = started.elapsed().as_secs_f64() * 1000.0;
-        let json = serde_json::to_value(&response).expect("serialize search response");
-        assert_eq!(
-            json.get("matches").and_then(Value::as_array).map(Vec::len),
-            Some(expected_matches)
-        );
-        samples_ms.push(elapsed_ms);
+        run_once();
+        samples_ms.push(started.elapsed().as_secs_f64() * 1000.0);
     }
 
     let p95_ms = percentile_95(&samples_ms);
@@ -288,7 +249,6 @@ fn test_selected(name: &str, opts: &HarnessOptions) -> bool {
 }
 
 fn main() {
-    run_stdio_helper_if_requested();
     let opts = parse_harness_options(std::env::args().skip(1));
     let tests: [(&str, fn()); 2] = [
         (

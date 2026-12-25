@@ -1,14 +1,13 @@
-use std::time::Duration;
+use sage_core::error::{AppError, AppResult};
+
+use crate::Workspace;
 
 mod contained_file;
 mod control;
 mod engine;
-mod engine_continue;
 mod engine_walk;
 mod file_prefetch;
 mod file_scan;
-pub mod helper_process;
-pub mod helper_protocol;
 #[cfg(test)]
 mod listing_deadline_tests;
 mod literal_match;
@@ -52,19 +51,8 @@ impl Default for SearchRules {
     }
 }
 
-/// Bounded interactive wall-clock cap for in-process editor search.
-/// Out-of-process helper requests keep `types::MAX_SEARCH_DURATION`.
-pub(crate) const INTERACTIVE_SEARCH_DURATION: Duration = Duration::from_secs(10);
-
-pub(crate) fn interactive_search_limits() -> types::SearchLimits {
-    types::SearchLimits {
-        max_duration: INTERACTIVE_SEARCH_DURATION,
-        ..types::SearchLimits::default()
-    }
-}
-
 pub(crate) fn interactive_engine(control: &SearchControl) -> engine::SearchEngine {
-    let mut engine = engine::SearchEngine::new(interactive_search_limits())
+    let mut engine = engine::SearchEngine::new(types::SearchLimits::default())
         .with_global_excludes(crate::ignore_rules::global_excludes_path());
     engine.control = control.clone();
     engine
@@ -75,104 +63,30 @@ pub(crate) fn interactive_engine(control: &SearchControl) -> engine::SearchEngin
 /// `truncated` when a limit stopped it. `control` reports the live match count
 /// and cancels; a cancelled search returns `AppError::TaskInterrupted`.
 pub fn search_workspaces(
-    project_id: &str,
-    workspaces: Vec<crate::Workspace>,
+    workspaces: &[Workspace],
     query: &str,
     options: &WorkspaceSearchOptions,
     control: &SearchControl,
-) -> sage_core::error::AppResult<(Vec<WorkspaceSearchMatch>, bool)> {
-    let engine = interactive_engine(control);
-    search_workspaces_with(project_id, workspaces, query, options, &engine)
+) -> AppResult<(Vec<WorkspaceSearchMatch>, bool)> {
+    search_workspaces_with(workspaces, query, options, &interactive_engine(control))
 }
 
 pub(crate) fn search_workspaces_with(
-    project_id: &str,
-    workspaces: Vec<crate::Workspace>,
+    workspaces: &[Workspace],
     query: &str,
     options: &WorkspaceSearchOptions,
     engine: &engine::SearchEngine,
-) -> sage_core::error::AppResult<(Vec<WorkspaceSearchMatch>, bool)> {
-    let trimmed = query.trim();
-    if trimmed.is_empty() {
+) -> AppResult<(Vec<WorkspaceSearchMatch>, bool)> {
+    let query = query.trim();
+    if query.is_empty() {
         return Ok((Vec::new(), false));
     }
-    let request = types::WorkspaceSearchRequest {
-        request_id: "gpui-search".into(),
-        project_id: project_id.into(),
-        expected_transition_epoch: 0,
-        index_generation: 0,
-        continuation_token: None,
-        query: trimmed.into(),
-        case_sensitive: options.case_sensitive,
-        whole_word: options.whole_word,
-        use_regex: options.use_regex,
-        include_patterns: options.include_patterns.clone(),
-        exclude_patterns: options.exclude_patterns.clone(),
-        use_ignore_files: options.rules.use_ignore_files && !options.include_ignored,
-        files_exclude: Some(if options.include_ignored {
-            Vec::new()
-        } else {
-            options.rules.files_exclude.clone()
-        }),
-    };
-    let roots = workspaces
-        .into_iter()
-        .map(|ws| {
-            let root_id = ws.root_id().to_owned();
-            let root_name = ws
-                .root()
-                .file_name()
-                .and_then(|n| n.to_str())
-                .unwrap_or(&root_id)
-                .to_owned();
-            types::SearchRoot {
-                root_id,
-                root_name,
-                source: types::SearchRootSource::Available(ws),
-            }
-        })
-        .collect();
-    let response = engine.search(request, roots)?;
-    engine.control.note_matches(response.matches.len());
+    let (matches, truncated) = engine.search(query, options, workspaces)?;
+    engine.control.note_matches(matches.len());
     if engine.control.is_cancelled() {
-        return Err(sage_core::error::AppError::TaskInterrupted(
+        return Err(AppError::TaskInterrupted(
             "workspace search was cancelled".into(),
         ));
     }
-    Ok((response.matches, response.truncated))
-}
-
-/// Test-only requests, for this crate's tests and the app's search command
-/// tests.
-#[cfg(any(test, feature = "test-support"))]
-pub mod test_support {
-    use sage_core::error::AppResult;
-
-    use super::{
-        helper_protocol::HelperRequest,
-        types::{WorkspaceSearchRequest, WorkspaceSearchResponse},
-    };
-
-    /// Runs a helper request in this process, as the helper would.
-    pub fn execute(request: HelperRequest) -> AppResult<WorkspaceSearchResponse> {
-        super::helper_protocol::execute(request)
-    }
-
-    pub fn request(query: &str) -> WorkspaceSearchRequest {
-        WorkspaceSearchRequest {
-            request_id: "request-test".into(),
-            project_id: "project-test".into(),
-            expected_transition_epoch: 0,
-            index_generation: 0,
-            continuation_token: None,
-            query: query.into(),
-            case_sensitive: false,
-            whole_word: false,
-            use_regex: false,
-            include_patterns: Vec::new(),
-            exclude_patterns: Vec::new(),
-            use_ignore_files: true,
-            files_exclude: None,
-        }
-    }
+    Ok((matches, truncated))
 }
