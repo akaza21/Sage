@@ -4,10 +4,10 @@ use sage_acp_protocol::lifecycle::ServerRequestState;
 
 use super::{
     EntityMutation, RequestStateCommand, StoreError,
-    facts::{commit, entity_revision_from_i64, next_projection_revision, publish_projection},
+    facts::{SessionWrite, commit, next_revision, turn_params},
     state::StoredName,
     store_error::ensure_one,
-    terminal::{append_entity_fact, applied, duplicate},
+    terminal::{applied, duplicate},
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -46,14 +46,7 @@ fn apply_request_state_in(
             "SELECT state,revision,external_request_id,normalized_payload_json FROM server_requests
              WHERE project_id=?1 AND chat_id=?2 AND session_id=?3 AND turn_id=?4
                AND runtime_epoch=?5 AND id=?6",
-            params![
-                command.project_id.as_str(),
-                command.chat_id.as_str(),
-                command.session_id.as_str(),
-                command.turn_id.as_str(),
-                command.runtime_epoch.get() as i64,
-                command.request_id.as_str()
-            ],
+            turn_params![command, command.request_id.as_str()],
             |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
         )
         .optional()?
@@ -74,14 +67,8 @@ fn apply_request_state_in(
     if authority == ResolutionAuthority::Local && !current.can_transition_to(command.state) {
         return Err(StoreError::InvalidTransition("request"));
     }
-    let revision = entity_revision_from_i64(row.1)?
-        .next()
-        .map_err(|_| StoreError::CounterExhausted)?;
-    let projection = next_projection_revision(
-        transaction,
-        command.project_id.as_str(),
-        command.chat_id.as_str(),
-    )?;
+    let revision = next_revision(row.1)?;
+    let write = SessionWrite::begin(transaction, command, command.now_millis)?;
     ensure_one(
         transaction.execute(
             "UPDATE server_requests SET state=?2,revision=?3,updated_at=?4,resolved_at=?5
@@ -99,28 +86,14 @@ fn apply_request_state_in(
     if command.state.is_terminal() {
         terminalize_permission_item(transaction, command, &row.2, &row.3)?;
     }
-    append_entity_fact(
-        transaction,
-        &command.project_id,
-        &command.chat_id,
-        &command.session_id,
-        Some(&command.turn_id),
+    write.state_fact(
         "requestState",
         command.request_id.as_str(),
         command.state.as_str(),
-        projection,
-        command.now_millis,
     )?;
-    super::kept_answers::append(transaction, command, projection)?;
-    publish_projection(
-        transaction,
-        command.project_id.as_str(),
-        command.chat_id.as_str(),
-        command.session_id.as_str(),
-        projection,
-        command.now_millis,
-    )?;
-    Ok(applied(revision, projection))
+    super::kept_answers::append(&write, command)?;
+    write.publish()?;
+    Ok(applied(revision, write.projection))
 }
 
 fn terminalize_permission_item(
@@ -137,12 +110,8 @@ fn terminalize_permission_item(
              AND turn_id=?4 AND runtime_epoch=?5 AND kind='permissionRequest'
              AND external_item_id=?6 AND payload_json=?8 AND lifecycle IN ('started','streaming')
              AND tool_state='waitingForApproval'",
-            params![
-                command.project_id.as_str(),
-                command.chat_id.as_str(),
-                command.session_id.as_str(),
-                command.turn_id.as_str(),
-                command.runtime_epoch.get() as i64,
+            turn_params![
+                command,
                 external_id,
                 command.now_millis,
                 normalized_payload_json,
@@ -165,16 +134,7 @@ fn verify_terminal_item(
          AND turn_id=?4 AND runtime_epoch=?5 AND kind='permissionRequest'
          AND external_item_id=?6 AND payload_json=?7 AND lifecycle='completed'
          AND tool_state=?8",
-        params![
-            command.project_id.as_str(),
-            command.chat_id.as_str(),
-            command.session_id.as_str(),
-            command.turn_id.as_str(),
-            command.runtime_epoch.get() as i64,
-            external_id,
-            normalized_payload_json,
-            tool_state
-        ],
+        turn_params![command, external_id, normalized_payload_json, tool_state],
         |row| row.get(0),
     )?;
     if count == 1 {

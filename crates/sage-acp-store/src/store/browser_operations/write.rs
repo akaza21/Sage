@@ -1,4 +1,4 @@
-use rusqlite::{OptionalExtension, Transaction, params};
+use rusqlite::{OptionalExtension, params};
 use sage_db::database::Database;
 use serde::{Deserialize, Serialize};
 
@@ -8,7 +8,7 @@ use sage_acp_protocol::contract::RuntimeEpoch;
 use super::super::usage::{self, Growth};
 use super::super::{
     StoreError,
-    facts::{append_fact_payload, commit, next_projection_revision, publish_projection},
+    facts::{Owner, SessionWrite, commit},
 };
 use super::validation::validate;
 
@@ -81,37 +81,19 @@ pub fn start(
         params![record.project_id.as_str(), record.chat_id.as_str()],
         |row| row.get(0),
     )?;
-    let revision =
-        next_projection_revision(&tx, record.project_id.as_str(), record.chat_id.as_str())?;
+    let write = SessionWrite::begin(&tx, record, record.created_at)?;
     if turn_count >= PER_TURN {
-        collapse_oldest(&tx, record, Some(record.turn_id.as_str()), revision)?;
+        collapse_oldest(&write, Some(record.turn_id.as_str()))?;
     } else if chat_count >= PER_CHAT {
-        collapse_oldest(&tx, record, None, revision)?;
+        collapse_oldest(&write, None)?;
     }
     let payload = serde_json::to_string(record)
         .map_err(|_| StoreError::Corrupt("browser operation serialize"))?;
-    append_fact_payload(
-        &tx,
-        record.project_id.as_str(),
-        record.chat_id.as_str(),
-        record.session_id.as_str(),
-        Some(record.turn_id.as_str()),
-        "browserOperation",
-        &payload,
-        revision,
-        record.created_at,
-    )?;
+    write.fact("browserOperation", &payload)?;
     let reserve = Growth::facts(1, TERMINAL_RESERVE_BYTES as i64);
     usage::ensure_capacity(&tx, record.session_id.as_str(), reserve)?;
     usage::record(&tx, record.session_id.as_str(), reserve)?;
-    publish_projection(
-        &tx,
-        record.project_id.as_str(),
-        record.chat_id.as_str(),
-        record.session_id.as_str(),
-        revision,
-        record.created_at,
-    )?;
+    write.publish()?;
     commit(tx)
 }
 
@@ -162,17 +144,9 @@ pub fn finish(database: &Database, record: &BrowserOperationProjection) -> Resul
     if already_terminal {
         return Err(StoreError::Conflict("browserOperation"));
     }
-    let revision =
-        next_projection_revision(&tx, record.project_id.as_str(), record.chat_id.as_str())?;
-    append_terminal(&tx, record, sequence, revision)?;
-    publish_projection(
-        &tx,
-        record.project_id.as_str(),
-        record.chat_id.as_str(),
-        record.session_id.as_str(),
-        revision,
-        record.updated_at,
-    )?;
+    let write = SessionWrite::begin(&tx, record, record.updated_at)?;
+    append_terminal(&write, record, sequence)?;
+    write.publish()?;
     commit(tx)
 }
 
@@ -224,17 +198,9 @@ pub fn recover_started(database: &Database, now: i64) -> Result<u64, StoreError>
             record.result_summary =
                 Some("Sage restarted before the browser result was known".into());
             record.updated_at = now.max(record.created_at);
-            let revision =
-                next_projection_revision(&tx, record.project_id.as_str(), record.chat_id.as_str())?;
-            append_terminal(&tx, &record, sequence, revision)?;
-            publish_projection(
-                &tx,
-                record.project_id.as_str(),
-                record.chat_id.as_str(),
-                record.session_id.as_str(),
-                revision,
-                now,
-            )?;
+            let write = SessionWrite::begin(&tx, &record, now)?;
+            append_terminal(&write, &record, sequence)?;
+            write.publish()?;
             recovered += 1;
         }
     }
@@ -243,10 +209,9 @@ pub fn recover_started(database: &Database, now: i64) -> Result<u64, StoreError>
 }
 
 fn append_terminal(
-    tx: &Transaction<'_>,
+    write: &SessionWrite<'_>,
     record: &BrowserOperationProjection,
     sequence: i64,
-    revision: sage_acp_protocol::contract::ProjectionRevision,
 ) -> Result<(), StoreError> {
     let mut terminal = TerminalFact {
         s: sequence,
@@ -271,30 +236,19 @@ fn append_terminal(
     // The start charged one fact slot and 600 bytes in advance. Return those
     // reserved counters inside this transaction, then append the real fact.
     usage::record(
-        tx,
+        write.transaction,
         record.session_id.as_str(),
         Growth::facts(-1, -(TERMINAL_RESERVE_BYTES as i64)),
     )?;
-    append_fact_payload(
-        tx,
-        record.project_id.as_str(),
-        record.chat_id.as_str(),
-        record.session_id.as_str(),
-        Some(record.turn_id.as_str()),
-        "browserOperationTerminal",
-        &payload,
-        revision,
-        record.updated_at,
-    )
+    SessionWrite {
+        now_millis: record.updated_at,
+        ..*write
+    }
+    .fact("browserOperationTerminal", &payload)
 }
 
-fn collapse_oldest(
-    tx: &Transaction<'_>,
-    record: &BrowserOperationProjection,
-    turn: Option<&str>,
-    revision: sage_acp_protocol::contract::ProjectionRevision,
-) -> Result<(), StoreError> {
-    let row: (String, i64, String) = tx.query_row(
+fn collapse_oldest(write: &SessionWrite<'_>, turn: Option<&str>) -> Result<(), StoreError> {
+    let (session, sequence, turn): (String, i64, String) = write.transaction.query_row(
         "SELECT start.session_id,start.sequence,start.turn_id FROM session_facts start
          WHERE start.project_id=?1 AND start.chat_id=?2 AND start.kind='browserOperation'
            AND (?3 IS NULL OR start.turn_id=?3)
@@ -303,18 +257,19 @@ fn collapse_oldest(
              AND marker.kind='browserOperationsCollapsed'
              AND json_extract(marker.payload_json,'$.s')=start.sequence)
          ORDER BY start.created_at,start.session_id,start.sequence LIMIT 1",
-        params![record.project_id.as_str(), record.chat_id.as_str(), turn],
-        |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+        params![write.owner.project, write.owner.chat, turn],
+        |row| row.try_into(),
     )?;
-    append_fact_payload(
-        tx,
-        record.project_id.as_str(),
-        record.chat_id.as_str(),
-        &row.0,
-        Some(&row.2),
+    SessionWrite {
+        owner: Owner {
+            session: &session,
+            turn: Some(&turn),
+            ..write.owner
+        },
+        ..*write
+    }
+    .fact(
         "browserOperationsCollapsed",
-        &serde_json::json!({"s":row.1,"count":1}).to_string(),
-        revision,
-        record.created_at,
+        &serde_json::json!({"s":sequence,"count":1}).to_string(),
     )
 }

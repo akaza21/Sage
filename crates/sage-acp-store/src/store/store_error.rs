@@ -68,3 +68,7 @@ pub(crate) fn ensure_one(changed: usize, resource: &'static str) -> Result<(), S
         Err(StoreError::Corrupt(resource))
     }
 }
+
+pub(crate) fn require(met: bool, resource: &'static str) -> Result<(), StoreError> {
+    met.then_some(()).ok_or(StoreError::Conflict(resource))
+}

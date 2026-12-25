@@ -4,7 +4,7 @@ use rusqlite::{Connection, OptionalExtension, Transaction, params};
 use sage_db::database::Database;
 
 fn settlement_facts(command: &TurnUndoneCommand) -> i64 {
-    2 + command.rewind_turns.len().max(1) as i64
+    2 + command.turns().len() as i64
 }
 
 // Drop sequence's INTEGER affinity so SQLite can seek the JSON expression
@@ -19,13 +19,8 @@ pub const PENDING_SQL: &str =
 
 fn reservation_bytes(command: &TurnUndoneCommand) -> i64 {
     // Reserve exact identity escaping and worst-width sequence/count fields.
-    let single = [command.turn_id.clone()];
-    let turns = if command.rewind_turns.is_empty() {
-        &single[..]
-    } else {
-        &command.rewind_turns
-    };
-    let undone: usize = turns
+    let undone: usize = command
+        .turns()
         .iter()
         .map(|turn| super::undo_payload_for(command, UndoneThread::Reverted, turn).len())
         .sum();
@@ -127,11 +122,10 @@ pub fn start(database: &Database, command: &TurnUndoneCommand) -> Result<(), Sto
         .write_connection()
         .map_err(|_| StoreError::Corrupt("turn undo storage"))?;
     let tx = connection.transaction()?;
-    let (project, chat, session, turn) = (
+    let (project, chat, session) = (
         command.project_id.as_str(),
         command.chat_id.as_str(),
         command.session_id.as_str(),
-        command.turn_id.as_str(),
     );
     let running: bool = tx.query_row(
         "SELECT EXISTS(SELECT 1 FROM session_runtime_epochs e JOIN chat_session_heads h
@@ -140,32 +134,14 @@ pub fn start(database: &Database, command: &TurnUndoneCommand) -> Result<(), Sto
         params![project, chat, session, command.runtime_epoch.get() as i64],
         |row| row.get(0),
     )?;
-    if !running
-        || pending(&tx, project, chat)?.is_some()
-        || !(if command.rewind_turns.is_empty() {
-            super::super::session_surface::is_undoable_turn(&tx, project, chat, session, turn)?
-        } else {
-            super::super::rewind::suffix_in(&tx, project, chat, session, turn)?
-                == command.rewind_turns
-        })
-    {
+    if !running || pending(&tx, project, chat)?.is_some() || !command.matches_latest(&tx)? {
         return Err(StoreError::Conflict("undoIntent"));
     }
-    let revision = next_projection_revision(&tx, project, chat)?;
     let payload = serde_json::json!({"state":"started", "runtimeEpoch":command.runtime_epoch.get(),
         "harnessReverted":command.harness_reverted, "cutAt":command.cut_at,"rewindTurns":command.rewind_turns})
     .to_string();
-    append_fact_payload(
-        &tx,
-        project,
-        chat,
-        session,
-        Some(turn),
-        "turnUndoStarted",
-        &payload,
-        revision,
-        command.now_millis,
-    )?;
+    let write = SessionWrite::begin(&tx, command, command.now_millis)?;
+    write.fact("turnUndoStarted", &payload)?;
     // Charge completion and recovery writes now, as browser starts do.
     for index in 0..settlement_facts(command) {
         let bytes = if index == 0 {
@@ -177,7 +153,7 @@ pub fn start(database: &Database, command: &TurnUndoneCommand) -> Result<(), Sto
         usage::ensure_capacity(&tx, session, growth)?;
         usage::record(&tx, session, growth)?;
     }
-    publish_send_neutral_projection(&tx, project, chat, session, revision, command.now_millis)?;
+    write.publish_send_neutral()?;
     crate::store::facts::commit(tx)
 }
 
@@ -203,18 +179,9 @@ pub(super) fn rollback_in(
         return Err(StoreError::Conflict("undoIntent"));
     }
     release_reservation(tx, command)?;
-    let revision =
-        next_projection_revision(tx, command.project_id.as_str(), command.chat_id.as_str())?;
-    append_settled(tx, &intent, "rolledBack", revision, command.now_millis)?;
-    publish_send_neutral_projection(
-        tx,
-        command.project_id.as_str(),
-        command.chat_id.as_str(),
-        command.session_id.as_str(),
-        revision,
-        command.now_millis,
-    )?;
-    Ok(())
+    let write = SessionWrite::begin(tx, command, command.now_millis)?;
+    append_settled(&write, intent.sequence, "rolledBack")?;
+    write.publish_send_neutral()
 }
 
 pub(super) fn release_reservation(
@@ -229,23 +196,10 @@ pub(super) fn release_reservation(
 }
 
 pub(super) fn append_settled(
-    tx: &Transaction<'_>,
-    intent: &PendingUndo,
+    write: &SessionWrite<'_>,
+    start: i64,
     state: &str,
-    revision: ProjectionRevision,
-    now: i64,
 ) -> Result<(), StoreError> {
-    let command = &intent.command;
-    let payload = serde_json::json!({"start":intent.sequence,"state":state}).to_string();
-    append_fact_payload(
-        tx,
-        command.project_id.as_str(),
-        command.chat_id.as_str(),
-        command.session_id.as_str(),
-        Some(command.turn_id.as_str()),
-        "turnUndoSettled",
-        &payload,
-        revision,
-        now,
-    )
+    let payload = serde_json::json!({"start":start,"state":state});
+    write.fact("turnUndoSettled", &payload.to_string())
 }

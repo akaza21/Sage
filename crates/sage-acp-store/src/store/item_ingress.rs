@@ -3,8 +3,8 @@ use rusqlite::{Transaction, params};
 use sage_acp_core::PayloadWriter;
 use sage_acp_protocol::{
     contract::{
-        EntityRevision, ProjectionRevision, RuntimeEpoch, SageActivityId, SageAgentSessionId,
-        SageChatId, SageItemId, SageProjectId, SageTurnId,
+        EntityRevision, RuntimeEpoch, SageActivityId, SageAgentSessionId, SageChatId, SageItemId,
+        SageProjectId, SageTurnId,
     },
     intent::{ExternalId, NormalizedPayload},
     lifecycle::{ItemLifecycle, ToolState},
@@ -12,8 +12,10 @@ use sage_acp_protocol::{
 use sage_core::limits::LIMITS;
 
 use super::{
-    EntityMutation, MutationDisposition, StoreError, StoredName,
-    facts::{commit, entity_revision_from_i64, next_projection_revision, publish_projection},
+    EntityMutation, StoreError, StoredName,
+    facts::{SessionWrite, commit, turn_params},
+    store_error::require,
+    terminal::{applied, duplicate as duplicate_entity},
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -145,22 +147,11 @@ fn apply_ingress_in(
     if let Some(activity) = &command.activity_id {
         super::activity_ingress::require_activity(
             transaction,
-            activity,
-            [
-                &command.project_id.as_str(),
-                &command.chat_id.as_str(),
-                &command.session_id.as_str(),
-                &command.turn_id.as_str(),
-                &(command.runtime_epoch.get() as i64),
-            ],
+            turn_params![command, activity.as_str()],
             "activity",
         )?;
     }
-    let projection = next_projection_revision(
-        transaction,
-        command.project_id.as_str(),
-        command.chat_id.as_str(),
-    )?;
+    let write = SessionWrite::begin(transaction, command, command.now_millis)?;
     let item_id = SageItemId::new();
     let terminal = command
         .lifecycle
@@ -201,22 +192,11 @@ fn apply_ingress_in(
         command.session_id.as_str(),
         super::usage::Growth::items(1, bytes),
     )?;
-    super::item_usage::append_fact(transaction, command, &item_id, projection)?;
-    publish_projection(
-        transaction,
-        command.project_id.as_str(),
-        command.chat_id.as_str(),
-        command.session_id.as_str(),
-        projection,
-        command.now_millis,
-    )?;
+    write.state_fact("itemIngress", item_id.as_str(), command.lifecycle.as_str())?;
+    write.publish()?;
     Ok(ItemIngressMutation {
         item_id,
-        entity: EntityMutation {
-            revision: EntityRevision::ZERO,
-            projection_revision: projection,
-            disposition: MutationDisposition::Applied,
-        },
+        entity: applied(EntityRevision::ZERO, write.projection),
     })
 }
 
@@ -306,38 +286,18 @@ fn verify_turn_owner(
            AND t.runtime_epoch=?5 AND t.state NOT IN (
              'completed','interrupted','cancelled','failed','deliveryUnknown'
            ) AND s.state IN ('ready','active') AND e.state='running')",
-        params![
-            command.project_id.as_str(),
-            command.chat_id.as_str(),
-            command.session_id.as_str(),
-            command.turn_id.as_str(),
-            command.runtime_epoch.get() as i64
-        ],
+        turn_params![command],
         |row| row.get(0),
     )?;
-    if valid {
-        Ok(())
-    } else {
-        Err(StoreError::Conflict("itemOwner"))
-    }
+    require(valid, "itemOwner")
 }
 fn duplicate(
     transaction: &Transaction<'_>,
     command: &ItemIngressCommand,
     existing: ExistingItem,
 ) -> Result<ItemIngressMutation, StoreError> {
-    let projection: i64 = transaction.query_row(
-        "SELECT projection_revision FROM agent_sessions WHERE id=?1",
-        [command.session_id.as_str()],
-        |r| r.get(0),
-    )?;
     Ok(ItemIngressMutation {
         item_id: SageItemId::parse(existing.item_id).map_err(|_| StoreError::Corrupt("item id"))?,
-        entity: EntityMutation {
-            revision: entity_revision_from_i64(existing.revision)?,
-            projection_revision: ProjectionRevision::new(projection as u64)
-                .map_err(|_| StoreError::Corrupt("projection revision"))?,
-            disposition: MutationDisposition::Duplicate,
-        },
+        entity: duplicate_entity(transaction, command.session_id.as_str(), existing.revision)?,
     })
 }

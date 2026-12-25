@@ -7,10 +7,7 @@ use sage_acp_protocol::{
 
 use super::{
     MutationDisposition, StoreError, StoredName, TurnMutation, TurnMutationCommand,
-    facts::{
-        append_fact, commit, entity_revision_from_i64, next_projection_revision,
-        projection_from_i64, publish_projection,
-    },
+    facts::{SessionWrite, commit, entity_revision_from_i64, projection_from_i64, turn_params},
     store_error::ensure_one,
     turn_admission::{ensure_repository_unleased, require_current_runtime},
     usage::{self, Growth},
@@ -73,34 +70,15 @@ fn open_harness_turn_in(
     usage::ensure_capacity(transaction, command.session_id.as_str(), growth)?;
     let ordinal =
         super::turn_admission::next_turn_ordinal(transaction, command.session_id.as_str())?;
-    let projection = next_projection_revision(
-        transaction,
-        command.project_id.as_str(),
-        command.chat_id.as_str(),
-    )?;
+    let write = SessionWrite::begin(transaction, command, command.now_millis)?;
     transaction.execute(
-        "INSERT INTO turns (id,project_id,chat_id,session_id,runtime_epoch,ordinal,
+        "INSERT INTO turns (project_id,chat_id,session_id,id,runtime_epoch,ordinal,
          client_intent_id,state,delivery_state,revision,created_at,updated_at)
-         VALUES (?1,?2,?3,?4,?5,?6,?1,'running','correlated',0,?7,?7)",
-        params![
-            command.turn_id.as_str(),
-            command.project_id.as_str(),
-            command.chat_id.as_str(),
-            command.session_id.as_str(),
-            command.runtime_epoch.get() as i64,
-            ordinal,
-            command.now_millis
-        ],
+         VALUES (?1,?2,?3,?4,?5,?6,?4,'running','correlated',0,?7,?7)",
+        turn_params![command, ordinal, command.now_millis],
     )?;
     usage::record(transaction, command.session_id.as_str(), growth)?;
-    append_fact(
-        transaction,
-        command,
-        "harnessTurnStarted",
-        "running",
-        command.turn_id.as_str(),
-        projection,
-    )?;
+    write.state_fact("harnessTurnStarted", command.turn_id.as_str(), "running")?;
     ensure_one(
         transaction.execute(
             "UPDATE agent_sessions SET state='active',revision=revision+1,updated_at=?2 WHERE id=?1",
@@ -108,19 +86,12 @@ fn open_harness_turn_in(
         )?,
         "session",
     )?;
-    publish_projection(
-        transaction,
-        command.project_id.as_str(),
-        command.chat_id.as_str(),
-        command.session_id.as_str(),
-        projection,
-        command.now_millis,
-    )?;
+    write.publish()?;
     Ok(TurnMutation {
         state: TurnState::Running,
         delivery_state: DeliveryState::Correlated,
         revision: EntityRevision::ZERO,
-        projection_revision: projection,
+        projection_revision: write.projection,
         disposition: MutationDisposition::Applied,
     })
 }

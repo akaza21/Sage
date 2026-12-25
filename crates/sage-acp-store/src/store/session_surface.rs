@@ -17,7 +17,10 @@ use sage_acp_protocol::{
     },
 };
 
-use super::{AdapterStoreOwner, StoreError, facts};
+use super::{
+    AdapterStoreOwner, StoreError,
+    facts::{Owner, SessionWrite},
+};
 
 /// Upper bound of one serialized surface; the schema enforces the same cap.
 pub(super) const SURFACE_BYTES_MAX: usize = 65_536;
@@ -35,32 +38,15 @@ pub(super) fn apply_in(
     owner: &AdapterStoreOwner,
     command: &SessionEventCommand,
 ) -> Result<bool, StoreError> {
-    let (project, chat, session) = (
-        owner.project_id.as_str(),
-        owner.chat_id.as_str(),
-        owner.session_id.as_str(),
-    );
-    let projection = facts::next_projection_revision(transaction, project, chat)?;
+    let write = SessionWrite::begin(transaction, owner, command.now_millis)?;
     // The Turn's own record of an activity outlives this live surface.
     let recorded = match &command.event {
-        SessionScopedEvent::Activity(row) => super::turn_activity_facts::record(
-            transaction,
-            owner,
-            row,
-            projection,
-            command.now_millis,
-        )?,
+        SessionScopedEvent::Activity(row) => {
+            super::turn_activity_facts::record(&write, owner, row)?
+        }
         _ => false,
     };
-    let session_owner = [project, chat, session];
-    fold_in(
-        transaction,
-        session_owner,
-        owner.runtime_epoch.get(),
-        projection,
-        command,
-        recorded,
-    )
+    fold_in(&write, owner.runtime_epoch.get(), command, recorded)
 }
 
 /// Folds a notice no Turn owns into the session's row: the caller has
@@ -74,26 +60,25 @@ pub(super) fn notice_in(
     if !matches!(command.event, SessionScopedEvent::Notice(_)) {
         return Err(StoreError::BatchShape);
     }
-    let projection = facts::next_projection_revision(transaction, project, chat)?;
-    let applied = fold_in(
-        transaction,
-        [project, chat, session],
-        runtime_epoch,
-        projection,
-        command,
-        false,
-    )?;
-    Ok(applied.then_some(projection))
+    let owner = Owner::session(project, chat, session);
+    let write = SessionWrite::begin(transaction, owner, command.now_millis)?;
+    let applied = fold_in(&write, runtime_epoch, command, false)?;
+    Ok(applied.then_some(write.projection))
 }
 
 fn fold_in(
-    transaction: &Transaction<'_>,
-    [project, chat, session]: [&str; 3],
+    write: &SessionWrite<'_>,
     runtime_epoch: u64,
-    projection: ProjectionRevision,
     command: &SessionEventCommand,
     recorded: bool,
 ) -> Result<bool, StoreError> {
+    let transaction = write.transaction;
+    let Owner {
+        project,
+        chat,
+        session,
+        ..
+    } = write.owner;
     let stored = read(transaction, project, chat, session)?;
     let revision = stored.as_ref().map(|(_, revision)| *revision);
     let mut surface = stored.map(|(surface, _)| surface).unwrap_or_default();
@@ -114,7 +99,7 @@ fn fold_in(
             None => Some(
                 RequiredText::new(
                     "noticeIdentity",
-                    format!("session-notice:{session}:{}", projection.get()),
+                    format!("session-notice:{session}:{}", write.projection.get()),
                 )
                 .map_err(|_| StoreError::Corrupt("notice identity"))?,
             ),
@@ -123,14 +108,7 @@ fn fold_in(
     let change = match surface.apply(runtime_epoch, &event) {
         Some(change) => change,
         None if recorded => {
-            facts::publish_send_neutral_projection(
-                transaction,
-                project,
-                chat,
-                session,
-                projection,
-                command.now_millis,
-            )?;
+            write.publish_send_neutral()?;
             return Ok(true);
         }
         None => return Ok(false),
@@ -174,18 +152,10 @@ fn fold_in(
             command.now_millis
         ],
     )?;
-    let publish = match change {
-        SurfaceChange::SendNeutral => facts::publish_send_neutral_projection,
-        SurfaceChange::SendRelevant => facts::publish_projection,
-    };
-    publish(
-        transaction,
-        project,
-        chat,
-        session,
-        projection,
-        command.now_millis,
-    )?;
+    match change {
+        SurfaceChange::SendNeutral => write.publish_send_neutral()?,
+        SurfaceChange::SendRelevant => write.publish()?,
+    }
     Ok(true)
 }
 

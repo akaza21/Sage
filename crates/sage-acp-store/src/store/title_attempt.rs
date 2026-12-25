@@ -9,7 +9,10 @@ use sage_acp_protocol::{contract::SageTurnId, scheduler::RuntimeOwner};
 use sage_core::text::clip_utf8;
 use sage_db::database::Database;
 
-use super::{StoreError, facts};
+use super::{
+    StoreError,
+    facts::{Owner, SessionWrite, projection_from_i64},
+};
 
 const CLAIM: &str = "chatTitleAttempt";
 const LIVE_TURN_STATES: &str = "'queued','sending','running','waitingModel','waitingTool','waitingApproval','waitingUser','completed'";
@@ -250,6 +253,16 @@ fn latest(
         .optional()?)
 }
 
+impl TitleAttempt {
+    fn owner(&self) -> Owner<'_> {
+        Owner::session(
+            self.owner.project_id.as_str(),
+            self.owner.chat_id.as_str(),
+            self.owner.session_id.as_str(),
+        )
+    }
+}
+
 fn append_state(
     transaction: &rusqlite::Transaction<'_>,
     attempt: &TitleAttempt,
@@ -263,19 +276,13 @@ fn append_state(
         [attempt.owner.chat_id.as_str()],
         |row| row.get(0),
     )?;
-    let revision = facts::projection_from_i64(current)?;
-    facts::append_fact_payload(
+    SessionWrite {
         transaction,
-        attempt.owner.project_id.as_str(),
-        attempt.owner.chat_id.as_str(),
-        attempt.owner.session_id.as_str(),
-        Some(attempt.anchor.as_str()),
-        CLAIM,
-        &payload,
-        revision,
-        sage_core::time::now_millis(),
-    )?;
-    Ok(())
+        owner: attempt.owner().with_turn(attempt.anchor.as_str()),
+        projection: projection_from_i64(current)?,
+        now_millis: sage_core::time::now_millis(),
+    }
+    .fact(CLAIM, &payload)
 }
 
 pub fn preempt(database: &Database, attempt: &TitleAttempt) -> Result<bool, StoreError> {
@@ -406,19 +413,9 @@ pub fn apply_existing(
         sage_acp_core::chat_display_title(&title),
         now,
     )?;
-    let revision = facts::next_projection_revision(
-        &transaction,
-        attempt.owner.project_id.as_str(),
-        attempt.owner.chat_id.as_str(),
-    )?;
-    facts::publish_send_neutral_projection(
-        &transaction,
-        attempt.owner.project_id.as_str(),
-        attempt.owner.chat_id.as_str(),
-        attempt.owner.session_id.as_str(),
-        revision,
-        now,
-    )?;
+    let write = SessionWrite::begin(&transaction, attempt.owner(), now)?;
+    write.publish_send_neutral()?;
+    let revision = write.projection;
     transaction.commit()?;
     Ok(Some(revision))
 }

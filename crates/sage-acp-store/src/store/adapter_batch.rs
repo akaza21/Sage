@@ -387,7 +387,12 @@ fn apply_event(
             super::session_surface::apply_in(transaction, owner, command)
         }
         AdapterInboundEvent::PermissionResolved(command) => {
-            scope::verify_request_scope(owner, command)?;
+            scope::verify_scope(
+                owner,
+                command,
+                command.runtime_epoch,
+                "adapterPermissionOwner",
+            )?;
             let resolved =
                 super::request_terminal::apply_harness_resolution_in(transaction, command)?;
             Ok(resolved.disposition == MutationDisposition::Applied)

@@ -2,90 +2,40 @@ use rusqlite::{OptionalExtension, Transaction, params};
 
 use crate::projection::TurnTerminalReasonProjection;
 use sage_acp_protocol::{
-    contract::{RuntimeEpoch, SageAgentSessionId, SageChatId, SageProjectId, SageTurnId},
+    contract::RuntimeEpoch,
     lifecycle::{TurnTerminalOutcome, TurnTerminalReason},
 };
 
-use super::{AdapterStoreOwner, StoreError, TurnMutationCommand, history::TurnRow};
+use super::{StoreError, facts::Owner, history::TurnRow};
 
 const MESSAGE_LIMIT: u64 = 8192;
 
-pub(super) struct TerminalReasonOwner<'a> {
-    project_id: &'a str,
-    chat_id: &'a str,
-    session_id: &'a str,
-    turn_id: &'a str,
-    runtime_epoch: i64,
-}
-
-impl<'a> TerminalReasonOwner<'a> {
-    pub(super) fn new(
-        project: &'a SageProjectId,
-        chat: &'a SageChatId,
-        session: &'a SageAgentSessionId,
-        turn: &'a SageTurnId,
-        epoch: RuntimeEpoch,
-    ) -> Self {
-        Self {
-            project_id: project.as_str(),
-            chat_id: chat.as_str(),
-            session_id: session.as_str(),
-            turn_id: turn.as_str(),
-            runtime_epoch: epoch.get() as i64,
-        }
-    }
-}
-
-impl<'a> From<&'a TurnMutationCommand> for TerminalReasonOwner<'a> {
-    fn from(value: &'a TurnMutationCommand) -> Self {
-        Self {
-            project_id: value.project_id.as_str(),
-            chat_id: value.chat_id.as_str(),
-            session_id: value.session_id.as_str(),
-            turn_id: value.turn_id.as_str(),
-            runtime_epoch: value.runtime_epoch.get() as i64,
-        }
-    }
-}
-
-impl<'a> From<&'a AdapterStoreOwner> for TerminalReasonOwner<'a> {
-    fn from(value: &'a AdapterStoreOwner) -> Self {
-        Self {
-            project_id: value.project_id.as_str(),
-            chat_id: value.chat_id.as_str(),
-            session_id: value.session_id.as_str(),
-            turn_id: value.turn_id.as_str(),
-            runtime_epoch: value.runtime_epoch.get() as i64,
-        }
-    }
-}
-
-pub(super) fn record_in_with_reset(
+pub(super) fn record_in(
     transaction: &Transaction<'_>,
-    owner: TerminalReasonOwner<'_>,
-    reason: TurnTerminalReason,
-    message: Option<&str>,
-    remediation: Option<&str>,
-    resets_at_ms: Option<i64>,
+    owner: Owner<'_>,
+    epoch: RuntimeEpoch,
+    outcome: &TurnTerminalOutcome,
     now_millis: i64,
 ) -> Result<bool, StoreError> {
-    bounded(message, "turnTerminalReasonMessage")?;
-    bounded(remediation, "turnTerminalReasonRemediation")?;
-    let resets_at_ms = resets_at_ms.filter(|ts| *ts > 0);
+    bounded(outcome.message.as_deref(), "turnTerminalReasonMessage")?;
+    bounded(
+        outcome.remediation.as_deref(),
+        "turnTerminalReasonRemediation",
+    )?;
     let changed = transaction.execute(
         "INSERT OR IGNORE INTO acp_turn_terminal_reasons
          (project_id,chat_id,session_id,turn_id,runtime_epoch,kind,message,remediation,resets_at_ms,created_at)
          VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10)",
         params![
-            owner.project_id,
-            owner.chat_id,
-            owner.session_id,
-            owner.turn_id,
-            owner.runtime_epoch,
-            reason.as_str(),
-            message,
-            remediation,
-            resets_at_ms,
+            owner.project,
+            owner.chat,
+            owner.session,
+            owner.turn,
+            epoch.get() as i64,
+            outcome.reason.as_str(),
+            outcome.message,
+            outcome.remediation,
+            outcome.resets_at_ms.filter(|ts| *ts > 0),
             now_millis
         ],
     )?;
@@ -133,7 +83,8 @@ pub(super) fn unsent() -> TurnTerminalOutcome {
 /// page of history that a reopened chat loads.
 pub(super) fn record_recovered_in(
     transaction: &Transaction<'_>,
-    owner: TerminalReasonOwner<'_>,
+    owner: Owner<'_>,
+    epoch: RuntimeEpoch,
     outcome: &TurnTerminalOutcome,
     now_millis: i64,
 ) -> Result<bool, StoreError> {
@@ -145,21 +96,16 @@ pub(super) fn record_recovered_in(
                AND kind='error'
                AND json_extract(payload_json,'$.payload.kind') IS NULL
              ORDER BY ordinal DESC LIMIT 1",
-            params![owner.session_id, owner.runtime_epoch, owner.turn_id],
+            params![owner.session, epoch.get() as i64, owner.turn],
             |row| row.get::<_, Option<String>>(0),
         )
         .optional()?
         .flatten();
-    let message = recordable_text(harness_error).or_else(|| outcome.message.clone());
-    record_in_with_reset(
-        transaction,
-        owner,
-        outcome.reason,
-        message.as_deref(),
-        outcome.remediation.as_deref(),
-        outcome.resets_at_ms,
-        now_millis,
-    )
+    let outcome = TurnTerminalOutcome {
+        message: recordable_text(harness_error).or_else(|| outcome.message.clone()),
+        ..outcome.clone()
+    };
+    record_in(transaction, owner, epoch, &outcome, now_millis)
 }
 
 fn bounded(value: Option<&str>, resource: &'static str) -> Result<(), StoreError> {

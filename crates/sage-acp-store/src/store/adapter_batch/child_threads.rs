@@ -6,7 +6,7 @@ use sage_acp_protocol::{
 };
 
 use super::{AdapterStoreOwner, MutationDisposition, StoreError};
-use crate::store::ItemIngressCommand;
+use crate::store::{ItemIngressCommand, facts::turn_params};
 
 /// An admitted parent Item and its native child identity commit together.
 /// The display collaboration payload does not grant this authority. The
@@ -27,16 +27,9 @@ pub(super) fn apply(
     }
     let mutation = super::super::item_ingress::apply_item_ingress_in(transaction, item)?;
     let kind: String = transaction.query_row(
-        "SELECT kind FROM items WHERE id=?1 AND project_id=?2 AND chat_id=?3
-         AND session_id=?4 AND turn_id=?5 AND runtime_epoch=?6",
-        params![
-            mutation.item_id.as_str(),
-            owner.project_id.as_str(),
-            owner.chat_id.as_str(),
-            owner.session_id.as_str(),
-            owner.turn_id.as_str(),
-            owner.runtime_epoch.get() as i64,
-        ],
+        "SELECT kind FROM items WHERE project_id=?1 AND chat_id=?2 AND session_id=?3
+         AND turn_id=?4 AND runtime_epoch=?5 AND id=?6",
+        turn_params![owner, mutation.item_id.as_str()],
         |row| row.get(0),
     )?;
     if kind != "collaboration" {
@@ -102,16 +95,12 @@ pub(super) fn apply(
         None => {
             transaction.execute(
                 "INSERT INTO acp_child_thread_bindings
-                 (item_id,project_id,chat_id,session_id,turn_id,runtime_epoch,
+                 (project_id,chat_id,session_id,turn_id,runtime_epoch,item_id,
                   native_child_thread_id,created_at)
                  VALUES(?1,?2,?3,?4,?5,?6,?7,?8)",
-                params![
+                turn_params![
+                    owner,
                     mutation.item_id.as_str(),
-                    owner.project_id.as_str(),
-                    owner.chat_id.as_str(),
-                    owner.session_id.as_str(),
-                    owner.turn_id.as_str(),
-                    owner.runtime_epoch.get() as i64,
                     child.as_str(),
                     item.now_millis,
                 ],

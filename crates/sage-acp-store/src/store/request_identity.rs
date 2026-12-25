@@ -3,7 +3,12 @@ use rusqlite::{Transaction, params};
 use sage_acp_protocol::{intent::NormalizedPayload, permissions::PermissionIntent};
 use sage_core::limits::LIMITS;
 
-use super::{StoreError, facts::hex_digest};
+use super::{
+    StoreError,
+    facts::{hex_digest, turn_params},
+    sessions::valid_digest,
+    store_error::require,
+};
 
 pub(super) struct RequestRow {
     id: String,
@@ -102,21 +107,10 @@ pub(super) fn verify_owner(
            AND e.state='running' AND t.state NOT IN (
              'completed','interrupted','cancelled','failed','deliveryUnknown'
            ))",
-        params![
-            intent.project_id.as_str(),
-            intent.chat_id.as_str(),
-            intent.session_id.as_str(),
-            intent.turn_id.as_str(),
-            intent.runtime_epoch.get() as i64,
-            intent.binding_digest
-        ],
+        turn_params![intent, intent.binding_digest],
         |row| row.get(0),
     )?;
-    if valid {
-        Ok(())
-    } else {
-        Err(StoreError::Conflict("requestOwner"))
-    }
+    require(valid, "requestOwner")
 }
 
 pub(super) fn validate_payload(intent: &PermissionIntent) -> Result<(), StoreError> {
@@ -139,11 +133,4 @@ pub(super) fn validate_payload(intent: &PermissionIntent) -> Result<(), StoreErr
         return Err(StoreError::Corrupt("request payload"));
     }
     Ok(())
-}
-
-fn valid_digest(value: &str) -> bool {
-    value.len() == 64
-        && value
-            .bytes()
-            .all(|byte| byte.is_ascii_hexdigit() && !byte.is_ascii_uppercase())
 }

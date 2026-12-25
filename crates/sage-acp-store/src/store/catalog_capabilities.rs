@@ -7,7 +7,10 @@ use sage_acp_protocol::{
 };
 use sage_db::database::Database;
 
-use super::{StoreError, facts};
+use super::{
+    StoreError,
+    facts::{Owner, SessionWrite},
+};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CatalogRefresh {
@@ -68,7 +71,8 @@ pub fn refresh_catalog_capabilities(
     if json.len() > sage_core::limits::LIMITS.wire.capability_metadata_bytes as usize {
         return Err(StoreError::PayloadTooLarge);
     }
-    let projection = facts::next_projection_revision(&transaction, project, chat)?;
+    let owner = Owner::session(project, chat, session);
+    let write = SessionWrite::begin(&transaction, owner, now_millis)?;
     super::store_error::ensure_one(
         transaction.execute(
             "UPDATE agent_sessions SET capabilities_json=?2,updated_at=?3 WHERE id=?1",
@@ -77,14 +81,8 @@ pub fn refresh_catalog_capabilities(
         "session",
     )?;
     // A racing send stays current: its admission reads the session afresh.
-    facts::publish_send_neutral_projection(
-        &transaction,
-        project,
-        chat,
-        session,
-        projection,
-        now_millis,
-    )?;
+    write.publish_send_neutral()?;
+    let projection = write.projection;
     super::facts::commit(transaction)?;
     Ok(CatalogRefresh::Applied(projection))
 }

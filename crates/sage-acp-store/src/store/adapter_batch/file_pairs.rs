@@ -1,7 +1,7 @@
 use rusqlite::Transaction;
 
 use super::{AdapterInboundEvent, AdapterStoreOwner, StoreError};
-use crate::store::{EncodedItemPayload, snapshots::rows::OTHER_FILE};
+use crate::store::{EncodedItemPayload, facts::SessionWrite, snapshots::rows::OTHER_FILE};
 use sage_acp_protocol::intent::NormalizedPayload;
 
 const TURN_RETENTION_LIMITED_KIND: &str = "turnRetentionLimited";
@@ -55,7 +55,7 @@ pub(super) fn apply_events(
                 return Err(StoreError::BatchShape);
             };
             super::scope::verify_item_scope(owner, item)?;
-            super::scope::verify_file_pair_scope(owner, pair)?;
+            super::scope::verify_scope(owner, pair, pair.runtime_epoch, "adapterItemOwner")?;
             if item.external_item_id != pair.external_item_id {
                 return Err(StoreError::Conflict("filePairItem"));
             }
@@ -180,41 +180,20 @@ fn record_retention_limited(
         dropped_bytes = retention.dropped_bytes,
         "turn observation retention limit reached; degraded observation events in batch"
     );
-    let payload = serde_json::to_string(&serde_json::json!({
+    let payload = serde_json::json!({
         "kind": TURN_RETENTION_LIMITED_KIND,
         "turnId": owner.turn_id.as_str(),
         "resource": retention.resource,
         "limit": retention.limit,
         "droppedItems": retention.dropped_items,
         "droppedBytes": retention.dropped_bytes,
-    }))
-    .map_err(|_| StoreError::Corrupt("retention fact serialization"))?;
+    })
+    .to_string();
     transaction.execute_batch("SAVEPOINT retention_fact")?;
     let attempt = (|| -> Result<bool, StoreError> {
-        let projection = super::super::facts::next_projection_revision(
-            transaction,
-            owner.project_id.as_str(),
-            owner.chat_id.as_str(),
-        )?;
-        super::super::facts::append_fact_payload(
-            transaction,
-            owner.project_id.as_str(),
-            owner.chat_id.as_str(),
-            owner.session_id.as_str(),
-            Some(owner.turn_id.as_str()),
-            TURN_RETENTION_LIMITED_KIND,
-            &payload,
-            projection,
-            retention.now_millis,
-        )?;
-        super::super::facts::publish_projection(
-            transaction,
-            owner.project_id.as_str(),
-            owner.chat_id.as_str(),
-            owner.session_id.as_str(),
-            projection,
-            retention.now_millis,
-        )?;
+        let write = SessionWrite::begin(transaction, owner, retention.now_millis)?;
+        write.fact(TURN_RETENTION_LIMITED_KIND, &payload)?;
+        write.publish()?;
         Ok(true)
     })();
     match attempt {

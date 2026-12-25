@@ -82,8 +82,9 @@ pub fn recover_parked(
             return Err(StoreError::Corrupt("parked undo owner"));
         }
         intent::release_reservation(&tx, command)?;
-        let revision = next_projection_revision(&tx, &project, &chat)?;
-        intent::append_settled(&tx, &intent, "rolledBack", revision, now)?;
+        let write = SessionWrite::begin(&tx, &*command, now)?;
+        let revision = write.projection;
+        intent::append_settled(&write, intent.sequence, "rolledBack")?;
         if !terminal {
             tx.execute(
                 "DELETE FROM chat_session_heads WHERE session_id=?1",

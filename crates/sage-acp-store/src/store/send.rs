@@ -1,16 +1,14 @@
 use rusqlite::{OptionalExtension, Transaction, params};
 
-use sage_acp_protocol::lifecycle::{
-    DeliveryState, TurnState, TurnTerminalOutcome, TurnTerminalReason,
+use sage_acp_protocol::{
+    contract::RuntimeEpoch,
+    lifecycle::{DeliveryState, TurnState, TurnTerminalOutcome, TurnTerminalReason},
 };
 
 use super::{
     MutationDisposition, SendObservation, StoreError, StoredName, TurnMutation,
     TurnMutationCommand,
-    facts::{
-        append_fact, commit, entity_revision_from_i64, next_projection_revision,
-        projection_from_i64, publish_projection,
-    },
+    facts::{Owner, SessionWrite, commit, entity_revision_from_i64, session_projection},
     store_error::ensure_one,
     terminal_reason,
 };
@@ -57,7 +55,9 @@ pub(super) fn record_send_observation_in(
     observation: SendObservation,
     outcome: Option<TurnTerminalOutcome>,
 ) -> Result<TurnMutation, StoreError> {
-    let (state, delivery) = current_turn(transaction, &command)?;
+    let StoredTurn {
+        state, delivery, ..
+    } = StoredTurn::load(transaction, &command, command.runtime_epoch)?;
     let (next_state, next_delivery, fact) = match (observation, state, delivery) {
         (SendObservation::ProcessLost, TurnState::Failed, DeliveryState::NotWritten) => {
             (state, delivery, "sendFailedBeforeWrite")
@@ -167,13 +167,11 @@ pub(super) fn record_send_observation_in(
     ) && (mutation.disposition == MutationDisposition::Applied || outcome.is_some())
     {
         let outcome = outcome.unwrap_or_else(|| TurnTerminalReason::Other.into());
-        terminal_reason::record_in_with_reset(
+        terminal_reason::record_in(
             transaction,
             (&command).into(),
-            outcome.reason,
-            outcome.message.as_deref(),
-            outcome.remediation.as_deref(),
-            outcome.resets_at_ms,
+            command.runtime_epoch,
+            &outcome,
             command.now_millis,
         )?;
     }
@@ -200,41 +198,15 @@ pub(super) fn transition_turn_in(
     next_delivery: DeliveryState,
     fact_kind: &'static str,
 ) -> Result<TurnMutation, StoreError> {
-    let (state_text, delivery_text, revision): (String, String, i64) = transaction
-        .query_row(
-            "SELECT state, delivery_state, revision FROM turns
-             WHERE project_id=?1 AND chat_id=?2 AND session_id=?3 AND runtime_epoch=?4 AND id=?5",
-            params![
-                command.project_id.as_str(),
-                command.chat_id.as_str(),
-                command.session_id.as_str(),
-                command.runtime_epoch.get() as i64,
-                command.turn_id.as_str()
-            ],
-            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
-        )
-        .optional()?
-        .ok_or(StoreError::Conflict("turn"))?;
-    let current_state = TurnState::stored(&state_text)?;
-    let current_delivery = DeliveryState::stored(&delivery_text)?;
+    let stored = StoredTurn::load(transaction, &command, command.runtime_epoch)?;
+    let (current_state, current_delivery) = (stored.state, stored.delivery);
     if current_state.is_terminal() {
         if current_state == next_state && current_delivery == next_delivery {
-            let projection: i64 = transaction.query_row(
-                "SELECT projection_revision FROM agent_sessions WHERE id=?1",
-                [command.session_id.as_str()],
-                |row| row.get(0),
-            )?;
-            return Ok(TurnMutation {
-                state: current_state,
-                delivery_state: current_delivery,
-                revision: entity_revision_from_i64(revision)?,
-                projection_revision: projection_from_i64(projection)?,
-                disposition: MutationDisposition::Duplicate,
-            });
+            return stored.duplicate(transaction, command.session_id.as_str());
         }
         return Err(StoreError::TerminalConflict("turn"));
     }
-    let expected = entity_revision_from_i64(revision)?;
+    let expected = entity_revision_from_i64(stored.revision)?;
     if expected != command.expected_revision {
         return Err(StoreError::Conflict("turnRevision"));
     }
@@ -245,11 +217,7 @@ pub(super) fn transition_turn_in(
         return Err(StoreError::InvalidTransition("delivery"));
     }
     let next_revision = expected.next().map_err(|_| StoreError::CounterExhausted)?;
-    let projection = next_projection_revision(
-        transaction,
-        command.project_id.as_str(),
-        command.chat_id.as_str(),
-    )?;
+    let write = SessionWrite::begin(transaction, &command, command.now_millis)?;
     if current_delivery == DeliveryState::Writing && next_delivery == DeliveryState::Correlated {
         ensure_one(
             transaction.execute(
@@ -275,41 +243,66 @@ pub(super) fn transition_turn_in(
         )?,
         "turn",
     )?;
-    append_fact(
-        transaction,
-        &command,
-        fact_kind,
-        next_state.as_str(),
-        command.turn_id.as_str(),
-        projection,
-    )?;
-    publish_projection(
-        transaction,
-        command.project_id.as_str(),
-        command.chat_id.as_str(),
-        command.session_id.as_str(),
-        projection,
-        command.now_millis,
-    )?;
+    write.state_fact(fact_kind, command.turn_id.as_str(), next_state.as_str())?;
+    write.publish()?;
     Ok(TurnMutation {
         state: next_state,
         delivery_state: next_delivery,
         revision: next_revision,
-        projection_revision: projection,
+        projection_revision: write.projection,
         disposition: MutationDisposition::Applied,
     })
 }
 
-fn current_turn(
-    connection: &rusqlite::Connection,
-    command: &TurnMutationCommand,
-) -> Result<(TurnState, DeliveryState), StoreError> {
-    let row: (String, String) = connection.query_row(
-        "SELECT state,delivery_state FROM turns WHERE project_id=?1 AND chat_id=?2 AND session_id=?3 AND runtime_epoch=?4 AND id=?5",
-        params![command.project_id.as_str(), command.chat_id.as_str(), command.session_id.as_str(), command.runtime_epoch.get() as i64, command.turn_id.as_str()],
-        |row| Ok((row.get(0)?, row.get(1)?)),
-    ).optional()?.ok_or(StoreError::Conflict("turn"))?;
-    Ok((TurnState::stored(&row.0)?, DeliveryState::stored(&row.1)?))
+pub(super) struct StoredTurn {
+    pub(super) state: TurnState,
+    pub(super) delivery: DeliveryState,
+    pub(super) revision: i64,
+}
+
+impl StoredTurn {
+    pub(super) fn load<'a>(
+        connection: &rusqlite::Connection,
+        owner: impl Into<Owner<'a>>,
+        epoch: RuntimeEpoch,
+    ) -> Result<Self, StoreError> {
+        let owner = owner.into();
+        let (state, delivery, revision): (String, String, i64) = connection
+            .query_row(
+                "SELECT state,delivery_state,revision FROM turns
+                 WHERE project_id=?1 AND chat_id=?2 AND session_id=?3 AND id=?4
+                   AND runtime_epoch=?5",
+                params![
+                    owner.project,
+                    owner.chat,
+                    owner.session,
+                    owner.turn,
+                    epoch.get() as i64
+                ],
+                |row| row.try_into(),
+            )
+            .optional()?
+            .ok_or(StoreError::Conflict("turn"))?;
+        Ok(Self {
+            state: TurnState::stored(&state)?,
+            delivery: DeliveryState::stored(&delivery)?,
+            revision,
+        })
+    }
+
+    pub(super) fn duplicate(
+        &self,
+        connection: &rusqlite::Connection,
+        session: &str,
+    ) -> Result<TurnMutation, StoreError> {
+        Ok(TurnMutation {
+            state: self.state,
+            delivery_state: self.delivery,
+            revision: entity_revision_from_i64(self.revision)?,
+            projection_revision: session_projection(connection, session)?,
+            disposition: MutationDisposition::Duplicate,
+        })
+    }
 }
 
 fn delivery_can_transition(old: DeliveryState, new: DeliveryState) -> bool {

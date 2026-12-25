@@ -3,7 +3,11 @@ use rusqlite::{Transaction, params};
 use sage_acp_protocol::permissions::PermissionIntent;
 use sage_core::limits::LIMITS;
 
-use super::{StoreError, facts::append_fact_payload, store_error::check_add};
+use super::{
+    StoreError,
+    facts::turn_params,
+    store_error::{check_add, require},
+};
 
 pub(super) fn ensure_request_capacity(
     transaction: &Transaction<'_>,
@@ -91,11 +95,7 @@ pub(super) fn ensure_absent(
         ],
         |row| row.get(0),
     )?;
-    if count == 0 {
-        Ok(())
-    } else {
-        Err(StoreError::Conflict("permissionItemIdentity"))
-    }
+    require(count == 0, "permissionItemIdentity")
 }
 
 pub(super) fn verify_pair(
@@ -110,14 +110,7 @@ pub(super) fn verify_pair(
            AND runtime_epoch=?5 AND kind='permissionRequest' AND external_item_id=?6 LIMIT 2",
     )?;
     let rows = statement.query_map(
-        params![
-            intent.project_id.as_str(),
-            intent.chat_id.as_str(),
-            intent.session_id.as_str(),
-            intent.turn_id.as_str(),
-            intent.runtime_epoch.get() as i64,
-            intent.external_request_id.as_str()
-        ],
+        turn_params![intent, intent.external_request_id.as_str()],
         |row| {
             Ok((
                 row.get::<_, String>(0)?,
@@ -142,30 +135,4 @@ pub(super) fn verify_pair(
         return Err(StoreError::Conflict("permissionItemIdentity"));
     }
     Ok(())
-}
-
-pub(super) fn append_fact(
-    transaction: &Transaction<'_>,
-    intent: &PermissionIntent,
-    item_id: &sage_acp_protocol::contract::SageItemId,
-    projection: sage_acp_protocol::contract::ProjectionRevision,
-    now: i64,
-) -> Result<(), StoreError> {
-    let payload = serde_json::to_string(&serde_json::json!({
-        "kind": "permissionItem",
-        "entityId": item_id.as_str(),
-        "state": "waitingForApproval"
-    }))
-    .map_err(|_| StoreError::Corrupt("permission item fact"))?;
-    append_fact_payload(
-        transaction,
-        intent.project_id.as_str(),
-        intent.chat_id.as_str(),
-        intent.session_id.as_str(),
-        Some(intent.turn_id.as_str()),
-        "permissionItem",
-        &payload,
-        projection,
-        now,
-    )
 }

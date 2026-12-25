@@ -3,7 +3,7 @@ use rusqlite::{Connection, OptionalExtension, Transaction, params};
 use sage_acp_protocol::{intent::ExternalId, session_control::ConversationTarget};
 use sage_db::database::Database;
 
-use super::{AdapterStoreOwner, StoreError, facts};
+use super::{AdapterStoreOwner, StoreError, facts::SessionWrite};
 
 pub(crate) mod prompt;
 
@@ -30,20 +30,10 @@ pub fn record_native_turn(
             Err(StoreError::Corrupt("native turn target"))
         };
     }
-    let revision =
-        facts::next_projection_revision(tx, owner.project_id.as_str(), owner.chat_id.as_str())?;
-    facts::append_fact_payload(
-        tx,
-        owner.project_id.as_str(),
-        owner.chat_id.as_str(),
-        owner.session_id.as_str(),
-        Some(owner.turn_id.as_str()),
+    SessionWrite::begin(tx, owner, now)?.fact(
         "nativeTurnTarget",
         &serde_json::json!({"nativeTurnId":native}).to_string(),
-        revision,
-        now,
-    )?;
-    Ok(())
+    )
 }
 
 /// Both operations require a finished, visible prompted turn of the idle head.

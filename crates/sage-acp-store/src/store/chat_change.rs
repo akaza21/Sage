@@ -11,7 +11,7 @@ use sage_acp_protocol::{
 use super::{
     MutationDisposition, StoreError,
     facts::{
-        append_fact_payload, entity_revision_from_i64, next_projection_revision,
+        Owner, SessionWrite, entity_revision_from_i64, next_projection_revision, next_revision,
         projection_from_i64,
     },
     store_error::ensure_one,
@@ -42,6 +42,15 @@ impl<'a> ChatChange<'a> {
             projection,
             now_millis,
         })
+    }
+
+    pub(super) fn write(&self, session: &'a SageAgentSessionId) -> SessionWrite<'a> {
+        SessionWrite {
+            transaction: self.transaction,
+            owner: Owner::session(self.project.as_str(), self.chat.as_str(), session.as_str()),
+            projection: self.projection,
+            now_millis: self.now_millis,
+        }
     }
 
     /// Begins a change the user asked for on the `expected` view of the Chat.
@@ -86,9 +95,7 @@ impl<'a> ChatChange<'a> {
         state: SessionState,
         residency: Residency,
     ) -> Result<EntityRevision, StoreError> {
-        let revision = entity_revision_from_i64(stored_revision)?
-            .next()
-            .map_err(|_| StoreError::CounterExhausted)?;
+        let revision = next_revision(stored_revision)?;
         let ended = matches!(
             state,
             SessionState::Closed | SessionState::Failed | SessionState::Incompatible
@@ -153,17 +160,7 @@ impl<'a> ChatChange<'a> {
         payload["kind"] = kind.into();
         payload["entityId"] = session.as_str().into();
         payload["state"] = state.into();
-        append_fact_payload(
-            self.transaction,
-            self.project.as_str(),
-            self.chat.as_str(),
-            session.as_str(),
-            None,
-            kind,
-            &payload.to_string(),
-            self.projection,
-            self.now_millis,
-        )
+        self.write(session).fact(kind, &payload.to_string())
     }
 
     pub(super) fn record_intent(

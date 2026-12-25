@@ -94,7 +94,7 @@ pub use store::child_transcript::{
 pub use store::commands::{PrepareTurnStore, prepare_turn};
 pub use store::database_store::DatabaseAcpStore;
 pub use store::earlier_edits::{load_oldest_turn_edits, visit_edits_before};
-pub use store::facts::{append_fact_payload, hex_digest};
+pub use store::facts::hex_digest;
 pub use store::file_edits::{
     FileEdit, SavedEdit, chat_file_edits, file_edits, last_edit_of_each_file,
 };

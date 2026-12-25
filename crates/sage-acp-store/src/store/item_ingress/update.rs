@@ -1,4 +1,4 @@
-use super::*;
+use super::{super::facts::next_revision, *};
 
 pub(super) fn update_existing(
     transaction: &Transaction<'_>,
@@ -49,14 +49,8 @@ pub(super) fn update_existing(
     if delta > 0 {
         let _ = super::super::item_usage::ensure_capacity(transaction, command, 0, delta)?;
     }
-    let next = entity_revision_from_i64(existing.revision)?
-        .next()
-        .map_err(|_| StoreError::CounterExhausted)?;
-    let projection = next_projection_revision(
-        transaction,
-        command.project_id.as_str(),
-        command.chat_id.as_str(),
-    )?;
+    let next = next_revision(existing.revision)?;
+    let write = SessionWrite::begin(transaction, command, command.now_millis)?;
     let terminal = command
         .lifecycle
         .is_terminal()
@@ -90,22 +84,11 @@ pub(super) fn update_existing(
         || current != command.lifecycle
         || current_tool != command.tool_state
     {
-        super::super::item_usage::append_fact(transaction, command, &item_id, projection)?;
+        write.state_fact("itemIngress", item_id.as_str(), command.lifecycle.as_str())?;
     }
-    publish_projection(
-        transaction,
-        command.project_id.as_str(),
-        command.chat_id.as_str(),
-        command.session_id.as_str(),
-        projection,
-        command.now_millis,
-    )?;
+    write.publish()?;
     Ok(ItemIngressMutation {
         item_id,
-        entity: EntityMutation {
-            revision: next,
-            projection_revision: projection,
-            disposition: MutationDisposition::Applied,
-        },
+        entity: applied(next, write.projection),
     })
 }

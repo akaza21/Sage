@@ -3,13 +3,13 @@ use sage_db::database::Database;
 
 use sage_acp_protocol::{
     contract::{EntityRevision, SageAgentSessionId, SageChatId, SageProjectId, SageTurnId},
-    lifecycle::{DeliveryState, TurnState},
+    lifecycle::TurnState,
 };
 
 use super::{
-    BeginCancelCommand, MutationDisposition, StoreError, TurnMutation,
-    facts::{append_fact_payload, commit, entity_revision_from_i64, projection_from_i64},
-    send::transition_turn_in,
+    BeginCancelCommand, StoreError, TurnMutation,
+    facts::{SessionWrite, commit, entity_revision_from_i64},
+    send::{StoredTurn, transition_turn_in},
     state::StoredName,
 };
 
@@ -57,24 +57,9 @@ pub(super) fn begin_cancel_in(
     command: BeginCancelCommand,
 ) -> Result<TurnMutation, StoreError> {
     let turn = &command.turn;
-    let (state_text, delivery_text, revision): (String, String, i64) = transaction
-        .query_row(
-            "SELECT state,delivery_state,revision FROM turns
-             WHERE project_id=?1 AND chat_id=?2 AND session_id=?3 AND runtime_epoch=?4 AND id=?5",
-            params![
-                turn.project_id.as_str(),
-                turn.chat_id.as_str(),
-                turn.session_id.as_str(),
-                turn.runtime_epoch.get() as i64,
-                turn.turn_id.as_str()
-            ],
-            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
-        )
-        .optional()?
-        .ok_or(StoreError::Conflict("turn"))?;
-    let state = TurnState::stored(&state_text)?;
-    let delivery = DeliveryState::stored(&delivery_text)?;
-    let revision = entity_revision_from_i64(revision)?;
+    let stored = StoredTurn::load(transaction, turn, turn.runtime_epoch)?;
+    let (state, delivery) = (stored.state, stored.delivery);
+    let revision = entity_revision_from_i64(stored.revision)?;
     if state == TurnState::Cancelling {
         let (original_revision, resulting_revision) =
             cancel_intent_revisions(transaction, &command)?;
@@ -84,18 +69,7 @@ pub(super) fn begin_cancel_in(
         if turn.expected_revision != revision && turn.expected_revision != original_revision {
             return Err(StoreError::Conflict("turnRevision"));
         }
-        let projection: i64 = transaction.query_row(
-            "SELECT projection_revision FROM agent_sessions WHERE id=?1",
-            [turn.session_id.as_str()],
-            |row| row.get(0),
-        )?;
-        return Ok(TurnMutation {
-            state,
-            delivery_state: delivery,
-            revision,
-            projection_revision: projection_from_i64(projection)?,
-            disposition: MutationDisposition::Duplicate,
-        });
+        return stored.duplicate(transaction, turn.session_id.as_str());
     }
     if state.is_terminal() {
         return Err(StoreError::TerminalConflict("turn"));
@@ -122,26 +96,21 @@ fn append_cancel_intent(
     command: &BeginCancelCommand,
     mutation: &TurnMutation,
 ) -> Result<(), StoreError> {
-    let payload = serde_json::to_string(&serde_json::json!({
+    let payload = serde_json::json!({
         "kind": "turnCancelIntent",
         "entityId": command.turn.turn_id.as_str(),
         "state": "cancelling",
         "clientIntentId": command.client_intent_id.as_str(),
         "expectedRevision": command.turn.expected_revision.get().to_string(),
         "resultingRevision": mutation.revision.get().to_string(),
-    }))
-    .map_err(|_| StoreError::Corrupt("turn cancel intent serialization"))?;
-    append_fact_payload(
+    });
+    SessionWrite {
         transaction,
-        command.turn.project_id.as_str(),
-        command.turn.chat_id.as_str(),
-        command.turn.session_id.as_str(),
-        Some(command.turn.turn_id.as_str()),
-        "turnCancelIntent",
-        &payload,
-        mutation.projection_revision,
-        command.turn.now_millis,
-    )
+        owner: (&command.turn).into(),
+        projection: mutation.projection_revision,
+        now_millis: command.turn.now_millis,
+    }
+    .fact("turnCancelIntent", &payload.to_string())
 }
 
 fn cancel_intent_revisions(

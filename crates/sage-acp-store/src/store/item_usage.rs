@@ -1,12 +1,10 @@
-use rusqlite::{Transaction, params};
+use rusqlite::Transaction;
 
 use sage_core::limits::LIMITS;
 
-use sage_acp_protocol::contract::{ProjectionRevision, SageItemId};
-
 use super::{
     ItemIngressCommand, StoreError,
-    facts::append_fact_payload,
+    facts::turn_params,
     store_error::check_add,
     usage::{self, Growth},
 };
@@ -24,13 +22,7 @@ pub(super) fn ensure_capacity(
               AND runtime_epoch=?5),0),COALESCE(MAX(ordinal),-1)+1
          FROM items WHERE project_id=?1 AND chat_id=?2 AND session_id=?3 AND turn_id=?4
            AND runtime_epoch=?5",
-        params![
-            command.project_id.as_str(),
-            command.chat_id.as_str(),
-            command.session_id.as_str(),
-            command.turn_id.as_str(),
-            command.runtime_epoch.get() as i64
-        ],
+        turn_params![command],
         |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
     )?;
     check_add(turn.0, count, LIMITS.wire.items_per_turn, "turnItems")?;
@@ -49,29 +41,4 @@ pub(super) fn ensure_capacity(
         return Err(StoreError::CounterExhausted);
     }
     Ok(turn.2)
-}
-
-pub(super) fn append_fact(
-    transaction: &Transaction<'_>,
-    command: &ItemIngressCommand,
-    item: &SageItemId,
-    projection: ProjectionRevision,
-) -> Result<(), StoreError> {
-    let payload = serde_json::to_string(&serde_json::json!({
-        "kind": "itemIngress",
-        "entityId": item.as_str(),
-        "state": command.lifecycle.as_str()
-    }))
-    .map_err(|_| StoreError::Corrupt("item fact"))?;
-    append_fact_payload(
-        transaction,
-        command.project_id.as_str(),
-        command.chat_id.as_str(),
-        command.session_id.as_str(),
-        Some(command.turn_id.as_str()),
-        "itemIngress",
-        &payload,
-        projection,
-        command.now_millis,
-    )
 }

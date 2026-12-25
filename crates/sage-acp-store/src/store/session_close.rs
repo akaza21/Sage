@@ -136,15 +136,10 @@ pub fn finalize_close_after_zero_process(
     let session = &command.session_id;
     let epoch = command.runtime_epoch;
     terminalize_epoch(
-        &transaction,
-        &command.project_id,
-        &command.chat_id,
-        session,
+        &change.write(session),
         epoch,
         TurnState::Cancelled,
         "closeFinalized",
-        change.projection,
-        command.now_millis,
     )?;
     change.end_epoch(session, epoch, "exited", "userClose")?;
     change.remove_head(session)?;

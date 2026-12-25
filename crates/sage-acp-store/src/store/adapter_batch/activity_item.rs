@@ -1,10 +1,11 @@
-use rusqlite::{Transaction, params};
+use rusqlite::Transaction;
 
 use sage_acp_protocol::{
     contract::{SageActivityId, SageItemId},
     intent::ExternalId,
 };
 
+use super::super::facts::turn_params;
 use super::{AdapterInboundEvent, AdapterStoreOwner, MutationDisposition, StoreError};
 
 pub(super) fn apply(
@@ -106,17 +107,7 @@ fn only_row(
         "SELECT id FROM {table} WHERE project_id=?1 AND chat_id=?2 AND session_id=?3
          AND turn_id=?4 AND runtime_epoch=?5 AND {external_column}=?6 LIMIT 2"
     ))?;
-    let rows = statement.query_map(
-        params![
-            owner.project_id.as_str(),
-            owner.chat_id.as_str(),
-            owner.session_id.as_str(),
-            owner.turn_id.as_str(),
-            owner.runtime_epoch.get() as i64,
-            external.as_str()
-        ],
-        |row| row.get(0),
-    )?;
+    let rows = statement.query_map(turn_params![owner, external.as_str()], |row| row.get(0))?;
     let [id] = <[String; 1]>::try_from(rows.collect::<Result<Vec<_>, _>>()?)
         .map_err(|_| StoreError::Conflict(resource))?;
     Ok(id)
