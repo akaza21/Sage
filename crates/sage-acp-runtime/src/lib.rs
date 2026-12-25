@@ -58,12 +58,11 @@ pub use process_driver::{
     ClosingProcessWrite, CompletedActivationDriverParts, CoordinatorZeroToken, DriverClock,
     DriverError, DriverMailbox, DriverProgress, FirstTurnBindError, FirstTurnBindFailure,
     FirstTurnWorkerContext, HarnessProcess, LiveRunnerExit, LiveRunnerHandle,
-    MailboxError as DriverMailboxError, PrepareActivationTurnError, PrepareActivationTurnFailure,
+    MailboxError as DriverMailboxError, PrepareTurnError, PrepareTurnFailure,
     PreparedActivationTurn, PreparedDriverTurn, PreparedProcessWrite, PreparedWriteError,
-    PreparedWriteFailure, ProcessAdapterDriver, ProcessLivePort, ProcessOf, ProcessTreeControl,
-    RunnerControl, RunnerProcessControl, RunnerStartSubstep, StdinTransport, SystemDriverClock,
-    TeardownCause, TreeLeaseOwner, WorkerZeroProof, WriteFenceError, ZeroCloseState,
-    ZeroProcessHandoff,
+    ProcessAdapterDriver, ProcessLivePort, ProcessOf, ProcessTreeControl, RunnerControl,
+    RunnerProcessControl, RunnerStartSubstep, StdinTransport, SystemDriverClock, TeardownCause,
+    TreeLeaseOwner, WorkerZeroProof, WriteFenceError, ZeroCloseState, ZeroProcessHandoff,
 };
 pub use projection_publisher::{
     ProjectionPublishError, ProjectionPublishStatus, ProjectionPublisher, TurnNotice,

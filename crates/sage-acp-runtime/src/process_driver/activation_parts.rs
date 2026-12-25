@@ -4,14 +4,13 @@ use std::sync::Arc;
 
 use crate::{
     ActiveDispatch, AdapterPump, AdapterPumpError, CoordinatorActivationHandoff,
-    IdleActivationParts, JournalHandle, PrepareDispatch, PrepareRecovery, ProjectIntentAuthority,
+    IdleActivationParts, JournalHandle, PrepareRecovery, ProjectIntentAuthority,
     ProjectionPublisher, RecoveryActivationParts, SendCoordinator, SessionPumpIntent,
-    SessionTreeLease, SqliteAdapterBatchJournal, TeardownActivationParts,
+    SqliteAdapterBatchJournal, TeardownActivationParts,
 };
 use sage_acp_core::IncrementalFrameDecoder;
 use sage_acp_core::{ActiveTurnIntent, HarnessAdapter};
 use sage_acp_protocol::scheduler::RuntimeOwner;
-use sage_acp_store::PrepareTurnCommand;
 
 use super::{
     ActivationDriverError, DriverClock, DriverError, HarnessProcess, PreparedDriverTurn,
@@ -35,26 +34,9 @@ pub struct CompletedActivationDriverParts<H: HarnessProcess, J = CoordinatorActi
     pub clock: Arc<dyn DriverClock>,
 }
 
-mod harness_turn;
 mod idle_diagnostic;
 mod idle_stdout;
 mod prepare;
-
-#[derive(Debug, thiserror::Error)]
-pub enum PrepareActivationTurnError {
-    #[error("durable first-Turn preparation failed")]
-    Prepare(crate::CoordinatorError),
-    #[error("a duplicate first-Turn intent requires authoritative recovery")]
-    Duplicate,
-    #[error("the store-minted first-Turn identity is invalid")]
-    Identity,
-}
-
-pub struct PrepareActivationTurnFailure<D> {
-    pub parts: D,
-    pub recovery: Option<PrepareRecovery>,
-    pub error: PrepareActivationTurnError,
-}
 
 pub struct PreparedActivationTurn<H: HarnessProcess> {
     pub parts: CompletedActivationDriverParts<H>,
@@ -87,28 +69,10 @@ impl<H: HarnessProcess> FirstTurnBindFailure<H> {
     ) -> Box<Self> {
         Box::new(Self {
             error,
-            retained: RetainedRecoveryGuard::from_prepared_turn(phase, prepared),
-        })
-    }
-
-    #[expect(
-        clippy::too_many_arguments,
-        reason = "distinct required inputs; a parameter struct would only rename them"
-    )]
-    fn recovery(
-        phase: &'static str,
-        adapter: H::Adapter,
-        resources: H::Resources,
-        lease: SessionTreeLease,
-        transport: H::Input,
-        control: H::Tree,
-        dispatch: ActiveDispatch,
-        error: FirstTurnBindError,
-    ) -> Box<Self> {
-        Box::new(Self {
-            error,
-            retained: RetainedRecoveryGuard::from_bind_recovery(
-                phase, adapter, resources, lease, transport, control, dispatch,
+            retained: RetainedRecoveryGuard::from_activation(
+                phase,
+                prepared.parts,
+                Some(PrepareRecovery::Committed(Box::new(prepared.dispatch))),
             ),
         })
     }
@@ -150,85 +114,59 @@ impl<H: HarnessProcess> PreparedActivationTurn<H> {
             ) {
                 Ok(admission) => admission,
                 Err(error) => {
+                    let error = FirstTurnBindError::Pump(error);
                     return Err(FirstTurnBindFailure::retained(
                         "bind-pump-admit",
                         self,
-                        FirstTurnBindError::Pump(error),
+                        error,
                     ));
                 }
             };
-
+        let activation_journal = self.parts.parts.journal();
+        match activation_journal.handoff() {
+            Some(CoordinatorActivationHandoff::Ready) => {}
+            Some(handoff) => {
+                let error = FirstTurnBindError::ActivationState(handoff);
+                return Err(FirstTurnBindFailure::retained(
+                    "bind-activation-state",
+                    self,
+                    error,
+                ));
+            }
+            None => {
+                return Err(FirstTurnBindFailure::retained(
+                    "bind-activation-journal",
+                    self,
+                    FirstTurnBindError::ActivationJournal,
+                ));
+            }
+        }
+        let lease = activation_journal.lease();
+        let driver_admission = match ProcessAdapterDriver::<H>::admit(lease, &self.parts.owner) {
+            Ok(admission) => admission,
+            Err(error) => {
+                let error = FirstTurnBindError::Driver(error);
+                return Err(FirstTurnBindFailure::retained(
+                    "bind-driver-admit",
+                    self,
+                    error,
+                ));
+            }
+        };
         let PreparedActivationTurn {
-            parts,
-            dispatch,
-            active_turn,
+            parts, dispatch, ..
         } = self;
         let CompletedActivationDriverParts {
-            parts,
+            mut parts,
             idle_decoder,
             transport,
             control,
             owner,
             clock,
         } = parts;
-        let mut parts = parts;
         let pending_session_events = parts.take_pending_session_events();
-        let (adapter, activation_journal, resources, session) = parts.into_parts();
-        let (lease, handoff) = match activation_journal.into_handoff() {
-            Ok(value) => value,
-            Err(activation_journal) => {
-                let prepared = PreparedActivationTurn {
-                    parts: CompletedActivationDriverParts {
-                        parts: IdleActivationParts::new(
-                            adapter,
-                            *activation_journal,
-                            resources,
-                            session,
-                        )
-                        .with_pending_session_events(pending_session_events),
-                        idle_decoder,
-                        transport,
-                        control,
-                        owner,
-                        clock,
-                    },
-                    dispatch,
-                    active_turn,
-                };
-                return Err(FirstTurnBindFailure::retained(
-                    "bind-activation-journal",
-                    prepared,
-                    FirstTurnBindError::ActivationJournal,
-                ));
-            }
-        };
-        if handoff != CoordinatorActivationHandoff::Ready {
-            return Err(FirstTurnBindFailure::recovery(
-                "bind-activation-state",
-                adapter,
-                resources,
-                lease,
-                transport,
-                control,
-                dispatch,
-                FirstTurnBindError::ActivationState(handoff),
-            ));
-        }
-        let driver_admission = match ProcessAdapterDriver::<H>::admit(&lease, &owner) {
-            Ok(admission) => admission,
-            Err(error) => {
-                return Err(FirstTurnBindFailure::recovery(
-                    "bind-driver-admit",
-                    adapter,
-                    resources,
-                    lease,
-                    transport,
-                    control,
-                    dispatch,
-                    FirstTurnBindError::Driver(error),
-                ));
-            }
-        };
+        let (adapter, activation_journal, resources, _) = parts.into_parts();
+        let lease = activation_journal.into_lease();
         let adapter_journal = SqliteAdapterBatchJournal::new(journal, pump_intent.clone());
         let mut pump = AdapterPump::from_admission(
             adapter,

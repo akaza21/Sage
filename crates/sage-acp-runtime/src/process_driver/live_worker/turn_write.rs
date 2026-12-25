@@ -1,10 +1,12 @@
 use sage_acp_protocol::{contract::SageTurnId, scheduler::RuntimeOwner};
-use sage_acp_store::{AdapterTurnCursor, SendObservation, StoreError};
+use sage_acp_store::{AdapterTurnCursor, SendObservation};
 
+use super::super::live_runner::commit_unknown;
 use super::super::{
-    DriverError, HarnessProcess, PreparedProcessWrite, PreparedWriteError, PreparedWriteFailure,
-    WorkerCommand, WorkerEnvelope, WorkerReply,
+    DriverError, HarnessProcess, PreparedProcessWrite, PreparedWriteError, WorkerCommand,
+    WorkerEnvelope, WorkerReply,
 };
+use super::turn_handoff::accept_terminal_once;
 use super::{FirstTurnWorkerContext, FirstTurnWorkerRecovery, FirstTurnWorkerState};
 use crate::{CoordinatorError, HostCancelIntent, HostError, JournalError};
 
@@ -72,40 +74,56 @@ impl<H: HarnessProcess> TurnAttempt<H> {
         envelope: WorkerEnvelope,
     ) -> FirstTurnWorkerState<H> {
         let Self {
-            active,
+            mut active,
             step,
             committed,
         } = self;
         let now_millis = context.clock.now_millis();
-        let sent = |(active, write)| (active, WorkerReply::Write(write));
-        let done = |active| (active, WorkerReply::Unit);
+        let unit = |()| WorkerReply::Unit;
         let result = match &step {
-            TurnStep::Send if committed => active.retry_send_projection(now_millis).await.map(sent),
-            TurnStep::Send => active.dispatch_once(now_millis).await.map(sent),
+            TurnStep::Send if committed => active
+                .retry_send_projection(now_millis)
+                .await
+                .map(WorkerReply::Write),
+            TurnStep::Send => active
+                .dispatch_once(now_millis)
+                .await
+                .map(WorkerReply::Write),
             TurnStep::Observe(observation) if committed => {
-                active.retry_observation_projection(*observation).map(done)
+                active.retry_observation_projection(*observation).map(unit)
             }
             TurnStep::Observe(observation) => {
-                active.observe(*observation, now_millis).await.map(done)
+                active.observe(*observation, now_millis).await.map(unit)
             }
-            TurnStep::Cancel(intent) => active.begin_cancel(intent).await.map(done),
+            TurnStep::Cancel(intent) => active.begin_cancel(intent).await.map(unit),
             TurnStep::Terminal(cursor) => {
-                return super::turn_handoff::accept_terminal_once(
-                    active,
-                    cursor.clone(),
-                    context,
-                    envelope,
-                )
-                .await;
+                let cursor = cursor.clone();
+                return accept_terminal_once(active, cursor, context, envelope).await;
             }
         };
-        match result {
-            Ok((active, reply)) => {
+        let error = match result {
+            Ok(reply) => {
                 envelope.respond(Ok(reply));
-                FirstTurnWorkerState::Active(Box::new(active))
+                return FirstTurnWorkerState::Active(Box::new(active));
             }
-            Err(failure) => settle_failure(*failure, step, committed, envelope),
+            Err(error) => error,
+        };
+        let committed = committed || active.projection_retry_pending();
+        let repeatable = match step {
+            TurnStep::Send | TurnStep::Observe(_) => committed || definitely_uncommitted(&error),
+            TurnStep::Cancel(_) | TurnStep::Terminal(_) => !commit_unknown(&error),
+        };
+        if !repeatable {
+            keep_active(&mut active, &error, envelope);
+            return FirstTurnWorkerState::Active(Box::new(active));
         }
+        envelope.respond(Err(map_write(&error)));
+        Self {
+            active,
+            step,
+            committed,
+        }
+        .into_state()
     }
 
     pub(super) fn into_state(self) -> FirstTurnWorkerState<H> {
@@ -113,42 +131,15 @@ impl<H: HarnessProcess> TurnAttempt<H> {
     }
 }
 
-fn settle_failure<H: HarnessProcess>(
-    failure: PreparedWriteFailure<PreparedProcessWrite<H>>,
-    step: TurnStep,
-    committed: bool,
-    envelope: WorkerEnvelope,
-) -> FirstTurnWorkerState<H> {
-    let committed = committed || failure.state.projection_retry_pending();
-    let repeatable = match step {
-        TurnStep::Send | TurnStep::Observe(_) => {
-            committed || definitely_uncommitted(&failure.error)
-        }
-        TurnStep::Cancel(_) | TurnStep::Terminal(_) => !durable_commit_unknown(&failure.error),
-    };
-    if !repeatable {
-        return keep_active(failure, envelope);
-    }
-    envelope.respond(Err(map_write(&failure.error)));
-    TurnAttempt {
-        active: failure.state,
-        step,
-        committed,
-    }
-    .into_state()
-}
-
 pub(super) fn keep_active<H: HarnessProcess>(
-    failure: PreparedWriteFailure<PreparedProcessWrite<H>>,
+    active: &mut PreparedProcessWrite<H>,
+    error: &PreparedWriteError,
     envelope: WorkerEnvelope,
-) -> FirstTurnWorkerState<H> {
-    envelope.respond(Err(map_write(&failure.error)));
-    let active = if durable_commit_unknown(&failure.error) {
-        failure.state.mark_durable_mutation_unknown()
-    } else {
-        failure.state
-    };
-    FirstTurnWorkerState::Active(Box::new(active))
+) {
+    envelope.respond(Err(map_write(error)));
+    if commit_unknown(error) {
+        active.mark_durable_mutation_unknown();
+    }
 }
 
 pub(super) fn map_write(error: &PreparedWriteError) -> HostError {
@@ -169,14 +160,5 @@ fn definitely_uncommitted(error: &PreparedWriteError) -> bool {
         PreparedWriteError::Coordinator(CoordinatorError::Journal(
             JournalError::Capacity { .. } | JournalError::Deadline
         ))
-    )
-}
-
-fn durable_commit_unknown(error: &PreparedWriteError) -> bool {
-    matches!(
-        error,
-        PreparedWriteError::Coordinator(CoordinatorError::Journal(JournalError::Store(
-            StoreError::CommitUnknown
-        )))
     )
 }

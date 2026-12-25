@@ -30,7 +30,7 @@ impl<A: HarnessAdapter, J: AdapterBatchJournal, R: ResourceMapper> CompletedPump
     }
 
     pub(super) fn rebind(
-        self,
+        mut self,
         active_turn: ActiveTurnIntent,
     ) -> PumpHandoff<AdapterPump<A, J, R>, Self> {
         let intent = self.session_intent.clone().bind_turn(active_turn);
@@ -41,21 +41,8 @@ impl<A: HarnessAdapter, J: AdapterBatchJournal, R: ResourceMapper> CompletedPump
         let journal = match self.journal.try_rebind(intent.clone()) {
             Ok(journal) => journal,
             Err((journal, error)) => {
-                return Err(Box::new((
-                    Self {
-                        journal,
-                        adapter: self.adapter,
-                        resources: self.resources,
-                        publisher: self.publisher,
-                        session_intent: self.session_intent,
-                        terminal_cursor: self.terminal_cursor,
-                        next_synthetic_item: self.next_synthetic_item,
-                        idle_decoder: self.idle_decoder,
-                        turn_started: self.turn_started,
-                        started_child_turns: self.started_child_turns,
-                    },
-                    AdapterPumpError::Journal(error),
-                )));
+                self.journal = journal;
+                return Err(Box::new((self, AdapterPumpError::Journal(error))));
             }
         };
         let next_synthetic_item = self.next_synthetic_item;

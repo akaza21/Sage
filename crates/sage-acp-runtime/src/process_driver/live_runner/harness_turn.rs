@@ -16,7 +16,7 @@ use super::{
 use crate::{
     PrepareRecovery,
     process_driver::{
-        CompletedDriverParts, PrepareDriverTurnError, PrepareDriverTurnFailure,
+        CompletedDriverParts, PrepareTurnError, PrepareTurnFailure, TurnStart,
         live_worker::{RetainedRecoveryGuard, boxed},
     },
 };
@@ -56,7 +56,11 @@ async fn open<H: HarnessProcess, Auth: ProjectIntentAuthority>(
     pending_config: &mut Option<PendingConfig>,
 ) -> Result<(FirstTurnWorkerState<H>, Option<StartNotification>), RunnerExit<H>> {
     let now_millis = context.clock.now_millis();
-    let turn = match boxed(|| parts.open_harness_turn(&context.coordinator, now_millis)).await {
+    let turn = match boxed(|| {
+        parts.prepare_and_bind(&context.coordinator, TurnStart::Harness { now_millis })
+    })
+    .await
+    {
         Ok(turn) => turn,
         Err(failure) if refused(&failure) => {
             tracing::info!(
@@ -93,9 +97,11 @@ async fn open<H: HarnessProcess, Auth: ProjectIntentAuthority>(
                 "ACP live runner could not open a harness-started Turn"
             );
             return Err(failed(FirstTurnWorkerState::Recovery(
-                FirstTurnWorkerRecovery::Halted(Box::new(
-                    RetainedRecoveryGuard::from_driver_prepare("harness-turn-next", *failure),
-                )),
+                FirstTurnWorkerRecovery::Halted(Box::new(RetainedRecoveryGuard::from_driver(
+                    "harness-turn-next",
+                    failure.parts,
+                    failure.recovery,
+                ))),
             )));
         }
     };
@@ -107,10 +113,10 @@ async fn open_first<H: HarnessProcess, Auth: ProjectIntentAuthority>(
     context: &FirstTurnWorkerContext<Auth>,
     host: &Weak<RuntimeHost>,
 ) -> Result<(FirstTurnWorkerState<H>, Option<StartNotification>), RunnerExit<H>> {
-    let prepared = match parts
-        .prepare_first_harness_turn(&context.coordinator, context.clock.now_millis())
-        .await
-    {
+    let start = TurnStart::Harness {
+        now_millis: context.clock.now_millis(),
+    };
+    let prepared = match parts.prepare_first_turn(&context.coordinator, start).await {
         Ok(turn) => turn,
         Err(failure) => {
             if failure.recovery.is_none() {
@@ -142,9 +148,11 @@ async fn open_first<H: HarnessProcess, Auth: ProjectIntentAuthority>(
                 "ACP live runner could not open initial harness-started Turn"
             );
             return Err(failed(FirstTurnWorkerState::Recovery(
-                FirstTurnWorkerRecovery::Halted(Box::new(
-                    RetainedRecoveryGuard::from_activation_prepare("harness-turn-first", *failure),
-                )),
+                FirstTurnWorkerRecovery::Halted(Box::new(RetainedRecoveryGuard::from_activation(
+                    "harness-turn-first",
+                    failure.parts,
+                    failure.recovery,
+                ))),
             )));
         }
     };
@@ -205,11 +213,11 @@ async fn activate<H: HarnessProcess, Auth: ProjectIntentAuthority>(
     Ok((FirstTurnWorkerState::Active(active), Some(notification)))
 }
 
-fn refused<P>(failure: &PrepareDriverTurnFailure<P>) -> bool {
+fn refused<P>(failure: &PrepareTurnFailure<P>) -> bool {
     failure.recovery.is_none()
         && matches!(
             &failure.error,
-            PrepareDriverTurnError::Prepare(
+            PrepareTurnError::Prepare(
                 CoordinatorError::Intent
                     | CoordinatorError::Scheduler(SchedulerError::TurnCapacity)
                     | CoordinatorError::Journal(JournalError::Store(

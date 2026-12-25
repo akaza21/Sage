@@ -23,6 +23,7 @@ mod handle;
 mod harness_turn;
 mod observability;
 mod process_exit;
+pub(super) use process_exit::commit_unknown;
 mod shutdown;
 mod terminal;
 

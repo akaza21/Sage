@@ -4,71 +4,56 @@ use sage_acp_protocol::contract::RequiredText;
 use super::super::TeardownCause;
 use super::{
     CancelIntent, CancelWireState, DriverError, HarnessProcess, PreparedProcessWrite,
-    PreparedWriteError, PreparedWriteFailure,
+    PreparedWriteError,
 };
 
 impl<H: HarnessProcess, J: AdapterBatchJournal> PreparedProcessWrite<H, J> {
+    fn owns_cancel(&self, intent: &HostCancelIntent) -> bool {
+        intent.owner == *self.turn.driver.runtime_owner()
+            && intent.turn_id == *self.turn.dispatch.turn_id()
+    }
+
     pub(crate) async fn begin_cancel(
-        mut self,
+        &mut self,
         intent: &HostCancelIntent,
-    ) -> Result<Self, Box<PreparedWriteFailure<Self>>> {
-        if intent.owner != *self.turn.driver.runtime_owner()
-            || intent.turn_id != *self.turn.dispatch.turn_id()
-        {
-            return Err(self.fail(PreparedWriteError::Intent));
+    ) -> Result<(), PreparedWriteError> {
+        if !self.owns_cancel(intent) {
+            return Err(PreparedWriteError::Intent);
         }
         if let Some(committed) = &self.cancel_intent {
-            if committed == intent {
-                return Ok(self);
-            }
-            return Err(self.fail(PreparedWriteError::Intent));
+            return if committed == intent {
+                Ok(())
+            } else {
+                Err(PreparedWriteError::Intent)
+            };
         }
-        if let Some(cursor) = self.turn.driver.latest_durable_turn_cursor().cloned()
-            && let Err(error) = self.turn.dispatch.accept_adapter_commit(&cursor)
-        {
-            return Err(self.fail(error));
+        if let Some(cursor) = self.turn.driver.latest_durable_turn_cursor() {
+            self.turn.dispatch.accept_adapter_commit(cursor)?;
         }
-        if self.terminal_is_durable() {
-            self.cancel_intent = Some(intent.clone());
-            return Ok(self);
-        }
-        if let Err(error) = self
-            .turn
-            .dispatch
-            .begin_cancel(intent.client_intent_id.clone(), intent.now_millis)
-            .await
-        {
-            return Err(self.fail(error));
+        if !self.terminal_is_durable() {
+            self.turn
+                .dispatch
+                .begin_cancel(intent.client_intent_id.clone(), intent.now_millis)
+                .await?;
         }
         self.cancel_intent = Some(intent.clone());
-        Ok(self)
+        Ok(())
     }
 
     pub(crate) async fn dispatch_cancel(
-        mut self,
+        &mut self,
         intent: &HostCancelIntent,
-    ) -> Result<Self, Box<PreparedWriteFailure<Self>>> {
-        if intent.owner != *self.turn.driver.runtime_owner()
-            || intent.turn_id != *self.turn.dispatch.turn_id()
-        {
-            return Err(self.fail(PreparedWriteError::Intent));
+    ) -> Result<(), PreparedWriteError> {
+        if !self.owns_cancel(intent) || self.cancel_intent.as_ref() != Some(intent) {
+            return Err(PreparedWriteError::Intent);
         }
-        if self.cancel_intent.as_ref() != Some(intent) {
-            return Err(self.fail(PreparedWriteError::Intent));
+        if self.terminal_is_durable() || self.cancel_wire != CancelWireState::NotAttempted {
+            return Ok(());
         }
-        if self.terminal_is_durable() {
-            return Ok(self);
-        }
-        if self.cancel_wire != CancelWireState::NotAttempted {
-            return Ok(self);
-        }
-        let Some(cancel) = self.wire_cancel() else {
-            return Err(self.fail(PreparedWriteError::Intent));
-        };
+        let cancel = self.wire_cancel().ok_or(PreparedWriteError::Intent)?;
         loop {
             self.cancel_attempts = self.cancel_attempts.saturating_add(1);
-            let progress = self.turn.driver.dispatch_cancel(cancel.clone()).await;
-            match progress {
+            match self.turn.driver.dispatch_cancel(cancel.clone()).await {
                 Ok(progress)
                     if progress.written_frames
                         == progress.cancelled_permission_frames
@@ -76,35 +61,26 @@ impl<H: HarnessProcess, J: AdapterBatchJournal> PreparedProcessWrite<H, J> {
                         && progress.zero_byte_failures == 0 =>
                 {
                     self.cancel_wire = CancelWireState::Complete;
-                    return Ok(self);
-                }
-                Ok(progress)
-                    if progress.written_frames == progress.cancelled_permission_frames
-                        && progress.zero_byte_failures == 1
-                        && self.cancel_attempts < 2 =>
-                {
-                    continue;
+                    return Ok(());
                 }
                 Ok(progress)
                     if progress.written_frames == progress.cancelled_permission_frames
                         && progress.zero_byte_failures == 1 =>
                 {
+                    if self.cancel_attempts < 2 {
+                        continue;
+                    }
                     let _ = self.turn.driver.request_host_termination();
-                    return Err(self.fail(PreparedWriteError::Driver(
-                        DriverError::TeardownRequired(TeardownCause::HostTermination),
+                    return Err(PreparedWriteError::Driver(DriverError::TeardownRequired(
+                        TeardownCause::HostTermination,
                     )));
                 }
-                Err(DriverError::TeardownRequired(cause)) => {
-                    self.cancel_wire = CancelWireState::Teardown;
-                    return Err(self.fail(PreparedWriteError::Driver(
-                        DriverError::TeardownRequired(cause),
-                    )));
-                }
-                Ok(_) => {
-                    return Err(self.fail(PreparedWriteError::Intent));
-                }
+                Ok(_) => return Err(PreparedWriteError::Intent),
                 Err(error) => {
-                    return Err(self.fail(PreparedWriteError::Driver(error)));
+                    if matches!(error, DriverError::TeardownRequired(_)) {
+                        self.cancel_wire = CancelWireState::Teardown;
+                    }
+                    return Err(PreparedWriteError::Driver(error));
                 }
             }
         }

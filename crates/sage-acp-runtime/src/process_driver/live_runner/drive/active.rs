@@ -28,12 +28,10 @@ pub(super) async fn step<H: HarnessProcess, Auth: ProjectIntentAuthority>(
     eof_deadline_millis: &mut Option<i64>,
 ) -> RunnerStep<H> {
     let next = next_step(&mut active, context, pending_config, eof_deadline_millis).await;
-    let state = match next {
-        Next::Reconcile => {
-            return Err(boxed(|| process_exit::reconcile(*active, context)).await);
-        }
-        _ => FirstTurnWorkerState::Active(active),
-    };
+    if matches!(next, Next::Reconcile) {
+        boxed(|| process_exit::reconcile(&mut active, context)).await;
+    }
+    let state = FirstTurnWorkerState::Active(active);
     match next {
         Next::Worker(envelope) => handle_worker(state, context, envelope, pending_config).await,
         Next::Lost => {

@@ -1,12 +1,7 @@
 use crate::process_driver::reuse::CompletedPump;
-use crate::{
-    ActiveDispatch, CoordinatorShutdownHandoff, PrepareRecovery, SessionTreeLease, StdinTransport,
-};
+use crate::{PrepareRecovery, SessionTreeLease, StdinTransport};
 
-use super::super::{
-    CompletedActivationDriverParts, CompletedDriverParts, HarnessProcess,
-    PrepareActivationTurnFailure, PrepareDriverTurnFailure, PreparedActivationTurn,
-};
+use super::super::{CompletedActivationDriverParts, CompletedDriverParts, HarnessProcess};
 
 struct RetainedParts<H: HarnessProcess> {
     transport: H::Input,
@@ -27,86 +22,39 @@ impl<H: HarnessProcess> RetainedRecoveryGuard<H> {
         self.phase
     }
 
-    pub(crate) fn from_activation_prepare(
+    pub(crate) fn from_activation(
         phase: &'static str,
-        failure: PrepareActivationTurnFailure<CompletedActivationDriverParts<H>>,
+        parts: CompletedActivationDriverParts<H>,
+        turn: Option<PrepareRecovery>,
     ) -> Self {
-        let (adapter, resources, lease, transport, control) =
-            unpack_activation_parts(failure.parts);
+        let (adapter, journal, resources, _) = parts.parts.into_parts();
         Self {
             phase,
             inner: Some(RetainedParts {
-                transport,
-                control,
-                lease: Some(lease),
-                turn: failure.recovery,
+                transport: parts.transport,
+                control: parts.control,
+                lease: Some(journal.into_lease()),
+                turn,
                 adapter: Some((adapter, resources)),
                 completed: None,
             }),
         }
     }
 
-    pub(crate) fn from_driver_prepare(
+    pub(crate) fn from_driver(
         phase: &'static str,
-        failure: PrepareDriverTurnFailure<CompletedDriverParts<H>>,
+        parts: CompletedDriverParts<H>,
+        turn: Option<PrepareRecovery>,
     ) -> Self {
-        let CompletedDriverParts {
-            completed,
-            transport,
-            control,
-            lease,
-            ..
-        } = failure.parts;
         Self {
             phase,
             inner: Some(RetainedParts {
-                transport,
-                control,
-                lease,
-                turn: failure.recovery,
+                transport: parts.transport,
+                control: parts.control,
+                lease: parts.lease,
+                turn,
                 adapter: None,
-                completed: Some(Box::new(completed)),
-            }),
-        }
-    }
-
-    pub(crate) fn from_prepared_turn(
-        phase: &'static str,
-        prepared: PreparedActivationTurn<H>,
-    ) -> Self {
-        let (adapter, resources, lease, transport, control) =
-            unpack_activation_parts(prepared.parts);
-        Self {
-            phase,
-            inner: Some(RetainedParts {
-                transport,
-                control,
-                lease: Some(lease),
-                turn: Some(PrepareRecovery::Committed(Box::new(prepared.dispatch))),
-                adapter: Some((adapter, resources)),
-                completed: None,
-            }),
-        }
-    }
-
-    pub(crate) fn from_bind_recovery(
-        phase: &'static str,
-        adapter: H::Adapter,
-        resources: H::Resources,
-        lease: SessionTreeLease,
-        transport: H::Input,
-        control: H::Tree,
-        dispatch: ActiveDispatch,
-    ) -> Self {
-        Self {
-            phase,
-            inner: Some(RetainedParts {
-                transport,
-                control,
-                lease: Some(lease),
-                turn: Some(PrepareRecovery::Committed(Box::new(dispatch))),
-                adapter: Some((adapter, resources)),
-                completed: None,
+                completed: Some(Box::new(parts.completed)),
             }),
         }
     }
@@ -126,27 +74,4 @@ impl<H: HarnessProcess> Drop for RetainedRecoveryGuard<H> {
         drop(parts.lease.take());
         drop(parts.control);
     }
-}
-
-fn unpack_activation_parts<H: HarnessProcess>(
-    parts: CompletedActivationDriverParts<H>,
-) -> (
-    H::Adapter,
-    H::Resources,
-    SessionTreeLease,
-    H::Input,
-    H::Tree,
-) {
-    let CompletedActivationDriverParts {
-        parts,
-        transport,
-        control,
-        ..
-    } = parts;
-    let (adapter, activation_journal, resources, _session) = parts.into_parts();
-    let lease = match activation_journal.into_shutdown_handoff() {
-        CoordinatorShutdownHandoff::Activation(lease)
-        | CoordinatorShutdownHandoff::Runtime(lease) => lease,
-    };
-    (adapter, resources, lease, transport, control)
 }

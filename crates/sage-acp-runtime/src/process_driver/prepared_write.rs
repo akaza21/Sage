@@ -6,7 +6,7 @@ use sage_acp_store::{AdapterTurnCursor, SendObservation};
 
 use super::{
     CancelIntent, CompletedDriverParts, DriverError, DriverMailbox, HarnessProcess,
-    PreparedDriverTurn, RebindFailure, WriteFenceError,
+    PreparedDriverTurn, WriteFenceError,
 };
 
 mod cancel;
@@ -27,11 +27,6 @@ pub enum PreparedWriteError {
     Driver(DriverError),
     #[error("the write observation cannot cross this fence")]
     Fence(#[from] WriteFenceError),
-}
-
-pub struct PreparedWriteFailure<S> {
-    pub state: S,
-    pub error: PreparedWriteError,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -88,17 +83,9 @@ impl<H: HarnessProcess, J: AdapterBatchJournal> PreparedProcessWrite<H, J> {
         }
     }
 
-    fn fail(self, error: impl Into<PreparedWriteError>) -> Box<PreparedWriteFailure<Self>> {
-        Box::new(PreparedWriteFailure {
-            state: self,
-            error: error.into(),
-        })
-    }
-
-    pub(crate) fn mark_durable_mutation_unknown(mut self) -> Self {
+    pub(crate) fn mark_durable_mutation_unknown(&mut self) {
         self.durable_mutation_unknown = true;
         let _ = self.turn.driver.request_host_termination();
-        self
     }
 
     pub(crate) fn durable_mutation_unknown(&self) -> bool {
@@ -106,52 +93,35 @@ impl<H: HarnessProcess, J: AdapterBatchJournal> PreparedProcessWrite<H, J> {
     }
 
     pub(crate) async fn reconcile_durable_mutation_unknown(
-        mut self,
+        &mut self,
         now_millis: i64,
-    ) -> Result<(Self, sage_acp_store::TurnMutation), Box<PreparedWriteFailure<Self>>> {
+    ) -> Result<sage_acp_store::TurnMutation, PreparedWriteError> {
         if !self.durable_mutation_unknown {
-            return Err(self.fail(PreparedWriteError::Intent));
+            return Err(PreparedWriteError::Intent);
         }
-        let mutation = match self
+        let mutation = self
             .turn
             .dispatch
             .reconcile_commit_unknown(now_millis)
-            .await
-        {
-            Ok(mutation) => mutation,
-            Err(error) => {
-                return Err(self.fail(error));
-            }
-        };
+            .await?;
         self.durable_mutation_unknown = false;
-        Ok((self, mutation))
+        Ok(mutation)
     }
 
     pub async fn observe(
-        mut self,
+        &mut self,
         observation: SendObservation,
         now_millis: i64,
-    ) -> Result<Self, Box<PreparedWriteFailure<Self>>> {
+    ) -> Result<(), PreparedWriteError> {
         if self.durable_mutation_unknown {
-            return Err(self.fail(PreparedWriteError::Intent));
+            return Err(PreparedWriteError::Intent);
         }
-        let turn_id = self.turn.dispatch.turn_id().clone();
         let terminal_reason = self.turn.driver.terminal_outcome();
-        let durable = self
-            .turn
+        self.turn
             .dispatch
             .observe(observation, terminal_reason, now_millis)
-            .await;
-        if let Err(error) = durable {
-            return Err(self.fail(error));
-        }
-        if let Err(error) = self.delivery.accept_observation(&turn_id, observation) {
-            return Err(self.fail(error));
-        }
-        if observation == SendObservation::CompleteBytes {
-            self.turn.driver.title_started();
-        }
-        Ok(self)
+            .await?;
+        self.accept_observation(observation)
     }
 
     pub(crate) fn projection_retry_pending(&self) -> bool {
@@ -159,80 +129,54 @@ impl<H: HarnessProcess, J: AdapterBatchJournal> PreparedProcessWrite<H, J> {
     }
 
     pub(crate) fn retry_observation_projection(
-        mut self,
+        &mut self,
         observation: SendObservation,
-    ) -> Result<Self, Box<PreparedWriteFailure<Self>>> {
-        let turn_id = self.turn.dispatch.turn_id().clone();
-        if let Err(error) = self.turn.dispatch.retry_projection() {
-            return Err(self.fail(error));
-        }
-        if let Err(error) = self.delivery.accept_observation(&turn_id, observation) {
-            return Err(self.fail(error));
-        }
+    ) -> Result<(), PreparedWriteError> {
+        self.turn.dispatch.retry_projection()?;
+        self.accept_observation(observation)
+    }
+
+    fn accept_observation(
+        &mut self,
+        observation: SendObservation,
+    ) -> Result<(), PreparedWriteError> {
+        self.delivery
+            .accept_observation(self.turn.dispatch.turn_id(), observation)?;
         if observation == SendObservation::CompleteBytes {
             self.turn.driver.title_started();
         }
-        Ok(self)
+        Ok(())
     }
 
     pub(crate) fn accept_terminal(
-        mut self,
+        &mut self,
         cursor: &AdapterTurnCursor,
-    ) -> Result<Self, Box<PreparedWriteFailure<Self>>> {
+    ) -> Result<(), PreparedWriteError> {
         if !cursor.state().is_terminal() || cursor.turn_id() != self.turn.dispatch.turn_id() {
-            return Err(self.fail(PreparedWriteError::Intent));
+            return Err(PreparedWriteError::Intent);
         }
-        if let Err(error) = self.turn.dispatch.accept_adapter_commit(cursor) {
-            return Err(self.fail(error));
-        }
-        Ok(self)
+        self.turn.dispatch.accept_adapter_commit(cursor)?;
+        Ok(())
     }
 
-    pub(crate) fn accept_latest_durable_terminal(
-        mut self,
-    ) -> Result<Self, Box<PreparedWriteFailure<Self>>> {
-        let Some(cursor) = self.turn.driver.latest_durable_turn_cursor().cloned() else {
-            return Ok(self);
-        };
-        if !cursor.state().is_terminal() {
-            return Ok(self);
+    pub(crate) fn accept_latest_durable_terminal(&mut self) -> Result<(), PreparedWriteError> {
+        if let Some(cursor) = self.turn.driver.latest_durable_turn_cursor()
+            && cursor.state().is_terminal()
+        {
+            self.turn.dispatch.accept_adapter_commit(cursor)?;
         }
-        if let Err(error) = self.turn.dispatch.accept_adapter_commit(&cursor) {
-            return Err(self.fail(error));
-        }
-        Ok(self)
+        Ok(())
     }
 
     pub(crate) fn try_into_completed(
-        self,
+        mut self,
         mailbox: &DriverMailbox,
-    ) -> Result<CompletedDriverParts<H, J>, Box<PreparedWriteFailure<Self>>> {
-        let Self {
-            turn,
-            delivery,
-            cancel_intent,
-            cancel_wire,
-            cancel_attempts,
-            durable_mutation_unknown,
-            pending_steer,
-        } = self;
-        let PreparedDriverTurn { driver, dispatch } = turn;
-        match driver.try_complete_turn(mailbox) {
+    ) -> Result<CompletedDriverParts<H, J>, Box<(Self, DriverError)>> {
+        match self.turn.driver.try_complete_turn(mailbox) {
             Ok(completed) => Ok(completed),
             Err(failure) => {
-                let RebindFailure { driver, error } = *failure;
-                Err(Box::new(PreparedWriteFailure {
-                    state: Self {
-                        turn: PreparedDriverTurn { driver, dispatch },
-                        delivery,
-                        cancel_intent,
-                        cancel_wire,
-                        cancel_attempts,
-                        durable_mutation_unknown,
-                        pending_steer,
-                    },
-                    error: PreparedWriteError::Driver(error),
-                }))
+                self.turn.driver = failure.driver;
+                Err(Box::new((self, failure.error)))
             }
         }
     }
