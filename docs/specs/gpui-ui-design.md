@@ -22,7 +22,7 @@ Extracted verbatim from `sage-ui-refresh/4-building-blocks/*.dc.html` (Dark) and
 | `composer` / `input` | `#232321` | `#FFFFFF` | `24px`-rounded Composer pill, inline rename input, Approval card, URL pill, inline diff comment |
 | `popover` | `#262624` | `#FFFFFF` | Unified popover surface (`10–16px` radius, `0 18px 44px rgba(0,0,0,.6)` shadow): Overview, `+`, `/`, `@`, Model, Context, Access, Scope, View options, Browser menu, Find in chat, Context menus |
 | `submenu` | `#2D2D2B` | `#F4F4F6` | Nested menus (`Group By`, `Decorations`) |
-| `row_selected` | `#2B2B29` | `#E6E8EE` | Active chat row, active tab pill, user message bubble (`14px` radius), Undo toast |
+| `row_selected` | `#2B2B29` | `#E6E8EE` | Active chat row, active tab pill, Undo toast |
 | `hairline` | `rgba(255,255,255,0.06)` | `rgba(17,17,20,0.08)` | Inset card border, subtle section dividers |
 | `hairline_strong` | `rgba(255,255,255,0.10)` | `rgba(17,17,20,0.14)` | Popover & composer borders (focused composer: `text_primary` at `0.16`, in light `0.28`, also while a turn runs) |
 | `row_hover` | `rgba(255,255,255,0.05)` | `rgba(17,17,20,0.045)` | Hover rows (`0.07` active popover option, `0.09` active icon button) |
@@ -34,7 +34,7 @@ Extracted verbatim from `sage-ui-refresh/4-building-blocks/*.dc.html` (Dark) and
 | `text_dim` / `disabled` | `#6C6B65` / `#53524D` | `#8E939E` | Line numbers, disabled buttons |
 | `accent` | `#4C9DF3` | `#2563EB` | Active switches, checkmarks, spinners, unread dots, focus rings, search highlights, `Comment` CTA |
 | `accent_text` | `#A6CFF9` | `#1D4ED8` | Links, Approval badge text, Overview badge text, `@mention` token text |
-| `accent_surface` | `rgba(76,157,243,0.14)` | `#DBEAFE` | Approval badge, `@mention` token fill, active approval choice, newly-done highlight |
+| `accent_surface` | `rgba(76,157,243,0.14)` | `#DBEAFE` | Approval badge, `@mention` token fill, active approval choice, newly-done highlight, user message bubble |
 | `success` | `#7AAE66` | `#256D34` | Diff `+`, Done check-circle, completed progress steps (`rgba(122,174,102,0.13)` diff bg) |
 | `danger` | `#EF6D67` | `#B82E2B` | Diff `−`, delete icon (`rgba(239,109,103,0.13)` diff bg, `#7C211F` remove confirm) |
 | `brand_claude` | `#EB8A60` | `#C25124` | Claude Code icon & quota ring |
@@ -113,9 +113,10 @@ Keyboard: `Tab` in the message box goes on to its buttons (attach, model, access
 - **New Chat Draft (`C01`):** Centered time-aware greeting (`Good evening.`), centered composer pill, `Work in [This computer] [Project] [branch]` chips below, and 3 rounded starter prompt pills.
 - **Width:** messages, notices, requests and the composer share one column: `728px` with `16px` at each side. Settings → Appearance → Conversation Width makes it `600px`, `960px` or as wide as the card.
 - **Transcript:**
-  - User message bubble (`#2B2B29`, `14px` radius; hover shows `Copy` + `Undo to this point`, `C10`).
+  - User message bubble (`accent_surface` with `text_primary` text, also when shortened, `20px` radius; hover shows `Copy` + `Undo to this point`, `C10`).
   - `Worked 2m 14s ›` collapsible step rollup + unboxed `14px/23px` editorial prose (hover shows `Copy` + `···` → `Branch in new chat`, `C11`).
   - `Files edited in this turn` (`#201F1E`, `10px` radius) clickable rows opening per-file diffs; `Shell` command output card; native **Mermaid** GPU diagram cards; amber **Needs input card** for a request, right after the last message (answer buttons that also take the number keys, and a field for a written reply, `C09`).
+  - Code, commands, plain text and output wrap in their box, which grows down. Drawings made of text (`text_drawing.rs`) keep their lines, and they and tables that do not fit have an always visible scrollbar at the bottom edge.
   - **Subagents (`subagent_group.rs`):** one foldable `N subagents · x of y done` line under the reply, then a `30px` row for each: status, name, agent mark, computer, and result. A subagent that was refused or never started is not in the group: it stays among the actions as `Not started`, with the reason. A row opens in the right pane or in the chat's place, by the saved setting. In the chat's place it has a back arrow in the header, a `22px` name, `Message parent` (returns and focuses the composer), `Open as chat` at the end for a subagent Sage runs, and a `48px` read-only footer.
 - **Waiting messages (`composer/waiting_messages.rs`):** a `34px` row for each above the composer, about four before the list scrolls: `Queued`, `Sending…`, or `Not sent` with its access mode (and `Plan`), the first line of the text (the tooltip shows up to 1 KB), the number of images, then `Send now` when nothing runs, `Edit`, and `Remove`. `Edit` takes the message out of the queue and puts its text, images and Plan mode into the composer, before unsent text; from then on the composer's access and model count. Sent again, it takes its old place in the queue; emptying the composer gives the place up. A message that is being sent has neither `Edit` nor `Remove`. A message still queued when Sage quits returns as `Not sent` and waits for `Send now`.
 - **Composer Pill (`#232321`, `24px` radius, `C02–C07`, `C15–C18`):**
