@@ -37,7 +37,7 @@ pub(super) struct CodeDocument {
     symbols_task: Option<Task<()>>,
     pub(super) loads: u64,
     pub(super) last_edited_in: WeakEntity<CodeTabView>,
-    pub(super) saved_content: String,
+    pub(super) saved_content: SharedString,
     pub(super) doc_base: Option<DocumentVersion>,
     pub(super) conflict_disk: Option<DocumentVersion>,
     pub(super) doc_line_ending: String,
@@ -161,7 +161,7 @@ impl CodeDocument {
             symbols_task: None,
             loads: 0,
             last_edited_in: WeakEntity::new_invalid(),
-            saved_content: String::new(),
+            saved_content: SharedString::default(),
             doc_base: None,
             conflict_disk: None,
             doc_line_ending: "none".into(),
@@ -202,8 +202,8 @@ impl CodeDocument {
         document
     }
 
-    pub(super) fn replace_text(&mut self, text: String, cx: &mut Context<Self>) {
-        self.text = text.into();
+    pub(super) fn replace_text(&mut self, text: SharedString, cx: &mut Context<Self>) {
+        self.text = text;
         self.loads += 1;
         self.read_symbols(cx);
     }
