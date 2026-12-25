@@ -975,6 +975,12 @@ fn the_menus_act_on_the_open_file_and_give_the_keyboard_back(cx: &mut TestAppCon
     settle(vcx);
     vcx.simulate_keystrokes("ctrl-z ctrl-a ctrl-x ctrl-backspace f10");
     settle(vcx);
+    for _ in 0..2 {
+        right_click(vcx, "editor-tab-left-0");
+        settle(vcx);
+    }
+    vcx.simulate_keystrokes("ctrl-z ctrl-a ctrl-x escape");
+    settle(vcx);
     click(vcx, "editor-menu-file");
     click(vcx, "editor-menu-Save");
     wait_until(vcx, "the file is saved", |_| on_disk().contains("two "));

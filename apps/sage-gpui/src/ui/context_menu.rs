@@ -95,15 +95,16 @@ struct OpenLevels {
     close: Close,
     highlighted: Vec<Option<usize>>,
     focus: FocusHandle,
-    focus_before: Option<FocusHandle>,
+    focus_before: FocusHandle,
+    is_closed: bool,
     _subscriptions: [Subscription; 2],
 }
 
 impl OpenLevels {
     fn new(menu: ContextMenu, close: Close, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let this = cx.weak_entity();
-        let id = menu.id.clone();
-        let (focus, focus_before) = (cx.focus_handle(), window.focused(cx));
+        let focus = cx.focus_handle();
+        let focus_before = window.focused(cx).unwrap_or_else(|| focus.clone());
         window.focus(&focus, cx);
         let first = enabled_rows(&menu.groups).next();
         Self {
@@ -112,30 +113,30 @@ impl OpenLevels {
             close,
             focus,
             focus_before,
+            is_closed: false,
             _subscriptions: [
                 cx.intercept_keystrokes(move |event, window, cx| {
                     if let Some(this) = this.upgrade() {
                         Self::press(&this, &event.keystroke, window, cx);
                     }
                 }),
-                cx.on_release(move |_, cx| PopoverDismissRegistry::unregister(&id, cx)),
+                cx.on_release(|open, cx| PopoverDismissRegistry::unregister(&open.menu.id, cx)),
             ],
         }
     }
 
     fn close(this: &Entity<Self>, window: &mut Window, cx: &mut App) {
-        let close = this.read(cx).close.clone();
-        close(cx);
+        this.read(cx).close.clone()(cx);
         Self::give_focus_back(this, window, cx);
     }
 
     fn give_focus_back(this: &Entity<Self>, window: &mut Window, cx: &mut App) {
-        let open = this.read(cx);
-        if open.focus.is_focused(window) {
-            match open.focus_before.clone() {
-                Some(before) => window.focus(&before, cx),
-                None => window.blur(cx),
-            }
+        let (focus, before) = this.update(cx, |open, _| {
+            open.is_closed = true;
+            (open.focus.clone(), open.focus_before.clone())
+        });
+        if focus.is_focused(window) {
+            window.focus(&before, cx);
         }
     }
 
@@ -293,7 +294,10 @@ impl ContextMenu {
         let open = window.use_keyed_state(id.clone(), cx, |window, cx| {
             OpenLevels::new(self.clone(), close.clone(), window, cx)
         });
-        let (levels, highlighted) = open.update(cx, |open, _| {
+        let (levels, highlighted) = open.update(cx, |open, cx| {
+            if open.is_closed {
+                *open = OpenLevels::new(self.clone(), close.clone(), window, cx);
+            }
             open.menu = self;
             open.close = close.clone();
             (open.levels(), open.highlighted.clone())
@@ -345,14 +349,13 @@ impl ContextMenu {
             content,
             move |cx| {
                 close(cx);
-                let open = open.clone();
-                cx.defer(move |cx| {
-                    let _ = handle.update(cx, |_, window, cx| {
-                        if let Some(open) = open.upgrade() {
+                if let Some(open) = open.upgrade() {
+                    cx.defer(move |cx| {
+                        let _ = handle.update(cx, |_, window, cx| {
                             OpenLevels::give_focus_back(&open, window, cx);
-                        }
+                        });
                     });
-                });
+                }
                 true
             },
             window,
@@ -410,8 +413,7 @@ fn render_level(
 
 fn enabled_rows(groups: &Groups) -> impl Iterator<Item = usize> {
     let rows = groups.iter().flatten().enumerate();
-    rows.filter(|(_, item)| !item.row.is_disabled())
-        .map(|(index, _)| index)
+    rows.filter_map(|(index, item)| (!item.row.is_disabled()).then_some(index))
 }
 
 fn height_above(groups: &Groups, index: usize) -> f32 {
