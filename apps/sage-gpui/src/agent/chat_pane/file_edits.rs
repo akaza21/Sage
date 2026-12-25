@@ -14,6 +14,7 @@ use super::ChatPane;
 use super::finished_work::TurnReview;
 use super::format::changed_file_name;
 use super::items::subcard_box;
+use crate::agent::widgets::file_badges;
 use crate::file_icons::render_file_icon;
 use crate::state::WorkbenchState;
 use crate::theme::{MONO_FONT_FAMILY, SagePalette};
@@ -172,6 +173,7 @@ struct FileEditRow {
     clickable: Option<ResourceRef>,
     op_tag: &'static str,
     op_color: gpui::Hsla,
+    by_command: bool,
     additions: Option<u32>,
     deletions: Option<u32>,
     chat_id: Option<String>,
@@ -221,19 +223,7 @@ impl RenderOnce for FileEditRow {
                     .text_color(self.op_color)
                     .child(self.op_tag),
             )
-            .when_some(root_badge, |d, rn| {
-                d.child(
-                    div()
-                        .px(px(4.0))
-                        .py(px(1.0))
-                        .flex_shrink_0()
-                        .rounded(px(4.0))
-                        .bg(self.palette.fill_soft)
-                        .text_size(px(10.0))
-                        .text_color(self.palette.text_muted)
-                        .child(rn),
-                )
-            })
+            .children(file_badges(root_badge, self.by_command, &self.palette))
             .child(
                 div()
                     .flex_1()
@@ -300,6 +290,7 @@ fn render_file_edit_row(
         clickable,
         op_tag,
         op_color,
+        by_command: ch.by_command,
         additions: ch.additions,
         deletions: ch.deletions,
         chat_id: chat_id.map(str::to_owned),

@@ -1,12 +1,12 @@
 use std::time::Duration;
 
-use gpui::{App, Context, Focusable as _, ScrollHandle, Window};
+use gpui::{App, Context, Focusable as _, Window};
 use sage_acp_store::OpenRequest;
 use sage_domain::chat::WorkbenchWindowMode;
 use sage_workbench_store::UiTheme;
 
 use super::{FADE_OUT, KeptReply, Layer, Mode, Notch};
-use crate::requests::RequestCard;
+use crate::requests::{RequestCard, RequestTextBox};
 use crate::shell::titlebar_parts::editor_command_center_label;
 use crate::state::{ANSWER_HOLD, ActiveOverlay, SurfacePage, WorkbenchState};
 use crate::theme::DarkThemePreset;
@@ -19,6 +19,7 @@ pub(super) struct Seen {
     pub(super) held: Vec<String>,
     pub(super) visible_chats: Vec<String>,
     pub(super) on_now: bool,
+    pub(super) on_first_page: bool,
     pub(super) is_editor: bool,
     pub(super) covered: bool,
     notices: bool,
@@ -54,6 +55,7 @@ impl Seen {
                 _ => Vec::new(),
             },
             on_now: mode == WorkbenchWindowMode::Surface && state.surface_page == SurfacePage::Now,
+            on_first_page: state.shows_first_page(),
             is_editor: mode == WorkbenchWindowMode::Editor,
             notices: state.surface_prefs.request_notices,
             covered: state.overlay.is_some() || state.lightbox.is_some(),
@@ -85,6 +87,9 @@ impl Notch {
             return;
         }
         self.seen = seen;
+        if self.layer.mode == Mode::Rest && self.seen.on_first_page {
+            self.hovered = false;
+        }
         self.refresh(cx);
         let fresh = self.find_unannounced(cx);
         let gone = self.layer.request.as_ref().is_some_and(|(request, _)| {
@@ -218,7 +223,7 @@ impl Notch {
             seq: self.layer.seq + 1,
             mode,
             request,
-            text_scroll: ScrollHandle::new(),
+            text: RequestTextBox::default(),
         };
         let old = std::mem::replace(&mut self.layer, next);
         if !cx.reduce_motion() {

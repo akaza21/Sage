@@ -299,10 +299,92 @@ fn draft_reuse_project_attach_and_default_agent_contracts(cx: &mut TestAppContex
         );
         assert_eq!(s.active_chat_id.as_deref(), Some(first_draft_id.as_str()));
         assert_ne!(s.active_chat_id.as_deref(), Some(existing_chat.as_str()));
+
+        s.navigate_back(cx);
+        assert_eq!(s.active_chat_id.as_deref(), Some(existing_chat.as_str()));
+        s.navigate_forward(cx);
+        assert_eq!(s.active_chat_id.as_deref(), Some(first_draft_id.as_str()));
+        assert_eq!(s.active_project.as_ref().unwrap().id, proj.id);
     });
 
     let _ = fs::remove_dir_all(profile);
     let _ = fs::remove_dir_all(repo);
+}
+
+#[gpui::test]
+fn a_new_chat_goes_into_the_open_folder_until_it_is_detached(cx: &mut TestAppContext) {
+    let profile = temp_dir("folder-new-chat");
+    let folder = temp_dir("folder-new-chat-repo");
+    let runtime = BackendRuntime::open_in(profile.clone()).unwrap();
+    let project = runtime.create_project(&folder).unwrap().project.unwrap().id;
+    let state = cx.new(|_| WorkbenchState::new(runtime));
+    state.update(cx, |s, cx| {
+        s.window_mode = WorkbenchWindowMode::Editor;
+        assert!(s.active_chat_id.is_none());
+        s.create_new_chat(cx);
+        let chat = s.active_chat_id.clone().expect("a chat");
+        assert_eq!(s.project_id_for_chat(&chat), Some(project.clone()));
+        assert_eq!(s.window_mode, WorkbenchWindowMode::Agent);
+
+        let read_only = Some(SessionAccessMode::ReadOnly);
+        s.select_access_mode_for_chat(&chat, read_only, cx);
+        s.create_new_chat(cx);
+        assert_eq!(
+            s.active_chat_id.as_ref(),
+            Some(&chat),
+            "no second empty chat"
+        );
+        assert_eq!(s.selection_for_chat(&chat).access_mode, read_only);
+
+        s.detach_to_projectless_chat(cx);
+        assert!(s.is_active_project_private());
+    });
+    let _ = fs::remove_dir_all(profile);
+    let _ = fs::remove_dir_all(folder);
+}
+
+#[gpui::test]
+fn a_folder_without_chats_does_not_take_over_the_access_of_another_chat(cx: &mut TestAppContext) {
+    let profile = temp_dir("folder-access");
+    let [first, second, third] = ["a", "b", "c"].map(|name| temp_dir(&format!("access-{name}")));
+    let runtime = BackendRuntime::open_in(profile.clone()).unwrap();
+    let project = runtime.create_project(&first).unwrap().project.unwrap().id;
+    let chat = runtime.create_chat(&project).unwrap();
+    let state = cx.new(|_| WorkbenchState::new(runtime.clone()));
+    state.update(cx, |s, cx| {
+        let full = Some(SessionAccessMode::FullAccess);
+        s.select_access_mode_for_chat(&chat, full, cx);
+        assert_eq!(s.selected_access_mode, full);
+
+        runtime.create_project(&second).unwrap();
+        s.active_chat_id = None;
+        s.reload_bootstrap();
+        let key = s.active_chat_key();
+        assert_eq!(s.selection_for_chat(&key).access_mode, None);
+
+        s.select_access_mode_for_chat(&key, full, cx);
+        s.composer_drafts.insert(key.clone(), "unsent".into());
+        runtime.create_project(&third).unwrap();
+        s.reload_bootstrap();
+        let read_only = Some(SessionAccessMode::ReadOnly);
+        assert_eq!(s.selection_for_chat(&key).access_mode, read_only);
+        assert_eq!(s.composer_drafts[&key], "unsent");
+
+        s.select_access_mode_for_chat(&key, full, cx);
+        s.create_chat_in_project(&project, cx).unwrap();
+        assert_eq!(s.selected_access_mode, full, "chosen for this new chat");
+
+        runtime.create_project(&third).unwrap();
+        s.active_chat_id = None;
+        s.reload_bootstrap();
+        s.select_access_mode_for_chat(&key, read_only, cx);
+        s.create_new_chat(cx);
+        let made = s.active_chat_id.clone().unwrap();
+        assert_eq!(s.selection_for_chat(&made).access_mode, read_only);
+    });
+    for folder in [profile, first, second, third] {
+        let _ = fs::remove_dir_all(folder);
+    }
 }
 
 #[gpui::test]

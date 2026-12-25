@@ -15,7 +15,7 @@
   - Verifies dotted-numeric version `>= 1.5.1`, canonical regular executable file, SHA-256, and byte length.
   - Revalidates before every launch or probe; fails closed on drift.
   - Launch args: `agy acp` (+ optional `--sandbox`, `--add-dir <path>`; note `--process-per-session` is no longer required for HTTP MCP in `agy 1.5.26+`, though kept compatible when older versions or isolation require it).
-  - Passthrough environment (`ANTIGRAVITY_PASSTHROUGH_ENV`): `GEMINI_API_KEY`, `GOOGLE_GEMINI_BASE_URL`, `AGY_ADC_AUTH`, `GOOGLE_CLOUD_PROJECT`, `GOOGLE_CLOUD_LOCATION`, `GOOGLE_CLOUD_QUOTA_PROJECT`, `GOOGLE_APPLICATION_CREDENTIALS`.
+  - Environment: the user's whole environment (`sage_acp_core::inherited_environment`) plus `ANTIGRAVITY_LAUNCH_ENV`; it carries `GEMINI_API_KEY` and the Vertex AI variables when they are set.
 - **Process Containment:** Both `agy acp` sessions and `agy` CLI probes (`antigravity_probe.rs`) run inside `ProcessTree` (Windows Job Object) / `ProcessGroup` (Unix) with strict timeout and zero-orphan cleanup.
 
 ---
@@ -94,6 +94,8 @@
 
 - **Models (`agy models` probe in `antigravity_models.rs`):** Parses `<id>\t<displayName>` rows, folds effort suffixes (`-low`, `-medium`, `-high`, `-xhigh`, `-max`) into `ModelOption.effort_levels` on the base model family (e.g., `gemini-4-pro`, `gemini-4-neon`, `gemini-3.5-pro`). When live session starts, `session/new` `configOptions` further synchronizes exact active model and effort options.
 - **Access Modes:** `mode_governed_access: true` — maps Sage `SessionAccessMode` to ACP `session/set_mode` (`plan`, `default`, `accept-edits`, `auto`), with `agy acp` `1.5.30` honoring configured permissions.
+- **Plan:** `plan` is an access mode here, not a switch. **Implement plan** goes back to the access the chat had before Plan, or to `Supervised` when Sage no longer knows it, for example after a restart.
+- **Its own files:** What the agent writes in its own session folder (`implementation_plan.md`, `task.md`, `walkthrough.md`) shows as a step and never counts as a changed project file. In Plan mode, `implementation_plan.md`, or else another Markdown file directly in that folder that is not `task.md` or `walkthrough.md`, becomes the plan card (`runtime/ingress/own_files.rs`).
 
 ---
 

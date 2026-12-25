@@ -296,24 +296,23 @@ pub(super) fn structured_input_summary(
     None
 }
 
+pub(crate) const PATH_KEYS: [&str; 11] = [
+    "Path",
+    "path",
+    "file_path",
+    "filePath",
+    "FilePath",
+    "TargetFile",
+    "target_file",
+    "AbsolutePath",
+    "absolute_path",
+    "ImagePath",
+    "filepath",
+];
+
 pub(super) fn raw_input_path(update: &Map<String, Value>) -> Option<&str> {
     let input = update.get("rawInput").and_then(Value::as_object)?;
-    first_non_empty(
-        input,
-        &[
-            "Path",
-            "path",
-            "file_path",
-            "filePath",
-            "FilePath",
-            "TargetFile",
-            "target_file",
-            "AbsolutePath",
-            "absolute_path",
-            "ImagePath",
-            "filepath",
-        ],
-    )
+    first_non_empty(input, &PATH_KEYS)
 }
 
 fn compact_value_summary(val: &Value) -> Option<String> {

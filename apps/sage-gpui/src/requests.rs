@@ -1,5 +1,6 @@
 mod choices;
 mod number_keys;
+mod text_box;
 
 use std::collections::HashMap;
 use std::time::Duration;
@@ -14,16 +15,17 @@ use sage_ui_model::HarnessMark;
 
 use crate::agent::chat_pane::approval::{
     ApprovalOptionSpec, build_approval_options_for_request, build_user_input_answers,
-    deny_with_instruction, extract_plan_markdown_body, is_hidden_command_summary,
-    is_plan_approval_card,
+    deny_with_instruction, extract_plan_markdown_body, hides_part, is_plan_approval_card,
 };
 use crate::shell::{MAX_LINE_BYTES, display_chat_title, first_line};
 use crate::state::{WorkbenchState, resolve_harness_id_for_binding};
 
 pub(crate) use self::choices::{
-    ChoiceMark, choice_row, choice_surface, confirm_badge, request_text, tick,
+    ChoiceMark, change_lines, choice_row, choice_surface, confirm_badge, is_file_change, line_sign,
+    request_text, tick,
 };
 pub(crate) use self::number_keys::{NumberKeys, answer_tick};
+pub(crate) use self::text_box::RequestTextBox;
 
 pub(crate) const IGNORE_ANSWERS: Duration = Duration::from_millis(350);
 pub(crate) const SHOW_TICK: Duration = Duration::from_millis(150);
@@ -44,6 +46,7 @@ pub struct RequestCard {
     pub question: String,
     pub context: String,
     pub context_is_code: bool,
+    pub context_is_change: bool,
     pub is_plan: bool,
     pub choices: Vec<RequestChoice>,
     pub suggests_first: bool,
@@ -55,7 +58,7 @@ impl RequestCard {
         let asked = if self.is_plan {
             first_line(&self.context)
         } else {
-            let text = self.context.trim();
+            let text = notes_beside(self.context.trim());
             let line = clip_utf8(text.lines().next().unwrap_or_default(), MAX_LINE_BYTES);
             let more = if line.len() < text.len() { " …" } else { "" };
             format!("{}{more}", line.trim_end())
@@ -102,6 +105,7 @@ impl RequestCard {
             question: String::new(),
             context: String::new(),
             context_is_code: false,
+            context_is_change: false,
             is_plan: false,
             choices: Vec::new(),
             suggests_first: true,
@@ -112,6 +116,10 @@ impl RequestCard {
             .filter(|input| !input.is_confirmation())
         {
             card.ask(input, label, summary);
+            if let Some(reason) = reason.as_ref().map(|reason| reason.as_str().trim()) {
+                let asks = [reason, card.context.as_str()];
+                card.context = asks.join("\n").trim_end().to_owned();
+            }
             return Some(card);
         }
         let is_plan = is_plan_approval_card(*is_plan_approval, summary);
@@ -132,9 +140,10 @@ impl RequestCard {
         if context != card.question {
             card.context = context.to_owned();
         }
-        let hidden = is_hidden_command_summary(summary);
+        let hidden = hides_part(summary, *category);
         card.is_plan = is_plan;
         card.context_is_code = *category == ToolCategory::Execute && !hidden;
+        card.context_is_change = is_file_change(*category);
         card.suggests_first = !hidden;
         card.choices = build_approval_options_for_request(
             offered_option_kinds.as_ref().map(|kinds| kinds.as_slice()),
@@ -218,6 +227,25 @@ pub(crate) fn single_question(input: &UserInputRequest) -> Option<&UserInputQues
         }
         _ => None,
     }
+}
+
+pub(crate) fn notes_beside(command: &str) -> String {
+    ["(cwd: ", "(network: ", "(runs without a sandbox)"]
+        .iter()
+        .fold(command.to_owned(), |text, note| {
+            text.replace(&format!("\n{note}"), &format!(" {note}"))
+        })
+}
+
+pub(crate) fn offered(
+    choices: &[RequestChoice],
+    hides_text: bool,
+) -> impl Iterator<Item = Option<&RequestChoice>> {
+    let seen = move |choice: &&RequestChoice| !hides_text || !allows(&choice.decision);
+    let show_all = hides_text.then_some(None);
+    show_all
+        .into_iter()
+        .chain(choices.iter().filter(seen).map(Some))
 }
 
 pub(crate) fn is_cut(text_box: &ScrollHandle) -> bool {

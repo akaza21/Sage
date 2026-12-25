@@ -10,7 +10,7 @@ use gpui_kit_assets::IconName as AssetIcon;
 
 use super::shape::is_narrow;
 use super::{Layer, Mode, Notch};
-use crate::requests::{RequestCard, RequestChoice, allows, choice_surface, tick};
+use crate::requests::{RequestCard, RequestChoice, allows, choice_surface, notes_beside, tick};
 use crate::theme::{MONO_FONT_FAMILY, SagePalette, harness_mark};
 use crate::ui::{Status, quiet_button, text_button};
 
@@ -101,7 +101,8 @@ impl Notch {
         cx: &mut Context<Self>,
     ) -> Div {
         let narrow = is_narrow(width);
-        let is_cut = is_cut(card, width, window);
+        let text = notes_beside(&card.context);
+        let is_cut = is_cut(card, &text, width, window);
         let last = card.choices.len().saturating_sub(1);
         let buttons = card
             .choices
@@ -111,7 +112,7 @@ impl Notch {
             .filter(|(_, choice)| !is_cut || !allows(&choice.decision))
             .map(|(index, choice)| self.render_answer(seq, index, choice, card, palette, cx))
             .collect::<Vec<_>>();
-        let mut lines = card.context.lines();
+        let mut lines = text.lines();
         let mut context = lines.next().unwrap_or_default().to_owned();
         if lines.next().is_some() {
             context.push_str(" …");
@@ -225,7 +226,7 @@ fn render_status(seq: u64, palette: &SagePalette) -> Div {
         .child(Status::NeedsInput.icon(palette).size(px(15.0)))
 }
 
-fn is_cut(card: &RequestCard, width: f32, window: &Window) -> bool {
+fn is_cut(card: &RequestCard, text: &str, width: f32, window: &Window) -> bool {
     let text_font = window.text_style().font();
     let medium = Font {
         weight: FontWeight::MEDIUM,
@@ -249,7 +250,7 @@ fn is_cut(card: &RequestCard, width: f32, window: &Window) -> bool {
         room - answers.min(room * 0.6) - 8.0
     };
     line_width(&card.question, 14.0, &medium, window) > question_room
-        || line_width(&card.context, 12.0, &context_font, window) > room
+        || line_width(text, 12.0, &context_font, window) > room
 }
 
 fn line_width(text: &str, size: f32, font: &Font, window: &Window) -> f32 {

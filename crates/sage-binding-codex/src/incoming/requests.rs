@@ -9,7 +9,7 @@ use sage_core::limits::LIMITS;
 
 use super::super::CODEX_BROWSE_TOOL_NAME;
 use super::super::state::{
-    CodexAdapter, ELICITATION_METHOD, ExternalKind, PermissionRegistration,
+    ASYNC_USER_INPUT_TOOL, CodexAdapter, ELICITATION_METHOD, ExternalKind, PermissionRegistration,
     PermissionRequestParams, USER_INPUT_METHOD,
 };
 use super::{
@@ -153,7 +153,7 @@ fn project_server_request(
 
 pub(super) mod approval_text;
 mod elicitation;
-mod user_input;
+pub(super) mod user_input;
 
 fn offered_approval_kinds(
     params: &Map<String, Value>,

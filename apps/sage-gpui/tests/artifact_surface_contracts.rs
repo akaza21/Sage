@@ -881,6 +881,7 @@ fn ar1_mk_diff(
                         resource: SafeResourceRef::new(root.clone(), *rel).unwrap(),
                     },
                     operation: op,
+                    by_command: false,
                     original_resource: None,
                     summary: SafeText::new("summary", "").unwrap(),
                     additions: Some(1),

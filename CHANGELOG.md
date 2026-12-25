@@ -35,13 +35,13 @@ and Sage uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Mark as Resolved for a conflict solved by hand in Source Control. Taking one side of a conflict also works after a stash and asks before it replaces text written by hand, which goes to the Trash or Recycle Bin.
 - Graph in the Editor's Source Control: the commits of all branches with their lines, branches, and tags, also in long histories. A click on a commit lists its files, and a click on a file shows what the commit changed in it. A right-click copies the commit's ID or title. Fetch, Pull, Push, and Refresh are in its heading.
 - The arrow beside Commit in Source Control amends the last commit, or commits and then pushes or syncs. More Actions can sync and undo the last commit. A commit that is already pushed stays as it is, and aborting a merge or rebase asks first. During a merge the commit box holds the message Git prepared, and Commit Merge uses it also when you click before it is shown.
-- Worktrees in the Editor's Source Control: the list shows the branch of each and the agent that works there. Open one like any folder, start a thread in it, or create one with its own branch. Sage deletes a worktree only when nothing in it can be lost and no open thread, terminal or file uses it, and names changes that are not committed in the question before.
+- Worktrees in the Editor's Source Control: the list shows the branch of each and the agent that works there. Open one like any folder, start a thread in it, or create one with its own branch. The message about a new one has the buttons Open Worktree and New Thread There. Sage deletes a worktree only when nothing in it can be lost and no open thread, terminal or file uses it, and names changes that are not committed in the question before.
 - Settings in the Editor as one searchable list with a sign on changed options and a reset. New options: Auto Save, side by side diffs, a side bar on the left or right, a compact activity bar, relative line numbers, commit all changes when nothing is staged, and ask before a sync. A project can have its own values.
 - Customize Layout in the Editor: a button in the title bar, a row in View > Appearance and a command open one list that shows and hides the side bar, the panel, the chat, the breadcrumbs and the status bar, and moves the side bar. It stays open while you change things.
 - Choose the line ending, the indentation, the encoding and the language of the open file in the Editor's status bar or from the Command Palette.
 - Open and save files in UTF-8 with BOM, UTF-16 LE and Western (Windows 1252). Text that an encoding cannot hold is never written.
 - Clone a Git repository from the Welcome page, the File menu or the Command Palette, with its progress and Cancel. Git signs in by itself, Sage keeps no password, and an existing folder is never touched.
-- Welcome page in Editor (Help > Welcome): new file, open folder, clone, recent folders. It can open by itself when Sage starts with no file open. The first setup is now under Help > Set Up Sage.
+- Welcome page in Editor (Help > Welcome): new file, open folder, clone, recent folders. It opens by itself when Sage starts with no file open, unless you switch that off on the page. The first setup is now under Help > Set Up Sage.
 - One search place at every level: `Ctrl/Cmd+P` opens in the notch with recent files and threads. Add `:12` to a name to go to a line, or start with `>` for every command that works at this place with its shortcut (`Ctrl/Cmd+Shift+P` or `F1`, the last used first), `:` for a line of the open file (`Ctrl/Cmd+G`), `@` for its symbols (`Ctrl/Cmd+Shift+O`), `%` for the text of all files, and `?` for the list. File search now matches parts of a name and puts recent files first.
 - "Continue in Surface": start a new thread from a chat with a summary of it that you can edit.
 - In a chat: pin its first request under the header, a card that leads finished changes to the review in Editor, and Reopen and Continue in Surface under a completed thread.
@@ -59,7 +59,11 @@ and Sage uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - An open file that is read again after it changed on disk keeps its cursor, its selection and its place instead of jumping to the top, also when lines above it were added or removed.
 - An open file that was deleted outside Sage says so, keeps its text, and can be written again. A file with unsaved text says at once when it was deleted or changed outside, not only when it is saved.
 - A click on a match in the Editor's Search shows it and keeps the keyboard in the list, so `Delete` leaves out the match and no longer deletes text in the file. A double click or `Enter` goes into the file.
-- Go to Line and the jumps to a match or a commit's line show it in the middle of the code. After `Delete` in the Editor's search the keyboard stays in the list. A taken name, a missing file, or a file with mixed line endings is explained in plain words.
+- Go to Line and the jumps to a match or a commit's line show it in the middle of the code. After `Delete` in the Editor's search the keyboard stays in the list. A taken name or a missing file is explained in plain words.
+- Files with mixed line endings open in the Editor, and every line keeps its own. The status bar says `Mixed`; choosing `LF` or `CRLF` there makes them all the same.
+- The Editor's bottom panel keeps its height after a restart, and a double click on the side bar's edge gives it its first width back.
+- `This turn` and `This chat` in Changes and in the Editor's review still show what the chat changed in a file after the agent commits it, also when someone changes the file later or another branch is open. New files that Git doesn't track yet show how many lines they have.
+- The wide view of Changes opens a file at its first line, and going back shows the list where the file is.
 - A review started from a chat has one Review tab that goes from file to file, instead of one Diff tab per file. Its bar stands under the tabs: this turn, this chat or all Git changes, previous and next file, where the chat stands, and Done, which closes the tab. The More menu has the same choices for narrow windows.
 - Native Antigravity CLI (`agy acp`) harness integration with generic Standard ACP upgrades (`session/load`, `session/resume`, dynamic `configOptions`/`modes`, `elicitation/create`, bounded `fs/read_text_file`, mid-turn steering, streaming coalescing, and usage/quota reporting).
 - Interactive all-harness Progress timeline in the chat Overview surface with live step status and compact transcript chip.
@@ -97,12 +101,44 @@ and Sage uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - The switches for project, device, agent, pull request, diff stats, timestamps, and status badges now change Threads, Recents, and Peek. There is a new one for the branch.
 - Timeline of the open file under the files in Explorer: unsaved changes, the threads that edited it, and its commits. The Outline follows the text while you type and marks the symbol at the cursor.
 - The Editor is made of cards: a 44px left bar joined to the side bar, the tabs and file, the panel, and a status bar below. Outline moved under the files in Explorer, the panel can fill the center, and the branch in the status bar opens Source Control.
+- Codex now asks in Read-only and Plan before it changes files, uses the network, or leaves its sandbox. Before, it was refused. A yes there also counts in a Read-only chat, so it can then write.
 
 ### Fixed
 
+- A project with more than 64 archived chats opens, and more chats can be archived in it. Finished subagents count too, so a project with many of them could stop Sage from loading any project.
+- A project opens again when its open chat holds more than 5,000 messages, tool calls and other entries. Before, Sage showed an error instead of the project.
+- Files that an agent changes through a terminal command now show in the chat, in Overview and in Changes, with their lines, like files it changes with its edit tool. This needs a Git repository. They are marked “by command” in all three, also when the edit tool changed the same file, Restore files leaves them as they are, and edits you make between two commands stay yours.
+- A file that Git stopped tracking but that is still on disk shows its lines under Unstaged, and its counts in This turn and This chat are those of the chat.
+- Sage does not switch the branch under an agent that is working in the same folder, also not to a new one, and says why. Other worktrees are free.
+- Rewinding a chat asks first when its files changed and the agent cannot put them back, and says that they stay as they are. Before, Codex chats were rewound at the first click.
+- When a rewind cannot restore the files, the message names the file that changed.
+- A chat that starts with a picture gets a title about its message, not an answer to it.
+- A thread says `Running` as soon as its first message is on its way, also after Undo.
+- When Sage stops a turn because the agent used a tool you had not approved, the chat says so. The details stay one click away.
+- In Source Control, the name of a file no longer covers the row's buttons once the pointer is on them.
+- Antigravity: after Sage stops a turn because a tool ran without approval, the next message is sent again instead of failing. The message names the tool.
+- When you change the agent in a chat and come back, the first agent goes on in its old conversation and gets the messages it missed. Of files attached in those messages it gets only the names. An agent that is new to the chat says before you send that it will not know the earlier messages.
+- The note that an agent does not remember the earlier messages shows only for the agent it is about, and is gone once that agent goes on with what it missed.
+- `New chat` keeps the project of a folder you just opened, instead of starting without one.
+- A folder without chats starts with the default agent and access. It no longer takes over those of the chat that was open before, which could be `Full access`, and wider access chosen before the first message does not go along to another folder.
+- An attached text file shows as a chip in the sent message; `Show full message` shows its content. Plan titles in Overview no longer show backticks.
+- The agent menu can also pick an agent that lists no models.
+- Attaching a file that may hold passwords or keys, such as `.env`, says so at the message box before you send.
+- Antigravity: Plan mode no longer stops when the agent writes its own plan, and the plan shows with "Implement plan", whatever the agent calls its file.
+- Back and Forward find a chat again after it was moved to a project, such as one started with `Ctrl+N`.
+- Undo to this point also puts the pictures of the message back into the message box.
+- The ages on Now, Threads, and Recents go on while nothing else changes.
+- The Explorer without a folder also offers Open Recent and Clone Repository, and the first page, before there is a thread, shows Sage's name instead of a search field.
+- Agents and their tools are found when Sage starts from the desktop, also after an installer changed the search path on Windows. An outdated copy no longer hides a newer one, and Pi installed with pnpm on Linux works.
+- Every agent, and the MCP servers it starts, gets all your environment variables, as in your terminal, so servers that need a key, a proxy, or a `${VARIABLE}` start. API keys set there may now be used and billed. Sage's own variables stay out, and custom agents no longer need a list of names in Settings. A native Codex on Windows starts without Node, and a changed Codex config folder counts at the next check.
+- Sage no longer closes when a question from the agent is answered in your own words on its card, with `Enter` or with `Submit answer`.
+- After an accepted plan, new messages and steps stand below the plan card and not above it.
+- `Implement plan` says so when the chat is Read-only and the agent could not write files.
+- The message `Please answer …` goes away once the question is answered.
 - Small things: an empty chat shows `Ctrl+3` for the Editor instead of an empty key, and beside the code its last line fits. A switch that is off can be seen in the plus menu in light. A split shows the same part of the changes on both sides. A save that works takes the message of the failed one away. The whole search field in Settings takes a click.
 - Stage All, Unstage All, and a commit with nothing staged work with more than 300 changed files, also those that the list does not show. Discard All stays off there and says what to do instead.
 - With more than 300 changed files, Source Control still lists the files in conflict, and says that the filter searches only the files it lists. A commit or a branch switch that conflicts stop now says so in plain words.
+- Source Control: `Ctrl/Cmd+Enter` during a conflict says that the conflicts come first. A commit in an unfinished rebase says that the rebase is open. A discard question on the last visible row scrolls into view. With several folders and more than 300 changes, a folder that is not listed no longer says "No changes.", and the question before an amend names staged files that are not listed.
 - In Source Control, a click beside the files or into a question no longer moves the keyboard to the open file, where the next keys changed its text.
 - A commit of everything says "Committed all changes", and Line Numbers in the Editor's View menu goes back to Relative after it was switched off.
 - The Editor's side bar can be used without a mouse: `View: Show Explorer` and `View: Show Source Control` move the keyboard into the files or the changes. There arrows, `Home`, `End`, and `Enter` work, and `Escape` goes back to the text. After a file is staged, the keyboard goes to the next one.
@@ -143,6 +179,10 @@ and Sage uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Replace in the Editor no longer changes the wrong text when the file changed after the matches were found. Pressing Replace again moves on to the next match.
 - Choosing another default agent, model, or effort counts for new chats only. An open chat keeps its agent, model, and access, also after a restart.
 - Stop pressed while an agent is still starting now ends its answer too, and the next message starts its own answer. Notices such as "The agent did not stop, so Sage ended it" go away with the next message.
+- A question that Codex asks while it goes on working shows as a question card with its choices, and the chat says that it needs input. Before, it was hidden in the folded steps.
+- A message typed in Plan mode reaches an agent that is already planning, instead of waiting until its turn ends.
+- After you change the model in a chat, a message typed while the agent works reaches it again, and Codex usage is counted under the model that ran.
+- Changing the agent to Codex on Windows no longer picks Workspace edits when Codex can't edit files in that mode. It picks Auto-accept edits, where Codex asks before each edit.
 - A Codex turn no longer ends with "Connection interrupted" when Codex deletes a file. The chat now names the deleted file.
 - Threads shows a finished subagent as done instead of running, also after a restart.
 - A chat counts as running while its Codex subagent still works, and Sage no longer closes an idle Codex under it.

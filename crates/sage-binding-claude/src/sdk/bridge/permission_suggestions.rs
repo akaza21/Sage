@@ -1,7 +1,9 @@
 use serde_json::{Value, json};
 
 use super::PermissionChoice;
+use sage_acp_core::sanitize_permission_command_with_roots;
 use sage_acp_protocol::intent::PermissionOptionKind;
+use sage_core::text::clip_utf8;
 
 pub(super) const ALLOW_ONCE: &str = "allow_once";
 pub(super) const ANSWER: &str = "answer";
@@ -11,9 +13,12 @@ pub(super) const ALLOW_INTO: &str = "allow-always-";
 
 const SESSION: &str = "session";
 const DESTINATIONS: [(&str, &str); 2] = [
-    (SESSION, "Yes, and don't ask again this session"),
-    ("localSettings", "Yes, and don't ask again in this project"),
+    (SESSION, "this session"),
+    ("localSettings", "in this project"),
 ];
+const RULE_NAME_BYTES: usize = 64;
+const PAIRED_RULE_NAME_BYTES: usize = 35;
+const ALL_RULE_NAMES_BYTES: usize = 80;
 
 pub(super) const EXIT_PLAN: [(&str, PermissionOptionKind, &str, &str); 2] = [
     (
@@ -75,10 +80,70 @@ pub(super) fn always_options(rules: &[Value], accepts_edits: bool) -> Vec<Permis
         })
         .map(|(destination, name)| PermissionChoice {
             id: format!("{ALLOW_INTO}{destination}"),
-            label: (*name).to_owned(),
+            label: match saved_rules(&rules_for(rules, destination)) {
+                Some(saved) => format!("Yes, and don't ask again for {saved} {name}"),
+                None => format!("Yes, and don't ask again {name}"),
+            },
             kind: PermissionOptionKind::AllowAlways,
         })
         .collect()
+}
+
+fn rules_for(rules: &[Value], destination: &str) -> Vec<Value> {
+    let kept = rules
+        .iter()
+        .filter(|rule| rule["destination"] == destination);
+    let mut kept: Vec<Value> = kept.cloned().collect();
+    if kept.is_empty() && destination == SESSION {
+        kept = rules.to_vec();
+        for rule in &mut kept {
+            rule["destination"] = SESSION.into();
+        }
+    }
+    kept
+}
+
+fn saved_rules(rules: &[Value]) -> Option<String> {
+    let listed = |rule: &Value, key: &str| rule[key].as_array().cloned().unwrap_or_default();
+    let names: Vec<String> = rules
+        .iter()
+        .flat_map(|rule| {
+            let tools = listed(rule, "rules").into_iter().filter_map(|saved| {
+                let tool = saved["toolName"].as_str()?.to_owned();
+                Some(match saved["ruleContent"].as_str() {
+                    Some(content) => format!("{tool}({content})"),
+                    None => tool,
+                })
+            });
+            let folders = listed(rule, "directories").into_iter();
+            let folders = folders.filter_map(|path| Some(format!("files in {}", path.as_str()?)));
+            tools.chain(folders).collect::<Vec<_>>()
+        })
+        .collect();
+    let shown = |name: &String| {
+        sanitize_permission_command_with_roots(name, &[]).map_or_else(
+            |_| "a hidden rule".to_owned(),
+            |rule| rule.as_str().replace('\n', " "),
+        )
+    };
+    let cut = |name: &String, limit| {
+        let name = shown(name);
+        let cut = clip_utf8(&name, limit);
+        let more = if cut.len() < name.len() { "…" } else { "" };
+        format!("{cut}{more}")
+    };
+    let all = names.iter().map(shown).collect::<Vec<_>>().join(" and ");
+    Some(match names.as_slice() {
+        [] => return None,
+        [only] => cut(only, RULE_NAME_BYTES),
+        _ if all.len() <= ALL_RULE_NAMES_BYTES => all,
+        [first, second] => [first, second]
+            .map(|name| cut(name, PAIRED_RULE_NAME_BYTES))
+            .join(" and "),
+        [first, others @ ..] => {
+            format!("{} and {} more", cut(first, RULE_NAME_BYTES), others.len())
+        }
+    })
 }
 
 pub(super) fn admitted_suggestions(rules: &[Value]) -> Vec<Value> {
@@ -107,16 +172,8 @@ pub(super) fn permission_response_payload(
         }
         Some(option) if option.starts_with(ALLOW_INTO) => {
             let destination = &option[ALLOW_INTO.len()..];
-            let mut rules = match suggestions {
-                Some(Value::Array(rules)) => rules,
-                _ => Vec::new(),
-            };
-            if destination == SESSION && !rules.iter().any(|rule| rule["destination"] == SESSION) {
-                for rule in &mut rules {
-                    rule["destination"] = SESSION.into();
-                }
-            }
-            rules.retain(|rule| rule["destination"] == destination);
+            let rules = suggestions.as_ref().and_then(Value::as_array);
+            let rules = rules_for(rules.map_or(&[], Vec::as_slice), destination);
             if rules.is_empty() {
                 deny(DECLINED)
             } else {

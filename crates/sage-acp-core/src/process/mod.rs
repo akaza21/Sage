@@ -47,6 +47,7 @@ pub use supervisor::{
     ArtifactExpectation, BoundedEnvironment, BoundedOsArgs, LaunchSpec, ProcessDeadlines,
     RequiredContainment, TreeLimits,
 };
+pub(crate) use supervisor::{environment_variable_bytes, same_variable};
 #[cfg(all(any(test, feature = "test-support"), windows))]
 struct FixtureLiveProcess {
     executable: std::path::PathBuf,

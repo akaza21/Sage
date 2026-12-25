@@ -10,6 +10,7 @@ use sage_git::diff::GitDiffScope;
 use sage_repo_state::RefreshReason;
 
 use crate::editor::diff_model::PreparedDiff;
+pub(super) use crate::runtime::ChatTurn;
 use crate::theme::SagePalette;
 
 use super::header_model::ChangeScope;
@@ -133,13 +134,21 @@ impl AgentRightPane {
             return;
         }
 
-        let (follow_latest, pid, revision, runtime) = {
+        let (follow_latest, pid, revision, runtime, chat) = {
             let s = self.state.read(cx);
             (
                 s.right_pane_follow_latest,
                 s.active_project.as_ref().map(|p| p.id.clone()),
                 s.git_revision,
                 s.runtime.clone(),
+                match self.scope {
+                    ChangeScope::ThisTurn => s
+                        .active_chat_id
+                        .clone()
+                        .zip(Some(s.right_pane_this_turn().0)),
+                    ChangeScope::ThisChat => s.active_chat_id.clone().zip(Some(None)),
+                    ChangeScope::Staged | ChangeScope::Unstaged => None,
+                },
             )
         };
         if follow_latest && changes.len() > self.last_change_count {
@@ -162,6 +171,7 @@ impl AgentRightPane {
             resource.relative_path.clone(),
             revision,
             scope_tag,
+            chat.clone(),
         );
         if self.diff_cache.as_ref().is_some_and(|(k, _)| k == &key)
             || self.diff_requested_key.as_ref() == Some(&key)
@@ -183,9 +193,14 @@ impl AgentRightPane {
             let result = cx
                 .background_executor()
                 .spawn(async move {
-                    runtime
-                        .git_scoped_file_diff(&pid, &resource, git_scope)
-                        .map_err(|err| err.public_message())
+                    match &chat {
+                        Some(chat) => {
+                            let git = runtime.git_file_diff(&pid, &resource);
+                            runtime.chat_diff(&pid, chat, &resource, git).0
+                        }
+                        None => runtime.git_scoped_file_diff(&pid, &resource, git_scope),
+                    }
+                    .map_err(|err| err.public_message())
                 })
                 .await;
             let _ = this.update(cx, |pane, cx| {

@@ -78,12 +78,6 @@ fn backend_runtime_project_chat_workspace_and_pinned_apps_contract() {
     assert!(!hits.is_empty());
     assert!(hits.len() <= MAX_SEARCH_MATCHES);
 
-    let (quick, truncated) = runtime
-        .list_workspace_files_bounded(&project.id)
-        .expect("quick open");
-    assert!(!truncated);
-    assert!(quick.iter().any(|e| e.name == "main.rs"));
-
     // Atomic save conflict contract: external write after open must return "conflict"
     // without overwriting disk, and discard_editor_document cleanly reloads disk content.
     let doc = runtime
@@ -1830,6 +1824,7 @@ fn transcript_duration_prompt_clamp_and_tool_grouping_contract() {
                 .unwrap(),
             },
             operation: op,
+            by_command: false,
             original_resource: None,
             summary: SafeText::new("s", "").unwrap(),
             additions: Some(add),
@@ -2454,7 +2449,6 @@ fn harness_override_verification_and_custom_acp_contract() {
             name: "Rejected Cmd Shim".into(),
             executable: shim.display().to_string(),
             args: vec!["--acp".into()],
-            env: vec![],
         })
         .is_err(),
         "custom ACP must reject .cmd shims on Windows to match admission"
@@ -2466,7 +2460,6 @@ fn harness_override_verification_and_custom_acp_contract() {
             name: "Local Test Agent".into(),
             executable: real_exe.display().to_string(),
             args: vec!["--acp".into()],
-            env: vec!["MY_API_KEY".into()],
         })
         .expect("save custom acp agent");
     assert_eq!(agents.len(), 1);

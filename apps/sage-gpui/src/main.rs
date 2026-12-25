@@ -50,6 +50,10 @@ fn main() {
     sage_workspace::search::helper_protocol::run_stdio_helper_if_requested();
     sage_voice::run_stdio_worker_if_requested();
 
+    sage_acp_core::look_for_installed_harnesses();
+    // SAFETY: this runs before Sage starts any thread.
+    unsafe { sage_acp_core::complete_search_path() };
+
     let profile_dir = match resolve_profile_dir() {
         Ok(dir) => dir,
         Err(err) => {
@@ -74,7 +78,6 @@ fn main() {
     let logs_dir = profile_dir.join("logs");
     logging::install_logging_and_panic_hook(&logs_dir);
 
-    sage_acp_core::look_for_installed_harnesses();
     let runtime = match BackendRuntime::open_in(profile_dir) {
         Ok(runtime) => runtime,
         Err(err) => {
@@ -82,6 +85,11 @@ fn main() {
             std::process::exit(1);
         }
     };
+    let last_run = runtime.clone();
+    sage_core::rt::spawn_blocking(move || {
+        sage_acp_core::load_folders_beside_home();
+        last_run.finish_interrupted_saves();
+    });
     if let Some(open_path) = std::env::var_os("SAGE_OPEN_PROJECT") {
         let _ = runtime.create_project(std::path::Path::new(&open_path));
     }

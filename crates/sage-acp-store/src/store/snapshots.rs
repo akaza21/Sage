@@ -42,6 +42,7 @@ pub(super) fn apply_pair_in(
         new_bytes,
         content_digest,
         operation,
+        by_command,
         ..
     } = &item.payload
     else {
@@ -68,7 +69,8 @@ pub(super) fn apply_pair_in(
             operation: *operation,
         },
         true,
-    );
+    )
+    .found_by_command(*by_command);
     let PairAdmission::Admitted {
         old_bytes,
         new_bytes,
@@ -101,7 +103,8 @@ pub(super) fn apply_pair_in(
         revision,
         (old_bytes as u64, new_bytes as u64),
         digest,
-    );
+    )
+    .found_by_command(*by_command);
     set_digest(&mut command)?;
     let pair_bytes = if retained.is_some() {
         0

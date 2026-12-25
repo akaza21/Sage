@@ -7,6 +7,7 @@ use gpui::{
 };
 use gpui_component::scroll::ScrollableElement as _;
 use gpui_component::{Icon, IconName, h_flex, v_flex};
+use gpui_kit_assets::IconName as AssetIcon;
 use sage_domain::harness::{HarnessBrand, HarnessDefinition, ModelOption};
 
 use super::{ComposerView, ModelFlyout};
@@ -214,6 +215,7 @@ pub(super) fn render_model_row(
     crate::popover::popover_menu_row_shell(SharedString::from(props.id), palette)
         .debug_selector(move || dbg.clone())
         .rounded(px(8.0))
+        .when(selected, |d| d.bg(palette.row_selected))
         .when(close_flyout_on_hover, |d| {
             d.on_hover(move |&entered, _, cx| {
                 if entered {
@@ -228,17 +230,9 @@ pub(super) fn render_model_row(
             });
         })
         .child(
-            h_flex()
-                .w(px(14.0))
-                .justify_center()
-                .flex_shrink_0()
-                .when(selected, |d| {
-                    d.debug_selector(move || check_dbg.clone()).child(
-                        Icon::new(IconName::Check)
-                            .size(px(13.0))
-                            .text_color(palette.text_primary),
-                    )
-                }),
+            Icon::new(AssetIcon::Sparkles)
+                .size(px(14.0))
+                .text_color(palette.text_muted),
         )
         .child(
             div()
@@ -261,6 +255,15 @@ pub(super) fn render_model_row(
                     .text_size(px(10.5))
                     .text_color(palette.text_dim)
                     .child(fmt_window_hint(win)),
+            )
+        })
+        .when(selected, |row| {
+            row.child(
+                div().debug_selector(move || check_dbg.clone()).child(
+                    Icon::new(IconName::Check)
+                        .size(px(13.0))
+                        .text_color(palette.text_muted),
+                ),
             )
         })
 }

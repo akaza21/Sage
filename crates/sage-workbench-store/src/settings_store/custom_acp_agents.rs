@@ -13,8 +13,6 @@ const NAME_CHARS: usize = 64;
 const EXECUTABLE_BYTES: usize = 1024;
 const MAX_ARGS: usize = 16;
 const ARG_BYTES: usize = 512;
-const MAX_ENV_NAMES: usize = 16;
-const ENV_NAME_BYTES: usize = 128;
 
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -23,7 +21,6 @@ pub struct CustomAcpAgentDraft {
     pub name: String,
     pub executable: String,
     pub args: Vec<String>,
-    pub env: Vec<String>,
 }
 
 pub(super) fn migrate(connection: &Connection) -> rusqlite::Result<()> {
@@ -64,7 +61,7 @@ fn invalid(message: &str) -> AppError {
 
 pub fn validate_custom_acp_agent(
     draft: &CustomAcpAgentDraft,
-) -> AppResult<(String, String, Vec<String>, Vec<String>)> {
+) -> AppResult<(String, String, Vec<String>)> {
     let name = draft.name.trim();
     if name.is_empty() || name.chars().count() > NAME_CHARS || name.chars().any(char::is_control) {
         return Err(invalid("name must be 1 to 64 printable characters"));
@@ -87,38 +84,7 @@ pub fn validate_custom_acp_agent(
             "arguments must be at most 16 non-empty printable values",
         ));
     }
-    let mut env = Vec::with_capacity(draft.env.len());
-    for name in &draft.env {
-        let name = name.trim();
-        if !env_name(name)
-            || env
-                .iter()
-                .any(|seen: &String| seen.eq_ignore_ascii_case(name))
-        {
-            return Err(invalid(
-                "environment entries must be distinct variable names, not values",
-            ));
-        }
-        env.push(name.to_owned());
-    }
-    if env.len() > MAX_ENV_NAMES {
-        return Err(invalid("passes through at most 16 variables"));
-    }
-    Ok((
-        name.to_owned(),
-        executable.to_owned(),
-        draft.args.clone(),
-        env,
-    ))
-}
-
-fn env_name(name: &str) -> bool {
-    let mut bytes = name.bytes();
-    name.len() <= ENV_NAME_BYTES
-        && bytes
-            .next()
-            .is_some_and(|first| first.is_ascii_alphabetic() || first == b'_')
-        && bytes.all(|byte| byte.is_ascii_alphanumeric() || byte == b'_')
+    Ok((name.to_owned(), executable.to_owned(), draft.args.clone()))
 }
 
 impl SettingsStore {
@@ -152,9 +118,8 @@ impl SettingsStore {
                 name,
                 executable,
                 args: serde_json::from_str(&args).unwrap_or_default(),
-                env: serde_json::from_str(&env).unwrap_or_default(),
             };
-            let Ok((name, executable, args, env)) = validate_custom_acp_agent(&draft) else {
+            let Ok((name, executable, args)) = validate_custom_acp_agent(&draft) else {
                 continue;
             };
             agents.push(CustomAcpAgent {
@@ -162,56 +127,46 @@ impl SettingsStore {
                 name,
                 executable,
                 args,
-                env,
+                saved_env_names: serde_json::from_str(&env).unwrap_or_default(),
             });
         }
         Ok(agents)
     }
 
-    pub fn save_custom_acp_agent(&self, draft: &CustomAcpAgentDraft) -> AppResult<CustomAcpAgent> {
-        let (name, executable, args, env) = validate_custom_acp_agent(draft)?;
+    pub fn save_custom_acp_agent(&self, draft: &CustomAcpAgentDraft) -> AppResult<()> {
+        let (name, executable, args) = validate_custom_acp_agent(draft)?;
         let args_json =
             serde_json::to_string(&args).map_err(|_| invalid("arguments are invalid"))?;
-        let env_json =
-            serde_json::to_string(&env).map_err(|_| invalid("environment is invalid"))?;
         let mut connection = self
             .0
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         let transaction = connection.transaction().db()?;
-        let number = match draft.id.as_deref() {
+        match draft.id.as_deref() {
             Some(id) => {
                 let number = custom_acp_number(id).ok_or_else(|| invalid("id is unknown"))?;
                 let updated = transaction
                     .execute(
                         "UPDATE custom_acp_agent_entries
-                     SET name=?2, executable=?3, args_json=?4, env_json=?5 WHERE number=?1",
-                        params![number, name, executable, args_json, env_json],
+                     SET name=?2, executable=?3, args_json=?4 WHERE number=?1",
+                        params![number, name, executable, args_json],
                     )
                     .db()?;
                 if updated == 0 {
                     return Err(invalid("id is unknown"));
                 }
-                number
             }
             None => {
                 let number = next_number(&transaction)?;
                 transaction.execute(
                     "INSERT INTO custom_acp_agent_entries(number, name, executable, args_json, env_json)
-                     VALUES (?1, ?2, ?3, ?4, ?5)",
-                    params![number, name, executable, args_json, env_json],
+                     VALUES (?1, ?2, ?3, ?4, '[]')",
+                    params![number, name, executable, args_json],
                 ).db()?;
-                number
             }
-        };
+        }
         transaction.commit().db()?;
-        Ok(CustomAcpAgent {
-            id: custom_acp_id(number),
-            name,
-            executable,
-            args,
-            env,
-        })
+        Ok(())
     }
 
     pub fn remove_custom_acp_agent(&self, id: &str) -> AppResult<()> {

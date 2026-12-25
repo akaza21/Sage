@@ -27,6 +27,7 @@ impl<A: HarnessAdapter, J: AdapterBatchJournal, R: ResourceMapper> AdapterPump<A
                     resource: SafeResourceLocation::Resource { resource },
                     pair_available,
                     truncated,
+                    by_command: false,
                     ..
                 },
             ..

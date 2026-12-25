@@ -15,9 +15,9 @@ use std::time::{Duration, Instant};
 
 use gpui::{
     AnimationExt as _, AppContext as _, Context, Entity, FocusHandle, Focusable as _,
-    InteractiveElement as _, IntoElement, MouseButton, ParentElement as _, Render, ScrollHandle,
-    SpringAnimation, SpringConfig, SpringPlayback, StatefulInteractiveElement as _, Styled as _,
-    Subscription, Task, Window, div, prelude::FluentBuilder as _, px,
+    InteractiveElement as _, IntoElement, MouseButton, ParentElement as _, Render, SpringAnimation,
+    SpringConfig, SpringPlayback, StatefulInteractiveElement as _, Styled as _, Subscription, Task,
+    Window, div, prelude::FluentBuilder as _, px,
 };
 use gpui_component::input::{InputEvent, InputState};
 use sage_acp_store::OpenRequest;
@@ -29,7 +29,7 @@ pub(crate) use self::shape::NotchRoom;
 use self::shape::{REST_HEIGHT, Shape};
 use crate::editor::EditorView;
 use crate::popover::BoundsCell;
-use crate::requests::RequestCard;
+use crate::requests::{RequestCard, RequestTextBox};
 use crate::state::{ActiveOverlay, WorkbenchState};
 use crate::theme::SagePalette;
 use crate::ui::{GROW_HEIGHT, GROW_WIDTH, SETTLE, SHRINK_WIDTH};
@@ -51,7 +51,7 @@ struct Layer {
     seq: u64,
     mode: Mode,
     request: Option<(OpenRequest, RequestCard)>,
-    text_scroll: ScrollHandle,
+    text: RequestTextBox,
 }
 
 struct KeptReply {
@@ -150,7 +150,7 @@ impl Notch {
                 seq: 0,
                 mode: Mode::Rest,
                 request: None,
-                text_scroll: ScrollHandle::new(),
+                text: RequestTextBox::default(),
             },
             leaving: None,
             leave_task: None,
@@ -319,6 +319,7 @@ impl Render for Notch {
                 },
             );
         let is_searching = matches!(mode, Mode::Search | Mode::QuickOpen);
+        let hidden = mode == Mode::Rest && self.seen.on_first_page;
         let behind = div()
             .absolute()
             .inset_0()
@@ -331,6 +332,6 @@ impl Render for Notch {
             .absolute()
             .inset_0()
             .when(is_searching, |notch| notch.child(behind))
-            .child(frame)
+            .when(!hidden, |notch| notch.child(frame))
     }
 }

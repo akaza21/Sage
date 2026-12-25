@@ -88,6 +88,13 @@ fn git_status_refresh_p95_stays_within_budget() {
     let warmup = runtime.block_on(status(&workspace)).expect("warmup status");
     assert_eq!(warmup.state, "repository");
     assert_eq!(warmup.changes.len(), EXPECTED_CHANGES);
+    let new_files = warmup.changes.iter();
+    let one_line = new_files.filter(|change| change.worktree_status == "untracked");
+    assert!(
+        one_line
+            .map(|change| change.additions)
+            .all(|lines| lines == Some(1))
+    );
 
     let iterations = 20;
     let mut samples_ms = Vec::with_capacity(iterations);

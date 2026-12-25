@@ -14,7 +14,7 @@ use crate::{
     history::RecentCommitList,
     in_progress::InProgress,
     remotes::RemoteList,
-    status::NumstatByPath,
+    status::StatusCounts,
 };
 
 const MAX_CACHED_REPOS: usize = 32;
@@ -40,16 +40,8 @@ pub(crate) struct CachedRefMetadata {
 #[derive(Clone)]
 struct CachedNumstat {
     key: (u64, u64, u64),
-    stats: NumstatByPath,
+    stats: StatusCounts,
     truncated: bool,
-}
-
-#[derive(Clone, Debug)]
-pub struct CachedStatusBaseline {
-    pub change_stamp: u64,
-    pub head_oid: Option<String>,
-    pub truncated: bool,
-    pub entries: Vec<(String, String)>,
 }
 
 #[derive(Default)]
@@ -65,7 +57,6 @@ struct RepoStatusCache {
     exact_boundary_stamp: Option<u64>,
     ref_metadata: Option<CachedRefMetadata>,
     numstat: Option<CachedNumstat>,
-    baseline: Option<CachedStatusBaseline>,
     index_refresh: IndexRefreshState,
     last_used: u64,
 }
@@ -151,7 +142,7 @@ pub(crate) fn put_ref_metadata(root: &Path, metadata: CachedRefMetadata) {
     entry.ref_metadata = Some(metadata);
 }
 
-pub(crate) fn get_numstat(root: &Path, key: (u64, u64, u64)) -> Option<(NumstatByPath, bool)> {
+pub(crate) fn get_numstat(root: &Path, key: (u64, u64, u64)) -> Option<(StatusCounts, bool)> {
     let guard = cache().lock().unwrap_or_else(|e| e.into_inner());
     guard
         .repos
@@ -164,7 +155,7 @@ pub(crate) fn get_numstat(root: &Path, key: (u64, u64, u64)) -> Option<(NumstatB
 pub(crate) fn put_numstat(
     root: &Path,
     key: (u64, u64, u64),
-    stats: &NumstatByPath,
+    stats: &StatusCounts,
     truncated: bool,
 ) {
     let mut guard = cache().lock().unwrap_or_else(|e| e.into_inner());
@@ -173,40 +164,6 @@ pub(crate) fn put_numstat(
         stats: stats.clone(),
         truncated,
     });
-}
-
-pub(crate) fn record_status_baseline(
-    root: &Path,
-    stamp: u64,
-    head_oid: Option<String>,
-    truncated: bool,
-    changes: &[FileChange],
-) {
-    let entries = changes
-        .iter()
-        .map(|change| {
-            let xy = porcelain_v1_xy(&change.index_status, &change.worktree_status);
-            (change.resource.relative_path.clone(), xy)
-        })
-        .collect();
-    let mut guard = cache().lock().unwrap_or_else(|e| e.into_inner());
-    guard.touch(root).baseline = Some(CachedStatusBaseline {
-        change_stamp: stamp,
-        head_oid,
-        truncated,
-        entries,
-    });
-}
-
-pub fn cached_status_baseline(root: &Path) -> Option<CachedStatusBaseline> {
-    let current = change_stamp(root);
-    let guard = cache().lock().unwrap_or_else(|e| e.into_inner());
-    guard
-        .repos
-        .get(root)
-        .and_then(|entry| entry.baseline.as_ref())
-        .filter(|baseline| baseline.change_stamp == current)
-        .cloned()
 }
 
 pub(crate) fn hash_bytes(bytes: &[u8]) -> u64 {
@@ -340,24 +297,4 @@ pub(crate) fn maybe_refresh_index(root: &Path, status_elapsed: Duration, current
 
 pub(crate) fn current_ref_stamp(root: &Path) -> u64 {
     ref_stamp(root)
-}
-
-fn porcelain_v1_xy(index_status: &str, worktree_status: &str) -> String {
-    if worktree_status == "untracked" {
-        return "??".into();
-    }
-    let code = |status: &str| match status {
-        "modified" => 'M',
-        "typeChanged" => 'T',
-        "added" => 'A',
-        "deleted" => 'D',
-        "renamed" => 'R',
-        "copied" => 'C',
-        "conflicted" => 'U',
-        _ => ' ',
-    };
-    let mut xy = String::with_capacity(2);
-    xy.push(code(index_status));
-    xy.push(code(worktree_status));
-    xy
 }

@@ -24,10 +24,11 @@ use super::diff_blocks::Undo;
 use super::diff_inline::render_diff_path_line;
 use super::diff_render::{DiffListChrome, render_diff_body};
 use super::diff_surface::{CommentDestination, DiffHost, DiffSurface, comment_enter_subscription};
-use super::diff_syntax::DiffSyntax;
+use super::diff_syntax::{LoadedDiff, load_diff};
 use super::git_rules::is_safe_discard;
 use super::path_bar::PathBar;
 use super::rail_git_graph_rows::ref_name;
+use super::review_bar::{ReviewedChat, reviewed_chat};
 use super::tab_strip::open_tab_for_project;
 use crate::shell::DismissOverlay;
 use crate::theme::SagePalette;
@@ -56,8 +57,9 @@ pub(super) struct DiffTabView {
     pub(super) split_mode: bool,
     pub(super) shares_window: bool,
     pub(super) side_by_side_setting: bool,
-    last_git_rev: u64,
-    last_save_rev: u64,
+    last_revisions: (u64, u64),
+    reviewed: Option<ReviewedChat>,
+    pub(super) shows_saved_edits: bool,
     code_theme: Arc<HighlightTheme>,
     diff_task: Option<Task<()>>,
     git_task: Option<Task<()>>,
@@ -67,25 +69,6 @@ pub(super) struct DiffTabView {
 /// Git / save revisions and theme signature that trigger a reload or repaint.
 fn revisions(st: &WorkbenchState) -> (u64, u64) {
     (st.git_revision, st.editor_save_revision)
-}
-
-type LoadedDiff = (Result<FileDiff, String>, DiffSyntax);
-
-fn load_diff(
-    runtime: &BackendRuntime,
-    project_id: &str,
-    resource: &ResourceRef,
-    scope: Option<GitDiffScope>,
-    theme: &HighlightTheme,
-) -> LoadedDiff {
-    let diff = runtime
-        .git_whole_file_diff(project_id, resource, scope)
-        .map_err(|err| err.public_message());
-    let syntax = diff.as_ref().map_or_else(
-        |_| DiffSyntax::default(),
-        |diff| DiffSyntax::of(diff, &resource.relative_path, theme),
-    );
-    (diff, syntax)
 }
 
 impl DiffTabView {
@@ -100,12 +83,16 @@ impl DiffTabView {
     ) -> Self {
         let surface = DiffSurface::new("Add a line comment for agent…", window, cx);
         let comment_sub = comment_enter_subscription(&surface, window, cx);
-        let (git_rev, save_rev) = revisions(state.read(cx));
+        let last_revisions = revisions(state.read(cx));
         let state_sub = cx.observe(&state, |this, state, cx| {
-            let (next_git, next_save) = revisions(state.read(cx));
-            if next_git != this.last_git_rev || next_save != this.last_save_rev {
-                this.last_git_rev = next_git;
-                this.last_save_rev = next_save;
+            let revisions = revisions(state.read(cx));
+            let shown = this.reviewed.as_ref();
+            let reviewed = reviewed_chat(state.read(cx))
+                .filter(|next| shown.is_some_and(|shown| shown.0 == next.0))
+                .or_else(|| shown.cloned());
+            if revisions != this.last_revisions || reviewed != this.reviewed {
+                this.last_revisions = revisions;
+                this.reviewed = reviewed;
                 if !matches!(this.scope, Some(GitDiffScope::Commit(_))) {
                     this.reload(cx);
                 }
@@ -122,6 +109,8 @@ impl DiffTabView {
         });
         let side_by_side_setting = shows_side_by_side(&state.read(cx).editor_settings);
         let shares_window = state.read(cx).has_two_editor_sides();
+        let is_review = tab_id == EditorTab::REVIEW_ID;
+        let reviewed = reviewed_chat(state.read(cx)).filter(|_| is_review);
         let mut this = Self {
             state,
             tab_id,
@@ -140,8 +129,9 @@ impl DiffTabView {
             split_mode: side_by_side_setting,
             shares_window,
             side_by_side_setting,
-            last_git_rev: git_rev,
-            last_save_rev: save_rev,
+            last_revisions,
+            reviewed,
+            shows_saved_edits: false,
             code_theme: cx.theme().highlight_theme.clone(),
             diff_task: None,
             git_task: None,
@@ -178,12 +168,13 @@ impl DiffTabView {
         let runtime = self.state.read(cx).runtime.clone();
         let resource = self.resource.clone();
         let scope = self.scope.clone();
+        let reviewed = self.reviewed.clone();
         self.code_theme = cx.theme().highlight_theme.clone();
         let theme = self.code_theme.clone();
         self.diff_task = Some(cx.spawn(async move |this, cx| {
             let result = cx
                 .background_executor()
-                .spawn(async move { load_diff(&runtime, &pid, &resource, scope, &theme) })
+                .spawn(async move { load_diff(&runtime, &pid, &resource, scope, reviewed, &theme) })
                 .await;
             let _ = this.update(cx, |view, cx| {
                 view.show_diff(result, cx);
@@ -193,13 +184,14 @@ impl DiffTabView {
         cx.notify();
     }
 
-    fn show_diff(&mut self, (diff, syntax): LoadedDiff, cx: &App) {
+    fn show_diff(&mut self, (diff, syntax, is_saved): LoadedDiff, cx: &App) {
         self.diff_task = None;
         let old = self.diff.take().and_then(Result::ok);
         self.surface.follow_comment(old, diff.as_ref().ok());
         self.diff = Some(diff);
         self.surface.syntax = syntax;
-        let shows_git_changes = self.shows_git_changes();
+        self.shows_saved_edits = is_saved;
+        let shows_git_changes = self.shows_git_changes() && !is_saved;
         let change = self
             .state
             .read(cx)
@@ -241,6 +233,7 @@ impl DiffTabView {
         let runtime = self.state.read(cx).runtime.clone();
         let resource = self.resource.clone();
         let scope = self.scope.clone();
+        let reviewed = self.reviewed.clone();
         let theme = self.code_theme.clone();
         self.busy = true;
         self.git_task = Some(cx.spawn(async move |this, cx| {
@@ -248,7 +241,9 @@ impl DiffTabView {
                 .background_executor()
                 .spawn(async move {
                     operation(&runtime).map_err(|e| e.public_message())?;
-                    Ok::<_, String>(load_diff(&runtime, &pid, &resource, scope, &theme))
+                    Ok::<_, String>(load_diff(
+                        &runtime, &pid, &resource, scope, reviewed, &theme,
+                    ))
                 })
                 .await;
             let _ = this.update(cx, |view, cx| {

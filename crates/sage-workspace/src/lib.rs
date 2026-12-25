@@ -392,13 +392,13 @@ fn canonical_contract_relative(root: &Path, resolved: &Path) -> AppResult<String
         .map(|parts| parts.join("/"))
 }
 
-fn detect_line_ending(content: &str) -> &'static str {
-    if content.contains("\r\n") {
-        "crlf"
-    } else if content.contains('\n') {
-        "lf"
-    } else {
-        "none"
+pub fn detect_line_ending(content: &str) -> &'static str {
+    let newlines = content.matches('\n').count();
+    match content.matches("\r\n").count() {
+        0 if newlines == 0 => "none",
+        0 => "lf",
+        crlf if crlf == newlines => "crlf",
+        _ => "mixed",
     }
 }
 

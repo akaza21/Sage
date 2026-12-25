@@ -1,13 +1,17 @@
-use std::path::Path;
+use std::{borrow::Cow, path::Path};
 
 use serde_json::{Map, Value};
 
 use sage_acp_core::{
-    CommandSummaryError, sanitize_permission_command_with_roots, sanitize_permission_cwd,
+    CommandSummaryError, command_with_note, push_pending_change, push_pending_patch,
+    sanitize_permission_command_with_roots, sanitize_permission_cwd,
 };
 use sage_acp_protocol::contract::SafeText;
 
-use super::super::super::state::{CodexAdapter, command_explore::unwrapped_command};
+use super::super::super::state::{
+    CodexAdapter, FilesToApprove,
+    command_explore::{script_of, unwrapped_command},
+};
 use super::super::support::sanitize;
 
 const SUMMARY_BYTES: usize = 65_536;
@@ -21,7 +25,7 @@ pub(super) fn summary(
     let shown = match method {
         "item/commandExecution/requestApproval" => command(params, workspace_roots).map(|shown| {
             if adapter.runs_without_sandbox() {
-                format!("{shown} (runs without a sandbox)")
+                command_with_note(&shown, "runs without a sandbox")
             } else {
                 shown
             }
@@ -55,12 +59,13 @@ fn command(
     let command = present(params, "commandActions")
         .filter(|actions| actions.pointer("/0/type") == Some(&Value::from("unknown")))
         .and_then(unwrapped_command)
+        .map(Cow::Borrowed)
         .or_else(|| {
             let raw = present(params, "command")?.as_str()?;
-            Some(posix_script(raw).unwrap_or(raw))
+            Some(script_of(raw))
         })
         .ok_or(undisplayable)?;
-    let shown = sanitize_permission_command_with_roots(command, workspace_roots)?;
+    let shown = sanitize_permission_command_with_roots(&command, workspace_roots)?;
     let shown = match present(params, "cwd").and_then(Value::as_str) {
         Some(cwd) => {
             let folder = if workspace_roots.contains(&Path::new(cwd)) {
@@ -68,7 +73,7 @@ fn command(
             } else {
                 sanitize_permission_cwd(cwd, workspace_roots).ok_or(undisplayable)?
             };
-            format!("{} (cwd: {folder})", shown.as_str())
+            command_with_note(shown.as_str(), &format!("cwd: {folder}"))
         }
         None => shown.as_str().to_owned(),
     };
@@ -82,18 +87,10 @@ fn command(
             .then_some(text)
     };
     let (protocol, host) = plain("protocol").zip(plain("host")).ok_or(undisplayable)?;
-    Ok(format!("{shown} (network: {protocol} {host})"))
-}
-
-fn posix_script(command: &str) -> Option<&str> {
-    let (shell, script) = command.split_once(" -lc ")?;
-    let whole = match script.strip_prefix('\'') {
-        Some(quoted) => quoted
-            .strip_suffix('\'')
-            .filter(|text| !text.contains('\''))?,
-        None => (!script.contains(['\'', '"', '\\'])).then_some(script)?,
-    };
-    (!shell.contains(char::is_whitespace)).then_some(whole)
+    Ok(command_with_note(
+        &shown,
+        &format!("network: {protocol} {host}"),
+    ))
 }
 
 fn file_change(
@@ -104,32 +101,50 @@ fn file_change(
     let id = |key| present(params, key)?.as_str();
     let files = adapter.files_awaiting_approval(id("threadId")?, id("itemId")?)?;
     let Some(root) = present(params, "grantRoot") else {
-        return Some(files.to_owned());
+        return Some(files.shown_changes.clone());
     };
     let root = sanitize_permission_cwd(root.as_str()?, workspace_roots)?;
-    Some(format!("{files}\nWrite anywhere in {root}"))
+    Some(format!("{}\nWrite anywhere in {root}", files.shown_changes))
 }
 
 pub(in crate::incoming) fn files(
     item: &Map<String, Value>,
     workspace_roots: &[&Path],
-) -> Option<String> {
+) -> Option<FilesToApprove> {
     let changes = item.get("changes")?.as_array()?;
     if changes.is_empty() {
         return None;
     }
     let shown = |path: &Value| sanitize_permission_cwd(path.as_str()?, workspace_roots);
-    let lines = changes.iter().map(|change| {
-        let path = shown(change.get("path")?)?;
+    let (mut names, mut shown_changes) = (Vec::new(), String::new());
+    for change in changes {
+        let raw_path = change.get("path")?;
+        let path = shown(raw_path)?;
         let moved = change.pointer("/kind/move_path").filter(|to| !to.is_null());
-        Some(match (moved, change.pointer("/kind/type")?.as_str()?) {
+        let kind = change.pointer("/kind/type")?.as_str()?;
+        let name = match (moved, kind) {
             (Some(to), _) => format!("Move {path} to {}", shown(to)?),
             (None, "add") => format!("Create {path}"),
             (None, "delete") => format!("Delete {path}"),
             (None, _) => format!("Edit {path}"),
-        })
-    });
-    Some(lines.collect::<Option<Vec<_>>>()?.join("\n"))
+        };
+        if !names.is_empty() {
+            shown_changes.push('\n');
+        }
+        shown_changes.push_str(&name);
+        names.push(name);
+        let diff = change.get("diff").and_then(Value::as_str).unwrap_or("");
+        let raw_path = raw_path.as_str()?;
+        match kind {
+            "add" => push_pending_change(&mut shown_changes, raw_path, "", diff),
+            "delete" => push_pending_change(&mut shown_changes, raw_path, diff, ""),
+            _ => push_pending_patch(&mut shown_changes, raw_path, diff),
+        }
+    }
+    Some(FilesToApprove {
+        names: names.join(", "),
+        shown_changes,
+    })
 }
 
 fn permissions(params: &Map<String, Value>, workspace_roots: &[&Path]) -> Option<String> {

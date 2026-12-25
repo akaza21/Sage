@@ -7,6 +7,8 @@ use sage_domain::{repository::FileChange, resource::ResourceRef};
 /// Status change cap: per root, and across every root of a project (`AGENTS.md` Git changes 300).
 pub const MAX_CHANGES: usize = 300;
 
+pub(crate) type NumstatByPath = HashMap<String, (Option<u64>, Option<u64>)>;
+
 pub(crate) struct ParsedStatus {
     pub(crate) branch: Option<String>,
     pub(crate) branch_oid: Option<String>,
@@ -133,6 +135,7 @@ pub(crate) fn parse_status(
                 additions: None,
                 deletions: None,
                 blob_hash: None,
+                by_command: false,
             })
         } else if record.starts_with("1 ") {
             parse_ordinary_change(root_id, record)?
@@ -216,6 +219,7 @@ fn parse_unmerged_change(root_id: &str, record: &str) -> AppResult<Option<FileCh
         additions: None,
         deletions: None,
         blob_hash: Some(format!("{}:{}:{}", parts[7], parts[8], parts[9])),
+        by_command: false,
     }))
 }
 
@@ -241,6 +245,7 @@ fn change_from_xy(
         additions: None,
         deletions: None,
         blob_hash,
+        by_command: false,
     })
 }
 
@@ -260,7 +265,7 @@ fn status_name(code: char) -> &'static str {
 }
 
 pub(crate) fn merge_numstat(
-    stats: &mut HashMap<String, (Option<u64>, Option<u64>)>,
+    stats: &mut NumstatByPath,
     bytes: &[u8],
     output_truncated: bool,
 ) -> AppResult<bool> {

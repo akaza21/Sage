@@ -201,6 +201,8 @@ fn panel_fills_the_center_until_a_file_opens_and_its_edge_resizes_it(cx: &mut Te
     vcx.simulate_mouse_up(higher, gpui::MouseButton::Left, Modifiers::default());
     settle(vcx);
     assert_eq!(height(vcx), 324.0);
+    let restarted = WorkbenchState::new(rt.clone());
+    assert_eq!(restarted.editor_panel_height, 324.0);
 
     let fill = vcx.debug_bounds("term-fill-center").unwrap().center();
     vcx.simulate_click(fill, Modifiers::default());
@@ -226,6 +228,37 @@ fn panel_fills_the_center_until_a_file_opens_and_its_edge_resizes_it(cx: &mut Te
     vcx.simulate_keystrokes("enter");
     settle(vcx);
     assert_eq!(height(vcx), 324.0, "a line of the open file shows too");
+
+    let side_bar = |vcx: &mut gpui::VisualTestContext| {
+        vcx.executor().advance_clock(Duration::from_secs(1));
+        settle(vcx);
+        state.read_with(vcx, |s, _| (s.editor_tool_rail_width, s.sidebar_collapsed))
+    };
+    let click_edge = |vcx: &mut gpui::VisualTestContext, click_count| {
+        let width = state.read_with(vcx, |s, _| s.editor_tool_rail_width);
+        let position = gpui::point(gpui::px(54.0 + width), gpui::px(300.0));
+        let (button, modifiers) = (gpui::MouseButton::Left, Modifiers::default());
+        vcx.simulate_event(gpui::MouseDownEvent {
+            position,
+            modifiers,
+            button,
+            click_count,
+            first_mouse: false,
+        });
+        vcx.simulate_event(gpui::MouseUpEvent {
+            position,
+            modifiers,
+            button,
+            click_count,
+        });
+    };
+    state.update(vcx, |s, cx| s.set_editor_tool_rail_width(380.0, cx));
+    settle(vcx);
+    click_edge(vcx, 1);
+    click_edge(vcx, 2);
+    assert_eq!(side_bar(vcx), (300.0, false), "a double click resets it");
+    click_edge(vcx, 1);
+    assert_eq!(side_bar(vcx), (300.0, true), "one click hides it");
     let _ = rt.terminals().shutdown();
     let _ = fs::remove_dir_all(&base);
 }

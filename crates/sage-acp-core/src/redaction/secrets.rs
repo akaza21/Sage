@@ -1,6 +1,6 @@
 use super::credentials::{
     assigned_auth_marker, auth_marker, is_sensitive_prose_flag, is_sensitive_prose_token,
-    sensitive_assignment, sensitive_header, sensitive_key,
+    is_test_count, sensitive_assignment, sensitive_header, sensitive_key,
 };
 use super::prose::is_non_secret_prose_literal;
 use sage_acp_protocol::contract::ContractError;
@@ -14,6 +14,8 @@ pub(crate) enum PasswordCliContext {
     ContainerCli,
     ShortLowerP,
     ArchiveLowerAndUpperP,
+    Git,
+    GitPlainUser,
 }
 
 impl PasswordCliContext {
@@ -30,26 +32,38 @@ impl PasswordCliContext {
             } else {
                 Self::ContainerCli
             };
-        } else {
-            let cli_ctx = classify_password_cli(token);
-            if cli_ctx != Self::None {
-                *self = cli_ctx;
-            }
+            return;
         }
+        *self = match (*self, classify_password_cli(token)) {
+            (Self::None, Self::None) if is_git(token) => Self::Git,
+            (Self::Git | Self::GitPlainUser, Self::None)
+                if ["push", "branch", "add", "stash"].contains(&token) =>
+            {
+                Self::GitPlainUser
+            }
+            (Self::GitPlainUser, Self::None) if !token.starts_with('-') => Self::Git,
+            (current, Self::None) => current,
+            (_, found) => found,
+        };
     }
 
     pub(crate) fn is_short_password_flag(self, token: &str) -> bool {
         match self {
-            Self::None | Self::ContainerCli => false,
+            Self::None | Self::ContainerCli | Self::Git | Self::GitPlainUser => false,
             Self::ShortLowerP => token == "-p",
             Self::ArchiveLowerAndUpperP => matches!(token, "-p" | "-P"),
         }
+    }
+
+    pub(crate) fn is_plain_user_flag(self, token: &str) -> bool {
+        self == Self::GitPlainUser && token == "-u"
     }
 }
 
 #[derive(Default)]
 pub(crate) struct SecretContext {
     next_value: bool,
+    pass_label: bool,
     bare_basic_prose: bool,
     authorization_line: bool,
     key_waiting: bool,
@@ -112,7 +126,12 @@ impl SecretContext {
             && !self.authorization_line
             && !continued
             && is_ordinary_prose_word(body);
+        let pass_count = self.pass_label
+            && !continued
+            && !self.authorization_line
+            && is_test_count(body.trim_end_matches([',', ';', '.', ')']));
         let non_secret_prose_value = non_secret_basic_word
+            || pass_count
             || (mode == super::Mode::Prose
                 && self.next_value
                 && !self.authorization_line
@@ -141,6 +160,7 @@ impl SecretContext {
             } else if !literal_value {
                 self.password_cli_context.advance(token);
             }
+            self.pass_label = !literal_value && token.eq_ignore_ascii_case("pass:");
             let short_p_password = self.password_cli_context.is_short_password_flag(token);
             let separated_assignment = token
                 .split_once('=')
@@ -161,7 +181,8 @@ impl SecretContext {
                 || separator
                 || (!literal_value
                     && (auth_marker(body, mode)
-                        || is_sensitive_prose_flag(body)
+                        || (is_sensitive_prose_flag(body)
+                            && !self.password_cli_context.is_plain_user_flag(token))
                         || short_p_password
                         || separated_assignment
                         || (self.key_waiting
@@ -224,6 +245,11 @@ fn classify_password_cli(token: &str) -> PasswordCliContext {
         | "kinit" | "--user" | "--username" => PasswordCliContext::ShortLowerP,
         _ => PasswordCliContext::None,
     }
+}
+
+fn is_git(token: &str) -> bool {
+    let word = token.trim_start_matches(['*', '`', '(', '"']);
+    matches!(word, "git" | "git.exe")
 }
 
 fn is_ordinary_prose_word(body: &str) -> bool {

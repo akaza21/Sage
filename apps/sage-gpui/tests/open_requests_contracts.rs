@@ -28,11 +28,14 @@ use sage_gpui::state::{
     SubagentTranscriptRequest, SurfacePage, UnsentPrompt, WorkbenchState, open_request_attention,
 };
 use sage_gpui::ui::Status;
-use sage_ui_model::{EditorChatPopoverMode, RailAttention, SubagentUiState};
+use sage_ui_model::{
+    EditorChatPopoverMode, EditorReviewIntent, EditorReviewScope, RailAttention, SubagentUiState,
+};
 use sage_workbench_store::{
     ChatReadMark, CleanupScope, DataCleanupStore as _, PullRequestRecord, SurfacePreferences,
     UnsentWorkRow,
 };
+use sage_workspace::path_index::focus_project;
 use uuid::Uuid;
 
 const CAPABILITIES: &str = r#"{"schemaVersion":1,"protocolVersion":"1","newSession":true,"resumeSession":true,"loadSession":false,"closeSession":false,"prompt":true,"cancel":true,"nativeSessionFork":false,"activeTurnSteer":false,"childConversationProjection":false,"childTranscriptRead":false,"collaborationEventProjection":false,"multiRootExtensionSchemaId":null,"modelCount":0,"configCount":0}"#;
@@ -132,6 +135,28 @@ fn seed_item(
     )
     .unwrap();
     id
+}
+
+fn seed_edit_texts(rt: &BackendRuntime, item: &str, file: &ResourceRef, [old, new]: [&str; 2]) {
+    let connection = rt.database().write_connection().unwrap();
+    connection
+        .execute(
+            "INSERT INTO acp_file_change_snapshots(item_id,project_id,chat_id,session_id,turn_id,
+               runtime_epoch,diff_ordinal,snapshot_revision,root_id,relative_path,old_blob,
+               new_blob,old_bytes,new_bytes,content_digest,created_at)
+             SELECT id,project_id,chat_id,session_id,turn_id,1,0,1,?2,?3,CAST(?4 AS BLOB),
+               CAST(?5 AS BLOB),length(?4),length(?5),payload_digest,updated_at
+             FROM items WHERE id=?1",
+            [item, &file.root_id, &file.relative_path, old, new],
+        )
+        .unwrap();
+}
+
+fn git_in(repo: &std::path::Path, args: &[&str]) {
+    let mut command = std::process::Command::new("git");
+    command.args(["-c", "user.name=Sage", "-c", "user.email=test@sage.local"]);
+    let status = command.args(args).current_dir(repo).status();
+    assert!(status.unwrap().success());
 }
 
 fn seed_request(
@@ -448,20 +473,28 @@ fn now_allows_a_long_command_only_after_showing_all_of_it(cx: &mut TestAppContex
     let steps = (1..40).map(|step| format!("step {step} &&\\n"));
     let long = PERMISSION.replace("npm test", &(steps.collect::<String>() + "rm -rf build"));
     let edit = PERMISSION.replace("execute", "edit");
-    let edit = edit.replace("npm test", "Edit src/__init__.py and **/*.rs");
-    let mut now = open_now(cx, &[&long, &edit]);
+    let edit = edit.replace(
+        "npm test",
+        "Edit src/__init__.py and **/*.rs\\n+api = [redacted]",
+    );
+    let form = r#""reason":"tickets: Which project?","userInput""#;
+    let form = QUESTION.replace(r#""userInput""#, form);
+    let mut now = open_now(cx, &[&long, &edit, &form]);
     let lines = now.state.read_with(now.cx, |s, _| {
         let cards = s.open_requests.waiting().map(|r| RequestCard::new(s, r));
         cards
-            .map(|card| card.unwrap().line())
+            .map(|card| card.unwrap())
+            .inspect(|card| assert!(card.suggests_first, "{card:?}"))
+            .map(|card| card.line())
             .collect::<Vec<_>>()
             .join("\n")
     });
     assert!(lines.contains(": step 1 && …"), "{lines}");
     assert!(
-        lines.contains(": Edit src/__init__.py and **/*.rs"),
+        lines.contains(": Edit src/__init__.py and **/*.rs …"),
         "{lines}"
     );
+    assert!(lines.contains("tickets: Which project?"), "{lines}");
     now.settle(350);
     assert!(now.shows("perm-summary-cut"));
 
@@ -1432,10 +1465,17 @@ fn unsent_text_on_now_keeps_its_project_and_agent(cx: &mut TestAppContext) {
         s.select_harness_for_chat(NEW_THREAD_KEY, "antigravity".into(), cx);
         s.set_composer_draft(NEW_THREAD_KEY, "an idea".into(), cx);
     });
+    let others_open = std::thread::spawn(|| {
+        let started = std::time::Instant::now();
+        while started.elapsed() < Duration::from_millis(300) {
+            focus_project("another");
+        }
+    });
     now.cx.simulate_input(&format!(" @{shared}"));
     now.settle(0);
     now.cx.simulate_keystrokes("tab");
     now.settle(0);
+    others_open.join().unwrap();
     now.state.update(now.cx, |s, cx| {
         let mentioned = format!("an idea @{shared} ");
         assert_eq!(s.composer_drafts[NEW_THREAD_KEY], mentioned);
@@ -1458,7 +1498,7 @@ fn unsent_text_on_now_keeps_its_project_and_agent(cx: &mut TestAppContext) {
     });
     install_every_agent(&mut now);
     now.settle(0);
-    assert!(now.shows("target-gone"));
+    assert!(now.shows("composer-notice"));
     let unsent = || UnsentPrompt {
         prompt: "an idea".into(),
         plan_mode: false,
@@ -1476,13 +1516,13 @@ fn unsent_text_on_now_keeps_its_project_and_agent(cx: &mut TestAppContext) {
         s.harnesses.retain(|agent| agent.id != "antigravity");
     });
     now.settle(0);
-    assert!(now.shows("target-gone"), "the agent is gone too");
+    assert!(now.shows("composer-notice"), "the agent is gone too");
     now.state.update(now.cx, |s, cx| {
         assert!(s.start_thread(unsent(), false, cx).is_err());
         s.select_harness_for_chat(NEW_THREAD_KEY, "codex".into(), cx);
     });
     now.settle(0);
-    assert!(!now.shows("target-gone"));
+    assert!(!now.shows("composer-notice"));
 }
 
 #[gpui::test]
@@ -2191,6 +2231,25 @@ fn a_command_that_does_not_fit_is_only_allowed_after_showing_all(cx: &mut TestAp
         bench.press("escape");
         bench.play(SETTLED);
     }
+    let noted = "npm test\\n(cwd: .)\\n(runs without a sandbox)";
+    bench.ask(2, &PERMISSION.replace("npm test", noted));
+    bench.play(SETTLED);
+    assert!(bench.vcx.debug_bounds("notch-answer-0").is_some());
+}
+
+#[gpui::test]
+fn the_opened_notch_allows_a_long_command_only_after_showing_its_end(cx: &mut TestAppContext) {
+    let mut bench = open_notch(cx, SurfacePage::Threads);
+    let long = "npm test\\n".repeat(60);
+    bench.ask(0, &PERMISSION.replace("npm test", &long));
+    bench.press(label("cmd-i", "ctrl-i"));
+    bench.play(SETTLED);
+    bench.press("1 1");
+    bench.play(SETTLED);
+    assert_eq!(bench.held(), 0, "1 shows the whole command");
+    bench.press("1");
+    bench.play(SETTLED);
+    assert_eq!(bench.held(), 1);
 }
 
 #[gpui::test]
@@ -2378,6 +2437,20 @@ fn a_request_during_a_search_shows_no_answers(cx: &mut TestAppContext) {
 impl NotchBench<'_> {
     fn reopened(&mut self) -> WorkbenchState {
         WorkbenchState::new(self.rt.clone())
+    }
+
+    fn reopened_during_send(&mut self, chat: &str) -> WorkbenchState {
+        let is_saved = || {
+            let rows = self.rt.settings().unsent_work().unwrap();
+            let mut rows = rows.iter();
+            rows.any(|row| row.chat_id == chat && row.part == "sending")
+        };
+        let started = std::time::Instant::now();
+        while !is_saved() {
+            assert!(started.elapsed() < Duration::from_secs(60), "not saved");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        self.reopened()
     }
 
     fn type_in(&mut self, chat: usize, text: &str) {
@@ -2666,7 +2739,7 @@ fn a_new_thread_that_was_not_created_yet_is_typed_text_again(cx: &mut TestAppCon
     let chat = bench.state.read_with(bench.vcx, |s, _| {
         s.pending_sends.keys().next().cloned().expect("a chat")
     });
-    let reopened = bench.reopened();
+    let reopened = bench.reopened_during_send(&chat);
     assert!(!reopened.composer_drafts.contains_key(NEW_THREAD_KEY));
     assert_eq!(reopened.composer_drafts[&chat], "a new idea");
 }
@@ -3077,7 +3150,7 @@ fn a_reply_leaves_held_back_messages_in_the_queue(cx: &mut TestAppContext) {
             assert_eq!(s.pending_sends[&chat].raw_draft, "new", "{ended}");
         });
         bench.play(SETTLED);
-        let reopened = bench.reopened();
+        let reopened = bench.reopened_during_send(&chat);
         let queued = reopened.queued_prompts_for(&chat).iter();
         let mut queued: Vec<_> = queued.map(|q| (q.text.as_str(), q.held)).collect();
         queued.sort_unstable();
@@ -3562,6 +3635,56 @@ fn one_press_in_a_chat_answers_and_a_lasting_number_waits_for_enter(cx: &mut Tes
 }
 
 #[gpui::test]
+fn a_request_has_the_keyboard_again_after_a_visit_to_the_editor(cx: &mut TestAppContext) {
+    cx.update(sage_gpui::shell::register_keybindings);
+    let (state, chat, vcx) = open_chat_with_a_request(cx, PERMISSION);
+    for (tries, open_notch) in [false, true].into_iter().enumerate() {
+        vcx.simulate_keystrokes(label("cmd-3", "ctrl-3"));
+        settle(vcx);
+        if open_notch {
+            vcx.simulate_keystrokes(label("cmd-i", "ctrl-i"));
+            settle(vcx);
+        }
+        vcx.simulate_keystrokes(label("cmd-2", "ctrl-2"));
+        settle(vcx);
+        let answers = |vcx: &mut VisualTestContext| {
+            vcx.simulate_keystrokes("enter");
+            settle(vcx);
+            state.read_with(vcx, |s, _| s.toasts.len())
+        };
+        assert_eq!(answers(vcx), tries, "a key pressed on the way is ignored");
+        vcx.executor().advance_clock(Duration::from_secs(1));
+        assert_eq!(answers(vcx), tries + 1);
+    }
+
+    let model = vcx.debug_bounds("comp-model-primary").expect("composer");
+    let composer = gpui::point(model.origin.x, model.origin.y - px(24.0));
+    vcx.simulate_click(composer, Modifiers::none());
+    vcx.simulate_input("next");
+    for (asked_meanwhile, draft) in [(false, "next!"), (true, "next!!")] {
+        vcx.simulate_keystrokes(label("cmd-3", "ctrl-3"));
+        settle(vcx);
+        if asked_meanwhile {
+            change_turns(&state, &chat, vcx, |turns| {
+                close_request(turns, ServerRequestState::Cancelled);
+                ask_in_a_new_turn(turns, "npm publish");
+            });
+        }
+        vcx.simulate_keystrokes(label("cmd-2", "ctrl-2"));
+        settle(vcx);
+        vcx.executor().advance_clock(Duration::from_secs(1));
+        vcx.simulate_input("!");
+        settle(vcx);
+        let shown = state.read_with(vcx, |s, _| s.composer_drafts.get(&chat).cloned());
+        assert_eq!(
+            shown.as_deref(),
+            Some(draft),
+            "the draft keeps the keyboard"
+        );
+    }
+}
+
+#[gpui::test]
 fn a_question_in_a_chat_is_answered_by_its_buttons(cx: &mut TestAppContext) {
     let (state, _, vcx) = open_chat_with_a_request(cx, QUESTION);
     let second = vcx.debug_bounds("perm-opt-answer-1-idle").expect("B");
@@ -3612,6 +3735,7 @@ fn a_first_message_that_could_not_be_sent_stays_in_threads_and_on_now(cx: &mut T
     }
     let chat = now.state.update(now.cx, |s, cx| {
         let chat = s.pending_send_turns.keys().next().cloned().unwrap();
+        assert_eq!(s.thread_status(&chat), Some(Status::Running));
         let failed = sage_gpui::runtime::BackendEvent::SendFailed {
             chat_id: chat.clone(),
             prompt: "Fix the login".into(),
@@ -3650,22 +3774,12 @@ fn a_file_lists_each_thread_that_edited_it_and_its_last_agent_until_the_commit()
         relative_path: "src/a.rs".into(),
     };
     let [first, second] = [(); 2].map(|()| rt.create_chat(&project.id).unwrap());
-    let [early, middle, late] = [20, 30, 40].map(|at| 1_700_000_000_000 + at);
+    let [early, middle, late] = [20, 30, 40].map(|at| now_millis() - 60_000 + at);
     for (chat, times) in [(&first, vec![early, late]), (&second, vec![middle])] {
         let ids = seed_turn(&rt, &project.id, chat, "completed", 10);
         for at in times {
             let item = seed_item(&rt, chat, &ids, "completed", RESULT, at);
-            let connection = rt.database().write_connection().unwrap();
-            connection
-                .execute(
-                    "INSERT INTO acp_file_change_snapshots(item_id,project_id,chat_id,session_id,
-                       turn_id,runtime_epoch,diff_ordinal,snapshot_revision,root_id,relative_path,
-                       old_blob,new_blob,old_bytes,new_bytes,content_digest,created_at)
-                     SELECT id,project_id,chat_id,session_id,turn_id,1,0,1,?2,?3,X'61',X'62',1,1,
-                       payload_digest,updated_at FROM items WHERE id=?1",
-                    [&item, &file.root_id, &file.relative_path],
-                )
-                .unwrap();
+            seed_edit_texts(&rt, &item, &file, ["a", "b"]);
         }
     }
     let edits = rt.file_edits(&project.id, &file, 10).unwrap();
@@ -3675,21 +3789,9 @@ fn a_file_lists_each_thread_that_edited_it_and_its_last_agent_until_the_commit()
         .collect();
     assert_eq!(edits, [(first.as_str(), late), (second.as_str(), middle)]);
 
-    let git = |args: &[&str]| {
-        let mut command = std::process::Command::new("git");
-        command.args(["-c", "user.name=Sage", "-c", "user.email=test@sage.local"]);
-        assert!(
-            command
-                .args(args)
-                .current_dir(&repo)
-                .status()
-                .unwrap()
-                .success()
-        );
-    };
     std::fs::create_dir_all(repo.join("src")).unwrap();
     std::fs::write(repo.join("src/a.rs"), "fn a() {}\n").unwrap();
-    git(&["init", "-q"]);
+    git_in(&repo, &["init", "-q"]);
     let changed = HashSet::from([file.relative_path.clone()]);
     let marked = || {
         let edits = rt.uncommitted_agent_edits(&project.id, &file.root_id, &changed);
@@ -3699,7 +3801,134 @@ fn a_file_lists_each_thread_that_edited_it_and_its_last_agent_until_the_commit()
             .collect::<Vec<_>>()
     };
     assert_eq!(marked(), [(file.relative_path.clone(), first)]);
-    git(&["add", "."]);
-    git(&["commit", "-q", "-m", "Commit the edit"]);
+    git_in(&repo, &["add", "."]);
+    git_in(&repo, &["commit", "-q", "-m", "Commit the edit"]);
     assert!(marked().is_empty());
+}
+
+#[test]
+fn a_new_branch_waits_until_no_agent_works_in_the_folder() {
+    let dirs = ["profile", "repo"].map(|name| {
+        std::env::temp_dir().join(format!("sage-new-branch-{name}-{}", Uuid::new_v4()))
+    });
+    std::fs::create_dir_all(&dirs[1]).unwrap();
+    git_in(&dirs[1], &["init", "-q", "-b", "main"]);
+    git_in(&dirs[1], &["commit", "-q", "--allow-empty", "-m", "Start"]);
+    let rt = BackendRuntime::open_in(dirs[0].clone()).unwrap();
+    let project = rt.create_project(&dirs[1]).unwrap().project.unwrap();
+    let chat = rt.create_chat(&project.id).unwrap();
+    seed_turn(&rt, &project.id, &chat, "running", now_millis());
+    let made = rt.git_create_branch(&project.id, &project.roots[0].id, "new", None);
+    let head = std::fs::read_to_string(dirs[1].join(".git/HEAD")).unwrap();
+    drop(rt);
+    for dir in &dirs {
+        let _ = std::fs::remove_dir_all(dir);
+    }
+    let refused = made.unwrap_err().to_string();
+    assert!(
+        refused.contains("Can't switch branches while an agent is working"),
+        "{refused}"
+    );
+    assert_eq!(head, "ref: refs/heads/main\n");
+}
+
+#[gpui::test]
+fn what_a_chat_changed_is_still_shown_after_the_commit(cx: &mut TestAppContext) {
+    let mut now = open_now(cx, &[]);
+    let (chat, ids) = finished_chat(&mut now, "Fixed");
+    let rt = now.state.read_with(now.cx, |s, _| s.runtime.clone());
+    let (payload, root_id): (String, String) = rt
+        .database()
+        .connection()
+        .query_row(
+            "SELECT payload_json, r.id FROM items i, project_roots r
+             WHERE kind='fileChangeDiff'",
+            [],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .unwrap();
+    let file = ResourceRef {
+        root_id,
+        relative_path: "src/login.rs".into(),
+    };
+    let started = now_millis();
+    let edits = [["one\n", "two\n"], ["two\n", "two\nthree\n"]];
+    for (at, texts) in (started..).zip(edits) {
+        let item = seed_item(&rt, &chat, &ids, "completed", &payload, at);
+        seed_edit_texts(&rt, &item, &file, texts);
+    }
+
+    let repo = now.dirs[1].clone();
+    let write = |lines: usize| {
+        std::fs::create_dir_all(repo.join("src")).unwrap();
+        let text = "two\nthree\n".to_owned() + &"later\n".repeat(lines);
+        std::fs::write(repo.join("src/login.rs"), text).unwrap();
+    };
+    git_in(&repo, &["init", "-q", "-b", "main"]);
+    git_in(&repo, &["commit", "-q", "--allow-empty", "-m", "Start"]);
+    git_in(&repo, &["branch", "other"]);
+    write(3);
+    now.state.update(now.cx, |s, cx| {
+        s.set_overview_open(false, cx);
+        let (chat, file) = (Some(chat.clone()), file.clone());
+        s.open_diff_in_right_pane_for_chat(chat, Some(ids[1].clone()), file, cx);
+    });
+    let shown_lines = |now: &mut NowBench| {
+        let project = now.state.read_with(now.cx, |s, _| s.projects[0].id.clone());
+        let refresh = sage_repo_state::RefreshReason::UserRefresh;
+        let refreshed = rt.repo_state().refresh_and_wait(&project, refresh);
+        rt.tokio_handle().block_on(refreshed);
+        now.state.update(now.cx, |s, cx| {
+            let project_id = Some(project);
+            s.handle_backend_event(BackendEvent::RepoStateChanged { project_id }, cx);
+        });
+        now.settle(1_000);
+        let is_shown = |row: &i32| now.shows(format!("diff-cmt-{row}").leak());
+        (0..12).filter(is_shown).count()
+    };
+    assert_eq!(
+        shown_lines(&mut now),
+        5,
+        "Git shows all that is not committed"
+    );
+    git_in(&repo, &["add", "."]);
+    git_in(&repo, &["commit", "-q", "-m", "Fix the login"]);
+    assert_eq!(
+        shown_lines(&mut now),
+        6,
+        "one line replaced, one added and three around them"
+    );
+    write(9);
+    assert_eq!(
+        shown_lines(&mut now),
+        6,
+        "the later lines are not from this chat"
+    );
+    git_in(&repo, &["checkout", "-q", "-f", "other"]);
+    let no_comments = "a line without a known place takes no comment";
+    assert_eq!(shown_lines(&mut now), 0, "{no_comments}");
+    write(9);
+    assert_eq!(shown_lines(&mut now), 6);
+
+    let project = now.state.read_with(now.cx, |s, _| s.projects[0].id.clone());
+    let new_lines = |text: &str| {
+        std::fs::write(repo.join("src/login.rs"), text).unwrap();
+        let git = rt.git_file_diff(&project, &file);
+        let (diff, _) = rt.chat_diff(&project, &(chat.clone(), None), &file, git);
+        let lines = diff.unwrap().hunks.remove(0).lines;
+        lines.iter().map(|line| line.new_line).collect::<Vec<_>>()
+    };
+    assert_eq!(new_lines("top\ntwo\nthree\n")[2..], [Some(2), Some(3)]);
+    assert_eq!(new_lines(&"two\nthree\n".repeat(2)), [None; 3]);
+    write(9);
+
+    now.state.update(now.cx, |s, cx| {
+        s.enter_editor_review_for_file_in_chat(Some(chat), Some(ids[1].clone()), file, cx);
+    });
+    assert_eq!(shown_lines(&mut now), 6, "the review in the Editor");
+    let scope = EditorReviewScope::AllGit;
+    now.state.update(now.cx, |s, cx| {
+        s.dispatch_review_intent(EditorReviewIntent::SetScope { scope }, cx);
+    });
+    assert_eq!(shown_lines(&mut now), 11);
 }

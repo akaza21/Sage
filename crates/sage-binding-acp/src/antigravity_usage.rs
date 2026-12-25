@@ -82,9 +82,7 @@ pub(crate) fn usage_outcome(binding: &AdmittedStandardAcpBinding) -> UsageProbeO
     if binding.revalidate().is_err() {
         return UsageProbeOutcome::TransientFailure;
     }
-    let Some(environment) = binding_environment(binding) else {
-        return UsageProbeOutcome::TransientFailure;
-    };
+    let environment = binding_environment(binding);
     let usage_args = usage_probe_args(binding.harness_version());
     let outcome = match run_probe_with_stderr(
         &binding.candidate().runtime.path,

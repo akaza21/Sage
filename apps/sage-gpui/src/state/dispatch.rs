@@ -222,7 +222,12 @@ impl WorkbenchState {
         cx: &mut Context<Self>,
     ) -> Option<String> {
         let from_draft = self.active_chat_id.is_none();
-        if !self.ensure_project_active(project_id, cx) {
+        let choice = self.chat_selections.get(DRAFT_CHAT_KEY).cloned();
+        let active = self.ensure_project_active(project_id, cx);
+        if let Some(choice) = choice {
+            self.insert_chat_selection(DRAFT_CHAT_KEY.to_owned(), choice);
+        }
+        if !active {
             return None;
         }
         match self.runtime.create_chat(project_id) {

@@ -49,6 +49,10 @@ impl ResourceMapper for RepoMapper {
             .or_else(|| norm.strip_prefix("/w/"))?;
         SafeResourceRef::new(SageRootId::parse("root-par03").expect("valid root"), rel).ok()
     }
+
+    fn read_diff_context(&self, file: &SafeResourceRef) -> Option<String> {
+        (file.relative_path.as_str() == "kept.rs").then(|| "old\nend\n".to_owned())
+    }
 }
 
 fn replay_frames(frames: impl IntoIterator<Item = Value>) -> Vec<AdapterEvent> {
@@ -263,6 +267,61 @@ fn a_change_is_stored_with_the_whole_file_before_and_after_it() {
 }
 
 #[test]
+fn a_permission_card_says_what_happens_and_says_it_once() {
+    let write = |path: &str| json!({"file_path":path,"content":"new\nend\n"});
+    let edit = json!({"file_path":"/w/kept.rs","old_string":"old","new_string":"new"});
+    let command = "cd web\nnpm test -- --watch=false";
+    for (tool, input, description, expected) in [
+        (
+            "Write",
+            write("/w/kept.rs"),
+            "",
+            "Overwrite kept.rs?\n-old\n+new\n end",
+        ),
+        (
+            "Write",
+            write("/w/hello.txt"),
+            "",
+            "Create hello.txt?\n+new\n+end",
+        ),
+        (
+            "Write",
+            write("/etc/x.txt"),
+            "",
+            "Write /etc/x.txt?\n+new\n+end",
+        ),
+        ("Edit", edit, "Edit kept.rs", "Edit kept.rs?\n-old\n+new"),
+        (
+            "Bash",
+            json!({"command":command}),
+            "cd web npm test -- --wa…",
+            command,
+        ),
+    ] {
+        let events = replay_frames([
+            json!({"type":"assistant","session_id":"claude-session","message":{"id":"msg","role":"assistant",
+                "content":[{"type":"tool_use","id":"t1","name":tool,"input":input}]}}),
+            json!({"type":"control_request","request_id":"cli-1","request":{"subtype":"can_use_tool",
+                "tool_name":tool,"tool_use_id":"t1","input":input,"description":description}}),
+        ]);
+        let asked = events.iter().find_map(|event| match event {
+            AdapterEvent::PermissionRequest {
+                payload:
+                    NormalizedPayload::PermissionRequest {
+                        summary, reason, ..
+                    },
+                ..
+            } => Some((
+                summary.as_str(),
+                reason.as_ref().map(|reason| reason.as_str()),
+            )),
+            _ => None,
+        });
+        assert_eq!(asked, Some((expected, None)));
+    }
+}
+
+#[test]
 fn par03_plan_exit_compaction_internal_plan_and_text_editor_contracts() {
     let events = replay_frames([
         json!({"type":"assistant","parent_tool_use_id":null,"message":{"id":"m1","content":[
@@ -316,7 +375,12 @@ fn par03_plan_exit_compaction_internal_plan_and_text_editor_contracts() {
 
     // L-S5: ExitPlanMode arriving via can_use_tool persists ToolDetail::SwitchMode.plan_markdown
     // and offers Claude-style plan approval scope labels.
+    let call = |plan: &str| {
+        json!({"type":"assistant","parent_tool_use_id":null,"message":{"id":"m1","content":[
+            {"type":"tool_use","id":"t-exit-perm","name":"ExitPlanMode","input":{"plan":plan}}]}})
+    };
     let perm_events = replay_frames([
+        call("# Earlier plan"),
         json!({
             "type": "control_request",
             "request_id": "req-plan-1",

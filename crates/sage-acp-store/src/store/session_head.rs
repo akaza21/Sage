@@ -140,12 +140,13 @@ pub(super) fn resumable_conversation(
     let latest = connection
         .query_row(
             &format!(
-                "SELECT p.id, p.binding_id=?4 AND p.state IN ('failed','closed') AND {RESUMABLE}
+                "SELECT p.id, p.state IN ('failed','closed') AND {RESUMABLE}
                     AND NOT EXISTS(SELECT 1 FROM session_facts f WHERE f.session_id=p.id
                       AND f.kind='turnUndoSettled'
                       AND json_extract(f.payload_json,'$.state')='rolledBack')
                  FROM agent_sessions p
                  WHERE p.project_id=?1 AND p.chat_id=?2 AND p.legacy=0 AND p.ordinal<?3
+                   AND p.binding_id=?4
                    AND EXISTS(SELECT 1 FROM turns t
                               WHERE t.session_id=p.id AND t.delivery_state='correlated')
                  ORDER BY p.ordinal DESC LIMIT 1"
@@ -170,18 +171,11 @@ pub fn forgets_earlier_messages(
 ) -> Result<bool, StoreError> {
     Ok(database.connection().query_row(
         concat!(
-            "WITH RECURSIVE conversation(id,project_id,chat_id,ordinal,resumes) AS (
-               SELECT id,project_id,chat_id,ordinal,resumes_session_id
-                 FROM agent_sessions WHERE id=?1
-               UNION
-               SELECT s.id,s.project_id,s.chat_id,s.ordinal,s.resumes_session_id
-                 FROM agent_sessions s JOIN conversation c ON s.id=c.resumes)
-             SELECT EXISTS(SELECT 1 FROM (SELECT project_id,chat_id,MIN(ordinal) AS ordinal
-                                          FROM conversation) start
-               JOIN agent_sessions p ON p.project_id=start.project_id
-                 AND p.chat_id=start.chat_id AND p.ordinal<start.ordinal AND p.legacy=0
+            "SELECT EXISTS(SELECT 1 FROM agent_sessions s
+               JOIN agent_sessions p ON p.project_id=s.project_id
+                 AND p.chat_id=s.chat_id AND p.ordinal<s.ordinal AND p.legacy=0
                JOIN turns t ON t.session_id=p.id AND t.delivery_state='correlated'
-               WHERE ",
+               WHERE s.id=?1 AND s.resumes_session_id IS NULL AND ",
             super::turn_undo::visible_turn!("t.session_id", "t.id"),
             ")"
         ),

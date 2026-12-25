@@ -14,9 +14,10 @@ use crate::{
     diff_parse::{added_file_diff, parse_unified_diff},
     ensure_success,
     oid::admit_oid,
+    parse::NumstatByPath,
     repository_boundary, run_git, status_cache,
 };
-use sage_domain::{editor::FileDiff, resource::ResourceRef};
+use sage_domain::{editor::FileDiff, repository::FileChange, resource::ResourceRef};
 use sage_workspace::{Workspace, open_workspace_text_file};
 
 pub(crate) const MAX_DIFF_BYTES: usize = 10 * 1024 * 1024;
@@ -31,6 +32,7 @@ pub(crate) const ONE_COMMIT: [&str; 8] = [
     "--format=",
 ];
 const FILES_DIFFER: i32 = 1;
+const MAX_COUNTED_NEW_FILES: usize = 200;
 const DEFAULT_CONTEXT_LINES: usize = 3;
 const BINARY_SNIFF_BYTES: usize = 8_192;
 
@@ -89,6 +91,30 @@ fn read_untracked_diff_prefix(
         String::from_utf8_lossy(&bytes).into_owned()
     };
     Ok((content, false, truncated))
+}
+
+pub(crate) async fn untracked_line_counts(
+    workspace: Workspace,
+    changes: Vec<FileChange>,
+) -> NumstatByPath {
+    let count = move || {
+        let mut bytes_left = MAX_DIFF_BYTES as u64;
+        let untracked = changes.iter().filter(|c| c.worktree_status == "untracked");
+        let lines_of = |change: &FileChange| {
+            let path = &change.resource.relative_path;
+            let size = std::fs::metadata(workspace.root().join(path)).ok()?.len();
+            bytes_left = bytes_left.checked_sub(size)?;
+            let (content, is_binary, _) =
+                read_untracked_diff_prefix(&workspace, &change.resource).ok()?;
+            let lines = content.lines().count() as u64;
+            (!is_binary).then(|| (path.clone(), (Some(lines), Some(0))))
+        };
+        untracked
+            .take(MAX_COUNTED_NEW_FILES)
+            .filter_map(lines_of)
+            .collect()
+    };
+    tokio::task::spawn_blocking(count).await.unwrap_or_default()
 }
 
 pub(crate) async fn path_before_rename(
@@ -191,27 +217,32 @@ async fn load_raw_diff(
     } else {
         Some(repository_diff_base_with(workspace.root(), true).await?)
     };
-    let mut args = vec![
-        "diff",
-        "--no-ext-diff",
-        "--no-textconv",
-        "--no-color",
-        &context,
-    ];
-    if matches!(scope, Some(GitDiffScope::Staged)) {
-        args.push("--cached");
-    }
-    if let Some(base) = &base {
-        args.push(base);
-    }
-    args.extend(["--", relative_path.as_str()]);
-    let output = run_git_user(workspace.root(), &args, MAX_DIFF_BYTES).await?;
-    ensure_success(&output)?;
+    let is_staged = matches!(scope, Some(GitDiffScope::Staged));
+    let diff_from = async |base: Option<&str>| {
+        let mut args = vec!["diff", "--no-ext-diff", "--no-textconv", "--no-color"];
+        args.push(&context);
+        args.extend(is_staged.then_some("--cached"));
+        args.extend(base);
+        args.extend(["--", relative_path.as_str()]);
+        let output = run_git_user(workspace.root(), &args, MAX_DIFF_BYTES).await?;
+        ensure_success(&output)?;
+        AppResult::Ok(output)
+    };
+    let mut output = diff_from(base.as_deref()).await?;
 
-    if !matches!(scope, Some(GitDiffScope::Staged))
-        && output.stdout.is_empty()
+    if !is_staged
+        && (output.stdout.is_empty() || is_deletion(&output.stdout))
         && is_untracked(workspace.root(), relative_path).await?
     {
+        if let Some(base) = base.filter(|_| !output.stdout.is_empty()) {
+            let committed = format!("{base}:{relative_path}");
+            output = diff_from(Some(&committed)).await?;
+            return Ok(RawDiff::Unified {
+                resource,
+                stdout: output.stdout,
+                truncated: output.stdout_truncated,
+            });
+        }
         let (content, binary, truncated) = read_untracked_diff_prefix(workspace, &resource)?;
         return Ok(RawDiff::Untracked {
             resource,
@@ -320,6 +351,13 @@ pub(crate) async fn repository_diff_base_with(
     Ok(oid.into())
 }
 
+fn is_deletion(diff: &[u8]) -> bool {
+    let mut header = diff.split(|byte| *byte == b'\n').skip(1);
+    header
+        .next()
+        .is_some_and(|line| line.starts_with(b"deleted file mode"))
+}
+
 async fn is_untracked(root: &Path, relative_path: &str) -> AppResult<bool> {
     let output = run_git_user(
         root,
@@ -335,5 +373,6 @@ async fn is_untracked(root: &Path, relative_path: &str) -> AppResult<bool> {
     )
     .await?;
     ensure_success(&output)?;
-    Ok(output.stdout.starts_with(b"? "))
+    let mut records = output.stdout.split(|byte| *byte == 0);
+    Ok(records.any(|record| record.strip_prefix(b"? ") == Some(relative_path.as_bytes())))
 }

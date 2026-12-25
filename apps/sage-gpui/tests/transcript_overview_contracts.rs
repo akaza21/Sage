@@ -242,6 +242,7 @@ fn s125_s126_s138_overview_tasks_files_and_file_preview_diff_gate_contracts() {
                             vec![FileChangeProjection {
                                 resource: res_loc(rel),
                                 operation: FileOperation::Updated,
+                                by_command: true,
                                 original_resource: None,
                                 summary: SafeText::new("sum", format!("+{a} -{d}")).unwrap(),
                                 additions: Some(a),
@@ -381,11 +382,22 @@ fn s125_s126_s138_overview_tasks_files_and_file_preview_diff_gate_contracts() {
             additions: Some(10),
             deletions: Some(2),
             blob_hash: None,
+            by_command: false,
         }];
         let with_git = chat_edited_files(&proj.id, &loaded, false, &repo_git);
         assert_eq!(
             (with_git[0].additions, with_git[0].deletions),
             (Some(10), Some(2))
+        );
+        assert!(with_git[0].by_command && !with_git[2].by_command);
+        let [mut unstaged, mut staged] = [repo_git[0].clone(), repo_git[0].clone()];
+        unstaged.worktree_status = "untracked".into();
+        staged.index_status = "deleted".into();
+        let untracked_again = chat_edited_files(&proj.id, &loaded, false, &[staged, unstaged]);
+        assert_eq!(
+            (untracked_again[0].additions, untracked_again[0].deletions),
+            (Some(3), Some(1)),
+            "a file taken out of Git but kept on disk has the chat's own counts"
         );
         let _ = std::fs::remove_dir_all(&base);
     }

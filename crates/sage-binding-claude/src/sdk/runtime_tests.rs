@@ -304,7 +304,7 @@ fn a_suggested_rule_is_offered_for_this_session_and_for_this_person_in_this_proj
     use sage_acp_protocol::contract::SafeText;
     let session = json!({"type":"addRules","rules":[{"toolName":"Bash","ruleContent":"cargo test"}],
         "behavior":"allow","destination":"session"});
-    let local = json!({"type":"addRules","rules":[{"toolName":"Bash","ruleContent":"cargo test:*"}],
+    let local = json!({"type":"addRules","rules":[{"toolName":"Bash","ruleContent":"cargo test:*"},{"toolName":"Bash","ruleContent":"git add *"}],
         "behavior":"allow","destination":"localSettings"});
     let saved_in = |destination: &str| {
         let mut rule = local.clone();
@@ -334,11 +334,11 @@ fn a_suggested_rule_is_offered_for_this_session_and_for_this_person_in_this_proj
         [
             (
                 "allow-always-session",
-                "Yes, and don't ask again this session"
+                "Yes, and don't ask again for Bash(cargo test) this session"
             ),
             (
                 "allow-always-localSettings",
-                "Yes, and don't ask again in this project"
+                "Yes, and don't ask again for Bash(cargo test:*) and Bash(git add *) in this project"
             ),
         ]
     );

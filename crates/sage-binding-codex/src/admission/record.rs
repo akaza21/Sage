@@ -1,14 +1,13 @@
 use super::{
-    AdmittedCodexBinding, CodexAdmissionUnavailable, ObservedEntrypoint, ObservedLaunchInputs,
-    observed_environment,
+    AdmittedCodexBinding, CodexAdmissionUnavailable, ObservedEntrypoint,
     verify::{observed_binding_digest, observed_entrypoint_identity, sha256_hex},
 };
 
 impl AdmittedCodexBinding {
-    pub(crate) fn admit_observed_with_inputs(
+    pub fn admit_observed(
         executable: std::path::PathBuf,
         version: String,
-        inputs: std::sync::Arc<dyn ObservedLaunchInputs>,
+        codex_home: Option<String>,
     ) -> Result<Self, CodexAdmissionUnavailable> {
         if version.is_empty() || version.len() > 512 {
             return Err(CodexAdmissionUnavailable::IndependentAdmission);
@@ -17,16 +16,14 @@ impl AdmittedCodexBinding {
         #[cfg(windows)]
         let manifest = npm_manifest_expectation(&entrypoint.path)
             .map_err(|_| CodexAdmissionUnavailable::IndependentAdmission)?;
-        let environment = observed_environment(&entrypoint.path, inputs.as_ref())?;
-        let binding_digest = observed_binding_digest(&entrypoint, &environment);
+        let binding_digest = observed_binding_digest(&entrypoint, codex_home.as_deref());
         let artifact_digest = sha256_hex(entrypoint.sha256);
         let binding_digest_hex = sha256_hex(binding_digest);
         let characterisation = sage_acp_core::codex_characterisation(&version);
         Ok(Self {
             entrypoint,
             observed: Some(ObservedEntrypoint {
-                environment,
-                inputs,
+                codex_home,
                 #[cfg(windows)]
                 manifest,
             }),
@@ -78,7 +75,7 @@ impl AdmittedCodexBinding {
         ]
         .into_iter()
         .map(|(name, path)| {
-            fixture_child_environment_path(path).map(|path| (name.to_owned(), path))
+            fixture_child_environment_path(path).map(|path| (name.into(), path.into()))
         })
         .collect::<Result<Vec<_>, _>>()?;
         Ok(Self {

@@ -15,7 +15,8 @@ use sage_gpui::platform::label;
 use sage_gpui::runtime::{BackendEvent, BackendRuntime};
 use sage_gpui::shell::{WorkbenchView, display_chat_title};
 use sage_gpui::state::{
-    ActiveOverlay, EditorOriginChat, SettingsSection, SurfacePage, WorkbenchState,
+    ActiveOverlay, EditorOriginChat, PendingSendSnapshot, SettingsSection, SurfacePage,
+    WorkbenchState,
 };
 use sage_gpui::ui::Status;
 use sage_ui_model::EditorChatPopoverMode;
@@ -1150,7 +1151,19 @@ fn board_moves_a_card_to_done_by_mouse_and_keyboard(cx: &mut TestAppContext) {
     bench.click("threads-as-board");
     bench.vcx.simulate_resize(size(px(1800.0), px(900.0)));
     bench.settle();
-    assert!(bench.is_card_in("t-3", "lane-Not started"));
+    let sending = PendingSendSnapshot {
+        raw_draft: "Go on".into(),
+        attachments: Vec::new(),
+        chips: Vec::new(),
+    };
+    for (sent, lane) in [(Some(sending), "lane-Running"), (None, "lane-Not started")] {
+        bench.state.update(bench.vcx, |state, cx| {
+            state.pending_sends = sent.map(|turn| ("t-3".into(), turn)).into_iter().collect();
+            cx.notify();
+        });
+        bench.settle();
+        assert!(bench.is_card_in("t-3", lane), "{lane}");
+    }
 
     let done = bench.vcx.debug_bounds("lane-Done").unwrap().center();
     for escape in [true, false] {
@@ -1814,13 +1827,26 @@ fn leaving_a_project_that_cannot_be_read_keeps_its_chats(cx: &mut TestAppContext
         .execute_batch(
             "INSERT INTO agent_sessions(id,project_id,chat_id,ordinal,binding_id,binding_digest,
                capabilities_json,state,residency,created_at,updated_at)
-             SELECT 's-'||id,project_id,id,0,'agent',printf('%064d',0),'{}','ready','cold',1,1
+             SELECT 's-'||id,project_id,id,0,'sage-simulator',printf('%064d',0),'{}','ready','cold',1,1
              FROM chats;
-             DELETE FROM acp_session_usage;",
+             INSERT INTO session_runtime_epochs(project_id,chat_id,session_id,runtime_epoch,state,
+               artifact_digest,started_at)
+             SELECT project_id,chat_id,id,1,'running',binding_digest,1 FROM agent_sessions;
+             INSERT INTO turns(id,project_id,chat_id,session_id,runtime_epoch,ordinal,
+               client_intent_id,state,delivery_state,created_at,updated_at,terminal_at)
+             SELECT 't-'||id,project_id,chat_id,id,1,0,id,'completed','correlated',1,1,1
+             FROM agent_sessions;
+             INSERT INTO items(id,project_id,chat_id,session_id,turn_id,runtime_epoch,ordinal,
+               origin,kind,lifecycle,payload_json,payload_bytes,payload_digest,created_at,
+               updated_at,terminal_at)
+             SELECT 'i-'||id,project_id,chat_id,session_id,id,1,0,'primary','text','completed',
+               '{}',2,printf('%064d',0),1,1,1
+             FROM turns;",
         )
         .unwrap();
     drop(connection);
-    assert!(bench.rt.bootstrap().is_err());
+    let unreadable = bench.rt.bootstrap().unwrap_err().to_string();
+    assert!(unreadable.contains("missing field `role`"), "{unreadable}");
     bench
         .rt
         .rename_chat(&bench.project_id, &bench.chat_b, "Kept")

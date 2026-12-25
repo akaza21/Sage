@@ -66,6 +66,7 @@ impl WorkbenchState {
             model_id: self.selected_model_id.clone(),
             effort: self.selected_effort.clone(),
             access_mode: self.selected_access_mode,
+            access_before_plan: None,
         }
     }
 
@@ -159,6 +160,7 @@ impl WorkbenchState {
             model_id,
             effort,
             access_mode,
+            access_before_plan: None,
         })
     }
 
@@ -183,6 +185,7 @@ impl WorkbenchState {
             model_id,
             effort: None,
             access_mode: Some(saved.mode),
+            access_before_plan: None,
         })
     }
 
@@ -232,20 +235,10 @@ impl WorkbenchState {
         let Some(sel) = self.resolve_new_chat_default_selection() else {
             return false;
         };
-        let harness_changed = self.selected_harness_id != sel.harness_id;
         self.selected_harness_id = sel.harness_id;
         self.selected_model_id = sel.model_id;
         self.selected_effort = sel.effort;
-        if harness_changed && let Some(prev_mode) = self.selected_access_mode {
-            let target = self
-                .selected_harness_id
-                .as_deref()
-                .and_then(|id| self.harnesses.iter().find(|h| h.id == id));
-            self.selected_access_mode = Some(
-                super::composer::resolve_harness_switch_access_mode(prev_mode, target)
-                    .resolved_mode,
-            );
-        }
+        self.selected_access_mode = sel.access_mode;
         true
     }
 
@@ -325,6 +318,7 @@ impl WorkbenchState {
             model_id: cached_default.clone(),
             effort: None,
             access_mode: next_access,
+            access_before_plan: prev_sel.access_before_plan.filter(|_| same_harness),
         };
         self.insert_chat_selection(chat_key.to_owned(), sel);
         if let Some(next_mode) = next_access {

@@ -5,9 +5,7 @@ use sage_core::error::{AppError, AppResult};
 use sage_db::error::SqliteResultExt;
 
 use crate::{
-    chat_rows::{
-        MAX_ARCHIVED_CHATS, archived_chats_in, attach_chat_tab_in, validate_chat_identifier,
-    },
+    chat_rows::{attach_chat_tab_in, validate_chat_identifier},
     side_chat_storage::link_side_thread_in,
     workbench::persistence::persist_layout_in,
     workbench::restore::validate_tab_projection,
@@ -84,7 +82,6 @@ impl ChatArchiveStore for Database {
                 archive_foreign_chat(&transaction, project, &chat.chat_id)?;
             }
         }
-        archived_chats_in(&transaction, project)?;
         transaction.commit().db()?;
         Ok(chats)
     }
@@ -406,15 +403,15 @@ fn require_exact_attached_chats(
         .db()?;
     let rows = statement
         .query_map(
-            params![layout.project_id, MAX_ARCHIVED_CHATS as i64 + 1],
+            params![layout.project_id, MAX_RESTORED_TABS as i64 + 1],
             |row| row.get::<_, String>(0),
         )
         .db()?
         .collect::<Result<Vec<_>, _>>()
         .db()?;
-    if rows.len() > MAX_ARCHIVED_CHATS {
+    if rows.len() > MAX_RESTORED_TABS {
         return Err(AppError::ResourceLimit(format!(
-            "Project exceeds its {MAX_ARCHIVED_CHATS}-attached-Chat limit"
+            "Project exceeds its {MAX_RESTORED_TABS}-attached-Chat limit"
         )));
     }
     let durable = rows.into_iter().collect::<HashSet<_>>();

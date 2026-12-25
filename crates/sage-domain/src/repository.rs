@@ -22,6 +22,8 @@ pub struct FileChange {
     /// stat) so diff views can cache unchanged files without refetching.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub blob_hash: Option<String>,
+    #[serde(default)]
+    pub by_command: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

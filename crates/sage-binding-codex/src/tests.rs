@@ -151,7 +151,7 @@ fn pinned_codex_uses_captured_read_only_spellings_per_request_shape() {
     let value: Value = serde_json::from_slice(&start.bytes).unwrap();
     assert_eq!(value["method"], "thread/start");
     assert_eq!(value["params"]["sandbox"], "read-only");
-    assert_eq!(value["params"]["approvalPolicy"], "never");
+    assert_eq!(value["params"]["approvalPolicy"], "on-request");
     assert_eq!(value["params"]["ephemeral"], false);
     assert!(value["params"].get("runtimeWorkspaceRoots").is_none());
     assert_eq!(
@@ -176,7 +176,7 @@ fn pinned_codex_uses_captured_read_only_spellings_per_request_shape() {
     let client = RequiredText::new("client", "client-read-only").unwrap();
     let turn = candidate.prompt(2, &prompt, &client).unwrap();
     let turn: Value = serde_json::from_slice(&turn.bytes).unwrap();
-    assert_eq!(turn["params"]["approvalPolicy"], "never");
+    assert_eq!(turn["params"]["approvalPolicy"], "on-request");
     assert_eq!(turn["params"]["sandboxPolicy"]["type"], "readOnly");
     assert_eq!(turn["params"]["sandboxPolicy"]["networkAccess"], false);
 
@@ -185,7 +185,7 @@ fn pinned_codex_uses_captured_read_only_spellings_per_request_shape() {
     let thread = RequiredText::new("thread", "thread-resume").unwrap();
     let resume = resume_adapter.resume(3, &thread, &root, None).unwrap();
     let resume: Value = serde_json::from_slice(&resume.bytes).unwrap();
-    assert_eq!(resume["params"]["approvalPolicy"], "never");
+    assert_eq!(resume["params"]["approvalPolicy"], "on-request");
     assert_eq!(resume["params"]["sandbox"], "read-only");
     let caps = candidate.effective_capabilities().unwrap();
     assert!(caps.new_session && caps.resume_session && caps.prompt && caps.cancel);
@@ -445,7 +445,7 @@ fn an_approval_shows_what_it_allows_and_never_offers_a_lasting_rule() {
     let card = approval_card(&mut adapter, "listing", COMMAND, listing);
     assert_eq!(
         card["summary"],
-        "cat a.txt | head (network: https example.com)"
+        "cat a.txt | head\n(network: https example.com)"
     );
 
     adapter.refuse_edits_for_test();
@@ -463,7 +463,7 @@ fn an_approval_shows_what_it_allows_and_never_offers_a_lasting_rule() {
     );
     assert_eq!(
         card["summary"],
-        format!("{script} (runs without a sandbox)")
+        format!("{script}\n(runs without a sandbox)")
     );
     assert_eq!(
         card["offeredOptionKinds"],
@@ -479,6 +479,29 @@ fn an_approval_shows_what_it_allows_and_never_offers_a_lasting_rule() {
         .expect("allow reply");
     let reply: Value = serde_json::from_slice(&bytes).unwrap();
     assert_eq!(reply["result"]["decision"], "acceptForSession");
+
+    let system = r"C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe";
+    for (shell, quoted, shown) in [
+        (
+            system,
+            r#""Get-Content '.\\a.txt'""#,
+            r"Get-Content '.\a.txt'",
+        ),
+        (system, "Get-Date", "Get-Date"),
+        (
+            r"D:\tools\powershell.exe",
+            "ls",
+            r#""D:\tools\powershell.exe" -Command ls"#,
+        ),
+    ] {
+        let read = json!({"command":format!("\"{shell}\" -Command {quoted}"),
+            "commandActions":[{"type":"read","command":"cat"}]});
+        let card = approval_card(&mut adapter, shown, COMMAND, read);
+        assert_eq!(
+            card["summary"],
+            format!("{shown}\n(runs without a sandbox)")
+        );
+    }
 
     let more = json!({"command":script,"additionalPermissions":{"network":{"enabled":true}}});
     let card = approval_card(&mut adapter, "more-access", COMMAND, more);
@@ -509,7 +532,7 @@ fn an_approval_shows_what_it_allows_and_never_offers_a_lasting_rule() {
     assert_eq!(
         (&card["summary"], &card["reason"]),
         (
-            &json!("ls (runs without a sandbox)"),
+            &json!("ls\n(runs without a sandbox)"),
             &json!("A helper agent asks.")
         )
     );
@@ -530,7 +553,7 @@ fn an_approval_shows_what_it_allows_and_never_offers_a_lasting_rule() {
     );
     let files = json!({"threadId":"thread-2","turnId":"turn-9"});
     let card = approval_card(&mut adapter, "helper-files", FILES, files);
-    assert_eq!(card["summary"], "Create C:\\elsewhere\\helper.txt");
+    assert_eq!(card["summary"], "Create C:\\elsewhere\\helper.txt\n+hello");
     approval_card(&mut adapter, "helper-stopped", COMMAND, from_helper);
     let withdrawn = json!({"method":"serverRequest/resolved","params":{"threadId":"thread-2","requestId":"helper-stopped"}});
     assert!(matches!(
@@ -543,14 +566,14 @@ fn an_approval_shows_what_it_allows_and_never_offers_a_lasting_rule() {
     let started = json!({"method":"item/started","params":{"threadId":"thread-1","turnId":"turn-1","item":{
     "id":"item-1","type":"fileChange","status":"inProgress","changes":[
         {"path":"C:\\elsewhere\\new.txt","kind":{"type":"add"},"diff":"hello"},
-        {"path":"C:\\elsewhere\\old.txt","kind":{"type":"update","move_path":"C:\\elsewhere\\moved.txt"},"diff":""},
+        {"path":"C:\\elsewhere\\old.txt","kind":{"type":"update","move_path":"C:\\elsewhere\\moved.txt"},"diff":"@@ -1,2 +1,2 @@\n kept\n-before\n+token=hunter2hunter2\n"},
         {"path":"C:\\elsewhere\\gone.txt","kind":{"type":"delete"},"diff":""}
     ]}}});
     adapter.feed_ok(&started);
     let card = approval_card(&mut adapter, "files", FILES, json!({}));
     assert_eq!(
         card["summary"],
-        "Create C:\\elsewhere\\new.txt\nMove C:\\elsewhere\\old.txt to C:\\elsewhere\\moved.txt\nDelete C:\\elsewhere\\gone.txt"
+        "Create C:\\elsewhere\\new.txt\n+hello\nMove C:\\elsewhere\\old.txt to C:\\elsewhere\\moved.txt\n kept\n-before\n+[redacted]\nDelete C:\\elsewhere\\gone.txt"
     );
     assert_eq!(
         card["alwaysAllowScopes"],

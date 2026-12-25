@@ -62,7 +62,8 @@ fn agy_runtime(label: &str, full_access: bool, with_artifacts_mcp: bool) -> AgyA
             Vec::new(),
             mcp,
         )
-        .with_full_access(full_access),
+        .with_full_access(full_access)
+        .with_agent_home(dir.path().canonicalize().unwrap()),
     )
     .construct(
         RuntimeEpoch::new(1).unwrap(),
@@ -397,6 +398,35 @@ fn local_sage_artifacts_auto_approves_in_auto_and_accept_edits_only() {
 }
 
 #[test]
+fn a_new_file_is_asked_about_as_new_and_an_empty_one_as_an_edit() {
+    let mut fix = agy_runtime("new-file", false, false);
+    open_agy_session(&mut fix);
+    begin_turn_in_mode(&mut fix, SessionAccessMode::Ask, "m-1");
+    std::fs::write(fix.root.join("empty.txt"), "").unwrap();
+    for (req_id, name, asked) in [
+        (201, "heron.txt", "Create file?\n+hello"),
+        (202, "empty.txt", "Edit file?\n+hello"),
+    ] {
+        let path = fix.root.join(name);
+        let call = json!({"toolCallId": name, "title": format!("Edited {name}"), "kind": "edit",
+            "locations": [{"path": path}],
+            "content": [{"type": "diff", "path": path, "oldText": "", "newText": "hello\n"}]});
+        let mut two_files = call.clone();
+        two_files["toolCallId"] = json!(format!("two-{name}"));
+        let diffs = two_files["content"].as_array_mut().unwrap();
+        diffs.push(json!({"type": "diff", "path": "/w/b.txt", "oldText": "a", "newText": "b"}));
+        let batch = ingest_tool_and_permission(&mut fix, req_id + 10, two_files);
+        assert!(!format!("{:?}", batch.events()).contains("Create "));
+        let batch = ingest_tool_and_permission(&mut fix, req_id, call);
+        let summary = batch.events().iter().find_map(|event| match event {
+            AdapterEvent::PermissionRequest { payload, .. } => Some(serde_json::to_value(payload)),
+            _ => None,
+        });
+        assert_eq!(summary.unwrap().unwrap()["payload"]["summary"], asked);
+    }
+}
+
+#[test]
 fn plan_and_ask_safety_gate_stops_file_creation_and_side_effect_tools() {
     use sage_acp_protocol::{intent::NormalizedPayload, lifecycle::TurnState};
 
@@ -431,7 +461,7 @@ fn plan_and_ask_safety_gate_stops_file_creation_and_side_effect_tools() {
     for (tag, mode, expected_code, update) in cases {
         let mut fix = agy_runtime(tag, false, false);
         open_agy_session(&mut fix);
-        begin_turn_in_mode(&mut fix, mode, &format!("msg-{tag}"));
+        let prompt_id = begin_turn_in_mode(&mut fix, mode, &format!("msg-{tag}"));
         let batch = fix
             .runtime
             .ingest(
@@ -440,6 +470,7 @@ fn plan_and_ask_safety_gate_stops_file_creation_and_side_effect_tools() {
             )
             .expect("safety gate batch");
         assert!(batch.events().iter().any(|e| matches!(e, AdapterEvent::Error(NormalizedPayload::Error { code, .. }) if code.as_str() == expected_code)), "{tag}");
+        assert!(batch.events().iter().any(|e| matches!(e, AdapterEvent::TerminalReason { remediation: Some(why), .. } if why.starts_with("Sage stopped this turn"))), "{tag}");
         assert!(
             batch.events().iter().any(|e| matches!(
                 e,
@@ -451,6 +482,172 @@ fn plan_and_ask_safety_gate_stops_file_creation_and_side_effect_tools() {
             "{tag}"
         );
         assert_eq!(batch.egress().len(), 1, "{tag}: must emit cancel");
+        let late = fix
+            .runtime
+            .ingest(
+                &frame(json!({"jsonrpc":"2.0","id":prompt_id,"result":{"stopReason":"cancelled"}})),
+                &Mapper,
+            )
+            .expect("answer to the cancel");
+        assert_eq!(late.events(), [AdapterEvent::IgnoredLate], "{tag}");
+        let next = begin_turn_in_mode(&mut fix, mode, &format!("msg-{tag}-next"));
+        assert_ne!(next, prompt_id, "{tag}: the next message starts a turn");
+    }
+}
+
+#[test]
+fn plan_mode_shows_the_agents_own_plan_file_and_still_stops_every_other_write() {
+    use sage_acp_protocol::intent::NormalizedPayload;
+
+    let write = |fix: &mut AgyAccessFixture, status: &str, named: Value| {
+        let mut update = json!({"sessionUpdate":if status == "completed" { "tool_call_update" } else { "tool_call" },"toolCallId":"call-plan","name":"write_file",
+            "kind":"edit","status":status,"title":"File implementation_plan.md"});
+        update
+            .as_object_mut()
+            .unwrap()
+            .extend(named.as_object().unwrap().clone());
+        fix.runtime
+            .ingest(
+                &frame(json!({"jsonrpc":"2.0","method":"session/update","params":{"sessionId":SESSION,"update":update}})),
+                &Mapper,
+            )
+            .unwrap()
+    };
+    let at = |path: &str| json!({"locations":[{"path":path}],"rawInput":{"Path":path}});
+    let stopped = |events: &[AdapterEvent]| {
+        events.iter().any(|event| {
+            matches!(event, AdapterEvent::Error(NormalizedPayload::Error { code, .. }) if code.as_str() == "planSafetyViolation")
+        })
+    };
+    let brain = |fix: &AgyAccessFixture, session: &str| {
+        let home = fix.root.parent().unwrap();
+        let folder = home.join(".gemini/antigravity-cli/brain").join(session);
+        std::fs::create_dir_all(&folder).unwrap();
+        folder
+    };
+    let text = |path: std::path::PathBuf| path.to_string_lossy().into_owned();
+
+    let plan_shown = |name: &str, later: &str| {
+        let mut fix = agy_runtime(name, false, false);
+        open_agy_session(&mut fix);
+        let prompt_id = begin_turn_in_mode(&mut fix, SessionAccessMode::Plan, "msg-own-plan");
+        let folder = brain(&fix, SESSION);
+        std::fs::remove_dir(&folder).unwrap();
+        write(&mut fix, "in_progress", at(&text(folder.join(name))));
+        brain(&fix, SESSION);
+        for file in [name, later] {
+            std::fs::write(folder.join(file), format!("# {file}\n")).unwrap();
+            let written = write(&mut fix, "completed", at(&text(folder.join(file))));
+            assert!(!stopped(written.events()));
+        }
+        let ended = fix
+            .runtime
+            .ingest(
+                &frame(json!({"jsonrpc":"2.0","id":prompt_id,"result":{"stopReason":"end_turn"}})),
+                &Mapper,
+            )
+            .unwrap();
+        let shown = ended.events().iter().find_map(|event| match event {
+            AdapterEvent::Item {
+                payload: NormalizedPayload::Plan { summary },
+                ..
+            } => Some(summary.as_str().trim().to_owned()),
+            _ => None,
+        });
+        (fix, folder, shown)
+    };
+    for (name, later, shown) in [
+        (
+            "swan_stork_plan.md",
+            "walkthrough.md",
+            Some("# swan_stork_plan.md"),
+        ),
+        ("task.md", "walkthrough.md", None),
+    ] {
+        assert_eq!(plan_shown(name, later).2.as_deref(), shown);
+    }
+    let (mut fix, folder, shown) = plan_shown("implementation_plan.md", "notes.md");
+    assert_eq!(shown.as_deref(), Some("# implementation_plan.md"));
+
+    begin_turn_in_mode(&mut fix, SessionAccessMode::AcceptEdits, "msg-implement");
+    for (path, files) in [
+        (folder.join("walkthrough.md"), 0),
+        (fix.root.join("notes.md"), 1),
+    ] {
+        std::fs::write(&path, "# Done\n").unwrap();
+        let path = text(path);
+        let update = json!({"sessionUpdate":"tool_call","toolCallId":path,"name":"write_file",
+            "kind":"edit","status":"completed","title":"File","locations":[{"path":path}],
+            "content":[{"type":"diff","path":path,"oldText":null,"newText":"# Done\n"}]});
+        let written = fix.runtime.ingest(
+            &frame(json!({"jsonrpc":"2.0","method":"session/update","params":{"sessionId":SESSION,"update":update}})),
+            &Mapper,
+        );
+        let written = written.unwrap();
+        let shown = written.events().iter().filter(|event| {
+            matches!(
+                event,
+                AdapterEvent::Item {
+                    payload: NormalizedPayload::FileChangeDiff { .. },
+                    ..
+                }
+            )
+        });
+        assert_eq!(shown.count(), files, "{path}: {:?}", written.events());
+    }
+
+    for case in [
+        "other-session",
+        "parent",
+        "project",
+        "nested",
+        "earlier",
+        "link",
+        "linked-session",
+    ] {
+        let mut fix = agy_runtime(case, false, false);
+        open_agy_session(&mut fix);
+        begin_turn_in_mode(&mut fix, SessionAccessMode::Plan, case);
+        let own = brain(&fix, SESSION);
+        let other = brain(&fix, "another-session");
+        let own_plan = text(own.join("implementation_plan.md"));
+        let project = text(fix.root.join("implementation_plan.md"));
+        let first = at(if case == "earlier" {
+            &project
+        } else {
+            &own_plan
+        });
+        let named = match case {
+            "other-session" => at(&text(other.join("implementation_plan.md"))),
+            "parent" => at(&text(
+                own.join("..").join("another-session").join("plan.md"),
+            )),
+            "project" => at(&project),
+            "nested" => {
+                json!({"locations":[{"path":own_plan}],"rawInput":{"edits":[{"TargetFile":project}]}})
+            }
+            "earlier" => at(&own_plan),
+            "link" => {
+                std::fs::write(&project, "code").unwrap();
+                std::fs::hard_link(&project, &own_plan).unwrap();
+                at(&own_plan)
+            }
+            _ => {
+                std::fs::remove_dir(&own).unwrap();
+                #[cfg(unix)]
+                std::os::unix::fs::symlink(&fix.root, &own).unwrap();
+                #[cfg(windows)]
+                if std::os::windows::fs::symlink_dir(&fix.root, &own).is_err() {
+                    continue;
+                }
+                at(&own_plan)
+            }
+        };
+        write(&mut fix, "in_progress", first);
+        assert!(
+            stopped(write(&mut fix, "completed", named).events()),
+            "{case}"
+        );
     }
 }
 

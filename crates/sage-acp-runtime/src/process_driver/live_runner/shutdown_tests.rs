@@ -12,11 +12,13 @@ const WAIT: Duration = Duration::from_secs(10);
 
 fn exited_root(runtime_epoch: u64, code: u8) -> TreeControl {
     let (_, _, control) = launch_exiting_for_test(runtime_epoch, code).into_parts();
-    let deadline = Instant::now() + WAIT;
-    while control.native_exit_code_if_exited().unwrap().is_none() {
-        assert!(Instant::now() < deadline, "the root never exited");
-        std::thread::sleep(Duration::from_millis(10));
-    }
+    let exited = control.observe_root_exit().unwrap();
+    assert_eq!(
+        exited,
+        TreeExit::Exited {
+            code: Some(code.into())
+        }
+    );
     control
 }
 

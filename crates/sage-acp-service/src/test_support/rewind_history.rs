@@ -50,7 +50,12 @@ impl History {
 
     pub fn turn_editing(&mut self, file: &SafeResourceRef, edits: &[(&str, &str)], left: &str) {
         let prompt = Prompt::new("prompt", "edit it").unwrap();
-        self.record_turn(prompt, None, None, Some((file, edits, left)));
+        self.record_turn(prompt, None, None, Some((file, edits, Some(left))));
+    }
+
+    pub fn turn_with_command(&mut self, file: &SafeResourceRef, change: (&str, &str)) {
+        let prompt = Prompt::new("prompt", "run it").unwrap();
+        self.record_turn(prompt, None, None, Some((file, &[change], None)));
     }
 
     fn record_turn(
@@ -141,13 +146,13 @@ impl History {
         }
         if let Some((file, edits, left)) = edited {
             for (index, (old, new)) in edits.iter().enumerate() {
-                events.extend(edit(&owner, index, file, old, new));
+                events.extend(edit(&owner, index, file, (old, new), left.is_none()));
             }
-            events.push(AdapterInboundEvent::AgentWrite {
+            events.extend(left.map(|left| AdapterInboundEvent::AgentWrite {
                 resource: file.clone(),
                 digest: Some(<sha2::Sha256 as sha2::Digest>::digest(left).into()),
                 now_millis: 13,
-            });
+            }));
         }
         events.push(AdapterInboundEvent::Turn {
             state: TurnState::Completed,
@@ -246,14 +251,18 @@ impl History {
     }
 }
 
-type Edited<'a> = (&'a SafeResourceRef, &'a [(&'a str, &'a str)], &'a str);
+type Edited<'a> = (
+    &'a SafeResourceRef,
+    &'a [(&'a str, &'a str)],
+    Option<&'a str>,
+);
 
 fn edit(
     owner: &AdapterStoreOwner,
     index: usize,
     file: &SafeResourceRef,
-    old: &str,
-    new: &str,
+    (old, new): (&str, &str),
+    by_command: bool,
 ) -> [AdapterInboundEvent; 2] {
     let PairAdmission::Admitted {
         old_bytes,
@@ -276,7 +285,8 @@ fn edit(
         0,
         (old_bytes as u64, new_bytes as u64),
         digest,
-    );
+    )
+    .found_by_command(by_command);
     let external_item_id =
         ExternalId::new("edit", format!("edit-{index}-{}", owner.turn_id.as_str())).unwrap();
     [

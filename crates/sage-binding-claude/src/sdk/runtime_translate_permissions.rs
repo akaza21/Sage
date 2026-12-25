@@ -15,6 +15,7 @@ use sage_acp_protocol::{
 use super::super::{
     bridge::{PermissionAsk, PermissionChoice, Withdrawal},
     tools::ToolSpec,
+    tools_result::{spec_detail, spec_execution},
 };
 pub(in crate::sdk) use super::permission_text::{DenialRecord, DenialState, PermissionReply};
 use super::permission_text::{
@@ -67,7 +68,6 @@ impl SdkTranslator {
             return Ok(());
         }
 
-        let roots = resources.lexical_roots();
         let spec = ToolSpec::from_call(&ask.tool_name, &ask.input);
         let command_cwd = ask
             .input
@@ -120,6 +120,11 @@ impl SdkTranslator {
                 tracked.input_summary = Some(cmd);
                 changed = true;
             }
+            if spec.plan_text.is_some() {
+                let asked = spec_detail(&spec).map(Box::new);
+                changed |= tracked.execution.detail != asked;
+                tracked.execution.detail = asked;
+            }
             (changed, tracked.category, tracked.label.clone())
         } else {
             let generic = spec.generic_label;
@@ -134,15 +139,10 @@ impl SdkTranslator {
                 category: spec.category,
                 label: label.clone(),
                 generic_label: generic && ask.title.is_none() && ask.elicitation_title.is_none(),
-                input_summary: command_input.or_else(|| {
-                    spec.command.as_deref().and_then(|c| {
-                        sage_acp_core::sanitize_permission_command_with_cwd(c, command_cwd, &roots)
-                            .ok()
-                    })
-                }),
+                input_summary: command_input,
                 output_summary: None,
                 locations,
-                execution: super::super::tools_result::spec_execution(&spec),
+                execution: spec_execution(&spec),
             };
             if matches!(
                 self.tools.insert(ask.tool_call_id.clone(), tracked),
@@ -165,6 +165,7 @@ impl SdkTranslator {
             self.tools
                 .get(&ask.tool_call_id)
                 .and_then(|t| t.input_summary.as_ref()),
+            resources,
         )?;
         let reason = build_reason(
             &ask,

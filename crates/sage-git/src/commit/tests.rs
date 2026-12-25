@@ -252,13 +252,15 @@ fn a_commit_works_after_a_rebase_with_a_conflict_is_finished() {
         .current_dir(root)
         .output();
     assert!(!rebase.unwrap().status.success());
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let workspace = repository.workspace();
+    let commit_now = |message| runtime.block_on(commit_staged(&workspace, message));
     fs::write(&file, "both").unwrap();
     git(root, &["add", "."]);
+    let refused = commit_now("too early").unwrap_err().to_string();
+    assert!(refused.contains("rebase"), "{refused}");
     git(root, &["-c", "core.editor=true", "rebase", "--continue"]);
     fs::write(&file, "next").unwrap();
     git(root, &["add", "."]);
-    tokio::runtime::Runtime::new()
-        .unwrap()
-        .block_on(commit_staged(&repository.workspace(), "next"))
-        .unwrap();
+    commit_now("next").unwrap();
 }

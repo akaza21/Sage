@@ -10,6 +10,7 @@ use gpui::{App, Context, Entity, FocusHandle, Subscription, Task, Window, prelud
 use gpui_component::input::{InputEvent, InputState, TextareaState};
 use sage_domain::file_operations::GitFileMutationAction;
 use sage_domain::resource::ResourceRef;
+use sage_git::commit::CONFLICTS_LEFT;
 use sage_git::stash::StashList;
 use sage_repo_state::RefreshReason;
 use sage_workbench_store::EditorValue;
@@ -27,6 +28,7 @@ use super::rail_git_repositories::RepositoryPart;
 use super::rail_git_tree::{ScmViewMode, is_root_truncated};
 use super::rail_git_worktrees::WorktreesState;
 use crate::popover::BoundsCell;
+use crate::ui::toast;
 
 pub(super) struct CommitBox {
     pub(super) message: Entity<TextareaState>,
@@ -64,6 +66,7 @@ pub(super) struct GitRailState {
     pub(super) recent_commits_root: Option<String>,
     pub(super) collapsed_groups: HashSet<(String, &'static str)>,
     pub(super) confirm_discard: Option<String>,
+    pub(super) pointed_actions: Option<String>,
     pub(super) question: Option<(String, Question)>,
     pub(super) busy: bool,
     pub(super) committing: bool,
@@ -124,6 +127,7 @@ impl GitRailState {
             recent_commits_root: None,
             collapsed_groups: HashSet::new(),
             confirm_discard: None,
+            pointed_actions: None,
             question: None,
             busy: false,
             committing: false,
@@ -300,6 +304,9 @@ impl GitRailState {
             let Some(root) = st.repositories.roots.iter().find(|r| r.root_id == root_id) else {
                 return;
             };
+            if super::git_rules::has_conflicts(root) {
+                return toast(state, CONFLICTS_LEFT, true, cx);
+            }
             let staged = super::git_rules::has_staged_changes(root);
             let merge = super::git_rules::can_complete_merge(root);
             let stageable: Vec<ResourceRef> = root

@@ -26,6 +26,7 @@ pub(super) fn render_request_card(
     let ItemContent::PermissionRequest {
         label,
         summary,
+        category,
         user_input,
         is_plan_approval,
         reason,
@@ -51,12 +52,25 @@ pub(super) fn render_request_card(
         pane,
         pane_ref,
     };
+    let reason = reason.as_ref().map(|reason| {
+        div()
+            .id("perm-reason")
+            .debug_selector(|| "perm-reason".into())
+            .min_h(px(18.0))
+            .max_h(px(72.0))
+            .overflow_y_scroll()
+            .text_size(px(12.0))
+            .text_color(palette.text_secondary)
+            .child(reason.as_str().to_owned())
+            .into_any_element()
+    });
+
     if let Some(input) = user_input
         .as_deref()
         .filter(|input| !input.is_confirmation())
     {
         return Some(render_question_card(
-            frame, input, &offer, sending, palette, cx,
+            frame, input, &offer, reason, sending, palette, cx,
         ));
     }
 
@@ -80,15 +94,13 @@ pub(super) fn render_request_card(
     let summary = (!summary.is_empty()).then(|| {
         let (pane, view) = (pane.clone(), pane.entity_id());
         let show_all = move |_: &mut Window, cx: &mut App| {
-            pane.update(cx, |pane, cx| {
-                pane.answering.summary.show_all();
-                cx.notify();
-            });
+            pane.update(cx, |pane, cx| pane.show_all(cx));
         };
         let summary = Summary {
             slot_tag,
             item_id,
             text: summary,
+            category: *category,
             is_plan_approval: *is_plan_approval,
             opened_height: Some(OPENED_SUMMARY_HEIGHT),
         };
@@ -97,19 +109,6 @@ pub(super) fn render_request_card(
             .summary
             .render(&summary, view, palette, show_all)
     });
-    let reason = reason.as_ref().filter(|_| !is_plan).map(|reason| {
-        div()
-            .id("perm-reason")
-            .debug_selector(|| "perm-reason".into())
-            .min_h(px(18.0))
-            .max_h(px(72.0))
-            .overflow_y_scroll()
-            .text_size(px(12.0))
-            .text_color(palette.text_secondary)
-            .child(reason.as_str().to_owned())
-            .into_any_element()
-    });
-
     let reply = &pane_ref.approval_input;
     let replying = !reply.read(cx).value().trim().is_empty();
     let field = text_field(reply, false, palette)
@@ -141,6 +140,9 @@ pub(super) fn render_request_card(
     let answers =
         offered_answers(&offer, pane, pane_ref, replying, sending, palette).into_any_element();
     let actions = action_row(Some(field), skip, send, sending, palette);
-    let body = summary.into_iter().chain(reason).chain([answers, actions]);
+    let body = summary
+        .into_iter()
+        .chain(reason.filter(|_| !is_plan))
+        .chain([answers, actions]);
     Some(frame.render(body, palette))
 }

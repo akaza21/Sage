@@ -8,6 +8,7 @@ use sage_domain::repository::FileChange;
 use sage_domain::resource::ResourceRef;
 use sage_workspace::resource_trash::TRASH_NAME;
 
+use crate::popover::bounds_tracker;
 use crate::shell::DismissOverlay;
 use crate::ui::{confirm_buttons, first_click, panel_icon_button};
 
@@ -192,6 +193,7 @@ impl ChangeRows<'_> {
             .on_action(cx.listener(|rail, _: &DismissOverlay, window, cx| {
                 rail.git.cancel_question(window, cx);
             }))
+            .relative()
             .py(px(4.0))
             .pr(px(6.0))
             .gap(px(4.0))
@@ -206,6 +208,7 @@ impl ChangeRows<'_> {
                     .child(question),
             )
             .child(buttons)
+            .child(bounds_tracker(self.git.list.selected_bounds.clone()))
             .into_any_element()
     }
 }

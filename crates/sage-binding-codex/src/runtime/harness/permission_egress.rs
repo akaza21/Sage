@@ -1,12 +1,16 @@
 use sage_acp_core::{
-    AdapterEgress, AdapterRuntimeError, EgressResolution, EgressToken, OutboundFrame,
+    AdapterEgress, AdapterRuntimeError, EgressResolution, EgressToken, OutboundFrame, Prompt,
     resolve_later_permission,
 };
 use sage_acp_protocol::{
-    contract::SageServerRequestId, lifecycle::ServerRequestState, permissions::PermissionDecision,
+    contract::{RequiredText, SageServerRequestId},
+    intent::ExternalId,
+    lifecycle::ServerRequestState,
+    permissions::PermissionDecision,
 };
 
 use super::super::CodexRuntime;
+use crate::state::ASYNC_USER_INPUT_TOOL;
 
 impl CodexRuntime {
     pub(super) fn resolve_later_permission(
@@ -19,21 +23,55 @@ impl CodexRuntime {
             .resolve_pending_permission(request_id.as_str(), decision)
             .map_err(|_| AdapterRuntimeError::LaterPermissionMiss)?;
         match pending {
-            Some((_, bytes, _)) if *decision != PermissionDecision::Ask => {
-                let frame = OutboundFrame::new(bytes).map_err(|_| AdapterRuntimeError::Frame)?;
-                resolve_later_permission(
-                    request_id,
-                    decision,
-                    Some(AdapterEgress::new(
-                        frame,
-                        EgressToken::protocol_notification(),
-                    )),
-                )
-                .map_err(|_| AdapterRuntimeError::LaterPermissionMiss)?
-                .ok_or(AdapterRuntimeError::LaterPermissionMiss)
+            Some((_, bytes, method)) if *decision != PermissionDecision::Ask => {
+                let reply = if method == ASYNC_USER_INPUT_TOOL {
+                    self.steer_with_answer(request_id, bytes)?
+                } else {
+                    let frame =
+                        OutboundFrame::new(bytes).map_err(|_| AdapterRuntimeError::Frame)?;
+                    AdapterEgress::new(frame, EgressToken::protocol_notification())
+                };
+                resolve_later_permission(request_id, decision, Some(reply))
+                    .map_err(|_| AdapterRuntimeError::LaterPermissionMiss)?
+                    .ok_or(AdapterRuntimeError::LaterPermissionMiss)
             }
             _ => Err(AdapterRuntimeError::Operation),
         }
+    }
+
+    fn steer_with_answer(
+        &mut self,
+        request_id: &SageServerRequestId,
+        message: Vec<u8>,
+    ) -> Result<AdapterEgress, AdapterRuntimeError> {
+        let message = String::from_utf8(message).map_err(|_| AdapterRuntimeError::Frame)?;
+        let prompt =
+            Prompt::new("questionAnswer", message).map_err(|_| AdapterRuntimeError::Frame)?;
+        let message_id = RequiredText::new("clientMessageId", request_id.as_str())
+            .map_err(|_| AdapterRuntimeError::Frame)?;
+        self.request(|adapter, id| adapter.steer(id, &prompt, &message_id))
+    }
+
+    pub(super) fn cancel_pending_permission(
+        &mut self,
+        request_id: &SageServerRequestId,
+    ) -> Result<Option<AdapterEgress>, AdapterRuntimeError> {
+        let reply = (self.inner)
+            .cancelled_permission_response(request_id.as_str())
+            .map_err(|_| AdapterRuntimeError::PermissionIntent)?;
+        let Some(bytes) = reply else {
+            return (self.inner)
+                .advance_permission(request_id.as_str(), ServerRequestState::Cancelled)
+                .map(|()| None)
+                .map_err(|_| AdapterRuntimeError::PermissionIntent);
+        };
+        let frame = OutboundFrame::new(bytes).map_err(|_| AdapterRuntimeError::Frame)?;
+        let external = ExternalId::new("permissionRequest", request_id.as_str())
+            .map_err(|_| AdapterRuntimeError::PermissionIntent)?;
+        Ok(Some(AdapterEgress::new(
+            frame,
+            EgressToken::permission_cancel(external),
+        )))
     }
 
     pub(super) fn resolve_permission_egress(

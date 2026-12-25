@@ -169,7 +169,7 @@ pub(crate) const EDITOR_SETTINGS: &[SettingSpec] = &[
         kind: SettingKind::Choice {
             choices: &["none", "welcomePage"],
         },
-        default: SettingValue::Text("none"),
+        default: SettingValue::Text("welcomePage"),
     },
     SettingSpec {
         key: "workbench.sideBar.location",

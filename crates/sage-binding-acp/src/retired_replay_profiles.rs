@@ -6,14 +6,6 @@ use super::{
     surface::UnmappedUpdate,
 };
 
-const GEMINI_PASSTHROUGH_ENV: &[&str] = &[
-    "GOOGLE_CLOUD_PROJECT",
-    "GOOGLE_CLOUD_LOCATION",
-    "GOOGLE_GENAI_USE_VERTEXAI",
-    "GEMINI_API_KEY",
-    "GOOGLE_API_KEY",
-];
-
 const CLAUDE_VENDOR_UPDATES: &[(&str, UnmappedUpdate)] = &[
     (
         "claude_nested_transcript",
@@ -72,7 +64,6 @@ const RETIRED_PROFILES: &[StandardAcpProfile] = &[
         other_tool_label: "Claude tool",
         task_tool_lifecycle: true,
         vendor_updates: CLAUDE_VENDOR_UPDATES,
-        passthrough_env: &[],
         launch_env: &[],
         remediation: "Retry first: Claude Code reads its sign-in again for each request. If it fails again, run claude auth login.",
         agent_label: "Claude",
@@ -88,6 +79,7 @@ const RETIRED_PROFILES: &[StandardAcpProfile] = &[
         full_access_arg: None,
         always_allow_warning_key: None,
         mode_governed_access: false,
+        own_files_dir: None,
         accept_session_info_title: true,
         capability_ceiling: StandardAcpCapabilityCeiling::FULL,
     },
@@ -105,7 +97,6 @@ const RETIRED_PROFILES: &[StandardAcpProfile] = &[
         other_tool_label: "Gemini tool",
         task_tool_lifecycle: false,
         vendor_updates: GEMINI_VENDOR_UPDATES,
-        passthrough_env: GEMINI_PASSTHROUGH_ENV,
         launch_env: &[],
         remediation: "Sign in by running gemini, or set GOOGLE_CLOUD_PROJECT before starting Sage if the account is a Google Workspace account.",
         agent_label: "Gemini CLI",
@@ -121,6 +112,7 @@ const RETIRED_PROFILES: &[StandardAcpProfile] = &[
         full_access_arg: None,
         always_allow_warning_key: None,
         mode_governed_access: false,
+        own_files_dir: None,
         accept_session_info_title: true,
         capability_ceiling: StandardAcpCapabilityCeiling::FULL,
     },
@@ -138,7 +130,6 @@ const RETIRED_PROFILES: &[StandardAcpProfile] = &[
         other_tool_label: "Cursor tool",
         task_tool_lifecycle: false,
         vendor_updates: CURSOR_VENDOR_UPDATES,
-        passthrough_env: &[],
         launch_env: &[],
         remediation: "Sign in by running cursor-agent login.",
         agent_label: "Cursor Agent",
@@ -154,6 +145,7 @@ const RETIRED_PROFILES: &[StandardAcpProfile] = &[
         full_access_arg: None,
         always_allow_warning_key: None,
         mode_governed_access: false,
+        own_files_dir: None,
         accept_session_info_title: true,
         capability_ceiling: StandardAcpCapabilityCeiling::FULL,
     },

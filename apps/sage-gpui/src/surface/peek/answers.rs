@@ -2,35 +2,12 @@ use gpui::{Context, ScrollHandle};
 use sage_acp_protocol::permissions::PermissionDecision;
 
 use super::{Peek, PeekEvent};
-use crate::requests::{
-    IGNORE_ANSWERS, RequestCard, RequestChoice, allows, answer_tick, is_cut, lasts,
-};
+use crate::requests::{IGNORE_ANSWERS, RequestTextBox, answer_tick, lasts};
 
 #[derive(Default)]
 pub(super) struct Reading {
     pub(super) body: ScrollHandle,
-    pub(super) question: ScrollHandle,
-    pub(super) shows_all: bool,
-}
-
-impl Reading {
-    pub(super) fn start_question(&mut self) {
-        self.question = ScrollHandle::new();
-        self.shows_all = false;
-    }
-
-    pub(super) fn offered<'a>(
-        &self,
-        card: &'a RequestCard,
-    ) -> impl Iterator<Item = Option<&'a RequestChoice>> + use<'a> {
-        let hides_text = !self.shows_all && is_cut(&self.question);
-        let choices = card.choices.iter();
-        let choices = choices.filter(move |choice| !hides_text || !allows(&choice.decision));
-        hides_text
-            .then_some(None)
-            .into_iter()
-            .chain(choices.map(Some))
-    }
+    pub(super) question: RequestTextBox,
 }
 
 impl Peek {
@@ -43,7 +20,7 @@ impl Peek {
         let Some((_, card)) = self.shown.as_ref().and_then(|s| s.request.as_ref()) else {
             return;
         };
-        let Some(choice) = self.reading.offered(card).nth(index) else {
+        let Some(choice) = self.reading.question.offered(card).nth(index) else {
             return;
         };
         if self.ignores_answers(cx) {
@@ -52,8 +29,7 @@ impl Peek {
         cx.emit(PeekEvent::Used);
         cx.notify();
         let Some(choice) = choice.cloned() else {
-            self.reading.shows_all = true;
-            self.reading.question.scroll_to_bottom();
+            self.reading.question.show_all();
             self.asked_at = cx.background_executor().now();
             return;
         };

@@ -3,6 +3,7 @@
 
 use gpui::{Context, Keystroke, Window};
 use sage_acp_core::NativeControl;
+use sage_core::error::AppResult;
 
 use super::dispatch::{
     extract_mention_at_cursor, resolve_composer_slash_commands, slash_scroll_child_index,
@@ -341,16 +342,7 @@ impl ComposerView {
             self.refresh_slash_cache_if_needed(cx);
         } else if extract_mention_at_cursor(&text, cursor).is_some() {
             self.active_popover = Some(ComposerPopover::Mention);
-            self.mention_task = spawn_mention_walk(
-                &self.state,
-                self.slot,
-                &mut self.mention_project_id,
-                &mut self.mention_walked_project_id,
-                &mut self.mention_loading,
-                &mut self.mention_files,
-                cx,
-            )
-            .or(self.mention_task.take());
+            self.read_mention_files(cx);
         } else if matches!(
             self.active_popover,
             Some(ComposerPopover::Slash | ComposerPopover::Mention)
@@ -360,19 +352,38 @@ impl ComposerView {
         cx.notify();
     }
 
+    fn read_mention_files(&mut self, cx: &mut Context<Self>) {
+        self.mention_task = spawn_mention_walk(
+            &self.state,
+            self.slot,
+            &mut self.mention_project_id,
+            &mut self.mention_walked_project_id,
+            &mut self.mention_loading,
+            &mut self.mention_files,
+            cx,
+        )
+        .or(self.mention_task.take());
+    }
+
     pub(super) fn finish_mention_walk(
         &mut self,
         req_pid: &str,
-        paths: Option<Vec<String>>,
+        paths: AppResult<Option<Vec<String>>>,
         cx: &mut Context<Self>,
     ) {
         if self.mention_project_id.as_deref() == Some(req_pid) {
-            if let Some(files) = paths {
-                self.mention_files = files;
-            }
-            self.mention_walked_project_id = Some(req_pid.to_owned());
             self.mention_loading = false;
             self.mention_task = None;
+            match paths {
+                Ok(Some(files)) => {
+                    self.mention_files = files;
+                    self.mention_walked_project_id = Some(req_pid.to_owned());
+                }
+                Ok(None) if self.active_popover == Some(ComposerPopover::Mention) => {
+                    self.read_mention_files(cx);
+                }
+                Ok(None) | Err(_) => {}
+            }
             cx.notify();
         }
     }

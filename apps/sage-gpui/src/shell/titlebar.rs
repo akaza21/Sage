@@ -109,7 +109,7 @@ fn render_left(
                         )
                         .on_click(move |_, _, cx| {
                             new_st.update(cx, |s, cx| {
-                                s.create_projectless_new_chat(cx);
+                                s.create_new_chat(cx);
                             });
                         }),
                     )
@@ -132,6 +132,17 @@ fn render_left(
                         palette,
                         cx,
                     )),
+            )
+        })
+        .when(snap.shows_first_page(), |this| {
+            this.child(
+                h_flex()
+                    .ml(px(8.0))
+                    .gap(px(7.0))
+                    .text_size(px(13.0))
+                    .font_weight(FontWeight::MEDIUM)
+                    .child(sage_mark_icon(14.0, palette.text_secondary))
+                    .child("Sage"),
             )
         })
         .when(is_agent, |this| {
@@ -303,7 +314,7 @@ fn render_right(
                     )
                     .child(div().text_color(palette.text_primary).child("New thread"))
                     .on_click(move |_, _, cx| {
-                        new_st.update(cx, |s, cx| s.create_projectless_new_chat(cx));
+                        new_st.update(cx, |s, cx| s.create_new_chat(cx));
                     }),
             )
         })

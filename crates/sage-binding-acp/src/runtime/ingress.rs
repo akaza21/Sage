@@ -26,6 +26,7 @@ mod child;
 mod client_fs;
 mod client_fs_read;
 mod created_file;
+mod own_files;
 mod path;
 pub(super) mod path_norm;
 pub(super) mod permission;
@@ -161,12 +162,15 @@ impl StandardAcpRuntime {
         value: Value,
         id: u64,
     ) -> Result<AdapterBatch, AdapterRuntimeError> {
-        if self.safety_alerted {
-            return AdapterBatch::new(vec![SharedEvent::IgnoredLate], Vec::new());
-        }
         let active = self.active.as_ref().ok_or(AdapterRuntimeError::Frame)?;
         if active.turn.as_ref().map(|turn| turn.request_id) != Some(id) {
             return Err(AdapterRuntimeError::Frame);
+        }
+        if std::mem::take(&mut self.safety_alerted) {
+            self.close_pending = false;
+            self.finish_prompt_result(value)?;
+            self.held = Default::default();
+            return AdapterBatch::new(vec![SharedEvent::IgnoredLate], Vec::new());
         }
         self.finish_prompt_result(value)
     }
@@ -202,6 +206,7 @@ impl StandardAcpRuntime {
         });
         let mut all = std::mem::take(&mut self.deferred);
         all.extend(drained);
+        all.extend(self.finished_plan(&events));
         all.extend(events);
         self.translate(all)
     }
@@ -218,6 +223,7 @@ impl StandardAcpRuntime {
         &mut self,
         events: Vec<StandardEvent>,
     ) -> Result<Vec<SharedEvent>, AdapterRuntimeError> {
+        let events = self.without_own_file_changes(events);
         let mut out = Vec::with_capacity(events.len());
         let mut terminal = false;
         for event in events {

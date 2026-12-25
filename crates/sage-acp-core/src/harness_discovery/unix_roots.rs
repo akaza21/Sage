@@ -2,8 +2,6 @@
 
 use std::path::{Path, PathBuf};
 
-use super::InstallLayout;
-
 const NVM_CAP: usize = 4;
 const NVM_SCAN_CAP: usize = 256;
 const NVM_ALIAS_MAX_BYTES: u64 = 256;
@@ -18,6 +16,7 @@ const HOME_NPM_BINS: &[&str] = &[
     ".npm-global/bin",
     "Library/pnpm",
     ".local/share/pnpm",
+    ".yarn/bin",
     ".bun/bin",
     ".cargo/bin",
     ".opencode/bin",
@@ -26,6 +25,7 @@ const HOME_NPM_LIBS: &[&str] = &[
     ".npm-global/lib",
     ".local/lib",
     "Library/pnpm/global/5",
+    ".local/share/pnpm/global/5",
     ".bun/install/global",
 ];
 
@@ -87,19 +87,11 @@ pub fn discover_nvm_node_bins(home: &Path) -> Vec<PathBuf> {
 }
 
 pub fn unix_known_install_roots(
-    layout: InstallLayout,
     home: Option<&Path>,
     npm_prefix: Option<&Path>,
     nvm_bins: &[PathBuf],
 ) -> Vec<PathBuf> {
     let mut out: Vec<PathBuf> = home.map(|h| h.join(".local/bin")).into_iter().collect();
-    if matches!(
-        layout,
-        InstallLayout::Antigravity | InstallLayout::CursorAgent
-    ) {
-        out.extend(["/opt/homebrew/bin", "/usr/local/bin"].map(PathBuf::from));
-        return out;
-    }
     out.extend(unix_node_candidate_roots(home, nvm_bins));
     if let Some(p) = npm_prefix.filter(|p| !p.as_os_str().is_empty()) {
         out.insert(3.min(out.len()), p.join("bin"));

@@ -6,6 +6,8 @@
 
 mod acp;
 mod agent_edits;
+pub use agent_edits::ChatTurn;
+pub(crate) use agent_edits::diff_line;
 mod artifacts;
 mod attachment_names;
 mod chats;
@@ -45,6 +47,7 @@ mod workspace;
 mod worktrees;
 
 pub use self::attachment_names::{AttachmentNameStore, MAX_REMEMBERED_IMAGE_NAMES};
+pub(crate) use self::new_session::FORGETS_EARLIER_MESSAGES;
 pub use self::preferences::default_os_sage_profile_dir;
 pub use self::quota_and_activity::ChildTranscriptRequest;
 pub use self::sent_pictures::Picture;

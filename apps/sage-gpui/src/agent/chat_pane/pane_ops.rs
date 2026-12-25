@@ -92,7 +92,8 @@ impl ChatPane {
         }
     }
 
-    pub(super) fn clear_transient_state(&mut self, cx: &mut App) {
+    pub(super) fn clear_transient_state(&mut self, cx: &mut Context<Self>) {
+        self.say_what_is_missing(None, cx);
         self.thought_overrides.clear();
         self.expanded_prompts.clear();
         self.shell_overrides.clear();
@@ -121,7 +122,7 @@ impl ChatPane {
         self.question_choices.clear();
         self.question_inputs.clear();
         self.question_input_subs.clear();
-        self.answering.selected = 0;
+        self.answering.selected = None;
         self.answering.picked = None;
         self.last_approval_request_id = None;
         self.selection.clear();
