@@ -1,10 +1,14 @@
 //! Harness override and custom ACP agent mutations for `SettingsView`.
 
-use gpui::{AppContext as _, Context, PathPromptOptions, Window};
+use gpui::{App, AppContext as _, Context, Entity, PathPromptOptions, Window};
+use gpui_component::input::{InputContent, InputState};
+use sage_acp_core::CustomAcpAgent;
+use sage_core::error::AppResult;
 use sage_workbench_store::CustomAcpAgentDraft;
 
 use super::SettingsView;
 use super::harness_mcp::McpServers;
+use crate::runtime::BackendRuntime;
 use crate::ui::toast;
 
 impl SettingsView {
@@ -23,22 +27,10 @@ impl SettingsView {
         }
         let rt = self.state.read(cx).runtime.clone();
         self.harness_overrides = rt.harness_overrides();
-        let (bin, cfg) = self
-            .harness_overrides
-            .iter()
-            .find(|ov| ov.harness_id == harness_id)
-            .map(|ov| {
-                (
-                    ov.binary_path.clone().unwrap_or_default(),
-                    ov.config_dir.clone().unwrap_or_default(),
-                )
-            })
-            .unwrap_or_default();
+        let (bin, cfg) = self.saved_override(&harness_id);
         if self.harness_draft_for.take().as_ref() != Some(&harness_id) {
-            self.harness_bin_input
-                .update(cx, |inp, cx| inp.set_value(bin, window, cx));
-            self.harness_cfg_input
-                .update(cx, |inp, cx| inp.set_value(cfg, window, cx));
+            set_text(&self.harness_bin_input, bin.unwrap_or_default(), window, cx);
+            set_text(&self.harness_cfg_input, cfg.unwrap_or_default(), window, cx);
         }
         self.expanded_harness_id = Some(harness_id.clone());
         self.clear_harness_verify_state();
@@ -46,29 +38,24 @@ impl SettingsView {
         cx.notify();
     }
 
+    pub(super) fn saved_override(&self, harness_id: &str) -> (Option<String>, Option<String>) {
+        (self.harness_overrides.iter())
+            .find(|saved| saved.harness_id == harness_id)
+            .map(|saved| (saved.binary_path.clone(), saved.config_dir.clone()))
+            .unwrap_or_default()
+    }
+
     pub(super) fn browse_harness_binary(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let rx = cx.prompt_for_paths(PathPromptOptions {
-            files: true,
-            directories: false,
-            multiple: false,
-            prompt: Some("Select harness executable".into()),
-        });
         let input = self.harness_bin_input.clone();
-        cx.spawn_in(window, async move |this, cx| {
-            if let Ok(Ok(Some(paths))) = rx.await
-                && let Some(first) = paths.into_iter().next()
-            {
-                let path_str = first.display().to_string();
-                let _ = cx.update(|win, cx| {
-                    input.update(cx, |inp, cx| inp.set_value(path_str, win, cx));
-                });
-                let _ = this.update(cx, |view, cx| {
-                    view.clear_harness_verify_state();
-                    cx.notify();
-                });
-            }
-        })
-        .detach();
+        let prompt = "Select harness executable";
+        browse_into(
+            input,
+            true,
+            prompt,
+            window,
+            cx,
+            Self::clear_harness_verify_state,
+        );
     }
 
     pub(super) fn browse_harness_config_dir(
@@ -76,29 +63,13 @@ impl SettingsView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let rx = cx.prompt_for_paths(PathPromptOptions {
-            files: false,
-            directories: true,
-            multiple: false,
-            prompt: Some("Select harness config directory".into()),
-        });
         let input = self.harness_cfg_input.clone();
-        cx.spawn_in(window, async move |this, cx| {
-            if let Ok(Ok(Some(paths))) = rx.await
-                && let Some(first) = paths.into_iter().next()
-            {
-                let path_str = first.display().to_string();
-                let _ = cx.update(|win, cx| {
-                    input.update(cx, |inp, cx| inp.set_value(path_str, win, cx));
-                });
-                let _ = this.update(cx, |_, cx| cx.notify());
-            }
-        })
-        .detach();
+        let prompt = "Select harness config directory";
+        browse_into(input, false, prompt, window, cx, |_| {});
     }
 
     pub(super) fn verify_harness_binary(&mut self, cx: &mut Context<Self>) {
-        let raw = self.harness_bin_input.read(cx).value().trim().to_owned();
+        let raw = typed(&self.harness_bin_input, cx);
         if raw.is_empty() {
             self.harness_verify_result = Some(Err(
                 "Enter an absolute path to a harness executable first.".into(),
@@ -110,27 +81,17 @@ impl SettingsView {
         let seq = self.verify_seq;
         self.harness_verifying = true;
         self.harness_verify_result = None;
-        let runtime = self.state.read(cx).runtime.clone();
         let harness_id = self.expanded_harness_id.clone();
-        cx.notify();
-
-        let task = cx.spawn(async move |this, cx| {
-            let result = cx
-                .background_executor()
-                .spawn(
-                    async move { runtime.verify_harness_binary_path(&raw, harness_id.as_deref()) },
-                )
-                .await;
-            let _ = this.update(cx, |view, cx| {
-                if view.verify_seq != seq {
-                    return;
+        self.verify_task = self.in_background(
+            cx,
+            move |runtime| runtime.verify_harness_binary_path(&raw, harness_id.as_deref()),
+            move |view, result, _| {
+                if view.verify_seq == seq {
+                    view.harness_verifying = false;
+                    view.harness_verify_result = Some(result);
                 }
-                view.harness_verifying = false;
-                view.harness_verify_result = Some(result);
-                cx.notify();
-            });
-        });
-        self.verify_task = Some(task);
+            },
+        );
     }
 
     pub(super) fn clear_harness_verify_state(&mut self) {
@@ -141,33 +102,25 @@ impl SettingsView {
         self.verify_task = None;
     }
 
-    pub(super) fn save_harness_binary(&mut self, harness_id: String, cx: &mut Context<Self>) {
-        let bin = self.harness_bin_input.read(cx).value().trim().to_owned();
-        let saved_cfg = self
-            .harness_overrides
-            .iter()
-            .find(|ov| ov.harness_id == harness_id)
-            .and_then(|ov| ov.config_dir.clone());
+    pub(super) fn save_harness_binary(&mut self, harness_id: &str, cx: &mut Context<Self>) {
+        let bin = typed(&self.harness_bin_input, cx);
+        let (_, saved_cfg) = self.saved_override(harness_id);
         self.persist_harness_override(
-            &harness_id,
-            (!bin.is_empty()).then_some(bin.as_str()),
-            saved_cfg.as_deref(),
+            harness_id,
+            (!bin.is_empty()).then_some(bin),
+            saved_cfg,
             false,
             cx,
         );
     }
 
-    pub(super) fn save_harness_config_dir(&mut self, harness_id: String, cx: &mut Context<Self>) {
-        let cfg = self.harness_cfg_input.read(cx).value().trim().to_owned();
-        let saved_bin = self
-            .harness_overrides
-            .iter()
-            .find(|ov| ov.harness_id == harness_id)
-            .and_then(|ov| ov.binary_path.clone());
+    pub(super) fn save_harness_config_dir(&mut self, harness_id: &str, cx: &mut Context<Self>) {
+        let cfg = typed(&self.harness_cfg_input, cx);
+        let (saved_bin, _) = self.saved_override(harness_id);
         self.persist_harness_override(
-            &harness_id,
-            saved_bin.as_deref(),
-            (!cfg.is_empty()).then_some(cfg.as_str()),
+            harness_id,
+            saved_bin,
+            (!cfg.is_empty()).then_some(cfg),
             true,
             cx,
         );
@@ -175,41 +128,29 @@ impl SettingsView {
 
     pub(super) fn reset_harness_binary(
         &mut self,
-        harness_id: String,
+        harness_id: &str,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.harness_bin_input
-            .update(cx, |inp, cx| inp.set_value("", window, cx));
-        let saved_cfg = self
-            .harness_overrides
-            .iter()
-            .find(|ov| ov.harness_id == harness_id)
-            .and_then(|ov| ov.config_dir.clone());
-        self.persist_harness_override(&harness_id, None, saved_cfg.as_deref(), false, cx);
+        set_text(&self.harness_bin_input, "", window, cx);
+        self.save_harness_binary(harness_id, cx);
     }
 
     pub(super) fn reset_harness_config_dir(
         &mut self,
-        harness_id: String,
+        harness_id: &str,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.harness_cfg_input
-            .update(cx, |inp, cx| inp.set_value("", window, cx));
-        let saved_bin = self
-            .harness_overrides
-            .iter()
-            .find(|ov| ov.harness_id == harness_id)
-            .and_then(|ov| ov.binary_path.clone());
-        self.persist_harness_override(&harness_id, saved_bin.as_deref(), None, true, cx);
+        set_text(&self.harness_cfg_input, "", window, cx);
+        self.save_harness_config_dir(harness_id, cx);
     }
 
     fn persist_harness_override(
         &mut self,
         harness_id: &str,
-        binary_path: Option<&str>,
-        config_dir: Option<&str>,
+        binary_path: Option<String>,
+        config_dir: Option<String>,
         is_config_dir: bool,
         cx: &mut Context<Self>,
     ) {
@@ -219,7 +160,11 @@ impl SettingsView {
             self.clear_harness_verify_state();
         }
         let runtime = self.state.read(cx).runtime.clone();
-        match runtime.save_harness_override(harness_id, binary_path, config_dir) {
+        match runtime.save_harness_override(
+            harness_id,
+            binary_path.as_deref(),
+            config_dir.as_deref(),
+        ) {
             Ok(saved) => {
                 self.harness_overrides = saved;
                 toast(
@@ -243,25 +188,9 @@ impl SettingsView {
     }
 
     pub(super) fn browse_custom_acp_exe(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let rx = cx.prompt_for_paths(PathPromptOptions {
-            files: true,
-            directories: false,
-            multiple: false,
-            prompt: Some("Select custom ACP agent executable".into()),
-        });
         let input = self.custom_acp_exe_input.clone();
-        cx.spawn_in(window, async move |this, cx| {
-            if let Ok(Ok(Some(paths))) = rx.await
-                && let Some(first) = paths.into_iter().next()
-            {
-                let path_str = first.display().to_string();
-                let _ = cx.update(|win, cx| {
-                    input.update(cx, |inp, cx| inp.set_value(path_str, win, cx));
-                });
-                let _ = this.update(cx, |_, cx| cx.notify());
-            }
-        })
-        .detach();
+        let prompt = "Select custom ACP agent executable";
+        browse_into(input, true, prompt, window, cx, |_| {});
     }
 
     pub(super) fn open_new_custom_acp_form(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -271,18 +200,13 @@ impl SettingsView {
             cx.notify();
             return;
         }
-        self.custom_acp_name_input
-            .update(cx, |i, cx| i.set_value("", window, cx));
-        self.custom_acp_exe_input
-            .update(cx, |i, cx| i.set_value("", window, cx));
-        self.custom_acp_args_input
-            .update(cx, |i, cx| i.set_value("", window, cx));
+        self.fill_custom_acp_form("", "", "", window, cx);
         cx.notify();
     }
 
     pub(super) fn edit_custom_acp_agent(
         &mut self,
-        agent: sage_acp_core::CustomAcpAgent,
+        agent: CustomAcpAgent,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -292,95 +216,124 @@ impl SettingsView {
             cx.notify();
             return;
         }
-        self.custom_acp_name_input
-            .update(cx, |i, cx| i.set_value(agent.name, window, cx));
-        self.custom_acp_exe_input
-            .update(cx, |i, cx| i.set_value(agent.executable, window, cx));
-        self.custom_acp_args_input.update(cx, |i, cx| {
-            i.set_value(join_multiline_args(&agent.args), window, cx)
-        });
+        let args = join_multiline_args(&agent.args);
+        self.fill_custom_acp_form(&agent.name, &agent.executable, &args, window, cx);
         cx.notify();
     }
 
-    pub(super) fn save_custom_acp_agent(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.custom_acp_busy {
-            return;
-        }
-        let name = self
-            .custom_acp_name_input
-            .read(cx)
-            .value()
-            .trim()
-            .to_owned();
-        let executable = self.custom_acp_exe_input.read(cx).value().trim().to_owned();
-        let args = parse_multiline_args(&self.custom_acp_args_input.read(cx).value());
-        let runtime = self.state.read(cx).runtime.clone();
+    fn fill_custom_acp_form(
+        &self,
+        name: &str,
+        executable: &str,
+        args: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        set_text(&self.custom_acp_name_input, name.to_owned(), window, cx);
+        set_text(
+            &self.custom_acp_exe_input,
+            executable.to_owned(),
+            window,
+            cx,
+        );
+        self.custom_acp_args_input.update(cx, |input, cx| {
+            input.set_value(args.to_owned(), window, cx);
+        });
+    }
+
+    pub(super) fn save_custom_acp_agent(&mut self, cx: &mut Context<Self>) {
         let draft = CustomAcpAgentDraft {
             id: self.editing_custom_acp_id.clone(),
-            name,
-            executable,
-            args,
+            name: typed(&self.custom_acp_name_input, cx),
+            executable: typed(&self.custom_acp_exe_input, cx),
+            args: parse_multiline_args(&self.custom_acp_args_input.read(cx).value()),
         };
-        self.custom_acp_busy = true;
-        cx.notify();
-        let task = cx.spawn_in(window, async move |this, cx| {
-            let result = cx
-                .background_executor()
-                .spawn(async move { runtime.save_custom_acp_agent(draft) })
-                .await;
-            let _ = this.update_in(cx, |view, window, cx| {
-                view.custom_acp_busy = false;
-                view.custom_acp_task = None;
-                match result {
-                    Ok(agents) => {
-                        view.custom_acp_agents = agents;
-                        view.custom_acp_form_open = false;
-                        view.editing_custom_acp_id = None;
-                        for inp in [&view.custom_acp_name_input, &view.custom_acp_exe_input] {
-                            inp.update(cx, |i, cx| i.set_value("", window, cx));
-                        }
-                        view.custom_acp_args_input
-                            .update(cx, |i, cx| i.set_value("", window, cx));
-                        toast(&view.state, "Saved custom ACP agent.", false, cx);
-                    }
-                    Err(err) => {
-                        let msg = format!("Custom ACP agent error: {err}");
-                        toast(&view.state, msg, true, cx);
-                    }
-                }
-                cx.notify();
-            });
-        });
-        self.custom_acp_task = Some(task);
+        self.change_custom_acp_agents(
+            move |runtime| runtime.save_custom_acp_agent(draft),
+            "Saved custom ACP agent.",
+            "Custom ACP agent error",
+            |view| {
+                view.custom_acp_form_open = false;
+                view.editing_custom_acp_id = None;
+            },
+            cx,
+        );
     }
 
     pub(super) fn remove_custom_acp_agent(&mut self, id: String, cx: &mut Context<Self>) {
-        if self.custom_acp_busy {
+        self.change_custom_acp_agents(
+            move |runtime| runtime.remove_custom_acp_agent(&id),
+            "Removed custom ACP agent.",
+            "Remove failed",
+            |_| {},
+            cx,
+        );
+    }
+
+    fn change_custom_acp_agents(
+        &mut self,
+        work: impl FnOnce(BackendRuntime) -> AppResult<Vec<CustomAcpAgent>> + Send + 'static,
+        done: &'static str,
+        failed: &'static str,
+        on_changed: fn(&mut Self),
+        cx: &mut Context<Self>,
+    ) {
+        if std::mem::replace(&mut self.custom_acp_busy, true) {
             return;
         }
-        let runtime = self.state.read(cx).runtime.clone();
-        self.custom_acp_busy = true;
-        cx.notify();
-        let task = cx.spawn(async move |this, cx| {
-            let result = cx
-                .background_executor()
-                .spawn(async move { runtime.remove_custom_acp_agent(&id) })
-                .await;
-            let _ = this.update(cx, |view, cx| {
-                view.custom_acp_busy = false;
-                view.custom_acp_task = None;
-                match result {
-                    Ok(agents) => {
-                        view.custom_acp_agents = agents;
-                        toast(&view.state, "Removed custom ACP agent.", false, cx);
-                    }
-                    Err(err) => toast(&view.state, format!("Remove failed: {err}"), true, cx),
+        self.custom_acp_task = self.in_background(cx, work, move |view, result, cx| {
+            view.custom_acp_busy = false;
+            match result {
+                Ok(agents) => {
+                    view.custom_acp_agents = agents;
+                    on_changed(view);
+                    toast(&view.state, done, false, cx);
                 }
+                Err(err) => toast(&view.state, format!("{failed}: {err}"), true, cx),
+            }
+        });
+    }
+}
+
+fn typed(input: &Entity<InputState>, cx: &App) -> String {
+    input.read(cx).value().trim().to_owned()
+}
+
+fn set_text(
+    input: &Entity<InputState>,
+    text: impl Into<InputContent>,
+    window: &mut Window,
+    cx: &mut Context<SettingsView>,
+) {
+    input.update(cx, |input, cx| input.set_value(text, window, cx));
+}
+
+fn browse_into(
+    input: Entity<InputState>,
+    files: bool,
+    prompt: &'static str,
+    window: &mut Window,
+    cx: &mut Context<SettingsView>,
+    on_picked: fn(&mut SettingsView),
+) {
+    let picked = cx.prompt_for_paths(PathPromptOptions {
+        files,
+        directories: !files,
+        multiple: false,
+        prompt: Some(prompt.into()),
+    });
+    cx.spawn_in(window, async move |view, cx| {
+        if let Ok(Ok(Some(paths))) = picked.await
+            && let Some(path) = paths.first()
+        {
+            let _ = view.update_in(cx, |view, window, cx| {
+                set_text(&input, path.display().to_string(), window, cx);
+                on_picked(view);
                 cx.notify();
             });
-        });
-        self.custom_acp_task = Some(task);
-    }
+        }
+    })
+    .detach();
 }
 
 pub fn parse_multiline_args(raw: &str) -> Vec<String> {

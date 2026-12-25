@@ -8,6 +8,7 @@ use gpui_component::scroll::ScrollableElement as _;
 use gpui_component::{Icon, h_flex, v_flex};
 use sage_domain::repository::FileChange;
 
+use crate::agent::widgets::file_badges;
 use crate::file_icons::render_file_icon;
 use crate::state::{WorkbenchState, git_status_badge};
 use crate::theme::SagePalette;
@@ -90,17 +91,7 @@ pub(super) fn file_row(
                 .text_color(tone.color(p))
                 .child(badge),
         )
-        .children(root.map(|root| {
-            div()
-                .px(px(4.0))
-                .py(px(1.0))
-                .flex_shrink_0()
-                .rounded(px(4.0))
-                .bg(p.fill_soft)
-                .text_size(px(10.0))
-                .text_color(p.text_muted)
-                .child(root.to_owned())
-        }))
+        .children(file_badges(root.map(str::to_owned), change.by_command, p))
         .child(
             h_flex()
                 .flex_1()

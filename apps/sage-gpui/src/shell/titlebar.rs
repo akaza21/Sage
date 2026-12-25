@@ -109,7 +109,7 @@ fn render_left(
                         )
                         .on_click(move |_, _, cx| {
                             new_st.update(cx, |s, cx| {
-                                s.create_projectless_new_chat(cx);
+                                s.create_new_chat(cx);
                             });
                         }),
                     )
@@ -314,7 +314,7 @@ fn render_right(
                     )
                     .child(div().text_color(palette.text_primary).child("New thread"))
                     .on_click(move |_, _, cx| {
-                        new_st.update(cx, |s, cx| s.create_projectless_new_chat(cx));
+                        new_st.update(cx, |s, cx| s.create_new_chat(cx));
                     }),
             )
         })

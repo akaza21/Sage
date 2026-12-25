@@ -4,11 +4,11 @@ use gpui::{
     relative,
 };
 use gpui_component::input::Input;
-use gpui_component::scroll::{ScrollableElement as _, Scrollbar, ScrollbarMode};
+use gpui_component::scroll::ScrollableElement as _;
 use gpui_component::{IconName, Sizable as _, h_flex, v_flex};
 
 use super::{Layer, MAX_UP_NEXT, Notch};
-use crate::requests::{ChoiceMark, RequestCard, choice_row, request_text};
+use crate::requests::{ChoiceMark, RequestCard, choice_row};
 use crate::theme::SagePalette;
 use crate::ui::{Status, quiet_button};
 
@@ -24,42 +24,25 @@ impl Notch {
         let seq = layer.seq;
         let row = || div().pl(px(18.0)).pr(px(14.0));
         let height = f32::from(window.viewport_size().height);
-        let question = row()
-            .relative()
-            .mt(px(10.0))
-            .child(
-                v_flex()
-                    .id(("notch-text", seq))
-                    .max_h(px(height * 0.3))
-                    .overflow_y_scroll()
-                    .track_scroll(&layer.text_scroll)
-                    .pr(px(10.0))
-                    .child(request_text(card, 17.0, palette)),
-            )
-            .child(
-                div().absolute().inset_0().child(
-                    Scrollbar::vertical(&layer.text_scroll)
-                        .id(("notch-text-scrollbar", seq))
-                        .mode(ScrollbarMode::Always),
-                ),
-            );
-        let choices = (0..card.choices.len()).map(|index| {
+        let question = row().mt(px(10.0)).child(layer.text.render(
+            ("notch-text", seq),
+            card,
+            17.0,
+            [height * 0.3, height * 0.4],
+            cx.entity_id(),
+            palette,
+        ));
+        let offered = layer.text.offered(card).enumerate();
+        let choices = offered.map(|(index, choice)| {
             let mark = if seq == self.layer.seq {
                 ChoiceMark::of(index, self.selected, self.picked)
             } else {
                 ChoiceMark::Number
             };
-            let (choice, primary) = (&card.choices[index], index == 0 && card.suggests_first);
-            choice_row(
-                "notch-choice",
-                index,
-                &choice.label,
-                &choice.detail,
-                primary,
-                mark,
-                palette,
-            )
-            .on_click(
+            let primary = index == 0 && card.suggests_first && choice.is_some();
+            let (label, detail) =
+                choice.map_or(("Show all", ""), |choice| (&choice.label, &choice.detail));
+            choice_row("notch-choice", index, label, detail, primary, mark, palette).on_click(
                 cx.listener(move |this, _, window, cx| this.choose(seq, index, false, window, cx)),
             )
         });

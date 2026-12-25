@@ -238,6 +238,7 @@ pub(super) struct FindSyncSpec {
     pub query: Option<SharedString>,
     pub active_occurrence: Option<usize>,
     pub jump_nonce: u64,
+    pub known_view: Option<Entity<TextViewState>>,
 }
 
 struct RetainedMarkdown {
@@ -278,7 +279,13 @@ pub(super) fn sync_retained_markdown(
     let initial_raw = text.clone();
     let retained = window.use_keyed_state(state_key, cx, move |_, cx| {
         let processed = prepare_markdown_source(initial_raw.as_str(), preserve_soft_breaks);
-        let state = cx.new(|cx| TextViewState::markdown(processed.as_str(), cx));
+        let state = find
+            .known_view
+            .unwrap_or_else(|| cx.new(|cx| TextViewState::markdown(processed.as_str(), cx)));
+        state.update(cx, |state, cx| {
+            state.clear_range_highlights(cx);
+            state.set_text(processed.as_str(), cx);
+        });
         let initial_rendered = state.read(cx).rendered_text();
         let parse_sub = cx.observe(
             &state,

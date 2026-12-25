@@ -2,17 +2,19 @@ use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use gpui::{
-    AnyElement, Context, Div, Entity, IntoElement, ParentElement as _, Render, SharedString,
-    StatefulInteractiveElement as _, Styled as _, Subscription, Task, Window, div,
-    prelude::FluentBuilder as _, px,
+    AnyElement, Context, Div, Entity, InteractiveElement as _, IntoElement, ParentElement as _,
+    Render, SharedString, StatefulInteractiveElement as _, Styled as _, Subscription, Task, Window,
+    div, prelude::FluentBuilder as _, px,
 };
 use gpui_component::{Icon, IconName, h_flex};
 use gpui_kit_assets::IconName as AssetIcon;
 use sage_core::time::now_millis;
 
-use super::page::{page_column, page_error, page_frame, page_note, row_text, threads_error};
+use super::page::{
+    page_column, page_error, page_frame, page_note, row_text, selectable_row, threads_error,
+};
 use super::row_details::RowDetails;
-use super::row_list::{ListPage, RowList, selectable_row};
+use super::row_list::{ListPage, RowList};
 use super::thread_menu::{MENU_W, open_in_agent, thread_menu, toggle_pin};
 use super::threads::Inputs;
 use super::threads::details::ThreadDetails;
@@ -282,9 +284,7 @@ impl RecentsPage {
         window: &Window,
         cx: &Context<Self>,
     ) -> Div {
-        let selected = self.list.is_selected(ARCHIVE_KEY);
-        let focused =
-            selected && self.list.focus.is_focused(window) && window.last_input_was_keyboard();
+        let (selected, focused) = self.list.highlight_of(ARCHIVE_KEY, window);
         let icon = |icon: Icon| icon.size(px(14.0)).text_color(palette.text_muted);
         h_flex().h(px(ARCHIVE_PX)).pt(px(16.0)).child(
             selectable_row(
@@ -405,6 +405,7 @@ impl Render for RecentsPage {
             cx,
         );
         page_frame("recents", "Recents", None::<Div>, palette)
+            .on_key_down(cx.listener(Self::on_key_down))
             .children(notice.map(|notice| page_column(notice).flex_shrink_0()))
             .child(self.render_list("surface-recents", menu, cx))
     }

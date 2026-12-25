@@ -14,10 +14,11 @@ use sage_workbench_store::SavedThreadView;
 use super::super::ThreadsPage;
 use super::super::board::Grouping;
 use super::super::filter::ProjectFilter;
-use super::super::menus::OpenMenu;
+use super::super::menus::SAVED_VIEWS;
 use super::Rename;
 use crate::popover::{popover_surface, render_anchored_popover};
 use crate::shell::DismissOverlay;
+use crate::surface::row_list::{ListPage as _, menu_id};
 use crate::theme::SagePalette;
 use crate::ui::{action_button, confirm_buttons, icon_button};
 
@@ -137,7 +138,7 @@ impl ThreadsPage {
                     )
                     .child(self.render_save_row(palette, cx)),
             )
-            .focus_trap("saved-views-focus", &self.menu_focus);
+            .focus_trap("saved-views-focus", &self.list.menu_focus);
         let page = cx.weak_entity();
         let scrim = anchored().position(point(px(0.0), px(0.0))).child(
             div()
@@ -151,7 +152,7 @@ impl ThreadsPage {
             .inset_0()
             .child(deferred(scrim).with_priority(2))
             .child(render_anchored_popover(
-                OpenMenu::SavedViews.popover_id(),
+                menu_id(SAVED_VIEWS),
                 div().absolute().left(px(left)).top(px(top)),
                 card.into_any_element(),
                 move |cx| {

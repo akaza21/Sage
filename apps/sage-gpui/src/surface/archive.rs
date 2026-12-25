@@ -232,6 +232,7 @@ impl Render for ArchivePage {
         });
         page_frame("archive", "Archived threads", None::<Icon>, palette)
             .on_key_down(cx.listener(Self::on_escape))
+            .on_key_down(cx.listener(Self::on_key_down))
             .child(page_column(tools).flex_shrink_0())
             .children(none.map(|line| page_column(page_note(line, palette)).flex_shrink_0()))
             .child(self.render_list("surface-archive", None, cx))

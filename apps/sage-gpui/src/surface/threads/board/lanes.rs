@@ -96,7 +96,7 @@ impl ThreadsPage {
             .mr(px((peek - layout.inset()).max(0.0)))
             .flex_1()
             .min_h_0()
-            .track_focus(&self.list_focus)
+            .track_focus(&self.list.focus)
             .tab_index(0)
             .on_drag_move(cx.listener(Self::scroll_board_at_edge))
             .child(

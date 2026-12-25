@@ -147,7 +147,7 @@ fn harnesses_four_state_grouping_multiline_args_and_shortcuts_contracts() {
         HarnessCardState::NotInstalled
     );
 
-    let (ready, needs_attention, not_installed) = visible_harnesses_grouped(&defs);
+    let (ready, needs_attention, not_installed, _) = visible_harnesses_grouped(&defs);
     let ready_ids: Vec<&str> = ready.iter().map(|h| h.id.as_str()).collect();
     let attn_ids: Vec<&str> = needs_attention.iter().map(|h| h.id.as_str()).collect();
     let absent_ids: Vec<&str> = not_installed.iter().map(|h| h.id.as_str()).collect();

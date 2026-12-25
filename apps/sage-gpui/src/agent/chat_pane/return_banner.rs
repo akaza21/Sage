@@ -6,7 +6,7 @@ use gpui::{
     prelude::FluentBuilder as _, px,
 };
 use gpui_component::scroll::ScrollableElement as _;
-use gpui_component::{Icon, IconName, h_flex, v_flex};
+use gpui_component::{IconName, h_flex, v_flex};
 use sage_acp_protocol::intent::session_event::SessionNoticeLevel;
 
 use super::ChatPane;
@@ -30,9 +30,11 @@ use super::scroll_owner::{ScrollWriteKind, TranscriptScrollOwner};
 use super::selectable_md::{ChatScopeSlot, SelectionScope};
 use super::selection_overlay::wrap_chat_scroll_with_selection_scope;
 use super::thread_links::render_thread_links;
+use super::turn_window::render_turn_row;
 use crate::back_button::BackButton;
 use crate::state::{ChatScrollMemory, DRAFT_CHAT_KEY, WorkbenchState};
 use crate::theme::SagePalette;
+use crate::ui::ghost_icon_button;
 
 const SHRINKS_BEFORE_THE_REQUEST: f32 = 1_000_000.0;
 
@@ -205,11 +207,10 @@ pub(super) fn render_loaded_chat_body(
         .py(px(20.0))
         .gap(px(20.0));
     let mut scroll_child_count = 0usize;
-    pane_ref.scroll_turn_offset = 0;
+    let mut drawn_frame = None;
     if let Some(chat) = chat {
         let show_load_more = pane_ref.earlier_turns.has_load_button(&chat.page);
         if show_load_more {
-            pane_ref.scroll_turn_offset = 1;
             scroll_child_count += 1;
             let next_cur = pane_ref.earlier_turns.effective_next_cursor(&chat.page);
             scroll = scroll.child(render_load_earlier_turns_row(
@@ -225,6 +226,15 @@ pub(super) fn render_loaded_chat_body(
                 palette,
             ));
         }
+        pane_ref.turn_window.first_row = scroll_child_count;
+        let mut turn_frame = pane_ref.turn_window.begin(
+            scope,
+            &pane_ref.scroll_handle,
+            state_snap.transcript_display,
+            jumped_to_turn,
+            window,
+            cx,
+        );
         let turn_rows = render_chronological_turn_rows(
             pane_ref,
             &ChronologicalTurnsRenderArgs {
@@ -235,16 +245,16 @@ pub(super) fn render_loaded_chat_body(
                 props,
                 chat_running,
                 has_pending_send: pending_send.is_some(),
+                cx,
             },
+            &mut turn_frame,
             palette,
             pane,
         );
-        for (turn_dbg_id, turn_el) in turn_rows {
+        drawn_frame = Some(turn_frame);
+        for (turn_id, turn_el) in turn_rows {
             scroll_child_count += 1;
-            scroll = scroll.child(
-                centered_turn_slot(turn_el)
-                    .debug_selector(move || format!("turn-row-{turn_dbg_id}")),
-            );
+            scroll = scroll.child(render_turn_row(turn_id, turn_el, cx));
         }
         if pane_ref.earlier_turns.has_newer_unloaded() {
             scroll_child_count += 1;
@@ -295,6 +305,12 @@ pub(super) fn render_loaded_chat_body(
                         && (!(n.text.as_str())
                             .starts_with(sage_acp_core::CODEX_REFUSES_EDITS_START)
                             || state_snap.codex_refuses_edits_in(chat_key))
+                        && (n.text.as_str())
+                            .strip_suffix(crate::runtime::new_session::FORGETS_EARLIER_MESSAGES)
+                            .is_none_or(|name| {
+                                (state_snap.harness_for_chat(chat_key))
+                                    .is_none_or(|harness| harness.name == name)
+                            })
                 })
                 .collect()
         })
@@ -308,39 +324,42 @@ pub(super) fn render_loaded_chat_body(
         ))
         .vertical_scrollbar(&pane_ref.scroll_handle)
         .into_any_element();
-    v_flex()
-        .flex_1()
-        .min_h_0()
-        .w_full()
-        .child(
-            div()
-                .min_h_0()
-                .w_full()
-                .map(|transcript| match pending_approval {
-                    Some(_) => transcript.flex_shrink(SHRINKS_BEFORE_THE_REQUEST),
-                    None => transcript.flex_1(),
-                })
-                .child(wrap_chat_scroll_with_selection_scope(
-                    pane_ref,
-                    chat_id,
-                    scroll_area,
-                    palette,
-                    cx,
-                )),
-        )
-        .when(!visible_notices.is_empty(), |col| {
-            col.child(render_session_notices_strip(&visible_notices, palette))
-        })
-        .children(
-            pending_approval.and_then(|item| {
+    let body =
+        v_flex()
+            .flex_1()
+            .min_h_0()
+            .w_full()
+            .child(
+                div()
+                    .min_h_0()
+                    .w_full()
+                    .map(|transcript| match pending_approval {
+                        Some(_) => transcript.flex_shrink(SHRINKS_BEFORE_THE_REQUEST),
+                        None => transcript.flex_1(),
+                    })
+                    .child(wrap_chat_scroll_with_selection_scope(
+                        pane_ref,
+                        chat_id,
+                        scroll_area,
+                        palette,
+                        cx,
+                    )),
+            )
+            .when(!visible_notices.is_empty(), |col| {
+                col.child(render_session_notices_strip(&visible_notices, palette))
+            })
+            .children(pending_approval.and_then(|item| {
                 render_request_card(pane_ref, item, pending_count, pane, palette, cx)
-            }),
-        )
-        .when(pending_approval.is_some(), |column| {
-            column.child(div().flex_1())
-        })
-        .child(pane_ref.composer.clone())
-        .into_any_element()
+            }))
+            .when(pending_approval.is_some(), |column| {
+                column.child(div().flex_1())
+            })
+            .child(pane_ref.composer.clone())
+            .into_any_element();
+    if let Some(frame) = drawn_frame {
+        pane_ref.turn_window.finish(frame, cx);
+    }
+    body
 }
 
 pub(super) fn render_return_thread_banner(
@@ -350,7 +369,6 @@ pub(super) fn render_return_thread_banner(
 ) -> AnyElement {
     let ret_st = state.clone();
     let dis_st = state.clone();
-    let row_hov = palette.row_hover;
     let label = format!("Return to {origin_title}");
     let tip = label.clone();
 
@@ -372,26 +390,14 @@ pub(super) fn render_return_thread_banner(
         )
         .child(div().flex_1())
         .child(
-            h_flex()
-                .id("dismiss-return-pill")
-                .size(px(22.0))
-                .rounded(px(5.0))
-                .items_center()
-                .justify_center()
-                .cursor_pointer()
-                .hover(move |s| s.bg(row_hov))
-                .on_click(move |_, _, cx| {
-                    cx.stop_propagation();
+            ghost_icon_button("dismiss-return-pill", IconName::Close, "Dismiss").on_click(
+                move |_, _, cx| {
                     dis_st.update(cx, |s, cx| {
                         s.return_thread = None;
                         cx.notify();
                     });
-                })
-                .child(
-                    Icon::new(IconName::Close)
-                        .size(px(11.0))
-                        .text_color(palette.text_muted),
-                ),
+                },
+            ),
         )
         .into_any_element()
 }

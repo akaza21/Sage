@@ -9,7 +9,7 @@ use gpui_component::scroll::ScrollableElement as _;
 use gpui_component::{h_flex, v_flex};
 use sage_domain::harness::{HarnessBrand, HarnessDefinition, ModelOption};
 
-use super::model_menu_parts::{RowMark, menu_row_hover, model_menu_row, opens_more};
+use super::model_menu_parts::{RowMark, chosen_row, menu_row_hover, model_menu_row, opens_more};
 use super::{ComposerView, ModelFlyout};
 use crate::agent::brand_color;
 use crate::state::WorkbenchState;
@@ -196,8 +196,8 @@ pub(super) fn render_model_row(
     } else {
         palette.text_body
     };
-    let mark = RowMark::Check.when(selected);
-    model_menu_row(props.id, mark, model.name.clone(), color, palette)
+    let check = format!("{}-check", props.id);
+    model_menu_row(props.id, RowMark::Model, model.name.clone(), color, palette)
         .when(close_flyout_on_hover, |d| {
             d.on_hover(move |&entered, _, cx| {
                 if entered {
@@ -216,10 +216,12 @@ pub(super) fn render_model_row(
                 div()
                     .flex_shrink_0()
                     .text_size(px(10.5))
+                    .font_weight(FontWeight::NORMAL)
                     .text_color(palette.text_dim)
                     .child(fmt_window_hint(win)),
             )
         })
+        .when(selected, |row| chosen_row(row, check, palette))
 }
 
 pub(super) struct MoreModelsProps<'a> {

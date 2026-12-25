@@ -911,6 +911,10 @@ async fn files_a_codex_command_changes_are_reported_and_other_edits_are_not() {
     let git = |args: &[&str]| sage_git::test_fixture::git(&root, args);
     write("gone.txt", "text\n");
     write("dirty.txt", "committed\n");
+    write("unix.txt", "one\ntwo\nthree\n");
+    write("windows.txt", "one\r\ntwo\r\nthree\r\n");
+    write("mixed.txt", "one\ntwo\nthree\n");
+    git(&["config", "core.autocrlf", "true"]);
     git(&["add", "."]);
     git(&["commit", "-q", "-m", "second"]);
     write("dirty.txt", "mine\n");
@@ -943,6 +947,9 @@ async fn files_a_codex_command_changes_are_reported_and_other_edits_are_not() {
             write("readme.txt", "again\n");
             write("dirty.txt", "mine\ntheirs\n");
             write("made.txt", "new\n");
+            write("unix.txt", "one\n2\nthree\n");
+            write("windows.txt", "one\r\n2\r\nthree\r\n");
+            write("mixed.txt", "one\ntwo\nthree\nfour\r\n");
             std::fs::remove_file(root.join("gone.txt")).unwrap();
         }),
         ("two", &|| write("readme.txt", "patched\nand more\n")),
@@ -998,7 +1005,10 @@ async fn files_a_codex_command_changes_are_reported_and_other_edits_are_not() {
         ("Edited dirty.txt by command", 1, 0),
         ("Deleted gone.txt by command", 0, 1),
         ("Created made.txt by command", 1, 0),
+        ("Edited mixed.txt by command", 1, 0),
         ("Edited readme.txt by command", 1, 1),
+        ("Edited unix.txt by command", 1, 1),
+        ("Edited windows.txt by command", 1, 1),
         ("Edited readme.txt by tool", 1, 1),
         ("Edited readme.txt by command", 1, 0),
     ];

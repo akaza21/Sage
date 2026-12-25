@@ -121,6 +121,7 @@ pub(crate) fn parse_name_status(
             additions: None,
             deletions: None,
             blob_hash: None,
+            by_command: false,
         });
     }
     Ok((changes, truncated))

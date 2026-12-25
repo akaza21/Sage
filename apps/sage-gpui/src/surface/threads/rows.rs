@@ -1,20 +1,19 @@
 use gpui::{
-    AnyElement, App, ClickEvent, Context, Div, InteractiveElement as _, IntoElement as _,
-    MouseButton, MouseDownEvent, ParentElement as _, SharedString, Stateful,
-    StatefulInteractiveElement as _, Styled as _, Window, div, prelude::FluentBuilder as _, px,
+    AnyElement, Context, Div, InteractiveElement as _, IntoElement as _, ParentElement as _,
+    SharedString, Stateful, StatefulInteractiveElement as _, Styled as _, Window, div,
+    prelude::FluentBuilder as _, px,
 };
 use gpui_component::{Icon, IconName, h_flex, v_flex};
 use gpui_kit_assets::IconName as AssetIcon;
 use sage_core::time::now_millis;
 
+use super::super::page::{row_action, selectable_row};
 use super::super::row_details::RowDetails;
-use super::super::row_list::{row_action, selectable_row};
+use super::super::row_list::ListPage as _;
 use super::ThreadsPage;
 use super::graph::subagent_graph;
 use super::layout::Layout;
-use super::menus::OpenMenu;
 use super::table::{THREAD_ROW_PX, TableThread, thread_title};
-use crate::popover::PopoverAnchor;
 use crate::theme::{SagePalette, harness_mark};
 use crate::ui::{icon_button, status_label};
 
@@ -37,7 +36,7 @@ impl ThreadsPage {
         cx: &Context<Self>,
     ) -> RowLook {
         let state = self.state.read(cx);
-        let selected = self.selected.as_deref() == Some(key);
+        let (selected, focused) = self.list.highlight_of(key, window);
         RowLook {
             layout,
             palette: state.palette(),
@@ -45,9 +44,7 @@ impl ThreadsPage {
             host: state.local_device_name().to_owned().into(),
             now_ms: now_millis(),
             selected,
-            focused: selected
-                && self.list_focus.is_focused(window)
-                && window.last_input_was_keyboard(),
+            focused,
         }
     }
 
@@ -77,7 +74,7 @@ impl ThreadsPage {
         row_shell(id, THREAD_ROW_PX, look, cx)
             .border_b_1()
             .border_color(palette.hairline)
-            .on_mouse_down(MouseButton::Right, thread_menu_at_pointer(id, cx))
+            .map(|row| Self::with_menu(row, id, cx))
             .child(
                 h_flex()
                     .flex_1()
@@ -184,11 +181,7 @@ impl ThreadsPage {
     }
 
     fn render_actions(&self, thread: &TableThread, look: &RowLook, cx: &Context<Self>) -> Div {
-        let (id, palette) = (&thread.row.thread.thread_id, look.palette);
-        let menu_open = matches!(
-            &self.menu,
-            Some(OpenMenu::Thread { thread_id, .. }) if thread_id == id
-        );
+        let id = &thread.row.thread.thread_id;
         let (icon, label) = if thread.done {
             (AssetIcon::Undo2, "Reopen")
         } else {
@@ -199,44 +192,19 @@ impl ThreadsPage {
             .flex_shrink_0()
             .justify_end()
             .gap(px(4.0))
-            .when(!look.selected && !menu_open, |actions| {
+            .when(!look.selected && !self.list.shows_menu(id), |actions| {
                 actions
                     .invisible()
                     .group_hover(row_group(id), |style| style.visible())
             })
             .child(render_peek_button(id, look, cx))
             .child(
-                row_action(
-                    format!("thread-done-{id}"),
-                    icon,
-                    label,
-                    look.selected,
-                    palette,
-                )
-                .on_click(cx.listener(move |this, event: &ClickEvent, _, cx| {
-                    cx.stop_propagation();
-                    if event.click_count() <= 1 {
-                        this.toggle_done(&done_id, cx);
-                    }
-                })),
+                self.row_button(id, "done", icon, label, cx, move |this, cx| {
+                    this.toggle_done(&done_id, cx);
+                }),
             )
-            .child(render_more_button(id, look, cx))
+            .child(self.more_button(id, cx))
     }
-}
-
-pub(super) fn thread_menu_at_pointer(
-    thread_id: &str,
-    cx: &Context<ThreadsPage>,
-) -> impl Fn(&MouseDownEvent, &mut Window, &mut App) + 'static {
-    let thread_id = thread_id.to_owned();
-    cx.listener(move |this, event: &MouseDownEvent, window, cx| {
-        let at = event.position;
-        let menu = OpenMenu::Thread {
-            thread_id: thread_id.clone(),
-            anchor: PopoverAnchor::Cursor(f32::from(at.x), f32::from(at.y)),
-        };
-        this.toggle_menu(menu, window, cx);
-    })
 }
 
 pub(super) fn render_peek_button(
@@ -255,25 +223,6 @@ pub(super) fn render_peek_button(
     .on_click(cx.listener(move |this, _, window, cx| {
         cx.stop_propagation();
         this.toggle_peek(&id, window, cx);
-    }))
-}
-
-pub(super) fn render_more_button(
-    thread_id: &str,
-    look: &RowLook,
-    cx: &Context<ThreadsPage>,
-) -> Stateful<Div> {
-    let id = thread_id.to_owned();
-    row_action(
-        format!("thread-more-{thread_id}"),
-        AssetIcon::Ellipsis,
-        "More",
-        look.selected,
-        look.palette,
-    )
-    .on_click(cx.listener(move |this, event, window, cx| {
-        cx.stop_propagation();
-        this.toggle_thread_menu(&id, event, window, cx);
     }))
 }
 
