@@ -30,7 +30,7 @@ pub use self::worktrees::{AGENT_IS_WORKING, ProjectWorktree, WorktreeUsers};
 mod external_vault;
 mod git;
 mod model_discovery;
-mod new_session;
+pub(crate) mod new_session;
 mod open_requests;
 mod passwords;
 mod preferences;
@@ -47,7 +47,6 @@ mod workspace;
 mod worktrees;
 
 pub use self::attachment_names::{AttachmentNameStore, MAX_REMEMBERED_IMAGE_NAMES};
-pub(crate) use self::new_session::FORGETS_EARLIER_MESSAGES;
 pub use self::preferences::default_os_sage_profile_dir;
 pub use self::quota_and_activity::ChildTranscriptRequest;
 pub use self::sent_pictures::Picture;

@@ -34,6 +34,7 @@ use super::turn_window::render_turn_row;
 use crate::back_button::BackButton;
 use crate::state::{ChatScrollMemory, DRAFT_CHAT_KEY, WorkbenchState};
 use crate::theme::SagePalette;
+use crate::ui::ghost_icon_button;
 
 const SHRINKS_BEFORE_THE_REQUEST: f32 = 1_000_000.0;
 
@@ -305,7 +306,7 @@ pub(super) fn render_loaded_chat_body(
                             .starts_with(sage_acp_core::CODEX_REFUSES_EDITS_START)
                             || state_snap.codex_refuses_edits_in(chat_key))
                         && (n.text.as_str())
-                            .strip_suffix(crate::runtime::FORGETS_EARLIER_MESSAGES)
+                            .strip_suffix(crate::runtime::new_session::FORGETS_EARLIER_MESSAGES)
                             .is_none_or(|name| {
                                 (state_snap.harness_for_chat(chat_key))
                                     .is_none_or(|harness| harness.name == name)
@@ -368,7 +369,6 @@ pub(super) fn render_return_thread_banner(
 ) -> AnyElement {
     let ret_st = state.clone();
     let dis_st = state.clone();
-    let row_hov = palette.row_hover;
     let label = format!("Return to {origin_title}");
     let tip = label.clone();
 
@@ -390,26 +390,14 @@ pub(super) fn render_return_thread_banner(
         )
         .child(div().flex_1())
         .child(
-            h_flex()
-                .id("dismiss-return-pill")
-                .size(px(22.0))
-                .rounded(px(5.0))
-                .items_center()
-                .justify_center()
-                .cursor_pointer()
-                .hover(move |s| s.bg(row_hov))
-                .on_click(move |_, _, cx| {
-                    cx.stop_propagation();
+            ghost_icon_button("dismiss-return-pill", IconName::Close, "Dismiss").on_click(
+                move |_, _, cx| {
                     dis_st.update(cx, |s, cx| {
                         s.return_thread = None;
                         cx.notify();
                     });
-                })
-                .child(
-                    Icon::new(IconName::Close)
-                        .size(px(11.0))
-                        .text_color(palette.text_muted),
-                ),
+                },
+            ),
         )
         .into_any_element()
 }
