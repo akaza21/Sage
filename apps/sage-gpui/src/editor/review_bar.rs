@@ -16,13 +16,13 @@ use crate::theme::SagePalette;
 use crate::ui::ghost_icon_button;
 
 use super::review_parts::set_popover_mode;
+use ReviewChoice::{Chat, Scope};
 
 const WORD_HEIGHT_PX: f32 = 22.0;
 pub(super) const SHRINKS_FIRST: f32 = 1e9;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ReviewBarNavState {
-    pub total: usize,
     pub index: Option<usize>,
     pub counter: String,
     pub prev: Option<ResourceRef>,
@@ -46,17 +46,15 @@ pub fn review_bar_nav_state(
         (_, Some(idx)) => format!("{} of {total}", idx + 1),
         (_, None) => format!("- of {total}"),
     };
-    let (prev, next) = match (total, index) {
-        (0, _) => (None, None),
-        (1, Some(_)) => (None, None),
-        (_, Some(idx)) => (
+    let (prev, next) = match index {
+        Some(_) if total == 1 => (None, None),
+        Some(idx) => (
             Some(files[(idx + total - 1) % total].clone()),
             Some(files[(idx + 1) % total].clone()),
         ),
-        (_, None) => (files.last().cloned(), files.first().cloned()),
+        None => (files.last().cloned(), files.first().cloned()),
     };
     ReviewBarNavState {
-        total,
         index,
         counter,
         prev,
@@ -86,38 +84,16 @@ impl ReviewChoice {
 }
 
 pub(super) const REVIEW_SCOPES: [(&str, ReviewChoice); 3] = [
-    (
-        "This turn",
-        ReviewChoice::Scope(EditorReviewScope::ThisTurn),
-    ),
-    (
-        "This chat",
-        ReviewChoice::Scope(EditorReviewScope::ThisChat),
-    ),
-    ("All Git", ReviewChoice::Scope(EditorReviewScope::AllGit)),
+    ("This turn", Scope(EditorReviewScope::ThisTurn)),
+    ("This chat", Scope(EditorReviewScope::ThisChat)),
+    ("All Git", Scope(EditorReviewScope::AllGit)),
 ];
 
 pub(super) const REVIEW_CHAT_PLACES: [(&str, &str, ReviewChoice); 4] = [
-    (
-        "Float",
-        "Float Chat",
-        ReviewChoice::Chat(EditorChatPopoverMode::Floating),
-    ),
-    (
-        "Dock",
-        "Dock Chat",
-        ReviewChoice::Chat(EditorChatPopoverMode::Docked),
-    ),
-    (
-        "Pill",
-        "Minimize Chat",
-        ReviewChoice::Chat(EditorChatPopoverMode::Pill),
-    ),
-    (
-        "Hide",
-        "Hide Chat",
-        ReviewChoice::Chat(EditorChatPopoverMode::Closed),
-    ),
+    ("Float", "Float Chat", Chat(EditorChatPopoverMode::Floating)),
+    ("Dock", "Dock Chat", Chat(EditorChatPopoverMode::Docked)),
+    ("Pill", "Minimize Chat", Chat(EditorChatPopoverMode::Pill)),
+    ("Hide", "Hide Chat", Chat(EditorChatPopoverMode::Closed)),
 ];
 
 pub(super) type ReviewedChat = (String, Option<ChatTurn>);
@@ -139,10 +115,8 @@ fn review_scope(state: &Entity<WorkbenchState>, scope: EditorReviewScope, cx: &m
         st.dispatch_review_intent(EditorReviewIntent::SetScope { scope }, cx);
         let session = st.editor_review.session.as_ref();
         let nav = session.map(|session| review_bar_nav_state(st, session));
-        if let Some(first) = nav
-            .filter(|nav| nav.index.is_none())
-            .and_then(|nav| nav.next)
-        {
+        let nav = nav.filter(|nav| nav.index.is_none());
+        if let Some(first) = nav.and_then(|nav| nav.next) {
             st.review_file(first, cx);
         }
     });
@@ -268,27 +242,18 @@ pub(super) fn render_review_bar(
     )
 }
 
-pub(super) fn scope_resources(
-    st: &WorkbenchState,
-    session: &EditorReviewSession,
-) -> Vec<ResourceRef> {
-    match session.scope {
-        EditorReviewScope::ThisTurn => session.files.iter().map(|f| f.resource.clone()).collect(),
-        EditorReviewScope::ThisChat => session
-            .chat_files
-            .as_deref()
-            .unwrap_or(&session.files)
-            .iter()
-            .map(|f| f.resource.clone())
-            .collect(),
-        EditorReviewScope::AllGit => st
-            .repositories
-            .roots
-            .iter()
-            .flat_map(|r| r.changes.iter().map(|c| c.resource.clone()))
-            .take(MAX_EDITOR_REVIEW_FILES)
-            .collect(),
-    }
+fn scope_resources(st: &WorkbenchState, session: &EditorReviewSession) -> Vec<ResourceRef> {
+    let files = match session.scope {
+        EditorReviewScope::ThisTurn => &session.files,
+        EditorReviewScope::ThisChat => session.chat_files.as_ref().unwrap_or(&session.files),
+        EditorReviewScope::AllGit => {
+            let roots = st.repositories.roots.iter();
+            let changes = roots.flat_map(|root| &root.changes);
+            let changed = changes.map(|change| change.resource.clone());
+            return changed.take(MAX_EDITOR_REVIEW_FILES).collect();
+        }
+    };
+    files.iter().map(|file| file.resource.clone()).collect()
 }
 
 pub fn step_to_review_file(state: &Entity<WorkbenchState>, resource: ResourceRef, cx: &mut App) {
