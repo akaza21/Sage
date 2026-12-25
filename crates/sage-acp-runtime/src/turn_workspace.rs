@@ -9,7 +9,7 @@ pub(crate) const CAPTURE_BUDGET_MILLIS: u64 = if cfg!(any(test, feature = "test-
 pub(crate) const MAX_CONCURRENT_CAPTURES: usize = 4;
 mod capture;
 mod command_changes;
-pub(crate) use command_changes::{CommandFileChange, FileText, TreeBeforeCommand};
+pub(crate) use command_changes::{CommandFileChange, FileText, FolderBeforeCommand};
 mod edit_scope;
 pub use edit_scope::{TurnUntrackedEditScope, classify_edit_scope};
 mod directory;
