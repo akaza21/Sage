@@ -215,43 +215,12 @@ pub fn cancel_descendants_in_store(
     parent_chat_id: &str,
     reason: &str,
 ) -> AppResult<Vec<String>> {
-    let now = now_millis();
-    let mut connection = database.write_connection()?;
-    let tx = connection.transaction().db()?;
-    let ids: Vec<String> = {
-        let mut stmt = tx
-            .prepare(
-                "SELECT child_chat_id FROM delegated_subthreads
-                 WHERE project_id=?1 AND (parent_chat_id=?2 OR root_chat_id=?2)
-                   AND lifecycle IN ('queued','starting','running','waiting')
-                 LIMIT 64",
-            )
-            .db()?;
-        stmt.query_map(params![project_id, parent_chat_id], |row| {
-            row.get::<_, String>(0)
-        })
-        .db()?
-        .collect::<Result<Vec<_>, _>>()
-        .db()?
-    };
-    let mut cancelled = Vec::with_capacity(ids.len());
-    for id in ids {
-        let rows = tx
-            .execute(
-                "UPDATE delegated_subthreads
-                 SET lifecycle='cancelled', state_reason=?3, wait_reason=NULL,
-                     initial_prompt=NULL, updated_at=?4
-                 WHERE project_id=?1 AND child_chat_id=?2
-                   AND lifecycle IN ('queued','starting','running','waiting')",
-                params![project_id, id, reason, now],
-            )
-            .db()?;
-        if rows == 1 {
-            cancelled.push(id);
-        }
-    }
-    tx.commit().db()?;
-    Ok(cancelled)
+    settle_descendants(
+        database,
+        [project_id, parent_chat_id, reason],
+        "lifecycle='cancelled'",
+        "lifecycle IN ('queued','starting','running','waiting')",
+    )
 }
 
 pub fn mark_descendants_orphaned(
@@ -260,40 +229,38 @@ pub fn mark_descendants_orphaned(
     parent_chat_id: &str,
     reason: &str,
 ) -> AppResult<Vec<String>> {
-    let now = now_millis();
-    let mut connection = database.write_connection()?;
-    let tx = connection.transaction().db()?;
-    let ids: Vec<String> = {
-        let mut stmt = tx
-            .prepare(
-                "SELECT child_chat_id FROM delegated_subthreads
-                 WHERE project_id=?1 AND (parent_chat_id=?2 OR root_chat_id=?2)
-                   AND lifecycle <> 'orphaned'
-                 LIMIT 64",
-            )
-            .db()?;
-        stmt.query_map(params![project_id, parent_chat_id], |row| {
-            row.get::<_, String>(0)
-        })
+    settle_descendants(
+        database,
+        [project_id, parent_chat_id, reason],
+        "lifecycle='orphaned', offered_wake_id=NULL",
+        "lifecycle <> 'orphaned'",
+    )
+}
+
+fn settle_descendants(
+    database: &Database,
+    [project_id, parent_chat_id, reason]: [&str; 3],
+    settled: &str,
+    unsettled: &str,
+) -> AppResult<Vec<String>> {
+    let connection = database.write_connection()?;
+    let mut statement = connection
+        .prepare(&format!(
+            "UPDATE delegated_subthreads
+             SET {settled}, state_reason=?3, wait_reason=NULL, initial_prompt=NULL, updated_at=?4
+             WHERE project_id=?1 AND {unsettled} AND child_chat_id IN (
+               SELECT child_chat_id FROM delegated_subthreads
+               WHERE project_id=?1 AND (parent_chat_id=?2 OR root_chat_id=?2) AND {unsettled}
+               LIMIT 64)
+             RETURNING child_chat_id"
+        ))
+        .db()?;
+    statement
+        .query_map(
+            params![project_id, parent_chat_id, reason, now_millis()],
+            |row| row.get(0),
+        )
         .db()?
-        .collect::<Result<Vec<_>, _>>()
-        .db()?
-    };
-    let mut orphaned = Vec::with_capacity(ids.len());
-    for id in ids {
-        let rows = tx
-            .execute(
-                "UPDATE delegated_subthreads
-                 SET lifecycle='orphaned', state_reason=?3, wait_reason=NULL,
-                     offered_wake_id=NULL, initial_prompt=NULL, updated_at=?4
-                 WHERE project_id=?1 AND child_chat_id=?2 AND lifecycle <> 'orphaned'",
-                params![project_id, id, reason, now],
-            )
-            .db()?;
-        if rows == 1 {
-            orphaned.push(id);
-        }
-    }
-    tx.commit().db()?;
-    Ok(orphaned)
+        .collect::<Result<_, _>>()
+        .db()
 }
