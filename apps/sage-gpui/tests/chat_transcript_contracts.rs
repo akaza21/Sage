@@ -5726,3 +5726,32 @@ fn stopping_an_open_question_leaves_no_retry_under_its_submit_button(cx: &mut Te
     }
     let _ = std::fs::remove_dir_all(&codex.base);
 }
+
+#[gpui::test]
+fn the_chat_scrolls_to_the_message_button_the_keyboard_reaches(cx: &mut TestAppContext) {
+    let prompt = ItemContent::UserPrompt {
+        text: SafeText::new("text", "count").unwrap(),
+    };
+    let long = (1..200).map(|n| format!("Line {n}.\n\n"));
+    let answer = ItemContent::Text {
+        role: TextRole::Assistant,
+        text: SafeText::new("text", long.collect::<String>()).unwrap(),
+        phase: None,
+    };
+    let (base, rt, page) = one_turn_page(TurnState::Completed, vec![prompt, answer]);
+    let (_state, vcx) = show_chat(cx, rt, page, false);
+    let prompt_is_shown = |vcx: &mut gpui::VisualTestContext| {
+        let prompt = vcx.debug_bounds("user-prompt-primary-i-0").expect("prompt");
+        prompt.top() > px(40.0)
+    };
+    assert!(!prompt_is_shown(vcx), "the chat opens at its end");
+    let reached = (0..60).any(|_| {
+        vcx.update(|window, cx| window.focus_next(cx));
+        let keystroke = gpui::Keystroke::parse("tab").unwrap();
+        vcx.simulate_event(gpui::KeyUpEvent { keystroke });
+        settle(vcx);
+        prompt_is_shown(vcx)
+    });
+    assert!(reached);
+    let _ = std::fs::remove_dir_all(&base);
+}

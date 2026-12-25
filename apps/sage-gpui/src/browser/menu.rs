@@ -14,7 +14,7 @@ use gpui_component::{Icon, IconName, Sizable as _, StyledExt as _, h_flex, v_fle
 use crate::popover::popover_surface;
 use crate::state::{BrowserSettingsTarget, SettingsSection};
 use crate::theme::SagePalette;
-use crate::ui::{MenuRow, menu_separator};
+use crate::ui::{KeyboardStop as _, MenuRow, menu_separator, with_menu_keys};
 
 use super::BrowserPane;
 
@@ -40,7 +40,7 @@ fn settings_row(
 ) -> Stateful<Div> {
     MenuRow::new(id, label)
         .submenu(chevron)
-        .build(p)
+        .build_focusable(0, p)
         .on_click(cx.listener(move |this, _, _, cx| {
             this.menu_open = false;
             this.state.update(cx, |s, cx| match target {
@@ -88,14 +88,16 @@ pub(super) fn render_browser_menu(
                         .border_color(p.hairline)
                         .overflow_hidden()
                         .child(
-                            zoom_seg_btn("browser-zoom-out", IconName::Minus, can_out, p).when(
+                            zoom_seg_btn(
+                                "browser-zoom-out",
+                                IconName::Minus,
+                                "Zoom out",
                                 can_out,
-                                |d| {
-                                    d.on_click(
-                                        cx.listener(|this, _, _, cx| this.adjust_zoom(-25, cx)),
-                                    )
-                                },
-                            ),
+                                p,
+                            )
+                            .when(can_out, |d| {
+                                d.on_click(cx.listener(|this, _, _, cx| this.adjust_zoom(-25, cx)))
+                            }),
                         )
                         .child(div().w(px(1.0)).h(px(14.0)).bg(p.hairline))
                         .child(
@@ -107,25 +109,29 @@ pub(super) fn render_browser_menu(
                         )
                         .child(div().w(px(1.0)).h(px(14.0)).bg(p.hairline))
                         .child(
-                            zoom_seg_btn("browser-zoom-in", IconName::Plus, can_in, p).when(
-                                can_in,
-                                |d| {
+                            zoom_seg_btn("browser-zoom-in", IconName::Plus, "Zoom in", can_in, p)
+                                .when(can_in, |d| {
                                     d.on_click(
                                         cx.listener(|this, _, _, cx| this.adjust_zoom(25, cx)),
                                     )
-                                },
-                            ),
+                                }),
                         ),
                 )
                 .child(
-                    zoom_seg_btn("browser-zoom-reset", IconName::RefreshCw, can_reset, p)
-                        .rounded(px(6.0))
-                        .bg(p.composer)
-                        .border_1()
-                        .border_color(p.hairline)
-                        .when(can_reset, |d| {
-                            d.on_click(cx.listener(|this, _, _, cx| this.reset_zoom(cx)))
-                        }),
+                    zoom_seg_btn(
+                        "browser-zoom-reset",
+                        IconName::RefreshCw,
+                        "Reset zoom",
+                        can_reset,
+                        p,
+                    )
+                    .rounded(px(6.0))
+                    .bg(p.composer)
+                    .border_1()
+                    .border_color(p.hairline)
+                    .when(can_reset, |d| {
+                        d.on_click(cx.listener(|this, _, _, cx| this.reset_zoom(cx)))
+                    }),
                 ),
         );
     let card = popover_surface(&p)
@@ -133,7 +139,7 @@ pub(super) fn render_browser_menu(
         .p(px(4.0))
         .child(
             MenuRow::new("browser-menu-find", "Find in page")
-                .build(&p)
+                .build_focusable(0, &p)
                 .on_click(cx.listener(|this, _, window, cx| {
                     this.menu_open = false;
                     if this.find_open {
@@ -149,7 +155,7 @@ pub(super) fn render_browser_menu(
         .child(
             MenuRow::new("browser-menu-device", "Device toolbar")
                 .checked(pane.device_toolbar_open)
-                .build(&p)
+                .build_focusable(0, &p)
                 .on_click(cx.listener(|this, _, _, cx| {
                     this.device_toolbar_open = !this.device_toolbar_open;
                     this.menu_open = false;
@@ -158,7 +164,7 @@ pub(super) fn render_browser_menu(
         )
         .child(
             MenuRow::new("browser-menu-screenshot", "Take a screenshot")
-                .build(&p)
+                .build_focusable(0, &p)
                 .on_click(cx.listener(|this, _, window, cx| {
                     this.menu_open = false;
                     this.enter_comment_mode(true, window, cx);
@@ -175,7 +181,7 @@ pub(super) fn render_browser_menu(
         ))
         .child(
             MenuRow::new("browser-menu-downloads", "Downloads")
-                .build(&p)
+                .build_focusable(0, &p)
                 .on_click(cx.listener(|this, _, _, cx| this.open_downloads_popover(cx))),
         )
         .child(settings_row(
@@ -197,7 +203,7 @@ pub(super) fn render_browser_menu(
         .child(menu_separator(&p))
         .child(
             MenuRow::new("browser-menu-new-tab", "New tab")
-                .build(&p)
+                .build_focusable(0, &p)
                 .on_click(cx.listener(|this, _, _, cx| {
                     this.menu_open = false;
                     this.state
@@ -207,22 +213,22 @@ pub(super) fn render_browser_menu(
         )
         .child(
             MenuRow::new("browser-menu-console", "Console")
-                .build(&p)
+                .build_focusable(0, &p)
                 .on_click(cx.listener(|this, _, _, cx| this.toggle_console_drawer(cx))),
         )
         .child(
             MenuRow::new("browser-menu-pin", "Pin web app")
-                .build(&p)
+                .build_focusable(0, &p)
                 .on_click(cx.listener(|this, _, window, cx| this.toggle_pin_form(window, cx))),
         )
         .child(
             MenuRow::new("browser-menu-copy", "Copy URL")
-                .build(&p)
+                .build_focusable(0, &p)
                 .on_click(cx.listener(|this, _, _, cx| this.copy_current_url(cx))),
         )
         .child(
             MenuRow::new("browser-menu-ext", "Open externally")
-                .build(&p)
+                .build_focusable(0, &p)
                 .on_click(cx.listener(|this, _, _, cx| {
                     let target = this.active_url_or_input(cx);
                     this.open_external(target, cx);
@@ -239,14 +245,23 @@ pub(super) fn render_browser_menu(
         .into_any_element();
     super::context_menu::dismiss_menu_popover(
         "browser-menu",
-        div().absolute().top(px(44.0)).right(px(8.0)),
+        with_menu_keys(
+            div().absolute().top(px(44.0)).right(px(8.0)),
+            &pane.menu_focus,
+        ),
         card,
         |this| std::mem::take(&mut this.menu_open),
         cx,
     )
 }
 
-fn zoom_seg_btn(id: &'static str, icon: IconName, enabled: bool, p: SagePalette) -> Stateful<Div> {
+fn zoom_seg_btn(
+    id: &'static str,
+    icon: IconName,
+    label: &'static str,
+    enabled: bool,
+    p: SagePalette,
+) -> Stateful<Div> {
     let fg = if enabled {
         p.text_body
     } else {
@@ -259,6 +274,7 @@ fn zoom_seg_btn(id: &'static str, icon: IconName, enabled: bool, p: SagePalette)
         .flex()
         .items_center()
         .justify_center()
+        .menu_stop(label, &p)
         .when(enabled, |d| d.cursor_pointer().hover(|h| h.bg(p.row_hover)))
         .child(Icon::new(icon).size(px(12.0)).text_color(fg))
 }

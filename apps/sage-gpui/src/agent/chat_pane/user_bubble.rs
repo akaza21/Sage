@@ -21,6 +21,7 @@ use super::turn_actions::{
 use super::user_bubble_body::render_user_bubble_body;
 use crate::state::{LightboxImageItem, SentPrompt, WorkbenchState};
 use crate::theme::SagePalette;
+use crate::ui::KeyboardStop as _;
 
 pub(super) struct UserImageChip {
     pub label: String,
@@ -236,6 +237,8 @@ pub(super) fn render_user_bubble(
         .child(bubble)
         .child(
             h_flex()
+                .id("prompt-actions")
+                .show_when_reached()
                 .gap(px(6.0))
                 .items_center()
                 .when(!time_label.is_empty(), |d| {

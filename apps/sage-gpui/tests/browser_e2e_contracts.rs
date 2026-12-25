@@ -1297,6 +1297,27 @@ fn bp7_clear_data_history_settings_and_site_info_contracts(cx: &mut gpui::TestAp
         bp_vcx.debug_bounds("browser-site-info").is_none(),
         "BP-7: Escape must close the site-info popover"
     );
+    let page = "http://127.0.0.1:9/a/strips.html";
+    bp_ent.update_in(&mut bp_vcx, |bp, window, cx| {
+        bp.load_url(page.into(), window, cx);
+        bp.focus_address_bar(window, cx);
+    });
+    bp_vcx.run_until_parked();
+    bp_vcx.update(|w, cx| w.draw(cx).clear(cx));
+    bp_vcx.update(|window, cx| window.focus_prev(cx));
+    bp_vcx.run_until_parked();
+    bp_vcx.update(|w, cx| w.draw(cx).clear(cx));
+    bp_vcx.simulate_keystrokes("enter");
+    let keystroke = gpui::Keystroke::parse("enter").unwrap();
+    bp_vcx.simulate_event(gpui::KeyUpEvent { keystroke });
+    bp_vcx.run_until_parked();
+    bp_vcx.update(|w, cx| w.draw(cx).clear(cx));
+    assert_eq!(
+        bp_ent.read_with(&bp_vcx, |bp, _| bp.current_url().map(str::to_owned)),
+        Some(page.into()),
+        "Enter on Site information stays on the page"
+    );
+    assert!(bp_vcx.debug_bounds("browser-site-info").is_some());
 
     // 4. Real SettingsView > Browser Clear browsing data modal disables cookies/cache for non-All-time ranges.
     hist.record_visit("browser-1", "https://docs.rs/gpui", Some("GPUI Docs"));
