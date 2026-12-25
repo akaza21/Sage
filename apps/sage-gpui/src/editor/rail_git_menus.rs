@@ -1,11 +1,15 @@
 //! More Actions of a repository: pull, fetch, push, stage, discard, and the recent commits.
 
-use gpui::{AnyElement, App, Context, Entity, SharedString, Window, point, px};
+use gpui::{
+    AnyElement, App, Context, Entity, FontWeight, SharedString, Window, div, point, prelude::*, px,
+};
+use gpui_component::button::{Button, ButtonVariants as _};
+use gpui_component::{Sizable as _, h_flex};
 use sage_domain::file_operations::GitFileMutationAction;
 use sage_domain::repository::RootRepositoryStatus;
 use sage_domain::resource::ResourceRef;
 
-use crate::popover::closing;
+use crate::popover::{closing, popover_surface, render_anchored_popover};
 use crate::theme::SagePalette;
 
 use super::git_rules::{
@@ -122,18 +126,7 @@ pub(super) fn render_more_menu(
         ),
     ];
 
-    let undo_root = rid.clone();
-    let recent = root.recent_commits.iter().take(12).map(|commit| {
-        let short: String = commit.sha.chars().take(7).collect();
-        let (id, label) = (
-            format!("scm-rc-{short}"),
-            format!("{short}  {}", commit.subject),
-        );
-        let sha = commit.sha.clone();
-        item(&rail, id, label, true, move |rail, _, cx| {
-            copy_and_toast(&rail.state, sha.clone(), "Copied commit SHA.", cx);
-        })
-    });
+    let (undo_root, commits_root) = (rid.clone(), rid.clone());
     let last = root.recent_commits.first().map(|last| last.sha.clone());
     let commits = vec![
         item(
@@ -148,10 +141,15 @@ pub(super) fn render_more_menu(
                 }
             },
         ),
-        ContextMenuItem::submenu(
+        item(
+            &rail,
             "scm-m-commits",
             format!("Recent Commits ({})", root.recent_commits.len()),
-            vec![recent.collect()],
+            true,
+            move |rail, _, cx| {
+                rail.git.recent_commits_root = Some(commits_root.clone());
+                cx.notify();
+            },
         ),
     ];
 
@@ -177,4 +175,92 @@ fn item(
         rail.update(cx, |rail, cx| run(rail, window, cx));
     };
     ContextMenuItem::new(id, label, run).only_if(can_run)
+}
+
+pub(super) fn render_recent_commits(
+    root: &RootRepositoryStatus,
+    p: SagePalette,
+    cx: &mut Context<EditorRail>,
+) -> AnyElement {
+    let back_root = root.root_id.clone();
+    let mut panel = popover_surface(&p)
+        .w(px(MORE_MENU_WIDTH))
+        .p_2()
+        .gap_1()
+        .child(
+            h_flex()
+                .justify_between()
+                .items_center()
+                .child(
+                    div()
+                        .text_xs()
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(p.text_secondary)
+                        .child("Recent commits"),
+                )
+                .child(
+                    Button::new("scm-commits-back")
+                        .debug_selector(|| "scm-commits-back".into())
+                        .xsmall()
+                        .ghost()
+                        .label("Back")
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.git.recent_commits_root = None;
+                            this.git.more_menu_root = Some(back_root.clone());
+                            cx.notify();
+                        })),
+                ),
+        );
+    if root.recent_commits.is_empty() {
+        panel = panel.child(
+            div()
+                .text_xs()
+                .text_color(p.text_muted)
+                .child("No commits yet."),
+        );
+    } else {
+        for (idx, c) in root.recent_commits.iter().take(12).enumerate() {
+            let short: String = c.sha.chars().take(7).collect();
+            let full_sha = c.sha.clone();
+            panel = panel.child(
+                h_flex()
+                    .id(SharedString::from(format!("scm-rc-{idx}")))
+                    .debug_selector(move || format!("scm-rc-{idx}"))
+                    .px_1p5()
+                    .py_0p5()
+                    .gap_1p5()
+                    .rounded(px(5.0))
+                    .cursor_pointer()
+                    .hover(move |s| s.bg(p.row_hover))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        copy_and_toast(&this.state, full_sha.clone(), "Copied commit SHA.", cx);
+                    }))
+                    .child(
+                        div()
+                            .text_size(px(10.5))
+                            .text_color(p.accent_text)
+                            .flex_shrink_0()
+                            .child(short),
+                    )
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .text_xs()
+                            .text_color(p.text_secondary)
+                            .truncate()
+                            .child(c.subject.clone()),
+                    ),
+            );
+        }
+    }
+    render_anchored_popover(
+        MORE_MENU,
+        div().absolute().top_full().right_0().mt(px(4.0)),
+        panel.into_any_element(),
+        closing(&cx.entity(), |rail| {
+            rail.git.recent_commits_root.take().is_some()
+        }),
+        cx,
+    )
 }

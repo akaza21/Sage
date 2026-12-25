@@ -1046,6 +1046,29 @@ fn a_folder_is_discarded_and_the_rest_committed_from_source_control(cx: &mut Tes
 }
 
 #[gpui::test]
+fn recent_commits_stay_open_after_a_copy_and_lead_back(cx: &mut TestAppContext) {
+    let (_base, _repo, _rt, _pid, root_id, state, mut vcx) =
+        setup_repo_workbench(cx, "commits", &[("a.txt", "one\n")]);
+    let sha = state.read_with(&vcx, |s, _| {
+        s.repositories.roots[0].recent_commits[0].sha.clone()
+    });
+    click(&mut vcx, format!("scm-more-button-{root_id}").leak());
+    click(&mut vcx, "scm-m-commits");
+    click(&mut vcx, "scm-rc-0");
+    let copied = vcx.read_from_clipboard().and_then(|item| item.text());
+    assert_eq!(copied, Some(sha));
+    assert!(vcx.debug_bounds("scm-rc-0").is_some());
+
+    click(&mut vcx, "scm-commits-back");
+    assert!(vcx.debug_bounds("scm-rc-0").is_none());
+    click(&mut vcx, "scm-m-commits");
+    vcx.simulate_keystrokes("escape");
+    settle(&mut vcx);
+    assert!(vcx.debug_bounds("scm-rc-0").is_none());
+    assert!(vcx.debug_bounds("scm-m-commits").is_none());
+}
+
+#[gpui::test]
 fn a_stash_waits_for_unsaved_text_and_brings_back_new_files(cx: &mut TestAppContext) {
     let files = [("app.txt", "one\n")];
     let (_base, repo, rt, pid, root_id, state, mut vcx) = setup_repo_workbench(cx, "stash", &files);

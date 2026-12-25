@@ -63,6 +63,7 @@ pub(super) struct GitRailState {
     pub(super) folder_collapse_overrides: HashMap<(String, &'static str, String), bool>,
     pub(super) more_menu_root: Option<String>,
     pub(super) commit_menu_root: Option<String>,
+    pub(super) recent_commits_root: Option<String>,
     pub(super) collapsed_groups: HashSet<(String, &'static str)>,
     pub(super) confirm_discard: Option<String>,
     pub(super) pointed_actions: Option<String>,
@@ -123,6 +124,7 @@ impl GitRailState {
             folder_collapse_overrides: HashMap::new(),
             more_menu_root: None,
             commit_menu_root: None,
+            recent_commits_root: None,
             collapsed_groups: HashSet::new(),
             confirm_discard: None,
             pointed_actions: None,
@@ -148,6 +150,7 @@ impl GitRailState {
         self.folder_collapse_overrides.clear();
         self.more_menu_root = None;
         self.commit_menu_root = None;
+        self.recent_commits_root = None;
         self.stash_lists.clear();
         self.agent_marks = AgentMarks::default();
         self.stash_read = None;
