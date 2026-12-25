@@ -153,18 +153,18 @@ pub fn compose_revision_prompt(
         out.push_str("\nInline review notes:\n");
         for (idx, c) in comments.iter().enumerate() {
             let q = c.quote.replace('`', "'");
-            let tag = match (c.line, c.side) {
-                (0, _) if q.is_empty() => "[General]".to_owned(),
-                (0, _) => "[Selection]".to_owned(),
-                (line, CommentSide::Old) => format!("[Removed L{line}]"),
-                (line, CommentSide::New) => format!("[L{line}]"),
+            let removed = if c.side == CommentSide::Old {
+                "Removed "
+            } else {
+                ""
             };
             let snippet = if q.is_empty() {
                 q
             } else {
                 format!("`{q}` — ")
             };
-            out.push_str(&format!("{}. {tag} {snippet}{}\n", idx + 1, c.body));
+            let (n, line) = (idx + 1, c.line);
+            out.push_str(&format!("{n}. [{removed}L{line}] {snippet}{}\n", c.body));
         }
     }
     out.push_str("\nPlease update the artifact to incorporate this feedback.");
