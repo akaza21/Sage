@@ -1,7 +1,7 @@
 use gpui::{
-    AnyElement, ClickEvent, Context, Div, InteractiveElement as _, IntoElement, ParentElement as _,
-    Render, Role, Stateful, StatefulInteractiveElement as _, Styled as _, Window, div,
-    prelude::FluentBuilder as _, px,
+    AnyElement, ClickEvent, Context, Div, ElementId, InteractiveElement as _, IntoElement,
+    ParentElement as _, Render, Role, SharedString, Stateful, StatefulInteractiveElement as _,
+    Styled as _, Window, div, prelude::FluentBuilder as _, px,
 };
 use gpui_component::input::{Input, MoveDown, MoveUp};
 use gpui_component::scroll::Scrollbar;
@@ -52,8 +52,13 @@ impl QuickOpen {
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
         let hover = palette.fill_soft;
+        let thread = self.entries[index].thread();
+        let id = thread.map_or_else(
+            || ("quick-open", index).into(),
+            |(_, chat)| ElementId::from(SharedString::from(chat.to_owned())),
+        );
         h_flex()
-            .id(("quick-open", index))
+            .id(id)
             .debug_selector(move || format!("quick-open-{index}"))
             .w_full()
             .cursor_pointer()
