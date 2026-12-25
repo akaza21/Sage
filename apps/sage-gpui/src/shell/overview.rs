@@ -10,7 +10,7 @@ use gpui::{
     Styled as _, Subscription, Task, Window, div, prelude::FluentBuilder as _, px,
 };
 use gpui_component::scroll::Scrollbar;
-use gpui_component::{Icon, h_flex, v_flex};
+use gpui_component::{h_flex, v_flex};
 use gpui_kit_assets::IconName as AssetIcon;
 use sage_domain::chat::WorkbenchWindowMode;
 use sage_domain::harness::HarnessBrand;
@@ -29,7 +29,7 @@ use crate::surface::{
     USAGE_CARD_W, render_quota_ring, render_usage_card, toggle_usage_card, usage_card_id,
 };
 use crate::theme::{DarkThemePreset, SagePalette};
-use crate::ui::{Labeled as _, follow_keyboard};
+use crate::ui::{Labeled as _, fold_icon, follow_keyboard, tinted_icon, words};
 
 pub(crate) const OVERVIEW_HEADING_H: f32 = 34.0;
 pub(crate) const OVERVIEW_MIN_H: f32 = 192.0;
@@ -135,11 +135,19 @@ impl OverviewPanel {
 
     fn render_heading(&self, palette: SagePalette, cx: &Context<Self>) -> impl IntoElement + use<> {
         let open = self.shown.model.is_some();
-        let chevron = if open {
-            AssetIcon::ChevronDown
-        } else {
-            AssetIcon::ChevronRight
-        };
+        let computer = h_flex()
+            .min_w_0()
+            .px(px(6.0))
+            .h(px(20.0))
+            .gap(px(4.0))
+            .rounded(px(5.0))
+            .bg(palette.row_hover)
+            .child(tinted_icon(AssetIcon::Laptop, 11.0, palette.text_dim).flex_shrink_0())
+            .child(
+                words(10.5, palette.text_muted, self.shown.computer.clone())
+                    .min_w_0()
+                    .truncate(),
+            );
         focusable_row("overview-heading", &palette)
             .debug_selector(|| "overview-heading".into())
             .h(px(OVERVIEW_HEADING_H))
@@ -152,43 +160,13 @@ impl OverviewPanel {
             .on_click(cx.listener(|this, _, _, cx| {
                 this.state.update(cx, |state, cx| state.toggle_overview(cx));
             }))
+            .child(tinted_icon(fold_icon(open), 12.0, palette.text_muted).flex_shrink_0())
             .child(
-                Icon::new(chevron)
-                    .size(px(12.0))
-                    .flex_shrink_0()
-                    .text_color(palette.text_muted),
-            )
-            .child(
-                div()
+                words(12.5, palette.text_muted, "Overview")
                     .flex_1()
-                    .text_size(px(12.5))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(palette.text_muted)
-                    .child("Overview"),
+                    .font_weight(FontWeight::SEMIBOLD),
             )
-            .child(
-                h_flex()
-                    .min_w_0()
-                    .px(px(6.0))
-                    .h(px(20.0))
-                    .gap(px(4.0))
-                    .rounded(px(5.0))
-                    .bg(palette.row_hover)
-                    .text_color(palette.text_muted)
-                    .child(
-                        Icon::new(AssetIcon::Laptop)
-                            .size(px(11.0))
-                            .flex_shrink_0()
-                            .text_color(palette.text_dim),
-                    )
-                    .child(
-                        div()
-                            .min_w_0()
-                            .truncate()
-                            .text_size(px(10.5))
-                            .child(self.shown.computer.clone()),
-                    ),
-            )
+            .child(computer)
     }
 
     fn render_usage(
@@ -260,54 +238,28 @@ impl OverviewPanel {
         let state = &self.state;
         let sections = v_flex()
             .flex_shrink_0()
-            .when_some(model.goal.as_ref(), |el, goal| {
-                el.child(render_goal_section(state, goal, palette))
-            })
-            .when(!model.plan_steps.is_empty(), |el| {
-                el.child(render_tasks_stepper(
-                    state,
-                    &model.plan_steps,
-                    model.plan_turn_ended,
-                    model.plan_proceed.as_ref(),
-                    palette,
-                ))
-            })
-            .child(render_surfaces(
+            .children((model.goal.as_ref()).map(|goal| render_goal_section(state, goal, palette)))
+            .children(render_tasks_stepper(state, model, palette))
+            .child(render_surfaces(state, model, palette, cx))
+            .children(render_subagents_section(
                 state,
-                model.changed_count,
-                model.command_count,
-                model.total_add,
-                model.total_del,
+                self.shown.chat_id.as_deref(),
+                &model.subagents,
+                &self.shown.computer,
                 palette,
-                cx,
             ))
-            .when(!model.subagents.is_empty(), |el| {
-                el.child(render_subagents_section(
-                    state,
-                    self.shown.chat_id.as_deref(),
-                    &model.subagents,
-                    &self.shown.computer,
-                    palette,
-                ))
-            })
-            .when(!model.bg_tasks.is_empty(), |el| {
-                el.child(render_bg_tasks_section(state, &model.bg_tasks, palette))
-            })
-            .when(!model.artifact_rows.is_empty(), |el| {
-                el.child(render_artifacts_section(
-                    state,
-                    &model.artifact_rows,
-                    model.artifact_count,
-                    palette,
-                ))
-            })
-            .when(!model.referenced_threads.is_empty(), |el| {
-                el.child(render_referenced_threads_section(
-                    state,
-                    &model.referenced_threads,
-                    palette,
-                ))
-            })
+            .children(render_bg_tasks_section(state, &model.bg_tasks, palette))
+            .children(render_artifacts_section(
+                state,
+                &model.artifact_rows,
+                model.artifact_count,
+                palette,
+            ))
+            .children(render_referenced_threads_section(
+                state,
+                &model.referenced_threads,
+                palette,
+            ))
             .child(render_git_section(state, &model.git, palette));
         div()
             .relative()

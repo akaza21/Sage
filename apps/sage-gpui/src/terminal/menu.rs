@@ -200,6 +200,13 @@ pub(super) fn render_paste_guard_bar(
         .collect::<Vec<_>>()
         .join("\n");
     let extra = total_lines.saturating_sub(MAX_PASTE_PREVIEW_LINES);
+    let shown = if extra > 0 {
+        format!("{preview}\n… +{extra} more lines")
+    } else {
+        preview
+    };
+    let question =
+        format!("Paste {total_lines} lines into terminal? Each line may run immediately.");
 
     v_flex()
         .id("term-paste-guard-bar")
@@ -222,14 +229,8 @@ pub(super) fn render_paste_guard_bar(
                     h_flex()
                         .gap(px(6.0))
                         .items_center()
-                        .child(
-                            tinted_icon(IconName::CircleAlert, 13.0, palette.warning),
-                        )
-                        .child(
-                            words(12.0, palette.text_primary, format!(
-                                    "Paste {total_lines} lines into terminal? Each line may run immediately."
-                                )),
-                        ),
+                        .child(tinted_icon(IconName::CircleAlert, 13.0, palette.warning))
+                        .child(words(12.0, palette.text_primary, question)),
                 )
                 .child(
                     h_flex()
@@ -258,11 +259,12 @@ pub(super) fn render_paste_guard_bar(
                 ),
         )
         .child(
-            words(11.0, palette.text_secondary, if extra > 0 {
-                    format!("{preview}\n… +{extra} more lines")
-                } else {
-                    preview
-                }).px(px(8.0)).py(px(5.0)).rounded(px(5.0)).bg(palette.subcard).font_family(crate::theme::MONO_FONT_FAMILY),
+            words(11.0, palette.text_secondary, shown)
+                .px(px(8.0))
+                .py(px(5.0))
+                .rounded(px(5.0))
+                .bg(palette.subcard)
+                .font_family(crate::theme::MONO_FONT_FAMILY),
         )
         .into_any_element()
 }

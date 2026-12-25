@@ -7,16 +7,19 @@ pub(super) use overview_subagents::render_subagents_section;
 
 use gpui::{
     Entity, InteractiveElement as _, IntoElement, ParentElement as _,
-    StatefulInteractiveElement as _, Styled as _, div, px,
+    StatefulInteractiveElement as _, Styled as _, px,
 };
-use gpui_component::{Icon, h_flex};
+use gpui_component::h_flex;
 use gpui_kit_assets::IconName as AssetIcon;
+use sage_acp_core::BackgroundTerminal;
+use sage_acp_protocol::intent::session_event::SessionActivityState as ActivityState;
 use sage_ui_model::{SubagentIdentity, SubagentUiState};
 
 use super::overview_actions::{BgTaskStopAction, execute_stop_bg_task};
 use super::overview_parts::{counted_section, row_label, small_button};
-use crate::state::WorkbenchState;
+use crate::state::{LoadedChat, WorkbenchState};
 use crate::theme::{MONO_FONT_FAMILY, SagePalette};
+use crate::ui::{tinted_icon, words};
 
 #[derive(PartialEq)]
 pub(super) struct OverviewSubagent {
@@ -44,110 +47,78 @@ const MAX_BG_TASKS: usize = 6;
 /// Collects Background Tasks strictly from real session background activities and live
 /// background terminals (never ordinary foreground Execute tool calls).
 pub(super) fn collect_bg_tasks(
-    active_chat: Option<&crate::state::LoadedChat>,
-    terminals: &[sage_acp_core::BackgroundTerminal],
+    chat: &LoadedChat,
+    terminals: &[BackgroundTerminal],
 ) -> Vec<OverviewBgTask> {
-    let mut bg_tasks = Vec::new();
-    let Some(chat) = active_chat else {
-        return bg_tasks;
-    };
     let owner = chat.page.current_owner();
-    if let Some(surface) = chat.page.session_surface.as_ref() {
-        use sage_acp_protocol::intent::session_event::SessionActivityState as S;
-        let mut acts: Vec<_> = surface
-            .activities
-            .iter()
-            .filter(|a| a.kind.as_str() == "backgroundTask")
-            .collect();
-        acts.sort_by_key(|a| a.state != S::Running);
-        for act in acts.into_iter().take(MAX_BG_TASKS) {
-            let running = act.state == S::Running;
-            let status = act.progress.as_ref().map_or(
-                match act.state {
-                    S::Running => "running",
-                    S::Completed => "done",
-                    S::Failed => "failed",
-                    S::Cancelled => "stopped",
-                },
-                |p| p.as_str(),
-            );
-            let stop_action = (owner.clone())
-                .filter(|_| act.stoppable)
-                .map(|owner| BgTaskStopAction::Activity(owner, act.key.clone()));
-            bg_tasks.push(OverviewBgTask {
-                label: act
-                    .command_line
-                    .as_ref()
-                    .map(|c| c.as_str())
-                    .filter(|s| !s.trim().is_empty())
-                    .unwrap_or(act.label.as_str())
-                    .to_owned(),
-                status: status.to_owned(),
-                running,
-                stop_action,
-            });
+    let surface = chat.page.session_surface.as_ref();
+    let mut activities: Vec<_> = (surface.into_iter())
+        .flat_map(|surface| surface.activities.iter())
+        .filter(|activity| activity.kind.as_str() == "backgroundTask")
+        .collect();
+    activities.sort_by_key(|activity| activity.state != ActivityState::Running);
+    let activities = activities.into_iter().map(|activity| {
+        let status = match activity.state {
+            ActivityState::Running => "running",
+            ActivityState::Completed => "done",
+            ActivityState::Failed => "failed",
+            ActivityState::Cancelled => "stopped",
+        };
+        let command = activity.command_line.as_ref().map(|line| line.as_str());
+        let command = command.filter(|line| !line.trim().is_empty());
+        let owner = owner.clone().filter(|_| activity.stoppable);
+        OverviewBgTask {
+            label: command.unwrap_or(activity.label.as_str()).to_owned(),
+            status: (activity.progress.as_ref())
+                .map_or(status, |progress| progress.as_str())
+                .to_owned(),
+            running: activity.state == ActivityState::Running,
+            stop_action: owner.map(|owner| BgTaskStopAction::Activity(owner, activity.key.clone())),
         }
-    }
-    for term in terminals.iter().take(MAX_BG_TASKS - bg_tasks.len()) {
-        let stop_action =
-            (owner.clone()).map(|owner| BgTaskStopAction::Terminal(owner, term.handle.clone()));
-        bg_tasks.push(OverviewBgTask {
-            label: term.command.clone(),
-            status: "running".to_owned(),
-            running: true,
-            stop_action,
-        });
-    }
-    bg_tasks
+    });
+    let terminals = terminals.iter().map(|terminal| OverviewBgTask {
+        label: terminal.command.clone(),
+        status: "running".to_owned(),
+        running: true,
+        stop_action: (owner.clone())
+            .map(|owner| BgTaskStopAction::Terminal(owner, terminal.handle.clone())),
+    });
+    activities.chain(terminals).take(MAX_BG_TASKS).collect()
 }
 
 pub(super) fn render_bg_tasks_section(
     state: &Entity<WorkbenchState>,
     tasks: &[OverviewBgTask],
     palette: SagePalette,
-) -> impl IntoElement {
-    let rows = tasks.iter().take(6).enumerate().map(|(idx, task)| {
+) -> Option<impl IntoElement + use<>> {
+    let rows = tasks.iter().enumerate().map(|(idx, task)| {
         let stop = task.stop_action.clone().map(|action| {
             let state = state.clone();
-            small_button(
-                format!("ov-bg-stop-{idx}"),
-                "Stop",
-                format!("Stop {}", task.label),
-                palette,
-            )
-            .bg(palette.fill_soft)
-            .text_size(px(10.0))
-            .text_color(palette.danger)
-            .on_click(move |_, _, cx| execute_stop_bg_task(&state, action.clone(), cx))
+            let name = format!("Stop {}", task.label);
+            small_button(format!("ov-bg-stop-{idx}"), "Stop", name, palette)
+                .bg(palette.fill_soft)
+                .text_size(px(10.0))
+                .text_color(palette.danger)
+                .on_click(move |_, _, cx| execute_stop_bg_task(&state, action.clone(), cx))
         });
+        let status_color = if task.running {
+            palette.accent_text
+        } else {
+            palette.text_dim
+        };
         h_flex()
             .h(px(26.0))
             .px(px(8.0))
             .gap(px(7.0))
-            .child(
-                Icon::new(AssetIcon::Terminal)
-                    .size(px(12.0))
-                    .text_color(palette.text_muted),
-            )
+            .child(tinted_icon(AssetIcon::Terminal, 12.0, palette.text_muted))
             .child(
                 row_label(task.label.clone(), palette)
                     .font_family(MONO_FONT_FAMILY)
                     .text_size(px(11.5)),
             )
-            .child(
-                div()
-                    .flex_shrink_0()
-                    .text_size(px(10.5))
-                    .text_color(if task.running {
-                        palette.accent_text
-                    } else {
-                        palette.text_dim
-                    })
-                    .child(task.status.clone()),
-            )
+            .child(words(10.5, status_color, task.status.clone()).flex_shrink_0())
             .children(stop)
     });
-    counted_section("Background Tasks", tasks.len(), palette)
-        .debug_selector(|| "ov-bg-tasks-section".into())
-        .children(rows)
+    let section = counted_section("Background Tasks", tasks.len(), rows, palette)?;
+    Some(section.debug_selector(|| "ov-bg-tasks-section".into()))
 }
