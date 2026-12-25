@@ -10,12 +10,12 @@ use gpui_component::input::{Input, InputState};
 use gpui_component::{Icon, IconName, Sizable as _, h_flex, v_flex};
 use sage_domain::project::ProjectListItem;
 
-use super::queued::{composer_popover_id, with_menu_keys};
+use super::queued::composer_popover_id;
 use super::{ComposerPopover, ComposerView};
 use crate::popover::{popover_surface, render_anchored_popover};
 use crate::state::{WorkbenchState, prompt_open_project_folder};
 use crate::theme::SagePalette;
-use crate::ui::{KeyboardStop as _, MenuScroll, project_mark};
+use crate::ui::{KeyboardStop as _, MenuScroll, project_mark, with_menu_keys};
 
 pub(super) struct ProjectPopoverProps<'a> {
     pub projects: &'a [ProjectListItem],

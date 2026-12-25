@@ -15,9 +15,7 @@ use super::outdated_banner::{
 };
 use super::pill::{PillProps, render_composer_pill};
 use super::popover_router::{ActivePopoverCtx, render_active_popover};
-use super::queued::{
-    above_message, footer_menu_edge, opens_from_footer, render_popover_anchor, with_menu_keys,
-};
+use super::queued::{above_message, footer_menu_edge, opens_from_footer, render_popover_anchor};
 use super::target::{slot_project, slot_repositories};
 use super::voice_bar::sync_voice_meter_timer;
 use super::waiting_messages::render_waiting_messages;
@@ -25,6 +23,7 @@ use super::{ComposerPopover, ComposerView};
 use crate::agent::widgets::conversation_column;
 use crate::agent::{ChatSlot, EDITOR_CHAT_WIDTH, brand_color, resolve_slot_chat_id, slot_chat_key};
 use crate::shell::{ToggleDictation, with_keys};
+use crate::ui::with_menu_keys;
 
 const SURFACE_RAIL_MAX_PX: f32 = 228.0;
 

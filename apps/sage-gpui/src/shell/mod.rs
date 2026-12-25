@@ -105,7 +105,7 @@ pub struct WorkbenchView {
     pub(super) focus_before_settings: Option<(WorkbenchWindowMode, FocusHandle)>,
     pub(super) was_settings_open: bool,
     pub(super) focus_before_terminal: Option<FocusHandle>,
-    left_editor_at: Option<keyboard_place::EditorPlace>,
+    left_at: Vec<keyboard_place::LeftPlace>,
     pub(super) was_terminal_open: bool,
     pub(super) was_chat_find_open: bool,
     pub(super) was_lightbox_open: bool,
@@ -206,7 +206,7 @@ impl WorkbenchView {
             }
         });
         let keys_sub = note_typed_keys(&state, window, cx);
-        let focus_sub = cx.on_focus_lost(window, Self::keep_keyboard);
+        let focus_sub = cx.on_focus_lost(window, Self::replace_lost_place);
         let terminal_dock = cx.new(|cx| TerminalDock::new(state.clone(), window, cx));
         let agent_view =
             cx.new(|cx| AgentView::new(state.clone(), terminal_dock.clone(), window, cx));
@@ -264,7 +264,7 @@ impl WorkbenchView {
             focus_before_settings: None,
             was_settings_open,
             focus_before_terminal: None,
-            left_editor_at: None,
+            left_at: Vec::new(),
             was_terminal_open,
             was_chat_find_open,
             was_lightbox_open,

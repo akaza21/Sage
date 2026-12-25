@@ -1198,6 +1198,22 @@ fn w48_b2_tab_hover_anchor_dismiss_menu_order_and_history_grouping(cx: &mut gpui
         );
         prev_y = y;
     }
+    let press_enter = |vcx: &mut VisualTestContext| {
+        vcx.simulate_keystrokes("enter");
+        let keystroke = gpui::Keystroke::parse("enter").unwrap();
+        vcx.simulate_event(gpui::KeyUpEvent { keystroke });
+        draw(vcx);
+    };
+    bp_vcx.simulate_keystrokes("up up escape");
+    draw(&mut bp_vcx);
+    assert!(bp_vcx.debug_bounds("browser-menu-find").is_none());
+    press_enter(&mut bp_vcx);
+    bp_vcx.simulate_keystrokes("down");
+    press_enter(&mut bp_vcx);
+    assert!(
+        bp_vcx.debug_bounds("browser-find-close").is_some(),
+        "the menu opens and runs its first row by keyboard"
+    );
 
     // 3. LL9/MM6/P3-14/P3-15: Settings > Browser > History groups same-day duplicate URL visits
     //    with ×2 badge, local HH:MM time, host+path title for title-less visits, and day headers.

@@ -33,6 +33,7 @@ use super::thread_links::render_thread_links;
 use crate::back_button::BackButton;
 use crate::state::{ChatScrollMemory, DRAFT_CHAT_KEY, WorkbenchState};
 use crate::theme::SagePalette;
+use crate::ui::on_reached;
 
 const SHRINKS_BEFORE_THE_REQUEST: f32 = 1_000_000.0;
 
@@ -204,6 +205,10 @@ pub(super) fn render_loaded_chat_body(
         }))
         .py(px(20.0))
         .gap(px(20.0));
+    let shown_pane = pane.clone();
+    scroll = on_reached(scroll, &pane_ref.scroll_handle, move |offset, _, cx| {
+        shown_pane.update(cx, |pane, cx| pane.scroll_by_key(f32::from(offset.y), cx));
+    });
     let mut scroll_child_count = 0usize;
     pane_ref.scroll_turn_offset = 0;
     if let Some(chat) = chat {

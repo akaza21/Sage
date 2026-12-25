@@ -1,6 +1,6 @@
 use gpui::{
-    AnyElement, App, Bounds, Context, Div, FocusHandle, InteractiveElement as _, IntoElement as _,
-    KeyDownEvent, Pixels, Stateful, StatefulInteractiveElement as _, Styled as _, Window, div, px,
+    AnyElement, App, Bounds, Context, Div, FocusHandle, IntoElement as _, KeyDownEvent, Pixels,
+    Stateful, StatefulInteractiveElement as _, Styled as _, Window, div, px,
 };
 use gpui_component::VirtualListScrollHandle;
 
@@ -8,7 +8,7 @@ use crate::popover::{
     BoundsCell, PopoverAnchor, PopoverPlacement, clamp_popover_rect, render_anchored_popover,
 };
 use crate::theme::SagePalette;
-use crate::ui::MenuRow;
+use crate::ui::{MenuRow, with_menu_keys};
 
 pub(super) fn asks_for_menu(event: &KeyDownEvent) -> bool {
     let pressed = &event.keystroke;
@@ -65,46 +65,14 @@ impl<V: 'static> PageMenu<'_, V> {
             gap_above: 4.0,
             gap_below: 4.0,
         });
-        let (view, close, menu) = (cx.weak_entity(), self.close, self.focus.clone());
+        let (view, close) = (cx.weak_entity(), self.close);
         Some(render_anchored_popover(
             self.id,
             div().absolute().left(px(placed.left)).top(px(placed.top)),
-            content
-                .track_focus(self.focus)
-                .tab_group()
-                .on_key_down(move |event, window, cx| {
-                    let before = window.focused(cx);
-                    match event.keystroke.key.as_str() {
-                        "down" => window.focus_next(cx),
-                        "up" if menu.is_focused(window) => focus_last_row(&menu, window, cx),
-                        "up" => window.focus_prev(cx),
-                        _ => return,
-                    }
-                    cx.stop_propagation();
-                    if let Some(before) = before.filter(|_| !menu.contains_focused(window, cx)) {
-                        window.focus(&before, cx);
-                    }
-                })
-                .into_any_element(),
+            with_menu_keys(content, self.focus).into_any_element(),
             move |cx: &mut App| view.update(cx, close).unwrap_or(false),
             cx,
         ))
-    }
-}
-
-fn focus_last_row(menu: &FocusHandle, window: &mut Window, cx: &mut App) {
-    window.focus_next(cx);
-    let first = window.focused(cx);
-    let mut last = first.clone();
-    while menu.contains_focused(window, cx) {
-        last = window.focused(cx);
-        window.focus_next(cx);
-        if window.focused(cx) == first {
-            break;
-        }
-    }
-    if let Some(last) = last {
-        window.focus(&last, cx);
     }
 }
 

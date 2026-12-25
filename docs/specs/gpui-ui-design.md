@@ -51,8 +51,9 @@ Extracted verbatim from `sage-ui-refresh/4-building-blocks/*.dc.html` (Dark) and
 | `Dialog` | A question with a suggested answer. Enter picks that answer, never one that stops or deletes something. Focus stays inside until it closes, Escape closes it, and focus returns. |
 | `MenuRow`, `context_menu_surface`, `context_menu_separator`, `menu_separator`, `menu_caption` | Menus with one-line rows. `build` gives the `30px` row for menus that open from a button, `build_compact` the `24px` row for right-click menus. The attach, access and model menus keep their own rows and captions. |
 | `KeyboardStop` | Makes a control that Sage draws itself reachable with `Tab` and pressed with `Enter` or `Space`, with the accent ring on keyboard focus only. A mouse click leaves the keyboard where it was. `button_stop`, `choice_stop` and `menu_stop` also give the screen reader name. |
-| `follow_keyboard` | A scrolling area that moves until the control the keyboard reached is in view. Settings and `MenuScroll` use it. A control with its own Tab stop joins in with `show_when_reached`; text fields do by themselves. |
+| `follow_keyboard` | A scrolling area that moves until the control the keyboard reached is in view. Settings and `MenuScroll` use it. A control with its own Tab stop joins in with `show_when_reached`; text fields do by themselves. The chat scrolls through its own code, so it uses `on_reached`. |
 | `MenuScroll` | The scrolling rows of a menu, on `follow_keyboard`. |
+| `with_menu_keys` | `Up` and `Down` in an open menu, from its first or last row. |
 | `section_heading` | `15px` SemiBold heading above a list or a group of cards. |
 | `GROW_HEIGHT`, `GROW_WIDTH`, `SHRINK_WIDTH`, `SETTLE` | The springs for `with_spring`. `SETTLE` is for shrinking heights and anything that slides into place. |
 

@@ -5,7 +5,7 @@
 //! `Follow latest` button (only when >1 tab or split chats), and maximize/restore.
 
 use gpui::{
-    Context, InteractiveElement, IntoElement, ParentElement, SharedString,
+    Context, InteractiveElement, IntoElement, ParentElement, Role, SharedString,
     StatefulInteractiveElement, Styled, div, hsla, prelude::*, px,
 };
 use gpui_component::button::Button;
@@ -18,7 +18,7 @@ use super::header_model::{
 };
 use crate::state::{RightPaneLens, WorkbenchState};
 use crate::theme::{SagePalette, harness_mark};
-use crate::ui::{Labeled as _, ghost_icon_button};
+use crate::ui::{KeyboardStop as _, Labeled as _, ghost_icon_button};
 
 fn strip_icon_btn(id: &'static str, icon: IconName, tip: &'static str) -> Button {
     ghost_icon_button(id, icon, tip).tooltip_show_delay(std::time::Duration::from_millis(180))
@@ -217,6 +217,7 @@ pub(super) fn render_tab_strip(
 
 pub(super) fn tab_pill_shell(
     tag: &str,
+    label: &str,
     group_name: SharedString,
     active: bool,
     p: &SagePalette,
@@ -236,6 +237,10 @@ pub(super) fn tab_pill_shell(
         .px(px(7.0))
         .gap(px(5.0))
         .cursor_pointer()
+        .role(Role::Tab)
+        .aria_label(label.to_owned())
+        .aria_selected(active)
+        .keyboard_stop(p)
         .when(active, |d| d.bg(p.row_selected))
         .when(!active, |d| d.hover(|h| h.bg(p.row_hover)))
 }
@@ -305,7 +310,7 @@ fn render_tab_pill(
     let dbg_close = format!("{tag}-x");
     let tab_bounds =
         hover_browser_id.and_then(|id| pane.browser_hover.tab_bounds.get(&id).cloned());
-    tab_pill_shell(&tag, group_name.clone(), on, p)
+    tab_pill_shell(&tag, &spec.label, group_name.clone(), on, p)
         .when_some(subagent, |d, meta| d.labeled(meta.tooltip))
         .relative()
         .when_some(tab_bounds, |d, cell| {

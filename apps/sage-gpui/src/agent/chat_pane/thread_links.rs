@@ -9,7 +9,7 @@ use gpui_kit_assets::IconName as AssetIcon;
 
 use crate::state::WorkbenchState;
 use crate::theme::SagePalette;
-use crate::ui::Labeled as _;
+use crate::ui::{KeyboardStop as _, Labeled as _};
 
 pub(super) fn render_thread_links(
     chat_id: &str,
@@ -73,6 +73,7 @@ fn thread_link(
         .border_color(transparent_black())
         .cursor_pointer()
         .tab_index(0)
+        .show_when_reached()
         .hover(move |link| link.bg(hover))
         .focus_visible(move |link| link.border_color(focus))
         .text_size(px(13.0))

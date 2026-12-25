@@ -2069,3 +2069,33 @@ fn a_renamed_thread_stays_named_beside_a_long_project_name(cx: &mut TestAppConte
     let row = bench.vcx.debug_bounds("titlebar-thread").unwrap();
     assert!(name.size.width >= px(48.0) && name.right() <= row.right());
 }
+
+#[gpui::test]
+fn typing_goes_on_after_every_change_of_level(cx: &mut TestAppContext) {
+    let mut bench = open_bench(cx);
+    let chat = bench.chat_a.clone();
+    let [surface, agent, editor] = [
+        ("cmd-1", "ctrl-1"),
+        ("cmd-2", "ctrl-2"),
+        ("cmd-3", "ctrl-3"),
+    ]
+    .map(|(mac, other)| label(mac, other));
+    let typed = |bench: &mut Bench<'_>, box_of: &str| {
+        bench.vcx.simulate_input("a");
+        bench.settle();
+        bench.read(|s| s.composer_drafts.get(box_of).cloned().unwrap_or_default())
+    };
+    for (round, from) in [(1, editor), (2, surface)] {
+        bench.press(from);
+        bench.press(agent);
+        assert_eq!(typed(&mut bench, &chat), "a".repeat(round));
+        bench.press(editor);
+        bench.press(surface);
+        assert_eq!(typed(&mut bench, "__new_thread__"), "a".repeat(round));
+    }
+    bench.press(agent);
+    bench.vcx.update(|window, cx| window.focus_next(cx));
+    bench.press(editor);
+    bench.press(agent);
+    assert_eq!(typed(&mut bench, &chat), "aaa", "left on a button");
+}
