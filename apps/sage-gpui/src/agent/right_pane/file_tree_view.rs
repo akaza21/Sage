@@ -17,6 +17,7 @@ use crate::file_actions::{FileContextMenuTarget, system_file_rows};
 use crate::file_icons::render_file_icon;
 use crate::runtime::MAX_EXPLORER_ENTRIES;
 use crate::theme::SagePalette;
+use crate::ui::fold_icon;
 
 use super::file_tree::RightPaneFileTree;
 use super::{AgentRightPane, notice_row, split_path};
@@ -321,15 +322,11 @@ fn render_tree_item(
         .pr(px(6.0))
         .gap(px(5.0))
         .child(if is_dir {
-            Icon::new(if row.expanded {
-                IconName::ChevronDown
-            } else {
-                IconName::ChevronRight
-            })
-            .size(px(11.0))
-            .flex_shrink_0()
-            .text_color(p.text_muted)
-            .into_any_element()
+            fold_icon(row.expanded)
+                .size(px(11.0))
+                .flex_shrink_0()
+                .text_color(p.text_muted)
+                .into_any_element()
         } else {
             render_file_icon(&row.entry.resource.relative_path, 13.0, p)
         })

@@ -227,21 +227,12 @@ pub(super) fn collect_find_pass_zero_clone(
         for item in turn.items.as_slice() {
             let is_prompt_id = vm.prompt_item_ids.iter().any(|pid| pid == &item.id);
             match &item.content {
-                ItemContent::UserPrompt { text } if !text.as_str().is_empty() => {
-                    let count = count_user_bubble_find_matches(text.as_str(), needle);
-                    for occurrence_in_item in 0..count {
-                        matches.push(FindMatch {
-                            turn_idx,
-                            item_idx,
-                            seg_idx: 0,
-                            occurrence_in_item,
-                            is_user_prompt: true,
-                        });
-                    }
-                }
-                ItemContent::Text { role, text, .. }
-                    if !text.as_str().is_empty() && (*role == TextRole::User || is_prompt_id) =>
-                {
+                ItemContent::UserPrompt { text }
+                | ItemContent::Text {
+                    role: TextRole::User,
+                    text,
+                    ..
+                } => {
                     let count = count_user_bubble_find_matches(text.as_str(), needle);
                     for occurrence_in_item in 0..count {
                         matches.push(FindMatch {

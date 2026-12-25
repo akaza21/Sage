@@ -1,15 +1,35 @@
 //! Tool label/path formatting helpers and shared expandable Input / Output detail drawer.
 
-use gpui::{
-    AnyElement, Entity, FontWeight, InteractiveElement, IntoElement, ParentElement, SharedString,
-    StatefulInteractiveElement, Styled, div, prelude::*, px,
-};
-use gpui_component::{Icon, IconName, v_flex};
+use gpui::{AnyElement, Div, FontWeight, Hsla, SharedString, Stateful, div, prelude::*, px};
+use gpui_component::{Icon, h_flex, v_flex};
+use gpui_kit_assets::IconName as AssetIcon;
 use sage_acp_protocol::intent::SafeResourceLocation;
 
-use super::ChatPane;
 use super::display_prefs::{ToolRowEnv, toggle_disclosure};
 use crate::theme::{MONO_FONT_FAMILY, SagePalette};
+use crate::ui::fold_icon;
+
+/// The trimmed text, if there is any.
+pub(super) fn filled(text: Option<&str>) -> Option<&str> {
+    text.map(str::trim).filter(|text| !text.is_empty())
+}
+
+pub(super) fn tool_row_shell(id: SharedString, icon: Icon) -> Stateful<Div> {
+    h_flex()
+        .id(id)
+        .min_h(px(24.0))
+        .px(px(6.0))
+        .gap(px(7.0))
+        .items_center()
+        .rounded(px(6.0))
+        .child(icon)
+}
+
+pub(super) fn tool_row(id: String, icon: AssetIcon, env: &ToolRowEnv<'_>) -> Stateful<Div> {
+    let muted = env.palette.text_muted;
+    let icon = Icon::new(icon).size(px(12.5));
+    tool_row_shell(id.into(), icon.text_color(env.state_color(muted, muted)))
+}
 
 /// Renders the expand/collapse chevron for a tool row's Input/Output drawer.
 pub(super) fn render_io_chevron(
@@ -17,20 +37,14 @@ pub(super) fn render_io_chevron(
     env: &ToolRowEnv<'_>,
     separate_button: bool,
 ) -> AnyElement {
-    let chev = Icon::new(if env.detail_expanded {
-        IconName::ChevronDown
-    } else {
-        IconName::ChevronRight
-    })
-    .size(px(11.0))
-    .text_color(env.palette.text_dim);
+    let chevron = fold_icon(env.detail_expanded)
+        .size(px(11.0))
+        .text_color(env.palette.text_dim);
     if !separate_button {
-        return chev.into_any_element();
+        return chevron.into_any_element();
     }
+    let toggle = toggle_io(env);
     let hover = env.palette.row_hover;
-    let toggle_pane = env.pane.clone();
-    let toggle_key = env.toggle_key();
-    let default_open = env.detail_default_expanded;
     div()
         .id(SharedString::from(format!("{id}-io")))
         .size(px(18.0))
@@ -39,67 +53,58 @@ pub(super) fn render_io_chevron(
         .items_center()
         .justify_center()
         .cursor_pointer()
-        .hover(move |s| s.bg(hover))
+        .hover(move |style| style.bg(hover))
         .on_click(move |_, _, cx| {
             cx.stop_propagation();
-            toggle_pane.update(cx, |this, cx| {
-                toggle_disclosure(&mut this.shell_overrides, &toggle_key, default_open);
-                cx.notify();
-            });
+            toggle(cx);
         })
-        .child(chev)
+        .child(chevron)
         .into_any_element()
 }
 
-/// Makes a stateful tool row toggle its Input/Output drawer on click when `expandable`.
-pub(super) fn attach_io_toggle(
-    row: gpui::Stateful<gpui::Div>,
-    expandable: bool,
-    env: &ToolRowEnv<'_>,
-) -> gpui::Stateful<gpui::Div> {
-    let hover = env.palette.row_hover;
-    let toggle_pane: Entity<ChatPane> = env.pane.clone();
-    let toggle_key = env.toggle_key();
+fn toggle_io(env: &ToolRowEnv<'_>) -> impl Fn(&mut App) + use<> {
+    let (pane, key) = (env.pane.clone(), env.toggle_key());
     let default_open = env.detail_default_expanded;
-    row.when(expandable, |r| {
-        r.cursor_pointer()
-            .hover(move |s| s.bg(hover))
-            .on_click(move |_, _, cx| {
-                toggle_pane.update(cx, |this, cx| {
-                    toggle_disclosure(&mut this.shell_overrides, &toggle_key, default_open);
-                    cx.notify();
-                });
-            })
-            .child(
-                Icon::new(if env.detail_expanded {
-                    IconName::ChevronDown
-                } else {
-                    IconName::ChevronRight
-                })
-                .size(px(11.0))
-                .text_color(env.palette.text_dim),
-            )
-    })
+    move |cx| {
+        pane.update(cx, |this, cx| {
+            toggle_disclosure(&mut this.shell_overrides, &key, default_open);
+            cx.notify();
+        });
+    }
 }
 
-/// Wraps a tool row with its expanded Input/Output drawer when expanded and non-empty.
+/// Opens and closes the Input/Output drawer when `row` is clicked.
+pub(super) fn toggles_io(row: Stateful<Div>, env: &ToolRowEnv<'_>) -> Stateful<Div> {
+    let (hover, toggle) = (env.palette.row_hover, toggle_io(env));
+    row.cursor_pointer()
+        .hover(move |style| style.bg(hover))
+        .on_click(move |_, _, cx| toggle(cx))
+}
+
+/// Makes a row with an input or output open them below itself.
 pub(super) fn wrap_with_io_drawer(
-    row: gpui::Stateful<gpui::Div>,
+    row: Stateful<Div>,
     input: Option<&str>,
     output: Option<&str>,
-    failed: bool,
     env: &ToolRowEnv<'_>,
 ) -> AnyElement {
-    let has_io = input.is_some() || output.is_some();
-    if has_io && env.detail_expanded {
-        v_flex()
-            .gap(px(3.0))
-            .child(row)
-            .child(render_tool_io_drawer(input, output, failed, env.palette))
-            .into_any_element()
-    } else {
-        row.into_any_element()
+    if input.is_none() && output.is_none() {
+        return row.into_any_element();
     }
+    let row = toggles_io(row, env).child(render_io_chevron("", env, false));
+    if !env.detail_expanded {
+        return row.into_any_element();
+    }
+    v_flex()
+        .gap(px(3.0))
+        .child(row)
+        .child(render_tool_io_drawer(
+            input,
+            output,
+            env.has_failed(),
+            env.palette,
+        ))
+        .into_any_element()
 }
 
 fn concise_path_display(raw: &str) -> String {
@@ -308,9 +313,39 @@ pub(super) fn render_tool_io_drawer(
     failed: bool,
     palette: &SagePalette,
 ) -> AnyElement {
-    let clean_in = input.map(str::trim).filter(|s| !s.is_empty());
-    let clean_out = output.map(str::trim).filter(|s| !s.is_empty());
-    let mut drawer = v_flex()
+    let section = |title: &'static str, title_color: Hsla, text: &str, text_color: Hsla| {
+        v_flex()
+            .gap(px(2.0))
+            .child(
+                div()
+                    .text_size(px(10.5))
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(title_color)
+                    .child(title),
+            )
+            .child(
+                div()
+                    .font_family(MONO_FONT_FAMILY)
+                    .text_size(px(11.5))
+                    .line_height(px(17.0))
+                    .whitespace_normal()
+                    .text_color(text_color)
+                    .child(bound_detail_text(text)),
+            )
+    };
+    let (dim, secondary) = (palette.text_dim, palette.text_secondary);
+    let (border, output_title, title_color, output_color) = if failed {
+        let danger = palette.danger;
+        (
+            danger.opacity(0.25),
+            "Error",
+            danger.opacity(0.78),
+            secondary,
+        )
+    } else {
+        (palette.hairline, "Output", dim, palette.text_muted)
+    };
+    v_flex()
         .ml(px(14.0))
         .px(px(10.0))
         .py(px(8.0))
@@ -318,62 +353,8 @@ pub(super) fn render_tool_io_drawer(
         .rounded(px(8.0))
         .bg(palette.surface_elevated)
         .border_1()
-        .border_color(if failed {
-            palette.danger.opacity(0.25)
-        } else {
-            palette.hairline
-        });
-    if let Some(inp) = clean_in {
-        drawer = drawer.child(
-            v_flex()
-                .gap(px(2.0))
-                .child(
-                    div()
-                        .text_size(px(10.5))
-                        .font_weight(FontWeight::MEDIUM)
-                        .text_color(palette.text_dim)
-                        .child("Input"),
-                )
-                .child(
-                    div()
-                        .font_family(MONO_FONT_FAMILY)
-                        .text_size(px(11.5))
-                        .line_height(px(17.0))
-                        .whitespace_normal()
-                        .text_color(palette.text_secondary)
-                        .child(bound_detail_text(inp)),
-                ),
-        );
-    }
-    if let Some(out) = clean_out {
-        drawer = drawer.child(
-            v_flex()
-                .gap(px(2.0))
-                .child(
-                    div()
-                        .text_size(px(10.5))
-                        .font_weight(FontWeight::MEDIUM)
-                        .text_color(if failed {
-                            palette.danger.opacity(0.78)
-                        } else {
-                            palette.text_dim
-                        })
-                        .child(if failed { "Error" } else { "Output" }),
-                )
-                .child(
-                    div()
-                        .font_family(MONO_FONT_FAMILY)
-                        .text_size(px(11.5))
-                        .line_height(px(17.0))
-                        .whitespace_normal()
-                        .text_color(if failed {
-                            palette.text_secondary
-                        } else {
-                            palette.text_muted
-                        })
-                        .child(bound_detail_text(out)),
-                ),
-        );
-    }
-    drawer.into_any_element()
+        .border_color(border)
+        .children(filled(input).map(|input| section("Input", dim, input, secondary)))
+        .children(filled(output).map(|text| section(output_title, title_color, text, output_color)))
+        .into_any_element()
 }

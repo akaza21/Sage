@@ -359,3 +359,12 @@ pub fn outlined_button(
         .text_color(palette.text_primary)
         .child(label)
 }
+
+/// The arrow of something that folds: down while open, right while closed.
+pub fn fold_icon(open: bool) -> Icon {
+    Icon::new(if open {
+        IconName::ChevronDown
+    } else {
+        IconName::ChevronRight
+    })
+}

@@ -5,7 +5,7 @@ use std::time::Duration;
 
 use gpui::{
     AnyElement, App, AsyncApp, Context, Entity, InteractiveElement as _, IntoElement,
-    ParentElement, Styled, div, hsla, px,
+    ParentElement, Styled, div, px,
 };
 use gpui_component::{h_flex, v_flex};
 use sage_acp_protocol::intent::session_event::{SessionNotice, SessionNoticeLevel};
@@ -126,11 +126,6 @@ pub(super) fn render_pending_send_turn(
     } else {
         "Thinking…".to_owned()
     };
-    let glow = if palette.is_dark {
-        hsla(0.0, 0.0, 0.98, 1.0)
-    } else {
-        palette.accent
-    };
 
     let author = harness.map(|h| render_reply_author(h, palette));
     v_flex()
@@ -155,7 +150,7 @@ pub(super) fn render_pending_send_turn(
                     true,
                     shimmer_phase,
                     palette.text_muted,
-                    glow,
+                    palette,
                 )),
         )
 }

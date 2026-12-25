@@ -4,7 +4,7 @@ use gpui::{
     AnyElement, App, Entity, FontWeight, InteractiveElement, IntoElement, ParentElement,
     RenderOnce, SharedString, StatefulInteractiveElement, Styled, Window, div, prelude::*, px,
 };
-use gpui_component::{Icon, IconName, h_flex};
+use gpui_component::{Icon, h_flex};
 use gpui_kit_assets::IconName as AssetIcon;
 use sage_acp_protocol::intent::SafeResourceLocation;
 use sage_acp_store::{FileChangeProjection, FileOperation};
@@ -18,6 +18,7 @@ use crate::agent::widgets::file_badges;
 use crate::file_icons::render_file_icon;
 use crate::state::WorkbenchState;
 use crate::theme::{MONO_FONT_FAMILY, SagePalette};
+use crate::ui::fold_icon;
 
 pub(super) const FILES_SHOWN_AT_FIRST: usize = 3;
 const MAX_CHANGED_FILES: usize = 32;
@@ -92,13 +93,9 @@ pub(super) fn render_file_edits_card(
                     .child(count_label),
             )
             .child(
-                Icon::new(if expanded {
-                    IconName::ChevronDown
-                } else {
-                    IconName::ChevronRight
-                })
-                .size(px(12.0))
-                .text_color(palette.text_muted),
+                fold_icon(expanded)
+                    .size(px(12.0))
+                    .text_color(palette.text_muted),
             )
             .child(div().flex_1())
             .when(total_add > 0 || total_del > 0, |d| {

@@ -100,22 +100,14 @@ pub(super) fn render_tool_item(
             );
             render_shell_row(
                 &ShellRowProps {
-                    slot_tag,
-                    item_id,
                     label: resolved_label.as_ref(),
-                    input_summary: resolved_input.as_deref(),
-                    output_summary,
+                    input: resolved_input.as_deref(),
                     exit_code: *exit_code,
                     output_head: opt_str(output_head),
                     output_tail: opt_str(output_tail),
                     output_omitted_lines: *output_omitted_lines,
-                    tool_state,
-                    shell_expanded: props.shell_expanded,
-                    shell_default_expanded: props.shell_default_expanded,
-                    shimmer_phase: props.shimmer_phase,
                 },
-                pane,
-                palette,
+                &env,
             )
         }
         ToolPresentation::Read { resources, .. }
@@ -164,8 +156,6 @@ pub(super) fn render_tool_item(
             render_mcp_row(
                 server_label.as_str(),
                 opt_str(display_title).unwrap_or(tool_label.as_str()),
-                input_summary,
-                output_summary,
                 opt_str(progress),
                 &env,
             )
@@ -177,22 +167,17 @@ pub(super) fn render_tool_item(
                 }
                 _ => label.as_str().to_owned(),
             };
-            render_web_row(&display, output_summary, &env)
+            render_web_row(&display, &env)
         }
         ToolPresentation::Fetch { label, url, .. } => render_web_row(
             opt_str(url)
                 .or_else(|| input_summary.filter(|s| !s.trim().is_empty()))
                 .unwrap_or(label.as_str()),
-            output_summary,
             &env,
         ),
-        ToolPresentation::Think { label } => render_think_row(
-            label.as_str(),
-            output_summary.or(input_summary),
-            tool_state,
-            props.shimmer_phase,
-            palette,
-        ),
+        ToolPresentation::Think { label } => {
+            render_think_row(label.as_str(), output_summary.or(input_summary), &env)
+        }
         ToolPresentation::SwitchMode {
             label,
             mode_id,
@@ -226,13 +211,7 @@ pub(super) fn render_tool_item(
             ) {
                 return card;
             }
-            render_other_row(
-                label.as_str(),
-                opt_str(raw_kind),
-                input_summary,
-                output_summary,
-                &env,
-            )
+            render_other_row(label.as_str(), opt_str(raw_kind), &env)
         }
     }
 }

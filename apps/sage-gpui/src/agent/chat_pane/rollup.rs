@@ -5,10 +5,10 @@ use std::collections::HashMap;
 
 use gpui::{
     AnyElement, Entity, InteractiveElement, IntoElement, ParentElement, SharedString,
-    StatefulInteractiveElement, Styled, div, hsla, prelude::*, px,
+    StatefulInteractiveElement, Styled, div, prelude::*, px,
 };
 use gpui_component::text::TextView;
-use gpui_component::{Icon, IconName, h_flex, v_flex};
+use gpui_component::{Icon, h_flex, v_flex};
 use gpui_kit_assets::IconName as AssetIcon;
 use sage_acp_store::ItemProjection;
 use sage_domain::harness::HarnessBrand;
@@ -23,6 +23,7 @@ use super::shimmer::render_shimmer_text;
 use super::subagent_group::is_grouped_subagent_item;
 use super::tool_groups::{ToolGroupRenderCtx, render_tool_group};
 use crate::theme::SagePalette;
+use crate::ui::fold_icon;
 
 pub(super) struct ThoughtRenderProps<'a> {
     pub item: &'a ItemProjection,
@@ -121,11 +122,6 @@ pub(super) fn render_thought(
         })
         .when(!open, |d| {
             d.when_some(preview_line, |d, line| {
-                let glow = if palette.is_dark {
-                    hsla(0.0, 0.0, 0.96, 1.0)
-                } else {
-                    palette.accent
-                };
                 d.child(
                     div()
                         .ml(px(25.0))
@@ -137,7 +133,7 @@ pub(super) fn render_thought(
                             true,
                             shimmer_phase,
                             palette.text_dim,
-                            glow,
+                            palette,
                         )),
                 )
             })
@@ -228,16 +224,6 @@ fn disclosure_header(
     } = props;
     let (tkey, chev_selector) = (key.clone(), format!("{key}-chevron"));
     let hover = palette.row_hover;
-    let chev = if open {
-        IconName::ChevronDown
-    } else {
-        IconName::ChevronRight
-    };
-    let glow = if palette.is_dark {
-        hsla(0.0, 0.0, 0.98, 1.0)
-    } else {
-        palette.accent
-    };
     h_flex()
         .id(SharedString::from(key.clone()))
         .debug_selector(move || key.clone())
@@ -272,14 +258,14 @@ fn disclosure_header(
                     live,
                     shimmer_phase,
                     palette.text_muted,
-                    glow,
+                    palette,
                 )),
         )
         .when(expandable, |d| {
             d.child(
                 div()
                     .debug_selector(move || chev_selector)
-                    .child(Icon::new(chev).size(px(11.0)).text_color(palette.text_dim)),
+                    .child(fold_icon(open).size(px(11.0)).text_color(palette.text_dim)),
             )
         })
         .into_any_element()

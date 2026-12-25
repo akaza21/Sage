@@ -15,8 +15,7 @@ use super::ChatPane;
 use super::format::{clamp_prompt_preview, format_relative_clock};
 use super::items::{FindHighlight, copy_button};
 use super::turn_actions::{
-    RewindControlProps, TurnMessageActions, fork_turn_button, retry_turn_button,
-    rewind_turn_control,
+    RewindControlProps, TurnMessageActions, retry_turn_button, rewind_turn_control,
 };
 use super::user_bubble_body::render_user_bubble_body;
 use crate::state::{LightboxImageItem, SentPrompt, WorkbenchState};
@@ -85,20 +84,12 @@ pub(super) fn render_user_bubble(
                 st.clone(),
             )
         });
-    let fork = (props.actions.can_fork || props.actions.fork_disabled_reason.is_some())
-        .then_some(props.chat_id)
-        .flatten()
-        .map(|cid| {
-            fork_turn_button(
-                format!("fork-u-{}-{}", props.slot_tag, props.turn_id),
-                format!("fork-u-{}-{}", props.slot_tag, props.turn_id),
-                cid.to_owned(),
-                props.turn_id.to_owned(),
-                props.actions.fork_disabled_reason,
-                props.actions.in_flight,
-                st.clone(),
-            )
-        });
+    let fork = props.actions.fork_button(
+        format!("fork-u-{}-{}", props.slot_tag, props.turn_id),
+        props.chat_id,
+        props.turn_id,
+        &st,
+    );
     let rewind = (props.actions.can_rewind_conversation
         || props.actions.rewind_disabled_reason.is_some())
     .then_some(props.chat_id)

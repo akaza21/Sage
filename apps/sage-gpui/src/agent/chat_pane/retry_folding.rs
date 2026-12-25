@@ -4,7 +4,7 @@ use gpui::{
     AnyElement, App, Entity, InteractiveElement, IntoElement, ParentElement, SharedString,
     StatefulInteractiveElement, Styled, div, px,
 };
-use gpui_component::{Icon, IconName, h_flex, v_flex};
+use gpui_component::{h_flex, v_flex};
 use sage_acp_protocol::access_mode::SessionAccessMode;
 use sage_acp_protocol::lifecycle::TurnState;
 use sage_acp_store::ItemContent;
@@ -20,6 +20,7 @@ use super::turn_items::TurnRenderCtx;
 use super::turn_window::{TurnFrame, render_resting_turn};
 use crate::state::{LoadedChat, WorkbenchState, is_edit_made, resolve_harness_id_for_binding};
 use crate::theme::SagePalette;
+use crate::ui::fold_icon;
 
 pub(super) struct LoadedChatBodyProps<'a> {
     pub chat_id: Option<&'a str>,
@@ -67,15 +68,7 @@ fn render_failed_attempts_disclosure(
                     cx.notify();
                 });
             })
-            .child(
-                Icon::new(if open {
-                    IconName::ChevronDown
-                } else {
-                    IconName::ChevronRight
-                })
-                .size(px(11.0))
-                .text_color(palette.text_dim),
-            )
+            .child(fold_icon(open).size(px(11.0)).text_color(palette.text_dim))
             .child(
                 div()
                     .text_size(px(12.0))

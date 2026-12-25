@@ -1,65 +1,48 @@
 //! Collapsible Shell command card with live left-to-right shimmer and bounded output preview.
 
 use gpui::{
-    AnyElement, Entity, Hsla, InteractiveElement, IntoElement, ParentElement, SharedString,
-    StatefulInteractiveElement, Styled, div, hsla, prelude::*, px,
+    AnyElement, Hsla, InteractiveElement, IntoElement, ParentElement, SharedString, Styled, div,
+    prelude::*, px,
 };
-use gpui_component::{Icon, IconName, h_flex, v_flex};
+use gpui_component::{Icon, h_flex, v_flex};
 use gpui_kit_assets::IconName as AssetIcon;
 use sage_acp_protocol::lifecycle::ToolState;
 
-use super::ChatPane;
-use super::display_prefs::{is_tool_live, shell_error_line, toggle_disclosure};
+use super::display_prefs::{ToolRowEnv, shell_error_line};
 use super::format::{
     format_shell_header_line, is_mcp_tool_label, strip_leading_shell_prompt, strip_mcp_prefix,
 };
-use super::shimmer::render_shimmer_text;
-use super::tool_detail::render_tool_io_drawer;
+use super::tool_detail::{filled, render_tool_io_drawer, toggles_io};
 use super::tool_wording::tool_state_word;
 use crate::theme::{MONO_FONT_FAMILY, SagePalette};
+use crate::ui::fold_icon;
 
 const MAX_SHELL_OUTPUT_CHARS: usize = 1200;
 
+/// What a shell tool ran and what came back, next to what every tool row knows.
 pub(super) struct ShellRowProps<'a> {
-    pub slot_tag: &'a str,
-    pub item_id: &'a str,
     pub label: &'a str,
-    pub input_summary: Option<&'a str>,
-    pub output_summary: Option<&'a str>,
+    pub input: Option<&'a str>,
     pub exit_code: Option<i32>,
     pub output_head: Option<&'a str>,
     pub output_tail: Option<&'a str>,
     pub output_omitted_lines: Option<u64>,
-    pub tool_state: Option<ToolState>,
-    pub shell_expanded: bool,
-    pub shell_default_expanded: bool,
-    pub shimmer_phase: f32,
 }
 
-pub(super) fn render_shell_row(
-    props: &ShellRowProps<'_>,
-    pane: &Entity<ChatPane>,
-    palette: &SagePalette,
-) -> AnyElement {
+pub(super) fn render_shell_row(props: &ShellRowProps<'_>, env: &ToolRowEnv<'_>) -> AnyElement {
     let ShellRowProps {
-        slot_tag,
-        item_id,
         label,
-        input_summary,
-        output_summary,
+        input,
         exit_code,
         output_head,
         output_tail,
         output_omitted_lines,
-        tool_state,
-        shell_expanded,
-        shell_default_expanded,
-        shimmer_phase,
     } = *props;
+    let (palette, expanded) = (env.palette, env.detail_expanded);
     let body = format_shell_output(
         output_head,
         output_tail,
-        output_summary,
+        env.output_summary,
         output_omitted_lines,
     );
     let has_body = !body.is_empty();
@@ -71,40 +54,24 @@ pub(super) fn render_shell_row(
         strip_leading_shell_prompt(label)
     };
     let is_long_cmd = full_cmd.chars().count() > 56;
-    let distinct_input = input_summary.map(str::trim).filter(|s| {
-        !s.is_empty()
-            && !s.eq_ignore_ascii_case(label.trim())
-            && !s.eq_ignore_ascii_case(strip_mcp_prefix(label))
+    let distinct_input = filled(input).filter(|input| {
+        !input.eq_ignore_ascii_case(label.trim())
+            && !input.eq_ignore_ascii_case(strip_mcp_prefix(label))
     });
-    let drawer_input = distinct_input;
-    let has_drawer_content = has_body || drawer_input.is_some();
+    let has_drawer_content = has_body || distinct_input.is_some();
     let expandable = has_drawer_content || is_multiline || is_long_cmd;
-    let live = is_tool_live(tool_state);
-    let failed = exit_code.is_some_and(|c| c != 0) || tool_state == Some(ToolState::Failed);
-    let (dot_color, status_label) = shell_status(exit_code, tool_state, palette);
-    let error_line = shell_error_line(&body).filter(|_| failed && !shell_expanded);
-    let hover = palette.row_hover;
-    let key = format!("{slot_tag}-sh-{item_id}");
-    let (toggle_pane, toggle_key) = (pane.clone(), key.clone());
-    let glow = if palette.is_dark {
-        hsla(0.0, 0.0, 0.98, 1.0)
-    } else {
-        palette.accent
-    };
-    let cmd_base = if live {
-        palette.text_muted
-    } else if is_mcp {
+    let failed = exit_code.is_some_and(|c| c != 0) || env.has_failed();
+    let (dot_color, status_label) = shell_status(exit_code, env.tool_state, palette);
+    let error_line = shell_error_line(&body).filter(|_| failed && !expanded);
+    let cmd_color = if is_mcp && !env.is_live() {
         palette.text_primary
     } else {
-        palette.text_secondary
+        env.text_color()
     };
-    let mcp_inline_arg = if is_mcp {
-        distinct_input.and_then(|s| s.lines().next().map(str::trim).filter(|l| !l.is_empty()))
-    } else {
-        None
-    };
-
-    let show_full_header = expandable && shell_expanded;
+    let mcp_inline_arg = distinct_input
+        .filter(|_| is_mcp)
+        .and_then(|input| filled(input.lines().next()));
+    let show_full_header = expandable && expanded;
     let cmd_display = if show_full_header && !full_cmd.is_empty() {
         full_cmd
     } else {
@@ -112,7 +79,7 @@ pub(super) fn render_shell_row(
     };
 
     let header = h_flex()
-        .id(SharedString::from(key))
+        .id(SharedString::from(env.toggle_key()))
         .w_full()
         .min_w_0()
         .when(!show_full_header, |d| d.h(px(26.0)).items_center())
@@ -122,20 +89,7 @@ pub(super) fn render_shell_row(
         .px(px(6.0))
         .gap(px(7.0))
         .rounded(px(6.0))
-        .when(expandable, |row| {
-            row.cursor_pointer()
-                .hover(move |s| s.bg(hover))
-                .on_click(move |_, _, cx| {
-                    toggle_pane.update(cx, |this, cx| {
-                        toggle_disclosure(
-                            &mut this.shell_overrides,
-                            &toggle_key,
-                            shell_default_expanded,
-                        );
-                        cx.notify();
-                    });
-                })
-        })
+        .when(expandable, |row| toggles_io(row, env))
         .child(
             div()
                 .flex_shrink_0()
@@ -151,25 +105,19 @@ pub(super) fn render_shell_row(
                 ),
         )
         .child(
-            div()
-                .when(mcp_inline_arg.is_none() || show_full_header, |d| d.flex_1())
-                .when(mcp_inline_arg.is_some() && !show_full_header, |d| {
-                    d.flex_shrink_0()
-                })
+            env.moving_text(cmd_display, cmd_color)
                 .min_w_0()
-                .when(!show_full_header, |d| d.truncate())
-                .when(show_full_header, |d| d.whitespace_normal())
                 .font_family(MONO_FONT_FAMILY)
                 .text_size(px(12.0))
-                .when(show_full_header, |d| d.line_height(px(17.5)))
-                .text_color(cmd_base)
-                .child(render_shimmer_text(
-                    cmd_display,
-                    live,
-                    shimmer_phase,
-                    cmd_base,
-                    glow,
-                )),
+                .map(|text| {
+                    if show_full_header {
+                        text.flex_1().whitespace_normal().line_height(px(17.5))
+                    } else if mcp_inline_arg.is_some() {
+                        text.flex_shrink_0().truncate()
+                    } else {
+                        text.flex_1().truncate()
+                    }
+                }),
         )
         .when_some(mcp_inline_arg, |row, arg| {
             row.child(
@@ -190,9 +138,9 @@ pub(super) fn render_shell_row(
                     .text_size(px(11.0))
                     .text_color(if exit_code == Some(0) {
                         palette.success
-                    } else if exit_code.is_some() || tool_state == Some(ToolState::Failed) {
+                    } else if exit_code.is_some() || env.has_failed() {
                         palette.danger.opacity(0.75)
-                    } else if live {
+                    } else if env.is_live() {
                         palette.accent
                     } else {
                         palette.text_muted
@@ -202,13 +150,9 @@ pub(super) fn render_shell_row(
         })
         .when(expandable, |d| {
             d.child(
-                Icon::new(if shell_expanded {
-                    IconName::ChevronDown
-                } else {
-                    IconName::ChevronRight
-                })
-                .size(px(11.0))
-                .text_color(palette.text_dim),
+                fold_icon(expanded)
+                    .size(px(11.0))
+                    .text_color(palette.text_dim),
             )
         });
 
@@ -218,7 +162,7 @@ pub(super) fn render_shell_row(
         .gap(px(3.0))
         .child(header)
         .when_some(error_line, |d, line| {
-            let dbg = format!("shell-error-line-{item_id}");
+            let dbg = format!("shell-error-line-{}", env.item_id);
             d.child(
                 div()
                     .debug_selector(move || dbg)
@@ -231,9 +175,9 @@ pub(super) fn render_shell_row(
                     .child(line.to_owned()),
             )
         })
-        .when(has_drawer_content && shell_expanded, |d| {
+        .when(has_drawer_content && expanded, |d| {
             d.child(render_tool_io_drawer(
-                drawer_input,
+                distinct_input,
                 has_body.then_some(body.as_str()),
                 failed,
                 palette,

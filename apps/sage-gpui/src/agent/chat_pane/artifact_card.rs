@@ -23,7 +23,6 @@ pub use self::model::{
 };
 use super::ChatPane;
 use super::shimmer::render_shimmer_text;
-use super::tool_rows::shimmer_glow;
 use crate::agent::artifact_surface::{artifact_kind_icon, hash_artifact_text};
 use crate::mermaid::viewers::html_thumb_cache::{HtmlThumbCache, HtmlThumbKey};
 use crate::runtime::BackendRuntime;
@@ -379,7 +378,7 @@ fn render_card(
                             live,
                             shimmer_phase,
                             sub_color,
-                            shimmer_glow(p),
+                            p,
                         )),
                 ),
         )
