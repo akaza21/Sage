@@ -140,6 +140,10 @@ fn sensitive_token_key(key: &str) -> bool {
     })
 }
 
+pub(crate) fn is_test_count(value: &str) -> bool {
+    (1..=3).contains(&value.len()) && value.bytes().all(|byte| byte.is_ascii_digit())
+}
+
 pub(crate) fn sensitive_assignment(key: &str, separator: char, value: &str) -> bool {
     let bare = key.trim_matches(['-', '\'', '"', '\x60', '{', '}', '\\']);
     if separator == ':' {

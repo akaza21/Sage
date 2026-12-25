@@ -13,7 +13,6 @@ const NPM_PACKAGES: &[(&str, &str)] = &[
     ("codex", "@openai/codex"),
     ("claude-code", "@anthropic-ai/claude-code"),
     ("pi", sage_acp_core::PI_PACKAGE),
-    ("gemini-cli", "@google/gemini-cli"),
     ("opencode", "opencode-ai"),
 ];
 

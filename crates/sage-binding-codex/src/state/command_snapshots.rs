@@ -20,7 +20,7 @@ use sage_core::limits::LIMITS;
 use super::{
     super::incoming::IngressError,
     CodexAdapter,
-    command_explore::{CommandExplore, classify, unwrapped_command},
+    command_explore::{CommandExplore, classify, shown_command},
 };
 
 type CommandLocations = BoundedVec<SafeResourceLocation, COMMAND_RESOURCE_LIMIT>;
@@ -159,13 +159,12 @@ impl CommandItemSnapshots {
         if let Some(actions) = item.get("commandActions") {
             next.location = parse_location(actions, mapper);
             next.explore = classify(actions);
-            next.display_command = unwrapped_command(actions)
-                .and_then(|cmd| sanitized_command_line_with_roots(cmd, &roots).ok())
-                .filter(|cmd| !cmd.is_empty());
         } else if item.contains_key("commandActions") {
             next.location = None;
             next.explore = None;
-            next.display_command = None;
+        }
+        if item.contains_key("command") || item.contains_key("commandActions") {
+            next.display_command = shown_command(item, &roots);
         }
         if item.contains_key("cwd") {
             next.cwd = command_cwd(item, mapper);

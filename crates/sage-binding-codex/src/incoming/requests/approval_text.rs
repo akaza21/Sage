@@ -10,7 +10,8 @@ use sage_acp_protocol::contract::SafeText;
 use sage_core::text::clip_utf8;
 
 use super::super::super::state::{
-    CodexAdapter, FilesToApprove, command_explore::unwrapped_command,
+    CodexAdapter, FilesToApprove,
+    command_explore::{script_of, unwrapped_command},
 };
 use super::super::support::sanitize;
 
@@ -62,12 +63,7 @@ fn command(
         .map(Cow::Borrowed)
         .or_else(|| {
             let raw = present(params, "command")?.as_str()?;
-            let script = posix_script(raw).map(Cow::Borrowed);
-            Some(
-                script
-                    .or_else(|| powershell_script(raw))
-                    .unwrap_or(raw.into()),
-            )
+            Some(script_of(raw))
         })
         .ok_or(undisplayable)?;
     let shown = sanitize_permission_command_with_roots(&command, workspace_roots)?;
@@ -96,36 +92,6 @@ fn command(
         &shown,
         &format!("network: {protocol} {host}"),
     ))
-}
-
-fn posix_script(command: &str) -> Option<&str> {
-    let (shell, script) = command.split_once(" -lc ")?;
-    let whole = match script.strip_prefix('\'') {
-        Some(quoted) => quoted
-            .strip_suffix('\'')
-            .filter(|text| !text.contains('\''))?,
-        None => (!script.contains(['\'', '"', '\\'])).then_some(script)?,
-    };
-    (!shell.contains(char::is_whitespace)).then_some(whole)
-}
-
-fn powershell_script(command: &str) -> Option<Cow<'_, str>> {
-    let (shell, script) = command.split_once(" -Command ")?;
-    let shell = shell.strip_suffix(" -NoProfile").unwrap_or(shell);
-    let shell = sanitize_permission_command_with_roots(shell, &[]).ok()?;
-    if !["powershell.exe", "pwsh.exe"].contains(&shell.as_str().trim_matches(['"', '\''])) {
-        return None;
-    }
-    let quoted = |quote| script.strip_prefix(quote)?.strip_suffix(quote);
-    if let Some(text) = quoted('\'') {
-        return (!text.contains('\'')).then_some(text.into());
-    }
-    let Some(text) = quoted('"') else {
-        return (!script.contains(['\'', '"', '\\'])).then_some(script.into());
-    };
-    let unescaped = text.replace(r"\\", "").replace(r#"\""#, "");
-    (!unescaped.contains(['"', '\\']))
-        .then(|| text.replace(r#"\""#, "\"").replace(r"\\", r"\").into())
 }
 
 fn file_change(

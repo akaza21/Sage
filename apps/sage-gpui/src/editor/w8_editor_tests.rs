@@ -46,6 +46,7 @@ fn make_change(path: &str, index: &str, worktree: &str) -> FileChange {
         additions: None,
         deletions: None,
         blob_hash: None,
+        by_command: false,
     }
 }
 

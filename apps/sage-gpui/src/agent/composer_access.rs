@@ -3,6 +3,7 @@
 use gpui::{Entity, Focusable};
 
 use super::AgentView;
+use super::chat_pane::ChatPane;
 
 impl AgentView {
     pub fn composer_snapshot(
@@ -41,17 +42,21 @@ impl AgentView {
         &self,
         cx: &gpui::App,
     ) -> Entity<gpui_component::input::TextareaState> {
+        let pane = self.active_pane(cx).read(cx);
+        pane.composer.read(cx).textarea.clone()
+    }
+
+    pub(crate) fn active_pane(&self, cx: &gpui::App) -> &Entity<ChatPane> {
         let secondary = {
             let s = self.state.read(cx);
             s.split_chats.as_ref().is_some_and(|sp| {
                 s.active_chat_id.as_deref() == Some(sp.secondary_chat_id.as_str())
             })
         };
-        let pane = if secondary {
+        if secondary {
             &self.secondary_chat
         } else {
             &self.primary_chat
-        };
-        pane.read(cx).composer.read(cx).textarea.clone()
+        }
     }
 }

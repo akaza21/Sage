@@ -77,6 +77,8 @@ fn catalog_order_wire_projection_redaction_and_onboarding_separation() {
     for d in &defs {
         assert_eq!(d.transport, HarnessTransport::Acp);
         d.validate_transport_contract().unwrap();
+        let shown_as_unsupported = d.unavailable_reason == Some(Reason::ObservationOnly);
+        assert_eq!(shown_as_unsupported, d.binding_id.is_none(), "{}", d.id);
     }
     let codex = serde_json::to_value(by_id(&defs, "codex")).unwrap();
     assert_eq!(codex["transport"], "acp");

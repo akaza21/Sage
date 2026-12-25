@@ -38,7 +38,8 @@ pub(super) fn render_harnesses(
         )
     };
     let mono = cx.theme().mono_font_family.clone();
-    let (ready, needs_attention, not_installed) = visible_harnesses_grouped(&harnesses);
+    let (ready, needs_attention, not_installed, not_supported) =
+        visible_harnesses_grouped(&harnesses);
     let summary_sub =
         summarize_harnesses(&harnesses, &view.ui_appearance.disabled_harnesses).format_summary();
     let effective_default_id = resolve_displayed_default_harness_id(
@@ -106,6 +107,21 @@ pub(super) fn render_harnesses(
                     heading: "Not Installed",
                     subtitle: "Install on your PATH or point Sage to a local executable.",
                     items: &not_installed,
+                    default_id: None,
+                    provider_usage: provider_usage.as_ref(),
+                },
+                palette,
+                &mono,
+                cx,
+            ))
+        })
+        .when(!not_supported.is_empty(), |el| {
+            el.child(render_status_group(
+                view,
+                StatusGroupProps {
+                    heading: "Not Supported Yet",
+                    subtitle: "Sage knows these agents, but can't start chats with them yet.",
+                    items: &not_supported,
                     default_id: None,
                     provider_usage: provider_usage.as_ref(),
                 },

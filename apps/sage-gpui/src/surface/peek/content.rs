@@ -1,9 +1,8 @@
 use gpui::{
     AnyElement, Context, Div, InteractiveElement as _, IntoElement, ParentElement as _, Role,
-    SharedString, Stateful, StatefulInteractiveElement as _, Styled as _, canvas, div,
+    SharedString, Stateful, StatefulInteractiveElement as _, Styled as _, div,
     prelude::FluentBuilder as _, px,
 };
-use gpui_component::scroll::Scrollbar;
 use gpui_component::text::TextView;
 use gpui_component::{Icon, StyledExt as _, h_flex, v_flex};
 use gpui_kit_assets::IconName as AssetIcon;
@@ -15,7 +14,7 @@ use super::answers::Reading;
 use super::shown::{SentAnswer, Shown};
 use crate::file_icons::render_file_icon;
 use crate::loading::render_load_error_box;
-use crate::requests::{ChoiceMark, choice_row, is_cut, request_text, tick};
+use crate::requests::{ChoiceMark, choice_row, tick};
 use crate::theme::{SagePalette, harness_mark};
 use crate::ui::{outlined_button, status_label, text_button};
 
@@ -37,7 +36,7 @@ impl Peek {
             None => &sent?.card,
         };
         let choices = shown.request.iter().flat_map(|(_, card)| {
-            let offered = reading.offered(card).enumerate();
+            let offered = reading.question.offered(card).enumerate();
             offered.map(|(index, choice)| {
                 let primary = index == 0 && card.suggests_first && choice.is_some();
                 let picked = self.picked.as_ref().map(|picked| picked.0);
@@ -48,48 +47,19 @@ impl Peek {
                     .on_click(cx.listener(move |this, _, _, cx| this.choose(index, false, cx)))
             })
         });
-        let height = if reading.shows_all {
-            opened_height
-        } else {
-            opened_height.min(CLOSED_TEXT_HEIGHT)
-        };
-        let (cut, measured, peek) = (
-            is_cut(&reading.question),
-            reading.question.clone(),
-            cx.entity_id(),
-        );
+        let heights = [opened_height.min(CLOSED_TEXT_HEIGHT), opened_height];
         Some(
             v_flex()
                 .flex_shrink_0()
                 .mt(px(12.0))
-                .child(
-                    div()
-                        .relative()
-                        .child(
-                            div()
-                                .id("peek-question")
-                                .max_h(px(height))
-                                .overflow_y_scroll()
-                                .track_scroll(&reading.question)
-                                .pr(px(10.0))
-                                .child(request_text(card, 18.0, palette)),
-                        )
-                        .child(
-                            canvas(
-                                move |_, window, cx| {
-                                    if is_cut(&measured) != cut {
-                                        window.defer(cx, move |_, cx| cx.notify(peek));
-                                    }
-                                },
-                                |_, (), _, _| {},
-                            )
-                            .absolute()
-                            .size_0(),
-                        )
-                        .when(cut, |text| {
-                            text.child(Scrollbar::vertical(&reading.question))
-                        }),
-                )
+                .child(reading.question.render(
+                    "peek-question",
+                    card,
+                    18.0,
+                    heights,
+                    cx.entity_id(),
+                    palette,
+                ))
                 .child(
                     v_flex()
                         .mt(px(12.0))

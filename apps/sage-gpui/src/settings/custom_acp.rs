@@ -2,20 +2,19 @@
 //! with unified Linear multi-row card layout, Edit support, and multiline arg editing.
 
 use gpui::{
-    AnyElement, Context, InteractiveElement as _, IntoElement, ParentElement, SharedString, Styled,
-    div, prelude::FluentBuilder, px,
+    AnyElement, Context, Div, InteractiveElement as _, IntoElement, ParentElement, SharedString,
+    Styled, div, prelude::FluentBuilder, px,
 };
 use gpui_component::{
-    Icon, IconName, Sizable as _, StyledExt as _, h_flex,
+    Icon, IconName, h_flex,
     input::{Input, Textarea},
     v_flex,
 };
 use sage_acp_core::MAX_CUSTOM_ACP_AGENTS;
 
 use super::SettingsView;
-use super::ui::{
-    action_button, card_row, divider, linear_card, meta_kv, subsection_header_with_right,
-};
+use super::rows::{input_well, muted_text, note_row, row_title, section_with_right};
+use super::ui::{action_button, card_row, divider, linear_card, meta_kv};
 use crate::theme::SagePalette;
 
 pub(super) fn render_custom_acp_section(
@@ -30,14 +29,7 @@ pub(super) fn render_custom_acp_section(
 
     let mut card = linear_card(palette);
     if agents.is_empty() && !view.custom_acp_form_open {
-        card = card.child(
-            card_row().child(
-                div()
-                    .text_size(px(12.5))
-                    .text_color(palette.text_muted)
-                    .child("No custom ACP agents registered yet."),
-            ),
-        );
+        card = card.child(note_row("No custom ACP agents registered yet.", palette));
     } else {
         for (idx, agent) in agents.iter().enumerate() {
             if idx > 0 {
@@ -64,14 +56,7 @@ pub(super) fn render_custom_acp_section(
                                             .size(px(16.0))
                                             .text_color(palette.text_muted),
                                     )
-                                    .child(
-                                        div()
-                                            .text_size(px(13.0))
-                                            .font_medium()
-                                            .text_color(palette.text_primary)
-                                            .truncate()
-                                            .child(agent.name.clone()),
-                                    ),
+                                    .child(row_title(agent.name.clone(), palette).truncate()),
                             )
                             .child(
                                 h_flex()
@@ -137,18 +122,14 @@ pub(super) fn render_custom_acp_section(
         ))
     });
 
-    v_flex()
-        .w_full()
-        .min_w_0()
-        .gap(px(10.0))
-        .child(subsection_header_with_right(
-            format!("Custom agents ({}/{MAX_CUSTOM_ACP_AGENTS})", agents.len()),
-            Some("Register custom local coding agents (ACP stdio executables).".into()),
-            add_btn,
-            palette,
-        ))
-        .child(card)
-        .into_any_element()
+    section_with_right(
+        format!("Custom agents ({}/{MAX_CUSTOM_ACP_AGENTS})", agents.len()),
+        "Register custom local coding agents (ACP stdio executables).",
+        add_btn,
+        card,
+        palette,
+    )
+    .into_any_element()
 }
 
 fn render_custom_acp_form(
@@ -157,95 +138,58 @@ fn render_custom_acp_form(
     palette: SagePalette,
     cx: &mut Context<SettingsView>,
 ) -> AnyElement {
-    let field_bg = if palette.is_dark {
-        palette.card
+    let bg = palette.well();
+    let title = if view.editing_custom_acp_id.is_some() {
+        "Edit Custom ACP Agent"
     } else {
-        palette.window
+        "New Custom ACP Agent"
     };
+    let executable = if cfg!(windows) {
+        "Executable Path (absolute local .exe)"
+    } else {
+        "Executable Path (absolute local executable)"
+    };
+    let warning = "Do not put API keys here. The agent reads them from your environment variables.";
 
     card_row()
         .gap(px(12.0))
+        .child(row_title(title, palette))
         .child(
-            div()
-                .text_size(px(13.0))
-                .font_medium()
-                .text_color(palette.text_primary)
-                .child(if view.editing_custom_acp_id.is_some() {
-                    "Edit Custom ACP Agent"
-                } else {
-                    "New Custom ACP Agent"
-                }),
+            field("Display Name", palette).child(
+                input_well(Input::new(&view.custom_acp_name_input), bg, palette)
+                    .debug_selector(|| "Display Name".to_owned()),
+            ),
         )
-        .child(field_box(
-            "Display Name",
-            &view.custom_acp_name_input,
-            field_bg,
-            palette,
-        ))
         .child(
-            v_flex()
-                .gap(px(5.0))
-                .child(
-                    div()
-                        .text_size(px(12.0))
-                        .text_color(palette.text_muted)
-                        .child(if cfg!(windows) {
-                            "Executable Path (absolute local .exe)"
-                        } else {
-                            "Executable Path (absolute local executable)"
+            field(executable, palette).child(
+                h_flex()
+                    .gap(px(6.0))
+                    .items_center()
+                    .child(
+                        input_well(Input::new(&view.custom_acp_exe_input), bg, palette)
+                            .flex_1()
+                            .min_w_0(),
+                    )
+                    .child(action_button(
+                        "custom-acp-browse-exe",
+                        "Browse…",
+                        IconName::FolderOpen,
+                        false,
+                        palette,
+                        cx.listener(|this, _, window, cx| {
+                            this.browse_custom_acp_exe(window, cx);
                         }),
-                )
-                .child(
-                    h_flex()
-                        .gap(px(6.0))
-                        .items_center()
-                        .child(
-                            h_flex()
-                                .flex_1()
-                                .min_w_0()
-                                .h(px(30.0))
-                                .px(px(9.0))
-                                .items_center()
-                                .rounded(px(7.0))
-                                .bg(field_bg)
-                                .border_1()
-                                .border_color(palette.hairline_strong)
-                                .child(
-                                    div().flex_1().min_w_0().text_size(px(12.5)).child(
-                                        Input::new(&view.custom_acp_exe_input)
-                                            .small()
-                                            .appearance(false)
-                                            .bordered(false),
-                                    ),
-                                ),
-                        )
-                        .child(action_button(
-                            "custom-acp-browse-exe",
-                            "Browse…",
-                            IconName::FolderOpen,
-                            false,
-                            palette,
-                            cx.listener(|this, _, window, cx| {
-                                this.browse_custom_acp_exe(window, cx);
-                            }),
-                        )),
-                ),
+                    )),
+            ),
         )
         .child(
-            v_flex()
-                .gap(px(5.0))
-                .child(
-                    div()
-                        .text_size(px(12.0))
-                        .text_color(palette.text_muted)
-                        .child("Arguments (optional, one argument per line)"),
-                )
+            field("Arguments (optional, one argument per line)", palette)
                 .child(
                     div()
                         .px(px(9.0))
                         .py(px(6.0))
                         .rounded(px(7.0))
-                        .bg(field_bg)
+                        .bg(bg)
                         .border_1()
                         .border_color(palette.hairline_strong)
                         .child(
@@ -254,12 +198,7 @@ fn render_custom_acp_form(
                                 .bordered(false),
                         ),
                 )
-                .child(
-                    div()
-                        .text_size(px(11.5))
-                        .text_color(palette.text_muted)
-                        .child("Do not put API keys here. The agent reads them from your environment variables."),
-                ),
+                .child(muted_text(px(11.5), warning, palette)),
         )
         .child(
             h_flex()
@@ -271,9 +210,7 @@ fn render_custom_acp_form(
                     IconName::Check,
                     busy,
                     palette,
-                    cx.listener(|this, _, window, cx| {
-                        this.save_custom_acp_agent(window, cx);
-                    }),
+                    cx.listener(|this, _, _, cx| this.save_custom_acp_agent(cx)),
                 ))
                 .child(action_button(
                     "custom-acp-cancel",
@@ -291,36 +228,8 @@ fn render_custom_acp_form(
         .into_any_element()
 }
 
-fn field_box(
-    label: &'static str,
-    input: &gpui::Entity<gpui_component::input::InputState>,
-    bg: gpui::Hsla,
-    palette: SagePalette,
-) -> impl IntoElement {
+fn field(label: &'static str, palette: SagePalette) -> Div {
     v_flex()
         .gap(px(5.0))
-        .child(
-            div()
-                .text_size(px(12.0))
-                .text_color(palette.text_muted)
-                .child(label),
-        )
-        .child(
-            h_flex()
-                .debug_selector(|| label.to_owned())
-                .h(px(30.0))
-                .px(px(9.0))
-                .items_center()
-                .rounded(px(7.0))
-                .bg(bg)
-                .border_1()
-                .border_color(palette.hairline_strong)
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .text_size(px(12.5))
-                        .child(Input::new(input).small().appearance(false).bordered(false)),
-                ),
-        )
+        .child(muted_text(px(12.0), label, palette))
 }
