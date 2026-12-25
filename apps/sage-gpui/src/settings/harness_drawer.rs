@@ -235,7 +235,7 @@ pub(super) fn render_harness_drawer(
                     }),
             )
         })
-        .children(view.harness_mcp.clone())
+        .children((harness.binding_id.as_ref()).and(view.harness_mcp.clone()))
         .when(has_version_details, |col| {
             col.child(divider(palette)).child(render_version_details(
                 harness, palette, mono, cx,

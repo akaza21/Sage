@@ -35,8 +35,6 @@ pub(super) fn render_harness_row(
     let dot_color = brand_dot_color(harness.brand, palette);
     let card_state = classify_harness_readiness(harness);
     let supported = card_state != HarnessCardState::NotSupported;
-    let configurable = supported && sage_acp_core::known_harness_spec(&harness.id).is_some();
-    let expanded = configurable && view.expanded_harness_id.as_deref() == Some(harness.id.as_str());
     let enabled = view.ui_appearance.is_harness_enabled(&harness.id);
     let saved_ov = view
         .harness_overrides
@@ -45,6 +43,9 @@ pub(super) fn render_harness_row(
     let is_custom_bin = harness.binary_source == Some(HarnessBinarySource::Override)
         || saved_ov.and_then(|o| o.binary_path.as_ref()).is_some();
     let has_custom_cfg = saved_ov.and_then(|o| o.config_dir.as_ref()).is_some();
+    let configurable = (supported || is_custom_bin || has_custom_cfg)
+        && sage_acp_core::known_harness_spec(&harness.id).is_some();
+    let expanded = configurable && view.expanded_harness_id.as_deref() == Some(harness.id.as_str());
     let auth_display = classify_harness_auth(harness, card_state, provider_usage);
     let show_default_badge = is_default
         && enabled
