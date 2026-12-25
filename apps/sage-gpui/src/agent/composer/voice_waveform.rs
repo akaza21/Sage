@@ -1,13 +1,18 @@
 //! Scrolling full-width 30 fps live waveform canvas, high-contrast sky-blue active word color,
 //! and word-by-word display segmentation for Composer and Annotation dictation surfaces.
 
+use std::time::Duration;
+
 use gpui::{
-    AnyElement, Bounds, Corners, Hsla, IntoElement as _, ParentElement as _, Pixels, Styled as _,
-    canvas, div, fill, point, px, rgb, size,
+    AnyElement, App, Bounds, Context, Corners, Div, HighlightStyle, Hsla, InteractiveElement as _,
+    IntoElement as _, ParentElement as _, Pixels, SharedString, Stateful, Styled as _, StyledText,
+    Task, canvas, div, fill, point, px, rgb, size,
 };
+use gpui_component::h_flex;
 
 use crate::state::append_voice_transcript;
 use crate::theme::SagePalette;
+use crate::ui::Labeled as _;
 
 const SILENCE_FLOOR: f32 = 0.04;
 const MAX_VISIBLE_BARS: usize = 96;
@@ -16,6 +21,79 @@ const MAX_ACTIVE_TAIL_WORDS: usize = 2;
 /// High-contrast accent highlight for ONLY the 1–2 actively streaming words, derived from palette.
 pub fn voice_active_word_color(palette: &SagePalette) -> Hsla {
     palette.accent_text
+}
+
+pub(crate) fn redraw_while_dictating<V: 'static>(
+    redraw: &mut Option<Task<()>>,
+    dictating: bool,
+    is_dictating: fn(&V, &App) -> bool,
+    cx: &mut Context<V>,
+) {
+    if !dictating {
+        *redraw = None;
+    } else if redraw.as_ref().is_none_or(Task::is_ready) {
+        *redraw = Some(cx.spawn(async move |view, cx| {
+            loop {
+                let next_frame = Duration::from_millis(33);
+                cx.background_executor().timer(next_frame).await;
+                let is_on = view.update(cx, |view, cx| {
+                    let is_on = is_dictating(view, cx);
+                    if is_on {
+                        cx.notify();
+                    }
+                    is_on
+                });
+                if !is_on.unwrap_or(false) {
+                    break;
+                }
+            }
+        }));
+    }
+}
+
+pub(crate) fn dictated_words(
+    (confirmed, tail): (String, String),
+    caret_opacity: f32,
+    palette: &SagePalette,
+) -> StyledText {
+    let in_color = |color| HighlightStyle {
+        color: Some(color),
+        ..Default::default()
+    };
+    let mut text = confirmed;
+    if !text.is_empty() && !tail.is_empty() {
+        text.push(' ');
+    }
+    let tail_at = text.len();
+    text.push_str(&tail);
+    let tail_end = text.len();
+    text.push('\u{200A}');
+    let caret_at = text.len();
+    text.push('|');
+    let caret = in_color(palette.text_primary.opacity(caret_opacity));
+    let tail = (
+        tail_at..tail_end,
+        in_color(voice_active_word_color(palette)),
+    );
+    let highlights = [tail, (caret_at..text.len(), caret)];
+    let highlights = highlights
+        .into_iter()
+        .filter(|(range, _)| !range.is_empty());
+    StyledText::new(text).with_highlights(highlights)
+}
+
+pub(crate) fn round_button(
+    id: impl Into<SharedString>,
+    size: f32,
+    label: &'static str,
+) -> Stateful<Div> {
+    h_flex()
+        .id(id.into())
+        .size(px(size))
+        .flex_shrink_0()
+        .rounded_full()
+        .justify_center()
+        .labeled(label)
 }
 
 /// Splits the live dictation transcript into `(confirmed_white_text, active_blue_tail)`.

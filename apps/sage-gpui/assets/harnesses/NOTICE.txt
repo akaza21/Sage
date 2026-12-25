@@ -1,11 +1,10 @@
 ﻿Harness & Brand Marks
 =====================
 
-The assets in this directory are used solely to identify Sage and each
+The assets in this directory are used solely to identify each
 supported local AI harness in the UI. All third-party trademarks belong to
 their respective owners; their use does not imply endorsement.
 
-- sage-mark.svg              Sage application mark (Apache-2.0, Sage ADE).
 - harness-claude.svg         Claude mark, derived from anthropic.claude-code 1.0.93
                              resources/claude-logo.svg (MIT; Anthropic trademark).
 - harness-codex.svg          OpenAI blossom, derived from @openai/apps-sdk-ui@0.2.2

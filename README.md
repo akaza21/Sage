@@ -1,3 +1,5 @@
+<img src="apps/sage-gpui/assets/icons/sage-224.png" alt="Sage icon" width="96">
+
 # Sage
 
 Sage is a fast, persistent, GPU-native desktop workbench for agentic software development and focused code editing, built in pure Rust with GPUI.
