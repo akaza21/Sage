@@ -37,7 +37,7 @@ pub(super) struct AsyncRefreshState {
     pub repo_generation: u64,
     pub threads: super::threads::Threads,
     pub last_chat_page_refresh: std::collections::HashMap<String, std::time::Instant>,
-    pub earlier_edits: std::collections::HashMap<String, super::earlier_edits::EarlierEdits>,
+    pub earlier_edits: std::collections::HashMap<String, super::changes::EarlierEdits>,
     pub chat_page_load_gen: std::collections::HashMap<String, u64>,
     pub pending_visible_chat_loads: Vec<(String, String)>,
     pub pending_chat_page_reloads: std::collections::HashMap<String, String>,
