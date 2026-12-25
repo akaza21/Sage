@@ -112,8 +112,8 @@ pub(super) fn render_chronological_turn_rows(
     let slot_tag = pane_ref.slot.tag();
     let narrow_pane = pane_ref
         .resize_anchor
-        .measured_width_px()
-        .is_some_and(|w| w < 360.0);
+        .measured_width()
+        .is_some_and(|width| width < px(360.0));
     let chrono_turns = pane_ref.earlier_turns.chronological_turns(args.chat);
     let total_turns = chrono_turns.len();
     let retry_folding = compute_retry_folding(&chrono_turns, args.state_snap.transcript_display);

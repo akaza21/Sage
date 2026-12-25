@@ -78,16 +78,16 @@ fn reading_far_back_never_skips_messages_or_asks_again_at_once() {
     read_back(&mut earlier, MAX_EARLIER_WINDOW_PAGES + 1..end);
     assert!(earlier.newer_history_truncated && earlier.has_newer_unloaded());
     assert!(earlier.unloaded_newer_cursors.is_empty());
-    earlier.reattach_live_newest(true);
+    earlier.reattach_live_newest();
     assert!(earlier.pages.is_empty() && !earlier.has_newer_unloaded());
 
     let failed = Instant::now();
     let soon = failed + Duration::from_secs(1);
     let later = failed + Duration::from_secs(LOAD_ERROR_BACKOFF_SECS);
-    earlier.record_load_older_error("No answer".into(), failed);
-    earlier.record_load_newer_error("No answer".into(), failed);
-    assert!(!earlier.can_auto_load_older(soon) && !earlier.can_auto_load_newer(soon));
-    assert!(earlier.can_auto_load_older(later) && earlier.can_auto_load_newer(later));
+    earlier.older.fail("No answer", failed);
+    earlier.newer.fail("No answer", failed);
+    assert!(!earlier.older.may_start(soon) && !earlier.newer.may_start(soon));
+    assert!(earlier.older.may_start(later) && earlier.newer.may_start(later));
 
     let returns = |is_away, sent, latest, runs| {
         should_reattach_live_for_activity(is_away, false, sent, Some("one"), Some(latest), runs)

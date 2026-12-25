@@ -168,6 +168,18 @@ impl RenderedFindRegistry {
             .collect()
     }
 
+    pub(super) fn view_of(
+        scope: SelectionScope,
+        item_id: &str,
+        segment: usize,
+        cx: &App,
+    ) -> Option<Entity<TextViewState>> {
+        let views = Self::views_for_item(scope, item_id, cx);
+        views
+            .into_iter()
+            .find_map(|(ix, view)| (ix == segment).then_some(view))
+    }
+
     /// Returns all currently drawn `(item_id, seg_idx, Entity<TextViewState>)` in `scope`.
     pub fn all_views_in_scope(
         scope: SelectionScope,
