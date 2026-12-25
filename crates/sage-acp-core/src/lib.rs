@@ -82,13 +82,11 @@ pub use adapter::{
     ToolInsertOutcome, ToolLedger, ToolLookup, catalog_response_id, compact_dense_frame,
     compact_dense_value, json_bytes, response_id_for_discard, write_bounded_json_preview,
 };
-pub use artifact_types::{ArtifactKindDto, ArtifactVersionSummaryDto};
 
 pub use admission::Admission;
 pub use artifacts::{
-    ARTIFACT_MCP_FRAME_BYTES, ArtifactAnnotationDto, ArtifactRecordDto, ArtifactStreamEventV1,
-    ArtifactStreamTracker, ArtifactSummaryDto, artifact_mcp_tools, canonical_artifact_tool_name,
-    is_artifact_tool,
+    ARTIFACT_MCP_FRAME_BYTES, ArtifactStreamEventV1, ArtifactStreamTracker, artifact_mcp_tools,
+    canonical_artifact_tool_name, is_artifact_tool,
 };
 pub use attached_files::{
     AttachedFile, attached_file_part, split_attached_files, without_attached_content,

@@ -69,14 +69,15 @@ pub const AGENTS_TOOL_NAMES: &[&str] = &[
 
 pub const HELPER_ARGUMENT: &str = "--sage-browser-mcp-stdio";
 
+pub(crate) fn ends_with_tool(name: &str, tool: &str, separators: &[char]) -> bool {
+    name.strip_suffix(tool)
+        .is_some_and(|server| server.is_empty() || server.ends_with(separators))
+}
+
 pub fn is_agents_tool(name: &str) -> bool {
-    AGENTS_TOOL_NAMES.iter().any(|candidate| {
-        name == *candidate
-            || name.ends_with(&format!("__{candidate}"))
-            || name.ends_with(&format!("_{candidate}"))
-            || name.ends_with(&format!("/{candidate}"))
-            || name.ends_with(&format!(":{candidate}"))
-    })
+    AGENTS_TOOL_NAMES
+        .iter()
+        .any(|tool| ends_with_tool(name, tool, &['_', '/', ':']))
 }
 
 #[cfg(test)]

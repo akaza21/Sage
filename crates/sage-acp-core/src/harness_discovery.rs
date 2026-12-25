@@ -107,28 +107,45 @@ pub struct KnownHarnessSignIn {
     pub status_check: Option<sage_domain::harness::HarnessSignInCheck>,
 }
 
+impl KnownHarnessSpec {
+    const fn new(id: &'static str, executable: HarnessExecutable) -> Self {
+        Self {
+            id,
+            binding_id: None,
+            executable,
+            sign_in: None,
+            brand: None,
+            install_command: None,
+            update_command: None,
+            minimum_version: None,
+            config_dir_env_var: None,
+            launch_env: &[],
+            usage_probe_on_demand_only: false,
+        }
+    }
+}
+
+const fn terminal_sign_in(command: &'static str, hint: &'static str) -> Option<KnownHarnessSignIn> {
+    Some(KnownHarnessSignIn {
+        command,
+        hint,
+        status_check: None,
+    })
+}
+
 pub const KNOWN_HARNESS_SPECS: &[KnownHarnessSpec] = &[
     KnownHarnessSpec {
-        id: "codex",
         binding_id: Some("codex-app-server"),
-        executable: HarnessExecutable::Codex,
-        sign_in: Some(KnownHarnessSignIn {
-            command: "codex login",
-            hint: "Sign in to your Codex account.",
-            status_check: None,
-        }),
+        sign_in: terminal_sign_in("codex login", "Sign in to your Codex account."),
         brand: Some(HarnessBrand::Codex),
         install_command: Some("npm install -g @openai/codex"),
         update_command: Some("npm install -g @openai/codex@latest"),
         minimum_version: Some(sage_acp_protocol::codex_compatibility::CODEX_MIN_VERSION),
         config_dir_env_var: Some("CODEX_HOME"),
-        launch_env: &[],
-        usage_probe_on_demand_only: false,
+        ..KnownHarnessSpec::new("codex", HarnessExecutable::Codex)
     },
     KnownHarnessSpec {
-        id: "claude-code",
         binding_id: Some("claude-code-sdk"),
-        executable: HarnessExecutable::Claude,
         sign_in: Some(KnownHarnessSignIn {
             command: "claude auth login",
             hint: "Complete sign-in in the terminal.",
@@ -139,106 +156,53 @@ pub const KNOWN_HARNESS_SPECS: &[KnownHarnessSpec] = &[
         update_command: Some("claude update"),
         minimum_version: Some(CLAUDE_MIN_VERSION),
         config_dir_env_var: Some("CLAUDE_CONFIG_DIR"),
-        launch_env: &[],
-        usage_probe_on_demand_only: false,
+        ..KnownHarnessSpec::new("claude-code", HarnessExecutable::Claude)
     },
     KnownHarnessSpec {
-        id: "pi",
         binding_id: Some("pi-rpc"),
-        executable: HarnessExecutable::Pi,
-        sign_in: Some(KnownHarnessSignIn {
-            command: "pi",
-            hint: "Then run /login.",
-            status_check: None,
-        }),
+        sign_in: terminal_sign_in("pi", "Then run /login."),
         brand: Some(HarnessBrand::Pi),
         install_command: Some("npm install -g @earendil-works/pi-coding-agent"),
         update_command: Some("npm install -g @earendil-works/pi-coding-agent@latest"),
         minimum_version: Some(crate::BRIDGE_PI_VERSION),
-        config_dir_env_var: None,
-        launch_env: &[],
-        usage_probe_on_demand_only: false,
+        ..KnownHarnessSpec::new("pi", HarnessExecutable::Pi)
     },
     KnownHarnessSpec {
-        id: "gemini-cli",
-        binding_id: None,
-        executable: HarnessExecutable::Gemini,
-        sign_in: Some(KnownHarnessSignIn {
-            command: "gemini",
-            hint: "Follow the sign-in prompts.",
-            status_check: None,
-        }),
-        brand: None,
+        sign_in: terminal_sign_in("gemini", "Follow the sign-in prompts."),
         install_command: Some("npm install -g @google/gemini-cli"),
         update_command: Some("npm install -g @google/gemini-cli@latest"),
-        minimum_version: None,
-        config_dir_env_var: None,
-        launch_env: &[],
-        usage_probe_on_demand_only: false,
+        ..KnownHarnessSpec::new("gemini-cli", HarnessExecutable::Gemini)
     },
     KnownHarnessSpec {
-        id: "opencode",
         binding_id: Some("opencode-acp"),
-        executable: HarnessExecutable::OpenCode,
-        sign_in: Some(KnownHarnessSignIn {
-            command: "opencode auth login",
-            hint: "Choose the provider to sign in.",
-            status_check: None,
-        }),
+        sign_in: terminal_sign_in("opencode auth login", "Choose the provider to sign in."),
         brand: Some(HarnessBrand::OpenCode),
         install_command: Some("npm install -g opencode-ai"),
         update_command: Some("npm install -g opencode-ai@latest"),
-        minimum_version: None,
-        config_dir_env_var: None,
-        launch_env: &[],
-        usage_probe_on_demand_only: false,
+        ..KnownHarnessSpec::new("opencode", HarnessExecutable::OpenCode)
     },
     KnownHarnessSpec {
-        id: "cursor-agent",
-        binding_id: None,
-        executable: HarnessExecutable::CursorAgent,
-        sign_in: Some(KnownHarnessSignIn {
-            command: "cursor-agent login",
-            hint: "Sign in to Cursor Agent.",
-            status_check: None,
-        }),
-        brand: None,
+        sign_in: terminal_sign_in("cursor-agent login", "Sign in to Cursor Agent."),
         install_command: CURSOR_AGENT_INSTALL_COMMAND,
         update_command: CURSOR_AGENT_INSTALL_COMMAND,
-        minimum_version: None,
-        config_dir_env_var: None,
-        launch_env: &[],
-        usage_probe_on_demand_only: false,
+        ..KnownHarnessSpec::new("cursor-agent", HarnessExecutable::CursorAgent)
     },
     KnownHarnessSpec {
-        id: "antigravity",
         binding_id: Some("antigravity-acp"),
-        executable: HarnessExecutable::Antigravity,
-        sign_in: Some(KnownHarnessSignIn {
-            command: "agy login",
-            hint: "Sign in to your Google Antigravity account, or configure GEMINI_API_KEY / Vertex ADC.",
-            status_check: None,
-        }),
+        sign_in: terminal_sign_in(
+            "agy login",
+            "Sign in to your Google Antigravity account, or configure GEMINI_API_KEY / Vertex ADC.",
+        ),
         brand: Some(HarnessBrand::Antigravity),
         install_command: Some(ANTIGRAVITY_INSTALL_COMMAND),
         update_command: Some(ANTIGRAVITY_INSTALL_COMMAND),
         minimum_version: Some(ANTIGRAVITY_MIN_VERSION),
-        config_dir_env_var: None,
         launch_env: ANTIGRAVITY_LAUNCH_ENV,
         usage_probe_on_demand_only: true,
+        ..KnownHarnessSpec::new("antigravity", HarnessExecutable::Antigravity)
     },
     KnownHarnessSpec {
-        id: "oh-my-pi",
-        binding_id: None,
-        executable: HarnessExecutable::OhMyPi,
-        sign_in: None,
-        brand: None,
-        install_command: None,
-        update_command: None,
-        minimum_version: None,
-        config_dir_env_var: None,
-        launch_env: &[],
-        usage_probe_on_demand_only: false,
+        ..KnownHarnessSpec::new("oh-my-pi", HarnessExecutable::OhMyPi)
     },
 ];
 
