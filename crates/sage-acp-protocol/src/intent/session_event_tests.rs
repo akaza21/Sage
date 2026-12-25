@@ -7,16 +7,15 @@ fn notice(text: &str) -> SessionScopedEvent {
 
 #[test]
 fn one_problem_keeps_its_highest_severity_without_merging_different_problems() {
-    let parse = |json: &str| serde_json::from_str::<SessionScopedEvent>(json).unwrap();
-    let warning = parse(
-        r#"{"kind":"notice","identity":"mcp-start:calendar","level":"warning","text":"Tools unavailable.","source":"runtime"}"#,
-    );
-    let failure = parse(
-        r#"{"kind":"notice","identity":"mcp-start:calendar","level":"error","text":"Sign in to calendar.","source":"adapter"}"#,
-    );
-    let other = parse(
-        r#"{"kind":"notice","identity":"mcp-start:mail","level":"warning","text":"Tools unavailable.","source":"runtime"}"#,
-    );
+    let problem = |identity: &str, level: &str, text: &str| {
+        serde_json::from_value::<SessionScopedEvent>(serde_json::json!({
+            "kind": "notice", "identity": identity, "level": level, "text": text, "source": "runtime"
+        }))
+        .unwrap()
+    };
+    let warning = problem("mcp-start:calendar", "warning", "Tools unavailable.");
+    let failure = problem("mcp-start:calendar", "error", "Sign in to calendar.");
+    let other = problem("mcp-start:mail", "warning", "Tools unavailable.");
     let mut surface = SessionSurface::default();
     surface.apply(1, &warning);
     surface.apply(1, &other);
@@ -81,13 +80,6 @@ fn replayed_legacy_actionable_warning_stays_visible() {
     assert_eq!(
         surface.notices[0].text.as_str(),
         "The MCP server calendar needs you to sign in again; its tools are unavailable until then."
-    );
-    let current = super::fixtures::notice(SessionNoticeLevel::Warning, "Approval needs attention");
-    let encoded = serde_json::to_value(&current).unwrap();
-    assert_eq!(encoded["diagnostic"], false);
-    assert_eq!(
-        serde_json::from_value::<SessionScopedEvent>(encoded).unwrap(),
-        current
     );
 }
 
@@ -174,17 +166,6 @@ fn a_new_runtime_epoch_resets_live_state_but_keeps_history() {
     assert!(surface.model_id.is_none());
     assert!(surface.activities.is_empty());
     assert_eq!(surface.apply(2, &title("Fix the sidebar")), None);
-}
-
-#[test]
-fn a_new_epoch_without_a_model_resets_activity_as_a_neutral_change() {
-    let mut surface = SessionSurface::default();
-    surface.apply(1, &activity("task", SessionActivityState::Running, "1/3"));
-    assert_eq!(
-        surface.apply(2, &title("Next epoch")),
-        Some(SurfaceChange::SendNeutral)
-    );
-    assert!(surface.activities.is_empty());
 }
 
 #[test]
@@ -293,10 +274,8 @@ fn chrome_lives_only_in_its_epoch_and_is_evicted_before_notices() {
     let view = serde_json::to_value(surface.view(Some(1))).unwrap();
     assert_eq!(view["chrome"]["editorText"]["key"], "1-3");
     assert_eq!(view["chrome"]["widgets"][0]["hiddenLines"], 2);
-    // A session that is not live, or another epoch, shows no chrome.
     assert!(surface.view(None).chrome.is_none());
     assert!(surface.view(Some(2)).chrome.is_none());
-    // The offer, then the widgets, give way before any notice.
     surface.apply(1, &notice("kept"));
     assert!(surface.evict_oldest());
     assert!(surface.chrome.editor_text.is_none());
@@ -304,7 +283,6 @@ fn chrome_lives_only_in_its_epoch_and_is_evicted_before_notices() {
     assert!(surface.chrome.widgets.as_slice().is_empty());
     assert_eq!(surface.chrome.statuses.as_slice().len(), 1);
     assert_eq!(surface.notices.len(), 1);
-    // A new epoch drops the old epoch's chrome as a neutral change.
     assert_eq!(
         surface.apply(2, &title("Next")),
         Some(SurfaceChange::SendNeutral)

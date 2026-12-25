@@ -3,9 +3,6 @@ use std::collections::VecDeque;
 use serde::Serialize;
 use serde_json::Value;
 
-#[cfg(test)]
-use sha2::{Digest, Sha256};
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub enum DiagnosticCode {
@@ -39,51 +36,6 @@ impl SafeStderrDiagnostic {
         self.json_rpc
             .then_some(self.error_message.as_deref())
             .flatten()
-    }
-}
-
-/// Sensitive bytes never implement `Debug`, `Display`, `Clone`, or `Serialize`.
-/// Their allocation is cleared before it is released.
-#[cfg(any(test, feature = "test-support"))]
-pub struct SensitiveBytes(Vec<u8>);
-
-#[cfg(any(test, feature = "test-support"))]
-impl SensitiveBytes {
-    pub fn new(bytes: Vec<u8>) -> Self {
-        Self(bytes)
-    }
-
-    pub fn expose_to_normalizer(&self) -> &[u8] {
-        &self.0
-    }
-
-    pub fn redact(self, code: DiagnosticCode) -> SafeDiagnostic {
-        SafeDiagnostic {
-            code,
-            observed_bytes: u64::try_from(self.0.len()).unwrap_or(u64::MAX),
-            truncated: false,
-        }
-    }
-}
-
-#[cfg(any(test, feature = "test-support"))]
-impl Drop for SensitiveBytes {
-    fn drop(&mut self) {
-        self.0.fill(0);
-    }
-}
-
-#[cfg(test)]
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
-pub(crate) struct ExternalIdFingerprint([u8; 16]);
-
-#[cfg(test)]
-impl ExternalIdFingerprint {
-    pub(crate) fn from_external_id(id: &[u8]) -> Self {
-        let digest = Sha256::digest(id);
-        let mut prefix = [0; 16];
-        prefix.copy_from_slice(&digest[..16]);
-        Self(prefix)
     }
 }
 

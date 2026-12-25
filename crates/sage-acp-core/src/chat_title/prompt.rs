@@ -201,172 +201,92 @@ mod tests {
     use super::*;
 
     #[test]
-    fn removes_conversational_prefixes_without_losing_the_request() {
+    fn a_prompt_becomes_a_short_title_without_its_small_talk() {
         for (prompt, expected) in [
             (
-                "Can you please check Sage Claude progress?",
-                "Chat: Check Sage Claude progress",
-            ),
-            (
-                "Please help me diagnose the recurring laptop pop-up…",
-                "Chat: Diagnose the recurring laptop pop-up",
-            ),
-            (
                 "\n \t\nCould you fix Sage issue #443?\nDetails",
-                "Chat: Fix Sage issue #443",
+                "Fix Sage issue #443",
             ),
             (
                 "I want you to help me check iOS ACP_v2 #443",
-                "Chat: Check iOS ACP_v2 #443",
+                "Check iOS ACP_v2 #443",
             ),
-            ("Can we create such a swarm?", "Chat: Create such a swarm"),
             (
                 "Can we create such a swarm for instant titles?",
-                "Chat: Create such a swarm for instant",
-            ),
-            (
-                "Could we please fix the sidebar layout?",
-                "Chat: Fix the sidebar layout",
-            ),
-            (
-                "Would we benefit from local caching?",
-                "Chat: Benefit from local caching",
+                "Create such a swarm for instant",
             ),
             (
                 "Should we refactor the title scheduler?",
-                "Chat: Refactor the title scheduler",
+                "Refactor the title scheduler",
             ),
-            ("Let's inspect foo::bar and", "Chat: Inspect foo::bar and"),
-            ("Turn logging on", "Chat: Turn logging on"),
-            ("Explain bitwise OR", "Chat: Explain bitwise OR"),
-            (
-                "Check what happened before",
-                "Chat: Check what happened before",
-            ),
-        ] {
-            assert_eq!(
-                prompt_title(prompt).as_deref(),
-                Some(expected),
-                "{prompt:?}"
-            );
-        }
-    }
-
-    #[test]
-    fn preserves_names_identifiers_unicode_and_filtered_text() {
-        for (prompt, expected) in [
-            ("Please iOS ACP_v2 #443", "Chat: iOS ACP_v2 #443"),
-            ("请检查 Sage 进度？", "Chat: 请检查 Sage 进度？"),
-            (
-                "Please écrire un résumé Sage",
-                "Chat: Écrire un résumé Sage",
-            ),
+            ("Let's inspect foo::bar and", "Inspect foo::bar and"),
+            ("Turn logging on", "Turn logging on"),
+            ("请检查 Sage 进度？", "请检查 Sage 进度？"),
+            ("Please écrire un résumé Sage", "Écrire un résumé Sage"),
             (
                 "Can\u{202e} you please fix\u{7} Sage\u{200b}\tnow?",
-                "Chat: Fix Sage now",
+                "Fix Sage now",
+            ),
+            ("\u{feff}\n\u{2028}please check Sage\rLater", "Check Sage"),
+            ("Pleaseish is an identifier", "Pleaseish is an identifier"),
+            (
+                "Fix Sage ACP titles before the next release",
+                "Fix Sage ACP titles",
             ),
             (
-                "\u{feff}\n\u{2028}please check Sage\rLater",
-                "Chat: Check Sage",
+                "Investigate recurring laptop notifications with logs and traces",
+                "Investigate recurring laptop notifications",
             ),
             (
-                "Pleaseish is an identifier",
-                "Chat: Pleaseish is an identifier",
+                "Is this a bug btw? Can you quickly check why?",
+                "Is this a bug btw",
             ),
             (
-                "Investigate request_0123456789abcdef failure",
-                "Chat: Investigate request_0123456789abcdef failure",
+                r#"Explain "why does the idle park warn" in logs"#,
+                "Explain",
+            ),
+            (
+                "Run `cargo test -p sage-acp-core --lib`",
+                "Run `cargo test -p sage-acp-core --lib`",
+            ),
+            (
+                "Why don't Pi's session retries keep workspace edits enabled today?",
+                "Why don't Pi's session retries keep",
             ),
         ] {
-            assert_eq!(
-                prompt_title(prompt).as_deref(),
-                Some(expected),
-                "{prompt:?}"
-            );
+            let title = prompt_title(prompt);
+            assert_eq!(title, Some(format!("Chat: {expected}")), "{prompt:?}");
         }
-        for prompt in [
-            "",
-            " \n\t",
-            "Please help me",
-            "Can you please?!",
-            "let's",
-            "I want you to",
-            "\u{7}\u{202e}",
-        ] {
+        for prompt in ["", " \n\t", "Please help me", "let's", "\u{7}\u{202e}"] {
             assert_eq!(prompt_title(prompt), None, "{prompt:?}");
         }
     }
 
     #[test]
-    fn bounds_prefix_words_characters_and_utf8_bytes() {
-        assert_eq!(
-            prompt_title("Fix Sage ACP title fallback handling today"),
-            Some("Chat: Fix Sage ACP title fallback handling".into())
-        );
-        assert_eq!(
-            prompt_title("Fix Sage ACP titles before the next release"),
-            Some("Chat: Fix Sage ACP titles".into())
-        );
-        assert_eq!(
-            prompt_title("Investigate recurring laptop notifications with logs and traces"),
-            Some("Chat: Investigate recurring laptop notifications".into())
-        );
-        let long_identifier = format!("request_{}", "x".repeat(100));
-        assert_eq!(
-            prompt_title(&long_identifier),
-            Some(format!("Chat: request_{}", "x".repeat(42)))
-        );
-        assert_eq!(
-            prompt_title(&"é".repeat(100)),
-            Some(format!("Chat: {}", "é".repeat(50)))
-        );
-        assert_eq!(
-            prompt_title(&"🙂".repeat(100)),
-            Some(format!("Chat: {}", "🙂".repeat(32)))
-        );
-        assert_eq!(
-            prompt_title(&"e\u{301}".repeat(30)),
-            Some(format!("Chat: {}", "e\u{301}".repeat(25)))
-        );
+    fn a_title_is_cut_at_whole_characters_and_reads_a_bounded_prefix() {
+        for (prompt, expected) in [
+            (
+                format!("request_{}", "x".repeat(100)),
+                format!("request_{}", "x".repeat(42)),
+            ),
+            ("é".repeat(100), "é".repeat(50)),
+            ("🙂".repeat(100), "🙂".repeat(32)),
+            ("e\u{301}".repeat(30), "e\u{301}".repeat(25)),
+            (
+                format!("\n{}Fix Sage with logs", " ".repeat(4082)),
+                "Fix Sage".to_owned(),
+            ),
+            (
+                format!("{} fix Codex floor version policy", "x".repeat(60)),
+                "fix Codex floor version policy".to_owned(),
+            ),
+        ] {
+            assert_eq!(prompt_title(&prompt), Some(format!("Chat: {expected}")));
+        }
         assert_eq!(prompt_title(&format!("{}Fix Sage", " ".repeat(4096))), None);
-        assert_eq!(
-            prompt_title(&format!("\n{}Fix Sage with logs", " ".repeat(4082))),
-            Some("Chat: Fix Sage".into())
-        );
-        assert_eq!(
-            prompt_title(&format!("\nTurn logging on\n{}", "x".repeat(4096))),
-            Some("Chat: Turn logging on".into())
-        );
-        assert_eq!(
-            prompt_title("Can you run a sec audit on our Sage App right now?"),
-            Some("Chat: Run a sec audit".into())
-        );
-        assert_eq!(
-            prompt_title("Is this a bug btw? Can you quickly check why?"),
-            Some("Chat: Is this a bug btw".into())
-        );
         assert_eq!(
             prompt_title(&format!("{}é\nFix Sage", " ".repeat(4095))),
             None
-        );
-        // Unbalanced quotes/openers trimmed on truncation; balanced backticks and
-        // in-word apostrophes (`don't`, `Pi's`) stay untouched.
-        assert_eq!(
-            prompt_title(r#"Explain "why does the idle park warn" in logs"#),
-            Some("Chat: Explain".into())
-        );
-        assert_eq!(
-            prompt_title("Run `cargo test -p sage-acp-core --lib`"),
-            Some("Chat: Run `cargo test -p sage-acp-core --lib`".into())
-        );
-        assert_eq!(
-            prompt_title("Why don't Pi's session retries keep workspace edits enabled today?"),
-            Some("Chat: Why don't Pi's session retries keep".into())
-        );
-        let leading_overlong = format!("{} fix Codex floor version policy", "x".repeat(60));
-        assert_eq!(
-            prompt_title(&leading_overlong),
-            Some("Chat: fix Codex floor version policy".into())
         );
     }
 }

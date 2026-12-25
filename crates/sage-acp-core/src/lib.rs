@@ -137,6 +137,8 @@ pub use goal::{
 pub use harness_discovery::claude::node_candidates;
 #[cfg(unix)]
 pub use harness_discovery::native_claude::target;
+#[cfg(any(test, feature = "test-support"))]
+pub use harness_discovery::sha256_file;
 pub use harness_discovery::shim_target;
 pub use harness_discovery::validation::authentic_descendant_file;
 pub use harness_discovery::version_probe::{
@@ -158,8 +160,6 @@ pub use harness_discovery::{
     search_path_with, unix_known_install_roots, unix_node_candidate_roots, unix_npm_global_roots,
     validate_override_file, write_json_atomic,
 };
-#[cfg(any(test, feature = "test-support"))]
-pub use harness_discovery::{discover_pi_launch, enrich_installed_harness_versions, sha256_file};
 pub use host::{ActivationMode, ActiveTurnIntent, ActivityRole, EgressTransport, PumpIntent};
 pub use host_browse::{
     CURATED_BROWSE_TOOL_NAME, MAX_HARNESS_BROWSE_URL_BYTES, admit_browse_url,
@@ -197,6 +197,8 @@ pub use process::ProcessIdentityReceipt;
 pub use process::graceful_exit::{
     EXIT_GRACE, close_all, close_budget, close_budget_ms, end_tree_before,
 };
+#[cfg(all(any(test, feature = "test-support"), windows))]
+pub use process::launch_script_for_test;
 #[cfg(all(any(test, feature = "test-support"), not(windows)))]
 pub use process::launch_shell_for_test;
 pub use process::output_settle::output_settle_deadline;
@@ -213,8 +215,6 @@ pub use process::{
 };
 #[cfg(any(test, feature = "test-support"))]
 pub use process::{launch_exiting_for_test, launch_fixture_for_test};
-#[cfg(all(any(test, feature = "test-support"), windows))]
-pub use process::{launch_script_for_test, retained_preview_recovery_with_retry_fault_for_test};
 pub use projection_events::{ChildProjectionChangedV1, ProjectionChangedV1};
 pub use prompt::{
     Mention, Mentions, Prompt, PromptBlocksError, PromptContext, Resource, Resources,
@@ -223,8 +223,6 @@ pub use prompt::{
 pub use prompt_images::{ImagePreview, ImageRefusal, PromptImage, PromptImages, admit_sizes};
 pub use prompt_secrets::{is_secret, path_is_secret};
 pub use prompt_send::{PromptDispatch, PromptSendError};
-#[cfg(any(test, feature = "test-support"))]
-pub use redaction::SensitiveBytes;
 pub use redaction::text::credentials::redact_token;
 pub use redaction::text::home::{HomePrefix, load_folders_beside_home};
 pub use redaction::text::paths::{PathKind, absolute_path};
@@ -274,5 +272,5 @@ pub use transport::{
     request_value_digest, scan_envelope,
 };
 #[cfg(any(test, feature = "test-support"))]
-pub use transport::{EgressQueue, FrameReader, validate_structure};
+pub use transport::{FrameReader, validate_structure};
 pub use wire::{WireError, decode_frame, decode_frame_with_catalog};

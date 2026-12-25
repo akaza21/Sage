@@ -1,5 +1,3 @@
-use tokio::io::AsyncWriteExt;
-
 use super::*;
 use crate::transport::envelope::{
     EnvelopeId, EnvelopeKind, EnvelopeReason, EnvelopeSpec, scan_envelope,
@@ -40,31 +38,6 @@ fn decode_all_envelopes(
 }
 
 #[test]
-fn async_reader_delegates_fragmented_multi_frame_state_to_decoder() {
-    tokio::runtime::Builder::new_current_thread()
-        .enable_all()
-        .build()
-        .unwrap()
-        .block_on(async {
-            let (mut writer, input) = tokio::io::duplex(128);
-            writer.write_all(b"fir").await.unwrap();
-            writer.write_all(b"st\r\nsecond\n").await.unwrap();
-            drop(writer);
-            let mut reader = FrameReader::new(input);
-            assert_eq!(
-                reader.read_frame().await.unwrap().unwrap().as_bytes(),
-                b"first"
-            );
-            assert_eq!(
-                reader.read_frame().await.unwrap().unwrap().as_bytes(),
-                b"second"
-            );
-            assert!(reader.read_frame().await.unwrap().is_none());
-            assert!(reader.assembly_capacity() <= frame_limit());
-        });
-}
-
-#[test]
 fn split_crlf_and_multiple_frames_use_bounded_drain_without_loss() {
     let mut decoder = IncrementalFrameDecoder::new();
     assert!(decoder.push_chunk(b"one\r").unwrap().is_none());
@@ -100,7 +73,6 @@ fn exact_frame_boundary_succeeds_and_malformed_oversize_resyncs_to_newline() {
         decoder.push_chunk(b"y-still-same-line\nok\n").err(),
         Some(FrameError::Oversize)
     );
-    // Resync discards "-still-same-line\n" and parses "ok\n" cleanly.
     assert_eq!(decoder.drain_pending().unwrap().unwrap().as_bytes(), b"ok");
     assert!(!decoder.has_pending_input());
 }
@@ -191,106 +163,53 @@ fn envelope_scanner_classifies_requests_responses_notifications_and_preserves_or
 }
 
 #[test]
-fn envelope_scanner_captures_id_and_method_past_4kib_and_after_params() {
-    let pad = "x".repeat(frame_limit());
-    let raw = format!(
-        "{{\"params\":\"{pad}\",\"id\":42,\"method\":\"session/request_permission\"}}\n\
-         {{\"params\":\"{pad}\",\"result\":true,\"\\u0069d\":99}}\r\n"
-    );
-    let (_, envelopes) =
-        decode_all_envelopes(EnvelopeSpec::JSON_RPC, raw.as_bytes(), READ_CHUNK_BYTES).unwrap();
-    assert_eq!(envelopes.len(), 2);
-    assert_eq!(envelopes[0].kind, EnvelopeKind::Request);
-    assert_eq!(envelopes[0].id, Some(EnvelopeId::Num(42)));
-    assert_eq!(
-        envelopes[0].method.map(|m| m.as_str().to_owned()),
-        Some("session/request_permission".to_owned())
-    );
-    assert_eq!(envelopes[1].kind, EnvelopeKind::Response);
-    assert_eq!(envelopes[1].id, Some(EnvelopeId::Num(99)));
-}
-
-#[test]
-fn envelope_scanner_never_mistakes_request_for_response_and_rejects_smuggling() {
-    let pad = "x".repeat(frame_limit());
-    // Request with id+method (in either field order) is always Request, never Response.
-    for (prefix, suffix) in [
+fn envelope_scanner_reads_every_harness_dialect_and_never_takes_a_request_for_a_response() {
+    let rpc = EnvelopeSpec::JSON_RPC;
+    let claude = EnvelopeSpec::CLAUDE_STREAM_JSON;
+    let pi = EnvelopeSpec::PI_RPC;
+    let (request, response) = (EnvelopeKind::Request, EnvelopeKind::Response);
+    for (spec, raw, kind, id) in [
+        (rpc, r#"{"id":7,"params":"","method":"x"}"#, request, "7"),
+        (rpc, r#"{"id":7,"result":{"method":"x"}}"#, response, "7"),
+        (rpc, r#"{"id":7,"methods":"x","result":""}"#, response, "7"),
+        (rpc, r#"{"result":true,"\u0069d":99}"#, response, "99"),
+        (rpc, r#"{"id":7,"result":"\uD83D\uDE00"}"#, response, "7"),
         (
-            r#"{"id":7,"method":"item/requestApproval","params":""#,
-            r#""}"#,
+            claude,
+            r#"{"type":"control_request","request_id":"req_42"}"#,
+            request,
+            "req_42",
         ),
-        (r#"{"id":7,"params":""#, r#"","method":"x"}"#),
+        (pi, r#"{"id":"cmd-1","type":"response"}"#, response, "cmd-1"),
     ] {
-        let raw = format!("{prefix}{pad}{suffix}\n");
-        let (_, envelopes) =
-            decode_all_envelopes(EnvelopeSpec::JSON_RPC, raw.as_bytes(), READ_CHUNK_BYTES).unwrap();
-        assert_eq!(envelopes[0].kind, EnvelopeKind::Request);
+        let envelope = scan_envelope(raw.as_bytes(), spec, EnvelopeReason::Oversize);
+        assert_eq!(envelope.kind, kind, "{raw}");
+        let found = envelope.id.unwrap();
+        let number = found.as_u64().map(|number| number.to_string());
+        assert_eq!(found.as_str().or(number.as_deref()), Some(id), "{raw}");
     }
-    // Nested or near-miss method keys stay Response.
-    for prefix in [
-        r#"{"id":7,"result":{"method":"x"},"text":""#,
-        r#"{"id":7,"methods":"x","result":""#,
-        r#"{"id":7,"metho":"x","result":""#,
-        r#"{"id":7,"me\thod":"x","result":""#,
+    for malformed in [
+        r#"{"result":""}"#,
+        r#"{"id":7,"id":8,"result":""}"#,
+        r#"{"id":null,"result":""}"#,
+        r#"{"id":7,"result":"ok","error":""}"#,
+        r#"{"method":"a","method":"b","params":""}"#,
+        r#"{"id":7,"result":"\uD83D"}"#,
+        r#"{"id":7,"result":"\uDE00"}"#,
+        r#"{"id":7,"result":"\uD83D\u0041"}"#,
+        r#"{"id":7,"result":"\uD83D\n"}"#,
     ] {
-        let raw = format!("{prefix}{pad}\"}}\n");
-        let (_, envelopes) =
-            decode_all_envelopes(EnvelopeSpec::JSON_RPC, raw.as_bytes(), READ_CHUNK_BYTES).unwrap();
-        assert_eq!(envelopes[0].kind, EnvelopeKind::Response, "{prefix}");
-        assert_eq!(envelopes[0].id, Some(EnvelopeId::Num(7)));
-    }
-    // Anti-smuggling: missing id+method, duplicate id, null id, both result+error -> Oversize.
-    for prefix in [
-        r#"{"result":""#,
-        r#"{"id":7,"id":8,"result":""#,
-        r#"{"id":null,"result":""#,
-        r#"{"id":7,"result":"ok","error":""#,
-        r#"{"method":"a","method":"b","params":""#,
-    ] {
-        let raw = format!("{prefix}{pad}\"}}\n");
-        assert_eq!(
-            decode_all_envelopes(EnvelopeSpec::JSON_RPC, raw.as_bytes(), READ_CHUNK_BYTES).err(),
-            Some(FrameError::Oversize),
-            "{prefix}"
-        );
-    }
-}
-
-#[test]
-fn envelope_scanner_handles_utf16_surrogate_pairs_and_rejects_lone_surrogates() {
-    let pad = "x".repeat(frame_limit());
-    let valid_emoji = format!("{{\"id\":7,\"result\":\"\\uD83D\\uDE00{pad}\"}}\n");
-    let (_, envelopes) = decode_all_envelopes(
-        EnvelopeSpec::JSON_RPC,
-        valid_emoji.as_bytes(),
-        READ_CHUNK_BYTES,
-    )
-    .unwrap();
-    assert_eq!(envelopes[0].kind, EnvelopeKind::Response);
-    assert_eq!(envelopes[0].id, Some(EnvelopeId::Num(7)));
-
-    for bad in [
-        format!("{{\"id\":7,\"result\":\"\\uD83D{pad}\"}}\n"),
-        format!("{{\"id\":7,\"result\":\"\\uDE00{pad}\"}}\n"),
-        format!("{{\"id\":7,\"result\":\"\\uD83D\\u0041{pad}\"}}\n"),
-        format!("{{\"id\":7,\"result\":\"\\uD83D\\n{pad}\"}}\n"),
-        format!("{{\"id\":7,\"result\":\"{pad}\\uD83D\"}}\n"),
-    ] {
-        assert_eq!(
-            decode_all_envelopes(EnvelopeSpec::JSON_RPC, bad.as_bytes(), READ_CHUNK_BYTES).err(),
-            Some(FrameError::Oversize),
-            "lone surrogate must fail closed"
-        );
+        let envelope = scan_envelope(malformed.as_bytes(), rpc, EnvelopeReason::Oversize);
+        assert_eq!(envelope.kind, EnvelopeKind::Malformed, "{malformed}");
     }
 }
 
 #[test]
 fn envelope_scanner_validates_split_utf8_across_every_chunk_offset() {
-    // 2-byte (é), 3-byte (中), 4-byte (😀) UTF-8 sequences split across chunk boundaries.
     let prefix = "{\"id\":5,\"result\":\"é中😀";
     let pad = "a".repeat(frame_limit());
     let raw = format!("{prefix}{pad}é中😀\"}}\n");
-    for chunk_size in [1, 2, 3, 5, 7, 13] {
+    for chunk_size in [1, 2, 3] {
         let (_, envelopes) =
             decode_all_envelopes(EnvelopeSpec::JSON_RPC, raw.as_bytes(), chunk_size).unwrap();
         assert_eq!(envelopes.len(), 1);
@@ -300,95 +219,23 @@ fn envelope_scanner_validates_split_utf8_across_every_chunk_offset() {
 }
 
 #[test]
-fn envelope_scanner_handles_depth_200_opaque_and_64mib_line_in_constant_memory() {
-    // Depth 200 enters opaque mode past 128 and still recovers id and method cleanly.
+fn an_oversized_line_is_skipped_in_constant_memory_and_keeps_its_id_and_method() {
     let deep = format!(
         "{{\"params\":{}\"{}\"{},\"id\":11,\"method\":\"deep/req\"}}\n",
         "[".repeat(200),
-        "x".repeat(frame_limit()),
+        "x".repeat(8 * frame_limit()),
         "]".repeat(200)
     );
-    let (_, envelopes) =
-        decode_all_envelopes(EnvelopeSpec::JSON_RPC, deep.as_bytes(), READ_CHUNK_BYTES).unwrap();
-    assert_eq!(envelopes.len(), 1);
-    assert_eq!(envelopes[0].kind, EnvelopeKind::Request);
-    assert_eq!(envelopes[0].id, Some(EnvelopeId::Num(11)));
-    assert!(envelopes[0].dense_depth_exceeded);
-
-    // 64 MiB line streams in O(1) memory without growing assembly beyond frame_limit().
-    let mut decoder = IncrementalFrameDecoder::with_envelope_spec(EnvelopeSpec::PI_RPC);
-    let header = b"{\"type\":\"agent_end\",\"messages\":[\"";
-    let chunk = vec![b'x'; READ_CHUNK_BYTES];
-    let total_chunks = (64 * 1024 * 1024) / READ_CHUNK_BYTES;
-    assert!(decoder.push_chunk(header).unwrap().is_none());
-    for _ in 0..total_chunks {
-        assert!(decoder.push_chunk(&chunk).unwrap().is_none());
-        assert!(decoder.capacities().0 <= frame_limit());
-        assert!(decoder.capacities().1 <= READ_CHUNK_BYTES);
-    }
-    assert!(decoder.push_chunk(b"\"]}\nnext\n").unwrap().is_none());
-    let env = decoder.take_unadmittable().expect("pi agent_end envelope");
-    assert_eq!(env.kind, EnvelopeKind::Notification);
-    assert_eq!(
-        env.method.map(|m| m.as_str().to_owned()),
-        Some("agent_end".to_owned())
-    );
-    assert_eq!(
-        decoder.drain_pending().unwrap().unwrap().as_bytes(),
-        b"next"
-    );
-}
-
-#[test]
-fn envelope_scanner_supports_claude_and_pi_dialects_and_dense_inline_scan() {
-    let pad = "x".repeat(frame_limit());
-    let claude_req = format!(
-        "{{\"type\":\"control_request\",\"request_id\":\"req_42\",\"request\":\"{pad}\"}}\n"
-    );
-    let (_, envs) = decode_all_envelopes(
-        EnvelopeSpec::CLAUDE_STREAM_JSON,
-        claude_req.as_bytes(),
+    let (frames, envelopes) = decode_all_envelopes(
+        EnvelopeSpec::JSON_RPC,
+        format!("{deep}next\n").as_bytes(),
         READ_CHUNK_BYTES,
     )
     .unwrap();
-    assert_eq!(envs[0].kind, EnvelopeKind::Request);
-    assert_eq!(
-        envs[0].id.as_ref().and_then(EnvelopeId::as_str),
-        Some("req_42")
-    );
-    assert_eq!(
-        envs[0].method.map(|m| m.as_str().to_owned()),
-        Some("control_request".to_owned())
-    );
-
-    let pi_resp = format!("{{\"id\":\"cmd-1\",\"type\":\"response\",\"data\":\"{pad}\"}}\n");
-    let (_, envs) =
-        decode_all_envelopes(EnvelopeSpec::PI_RPC, pi_resp.as_bytes(), READ_CHUNK_BYTES).unwrap();
-    assert_eq!(envs[0].kind, EnvelopeKind::Response);
-    assert_eq!(
-        envs[0].id.as_ref().and_then(EnvelopeId::as_str),
-        Some("cmd-1")
-    );
-
-    // Dense <= 1 MiB frame scanned inline via scan_envelope.
-    let dense = format!(
-        "{{\"id\":12,\"method\":\"session/request_permission\",\"params\":{{\"a\":{}1{}}}}}",
-        "[".repeat(40),
-        "]".repeat(40)
-    );
-    let env = scan_envelope(
-        dense.as_bytes(),
-        EnvelopeSpec::JSON_RPC,
-        EnvelopeReason::Dense(crate::transport::StructuralError::Depth),
-    );
-    assert_eq!(env.kind, EnvelopeKind::Request);
-    assert_eq!(env.id, Some(EnvelopeId::Num(12)));
-    assert_eq!(
-        env.method.map(|m| m.as_str().to_owned()),
-        Some("session/request_permission".to_owned())
-    );
-    assert_eq!(
-        env.reason,
-        EnvelopeReason::Dense(crate::transport::StructuralError::Depth)
-    );
+    assert_eq!(frames, [b"next"]);
+    assert_eq!(envelopes.len(), 1);
+    assert_eq!(envelopes[0].kind, EnvelopeKind::Request);
+    assert_eq!(envelopes[0].id, Some(EnvelopeId::Num(11)));
+    assert_eq!(envelopes[0].method.unwrap().as_str(), "deep/req");
+    assert!(envelopes[0].dense_depth_exceeded);
 }

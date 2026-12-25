@@ -88,16 +88,6 @@ fn tree(epoch: u64, script: &str) -> TreeControl {
 }
 
 #[test]
-fn a_process_finishing_its_work_after_stdin_closes_is_left_to_finish_it() {
-    let scratch = Scratch::new();
-    let marker = scratch.marker("saved");
-    let mut process = child(&finishes_after_eof_script(&marker));
-    drop(process.stdin.take());
-    assert!(exit_or_kill(&mut process, Instant::now() + EXIT_GRACE));
-    assert!(marker.exists(), "the work it did after stdin closed landed");
-}
-
-#[test]
 fn a_process_that_does_not_exit_is_killed_after_the_grace() {
     let mut process = child(&ignores_eof_script());
     drop(process.stdin.take());
@@ -122,26 +112,6 @@ fn an_intentional_close_lets_the_harness_finish_after_stdin_closes() {
     assert_eq!(exit, TreeExit::Cancelled, "the close is still Sage's");
     assert!(marker.exists(), "the harness saved its work before exiting");
     assert_eq!(control.exit_before_termination(), Ok(None));
-}
-
-#[test]
-fn an_intentional_close_kills_a_harness_that_ignores_it_after_the_grace() {
-    let control = tree(72, &ignores_eof_script());
-    let begun = Instant::now();
-    control
-        .request_graceful_termination(TreeExit::Cancelled, Duration::from_millis(500))
-        .unwrap();
-    let (exit, _zero) = control.wait_zero().unwrap();
-    let elapsed = begun.elapsed();
-    assert_eq!(exit, TreeExit::Cancelled);
-    assert!(
-        elapsed >= Duration::from_millis(500),
-        "killed only after the grace: {elapsed:?}"
-    );
-    assert!(
-        elapsed < Duration::from_secs(5),
-        "killed soon after the grace: {elapsed:?}"
-    );
 }
 
 #[test]

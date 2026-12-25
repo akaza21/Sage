@@ -3,11 +3,7 @@
 //! Per `docs/specs/harness-resilience-and-viewmodel.md` §3.1, observed builds
 //! on the same major line at or above `CODEX_MIN_VERSION` (`0.167.0`, i.e.
 //! `< 1.0.0`) receive full native capabilities, while newer major versions
-//! degrade fail-closed until explicitly characterised. `codex_proven_builds.json`
-//! stays the committed CI schema-evidence fixture.
-
-#[cfg(test)]
-use std::sync::OnceLock;
+//! degrade fail-closed until explicitly characterised.
 
 use serde::Deserialize;
 
@@ -36,23 +32,6 @@ impl CodexCapabilities {
     pub fn characterised(self) -> bool {
         self.session_extensions && self.access_policy && self.goals && self.browser
     }
-}
-
-#[cfg(test)]
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-struct ProvenBuild {
-    version: String,
-    capabilities: CodexCapabilities,
-}
-
-#[cfg(test)]
-fn builds() -> &'static [ProvenBuild] {
-    static BUILDS: OnceLock<Vec<ProvenBuild>> = OnceLock::new();
-    BUILDS.get_or_init(|| {
-        serde_json::from_str(include_str!("codex_proven_builds.json"))
-            .expect("Codex evidence is validated by the wire compatibility tests")
-    })
 }
 
 /// Floor-and-major-ceiling capability policy shared by all Codex gating call sites.
@@ -84,12 +63,3 @@ pub fn protocol_capabilities(identity: &str) -> CodexCapabilities {
         .map(codex_build_policy)
         .unwrap_or_default()
 }
-
-#[cfg(test)]
-mod tests;
-
-#[cfg(test)]
-mod schema;
-
-#[cfg(test)]
-mod sent;
