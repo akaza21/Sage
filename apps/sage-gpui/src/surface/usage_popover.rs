@@ -15,6 +15,7 @@ use sage_domain::harness::{HarnessBrand, HarnessDefinition};
 
 pub(super) use super::usage_bars::UsageRowView as QuotaRowView;
 use crate::agent::brand_color;
+use crate::settings::{HarnessCardState, classify_harness_readiness};
 use crate::state::{SettingsSection, WorkbenchState};
 use crate::theme::{SagePalette, harness_mark_tinted};
 use crate::ui::KeyboardStop as _;
@@ -76,6 +77,12 @@ pub(super) fn build_provider_quota_view(
         .and_then(|h| h.sign_in.as_ref())
         .map(|s| format!("Sign in via `{}`", s.command))
         .unwrap_or_else(|| fallback_hint.to_owned());
+    let is_signed_out = def.map(classify_harness_readiness) == Some(HarnessCardState::NeedsSignIn);
+    let sign_in_hint = if is_signed_out {
+        sign_in_hint
+    } else {
+        format!("No usage reported yet. If you are signed out: {sign_in_hint}")
+    };
 
     let quota: Option<&HarnessQuotaDto> = usage.and_then(|u| {
         u.quotas.iter().find(|q| {
