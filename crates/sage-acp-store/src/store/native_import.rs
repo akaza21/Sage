@@ -15,7 +15,7 @@ use sage_acp_protocol::{
 use super::{
     StoreError,
     chat_change::ChatChange,
-    session_head::{HeadSession, NativeThread},
+    session_head::{HeadSession, NativeThread, install_head},
 };
 
 const ADMITS_IMPORT: &str = "json_extract(s.capabilities_json,'$.nativeSessionImport')=1";
@@ -101,18 +101,21 @@ pub fn install_import(
             resource: "importLister",
         })?;
     let change = ChatChange::begin(transaction, &lister.project_id, chat, now_millis)?;
-    let session_id = change.install_head(HeadSession {
-        binding_id: &binding_id,
-        binding_digest: &binding_digest,
-        harness_version: harness_version.as_deref(),
-        // The resumed thread keeps the model it was last run with.
-        model_id: None,
-        native: Some(NativeThread {
-            external_session_id: thread.as_str(),
-            capabilities_json: &capabilities,
-        }),
-        resumes_session_id: None,
-    })?;
+    let session_id = install_head(
+        &change,
+        HeadSession {
+            binding_id: &binding_id,
+            binding_digest: &binding_digest,
+            harness_version: harness_version.as_deref(),
+            // The resumed thread keeps the model it was last run with.
+            model_id: None,
+            native: Some(NativeThread {
+                external_session_id: thread.as_str(),
+                capabilities_json: &capabilities,
+            }),
+            resumes_session_id: None,
+        },
+    )?;
     transaction.execute(
         "INSERT INTO acp_imported_histories(session_id,history_json,created_at) VALUES(?1,?2,?3)",
         params![session_id.as_str(), history_json, now_millis],

@@ -16,10 +16,10 @@ use sage_acp_protocol::{
 
 use super::{
     StoreError,
-    chat_change::ChatChange,
+    chat_change::{ChatChange, SessionMutation},
     facts::commit,
-    session_head::HeadSession,
-    sessions::{SessionMutation, valid_digest},
+    session_head::{HeadSession, install_head},
+    sessions::valid_digest,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -70,14 +70,17 @@ pub fn link_resumed_session(
         .filter(|parked| parked.has_native_thread)
         .ok_or(conflict)?;
     change.close_idle(&command.earlier_session_id, parked.revision)?;
-    let session_id = change.install_head(HeadSession {
-        binding_id: &parked.binding_id,
-        binding_digest: &command.binding_digest,
-        harness_version: Some(command.harness_version.as_str()),
-        model_id: parked.model_id.as_deref(),
-        native: None,
-        resumes_session_id: Some(earlier),
-    })?;
+    let session_id = install_head(
+        &change,
+        HeadSession {
+            binding_id: &parked.binding_id,
+            binding_digest: &command.binding_digest,
+            harness_version: Some(command.harness_version.as_str()),
+            model_id: parked.model_id.as_deref(),
+            native: None,
+            resumes_session_id: Some(earlier),
+        },
+    )?;
     // The new session resumes the earlier one's thread, so it keeps that
     // session's confirmed config choices.
     crate::session_config::choices::copy(&transaction, &command.earlier_session_id, &session_id)?;

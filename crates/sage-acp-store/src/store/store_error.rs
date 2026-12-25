@@ -42,3 +42,29 @@ impl StoreError {
         }
     }
 }
+
+pub(crate) fn check_add(
+    current: i64,
+    added: i64,
+    limit: u64,
+    resource: &'static str,
+) -> Result<(), StoreError> {
+    if current < 0
+        || added < 0
+        || current
+            .checked_add(added)
+            .is_none_or(|next| next > limit as i64)
+    {
+        Err(StoreError::Capacity { resource, limit })
+    } else {
+        Ok(())
+    }
+}
+
+pub(crate) fn ensure_one(changed: usize, resource: &'static str) -> Result<(), StoreError> {
+    if changed == 1 {
+        Ok(())
+    } else {
+        Err(StoreError::Corrupt(resource))
+    }
+}

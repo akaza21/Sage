@@ -9,10 +9,12 @@ use sage_core::limits::LIMITS;
 
 use super::{
     StoreError,
-    chat_change::ChatChange,
-    facts::{commit, ensure_one, entity_revision_from_i64},
-    sessions::{PENDING_CAPABILITIES_JSON, SessionMutation, valid_digest},
+    chat_change::{ChatChange, SessionMutation},
+    facts::{commit, entity_revision_from_i64},
+    session_head::PENDING_CAPABILITIES_JSON,
+    sessions::valid_digest,
     state::{parse_session_state, session_state_text},
+    store_error::ensure_one,
 };
 
 pub(crate) mod abort;

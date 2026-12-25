@@ -4,7 +4,8 @@ use sage_acp_protocol::contract::SageAgentSessionId;
 
 use super::{
     StoreError,
-    sessions::{ActivateSessionCommand, SessionMutation, StartSessionCommand},
+    chat_change::SessionMutation,
+    sessions::{ActivateSessionCommand, StartSessionCommand},
     state::parse_session_state,
 };
 
