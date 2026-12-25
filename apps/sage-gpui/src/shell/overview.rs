@@ -134,10 +134,13 @@ impl OverviewPanel {
         let state = self.state.read(cx);
         let chat = (state.active_chat_id.as_ref())
             .filter(|chat| state.overview_visible() && state.chat_pages.contains_key(*chat));
-        if chat.is_some() && chat != self.artifacts_of.as_ref() {
+        if chat != self.artifacts_of.as_ref() {
+            let is_loaded = chat.is_some();
             self.artifacts_of = chat.cloned();
-            self.state
-                .update(cx, WorkbenchState::sync_overview_db_artifacts_async);
+            if is_loaded {
+                self.state
+                    .update(cx, WorkbenchState::sync_overview_db_artifacts_async);
+            }
         }
     }
 
