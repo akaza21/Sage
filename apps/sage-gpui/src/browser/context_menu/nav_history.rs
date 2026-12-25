@@ -6,7 +6,7 @@ use gpui::{
 };
 use gpui_component::Icon;
 
-use crate::popover::{popover_menu_row_shell, popover_surface, render_anchored_popover};
+use crate::popover::{closing, popover_menu_row_shell, popover_surface, render_anchored_popover};
 use crate::theme::SagePalette;
 
 use super::super::BrowserPane;
@@ -38,20 +38,7 @@ pub(in crate::browser) fn dismiss_menu_popover(
     clear: fn(&mut BrowserPane) -> bool,
     cx: &mut Context<BrowserPane>,
 ) -> AnyElement {
-    let ent = cx.entity();
-    render_anchored_popover(
-        key,
-        anchor,
-        body,
-        move |cx| {
-            ent.update(cx, |this, cx| {
-                let was = clear(this);
-                was.then(|| cx.notify());
-                was
-            })
-        },
-        cx,
-    )
+    render_anchored_popover(key, anchor, body, closing(&cx.entity(), clear), cx)
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

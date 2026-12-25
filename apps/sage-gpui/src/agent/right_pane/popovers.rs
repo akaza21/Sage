@@ -6,7 +6,7 @@ use gpui::{
 };
 use gpui_component::{Icon, IconName, h_flex, v_flex};
 
-use crate::popover::{popover_menu_row_shell, popover_surface, render_anchored_popover};
+use crate::popover::{closing, popover_menu_row_shell, popover_surface, render_anchored_popover};
 use crate::runtime::MAX_GIT_CHANGES;
 use crate::state::{WorkbenchState, git_status_is_staged, git_status_is_unstaged};
 use crate::theme::SagePalette;
@@ -52,21 +52,11 @@ pub(super) fn render_popover(
             div().absolute().top(px(82.0)).right(px(8.0)),
         ),
     };
-    let dismiss_ent = cx.entity();
     render_anchored_popover(
         right_popover_id(kind),
         anchor,
         card,
-        move |cx| {
-            dismiss_ent.update(cx, |t, cx| {
-                if t.open_popover.take().is_some() {
-                    cx.notify();
-                    true
-                } else {
-                    false
-                }
-            })
-        },
+        closing(&cx.entity(), |pane| pane.open_popover.take().is_some()),
         cx,
     )
 }
@@ -136,50 +126,30 @@ fn render_view_opts_popover(
     cx: &Context<AgentRightPane>,
 ) -> AnyElement {
     let split = pane.effective_split(expanded);
-    let e_uni = cx.entity();
-    let e_spl = cx.entity();
-    let e_lst = cx.entity();
-    let e_ref = cx.entity();
+    let view = cx.entity();
+    let style = |id, label, is_split: bool| {
+        MenuRow::new(id, label)
+            .checked(split == is_split)
+            .on_pick(p, &view, move |t, _, cx| {
+                t.split_diff_override = Some(is_split);
+                t.diff_surface.reset_interaction();
+                t.open_popover = None;
+                cx.notify();
+            })
+    };
     popover_surface(p)
         .w(px(210.0))
         .p(px(4.0))
         .child(menu_caption("Diff style", p))
-        .child(
-            MenuRow::new("rp-vo-unified", "Unified")
-                .checked(!split)
-                .build(p)
-                .on_click(move |_, _, cx| {
-                    e_uni.update(cx, |t, cx| {
-                        t.split_diff_override = Some(false);
-                        t.diff_surface.reset_interaction();
-                        t.open_popover = None;
-                        cx.notify();
-                    });
-                }),
-        )
-        .child(
-            MenuRow::new("rp-vo-split", "Split")
-                .checked(split)
-                .build(p)
-                .on_click(move |_, _, cx| {
-                    e_spl.update(cx, |t, cx| {
-                        t.split_diff_override = Some(true);
-                        t.diff_surface.reset_interaction();
-                        t.open_popover = None;
-                        cx.notify();
-                    });
-                }),
-        )
+        .child(style("rp-vo-unified", "Unified", false))
+        .child(style("rp-vo-split", "Split", true))
         .child(menu_separator(p))
         .child(
             MenuRow::new("rp-vo-file-list", "Show file list")
-                .build(p)
-                .on_click(move |_, _, cx| {
-                    e_lst.update(cx, |t, cx| {
-                        t.show_file_list = !t.show_file_list;
-                        t.reveal_change(None);
-                        cx.notify();
-                    });
+                .on_pick(p, &view, |t, _, cx| {
+                    t.show_file_list = !t.show_file_list;
+                    t.reveal_change(None);
+                    cx.notify();
                 })
                 .child(switch_track(
                     "rp-vo-file-list-switch",
@@ -190,8 +160,7 @@ fn render_view_opts_popover(
         .child(
             MenuRow::new("rp-vo-refresh", "Refresh changes")
                 .icon(IconName::RefreshCw)
-                .build(p)
-                .on_click(move |_, _, cx| e_ref.update(cx, |t, cx| t.refresh_changes(cx))),
+                .on_pick(p, &view, |t, _, cx| t.refresh_changes(cx)),
         )
         .into_any_element()
 }

@@ -16,7 +16,7 @@ use super::quota_ring::{
     QUOTA_RING_BRANDS, probe_quota, quota_card_bottom, render_quota_card, render_quota_ring,
 };
 use super::{FRAME_PAD_PX, MAX_RAIL_PINS, SurfaceView, rail_width};
-use crate::popover::{PopoverDismissRegistry, render_anchored_popover};
+use crate::popover::{PopoverDismissRegistry, closing, render_anchored_popover};
 use crate::shell::{OpenSettings, with_keys};
 use crate::state::{SettingsSection, SurfacePage};
 use crate::theme::SagePalette;
@@ -332,17 +332,7 @@ impl SurfaceView {
             .absolute()
             .bottom(quota_card_bottom(brand, viewport_h) + px(FRAME_PAD_PX))
             .left(px(rail_px + 4.0));
-        let view = cx.weak_entity();
-        let close = move |cx: &mut App| {
-            view.update(cx, |this, cx| {
-                let was_open = this.open_usage.take().is_some();
-                if was_open {
-                    cx.notify();
-                }
-                was_open
-            })
-            .unwrap_or(false)
-        };
+        let close = closing(&cx.entity(), |rail| rail.open_usage.take().is_some());
         let close_card = close.clone();
         let on_close = Rc::new(move |cx: &mut App| {
             close_card(cx);

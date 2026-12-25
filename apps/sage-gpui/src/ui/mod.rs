@@ -28,7 +28,7 @@ pub use icon_button::{Labeled, ghost_icon_button, icon_button, panel_icon_button
 pub use key_caps::key_caps;
 pub(crate) use menu::step_menu_focus;
 pub use menu::{
-    MenuRow, context_menu_separator, context_menu_surface, menu_caption, menu_separator,
+    MenuRow, context_menu_separator, context_menu_surface, menu_caption, menu_separator, picks,
 };
 pub use motion::{GROW_HEIGHT, GROW_WIDTH, SETTLE, SHRINK_WIDTH, apply_reduced_motion};
 pub use project_mark::{project_letter_and_color, project_mark};

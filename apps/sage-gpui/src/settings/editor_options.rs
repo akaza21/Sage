@@ -11,7 +11,7 @@ use sage_domain::chat::WorkbenchWindowMode;
 use sage_workbench_store::{EditorSettings, EditorValue, default_editor_settings};
 
 use super::editor_choices::{EditorOption, GROUPS, OPTIONS};
-use crate::popover::{BoundsCell, PopoverAnchor, bounds_tracker};
+use crate::popover::{BoundsCell, PopoverAnchor, bounds_tracker, closing};
 use crate::state::WorkbenchState;
 use crate::theme::SagePalette;
 use crate::ui::{ContextMenu, ContextMenuItem};
@@ -316,19 +316,9 @@ impl EditorOptions {
                 )
             }
         };
-        let closes = cx.weak_entity();
         let menu = ContextMenu::new(id, at, groups).width(200.0);
-        Some(menu.render(
-            palette,
-            window,
-            move |cx| {
-                let _ = closes.update(cx, |options, cx| {
-                    options.menu = None;
-                    cx.notify();
-                });
-            },
-            cx,
-        ))
+        let close = closing(&cx.entity(), |options| options.menu.take().is_some());
+        Some(menu.render(palette, window, close, cx))
     }
 }
 

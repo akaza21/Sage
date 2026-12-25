@@ -1,6 +1,7 @@
 use gpui::{
-    App, Div, FocusHandle, Hsla, InteractiveElement as _, KeyDownEvent, ParentElement as _, Role,
-    SharedString, Stateful, StatefulInteractiveElement as _, Styled as _, Toggled, Window, div,
+    App, ClickEvent, Context, Div, Entity, FocusHandle, Hsla, InteractiveElement as _,
+    KeyDownEvent, ParentElement as _, Role, SharedString, Stateful,
+    StatefulInteractiveElement as _, Styled as _, Toggled, Window, div,
     prelude::FluentBuilder as _, px, transparent_black,
 };
 use gpui_component::{Icon, IconName, h_flex};
@@ -126,6 +127,15 @@ impl MenuRow {
             })
     }
 
+    pub fn on_pick<V: 'static>(
+        self,
+        palette: &SagePalette,
+        view: &Entity<V>,
+        run: impl Fn(&mut V, &mut Window, &mut Context<V>) + 'static,
+    ) -> Stateful<Div> {
+        self.build(palette).on_click(picks(view, run))
+    }
+
     pub fn build_focusable(self, order: usize, palette: &SagePalette) -> Stateful<Div> {
         let accent = palette.accent;
         self.build(palette)
@@ -223,6 +233,14 @@ impl MenuRow {
             })
             .when_some(self.checked, |row, on| row.aria_toggled(Toggled::from(on)))
     }
+}
+
+pub fn picks<V: 'static>(
+    view: &Entity<V>,
+    run: impl Fn(&mut V, &mut Window, &mut Context<V>) + 'static,
+) -> impl Fn(&ClickEvent, &mut Window, &mut App) + 'static {
+    let view = view.clone();
+    move |_, window, cx| view.update(cx, |view, cx| run(view, window, cx))
 }
 
 pub fn context_menu_surface(palette: &SagePalette) -> Div {

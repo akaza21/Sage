@@ -1,14 +1,14 @@
 //! Right-click terminal context menu and multi-line paste guard bar (`T4`, `T5`).
 
 use gpui::{
-    AnyElement, App, Context, InteractiveElement as _, IntoElement as _, MouseButton,
+    AnyElement, Context, InteractiveElement as _, IntoElement as _, MouseButton,
     ParentElement as _, Pixels, Point, StatefulInteractiveElement as _, Styled as _, Window, div,
     px,
 };
 use gpui_component::button::{Button, ButtonVariants as _};
 use gpui_component::{Icon, IconName, Sizable as _, h_flex, v_flex};
 
-use crate::popover::{popover_surface, render_anchored_popover};
+use crate::popover::{closing, popover_surface, render_anchored_popover};
 use crate::theme::SagePalette;
 
 use super::TerminalDock;
@@ -122,16 +122,12 @@ pub(super) fn render_other_projects_popover(
                 ),
         )
         .child(list);
-    let this = cx.weak_entity();
     let anchor = div().absolute().top(px(HEADER_HEIGHT + 2.0)).right(px(8.0));
     Some(render_anchored_popover(
         HeaderMenu::OtherProjects.id(),
         anchor,
         dock.with_menu_keys(card),
-        move |cx| {
-            this.update(cx, TerminalDock::close_header_menu)
-                .unwrap_or(false)
-        },
+        closing(&cx.entity(), |dock| dock.header_menu.take().is_some()),
         cx,
     ))
 }
@@ -177,13 +173,7 @@ pub(super) fn render_context_menu(
             .icon(IconName::Delete),
         ],
     ];
-    let this = cx.weak_entity();
-    let close = move |cx: &mut App| {
-        let _ = this.update(cx, |dock, cx| {
-            dock.context_menu_pos = None;
-            cx.notify();
-        });
-    };
+    let close = closing(&cx.entity(), |dock| dock.context_menu_pos.take().is_some());
     ContextMenu::new("term-context-menu", pos.into(), groups)
         .width(204.0)
         .render(palette, window, close, cx)

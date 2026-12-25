@@ -11,9 +11,9 @@ use std::time::{Duration, Instant};
 
 use gpui::{
     Anchor, AnyElement, AnyTooltip, App, AppContext as _, Bounds, Div, ElementId, EmptyView,
-    Global, InteractiveElement as _, IntoElement as _, KeyDownEvent, MouseButton, MouseDownEvent,
-    ParentElement as _, Pixels, Point, SharedString, Stateful, Styled as _, Window, anchored,
-    deferred, div, point, px,
+    Entity, Global, InteractiveElement as _, IntoElement as _, KeyDownEvent, MouseButton,
+    MouseDownEvent, ParentElement as _, Pixels, Point, SharedString, Stateful, Styled as _, Window,
+    anchored, deferred, div, point, px,
 };
 use gpui_component::{h_flex, v_flex};
 use sage_domain::chat::WorkbenchWindowMode;
@@ -436,6 +436,23 @@ pub fn render_popover_at(
     )
     .with_priority(3)
     .into_any_element()
+}
+
+pub fn closing<V: 'static>(
+    view: &Entity<V>,
+    close: fn(&mut V) -> bool,
+) -> impl Fn(&mut App) -> bool + Clone + 'static {
+    let view = view.downgrade();
+    move |cx| {
+        let closed = view.update(cx, |view, cx| {
+            let was_open = close(view);
+            if was_open {
+                cx.notify();
+            }
+            was_open
+        });
+        closed.unwrap_or(false)
+    }
 }
 
 fn dismissible(
