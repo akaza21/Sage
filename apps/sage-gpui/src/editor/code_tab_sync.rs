@@ -1,9 +1,9 @@
 //! Disk reload synchronization on repository changes for `CodeDocument`.
 
 use gpui::{Context, SharedString};
-use sage_domain::editor::{EditorDocument, FileDiff};
 
 use super::code_document::{CodeDocument, DocumentEvent};
+use super::code_options::{DiskSyncOutcome, inspect_and_chunk_display, rope_eq_str};
 
 impl CodeDocument {
     /// Synchronizes a visible clean File tab against disk on repository changes (e.g. Git
@@ -56,22 +56,48 @@ impl CodeDocument {
             return self.compare_unsaved_text_with_disk(cx);
         }
         let fp = self.doc_base.as_ref().map(|b| b.fingerprint.clone());
+        let prev_stat = self.last_disk_stat;
         let stamp = (self.edit_seq, self.doc_revision, fp);
         self.disk_sync_task = Some(self.file_work(
-            |runtime, project_id, file| {
-                let document = runtime.open_editor_document(&project_id, &file).ok();
-                let root = runtime.project_root_path(&project_id, &file.root_id);
-                let is_deleted = document.is_none()
-                    && root.is_some_and(|root| {
-                        root.is_dir() && !root.join(&file.relative_path).exists()
-                    });
+            move |runtime, project_id, file| {
+                let current_stat = runtime
+                    .stat_editor_file_on_disk(&project_id, &file)
+                    .ok()
+                    .flatten();
+                let fast_unchanged =
+                    matches!((prev_stat, current_stat), (Some(a), Some(b)) if a == b);
+                let (document, large_file, display_override, is_deleted) = if fast_unchanged {
+                    (None, None, None, false)
+                } else {
+                    let document = runtime.open_editor_document(&project_id, &file).ok();
+                    let (large_file, display_override) = match &document {
+                        Some(d) => {
+                            let (lf, disp) = inspect_and_chunk_display(&d.buffer.content);
+                            (Some(lf), disp)
+                        }
+                        None => (None, None),
+                    };
+                    let root = runtime.project_root_path(&project_id, &file.root_id);
+                    let is_deleted = document.is_none()
+                        && root.is_some_and(|root| {
+                            root.is_dir() && !root.join(&file.relative_path).exists()
+                        });
+                    (document, large_file, display_override, is_deleted)
+                };
                 let diff = runtime.git_file_diff(&project_id, &file).ok();
-                (document, is_deleted, diff)
+                DiskSyncOutcome {
+                    fast_unchanged,
+                    stat: current_stat,
+                    document,
+                    large_file,
+                    display_override,
+                    is_deleted,
+                    diff,
+                }
             },
-            move |view, (document, is_deleted, diff), cx| {
+            move |view, outcome, cx| {
                 view.disk_sync_task = None;
-                view.apply_disk_sync_outcome(stamp, document, diff, cx);
-                view.is_deleted = is_deleted;
+                view.apply_disk_sync_outcome(stamp, outcome, cx);
             },
             cx,
         ));
@@ -109,24 +135,33 @@ impl CodeDocument {
             || self.load_task.is_some()
             || self.conflict.is_some()
             || self.load_error.is_some();
-        !blocked && self.text == self.saved_content
+        !blocked && rope_eq_str(&self.text, &self.saved_content)
     }
 
     fn apply_disk_sync_outcome(
         &mut self,
         stamp: (u64, u64, Option<String>),
-        doc: Option<EditorDocument>,
-        diff: Option<FileDiff>,
+        outcome: DiskSyncOutcome,
         cx: &mut Context<Self>,
     ) {
         let fp = self.doc_base.as_ref().map(|b| b.fingerprint.as_str());
         if (self.edit_seq, self.doc_revision, fp) != (stamp.0, stamp.1, stamp.2.as_deref()) {
             return;
         }
-        self.last_diff = diff;
+        self.last_diff = outcome.diff;
+        self.is_deleted = outcome.is_deleted;
         if self.is_clean_for_disk_reload() {
             self.disk_stale = false;
-            if let Some(doc) = doc.filter(|d| !d.dirty && d.conflict.is_none()) {
+            self.last_disk_stat = outcome.stat;
+            if outcome.fast_unchanged {
+                cx.emit(DocumentEvent::GutterChanged);
+                cx.notify();
+                return;
+            }
+            if let Some(doc) = outcome
+                .document
+                .filter(|d| !d.dirty && d.conflict.is_none())
+            {
                 let base_eq = self.doc_base.as_ref().is_some_and(|b| {
                     b.fingerprint == doc.base.fingerprint && b.byte_len == doc.base.byte_len
                 });
@@ -145,6 +180,10 @@ impl CodeDocument {
                     self.doc_revision = doc.buffer.revision;
                     self.last_doc_rev = doc.buffer.revision;
                     self.confirm_revert = false;
+                    if let Some(large_file) = outcome.large_file {
+                        self.large_file = large_file;
+                    }
+                    self.display_override = outcome.display_override;
                     self.replace_text(content, cx);
                 }
             }

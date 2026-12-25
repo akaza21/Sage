@@ -26,7 +26,9 @@ use crate::state::{ActiveOverlay, EditorSideAt, WorkbenchState};
 use super::change_marks::MarkedChange;
 use super::change_peek::ChangePeek;
 use super::code_document::{CodeDocument, DocumentEvent};
-use super::code_options::CodeOptions;
+use super::code_options::{
+    CodeOptions, LargeFileProfile, MarksLaneCache, render_large_file_banner,
+};
 use super::code_tab_bar::{
     infer_language, render_code_body, render_conflict_banner, render_deleted_banner,
     render_revert_confirm_banner, sync_editor_settings_and_line,
@@ -70,6 +72,10 @@ pub(super) struct CodeTabView {
     pub(super) applied_revisions: (u64, u64),
     pub(super) options: CodeOptions,
     pub(super) shown_load: u64,
+    pub(super) synced_doc_revision: u64,
+    pub(super) following_document: bool,
+    pub(super) large_file: LargeFileProfile,
+    pub(super) marks_cache: MarksLaneCache,
     pub(super) pending_jump: Option<SearchJumpTarget>,
     pub(super) place: PlaceMemory,
     pub(super) focus_editor_pending: bool,
@@ -120,10 +126,13 @@ impl CodeTabView {
         let find = cx.new(|cx| FindWidget::new(state.clone(), editor.clone(), window, cx));
 
         let editor_sub = cx.subscribe(&editor, |this, editor, event: &InputEvent, cx| {
-            if !matches!(event, InputEvent::Change) || this.has_old_text(cx) {
+            if !matches!(event, InputEvent::Change)
+                || this.has_old_text(cx)
+                || this.following_document
+            {
                 return;
             }
-            let (text, view) = (editor.read(cx).value(), cx.weak_entity());
+            let (text, view) = (editor.read(cx).text().clone(), cx.weak_entity());
             this.document
                 .update(cx, |document, cx| document.edit(text, view, cx));
             this.match_decorations.set(Vec::new(), cx);
@@ -133,7 +142,16 @@ impl CodeTabView {
             &document,
             window,
             |this, _, event: &DocumentEvent, window, cx| match event {
-                DocumentEvent::Edited => this.follow_document(window, cx),
+                DocumentEvent::Edited {
+                    source_view,
+                    revision,
+                } => {
+                    if *source_view == cx.entity_id() {
+                        this.synced_doc_revision = *revision;
+                        return;
+                    }
+                    this.follow_document(*revision, window, cx);
+                }
                 DocumentEvent::GutterChanged => this.apply_gutter_decorations(cx),
                 DocumentEvent::SavedAs(_) => {}
             },
@@ -170,6 +188,10 @@ impl CodeTabView {
             applied_revisions: (settings_rev, 0),
             options,
             shown_load: 0,
+            synced_doc_revision: 0,
+            following_document: false,
+            large_file: LargeFileProfile::default(),
+            marks_cache: MarksLaneCache::default(),
             pending_jump: None,
             place,
             focus_editor_pending: false,
@@ -192,7 +214,11 @@ impl CodeTabView {
         to: &ResourceRef,
         cx: &mut Context<Self>,
     ) {
-        self.language = self.document.read(cx).language();
+        self.language = if self.large_file.plain_text {
+            "text"
+        } else {
+            self.document.read(cx).language()
+        };
         self.editor
             .update(cx, |editor, cx| editor.set_highlighter(self.language, cx));
         let state = self.state.clone();
@@ -206,9 +232,14 @@ impl CodeTabView {
     }
 
     pub(super) fn drop_syntax_tree(&self, cx: &mut Context<Self>) {
+        let language = if self.large_file.plain_text {
+            "text"
+        } else {
+            self.language
+        };
         self.editor.update(cx, |editor, cx| {
             if editor.display_map().folded_ranges().is_empty() {
-                editor.set_highlighter(self.language, cx);
+                editor.set_highlighter(language, cx);
             }
         });
     }
@@ -262,6 +293,7 @@ impl CodeTabView {
 impl Render for CodeTabView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         sync_editor_settings_and_line(self, window, cx);
+        self.enforce_large_file_mode(window, cx);
         self.document
             .update(cx, |document, cx| document.sync_from_disk_on_git_change(cx));
         self.show_loaded_text(window, cx);
@@ -269,15 +301,7 @@ impl Render for CodeTabView {
             let document = self.document.read(cx);
             !document.loading && document.load_error.is_none()
         };
-        if ready && let Some(target) = self.pending_jump.take() {
-            if self.editor.read(cx).line_height().is_some() {
-                self.apply_jump_to_match(target, window, cx);
-            } else {
-                cx.defer_in(window, move |view, window, cx| {
-                    view.apply_jump_to_match(target, window, cx);
-                });
-            }
-        }
+        self.run_pending_jump(ready, window, cx);
 
         if ready && std::mem::take(&mut self.focus_editor_pending) {
             self.editor.update(cx, |ed, cx| ed.focus(window, cx));
@@ -367,6 +391,7 @@ impl Render for CodeTabView {
             .children(conflict)
             .children(deleted)
             .children(revert_confirm)
+            .children(render_large_file_banner(self.large_file, palette))
             .child(
                 div()
                     .flex_1()

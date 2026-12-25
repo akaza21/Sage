@@ -1,7 +1,8 @@
 use std::ops::Range;
 
-use gpui::{Action, Context, Focusable as _, Window};
-use gpui_component::input::EditorState;
+use gpui::{Action, Context, Focusable as _, SharedString, Window};
+use gpui_component::Rope;
+use gpui_component::input::{EditorState, RopeExt as _};
 
 use super::code_tab::CodeTabView;
 
@@ -12,23 +13,48 @@ impl CodeTabView {
     }
 
     pub(super) fn show_loaded_text(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let (loads, text) = {
+        let (loads, revision, large_file) = {
             let document = self.document.read(cx);
-            (document.loads, document.text.clone())
+            (
+                document.loads,
+                document.content_revision,
+                document.large_file,
+            )
         };
         if loads == self.shown_load {
             return;
         }
         let read_again = std::mem::replace(&mut self.shown_load, loads) > 0;
+        self.synced_doc_revision = revision;
+        self.large_file = large_file;
+        let (doc_rope, display_text) = self.document.update(cx, |document, _| {
+            let shared = document
+                .display_override
+                .clone()
+                .or_else(|| document.loaded_shared.take())
+                .unwrap_or_else(|| SharedString::from(document.text.to_string()));
+            (document.text.0.clone(), shared)
+        });
         self.match_decorations.set(Vec::new(), cx);
         self.cursor_marks.set(Vec::new(), cx);
+        if large_file.plain_text {
+            self.language = "text";
+            self.options.folding = false;
+        } else {
+            self.language = self.document.read(cx).language();
+        }
+        let language = self.language;
+        let folding = self.options.folding;
         self.editor.update(cx, |editor, cx| {
-            if read_again {
-                keep_place(editor, &text, cx, |editor, _, cx| {
-                    editor.set_value(text.clone(), window, cx);
+            editor.set_folding(folding, window, cx);
+            editor.set_highlighter(language, cx);
+            editor.set_readonly(large_file.chunked_single_line, cx);
+            if read_again && !large_file.chunked_single_line {
+                keep_place_rope(editor, &doc_rope, cx, |editor, _, cx| {
+                    editor.set_value(display_text, window, cx);
                 });
             } else {
-                editor.set_value(text, window, cx);
+                editor.set_value(display_text, window, cx);
             }
         });
         self.apply_gutter_decorations(cx);
@@ -38,23 +64,69 @@ impl CodeTabView {
         self.find.update(cx, |find, cx| find.text_changed(cx));
     }
 
-    pub(super) fn follow_document(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.has_old_text(cx) {
+    pub(super) fn follow_document(
+        &mut self,
+        revision: u64,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.has_old_text(cx) || self.synced_doc_revision == revision {
             return;
         }
-        let text = self.document.read(cx).text.clone();
+        self.synced_doc_revision = revision;
+        let (target, large_file, display_override) = {
+            let document = self.document.read(cx);
+            (
+                document.text.0.clone(),
+                document.large_file,
+                document.display_override.clone(),
+            )
+        };
+        let became_plain = large_file.plain_text && !self.large_file.plain_text;
+        self.large_file = large_file;
+        if became_plain {
+            self.language = "text";
+            self.options.folding = false;
+        }
+        self.following_document = true;
         self.editor.update(cx, |editor, cx| {
-            if editor.value() == text {
+            if became_plain {
+                editor.set_folding(false, window, cx);
+                editor.set_highlighter("text", cx);
+            }
+            editor.set_readonly(large_file.chunked_single_line, cx);
+            if large_file.chunked_single_line {
+                if let Some(chunked) = display_override {
+                    editor.set_value(chunked, window, cx);
+                }
                 return;
             }
-            keep_place(editor, &text, cx, |editor, (old, new), cx| {
+            if editor.text().len() == target.len() && *editor.text() == target {
+                return;
+            }
+            keep_place_rope(editor, &target, cx, |editor, (old, new), cx| {
                 editor.set_selected_range(old, cx);
-                editor.replace(text[new].to_owned(), window, cx);
-                if editor.value() != text {
-                    editor.set_value(text.clone(), window, cx);
+                let inserted = target.slice(new).to_string();
+                editor.replace(inserted, window, cx);
+                if editor.text().len() != target.len() || *editor.text() != target {
+                    editor.set_value(target.to_string(), window, cx);
                 }
             });
         });
+        self.following_document = false;
+    }
+
+    pub(super) fn enforce_large_file_mode(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.large_file.plain_text && (self.language != "text" || self.options.folding) {
+            self.language = "text";
+            self.options.folding = false;
+            self.editor.update(cx, |editor, cx| {
+                editor.set_folding(false, window, cx);
+                editor.set_highlighter("text", cx);
+            });
+            self.apply_gutter_decorations(cx);
+            self.mark_around_cursor_soon(cx);
+        }
     }
 
     pub(super) fn run_in_last_edited_view<A: Action>(
@@ -83,14 +155,14 @@ impl CodeTabView {
     }
 }
 
-fn keep_place(
+fn keep_place_rope(
     editor: &mut EditorState,
-    text: &str,
+    text: &Rope,
     cx: &mut Context<EditorState>,
     change: impl FnOnce(&mut EditorState, (Range<usize>, Range<usize>), &mut Context<EditorState>),
 ) {
-    let shown = editor.value();
-    let (old, new) = changed_ranges(&shown, text);
+    let shown = editor.text().clone();
+    let (old, new) = changed_ranges_rope(&shown, text);
     let (selected, reversed) = (editor.selected_range(), editor.is_selection_reversed());
     let (scroll_top, first) = (editor.scroll_y_f64(), first_line(editor, &shown));
     change(editor, (old.clone(), new.clone()), cx);
@@ -102,18 +174,18 @@ fn keep_place(
 }
 
 /// Where the first line in view starts, and its row. None at the top, where new lines may show.
-fn first_line(editor: &EditorState, text: &str) -> Option<(usize, usize)> {
+fn first_line(editor: &EditorState, text: &Rope) -> Option<(usize, usize)> {
     let line = editor.visible_row_range()?.start;
-    let start = text.split_inclusive('\n').take(line).map(str::len).sum();
+    let start = text.line_start_offset(line);
     let row = editor.display_map().buffer_line_to_display_row(line);
     (line > 0).then_some((start, row))
 }
 
-fn moved_by(editor: &EditorState, first: Option<(usize, usize)>, text: &str) -> f64 {
+fn moved_by(editor: &EditorState, first: Option<(usize, usize)>, text: &Rope) -> f64 {
     let (Some((start, old_row)), Some(height)) = (first, editor.line_height()) else {
         return 0.0;
     };
-    let line = text[..start].matches('\n').count();
+    let line = text.offset_to_point(start).row;
     let row = editor.display_map().buffer_line_to_display_row(line);
     (row as f64 - old_row as f64) * f64::from(f32::from(height))
 }
@@ -129,9 +201,9 @@ pub(super) fn moved(offset: usize, old: &Range<usize>, new: &Range<usize>) -> us
 /// Keeps a cursor inside changed text on its line, for example when a save cuts trailing spaces.
 fn same_line_and_column(
     offset: usize,
-    old_text: &str,
+    old_text: &Rope,
     old: &Range<usize>,
-    new_text: &str,
+    new_text: &Rope,
     new: &Range<usize>,
 ) -> usize {
     if offset <= old.start {
@@ -140,31 +212,132 @@ fn same_line_and_column(
     if offset >= old.end {
         return moved(offset, old, new);
     }
-    let before = &old_text[old.start..offset];
-    let column = before.len() - before.rfind('\n').map_or(0, |newline| newline + 1);
-    let mut lines = new_text[new.clone()].split_inclusive('\n');
-    let skipped: usize = lines
-        .by_ref()
-        .take(before.matches('\n').count())
-        .map(str::len)
-        .sum();
-    let line = lines.next().unwrap_or_default().trim_end_matches('\n');
-    let column = (0..=column.min(line.len())).rfind(|column| line.is_char_boundary(*column));
-    new.start + skipped + column.unwrap_or_default()
+    let mut newlines = 0usize;
+    let mut column = 0usize;
+    for byte in old_text.slice(old.start..offset).bytes() {
+        if byte == b'\n' {
+            newlines += 1;
+            column = 0;
+        } else {
+            column += 1;
+        }
+    }
+    let new_slice = new_text.slice(new.clone());
+    let mut skipped = 0usize;
+    let mut seen_newlines = 0usize;
+    let mut line_len = 0usize;
+    let mut prev_cr = false;
+    for byte in new_slice.bytes() {
+        if seen_newlines < newlines {
+            skipped += 1;
+            if byte == b'\n' {
+                seen_newlines += 1;
+            }
+        } else if byte == b'\n' {
+            if prev_cr {
+                line_len = line_len.saturating_sub(1);
+            }
+            break;
+        } else {
+            prev_cr = byte == b'\r';
+            line_len += 1;
+        }
+    }
+    let target = (new.start + skipped + column.min(line_len)).min(new.end);
+    new_text.floor_char_boundary(target)
 }
 
-pub(super) fn changed_ranges(old: &str, new: &str) -> (Range<usize>, Range<usize>) {
-    let pairs = old.char_indices().zip(new.chars());
-    let start = pairs
-        .clone()
-        .find(|((_, a), b)| a != b)
-        .map_or(old.len().min(new.len()), |((index, _), _)| index);
-    let same_end: usize = old[start..]
+pub(super) fn changed_ranges_rope(old: &Rope, new: &Rope) -> (Range<usize>, Range<usize>) {
+    let mut start = 0usize;
+    let mut old_chunks = old.chunks();
+    let mut new_chunks = new.chunks();
+    let (mut oc, mut nc) = (
+        old_chunks.next().unwrap_or(""),
+        new_chunks.next().unwrap_or(""),
+    );
+    let (mut oi, mut ni) = (0usize, 0usize);
+    while !oc.is_empty() && !nc.is_empty() {
+        let ob = &oc.as_bytes()[oi..];
+        let nb = &nc.as_bytes()[ni..];
+        let step = ob.len().min(nb.len());
+        if ob[..step] == nb[..step] {
+            start += step;
+            oi += step;
+            ni += step;
+            if oi == oc.len() {
+                oc = old_chunks.next().unwrap_or("");
+                oi = 0;
+            }
+            if ni == nc.len() {
+                nc = new_chunks.next().unwrap_or("");
+                ni = 0;
+            }
+        } else {
+            let diff = ob
+                .iter()
+                .zip(nb.iter())
+                .position(|(a, b)| a != b)
+                .unwrap_or(step);
+            start += diff;
+            break;
+        }
+    }
+    let start = old
+        .floor_char_boundary(start)
+        .min(new.floor_char_boundary(start));
+    let max_end = (old.len() - start).min(new.len() - start);
+    let mut same_end = 0usize;
+    for (a, b) in old
+        .chars_at(old.len())
+        .reversed()
+        .zip(new.chars_at(new.len()).reversed())
+    {
+        let len = a.len_utf8();
+        if a != b || same_end + len > max_end {
+            break;
+        }
+        same_end += len;
+    }
+    (start..old.len() - same_end, start..new.len() - same_end)
+}
+
+pub(super) fn changed_ranges_str_rope(old: &str, new: &Rope) -> (Range<usize>, Range<usize>) {
+    let old_bytes = old.as_bytes();
+    let mut start = 0usize;
+    for chunk in new.chunks() {
+        let rest = &old_bytes[start..];
+        let step = rest.len().min(chunk.len());
+        if rest[..step] == chunk.as_bytes()[..step] {
+            start += step;
+            if start == old_bytes.len() {
+                break;
+            }
+        } else {
+            let diff = rest[..step]
+                .iter()
+                .zip(chunk.as_bytes()[..step].iter())
+                .position(|(a, b)| a != b)
+                .unwrap_or(step);
+            start += diff;
+            break;
+        }
+    }
+    while start > 0 && !old.is_char_boundary(start) {
+        start -= 1;
+    }
+    let start = start.min(new.floor_char_boundary(start));
+    let max_end = (old.len() - start).min(new.len() - start);
+    let mut same_end = 0usize;
+    for (a, b) in old[start..]
         .chars()
         .rev()
-        .zip(new[start..].chars().rev())
-        .take_while(|(a, b)| a == b)
-        .map(|(a, _)| a.len_utf8())
-        .sum();
+        .zip(new.chars_at(new.len()).reversed())
+    {
+        let len = a.len_utf8();
+        if a != b || same_end + len > max_end {
+            break;
+        }
+        same_end += len;
+    }
     (start..old.len() - same_end, start..new.len() - same_end)
 }

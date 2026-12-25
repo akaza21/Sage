@@ -1,17 +1,27 @@
 use gpui::{AppContext as _, Context, SharedString, Task};
+use gpui_component::Rope;
 use sage_core::error::{AppError, AppResult};
 use sage_domain::editor::{
     BufferRebaseRequest, BufferSnapshotRequest, DocumentVersion, EditorDocument, EditorSaveResult,
 };
 use sage_domain::resource::ResourceRef;
-use sage_editor::{ABSENT_FINGERPRINT, canonicalize_editor_content};
+use sage_editor::{ABSENT_FINGERPRINT, DiskFileStat};
 
 use crate::runtime::BackendRuntime;
 use crate::state::EditorTabKind;
 
-use super::code_document::{CodeDocument, DocumentEvent, SaveReason};
+use super::code_document::{CodeDocument, DocumentEvent, DocumentRope, SaveReason};
+use super::code_options::{LargeFileProfile, inspect_and_chunk_display, rope_eq_str};
 use super::code_tab_bar::file_basename;
 use crate::ui::toast;
+
+type LoadedPayload = (
+    EditorDocument,
+    Option<(String, String)>,
+    Option<DiskFileStat>,
+    LargeFileProfile,
+    Option<SharedString>,
+);
 
 impl CodeDocument {
     pub(super) fn file_work<T: Send + 'static>(
@@ -34,19 +44,25 @@ impl CodeDocument {
 
     pub(super) fn spawn_load_document(&mut self, cx: &mut Context<Self>) {
         self.loading = true;
-        let load = |runtime: BackendRuntime, project_id: String, file: ResourceRef| {
+        let load = |runtime: BackendRuntime,
+                    project_id: String,
+                    file: ResourceRef|
+         -> AppResult<LoadedPayload> {
             let document = runtime.open_editor_document(&project_id, &file)?;
-            let on_disk = document.dirty.then(|| {
-                let on_disk = runtime.read_text_file(&project_id, &file);
-                on_disk.map_or_else(
-                    |_| Default::default(),
-                    |file| {
-                        let text = canonicalize_editor_content(file.content, &file.line_ending);
-                        (text, file.line_ending)
-                    },
-                )
-            });
-            AppResult::Ok((document, on_disk))
+            let on_disk = if document.dirty {
+                runtime
+                    .read_editor_disk_baseline(&project_id, &file)?
+                    .map(|baseline| (baseline.content, baseline.line_ending))
+            } else {
+                None
+            };
+            let stat = runtime
+                .stat_editor_file_on_disk(&project_id, &file)
+                .ok()
+                .flatten();
+            let (large_file, display_override) =
+                inspect_and_chunk_display(&document.buffer.content);
+            Ok((document, on_disk, stat, large_file, display_override))
         };
         self.load_task = Some(self.file_work(
             load,
@@ -54,8 +70,11 @@ impl CodeDocument {
                 view.loading = false;
                 view.load_task = None;
                 match loaded {
-                    Ok((document, on_disk)) => {
+                    Ok((document, on_disk, stat, large_file, display_override)) => {
                         view.load_error = None;
+                        view.large_file = large_file;
+                        view.display_override = display_override;
+                        view.last_disk_stat = stat;
                         view.take_document(document, on_disk, cx);
                     }
                     Err(err) => view.load_error = Some(err.public_message()),
@@ -65,7 +84,7 @@ impl CodeDocument {
         ));
     }
 
-    fn take_document(
+    pub(super) fn take_document(
         &mut self,
         document: EditorDocument,
         on_disk: Option<(String, String)>,
@@ -75,6 +94,7 @@ impl CodeDocument {
         let text = SharedString::from(document.buffer.content);
         (self.saved_content, self.saved_line_ending) = match on_disk {
             Some((saved, line_ending)) => (saved.into(), line_ending),
+            None if document.dirty => (SharedString::default(), "none".into()),
             None => (text.clone(), document.line_ending.clone()),
         };
         self.doc_base = Some(document.base);
@@ -178,9 +198,9 @@ impl CodeDocument {
                     revision,
                 };
                 if reason == SaveReason::Auto {
-                    runtime.save_editor_text_as_typed(&project_id, request)
+                    runtime.save_editor_text_as_typed_direct(&project_id, request)
                 } else {
-                    runtime.save_editor_document(&project_id, request)
+                    runtime.save_editor_document_direct(&project_id, request)
                 }
             },
             move |view, outcome, cx| {
@@ -247,13 +267,18 @@ impl CodeDocument {
             }
             Ok(saved) => {
                 self.is_deleted = false;
+                self.last_disk_stat = None;
                 let saved_text = SharedString::from(saved.document.buffer.content);
-                if saved_edit_seq == self.edit_seq
-                    && std::mem::replace(&mut self.text, saved_text.clone()) != saved_text
-                {
-                    cx.emit(DocumentEvent::Edited);
+                if saved_edit_seq == self.edit_seq && !rope_eq_str(&self.text, &saved_text) {
+                    self.text = DocumentRope(Rope::from(saved_text.as_ref()));
+                    self.loaded_shared = Some(saved_text.clone());
+                    self.content_revision = self.content_revision.wrapping_add(1);
+                    cx.emit(DocumentEvent::Edited {
+                        source_view: cx.entity_id(),
+                        revision: self.content_revision,
+                    });
                 }
-                let is_typed_since = saved_text != self.text;
+                let is_typed_since = !rope_eq_str(&self.text, &saved_text);
                 self.saved_content = saved_text;
                 self.doc_base = Some(saved.document.base);
                 let line_ending = saved.document.line_ending;
@@ -332,6 +357,11 @@ impl CodeDocument {
                         toast(&view.state, words, true, cx);
                     }
                     Ok(document) => {
+                        let (large_file, display_override) =
+                            inspect_and_chunk_display(&document.buffer.content);
+                        view.large_file = large_file;
+                        view.display_override = display_override;
+                        view.last_disk_stat = None;
                         view.take_document(document, None, cx);
                         view.refresh_git_gutter(cx);
                     }

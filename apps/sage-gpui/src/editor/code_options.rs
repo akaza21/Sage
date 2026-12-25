@@ -1,11 +1,24 @@
 //! What the saved editor options mean for the code on screen.
 
+use std::cell::RefCell;
 use std::sync::OnceLock;
 
-use gpui::{App, Context, Pixels, SharedString, Window, px};
+use gpui::{
+    AnyElement, App, Context, Empty, Hsla, IntoElement as _, Pixels, SharedString, Window, px,
+};
 use gpui_component::ActiveTheme as _;
-use gpui_component::input::{EditorState, TabSize};
+use gpui_component::Rope;
+use gpui_component::input::{EditorState, RopeExt as _, TabSize};
+use sage_domain::editor::{EditorDocument, FileDiff};
+pub(super) use sage_editor::{
+    CHUNKED_DISPLAY_LINE_BYTES, DiskFileStat, LARGE_FILE_DISABLE_HIGHLIGHT_BYTES,
+    LARGE_FILE_MAX_LINE_BYTES, LargeFileProfile, MAX_SAFE_SINGLE_LINE_BYTES,
+    chunk_long_lines_for_display,
+};
 use sage_workbench_store::{EditorSettings, EditorValue};
+
+use crate::agent::render_calm_banner_strip;
+use crate::theme::SagePalette;
 
 const CHOSEN_FONTS: [(&str, &str); 4] = [
     ("cascadiaCode", "Cascadia Code"),
@@ -96,4 +109,110 @@ fn installed_font(choice: &str, cx: &App) -> Option<&'static str> {
         .iter()
         .any(|installed| installed == family)
         .then_some(family)
+}
+
+pub(super) fn rope_eq_str(rope: &Rope, other: &str) -> bool {
+    if rope.len() != other.len() {
+        return false;
+    }
+    let mut offset = 0usize;
+    for chunk in rope.chunks() {
+        let end = offset + chunk.len();
+        if other.as_bytes().get(offset..end) != Some(chunk.as_bytes()) {
+            return false;
+        }
+        offset = end;
+    }
+    offset == other.len()
+}
+
+pub(super) fn inspect_rope_large_file(rope: &Rope, hint_max_line: usize) -> LargeFileProfile {
+    let total_bytes = rope.len();
+    let lines = rope.lines_len();
+    let mut max_line = hint_max_line;
+    let sample_count = if lines <= 2_048 && total_bytes > LARGE_FILE_MAX_LINE_BYTES {
+        lines
+    } else {
+        lines.min(64)
+    };
+    for idx in 0..sample_count {
+        let len = rope.slice_line(idx).len();
+        if len > max_line {
+            max_line = len;
+        }
+    }
+    LargeFileProfile::from_metrics(total_bytes, max_line)
+}
+
+pub(super) fn inspect_and_chunk_display(content: &str) -> (LargeFileProfile, Option<SharedString>) {
+    let profile = LargeFileProfile::inspect_str(content);
+    let display = profile.chunked_single_line.then(|| {
+        SharedString::from(chunk_long_lines_for_display(
+            content,
+            CHUNKED_DISPLAY_LINE_BYTES,
+        ))
+    });
+    (profile, display)
+}
+
+pub(super) fn render_large_file_banner(
+    profile: LargeFileProfile,
+    palette: SagePalette,
+) -> Option<AnyElement> {
+    if !profile.plain_text {
+        return None;
+    }
+    let message = if profile.chunked_single_line {
+        format!(
+            "Large file: plain text — long lines exceed {} KiB and are wrapped into 4,096-byte display chunks (read-only) for smooth scrolling.",
+            MAX_SAFE_SINGLE_LINE_BYTES / 1024
+        )
+    } else {
+        "Large file: plain text — syntax highlighting and folding are disabled for responsiveness."
+            .to_owned()
+    };
+    Some(render_calm_banner_strip(
+        message,
+        palette.accent.opacity(0.30),
+        palette.accent.opacity(0.90),
+        Empty.into_any_element(),
+        &palette,
+    ))
+}
+
+#[derive(Default)]
+pub(super) struct MarksLaneCache {
+    pub(super) cached: RefCell<Option<(MarksCacheKey, Vec<BinnedMark>)>>,
+}
+
+#[derive(PartialEq)]
+pub(super) struct MarksCacheKey {
+    pub(super) doc_revision: u64,
+    pub(super) changes_len: usize,
+    pub(super) find_ptr: usize,
+    pub(super) find_len: usize,
+    pub(super) find_first: Option<usize>,
+    pub(super) find_last: Option<usize>,
+    pub(super) show_changes: bool,
+    pub(super) folded_len: usize,
+    pub(super) content_height_bits: u32,
+    pub(super) lane_height_bits: u32,
+    pub(super) warning_color: Hsla,
+}
+
+#[derive(Clone, Copy)]
+pub(super) struct BinnedMark {
+    pub(super) top_offset_px: f32,
+    pub(super) height_px: f32,
+    pub(super) color: Hsla,
+}
+
+pub(super) struct DiskSyncOutcome {
+    pub(super) fast_unchanged: bool,
+    pub(super) stat: Option<DiskFileStat>,
+    pub(super) document: Option<EditorDocument>,
+    pub(super) large_file: Option<LargeFileProfile>,
+    pub(super) display_override: Option<SharedString>,
+    pub(super) is_deleted: bool,
+    pub(super) diff: Option<FileDiff>,
 }

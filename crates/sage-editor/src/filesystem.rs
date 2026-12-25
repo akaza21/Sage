@@ -22,6 +22,10 @@ use sage_workspace::{
     open_workspace_text_file,
 };
 
+mod direct;
+
+pub use self::direct::DiskFileStat;
+pub(crate) use self::direct::{PreSwapCheck, stat_disk_document};
 pub(super) use self::platform::HeldParent;
 
 /// One byte past the editor cap, so a read that fills it proves the file is
@@ -31,7 +35,7 @@ const LONGEST_READ: Duration = Duration::from_secs(1);
 const BETWEEN_TRIES: Duration = Duration::from_millis(20);
 const BYTES_PER_MEBIBYTE: u64 = 1024 * 1024;
 
-fn wait_while_in_use<T>(mut attempt: impl FnMut() -> AppResult<T>) -> AppResult<T> {
+pub(super) fn wait_while_in_use<T>(mut attempt: impl FnMut() -> AppResult<T>) -> AppResult<T> {
     let started = Instant::now();
     loop {
         match attempt() {
@@ -44,7 +48,7 @@ fn wait_while_in_use<T>(mut attempt: impl FnMut() -> AppResult<T>) -> AppResult<
 }
 
 /// Another program that shares nothing gets [`LONGEST_READ`] to close the file.
-fn open_when_free(
+pub(super) fn open_when_free(
     root: &Path,
     root_identity: RootIdentity,
     path: &str,
@@ -100,6 +104,13 @@ fn disk_document_from(file: &File) -> AppResult<DiskDocument> {
     }
 
     let bytes = read_editable_bytes(file)?;
+    disk_document_from_bytes(&metadata, bytes)
+}
+
+pub(super) fn disk_document_from_bytes(
+    metadata: &fs::Metadata,
+    bytes: Vec<u8>,
+) -> AppResult<DiskDocument> {
     let byte_len = bytes.len() as u64;
     let disk_fingerprint = fingerprint(&bytes);
     let (raw_content, encoding) = decode_text(bytes)?;
@@ -115,7 +126,7 @@ fn disk_document_from(file: &File) -> AppResult<DiskDocument> {
         version: DocumentVersion {
             fingerprint: disk_fingerprint,
             byte_len,
-            modified_at: modified_at_millis(&metadata),
+            modified_at: modified_at_millis(metadata),
         },
         canonical_content,
         line_ending: line_ending.into(),
@@ -124,7 +135,7 @@ fn disk_document_from(file: &File) -> AppResult<DiskDocument> {
     })
 }
 
-fn read_editable_bytes(reader: impl Read) -> AppResult<Vec<u8>> {
+pub(super) fn read_editable_bytes(reader: impl Read) -> AppResult<Vec<u8>> {
     let mut bytes = Vec::new();
     reader
         .take(EDITABLE_READ_PROBE_BYTES)
@@ -135,7 +146,7 @@ fn read_editable_bytes(reader: impl Read) -> AppResult<Vec<u8>> {
     Ok(bytes)
 }
 
-fn oversize_error() -> AppError {
+pub(super) fn oversize_error() -> AppError {
     AppError::ResourceLimit(format!(
         "file exceeds the {} MiB editor limit",
         MAX_EDITABLE_BYTES / BYTES_PER_MEBIBYTE
@@ -303,7 +314,7 @@ pub(super) fn cleanup_failed_save(
     }
 }
 
-fn modified_at_millis(metadata: &fs::Metadata) -> Option<u64> {
+pub(super) fn modified_at_millis(metadata: &fs::Metadata) -> Option<u64> {
     metadata
         .modified()
         .ok()

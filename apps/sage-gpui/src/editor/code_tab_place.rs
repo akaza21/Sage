@@ -1,7 +1,11 @@
+use std::ops::Range;
 use std::time::Duration;
 
 use gpui::{Context, Entity, Focusable as _, Task, Window};
-use gpui_component::input::{EditorState, Position, RangeDecoration, RangeDecorationStyle};
+use gpui_component::Rope;
+use gpui_component::input::{
+    EditorState, Position, RangeDecoration, RangeDecorationStyle, RopeExt as _,
+};
 use sage_workbench_store::EditorPlace;
 
 use crate::state::{EditorSideAt, WorkbenchState};
@@ -75,6 +79,23 @@ impl CodeTabView {
         );
     }
 
+    pub(super) fn run_pending_jump(
+        &mut self,
+        ready: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if ready && let Some(target) = self.pending_jump.take() {
+            if self.editor.read(cx).line_height().is_some() {
+                self.apply_jump_to_match(target, window, cx);
+            } else {
+                cx.defer_in(window, move |view, window, cx| {
+                    view.apply_jump_to_match(target, window, cx);
+                });
+            }
+        }
+    }
+
     pub(super) fn go_to_match(
         &mut self,
         target: SearchJumpTarget,
@@ -95,8 +116,8 @@ impl CodeTabView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let content = self.editor.read(cx).value().to_string();
-        let (line_idx, col, highlight_range) = resolve_jump_in_document(&content, &target);
+        let (line_idx, col, highlight_range) =
+            resolve_jump_in_rope(self.editor.read(cx).text(), &target);
         let pos = Position::new(line_idx as u32, col as u32);
         let keyboard = window.focused(cx).filter(|_| target.leaves_keyboard);
         self.editor.update(cx, |ed, cx| {
@@ -170,6 +191,44 @@ impl CodeTabView {
         self.show_symbol(cx);
         cx.emit(CodeTabEvent::CursorChanged);
     }
+}
+
+fn resolve_jump_in_rope(
+    rope: &Rope,
+    target: &SearchJumpTarget,
+) -> (usize, usize, Option<Range<usize>>) {
+    const WINDOW_HALF_LINES: usize = 50;
+    const MAX_WINDOW_BYTES: usize = 1024 * 1024;
+    let total_lines = rope.lines_len();
+    let wanted = target.line.saturating_sub(1);
+    if total_lines == 0 {
+        return (wanted, 0, None);
+    }
+    let anchor = wanted.min(total_lines.saturating_sub(1));
+    let start_line = anchor.saturating_sub(WINDOW_HALF_LINES);
+    let end_line = (anchor + WINDOW_HALF_LINES + 1).min(total_lines);
+    let base_offset = rope.line_start_offset(start_line);
+    let slice = rope.slice_lines(start_line..end_line);
+    if slice.len() > MAX_WINDOW_BYTES {
+        let line_len = rope.line_len(anchor);
+        let range = (wanted < total_lines && line_len > 0).then(|| {
+            let line_start = rope.line_start_offset(wanted);
+            line_start..line_start + line_len
+        });
+        return (wanted, 0, range);
+    }
+    let window_text = slice.to_string();
+    let shifted = SearchJumpTarget {
+        line: target.line.saturating_sub(start_line),
+        found: target.found.clone(),
+        leaves_keyboard: target.leaves_keyboard,
+    };
+    let (local_line, col, local_range) = resolve_jump_in_document(&window_text, &shifted);
+    (
+        start_line + local_line,
+        col,
+        local_range.map(|r| (base_offset + r.start)..(base_offset + r.end)),
+    )
 }
 
 fn show_line_in_the_middle(editor: &mut EditorState, line: usize, cx: &mut Context<EditorState>) {

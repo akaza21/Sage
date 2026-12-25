@@ -52,7 +52,7 @@ pub fn replaced_file_text(original: &str, replaced: &str, line_ending: &str) -> 
         ));
     }
     reject_oversized_materialized(materialized.as_bytes())?;
-    Ok(materialized)
+    Ok(materialized.into_owned())
 }
 
 pub fn read_for_replace(

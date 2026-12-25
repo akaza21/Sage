@@ -1,19 +1,61 @@
+use std::fmt;
+use std::ops::{Deref, DerefMut};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 use gpui::{
-    AppContext as _, Context, Entity, EventEmitter, SharedString, Subscription, Task, WeakEntity,
+    AppContext as _, Context, Entity, EntityId, EventEmitter, SharedString, Subscription, Task,
+    WeakEntity,
 };
+use gpui_component::Rope;
 use sage_domain::editor::{DocumentVersion, FileDiff, TextEncoding};
 use sage_domain::resource::ResourceRef;
+use sage_editor::{DiskFileStat, LargeFileProfile};
 
 use crate::state::{ActiveOverlay, WorkbenchState};
 
+use super::code_options::{
+    LARGE_FILE_DISABLE_HIGHLIGHT_BYTES, inspect_rope_large_file, rope_eq_str,
+};
 use super::code_tab::CodeTabView;
 use super::symbols::{DocumentSymbol, document_symbols};
 
 const TYPING_PAUSE: Duration = Duration::from_millis(250);
+
+/// Zero-copy `Rope` backing for `CodeDocument`, keeping `contains(char)` and `Display`
+/// compatible with sibling modules without allocating full-file `String`s on keystrokes.
+#[derive(Clone, Default, PartialEq, Eq)]
+pub(super) struct DocumentRope(pub(super) Rope);
+
+impl DocumentRope {
+    pub(super) fn contains(&self, ch: char) -> bool {
+        self.0.chunks().any(|chunk| chunk.contains(ch))
+    }
+}
+
+impl Deref for DocumentRope {
+    type Target = Rope;
+
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+
+impl DerefMut for DocumentRope {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.0
+    }
+}
+
+impl fmt::Display for DocumentRope {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        for chunk in self.0.chunks() {
+            f.write_str(chunk)?;
+        }
+        Ok(())
+    }
+}
 
 pub(super) struct MovedFile {
     pub(super) project_id: String,
@@ -22,7 +64,10 @@ pub(super) struct MovedFile {
 }
 
 pub(super) enum DocumentEvent {
-    Edited,
+    Edited {
+        source_view: EntityId,
+        revision: u64,
+    },
     GutterChanged,
     SavedAs(MovedFile),
 }
@@ -32,7 +77,12 @@ pub(super) struct CodeDocument {
     pub(super) tab_id: String,
     pub(super) project_id: String,
     pub(super) resource: ResourceRef,
-    pub(super) text: SharedString,
+    pub(super) text: DocumentRope,
+    pub(super) loaded_shared: Option<SharedString>,
+    pub(super) display_override: Option<SharedString>,
+    pub(super) large_file: LargeFileProfile,
+    pub(super) content_revision: u64,
+    pub(super) last_disk_stat: Option<DiskFileStat>,
     pub(super) symbols: Option<Vec<DocumentSymbol>>,
     symbols_task: Option<Task<()>>,
     pub(super) loads: u64,
@@ -155,7 +205,12 @@ impl CodeDocument {
             tab_id,
             project_id,
             resource,
-            text: SharedString::default(),
+            text: DocumentRope::default(),
+            loaded_shared: None,
+            display_override: None,
+            large_file: LargeFileProfile::default(),
+            content_revision: 0,
+            last_disk_stat: None,
             symbols: None,
             symbols_task: None,
             loads: 0,
@@ -201,20 +256,30 @@ impl CodeDocument {
     }
 
     pub(super) fn replace_text(&mut self, text: SharedString, cx: &mut Context<Self>) {
-        self.text = text;
+        self.text = DocumentRope(Rope::from(text.as_ref()));
+        self.loaded_shared = Some(text);
+        self.content_revision = self.content_revision.wrapping_add(1);
         self.loads += 1;
         self.read_symbols(cx);
     }
 
     fn read_symbols(&mut self, cx: &mut Context<Self>) {
-        let (text, path) = (self.text.clone(), self.resource.relative_path.clone());
+        if self.large_file.plain_text || self.text.len() > LARGE_FILE_DISABLE_HIGHLIGHT_BYTES {
+            self.symbols_task = None;
+            self.symbols = Some(Vec::new());
+            return;
+        }
+        let (text, path) = (self.text.0.clone(), self.resource.relative_path.clone());
         let is_typing = self.symbols.is_some();
         self.symbols_task = Some(cx.spawn(async move |this, cx| {
             if is_typing {
                 cx.background_executor().timer(TYPING_PAUSE).await;
             }
             let symbols = cx
-                .background_spawn(async move { document_symbols(&text, &path) })
+                .background_spawn(async move {
+                    let owned = text.to_string();
+                    document_symbols(&owned, &path)
+                })
                 .await;
             let _ = this.update(cx, |document, cx| {
                 document.symbols = Some(symbols);
@@ -225,24 +290,35 @@ impl CodeDocument {
 
     pub(super) fn edit(
         &mut self,
-        text: SharedString,
+        text: Rope,
         edited_in: WeakEntity<CodeTabView>,
         cx: &mut Context<Self>,
     ) {
-        if self.loading || self.text == text {
+        if self.loading {
             return;
         }
-        self.text = text;
+        self.text = DocumentRope(text);
+        self.loaded_shared = None;
+        self.display_override = None;
+        self.content_revision = self.content_revision.wrapping_add(1);
+        self.large_file = inspect_rope_large_file(&self.text, self.large_file.max_line_bytes);
+        let source_view = edited_in.entity_id();
+        let revision = self.content_revision;
         self.last_edited_in = edited_in;
         self.note_change(cx);
         self.read_symbols(cx);
-        cx.emit(DocumentEvent::Edited);
+        cx.emit(DocumentEvent::Edited {
+            source_view,
+            revision,
+        });
         cx.notify();
     }
 
     pub(super) fn note_change(&mut self, cx: &mut Context<Self>) {
         self.confirm_revert = false;
-        let dirty = self.text != self.saved_content || self.has_other_line_ending();
+        let dirty = self.has_other_line_ending()
+            || self.text.len() != self.saved_content.len()
+            || !rope_eq_str(&self.text, &self.saved_content);
         if !dirty && self.conflict.take().is_some() {
             self.disk_stale = true;
         }

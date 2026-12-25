@@ -7,11 +7,40 @@ use sage_workspace::Workspace;
 
 use crate::{
     content::{encode_materialized, materialize_content, prepare_snapshot},
-    filesystem::{cleanup_recorded_temp, read_disk_document, read_disk_document_if_present},
+    filesystem::{
+        DiskFileStat, cleanup_recorded_temp, read_disk_document, read_disk_document_if_present,
+        stat_disk_document,
+    },
     persistence::{EditorPersistence, validate_stored_buffer},
     projection::{ABSENT_FINGERPRINT, buffered_document, deleted_document, disk_version},
     resource::{admits_unbuffered_snapshot, normalized_resource, note_opened, opened_document},
 };
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DiskBaseline {
+    pub content: String,
+    pub line_ending: String,
+}
+
+pub fn read_disk_baseline(
+    workspace: &Workspace,
+    resource: &ResourceRef,
+) -> AppResult<Option<DiskBaseline>> {
+    let resource = normalized_resource(workspace, resource)?;
+    let disk = read_disk_document_if_present(workspace, &resource.relative_path)?;
+    Ok(disk.map(|d| DiskBaseline {
+        content: d.canonical_content,
+        line_ending: d.line_ending,
+    }))
+}
+
+pub fn stat_disk_file(
+    workspace: &Workspace,
+    resource: &ResourceRef,
+) -> AppResult<Option<DiskFileStat>> {
+    let resource = normalized_resource(workspace, resource)?;
+    stat_disk_document(workspace, &resource.relative_path)
+}
 
 pub fn open_document(
     store: &dyn EditorPersistence,
