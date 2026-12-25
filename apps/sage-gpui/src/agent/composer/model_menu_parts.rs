@@ -10,7 +10,6 @@ use gpui_kit_assets::IconName as AssetIcon;
 use sage_domain::harness::HarnessDefinition;
 
 use super::model_flyouts::{cap_effort, menu_row_hover};
-use super::model_menu::ModelMenuProps;
 use super::{ComposerView, ModelFlyout};
 use crate::popover::popover_menu_row_shell;
 use crate::state::{SettingsSection, WorkbenchState};
@@ -19,17 +18,18 @@ use crate::ui::copy_and_toast;
 
 pub(super) fn render_model_empty_state(
     selected_harness: Option<&HarnessDefinition>,
-    props: &ModelMenuProps<'_>,
+    models_loading: bool,
+    slot_tag: &str,
+    can_pick_for_chat: Option<&str>,
     palette: &SagePalette,
     state: &Entity<WorkbenchState>,
     composer: &Entity<ComposerView>,
 ) -> AnyElement {
-    let slot_tag = props.slot_tag;
     let hover = menu_row_hover(palette);
     let harness_full = selected_harness.map_or("Harness", |h| h.name.as_str());
     let hid_cur = selected_harness.map_or("", |h| h.id.as_str());
     let empty_state =
-        crate::settings::ModelMenuEmptyState::classify(selected_harness, props.models_loading);
+        crate::settings::ModelMenuEmptyState::classify(selected_harness, models_loading);
     let is_checking = empty_state == crate::settings::ModelMenuEmptyState::Checking;
     let empty_msg = empty_state.message(harness_full);
 
@@ -134,9 +134,9 @@ pub(super) fn render_model_empty_state(
             }),
         );
     } else if empty_state == crate::settings::ModelMenuEmptyState::DefaultModel
-        && !props.is_chosen_harness
+        && let Some(chat_key) = can_pick_for_chat
     {
-        let (composer, chat_key) = (composer.clone(), props.chat_key.to_owned());
+        let (composer, chat_key) = (composer.clone(), chat_key.to_owned());
         let label = format!("Use {harness_full}");
         box_el = box_el.child(
             empty_state_button(format!("m-use-{slot_tag}"), label, palette).on_click(

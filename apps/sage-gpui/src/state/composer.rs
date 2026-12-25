@@ -237,21 +237,6 @@ impl WorkbenchState {
         slice_for(&self.composer_attachments, chat_key)
     }
 
-    pub(super) fn notice_of_secret_files(&self, chat_key: &str) -> Option<String> {
-        let names: Vec<&str> = self
-            .attachments_for(chat_key)
-            .iter()
-            .filter(|file| file.kind == SECRET_KIND)
-            .map(|file| file.label.as_str())
-            .collect();
-        (!names.is_empty()).then(|| {
-            format!(
-                "{} may hold passwords or keys. The agent gets the content when you send.",
-                names.join(", ")
-            )
-        })
-    }
-
     pub fn context_chips_for(&self, chat_key: &str) -> &[ComposerContextChip] {
         slice_for(&self.composer_context_chips, chat_key)
     }

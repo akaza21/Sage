@@ -8,7 +8,8 @@ use sage_domain::harness::{HarnessDefinition, ModelOption};
 
 use super::{
     ChatComposerSelection, DRAFT_CHAT_KEY, MAX_CHAT_SELECTIONS, NEW_THREAD_KEY, WorkbenchState,
-    composer::resolve_harness_id_for_binding, is_unsent_key,
+    composer::{SECRET_KIND, resolve_harness_id_for_binding},
+    is_unsent_key,
 };
 
 pub(super) fn model_and_effort(
@@ -314,6 +315,21 @@ impl WorkbenchState {
             format!(
                 "{} starts a new conversation in this chat and will not know the messages before it.",
                 agent.name
+            )
+        })
+    }
+
+    fn notice_of_secret_files(&self, chat_key: &str) -> Option<String> {
+        let names: Vec<&str> = self
+            .attachments_for(chat_key)
+            .iter()
+            .filter(|file| file.kind == SECRET_KIND)
+            .map(|file| file.label.as_str())
+            .collect();
+        (!names.is_empty()).then(|| {
+            format!(
+                "{} may hold passwords or keys. The agent gets the content when you send.",
+                names.join(", ")
             )
         })
     }
