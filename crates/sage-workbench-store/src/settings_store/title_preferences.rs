@@ -1,10 +1,16 @@
 use std::collections::BTreeMap;
 
-use rusqlite::{Connection, OptionalExtension, params};
+use rusqlite::{Connection, params};
 use sage_core::error::{AppError, AppResult};
-use sage_db::error::SqliteResultExt;
+use sage_db::query::Query;
 
 use super::SettingsStore;
+use super::single_row::SingleRow;
+
+const ROW: SingleRow = SingleRow {
+    table: "title_preferences",
+    columns: &["enabled", "model_overrides_json"],
+};
 
 const MAX_MODEL_OVERRIDES: usize = 16;
 const MAX_HARNESS_ID_BYTES: usize = 64;
@@ -56,42 +62,27 @@ fn admit(preferences: TitlePreferences) -> AppResult<TitlePreferences> {
 }
 
 pub(super) fn migrate(connection: &Connection) -> AppResult<()> {
-    connection
-        .execute_batch(
-            "CREATE TABLE IF NOT EXISTS title_preferences (
+    connection.script(
+        "CREATE TABLE IF NOT EXISTS title_preferences (
                singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
                enabled INTEGER NOT NULL CHECK (enabled IN (0, 1)),
                model_overrides_json TEXT NOT NULL
              ) STRICT;",
-        )
-        .db()?;
-    Ok(())
+    )
 }
 
 impl SettingsStore {
     pub fn title_preferences(&self) -> AppResult<TitlePreferences> {
-        let connection = self.lock();
-        let stored = connection
-            .query_row(
-                "SELECT enabled, model_overrides_json FROM title_preferences WHERE singleton = 1",
-                [],
-                |row| Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?)),
-            )
-            .optional()
-            .db()?;
+        let stored = ROW.read(&self.lock(), |row| <(bool, String)>::try_from(row))?;
         let Some((enabled, overrides_json)) = stored else {
             return Ok(TitlePreferences::default());
         };
-        let model_overrides =
-            serde_json::from_str::<BTreeMap<String, String>>(&overrides_json).unwrap_or_default();
-        Ok(admit(TitlePreferences {
-            enabled: enabled != 0,
+        let preferences = |model_overrides| TitlePreferences {
+            enabled,
             model_overrides,
-        })
-        .unwrap_or_else(|_| TitlePreferences {
-            enabled: enabled != 0,
-            model_overrides: BTreeMap::new(),
-        }))
+        };
+        let model_overrides = serde_json::from_str(&overrides_json).unwrap_or_default();
+        Ok(admit(preferences(model_overrides)).unwrap_or_else(|_| preferences(BTreeMap::new())))
     }
 
     pub fn set_title_preferences(
@@ -101,17 +92,7 @@ impl SettingsStore {
         let preferences = admit(preferences)?;
         let json = serde_json::to_string(&preferences.model_overrides)
             .map_err(|error| AppError::InvalidRequest(error.to_string()))?;
-        let connection = self.lock();
-        connection
-            .execute(
-                "INSERT INTO title_preferences (singleton, enabled, model_overrides_json)
-                 VALUES (1, ?1, ?2)
-                 ON CONFLICT(singleton) DO UPDATE SET
-                   enabled = excluded.enabled,
-                   model_overrides_json = excluded.model_overrides_json",
-                params![i64::from(preferences.enabled), json],
-            )
-            .db()?;
+        ROW.save(&self.lock(), params![preferences.enabled, json])?;
         Ok(preferences)
     }
 }

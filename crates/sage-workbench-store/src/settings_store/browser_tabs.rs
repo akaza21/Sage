@@ -1,8 +1,9 @@
 use rusqlite::{Connection, params};
 use sage_core::error::AppResult;
 use sage_core::text::clip_utf8;
-use sage_db::columns::has_column;
+use sage_db::columns::add_column;
 use sage_db::error::SqliteResultExt;
+use sage_db::query::Query;
 use serde::{Deserialize, Serialize};
 
 use super::SettingsStore;
@@ -27,9 +28,8 @@ pub struct PersistedBrowserTab {
 }
 
 pub(super) fn migrate(connection: &Connection) -> AppResult<()> {
-    connection
-        .execute_batch(
-            "CREATE TABLE IF NOT EXISTS browser_tabs (
+    connection.script(
+        "CREATE TABLE IF NOT EXISTS browser_tabs (
            id INTEGER PRIMARY KEY CHECK (id >= 1),
            project_id TEXT NOT NULL DEFAULT '',
            url TEXT,
@@ -40,37 +40,26 @@ pub(super) fn migrate(connection: &Connection) -> AppResult<()> {
          ) STRICT;
          CREATE INDEX IF NOT EXISTS idx_browser_tabs_project_pos
            ON browser_tabs(project_id, position, id);",
-        )
-        .db()?;
-    if !has_column(connection, "browser_tabs", "is_active")? {
-        connection
-            .execute(
-                "ALTER TABLE browser_tabs ADD COLUMN is_active INTEGER NOT NULL DEFAULT 0 CHECK (is_active IN (0, 1))",
-                [],
-            )
-            .db()?;
-    }
-    if !has_column(connection, "browser_tabs", "pinned_app_id")? {
-        connection
-            .execute("ALTER TABLE browser_tabs ADD COLUMN pinned_app_id TEXT", [])
-            .db()?;
-    }
-    Ok(())
+    )?;
+    add_column(
+        connection,
+        "browser_tabs",
+        "is_active",
+        "INTEGER NOT NULL DEFAULT 0 CHECK (is_active IN (0, 1))",
+    )?;
+    add_column(connection, "browser_tabs", "pinned_app_id", "TEXT")
 }
 
 impl SettingsStore {
     pub fn load_browser_tabs(&self) -> AppResult<Vec<PersistedBrowserTab>> {
         let connection = self.lock();
-        let mut stmt = connection
-            .prepare(
-                "SELECT id, project_id, url, title, position, is_active, pinned_app_id
+        connection.rows(
+            "SELECT id, project_id, url, title, position, is_active, pinned_app_id
                  FROM browser_tabs
                  ORDER BY project_id ASC, position ASC, id ASC
                  LIMIT ?1",
-            )
-            .db()?;
-        let rows = stmt
-            .query_map(params![MAX_PERSISTED_BROWSER_TABS as i64], |row| {
+            params![MAX_PERSISTED_BROWSER_TABS as i64],
+            |row| {
                 let id_raw: i64 = row.get(0)?;
                 let project_raw: String = row.get(1)?;
                 let url: Option<String> = row.get(2)?;
@@ -89,13 +78,8 @@ impl SettingsStore {
                         .map(|p| clip_utf8(&p, MAX_PERSISTED_PINNED_ID_BYTES).to_owned())
                         .filter(|p| !p.is_empty()),
                 })
-            })
-            .db()?;
-        let mut out = Vec::new();
-        for row in rows {
-            out.push(row.db()?);
-        }
-        Ok(out)
+            },
+        )
     }
 
     /// Upserts a single browser tab row (`W9`/`Y4`). Never overwrites `is_active` on update —
@@ -119,24 +103,20 @@ impl SettingsStore {
             .filter(|p| !p.is_empty())
             .map(|p| clip_utf8(p, MAX_PERSISTED_PINNED_ID_BYTES).to_owned());
         let position = i64::try_from(tab.position).unwrap_or(0);
-        let exists: bool = connection
-            .query_row(
-                "SELECT EXISTS(SELECT 1 FROM browser_tabs WHERE id = ?1)",
-                params![id],
-                |r| r.get(0),
-            )
-            .db()?;
+        let exists: bool = connection.one(
+            "SELECT EXISTS(SELECT 1 FROM browser_tabs WHERE id = ?1)",
+            params![id],
+            |r| r.get(0),
+        )?;
         if !exists {
-            let total: i64 = connection
-                .query_row("SELECT COUNT(*) FROM browser_tabs", [], |r| r.get(0))
-                .db()?;
+            let total: i64 =
+                connection.one("SELECT COUNT(*) FROM browser_tabs", [], |r| r.get(0))?;
             if total >= MAX_PERSISTED_BROWSER_TABS as i64 {
                 return Ok(false);
             }
         }
-        connection
-            .execute(
-                "INSERT INTO browser_tabs
+        connection.run(
+            "INSERT INTO browser_tabs
                  (id, project_id, url, title, position, is_active, pinned_app_id)
                  VALUES (?1, ?2, ?3, ?4, ?5, 0, ?6)
                  ON CONFLICT(id) DO UPDATE SET
@@ -145,24 +125,21 @@ impl SettingsStore {
                    title = excluded.title,
                    position = excluded.position,
                    pinned_app_id = excluded.pinned_app_id",
-                params![
-                    id,
-                    project_id,
-                    url.as_deref(),
-                    title.as_deref(),
-                    position,
-                    pinned_app_id.as_deref()
-                ],
-            )
-            .db()?;
+            params![
+                id,
+                project_id,
+                url.as_deref(),
+                title.as_deref(),
+                position,
+                pinned_app_id.as_deref()
+            ],
+        )?;
         Ok(true)
     }
 
     pub fn delete_browser_tab(&self, id: u64) -> AppResult<()> {
         let connection = self.lock();
-        connection
-            .execute("DELETE FROM browser_tabs WHERE id = ?1", params![id as i64])
-            .db()?;
+        connection.run("DELETE FROM browser_tabs WHERE id = ?1", params![id as i64])?;
         Ok(())
     }
 
@@ -175,20 +152,17 @@ impl SettingsStore {
         let mut connection = self.lock();
         let pid = project_id.unwrap_or("");
         let tx = connection.transaction().db()?;
-        tx.execute(
+        tx.run(
             "UPDATE browser_tabs SET is_active = 0 WHERE project_id = ?1 AND is_active != 0",
             params![pid],
-        )
-        .db()?;
+        )?;
         if let Some(id) = active_tab_id {
-            tx.execute(
+            tx.run(
                 "UPDATE browser_tabs SET is_active = 1 WHERE id = ?1 AND project_id = ?2",
                 params![id as i64, pid],
-            )
-            .db()?;
+            )?;
         }
-        tx.commit().db()?;
-        Ok(())
+        tx.commit().db()
     }
 
     /// Deletes persisted tabs belonging to removed projects (`P3-7`), keeping projectless (`""`)
@@ -200,19 +174,16 @@ impl SettingsStore {
         let mut connection = self.lock();
         let tx = connection.transaction().db()?;
         let stored: Vec<(i64, String)> = {
-            let mut stmt = tx
-                .prepare("SELECT id, project_id FROM browser_tabs WHERE project_id != ''")
-                .db()?;
-            let rows = stmt
-                .query_map([], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?)))
-                .db()?;
-            rows.collect::<Result<Vec<_>, _>>().db()?
+            tx.rows(
+                "SELECT id, project_id FROM browser_tabs WHERE project_id != ''",
+                [],
+                |r| <(i64, String)>::try_from(r),
+            )?
         };
         let mut removed = 0usize;
         for (id, pid) in stored {
             if !valid_project_ids.iter().any(|v| v == &pid) {
-                tx.execute("DELETE FROM browser_tabs WHERE id = ?1", params![id])
-                    .db()?;
+                tx.run("DELETE FROM browser_tabs WHERE id = ?1", params![id])?;
                 removed += 1;
             }
         }

@@ -134,29 +134,30 @@ impl Drop for WorkbenchState {
 impl WorkbenchState {
     pub(super) fn load_initial_layout(runtime: &crate::runtime::BackendRuntime) -> InitialLayout {
         persist::flush_for(&runtime.browser_profile_dir());
-        if let Some(layout) = runtime.settings().workbench_layout().ok().flatten() {
-            let (rail, sidebar, pane, overview, panel, maximized) = layout.normalized_sizes();
-            InitialLayout {
-                window_mode: layout.window_mode,
-                agent_sidebar_width: f32::from(sidebar.unwrap_or(AGENT_SIDEBAR_BOUNDS.1)),
-                editor_tool_rail_width: f32::from(rail),
-                editor_panel_height: f32::from(panel.unwrap_or(EDITOR_PANEL_BOUNDS.1)),
-                right_pane_open: layout.agent_pane_open,
-                right_pane_expanded: maximized,
-                agent_right_pane_width: pane.map(f32::from),
-                agent_overview_percent: f32::from(overview.unwrap_or(AGENT_OVERVIEW_BOUNDS.1)),
-            }
-        } else {
-            InitialLayout {
-                window_mode: WorkbenchWindowMode::Surface,
-                agent_sidebar_width: f32::from(AGENT_SIDEBAR_BOUNDS.1),
-                editor_tool_rail_width: f32::from(EDITOR_TOOL_RAIL_BOUNDS.1),
-                editor_panel_height: f32::from(EDITOR_PANEL_BOUNDS.1),
-                right_pane_open: false,
-                right_pane_expanded: false,
-                agent_right_pane_width: None,
-                agent_overview_percent: f32::from(AGENT_OVERVIEW_BOUNDS.1),
-            }
+        let saved = runtime.settings().workbench_layout().ok().flatten();
+        let layout = saved.unwrap_or(WorkbenchLayout {
+            editor_tool_rail_width: EDITOR_TOOL_RAIL_BOUNDS.1.into(),
+            window_mode: WorkbenchWindowMode::Surface,
+            agent_sidebar_width: None,
+            agent_pane_open: false,
+            agent_pane_maximized: false,
+            agent_pane_width: None,
+            agent_overview_percent: None,
+            editor_panel_height: None,
+        });
+        let layout = layout.normalized();
+        let size = |size: Option<f64>, (_, default, _): (u16, u16, u16)| {
+            size.map_or(f32::from(default), |size| size as f32)
+        };
+        InitialLayout {
+            window_mode: layout.window_mode,
+            agent_sidebar_width: size(layout.agent_sidebar_width, AGENT_SIDEBAR_BOUNDS),
+            editor_tool_rail_width: layout.editor_tool_rail_width as f32,
+            editor_panel_height: size(layout.editor_panel_height, EDITOR_PANEL_BOUNDS),
+            right_pane_open: layout.agent_pane_open,
+            right_pane_expanded: layout.agent_pane_maximized,
+            agent_right_pane_width: layout.agent_pane_width.map(|width| width as f32),
+            agent_overview_percent: size(layout.agent_overview_percent, AGENT_OVERVIEW_BOUNDS),
         }
     }
 

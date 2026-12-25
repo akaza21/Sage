@@ -1,8 +1,9 @@
 use std::collections::BTreeMap;
 
-use rusqlite::{OptionalExtension, params};
+use rusqlite::params;
 use sage_core::error::{AppError, AppResult};
 use sage_db::error::SqliteResultExt;
+use sage_db::query::Query;
 
 use super::SettingsStore;
 use sage_acp_protocol::access_mode::SessionAccessMode;
@@ -22,38 +23,30 @@ const BINDING_ACCESS_MODES: &str = concat!(
 );
 
 pub(super) fn migrate(connection: &rusqlite::Connection) -> AppResult<()> {
-    let existing: Option<String> = connection
-        .query_row(
-            "SELECT sql FROM sqlite_schema WHERE type='table' AND name='binding_access_modes'",
-            [],
-            |row| row.get(0),
-        )
-        .optional()
-        .db()?;
+    let existing: Option<String> = connection.maybe(
+        "SELECT sql FROM sqlite_schema WHERE type='table' AND name='binding_access_modes'",
+        [],
+        |row| row.get(0),
+    )?;
     match existing {
-        None => connection.execute_batch(BINDING_ACCESS_MODES).db()?,
+        None => connection.script(BINDING_ACCESS_MODES)?,
         Some(sql) if sql == BINDING_ACCESS_MODES.trim_end_matches(';') => {}
 
-        Some(_) => connection
-            .execute_batch(&format!(
-                "ALTER TABLE binding_access_modes RENAME TO binding_access_modes_previous;
+        Some(_) => connection.script(&format!(
+            "ALTER TABLE binding_access_modes RENAME TO binding_access_modes_previous;
              {BINDING_ACCESS_MODES}
              INSERT INTO binding_access_modes(binding_id,mode)
                SELECT binding_id,mode FROM binding_access_modes_previous
                WHERE mode IN ({DEFAULT_MODES});
              DROP TABLE binding_access_modes_previous;"
-            ))
-            .db()?,
+        ))?,
     }
-    connection
-        .execute_batch(
-            "INSERT OR IGNORE INTO binding_access_modes(binding_id,mode)
+    connection.script(
+        "INSERT OR IGNORE INTO binding_access_modes(binding_id,mode)
                SELECT 'claude-code-sdk',mode FROM binding_access_modes
                WHERE binding_id='claude-agent-acp';
              DELETE FROM binding_access_modes WHERE binding_id='claude-agent-acp';",
-        )
-        .db()?;
-    Ok(())
+    )
 }
 
 impl SettingsStore {
@@ -74,17 +67,13 @@ impl SettingsStore {
         let mut connection = self.lock();
         let transaction = connection.transaction().db()?;
         if let Some(binding) = restored_binding {
-            transaction
-                .execute(
-                    "INSERT OR IGNORE INTO binding_access_modes(binding_id,mode)
+            transaction.run(
+                "INSERT OR IGNORE INTO binding_access_modes(binding_id,mode)
                 SELECT ?1,mode FROM session_access_mode WHERE singleton=1",
-                    [binding],
-                )
-                .db()?;
+                [binding],
+            )?;
         }
-        transaction
-            .execute("DELETE FROM session_access_mode WHERE singleton=1", [])
-            .db()?;
+        transaction.run("DELETE FROM session_access_mode WHERE singleton=1", [])?;
         let modes = read_modes(&transaction)?;
         transaction.commit().db()?;
         Ok(modes)
@@ -97,17 +86,13 @@ impl SettingsStore {
         validate(modes)?;
         let mut connection = self.lock();
         let transaction = connection.transaction().db()?;
-        transaction
-            .execute("DELETE FROM binding_access_modes", [])
-            .db()?;
+        transaction.run("DELETE FROM binding_access_modes", [])?;
         for (binding, mode) in modes {
             let mode = serde_json::to_value(mode).expect("access mode serializes");
-            transaction
-                .execute(
-                    "INSERT INTO binding_access_modes(binding_id,mode) VALUES (?1,?2)",
-                    params![binding, mode.as_str()],
-                )
-                .db()?;
+            transaction.run(
+                "INSERT INTO binding_access_modes(binding_id,mode) VALUES (?1,?2)",
+                params![binding, mode.as_str()],
+            )?;
         }
         transaction.commit().db()?;
         Ok(modes.clone())
@@ -121,13 +106,11 @@ impl SettingsStore {
 
 fn migration_pending(connection: &rusqlite::Connection) -> AppResult<bool> {
     Ok(connection
-        .query_row(
+        .maybe(
             "SELECT singleton FROM session_access_mode WHERE singleton=1",
             [],
             |row| row.get::<_, i64>(0),
-        )
-        .optional()
-        .db()?
+        )?
         .is_some())
 }
 
@@ -136,9 +119,7 @@ fn read_modes(connection: &rusqlite::Connection) -> AppResult<SessionAccessModes
         .prepare("SELECT binding_id,mode FROM binding_access_modes ORDER BY binding_id LIMIT 9")
         .db()?;
     let rows = statement
-        .query_map([], |row| {
-            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
-        })
+        .query_map([], |row| <(String, String)>::try_from(row))
         .db()?;
     let mut modes = BTreeMap::new();
     for row in rows {
