@@ -16,8 +16,8 @@ use sage_gpui::runtime::BackendRuntime;
 use sage_gpui::shell::{CloseEditorTab, register_keybindings};
 use sage_gpui::state::{RightPaneLens, WorkbenchState};
 use sage_gpui::terminal::{
-    CompleteSpawnOutcome, MAX_TERMINALS_PER_PROJECT, TerminalCapacityError, TerminalDock,
-    TerminalProjectAuthority, TerminalTabRegistry,
+    MAX_TERMINALS_PER_PROJECT, TerminalCapacityError, TerminalDock, TerminalProjectAuthority,
+    TerminalTabRegistry,
 };
 use sage_terminal::TerminalError;
 use sage_test_support::TestTempDir;
@@ -28,27 +28,27 @@ use editor_steps::{click, settle, wait_until};
 #[test]
 fn shells_run_on_in_their_project_until_it_is_removed() {
     let access = TerminalProjectAuthority::new(Some("a"));
-    let mut shells = TerminalTabRegistry::new();
+    let mut shells = TerminalTabRegistry::default();
     let in_a = access.current_scope().unwrap();
     for _ in 0..MAX_TERMINALS_PER_PROJECT {
         let shell = shells.begin_spawn(&in_a, None).unwrap();
-        shells.complete_spawn(shell.tab_id, &in_a, &access);
+        shells.complete_spawn(shell, &in_a, &access);
     }
     let one_more = shells.begin_spawn(&in_a, None);
     assert_eq!(one_more, Err(TerminalCapacityError::PerProjectLimit));
 
     access.sync_project(Some("b")).unwrap();
     let in_b = access.current_scope().unwrap();
-    assert!(shells.visible_tab_ids("b").is_empty());
+    assert_eq!(shells.project_count("b"), 0);
     let shell = shells.begin_spawn(&in_b, None).unwrap();
-    shells.complete_spawn(shell.tab_id, &in_b, &access);
+    shells.complete_spawn(shell, &in_b, &access);
     access.sync_project(None).unwrap();
     for scope in [&in_a, &in_b] {
         let allowed = access.authorize(&scope.project, scope.generation);
         assert!(allowed.is_ok(), "{scope:?}");
     }
-    let (_, generation) = access.sync_project(Some("a")).unwrap();
-    assert_eq!(generation, in_a.generation);
+    let back_in_a = access.sync_project(Some("a")).unwrap();
+    assert_eq!(back_in_a, in_a);
 
     access.sync_project(Some("b")).unwrap();
     access.reconcile_live_projects(&["b".to_owned()]);
@@ -63,33 +63,27 @@ fn shells_run_on_in_their_project_until_it_is_removed() {
 #[test]
 fn a_shell_that_starts_too_late_is_ended_and_else_joins_its_own_project() {
     let access = TerminalProjectAuthority::new(Some("a"));
-    let mut shells = TerminalTabRegistry::new();
+    let mut shells = TerminalTabRegistry::default();
     let scope = access.current_scope().unwrap();
 
     let closed = shells.begin_spawn(&scope, None).unwrap();
-    shells.close_tab(closed.tab_id);
-    let outcome = shells.complete_spawn(closed.tab_id, &scope, &access);
-    assert_eq!(outcome, CompleteSpawnOutcome::Terminate, "tab closed");
+    shells.close_tab(closed);
+    let outcome = shells.complete_spawn(closed, &scope, &access);
+    assert_eq!(outcome, None, "tab closed");
 
     let command = Some("npm run dev".to_owned());
     let hidden = shells.begin_spawn(&scope, command.clone()).unwrap();
     access.sync_project(Some("b")).unwrap();
-    assert_eq!(
-        shells.complete_spawn(hidden.tab_id, &scope, &access),
-        CompleteSpawnOutcome::Attach {
-            tab_id: hidden.tab_id,
-            project_id: "a".to_owned(),
-            generation: scope.generation,
-            queued_command: command,
-        }
-    );
+    let joined = shells.complete_spawn(hidden, &scope, &access).unwrap();
+    assert_eq!((joined.tab_id, joined.project_id.as_str()), (hidden, "a"));
+    assert_eq!(joined.queued_command, command);
     assert_eq!(shells.active_tab_id("b"), None);
 
     let stale = shells.begin_spawn(&scope, None).unwrap();
-    access.reload_project("a").unwrap();
-    let outcome = shells.complete_spawn(stale.tab_id, &scope, &access);
-    assert_eq!(outcome, CompleteSpawnOutcome::Terminate, "project reloaded");
-    assert_eq!(shells.visible_tab_ids("a").len(), 1);
+    access.reload_project("a");
+    let outcome = shells.complete_spawn(stale, &scope, &access);
+    assert_eq!(outcome, None, "project reloaded");
+    assert_eq!(shells.project_count("a"), 1);
 }
 
 struct TerminalInApp {

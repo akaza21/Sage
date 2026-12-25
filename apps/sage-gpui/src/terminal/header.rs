@@ -1,37 +1,38 @@
-//! Clean header bar for the Editor-mode bottom terminal dock (`T4`).
-//!
-//! Holds the Output and Terminal tabs, and for terminals the name, New, the choice of shell, and
-//! Kill. The list of two or more terminals is in `tab_list.rs`; Copy, Paste, Select all and Clear
-//! are in the right-click menu (`menu.rs`).
-
 use gpui::{
     Context, InteractiveElement as _, IntoElement, ParentElement as _,
     StatefulInteractiveElement as _, Styled as _, Window, div, prelude::FluentBuilder as _, px,
 };
-use gpui_component::button::{Button, ButtonVariants as _};
-use gpui_component::{Disableable as _, IconName, Sizable as _, h_flex};
+use gpui_component::{Disableable as _, IconName, h_flex};
 use gpui_kit_assets::IconName as AssetIcon;
 
+use crate::popover::bounds_tracker;
+use crate::shell::{ToggleTerminal, with_keys};
+use crate::theme::SagePalette;
+use crate::ui::panel_icon_button;
+
+use super::header_menu::HeaderMenu;
+use super::output::{render_output_actions, render_panel_tabs};
+use super::registry::{TabPhase, TerminalCapacityError, TerminalSlot};
+use super::{TerminalCommand, TerminalDock};
+
 impl TerminalDock {
-    /// Visible terminal tabs for the active project: `(tab_id, display_label, is_active, ended)`.
+    pub(super) fn slot_label(&self, slot: &TerminalSlot) -> String {
+        match self.sessions.get(&slot.tab_id) {
+            Some(tab) => tab.display_label(),
+            None if slot.is_starting() => "Starting…".to_owned(),
+            None => "Terminal".to_owned(),
+        }
+    }
+
     pub(crate) fn visible_tab_headers(&self) -> Vec<(usize, String, bool, bool)> {
-        let project_key = self.active_project_key();
-        let active_id = self.registry.active_tab_id(&project_key);
-        self.registry
-            .visible_tab_ids(&project_key)
-            .into_iter()
-            .map(|(tab_id, is_pending)| {
-                let (label, ended) = if is_pending {
-                    ("Starting…".to_owned(), false)
-                } else {
-                    self.sessions
-                        .get(&tab_id)
-                        .map(|t| (t.display_label().to_owned(), t.ended))
-                        .unwrap_or_else(|| ("Terminal".to_owned(), false))
-                };
-                (tab_id, label, active_id == Some(tab_id), ended)
-            })
-            .collect()
+        let active = self.active_tab_id();
+        let project = self.active_project_key();
+        let tabs = self.registry.tabs_of(&project).map(|slot| {
+            let is_active = active == Some(slot.tab_id);
+            let has_ended = slot.phase == TabPhase::Ended;
+            (slot.tab_id, self.slot_label(slot), is_active, has_ended)
+        });
+        tabs.collect()
     }
 
     pub(crate) fn start_rename_tab(
@@ -40,11 +41,8 @@ impl TerminalDock {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let current = self
-            .sessions
-            .get(&tab_id)
-            .map(|t| t.display_label().to_owned())
-            .unwrap_or_default();
+        let tab = self.sessions.get(&tab_id);
+        let current = tab.map(|tab| tab.display_label()).unwrap_or_default();
         self.renaming_tab = Some(tab_id);
         self.pending_rename_focus = true;
         self.pending_focus = false;
@@ -62,16 +60,9 @@ impl TerminalDock {
         let Some(tab_id) = self.renaming_tab.take() else {
             return;
         };
-        let next: String = self
-            .rename_input
-            .read(cx)
-            .value()
-            .trim()
-            .chars()
-            .take(120)
-            .collect();
+        let name = self.rename_input.read(cx).value();
         if let Some(tab) = self.sessions.get_mut(&tab_id) {
-            tab.custom_title = (!next.is_empty()).then_some(next);
+            tab.custom_title = Some(name.trim().chars().take(120).collect());
         }
         if refocus_terminal {
             window.focus(&self.focus_handle, cx);
@@ -88,17 +79,6 @@ impl TerminalDock {
     }
 }
 
-use crate::popover::bounds_tracker;
-use crate::shell::{ToggleTerminal, with_keys};
-use crate::terminal::TerminalCommand;
-use crate::theme::SagePalette;
-
-use super::TerminalDock;
-use super::header_menu::HeaderMenu;
-use super::output::{render_output_actions, render_panel_tabs};
-use super::registry::TerminalCapacityError;
-use crate::ui::{panel_icon_button, tinted_icon, words};
-
 pub(super) const HEADER_HEIGHT: f32 = 32.0;
 
 pub(super) fn render_header(
@@ -106,16 +86,16 @@ pub(super) fn render_header(
     palette: SagePalette,
     cx: &mut Context<TerminalDock>,
 ) -> impl IntoElement {
-    let state = dock.state.clone();
-    let size_state = dock.state.clone();
-    let focus = dock.panel_focus_handle(cx);
     let output = dock.output_on_top();
-    let fills_center = dock.state.read(cx).editor_panel_fills_center;
+    let (fill_icon, fill_label) = if dock.state.read(cx).editor_panel_fills_center {
+        (IconName::ChevronDown, "Restore panel size")
+    } else {
+        (IconName::ChevronUp, "Fill the center")
+    };
 
     h_flex()
         .h(px(HEADER_HEIGHT))
         .flex_shrink_0()
-        .items_center()
         .justify_between()
         .gap_2()
         .px(px(8.0))
@@ -126,27 +106,15 @@ pub(super) fn render_header(
             render_terminal_actions(dock, palette, cx).into_any_element()
         })
         .child(
-            panel_icon_button(
-                "term-fill-center",
-                if fills_center {
-                    IconName::ChevronDown
-                } else {
-                    IconName::ChevronUp
-                },
-                if fills_center {
-                    "Restore panel size"
-                } else {
-                    "Fill the center"
-                },
-            )
-            .debug_selector(|| "term-fill-center".to_owned())
-            .on_click(move |_, window, cx| {
-                window.focus(&focus, cx);
-                size_state.update(cx, |s, cx| {
-                    s.editor_panel_fills_center = !s.editor_panel_fills_center;
-                    cx.notify();
-                });
-            }),
+            panel_icon_button("term-fill-center", fill_icon, fill_label)
+                .debug_selector(|| "term-fill-center".to_owned())
+                .on_click(cx.listener(|dock, _, window, cx| {
+                    window.focus(&dock.panel_focus_handle(cx), cx);
+                    dock.state.update(cx, |state, cx| {
+                        state.editor_panel_fills_center ^= true;
+                        cx.notify();
+                    });
+                })),
         )
         .child(
             panel_icon_button(
@@ -155,12 +123,12 @@ pub(super) fn render_header(
                 with_keys("Hide Panel", &ToggleTerminal, cx),
             )
             .debug_selector(|| "term-close-dock".to_owned())
-            .on_click(move |_, _, cx| {
-                state.update(cx, |s, cx| {
-                    s.terminal_open = false;
+            .on_click(cx.listener(|dock, _, _, cx| {
+                dock.state.update(cx, |state, cx| {
+                    state.terminal_open = false;
                     cx.notify();
                 });
-            }),
+            })),
         )
 }
 
@@ -171,13 +139,13 @@ fn render_terminal_actions(
 ) -> impl IntoElement {
     let active_project = dock.active_project_key();
     let capacity = dock.registry.can_spawn_for(&active_project);
-    let other_count = dock.registry.other_project_tabs(&active_project).len();
+    let other_count = dock.registry.tabs_outside(&active_project).len();
     let global_full = matches!(capacity, Err(TerminalCapacityError::GlobalLimit));
     let new_label = match capacity {
         Ok(()) => with_keys("New Terminal", &TerminalCommand::New, cx),
         Err(cap) => cap.message().into(),
     };
-    let others_open = dock.header_menu == Some(HeaderMenu::OtherProjects);
+    let is_lit = global_full || dock.header_menu == Some(HeaderMenu::OtherProjects);
 
     h_flex()
         .flex_1()
@@ -194,16 +162,19 @@ fn render_terminal_actions(
                     .px(px(6.0))
                     .rounded(px(5.0))
                     .flex_shrink_0()
-                    .items_center()
                     .cursor_pointer()
                     .text_size(px(11.0))
-                    .when(others_open || global_full, |d| {
-                        d.bg(palette.row_selected).text_color(palette.text_primary)
-                    })
-                    .when(!others_open && !global_full, |d| {
-                        d.bg(palette.subcard)
+                    .map(|chip| match is_lit {
+                        true => chip
+                            .bg(palette.row_selected)
+                            .text_color(palette.text_primary),
+                        false => chip
+                            .bg(palette.subcard)
                             .text_color(palette.text_muted)
-                            .hover(|s| s.bg(palette.row_hover).text_color(palette.text_secondary))
+                            .hover(|chip| {
+                                chip.bg(palette.row_hover)
+                                    .text_color(palette.text_secondary)
+                            }),
                     })
                     .on_click(cx.listener(|dock, _, window, cx| {
                         dock.toggle_header_menu(HeaderMenu::OtherProjects, window, cx);
@@ -241,48 +212,4 @@ fn render_terminal_actions(
                     })),
             )
         })
-}
-
-pub(super) fn render_terminal_status_body(
-    status: Option<&super::TerminalStatus>,
-    pad_x: f32,
-    pad_y: f32,
-    palette: SagePalette,
-    cx: &mut Context<TerminalDock>,
-) -> gpui::AnyElement {
-    if let Some(super::TerminalStatus::Error(err)) = status {
-        h_flex()
-            .debug_selector(|| "term-error-state".to_owned())
-            .px(px(pad_x))
-            .py(px(pad_y))
-            .gap(px(8.0))
-            .items_center()
-            .child(tinted_icon(IconName::CircleAlert, 14.0, palette.warning))
-            .child(words(12.5, palette.text_primary, err.clone()))
-            .child(
-                Button::new("term-retry-start")
-                    .ghost()
-                    .xsmall()
-                    .label("Retry")
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.open_or_spawn_tab(true, cx);
-                    })),
-            )
-            .into_any_element()
-    } else {
-        h_flex()
-            .debug_selector(|| "term-starting-state".to_owned())
-            .px(px(pad_x))
-            .py(px(pad_y))
-            .gap(px(7.0))
-            .items_center()
-            .child(crate::loading::render_spinner(
-                "term-starting-spinner",
-                crate::loading::SpinnerSize::Sm,
-                palette.text_muted,
-                true,
-            ))
-            .child(words(12.5, palette.text_muted, "Starting terminal…"))
-            .into_any_element()
-    }
 }

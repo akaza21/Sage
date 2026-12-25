@@ -126,7 +126,7 @@ async fn real_pty_lifecycle_env_allowlist_and_descendant_containment() {
             .ok()
     })
     .await;
-    port.close(&auth, &scope, c.handle).await.unwrap();
+    port.terminate_session(&scope, c.handle).unwrap();
     assert_eq!(port.active_session_count().unwrap(), 0);
     assert_eq!(
         port.read_output(&auth, &scope, c.handle, 0, false).await,
@@ -186,7 +186,7 @@ async fn real_pty_lifecycle_env_allowlist_and_descendant_containment() {
         assert!(Instant::now() < end_deadline, "shell did not report Ended");
         tokio::time::sleep(Duration::from_millis(25)).await;
     }
-    port.close(&auth, &scope, c2.handle).await.unwrap();
+    port.terminate_session(&scope, c2.handle).unwrap();
 }
 
 #[tokio::test]
@@ -262,7 +262,7 @@ async fn bounds_isolation_reader_exclusivity_capacity_and_shutdown() {
 
     port.close_chat(&auth.project, &chat).unwrap();
     assert_eq!(port.active_session_count().unwrap(), 1);
-    port.close(&auth, &ws_scope, ws_t.handle).await.unwrap();
+    port.terminate_session(&ws_scope, ws_t.handle).unwrap();
 
     for _ in 0..MAX_PER_CHAT {
         port.create(&auth, &chat_scope, 80, 24, None).await.unwrap();

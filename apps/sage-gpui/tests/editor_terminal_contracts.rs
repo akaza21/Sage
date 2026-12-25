@@ -9,7 +9,7 @@ use sage_domain::chat::WorkbenchWindowMode::{Agent, Editor};
 use sage_gpui::runtime::BackendRuntime;
 use sage_gpui::state::{PendingTerminalCommand, RightPaneLens, WorkbenchState};
 use sage_gpui::terminal::{
-    MAX_TERMINAL_TABS, TerminalCapacityError, TerminalDock, TerminalProjectAuthority,
+    MAX_TERMINAL_TABS, TabPhase, TerminalCapacityError, TerminalDock, TerminalProjectAuthority,
     TerminalTabRegistry,
 };
 use sage_test_support::TestTempDir;
@@ -133,13 +133,13 @@ fn editor_dock_sleeps_idle_shells_and_keeps_used_and_agent_shells(cx: &mut TestA
 #[test]
 fn a_full_terminal_list_gives_up_only_the_oldest_shell_that_ended() {
     let authority = TerminalProjectAuthority::new(None);
-    let mut registry = TerminalTabRegistry::new();
+    let mut registry = TerminalTabRegistry::default();
     for project in ["a", "b"] {
         authority.sync_project(Some(project));
         let scope = authority.current_scope().unwrap();
         for _ in 0..4 {
             let shell = registry.begin_spawn(&scope, None).unwrap();
-            registry.complete_spawn(shell.tab_id, &scope, &authority);
+            registry.complete_spawn(shell, &scope, &authority);
         }
     }
     assert_eq!(registry.total_count(), MAX_TERMINAL_TABS);
@@ -151,7 +151,10 @@ fn a_full_terminal_list_gives_up_only_the_oldest_shell_that_ended() {
     registry.mark_ended(5);
     assert_eq!(registry.reap_oldest_exited_background("c"), Some(2));
     assert!(registry.can_spawn_for("c").is_ok());
-    let left = registry.other_project_tabs("c");
+    let left = registry.tabs_outside("c");
     assert_eq!(left.len(), MAX_TERMINAL_TABS - 1);
-    assert!(left.iter().any(|(id, _, _, ended)| *id == 5 && *ended));
+    assert!(
+        left.iter()
+            .any(|slot| slot.tab_id == 5 && slot.phase == TabPhase::Ended)
+    );
 }

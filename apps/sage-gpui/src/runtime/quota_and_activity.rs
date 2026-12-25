@@ -7,7 +7,7 @@ use sage_acp_service::{ChildTranscriptRead, ChildTranscriptReadError, TerminalsE
 use sage_acp_store::ChildTranscriptScope;
 use sage_core::error::AppResult;
 
-use super::BackendRuntime;
+use super::{BackendRuntime, invalid_request};
 
 impl BackendRuntime {
     /// Reads a subagent's full read-only child transcript by resolving the native
@@ -41,7 +41,6 @@ impl BackendRuntime {
     /// Stops a running harness background activity (e.g. Claude background task) via `SessionControl`,
     /// resolving the UI view key back to the harness's native `ExternalId` inside Rust.
     pub fn stop_session_activity(&self, owner: RuntimeOwner, activity_key: &str) -> AppResult<()> {
-        let invalid = |m: String| sage_core::error::AppError::InvalidRequest(m);
         let activity_id = sage_acp_store::session_activity_id(
             &self.inner.database,
             owner.project_id.as_str(),
@@ -49,12 +48,12 @@ impl BackendRuntime {
             owner.session_id.as_str(),
             activity_key,
         )
-        .map_err(|e| invalid(e.to_string()))?
-        .ok_or_else(|| invalid("Background activity is no longer running.".into()))?;
+        .map_err(invalid_request)?
+        .ok_or_else(|| invalid_request("Background activity is no longer running."))?;
         self.inner
             .acp
             .control_session(owner, SessionControl::StopActivity { activity_id })
-            .map_err(|e| invalid(e.to_string()))?;
+            .map_err(invalid_request)?;
         Ok(())
     }
 

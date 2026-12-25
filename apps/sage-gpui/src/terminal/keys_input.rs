@@ -1,49 +1,47 @@
-//! Terminal keyboard, paste, and multi-line paste guard handlers (`T5`, `A3`, `A8`).
-
 use std::ops::Range;
 
 use alacritty_terminal::grid::Scroll;
 use alacritty_terminal::term::TermMode;
 use gpui::{
-    App, Bounds, ClipboardItem, Context, EntityInputHandler, Focusable as _, Keystroke, Pixels,
-    Point, Size, UTF16Selection, Window, px,
+    App, Bounds, ClipboardItem, Context, Entity, EntityInputHandler, Focusable as _, KeyDownEvent,
+    Keystroke, Pixels, Point, UTF16Selection, Window, px, size,
 };
+use gpui_component::input::InputState;
 
 use super::is_terminal_visible_in_ui;
-use super::render::{VIEWPORT_PAD_X, VIEWPORT_PAD_Y};
 use super::selection::needs_multiline_paste_guard;
 use super::vt_keys::{
-    encode_keystroke_with_mode, is_copy_shortcut, is_find_shortcut, is_paste_shortcut,
-    wrap_bracketed_paste,
+    encode_keystroke_with_mode, is_copy_shortcut, is_find_shortcut, is_only_shift,
+    is_paste_shortcut, line_breaks_as_enter, wrap_bracketed_paste,
 };
-use super::{OutputCommand, TerminalCommand, TerminalDock};
+use super::{OutputCommand, TerminalCommand, TerminalDock, ViewportGeometry};
 use crate::shell::ToggleTerminal;
 
 impl TerminalDock {
     pub(super) fn paste_clipboard(&mut self, cx: &mut Context<Self>) {
-        let Some(text) = cx
-            .read_from_clipboard()
-            .and_then(|item| item.text())
-            .filter(|t| !t.is_empty())
-        else {
-            return;
-        };
-        self.paste_text_with_guard(&text, cx);
+        if let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) {
+            self.paste_text_with_guard(text, cx);
+        }
     }
 
-    fn paste_text_with_guard(&mut self, text: &str, cx: &mut Context<Self>) {
-        let Some(tab) = self.active_tab() else {
-            let is_one_line = !needs_multiline_paste_guard(text, false);
-            self.keep_typed(is_one_line.then(|| wrap_bracketed_paste(text, false)));
-            return;
-        };
-        let bracketed = tab.term.mode().contains(TermMode::BRACKETED_PASTE);
-        if needs_multiline_paste_guard(text, bracketed) {
-            self.pending_paste = Some(text.to_owned());
-            cx.notify();
+    fn uses_mode(&self, mode: TermMode) -> bool {
+        self.active_tab()
+            .is_some_and(|tab| tab.term.mode().contains(mode))
+    }
+
+    fn paste_text_with_guard(&mut self, text: String, cx: &mut Context<Self>) {
+        if text.is_empty() {
             return;
         }
-        self.write_paste_text(text, cx);
+        if self.active_tab().is_none() {
+            let is_one_line = !needs_multiline_paste_guard(&text, false);
+            self.keep_typed(is_one_line.then(|| wrap_bracketed_paste(&text, false)));
+        } else if needs_multiline_paste_guard(&text, self.uses_mode(TermMode::BRACKETED_PASTE)) {
+            self.pending_paste = Some(text);
+            cx.notify();
+        } else {
+            self.paste_text(&text, cx);
+        }
     }
 
     pub(crate) fn run_text(&mut self, text: &str, cx: &mut Context<Self>) {
@@ -51,105 +49,56 @@ impl TerminalDock {
             .update(cx, |state, cx| state.open_terminal_surface(cx));
         self.output_feed = None;
         if self.active_tab().is_some_and(|tab| !tab.ended) {
-            self.write_paste_text(text, cx);
-            self.write_active_bytes(b"\r".to_vec(), cx);
+            self.paste_text(text, cx);
+            self.write_to_program(b"\r".to_vec(), cx);
         } else {
             self.spawn_session(Some(text.to_owned()), false, cx);
         }
     }
 
-    fn write_committed_text(&mut self, text: &str, cx: &mut Context<Self>) {
-        if text.is_empty() || !is_terminal_visible_in_ui(self.state.read(cx)) {
-            return;
-        }
-        let bytes = if text.contains('\n') {
-            text.replace("\r\n", "\r").replace('\n', "\r").into_bytes()
-        } else {
-            text.as_bytes().to_vec()
-        };
-        let wrote = {
-            let Some(tab) = self.input_tab_mut() else {
-                self.keep_typed(Some(bytes));
-                return;
-            };
-            tab.term.selection = None;
-            if tab.term.grid().display_offset() > 0 {
-                tab.term.scroll_display(Scroll::Bottom);
-                cx.notify();
-            }
-            tab.pty.write_bytes(bytes)
-        };
-        if !wrote {
-            self.notify_input_buffer_full(cx);
-        }
-    }
-
     pub(super) fn confirm_pending_paste(&mut self, cx: &mut Context<Self>) {
         if let Some(text) = self.pending_paste.take() {
-            self.write_paste_text(&text, cx);
+            self.paste_text(&text, cx);
             cx.notify();
         }
     }
 
-    fn write_paste_text(&mut self, text: &str, cx: &mut Context<Self>) {
-        let wrote = {
-            let Some(tab) = self.input_tab_mut() else {
-                return;
-            };
-            let bracketed = tab.term.mode().contains(TermMode::BRACKETED_PASTE);
-            let payload = wrap_bracketed_paste(text, bracketed);
-            if tab.term.grid().display_offset() > 0 {
-                tab.term.scroll_display(Scroll::Bottom);
-                cx.notify();
-            }
-            tab.pty.write_bytes(payload)
-        };
-        if !wrote {
-            self.notify_input_buffer_full(cx);
-        }
+    fn paste_text(&mut self, text: &str, cx: &mut Context<Self>) {
+        let bracketed = self.uses_mode(TermMode::BRACKETED_PASTE);
+        self.send_input(wrap_bracketed_paste(text, bracketed), cx);
     }
 
-    fn keep_typed(&mut self, bytes: Option<Vec<u8>>) -> bool {
-        let starting = self
-            .active_tab_id()
-            .filter(|_| self.active_shell_is_starting());
-        if let Some(id) = starting {
-            self.registry.keep_typed(id, bytes);
+    fn type_into_program(&mut self, bytes: Vec<u8>, cx: &mut Context<Self>) {
+        if let Some(tab) = self.active_tab_mut() {
+            tab.term.selection = None;
+        } else {
+            return self.keep_typed(Some(bytes));
         }
-        starting.is_some()
+        self.send_input(bytes, cx);
+    }
+
+    fn keep_typed(&mut self, bytes: Option<Vec<u8>>) {
+        if let Some(tab_id) = self.active_tab_id() {
+            self.registry.keep_typed(tab_id, bytes);
+        }
     }
 
     pub(super) fn takes_text(&self) -> bool {
         self.active_tab().is_some() || self.active_shell_is_starting()
     }
 
-    pub(super) fn write_active_bytes(&mut self, bytes: Vec<u8>, cx: &mut Context<Self>) {
-        let wrote = match self.input_tab_mut() {
-            Some(tab) => tab.pty.write_bytes(bytes),
-            None => return,
-        };
-        if !wrote {
-            self.notify_input_buffer_full(cx);
-        }
-    }
-
     pub(super) fn on_key_down(
         &mut self,
-        event: &gpui::KeyDownEvent,
+        event: &KeyDownEvent,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let find_focused =
-            self.find_open && self.find_input.read(cx).focus_handle(cx).is_focused(window);
-        let rename_focused = self.renaming_tab.is_some()
-            && self
-                .rename_input
-                .read(cx)
-                .focus_handle(cx)
-                .is_focused(window);
-        if find_focused || rename_focused {
+        let types_in =
+            |input: &Entity<InputState>| input.read(cx).focus_handle(cx).is_focused(window);
+        let finds = self.find_open && types_in(&self.find_input);
+        if finds || (self.renaming_tab.is_some() && types_in(&self.rename_input)) {
             if event.keystroke.key.eq_ignore_ascii_case("escape") {
-                if find_focused {
+                if finds {
                     self.close_find(window, cx);
                 } else {
                     self.cancel_rename_tab(window, cx);
@@ -159,11 +108,8 @@ impl TerminalDock {
             return;
         }
         let mods = event.keystroke.modifiers;
-        if (event.prefer_character_input || event.keystroke.key.is_empty())
-            && !mods.control
-            && !mods.alt
-            && !mods.platform
-        {
+        let is_text = event.prefer_character_input || event.keystroke.key.is_empty();
+        if is_text && !mods.control && !mods.alt && !mods.platform {
             return;
         }
         if self.handle_keystroke(&event.keystroke, cx) {
@@ -184,8 +130,7 @@ impl TerminalDock {
                 || self.pending_paste.take().is_some()
                 || std::mem::take(&mut self.find_open))
         {
-            self.find_matches.clear();
-            self.find_active_idx = 0;
+            self.forget_matches();
             cx.notify();
             return true;
         }
@@ -201,43 +146,25 @@ impl TerminalDock {
             self.paste_clipboard(cx);
             return true;
         }
-
-        let wrote = {
-            let Some(tab) = self.input_tab_mut() else {
-                let typed = encode_keystroke_with_mode(keystroke, false);
-                return typed.is_some() && self.keep_typed(typed);
-            };
-            let mods = keystroke.modifiers;
-            if mods.shift
-                && !mods.control
-                && !mods.alt
-                && !mods.platform
-                && !tab.term.mode().contains(TermMode::ALT_SCREEN)
-                && let Some(scroll) = match keystroke.key.as_str() {
-                    "pageup" => Some(Scroll::PageUp),
-                    "pagedown" => Some(Scroll::PageDown),
-                    _ => None,
-                }
-            {
-                tab.term.scroll_display(scroll);
-                cx.notify();
-                return true;
-            }
-
-            let app_cursor = tab.term.mode().contains(TermMode::APP_CURSOR);
-            let Some(bytes) = encode_keystroke_with_mode(keystroke, app_cursor) else {
-                return false;
-            };
-            tab.term.selection = None;
-            if tab.term.grid().display_offset() > 0 {
-                tab.term.scroll_display(Scroll::Bottom);
-                cx.notify();
-            }
-            tab.pty.write_bytes(bytes)
+        let page = match keystroke.key.as_str() {
+            _ if !is_only_shift(keystroke.modifiers) => None,
+            "pageup" => Some(Scroll::PageUp),
+            "pagedown" => Some(Scroll::PageDown),
+            _ => None,
         };
-        if !wrote {
-            self.notify_input_buffer_full(cx);
+        if let Some(page) = page.filter(|_| !self.uses_mode(TermMode::ALT_SCREEN))
+            && let Some(tab) = self.input_tab_mut()
+        {
+            tab.term.scroll_display(page);
+            cx.notify();
+            return true;
         }
+        let app_cursor = self.uses_mode(TermMode::APP_CURSOR);
+        let bytes = encode_keystroke_with_mode(keystroke, app_cursor);
+        let Some(bytes) = bytes.filter(|_| self.takes_text()) else {
+            return false;
+        };
+        self.type_into_program(bytes, cx);
         true
     }
 }
@@ -282,8 +209,8 @@ impl EntityInputHandler for TerminalDock {
     }
 
     fn paste(&mut self, item: ClipboardItem, _window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(text) = item.text().filter(|text| !text.is_empty()) {
-            self.paste_text_with_guard(&text, cx);
+        if let Some(text) = item.text() {
+            self.paste_text_with_guard(text, cx);
         }
     }
 
@@ -295,7 +222,9 @@ impl EntityInputHandler for TerminalDock {
         cx: &mut Context<Self>,
     ) {
         self.ime_marked_text = None;
-        self.write_committed_text(text, cx);
+        if !text.is_empty() && is_terminal_visible_in_ui(self.state.read(cx)) {
+            self.type_into_program(line_breaks_as_enter(text).into_bytes(), cx);
+        }
     }
 
     fn replace_and_mark_text_in_range(
@@ -317,19 +246,10 @@ impl EntityInputHandler for TerminalDock {
         _window: &mut Window,
         _cx: &mut Context<Self>,
     ) -> Option<Bounds<Pixels>> {
-        let tab = self.active_tab()?;
-        let geom = self.viewport_geom.get();
-        let grid = tab.term.grid();
-        let cursor = grid.cursor.point;
-        let row = (cursor.line.0 + grid.display_offset() as i32).max(0) as f32;
-        let col = cursor.column.0 as f32;
-        Some(Bounds::new(
-            Point::new(
-                element_bounds.origin.x + px(VIEWPORT_PAD_X + col * geom.cell_width),
-                element_bounds.origin.y + px(VIEWPORT_PAD_Y + row * geom.line_height),
-            ),
-            Size::new(px(geom.cell_width), px(geom.line_height)),
-        ))
+        let ViewportGeometry { cell, .. } = self.viewport_geom.get();
+        let at = cell.cursor_place(&self.active_tab()?.term);
+        let area = size(px(cell.width), px(cell.height));
+        Some(Bounds::new(element_bounds.origin + at, area))
     }
 
     fn character_index_for_point(
