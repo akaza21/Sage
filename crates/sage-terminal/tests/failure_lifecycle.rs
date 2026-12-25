@@ -151,7 +151,8 @@ async fn close_project_isolates_projects_and_terminate_session_reaps_orphan_spaw
     // `terminate_session` reaps a session directly even after its project generation bumped.
     auth_b.generation.store(1, Ordering::SeqCst);
     assert_eq!(
-        port.close(&auth_b, &scope_b, created_b.handle).await,
+        port.write_input(&auth_b, &scope_b, created_b.handle, "echo b")
+            .await,
         Err(TerminalError::InvalidScope)
     );
     let wrong_scope = TerminalScope {

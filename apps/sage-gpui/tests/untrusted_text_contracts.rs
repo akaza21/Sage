@@ -4,6 +4,7 @@ use std::path::Path;
 use std::time::{Duration, Instant};
 
 use alacritty_terminal::Term;
+use alacritty_terminal::event::WindowSize;
 use alacritty_terminal::grid::Dimensions;
 use alacritty_terminal::index::{Column, Line, Point};
 use alacritty_terminal::term::{Config, TermMode};
@@ -41,7 +42,13 @@ impl Dimensions for Size {
 }
 
 fn terminal() -> (TerminalEventListener, Term<TerminalEventListener>) {
-    let listener = TerminalEventListener::new(true, 80, 24, 8, 18);
+    let size = WindowSize {
+        num_lines: 24,
+        num_cols: 80,
+        cell_width: 8,
+        cell_height: 18,
+    };
+    let listener = TerminalEventListener::new(true, size);
     let term = Term::new(Config::default(), &Size, listener.clone());
     (listener, term)
 }

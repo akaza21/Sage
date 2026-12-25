@@ -186,8 +186,7 @@ pub(super) fn render_new_tab(
 impl AgentRightPane {
     fn open_tile(&mut self, lens: Option<RightPaneLens>, cx: &mut Context<Self>) {
         if lens == Some(RightPaneLens::Terminal) {
-            self.terminal_dock
-                .update(cx, |dock, cx| dock.open_or_spawn_tab(true, cx));
+            self.terminal_dock.update(cx, |dock, cx| dock.open_tab(cx));
         }
         self.state.update(cx, |state, cx| match lens {
             Some(lens) => state.open_right_pane_lens(lens, cx),

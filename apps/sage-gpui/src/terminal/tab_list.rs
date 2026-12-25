@@ -26,8 +26,9 @@ struct TabName {
 
 impl TerminalDock {
     fn shown_tab_ids(&self) -> Vec<usize> {
-        let tabs = self.registry.visible_tab_ids(&self.active_project_key());
-        tabs.into_iter().map(|(tab_id, _)| tab_id).collect()
+        let project = self.active_project_key();
+        let tabs = self.registry.tabs_of(&project);
+        tabs.map(|slot| slot.tab_id).collect()
     }
 
     pub(super) fn move_tab(&mut self, tab_id: usize, down: bool, cx: &mut Context<Self>) {
@@ -41,7 +42,7 @@ impl TerminalDock {
             }
         });
         if let Some(to) = next.and_then(|next| tab_ids.get(next)) {
-            self.reorder_tab_by_id(tab_id, *to, cx);
+            self.reorder_tab(tab_id, *to, cx);
         }
     }
 
@@ -231,7 +232,7 @@ impl TerminalDock {
             })
             .drag_over::<TerminalTabDrag>(move |row, _, _, _| row.bg(palette.accent_surface))
             .on_drop(cx.listener(move |dock, drag: &TerminalTabDrag, _, cx| {
-                dock.reorder_tab_by_id(drag.0, tab_id, cx);
+                dock.reorder_tab(drag.0, tab_id, cx);
             }))
             .on_click(
                 cx.listener(move |dock, event: &gpui::ClickEvent, window, cx| {

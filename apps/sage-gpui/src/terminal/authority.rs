@@ -1,35 +1,49 @@
-//! Per-project terminal authority validating each terminal against its owning project generation.
-
-use sage_core::sync::lock;
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
 use sage_acp_protocol::contract::{ProjectGeneration, SageProjectId};
+use sage_core::sync::lock;
 use sage_terminal::{TerminalError, TerminalScope};
 
 pub const HOME_TERMINAL_PROJECT_ID: &str = "sage-home-terminal";
 
-fn normalize_project_key(project_id: Option<&str>) -> &str {
+fn project_key(project_id: Option<&str>) -> String {
     project_id
         .map(str::trim)
-        .filter(|s| !s.is_empty())
+        .filter(|id| !id.is_empty())
         .unwrap_or(HOME_TERMINAL_PROJECT_ID)
+        .to_owned()
 }
 
-#[derive(Debug)]
+#[derive(Debug, Default)]
 struct AuthorityState {
     active_project: String,
-    /// Per-project live generation map. Switching the active UI project never
-    /// invalidates other live projects; only explicit removal or reload does.
     live_projects: HashMap<String, u64>,
-    next_generation: u64,
+    last_generation: u64,
 }
 
-/// Shared per-project authority enforced by `GpuiTerminalAuthority::lock_project`.
-///
-/// Authorizes every terminal against its own owning `(project_id, generation)`
-/// even while another project is temporarily active in the UI, and invalidates
-/// a project only when it is removed or reloaded.
+impl AuthorityState {
+    fn next_generation(&mut self) -> u64 {
+        self.last_generation += 1;
+        self.last_generation
+    }
+
+    fn generation(&self, project_id: &str) -> Result<ProjectGeneration, TerminalError> {
+        let live = self.live_projects.get(project_id);
+        live.and_then(|generation| ProjectGeneration::new(*generation).ok())
+            .ok_or(TerminalError::InvalidScope)
+    }
+
+    fn active_scope(&self) -> Result<TerminalScope, TerminalError> {
+        Ok(TerminalScope {
+            project: SageProjectId::parse(self.active_project.clone())
+                .map_err(|_| TerminalError::InvalidScope)?,
+            generation: self.generation(&self.active_project)?,
+            chat: None,
+        })
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct TerminalProjectAuthority {
     inner: Arc<Mutex<AuthorityState>>,
@@ -37,63 +51,37 @@ pub struct TerminalProjectAuthority {
 
 impl TerminalProjectAuthority {
     pub fn new(initial_project_id: Option<&str>) -> Self {
-        let project = normalize_project_key(initial_project_id).to_owned();
-        let mut live_projects = HashMap::new();
-        live_projects.insert(project.clone(), 0);
+        let active_project = project_key(initial_project_id);
+        let inner = AuthorityState {
+            live_projects: HashMap::from([(active_project.clone(), 0)]),
+            active_project,
+            last_generation: 0,
+        };
         Self {
-            inner: Arc::new(Mutex::new(AuthorityState {
-                active_project: project,
-                live_projects,
-                next_generation: 1,
-            })),
+            inner: Arc::new(Mutex::new(inner)),
         }
     }
 
     pub fn active_project_key(&self) -> String {
-        let guard = lock(&self.inner);
-        guard.active_project.clone()
+        lock(&self.inner).active_project.clone()
     }
 
-    /// Switches the active UI project without revoking other live projects.
-    /// Returns `Some((project, generation))` when the active project changed.
-    pub fn sync_project(
-        &self,
-        next_project_id: Option<&str>,
-    ) -> Option<(SageProjectId, ProjectGeneration)> {
-        let target = normalize_project_key(next_project_id);
-        let mut guard = lock(&self.inner);
-        if guard.active_project == target {
+    pub fn sync_project(&self, next_project_id: Option<&str>) -> Option<TerminalScope> {
+        let target = project_key(next_project_id);
+        let mut state = lock(&self.inner);
+        if state.active_project == target {
             return None;
         }
-        guard.active_project = target.to_owned();
-        let gen_num = if let Some(&existing) = guard.live_projects.get(target) {
-            existing
-        } else {
-            let next = guard.next_generation;
-            guard.next_generation = guard.next_generation.saturating_add(1);
-            guard.live_projects.insert(target.to_owned(), next);
-            next
-        };
-        let pid = SageProjectId::parse(target.to_owned()).ok()?;
-        let generation = ProjectGeneration::new(gen_num).ok()?;
-        Some((pid, generation))
+        if !state.live_projects.contains_key(&target) {
+            let generation = state.next_generation();
+            state.live_projects.insert(target.clone(), generation);
+        }
+        state.active_project = target;
+        state.active_scope().ok()
     }
 
     pub fn current_scope(&self) -> Result<TerminalScope, TerminalError> {
-        let guard = lock(&self.inner);
-        let gen_num = *guard
-            .live_projects
-            .get(&guard.active_project)
-            .ok_or(TerminalError::InvalidScope)?;
-        let project = SageProjectId::parse(guard.active_project.clone())
-            .map_err(|_| TerminalError::InvalidScope)?;
-        let generation =
-            ProjectGeneration::new(gen_num).map_err(|_| TerminalError::InvalidScope)?;
-        Ok(TerminalScope {
-            project,
-            generation,
-            chat: None,
-        })
+        lock(&self.inner).active_scope()
     }
 
     pub fn authorize(
@@ -101,73 +89,26 @@ impl TerminalProjectAuthority {
         project: &SageProjectId,
         generation: ProjectGeneration,
     ) -> Result<(), TerminalError> {
-        let guard = lock(&self.inner);
-        let &live_gen = guard
+        let live = lock(&self.inner).generation(project.as_str())?;
+        (live == generation)
+            .then_some(())
+            .ok_or(TerminalError::InvalidScope)
+    }
+
+    pub fn reload_project(&self, project_id: &str) {
+        let mut state = lock(&self.inner);
+        let generation = state.next_generation();
+        state
             .live_projects
-            .get(project.as_str())
-            .ok_or(TerminalError::InvalidScope)?;
-        let expected_gen =
-            ProjectGeneration::new(live_gen).map_err(|_| TerminalError::InvalidScope)?;
-        if expected_gen == generation {
-            Ok(())
-        } else {
-            Err(TerminalError::InvalidScope)
-        }
+            .insert(project_id.to_owned(), generation);
     }
 
-    /// Revokes a removed project's authority without affecting other projects.
-    pub fn remove_project(&self, project_id: &str) -> Option<SageProjectId> {
-        if project_id == HOME_TERMINAL_PROJECT_ID {
-            return None;
-        }
-        let mut guard = lock(&self.inner);
-        guard.live_projects.remove(project_id)?;
-        if guard.active_project == project_id {
-            guard.active_project = HOME_TERMINAL_PROJECT_ID.to_owned();
-            if !guard.live_projects.contains_key(HOME_TERMINAL_PROJECT_ID) {
-                let next = guard.next_generation;
-                guard.next_generation = guard.next_generation.saturating_add(1);
-                guard
-                    .live_projects
-                    .insert(HOME_TERMINAL_PROJECT_ID.to_owned(), next);
-            }
-        }
-        SageProjectId::parse(project_id.to_owned()).ok()
-    }
-
-    /// Bumps a reloaded project's generation so its prior terminals fail authorization.
-    pub fn reload_project(&self, project_id: &str) -> Option<(SageProjectId, ProjectGeneration)> {
-        let mut guard = lock(&self.inner);
-        let next = guard.next_generation;
-        guard.next_generation = guard.next_generation.saturating_add(1);
-        guard.live_projects.insert(project_id.to_owned(), next);
-        let pid = SageProjectId::parse(project_id.to_owned()).ok()?;
-        let generation = ProjectGeneration::new(next).ok()?;
-        Some((pid, generation))
-    }
-
-    /// Revokes any previously registered project no longer present in `live_ids`
-    /// (always keeping `HOME_TERMINAL_PROJECT_ID` and the current active project).
-    pub fn reconcile_live_projects(&self, live_ids: &[String]) -> Vec<SageProjectId> {
-        let live_set: HashSet<&str> = live_ids.iter().map(String::as_str).collect();
-        let mut guard = lock(&self.inner);
-        let stale_keys: Vec<String> = guard
-            .live_projects
-            .keys()
-            .filter(|k| {
-                k.as_str() != HOME_TERMINAL_PROJECT_ID
-                    && k.as_str() != guard.active_project.as_str()
-                    && !live_set.contains(k.as_str())
-            })
-            .cloned()
-            .collect();
-        let mut removed = Vec::with_capacity(stale_keys.len());
-        for key in stale_keys {
-            guard.live_projects.remove(&key);
-            if let Ok(pid) = SageProjectId::parse(key) {
-                removed.push(pid);
-            }
-        }
-        removed
+    pub fn reconcile_live_projects(&self, live_ids: &[String]) -> Vec<String> {
+        let mut state = lock(&self.inner);
+        let active = state.active_project.clone();
+        let removed = state.live_projects.extract_if(|id, _| {
+            id != HOME_TERMINAL_PROJECT_ID && *id != active && !live_ids.contains(id)
+        });
+        removed.map(|(id, _)| id).collect()
     }
 }
