@@ -95,8 +95,16 @@ fn direct_save_preserves_encodings_clears_stale_recovery_and_bypasses_quota() {
     assert_eq!(manual.outcome, "saved");
     assert_eq!(fs::read_to_string(&extra).unwrap(), "after\n");
 
-    // Sanity-check buffered save path remains operational.
+    // Sanity-check buffered save path remains operational (and frees a recovery slot).
     assert_eq!(fixture.save("q_0.txt").unwrap().outcome, "saved");
+
+    // Refused encoding save persists dirty recovery buffer immediately.
+    let mut bad_enc = fixture.snapshot_request("direct.txt", "\u{7d42}\n");
+    bad_enc.encoding = TextEncoding::Windows1252;
+    assert!(save_direct(&fixture.store, &fixture.workspace, bad_enc).is_err());
+    let kept = fixture.open("direct.txt").unwrap();
+    assert!(kept.dirty);
+    assert_eq!(kept.buffer.content, "\u{7d42}\n");
     fixture.assert_no_temps();
 }
 

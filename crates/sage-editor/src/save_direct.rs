@@ -44,12 +44,20 @@ pub fn save_direct(
 
     let (written_fp, text_fp, encoded_len) = {
         let materialized = materialize_content(&request.content, &request.line_ending);
-        let encoded = encode_materialized(&materialized, request.encoding)?;
+        let materialized_fp = fingerprint(materialized.as_bytes());
+        let encoded = match encode_materialized(&materialized, request.encoding) {
+            Ok(encoded) => encoded,
+            Err(error) => {
+                drop(materialized);
+                persist_on_failure(store, workspace, &request, &materialized_fp);
+                return Err(error);
+            }
+        };
         let written_fp = fingerprint(&encoded);
         let text_fp = if request.encoding == TextEncoding::Utf8 {
             written_fp.clone()
         } else {
-            fingerprint(materialized.as_bytes())
+            materialized_fp
         };
         if request.base.fingerprint == ABSENT_FINGERPRINT {
             let encoded_owned = encoded.into_owned();
@@ -69,13 +77,28 @@ pub fn save_direct(
     let (parent_path, file_name) = split_contract_path(&path);
     let parent = match HeldParent::open(workspace, parent_path) {
         Ok(parent) => parent,
-        Err(error) if is_not_found(&error) => return Ok(direct_conflict(request, text_fp, None)),
-        Err(error) => return Err(error),
+        Err(error) if is_not_found(&error) => {
+            persist_on_failure(store, workspace, &request, &text_fp);
+            return Ok(direct_conflict(request, text_fp, None));
+        }
+        Err(error) => {
+            persist_on_failure(store, workspace, &request, &text_fp);
+            return Err(error);
+        }
     };
 
-    let pre = parent.read_pre_swap(file_name, &request.base.fingerprint, &written_fp)?;
+    let pre = match parent.read_pre_swap(file_name, &request.base.fingerprint, &written_fp) {
+        Ok(pre) => pre,
+        Err(error) => {
+            persist_on_failure(store, workspace, &request, &text_fp);
+            return Err(error);
+        }
+    };
     let (mut identity, permissions, byte_len, modified_nanos) = match pre {
-        PreSwapCheck::Conflict(disk) => return Ok(direct_conflict(request, text_fp, disk)),
+        PreSwapCheck::Conflict(disk) => {
+            persist_on_failure(store, workspace, &request, &text_fp);
+            return Ok(direct_conflict(request, text_fp, disk));
+        }
         PreSwapCheck::Unchanged {
             byte_len,
             modified_at,
@@ -99,15 +122,29 @@ pub fn save_direct(
         } => (identity, permissions, byte_len, modified_nanos),
     };
 
-    let temp_path = temporary_contract_path(&path)?;
+    let temp_path = match temporary_contract_path(&path) {
+        Ok(temp_path) => temp_path,
+        Err(error) => {
+            persist_on_failure(store, workspace, &request, &text_fp);
+            return Err(error);
+        }
+    };
     let (_, temp_name) = split_contract_path(&temp_path);
     let installed = {
         let materialized = materialize_content(&request.content, &request.line_ending);
-        let encoded = encode_materialized(&materialized, request.encoding)?;
+        let encoded = match encode_materialized(&materialized, request.encoding) {
+            Ok(encoded) => encoded,
+            Err(error) => {
+                drop(materialized);
+                persist_on_failure(store, workspace, &request, &text_fp);
+                return Err(error);
+            }
+        };
         match parent.write_temporary_file_hashed(temp_name, permissions, &encoded) {
             Ok(installed) => installed,
             Err(error) => {
                 let _ = parent.remove(temp_name);
+                persist_on_failure(store, workspace, &request, &text_fp);
                 return Err(error);
             }
         }
@@ -134,31 +171,38 @@ pub fn save_direct(
         Ok(None) => {}
         Ok(Some(conflict)) => {
             let _ = parent.remove(temp_name);
+            persist_on_failure(store, workspace, &request, &text_fp);
             return Ok(direct_conflict(request, text_fp, conflict));
         }
         Err(error) => {
             let _ = parent.remove(temp_name);
+            persist_on_failure(store, workspace, &request, &text_fp);
             return Err(error);
         }
     }
 
-    parent.sync()?;
-    let modified_at = parent
-        .verify_swap_stat(
-            workspace,
-            parent_path,
-            &path,
-            file_name,
-            installed,
-            encoded_len,
-        )
-        .map_err(|_| {
-            AppError::InvalidRequest(
+    if let Err(error) = parent.sync() {
+        persist_on_failure(store, workspace, &request, &text_fp);
+        return Err(error);
+    }
+    let modified_at = match parent.verify_swap_stat(
+        workspace,
+        parent_path,
+        &path,
+        file_name,
+        installed,
+        encoded_len,
+    ) {
+        Ok(modified_at) => modified_at,
+        Err(_) => {
+            persist_on_failure(store, workspace, &request, &text_fp);
+            return Err(AppError::InvalidRequest(
                 "the content was written, but the file's location changed during the save or \
                  could not be verified; the unsaved buffer is kept"
                     .into(),
-            )
-        })?;
+            ));
+        }
+    };
     store.delete_editor_buffer(workspace.project_id(), &request.resource)?;
 
     let version = DocumentVersion {
@@ -192,6 +236,7 @@ fn create_direct(
     }
     let path = request.resource.relative_path.clone();
     if let Some(disk) = read_disk_document_if_present(workspace, &path)? {
+        persist_on_failure(store, workspace, &request, text_fp);
         return Ok(direct_conflict(request, text_fp.to_owned(), Some(disk)));
     }
     admit_created_path(&path)?;
@@ -227,6 +272,7 @@ fn create_in_folder_direct(
     let _ = parent.remove(temp_name);
     if !created? {
         let disk = read_disk_document_if_present(workspace, &path)?;
+        persist_on_failure(store, workspace, &request, text_fp);
         return Ok(direct_conflict(request, text_fp.to_owned(), disk));
     }
     parent.sync()?;
@@ -258,6 +304,29 @@ fn create_in_folder_direct(
         outcome: "saved".into(),
         document: saved_clean_document(workspace, request, version, text_fp.to_owned()),
     })
+}
+
+fn persist_on_failure(
+    store: &dyn EditorPersistence,
+    workspace: &Workspace,
+    request: &BufferSnapshotRequest,
+    text_fp: &str,
+) {
+    let has_recovery = store
+        .editor_buffer(workspace.project_id(), &request.resource)
+        .ok()
+        .flatten()
+        .is_some();
+    let opened_matches = opened_at(workspace, &request.resource).as_deref()
+        == Some(request.base.fingerprint.as_str());
+    let disk_matches = request.base.fingerprint != ABSENT_FINGERPRINT
+        && read_disk_document_if_present(workspace, &request.resource.relative_path)
+            .ok()
+            .flatten()
+            .is_some_and(|d| d.version.fingerprint == request.base.fingerprint);
+    if has_recovery || opened_matches || disk_matches {
+        let _ = store.persist_editor_buffer(workspace.project_id(), request, text_fp);
+    }
 }
 
 fn effective_line_ending(content: &str, requested: &str) -> String {
