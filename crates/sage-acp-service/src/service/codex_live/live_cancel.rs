@@ -1,5 +1,6 @@
 use crate::service::{CodexSessionError, live_lanes::Lane};
 use sage_acp_protocol::scheduler::RuntimeOwner;
+use sage_core::sync::lock;
 
 use super::{
     helpers::{map_slot_error, recovery_required},
@@ -34,10 +35,7 @@ impl Lane<'_> {
         if !host.has_shutdown_recovery() {
             return Ok(false);
         }
-        let evicting = self
-            .eviction
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
+        let evicting = lock(&self.eviction)
             .take()
             .filter(|claim| claim.is_for(&host));
         let Some(claim) = evicting.or_else(|| host.claim_idle_park()) else {

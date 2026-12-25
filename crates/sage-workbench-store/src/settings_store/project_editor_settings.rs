@@ -24,10 +24,7 @@ impl SettingsStore {
     pub fn project_editor_settings(&self, project_id: &str) -> AppResult<EditorSettings> {
         let mut settings = EditorSettings::new();
         read_rows(
-            &self
-                .0
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner),
+            &self.lock(),
             "SELECT key, value FROM project_editor_settings WHERE project_id = ?1",
             [project_id],
             &mut settings,
@@ -56,10 +53,7 @@ impl SettingsStore {
             },
             None => None,
         };
-        let connection = self
-            .0
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let connection = self.lock();
         match value {
             Some(value) => connection.execute(
                 "INSERT INTO project_editor_settings(project_id, key, value) VALUES (?1, ?2, ?3)
@@ -76,9 +70,7 @@ impl SettingsStore {
     }
 
     pub fn clear_project_editor_settings(&self, project_id: &str) -> AppResult<()> {
-        self.0
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
+        self.lock()
             .execute(
                 "DELETE FROM project_editor_settings WHERE project_id = ?1",
                 [project_id],

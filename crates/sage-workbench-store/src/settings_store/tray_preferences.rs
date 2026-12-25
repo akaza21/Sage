@@ -18,10 +18,7 @@ pub(super) fn migrate(connection: &Connection) -> AppResult<()> {
 
 impl SettingsStore {
     pub fn keep_in_tray(&self) -> AppResult<bool> {
-        let connection = self
-            .0
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let connection = self.lock();
         Ok(connection
             .query_row(
                 "SELECT keep_in_tray FROM tray_preferences WHERE singleton = 1",
@@ -34,10 +31,7 @@ impl SettingsStore {
     }
 
     pub fn set_keep_in_tray(&self, enabled: bool) -> AppResult<bool> {
-        let connection = self
-            .0
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let connection = self.lock();
         connection
             .execute(
                 "INSERT INTO tray_preferences(singleton, keep_in_tray) VALUES (1, ?1)

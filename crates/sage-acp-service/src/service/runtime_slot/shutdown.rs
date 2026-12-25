@@ -1,26 +1,19 @@
 use super::*;
+use sage_core::sync::lock;
 
 impl RuntimeSlot {
     pub(crate) fn install_agents_listener(
         &self,
         handle: crate::delegation::mcp_transport::AgentsMcpStopHandle,
     ) {
-        let prev = self
-            .agents_listener
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .replace(handle);
+        let prev = lock(&self.agents_listener).replace(handle);
         if let Some(old) = prev {
             old.stop();
         }
     }
 
     pub(crate) fn stop_agents_listener(&self) {
-        let prev = self
-            .agents_listener
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .take();
+        let prev = lock(&self.agents_listener).take();
         if let Some(old) = prev {
             old.stop();
         }

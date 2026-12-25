@@ -261,10 +261,7 @@ pub(super) fn migrate(
 
 impl SettingsStore {
     pub fn ui_appearance(&self) -> AppResult<UiAppearance> {
-        let connection = self
-            .0
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let connection = self.lock();
         let row = match connection.query_row(
             "SELECT font_size, density, theme, preferences_json
              FROM ui_appearance WHERE singleton = 1",
@@ -349,10 +346,7 @@ impl SettingsStore {
         };
         let prefs_json = serde_json::to_string(&prefs)
             .map_err(|error| AppError::InvalidRequest(error.to_string()))?;
-        let connection = self
-            .0
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let connection = self.lock();
         connection
             .execute(
                 "INSERT INTO ui_appearance(singleton, font_size, density, theme, preferences_json)

@@ -58,10 +58,7 @@ pub(super) fn migrate(connection: &rusqlite::Connection) -> AppResult<()> {
 
 impl SettingsStore {
     pub fn session_access_modes(&self) -> AppResult<SessionAccessModes> {
-        let connection = self
-            .0
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let connection = self.lock();
         if migration_pending(&connection)? {
             return Err(AppError::InvalidRequest(
                 "Access preferences must be restored before sending.".into(),
@@ -74,10 +71,7 @@ impl SettingsStore {
         &self,
         restored_binding: Option<&str>,
     ) -> AppResult<SessionAccessModes> {
-        let mut connection = self
-            .0
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut connection = self.lock();
         let transaction = connection.transaction().db()?;
         if let Some(binding) = restored_binding {
             transaction
@@ -101,10 +95,7 @@ impl SettingsStore {
         modes: &SessionAccessModes,
     ) -> AppResult<SessionAccessModes> {
         validate(modes)?;
-        let mut connection = self
-            .0
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut connection = self.lock();
         let transaction = connection.transaction().db()?;
         transaction
             .execute("DELETE FROM binding_access_modes", [])
@@ -123,10 +114,7 @@ impl SettingsStore {
     }
 
     pub fn pending_access_migration(&self) -> AppResult<bool> {
-        let connection = self
-            .0
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let connection = self.lock();
         migration_pending(&connection)
     }
 }

@@ -35,7 +35,7 @@ pub(super) fn execute_envelopes<S: AcpStore>(
             continue;
         }
         let execute = {
-            let state = lock(queue);
+            let state = lock(&queue.state);
             !state.aborted && envelope.acknowledgement.begin_execution()
         };
         if !execute {
@@ -66,7 +66,7 @@ pub(super) fn execute_envelopes<S: AcpStore>(
         if (store_commit_unknown || caller_commit_unknown)
             && let Some(reservation) = envelope.reservation.take()
         {
-            lock(queue).unknown_reservations.push(reservation);
+            lock(&queue.state).unknown_reservations.push(reservation);
         }
     }
 }
@@ -89,7 +89,7 @@ fn execute_envelope<S: AcpStore>(
         None => return,
     };
     let execute = {
-        let state = lock(queue);
+        let state = lock(&queue.state);
         !state.aborted && envelope.acknowledgement.begin_execution()
     };
     if !execute {
@@ -121,6 +121,6 @@ fn execute_envelope<S: AcpStore>(
     if (store_commit_unknown || caller_commit_unknown)
         && let Some(reservation) = envelope.reservation.take()
     {
-        lock(queue).unknown_reservations.push(reservation);
+        lock(&queue.state).unknown_reservations.push(reservation);
     }
 }

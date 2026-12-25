@@ -63,6 +63,7 @@ use sage_acp_core::DisplayVersionCache;
 use sage_acp_service::{AcpService, BindingRegistry, ServiceHostConfig};
 use sage_acp_store::open_migrated_database;
 use sage_core::error::{AppError, AppResult};
+use sage_core::sync::lock;
 use sage_db::database::{Database, DatabaseOptions};
 use sage_db::physical_storage::StorageLimits;
 use sage_domain::harness::{HarnessDefinition, ModelOption};
@@ -417,11 +418,7 @@ impl BackendRuntime {
     }
 
     pub fn sample_resources(&self) -> ResourceSnapshot {
-        let monitor = self
-            .inner
-            .resource_monitor
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let monitor = lock(&self.inner.resource_monitor);
         monitor.sample()
     }
 

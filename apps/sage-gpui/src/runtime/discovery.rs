@@ -1,6 +1,7 @@
 //! 2-phase CLI harness discovery, cache-invalidating Refresh, parallel model pre-warming,
 //! and interactive harness sign-in helpers.
 
+use sage_core::sync::lock;
 use std::collections::HashMap;
 use std::path::PathBuf;
 
@@ -109,11 +110,7 @@ impl BackendRuntime {
             sage_acp_core::complete_search_path();
         }
         let programs = sage_acp_core::installed_programs(overrides);
-        let mut known = self
-            .inner
-            .installed_programs
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut known = lock(&self.inner.installed_programs);
         let earlier = known.replace(programs);
         earlier.is_some() && earlier != *known
     }

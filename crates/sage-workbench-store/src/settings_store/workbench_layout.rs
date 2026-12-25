@@ -84,10 +84,7 @@ fn replace_two_level_table(connection: &Connection) -> AppResult<()> {
 
 impl SettingsStore {
     pub fn workbench_layout(&self) -> AppResult<Option<WorkbenchLayout>> {
-        let connection = self
-            .0
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let connection = self.lock();
         let stored = connection
             .query_row(
                 "SELECT editor_tool_rail_width, window_mode, agent_sidebar_width,
@@ -124,10 +121,7 @@ impl SettingsStore {
 
     pub fn set_workbench_layout(&self, layout: WorkbenchLayout) -> AppResult<WorkbenchLayout> {
         let (rail, sidebar, pane, panel, maximized) = layout.normalized_sizes();
-        let connection = self
-            .0
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let connection = self.lock();
         connection
             .execute(
                 "INSERT INTO workbench_layout

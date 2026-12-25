@@ -1,3 +1,4 @@
+use sage_core::sync::lock;
 use serde::Serialize;
 use std::sync::{Arc, Mutex};
 
@@ -271,17 +272,11 @@ pub struct GoalChannel {
 
 impl GoalChannel {
     pub fn set_sink(&self, sink: GoalNoticeSink) {
-        *self
-            .sink
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(sink);
+        *lock(&self.sink) = Some(sink);
     }
 
     pub fn reserve(&self, owner: RuntimeOwner) {
-        *self
-            .entry
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(Entry {
+        *lock(&self.entry) = Some(Entry {
             owner,
             live: false,
             state: GoalState::Loading,
@@ -289,10 +284,7 @@ impl GoalChannel {
     }
 
     pub fn publish(&self, owner: &RuntimeOwner) {
-        let mut entry = self
-            .entry
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut entry = lock(&self.entry);
         let matched = if let Some(current) = entry.as_mut().filter(|e| &e.owner == owner) {
             current.live = true;
             true
@@ -313,10 +305,7 @@ impl GoalChannel {
     /// A stream frame usually leaves its goal unchanged. Clone its bounded
     /// strings only when the observation changes, never for every token delta.
     pub(crate) fn update_observed(&self, owner: &RuntimeOwner, state: &GoalState) {
-        let mut entry = self
-            .entry
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut entry = lock(&self.entry);
         let changed = match entry.as_mut().filter(|e| &e.owner == owner) {
             Some(current) if &current.state != state => {
                 current.state = state.clone();
@@ -331,37 +320,25 @@ impl GoalChannel {
     }
 
     pub fn snapshot(&self, owner: &RuntimeOwner) -> Option<GoalState> {
-        self.entry
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
+        lock(&self.entry)
             .as_ref()
             .filter(|e| e.live && &e.owner == owner)
             .map(|e| e.state.clone())
     }
 
     pub fn clear(&self, owner: &RuntimeOwner) {
-        let mut entry = self
-            .entry
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut entry = lock(&self.entry);
         if entry.as_ref().is_some_and(|e| &e.owner == owner) {
             *entry = None;
         }
     }
 
     pub fn clear_all(&self) {
-        *self
-            .entry
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner) = None;
+        *lock(&self.entry) = None;
     }
 
     fn notify(&self, owner: &RuntimeOwner) {
-        let sink = self
-            .sink
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .clone();
+        let sink = lock(&self.sink).clone();
         if let Some(sink) = sink {
             sink(GoalChangedV1 {
                 schema_version: 1,

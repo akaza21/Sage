@@ -12,6 +12,7 @@ mod worker;
 #[path = "voice_worker_events.rs"]
 mod worker_events;
 
+use sage_core::sync::lock;
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::process::{Child, ChildStdout, Command, Stdio};
@@ -43,9 +44,7 @@ const FLUSH_LIMIT: Duration = Duration::from_millis(1_800);
 const CANCEL_LIMIT: Duration = Duration::from_millis(300);
 
 pub(super) fn lock_or_recover<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
-    mutex
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
+    lock(mutex)
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

@@ -1,3 +1,4 @@
+use sage_core::sync::lock;
 use std::{
     collections::{HashMap, HashSet},
     fs,
@@ -66,10 +67,7 @@ impl DisplayVersionCache {
     }
 
     pub fn clear(&self) {
-        let mut guard = self
-            .entries
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut guard = lock(&self.entries);
         if !guard.is_empty() {
             guard.clear();
             self.persist_snapshot(&guard);
@@ -102,10 +100,7 @@ impl DisplayVersionCache {
 
     fn lookup(&self, identity: &BinaryFileIdentity) -> Option<Option<String>> {
         let now = now_epoch_ms();
-        let guard = self
-            .entries
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let guard = lock(&self.entries);
         match guard.get(identity)? {
             CachedDisplayOutcome::Version(v) => Some(Some(v.clone())),
             CachedDisplayOutcome::FailedAt(at)
@@ -118,10 +113,7 @@ impl DisplayVersionCache {
     }
 
     fn insert_outcome(&self, identity: BinaryFileIdentity, outcome: CachedDisplayOutcome) {
-        let mut guard = self
-            .entries
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut guard = lock(&self.entries);
         let changed = guard.get(&identity) != Some(&outcome);
         if guard.len() >= MAX_PERSISTED_DISPLAY_VERSIONS
             && !guard.contains_key(&identity)
@@ -136,10 +128,7 @@ impl DisplayVersionCache {
     }
 
     fn retain(&self, identities: &HashSet<BinaryFileIdentity>) {
-        let mut guard = self
-            .entries
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut guard = lock(&self.entries);
         let before = guard.len();
         guard.retain(|identity, _| identities.contains(identity));
         if guard.len() != before {

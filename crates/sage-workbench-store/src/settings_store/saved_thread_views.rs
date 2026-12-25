@@ -58,10 +58,7 @@ fn valid_name(name: &str) -> AppResult<&str> {
 
 impl SettingsStore {
     pub fn saved_thread_views(&self) -> AppResult<Vec<SavedThreadView>> {
-        let connection = self
-            .0
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let connection = self.lock();
         let mut statement = connection
             .prepare(
                 "SELECT name, status, project, query, layout, has_pull_request FROM saved_thread_views
@@ -90,10 +87,7 @@ impl SettingsStore {
                 "The search text is too long to save.".into(),
             ));
         }
-        let connection = self
-            .0
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let connection = self.lock();
         let saved = connection
             .execute(
                 "INSERT INTO saved_thread_views(name, status, project, query, layout, has_pull_request)
@@ -124,9 +118,7 @@ impl SettingsStore {
     pub fn rename_saved_thread_view(&self, name: &str, to: &str) -> AppResult<()> {
         let to = valid_name(to)?;
         let renamed = self
-            .0
             .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .execute(
                 "UPDATE OR IGNORE saved_thread_views SET name = ?2 WHERE name = ?1",
                 [name, to],
@@ -141,9 +133,7 @@ impl SettingsStore {
     }
 
     pub fn delete_saved_thread_view(&self, name: &str) -> AppResult<()> {
-        self.0
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
+        self.lock()
             .execute("DELETE FROM saved_thread_views WHERE name = ?1", [name])
             .db()?;
         Ok(())

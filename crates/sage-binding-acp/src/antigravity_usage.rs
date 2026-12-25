@@ -1,3 +1,4 @@
+use sage_core::sync::lock;
 use std::{
     ffi::OsString,
     sync::Mutex,
@@ -6,7 +7,7 @@ use std::{
 
 use serde_json::Value;
 
-use sage_acp_core::{ReleaseVersion, cache_entry, lock};
+use sage_acp_core::{ReleaseVersion, cache_entry};
 use sage_acp_protocol::usage::{MAX_USAGE_WINDOWS, UsageProbeOutcome, UsageSnapshot};
 
 use super::{

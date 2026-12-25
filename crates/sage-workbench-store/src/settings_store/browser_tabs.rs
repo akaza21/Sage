@@ -65,10 +65,7 @@ pub(super) fn migrate(connection: &Connection) -> AppResult<()> {
 
 impl SettingsStore {
     pub fn load_browser_tabs(&self) -> AppResult<Vec<PersistedBrowserTab>> {
-        let connection = self
-            .0
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let connection = self.lock();
         let mut stmt = connection
             .prepare(
                 "SELECT id, project_id, url, title, position, is_active, pinned_app_id
@@ -110,10 +107,7 @@ impl SettingsStore {
     /// `set_active_browser_tab` is the sole atomic writer of the active marker.
     /// Returns `false` if the global 512-tab persisted cap prevented inserting a new tab.
     pub fn upsert_browser_tab(&self, tab: &PersistedBrowserTab) -> AppResult<bool> {
-        let connection = self
-            .0
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let connection = self.lock();
         let id = tab.id.max(1) as i64;
         let project_id = tab.project_id.as_deref().unwrap_or("");
         let url = tab
@@ -170,10 +164,7 @@ impl SettingsStore {
     }
 
     pub fn delete_browser_tab(&self, id: u64) -> AppResult<()> {
-        let connection = self
-            .0
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let connection = self.lock();
         connection
             .execute("DELETE FROM browser_tabs WHERE id = ?1", params![id as i64])
             .db()?;
@@ -186,10 +177,7 @@ impl SettingsStore {
         project_id: Option<&str>,
         active_tab_id: Option<u64>,
     ) -> AppResult<()> {
-        let mut connection = self
-            .0
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut connection = self.lock();
         let pid = project_id.unwrap_or("");
         let tx = connection.transaction().db()?;
         tx.execute(
@@ -214,10 +202,7 @@ impl SettingsStore {
         &self,
         valid_project_ids: &[String],
     ) -> AppResult<usize> {
-        let mut connection = self
-            .0
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut connection = self.lock();
         let tx = connection.transaction().db()?;
         let stored: Vec<(i64, String)> = {
             let mut stmt = tx

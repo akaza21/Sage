@@ -1,4 +1,5 @@
 use sage_acp_protocol::access_mode::SessionAccessMode;
+use sage_core::sync::lock;
 
 use super::session_mode;
 
@@ -41,10 +42,7 @@ impl HarnessTurnAccessRegistry {
         mode: SessionAccessMode,
     ) {
         let key = (runtime_key, project_id.to_owned(), chat_id.to_owned());
-        let mut map = self
-            .grants
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut map = lock(&self.grants);
         let undelivered = map
             .get(&key)
             .is_some_and(|entry| entry.choice != ModeChoice::Delivered);
@@ -67,10 +65,7 @@ impl HarnessTurnAccessRegistry {
     }
 
     pub fn message_delivered(&self, runtime_key: usize, project_id: &str, chat_id: &str) {
-        let mut map = self
-            .grants
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut map = lock(&self.grants);
         if let Some(entry) = map.get_mut(&(runtime_key, project_id.to_owned(), chat_id.to_owned()))
             && entry.choice == ModeChoice::BeingSent
         {
@@ -90,10 +85,7 @@ impl HarnessTurnAccessRegistry {
         mode: SessionAccessMode,
     ) {
         let key = (runtime_key, project_id.to_owned(), chat_id.to_owned());
-        let mut map = self
-            .grants
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut map = lock(&self.grants);
         let preserved = binding_id
             .map(str::to_owned)
             .or_else(|| map.get(&key).map(|entry| entry.binding_id.clone()))
@@ -120,10 +112,7 @@ impl HarnessTurnAccessRegistry {
         project_id: &str,
         chat_id: &str,
     ) -> Option<(SessionAccessMode, Option<&'static str>)> {
-        let map = self
-            .grants
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let map = lock(&self.grants);
         map.get(&(runtime_key, project_id.to_owned(), chat_id.to_owned()))
             .map(|entry| (entry.mode, session_mode(&entry.binding_id, entry.mode)))
     }
@@ -134,9 +123,7 @@ impl HarnessTurnAccessRegistry {
         project_id: &str,
         chat_id: &str,
     ) -> bool {
-        self.grants
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
+        lock(&self.grants)
             .get(&(runtime_key, project_id.to_owned(), chat_id.to_owned()))
             .is_none_or(|entry| entry.choice != ModeChoice::Delivered)
     }
@@ -147,10 +134,7 @@ impl HarnessTurnAccessRegistry {
         project_id: &str,
         chat_id: &str,
     ) -> Option<String> {
-        let map = self
-            .grants
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let map = lock(&self.grants);
         map.get(&(runtime_key, project_id.to_owned(), chat_id.to_owned()))
             .map(|entry| entry.binding_id.clone())
             .filter(|id| !id.is_empty())

@@ -33,10 +33,7 @@ pub(super) fn migrate(connection: &Connection) -> AppResult<()> {
 
 impl SettingsStore {
     pub fn artifact_preferences(&self) -> AppResult<ArtifactPreferences> {
-        let connection = self
-            .0
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let connection = self.lock();
         let stored = connection
             .query_row(
                 "SELECT auto_open_artifacts FROM artifact_preferences WHERE singleton = 1",
@@ -54,10 +51,7 @@ impl SettingsStore {
         &self,
         preferences: ArtifactPreferences,
     ) -> AppResult<ArtifactPreferences> {
-        let connection = self
-            .0
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let connection = self.lock();
         connection
             .execute(
                 "INSERT INTO artifact_preferences (singleton, auto_open_artifacts)

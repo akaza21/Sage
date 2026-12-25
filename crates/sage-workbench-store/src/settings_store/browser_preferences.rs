@@ -104,10 +104,7 @@ pub(super) fn migrate(connection: &Connection) -> AppResult<()> {
 
 impl SettingsStore {
     pub fn browser_preferences(&self) -> AppResult<BrowserPreferences> {
-        let connection = self
-            .0
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let connection = self.lock();
         let row = connection
             .query_row(
                 "SELECT show_full_url, search_engine, download_dir, ask_download FROM browser_preferences WHERE singleton = 1",
@@ -149,10 +146,7 @@ impl SettingsStore {
             download_dir: clean_dir,
             ..value
         };
-        let connection = self
-            .0
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let connection = self.lock();
         connection
             .execute(
                 "INSERT INTO browser_preferences(singleton, show_full_url, search_engine, download_dir, ask_download)

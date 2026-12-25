@@ -1,3 +1,4 @@
+use sage_core::sync::lock;
 use std::{
     ffi::OsString,
     path::PathBuf,
@@ -292,17 +293,11 @@ impl ClaudeSdkBindingRegistration {
     }
 
     pub fn set_config_dir(&self, dir: Option<String>) {
-        *self
-            .config_dir
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner) = dir;
+        *lock(&self.config_dir) = dir;
     }
 
     fn current_config_dir(&self) -> Option<String> {
-        self.config_dir
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .clone()
+        lock(&self.config_dir).clone()
     }
 
     pub fn apply_discovery(&self, installed: Option<&InstalledHarness>) {
@@ -382,9 +377,7 @@ impl ClaudeSdkBindingRegistration {
     }
 
     fn lock_state(&self) -> std::sync::MutexGuard<'_, RegistrationState> {
-        self.state
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
+        lock(&self.state)
     }
 }
 

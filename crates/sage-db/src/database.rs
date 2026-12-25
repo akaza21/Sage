@@ -6,6 +6,7 @@ use std::{
 
 use rusqlite::Connection;
 use sage_core::error::AppResult;
+use sage_core::sync::lock;
 
 pub use crate::read_pool::PathAnchor;
 #[cfg(any(test, feature = "store-sql", feature = "test-support"))]
@@ -166,9 +167,7 @@ impl Database {
             pool.close();
         }
         if let Some(reader) = &self.search_reader {
-            let mut guard = reader
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            let mut guard = lock(reader);
             guard.take();
         }
         if self.physical_storage.path().is_some() {
@@ -222,9 +221,7 @@ impl Database {
     }
 
     fn lock_connection(&self) -> std::sync::MutexGuard<'_, Connection> {
-        self.connection
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
+        lock(&self.connection)
     }
 }
 

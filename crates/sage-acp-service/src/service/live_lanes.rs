@@ -10,6 +10,7 @@ use std::{
 use sage_acp_protocol::scheduler::{RuntimeOwner, Scheduler};
 use sage_acp_runtime::{JournalHandle, ProjectionPublisher, RuntimeHost, SessionCoordinator};
 use sage_core::limits::LIMITS;
+use sage_core::sync::lock;
 
 use super::{
     AcpService, CodexSessionError, RuntimeSlot, codex_live::PendingCodexRecovery,
@@ -53,18 +54,13 @@ impl LiveLane {
     }
 
     fn recovery_owner(&self) -> Option<RuntimeOwner> {
-        self.codex_recovery
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
+        lock(&self.codex_recovery)
             .as_ref()
             .and_then(PendingCodexRecovery::owner)
     }
 
     fn has_recovery(&self) -> bool {
-        self.codex_recovery
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .is_some()
+        lock(&self.codex_recovery).is_some()
     }
 
     pub(super) fn holds(&self, owner: &RuntimeOwner) -> bool {
@@ -228,10 +224,7 @@ impl AcpService {
                 let Some(park) = host.claim_idle_park() else {
                     continue;
                 };
-                *view
-                    .eviction
-                    .lock()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(park);
+                *lock(&view.eviction) = Some(park);
             }
             lane.last_activation.store(
                 sage_core::time::now_millis().max(0) as u64,

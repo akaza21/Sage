@@ -13,6 +13,7 @@ use sage_acp_protocol::{
     scheduler::RuntimeOwner,
 };
 use sage_core::limits::LIMITS;
+use sage_core::sync::lock;
 
 use super::DriverClock;
 #[cfg(any(test, feature = "test-support"))]
@@ -419,8 +420,6 @@ impl DriverMailbox {
     }
 
     fn lock(&self) -> std::sync::MutexGuard<'_, State> {
-        self.state
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
+        lock(&self.state)
     }
 }

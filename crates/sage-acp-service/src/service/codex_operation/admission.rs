@@ -1,3 +1,4 @@
+use sage_core::sync::lock;
 use std::sync::{Arc, Mutex};
 
 use super::OperationClass;
@@ -15,10 +16,7 @@ pub(super) struct AdmissionLease {
 
 impl Drop for AdmissionLease {
     fn drop(&mut self) {
-        let mut admission = self
-            .admission
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut admission = lock(&self.admission);
         match self.class {
             OperationClass::Ephemeral => admission.ephemeral = false,
             OperationClass::Live => admission.live = admission.live.saturating_sub(1),

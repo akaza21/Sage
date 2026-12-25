@@ -26,10 +26,7 @@ pub(super) fn migrate(connection: &Connection) -> AppResult<()> {
 
 impl SettingsStore {
     pub fn remembered_harness_models(&self, harness_id: &str) -> AppResult<Vec<ModelOption>> {
-        let connection = self
-            .0
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let connection = self.lock();
         let stored = connection
             .query_row(
                 "SELECT models_json FROM harness_model_listings WHERE harness_id = ?1",
@@ -68,10 +65,7 @@ impl SettingsStore {
         {
             return Ok(());
         }
-        let connection = self
-            .0
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let connection = self.lock();
         connection
             .execute(
                 "INSERT INTO harness_model_listings(harness_id, models_json, saved_at)

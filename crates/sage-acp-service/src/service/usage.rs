@@ -11,6 +11,7 @@ use sage_acp_protocol::{
 use sage_acp_runtime::HostError;
 use sage_acp_store::AcpChatPage;
 use sage_core::error::AppResult;
+use sage_core::sync::lock;
 use sage_db::provider_usage::{
     HarnessQuotaRecord, HarnessQuotaSummary, ProviderSpendSummary, ProviderUsageSummary,
     QuotaWindowInput, QuotaWindowSummary, SpendWindowTotals,
@@ -285,10 +286,7 @@ impl AcpService {
     }
 
     pub fn set_quota_changed_listener(&self, listener: Arc<dyn Fn() + Send + Sync>) {
-        *self
-            .quota_changed
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(listener);
+        *lock(&self.quota_changed) = Some(listener);
     }
 
     pub(super) fn notify_quota_changed(&self) {

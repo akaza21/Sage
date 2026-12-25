@@ -12,6 +12,7 @@ use sage_acp_runtime::HostPromptIntent;
 use sage_acp_service::CodexSessionError;
 use sage_acp_store::{AcpChatPage, PrepareTurnCommand};
 use sage_core::error::{AppError, AppResult};
+use sage_core::sync::lock;
 
 use super::model_discovery::{
     DirectProjectRoots, SaveFirst, SendPromptRequest, apply_session_access_mode,
@@ -32,11 +33,7 @@ const SESSION_TRANSITION_POLLS: usize = 600;
 
 impl BackendRuntime {
     pub fn synced_acp_project_id(&self) -> Option<String> {
-        self.inner
-            .last_acp_project_id
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .clone()
+        lock(&self.inner.last_acp_project_id).clone()
     }
 
     pub fn load_chat_page(&self, project_id: &str, chat_id: &str) -> AppResult<AcpChatPage> {

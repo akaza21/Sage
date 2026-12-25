@@ -2,6 +2,7 @@ use std::collections::HashMap;
 use std::sync::{Mutex, OnceLock};
 
 use sage_core::error::{AppError, AppResult};
+use sage_core::sync::lock;
 use serde::{Deserialize, Serialize};
 
 use crate::attached_context::{AttachedContext, AttachedContexts};
@@ -183,9 +184,7 @@ impl ChatQueueStore for Database {
         chat_id: &str,
         prompts: &[DurableQueuedPrompt],
     ) -> AppResult<()> {
-        let _guard = queue_write_lock()
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let _guard = lock(queue_write_lock());
         write_chat_queued_prompts_locked(self, project_id, chat_id, prompts)
     }
 
@@ -195,9 +194,7 @@ impl ChatQueueStore for Database {
         chat_id: &str,
         prompt: DurableQueuedPrompt,
     ) -> AppResult<usize> {
-        let _guard = queue_write_lock()
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let _guard = lock(queue_write_lock());
         let mut prompts = stored_prompts(self, project_id, chat_id)?;
         if prompts.len() >= MAX_DURABLE_QUEUED_PROMPTS {
             return Err(AppError::ResourceLimit(
@@ -215,9 +212,7 @@ impl ChatQueueStore for Database {
         project_id: &str,
         chat_id: &str,
     ) -> AppResult<Option<DurableQueuedPrompt>> {
-        let _guard = queue_write_lock()
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let _guard = lock(queue_write_lock());
         let mut prompts = stored_prompts(self, project_id, chat_id)?;
         if prompts.is_empty() {
             return Ok(None);

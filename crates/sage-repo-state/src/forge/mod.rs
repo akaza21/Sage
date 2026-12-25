@@ -10,6 +10,7 @@ pub(crate) mod graphql;
 mod probe;
 mod url;
 
+use sage_core::sync::lock;
 use std::{
     collections::HashMap,
     sync::Mutex,
@@ -96,8 +97,6 @@ impl ForgeHosts {
     }
 
     fn lock(&self) -> std::sync::MutexGuard<'_, HashMap<String, (ForgeStatus, Instant)>> {
-        self.hosts
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
+        lock(&self.hosts)
     }
 }

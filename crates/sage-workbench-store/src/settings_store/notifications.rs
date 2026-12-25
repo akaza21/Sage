@@ -17,10 +17,7 @@ pub enum NotificationPreference {
 
 impl SettingsStore {
     pub fn notification_preference(&self) -> AppResult<NotificationPreference> {
-        let connection = self
-            .0
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let connection = self.lock();
         let value: Option<(String, i64)> = connection
             .query_row(
                 "SELECT value, version FROM editor_settings WHERE key = ?1",
@@ -43,10 +40,7 @@ impl SettingsStore {
         &self,
         value: NotificationPreference,
     ) -> AppResult<NotificationPreference> {
-        let connection = self
-            .0
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let connection = self.lock();
         connection
             .execute(
                 "INSERT INTO editor_settings(key,value,version) VALUES (?1,?2,1)

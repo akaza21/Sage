@@ -6,6 +6,7 @@ use sage_core::artifacts::{
     MAX_CONTENT_BYTES, UpdateArtifactInput,
 };
 use sage_core::error::AppError;
+use sage_core::sync::lock;
 use sage_core::time::now_millis;
 use sage_db::artifacts::ArtifactStore;
 use serde_json::Value;
@@ -40,11 +41,7 @@ impl StoreArtifactsPort {
     }
 
     fn emit_changed(&self, artifact_id: &str, version: i64) {
-        let sink = self
-            .notice_sink
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .clone();
+        let sink = lock(&self.notice_sink).clone();
         if let Some(sink) = sink {
             sink(ArtifactsChangedNotice {
                 project_id: self.project_id.clone(),

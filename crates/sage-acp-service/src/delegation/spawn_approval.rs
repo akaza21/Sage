@@ -8,6 +8,7 @@ use std::sync::{
 };
 
 use sage_acp_protocol::access_mode::SessionAccessMode;
+use sage_core::sync::lock;
 use sage_core::time::now_millis;
 use sage_db::database::Database;
 use sage_workbench_store::{
@@ -57,20 +58,14 @@ impl SpawnApprovalPolicy {
         if is_shared_write {
             return true;
         }
-        let guard = self
-            .approved_parents
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let guard = lock(&self.approved_parents);
         !guard
             .iter()
             .any(|(p, c)| p == project_id && c == parent_chat_id)
     }
 
     pub(super) fn allow_for_chat(&self, project_id: &str, parent_chat_id: &str) {
-        let mut guard = self
-            .approved_parents
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut guard = lock(&self.approved_parents);
         if let Some(pos) = guard
             .iter()
             .position(|(p, c)| p == project_id && c == parent_chat_id)

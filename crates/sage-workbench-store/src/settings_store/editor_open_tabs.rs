@@ -68,9 +68,7 @@ pub(super) fn migrate(connection: &Connection) -> AppResult<()> {
 impl SettingsStore {
     pub fn editor_open_tabs(&self, project_id: &str) -> AppResult<Option<SavedEditorTabs>> {
         let raw: Option<String> = self
-            .0
             .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .query_row(
                 "SELECT tabs FROM editor_open_tabs WHERE project_id = ?1",
                 [project_id],
@@ -84,10 +82,7 @@ impl SettingsStore {
 
     pub fn set_editor_open_tabs(&self, project_id: &str, tabs: &SavedEditorTabs) -> AppResult<()> {
         let raw = serde_json::to_string(tabs).map_err(unreadable)?;
-        let mut connection = self
-            .0
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut connection = self.lock();
         let transaction = connection.transaction().db()?;
         transaction
             .execute(
@@ -110,9 +105,7 @@ impl SettingsStore {
     }
 
     pub fn clear_editor_open_tabs(&self, project_id: &str) -> AppResult<()> {
-        self.0
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
+        self.lock()
             .execute(
                 "DELETE FROM editor_open_tabs WHERE project_id = ?1",
                 [project_id],

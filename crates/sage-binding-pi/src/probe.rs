@@ -1,3 +1,4 @@
+use sage_core::sync::lock;
 use std::{
     ffi::OsString,
     path::Path,
@@ -8,7 +9,7 @@ use std::{
 
 use serde_json::{Value, json};
 
-use sage_acp_core::{LineProbe, cache_entry, exchange_lines, lock};
+use sage_acp_core::{LineProbe, cache_entry, exchange_lines};
 use sage_core::limits::LIMITS;
 use sage_domain::harness::ModelOption;
 

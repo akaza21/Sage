@@ -7,6 +7,7 @@ use std::sync::MutexGuard;
 use sage_acp_protocol::contract::{SageChatId, SageProjectId};
 use sage_acp_store::load_chat_statuses;
 use sage_core::error::{AppError, AppResult};
+use sage_core::sync::lock;
 use sage_domain::chat::{ChatLifecycleRequest, MoveChatRequest, PinChatRequest, RenameChatRequest};
 use sage_domain::project::{BootstrapSnapshot, ProjectSwitchRequest};
 use sage_project::conservative_overlap_key;
@@ -44,11 +45,7 @@ impl BackendRuntime {
     /// tripped into `TupleContention` across multi-project switches.
     pub fn sync_active_project_to_acp(&self) {
         while let Ok(Some(active)) = self.inner.database.active_project_id() {
-            let mut guard = self
-                .inner
-                .last_acp_project_id
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            let mut guard = lock(&self.inner.last_acp_project_id);
             if guard.as_deref() == Some(active.as_str()) {
                 return;
             }
@@ -315,22 +312,14 @@ impl BackendRuntime {
     }
 
     pub(super) fn lock_layout(&self) -> MutexGuard<'_, ()> {
-        self.inner
-            .layout_lock
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
+        lock(&self.inner.layout_lock)
     }
 
     /// Persists the user's last selected chat in `project_layouts.active_tab_id` off the UI
     /// thread via an ordered single-writer coalescing slot (`CC4`/`FF2`/`P3-11`) without
     /// rewriting `chat_tabs` or allowing rapid switches to overwrite a newer selection.
     pub fn persist_active_chat_id(&self, project_id: &str, chat_id: &str) {
-        *self
-            .inner
-            .pending_active_chat
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner) =
-            Some((project_id.to_owned(), chat_id.to_owned()));
+        *lock(&self.inner.pending_active_chat) = Some((project_id.to_owned(), chat_id.to_owned()));
         if self
             .inner
             .active_chat_writer_busy
@@ -343,16 +332,10 @@ impl BackendRuntime {
         let busy = std::sync::Arc::clone(&self.inner.active_chat_writer_busy);
         self.inner.tokio.spawn_blocking(move || {
             loop {
-                let next = slot
-                    .lock()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner)
-                    .take();
+                let next = lock(&slot).take();
                 let Some((pid, cid)) = next else {
                     busy.store(false, std::sync::atomic::Ordering::Release);
-                    let recheck = slot
-                        .lock()
-                        .unwrap_or_else(std::sync::PoisonError::into_inner)
-                        .is_some();
+                    let recheck = lock(&slot).is_some();
                     if recheck && !busy.swap(true, std::sync::atomic::Ordering::AcqRel) {
                         continue;
                     }

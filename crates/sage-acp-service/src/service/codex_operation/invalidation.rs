@@ -1,4 +1,5 @@
 use super::*;
+use sage_core::sync::lock;
 
 pub(in crate::service) struct CancelOnDrop {
     gate: Arc<CodexOperationGate>,
@@ -8,11 +9,7 @@ pub(in crate::service) struct CancelOnDrop {
 impl Drop for CancelOnDrop {
     fn drop(&mut self) {
         let cancellation = {
-            let mut active = self
-                .gate
-                .active
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            let mut active = lock(&self.gate.active);
             self.cancelled.store(true, Ordering::Release);
             active
                 .running
@@ -148,15 +145,9 @@ impl CodexOperationGate {
     }
 
     pub(super) fn finish_active(&self, id: u64, settlement: Result<(), CodexDiscoveryRunError>) {
-        let mut active = self
-            .active
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut active = lock(&self.active);
         if let Some(slot) = active.slot_mut(id) {
-            *slot
-                .settlement
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(settlement);
+            *lock(&slot.settlement) = Some(settlement);
         }
         active.running.retain(|slot| slot.id != id);
         self.active_changed.notify_all();

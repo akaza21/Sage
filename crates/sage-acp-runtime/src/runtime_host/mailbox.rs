@@ -5,6 +5,7 @@ use std::{
 
 use sage_acp_core::ReservedQueue;
 use sage_core::limits::{LIMITS, PROMPT_INTENT_BYTES};
+use sage_core::sync::lock;
 
 use super::types::{
     ConfigCompletion, HostCommand, HostError, HostReply, NativeRpcCompletion, SteerCompletion,
@@ -215,9 +216,7 @@ impl HostMailbox {
     }
 
     fn lock(&self) -> std::sync::MutexGuard<'_, State> {
-        self.state
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
+        lock(&self.state)
     }
 }
 

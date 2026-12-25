@@ -1,5 +1,6 @@
 use rusqlite::{Connection, OptionalExtension, params};
 use sage_core::error::{AppError, AppResult};
+use sage_core::sync::lock;
 use sage_db::error::SqliteResultExt;
 
 use super::SettingsStore;
@@ -313,9 +314,7 @@ impl SettingsStore {
     }
 
     pub(super) fn lock(&self) -> std::sync::MutexGuard<'_, Connection> {
-        self.0
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
+        lock(&self.0)
     }
 }
 

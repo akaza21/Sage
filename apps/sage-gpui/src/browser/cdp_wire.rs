@@ -2,8 +2,9 @@
 //! replies (`BB18`, `P3-11`), volatile byte wiping for credential frames, and bounded per-session
 //! event queues (`W3`, `P2-3`).
 
+use sage_core::sync::lock;
 use std::collections::VecDeque;
-use std::sync::{Arc, Condvar, Mutex, MutexGuard};
+use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
 pub(super) use sage_core::text::{wipe_bytes, wipe_string};
@@ -14,12 +15,6 @@ pub(super) const PIPE_CLOSED_ERR: &str = "CDP pipe closed by browser";
 
 pub(super) type SessionInterceptor =
     Arc<dyn Fn(&Value) -> Option<(&'static str, Value)> + Send + Sync>;
-
-pub(super) fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
-    mutex
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
-}
 
 #[derive(Default)]
 pub(super) struct SessionQueue {

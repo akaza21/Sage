@@ -1,5 +1,6 @@
+use sage_core::sync::lock;
 use serde::Serialize;
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex};
 
 use super::scheduler::RuntimeOwner;
 
@@ -145,7 +146,7 @@ pub struct UsageCell {
 
 impl UsageCell {
     pub fn set_observer(&self, observer: Option<UsageObserver>) {
-        *self.observer.lock().unwrap_or_else(PoisonError::into_inner) = observer;
+        *lock(&self.observer) = observer;
     }
 
     pub fn replace(&self, snapshot: UsageSnapshot) {
@@ -225,14 +226,11 @@ impl UsageCell {
     }
 
     fn lock(&self) -> std::sync::MutexGuard<'_, UsageState> {
-        self.state.lock().unwrap_or_else(PoisonError::into_inner)
+        lock(&self.state)
     }
 
     fn observer_handle(&self) -> Option<UsageObserver> {
-        self.observer
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .clone()
+        lock(&self.observer).clone()
     }
 }
 
@@ -264,6 +262,6 @@ impl UsageChannel {
     }
 
     fn lock(&self) -> std::sync::MutexGuard<'_, Option<(RuntimeOwner, Arc<UsageCell>)>> {
-        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+        lock(&self.0)
     }
 }

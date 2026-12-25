@@ -57,7 +57,7 @@ fn dispatch(
     permit: tokio::sync::SemaphorePermit<'static>,
     prepare: impl FnOnce(&Envelope) -> Result<(), StoreError> + Send + 'static,
 ) {
-    let mut state = lock(queue);
+    let mut state = lock(&queue.state);
     if state.aborted {
         envelope.acknowledgement.close();
         drop(state);
@@ -75,13 +75,13 @@ fn dispatch(
             std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| prepare(&envelope)))
                 .unwrap_or(Err(StoreError::Corrupt("workspace capture worker"))),
         );
-        let mut state = lock(&queue);
+        let mut state = lock(&queue.state);
         if state.aborted {
             drop(state);
             discard(&envelope);
             let acknowledgement = Arc::clone(&envelope.acknowledgement);
             drop(envelope);
-            lock(&queue)
+            lock(&queue.state)
                 .workspace_inflight
                 .retain(|entry| !Arc::ptr_eq(&entry.acknowledgement, &acknowledgement));
         } else {
