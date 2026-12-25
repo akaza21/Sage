@@ -67,6 +67,7 @@ impl TerminalDock {
         };
         let wrote = {
             let Some(tab) = self.input_tab_mut() else {
+                self.keep_typed(&bytes);
                 return;
             };
             tab.term.selection = None;
@@ -104,6 +105,20 @@ impl TerminalDock {
         if !wrote {
             self.notify_input_buffer_full(cx);
         }
+    }
+
+    fn keep_typed(&mut self, bytes: &[u8]) -> bool {
+        let starting = self
+            .active_tab_id()
+            .filter(|_| self.active_shell_is_starting());
+        if let Some(id) = starting {
+            self.registry.keep_typed(id, bytes);
+        }
+        starting.is_some()
+    }
+
+    pub(super) fn takes_text(&self) -> bool {
+        self.active_tab().is_some() || self.active_shell_is_starting()
     }
 
     pub(super) fn write_active_bytes(&mut self, bytes: Vec<u8>, cx: &mut Context<Self>) {
@@ -187,7 +202,8 @@ impl TerminalDock {
 
         let wrote = {
             let Some(tab) = self.input_tab_mut() else {
-                return false;
+                let typed = encode_keystroke_with_mode(keystroke, false);
+                return typed.is_some_and(|bytes| self.keep_typed(&bytes));
             };
             let mods = keystroke.modifiers;
             if mods.shift
@@ -241,7 +257,7 @@ impl EntityInputHandler for TerminalDock {
         _window: &mut Window,
         _cx: &mut Context<Self>,
     ) -> Option<UTF16Selection> {
-        self.active_tab().map(|_| UTF16Selection {
+        self.takes_text().then_some(UTF16Selection {
             range: 0..0,
             reversed: false,
         })
@@ -324,7 +340,7 @@ impl EntityInputHandler for TerminalDock {
     }
 
     fn accepts_text_input(&self, _window: &mut Window, cx: &mut Context<Self>) -> bool {
-        is_terminal_visible_in_ui(self.state.read(cx)) && self.active_tab().is_some()
+        is_terminal_visible_in_ui(self.state.read(cx)) && self.takes_text()
     }
 }
 

@@ -3,7 +3,7 @@
 use std::collections::HashMap;
 
 use sage_acp_protocol::contract::ProjectGeneration;
-use sage_terminal::TerminalScope;
+use sage_terminal::{INPUT_BYTES, TerminalScope};
 
 use super::authority::TerminalProjectAuthority;
 
@@ -35,6 +35,7 @@ pub struct PendingSpawn {
     pub project_id: String,
     pub generation: ProjectGeneration,
     pub queued_command: Option<String>,
+    typed: Vec<u8>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -117,10 +118,27 @@ impl TerminalTabRegistry {
             project_id: project_id.clone(),
             generation: scope.generation,
             queued_command,
+            typed: Vec::new(),
         };
         self.pending_spawns.push(pending.clone());
         self.active_tab_by_project.insert(project_id, tab_id);
         Ok(pending)
+    }
+
+    pub(super) fn keep_typed(&mut self, tab_id: usize, bytes: &[u8]) {
+        let mut starting = self.pending_spawns.iter_mut();
+        if let Some(shell) = starting.find(|it| it.tab_id == tab_id)
+            && shell.queued_command.is_none()
+            && shell.typed.len() + bytes.len() <= INPUT_BYTES
+        {
+            shell.typed.extend_from_slice(bytes);
+        }
+    }
+
+    pub(super) fn take_typed(&mut self, tab_id: usize) -> Vec<u8> {
+        let mut starting = self.pending_spawns.iter_mut();
+        let shell = starting.find(|it| it.tab_id == tab_id);
+        shell.map_or_else(Vec::new, |it| std::mem::take(&mut it.typed))
     }
 
     /// Resolves a finished spawn. If the tab was closed or its project authority
