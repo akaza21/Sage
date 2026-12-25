@@ -6,6 +6,8 @@
 
 mod acp;
 mod agent_edits;
+pub use agent_edits::ChatTurn;
+pub(crate) use agent_edits::diff_line;
 mod artifacts;
 mod attachment_names;
 mod chats;

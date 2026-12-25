@@ -14,9 +14,11 @@ use crate::{
     diff_parse::{added_file_diff, parse_unified_diff},
     ensure_success,
     oid::admit_oid,
-    repository_boundary, run_git, status_cache,
+    repository_boundary, run_git,
+    status::NumstatByPath,
+    status_cache,
 };
-use sage_domain::{editor::FileDiff, resource::ResourceRef};
+use sage_domain::{editor::FileDiff, repository::FileChange, resource::ResourceRef};
 use sage_workspace::{Workspace, open_workspace_text_file};
 
 pub(crate) const MAX_DIFF_BYTES: usize = 10 * 1024 * 1024;
@@ -31,6 +33,7 @@ pub(crate) const ONE_COMMIT: [&str; 8] = [
     "--format=",
 ];
 const FILES_DIFFER: i32 = 1;
+const MAX_COUNTED_NEW_FILES: usize = 200;
 const DEFAULT_CONTEXT_LINES: usize = 3;
 const BINARY_SNIFF_BYTES: usize = 8_192;
 
@@ -89,6 +92,30 @@ fn read_untracked_diff_prefix(
         String::from_utf8_lossy(&bytes).into_owned()
     };
     Ok((content, false, truncated))
+}
+
+pub(crate) async fn untracked_line_counts(
+    workspace: Workspace,
+    changes: Vec<FileChange>,
+) -> NumstatByPath {
+    let count = move || {
+        let mut bytes_left = MAX_DIFF_BYTES as u64;
+        let untracked = changes.iter().filter(|c| c.worktree_status == "untracked");
+        let lines_of = |change: &FileChange| {
+            let path = &change.resource.relative_path;
+            let size = std::fs::metadata(workspace.root().join(path)).ok()?.len();
+            bytes_left = bytes_left.checked_sub(size)?;
+            let (content, is_binary, _) =
+                read_untracked_diff_prefix(&workspace, &change.resource).ok()?;
+            let lines = content.lines().count() as u64;
+            (!is_binary).then(|| (path.clone(), (Some(lines), Some(0))))
+        };
+        untracked
+            .take(MAX_COUNTED_NEW_FILES)
+            .filter_map(lines_of)
+            .collect()
+    };
+    tokio::task::spawn_blocking(count).await.unwrap_or_default()
 }
 
 pub(crate) async fn path_before_rename(
