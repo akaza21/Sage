@@ -73,6 +73,7 @@ harness = false
 
 [dev-dependencies]
 gpui = { package = "gpui-pre", version = "=0.3.14", features = ["test-support"] }
+sage-test-support.workspace = true
 
 [lints]
 workspace = true

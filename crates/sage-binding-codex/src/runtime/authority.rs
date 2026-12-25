@@ -46,14 +46,6 @@ impl CodexProjectRootAuthority {
     pub fn for_test(authority: ProjectRootAuthority) -> Self {
         Self(authority)
     }
-
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn adopt_foreign_root_identity_for_test(
-        &mut self,
-        other_root: &std::path::Path,
-    ) -> AppResult<()> {
-        self.0.adopt_foreign_root_identity_for_test(other_root)
-    }
 }
 
 pub(super) struct RuntimeLaunchAuthority {

@@ -11,22 +11,7 @@ impl CodexAdapter {
         self.refuses_edits = true;
     }
 
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn enable_observed_goal_for_test(&mut self) {
-        self.observe_build_for_test(
-            &format!(
-                "codex-cli {}",
-                sage_acp_protocol::codex_protocol::PINNED_CODEX_VERSION
-            ),
-            sage_domain::harness::HarnessCharacterisation::Characterised,
-        );
-        if let Some(methods) = self.negotiated.as_mut() {
-            methods.snapshot.active_turn_steer = true;
-            methods.snapshot.native_session_import = true;
-        }
-    }
-
-    #[cfg(any(test, feature = "test-support"))]
+    #[cfg(test)]
     pub(crate) fn observe_build_for_test(
         &mut self,
         version_line: &str,

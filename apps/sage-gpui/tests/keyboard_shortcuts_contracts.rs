@@ -8,6 +8,7 @@ use sage_domain::chat::WorkbenchWindowMode;
 use sage_gpui::runtime::BackendRuntime;
 use sage_gpui::shell::{WorkbenchView, load_shortcuts, register_keybindings};
 use sage_gpui::state::{SettingsSection, WorkbenchState};
+use sage_test_support::TestTempDir;
 
 const THEME: &str = "View: Toggle Dark/Light Theme";
 
@@ -52,9 +53,8 @@ fn click(selector: String, times: usize, cx: &mut VisualTestContext) {
 #[gpui::test]
 fn a_changed_shortcut_counts_at_once_and_after_a_restart(cx: &mut TestAppContext) {
     cx.background_executor.allow_parking();
-    let folder = std::env::temp_dir().join(format!("sage-shortcuts-{}", uuid::Uuid::new_v4()));
-    std::fs::create_dir_all(&folder).unwrap();
-    let runtime = BackendRuntime::open_in(folder).unwrap();
+    let folder = TestTempDir::new("sage-shortcuts");
+    let runtime = BackendRuntime::open_in(folder.join("profile")).unwrap();
     let not_usable = BTreeMap::from([(
         "view-toggle-dark-light-theme".to_owned(),
         "ctrl-nothing-x a".to_owned(),
@@ -121,9 +121,9 @@ fn a_changed_shortcut_counts_at_once_and_after_a_restart(cx: &mut TestAppContext
 fn ctrl_n_follows_the_level_unless_you_gave_it_to_another_command(cx: &mut TestAppContext) {
     use WorkbenchWindowMode::{Agent, Editor, Surface};
     cx.background_executor.allow_parking();
-    let folder = std::env::temp_dir().join(format!("sage-new-keys-{}", uuid::Uuid::new_v4()));
+    let folder = TestTempDir::new("sage-new-keys");
     let project = folder.join("project");
-    std::fs::create_dir_all(&project).unwrap();
+    std::fs::create_dir(&project).unwrap();
     let runtime = BackendRuntime::open_in(folder.join("profile")).unwrap();
     let project = runtime.create_project(&project).unwrap().project.unwrap();
     let (state, cx) = start(&runtime, cx);
