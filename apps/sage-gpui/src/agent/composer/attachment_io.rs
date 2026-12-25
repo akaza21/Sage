@@ -8,7 +8,7 @@ use sage_acp_protocol::intent::ImageMediaType;
 use sage_core::limits::IMAGE_UPLOAD_BYTES;
 
 use crate::runtime::BackendRuntime;
-use crate::state::ComposerAttachment;
+use crate::state::{ComposerAttachment, composer::SECRET_KIND};
 
 pub(super) const MAX_ATTACHMENT_BYTES: usize = 32 * 1024;
 
@@ -97,7 +97,11 @@ pub(super) fn read_bounded_attachment(
     Ok(ComposerAttachment {
         id: attach_id,
         label,
-        kind: kind.into(),
+        kind: if sage_acp_core::path_is_secret(&path, false) {
+            SECRET_KIND.into()
+        } else {
+            kind.into()
+        },
         content,
         byte_len: slice.len(),
         image_media_type: None,

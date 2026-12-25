@@ -1490,7 +1490,7 @@ fn unsent_text_on_now_keeps_its_project_and_agent(cx: &mut TestAppContext) {
     });
     install_every_agent(&mut now);
     now.settle(0);
-    assert!(now.shows("target-gone"));
+    assert!(now.shows("composer-notice"));
     let unsent = || UnsentPrompt {
         prompt: "an idea".into(),
         plan_mode: false,
@@ -1508,13 +1508,13 @@ fn unsent_text_on_now_keeps_its_project_and_agent(cx: &mut TestAppContext) {
         s.harnesses.retain(|agent| agent.id != "antigravity");
     });
     now.settle(0);
-    assert!(now.shows("target-gone"), "the agent is gone too");
+    assert!(now.shows("composer-notice"), "the agent is gone too");
     now.state.update(now.cx, |s, cx| {
         assert!(s.start_thread(unsent(), false, cx).is_err());
         s.select_harness_for_chat(NEW_THREAD_KEY, "codex".into(), cx);
     });
     now.settle(0);
-    assert!(!now.shows("target-gone"));
+    assert!(!now.shows("composer-notice"));
 }
 
 #[gpui::test]
@@ -2337,8 +2337,8 @@ fn search_jumps_to_a_thread_and_back_keeps_unsent_text(cx: &mut TestAppContext) 
     let level = |bench: &mut NotchBench| bench.state.read_with(bench.vcx, |s, _| s.window_mode);
     bench.search("r e d");
     assert_eq!(bench.size().0, 632);
-    assert!(bench.vcx.debug_bounds("notch-found-1").is_some());
-    assert!(bench.vcx.debug_bounds("notch-found-2").is_none());
+    assert!(bench.vcx.debug_bounds("quick-open-1").is_some());
+    assert!(bench.vcx.debug_bounds("quick-open-2").is_none());
     bench.press("space p down up enter");
     bench.play(SETTLED);
     assert_eq!(bench.size(), (280, 28));
@@ -2396,7 +2396,7 @@ fn a_request_during_a_search_shows_no_answers(cx: &mut TestAppContext) {
     let focus = bench.vcx.update(|w, cx| w.focused(cx));
 
     bench.search("z z z");
-    assert!(bench.vcx.debug_bounds("notch-found-0").is_none());
+    assert!(bench.vcx.debug_bounds("quick-open-0").is_none());
     bench.ask(1, QUESTION);
     bench.play(SETTLED);
     assert!(bench.vcx.debug_bounds("notch-answer-0").is_none());
@@ -3644,6 +3644,7 @@ fn a_first_message_that_could_not_be_sent_stays_in_threads_and_on_now(cx: &mut T
     }
     let chat = now.state.update(now.cx, |s, cx| {
         let chat = s.pending_send_turns.keys().next().cloned().unwrap();
+        assert_eq!(s.thread_status(&chat), Some(Status::Running));
         let failed = sage_gpui::runtime::BackendEvent::SendFailed {
             chat_id: chat.clone(),
             prompt: "Fix the login".into(),

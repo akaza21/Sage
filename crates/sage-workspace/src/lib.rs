@@ -1,7 +1,6 @@
 //! A Project's files on disk: root identity and validated root-relative
 //! paths, bounded text reads, atomic creates, renames and Trash moves,
-//! ignore rules, path globs, Quick Open's path index, and Search with its
-//! helper process.
+//! ignore rules, path globs, Quick Open's path index, and Search.
 //!
 //! Invariant: this crate never imports Tauri, never takes `AppState` and
 //! holds no `#[tauri::command]`. The commands that read the active Project

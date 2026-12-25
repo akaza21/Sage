@@ -214,6 +214,9 @@ impl WorkbenchState {
         rail: Option<ChatRailStatusViewModel>,
     ) -> Option<Status> {
         let Some(rail) = rail else {
+            if chat_ids.iter().any(|chat| self.is_chat_busy(chat)) {
+                return Some(Status::Running);
+            }
             let failed_to_send =
                 || (chat_ids.iter()).any(|chat| self.last_send_errors.contains_key(chat));
             return (done.then_some(Status::Done))

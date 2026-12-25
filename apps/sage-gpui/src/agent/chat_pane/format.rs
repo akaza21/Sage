@@ -361,6 +361,7 @@ pub fn collect_turn_file_changes(items: &[ItemProjection]) -> (Vec<FileChangePro
                     (FileOperation::Created, FileOperation::Updated) => FileOperation::Created,
                     (_, next) => next,
                 };
+                existing.by_command &= ch.by_command;
                 existing.resource = ch.resource.clone();
             } else if merged.len() < MAX_TURN_FILE_CHANGES {
                 merged.push(ch.clone());

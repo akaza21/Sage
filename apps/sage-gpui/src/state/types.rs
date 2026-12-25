@@ -337,7 +337,11 @@ impl ActiveOverlay {
     pub fn keeps_its_list(self) -> bool {
         matches!(
             self,
-            Self::Branches | Self::FileOption(_) | Self::CloneRepository | Self::CustomizeLayout
+            Self::Branches
+                | Self::FileOption(_)
+                | Self::CloneRepository
+                | Self::CustomizeLayout
+                | Self::ChatSearch
         )
     }
 

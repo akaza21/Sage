@@ -140,12 +140,13 @@ pub(super) fn resumable_conversation(
     let latest = connection
         .query_row(
             &format!(
-                "SELECT p.id, p.binding_id=?4 AND p.state IN ('failed','closed') AND {RESUMABLE}
+                "SELECT p.id, p.state IN ('failed','closed') AND {RESUMABLE}
                     AND NOT EXISTS(SELECT 1 FROM session_facts f WHERE f.session_id=p.id
                       AND f.kind='turnUndoSettled'
                       AND json_extract(f.payload_json,'$.state')='rolledBack')
                  FROM agent_sessions p
                  WHERE p.project_id=?1 AND p.chat_id=?2 AND p.legacy=0 AND p.ordinal<?3
+                   AND p.binding_id=?4
                    AND EXISTS(SELECT 1 FROM turns t
                               WHERE t.session_id=p.id AND t.delivery_state='correlated')
                  ORDER BY p.ordinal DESC LIMIT 1"

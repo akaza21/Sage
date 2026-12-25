@@ -200,6 +200,18 @@ impl<A: HarnessAdapter, J: AdapterBatchJournal, R: ResourceMapper> AdapterPump<A
         now_millis: i64,
         mode: IngestMode,
     ) -> Result<(), AdapterPumpError> {
+        for files in self.command_files(batch.events()).await {
+            self.accept_events(files, now_millis, mode).await?;
+        }
+        self.accept_events(batch, now_millis, mode).await
+    }
+
+    async fn accept_events(
+        &mut self,
+        batch: AdapterBatch,
+        now_millis: i64,
+        mode: IngestMode,
+    ) -> Result<(), AdapterPumpError> {
         let source_bytes = batch.actual_bytes();
         let (events, egress) = batch.into_parts();
         if let Err(error) = validate_batch(&events, &egress, source_bytes) {

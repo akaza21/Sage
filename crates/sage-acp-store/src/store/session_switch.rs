@@ -14,7 +14,7 @@ use sage_acp_protocol::{
 use super::{
     MutationDisposition, StoreError,
     facts::{append_fact_payload, entity_revision_from_i64, next_projection_revision},
-    session_head::{HeadSession, install_head_session},
+    session_head::{HeadSession, install_head_session, resumable_conversation},
     sessions::{
         PENDING_CAPABILITIES_JSON, SessionMutation, StartSessionCommand, append_intent_fact,
         ensure_one, ensure_session_capacity, update_chat, validate_chat_revision, validate_start,
@@ -164,6 +164,20 @@ pub fn replace_session_head(
         return Err(StoreError::CounterExhausted);
     }
 
+    let returns_to_agent = previous_harness
+        .as_ref()
+        .is_some_and(|(_, binding, _)| binding != start.binding_id.as_str());
+    let resumed = if returns_to_agent {
+        resumable_conversation(
+            &transaction,
+            start.project_id.as_str(),
+            start.chat_id.as_str(),
+            start.binding_id.as_str(),
+            ordinal,
+        )?
+    } else {
+        None
+    };
     let session_id = install_head_session(
         &transaction,
         HeadSession {
@@ -175,7 +189,7 @@ pub fn replace_session_head(
             harness_version: start.harness_version.as_ref().map(|v| v.as_str()),
             model_id: start.model_id.as_ref().map(|v| v.as_str()),
             external_session_id: None,
-            resumes_session_id: None,
+            resumes_session_id: resumed.as_deref(),
             capabilities_json: PENDING_CAPABILITIES_JSON,
             state: "created",
         },

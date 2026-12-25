@@ -6,6 +6,7 @@ mod change_files;
 
 use std::future::Future;
 
+use sage_acp_runtime::repository_mutation_guard::{RepositoryOperation, with_idle_repository};
 use sage_core::error::{AppError, AppResult};
 use sage_domain::editor::{DiffLine, FileDiff};
 use sage_domain::file_operations::GitFileMutationAction;
@@ -327,7 +328,10 @@ impl BackendRuntime {
     ) -> AppResult<()> {
         let branch = branch.to_owned();
         self.git_mutation(project_id, root_id, |ws| async move {
-            sage_git::checkout::checkout_listed_local_branch(&ws, &branch).await
+            self.while_no_agent_works(&ws, || {
+                sage_git::checkout::checkout_listed_local_branch(&ws, &branch)
+            })
+            .await
         })
     }
 
@@ -364,8 +368,27 @@ impl BackendRuntime {
     ) -> AppResult<()> {
         let (branch, from) = (branch.to_owned(), from.map(str::to_owned));
         self.git_mutation(project_id, root_id, |ws| async move {
-            sage_git::branch_create::switch_to_new_branch(&ws, &branch, from.as_deref()).await
+            let switch =
+                || sage_git::branch_create::switch_to_new_branch(&ws, &branch, from.as_deref());
+            match from {
+                Some(_) => self.while_no_agent_works(&ws, switch).await,
+                None => switch().await,
+            }
         })
+    }
+
+    async fn while_no_agent_works<Fut: Future<Output = AppResult<()>>>(
+        &self,
+        workspace: &Workspace,
+        switch: impl FnOnce() -> Fut,
+    ) -> AppResult<()> {
+        with_idle_repository(
+            self.database(),
+            workspace,
+            RepositoryOperation::SWITCH_BRANCHES,
+            switch,
+        )
+        .await
     }
 
     pub fn git_pull(&self, project_id: &str, root_id: &str) -> AppResult<()> {

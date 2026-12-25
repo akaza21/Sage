@@ -131,8 +131,13 @@ impl Notch {
         let request = layer.request.as_ref().map(|(_, card)| card);
         match (layer.mode, request) {
             (Mode::Rest, _) => vec![self.render_rest(room, palette, cx)],
-            (Mode::Search, _) => self.render_search(layer, width, palette, window, cx),
-            (Mode::QuickOpen, _) => vec![div().child(self.quick_open.clone())],
+            (Mode::Search, _) if self.layer.mode == Mode::Search && layer.seq != self.layer.seq => {
+                Vec::new()
+            }
+            (Mode::Search, _) => {
+                self.quick_open.update(cx, |quick, _| quick.width = width);
+                vec![div().child(self.quick_open.clone())]
+            }
             (Mode::Answered, _) => vec![self.render_answered(palette, cx)],
             (Mode::Arrived, Some(card)) => vec![
                 self.render_header(layer, card, width, palette, cx),

@@ -1,25 +1,23 @@
 use std::{
-    collections::{BTreeMap, HashMap},
+    collections::HashMap,
     path::{Path, PathBuf},
     sync::{Mutex, OnceLock},
     time::{Duration, Instant},
 };
 
 use super::directory::Directory;
-use super::{
-    Fingerprint, MAX_TURN_WORKSPACE_CHANGES, WorkspaceMark, excluded_path, history, parse_mark,
-};
+use super::{MAX_TURN_WORKSPACE_CHANGES, WorkspaceMark, history, parse_mark};
 use sage_git::{RepositoryBoundary, repository_boundary, run_git};
 use sage_workspace::file_walk::MAX_WORKSPACE_FILES;
 
 const MAX_INDEX_BYTES: usize = 16 * 1024 * 1024;
 const MAX_STATUS_BYTES: usize = 1024 * 1024;
 const MAX_CACHED_SIZE_CHECKS: usize = 16;
-const CAPTURE_DEADLINE: Duration = Duration::from_millis(super::CAPTURE_BUDGET_MILLIS);
+pub(crate) const CAPTURE_DEADLINE: Duration = Duration::from_millis(super::CAPTURE_BUDGET_MILLIS);
 static SNAPSHOTS: tokio::sync::Semaphore =
     tokio::sync::Semaphore::const_new(super::MAX_CONCURRENT_CAPTURES);
 
-pub enum BaselineCapture {
+pub(crate) enum BaselineCapture {
     Captured(Box<WorkspaceMark>),
     Unsupported,
     Failed,
@@ -50,59 +48,7 @@ fn record_size_ok(root: &Path, stamp: u64) {
     cache.insert(root.to_path_buf(), stamp);
 }
 
-fn capture_from_cached_status(root: &Path) -> Option<WorkspaceMark> {
-    let cached = sage_git::cached_status_baseline(root)?;
-    let anchor = Directory::root(root)?;
-    let identity = anchor.identity()?;
-    if root.canonicalize().ok()?.as_path() != root {
-        return None;
-    }
-    let mut entries = BTreeMap::new();
-    let mut truncated = cached.truncated;
-    for (path, status) in cached.entries {
-        if excluded_path(&path) {
-            continue;
-        }
-        if entries.len() == MAX_TURN_WORKSPACE_CHANGES {
-            truncated = true;
-            break;
-        }
-        let entry = anchor.entry_status(Path::new(&path))?;
-        entries.insert(
-            path,
-            Fingerprint {
-                status,
-                len: entry.map(|e| e.len),
-                modified_nanos: entry.and_then(|e| e.modified_nanos),
-            },
-        );
-    }
-    let head = match cached.head_oid {
-        Some(oid) => history::HeadMark::Commit(oid),
-        None => history::HeadMark::Unborn,
-    };
-    let current = Directory::root(root)?;
-    if current.identity()? != identity {
-        return None;
-    }
-    Some(WorkspaceMark {
-        root_identity: Some(identity),
-        entries,
-        truncated,
-        head: Some(head),
-        committed: BTreeMap::new(),
-        terminal_presence: BTreeMap::new(),
-    })
-}
-
-pub fn try_capture_cached_baseline(root: &Path) -> Option<BaselineCapture> {
-    if Directory::root(root).is_none() {
-        return Some(BaselineCapture::Failed);
-    }
-    capture_from_cached_status(root).map(|mark| BaselineCapture::Captured(Box::new(mark)))
-}
-
-pub async fn capture_uncached_baseline(root: &Path) -> BaselineCapture {
+pub(crate) async fn capture_uncached_baseline(root: &Path) -> BaselineCapture {
     if Directory::root(root).is_none() {
         return BaselineCapture::Failed;
     }
@@ -126,23 +72,7 @@ pub async fn capture_uncached_baseline(root: &Path) -> BaselineCapture {
     .unwrap_or(BaselineCapture::Failed)
 }
 
-#[cfg(any(test, feature = "test-support"))]
-pub(crate) async fn capture_baseline(root: &Path) -> BaselineCapture {
-    if let Some(captured) = try_capture_cached_baseline(root) {
-        return captured;
-    }
-    capture_uncached_baseline(root).await
-}
-
-#[cfg(any(test, feature = "test-support"))]
-pub async fn capture(root: &Path) -> Option<WorkspaceMark> {
-    match capture_baseline(root).await {
-        BaselineCapture::Captured(mark) => Some(*mark),
-        _ => None,
-    }
-}
-
-pub async fn capture_after(root: &Path, before: &WorkspaceMark) -> Option<WorkspaceMark> {
+pub(crate) async fn capture_after(root: &Path, before: &WorkspaceMark) -> Option<WorkspaceMark> {
     tokio::time::timeout(CAPTURE_DEADLINE, async {
         let deadline = Instant::now() + CAPTURE_DEADLINE;
         if before.entries.len() > MAX_TURN_WORKSPACE_CHANGES {
@@ -197,7 +127,7 @@ pub(super) async fn capture_with_limit(root: &Path, limit: u64) -> Option<Worksp
 }
 
 async fn capture_known_repository(root: &Path, limit: u64) -> Option<WorkspaceMark> {
-    let _permit = SNAPSHOTS.try_acquire().ok()?;
+    let _permit = SNAPSHOTS.acquire().await.ok()?;
     let deadline = Instant::now() + CAPTURE_DEADLINE;
     let anchor = Directory::root(root)?;
     let identity = anchor.identity()?;

@@ -2641,6 +2641,7 @@ fn h1_and_h3_fork_rewind_capability_matrix_and_outdated_prompt_contracts(
         turn_state: TurnState::Completed,
         turn_is_latest: true,
         turn_has_file_changes: true,
+        turn_has_command_changes: false,
         session_is_hot: true,
         session_can_resume: true,
         harness_available: true,
@@ -2658,6 +2659,7 @@ fn h1_and_h3_fork_rewind_capability_matrix_and_outdated_prompt_contracts(
             can_rewind_conversation: true,
             rewind_disabled_reason: None,
             can_rewind_files: true,
+            files_stay_changed: false,
             retry_uses_rewind: true,
             turns_removed: 1,
             in_flight: false,
@@ -2705,13 +2707,19 @@ fn h1_and_h3_fork_rewind_capability_matrix_and_outdated_prompt_contracts(
         .can_rewind_files,
         "a session that cannot be resumed cannot restore files"
     );
+    let only_commands = resolve_turn_message_actions(TurnActionInput {
+        turn_has_file_changes: false,
+        turn_has_command_changes: true,
+        ..base_in
+    });
+    assert!(!only_commands.can_rewind_files && only_commands.files_stay_changed);
+    let cannot_restore = resolve_turn_message_actions(TurnActionInput {
+        rewind: claude_no_preview,
+        ..base_in
+    });
     assert!(
-        !resolve_turn_message_actions(TurnActionInput {
-            rewind: claude_no_preview,
-            ..base_in
-        })
-        .can_rewind_files,
-        "P3-1: file_preview=false must NOT offer Restore files"
+        !cannot_restore.can_rewind_files && cannot_restore.files_stay_changed,
+        "P3-1: file_preview=false must NOT offer Restore files, and says that files stay changed"
     );
     let inherited = resolve_turn_message_actions(TurnActionInput {
         turn_in_current_session: false,
@@ -3637,6 +3645,123 @@ fn a_chat_started_without_a_model_shows_and_keeps_the_one_the_agent_runs(cx: &mu
     }
     let own = Some("gpt-own".to_owned());
     assert_eq!(shown, [None, own.clone(), own.clone(), own]);
+    let _ = std::fs::remove_dir_all(&codex.base);
+}
+
+#[test]
+fn an_agent_picked_again_remembers_the_chat_and_gets_what_it_missed() {
+    let codex = FakeCodex::install();
+    let (project, chat) = {
+        let rt = codex.open_runtime();
+        let _shutdown = ShutdownRuntime(rt.clone());
+        codex.chat_with_one_turn(&rt)
+    };
+    let rt = codex.open_runtime();
+    let _shutdown = ShutdownRuntime(rt.clone());
+    let page = rt.load_chat_page(&project, &chat).unwrap();
+    let digest = "a".repeat(64);
+    let other = sage_acp_store::replace_session_head(
+        rt.database(),
+        sage_acp_store::ReplaceSessionHeadCommand {
+            start: sage_acp_store::StartSessionCommand {
+                project_id: page.project_id.clone(),
+                chat_id: page.chat_id.clone(),
+                expected_projection_revision: page.projection_revision,
+                client_intent_id: sage_acp_protocol::contract::ClientIntentId::new(),
+                binding_id: sage_acp_protocol::intent::BindingId::new("bindingId", "claude-sdk")
+                    .unwrap(),
+                binding_digest: digest.clone(),
+                harness_version: None,
+                model_id: None,
+                now_millis: 100,
+            },
+            carry_context: true,
+        },
+    )
+    .unwrap()
+    .session_id;
+    let other = other.as_str();
+    let connection = rt.database().write_connection().unwrap();
+    connection
+        .execute_batch(&format!(
+            "INSERT INTO session_runtime_epochs(project_id,chat_id,session_id,runtime_epoch,state,artifact_digest,started_at,terminal_at,exit_kind)
+               VALUES('{project}','{chat}','{other}',1,'exited','{digest}',100,100,'expected');
+             INSERT INTO turns(id,project_id,chat_id,session_id,runtime_epoch,ordinal,client_intent_id,state,delivery_state,revision,created_at,updated_at,terminal_at)
+               VALUES('turn-other','{project}','{chat}','{other}',1,0,'intent-other','completed','correlated',1,100,100,100);"
+        ))
+        .unwrap();
+    let question = sage_gpui::state::compose_prompt(
+        "When does the harbour open?",
+        &[sage_gpui::state::ComposerAttachment {
+            id: String::new(),
+            label: ".env".into(),
+            kind: "secret".into(),
+            content: "TOKEN=hunter2".into(),
+            byte_len: 13,
+            image_media_type: None,
+            image_bytes: None,
+            image_preview: None,
+        }],
+        &[],
+    );
+    for (at, payload) in [
+        serde_json::json!({"kind":"text","payload":{"role":"user","text":question}}).to_string(),
+        serde_json::json!({"kind":"text","payload":{"text":"[Attachment: old.env (file)]\nTOKEN=hunter2"}})
+            .to_string(),
+        serde_json::json!({"kind":"text","payload":{"text":"At nine."}}).to_string(),
+    ]
+    .iter()
+    .enumerate()
+    {
+        connection
+            .execute_batch(&format!(
+                "INSERT INTO items(id,project_id,chat_id,session_id,turn_id,runtime_epoch,ordinal,origin,kind,lifecycle,payload_json,payload_bytes,payload_digest,revision,created_at,updated_at,terminal_at)
+                   VALUES('item-other-{at}','{project}','{chat}','{other}','turn-other',1,{at},'primary','text','completed','{payload}',{},'{}',0,100,100,100);",
+                payload.len(),
+                sage_acp_store::hex_digest(payload.as_bytes())
+            ))
+            .unwrap();
+    }
+    drop(connection);
+
+    for (text, turns) in [("undone", 3), ("second", 3), ("third", 4)] {
+        rt.send_prompt_async(
+            codex_prompt(&project, &chat, Some("high"), text),
+            Box::new(|| ()),
+        );
+        let page = codex.wait_turn_complete(&rt, &project, &chat, turns);
+        assert!(page.session_notices.is_empty());
+        if text == "undone" {
+            let turn = page.turns.as_slice().first().unwrap();
+            sage_acp_store::record_turn_undone(
+                rt.database(),
+                &sage_acp_store::TurnUndoneCommand {
+                    project_id: page.project_id.clone(),
+                    chat_id: page.chat_id.clone(),
+                    session_id: turn.session_id.clone(),
+                    runtime_epoch: turn.runtime_epoch,
+                    turn_id: turn.id.clone(),
+                    rewind_turns: Vec::new(),
+                    harness_reverted: true,
+                    cut_at: None,
+                    now_millis: 200,
+                },
+            )
+            .unwrap();
+        }
+    }
+    assert_eq!(codex.count_rpc("thread/start"), 1);
+    assert_eq!(codex.count_rpc("thread/resume"), 1);
+    let told: Vec<bool> = codex
+        .sent_turns()
+        .iter()
+        .map(|turn| {
+            turn.to_string()
+                .contains("User: When does the harbour open?\\n[Attachment: .env]\\n\\nAssistant: [Attachment: old.env (file)]\\n[…]\\n\\nAssistant: At nine.")
+        })
+        .collect();
+    assert_eq!(told, [false, true, true, false]);
+    assert!(!codex.rpc_log().contains("hunter2"));
     let _ = std::fs::remove_dir_all(&codex.base);
 }
 
