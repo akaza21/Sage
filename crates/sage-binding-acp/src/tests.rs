@@ -18,6 +18,7 @@ fn admitted(
     profile: &'static StandardAcpProfile,
     program: &Path,
     byte_len: u64,
+    version: &str,
 ) -> Result<Arc<AdmittedStandardAcpBinding>, StandardAcpAdmissionError> {
     let candidate = StandardAcpCandidate {
         runtime: StandardAcpArtifact {
@@ -25,7 +26,7 @@ fn admitted(
             path: program.to_owned(),
             byte_len,
         },
-        reported_version: OPENCODE_OBSERVED_VERSION.into(),
+        reported_version: version.into(),
     };
     admit(profile, candidate)
 }
@@ -40,10 +41,10 @@ fn an_admitted_program_starts_as_itself_until_it_changes() {
     });
     fs::write(&program, b"native-opencode").expect("write program");
     let profile = profile_for("opencode").expect("OpenCode profile");
-    let wrong_size = admitted(profile, &program, 1);
+    let wrong_size = admitted(profile, &program, 1, OPENCODE_OBSERVED_VERSION);
     assert_eq!(wrong_size.err(), Some(StandardAcpAdmissionError::Drift));
 
-    let binding = admitted(profile, &program, 15).expect("binding");
+    let binding = admitted(profile, &program, 15, OPENCODE_OBSERVED_VERSION).expect("binding");
     let root = ProjectRootAuthority::for_test(
         SageProjectId::parse("project-launch").expect("project"),
         ProjectGeneration::ZERO,
@@ -75,6 +76,6 @@ fn a_user_named_batch_file_is_refused_as_a_direct_launch() {
     ] {
         let program = folder.join(name);
         fs::write(&program, b"agent").expect("write program");
-        assert_eq!(admitted(profile, &program, 5).err(), error, "{name}");
+        assert_eq!(admitted(profile, &program, 5, "").err(), error, "{name}");
     }
 }

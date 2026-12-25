@@ -225,10 +225,8 @@ fn read_file_falls_back_to_raw_input_locations_and_sanitized_input_summary() {
         [SafeResourceLocation::Resource { resource }] if resource.relative_path.as_str() == "src/lib.rs"
     ));
 
-    let shown = read(
-        "missing",
-        json!({"file_path": root.join("src").join("missing.rs")}),
-    );
+    let missing = sage_core::win32_path::simplified(&root.join("src").join("missing.rs"));
+    let shown = read("missing", json!({"file_path": missing}));
     assert_eq!(shown.label, "Read src/missing.rs");
     assert!(matches!(
         shown.locations.as_slice(),
