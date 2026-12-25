@@ -124,15 +124,18 @@ impl ViewportDrawing {
             cx.background_executor().timer(wait).await;
         }
         let renderer = cx.update(|cx| cx.svg_renderer());
-        cx.background_spawn(async move {
-            let (raw, dark, spec) = (self.id.raw, self.id.dark, self.spec);
-            self.is_current().then(|| {
-                rasterize_diagram_for_viewport(&self.source, raw, dark, spec, &renderer)
-                    .inspect_err(|err| tracing::debug!(error = %err, "diagram raster failed"))
-                    .ok()
-            })?
-        })
-        .await
+        let (drawing, drawn) = cx
+            .background_spawn(async move {
+                let (raw, dark, spec) = (self.id.raw, self.id.dark, self.spec);
+                let drawn = self.is_current().then(|| {
+                    rasterize_diagram_for_viewport(&self.source, raw, dark, spec, &renderer)
+                        .inspect_err(|err| tracing::debug!(error = %err, "diagram raster failed"))
+                        .ok()
+                });
+                (self, drawn.flatten())
+            })
+            .await;
+        drawn.filter(|_| drawing.is_current())
     }
 }
 
