@@ -65,14 +65,12 @@ impl WorkbenchState {
         let same_project = prev_project.as_deref().is_some()
             && prev_project.as_deref() == next_project_id.as_deref();
         if !same_project {
-            // N-001: save outgoing chat's scoped tabs BEFORE project browser-tab sync alters `right_pane_lens`.
-            self.save_right_pane_tabs_for_chat(prev_chat_id.as_deref());
             self.runtime.sync_active_project_to_acp();
             self.subagent_stack.clear();
             self.return_thread = None;
             self.overview_terminals.clear();
             self.overview_terminals_chat_id = None;
-            self.sync_right_pane_browser_tabs_for_active_project();
+            self.prune_removed_project_tabs();
             self.show_active_folder_tabs();
             self.park_folders_with_unsaved_text();
             self.activate_repo_state();
@@ -176,11 +174,7 @@ impl WorkbenchState {
             self.split_chats = None;
         }
         let next_chat_id = self.active_chat_id.clone();
-        if !same_project {
-            self.restore_right_pane_tabs_for_chat(next_chat_id.as_deref());
-        } else {
-            self.sync_right_pane_tabs_for_chat(prev_chat_id.as_deref(), next_chat_id.as_deref());
-        }
+        self.sync_right_pane_tabs();
         self.queue_visible_chat_loads();
         self.refresh_visible_delegated_subthreads();
         if !had_selected_harness || next_chat_id.is_none() || next_chat_id != prev_chat_id {

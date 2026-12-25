@@ -12,8 +12,9 @@ pub use keep_alive::{KeepAliveRule, KeepAliveTabRef};
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
-/// Hidden safety ceiling per project (not a user-facing quota; protects OS handles).
-pub const MAX_BROWSER_TABS_PER_PROJECT: usize = 100;
+/// Hidden safety ceiling per chat (not a user-facing quota; protects OS handles).
+pub const MAX_BROWSER_TABS_PER_CHAT: usize = 100;
+pub(crate) const MAX_BROWSER_TABS: usize = 512;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum BrowserTabState {

@@ -53,6 +53,7 @@ impl WorkbenchState {
                     let moved = row.map_or_else(|| vec![thread_id], |row| row.chat_ids.clone());
                     for chat_id in &moved {
                         state.clear_project_split_if_contains(&from, chat_id);
+                        state.move_browser_tabs(chat_id, chat_id, &to);
                     }
                     let active = state.active_chat_id.clone();
                     let active = active.filter(|chat_id| moved.contains(chat_id));

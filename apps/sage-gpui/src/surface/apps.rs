@@ -175,7 +175,6 @@ pub(super) fn load_app_early(
             app_id: app.id.clone(),
             url: app.url.clone(),
             origin: app.allowed_origin.clone(),
-            scope: app.scope,
         });
         state.update(cx, |state, cx| {
             state.set_hovered_rail_pinned_app(target, &app.id, cx);
@@ -190,7 +189,7 @@ pub(super) fn open_app_in_agent(
 ) {
     state.update(cx, |state, cx| {
         state.set_window_mode(WorkbenchWindowMode::Agent, cx);
-        state.open_or_focus_pinned_app(app.id.clone(), app.url.clone(), app.scope, cx);
+        state.open_or_focus_pinned_app(app.id.clone(), app.url.clone(), cx);
     });
 }
 

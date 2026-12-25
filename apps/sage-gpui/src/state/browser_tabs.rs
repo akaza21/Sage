@@ -1,13 +1,16 @@
-//! Per-project browser tab registry, single serial bounded SQLite writer (`Y8`),
+//! Per-chat browser tab registry, single serial bounded SQLite writer (`Y8`),
 //! atomic single-valued active-tab restore (`L6`/`Y4`), URL deduplication (`P3-13`),
 //! secret-bearing query/fragment stripping (`W9`), and audio/unload state (`BP-0`, `BP-1`, `W7`).
 
+mod chat_tabs;
 mod pinned;
 
 use gpui::Context;
 
-use crate::browser::lifecycle::{BrowserTabState, MAX_BROWSER_TABS_PER_PROJECT};
+use crate::browser::lifecycle::{BrowserTabState, MAX_BROWSER_TABS, MAX_BROWSER_TABS_PER_CHAT};
 use crate::browser::validate_and_normalize_url;
+
+pub(super) use chat_tabs::{ChatRightPaneTabs, TabOwner};
 
 use super::browser_tab_writer::PersistOp;
 use super::{BrowserTabMeta, BrowserTabMetaPatch, RightPaneLens, WorkbenchState};
@@ -16,10 +19,16 @@ fn normalize_url_key(raw: &str) -> String {
     validate_and_normalize_url(raw).map_or_else(|_| raw.trim().to_owned(), |u| u.to_string())
 }
 
+impl BrowserTabMeta {
+    fn belongs_to(&self, (project_id, chat_id): &TabOwner) -> bool {
+        self.chat_id == *chat_id && (chat_id.is_some() || self.project_id == *project_id)
+    }
+}
+
 impl WorkbenchState {
-    pub(crate) fn spawn_delete_browser_tab(&mut self, id: u64, cx: &mut Context<Self>) {
-        self.async_refresh.dirty_browser_tab_ids.remove(&id);
-        self.send_tab_op(PersistOp::Delete(id), Some(cx));
+    fn open_tab_owner(&self) -> TabOwner {
+        let project_id = self.active_project.as_ref().map(|p| p.id.clone());
+        (project_id, self.active_chat_id.clone())
     }
 
     pub(crate) fn update_active_browser_tab_marker(
@@ -27,17 +36,17 @@ impl WorkbenchState {
         active_tab_id: Option<u64>,
         cx: &mut Context<Self>,
     ) {
-        let active_pid = self.active_project.as_ref().map(|p| p.id.clone());
+        let owner = self.open_tab_owner();
         let mut changed = false;
         for tab in &mut self.browser_tabs {
-            if tab.project_id == active_pid {
+            if tab.belongs_to(&owner) {
                 let want = Some(tab.id) == active_tab_id;
                 changed |= tab.is_active != want;
                 tab.is_active = want;
             }
         }
         if changed {
-            self.send_tab_op(PersistOp::SetActive(active_pid, active_tab_id), Some(cx));
+            self.send_tab_op(PersistOp::SetActive(owner, active_tab_id), Some(cx));
         }
     }
 
@@ -65,59 +74,21 @@ impl WorkbenchState {
     ) -> Option<crate::browser::AdoptedPopupHandle> {
         self.async_refresh.pending_browser_popups.remove(&id)
     }
-    pub fn active_project_browser_tabs(&self) -> Vec<&BrowserTabMeta> {
-        let active_pid = self.active_project.as_ref().map(|p| p.id.as_str());
+    pub fn open_chat_browser_tabs(&self) -> impl Iterator<Item = &BrowserTabMeta> {
+        let owner = self.open_tab_owner();
         self.browser_tabs
             .iter()
-            .filter(|t| t.project_id.as_deref() == active_pid)
-            .collect()
+            .filter(move |t| t.belongs_to(&owner))
     }
 
-    /// Rebuilds visible `RightPaneLens::Browser(_)` tabs for the active project, restores the
-    /// persisted active browser tab (`L6`), and prunes removed projects' tabs (`P3-7`).
-    pub fn sync_right_pane_browser_tabs_for_active_project(&mut self) {
-        if !self.projects.is_empty() && !self.async_refresh.pruned_removed_project_tabs {
-            self.async_refresh.pruned_removed_project_tabs = true;
-            let valid: Vec<String> = self.all_chat_containers().map(|p| p.id.clone()).collect();
-            let before = self.browser_tabs.len();
-            self.browser_tabs.retain(|t| {
-                t.project_id
-                    .as_deref()
-                    .is_none_or(|p| valid.iter().any(|v| v == p))
-            });
-            if self.browser_tabs.len() != before {
-                self.send_tab_op(PersistOp::PruneMissing(valid), None);
-            }
+    pub(super) fn drop_browser_tabs(&mut self, ids: Vec<u64>, cx: &mut Context<Self>) {
+        self.browser_tabs.retain(|t| !ids.contains(&t.id));
+        self.pending_browser_navs.retain(|(t, _)| !ids.contains(t));
+        for id in &ids {
+            self.async_refresh.pending_browser_popups.remove(id);
+            self.async_refresh.dirty_browser_tab_ids.remove(id);
         }
-        let pid = self.active_project.as_ref().map(|p| p.id.as_str());
-        let (mut ids, mut saved_active) = (Vec::new(), None);
-        for t in self
-            .browser_tabs
-            .iter()
-            .filter(|t| t.project_id.as_deref() == pid)
-        {
-            ids.push(t.id);
-            if t.is_active && saved_active.is_none() {
-                saved_active = Some(t.id);
-            }
-        }
-        self.right_pane_tabs
-            .retain(|l| !matches!(l, RightPaneLens::Browser(_)));
-        self.right_pane_tabs
-            .extend(ids.iter().copied().map(RightPaneLens::Browser));
-        match self.right_pane_lens {
-            RightPaneLens::Browser(cur) if !ids.contains(&cur) => {
-                self.right_pane_lens = saved_active
-                    .or_else(|| ids.last().copied())
-                    .map(RightPaneLens::Browser)
-                    .or_else(|| self.right_pane_tabs.last().copied())
-                    .unwrap_or(RightPaneLens::NewTab);
-            }
-            RightPaneLens::NewTab if saved_active.is_some() => {
-                self.right_pane_lens = RightPaneLens::Browser(saved_active.unwrap_or_default());
-            }
-            _ => {}
-        }
+        self.send_tab_op(PersistOp::DeleteBatch(ids), Some(cx));
     }
 
     pub fn open_new_browser_tab(
@@ -125,165 +96,80 @@ impl WorkbenchState {
         url: Option<String>,
         cx: &mut Context<Self>,
     ) -> Option<u64> {
-        let pid = self.active_project.as_ref().map(|p| p.id.clone());
-        self.open_new_browser_tab_in_project(pid, url, cx)
+        self.open_browser_tab_after(None, url, cx)
     }
 
-    /// Opens a browser tab scoped to an explicit `project_id` (popups stay in opener's project — `P3-2`).
-    pub fn open_new_browser_tab_in_project(
-        &mut self,
-        project_id: Option<String>,
-        url: Option<String>,
-        cx: &mut Context<Self>,
-    ) -> Option<u64> {
-        self.open_browser_tab_after(None, project_id, url, cx)
-    }
-
-    /// Saves non-browser right-pane tabs (`Files`, `Changes`, `Artifacts`, `Terminal`) for
-    /// `prev_chat_id` in LRU order (cap 64), never saving `NewTab` as a forced active override
-    /// over project browser tabs (`S-030`, `N-001`, `W56-P3-16`).
-    pub(super) fn save_right_pane_tabs_for_chat(&mut self, prev_chat_id: Option<&str>) {
-        let Some(prev) = prev_chat_id else {
-            return;
-        };
-        let scoped: Vec<RightPaneLens> = self
-            .right_pane_tabs
-            .iter()
-            .copied()
-            .filter(|l| !matches!(l, RightPaneLens::Browser(_) | RightPaneLens::NewTab))
-            .collect();
-        let active = (!matches!(
-            self.right_pane_lens,
-            RightPaneLens::Browser(_) | RightPaneLens::NewTab
-        ))
-        .then_some(self.right_pane_lens);
-        self.right_pane_tabs_by_chat.retain(|(id, _, _)| id != prev);
-        if self.right_pane_tabs_by_chat.len() >= 64 {
-            self.right_pane_tabs_by_chat.remove(0);
-        }
-        self.right_pane_tabs_by_chat
-            .push((prev.to_owned(), scoped, active));
-    }
-
-    /// Restores saved per-chat non-browser tabs for `next_chat_id` while preserving project-scoped
-    /// browser tabs and keeping the active browser tab intact (`S-030`, `N-001`, `W56-P3-16`).
-    pub(super) fn restore_right_pane_tabs_for_chat(&mut self, next_chat_id: Option<&str>) {
-        let browser_tabs: Vec<RightPaneLens> = self
-            .right_pane_tabs
-            .iter()
-            .copied()
-            .filter(|l| matches!(l, RightPaneLens::Browser(_)))
-            .collect();
-        let (restored, restored_active) = next_chat_id
-            .and_then(|cid| {
-                let pos = self
-                    .right_pane_tabs_by_chat
-                    .iter()
-                    .position(|(id, _, _)| id == cid)?;
-                let entry = self.right_pane_tabs_by_chat.remove(pos);
-                let out = (entry.1.clone(), entry.2);
-                self.right_pane_tabs_by_chat.push(entry);
-                Some(out)
-            })
-            .unwrap_or_default();
-        self.right_pane_tabs = restored;
-        self.right_pane_tabs.extend(browser_tabs);
-        if let Some(lens) = restored_active
-            && self.right_pane_tabs.contains(&lens)
-        {
-            self.right_pane_lens = lens;
-        } else if !matches!(self.right_pane_lens, RightPaneLens::Browser(id) if self.right_pane_tabs.contains(&RightPaneLens::Browser(id)))
-        {
-            self.right_pane_lens = self
-                .right_pane_tabs
-                .last()
-                .copied()
-                .unwrap_or(RightPaneLens::NewTab);
-        }
-    }
-
-    /// Saves `prev_chat_id` and restores `next_chat_id` for same-project chat switches (`S-030`).
-    pub(super) fn sync_right_pane_tabs_for_chat(
-        &mut self,
-        prev_chat_id: Option<&str>,
-        next_chat_id: Option<&str>,
-    ) {
-        if prev_chat_id == next_chat_id {
-            return;
-        }
-        self.save_right_pane_tabs_for_chat(prev_chat_id);
-        self.restore_right_pane_tabs_for_chat(next_chat_id);
-    }
-
-    /// Opens a browser tab optionally placed right after `after_tab_id` (`EE6`).
     pub fn open_browser_tab_after(
         &mut self,
-        after_tab_id: Option<u64>,
-        project_id: Option<String>,
+        opener_tab_id: Option<u64>,
         url: Option<String>,
         cx: &mut Context<Self>,
     ) -> Option<u64> {
-        self.insert_browser_tab_internal(after_tab_id, project_id, url, None, true, cx)
+        self.insert_browser_tab_internal(opener_tab_id, url, None, true, cx)
     }
 
-    /// Opens a browser tab in the background right after `after_tab_id` without switching focus (`S-008`).
     pub fn open_browser_tab_background_after(
         &mut self,
-        after_tab_id: Option<u64>,
-        project_id: Option<String>,
+        opener_tab_id: Option<u64>,
         url: Option<String>,
         cx: &mut Context<Self>,
     ) -> Option<u64> {
-        self.insert_browser_tab_internal(after_tab_id, project_id, url, None, false, cx)
+        self.insert_browser_tab_internal(opener_tab_id, url, None, false, cx)
     }
 
     /// Adopts a live Chromium popup target as its own tab right after its opener (`EE6`).
     pub(crate) fn open_popup_browser_tab_after(
         &mut self,
         opener_tab_id: Option<u64>,
-        project_id: Option<String>,
         handle: crate::browser::AdoptedPopupHandle,
         cx: &mut Context<Self>,
     ) -> Option<u64> {
         let initial_url = handle.initial_url();
-        self.insert_browser_tab_internal(
-            opener_tab_id,
-            project_id,
-            initial_url,
-            Some(handle),
-            true,
-            cx,
-        )
+        self.insert_browser_tab_internal(opener_tab_id, initial_url, Some(handle), true, cx)
     }
 
     fn insert_browser_tab_internal(
         &mut self,
         after_tab_id: Option<u64>,
-        project_id: Option<String>,
         url: Option<String>,
         popup: Option<crate::browser::AdoptedPopupHandle>,
         activate: bool,
         cx: &mut Context<Self>,
     ) -> Option<u64> {
-        let count = self
-            .browser_tabs
-            .iter()
-            .filter(|t| t.project_id == project_id)
+        let shown = self.open_tab_owner();
+        let owner = after_tab_id
+            .and_then(|id| self.browser_tab_meta(id))
+            .map_or_else(
+                || shown.clone(),
+                |t| (t.project_id.clone(), t.chat_id.clone()),
+            );
+        let count = (self.browser_tabs.iter())
+            .filter(|t| t.belongs_to(&owner))
             .count();
-        if count >= MAX_BROWSER_TABS_PER_PROJECT {
+        if count >= MAX_BROWSER_TABS_PER_CHAT {
             self.push_toast(
-                format!("Too many browser tabs in this project ({MAX_BROWSER_TABS_PER_PROJECT} max). Close a tab to open another."),
+                format!("Too many browser tabs in this chat ({MAX_BROWSER_TABS_PER_CHAT} max). Close a tab to open another."),
                 false,
             );
             cx.notify();
             return None;
         }
+        if self.browser_tabs.len() >= MAX_BROWSER_TABS
+            && let Some(oldest) = (self.browser_tabs.iter())
+                .filter(|t| !t.belongs_to(&owner) && !t.belongs_to(&shown))
+                .min_by_key(|t| (t.pinned_app_id.is_some(), t.id))
+                .map(|t| t.id)
+        {
+            self.drop_browser_tabs(vec![oldest], cx);
+        }
         let id = self.next_browser_tab_id.max(1);
         self.next_browser_tab_id = id.saturating_add(1);
-        let active = project_id.as_deref() == self.active_project.as_ref().map(|p| p.id.as_str());
+        let active = owner == shown;
+        let (project_id, chat_id) = owner;
         let meta = BrowserTabMeta {
             id,
             project_id,
+            chat_id,
             url: url.clone(),
             lifecycle_state: BrowserTabState::Unloaded,
             ..Default::default()
@@ -297,14 +183,14 @@ impl WorkbenchState {
         }
         let is_popup = popup.is_some();
         if let Some(handle) = popup {
-            if self.async_refresh.pending_browser_popups.len() >= MAX_BROWSER_TABS_PER_PROJECT
+            if self.async_refresh.pending_browser_popups.len() >= MAX_BROWSER_TABS_PER_CHAT
                 && let Some(&first) = self.async_refresh.pending_browser_popups.keys().next()
             {
                 self.async_refresh.pending_browser_popups.remove(&first);
             }
             self.async_refresh.pending_browser_popups.insert(id, handle);
         } else if let Some(u) = url {
-            if self.pending_browser_navs.len() >= MAX_BROWSER_TABS_PER_PROJECT {
+            if self.pending_browser_navs.len() >= MAX_BROWSER_TABS_PER_CHAT {
                 self.pending_browser_navs.remove(0);
             }
             self.pending_browser_navs.push((id, u));
@@ -349,14 +235,11 @@ impl WorkbenchState {
                 return None;
             }
         };
-        let pid = self.active_project.as_ref().map(|p| p.id.as_str());
-        if let Some(id) = self.browser_tabs.iter().find_map(|t| {
-            (t.project_id.as_deref() == pid
-                && t.url
-                    .as_deref()
-                    .is_some_and(|u| normalize_url_key(u) == key))
-            .then_some(t.id)
-        }) {
+        let same_page = |t: &&BrowserTabMeta| {
+            (t.url.as_deref()).is_some_and(|url| normalize_url_key(url) == key)
+        };
+        let open = self.open_chat_browser_tabs().find(same_page).map(|t| t.id);
+        if let Some(id) = open {
             self.open_right_pane_lens(RightPaneLens::Browser(id), cx);
             return Some(id);
         }
