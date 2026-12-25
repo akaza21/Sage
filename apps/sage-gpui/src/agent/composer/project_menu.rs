@@ -92,7 +92,7 @@ pub(super) fn render_project_popover(
         } else {
             "No matching projects"
         };
-        empty_hint(text, palette)
+        empty_hint(text, palette).text_color(palette.text_dim)
     });
     let list = v_flex()
         .id(SharedString::from(format!("proj-pick-list-{slot_tag}")))

@@ -118,7 +118,7 @@ pub(super) fn render_branch_popover(
                 .collect();
             let none = rows
                 .is_empty()
-                .then(|| empty_hint("No matching branches", palette));
+                .then(|| empty_hint("No matching branches", palette).text_color(palette.text_dim));
             list = list.children(rows).children(none);
         }
         pop = pop.child(list);
