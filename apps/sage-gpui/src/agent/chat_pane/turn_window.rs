@@ -1,21 +1,25 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::time::{Duration, Instant};
 
 use gpui::{
-    AnyElement, App, Context, Entity, IntoElement as _, Pixels, ScrollHandle, Styled as _, Task,
-    Window, canvas,
+    AnyElement, App, Context, Div, Entity, InteractiveElement as _, IntoElement as _, Pixels,
+    ScrollHandle, Styled as _, Task, Window, canvas,
 };
 use gpui_component::text::TextViewState;
 use sage_acp_protocol::contract::EntityRevision;
 use sage_acp_store::{ItemContent, TurnProjection};
-use sage_workbench_store::TranscriptDisplayPrefs;
+use sage_workbench_store::{TranscriptDisplayPrefs, UiDensity};
 
 use super::ChatPane;
 use super::find_registry::RenderedFindRegistry;
+use super::finished_work::centered_turn_slot;
 use super::selectable_md::{ActiveSelectionScope, SelectionScope};
+use crate::theme::{active_conversation_width, active_ui_density, active_ui_font_size};
 
 const SETTLE_TIME: Duration = Duration::from_millis(500);
 const MIN_LEN_PARSED_LATER: usize = 3 * 1024;
+
+type TurnLayout = ([Pixels; 3], u8, UiDensity, TranscriptDisplayPrefs);
 
 struct KnownTurn {
     row: usize,
@@ -27,8 +31,9 @@ struct KnownTurn {
 #[derive(Default)]
 pub(super) struct TurnWindow {
     turns: HashMap<String, KnownTurn>,
-    layout: Option<(Pixels, Pixels, TranscriptDisplayPrefs)>,
+    layout: Option<TurnLayout>,
     pub(super) first_row: usize,
+    pub(super) touched: HashSet<String>,
     settling: Option<Task<()>>,
 }
 
@@ -52,9 +57,12 @@ impl TurnWindow {
         window: &Window,
         cx: &App,
     ) -> TurnFrame {
-        let pane_width = scroll.bounds().size.width;
-        let layout = Some((window.viewport_size().width, pane_width, display));
+        let (window_width, pane_width) = (window.viewport_size().width, scroll.bounds().size.width);
+        let widths = [window_width, pane_width, active_conversation_width()];
+        let (font_size, density) = (active_ui_font_size(), active_ui_density());
+        let layout = Some((widths, font_size, density, display));
         let has_new_layout = std::mem::replace(&mut self.layout, layout) != layout;
+        let (selected_text, _) = ActiveSelectionScope::selected_text_in_scope(scope, cx);
         TurnFrame {
             known: std::mem::take(&mut self.turns),
             next: HashMap::new(),
@@ -64,13 +72,18 @@ impl TurnWindow {
             draws_all: has_new_layout
                 || jumped_to_turn
                 || window.is_a11y_active()
-                || ActiveSelectionScope::has_text(scope, cx),
+                || !selected_text.is_empty(),
             is_settling: false,
         }
     }
 
-    pub(super) fn finish(&mut self, frame: TurnFrame, cx: &Context<ChatPane>) {
+    pub(super) fn finish(&mut self, frame: TurnFrame, cx: &mut Context<ChatPane>) {
         self.turns = frame.next;
+        let turns = self.turns.values();
+        let resting = turns.filter(|turn| turn.drawn_since.is_none());
+        let texts = resting.flat_map(|turn| &turn.texts);
+        let views = texts.map(|(_, view)| view.entity_id()).collect();
+        RenderedFindRegistry::set_resting_views(frame.scope, views, cx);
         if !frame.is_settling || self.settling.is_some() {
             return;
         }
@@ -137,20 +150,27 @@ impl TurnFrame {
         let is_drawn = known.drawn_since.is_some();
         self.is_settling |= !is_always_drawn && is_drawn && !has_settled;
         self.next.insert(turn.id.as_str().to_owned(), known);
-        bounds
-            .filter(|_| !is_drawn)
-            .map(|bounds| bounds.size.height)
+        (!is_drawn).then_some(bounds?.size.height)
     }
 }
 
-pub(super) fn render_resting_turn(height: Pixels, pane: &Entity<ChatPane>) -> AnyElement {
-    let pane = pane.downgrade();
+pub(super) fn render_turn_row(turn_id: String, turn: AnyElement, cx: &Context<ChatPane>) -> Div {
+    let (clicked, typed) = (turn_id.clone(), turn_id.clone());
+    centered_turn_slot(turn)
+        .debug_selector(move || format!("turn-row-{turn_id}"))
+        .capture_any_mouse_down(cx.listener(move |pane, _, _, _| {
+            pane.turn_window.touched.insert(clicked.clone());
+        }))
+        .capture_key_down(cx.listener(move |pane, _, _, _| {
+            pane.turn_window.touched.insert(typed.clone());
+        }))
+}
+
+pub(super) fn render_resting_turn(height: Pixels) -> AnyElement {
     canvas(
-        move |bounds, window, _| {
+        |bounds, window, _| {
             if window.content_mask().bounds.intersects(&bounds) {
-                window.on_next_frame(move |_, cx| {
-                    let _ = pane.update(cx, |_, cx| cx.notify());
-                });
+                window.on_next_frame(|window, _| window.refresh());
             }
         },
         |_, (), _, _| {},

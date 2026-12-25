@@ -125,17 +125,6 @@ impl ActiveSelectionScope {
         cx.try_global::<Self>().and_then(|s| s.last_capture.clone())
     }
 
-    pub(super) fn has_text(scope: SelectionScope, cx: &App) -> bool {
-        cx.try_global::<Self>().is_some_and(|state| {
-            state
-                .last_capture
-                .as_ref()
-                .is_some_and(|capture| capture.scope == scope)
-                || state.dragging_scope == Some(scope)
-                    && !Self::selected_text_in_scope(scope, cx).0.is_empty()
-        })
-    }
-
     pub fn set_listener(scope: SelectionScope, callback: SelectionCaptureCallback, cx: &mut App) {
         Self::ensure(cx).listeners.insert(scope, callback);
     }

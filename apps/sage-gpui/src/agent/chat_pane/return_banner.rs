@@ -30,6 +30,7 @@ use super::scroll_owner::{ScrollWriteKind, TranscriptScrollOwner};
 use super::selectable_md::{ChatScopeSlot, SelectionScope};
 use super::selection_overlay::wrap_chat_scroll_with_selection_scope;
 use super::thread_links::render_thread_links;
+use super::turn_window::render_turn_row;
 use crate::back_button::BackButton;
 use crate::state::{ChatScrollMemory, DRAFT_CHAT_KEY, WorkbenchState};
 use crate::theme::SagePalette;
@@ -205,11 +206,10 @@ pub(super) fn render_loaded_chat_body(
         .py(px(20.0))
         .gap(px(20.0));
     let mut scroll_child_count = 0usize;
-    pane_ref.turn_window.first_row = 0;
+    let mut drawn_frame = None;
     if let Some(chat) = chat {
         let show_load_more = pane_ref.earlier_turns.has_load_button(&chat.page);
         if show_load_more {
-            pane_ref.turn_window.first_row = 1;
             scroll_child_count += 1;
             let next_cur = pane_ref.earlier_turns.effective_next_cursor(&chat.page);
             scroll = scroll.child(render_load_earlier_turns_row(
@@ -225,6 +225,7 @@ pub(super) fn render_loaded_chat_body(
                 palette,
             ));
         }
+        pane_ref.turn_window.first_row = scroll_child_count;
         let mut turn_frame = pane_ref.turn_window.begin(
             scope,
             &pane_ref.scroll_handle,
@@ -249,13 +250,10 @@ pub(super) fn render_loaded_chat_body(
             palette,
             pane,
         );
-        pane_ref.turn_window.finish(turn_frame, cx);
-        for (turn_dbg_id, turn_el) in turn_rows {
+        drawn_frame = Some(turn_frame);
+        for (turn_id, turn_el) in turn_rows {
             scroll_child_count += 1;
-            scroll = scroll.child(
-                centered_turn_slot(turn_el)
-                    .debug_selector(move || format!("turn-row-{turn_dbg_id}")),
-            );
+            scroll = scroll.child(render_turn_row(turn_id, turn_el, cx));
         }
         if pane_ref.earlier_turns.has_newer_unloaded() {
             scroll_child_count += 1;
@@ -319,39 +317,42 @@ pub(super) fn render_loaded_chat_body(
         ))
         .vertical_scrollbar(&pane_ref.scroll_handle)
         .into_any_element();
-    v_flex()
-        .flex_1()
-        .min_h_0()
-        .w_full()
-        .child(
-            div()
-                .min_h_0()
-                .w_full()
-                .map(|transcript| match pending_approval {
-                    Some(_) => transcript.flex_shrink(SHRINKS_BEFORE_THE_REQUEST),
-                    None => transcript.flex_1(),
-                })
-                .child(wrap_chat_scroll_with_selection_scope(
-                    pane_ref,
-                    chat_id,
-                    scroll_area,
-                    palette,
-                    cx,
-                )),
-        )
-        .when(!visible_notices.is_empty(), |col| {
-            col.child(render_session_notices_strip(&visible_notices, palette))
-        })
-        .children(
-            pending_approval.and_then(|item| {
+    let body =
+        v_flex()
+            .flex_1()
+            .min_h_0()
+            .w_full()
+            .child(
+                div()
+                    .min_h_0()
+                    .w_full()
+                    .map(|transcript| match pending_approval {
+                        Some(_) => transcript.flex_shrink(SHRINKS_BEFORE_THE_REQUEST),
+                        None => transcript.flex_1(),
+                    })
+                    .child(wrap_chat_scroll_with_selection_scope(
+                        pane_ref,
+                        chat_id,
+                        scroll_area,
+                        palette,
+                        cx,
+                    )),
+            )
+            .when(!visible_notices.is_empty(), |col| {
+                col.child(render_session_notices_strip(&visible_notices, palette))
+            })
+            .children(pending_approval.and_then(|item| {
                 render_request_card(pane_ref, item, pending_count, pane, palette, cx)
-            }),
-        )
-        .when(pending_approval.is_some(), |column| {
-            column.child(div().flex_1())
-        })
-        .child(pane_ref.composer.clone())
-        .into_any_element()
+            }))
+            .when(pending_approval.is_some(), |column| {
+                column.child(div().flex_1())
+            })
+            .child(pane_ref.composer.clone())
+            .into_any_element();
+    if let Some(frame) = drawn_frame {
+        pane_ref.turn_window.finish(frame, cx);
+    }
+    body
 }
 
 pub(super) fn render_return_thread_banner(

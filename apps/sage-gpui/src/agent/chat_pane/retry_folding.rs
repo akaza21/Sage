@@ -327,18 +327,17 @@ pub(super) fn render_chronological_turn_rows(
         if retry_folding.folded_into_next[display_idx] {
             continue;
         }
-        let first_item = base_offsets[display_idx];
-        let items = first_item..first_item + proj.items.as_slice().len();
-        let active_find = args.props.active_find;
-        let has_active_find = active_find.is_some_and(|found| items.contains(&found.item_idx));
-        let always_drawn = has_active_find || display_idx + 1 == total_turns;
-        let height = turn_frame.resting_height(proj, always_drawn, args.cx);
+        let prior = &retry_folding.prior_attempts[display_idx];
         let turn_id = proj.id.as_str().to_owned();
-        if let Some(height) = height {
-            rows.push((turn_id, render_resting_turn(height, pane)));
+        let always_drawn = display_idx + 1 == total_turns
+            || pane_ref.turn_window.touched.contains(&turn_id)
+            || args.props.active_find.is_some_and(|found| {
+                found.turn_idx == display_idx || prior.contains(&found.turn_idx)
+            });
+        if let Some(height) = turn_frame.resting_height(proj, always_drawn, args.cx) {
+            rows.push((turn_id, render_resting_turn(height)));
             continue;
         }
-        let prior = &retry_folding.prior_attempts[display_idx];
         let failed_attempts_el = (!prior.is_empty()).then(|| {
             let retry_key = format!("{slot_tag}-retries-{}", proj.id.as_str());
             let open = pane_ref.expanded_turns.contains(&retry_key);
