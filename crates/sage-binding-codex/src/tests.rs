@@ -445,7 +445,7 @@ fn an_approval_shows_what_it_allows_and_never_offers_a_lasting_rule() {
     let card = approval_card(&mut adapter, "listing", COMMAND, listing);
     assert_eq!(
         card["summary"],
-        "cat a.txt | head (network: https example.com)"
+        "cat a.txt | head\n(network: https example.com)"
     );
 
     adapter.refuse_edits_for_test();
@@ -463,7 +463,7 @@ fn an_approval_shows_what_it_allows_and_never_offers_a_lasting_rule() {
     );
     assert_eq!(
         card["summary"],
-        format!("{script} (runs without a sandbox)")
+        format!("{script}\n(runs without a sandbox)")
     );
     assert_eq!(
         card["offeredOptionKinds"],
@@ -479,6 +479,29 @@ fn an_approval_shows_what_it_allows_and_never_offers_a_lasting_rule() {
         .expect("allow reply");
     let reply: Value = serde_json::from_slice(&bytes).unwrap();
     assert_eq!(reply["result"]["decision"], "acceptForSession");
+
+    let system = r"C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe";
+    for (shell, quoted, shown) in [
+        (
+            system,
+            r#""Get-Content '.\\a.txt'""#,
+            r"Get-Content '.\a.txt'",
+        ),
+        (system, "Get-Date", "Get-Date"),
+        (
+            r"D:\tools\powershell.exe",
+            "ls",
+            r#""D:\tools\powershell.exe" -Command ls"#,
+        ),
+    ] {
+        let read = json!({"command":format!("\"{shell}\" -Command {quoted}"),
+            "commandActions":[{"type":"read","command":"cat"}]});
+        let card = approval_card(&mut adapter, shown, COMMAND, read);
+        assert_eq!(
+            card["summary"],
+            format!("{shown}\n(runs without a sandbox)")
+        );
+    }
 
     let more = json!({"command":script,"additionalPermissions":{"network":{"enabled":true}}});
     let card = approval_card(&mut adapter, "more-access", COMMAND, more);
@@ -509,7 +532,7 @@ fn an_approval_shows_what_it_allows_and_never_offers_a_lasting_rule() {
     assert_eq!(
         (&card["summary"], &card["reason"]),
         (
-            &json!("ls (runs without a sandbox)"),
+            &json!("ls\n(runs without a sandbox)"),
             &json!("A helper agent asks.")
         )
     );

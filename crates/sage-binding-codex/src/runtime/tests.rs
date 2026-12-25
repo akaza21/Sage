@@ -781,7 +781,10 @@ fn permission_request_waits_for_a_later_deny_and_never_emits_ingress_egress() {
     };
     assert_eq!(item_id.external_id.as_str(), "tool-1");
     assert_eq!(external_request_id.as_str(), "string:approval-1");
-    assert_eq!(summary.as_str(), r"secret mutation (cwd: C:\Users\private)");
+    assert_eq!(
+        summary.as_str(),
+        "secret mutation\n(cwd: C:\\Users\\private)"
+    );
     assert!(batch.egress().is_empty());
     assert!(batch.actual_bytes() <= 262_144);
 

@@ -11,7 +11,7 @@ use super::ChatPane;
 use super::finished_work::centered_turn_slot;
 use super::request_answers::Offer;
 use crate::loading::render_sending_pill;
-use crate::requests::{choice_surface, confirm_badge, tick};
+use crate::requests::{choice_surface, confirm_badge, offered, tick};
 use crate::theme::SagePalette;
 use crate::ui::{Status, status_label};
 
@@ -145,21 +145,23 @@ pub(super) fn offered_answers(
     sending: bool,
     palette: &SagePalette,
 ) -> Div {
-    let last = offer.choices.len().saturating_sub(1);
-    let selected = pane_ref.answering.selected.min(last);
+    let hides_text = pane_ref.answering.summary.hides_text();
+    let choices: Vec<_> = offered(&offer.choices, hides_text).collect();
+    let selected = pane_ref.answering.selected(offer, choices.len());
     let picking = pane_ref.answering.picked.is_some();
-    let text_is_cut = pane_ref.answering.summary.hides_text();
     let slot_tag = pane_ref.slot.tag();
-    let buttons = offer.choices.iter().enumerate().map(|(index, choice)| {
+    let buttons = choices.into_iter().enumerate().map(|(index, choice)| {
         let selected = !replying && index == selected;
+        let (name, label, detail) = choice.map_or(("show-all", "Show all", ""), |choice| {
+            (&choice.name, &choice.label, &choice.detail)
+        });
         let selector = format!(
-            "perm-opt-{}-{}",
-            choice.name,
+            "perm-opt-{name}-{}",
             if selected { "selected" } else { "idle" }
         );
         let (number, pane) = (index + 1, pane.clone());
-        let id = format!("perm-{slot_tag}-{}", choice.name);
-        answer_button(id, &choice.label, &choice.detail, selected, palette)
+        let id = format!("perm-{slot_tag}-{name}");
+        answer_button(id, label, detail, selected, palette)
             .debug_selector(move || selector.clone())
             .aria_keyshortcuts(number.to_string())
             .tooltip(move |window, cx| Tooltip::new(format!("Press {number}")).build(window, cx))
@@ -167,7 +169,7 @@ pub(super) fn offered_answers(
                 button.child(tick(true, palette))
             })
             .when(
-                selected && offer.waits_for_enter(&choice.decision, text_is_cut),
+                selected && choice.is_some_and(|choice| offer.waits_for_enter(&choice.decision)),
                 |button| button.child(confirm_badge()),
             )
             .map(|button| {

@@ -51,8 +51,9 @@ pub(super) fn redact_tokens(input: &str, tokens: Vec<ShellToken>) -> String {
             sensitive_assignment(key, '=', value) || sensitive_flag(key)
         });
         let attached = attached_short_value(cooked);
-        let separated_flag =
-            is_sensitive_prose_flag(cooked) || password_cli_context.is_short_password_flag(cooked);
+        let separated_flag = password_cli_context.is_short_password_flag(cooked)
+            || (is_sensitive_prose_flag(cooked)
+                && !password_cli_context.is_plain_user_flag(cooked));
         let known_secret = contains_token(cooked) || has_userinfo(cooked);
         let redact = redact_next
             || header
