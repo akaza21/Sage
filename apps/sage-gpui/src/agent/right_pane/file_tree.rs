@@ -4,16 +4,25 @@
 //! `MAX_EXPLORER_ENTRIES` cap, `.git` / `node_modules` / root `target` skips) and adds the
 //! Agent-only flat filter index.
 
-use gpui::{App, Context, Entity, Task, Window, prelude::*};
+use gpui::{
+    App, Context, Entity, FocusHandle, KeyDownEvent, ScrollHandle, Task, Window, prelude::*,
+};
 use gpui_component::input::{InputEvent, InputState};
 use sage_domain::project::WorkspaceEntry;
+use sage_domain::resource::ResourceRef;
 
-use crate::editor::dir_tree::{DirTreeCache, RootErrorPolicy};
+use crate::editor::dir_tree::{DirTreeCache, RootErrorPolicy, TreeRow};
+use crate::runtime::MAX_EXPLORER_ENTRIES;
 use crate::state::WorkbenchState;
 
 use super::AgentRightPane;
 
+const ROWS_PER_PAGE_KEY: usize = 10;
+
 pub(super) struct RightPaneFileTree {
+    pub(super) focus: FocusHandle,
+    pub(super) selected: Option<ResourceRef>,
+    scrolls: [ScrollHandle; 2],
     pub(super) filter_input: Entity<InputState>,
     pub(super) tree: DirTreeCache,
     pub(super) flat_index: Vec<WorkspaceEntry>,
@@ -40,6 +49,9 @@ impl RightPaneFileTree {
     pub(super) fn new(window: &mut Window, cx: &mut Context<AgentRightPane>) -> Self {
         let filter_input = cx.new(|cx| InputState::new(window, cx).placeholder("Filter files…"));
         Self {
+            focus: cx.focus_handle().tab_stop(true),
+            selected: None,
+            scrolls: Default::default(),
             filter_input,
             tree: DirTreeCache::new(RootErrorPolicy::StickyUntilRootReload),
             flat_index: Vec::new(),
@@ -48,6 +60,81 @@ impl RightPaneFileTree {
             index_error: None,
             index_task: None,
         }
+    }
+
+    pub(super) fn scroll(&self, query: &str) -> &ScrollHandle {
+        &self.scrolls[usize::from(!query.is_empty())]
+    }
+
+    pub(super) fn rows(&self, state: &WorkbenchState, query: &str) -> (Vec<TreeRow>, bool) {
+        let (mut rows, mut hit_cap) = (Vec::new(), false);
+        if query.is_empty() {
+            let project = state.active_project.as_ref();
+            for root in project.iter().flat_map(|project| &project.roots) {
+                self.tree.collect_rows(&root.id, &mut rows, &mut hit_cap);
+            }
+        } else {
+            let matches = (self.flat_index.iter())
+                .filter(|file| file.resource.relative_path.to_lowercase().contains(query))
+                .take(MAX_EXPLORER_ENTRIES);
+            rows.extend(matches.map(|file| TreeRow {
+                entry: file.clone(),
+                depth: 0,
+                expanded: false,
+            }));
+        }
+        (rows, hit_cap)
+    }
+
+    pub(super) fn selected_row(&self, rows: &[TreeRow]) -> usize {
+        let selected = self.selected.as_ref();
+        rows.iter()
+            .position(|row| Some(&row.entry.resource) == selected)
+            .unwrap_or(0)
+    }
+
+    pub(super) fn press_key(
+        &mut self,
+        state: &Entity<WorkbenchState>,
+        event: &KeyDownEvent,
+        cx: &mut Context<AgentRightPane>,
+    ) -> bool {
+        let query = self.query(cx);
+        let (rows, _) = self.rows(state.read(cx), &query);
+        let at = self.selected_row(&rows);
+        let Some(row) = rows
+            .get(at)
+            .filter(|_| !event.keystroke.modifiers.modified())
+        else {
+            return false;
+        };
+        let last = rows.len() - 1;
+        let next = match event.keystroke.key.as_str() {
+            "down" => at + 1,
+            "up" => at.saturating_sub(1),
+            "pagedown" => at + ROWS_PER_PAGE_KEY,
+            "pageup" => at.saturating_sub(ROWS_PER_PAGE_KEY),
+            "home" => 0,
+            "end" => last,
+            "right" if row.expanded => at + 1,
+            "left" if !row.expanded => rows[..at]
+                .iter()
+                .rposition(|above| above.depth < row.depth)
+                .unwrap_or(at),
+            "left" | "right" => {
+                if row.entry.kind == "directory" {
+                    let folder = row.entry.resource.clone();
+                    self.toggle_dir(state, folder.root_id, folder.relative_path, cx);
+                }
+                at
+            }
+            _ => return false,
+        };
+        let next = next.min(last);
+        self.selected = Some(rows[next].entry.resource.clone());
+        self.scroll(&query).scroll_to_item(next);
+        cx.notify();
+        true
     }
 
     pub(super) fn subscribe_filter(

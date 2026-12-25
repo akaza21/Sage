@@ -187,6 +187,7 @@ and Sage uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `Tab` also reaches the tools, servers and pinned sites of `New tab`, the site information of the browser and the buttons in it. `Home` and `End` work in menus. Closing a tab or opening an address keeps the keyboard in the right pane, and `Recent Commits` in Source Control takes the keyboard and gives it back on `Escape`. The keyboard ring has the accent color on every button, and a browser tab in the background keeps its title.
 - A page that arrives late no longer takes the keyboard from the browser's find bar or menu, where the next keys went into the page.
 - A terminal opened from `New tab` with `Enter` has the keyboard at once. What you type while a shell starts is kept and goes to that shell.
+- The keyboard reaches the files in the right pane: `Tab` to the rows, arrows, `Home` and `End` to move, `Enter` to open.
 - Screen readers get the names of the rows in Threads, Projects, Recents and the Archive, of the buttons at the message box, and of the pages, themes and switches in Settings.
 - Screen readers get the Editor's side bar, open file, and changes at any time, not only right after they are drawn, and the names of the menus from File to Help.
 - Changes side by side give both versions the same width and wrap long lines, so the new version is no longer cut off. While two files stand side by side, changes show inline.
