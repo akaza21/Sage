@@ -697,7 +697,7 @@ fn the_address_follows_the_page_and_a_download_keeps_the_page(cx: &mut TestAppCo
         address(vcx) == url("page")
     });
     assert_eq!(title(vcx, &pane), "/page");
-    click(vcx, "browser-back");
+    vcx.simulate_keystrokes("alt-left");
     wait_for_title(vcx, &pane, "/before");
 
     load(vcx, &pane, &url("dl.exe"));
