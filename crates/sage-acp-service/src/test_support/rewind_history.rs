@@ -7,7 +7,6 @@ use sage_acp_protocol::{
         SafeResourceRef,
     },
     lifecycle::{ItemLifecycle, TurnState},
-    scheduler::RuntimeOwner,
 };
 use sage_acp_store::{
     AdapterInboundBatchCommand, AdapterInboundEvent, AdapterStoreOwner, FilePairCommand,
@@ -35,12 +34,13 @@ impl History {
 
     fn record_turn(&mut self, prompt: &str, edited: Option<Edited<'_>>) {
         let fixture = &self.fixture;
+        let runtime = fixture.owner();
         let expected_projection_revision = fixture.revision();
         let mut connection = fixture.database.connection();
         let prepared = prepare_turn(
             &mut connection,
             PrepareTurnCommand {
-                owner: fixture.owner(),
+                owner: runtime.clone(),
                 project_generation: ProjectGeneration::new(1).unwrap(),
                 expected_projection_revision,
                 client_intent_id: ClientIntentId::new(),
@@ -52,7 +52,7 @@ impl History {
         begin_send(
             &mut connection,
             TurnMutationCommand {
-                owner: fixture.owner(),
+                owner: runtime,
                 turn_id: prepared.turn_id.clone(),
                 expected_revision: prepared.turn_revision,
                 now_millis: 11,
