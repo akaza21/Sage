@@ -79,15 +79,13 @@ pub(crate) fn list_downloads(connection: &Connection) -> rusqlite::Result<Vec<Pe
     )?;
     let rows = stmt
         .query_map(params![MAX_PERSISTED_DOWNLOADS as i64], |row| {
-            let bytes: i64 = row.get(4)?;
-            let dangerous: i64 = row.get(5)?;
             Ok(PersistedDownload {
                 id: row.get(0)?,
                 file_name: row.get(1)?,
                 source_origin: row.get(2)?,
                 final_path: row.get(3)?,
-                total_bytes: u64::try_from(bytes).unwrap_or(0),
-                dangerous: dangerous != 0,
+                total_bytes: u64::try_from(row.get::<_, i64>(4)?).unwrap_or(0),
+                dangerous: row.get(5)?,
                 completed_at: row.get(6)?,
             })
         })?
