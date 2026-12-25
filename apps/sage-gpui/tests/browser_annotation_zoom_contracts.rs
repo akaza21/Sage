@@ -692,6 +692,73 @@ fn r4_zoom_150_sharpness_capture_vs_screencast(cx: &mut gpui::TestAppContext) {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+#[gpui::test]
+fn a_page_waiting_for_the_next_one_keeps_drawing_and_follows_the_pane_width(
+    cx: &mut gpui::TestAppContext,
+) {
+    let _serial = serial_shared_host();
+    let (dir, _rt, _state, mut vcx, bp) = mount_browser_tab(cx, "sage-slow-next", 71);
+    let addr = serve_loopback(|path| {
+        let body = match path {
+            "/next" => {
+                std::thread::sleep(Duration::from_secs(8));
+                "<!doctype html><title>Next</title>"
+            }
+            _ => {
+                "<!doctype html><title>Accounts</title><body style='margin:0'><p id='c'></p><script>\
+                 let n=0;setInterval(()=>{c.textContent=n++},100);\
+                 onclick=()=>{document.title='Waiting';\
+                 location='http://localhost:'+location.port+'/next'}</script></body>"
+            }
+        };
+        ("text/html", body)
+    });
+    vcx.simulate_resize(gpui::size(gpui::px(574.0), gpui::px(800.0)));
+    pump_frame(&mut vcx);
+    bp.update_in(&mut vcx, |b, w, cx| {
+        b.load_url(format!("http://{addr}/accounts"), w, cx)
+    });
+    let title_is = |v: &VisualTestContext, t: &str| {
+        bp.read_with(v, |b, _| b.tab_title().as_deref() == Some(t))
+    };
+    assert!(wait_for(&mut vcx, 20, |v| title_is(v, "Accounts")));
+    let page = vcx.debug_bounds("browser-live-img").expect("live page");
+    vcx.simulate_click(page.center(), Modifiers::none());
+    assert!(wait_for(&mut vcx, 5, |v| title_is(v, "Waiting")));
+
+    vcx.simulate_resize(gpui::size(gpui::px(834.0), gpui::px(800.0)));
+    let page_fills_pane = wait_for(&mut vcx, 2, |v| {
+        v.debug_bounds("browser-live-img")
+            .is_some_and(|b| f32::from(b.size.width) > 800.0)
+    });
+    assert!(page_fills_pane, "the page must follow the wider pane");
+
+    let frame = |v: &VisualTestContext| {
+        bp.read_with(v, |b, _| b.preview_thumbnail())
+            .map(|img| img.id)
+    };
+    let (mut last, mut changed_at, mut longest_pause) =
+        (frame(&vcx), Instant::now(), Duration::ZERO);
+    let watched = Instant::now();
+    while watched.elapsed() < Duration::from_secs(3) {
+        pump_frame(&mut vcx);
+        if frame(&vcx) != last {
+            (last, changed_at) = (frame(&vcx), Instant::now());
+        }
+        longest_pause = longest_pause.max(changed_at.elapsed());
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert!(
+        title_is(&vcx, "Waiting"),
+        "the next page must still be loading"
+    );
+    assert!(
+        longest_pause < Duration::from_secs(1),
+        "the waiting page must keep drawing, it paused for {longest_pause:?}"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// PR03-LIVE-D1 contract: at 150% zoom with three tabs in the shared host, four narrow/wide resize
 /// cycles, each after a Settings round trip (hide, lifecycle freeze of every hidden tab, theme
 /// flip, show + wake, then an immediate resize), keep the page live: its resize handler re-lays it

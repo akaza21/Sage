@@ -57,7 +57,7 @@ impl ChromiumSession {
 
     pub(super) fn set_color_scheme(&mut self, dark_mode: bool) -> Result<FrameSnapshot, CdpError> {
         self.dark_mode = dark_mode;
-        self.send_cdp(
+        self.send_cdp_async(
             "Emulation.setEmulatedMedia",
             emulated_color_scheme_params(dark_mode),
         )?;
