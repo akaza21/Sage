@@ -2629,7 +2629,7 @@ fn one_press_in_a_chat_answers_and_a_lasting_number_waits_for_enter(cx: &mut Tes
 #[gpui::test]
 fn a_request_has_the_keyboard_again_after_a_visit_to_the_editor(cx: &mut TestAppContext) {
     cx.update(sage_gpui::shell::register_keybindings);
-    let (_folder, state, _, vcx) = open_chat_with_a_request(cx, PERMISSION);
+    let (_folder, state, chat, vcx) = open_chat_with_a_request(cx, PERMISSION);
     for (tries, open_notch) in [false, true].into_iter().enumerate() {
         vcx.simulate_keystrokes(label("cmd-3", "ctrl-3"));
         settle(vcx);
@@ -2647,6 +2647,32 @@ fn a_request_has_the_keyboard_again_after_a_visit_to_the_editor(cx: &mut TestApp
         assert_eq!(answers(vcx), tries, "a key pressed on the way is ignored");
         vcx.executor().advance_clock(Duration::from_secs(1));
         assert_eq!(answers(vcx), tries + 1);
+    }
+
+    let model = vcx.debug_bounds("comp-model-primary").expect("composer");
+    let composer = gpui::point(model.origin.x, model.origin.y - px(24.0));
+    vcx.simulate_click(composer, Modifiers::none());
+    vcx.simulate_input("next");
+    for (asked_meanwhile, draft) in [(false, "next!"), (true, "next!!")] {
+        vcx.simulate_keystrokes(label("cmd-3", "ctrl-3"));
+        settle(vcx);
+        if asked_meanwhile {
+            change_turns(&state, &chat, vcx, |turns| {
+                close_request(turns, ServerRequestState::Cancelled);
+                ask_in_a_new_turn(turns, "npm publish");
+            });
+        }
+        vcx.simulate_keystrokes(label("cmd-2", "ctrl-2"));
+        settle(vcx);
+        vcx.executor().advance_clock(Duration::from_secs(1));
+        vcx.simulate_input("!");
+        settle(vcx);
+        let shown = state.read_with(vcx, |s, _| s.composer_drafts.get(&chat).cloned());
+        assert_eq!(
+            shown.as_deref(),
+            Some(draft),
+            "the draft keeps the keyboard"
+        );
     }
 }
 

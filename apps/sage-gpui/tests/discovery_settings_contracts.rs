@@ -83,7 +83,7 @@ fn settings_offer_only_agents_that_can_run_and_name_the_others() {
         assert!(!offered.contains(&hidden), "{hidden} in {offered:?}");
     }
     assert!(offered.contains(&"my-agent"), "{offered:?}");
-    let default = |chosen| resolve_displayed_default_harness_id(&agents, &[], Some(chosen), None);
+    let default = |chosen| resolve_displayed_default_harness_id(&agents, &[], Some(chosen));
     assert_eq!(default("codex"), Some("codex"));
     assert!(default("opencode").is_some_and(|other| other != "opencode"));
 }

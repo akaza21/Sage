@@ -312,6 +312,52 @@ fn a_new_chat_goes_into_the_open_folder_until_it_is_detached(cx: &mut TestAppCon
 }
 
 #[gpui::test]
+fn a_folder_without_chats_does_not_take_over_the_access_of_another_chat(cx: &mut TestAppContext) {
+    let ProjectWithChat {
+        runtime,
+        project,
+        chat,
+        folder,
+    } = ProjectWithChat::new();
+    let open_folder = |name: &str| {
+        let folder = folder.join(name);
+        std::fs::create_dir_all(&folder).unwrap();
+        runtime.create_project(&folder).unwrap();
+    };
+    let (full, read_only) = (Some(FullAccess), Some(ReadOnly));
+    let state = workbench(&runtime, cx);
+    state.update(cx, |s, cx| {
+        s.select_access_mode_for_chat(&chat, full, cx);
+        assert_eq!(s.selected_access_mode, full);
+
+        open_folder("second");
+        s.active_chat_id = None;
+        s.reload_bootstrap();
+        let key = s.active_chat_key();
+        assert_eq!(s.selection_for_chat(&key).access_mode, None);
+
+        s.select_access_mode_for_chat(&key, full, cx);
+        s.composer_drafts.insert(key.clone(), "unsent".into());
+        open_folder("third");
+        s.reload_bootstrap();
+        assert_eq!(s.selection_for_chat(&key).access_mode, read_only);
+        assert_eq!(s.composer_drafts[&key], "unsent");
+
+        s.select_access_mode_for_chat(&key, full, cx);
+        s.create_chat_in_project(&project.id, cx).unwrap();
+        assert_eq!(s.selected_access_mode, full, "chosen for this new chat");
+
+        open_folder("third");
+        s.active_chat_id = None;
+        s.reload_bootstrap();
+        s.select_access_mode_for_chat(&key, read_only, cx);
+        s.create_new_chat(cx);
+        let made = s.active_chat_id.clone().unwrap();
+        assert_eq!(s.selection_for_chat(&made).access_mode, read_only);
+    });
+}
+
+#[gpui::test]
 fn an_empty_new_chat_takes_the_default_agent_until_another_is_picked(cx: &mut TestAppContext) {
     let at = ProjectWithChat::new();
     let used = at.runtime.create_chat(&at.project.id).unwrap();

@@ -1002,7 +1002,11 @@ fn leaving_a_project_that_cannot_be_read_keeps_its_chats(cx: &mut TestAppContext
         )
         .unwrap();
     drop(connection);
-    assert!(bench.rt.bootstrap().is_err());
+    let unreadable = bench.rt.bootstrap().unwrap_err().to_string();
+    assert!(
+        unreadable.contains("head metadata is corrupt"),
+        "{unreadable}"
+    );
     bench
         .rt
         .rename_chat(&bench.project_id, &bench.chat_b, "Kept")
