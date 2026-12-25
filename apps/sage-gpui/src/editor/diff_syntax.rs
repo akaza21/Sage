@@ -32,10 +32,10 @@ impl DiffSyntax {
                 .flat_map(|hunk| &hunk.lines)
                 .filter_map(|line| Some((line_number(line)?, line.text.as_str())))
                 .unzip();
-            let (lines, ..) = highlight_code_lines(&texts.join("\n"), language, theme);
+            let code = highlight_code_lines(&texts.join("\n"), language, theme);
             numbers
                 .into_iter()
-                .zip(lines)
+                .zip(code.lines)
                 .filter(|(_, line)| !line.highlights.is_empty())
                 .map(|(number, line)| (number, line.highlights))
                 .collect()

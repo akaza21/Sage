@@ -1,32 +1,21 @@
 //! Read-only syntax-highlighted Code artifact viewer with language pill, line numbers,
 //! virtualized scrolling, Copy, and Export.
 
-use std::collections::hash_map::DefaultHasher;
-use std::hash::{Hash, Hasher};
-use std::sync::Arc;
-
 use gpui::{
     AnyElement, App, Entity, FontWeight, IntoElement, ParentElement as _, RenderOnce, SharedString,
     Styled as _, ViewElement, Window, px,
 };
 use gpui_component::button::{Button, ButtonVariants as _};
-use gpui_component::{ActiveTheme as _, IconName, Sizable as _, h_flex, v_flex};
+use gpui_component::{IconName, Sizable as _, h_flex, v_flex};
 
 use super::super::export::{export_raw_bytes, sanitize_filename_stem};
 use super::super::highlight::{
-    HighlightedLine, highlight_code_lines, normalize_code_language, render_highlighted_code_list,
+    highlighted_code, normalize_code_language, render_highlighted_code_list,
 };
 use crate::state::WorkbenchState;
 use crate::theme::SagePalette;
 use crate::ui::ghost_icon_button;
 use crate::ui::{copy_and_toast, words};
-
-struct CachedCodeState {
-    key: (u64, String, bool),
-    lines: Arc<Vec<HighlightedLine>>,
-    max_chars: usize,
-    truncated: bool,
-}
 
 struct CodeViewerView {
     id: String,
@@ -48,45 +37,10 @@ impl RenderOnce for CodeViewerView {
         } else {
             self.language.trim().to_ascii_lowercase()
         };
-        let mut h = DefaultHasher::new();
-        self.source.hash(&mut h);
-        let cache_key = (h.finish(), lang.to_owned(), p.is_dark);
+        let code = highlighted_code(&id, &self.source, lang, window, cx);
 
-        let cache = window.use_keyed_state(
-            SharedString::from(format!("code-viewer-cache-{id}")),
-            cx,
-            |_, cx| {
-                let (lines, max_chars, truncated) =
-                    highlight_code_lines(&self.source, lang, cx.theme().highlight_theme.as_ref());
-                CachedCodeState {
-                    key: cache_key.clone(),
-                    lines: Arc::new(lines),
-                    max_chars,
-                    truncated,
-                }
-            },
-        );
-        let (lines, max_chars, truncated) = {
-            let needs_refresh = cache.read(cx).key != cache_key;
-            if needs_refresh {
-                let (hl_lines, mc, tr) =
-                    highlight_code_lines(&self.source, lang, cx.theme().highlight_theme.as_ref());
-                let arc = Arc::new(hl_lines);
-                cache.update(cx, |s, _| {
-                    s.key = cache_key;
-                    s.lines = arc.clone();
-                    s.max_chars = mc;
-                    s.truncated = tr;
-                });
-                (arc, mc, tr)
-            } else {
-                let st = cache.read(cx);
-                (st.lines.clone(), st.max_chars, st.truncated)
-            }
-        };
-
-        let line_count = lines.len();
-        let line_badge = if truncated {
+        let line_count = code.lines.len();
+        let line_badge = if code.truncated {
             format!("{line_count}+ lines")
         } else if line_count == 1 {
             "1 line".to_owned()
@@ -154,7 +108,7 @@ impl RenderOnce for CodeViewerView {
                     ),
             );
 
-        let list = render_highlighted_code_list(&id, lines, max_chars, self.max_height_px, p);
+        let list = render_highlighted_code_list(id, &code, self.max_height_px, p);
         v_flex()
             .w_full()
             .rounded(px(10.0))

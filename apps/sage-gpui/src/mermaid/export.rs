@@ -1,203 +1,110 @@
-//! Native SVG and pure-Rust PNG export pipeline for DiagramCanvas, Lightbox, and Media viewers.
-
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use gpui::{App, Entity, RenderImage, Window};
+use gpui::{App, AppContext as _, Entity, Image, RenderImage, Window};
 
-use super::{render_mermaid_svg, render_svg_diagram, sanitize_svg};
+use super::{rasterize_diagram_for_export, render_mermaid_svg, render_svg_diagram, sanitize_svg};
 pub use crate::native_dialog::ensure_save_extension;
 use crate::native_dialog::{
-    PNG_SAVE_FILTER, SVG_SAVE_FILTER, SaveFileFilter, extract_win32_hwnd,
+    ALL_FILES_SAVE_FILTER, PNG_SAVE_FILTER, SVG_SAVE_FILTER, extract_win32_hwnd,
     prompt_save_path_with_filter,
 };
 use crate::state::WorkbenchState;
 use crate::ui::toast;
 
-const MAX_EXPORT_EDGE: u32 = 8192;
-const PNG_SIGNATURE: [u8; 8] = [137, 80, 78, 71, 13, 10, 26, 10];
-const ZLIB_STORE_BLOCK_MAX: usize = 65_535;
+const LONGEST_FILE_NAME: usize = 48;
 
-/// Encodes BGRA8 pixel data (as produced by GPUI `RenderImage::as_bytes`) into a spec-compliant
-/// RGBA8 PNG byte stream using RFC 1950/1951 stored zlib blocks with zero external codecs.
-pub fn encode_bgra_png(width: u32, height: u32, bgra: &[u8]) -> Result<Vec<u8>, String> {
-    if width == 0 || height == 0 || width > MAX_EXPORT_EDGE || height > MAX_EXPORT_EDGE {
-        return Err(format!(
-            "PNG export dimensions {width}x{height} out of valid range (1..={MAX_EXPORT_EDGE})."
-        ));
-    }
-    let expected = (width as usize)
-        .checked_mul(height as usize)
-        .and_then(|px| px.checked_mul(4))
-        .ok_or_else(|| "PNG export dimensions overflowed.".to_owned())?;
-    if bgra.len() != expected {
-        return Err(format!(
-            "PNG export buffer length {} does not match {width}x{height}x4.",
-            bgra.len()
-        ));
-    }
+#[derive(Clone)]
+pub(crate) enum SavedPicture {
+    Drawing {
+        source: String,
+        is_raw_svg: bool,
+        shown: Option<Arc<RenderImage>>,
+    },
+    File(Arc<Image>),
+}
 
-    let row_bytes = (width as usize) * 4;
-    let raw_len = (row_bytes + 1) * (height as usize);
-    let mut raw = Vec::with_capacity(raw_len);
-    for row in bgra.chunks_exact(row_bytes) {
-        raw.push(0);
-        for px in row.chunks_exact(4) {
-            raw.extend_from_slice(&[px[2], px[1], px[0], px[3]]);
+impl SavedPicture {
+    pub(crate) fn save(
+        &self,
+        stem: &str,
+        dark: bool,
+        state: &Entity<WorkbenchState>,
+        window: &Window,
+        cx: &mut App,
+    ) {
+        let stem = sanitize_filename_stem(stem);
+        match self.clone() {
+            Self::File(image) => {
+                let name = format!("{stem}.{}", image.format().extension());
+                let bytes = move || Ok(image.bytes().to_vec());
+                save_as(name, "image", bytes, state.clone(), window, cx);
+            }
+            Self::Drawing {
+                source,
+                is_raw_svg,
+                shown,
+            } => {
+                let (scale, renderer) = (window.scale_factor(), cx.svg_renderer());
+                let bytes = move || {
+                    let drawn = shown.map_or_else(
+                        || {
+                            rasterize_diagram_for_export(
+                                &source, is_raw_svg, dark, scale, &renderer,
+                            )
+                        },
+                        Ok,
+                    )?;
+                    png_of(&drawn)
+                };
+                save_as(
+                    format!("{stem}.png"),
+                    "PNG",
+                    bytes,
+                    state.clone(),
+                    window,
+                    cx,
+                );
+            }
         }
     }
-
-    let zlib = wrap_zlib_stored(&raw);
-    let mut out = Vec::with_capacity(PNG_SIGNATURE.len() + 33 + zlib.len() + 24);
-    out.extend_from_slice(&PNG_SIGNATURE);
-
-    let mut ihdr = [0u8; 13];
-    ihdr[0..4].copy_from_slice(&width.to_be_bytes());
-    ihdr[4..8].copy_from_slice(&height.to_be_bytes());
-    ihdr[8] = 8; // 8-bit depth
-    ihdr[9] = 6; // RGBA color type
-    write_png_chunk(&mut out, *b"IHDR", &ihdr);
-    write_png_chunk(&mut out, *b"IDAT", &zlib);
-    write_png_chunk(&mut out, *b"IEND", &[]);
-    Ok(out)
 }
 
-/// Encodes frame 0 of a GPUI `RenderImage` into PNG bytes.
-pub fn raster_image_to_png(image: &RenderImage) -> Result<Vec<u8>, String> {
-    let sz = image.size(0);
-    let (w, h) = (
-        u32::try_from(sz.width.0).unwrap_or(0),
-        u32::try_from(sz.height.0).unwrap_or(0),
-    );
-    let bgra = image
+fn png_of(image: &RenderImage) -> Result<Vec<u8>, String> {
+    let size = image.size(0);
+    let pixels = image
         .as_bytes(0)
-        .ok_or_else(|| "Rendered image has no pixel buffer.".to_owned())?;
-    encode_bgra_png(w, h, bgra)
+        .ok_or("Rendered image has no pixel buffer.")?;
+    sage_workbench_store::encode_bgra_png(size.width.0 as u32, size.height.0 as u32, pixels)
+        .map_err(|error| error.to_string())
 }
 
-/// Resolves a sanitized SVG payload ready for writing to disk.
 pub fn prepare_export_svg(source: &str, is_raw_svg: bool, dark: bool) -> Result<Vec<u8>, String> {
-    let rendered = if is_raw_svg {
+    let drawn = if is_raw_svg {
         render_svg_diagram(source)?
     } else {
         render_mermaid_svg(source, dark)?
     };
-    let text = std::str::from_utf8(&rendered.svg)
-        .map_err(|_| "Rendered SVG is not valid UTF-8.".to_owned())?;
-    let clean = sanitize_svg(text)?;
-    Ok(clean.into_bytes())
+    let text = std::str::from_utf8(&drawn.svg).map_err(|_| "Rendered SVG is not valid UTF-8.")?;
+    Ok(sanitize_svg(text)?.into_bytes())
 }
 
-/// Prompts the user for a destination path and exports a sanitized SVG diagram.
-pub fn export_diagram_svg(
-    source: String,
-    is_raw_svg: bool,
-    dark: bool,
-    suggested_stem: &str,
-    state: Entity<WorkbenchState>,
+pub(super) fn export_diagram_svg(
+    (source, is_raw_svg, dark): (&str, bool, bool),
+    stem: &str,
+    state: &Entity<WorkbenchState>,
     window: &Window,
     cx: &mut App,
 ) {
-    let bytes = match prepare_export_svg(&source, is_raw_svg, dark) {
-        Ok(b) => b,
-        Err(err) => {
-            push_toast(&state, format!("Export SVG failed: {err}"), true, cx);
-            return;
+    match prepare_export_svg(source, is_raw_svg, dark) {
+        Ok(bytes) => {
+            let name = format!("{}.svg", sanitize_filename_stem(stem));
+            export_raw_bytes(bytes, &name, "SVG", state.clone(), window, cx);
         }
-    };
-    let suggested = format!("{}.svg", sanitize_filename_stem(suggested_stem));
-    export_raw_bytes(bytes, &suggested, "SVG", state, window, cx);
+        Err(error) => toast(state, format!("Export SVG failed: {error}"), true, cx),
+    }
 }
 
-/// Prompts the user for a destination path and exports a rasterized diagram/image as PNG.
-pub fn export_diagram_png(
-    image: Arc<RenderImage>,
-    suggested_stem: &str,
-    state: Entity<WorkbenchState>,
-    window: &Window,
-    cx: &mut App,
-) {
-    let suggested = format!("{}.png", sanitize_filename_stem(suggested_stem));
-    let dir = default_export_dir(&state, cx);
-    let owner_hwnd = extract_win32_hwnd(window);
-    cx.spawn(async move |cx| {
-        let Some(dest) =
-            prompt_save_path_with_filter(owner_hwnd, dir, suggested, PNG_SAVE_FILTER, cx).await
-        else {
-            return;
-        };
-        let res = cx
-            .background_executor()
-            .spawn(async move {
-                let png = raster_image_to_png(&image)?;
-                std::fs::write(&dest, &png).map_err(|e| format!("Write failed: {e}"))?;
-                Ok::<PathBuf, String>(dest)
-            })
-            .await;
-        cx.update(|cx| match res {
-            Ok(path) => push_toast(
-                &state,
-                format!("Exported PNG to {}", path.display()),
-                false,
-                cx,
-            ),
-            Err(err) => push_toast(&state, format!("Export PNG failed: {err}"), true, cx),
-        });
-    })
-    .detach();
-}
-
-/// Prompts for a save path and rasterizes a Mermaid/SVG source directly to PNG on a background
-/// thread (used when downloading PNG from Source view or before a raster is cached).
-pub fn export_diagram_png_from_source(
-    source: String,
-    is_raw_svg: bool,
-    dark: bool,
-    suggested_stem: &str,
-    state: Entity<WorkbenchState>,
-    window: &Window,
-    cx: &mut App,
-) {
-    let suggested = format!("{}.png", sanitize_filename_stem(suggested_stem));
-    let dir = default_export_dir(&state, cx);
-    let owner_hwnd = extract_win32_hwnd(window);
-    let scale_factor = window.scale_factor();
-    let svg_renderer = cx.svg_renderer();
-    cx.spawn(async move |cx| {
-        let Some(dest) =
-            prompt_save_path_with_filter(owner_hwnd, dir, suggested, PNG_SAVE_FILTER, cx).await
-        else {
-            return;
-        };
-        let res = cx
-            .background_executor()
-            .spawn(async move {
-                let image = super::rasterize_diagram_for_export(
-                    &source,
-                    is_raw_svg,
-                    dark,
-                    scale_factor,
-                    &svg_renderer,
-                )?;
-                let png = raster_image_to_png(&image)?;
-                std::fs::write(&dest, &png).map_err(|e| format!("Write failed: {e}"))?;
-                Ok::<PathBuf, String>(dest)
-            })
-            .await;
-        cx.update(|cx| match res {
-            Ok(path) => push_toast(
-                &state,
-                format!("Exported PNG to {}", path.display()),
-                false,
-                cx,
-            ),
-            Err(err) => push_toast(&state, format!("Export PNG failed: {err}"), true, cx),
-        });
-    })
-    .detach();
-}
-
-/// Prompts the user for a save path and writes arbitrary bytes on a background thread.
 pub fn export_raw_bytes(
     bytes: Vec<u8>,
     suggested_name: &str,
@@ -206,140 +113,61 @@ pub fn export_raw_bytes(
     window: &Window,
     cx: &mut App,
 ) {
-    let filter = filter_for_suggested_name(suggested_name);
-    let dir = default_export_dir(&state, cx);
-    let owner_hwnd = extract_win32_hwnd(window);
-    let suggested = suggested_name.to_owned();
+    let name = suggested_name.to_owned();
+    save_as(name, label, move || Ok(bytes), state, window, cx);
+}
+
+fn save_as(
+    name: String,
+    label: &'static str,
+    bytes: impl FnOnce() -> Result<Vec<u8>, String> + Send + 'static,
+    state: Entity<WorkbenchState>,
+    window: &Window,
+    cx: &mut App,
+) {
+    let lower = name.to_ascii_lowercase();
+    let filter = [SVG_SAVE_FILTER, PNG_SAVE_FILTER]
+        .into_iter()
+        .find(|filter| lower.ends_with(&format!(".{}", filter.default_ext)))
+        .unwrap_or(ALL_FILES_SAVE_FILTER);
+    let (folder, owner) = (default_export_dir(&state, cx), extract_win32_hwnd(window));
     cx.spawn(async move |cx| {
-        let Some(dest) = prompt_save_path_with_filter(owner_hwnd, dir, suggested, filter, cx).await
-        else {
+        let Some(path) = prompt_save_path_with_filter(owner, folder, name, filter, cx).await else {
             return;
         };
-        let res = cx
-            .background_executor()
-            .spawn(async move {
-                std::fs::write(&dest, &bytes).map_err(|e| format!("Write failed: {e}"))?;
-                Ok::<PathBuf, String>(dest)
-            })
-            .await;
-        cx.update(|cx| match res {
-            Ok(path) => push_toast(
-                &state,
-                format!("Exported {label} to {}", path.display()),
-                false,
-                cx,
-            ),
-            Err(err) => push_toast(&state, format!("Export {label} failed: {err}"), true, cx),
+        let written = cx.background_spawn(async move {
+            std::fs::write(&path, bytes()?).map_err(|error| format!("Write failed: {error}"))?;
+            Ok::<_, String>(path)
         });
+        let (message, failed) = match written.await {
+            Ok(path) => (format!("Exported {label} to {}", path.display()), false),
+            Err(error) => (format!("Export {label} failed: {error}"), true),
+        };
+        cx.update(|cx| toast(&state, message, failed, cx));
     })
     .detach();
 }
 
-fn filter_for_suggested_name(suggested_name: &str) -> SaveFileFilter {
-    if suggested_name.to_ascii_lowercase().ends_with(".svg") {
-        SVG_SAVE_FILTER
-    } else if suggested_name.to_ascii_lowercase().ends_with(".png") {
-        PNG_SAVE_FILTER
-    } else {
-        SaveFileFilter {
-            description: "All files (*.*)",
-            pattern: "*.*",
-            default_ext: "",
-        }
-    }
-}
-
 pub(crate) fn sanitize_filename_stem(raw: &str) -> String {
-    let mut stem = String::new();
-    let mut prev_dash = false;
-    for ch in raw.chars() {
-        if ch.is_ascii_alphanumeric() {
-            stem.push(ch.to_ascii_lowercase());
-            prev_dash = false;
-        } else if !prev_dash && !stem.is_empty() {
-            stem.push('-');
-            prev_dash = true;
-        }
-        if stem.len() >= 48 {
-            break;
-        }
-    }
-    let clean = stem.trim_matches('-');
-    if clean.is_empty() {
-        "diagram".to_owned()
-    } else {
-        clean.to_owned()
+    let words = raw.split(|c: char| !c.is_ascii_alphanumeric());
+    let words = words.filter(|word| !word.is_empty()).collect::<Vec<_>>();
+    let mut stem = words.join("-").to_ascii_lowercase();
+    stem.truncate(LONGEST_FILE_NAME);
+    match stem.trim_end_matches('-') {
+        "" => "diagram".to_owned(),
+        stem => stem.to_owned(),
     }
 }
 
 fn default_export_dir(state: &Entity<WorkbenchState>, cx: &App) -> PathBuf {
-    let s = state.read(cx);
-    if let Some(pid) = s.active_project.as_ref().map(|p| p.id.as_str())
-        && let Ok(ws) = s.runtime.primary_workspace(pid)
-    {
-        return ws.root().to_path_buf();
-    }
-    std::env::var_os("USERPROFILE")
-        .or_else(|| std::env::var_os("HOME"))
-        .map(PathBuf::from)
+    let state = state.read(cx);
+    let project = state.active_project.as_ref();
+    project
+        .and_then(|project| state.runtime.primary_workspace(&project.id).ok())
+        .map(|workspace| workspace.root().to_path_buf())
+        .or_else(|| {
+            let home = std::env::var_os("USERPROFILE").or_else(|| std::env::var_os("HOME"));
+            home.map(PathBuf::from)
+        })
         .unwrap_or_else(|| PathBuf::from("."))
-}
-
-fn push_toast(state: &Entity<WorkbenchState>, msg: String, is_error: bool, cx: &mut App) {
-    toast(state, msg, is_error, cx);
-}
-
-fn wrap_zlib_stored(raw: &[u8]) -> Vec<u8> {
-    let blocks = raw.len().div_ceil(ZLIB_STORE_BLOCK_MAX).max(1);
-    let mut out = Vec::with_capacity(2 + raw.len() + blocks * 5 + 4);
-    out.extend_from_slice(&[0x78, 0x01]);
-    if raw.is_empty() {
-        out.extend_from_slice(&[0x01, 0x00, 0x00, 0xFF, 0xFF]);
-    } else {
-        let mut offset = 0usize;
-        while offset < raw.len() {
-            let end = (offset + ZLIB_STORE_BLOCK_MAX).min(raw.len());
-            let chunk = &raw[offset..end];
-            let is_final = end == raw.len();
-            let len = chunk.len() as u16;
-            let nlen = !len;
-            out.push(u8::from(is_final));
-            out.extend_from_slice(&len.to_le_bytes());
-            out.extend_from_slice(&nlen.to_le_bytes());
-            out.extend_from_slice(chunk);
-            offset = end;
-        }
-    }
-    out.extend_from_slice(&adler32(raw).to_be_bytes());
-    out
-}
-
-fn adler32(data: &[u8]) -> u32 {
-    const MOD: u32 = 65_521;
-    let (mut s1, mut s2) = (1u32, 0u32);
-    for &b in data {
-        s1 = (s1 + u32::from(b)) % MOD;
-        s2 = (s2 + s1) % MOD;
-    }
-    (s2 << 16) | s1
-}
-
-fn write_png_chunk(out: &mut Vec<u8>, chunk_type: [u8; 4], data: &[u8]) {
-    out.extend_from_slice(&(data.len() as u32).to_be_bytes());
-    out.extend_from_slice(&chunk_type);
-    out.extend_from_slice(data);
-    let crc = crc32_png(&chunk_type, data);
-    out.extend_from_slice(&crc.to_be_bytes());
-}
-
-fn crc32_png(chunk_type: &[u8; 4], data: &[u8]) -> u32 {
-    let mut crc = 0xFFFF_FFFFu32;
-    for &byte in chunk_type.iter().chain(data.iter()) {
-        crc ^= u32::from(byte);
-        for _ in 0..8 {
-            let mask = (crc & 1).wrapping_neg();
-            crc = (crc >> 1) ^ (0xEDB8_8320 & mask);
-        }
-    }
-    !crc
 }
