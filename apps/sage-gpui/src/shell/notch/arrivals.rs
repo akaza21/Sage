@@ -1,12 +1,12 @@
 use std::time::Duration;
 
-use gpui::{App, Context, Focusable as _, ScrollHandle, Window};
+use gpui::{App, Context, Focusable as _, Window};
 use sage_acp_store::OpenRequest;
 use sage_domain::chat::WorkbenchWindowMode;
 use sage_workbench_store::UiTheme;
 
 use super::{FADE_OUT, KeptReply, Layer, Mode, Notch};
-use crate::requests::RequestCard;
+use crate::requests::{RequestCard, RequestTextBox};
 use crate::shell::titlebar_parts::editor_command_center_label;
 use crate::state::{ANSWER_HOLD, ActiveOverlay, SurfacePage, WorkbenchState};
 use crate::theme::DarkThemePreset;
@@ -223,7 +223,7 @@ impl Notch {
             seq: self.layer.seq + 1,
             mode,
             request,
-            text_scroll: ScrollHandle::new(),
+            text: RequestTextBox::default(),
         };
         let old = std::mem::replace(&mut self.layer, next);
         if !cx.reduce_motion() {

@@ -1,5 +1,6 @@
 mod choices;
 mod number_keys;
+mod text_box;
 
 use std::collections::HashMap;
 use std::time::Duration;
@@ -24,6 +25,7 @@ pub(crate) use self::choices::{
     request_text, tick,
 };
 pub(crate) use self::number_keys::{NumberKeys, answer_tick};
+pub(crate) use self::text_box::RequestTextBox;
 
 pub(crate) const IGNORE_ANSWERS: Duration = Duration::from_millis(350);
 pub(crate) const SHOW_TICK: Duration = Duration::from_millis(150);
