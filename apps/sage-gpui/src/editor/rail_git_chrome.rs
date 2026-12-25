@@ -12,7 +12,7 @@ use crate::theme::SagePalette;
 use super::git_rules::can_start_commit;
 use super::rail::EditorRail;
 use super::rail_git::GitRailState;
-use super::rail_git_menus::render_more_menu;
+use super::rail_git_menus::{render_more_menu, render_recent_commits};
 use super::rail_git_tree::{ScmViewMode, truncated_cap_banner_text};
 use super::rail_rows::pane_header;
 use crate::ui::{first_click, panel_icon_button};
@@ -91,7 +91,8 @@ pub(super) fn render_more_button(
     cx: &mut Context<EditorRail>,
 ) -> Div {
     let root_id = root.root_id.clone();
-    let open = git.more_menu_root.as_ref() == Some(&root_id);
+    let shows = |shown: &Option<String>| shown.as_ref() == Some(&root_id);
+    let (open, shows_commits) = (shows(&git.more_menu_root), shows(&git.recent_commits_root));
     let bounds = git.commit_boxes.get(&root_id);
     let bounds = bounds.map(|commit_box| bounds_tracker(commit_box.more_button_bounds.clone()));
     let id = SharedString::from(format!("scm-more-{root_id}"));
@@ -109,6 +110,9 @@ pub(super) fn render_more_button(
         )
         .when(open, |button| {
             button.children(render_more_menu(git, root, palette, window, cx))
+        })
+        .when(shows_commits, |button| {
+            button.child(render_recent_commits(root, palette, cx))
         })
 }
 
