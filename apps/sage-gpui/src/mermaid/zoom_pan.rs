@@ -1,64 +1,57 @@
-//! Pure zoom and drag-to-pan math shared across `DiagramCanvas`, `Lightbox`, and `MediaViewer`.
-
-use gpui::{Bounds, Pixels, ScrollDelta, ScrollEvent};
+use gpui::{Bounds, Pixels, Point, ScrollDelta, ScrollEvent};
 
 use super::normalize::{STAGE_PAD_PX, ViewportRasterSpec};
 
 pub(super) const MIN_ZOOM: f32 = 0.25;
 pub(super) const MAX_ZOOM: f32 = 4.0;
 pub(super) const ZOOM_STEP: f32 = 0.25;
-pub(super) const DRAG_THRESHOLD_PX: f32 = 4.0;
+const DRAG_THRESHOLD_PX: f32 = 4.0;
+const WHEEL_LINE_PX: f32 = 48.0;
 
-/// Computes the framed Artifact Pane stage height from displayed diagram height and max cap (`N2`).
+type Pair = (f32, f32);
+
 pub(super) fn artifact_stage_height(display_h: f32, max_stage_h: f32) -> f32 {
     (display_h + STAGE_PAD_PX * 2.0).clamp(120.0, max_stage_h.max(120.0))
 }
 
-/// Interactive zoom & pan viewport state (`25%`..=`400%`, fit mode, bounded drag-to-pan).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct ZoomPanState {
     pub zoom: f32,
     pub fit_mode: bool,
     pub pan_x: f32,
     pub pan_y: f32,
-    pub dragging: bool,
-    pub drag_anchor: Option<(f32, f32)>,
-    pub drag_origin: Option<(f32, f32)>,
-    pub drag_exceeded: bool,
+    pub(super) drag: Option<Drag>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(super) struct Drag {
+    at: Pair,
+    pub moved: bool,
 }
 
 impl Default for ZoomPanState {
     fn default() -> Self {
-        Self::fit()
+        Self {
+            fit_mode: true,
+            ..Self::natural_100()
+        }
     }
 }
 
 impl ZoomPanState {
-    /// Initial state fitted cleanly to the viewport with zero pan offset.
-    pub const fn fit() -> Self {
+    pub(crate) const fn natural_100() -> Self {
         Self {
             zoom: 1.0,
-            fit_mode: true,
+            fit_mode: false,
             pan_x: 0.0,
             pan_y: 0.0,
-            dragging: false,
-            drag_anchor: None,
-            drag_origin: None,
-            drag_exceeded: false,
+            drag: None,
         }
     }
 
-    /// Natural 100% scale with zero pan offset (used by Artifact diagram preview, `L2`).
-    pub const fn natural_100() -> Self {
-        Self {
-            fit_mode: false,
-            ..Self::fit()
-        }
-    }
-
-    pub fn raster_spec(
+    pub(crate) fn raster_spec(
         &self,
-        (stage_w, stage_h): (f32, f32),
+        (stage_w, stage_h): Pair,
         scale_factor: f32,
     ) -> ViewportRasterSpec {
         ViewportRasterSpec {
@@ -72,373 +65,130 @@ impl ZoomPanState {
         }
     }
 
-    /// Returns the explicit zoom percentage (25..=400).
-    pub fn zoom_percent(&self) -> u32 {
-        (self.zoom * 100.0).round().clamp(25.0, 400.0) as u32
-    }
-
-    /// Returns the truthful displayed zoom percentage (`L2`): in Fit mode reflects the actual
-    /// fitted scale rather than claiming `"100%"` while shrunk.
-    pub fn display_zoom_percent(&self, effective_scale: Option<f32>) -> u32 {
-        let scale = if self.fit_mode {
-            effective_scale.unwrap_or(self.zoom)
-        } else {
-            self.zoom
-        };
-        (scale * 100.0).round().clamp(1.0, 400.0) as u32
-    }
-
-    /// Sets zoom clamped to `MIN_ZOOM..=MAX_ZOOM`, exiting fit mode.
-    pub fn set_zoom(&mut self, next: f32) {
-        if !next.is_finite() {
-            return;
-        }
-        let clamped = next.clamp(MIN_ZOOM, MAX_ZOOM);
-        self.zoom = (clamped * 100.0).round() / 100.0;
-        self.fit_mode = false;
-    }
-
-    /// Increases zoom by `+25%` from `effective_scale` (when in Fit mode) or current zoom, clamped to `400%`.
-    pub fn zoom_in_from(&mut self, effective_scale: Option<f32>) {
-        let base = if self.fit_mode {
-            effective_scale.unwrap_or(1.0)
-        } else {
-            self.zoom
-        };
-        self.set_zoom(base + ZOOM_STEP);
-    }
-
-    /// Decreases zoom by `-25%` from `effective_scale` (when in Fit mode) or current zoom, clamped to `25%`.
-    pub fn zoom_out_from(&mut self, effective_scale: Option<f32>) {
-        let base = if self.fit_mode {
-            effective_scale.unwrap_or(1.0)
-        } else {
-            self.zoom
-        };
-        self.set_zoom(base - ZOOM_STEP);
-    }
-
-    /// Smooth cursor-anchored multiplicative zoom for `Ctrl + Scroll Wheel` gestures
-    /// (positive = zoom in). Keeps the diagram point under `cursor_offset` (relative to stage
-    /// center `(cursor_dx, cursor_dy)`) pinned during zoom.
-    pub fn apply_wheel_zoom_from(
-        &mut self,
-        delta_lines: f32,
-        effective_scale: Option<f32>,
-        cursor_offset: Option<(f32, f32)>,
-    ) {
-        if !delta_lines.is_finite() || delta_lines.abs() < 0.001 {
-            return;
-        }
-        let old_scale = if self.fit_mode {
-            effective_scale.unwrap_or(1.0)
-        } else {
-            self.zoom
-        }
-        .max(0.01);
-        let (old_pan_x, old_pan_y) = if self.fit_mode {
-            (0.0, 0.0)
-        } else {
-            (self.pan_x, self.pan_y)
-        };
-        let factor = 1.0 + (delta_lines * 0.12).clamp(-0.35, 0.35);
-        self.set_zoom(old_scale * factor);
-        let (cdx, cdy) = cursor_offset
-            .filter(|(x, y)| x.is_finite() && y.is_finite())
-            .unwrap_or((0.0, 0.0));
-        let ratio = self.zoom / old_scale;
-        self.pan_x = cdx - (cdx - old_pan_x) * ratio;
-        self.pan_y = cdy - (cdy - old_pan_y) * ratio;
-    }
-
-    /// Cursor-anchored wheel zoom that also compensates `pan_y` by `-0.5 * (new_h - old_h)`
-    /// whenever the stage height changes around the same top edge (`N2`).
-    pub fn apply_wheel_zoom_with_stage_height(
-        &mut self,
-        delta_lines: f32,
-        effective_scale: Option<f32>,
-        cursor_offset: Option<(f32, f32)>,
-        old_stage_h: f32,
-        new_stage_h: impl FnOnce(f32) -> f32,
-    ) -> f32 {
-        let prev = (self.fit_mode, self.zoom);
-        self.apply_wheel_zoom_from(delta_lines, effective_scale, cursor_offset);
-        if (self.fit_mode, self.zoom) == prev {
-            return old_stage_h;
-        }
-        let next_h = new_stage_h(self.zoom);
-        if old_stage_h.is_finite() && next_h.is_finite() {
-            self.pan_y -= 0.5 * (next_h - old_stage_h);
-        }
-        next_h
-    }
-
-    /// Resets zoom to 100% actual scale with centered pan.
-    pub fn reset_to_100(&mut self) {
-        self.zoom = 1.0;
-        self.fit_mode = false;
-        self.pan_x = 0.0;
-        self.pan_y = 0.0;
-        self.end_drag();
-    }
-
-    /// Jumps to `100%` scale centered on intrinsic CSS coordinate `(norm_cx, norm_cy)` and
-    /// clamps against the target stage dimensions `(stage_w, next_stage_h)` (`DIAGRAM-FIT-3`).
-    pub fn focus_point_at_100(
-        &mut self,
-        norm_cx: f32,
-        norm_cy: f32,
-        base_w: f32,
-        base_h: f32,
-        stage_w: f32,
-        next_stage_h: f32,
-    ) {
-        if !norm_cx.is_finite() || !norm_cy.is_finite() {
-            return;
-        }
-        self.fit_mode = false;
-        self.zoom = 1.0;
-        self.end_drag();
-        self.pan_x = base_w * 0.5 - norm_cx;
-        self.pan_y = base_h * 0.5 - norm_cy;
-        self.clamp_pan(base_w, base_h, stage_w, next_stage_h);
-    }
-
-    /// Resets zoom and pan back to Fit mode (also invoked on double-click).
-    pub fn reset_fit(&mut self) {
-        *self = Self::fit();
-    }
-
-    /// Starts a drag-to-pan gesture at window pointer coordinates `(x, y)`.
-    pub fn begin_drag(&mut self, x: f32, y: f32) {
-        if !x.is_finite() || !y.is_finite() {
-            return;
-        }
-        self.dragging = true;
-        self.drag_anchor = Some((x, y));
-        self.drag_origin = Some((x, y));
-        self.drag_exceeded = false;
-    }
-
-    /// Returns `true` once pointer movement during the active press exceeded `DRAG_THRESHOLD_PX`.
-    pub const fn has_drag_moved(&self) -> bool {
-        self.drag_exceeded
-    }
-
-    /// Applies pointer movement during drag-to-pan and clamps pan offsets sensibly.
-    /// Enforces `DRAG_THRESHOLD_PX (4.0)` hysteresis; in Fit mode the entire diagram/photo already
-    /// fits with zero pan slack, so dragging keeps `fit_mode == true` without snapping zoom.
-    pub fn update_drag(
-        &mut self,
-        x: f32,
-        y: f32,
-        content_w: f32,
-        content_h: f32,
-        viewport_w: f32,
-        viewport_h: f32,
-    ) {
-        if !self.dragging || !x.is_finite() || !y.is_finite() {
-            return;
-        }
-        let origin = *self.drag_origin.get_or_insert((x, y));
-        if !self.drag_exceeded {
-            if (x - origin.0).hypot(y - origin.1) <= DRAG_THRESHOLD_PX {
-                return;
-            }
-            self.drag_exceeded = true;
-            self.drag_anchor = Some(origin);
-        }
+    pub(super) fn scale(&self, fitted_scale: f32) -> f32 {
         if self.fit_mode {
+            fitted_scale
+        } else {
+            self.zoom
+        }
+    }
+
+    pub(super) fn zoom_to(&mut self, zoom: f32) {
+        self.zoom = (zoom.clamp(MIN_ZOOM, MAX_ZOOM) * 100.0).round() / 100.0;
+        self.fit_mode = false;
+    }
+
+    fn wheel_zoom(&mut self, lines: f32, fitted_scale: f32, (cursor_x, cursor_y): Pair) {
+        if lines.abs() < 0.001 {
             return;
         }
-        let Some((ax, ay)) = self.drag_anchor else {
-            self.drag_anchor = Some((x, y));
-            return;
+        let before = self.scale(fitted_scale).max(0.01);
+        self.zoom_to(before * (1.0 + (lines * 0.12).clamp(-0.35, 0.35)));
+        let grown = self.zoom / before;
+        self.pan_x = cursor_x - (cursor_x - self.pan_x) * grown;
+        self.pan_y = cursor_y - (cursor_y - self.pan_y) * grown;
+    }
+
+    pub(super) fn focus_point_at_100(&mut self, (x, y): Pair, (w, h): Pair) {
+        *self = Self {
+            pan_x: w * 0.5 - x,
+            pan_y: h * 0.5 - y,
+            ..Self::natural_100()
         };
-        let (dx, dy) = (x - ax, y - ay);
-        if dx.abs() < 0.01 && dy.abs() < 0.01 {
-            return;
+    }
+
+    pub(super) fn begin_drag(&mut self, at: Point<Pixels>) {
+        self.drag = Some(Drag {
+            at: (at.x.into(), at.y.into()),
+            moved: false,
+        });
+    }
+
+    pub(super) fn has_drag_moved(&self) -> bool {
+        self.drag.is_some_and(|drag| drag.moved)
+    }
+
+    pub(super) fn update_drag(&mut self, to: Point<Pixels>, content: Pair, stage: Pair) {
+        let Some(drag) = &mut self.drag else { return };
+        let to = (f32::from(to.x), f32::from(to.y));
+        let (dx, dy) = (to.0 - drag.at.0, to.1 - drag.at.1);
+        drag.moved |= dx.hypot(dy) > DRAG_THRESHOLD_PX;
+        if drag.moved && !self.fit_mode {
+            drag.at = to;
+            self.pan_by((dx, dy), content, stage);
         }
-        self.drag_anchor = Some((x, y));
-        let (prev_x, prev_y) = (self.pan_x, self.pan_y);
-        self.pan_x += dx;
-        self.pan_y += dy;
-        self.clamp_pan_without_jump(prev_x, prev_y, content_w, content_h, viewport_w, viewport_h);
     }
 
-    /// Pans by `(dx, dy)` pixels (used for smooth 2D scroll-wheel / trackpad panning on wide
-    /// charts) and returns `true` if pan offset changed.
-    pub fn pan_by(
-        &mut self,
-        dx: f32,
-        dy: f32,
-        content_w: f32,
-        content_h: f32,
-        viewport_w: f32,
-        viewport_h: f32,
-    ) -> bool {
-        if !dx.is_finite() || !dy.is_finite() || (dx.abs() < 0.01 && dy.abs() < 0.01) {
-            return false;
-        }
-        let (prev_x, prev_y) = (self.pan_x, self.pan_y);
-        self.pan_x += dx;
-        self.pan_y += dy;
-        self.clamp_pan_without_jump(prev_x, prev_y, content_w, content_h, viewport_w, viewport_h);
-        (self.pan_x - prev_x).abs() > 0.01 || (self.pan_y - prev_y).abs() > 0.01
+    fn pan_by(&mut self, (dx, dy): Pair, content: Pair, stage: Pair) -> bool {
+        let before = (self.pan_x, self.pan_y);
+        let (max_x, max_y) = self.pan_limits(content, stage, false);
+        let moved =
+            |from: f32, by: f32, max: f32| (from + by).clamp((-max).min(from), max.max(from));
+        self.pan_x = moved(before.0, dx, max_x);
+        self.pan_y = moved(before.1, dy, max_y);
+        (self.pan_x - before.0).abs() > 0.01 || (self.pan_y - before.1).abs() > 0.01
     }
 
-    /// Ends the active drag-to-pan gesture.
-    pub fn end_drag(&mut self) {
-        self.dragging = false;
-        self.drag_anchor = None;
-        self.drag_origin = None;
-        self.drag_exceeded = false;
-    }
-
-    /// Clamps `pan_x` / `pan_y` so content can reach every edge without ever vanishing off-screen
-    /// (exact base bounds for Lightbox, Image viewer, drag, plain-wheel pan, and zoom buttons).
-    pub fn clamp_pan(&mut self, content_w: f32, content_h: f32, viewport_w: f32, viewport_h: f32) {
-        let (max_x, max_y) = self.pan_limits(content_w, content_h, viewport_w, viewport_h, false);
+    pub(super) fn clamp_pan(&mut self, content: Pair, stage: Pair, stage_grows: bool) {
+        let (max_x, max_y) = self.pan_limits(content, stage, stage_grows);
         self.pan_x = self.pan_x.clamp(-max_x, max_x);
         self.pan_y = self.pan_y.clamp(-max_y, max_y);
     }
 
-    /// Clamps `pan_x` / `pan_y` strictly for `Ctrl+Wheel` zoom on the Artifact Pane's growing
-    /// stage (`F3`), allowing full vertical pan over diagram height so lower-quarter anchoring
-    /// never drifts while the cursor pins the diagram on stage.
-    pub fn clamp_pan_growing_stage(
-        &mut self,
-        content_w: f32,
-        content_h: f32,
-        viewport_w: f32,
-        viewport_h: f32,
-    ) {
-        let (max_x, max_y) = self.pan_limits(content_w, content_h, viewport_w, viewport_h, true);
-        self.pan_x = self.pan_x.clamp(-max_x, max_x);
-        self.pan_y = self.pan_y.clamp(-max_y, max_y);
+    fn pan_limits(&self, (w, h): Pair, (stage_w, stage_h): Pair, stage_grows: bool) -> Pair {
+        let limit = |side: f32, stage: f32| {
+            let hidden = side - stage;
+            if hidden > 0.0 {
+                hidden * 0.5 + stage * 0.25
+            } else {
+                0.0
+            }
+        };
+        let (w, h) = (w.max(1.0) * self.zoom, h.max(1.0) * self.zoom);
+        let max_y = if stage_grows {
+            (h - stage_h).max(0.0) * 0.5 + h.min(stage_h)
+        } else {
+            limit(h, stage_h)
+        };
+        (limit(w, stage_w), max_y)
     }
 
-    fn clamp_pan_without_jump(
+    pub(super) fn apply_stage_scroll(
         &mut self,
-        prev_x: f32,
-        prev_y: f32,
-        content_w: f32,
-        content_h: f32,
-        viewport_w: f32,
-        viewport_h: f32,
-    ) {
-        let (max_x, max_y) = self.pan_limits(content_w, content_h, viewport_w, viewport_h, false);
-        self.pan_x = clamp_axis_without_jump(prev_x, self.pan_x, max_x);
-        self.pan_y = clamp_axis_without_jump(prev_y, self.pan_y, max_y);
-    }
-
-    fn pan_limits(
-        &self,
-        content_w: f32,
-        content_h: f32,
-        viewport_w: f32,
-        viewport_h: f32,
-        growing_stage: bool,
-    ) -> (f32, f32) {
-        if viewport_w <= 0.0 || viewport_h <= 0.0 {
-            return (0.0, 0.0);
-        }
-        let sw = if self.fit_mode {
-            content_w.max(1.0)
-        } else {
-            content_w.max(1.0) * self.zoom
-        };
-        let sh = if self.fit_mode {
-            content_h.max(1.0)
-        } else {
-            content_h.max(1.0) * self.zoom
-        };
-        if self.fit_mode && sw <= viewport_w + 1.0 && sh <= viewport_h + 1.0 {
-            return (0.0, 0.0);
-        }
-        let pad_x = if self.fit_mode {
-            24.0
-        } else {
-            viewport_w * 0.25
-        };
-        let pad_y = if self.fit_mode {
-            24.0
-        } else {
-            viewport_h * 0.25
-        };
-        let max_x =
-            ((sw - viewport_w).max(0.0) * 0.5 + if sw > viewport_w { pad_x } else { 0.0 }).max(0.0);
-        let max_y = if !self.fit_mode && growing_stage {
-            ((sh - viewport_h).max(0.0) * 0.5 + sh.min(viewport_h)).max(0.0)
-        } else {
-            ((sh - viewport_h).max(0.0) * 0.5 + if sh > viewport_h { pad_y } else { 0.0 }).max(0.0)
-        };
-        (max_x, max_y)
-    }
-
-    /// Handles stage scroll events (`Ctrl/Cmd+Wheel` cursor-anchored zoom or 2D wheel pan when
-    /// zoomed). Returns `true` when the event modified viewport state and should stop propagation.
-    pub fn apply_stage_scroll(
-        &mut self,
-        ev: &ScrollEvent,
+        event: &ScrollEvent,
         bounds: Option<Bounds<Pixels>>,
-        base: (f32, f32),
-        stage: (f32, f32),
-        eff_scale: Option<f32>,
+        content: Pair,
+        mut stage: Pair,
+        fitted_scale: f32,
         max_stage_h: Option<f32>,
     ) -> bool {
-        let ((bw, bh), (vw, vh)) = (base, stage);
-        if ev.modifiers.control || ev.modifiers.platform {
-            let d = scroll_event_zoom_lines(ev);
-            let cur = bounds.map(|b| {
-                let c = b.center();
-                (
-                    f32::from(ev.position.x - c.x),
-                    f32::from(ev.position.y - c.y),
-                )
+        let (dx, dy) = match event.delta {
+            ScrollDelta::Lines(by) => (by.x * WHEEL_LINE_PX, by.y * WHEEL_LINE_PX),
+            ScrollDelta::Pixels(by) => (by.x.into(), by.y.into()),
+        };
+        if event.modifiers.control || event.modifiers.platform {
+            let cursor = bounds.map_or((0.0, 0.0), |stage| {
+                let from_center = event.position - stage.center();
+                (from_center.x.into(), from_center.y.into())
             });
-            if let Some(mh) = max_stage_h {
-                let nh = self.apply_wheel_zoom_with_stage_height(d, eff_scale, cur, vh, |z| {
-                    artifact_stage_height(bh * z, mh)
-                });
-                self.clamp_pan_growing_stage(bw, bh, vw, nh);
-            } else {
-                self.apply_wheel_zoom_from(d, eff_scale, cur);
-                self.clamp_pan(bw, bh, vw, vh);
+            let before = (self.fit_mode, self.zoom);
+            self.wheel_zoom(dy / WHEEL_LINE_PX, fitted_scale, cursor);
+            if let Some(max_stage_h) = max_stage_h.filter(|_| before != (self.fit_mode, self.zoom))
+            {
+                let next = artifact_stage_height(content.1 * self.zoom, max_stage_h);
+                self.pan_y -= 0.5 * (next - stage.1);
+                stage.1 = next;
             }
+            self.clamp_pan(content, stage, max_stage_h.is_some());
             return true;
         }
-        let (ox, oy) = (bw * self.zoom > vw + 1.0, bh * self.zoom > vh + 1.0);
-        if self.fit_mode || (!ox && !oy) {
+        let wide = content.0 * self.zoom > stage.0 + 1.0;
+        let tall = content.1 * self.zoom > stage.1 + 1.0;
+        if self.fit_mode || !(wide || tall) {
             return false;
         }
-        let (rdx, rdy) = match ev.delta {
-            ScrollDelta::Lines(pt) => (pt.x * 48.0, pt.y * 48.0),
-            ScrollDelta::Pixels(pt) => (f32::from(pt.x), f32::from(pt.y)),
-        };
-        let (dx, dy) = if ev.modifiers.shift || (ox && !oy && rdx.abs() < 0.5) {
-            (rdy + rdx, 0.0)
-        } else {
-            (rdx, rdy)
-        };
-        self.pan_by(dx, dy, bw, bh, vw, vh)
-    }
-}
-
-fn clamp_axis_without_jump(prev: f32, next: f32, limit: f32) -> f32 {
-    if prev.abs() <= limit {
-        next.clamp(-limit, limit)
-    } else if prev < -limit {
-        next.clamp(prev, limit)
-    } else {
-        next.clamp(-limit, prev)
-    }
-}
-
-/// Extracts normalized vertical wheel lines from a GPUI `ScrollEvent` (positive = zoom in).
-pub(super) fn scroll_event_zoom_lines(ev: &ScrollEvent) -> f32 {
-    match ev.delta {
-        ScrollDelta::Lines(pt) => pt.y,
-        ScrollDelta::Pixels(pt) => f32::from(pt.y) / 48.0,
+        let sideways = event.modifiers.shift || (wide && !tall && dx.abs() < 0.5);
+        let by = if sideways { (dx + dy, 0.0) } else { (dx, dy) };
+        self.pan_by(by, content, stage)
     }
 }

@@ -1,7 +1,7 @@
 use mermaid_rs_renderer::Graph;
 
 use super::svg_safe::Rect;
-use super::zoom_pan::{MAX_ZOOM, MIN_ZOOM};
+use super::zoom_pan::{MAX_ZOOM, MIN_ZOOM, ZoomPanState};
 
 pub(super) const MAX_INLINE_DISPLAY_EDGE: f32 = 4096.0;
 const MAX_INLINE_RASTER_PIXELS: f32 = 4_000_000.0;
@@ -39,13 +39,6 @@ impl ViewportRasterSpec {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub struct LightboxOpenView {
-    pub fit_mode: bool,
-    pub pan_x: f32,
-    pub pan_y: f32,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq)]
 pub struct ViewportRasterPlan {
     pub px_w: i32,
     pub px_h: i32,
@@ -70,7 +63,7 @@ fn at_least_one(w: f32, h: f32) -> (f32, f32) {
     (w.max(1.0), h.max(1.0))
 }
 
-pub fn compute_lightbox_open_view(w: f32, h: f32, stage_w: f32, stage_h: f32) -> LightboxOpenView {
+pub fn compute_lightbox_open_view(w: f32, h: f32, stage_w: f32, stage_h: f32) -> ZoomPanState {
     let (size, room) = (at_least_one(w, h), stage_room(stage_w, stage_h));
     let fit_mode = fitted_scale(size, room) * DIAGRAM_NATURAL_FONT_PX >= MIN_READABLE_FONT_PX;
     let corner = |side: f32, room: f32| {
@@ -80,10 +73,11 @@ pub fn compute_lightbox_open_view(w: f32, h: f32, stage_w: f32, stage_h: f32) ->
             (side - room).max(0.0) * 0.5
         }
     };
-    LightboxOpenView {
+    ZoomPanState {
         fit_mode,
         pan_x: corner(size.0, room.0),
         pan_y: corner(size.1, room.1),
+        ..ZoomPanState::natural_100()
     }
 }
 

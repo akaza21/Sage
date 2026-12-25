@@ -19,7 +19,7 @@ use super::lightbox_thumbs::{
 };
 use super::overview_parts::count_pill;
 use crate::mermaid::zoom_stage::{ZoomStageState, render_stage_zoom_controls};
-use crate::mermaid::{DiagramId, ViewportKey};
+use crate::mermaid::{DiagramId, ViewportKey, zoom_pan::ZoomPanState};
 use crate::popover::{PopoverDismissRegistry, bounds_tracker};
 use crate::state::{ImageLightboxState, LightboxHiResDiagram, LightboxImageItem, WorkbenchState};
 use crate::theme::SagePalette;
@@ -104,22 +104,13 @@ impl RenderOnce for LightboxView {
                 t.hi_res_requested = None;
                 t.menu_open = false;
             });
-            st_vp.update(cx, |s, _| {
-                s.interaction.just_focused_from_fit = false;
-                s.interaction.clear_hover();
-                if let Some((nw, nh)) = open_natural
-                    && current.diagram_source.is_some()
-                {
-                    let open = crate::mermaid::compute_lightbox_open_view(nw, nh, stage_w, stage_h);
-                    s.viewport.fit_mode = open.fit_mode;
-                    s.viewport.zoom = 1.0;
-                    s.viewport.pan_x = open.pan_x;
-                    s.viewport.pan_y = open.pan_y;
-                    s.viewport.end_drag();
-                } else {
-                    s.viewport.reset_fit();
+            let opens = match open_natural {
+                Some((w, h)) if current.diagram_source.is_some() => {
+                    crate::mermaid::compute_lightbox_open_view(w, h, stage_w, stage_h)
                 }
-            });
+                _ => ZoomPanState::default(),
+            };
+            st_vp.update(cx, |stage, _| stage.open_at(opens));
         }
 
         let mut effective = current.clone();
@@ -127,10 +118,8 @@ impl RenderOnce for LightboxView {
         let mut raster_crop: Option<(f32, f32, f32, f32)> = None;
         let mut exact_plan: Option<crate::mermaid::ViewportRasterPlan> = None;
         if let Some((src, is_raw_svg)) = current.diagram_source.as_ref() {
-            let (vp, stage_discrete_gen) = {
-                let st = st_vp.read(cx);
-                (st.viewport, st.discrete_zoom_gen)
-            };
+            let stage = st_vp.read(cx);
+            let (vp, discrete_click) = (stage.viewport, stage.take_step());
             let id = DiagramId::of(src, *is_raw_svg, p.is_dark);
             let cached = self.lb.hi_res_diagram.as_ref();
             let cached = cached.filter(|d| (d.key.0, d.key.1) == (cur, id));
@@ -149,10 +138,6 @@ impl RenderOnce for LightboxView {
             exact_plan = Some(plan);
             let want = (cur, id, ViewportKey::of(spec, plan));
             let exact_match = cached.is_some_and(|d| d.key == want);
-            let discrete_click = track.read(cx).last_discrete_gen != stage_discrete_gen;
-            if discrete_click {
-                track.update(cx, |t, _| t.last_discrete_gen = stage_discrete_gen);
-            }
             if !exact_match && track.read(cx).hi_res_requested != Some(want) {
                 let waits = cached.is_some() && !discrete_click;
                 track.update(cx, |t, _| t.hi_res_requested = Some(want));
@@ -189,7 +174,7 @@ impl RenderOnce for LightboxView {
                 index_and_len: (cur, len),
                 track: &track,
                 stage_state: &st_vp,
-                effective_scale: Some(layout.effective_scale),
+                effective_scale: layout.effective_scale,
                 state: &self.state,
                 palette: p,
             },
@@ -206,6 +191,7 @@ impl RenderOnce for LightboxView {
                 default_viewport: (stage_w, stage_h),
                 palette: p,
             },
+            window,
             cx,
         );
         let thumbs = (len > 1)
@@ -272,7 +258,7 @@ struct LightboxHeaderCtx<'a> {
     index_and_len: (usize, usize),
     track: &'a Entity<LightboxKeyTrack>,
     stage_state: &'a Entity<ZoomStageState>,
-    effective_scale: Option<f32>,
+    effective_scale: f32,
     state: &'a Entity<WorkbenchState>,
     palette: SagePalette,
 }

@@ -26,7 +26,6 @@ pub(super) struct LightboxKeyTrack {
     pub active_key: (usize, String),
     pub natural_size: Option<(f32, f32)>,
     pub hi_res_requested: Option<crate::state::LightboxHiResKey>,
-    pub last_discrete_gen: u64,
     pub menu_open: bool,
     pub more_btn_bounds: BoundsCell,
 }
@@ -37,7 +36,6 @@ impl Default for LightboxKeyTrack {
             active_key: (0, String::new()),
             natural_size: None,
             hi_res_requested: None,
-            last_discrete_gen: 0,
             menu_open: false,
             more_btn_bounds: Rc::new(Cell::new(None)),
         }
@@ -55,7 +53,11 @@ pub(super) struct LightboxStageCtx<'a> {
     pub palette: SagePalette,
 }
 
-pub(super) fn render_lightbox_stage(ctx: LightboxStageCtx<'_>, cx: &gpui::App) -> AnyElement {
+pub(super) fn render_lightbox_stage(
+    ctx: LightboxStageCtx<'_>,
+    window: &gpui::Window,
+    cx: &gpui::App,
+) -> AnyElement {
     let p = ctx.palette;
     let img_px = ctx.current.render_image.as_ref().map(|ri| {
         let sz = ri.size(0);
@@ -96,19 +98,18 @@ pub(super) fn render_lightbox_stage(ctx: LightboxStageCtx<'_>, cx: &gpui::App) -
     let stage = render_zoom_stage(
         ZoomStageOptions {
             id: "lb".into(),
-            fixed_height_px: None,
-            max_stage_height_px: None,
+            height: None,
+            max_height: None,
             base_size: (ctx.layout.base_width, ctx.layout.base_height),
             default_viewport: ctx.default_viewport,
-            show_floating_controls: false,
-            fit_padding_px: 12.0,
-            effective_scale: Some(ctx.layout.effective_scale),
+            shown_scale: ctx.layout.effective_scale,
             hit_index: ctx.current.hit_index.clone(),
+            backdrop: None,
         },
         ctx.stage_state,
         content,
-        None,
         p,
+        window,
         cx,
     );
     v_flex()

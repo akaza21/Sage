@@ -137,6 +137,7 @@ impl RenderOnce for DiagramCanvasView {
                     wb: &self.state,
                     palette: p,
                 },
+                window,
                 cx,
             ),
         };
@@ -237,7 +238,7 @@ struct DiagramBodyCtx<'a> {
     palette: SagePalette,
 }
 
-fn render_diagram_body(ctx: DiagramBodyCtx<'_>, cx: &mut App) -> AnyElement {
+fn render_diagram_body(ctx: DiagramBodyCtx<'_>, window: &Window, cx: &mut App) -> AnyElement {
     let (opts, id, spec, p) = (ctx.opts, &ctx.opts.id, ctx.spec, ctx.palette);
     let gutter = if opts.frameless { HOVER_GUTTER_H } else { 0.0 };
     let waiting_h = px((ctx.last_height_px - gutter).clamp(1.0, MAX_INLINE_DISPLAY_EDGE));
@@ -292,18 +293,11 @@ fn render_diagram_body(ctx: DiagramBodyCtx<'_>, cx: &mut App) -> AnyElement {
             }
         }
         DiagramEntryState::Ready(Ok(entry)) => {
-            let ck = Some(DiagramId::of(&opts.source, opts.is_raw_svg, p.is_dark));
-            ctx.stage_state
-                .update(cx, |s, _| s.interaction.sync_content_key(ck));
-            let (vp, measured_w, discrete_click) = {
-                let st = ctx.stage_state.read(cx);
-                let prev = st.last_viewport_discrete_gen.replace(st.discrete_zoom_gen);
-                (
-                    st.viewport,
-                    st.bounds.get().map(|b| f32::from(b.size.width)),
-                    st.discrete_zoom_gen != prev,
-                )
-            };
+            let shown = DiagramId::of(&opts.source, opts.is_raw_svg, p.is_dark);
+            ctx.stage_state.update(cx, |stage, _| stage.show(shown));
+            let stage = ctx.stage_state.read(cx);
+            let measured_w = stage.bounds.get().map(|b| f32::from(b.size.width));
+            let (vp, discrete_click) = (stage.viewport, stage.take_step());
             let (vspec, plan) = compute_artifact_stage_plan(
                 vp,
                 measured_w.map_or(ctx.col_w.max(480.0 + STAGE_PAD_PX * 2.0), |w| w.max(184.0)),
@@ -346,19 +340,18 @@ fn render_diagram_body(ctx: DiagramBodyCtx<'_>, cx: &mut App) -> AnyElement {
             render_zoom_stage(
                 ZoomStageOptions {
                     id: id.clone(),
-                    fixed_height_px: Some(vspec.stage_h),
-                    max_stage_height_px: Some(opts.canvas_height_px),
+                    height: Some(vspec.stage_h),
+                    max_height: Some(opts.canvas_height_px),
                     base_size: (shown.width.max(1.0), shown.height.max(1.0)),
                     default_viewport: (vspec.stage_w, vspec.stage_h),
-                    show_floating_controls: true,
-                    fit_padding_px: STAGE_PAD_PX,
-                    effective_scale: Some(plan.shown_scale),
+                    shown_scale: plan.shown_scale,
                     hit_index: shown.hit_index,
+                    backdrop: None,
                 },
                 ctx.stage_state,
                 pic,
-                None,
                 p,
+                window,
                 cx,
             )
         }
