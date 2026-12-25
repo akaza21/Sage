@@ -262,22 +262,25 @@ pub fn load_chat_statuses(
     Ok(statuses)
 }
 
+type StatusRow = (
+    String,
+    Option<String>,
+    Option<i64>,
+    Option<i64>,
+    Option<i64>,
+    Option<String>,
+    Option<String>,
+    Option<i64>,
+);
+
 pub fn load_chat_status(
     connection: &Connection,
     project_id: SageProjectId,
     chat_id: SageChatId,
     excluded_turn: Option<&str>,
 ) -> Result<ChatStatus, StoreError> {
-    let (title, state, updated_at, created_at, terminal_at, turn, session, epoch): (
-        String,
-        Option<String>,
-        Option<i64>,
-        Option<i64>,
-        Option<i64>,
-        Option<String>,
-        Option<String>,
-        Option<i64>,
-    ) = connection
+    let (title, state, updated_at, created_at, terminal_at, turn, session, epoch): StatusRow =
+        connection
         .prepare_cached(concat!(
                 "SELECT c.title,t.state,t.updated_at,t.created_at,t.terminal_at,t.id,t.session_id,t.runtime_epoch FROM chats c LEFT JOIN turns t ON t.id=(
                  SELECT latest.id FROM turns latest
