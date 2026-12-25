@@ -83,10 +83,9 @@ impl BackendRuntime {
             if existing.as_ref().and_then(|o| o.binary_path.as_deref()) == Some(bin) {
                 Some(bin.to_owned())
             } else {
-                let verified = self
-                    .verify_harness_binary_path(bin, Some(harness_id))
+                self.verify_harness_binary_path(bin, Some(harness_id))
                     .map_err(AppError::InvalidRequest)?;
-                Some(verified.resolved_path)
+                Some(clean_display_path(Path::new(bin)))
             }
         } else {
             None

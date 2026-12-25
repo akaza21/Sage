@@ -1,12 +1,25 @@
 //! Harness override and custom ACP agent mutations for `SettingsView`.
 
 use gpui::{Context, PathPromptOptions, Window};
+use sage_acp_core::validate_override_file;
 use sage_workbench_store::CustomAcpAgentDraft;
+use std::path::Path;
 
 use super::SettingsView;
+use crate::runtime::BackendRuntime;
 use crate::ui::toast;
 
 impl SettingsView {
+    pub(super) fn load_harness_overrides(&mut self, rt: &BackendRuntime) {
+        self.harness_overrides = rt.harness_overrides();
+        self.unusable_harness_paths = self
+            .harness_overrides
+            .iter()
+            .filter_map(|ov| ov.binary_path.clone())
+            .filter(|path| validate_override_file(Path::new(path)).is_err())
+            .collect();
+    }
+
     pub(super) fn toggle_harness_config(
         &mut self,
         harness_id: String,
@@ -20,7 +33,7 @@ impl SettingsView {
             return;
         }
         let rt = self.state.read(cx).runtime.clone();
-        self.harness_overrides = rt.harness_overrides();
+        self.load_harness_overrides(&rt);
         let (bin, cfg) = self
             .harness_overrides
             .iter()
