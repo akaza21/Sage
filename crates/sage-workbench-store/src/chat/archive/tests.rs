@@ -249,37 +249,27 @@ fn active_archive_selects_the_next_chat_then_previous_and_rejects_the_last() {
 }
 
 #[test]
-fn archived_projection_accepts_exact_limit_and_rejects_plus_one() {
-    let root = std::env::temp_dir().join(format!("sage-chat-archive-limit-{}", Uuid::new_v4()));
+fn a_project_with_many_archived_chats_opens_and_archives_one_more() {
+    let root = std::env::temp_dir().join(format!("sage-chat-archive-many-{}", Uuid::new_v4()));
     fs::create_dir_all(&root).unwrap();
     let database = crate::test_db::open_database(std::path::Path::new(":memory:")).unwrap();
     let project = database.create_project_with_chat(&root).unwrap();
-    for ordinal in 1..=MAX_ARCHIVED_CHATS {
-        insert_detached_chat(
-            &database,
-            &project.id,
-            &format!("chat-archived-{ordinal:02}"),
-            ordinal as i64,
-        );
+    for ordinal in 1..=65 {
+        let id = format!("chat-archived-{ordinal}");
+        insert_detached_chat(&database, &project.id, &id, ordinal);
     }
-    let exact = database.bootstrap_snapshot().unwrap();
-    assert_eq!(exact.archived_chats.len(), MAX_ARCHIVED_CHATS);
-    assert_eq!(exact.archived_chats[0].id, "chat-archived-01");
-    assert_eq!(
-        exact.archived_chats[MAX_ARCHIVED_CHATS - 1].id,
-        "chat-archived-64"
-    );
+    let opened = database.bootstrap_snapshot().unwrap();
+    assert_eq!(opened.archived_chats.len(), 65);
 
-    insert_detached_chat(
-        &database,
-        &project.id,
-        "chat-archived-65",
-        MAX_ARCHIVED_CHATS as i64 + 1,
-    );
-    assert!(matches!(
-        database.bootstrap_snapshot(),
-        Err(AppError::ResourceLimit(_))
-    ));
+    let first = opened.active_tab_id.clone().unwrap();
+    let layout = request(&project.id, &first, &opened).current_layout;
+    let chat = database.create_chat(&layout).unwrap();
+    let opened = database.bootstrap_snapshot().unwrap();
+    database
+        .archive_chat(&request(&project.id, &chat, &opened))
+        .unwrap();
+    let reopened = database.bootstrap_snapshot().unwrap();
+    assert_eq!(reopened.projects[0].rail_archived.len(), 66);
     fs::remove_dir_all(root).unwrap();
 }
 
