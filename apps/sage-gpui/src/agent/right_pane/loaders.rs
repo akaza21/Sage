@@ -151,7 +151,8 @@ impl AgentRightPane {
                 },
             )
         };
-        if follow_latest && changes.len() > self.last_change_count {
+        let follows = follow_latest && self.scope != ChangeScope::ThisChat;
+        if follows && changes.len() > self.last_change_count {
             self.selected_change_idx = changes.len() - 1;
             self.reveal_change(None);
         }

@@ -19,6 +19,15 @@ pub(super) struct Boundary {
 }
 
 impl Boundary {
+    pub(super) fn after(turn: &TurnRow) -> Self {
+        Self {
+            session_ordinal: turn.session_ordinal,
+            turn_ordinal: turn.ordinal,
+            turn_id: turn.id.clone(),
+            item_before: None,
+        }
+    }
+
     pub(super) fn includes_boundary_turn(&self) -> bool {
         self.item_before.is_some()
     }

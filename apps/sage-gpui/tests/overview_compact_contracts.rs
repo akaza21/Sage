@@ -485,3 +485,85 @@ fn slow_and_failed_chats_say_so_and_a_refresh_keeps_the_text(cx: &mut TestAppCon
     assert!(is_shown(vcx, "chat-load-error"));
     assert!(!is_shown(vcx, "chat-loading-skeleton"));
 }
+
+fn run_sql(bench: &Bench<'_>, sql: &str) {
+    let connection = bench.rt.database().write_connection().unwrap();
+    connection.execute_batch(sql).unwrap();
+}
+
+fn add_turn(bench: &Bench<'_>, turn: usize, file: &str, edits: usize) {
+    let (project, chat) = (&bench.project_id, &bench.chat);
+    let layout = bench.rt.bootstrap().unwrap().project.unwrap();
+    let root = &layout.roots[0].id;
+    let edit = format!(
+        r#"{{"kind":"fileChangeDiff","payload":{{"resource":{{"kind":"resource","resource":{{"rootId":"{root}","relativePath":"{file}"}}}},"summary":"Updated","additions":1,"deletions":0,"operation":"updated","truncated":false}}}}"#
+    );
+    let digest = sage_acp_store::hex_digest(edit.as_bytes());
+    run_sql(
+        bench,
+        &format!(
+            "INSERT INTO turns(id,project_id,chat_id,session_id,runtime_epoch,ordinal,
+               client_intent_id,state,delivery_state,created_at,updated_at,terminal_at)
+             VALUES('t-{turn}','{project}','{chat}','s',1,{turn},'t-{turn}','completed',
+               'correlated',1,1,1);
+             WITH RECURSIVE edits(n) AS (SELECT 1 UNION ALL SELECT n+1 FROM edits WHERE n<{edits})
+             INSERT INTO items(id,project_id,chat_id,session_id,turn_id,runtime_epoch,ordinal,
+               origin,kind,lifecycle,payload_json,payload_bytes,payload_digest,created_at,
+               updated_at,terminal_at)
+             SELECT 'i-{turn}-'||n,'{project}','{chat}','s','t-{turn}',1,{turn}*1000+n,'primary',
+               'fileChangeDiff','completed','{edit}',{},'{digest}',1,1,1 FROM edits;",
+            edit.len()
+        ),
+    );
+}
+
+#[gpui::test]
+fn this_chat_counts_the_edits_of_turns_that_are_not_loaded(cx: &mut TestAppContext) {
+    let mut bench = open_workbench(cx, 1280.0);
+    let capabilities = r#"{"schemaVersion":1,"protocolVersion":"1","newSession":true,"resumeSession":true,"loadSession":false,"closeSession":false,"prompt":true,"cancel":true,"activeTurnSteer":false,"childConversationProjection":false,"childTranscriptRead":false,"collaborationEventProjection":false,"multiRootExtensionSchemaId":null,"modelCount":0,"configCount":0}"#;
+    run_sql(
+        &bench,
+        &format!(
+            "INSERT INTO agent_sessions(id,project_id,chat_id,ordinal,binding_id,binding_digest,
+               capabilities_json,state,residency,created_at,updated_at)
+             VALUES('s','{0}','{1}',0,'sage-simulator',printf('%064d',0),'{capabilities}','ready','cold',1,1);
+             INSERT INTO session_runtime_epochs(project_id,chat_id,session_id,runtime_epoch,state,
+               artifact_digest,started_at)
+             VALUES('{0}','{1}','s',1,'running',printf('%064d',0),1);",
+            bench.project_id, bench.chat
+        ),
+    );
+    let long_turn = 10;
+    for turn in 1..=25 {
+        let edits = if turn == long_turn { 300 } else { 1 };
+        add_turn(&bench, turn, &format!("{turn}.rs"), edits);
+    }
+    let counted = |bench: &mut Bench<'_>, chat: &str| {
+        bench.state.update(bench.vcx, |s, cx| {
+            s.select_chat(chat.to_owned(), cx);
+            s.reload_chat_page(&bench.project_id, chat, cx);
+        });
+        settle(bench.vcx);
+        bench.state.read_with(bench.vcx, |s, _| {
+            let files = s.active_chat_edited_files(false);
+            let lines: u64 = files.iter().filter_map(|file| file.additions).sum();
+            (files.len(), lines)
+        })
+    };
+    let chat = bench.chat.clone();
+    let fork = bench.rt.create_chat(&bench.project_id).unwrap();
+    assert_eq!(counted(&mut bench, &chat), (25, 324));
+
+    add_turn(&bench, 26, "1.rs", 1);
+    assert_eq!(counted(&mut bench, &chat), (25, 325));
+
+    run_sql(
+        &bench,
+        &format!(
+            "INSERT INTO chat_lineage VALUES('{0}','{fork}','{0}','{chat}','s','t-25',
+               'nativeFork',NULL,1);",
+            bench.project_id
+        ),
+    );
+    assert_eq!(counted(&mut bench, &fork), (25, 324), "a fork of turn 25");
+}
