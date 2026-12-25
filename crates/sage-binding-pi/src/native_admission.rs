@@ -1,16 +1,11 @@
-use sage_core::sync::lock;
-use std::{
-    ffi::OsString,
-    path::PathBuf,
-    sync::{Arc, Mutex},
-};
+use std::{ffi::OsString, path::PathBuf, sync::Arc};
 
 use sha2::{Digest, Sha256};
 
 use sage_acp_core::{
-    AdapterRuntimeError, ArtifactExpectation, BoundedEnvironment, BoundedOsArgs, LaunchSpec,
-    OrAdapterError, ReleaseVersion, characterise_against, contained_launch_spec, digest_identity,
-    hex, inherited_environment, set_variable,
+    AdapterRuntimeError, Admission, ArtifactExpectation, BoundedEnvironment, BoundedOsArgs,
+    LaunchSpec, OrAdapterError, ReleaseVersion, characterise_against, contained_launch_spec,
+    digest_from_hex, digest_identity, hex, inherited_environment, set_variable,
 };
 use sage_acp_core::{DiscoveredPiLaunch, PiLaunchDiscovery};
 use sage_domain::harness::HarnessCharacterisation;
@@ -139,17 +134,7 @@ impl AdmittedPiBinding {
     ) -> Result<LaunchSpec, AdapterRuntimeError> {
         self.revalidate().or_launch_unavailable()?;
         root.revalidate().or_launch_unavailable()?;
-        let mut node_sha256 = [0_u8; 32];
-        for (index, byte) in node_sha256.iter_mut().enumerate() {
-            *byte = u8::from_str_radix(
-                self.launch
-                    .node_sha256
-                    .get(index * 2..index * 2 + 2)
-                    .or_launch_unavailable()?,
-                16,
-            )
-            .or_launch_unavailable()?;
-        }
+        let node_sha256 = digest_from_hex(&self.launch.node_sha256).or_launch_unavailable()?;
         let identity = digest_identity(self.binding_digest);
         let mut fixed_args = vec![self.launch.entrypoint_path.clone().into_os_string()];
         fixed_args.extend(pi_launch_args(
@@ -212,75 +197,45 @@ fn append_model_args(args: &mut Vec<OsString>, model: &str) {
 }
 
 #[derive(Debug)]
-enum RegistrationState {
-    Pending,
-    Unavailable(PiAdmissionUnavailable),
-    Admitted(Arc<AdmittedPiBinding>),
-}
-
-#[derive(Debug)]
 pub struct PiBindingRegistration {
-    state: Mutex<RegistrationState>,
+    state: Admission<AdmittedPiBinding, PiAdmissionUnavailable>,
 }
 
 impl PiBindingRegistration {
     pub fn startup() -> Self {
         Self {
-            state: Mutex::new(RegistrationState::Pending),
+            state: Admission::new(
+                Err(PiAdmissionUnavailable::DiscoveryPending),
+                PiAdmissionUnavailable::Drift,
+            ),
         }
     }
 
     pub fn apply_discovery(&self, discovery: PiLaunchDiscovery) {
-        *self.lock_state() = match discovery {
-            PiLaunchDiscovery::Absent => {
-                RegistrationState::Unavailable(PiAdmissionUnavailable::Absent)
-            }
-            PiLaunchDiscovery::PackageUnreadable => {
-                RegistrationState::Unavailable(PiAdmissionUnavailable::PackageUnreadable)
-            }
-            PiLaunchDiscovery::NodeAbsent => {
-                RegistrationState::Unavailable(PiAdmissionUnavailable::NodeAbsent)
-            }
+        self.state.set(match discovery {
+            PiLaunchDiscovery::Absent => Err(PiAdmissionUnavailable::Absent),
+            PiLaunchDiscovery::PackageUnreadable => Err(PiAdmissionUnavailable::PackageUnreadable),
+            PiLaunchDiscovery::NodeAbsent => Err(PiAdmissionUnavailable::NodeAbsent),
             PiLaunchDiscovery::NodeVersionUnreadable => {
-                RegistrationState::Unavailable(PiAdmissionUnavailable::NodeVersionUnreadable)
+                Err(PiAdmissionUnavailable::NodeVersionUnreadable)
             }
-            PiLaunchDiscovery::Present(launch) => match AdmittedPiBinding::admit(*launch) {
-                Ok(binding) => RegistrationState::Admitted(Arc::new(binding)),
-                Err(reason) => RegistrationState::Unavailable(reason),
-            },
-        };
+            PiLaunchDiscovery::Present(launch) => AdmittedPiBinding::admit(*launch).map(Arc::new),
+        });
     }
 
     pub fn refresh(&self) -> Result<Arc<AdmittedPiBinding>, PiAdmissionUnavailable> {
-        let binding = self.admitted().ok_or_else(|| {
-            self.unavailable()
-                .unwrap_or(PiAdmissionUnavailable::DiscoveryPending)
-        })?;
-        let validation = binding.revalidate();
-        let mut state = self.lock_state();
-        match (&*state, validation) {
-            (RegistrationState::Admitted(current), Ok(())) if Arc::ptr_eq(current, &binding) => {
-                Ok(binding)
-            }
-            (RegistrationState::Admitted(current), Err(reason))
-                if Arc::ptr_eq(current, &binding) =>
-            {
-                *state = RegistrationState::Unavailable(reason);
-                Err(reason)
-            }
-            _ => Err(PiAdmissionUnavailable::Drift),
-        }
+        self.state.current()?;
+        self.state
+            .recheck(|binding| binding.revalidate().is_ok())
+            .map_err(|_| PiAdmissionUnavailable::Drift)
     }
 
     pub fn is_available(&self) -> bool {
-        matches!(*self.lock_state(), RegistrationState::Admitted(_))
+        self.state.is_available()
     }
 
     pub fn admitted(&self) -> Option<Arc<AdmittedPiBinding>> {
-        match &*self.lock_state() {
-            RegistrationState::Admitted(binding) => Some(Arc::clone(binding)),
-            RegistrationState::Pending | RegistrationState::Unavailable(_) => None,
-        }
+        self.state.current().ok()
     }
 
     pub fn launch_models(&self, probe: bool) -> Option<Vec<sage_domain::harness::ModelOption>> {
@@ -299,20 +254,12 @@ impl PiBindingRegistration {
     }
 
     pub fn unavailable(&self) -> Option<PiAdmissionUnavailable> {
-        match *self.lock_state() {
-            RegistrationState::Pending => Some(PiAdmissionUnavailable::DiscoveryPending),
-            RegistrationState::Unavailable(reason) => Some(reason),
-            RegistrationState::Admitted(_) => None,
-        }
+        self.state.unavailable()
     }
 
     pub fn refused_below(&self) -> Option<&'static str> {
         (self.unavailable() == Some(PiAdmissionUnavailable::VersionUnsupported))
             .then_some(sage_acp_core::BRIDGE_PI_VERSION)
-    }
-
-    fn lock_state(&self) -> std::sync::MutexGuard<'_, RegistrationState> {
-        lock(&self.state)
     }
 
     #[cfg(test)]

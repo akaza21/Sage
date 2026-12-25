@@ -61,7 +61,7 @@ impl PiRuntime {
             "sage.pi.user.v1" => {
                 let digest = body::<UserMessage>(value)
                     .filter(|marker| marker.version == 1)
-                    .and_then(|marker| decode_digest(&marker.digest));
+                    .and_then(|marker| sage_acp_core::digest_from_hex(&marker.digest));
                 if let Some(digest) = digest {
                     self.translator.mark_injected_user_message(digest);
                 }
@@ -140,15 +140,4 @@ impl PiRuntime {
         }
         AdapterBatch::new(Vec::new(), Vec::new())
     }
-}
-
-fn decode_digest(hex: &str) -> Option<[u8; 32]> {
-    if hex.len() != 64 || !hex.bytes().all(|byte| byte.is_ascii_hexdigit()) {
-        return None;
-    }
-    let mut digest = [0; 32];
-    for (byte, pair) in digest.iter_mut().zip(hex.as_bytes().chunks(2)) {
-        *byte = u8::from_str_radix(std::str::from_utf8(pair).ok()?, 16).ok()?;
-    }
-    Some(digest)
 }

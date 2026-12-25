@@ -1,12 +1,11 @@
 //! Plumbing shared by the passive, pre-session model probes: one disposable
 //! CLI run from the profile folder over line-delimited stdio.
-use sage_core::sync::lock;
 use std::{
     ffi::OsString,
     io::{BufRead, BufReader, Read, Write},
     path::PathBuf,
     process::{Command, Stdio},
-    sync::{Mutex, mpsc},
+    sync::mpsc,
     thread,
     time::Instant,
 };
@@ -17,26 +16,6 @@ use crate::process::graceful_exit;
 
 /// Startup output before the replies is small; this bounds a misbehaving CLI.
 const PROBE_BYTES: u64 = 4 * 1024 * 1024;
-
-pub fn cache_entry<T>(
-    cache: &Mutex<Vec<([u8; 32], T)>>,
-    capacity: usize,
-    digest: [u8; 32],
-    entry: T,
-) {
-    if capacity == 0 {
-        return;
-    }
-    let mut cache = lock(cache);
-    if let Some((_, existing)) = cache.iter_mut().find(|(key, _)| *key == digest) {
-        *existing = entry;
-        return;
-    }
-    if cache.len() >= capacity {
-        cache.remove(0);
-    }
-    cache.push((digest, entry));
-}
 
 pub fn profile_directory(environment: &[(OsString, OsString)]) -> Option<PathBuf> {
     let key = if cfg!(windows) { "USERPROFILE" } else { "HOME" };

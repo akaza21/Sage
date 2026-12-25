@@ -8,10 +8,7 @@ use sage_acp_core::{BRIDGE_PI_VERSION, Unavailable, characterise_against};
 pub const SOURCE: &[u8] = include_bytes!("extension.mjs");
 pub fn digest() -> String {
     use sha2::{Digest, Sha256};
-    Sha256::digest(SOURCE)
-        .iter()
-        .map(|byte| format!("{byte:02x}"))
-        .collect()
+    sage_acp_core::hex(&Sha256::digest(SOURCE))
 }
 
 pub(crate) const RESOURCE: &str = "crates/sage-binding-pi/src/bridge/extension.mjs";
