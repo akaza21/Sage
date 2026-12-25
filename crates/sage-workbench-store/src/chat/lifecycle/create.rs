@@ -202,7 +202,6 @@ pub(crate) fn insert_chat_with_identity(
     chat_id: Option<&str>,
 ) -> AppResult<String> {
     crate::private_chat::admit_chat(transaction, project_id, parent)?;
-    count_new_chat(transaction, project_id)?;
     let chat_id = if parent.is_some() {
         format!("{SIDE_CHAT_ID_PREFIX}{}", Uuid::new_v4())
     } else {
@@ -228,6 +227,7 @@ pub(crate) fn insert_chat_with_identity(
             "Project layout disappeared during Chat creation"
         },
     )?;
+    count_new_chat(transaction, project_id)?;
     Ok(chat_id)
 }
 

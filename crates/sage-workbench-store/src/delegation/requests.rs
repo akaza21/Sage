@@ -70,6 +70,15 @@ impl DelegationRequest<'_> {
         }
         let now = now_millis();
         connection.run(
+            "DELETE FROM delegation_requests
+             WHERE project_id=?1 AND parent_chat_id=?2 AND created_at < ?3",
+            params![
+                self.project_id,
+                self.parent_chat_id,
+                now.saturating_sub(REQUEST_RETENTION_MS)
+            ],
+        )?;
+        connection.run(
             "INSERT OR REPLACE INTO delegation_requests(
                project_id,parent_chat_id,tool,client_request_id,args_sha256,result_json,created_at
              ) VALUES (?1,?2,?3,?4,?5,?6,?7)",
@@ -85,14 +94,13 @@ impl DelegationRequest<'_> {
         )?;
         connection.run(
             "DELETE FROM delegation_requests
-             WHERE project_id=?1 AND parent_chat_id=?2 AND (created_at < ?3 OR rowid NOT IN (
+             WHERE project_id=?1 AND parent_chat_id=?2 AND rowid NOT IN (
                SELECT rowid FROM delegation_requests
                WHERE project_id=?1 AND parent_chat_id=?2
-               ORDER BY created_at DESC, rowid DESC LIMIT ?4))",
+               ORDER BY created_at DESC, rowid DESC LIMIT ?3)",
             params![
                 self.project_id,
                 self.parent_chat_id,
-                now.saturating_sub(REQUEST_RETENTION_MS),
                 MAX_REQUESTS_PER_PARENT
             ],
         )?;

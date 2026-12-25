@@ -85,14 +85,6 @@ pub fn create_delegated_subthread(
         return Ok(CreateSubthreadOutcome::Replayed(result));
     }
     let (root_chat_id, depth) = admit_child(&tx, &input)?;
-    count_new_chat(&tx, input.project_id).map_err(|error| match error {
-        AppError::ResourceLimit(_) => DelegationStoreError::CapLifetime {
-            limit: LIMITS.durable.chats_per_project as i64,
-            total: LIMITS.durable.chats_per_project as i64,
-        },
-        error => error.into(),
-    })?;
-
     let now = now_millis();
     let child_chat_id = format!("sub-{}", Uuid::new_v4());
     tx.run(
@@ -107,6 +99,13 @@ pub fn create_delegated_subthread(
             ChatTitleSource::User.as_str(),
         ],
     )?;
+    count_new_chat(&tx, input.project_id).map_err(|error| match error {
+        AppError::ResourceLimit(_) => DelegationStoreError::CapLifetime {
+            limit: LIMITS.durable.chats_per_project as i64,
+            total: LIMITS.durable.chats_per_project as i64,
+        },
+        error => error.into(),
+    })?;
     tx.run(
         "INSERT INTO delegated_subthreads(
            child_chat_id,project_id,parent_chat_id,root_chat_id,parent_turn_id,

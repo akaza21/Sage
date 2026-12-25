@@ -78,6 +78,7 @@ pub enum ConversationWidth {
 pub struct UiAppearance {
     pub font_size: u8,
     pub density: UiDensity,
+    #[serde(skip_serializing)]
     pub theme: UiTheme,
     pub contrast: UiContrast,
     pub font_family: UiFontFamily,
