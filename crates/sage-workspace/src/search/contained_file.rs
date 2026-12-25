@@ -219,124 +219,64 @@ fn handle_path(_file: &File) -> AppResult<PathBuf> {
 
 #[cfg(test)]
 mod tests {
-    use std::{fs, path::PathBuf};
+    use std::{fs, path::Path};
 
-    use uuid::Uuid;
+    use sage_test_support::factories::TestFolders;
 
     use super::*;
 
-    fn fixture() -> (PathBuf, Workspace, ResourceRef) {
-        let root = std::env::temp_dir().join(format!("sage-contained-file-{}", Uuid::new_v4()));
-        fs::create_dir_all(&root).unwrap();
-        fs::write(root.join("inside.txt"), "contained\n").unwrap();
+    #[test]
+    fn a_handle_is_read_only_while_its_path_still_names_that_contained_file() {
+        let folders = TestFolders::new("sage-contained-file");
+        let root = folders.root("root");
+        let path = root.join("inside.txt");
+        let secret = folders.path().join("secret.txt");
+        fs::write(&path, "contained\n").unwrap();
+        fs::write(&secret, "outside secret\n").unwrap();
         let workspace = Workspace::open("project", "root", &root).unwrap();
         let resource = ResourceRef {
             root_id: "root".into(),
             relative_path: "inside.txt".into(),
         };
-        (root, workspace, resource)
-    }
-
-    #[test]
-    fn opens_the_validated_contained_handle() {
-        let (root, workspace, resource) = fixture();
         let contained = open_contained_file(&workspace, &resource).unwrap();
         assert_eq!(contained.byte_len, 10);
         drop(contained);
-        fs::remove_dir_all(root).unwrap();
-    }
+        let refuse = |case: &str, file: File| {
+            assert!(
+                validate_opened_file(&workspace, &resource, &file).is_err(),
+                "{case}"
+            );
+        };
+        let open = |path: &Path| File::open(path).unwrap();
 
-    #[test]
-    fn rejects_a_regular_file_replacement_after_opening() {
-        let (root, workspace, resource) = fixture();
-        let path = root.join("inside.txt");
-        let file = File::open(&path).unwrap();
+        refuse("outside handle", open(&secret));
+
+        let file = open(&path);
         fs::rename(&path, root.join("original.txt")).unwrap();
         fs::write(&path, "replacement\n").unwrap();
+        refuse("replaced by another file", file);
 
-        assert!(validate_opened_file(&workspace, &resource, &file).is_err());
-        drop(file);
-        fs::remove_dir_all(root).unwrap();
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn rejects_a_path_replaced_after_its_handle_was_opened() {
-        use std::os::unix::fs::symlink;
-
-        let (root, workspace, resource) = fixture();
-        let outside = root.with_extension("outside.txt");
-        fs::write(&outside, "outside secret\n").unwrap();
-        let path = root.join("inside.txt");
-        let file = File::open(&path).unwrap();
-        fs::rename(&path, root.join("original.txt")).unwrap();
-        symlink(&outside, &path).unwrap();
-
-        assert!(validate_opened_file(&workspace, &resource, &file).is_err());
-        drop(file);
-        fs::remove_dir_all(root).unwrap();
-        fs::remove_file(outside).unwrap();
-    }
-
-    #[test]
-    fn rejects_an_outside_handle_even_when_the_resource_path_is_inside() {
-        let (root, workspace, resource) = fixture();
-        let outside = root.with_extension("outside-handle.txt");
-        fs::write(&outside, "outside secret\n").unwrap();
-        let file = File::open(&outside).unwrap();
-
-        assert!(validate_opened_file(&workspace, &resource, &file).is_err());
-        drop(file);
-        fs::remove_dir_all(root).unwrap();
-        fs::remove_file(outside).unwrap();
-    }
-
-    #[test]
-    fn rejects_an_unlinked_open_handle() {
-        let (root, workspace, resource) = fixture();
-        let path = root.join("inside.txt");
-        let file = File::open(&path).unwrap();
+        let file = open(&path);
         fs::remove_file(&path).unwrap();
+        refuse("removed", file);
 
-        assert!(validate_opened_file(&workspace, &resource, &file).is_err());
-        drop(file);
-        fs::remove_dir_all(root).unwrap();
-    }
+        #[cfg(unix)]
+        {
+            fs::write(&path, "contained\n").unwrap();
+            let file = open(&path);
+            fs::remove_file(&path).unwrap();
+            std::os::unix::fs::symlink(&secret, &path).unwrap();
+            refuse("replaced by a link", file);
+            assert!(open_contained_file(&workspace, &resource).is_err());
 
-    #[cfg(unix)]
-    #[test]
-    fn rejects_an_outside_link_handle_after_the_path_swaps_back_inside() {
-        use std::os::unix::fs::symlink;
-
-        let (root, workspace, resource) = fixture();
-        let outside = root.with_extension("outside-swap.txt");
-        fs::write(&outside, "outside secret\n").unwrap();
-        let path = root.join("inside.txt");
-        fs::remove_file(&path).unwrap();
-        symlink(&outside, &path).unwrap();
-        let file = File::open(&path).unwrap();
-        fs::remove_file(&path).unwrap();
-        fs::write(&path, "contained again\n").unwrap();
-
-        assert!(validate_opened_file(&workspace, &resource, &file).is_err());
-        drop(file);
-        fs::remove_dir_all(root).unwrap();
-        fs::remove_file(outside).unwrap();
-    }
-
-    #[cfg(windows)]
-    #[test]
-    fn rejects_a_linked_file_when_windows_allows_test_symlinks() {
-        use std::os::windows::fs::symlink_file;
-
-        let (root, workspace, resource) = fixture();
-        let outside = root.with_extension("outside.txt");
-        fs::write(&outside, "outside secret\n").unwrap();
-        fs::remove_file(root.join("inside.txt")).unwrap();
-        if symlink_file(&outside, root.join("inside.txt")).is_ok() {
+            let file = open(&path);
+            fs::remove_file(&path).unwrap();
+            fs::write(&path, "contained again\n").unwrap();
+            refuse("opened through a link that is a file again", file);
+        }
+        #[cfg(windows)]
+        if std::os::windows::fs::symlink_file(&secret, &path).is_ok() {
             assert!(open_contained_file(&workspace, &resource).is_err());
         }
-        fs::remove_dir_all(root).unwrap();
-        fs::remove_file(outside).unwrap();
     }
 }

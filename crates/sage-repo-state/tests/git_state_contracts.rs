@@ -1,18 +1,4 @@
-//! Contracts (real Git CLI, real `RepoStateService`, no mocks):
-//! 1. Concurrent refreshes of one project coalesce into one `git status`, and
-//!    every stored snapshot carries a strictly greater generation.
-//! 2. Focus revalidation spawns no Git while `change_stamp` is unchanged and
-//!    picks up an external commit/checkout once it moves.
-//! 3. A branch diff runs the same Git commands for one file and for fifty.
-//! 4. Branch hints read `HEAD` without Git for normal, detached and linked
-//!    worktree checkouts, and give none for a folder nested in a repository.
-//! 5. A ref moved by an outside Git refreshes a watched checkout and a watched
-//!    linked worktree, whose refs live outside its own folder.
-//! 6. Another program switches branches while Sage reads the repository, and Sage follows.
-//! 7. A file added by another program is noticed in a folder without Git.
-
 use std::{
-    collections::HashMap,
     path::{Path, PathBuf},
     sync::{Arc, Mutex},
 };
@@ -30,22 +16,18 @@ use sage_test_support::{temp_dir::TestTempDir, test_wait};
 
 fn service(
     runtime: &tokio::runtime::Runtime,
-    roots: HashMap<String, PathBuf>,
+    root: &Path,
 ) -> (RepoStateService, Arc<Mutex<Vec<RepoStateEvent>>>) {
     let events = Arc::new(Mutex::new(Vec::new()));
     let sink = Arc::clone(&events);
+    let root = root.to_path_buf();
     let service = RepoStateService::new(RepoStateConfig {
         runtime: runtime.handle().clone(),
-        roots: Arc::new(move |project_id: &str| {
-            Ok(roots
-                .get(project_id)
-                .map(|path| {
-                    vec![RootSpec {
-                        root_id: "root".into(),
-                        path: path.clone(),
-                    }]
-                })
-                .unwrap_or_default())
+        roots: Arc::new(move |_| {
+            Ok(vec![RootSpec {
+                root_id: "root".into(),
+                path: root.clone(),
+            }])
         }),
         settings: None,
         gh: GhConfig::default(),
@@ -79,7 +61,7 @@ fn concurrent_refreshes_coalesce_and_generations_only_grow() {
     let runtime = tokio::runtime::Runtime::new().unwrap();
     let root = repo("repo-state-coalesce");
     std::fs::write(root.join("readme.txt"), "edited\n").unwrap();
-    let (service, events) = service(&runtime, HashMap::from([("p".into(), root.clone())]));
+    let (service, events) = service(&runtime, &root);
     let counts = GitCommandCounts::observe(&root);
 
     let waits: Vec<_> = (0..8)
@@ -92,18 +74,11 @@ fn concurrent_refreshes_coalesce_and_generations_only_grow() {
             })
         })
         .collect();
-    let first = runtime.block_on(async {
-        let mut snapshots = Vec::new();
-        for wait in waits {
-            snapshots.push(wait.await.unwrap().expect("snapshot"));
-        }
-        snapshots
-    });
-    assert_eq!(
-        counts.count("status"),
-        1,
-        "eight concurrent refreshes run one git status"
-    );
+    let first: Vec<_> = waits
+        .into_iter()
+        .map(|wait| runtime.block_on(wait).unwrap().expect("snapshot"))
+        .collect();
+    assert_eq!(counts.count("status"), 1);
     assert!(first.iter().all(|s| s.generation == first[0].generation));
     assert_eq!(first[0].status.roots[0].branch.as_deref(), Some("main"));
     assert_eq!(first[0].status.roots[0].changes.len(), 1);
@@ -132,7 +107,7 @@ fn concurrent_refreshes_coalesce_and_generations_only_grow() {
 fn refreshes_wait_for_a_held_repository_and_then_run_once() {
     let runtime = tokio::runtime::Runtime::new().unwrap();
     let root = repo("repo-state-held");
-    let (service, _) = service(&runtime, HashMap::from([("p".into(), root.clone())]));
+    let (service, _) = service(&runtime, &root);
     let counts = GitCommandCounts::observe(&root);
     let (outer, inner) = (service.hold_refresh("p"), service.hold_refresh("p"));
     let waits = [RefreshReason::UserRefresh, RefreshReason::GitMutation].map(|reason| {
@@ -176,7 +151,7 @@ fn focus_revalidation_is_spawn_free_until_the_stamp_moves() {
     let runtime = tokio::runtime::Runtime::new().unwrap();
     let root = repo("repo-state-stamp");
     refresh_index_for_good(&root);
-    let (service, _) = service(&runtime, HashMap::from([("p".into(), root.clone())]));
+    let (service, _) = service(&runtime, &root);
     let held = change_stamp(&root);
     runtime.block_on(service.refresh_and_wait("p", RefreshReason::ProjectActivated));
     let counts = GitCommandCounts::observe(&root);
@@ -184,13 +159,8 @@ fn focus_revalidation_is_spawn_free_until_the_stamp_moves() {
     let refreshed = runtime.block_on(service.revalidate("p"));
     let now = change_stamp(&root);
     assert!(!refreshed, "stamp at the refresh {held:x}, now {now:x}");
-    let started = counts.total();
-    assert!(
-        started <= counts.count("update-index"),
-        "an unchanged stamp starts no Git but the earlier index refresh"
-    );
+    assert_eq!(counts.total(), counts.count("update-index"));
 
-    // A checkout made outside Sage (the fixture spawns its own Git, uncounted).
     drop(counts);
     git(&root, &["checkout", "-q", "-b", "feature/outside"]);
     let counts = GitCommandCounts::observe(&root);
@@ -211,10 +181,7 @@ fn focus_revalidation_is_spawn_free_until_the_stamp_moves() {
 fn a_watch_that_leaves_git_alone_still_reports_changed_files() {
     let runtime = tokio::runtime::Runtime::new().unwrap();
     let root = repo("repo-state-files-only");
-    let (service, events) = service(
-        &runtime,
-        HashMap::from([("files-only".into(), root.clone())]),
-    );
+    let (service, events) = service(&runtime, &root);
     let counts = GitCommandCounts::observe(&root);
     service.refresh_git_on_file_changes(false);
     service.watch_project(Some("files-only"));
@@ -241,8 +208,7 @@ fn a_watch_that_leaves_git_alone_still_reports_changed_files() {
 fn a_file_added_outside_is_noticed_in_a_folder_without_git() {
     let runtime = tokio::runtime::Runtime::new().unwrap();
     let root = TestTempDir::new("repo-state-no-git");
-    let roots = HashMap::from([("no-git".into(), root.to_path_buf())]);
-    let (service, events) = service(&runtime, roots);
+    let (service, events) = service(&runtime, &root);
     service.watch_project(Some("no-git"));
     let noticed = (0..200).any(|round| {
         std::fs::write(root.join(format!("{round}.txt")), "").unwrap();
@@ -260,7 +226,7 @@ fn refs_moved_outside_reach_a_checkout_and_its_linked_worktree() {
     let linked_path = linked.to_str().unwrap();
     git(&main, &["worktree", "add", "-q", "-b", "wt", linked_path]);
     for (index, root) in [&main, &linked].into_iter().enumerate() {
-        let (service, _) = service(&runtime, HashMap::from([("p".into(), root.clone())]));
+        let (service, _) = service(&runtime, root);
         runtime.block_on(service.refresh_and_wait("p", RefreshReason::ProjectActivated));
         let before = service.snapshot("p").unwrap().generation;
         service.watch_project(Some("p"));
@@ -279,7 +245,7 @@ fn another_program_can_switch_branches_while_sage_reads_and_follows() {
     let runtime = tokio::runtime::Runtime::new().unwrap();
     let root = repo("repo-state-switches");
     git(&root, &["branch", "other"]);
-    let (service, _) = service(&runtime, HashMap::from([("switches".into(), root.clone())]));
+    let (service, _) = service(&runtime, &root);
     service.watch_project(Some("switches"));
     let workspace = sage_workspace::Workspace::open("p", "root", &root).unwrap();
     let reads = runtime.spawn(async move {
@@ -304,37 +270,21 @@ fn branch_hints_read_head_without_git() {
     let detached = repo("repo-state-detached");
     let oid = git_stdout(&detached, &["rev-parse", "HEAD"]);
     git(&detached, &["checkout", "-q", "--detach"]);
-    let linked = std::env::temp_dir().join(format!(
-        "{}-wt",
-        normal.file_name().unwrap().to_string_lossy()
-    ));
-    git(
-        &normal,
-        &[
-            "worktree",
-            "add",
-            "-q",
-            "-b",
-            "wt-branch",
-            linked.to_str().unwrap(),
-        ],
-    );
+    let linked = sage_core::win32_path::simplified(&normal.with_extension("wt"));
+    let linked_path = linked.to_str().unwrap();
+    git(&normal, &["worktree", "add", "-q", "-b", "wt", linked_path]);
     let nested = normal.join("nested");
     std::fs::create_dir_all(&nested).unwrap();
 
     let cases: [(&Path, Option<&str>, Option<String>); 4] = [
         (&normal, Some("main"), None),
         (&detached, None, Some(oid.trim()[..7].to_owned())),
-        (&linked, Some("wt-branch"), None),
+        (&linked, Some("wt"), None),
         (&nested, None, None),
     ];
     for (root, branch, detached_at) in cases {
         let hint = branch_hint(root);
-        assert_eq!(
-            hint.as_ref().and_then(|h| h.branch.as_deref()),
-            branch,
-            "{root:?}"
-        );
-        assert_eq!(hint.and_then(|h| h.detached_at), detached_at, "{root:?}");
+        let hint = hint.map_or((None, None), |h| (h.branch, h.detached_at));
+        assert_eq!(hint, (branch.map(str::to_owned), detached_at), "{root:?}");
     }
 }

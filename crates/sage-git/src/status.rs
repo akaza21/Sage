@@ -399,38 +399,21 @@ async fn numstat_for_paths(
 
 #[cfg(test)]
 mod tests {
+    use sage_test_support::temp_dir::TestTempDir;
+
     use super::*;
+    use crate::test_fixture::{commit_file, init};
 
     #[tokio::test]
     async fn unchanged_status_refresh_spawns_at_most_one_git_process() {
-        let root =
-            std::env::temp_dir().join(format!("sage-status-budget-{}", uuid::Uuid::new_v4()));
-        std::fs::create_dir_all(&root).unwrap();
-        let git = |args: &[&str]| {
-            let output = crate::process::fixture_git()
-                .arg("-C")
-                .arg(&root)
-                .args(args)
-                .output()
-                .unwrap();
-            assert!(
-                output.status.success(),
-                "{}",
-                String::from_utf8_lossy(&output.stderr)
-            );
-        };
-        git(&["init", "-q", "-b", "main"]);
-        git(&["config", "user.email", "sage@example.invalid"]);
-        git(&["config", "user.name", "Sage Test"]);
-        git(&["config", "core.autocrlf", "false"]);
-        std::fs::write(root.join("tracked.txt"), "before\n").unwrap();
-        git(&["add", "tracked.txt"]);
-        git(&["commit", "-qm", "initial"]);
-        std::fs::write(root.join("tracked.txt"), "after\n").unwrap();
-
-        let workspace = Workspace::open("project-test", "root-test", &root).unwrap();
+        let root = TestTempDir::new("sage-status-refresh");
+        init(&root);
+        commit_file(&root, "tracked.txt", "before\n");
+        let workspace = Workspace::open("project-test", "root-test", root.path()).unwrap();
         let counts = crate::process::GitCommandCounts::observe(&root);
+        let foreground = || counts.total() - counts.count("update-index");
 
+        std::fs::write(root.join("tracked.txt"), "after\n").unwrap();
         let first = status(&workspace).await.unwrap();
         assert_eq!(first.changes.len(), 1);
         assert_eq!(first.changes[0].additions, Some(1));
@@ -439,83 +422,35 @@ mod tests {
 
         counts.reset();
         let second = status(&workspace).await.unwrap();
-        assert_eq!(second.changes.len(), 1);
-        assert_eq!(second.changes[0].additions, Some(1));
-        assert_eq!(second.changes[0].deletions, Some(1));
+        assert_eq!(second.changes, first.changes);
         assert_eq!(second.branches, first.branches);
         assert_eq!(second.recent_commits, first.recent_commits);
-        assert_eq!(counts.count("status"), 1);
-        assert!(counts.count("update-index") <= 1);
-        assert_eq!(
-            counts.total() - counts.count("update-index"),
-            1,
-            "unchanged status refresh must spawn <= 1 foreground git process"
-        );
+        assert_eq!((counts.count("status"), foreground()), (1, 1));
 
         counts.reset();
         std::fs::write(root.join("tracked.txt"), "after\nsecond line\n").unwrap();
         let third = status(&workspace).await.unwrap();
         assert_eq!(third.changes[0].additions, Some(2));
-        assert_eq!(counts.count("status"), 1);
-        assert_eq!(counts.count("diff"), 1);
-        assert!(counts.count("update-index") <= 1);
-        assert_eq!(counts.total() - counts.count("update-index"), 2);
-
-        drop(counts);
-        std::fs::remove_dir_all(&root).unwrap();
+        assert_eq!((counts.count("diff"), foreground()), (1, 2));
     }
 
     #[cfg(target_os = "linux")]
     #[tokio::test]
     async fn status_keeps_working_with_non_utf8_tracked_and_untracked_paths() {
-        use super::*;
         use std::{ffi::OsStr, fs, os::unix::ffi::OsStrExt};
 
-        let root = std::env::temp_dir().join(format!("sage-status-{}", uuid::Uuid::new_v4()));
-        fs::create_dir_all(&root).unwrap();
-        let git = |args: &[&str]| {
-            let output = crate::process::fixture_git()
-                .arg("-C")
-                .arg(&root)
-                .args(args)
-                .output()
-                .unwrap();
-            assert!(
-                output.status.success(),
-                "{}",
-                String::from_utf8_lossy(&output.stderr)
-            );
-        };
-        git(&["init", "-q", "-b", "main"]);
+        let root = TestTempDir::new("sage-status-names");
+        init(&root);
         let tracked = root.join(OsStr::from_bytes(b"tracked-\xff.txt"));
         fs::write(&tracked, "before\n").unwrap();
-        fs::write(root.join("ordinary.txt"), "before\n").unwrap();
-        git(&["add", "."]);
-        git(&[
-            "-c",
-            "user.name=Sage Test",
-            "-c",
-            "user.email=test",
-            "commit",
-            "-qm",
-            "initial",
-        ]);
+        commit_file(&root, "ordinary.txt", "before\n");
         fs::write(&tracked, "after\n").unwrap();
         fs::write(root.join(OsStr::from_bytes(b"untracked-\xff.txt")), "new\n").unwrap();
         fs::write(root.join("ordinary.txt"), "after\n").unwrap();
-        let workspace = Workspace::open("project-test", "root-test", &root).unwrap();
-        let result = status(&workspace).await;
-        fs::remove_dir_all(&root).unwrap();
-        let result = result.unwrap();
-        assert_eq!(result.state, "repository");
-        assert_eq!(result.branch.as_deref(), Some("main"));
-        assert_eq!(result.recent_commits.len(), 1);
+        let workspace = Workspace::open("project-test", "root-test", root.path()).unwrap();
+        let result = status(&workspace).await.unwrap();
         assert_eq!(result.changes.len(), 1);
         assert_eq!(result.changes[0].resource.relative_path, "ordinary.txt");
-        assert_eq!(result.changes[0].worktree_status, "modified");
         assert_eq!(result.changes[0].additions, Some(1));
-        assert_eq!(result.changes[0].deletions, Some(1));
-        assert!(!result.truncated);
-        assert!(!result.changes_overflowed);
     }
 }

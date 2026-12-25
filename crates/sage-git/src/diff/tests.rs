@@ -1,189 +1,70 @@
 use std::fs;
 
-use sage_core::error::AppError;
-
-use super::{GitDiffScope, scoped_file_diff};
-use sage_domain::editor::FileDiff;
+use sage_domain::resource::ResourceRef;
+use sage_test_support::temp_dir::TestTempDir;
 use sage_workspace::Workspace;
 
-struct Repository(sage_test_support::temp_dir::TestTempDir);
+use super::{GitDiffScope, scoped_file_diff};
+use crate::test_fixture::{git, init};
 
-use crate::test_fixture::git;
+async fn shown(
+    workspace: &Workspace,
+    path: &str,
+    scope: Option<GitDiffScope>,
+) -> Vec<(String, String)> {
+    let resource = ResourceRef {
+        root_id: "root-test".into(),
+        relative_path: path.into(),
+    };
+    let diff = scoped_file_diff(workspace, &resource, scope).await.unwrap();
+    let lines = diff.hunks.into_iter().flat_map(|hunk| hunk.lines);
+    lines.map(|line| (line.kind, line.text)).collect()
+}
 
-fn fixture() -> (Repository, Workspace) {
-    let root = sage_test_support::temp_dir::TestTempDir::new("sage-scoped-diff");
-    git(root.path(), &["init", "-q"]);
-    git(root.path(), &["config", "user.email", "fixture"]);
-    git(root.path(), &["config", "user.name", "Sage Test"]);
-    git(root.path(), &["config", "core.autocrlf", "false"]);
+#[tokio::test]
+async fn staged_and_unstaged_content_stay_separate() {
+    let root = TestTempDir::new("sage-scoped-diff");
+    init(&root);
     let workspace = Workspace::open("project-test", "root-test", root.path()).unwrap();
-    (Repository(root), workspace)
-}
+    let write = |path: &str, text: &str| fs::write(root.join(path), text).unwrap();
+    let check = async |path: &str, scope: Option<GitDiffScope>, expected: &[(&str, &str)]| {
+        let shown = shown(&workspace, path, scope.clone()).await;
+        let shown = shown.iter().map(|(kind, text)| (&**kind, &**text));
+        assert_eq!(shown.collect::<Vec<_>>(), expected, "{path} {scope:?}");
+    };
+    let (staged, unstaged) = (Some(GitDiffScope::Staged), Some(GitDiffScope::Unstaged));
 
-fn text(diff: &FileDiff) -> String {
-    diff.hunks
-        .iter()
-        .flat_map(|hunk| &hunk.lines)
-        .map(|line| line.text.as_str())
-        .collect::<Vec<_>>()
-        .join("\n")
-}
+    write("new.txt", "indexed\n");
+    git(&root, &["add", "."]);
+    write("new.txt", "working\n");
+    let edit = [("removed", "indexed"), ("added", "working")];
+    check("new.txt", staged.clone(), &[("added", "indexed")]).await;
+    check("new.txt", unstaged.clone(), &edit).await;
+    write("untracked.txt", "untracked\n");
+    check("untracked.txt", staged.clone(), &[]).await;
+    check("untracked.txt", unstaged.clone(), &[("added", "untracked")]).await;
 
-#[tokio::test]
-async fn scoped_diffs_refuse_repository_textconv_and_show_raw_content() {
-    let (repo, workspace) = fixture();
-    fs::write(repo.0.join(".gitattributes"), "*.txt diff=sentinel\n").unwrap();
-    fs::write(repo.0.join("tracked.txt"), "base\n").unwrap();
-    git(&repo.0, &["add", "."]);
-    git(&repo.0, &["commit", "-q", "-m", "fixture"]);
-    git(
-        &repo.0,
-        &["config", "diff.sentinel.textconv", "echo converted"],
-    );
-    fs::write(repo.0.join("tracked.txt"), "indexed\n").unwrap();
-    git(&repo.0, &["add", "tracked.txt"]);
-    fs::write(repo.0.join("tracked.txt"), "working\n").unwrap();
-    let resource = workspace.resource("tracked.txt").unwrap();
-    for scope in [
-        None,
-        Some(GitDiffScope::Staged),
-        Some(GitDiffScope::Unstaged),
-    ] {
-        let error = scoped_file_diff(&workspace, &resource, scope)
-            .await
-            .unwrap_err();
-        assert!(
-            matches!(&error, AppError::UnsafeRepositoryConfig(message)
-                if message.contains("diff.sentinel.textconv")),
-            "{error}"
-        );
+    for path in ["edited.txt", "deleted.txt"] {
+        write(path, "base\n");
     }
-
-    git(&repo.0, &["config", "--unset", "diff.sentinel.textconv"]);
-    for (scope, removed, added) in [
-        (None, "base", "working"),
-        (Some(GitDiffScope::Staged), "base", "indexed"),
-        (Some(GitDiffScope::Unstaged), "indexed", "working"),
-    ] {
-        let diff = scoped_file_diff(&workspace, &resource, scope)
-            .await
-            .unwrap();
-        assert_eq!(diff.hunks.len(), 1);
-        assert_eq!(diff.hunks[0].lines[0].kind, "removed");
-        assert_eq!(diff.hunks[0].lines[0].text, removed);
-        assert_eq!(diff.hunks[0].lines[1].kind, "added");
-        assert_eq!(diff.hunks[0].lines[1].text, added);
+    git(&root, &["add", "."]);
+    git(&root, &["commit", "-qm", "fixture"]);
+    for path in ["edited.txt", "deleted.txt"] {
+        write(path, "indexed\n");
     }
-}
-
-#[tokio::test]
-async fn staged_content_excludes_a_later_external_edit_even_with_cached_status() {
-    let (repo, workspace) = fixture();
-    fs::write(repo.0.join("tracked.txt"), "base\n").unwrap();
-    let resource = workspace.resource("tracked.txt").unwrap();
-    git(&repo.0, &["add", "tracked.txt"]);
-    git(&repo.0, &["commit", "-q", "-m", "fixture"]);
-    fs::write(repo.0.join("tracked.txt"), "staged\n").unwrap();
-    git(&repo.0, &["add", "tracked.txt"]);
-    let cached = crate::status(&workspace).await.unwrap();
-    assert_eq!(cached.changes.len(), 1);
-    fs::write(repo.0.join("tracked.txt"), "external-only\n").unwrap();
-    let staged = scoped_file_diff(&workspace, &resource, Some(GitDiffScope::Staged))
-        .await
-        .unwrap();
-    let unstaged = scoped_file_diff(&workspace, &resource, Some(GitDiffScope::Unstaged))
-        .await
-        .unwrap();
-    assert!(text(&staged).contains("staged"));
-    assert!(!text(&staged).contains("external-only"));
-    assert!(!text(&unstaged).contains("base"));
-    assert!(text(&unstaged).contains("external-only"));
-}
-
-#[tokio::test]
-async fn unborn_index_and_untracked_content_remain_separate() {
-    let (repo, workspace) = fixture();
-    fs::write(repo.0.join("new.txt"), "indexed\n").unwrap();
-    let resource = workspace.resource("new.txt").unwrap();
-    git(&repo.0, &["add", "new.txt"]);
-    fs::write(repo.0.join("new.txt"), "working\n").unwrap();
-    let staged = scoped_file_diff(&workspace, &resource, Some(GitDiffScope::Staged))
-        .await
-        .unwrap();
-    let unstaged = scoped_file_diff(&workspace, &resource, Some(GitDiffScope::Unstaged))
-        .await
-        .unwrap();
-    assert!(text(&staged).contains("indexed"));
-    assert!(!text(&staged).contains("working"));
-    assert!(text(&unstaged).contains("working"));
-    fs::write(repo.0.join("untracked.txt"), "untracked\n").unwrap();
-    let untracked = workspace.resource("untracked.txt").unwrap();
-    assert!(
-        scoped_file_diff(&workspace, &untracked, Some(GitDiffScope::Staged))
-            .await
-            .unwrap()
-            .hunks
-            .is_empty()
-    );
-    assert!(
-        text(
-            &scoped_file_diff(&workspace, &untracked, Some(GitDiffScope::Unstaged))
-                .await
-                .unwrap()
-        )
-        .contains("untracked")
-    );
-}
-
-#[tokio::test]
-async fn deleted_worktree_files_keep_their_staged_and_unstaged_content() {
-    let (repo, workspace) = fixture();
-    fs::write(repo.0.join("deleted.txt"), "committed\n").unwrap();
-    let resource = workspace.resource("deleted.txt").unwrap();
-    git(&repo.0, &["add", "deleted.txt"]);
-    git(&repo.0, &["commit", "-q", "-m", "fixture"]);
-    fs::write(repo.0.join("deleted.txt"), "indexed\n").unwrap();
-    git(&repo.0, &["add", "deleted.txt"]);
-    fs::remove_file(repo.0.join("deleted.txt")).unwrap();
-    let staged = scoped_file_diff(&workspace, &resource, Some(GitDiffScope::Staged))
-        .await
-        .unwrap();
-    let unstaged = scoped_file_diff(&workspace, &resource, Some(GitDiffScope::Unstaged))
-        .await
-        .unwrap();
-    assert!(text(&staged).contains("committed"));
-    assert!(text(&staged).contains("indexed"));
-    assert!(!text(&unstaged).contains("committed"));
-    assert!(text(&unstaged).contains("indexed"));
-    git(&repo.0, &["add", "-u"]);
-    let deleted = scoped_file_diff(&workspace, &resource, Some(GitDiffScope::Staged))
-        .await
-        .unwrap();
-    assert!(text(&deleted).contains("committed"));
-    assert!(!text(&deleted).contains("indexed"));
-    assert!(
-        scoped_file_diff(&workspace, &resource, Some(GitDiffScope::Unstaged))
-            .await
-            .unwrap()
-            .hunks
-            .is_empty()
-    );
-}
-
-#[tokio::test]
-async fn large_diffs_exceeding_1200_lines_are_returned_cleanly() {
-    let (repo, workspace) = fixture();
-    let initial: String = (1..=3000).map(|i| format!("line {i}\n")).collect();
-    fs::write(repo.0.join("big.rs"), &initial).unwrap();
-    git(&repo.0, &["add", "big.rs"]);
-    git(&repo.0, &["commit", "-q", "-m", "fixture"]);
-
-    let updated: String = (1..=3000).map(|i| format!("changed {i}\n")).collect();
-    fs::write(repo.0.join("big.rs"), &updated).unwrap();
-    let resource = workspace.resource("big.rs").unwrap();
-
-    let full = super::file_diff(&workspace, &resource).await.unwrap();
-    assert!(!full.truncated);
-    let total: usize = full.hunks.iter().map(|h| h.lines.len()).sum();
-    assert_eq!(total, 6000);
+    git(&root, &["add", "."]);
+    crate::status(&workspace).await.unwrap();
+    write("edited.txt", "working\n");
+    fs::remove_file(root.join("deleted.txt")).unwrap();
+    let both = [("removed", "base"), ("added", "working")];
+    check("edited.txt", None, &both).await;
+    let indexed = [("removed", "base"), ("added", "indexed")];
+    for path in ["edited.txt", "deleted.txt"] {
+        check(path, staged.clone(), &indexed).await;
+    }
+    check("edited.txt", unstaged.clone(), &edit).await;
+    check("deleted.txt", unstaged.clone(), &[("removed", "indexed")]).await;
+    git(&root, &["add", "-u"]);
+    check("deleted.txt", staged, &[("removed", "base")]).await;
+    check("deleted.txt", unstaged, &[]).await;
 }

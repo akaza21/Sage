@@ -128,40 +128,19 @@ fn evaluate(port: &mut CdpPort<Page>, expression: &str) -> Result<Value, Browser
 }
 
 #[test]
-fn a_thousand_typed_arrays_fit_native_requests() {
+fn a_thousand_typed_arrays_in_a_deep_collection_fit_native_requests() {
     let mut port = CdpPort::new(Page::open());
     let value = evaluate(
         &mut port,
-        "Array.from({length:1000}, () => new Uint8Array([42]))",
+        "(() => { let value = Array.from({length: 1000}, () => new Uint8Array([42])); for (let i=0; i<12; i++) value = [value,42]; return value; })()",
     )
     .unwrap();
-    assert_eq!(value.as_array().unwrap().len(), 1000);
-    assert!(
-        value
-            .as_array()
-            .unwrap()
-            .iter()
-            .all(|item| item == &json!({"0":42}))
-    );
-}
-
-#[test]
-fn deep_wide_collections_fit_native_requests() {
-    let mut port = CdpPort::new(Page::open());
-    let value = evaluate(&mut port, "(() => { let value = Array.from({length: 1000}, () => [42]); for (let i=0; i<12; i++) value = [value,42]; return value; })()").unwrap();
     let mut nested = &value;
     for _ in 0..12 {
         assert_eq!(nested[1], 42);
         nested = &nested[0];
     }
-    assert_eq!(nested.as_array().unwrap().len(), 1000);
-    assert!(
-        nested
-            .as_array()
-            .unwrap()
-            .iter()
-            .all(|item| item == &json!([42]))
-    );
+    assert_eq!(nested, &json!(vec![json!({"0": 42}); 1000]));
 }
 
 #[test]
@@ -254,17 +233,20 @@ fn a_capacity_rejected_mutating_evaluate_invalidates_snapshot_handles() {
         scope: scope.clone(),
         command,
     };
-    let BrowserResult::SnapshotPage {
-        nodes,
-        navigation_epoch,
-        ..
-    } = capability
-        .perform(&request(BrowserCommand::SnapshotPage {}))
-        .unwrap()
-    else {
-        panic!("expected snapshot")
+    let snapshot = |capability: &mut DevtoolsCapability<CdpPort<Page>>| {
+        let page = capability.perform(&request(BrowserCommand::SnapshotPage {}));
+        let Ok(BrowserResult::SnapshotPage {
+            mut nodes,
+            navigation_epoch,
+            ..
+        }) = page
+        else {
+            panic!("expected a snapshot: {page:?}")
+        };
+        (nodes.remove(0), navigation_epoch)
     };
-    assert_eq!(nodes[0].name, "Continue");
+    let (node, navigation_epoch) = snapshot(&mut capability);
+    assert_eq!(node.name, "Continue");
     assert_eq!(capability.perform(&request(BrowserCommand::Cdp {
         method: "Runtime.evaluate".into(),
         params: json!({"expression": "button.textContent = 'Delete account'; new Array(5000).fill(42)"})
@@ -273,21 +255,12 @@ fn a_capacity_rejected_mutating_evaluate_invalidates_snapshot_handles() {
     assert_eq!(
         capability.perform(&request(BrowserCommand::Act {
             action: BrowserAction::Click {
-                handle: nodes[0].handle.clone()
+                handle: node.handle.clone()
             },
         })),
         Err(BrowserFailure::StaleHandle)
     );
-    let BrowserResult::SnapshotPage {
-        nodes,
-        navigation_epoch: after,
-        ..
-    } = capability
-        .perform(&request(BrowserCommand::SnapshotPage {}))
-        .unwrap()
-    else {
-        panic!("expected snapshot")
-    };
-    assert_eq!(nodes[0].name, "Delete account");
+    let (changed, after) = snapshot(&mut capability);
+    assert_eq!(changed.name, "Delete account");
     assert_eq!(after, navigation_epoch);
 }

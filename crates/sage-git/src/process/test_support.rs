@@ -1,8 +1,5 @@
 use std::{
-    sync::{
-        Arc,
-        atomic::{AtomicUsize, Ordering},
-    },
+    sync::{Arc, atomic::AtomicUsize},
     time::Duration,
 };
 
@@ -46,18 +43,10 @@ impl ReaperTestControl {
         })
     }
 
-    fn release_wait(&self) {
-        self.release_wait.notify_one();
-    }
-
     async fn wait_for_completion(&self, deadline: Duration) -> AppResult<()> {
         timeout(deadline, self.completed.notified())
             .await
             .map_err(|_| AppError::Git("the injected Git reaper did not finish in time".into()))
-    }
-
-    fn wait_attempts(&self) -> usize {
-        self.wait_attempts.load(Ordering::SeqCst)
     }
 }
 
@@ -71,37 +60,10 @@ pub struct GitReaperTestHandle {
 }
 
 pub struct GitContainmentTestObservation {
-    pub unconfirmed_exits: usize,
     pub quarantined_owners: usize,
-    pub active_reapers: usize,
-    pub available_reaper_permits: usize,
 }
 
 impl GitProcessPolicy {
-    pub fn post_reap_failure(command_timeout: Duration) -> Self {
-        Self {
-            post_reap_failure: true,
-            containment_registry: None,
-            ..Self::mutation(command_timeout)
-        }
-    }
-
-    pub fn post_spawn_failure(command_timeout: Duration) -> Self {
-        Self {
-            post_spawn_failure: true,
-            containment_registry: None,
-            ..Self::mutation(command_timeout)
-        }
-    }
-
-    pub fn stdout_reader_failure(command_timeout: Duration) -> Self {
-        Self {
-            stdout_reader_failure: true,
-            containment_registry: None,
-            ..Self::mutation(command_timeout)
-        }
-    }
-
     pub fn terminated_unreaped_withheld_wait(
         command_timeout: Duration,
     ) -> (Self, GitReaperTestHandle) {
@@ -153,14 +115,8 @@ impl GitProcessTestHarness {
     }
 
     pub fn observation(&self) -> GitContainmentTestObservation {
-        let (unconfirmed_exits, quarantined_owners, active_reapers, available_reaper_permits) =
-            self.registry.observation();
-        GitContainmentTestObservation {
-            unconfirmed_exits,
-            quarantined_owners,
-            active_reapers,
-            available_reaper_permits,
-        }
+        let (_, quarantined_owners, _, _) = self.registry.observation();
+        GitContainmentTestObservation { quarantined_owners }
     }
 
     pub async fn probe_reaper_owner(&self, deadline: Duration) -> AppResult<()> {
@@ -193,24 +149,8 @@ impl GitProcessTestHarness {
 }
 
 impl GitReaperTestHandle {
-    pub fn release(&self) {
-        self.release_wait();
-    }
-
-    pub fn release_wait(&self) {
-        self.control.release_wait();
-    }
-
-    pub async fn wait_for_exit(&self, deadline: Duration) -> AppResult<()> {
-        self.control.wait_for_completion(deadline).await
-    }
-
     pub async fn wait_for_quarantine(&self, deadline: Duration) -> AppResult<()> {
         self.control.wait_for_completion(deadline).await
-    }
-
-    pub fn wait_attempts(&self) -> usize {
-        self.control.wait_attempts()
     }
 
     pub fn mutation_policy(

@@ -16,7 +16,7 @@ fn notice(root: &str, path: &str) -> WorkspaceNotifyNotice {
 
 #[test]
 fn blocked_git_delivers_listings_and_other_roots_before_its_budget_expires() {
-    let root = sage_test_support::test_paths::temp_dir().join(uuid::Uuid::new_v4().to_string());
+    let root = sage_test_support::temp_dir::TestTempDir::new("sage-git-relevance");
     let refresh = Arc::new(GitRefresh::new(vec![
         ("slow".into(), root.join("slow")),
         ("fast".into(), root.join("fast")),
@@ -25,17 +25,17 @@ fn blocked_git_delivers_listings_and_other_roots_before_its_budget_expires() {
     let (started, running) = mpsc::channel();
     let release = Arc::new(tokio::sync::Notify::new());
     let cancelled = Arc::new(AtomicBool::new(false));
-    let input = vec![notice("slow", "src/a.rs"), notice("fast", "src/b.rs")];
+    let input = [notice("slow", "src/a.rs"), notice("fast", "src/b.rs")];
     let sink = Arc::new(NoticeSink::default());
     for notice in &input {
         sink.push_record(notice.clone(), &notice.relative_path, false, false);
     }
-    let emitter = {
+    let emitter = std::thread::spawn({
         let refresh = refresh.clone();
         let cancelled = cancelled.clone();
         let sink = sink.clone();
         let release = release.clone();
-        std::thread::spawn(move || {
+        move || {
             let emit: Arc<dyn Fn(WorkspaceNotifyBatch) + Send + Sync> = Arc::new(move |batch| {
                 sent.send(batch).unwrap();
             });
@@ -67,23 +67,14 @@ fn blocked_git_delivers_listings_and_other_roots_before_its_budget_expires() {
                     )
                 },
             );
-        })
-    };
+        }
+    });
     let listing = received.recv_timeout(Duration::from_secs(1)).unwrap();
-    assert_eq!(
-        listing
-            .notices
-            .iter()
-            .map(|n| n.relative_path.as_str())
-            .collect::<Vec<_>>(),
-        ["src/a.rs", "src/b.rs"]
-    );
-    assert!(
-        listing
-            .notices
-            .iter()
-            .all(|n| n.git_relevant == Some(false))
-    );
+    let expected = input.clone().map(|notice| WorkspaceNotifyNotice {
+        git_relevant: Some(false),
+        ..notice
+    });
+    assert_eq!(listing.notices, expected);
     running
         .recv_timeout(sage_test_support::test_wait::HANG_GUARD)
         .unwrap();
@@ -93,30 +84,17 @@ fn blocked_git_delivers_listings_and_other_roots_before_its_budget_expires() {
     sink.push_record(next.clone(), &next.relative_path, false, false);
     let mut delivered = Vec::new();
     for _ in 0..3 {
-        delivered.extend(
-            received
-                .recv_timeout(Duration::from_secs(1))
-                .unwrap()
-                .notices,
-        );
+        let batch = received.recv_timeout(Duration::from_secs(1)).unwrap();
+        delivered.extend(batch.notices);
     }
     // Independent roots and the timer can race; compare the delivered
     // notices without imposing an ordering on their asynchronous decisions.
     delivered.sort_by(|a, b| (&a.root_id, &a.relative_path).cmp(&(&b.root_id, &b.relative_path)));
-    assert_eq!(
-        delivered,
-        [
-            WorkspaceNotifyNotice {
-                kind: "repository".into(),
-                ..input[1].clone()
-            },
-            WorkspaceNotifyNotice {
-                kind: "repository".into(),
-                ..input[0].clone()
-            },
-            next,
-        ]
-    );
+    let [slow, fast] = input.map(|notice| WorkspaceNotifyNotice {
+        kind: "repository".into(),
+        ..notice
+    });
+    assert_eq!(delivered, [fast, slow, next]);
 
     // Expiry emits the conservative decision but retains the root's process
     // owner until the runner has actually completed its cleanup.
