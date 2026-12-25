@@ -6,15 +6,16 @@ use gpui::{
     AnyElement, Entity, InteractiveElement as _, IntoElement, ParentElement as _, SharedString,
     StatefulInteractiveElement as _, Styled as _, div, prelude::FluentBuilder as _, px,
 };
-use gpui_component::scroll::ScrollableElement as _;
 use gpui_component::{Icon, IconName, h_flex, v_flex};
 use sage_domain::harness::ModelOption;
 
 use super::model_flyouts::{ModelRowProps, render_model_row};
+use super::model_menu::MORE_ORDER;
 use super::model_menu_parts::render_effort_rows;
 use super::{ComposerView, ModelFlyout};
 use crate::state::WorkbenchState;
 use crate::theme::SagePalette;
+use crate::ui::{KeyboardStop as _, MenuScroll};
 
 /// Narrow picker card bounds: compact width (clamped to the pane) and height.
 pub(super) const DRILL_CARD_W: f32 = 320.0;
@@ -52,6 +53,7 @@ pub(super) fn render_drill_body(
                         model: m,
                         selected: props.selected_model_id == Some(m.id.as_str()),
                         close_flyout_on_hover: false,
+                        order: MORE_ORDER,
                         chat_key: props.chat_key,
                     },
                     palette,
@@ -89,12 +91,8 @@ pub(super) fn render_drill_body(
         ),
         _ => return None,
     };
-    let scroll = v_flex()
-        .id(SharedString::from(format!("m-drill-scroll-{slot_tag}")))
-        .max_h(px(DRILL_LIST_MAX_H))
-        .gap(px(1.0))
-        .overflow_y_scrollbar()
-        .children(list);
+    let scroll =
+        MenuScroll::new(format!("m-drill-scroll-{slot_tag}"), px(DRILL_LIST_MAX_H)).children(list);
     Some(
         v_flex()
             .p(px(6.0))
@@ -138,6 +136,8 @@ fn render_older_entry(
     crate::popover::popover_menu_row_shell(SharedString::from(id), palette)
         .debug_selector(move || dbg.clone())
         .rounded(px(8.0))
+        .menu_stop("Older models", palette)
+        .tab_index(MORE_ORDER)
         .on_click(move |_, _, cx| {
             cx.stop_propagation();
             comp.update(cx, |c, cx| {

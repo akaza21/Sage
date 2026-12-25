@@ -17,8 +17,7 @@ use super::browser_history::render_browser_history_section;
 use super::browser_ops::{render_delete_controls, render_pinned_app_editor, two_line_skeleton_row};
 use super::ui::{
     action_button, card_row, card_section, divider, icon_action_button, linear_card,
-    page_header_with_actions, setting_row, status_badge, subsection_header_with_right,
-    switch_control,
+    page_header_with_actions, setting_row, status_badge, subsection_header_with_right, switch_row,
 };
 use crate::theme::SagePalette;
 use crate::ui::toast;
@@ -63,20 +62,15 @@ pub(super) fn render_browser(
     }
 
     let prefs_card = linear_card(palette)
-        .child(setting_row(
+        .child(switch_row(
+            "browser-show-full-url",
             "Show Full URL",
             "Display scheme and full path instead of shortened hostname in Browser.",
+            show_full_url,
             palette,
-            div()
-                .debug_selector(|| "browser-show-full-url".into())
-                .child(switch_control(
-                    "browser-show-full-url",
-                    show_full_url,
-                    palette,
-                    cx.listener(move |this, _, _, cx| {
-                        this.update_browser_prefs(|p| p.show_full_url = !show_full_url, cx);
-                    }),
-                )),
+            cx.listener(move |this, _, _, cx| {
+                this.update_browser_prefs(|p| p.show_full_url = !show_full_url, cx);
+            }),
         ))
         .child(divider(palette))
         .child(setting_row(

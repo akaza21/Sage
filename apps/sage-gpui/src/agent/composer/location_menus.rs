@@ -12,6 +12,7 @@ use super::ComposerView;
 use crate::popover::popover_surface;
 use crate::state::{SettingsSection, WorkbenchState};
 use crate::theme::SagePalette;
+use crate::ui::KeyboardStop as _;
 
 fn os_platform_label() -> &'static str {
     if cfg!(target_os = "windows") {
@@ -53,6 +54,7 @@ pub(super) fn popover_header(
                 .justify_center()
                 .cursor_pointer()
                 .hover(move |s| s.bg(hover))
+                .menu_stop("Close", palette)
                 .on_click(move |_, win, cx| {
                     close_c.update(cx, |c, cx| c.close_popover(win, cx));
                 })
@@ -141,6 +143,7 @@ pub(super) fn render_device_popover(
                 .rounded(px(8.0))
                 .bg(palette.row_selected)
                 .cursor_pointer()
+                .menu_stop(local_name.clone(), palette)
                 .on_click(move |_, win, cx| {
                     close_c.update(cx, |c, cx| c.close_popover(win, cx));
                 })
@@ -210,6 +213,7 @@ pub(super) fn render_device_popover(
                 SharedString::from(format!("dev-rename-{slot_tag}")),
                 palette,
             )
+            .menu_stop("Rename this device", palette)
             .on_click(move |_, _, cx| {
                 rename_c.update(cx, |c, cx| c.close_popover_silent(cx));
                 rename_st.update(cx, |s, cx| {

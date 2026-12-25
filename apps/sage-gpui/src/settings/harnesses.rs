@@ -20,9 +20,10 @@ use super::harness_readiness::{
 };
 use super::ui::{
     action_button, card_row, card_section, divider, icon_action_button, linear_card,
-    section_header, setting_row, switch_control,
+    section_header, switch_row,
 };
 use crate::theme::{SagePalette, harness_mark_tinted};
+use crate::ui::KeyboardStop as _;
 
 pub(super) fn render_harnesses(
     view: &SettingsView,
@@ -254,18 +255,15 @@ fn render_local_agents_summary_card(
             )
         })
         .child(divider(palette))
-        .child(setting_row(
+        .child(switch_row(
+            "harnesses-update-check",
             "Check for CLI updates",
             "Periodically check release feeds for newer harness CLI versions.",
+            update_check_on,
             palette,
-            switch_control(
-                "harnesses-update-check",
-                update_check_on,
-                palette,
-                cx.listener(move |this, _, _, cx| {
-                    this.set_harness_update_check(!update_check_on, cx);
-                }),
-            ),
+            cx.listener(move |this, _, _, cx| {
+                this.set_harness_update_check(!update_check_on, cx);
+            }),
         ))
         .into_any_element()
 }
@@ -318,7 +316,7 @@ fn render_status_group(
     .into_any_element()
 }
 
-fn render_harness_pill(
+pub(super) fn render_harness_pill(
     harness: &HarnessDefinition,
     active: bool,
     palette: SagePalette,
@@ -359,6 +357,7 @@ fn render_harness_pill(
                     .text_color(palette.text_primary)
             })
         })
+        .choice_stop(harness.name.clone(), active, &palette)
         .on_click(cx.listener(move |this, _, _, cx| {
             this.select_default_harness(target_id.clone(), cx);
         }))

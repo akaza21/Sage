@@ -8,7 +8,7 @@ use sage_workbench_store::SurfacePreferences;
 use super::SettingsView;
 use super::ui::{
     SegmentSize, card_section, divider, linear_card, section_header, segment_pill, segmented_bar,
-    setting_row, switch_control,
+    setting_row, switch_row,
 };
 use crate::theme::SagePalette;
 
@@ -29,14 +29,8 @@ pub(super) fn render_surface(
             },
         )
     };
-    let switch = |title, about, id, on, toggle| {
-        setting_row(
-            title,
-            about,
-            palette,
-            switch_control(id, on, palette, save(toggle)),
-        )
-    };
+    let switch =
+        |title, about, id, on, toggle| switch_row(id, title, about, on, palette, save(toggle));
     let segment = |id: &'static str, label: &'static str, active, choose| {
         segment_pill(
             id,

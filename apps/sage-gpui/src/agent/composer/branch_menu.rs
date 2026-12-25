@@ -7,8 +7,7 @@ use gpui::{
     px,
 };
 use gpui_component::input::{Input, InputState};
-use gpui_component::scroll::ScrollableElement as _;
-use gpui_component::{Icon, IconName, Sizable as _, h_flex, v_flex};
+use gpui_component::{Icon, IconName, Sizable as _, h_flex};
 use gpui_kit_assets::IconName as AssetIcon;
 use sage_domain::chat::WorkbenchWindowMode;
 use sage_domain::project::ProjectSummary;
@@ -21,6 +20,7 @@ use super::location_menus::popover_header;
 use crate::popover::{popover_menu_row_shell, popover_surface};
 use crate::state::{EditorRailTab, WorkbenchState};
 use crate::theme::SagePalette;
+use crate::ui::{KeyboardStop as _, MenuScroll};
 
 pub(super) struct BranchPopoverProps<'a> {
     pub active_project: Option<&'a ProjectSummary>,
@@ -99,11 +99,7 @@ pub(super) fn render_branch_popover(
 
         pop = pop.child(branch_input_box(filter_input, true, true, palette));
 
-        let mut list = v_flex()
-            .id(SharedString::from(format!("br-list-{slot_tag}")))
-            .max_h(px(210.0))
-            .gap(px(1.0))
-            .overflow_y_scrollbar();
+        let mut list = MenuScroll::new(format!("br-list-{slot_tag}"), px(210.0));
 
         if props.branch_loading && props.branch_list.is_none() {
             list = list.child(div().px(px(8.0)).py(px(6.0)).child(
@@ -132,6 +128,7 @@ pub(super) fn render_branch_popover(
                             SharedString::from(format!("br-opt-{slot_tag}-{idx}")),
                             palette,
                         )
+                        .menu_stop(bname.clone(), palette)
                         .when(is_cur, |d| d.bg(palette.row_selected))
                         .on_click(move |_, win, cx| {
                             if is_cur {
@@ -213,6 +210,7 @@ pub(super) fn render_branch_popover(
                             .text_size(px(11.5))
                             .text_color(palette.text_inverse)
                             .cursor_pointer()
+                            .menu_stop("Create", palette)
                             .on_click(move |_, win, cx| {
                                 create_c.update(cx, |c, cx| {
                                     c.submit_create_branch(rid.clone(), win, cx);
@@ -228,6 +226,7 @@ pub(super) fn render_branch_popover(
                             .rounded(px(6.0))
                             .cursor_pointer()
                             .hover(move |s| s.bg(hover))
+                            .menu_stop("Cancel", palette)
                             .on_click(move |_, _, cx| {
                                 cancel_c.update(cx, |c, cx| {
                                     c.creating_branch = false;
@@ -245,6 +244,7 @@ pub(super) fn render_branch_popover(
             let start_c = composer.clone();
             pop = pop.child(
                 popover_menu_row_shell(SharedString::from(format!("br-new-{slot_tag}")), palette)
+                    .menu_stop("Create new branch", palette)
                     .on_click(move |_, win, cx| {
                         start_c.update(cx, |c, cx| c.begin_create_branch(win, cx));
                     })
@@ -299,6 +299,7 @@ pub(super) fn render_branch_popover(
                 SharedString::from(format!("br-open-git-{slot_tag}")),
                 palette,
             )
+            .menu_stop("Open Source Control in Editor", palette)
             .on_click(move |_, _, cx| {
                 ed_c.update(cx, |c, cx| c.close_popover_silent(cx));
                 ed_st.update(cx, |s, cx| {

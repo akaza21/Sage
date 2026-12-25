@@ -16,7 +16,7 @@ use super::ui::{
 };
 use crate::browser::{ClearBrowsingDataRequest, clear_browsing_data};
 use crate::theme::SagePalette;
-use crate::ui::toast;
+use crate::ui::{KeyboardStop as _, toast};
 
 const HISTORY_PAGE_LIMIT: u32 = 50;
 
@@ -98,6 +98,7 @@ pub(super) fn render_browser_history_section(
             let remove_ids = group.ids.clone();
             let count = remove_ids.len();
             let open_url = group.url.clone();
+            let history_name = group.title.clone();
             let hover_bg = palette.row_hover;
             card = card.child(divider(palette)).child(
                 card_row().child(
@@ -118,6 +119,7 @@ pub(super) fn render_browser_history_section(
                                 .rounded(px(5.0))
                                 .cursor_pointer()
                                 .hover(move |s| s.bg(hover_bg))
+                                .button_stop(history_name, &palette)
                                 .on_click(cx.listener(move |this, _, _, cx| {
                                     this.open_history_url_in_browser(open_url.clone(), cx);
                                 }))

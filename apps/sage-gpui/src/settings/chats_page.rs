@@ -2,13 +2,10 @@
 //! Transcript Display, Chat Titles, Notifications & Artifacts, and thread list preferences.
 
 use gpui::{
-    AnyElement, Context, InteractiveElement, IntoElement, ParentElement, SharedString,
-    StatefulInteractiveElement, Styled, div, prelude::FluentBuilder, px,
+    AnyElement, Context, IntoElement, ParentElement, SharedString, Styled, div,
+    prelude::FluentBuilder, px,
 };
-use gpui_component::{
-    ActiveTheme as _, Icon, IconName, StyledExt as _, h_flex, scroll::ScrollableElement as _,
-    v_flex,
-};
+use gpui_component::{ActiveTheme as _, StyledExt as _, h_flex, v_flex};
 use sage_domain::harness::{HarnessDefinition, ModelOption};
 
 use super::SettingsView;
@@ -16,14 +13,15 @@ use super::chats_titles::{
     render_default_model_row, render_notifications_and_artifacts_card, render_title_settings_card,
 };
 use super::chats_transcript::{render_threads_card, render_transcript_display_card};
-use super::harness_card::brand_dot_color;
 use super::harness_readiness::{default_selector_harnesses, resolve_displayed_default_harness_id};
+use super::harnesses::render_harness_pill;
 use super::ui::{
     SegmentSize, card_row, card_section, divider, linear_card, section_header, segment_pill,
-    segmented_bar, setting_row, switch_control,
+    segmented_bar, setting_row, switch_row,
 };
 use crate::loading::{SpinnerSize, render_spinner};
-use crate::theme::{SagePalette, harness_mark_tinted};
+use crate::theme::SagePalette;
+use crate::ui::MenuScroll;
 
 const MAX_DISPLAYED_MODELS: usize = 200;
 
@@ -101,22 +99,19 @@ pub(super) fn render_chats(
         if idx > 0 {
             sidebar_card = sidebar_card.child(divider(palette));
         }
-        sidebar_card = sidebar_card.child(setting_row(
+        sidebar_card = sidebar_card.child(switch_row(
+            id,
             title,
             desc,
+            on,
             palette,
-            switch_control(
-                id,
-                on,
-                palette,
-                cx.listener(move |this, _, _, cx| {
-                    this.state.update(cx, |s, cx| {
-                        toggle(s);
-                        s.persist_agent_rail_view();
-                        cx.notify();
-                    });
-                }),
-            ),
+            cx.listener(move |this, _, _, cx| {
+                this.state.update(cx, |s, cx| {
+                    toggle(s);
+                    s.persist_agent_rail_view();
+                    cx.notify();
+                });
+            }),
         ));
     }
 
@@ -228,56 +223,7 @@ fn render_new_chat_defaults_card(
                         .gap(px(6.0))
                         .children(usable.iter().map(|harness| {
                             let active = effective_default_id == Some(harness.id.as_str());
-                            let hid = harness.id.clone();
-                            let dot = brand_dot_color(harness.brand, palette);
-                            h_flex()
-                                .id(SharedString::from(format!("chats-def-harness-{hid}")))
-                                .h(px(28.0))
-                                .px(px(10.0))
-                                .gap(px(6.0))
-                                .items_center()
-                                .rounded(px(7.0))
-                                .border_1()
-                                .cursor_pointer()
-                                .when(active, |el| {
-                                    el.bg(palette.row_selected)
-                                        .border_color(palette.hairline_strong)
-                                        .text_color(palette.text_primary)
-                                        .font_medium()
-                                })
-                                .when(!active, |el| {
-                                    el.bg(if palette.is_dark {
-                                        palette.card
-                                    } else {
-                                        palette.window
-                                    })
-                                    .border_color(palette.hairline)
-                                    .text_color(palette.text_secondary)
-                                    .hover(move |s| {
-                                        s.bg(palette.row_hover).text_color(palette.text_primary)
-                                    })
-                                })
-                                .on_click(cx.listener(move |this, _, _, cx| {
-                                    this.select_default_harness(hid.clone(), cx);
-                                }))
-                                .child(harness_mark_tinted(
-                                    &sage_ui_model::HarnessMark::from_harness(
-                                        harness.brand,
-                                        &harness.name,
-                                        harness.binding_id.as_deref().or(Some(harness.id.as_str())),
-                                    ),
-                                    14.0,
-                                    dot,
-                                    &palette,
-                                ))
-                                .child(div().text_size(px(12.0)).child(harness.name.clone()))
-                                .when(active, |el| {
-                                    el.child(
-                                        Icon::new(IconName::Check)
-                                            .size(px(11.5))
-                                            .text_color(palette.accent_text),
-                                    )
-                                })
+                            render_harness_pill(harness, active, palette, cx)
                         })),
                 ),
         )
@@ -319,11 +265,7 @@ fn render_new_chat_defaults_card(
                         .child("This harness chooses its own default model when a session starts.")
                         .into_any_element()
                 } else {
-                    v_flex()
-                        .id("chats-default-models-scroll")
-                        .max_h(px(210.0))
-                        .gap(px(2.0))
-                        .overflow_y_scrollbar()
+                    MenuScroll::new("chats-default-models-scroll", px(210.0))
                         .children(models.iter().take(MAX_DISPLAYED_MODELS).map(|model| {
                             let active = active_model_id == Some(model.id.as_str());
                             render_default_model_row(model, active, palette, mono, cx)

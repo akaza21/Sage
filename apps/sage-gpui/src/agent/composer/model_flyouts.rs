@@ -2,18 +2,19 @@
 
 use gpui::{
     Div, Entity, FontWeight, InteractiveElement as _, IntoElement, MouseButton, ParentElement as _,
-    SharedString, StatefulInteractiveElement as _, Styled as _, div, prelude::FluentBuilder as _,
-    px,
+    Role, SharedString, StatefulInteractiveElement as _, Styled as _, Toggled, div,
+    prelude::FluentBuilder as _, px,
 };
-use gpui_component::scroll::ScrollableElement as _;
 use gpui_component::{Icon, IconName, h_flex, v_flex};
 use gpui_kit_assets::IconName as AssetIcon;
 use sage_domain::harness::{HarnessBrand, HarnessDefinition, ModelOption};
 
+use super::model_menu::{MORE_ORDER, OLDER_ORDER};
 use super::{ComposerView, ModelFlyout};
 use crate::agent::brand_color;
 use crate::state::WorkbenchState;
 use crate::theme::{SagePalette, harness_mark_tinted};
+use crate::ui::{KeyboardStop as _, MenuScroll};
 
 pub(super) fn menu_row_hover(palette: &SagePalette) -> gpui::Hsla {
     if palette.is_dark {
@@ -117,6 +118,10 @@ pub(super) fn render_harness_bar(
                 .justify_center()
                 .rounded(px(8.0))
                 .cursor_pointer()
+                .role(Role::Tab)
+                .aria_label(h.name.clone())
+                .aria_selected(is_sel)
+                .keyboard_stop(palette)
                 .when(is_sel, |d| d.bg(palette.row_selected))
                 .when(!is_avail, |d| d.opacity(0.55))
                 .hover(move |s| s.bg(hover))
@@ -192,6 +197,7 @@ pub(super) struct ModelRowProps<'a> {
     pub model: &'a ModelOption,
     pub selected: bool,
     pub close_flyout_on_hover: bool,
+    pub order: isize,
     pub chat_key: &'a str,
 }
 
@@ -215,6 +221,10 @@ pub(super) fn render_model_row(
     crate::popover::popover_menu_row_shell(SharedString::from(props.id), palette)
         .debug_selector(move || dbg.clone())
         .rounded(px(8.0))
+        .menu_stop(model.name.clone(), palette)
+        .role(Role::MenuItemRadio)
+        .aria_toggled(Toggled::from(selected))
+        .tab_index(props.order)
         .when(selected, |d| d.bg(palette.row_selected))
         .when(close_flyout_on_hover, |d| {
             d.on_hover(move |&entered, _, cx| {
@@ -308,6 +318,7 @@ pub(super) fn render_more_models_card(
                         model: m,
                         selected: props.selected_model_id == Some(m.id.as_str()),
                         close_flyout_on_hover: false,
+                        order: MORE_ORDER,
                         chat_key: props.chat_key,
                     },
                     palette,
@@ -325,6 +336,9 @@ pub(super) fn render_more_models_card(
                 palette,
             )
             .rounded(px(8.0))
+            .menu_stop("Older models", palette)
+            .aria_expanded(props.older_open)
+            .tab_index(MORE_ORDER)
             .when(props.older_open, |d| d.bg(palette.row_selected))
             .on_hover(move |&entered, _, cx| {
                 if entered {
@@ -380,11 +394,7 @@ pub(super) fn render_older_models_card(
     state: &Entity<WorkbenchState>,
     composer: &Entity<ComposerView>,
 ) -> Div {
-    let mut inner = v_flex()
-        .id(SharedString::from(format!("m-older-scroll-{slot_tag}")))
-        .max_h(px(210.0))
-        .gap(px(1.0))
-        .overflow_y_scrollbar();
+    let mut inner = MenuScroll::new(format!("m-older-scroll-{slot_tag}"), px(210.0));
     for (j, m) in older_models.iter().enumerate() {
         inner = inner.child(render_model_row(
             ModelRowProps {
@@ -392,6 +402,7 @@ pub(super) fn render_older_models_card(
                 model: m,
                 selected: selected_model_id == Some(m.id.as_str()),
                 close_flyout_on_hover: false,
+                order: OLDER_ORDER,
                 chat_key,
             },
             palette,

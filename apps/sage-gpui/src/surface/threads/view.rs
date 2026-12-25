@@ -10,6 +10,7 @@ use gpui_component::{IconName, h_flex, v_flex, v_virtual_list};
 
 use super::super::peek::width_beside_page;
 use super::super::row_details::RowDetails;
+use super::super::row_parts::selectable_list;
 use super::super::{FRAME_PAD_PX, rail_width};
 use super::ThreadsPage;
 use super::filter::ProjectFilter;
@@ -79,30 +80,33 @@ impl ThreadsPage {
                 palette,
             ))
             .child(
-                div()
-                    .relative()
-                    .flex_1()
-                    .min_h_0()
-                    .debug_selector(|| "threads-list".to_owned())
-                    .track_focus(&self.list_focus)
-                    .tab_index(0)
-                    .child(
-                        v_virtual_list(
-                            cx.entity(),
-                            "threads-list",
-                            self.table.sizes.clone(),
-                            move |this, range, window, cx| {
-                                let rows = range
-                                    .clone()
-                                    .map(|index| this.render_row(index, layout, window, cx))
-                                    .collect();
-                                this.set_visible(range, cx);
-                                rows
-                            },
-                        )
-                        .track_scroll(&self.scroll),
+                selectable_list(
+                    &self.list_focus,
+                    "Threads",
+                    self.selected_index().is_none(),
+                    palette,
+                )
+                .relative()
+                .flex_1()
+                .min_h_0()
+                .debug_selector(|| "threads-list".to_owned())
+                .child(
+                    v_virtual_list(
+                        cx.entity(),
+                        "threads-list",
+                        self.table.sizes.clone(),
+                        move |this, range, window, cx| {
+                            let rows = range
+                                .clone()
+                                .map(|index| this.render_row(index, layout, window, cx))
+                                .collect();
+                            this.set_visible(range, cx);
+                            rows
+                        },
                     )
-                    .child(Scrollbar::vertical(&self.scroll)),
+                    .track_scroll(&self.scroll),
+                )
+                .child(Scrollbar::vertical(&self.scroll)),
             )
     }
 
