@@ -104,7 +104,7 @@ and Sage uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ### Fixed
 
 - Antigravity: after Sage stops a turn because a tool ran without approval, the next message is sent again instead of failing. The message names the tool.
-- When you change the agent in a chat and come back, the first agent goes on in its old conversation and gets the messages it missed. An agent that is new to the chat says before you send that it will not know the earlier messages.
+- When you change the agent in a chat and come back, the first agent goes on in its old conversation and gets the messages it missed. Of files attached in those messages it gets only the names. An agent that is new to the chat says before you send that it will not know the earlier messages.
 - An attached text file shows as a chip in the sent message; `Show full message` shows its content. Plan titles in Overview no longer show backticks.
 - The agent menu can also pick an agent that lists no models.
 - Attaching a file that may hold passwords or keys, such as `.env`, says so at the message box before you send.

@@ -3649,9 +3649,25 @@ fn an_agent_picked_again_remembers_the_chat_and_gets_what_it_missed() {
                VALUES('turn-other','{project}','{chat}','{other}',1,0,'intent-other','completed','correlated',1,100,100,100);"
         ))
         .unwrap();
+    let question = sage_gpui::state::compose_prompt(
+        "When does the harbour open?",
+        &[sage_gpui::state::ComposerAttachment {
+            id: String::new(),
+            label: ".env".into(),
+            kind: "secret".into(),
+            content: "TOKEN=hunter2".into(),
+            byte_len: 13,
+            image_media_type: None,
+            image_bytes: None,
+            image_preview: None,
+        }],
+        &[],
+    );
     for (at, payload) in [
-        r#"{"kind":"text","payload":{"role":"user","text":"When does the harbour open?"}}"#,
-        r#"{"kind":"text","payload":{"text":"At nine."}}"#,
+        serde_json::json!({"kind":"text","payload":{"role":"user","text":question}}).to_string(),
+        serde_json::json!({"kind":"text","payload":{"text":"[Attachment: old.env (file)]\nTOKEN=hunter2"}})
+            .to_string(),
+        serde_json::json!({"kind":"text","payload":{"text":"At nine."}}).to_string(),
     ]
     .iter()
     .enumerate()
@@ -3667,13 +3683,31 @@ fn an_agent_picked_again_remembers_the_chat_and_gets_what_it_missed() {
     }
     drop(connection);
 
-    for (text, turns) in [("second", 3), ("third", 4)] {
+    for (text, turns) in [("undone", 3), ("second", 3), ("third", 4)] {
         rt.send_prompt_async(
             codex_prompt(&project, &chat, Some("high"), text),
             Box::new(|| ()),
         );
         let page = codex.wait_turn_complete(&rt, &project, &chat, turns);
         assert!(page.session_notices.is_empty());
+        if text == "undone" {
+            let turn = page.turns.as_slice().first().unwrap();
+            sage_acp_store::record_turn_undone(
+                rt.database(),
+                &sage_acp_store::TurnUndoneCommand {
+                    project_id: page.project_id.clone(),
+                    chat_id: page.chat_id.clone(),
+                    session_id: turn.session_id.clone(),
+                    runtime_epoch: turn.runtime_epoch,
+                    turn_id: turn.id.clone(),
+                    rewind_turns: Vec::new(),
+                    harness_reverted: true,
+                    cut_at: None,
+                    now_millis: 200,
+                },
+            )
+            .unwrap();
+        }
     }
     assert_eq!(codex.count_rpc("thread/start"), 1);
     assert_eq!(codex.count_rpc("thread/resume"), 1);
@@ -3682,10 +3716,11 @@ fn an_agent_picked_again_remembers_the_chat_and_gets_what_it_missed() {
         .iter()
         .map(|turn| {
             turn.to_string()
-                .contains("User: When does the harbour open?\\n\\nAssistant: At nine.")
+                .contains("User: When does the harbour open?\\n[Attachment: .env]\\n\\nAssistant: [Attachment: old.env (file)]\\n[…]\\n\\nAssistant: At nine.")
         })
         .collect();
-    assert_eq!(told, [false, true, false]);
+    assert_eq!(told, [false, true, true, false]);
+    assert!(!codex.rpc_log().contains("hunter2"));
     let _ = std::fs::remove_dir_all(&codex.base);
 }
 

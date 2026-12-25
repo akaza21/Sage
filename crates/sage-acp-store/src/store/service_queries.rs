@@ -221,8 +221,10 @@ pub fn load_texts_missed_by_agent(
          WHERE current.id=?1 AND i.origin='primary' AND i.kind='text'
            AND i.payload_bytes<=262144
            AND NOT EXISTS(SELECT 1 FROM turns own
-             WHERE own.session_id=current.id AND own.delivery_state='correlated')
-           AND ",
+             WHERE own.session_id=current.id AND own.delivery_state='correlated'
+               AND ",
+        crate::store::turn_undo::visible_turn!("own.session_id", "own.id"),
+        ") AND ",
         crate::store::turn_undo::visible_turn!("t.session_id", "t.id"),
         " ORDER BY s.ordinal DESC,t.ordinal DESC,i.ordinal DESC LIMIT 24"
     ))?;

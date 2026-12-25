@@ -19,7 +19,6 @@ use super::turn_actions::{
     rewind_turn_control,
 };
 use super::user_bubble_body::render_user_bubble_body;
-use crate::state::citation_format::split_attached_files;
 use crate::state::{LightboxImageItem, SentPrompt, WorkbenchState};
 use crate::theme::SagePalette;
 
@@ -55,7 +54,7 @@ pub(super) fn render_user_bubble(
     palette: &SagePalette,
 ) -> AnyElement {
     let effective_expanded = props.expanded || props.hl.is_active;
-    let (own_text, files) = split_attached_files(props.text);
+    let (own_text, files) = sage_acp_core::split_attached_files(props.text);
     let (preview, is_cut) = clamp_prompt_preview(&own_text);
     let is_clamped = is_cut || !files.is_empty();
     let preview = if effective_expanded {

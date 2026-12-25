@@ -1,4 +1,4 @@
-use sage_acp_core::is_leading_slash_command;
+use sage_acp_core::{is_leading_slash_command, without_attached_content};
 use sage_acp_protocol::intent::NormalizedPayload;
 use sage_acp_store::{PrepareTurnCommand, TextRole, decode_payload};
 use sage_db::database::Database;
@@ -22,9 +22,10 @@ pub(super) fn attach_cut_off_turn(database: &Database, command: &PrepareTurnComm
         .inspect_err(|error| tracing::warn!(?error, "the missed messages could not be read"))
         .unwrap_or_default();
     if !missed.is_empty() {
-        let lines = missed
-            .iter()
-            .filter_map(|payload| message_line(payload, false));
+        let lines = missed.iter().filter_map(|payload| {
+            let (speaker, text) = message(payload, false)?;
+            message_line(speaker, &without_attached_content(&text))
+        });
         return with_record(prompt, MISSED_HEADER, lines);
     }
     let newest_first = sage_acp_store::load_cut_off_turn_texts(
@@ -36,9 +37,10 @@ pub(super) fn attach_cut_off_turn(database: &Database, command: &PrepareTurnComm
     .unwrap_or_default();
     let stopped = newest_first.first().is_some_and(|(stopped, _)| *stopped);
     let header = if stopped { STOPPED_HEADER } else { HEADER };
-    let lines = newest_first
-        .iter()
-        .filter_map(|(stopped, payload)| message_line(payload, *stopped));
+    let lines = newest_first.iter().filter_map(|(stopped, payload)| {
+        let (speaker, text) = message(payload, *stopped)?;
+        message_line(speaker, &text)
+    });
     with_record(prompt, header, lines)
 }
 
@@ -59,7 +61,7 @@ fn with_record(prompt: Prompt, header: &str, newest_first: impl Iterator<Item = 
     with_preamble(prompt.clone(), &preamble).unwrap_or(prompt)
 }
 
-fn message_line(payload_json: &str, only_sent_during_answer: bool) -> Option<String> {
+fn message(payload_json: &str, only_sent_during_answer: bool) -> Option<(&'static str, String)> {
     let (speaker, text) = match decode_payload(payload_json).ok()? {
         (NormalizedPayload::UserPrompt { text }, _) => ("User", text),
         _ if only_sent_during_answer => return None,
@@ -69,7 +71,11 @@ fn message_line(payload_json: &str, only_sent_during_answer: bool) -> Option<Str
         }
         _ => return None,
     };
-    let text = text.as_str().trim();
+    Some((speaker, text.as_str().to_owned()))
+}
+
+fn message_line(speaker: &str, text: &str) -> Option<String> {
+    let text = text.trim();
     if text.is_empty() {
         return None;
     }
