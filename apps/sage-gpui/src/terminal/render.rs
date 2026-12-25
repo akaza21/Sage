@@ -275,7 +275,7 @@ fn render_resize_observer(
     let entity = cx.entity();
     let weak = entity.downgrade();
     let focus_handle = dock.focus_handle.clone();
-    let has_active_tab = dock.active_tab().is_some();
+    let takes_text = dock.takes_text();
     let geom = dock.viewport_geom.clone();
     let (current_cols, current_rows) = dock
         .active_tab()
@@ -306,7 +306,7 @@ fn render_resize_observer(
             }
         },
         move |bounds, _, window, cx| {
-            if has_active_tab {
+            if takes_text {
                 window.handle_input(
                     &focus_handle,
                     ElementInputHandler::new(bounds, entity.clone()),

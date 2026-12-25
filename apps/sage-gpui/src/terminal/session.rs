@@ -161,6 +161,7 @@ impl TerminalDock {
             let _ = weak.update(cx, |this, cx| {
                 match result {
                     Some(Ok(spawned)) => {
+                        let typed = this.registry.take_typed(tab_id);
                         let outcome = this.registry.complete_spawn(
                             tab_id,
                             &spawned.scope,
@@ -183,6 +184,9 @@ impl TerminalDock {
                                     queued_command,
                                     cx,
                                 );
+                                if let Some((tab, typed)) = this.sessions.get(&tab_id).zip(typed) {
+                                    let _ = tab.pty.write_bytes(typed);
+                                }
                             }
                             CompleteSpawnOutcome::Terminate => {
                                 terminate_spawned_session(
