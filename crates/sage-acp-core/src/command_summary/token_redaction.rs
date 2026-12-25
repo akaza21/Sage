@@ -8,7 +8,7 @@ use crate::redaction::text::{
         has_userinfo, inline_auth, is_sensitive_prose_flag, sensitive_assignment, sensitive_flag,
         sensitive_header, sensitive_header_name, sensitive_key,
     },
-    secrets::PasswordCliContext,
+    secrets::{PasswordCliContext, ends_command},
     shell::ShellToken,
 };
 
@@ -69,7 +69,7 @@ pub(super) fn redact_tokens(input: &str, tokens: Vec<ShellToken>) -> String {
             &input[token.start..token.end]
         });
         password_cli_context.advance(cooked);
-        if input[token.start..token.end].ends_with(';') {
+        if ends_command(&input[token.start..token.end]) {
             password_cli_context = PasswordCliContext::None;
         }
         redact_next = (separated_flag && !assigned)

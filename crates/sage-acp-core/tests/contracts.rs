@@ -650,6 +650,7 @@ fn a_permission_card_shows_the_whole_command_and_hides_only_its_secrets() {
             "https://x.dev",
         ),
         ("redis-cli -h x -a hunter2 ping", "ping"),
+        (r"mysql -e a\; -p hunter2 db", "mysql"),
         (
             "echo hunter2 | docker login x.dev --password-stdin",
             "docker login",

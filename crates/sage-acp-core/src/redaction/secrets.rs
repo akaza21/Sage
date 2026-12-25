@@ -180,7 +180,7 @@ impl SecretContext {
             let short_flag = self.password_cli_context.is_short_password_flag(token);
             let closes_code = short_flag && mode == super::Mode::Prose && body.ends_with('`');
             let short_p_password = short_flag && !closes_code;
-            if closes_code || (body.ends_with(';') && !self.quoted_since_cli) {
+            if closes_code || (ends_command(body) && !self.quoted_since_cli) {
                 self.password_cli_context = PasswordCliContext::None;
             }
             let separated_assignment = token
@@ -271,6 +271,10 @@ fn classify_password_cli(token: &str) -> PasswordCliContext {
         "redis-cli" | "valkey-cli" => PasswordCliContext::Redis,
         _ => PasswordCliContext::None,
     }
+}
+
+pub(crate) fn ends_command(word: &str) -> bool {
+    word.ends_with(';') && !word.ends_with(r"\;")
 }
 
 fn curl_login(token: &str) -> Option<&str> {
