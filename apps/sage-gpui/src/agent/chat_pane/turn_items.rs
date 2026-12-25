@@ -33,7 +33,7 @@ use super::subagent_row::{SubagentRowProps, render_subagent_row};
 use super::tool_extra::{render_compaction_notice, render_unsupported_pill};
 use super::user_bubble::{UserBubbleProps, render_user_bubble};
 use crate::mermaid::{
-    SegmentedFindCtx, has_mermaid_blocks, may_contain_diagram, render_markdown_with_mermaid,
+    SegmentedFindCtx, may_contain_diagram, needs_segments, render_markdown_with_mermaid,
     split_mermaid_blocks,
 };
 use crate::theme::SagePalette;
@@ -284,7 +284,7 @@ pub(super) fn render_final_md(
 ) -> AnyElement {
     if may_contain_diagram(props.text) {
         let segs = split_mermaid_blocks(props.text);
-        if has_mermaid_blocks(&segs) {
+        if needs_segments(&segs) {
             let id_pre = format!("md-{}-{}", props.slot_tag, props.item_id);
             let scope = SelectionScope::ChatPane(ChatScopeSlot::from_tag(props.slot_tag));
             return v_flex()
@@ -331,7 +331,7 @@ pub(super) fn render_working_md(
     let tag = pane.slot.tag();
     if may_contain_diagram(text) {
         let segs = split_mermaid_blocks(text);
-        if has_mermaid_blocks(&segs) {
+        if needs_segments(&segs) {
             let id_pre = format!("wmd-{tag}-{id}");
             let scope = SelectionScope::ChatPane(ChatScopeSlot::from_tag(tag));
             return render_markdown_with_mermaid(

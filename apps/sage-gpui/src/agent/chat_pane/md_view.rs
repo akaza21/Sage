@@ -9,7 +9,7 @@ use gpui::{
     AnyElement, App, ElementId, Entity, IntoElement, ParentElement as _, RenderOnce, ScrollHandle,
     SharedString, Styled as _, Window, prelude::FluentBuilder as _,
 };
-use gpui_component::text::{TextView, TextViewState};
+use gpui_component::text::TextView;
 
 use super::annotations::marks::{
     AnnotationMark, AnnotationMarks, clear_annotation_mark_highlights_if_set,
@@ -17,16 +17,15 @@ use super::annotations::marks::{
     occurrence_index_for_range, sync_annotation_mark_highlights, transcript_block_key,
 };
 use super::find_registry::RenderedFindRegistry;
-use super::md_links::{
-    MarkdownLinkTarget, handle_markdown_link_click, render_table_scroll_footer, resolve_cached_link,
-};
+use super::md_links::{MarkdownLinkTarget, handle_markdown_link_click, resolve_cached_link};
 use super::md_style::{
-    FindSyncSpec, chat_text_view_style, render_code_block_corner, scroll_handle_reveal_bounds,
-    sync_retained_markdown,
+    FindSyncSpec, chat_text_view, scroll_handle_reveal_bounds, sync_retained_markdown,
+    text_drawing_view,
 };
 use super::selection_scope::{
     ActiveSelectionScope, SelectionCaptureCallback, SelectionScope, scope_container,
 };
+use super::text_drawing::render_text_drawing;
 use crate::state::WorkbenchState;
 
 /// Scope-isolated rich Markdown element backed by a retained `Entity<TextViewState>`.
@@ -36,6 +35,7 @@ pub struct SelectableMarkdown {
     text: SharedString,
     scope: SelectionScope,
     preserve_soft_breaks: bool,
+    keeps_lines: bool,
     state: Option<Entity<WorkbenchState>>,
     find_query: Option<SharedString>,
     active_find_occurrence: Option<usize>,
@@ -57,6 +57,7 @@ impl SelectableMarkdown {
             text: text.into(),
             scope,
             preserve_soft_breaks: !matches!(scope, SelectionScope::ArtifactPane),
+            keeps_lines: false,
             state: None,
             find_query: None,
             active_find_occurrence: None,
@@ -66,6 +67,12 @@ impl SelectableMarkdown {
             on_selection_change: None,
             marks: None,
         }
+    }
+
+    /// Shows a single fenced text drawing unwrapped, with a scrollbar below it.
+    pub fn keep_lines(mut self, keep: bool) -> Self {
+        self.keeps_lines = keep;
+        self
     }
 
     pub fn state(mut self, state: Entity<WorkbenchState>) -> Self {
@@ -204,32 +211,40 @@ impl RenderOnce for SelectableMarkdown {
             self.scope,
             tv_state.downgrade(),
             item_key,
-            Some(scope_src),
+            Some(scope_src.clone()),
             cx,
         );
         let selectable = ActiveSelectionScope::is_scope_selectable(self.scope, cx);
+        let text_view = TextView::new(&tv_state).selectable(selectable);
+        let text_view = connect_text_view(
+            if self.keeps_lines {
+                text_drawing_view(text_view)
+            } else {
+                chat_text_view(text_view)
+            },
+            self.scope,
+            self.reveal_scroll,
+            self.state,
+            self.marks,
+            live_marks,
+        );
+        let content = if self.keeps_lines {
+            render_text_drawing(&self.id.to_string(), &scope_src, text_view, cx)
+        } else {
+            text_view
+        };
         scope_container(self.id, self.scope, on_selection)
             .w_full()
-            .child(build_markdown_text_view(
-                &tv_state,
-                self.scope,
-                selectable,
-                self.reveal_scroll,
-                self.state,
-                self.marks,
-                live_marks,
-            ))
+            .child(content)
     }
 }
 
-/// Builds a configured `TextView` element with Sage's shared code-block/table styling,
-/// safe link resolution/routing (`S-117`), horizontal-scroll table cue (`S-123`), optional
+/// Connects a styled `TextView` to safe link resolution/routing (`S-117`), optional
 /// line-accurate reveal scrolling into an enclosing `ScrollHandle`, and annotation mark links
 /// (hover card + click-to-focus) when `marks` is set.
-fn build_markdown_text_view(
-    tv_state: &Entity<TextViewState>,
+fn connect_text_view(
+    text_view: TextView,
     scope: SelectionScope,
-    selectable: bool,
     reveal_scroll: Option<ScrollHandle>,
     state: Option<Entity<WorkbenchState>>,
     marks: Option<AnnotationMarks>,
@@ -237,11 +252,7 @@ fn build_markdown_text_view(
 ) -> AnyElement {
     let link_state = state.clone();
     let routes_clicks = state.is_some() || marks.is_some();
-    TextView::new(tv_state)
-        .selectable(selectable)
-        .style(chat_text_view_style())
-        .code_block_actions(|block, _, cx| render_code_block_corner(block.lang(), block.code(), cx))
-        .table_actions(|table, _, cx| render_table_scroll_footer(table, cx))
+    text_view
         .when_some(link_state, |tv, st| {
             tv.link(move |link, cx| {
                 let dead = mark_index_from_url(&link.url).is_none()
