@@ -1,5 +1,6 @@
 //! Live access-mode resolution and synchronization for harness-started follow-up turns.
 
+use sage_core::sync::lock;
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, OnceLock};
 
@@ -38,9 +39,7 @@ fn access_persist_lock() -> &'static Mutex<()> {
 }
 
 fn has_pending_access_write(key: usize, project_id: &str, chat_id: &str) -> bool {
-    let guard = access_orders()
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let guard = lock(access_orders());
     guard
         .get(&(key, project_id.to_owned(), chat_id.to_owned()))
         .is_some_and(|entry| entry.latest_seq > entry.persisted_seq)
@@ -81,9 +80,7 @@ pub(super) fn keep_chat_access_choice(
     binding_id: &str,
     sent: SessionAccessMode,
 ) {
-    let _persist_guard = access_persist_lock()
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let _persist_guard = lock(access_persist_lock());
     let chat_id = owner.chat_id.as_str();
     let kept = saved_access(&rt.inner, owner.project_id.as_str(), chat_id).and_then(|saved| {
         let only_planning = sent == SessionAccessMode::Plan && plans_in_read_only(binding_id);
@@ -252,9 +249,7 @@ impl BackendRuntime {
     ) -> u64 {
         let key = Arc::as_ptr(&self.inner) as usize;
         let binding = binding_id.filter(|b| !b.trim().is_empty());
-        let mut orders = access_orders()
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let mut orders = lock(access_orders());
         if orders.len() >= MAX_TRACKED_ACCESS_ORDERS {
             orders.retain(|_, entry| entry.latest_seq > entry.persisted_seq);
         }
@@ -277,15 +272,11 @@ impl BackendRuntime {
         mode: SessionAccessMode,
         seq: u64,
     ) -> AppResult<bool> {
-        let _persist_guard = access_persist_lock()
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let _persist_guard = lock(access_persist_lock());
         let key = Arc::as_ptr(&self.inner) as usize;
         let order_key = (key, project_id.to_owned(), chat_id.to_owned());
         {
-            let orders = access_orders()
-                .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            let orders = lock(access_orders());
             if orders
                 .get(&order_key)
                 .is_none_or(|entry| entry.latest_seq != seq)
@@ -307,9 +298,7 @@ impl BackendRuntime {
                 sage_core::time::now_millis(),
             )?;
         }
-        let mut orders = access_orders()
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let mut orders = lock(access_orders());
         if let Some(entry) = orders.get_mut(&order_key)
             && entry.latest_seq == seq
         {

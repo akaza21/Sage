@@ -127,11 +127,8 @@ impl CustomAcpRegistration {
     }
 
     fn clear_sign_in(&self) {
-        *self.sign_in.lock().unwrap_or_else(|e| e.into_inner()) = None;
-        self.sign_in_methods
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .clear();
+        *sage_core::sync::lock(&self.sign_in) = None;
+        sage_core::sync::lock(&self.sign_in_methods).clear();
     }
 
     pub fn display_name(&self) -> Option<String> {
@@ -174,17 +171,11 @@ impl CustomAcpRegistration {
     }
 
     pub fn sign_in_notice(&self) -> Option<String> {
-        self.sign_in
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .clone()
+        sage_core::sync::lock(&self.sign_in).clone()
     }
 
     pub fn offered_auth_methods(&self) -> Vec<sage_domain::harness::OfferedAuthMethod> {
-        self.sign_in_methods
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .clone()
+        sage_core::sync::lock(&self.sign_in_methods).clone()
     }
 
     fn unavailable_of(&self, state: &State) -> CustomAcpUnavailable {
@@ -210,14 +201,11 @@ impl StandardAcpBindingSource for CustomAcpRegistration {
 
     fn record_sign_in(&self, notice: &str) {
         let notice: String = notice.chars().take(NOTICE_CHARS).collect();
-        *self.sign_in.lock().unwrap_or_else(|e| e.into_inner()) = Some(notice);
+        *sage_core::sync::lock(&self.sign_in) = Some(notice);
     }
 
     fn record_sign_in_methods(&self, methods: Vec<sage_domain::harness::OfferedAuthMethod>) {
-        *self
-            .sign_in_methods
-            .lock()
-            .unwrap_or_else(|e| e.into_inner()) = methods;
+        *sage_core::sync::lock(&self.sign_in_methods) = methods;
     }
 
     fn session_ready(&self) {

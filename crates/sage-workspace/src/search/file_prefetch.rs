@@ -133,10 +133,7 @@ impl Prefetch {
             let stop = Arc::clone(&stop);
             scope.spawn(move || {
                 loop {
-                    let job = job_queue
-                        .lock()
-                        .unwrap_or_else(|poisoned| poisoned.into_inner())
-                        .recv();
+                    let job = sage_core::sync::lock(&job_queue).recv();
                     let Ok(job) = job else {
                         break;
                     };

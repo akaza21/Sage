@@ -193,7 +193,7 @@ pub(crate) fn quota_observer(
 }
 
 fn fire_quota_changed(slot: &QuotaChangedSlot) {
-    if let Some(cb) = slot.lock().unwrap_or_else(|e| e.into_inner()).clone() {
+    if let Some(cb) = sage_core::sync::lock(slot).clone() {
         cb();
     }
 }

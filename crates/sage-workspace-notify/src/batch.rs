@@ -182,9 +182,7 @@ impl NoticeSink {
     }
 
     fn lock(&self) -> MutexGuard<'_, NoticeBatch> {
-        self.batch
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
+        sage_core::sync::lock(&self.batch)
     }
 
     /// A window opens with its first notice and lasts as long as `window` blocks.

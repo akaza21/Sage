@@ -149,7 +149,7 @@ type RootGate = Arc<tokio::sync::Mutex<bool>>;
 static ROOT_GATES: LazyLock<Mutex<HashMap<PathBuf, RootGate>>> = LazyLock::new(Mutex::default);
 
 fn root_gate(root: &Path) -> Option<RootGate> {
-    let mut gates = ROOT_GATES.lock().unwrap_or_else(|e| e.into_inner());
+    let mut gates = sage_core::sync::lock(&ROOT_GATES);
     #[cfg(windows)]
     let key = PathBuf::from(root.to_string_lossy().to_lowercase());
     #[cfg(not(windows))]
