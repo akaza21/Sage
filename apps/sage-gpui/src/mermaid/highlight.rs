@@ -115,18 +115,13 @@ pub(super) fn highlighted_code(
 ) -> Arc<HighlightedCode> {
     let mut hasher = DefaultHasher::new();
     (source, normalize_code_language(language)).hash(&mut hasher);
-    let key = (hasher.finish(), cx.theme().is_dark());
-    let id = SharedString::from(format!("{id}-highlighted"));
-    let kept = window.use_keyed_state(id, cx, |_, _| None);
-    if let Some((kept_key, code)) = kept.read(cx)
-        && *kept_key == key
-    {
-        return Arc::clone(code);
-    }
-    let code = highlight_code_lines(source, language, &cx.theme().highlight_theme);
-    let code = Arc::new(code);
-    kept.update(cx, |kept, _| *kept = Some((key, code.clone())));
-    code
+    let (key, is_dark) = (hasher.finish(), cx.theme().is_dark());
+    let id = SharedString::from(format!("{id}-highlighted-{key}-{is_dark}"));
+    let code = window.use_keyed_state(id, cx, |_, cx| {
+        let theme = &cx.theme().highlight_theme;
+        Arc::new(highlight_code_lines(source, language, theme))
+    });
+    code.read(cx).clone()
 }
 
 #[derive(Debug, Clone, Copy)]
