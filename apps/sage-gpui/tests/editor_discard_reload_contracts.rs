@@ -1049,6 +1049,12 @@ fn a_folder_is_discarded_and_the_rest_committed_from_source_control(cx: &mut Tes
 fn recent_commits_stay_open_after_a_copy_and_lead_back(cx: &mut TestAppContext) {
     let (_base, _repo, _rt, _pid, root_id, state, mut vcx) =
         setup_repo_workbench(cx, "commits", &[("a.txt", "one\n")]);
+    wait_until(&mut vcx, "the commits are loaded", |vcx| {
+        state.read_with(vcx, |s, _| {
+            let root = s.repositories.roots.first();
+            root.is_some_and(|root| !root.recent_commits.is_empty())
+        })
+    });
     let sha = state.read_with(&vcx, |s, _| {
         s.repositories.roots[0].recent_commits[0].sha.clone()
     });
