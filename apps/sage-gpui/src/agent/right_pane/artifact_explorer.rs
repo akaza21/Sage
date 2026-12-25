@@ -1,9 +1,5 @@
-//! Explorable per-chat Artifacts catalog UI (`AR1`): search box, group filter chips, grouped
-//! sections with counts, explicit `"Load N more"` paging, `"Jump to message"` links, and direct
-//! Editor opening for written workspace document/media files.
-
 use gpui::{
-    AnyElement, AppContext as _, Context, Entity, FontWeight, InteractiveElement, IntoElement,
+    AnyElement, AppContext as _, Context, Div, Entity, FontWeight, InteractiveElement, IntoElement,
     ParentElement, SharedString, Styled, Window, div, prelude::*, px,
 };
 use gpui_component::button::{Button, ButtonVariants as _};
@@ -11,17 +7,20 @@ use gpui_component::input::{Input, InputState};
 use gpui_component::scroll::ScrollableElement as _;
 use gpui_component::{IconName, Sizable as _, h_flex, v_flex};
 
+use crate::file_icons::render_file_icon;
+use crate::loading::{SpinnerSize, render_spinner};
+use crate::popover::{filter_chip, popover_menu_row_shell};
 use crate::theme::SagePalette;
+use crate::ui::{ghost_icon_button, tinted_icon, words};
 
-use super::AgentRightPane;
 use super::artifact_catalog::{
     ARTIFACT_PAGE_SIZE, ArtifactCatalogPage, ArtifactGroup, build_artifact_catalog_page,
 };
-use super::artifact_explorer_row::render_catalog_row;
-use super::artifact_model::ARTIFACT_HEADER_HEIGHT_PX;
+use super::artifact_list::opens_artifact;
+use super::artifact_model::{ARTIFACT_HEADER_HEIGHT_PX, ArtifactOrigin, artifact_kind_icon};
 use super::artifacts::ChatArtifact;
 use super::popovers::pill_badge;
-use crate::ui::{ghost_icon_button, tinted_icon, words};
+use super::{AgentRightPane, empty_state};
 
 pub(super) struct ArtifactExplorerState {
     pub(super) open: bool,
@@ -46,9 +45,13 @@ impl ArtifactExplorerState {
 
     pub(super) fn reset_for_chat_switch(&mut self) {
         self.open = false;
-        self.group_filter = None;
-        self.page_limit = ARTIFACT_PAGE_SIZE;
+        self.show_group(None);
         self.pending_clear_search = true;
+    }
+
+    fn show_group(&mut self, group: Option<ArtifactGroup>) {
+        self.group_filter = group;
+        self.page_limit = ARTIFACT_PAGE_SIZE;
     }
 
     pub(super) fn flush_pending_clear(
@@ -56,12 +59,29 @@ impl ArtifactExplorerState {
         window: &mut Window,
         cx: &mut Context<AgentRightPane>,
     ) {
-        if self.pending_clear_search {
-            self.pending_clear_search = false;
+        if std::mem::take(&mut self.pending_clear_search) {
             self.search_input
                 .update(cx, |i, cx| i.set_value("", window, cx));
         }
     }
+}
+
+impl AgentRightPane {
+    fn clear_artifact_filters(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.artifact_explorer.show_group(None);
+        self.artifact_explorer.pending_clear_search = true;
+        self.artifact_explorer.flush_pending_clear(window, cx);
+        cx.notify();
+    }
+}
+
+fn small_button(id: impl Into<SharedString>, label: impl Into<SharedString>) -> Button {
+    let id = id.into();
+    Button::new(id.clone())
+        .debug_selector(move || id.to_string())
+        .xsmall()
+        .ghost()
+        .label(label)
 }
 
 pub(super) fn render_artifact_explorer(
@@ -71,56 +91,18 @@ pub(super) fn render_artifact_explorer(
     p: &SagePalette,
     cx: &Context<AgentRightPane>,
 ) -> AnyElement {
-    let query = pane.artifact_explorer.search_input.read(cx).value();
+    let explorer = &pane.artifact_explorer;
+    let query = explorer.search_input.read(cx).value();
     let page = build_artifact_catalog_page(
         artifacts,
-        pane.artifact_explorer.group_filter,
-        query.as_str(),
-        pane.artifact_explorer.page_limit,
+        explorer.group_filter,
+        &query,
+        explorer.page_limit,
     );
-    let chat_id = pane
-        .state
-        .read(cx)
-        .active_chat_id
-        .clone()
-        .unwrap_or_default();
-
-    v_flex()
-        .id("rp-art-explorer")
-        .debug_selector(|| "rp-art-explorer".into())
-        .flex_1()
-        .min_h_0()
-        .w_full()
-        .child(render_explorer_header(&page, has_previewable, p, cx))
-        .child(render_search_row(pane, !query.trim().is_empty(), cx))
-        .child(render_filter_chips(pane, &page, p, cx))
-        .child(render_grouped_list(pane, &page, &chat_id, p, cx))
-        .into_any_element()
-}
-
-fn render_explorer_header(
-    page: &ArtifactCatalogPage,
-    has_previewable: bool,
-    p: &SagePalette,
-    cx: &Context<AgentRightPane>,
-) -> AnyElement {
-    let back_btn = has_previewable.then(|| {
-        Button::new("rp-art-explorer-close")
-            .debug_selector(|| "rp-art-explorer-close".into())
-            .xsmall()
-            .ghost()
-            .label("Preview")
-            .on_click(cx.listener(|t, _, _, cx| {
-                t.artifact_explorer.open = false;
-                cx.notify();
-            }))
-    });
-    h_flex()
-        .id("rp-art-explorer-header")
+    let header = h_flex()
         .w_full()
         .h(px(ARTIFACT_HEADER_HEIGHT_PX))
         .flex_shrink_0()
-        .items_center()
         .justify_between()
         .gap(px(8.0))
         .px(px(10.0))
@@ -129,26 +111,24 @@ fn render_explorer_header(
         .bg(p.subcard)
         .child(
             h_flex()
-                .items_center()
                 .gap(px(6.0))
                 .child(words(12.5, p.text_primary, "Artifacts").font_weight(FontWeight::MEDIUM))
-                .child(pill_badge(page.total_unfiltered.to_string(), p)),
+                .child(pill_badge(artifacts.len().to_string(), p)),
         )
-        .when_some(back_btn, |row, btn| row.child(btn))
-        .into_any_element()
-}
-
-fn render_search_row(
-    pane: &AgentRightPane,
-    has_query: bool,
-    cx: &Context<AgentRightPane>,
-) -> AnyElement {
-    h_flex()
-        .id("rp-art-search")
+        .when(has_previewable, |row| {
+            row.child(
+                small_button("rp-art-explorer-close", "Preview").on_click(cx.listener(
+                    |t, _, _, cx| {
+                        t.artifact_explorer.open = false;
+                        cx.notify();
+                    },
+                )),
+            )
+        });
+    let search = h_flex()
         .debug_selector(|| "rp-art-search".into())
         .w_full()
         .flex_shrink_0()
-        .items_center()
         .gap(px(6.0))
         .px(px(10.0))
         .pt(px(8.0))
@@ -157,39 +137,57 @@ fn render_search_row(
             div()
                 .flex_1()
                 .min_w_0()
-                .child(Input::new(&pane.artifact_explorer.search_input).xsmall()),
+                .child(Input::new(&explorer.search_input).xsmall()),
         )
-        .when(has_query, |row| {
+        .when(!query.trim().is_empty(), |row| {
             row.child(
-                ghost_icon_button("rp-art-search-clear", IconName::Close, "Clear search").on_click(
-                    cx.listener(|t, _, win, cx| t.reset_artifact_explorer_filters(win, cx)),
-                ),
+                ghost_icon_button("rp-art-search-clear", IconName::Close, "Clear search")
+                    .on_click(cx.listener(|t, _, window, cx| t.clear_artifact_filters(window, cx))),
             )
-        })
+        });
+    v_flex()
+        .id("rp-art-explorer")
+        .debug_selector(|| "rp-art-explorer".into())
+        .flex_1()
+        .min_h_0()
+        .w_full()
+        .child(header)
+        .child(search)
+        .child(render_filter_chips(explorer.group_filter, &page, p, cx))
+        .child(render_grouped_list(pane, &page, p, cx))
         .into_any_element()
 }
 
-impl AgentRightPane {
-    fn reset_artifact_explorer_filters(&mut self, win: &mut Window, cx: &mut Context<Self>) {
-        self.artifact_explorer.group_filter = None;
-        self.artifact_explorer.page_limit = ARTIFACT_PAGE_SIZE;
-        self.artifact_explorer
-            .search_input
-            .update(cx, |i, cx| i.set_value("", win, cx));
-        cx.notify();
-    }
-}
-
 fn render_filter_chips(
-    pane: &AgentRightPane,
-    page: &ArtifactCatalogPage,
+    active: Option<ArtifactGroup>,
+    page: &ArtifactCatalogPage<'_>,
     p: &SagePalette,
     cx: &Context<AgentRightPane>,
-) -> AnyElement {
-    let active = pane.artifact_explorer.group_filter;
-    let total_hits: usize = page.group_counts.iter().map(|(_, n)| *n).sum();
-    let mut row = h_flex()
-        .id("rp-art-filter-chips")
+) -> Div {
+    let total = page.group_counts.iter().map(|(_, count)| count).sum();
+    let groups = page.group_counts.iter().map(|&(group, count)| {
+        let (slug, label, _) = group.look();
+        (Some(group), slug, label, count)
+    });
+    let chips = std::iter::once((None, "all", "All", total))
+        .chain(groups)
+        .filter(|(group, _, _, count)| group.is_none() || *count > 0 || *group == active)
+        .map(|(group, slug, label, count)| {
+            filter_chip(
+                SharedString::from(format!("rp-art-chip-{slug}")),
+                format!("{label} ({count})"),
+                active == group,
+                true,
+                p,
+                cx.listener(move |t, _, _, cx| {
+                    let shown = t.artifact_explorer.group_filter;
+                    t.artifact_explorer
+                        .show_group(group.filter(|_| group != shown));
+                    cx.notify();
+                }),
+            )
+        });
+    h_flex()
         .w_full()
         .flex_shrink_0()
         .flex_wrap()
@@ -198,47 +196,16 @@ fn render_filter_chips(
         .py(px(6.0))
         .border_b_1()
         .border_color(p.hairline)
-        .child(crate::popover::filter_chip(
-            "rp-art-chip-all",
-            format!("All ({total_hits})"),
-            active.is_none(),
-            true,
-            p,
-            cx.listener(|t, _, _, cx| {
-                t.artifact_explorer.group_filter = None;
-                t.artifact_explorer.page_limit = ARTIFACT_PAGE_SIZE;
-                cx.notify();
-            }),
-        ));
-    for &(group, count) in &page.group_counts {
-        if count == 0 && active != Some(group) {
-            continue;
-        }
-        row = row.child(crate::popover::filter_chip(
-            SharedString::from(format!("rp-art-chip-{}", group.slug())),
-            format!("{} ({count})", group.label()),
-            active == Some(group),
-            true,
-            p,
-            cx.listener(move |t, _, _, cx| {
-                t.artifact_explorer.group_filter =
-                    (t.artifact_explorer.group_filter != Some(group)).then_some(group);
-                t.artifact_explorer.page_limit = ARTIFACT_PAGE_SIZE;
-                cx.notify();
-            }),
-        ));
-    }
-    row.into_any_element()
+        .children(chips)
 }
 
 fn render_grouped_list(
     pane: &AgentRightPane,
-    page: &ArtifactCatalogPage,
-    chat_id: &str,
+    page: &ArtifactCatalogPage<'_>,
     p: &SagePalette,
     cx: &Context<AgentRightPane>,
 ) -> AnyElement {
-    let mut body = v_flex()
+    let body = v_flex()
         .id("rp-art-explorer-list")
         .flex_1()
         .min_h_0()
@@ -246,122 +213,148 @@ fn render_grouped_list(
         .p(px(8.0))
         .gap(px(10.0))
         .overflow_y_scrollbar();
-
     if page.sections.is_empty() {
-        return body
+        let clear = small_button("rp-art-clear-filters", "Clear filters")
+            .on_click(cx.listener(|t, _, window, cx| t.clear_artifact_filters(window, cx)));
+        let empty = empty_state(IconName::Search, "No artifacts match this filter.", p);
+        return body.child(empty.child(clear)).into_any_element();
+    }
+    let state = pane.state.read(cx);
+    let chat_id = state.active_chat_id.as_deref().unwrap_or_default();
+    let sections = page.sections.iter().map(|section| {
+        let (slug, label, icon) = section.group.look();
+        let title = h_flex()
+            .debug_selector(move || format!("rp-art-group-{slug}"))
+            .justify_between()
+            .px(px(6.0))
+            .py(px(3.0))
             .child(
-                super::empty_state(IconName::Search, "No artifacts match this filter.", p).child(
-                    Button::new("rp-art-clear-filters")
-                        .xsmall()
-                        .ghost()
-                        .label("Clear filters")
-                        .on_click(
-                            cx.listener(|t, _, win, cx| t.reset_artifact_explorer_filters(win, cx)),
-                        ),
-                ),
+                h_flex()
+                    .gap(px(5.0))
+                    .child(tinted_icon(icon, 12.0, p.text_muted))
+                    .child(words(11.0, p.text_muted, label).font_weight(FontWeight::SEMIBOLD)),
             )
-            .into_any_element();
-    }
-
-    let selected_id = pane.selected_artifact_id.as_deref();
-    for section in &page.sections {
-        let slug = section.group.slug();
-        let mut col = v_flex().w_full().gap(px(2.0)).child(
+            .child(pill_badge(section.total.to_string(), p));
+        let rows = section.items.iter();
+        v_flex()
+            .w_full()
+            .gap(px(2.0))
+            .child(title)
+            .children(rows.map(|art| render_catalog_row(pane, art, chat_id, p, cx)))
+    });
+    let footer = || h_flex().w_full().justify_center().pt(px(4.0));
+    let more = (page.remaining > 0).then(|| {
+        let next = page.remaining.min(ARTIFACT_PAGE_SIZE);
+        let label = format!("Load {next} more ({} remaining)", page.remaining);
+        footer().child(
+            small_button("rp-art-load-more", label).on_click(cx.listener(|t, _, _, cx| {
+                t.artifact_explorer.page_limit += ARTIFACT_PAGE_SIZE;
+                cx.notify();
+            })),
+        )
+    });
+    let older = &state.overview_artifacts;
+    let older = older.next_older_cursor.is_some().then(|| {
+        footer().child(if older.loading_older {
             h_flex()
-                .id(SharedString::from(format!("rp-art-group-{slug}")))
-                .debug_selector(move || format!("rp-art-group-{slug}"))
-                .items_center()
-                .justify_between()
-                .px(px(6.0))
-                .py(px(3.0))
-                .child(
-                    h_flex()
-                        .items_center()
-                        .gap(px(5.0))
-                        .child(tinted_icon(section.group.icon(), 12.0, p.text_muted))
-                        .child(
-                            words(11.0, p.text_muted, section.group.label())
-                                .font_weight(FontWeight::SEMIBOLD),
-                        ),
-                )
-                .child(pill_badge(section.total_in_group.to_string(), p)),
-        );
-        for art in &section.items {
-            col = col.child(render_catalog_row(
-                pane,
-                art,
-                selected_id == Some(art.id.as_str()),
-                chat_id,
-                p,
-                cx,
-            ));
+                .debug_selector(|| "rp-art-load-older".into())
+                .h(px(24.0))
+                .px(px(10.0))
+                .gap(px(6.0))
+                .rounded(px(6.0))
+                .text_size(px(11.5))
+                .text_color(p.text_muted)
+                .child(render_spinner(
+                    "rp-art-load-older-spinner",
+                    SpinnerSize::Xs,
+                    p.text_muted,
+                    true,
+                ))
+                .child("Loading older artifacts…")
+                .into_any_element()
+        } else {
+            small_button("rp-art-load-older", "Load older artifacts")
+                .on_click(cx.listener(|t, _, _, cx| {
+                    t.state
+                        .update(cx, |s, cx| s.load_more_older_artifacts_async(cx));
+                }))
+                .into_any_element()
+        })
+    });
+    body.children(sections)
+        .children(more)
+        .children(older)
+        .into_any_element()
+}
+
+fn render_catalog_row(
+    pane: &AgentRightPane,
+    art: &ChatArtifact,
+    chat_id: &str,
+    p: &SagePalette,
+    cx: &Context<AgentRightPane>,
+) -> impl IntoElement + use<> {
+    let id = format!("rp-art-row-{}", art.id);
+    let turn = art.origin_turn.as_ref();
+    let (selector, icon, subtitle) = match &art.origin {
+        ArtifactOrigin::WorkspaceFile {
+            resource, turn_num, ..
+        } => {
+            let path = &resource.relative_path;
+            (
+                format!("rp-art-row-file-{path}"),
+                render_file_icon(path, 13.0, p),
+                Some(format!("Edited in turn {turn_num} · {path}")),
+            )
         }
-        body = body.child(col);
-    }
-
-    if page.remaining_count > 0 {
-        let next_batch = page.remaining_count.min(ARTIFACT_PAGE_SIZE);
-        let label = format!(
-            "Load {next_batch} more ({} remaining)",
-            page.remaining_count
-        );
-        body = body.child(
-            h_flex().w_full().justify_center().pt(px(4.0)).child(
-                Button::new("rp-art-load-more")
-                    .debug_selector(|| "rp-art-load-more".into())
-                    .xsmall()
-                    .ghost()
-                    .label(label)
-                    .on_click(cx.listener(|t, _, _, cx| {
-                        t.artifact_explorer.page_limit = t
-                            .artifact_explorer
-                            .page_limit
-                            .saturating_add(ARTIFACT_PAGE_SIZE);
-                        cx.notify();
-                    })),
-            ),
-        );
-    }
-    let (has_more_older, loading_older) = {
-        let oa = &pane.state.read(cx).overview_artifacts;
-        (oa.next_older_cursor.is_some(), oa.loading_older)
+        _ => (
+            id.clone(),
+            tinted_icon(artifact_kind_icon(art.kind, &art.lang), 13.0, p.accent_text)
+                .flex_shrink_0()
+                .into_any_element(),
+            (art.summary.clone()).or_else(|| turn.map(|(_, number)| format!("Turn {number}"))),
+        ),
     };
-    if has_more_older {
-        body = body.child(
-            h_flex()
-                .w_full()
-                .justify_center()
-                .pt(px(4.0))
-                .child(if loading_older {
-                    h_flex()
-                        .debug_selector(|| "rp-art-load-older".into())
-                        .h(px(24.0))
-                        .px(px(10.0))
-                        .gap(px(6.0))
-                        .items_center()
-                        .rounded(px(6.0))
-                        .text_size(px(11.5))
-                        .text_color(p.text_muted)
-                        .child(crate::loading::render_spinner(
-                            "rp-art-load-older-spinner",
-                            crate::loading::SpinnerSize::Xs,
-                            p.text_muted,
-                            true,
-                        ))
-                        .child("Loading older artifacts…")
-                        .into_any_element()
-                } else {
-                    Button::new("rp-art-load-older")
-                        .debug_selector(|| "rp-art-load-older".into())
-                        .xsmall()
-                        .ghost()
-                        .label("Load older artifacts")
-                        .on_click(cx.listener(|t, _, _, cx| {
-                            t.load_more_older_artifacts_async(cx);
-                        }))
-                        .into_any_element()
-                }),
-        );
-    }
-    body.into_any_element()
+    let is_file = matches!(art.origin, ArtifactOrigin::WorkspaceFile { .. });
+    let jump = turn.filter(|_| !is_file).map(|(turn_id, _)| {
+        let (chat, turn) = (chat_id.to_owned(), turn_id.clone());
+        let (anchor, state) = (art.origin_anchor.clone(), pane.state.clone());
+        small_button(format!("rp-art-jump-{}", art.id), "Jump to message").on_click(
+            move |_, _, cx| {
+                cx.stop_propagation();
+                state.update(cx, |s, cx| {
+                    s.jump_to_chat_turn(chat.clone(), turn.clone(), anchor.clone(), cx);
+                });
+            },
+        )
+    });
+    let selected = !is_file && pane.selected_artifact_id.as_ref() == Some(&art.id);
+    let row = popover_menu_row_shell(SharedString::from(id), p)
+        .debug_selector(move || selector.clone())
+        .h_auto()
+        .py(px(6.0))
+        .w_full()
+        .when(selected, |d| d.bg(p.row_selected));
+    opens_artifact(row, pane, art, cx)
+        .child(icon)
+        .child(
+            v_flex()
+                .flex_1()
+                .min_w_0()
+                .gap(px(1.0))
+                .child(
+                    div()
+                        .min_w_0()
+                        .truncate()
+                        .text_xs()
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(p.text_primary)
+                        .child(art.title.clone()),
+                )
+                .children(subtitle.map(|it| words(10.5, p.text_muted, it).min_w_0().truncate())),
+        )
+        .when(art.version_count >= 2, |row| {
+            row.child(pill_badge(format!("v{}", art.version.max(1)), p))
+        })
+        .children(jump)
 }

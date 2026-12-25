@@ -1,23 +1,20 @@
-//! Chat Artifacts collection (plans, Mermaid/SVG diagrams, markdown docs, extension notes)
-//! plus harness-agnostic feedback dispatch, copy, reset, and safe workspace persistence.
-
-use gpui::Context;
+use gpui::{AppContext as _, Context};
 use sage_acp_protocol::lifecycle::{ItemLifecycle, TurnState};
-use sage_acp_store::{ItemContent, TextRole};
-
+use sage_acp_store::{ItemContent, TextRole, TurnProjection};
 use sage_core::time::now_millis;
 use sage_repo_state::RefreshReason;
 
 use crate::agent::chat_pane::annotations::{
-    compose_annotations_feedback, stage_annotations_feedback_in_composer,
+    AnnotationItem, compose_annotations_feedback, stage_annotations_feedback_in_composer,
 };
 use crate::agent::chat_pane::plan_card::plan_markdown;
 use crate::mermaid::{MarkdownSegment, is_supported_mermaid_header, split_mermaid_blocks};
 
 use super::AgentRightPane;
+use super::artifact_db_ops::AnnotationDbOp;
 use super::artifact_model::{
     ArtifactOrigin, SaveOutcome, compose_revision_prompt, mermaid_artifact_title, plan_title,
-    suggest_artifact_path_for, validate_relative_artifact_path, write_artifact_file,
+    validate_relative_artifact_path, write_artifact_file,
 };
 use crate::ui::toast;
 
@@ -37,36 +34,6 @@ pub struct ChatArtifact {
     pub origin_anchor: Option<String>,
 }
 
-fn new_transcript_artifact(
-    id: String,
-    title: String,
-    kind: &'static str,
-    lang: &str,
-    markdown: String,
-    turn_id: &str,
-    turn_num: usize,
-) -> ChatArtifact {
-    let tid = turn_id.to_owned();
-    let anchor = id.clone();
-    ChatArtifact {
-        id,
-        title,
-        kind,
-        lang: lang.to_owned(),
-        markdown,
-        version: 1,
-        version_count: 1,
-        summary: None,
-        from_db: false,
-        origin: ArtifactOrigin::Transcript {
-            turn_id: tid.clone(),
-            turn_num,
-        },
-        origin_turn: Some((tid, turn_num)),
-        origin_anchor: Some(anchor),
-    }
-}
-
 fn is_aborted_turn_state(state: TurnState) -> bool {
     matches!(
         state,
@@ -74,40 +41,41 @@ fn is_aborted_turn_state(state: TurnState) -> bool {
     )
 }
 
-/// Collects explicit transcript artifacts from `turns` (ordered newest-first) using true
-/// chronological turn numbers (`older_turns_count + turns.len() - t_idx`) (`V2`).
-///
-/// Only explicit structured artifacts (`ItemContent::Plan`, completed Mermaid/SVG diagrams, and
-/// `ItemContent::ExtensionMessage`) are extracted; ordinary assistant prose (including partial
-/// text from stopped/failed turns) is never scraped into synthetic `"Doc"` artifacts. Completed
-/// plans and closed diagrams from a turn that was later stopped or failed are preserved.
-pub(super) fn collect_artifacts_from_turns(
-    turns: &[sage_acp_store::TurnProjection],
-    older_turns_count: usize,
-) -> Vec<ChatArtifact> {
+pub(super) fn collect_artifacts_from_turns(turns: &[TurnProjection]) -> Vec<ChatArtifact> {
     let mut out = Vec::new();
-    let total_turns = older_turns_count.saturating_add(turns.len());
-    for (t_idx, turn) in turns.iter().enumerate() {
-        let aborted_turn = is_aborted_turn_state(turn.state) || turn.terminal_reason.is_some();
-        let turn_num = if turn.ordinal > 0 {
-            turn.ordinal as usize
-        } else {
-            total_turns.saturating_sub(t_idx).max(1)
+    for (idx, turn) in turns.iter().enumerate() {
+        let aborted = is_aborted_turn_state(turn.state) || turn.terminal_reason.is_some();
+        let turn_num = match turn.ordinal {
+            0 => turns.len() - idx,
+            ordinal => ordinal as usize,
         };
         let turn_id = turn.id.as_str();
+        let mut add = |id: String, title, kind, lang: &str, markdown| {
+            out.push(ChatArtifact {
+                origin_anchor: Some(id.clone()),
+                id,
+                title,
+                kind,
+                lang: lang.to_owned(),
+                markdown,
+                version: 1,
+                version_count: 1,
+                summary: None,
+                from_db: false,
+                origin: ArtifactOrigin::Transcript {
+                    turn_id: turn_id.to_owned(),
+                    turn_num,
+                },
+                origin_turn: Some((turn_id.to_owned(), turn_num)),
+            });
+        };
         for item in turn.items.as_slice().iter().rev() {
+            let id = item.id.as_str();
             if let Some(plan) =
                 plan_markdown(item).filter(|_| item.lifecycle == ItemLifecycle::Completed)
             {
-                out.push(new_transcript_artifact(
-                    item.id.as_str().to_owned(),
-                    plan_title(plan, turn_num),
-                    "Plan",
-                    "markdown",
-                    plan.to_owned(),
-                    turn_id,
-                    turn_num,
-                ));
+                let title = plan_title(plan, turn_num);
+                add(id.to_owned(), title, "Plan", "markdown", plan.to_owned());
                 continue;
             }
             match &item.content {
@@ -120,82 +88,43 @@ pub(super) fn collect_artifacts_from_turns(
                     if !(raw.contains("```") || raw.contains("<svg")) {
                         continue;
                     }
-                    let mut diagrams: Vec<(usize, &'static str, String)> = Vec::new();
-                    let mut diag_seg_idx = 0usize;
-                    for seg in split_mermaid_blocks(raw) {
-                        match seg {
-                            MarkdownSegment::Mermaid(src) => {
-                                if !src.trim().is_empty() {
-                                    diagrams.push((diag_seg_idx, "mermaid", src));
-                                }
-                                diag_seg_idx += 1;
+                    let mut drawings = split_mermaid_blocks(raw);
+                    drawings.retain(|s| {
+                        matches!(s, MarkdownSegment::Mermaid(_) | MarkdownSegment::Svg(_))
+                    });
+                    for (idx, drawing) in drawings.into_iter().enumerate().rev() {
+                        match drawing {
+                            MarkdownSegment::Mermaid(src) if !src.trim().is_empty() => {
+                                let title = mermaid_artifact_title(&src, turn_num);
+                                add(format!("{id}-mmd-{idx}"), title, "Diagram", "mermaid", src);
                             }
-                            MarkdownSegment::Svg(src) => {
-                                if looks_like_svg(&src) {
-                                    diagrams.push((diag_seg_idx, "svg", src));
-                                }
-                                diag_seg_idx += 1;
+                            MarkdownSegment::Svg(src) if looks_like_svg(&src) => {
+                                let title = format!("Turn {turn_num} SVG");
+                                add(format!("{id}-svg-{idx}"), title, "Diagram", "svg", src);
                             }
                             _ => {}
                         }
-                    }
-                    for (idx, lang, src) in diagrams.iter().rev() {
-                        let (id, title) = if *lang == "svg" {
-                            (
-                                format!("{}-svg-{idx}", item.id.as_str()),
-                                format!("Turn {turn_num} SVG"),
-                            )
-                        } else {
-                            (
-                                format!("{}-mmd-{idx}", item.id.as_str()),
-                                mermaid_artifact_title(src, turn_num),
-                            )
-                        };
-                        out.push(new_transcript_artifact(
-                            id,
-                            title,
-                            "Diagram",
-                            lang,
-                            src.clone(),
-                            turn_id,
-                            turn_num,
-                        ));
                     }
                 }
                 ItemContent::ExtensionMessage { label, text, .. } => {
                     let raw = text.as_str();
                     let (kind, lang) = if looks_like_svg(raw) {
                         ("Diagram", "svg")
-                    } else if looks_like_mermaid(raw) {
+                    } else if is_supported_mermaid_header(raw) {
                         ("Diagram", "mermaid")
-                    } else if aborted_turn {
+                    } else if aborted {
                         continue;
                     } else {
                         ("Note", "markdown")
                     };
-                    out.push(new_transcript_artifact(
-                        item.id.as_str().to_owned(),
-                        label.as_str().to_owned(),
-                        kind,
-                        lang,
-                        raw.to_owned(),
-                        turn_id,
-                        turn_num,
-                    ));
+                    let title = label.as_str().to_owned();
+                    add(id.to_owned(), title, kind, lang, raw.to_owned());
                 }
                 _ => {}
             }
         }
     }
     out
-}
-
-pub(super) fn suggest_artifact_path(art: &ChatArtifact) -> String {
-    suggest_artifact_path_for(&art.title, art.lang.as_str())
-}
-
-fn looks_like_mermaid(raw: &str) -> bool {
-    is_supported_mermaid_header(raw)
 }
 
 fn looks_like_svg(raw: &str) -> bool {
@@ -211,15 +140,20 @@ impl AgentRightPane {
         let s = self.state.read(cx);
         let chat_id = s.active_chat_id.as_deref()?;
         let artifacts = self.resolved_artifacts(s);
-        let is_previewable =
-            |a: &&ChatArtifact| !matches!(a.origin, ArtifactOrigin::WorkspaceFile { .. });
-        let art = self
-            .selected_artifact_id
-            .as_deref()
-            .and_then(|id| artifacts.iter().find(|a| a.id == id && is_previewable(a)))
-            .or_else(|| artifacts.iter().find(is_previewable))?
-            .clone();
+        let art = self.previewed_artifact(&artifacts)?.clone();
         Some((chat_id.to_owned(), art))
+    }
+
+    pub(super) fn previewed_artifact<'a>(
+        &self,
+        artifacts: &'a [ChatArtifact],
+    ) -> Option<&'a ChatArtifact> {
+        let selected = self.selected_artifact_id.as_ref();
+        let mut previews = artifacts
+            .iter()
+            .filter(|a| !matches!(a.origin, ArtifactOrigin::WorkspaceFile { .. }));
+        let first = previews.clone().next();
+        previews.find(|a| Some(&a.id) == selected).or(first)
     }
 
     pub(super) fn send_artifact_feedback_to_chat(&mut self, cx: &mut Context<Self>) {
@@ -227,7 +161,13 @@ impl AgentRightPane {
             return;
         };
         let key = (chat_id.clone(), art.id.clone());
-        let open_anns = self.artifact_annotations.open_items_for(&art.id);
+        let open_anns: Vec<AnnotationItem> = self
+            .artifact_annotations
+            .store
+            .open_items_for(&art.id)
+            .into_iter()
+            .cloned()
+            .collect();
         let ann_feedback = compose_annotations_feedback(&art.title, &open_anns);
         let draft_feedback = self.artifact_editor.drafts.get(&key).and_then(|d| {
             compose_revision_prompt(&art.title, art.kind, &d.original, &d.edited, &d.comments)
@@ -237,37 +177,26 @@ impl AgentRightPane {
             (Some(rev), false) => rev,
             (None, true) => ann_feedback,
             (None, false) => {
-                toast(
-                    &self.state,
-                    "Make an edit or add a comment before sending.",
-                    false,
-                    cx,
-                );
+                let msg = "Make an edit or add a comment before sending.";
+                toast(&self.state, msg, false, cx);
                 return;
             }
         };
         let sent = self.state.update(cx, |s, cx| {
-            let running = s
-                .chat_pages
-                .get(&chat_id)
-                .is_some_and(|l| l.view.cancellable_turn_id.is_some());
-            if running {
+            let page = s.chat_pages.get(&chat_id);
+            let running = page.is_some_and(|l| l.view.cancellable_turn_id.is_some());
+            let (sent, msg) = if running {
                 let queued = s.queue_prompt(&chat_id, prompt.clone(), cx);
-                if queued {
-                    s.push_toast("Queued artifact feedback for active chat.", false);
-                    cx.notify();
-                }
-                queued
-            } else if s
-                .dispatch_prompt_to_chat(Some(chat_id.clone()), prompt.clone(), false, cx)
-                .is_ok()
-            {
-                s.push_toast("Sent artifact feedback to chat.", false);
-                cx.notify();
-                true
+                (queued, "Queued artifact feedback for active chat.")
             } else {
-                false
+                let sent = s.dispatch_prompt_to_chat(Some(chat_id), prompt.clone(), false, cx);
+                (sent.is_ok(), "Sent artifact feedback to chat.")
+            };
+            if sent {
+                s.push_toast(msg, false);
+                cx.notify();
             }
+            sent
         });
         if !sent {
             let staged = stage_annotations_feedback_in_composer(
@@ -290,14 +219,15 @@ impl AgentRightPane {
         }
         if !open_anns.is_empty() && self.can_enqueue_annotation_db_op(art.from_db, cx) {
             let now_ms = now_millis();
-            let mut db_updates = Vec::with_capacity(open_anns.len());
-            for ann in &open_anns {
-                if self.artifact_annotations.store.resolve(&ann.id, now_ms) && art.from_db {
-                    db_updates.push((ann.id.clone(), true));
+            let store = &mut self.artifact_annotations.store;
+            let mut resolved = Vec::with_capacity(open_anns.len());
+            for ann in open_anns {
+                if store.resolve(&ann.id, now_ms) {
+                    resolved.push((ann.id, true));
                 }
             }
-            if !db_updates.is_empty() {
-                self.persist_resolve_annotations_async(art.id.clone(), db_updates, cx);
+            if art.from_db && !resolved.is_empty() {
+                self.enqueue_annotation_db_op(art.id, AnnotationDbOp::Resolve(resolved), cx);
             }
         }
         if let Some(draft) = self.artifact_editor.drafts.get_mut(&key) {
@@ -305,7 +235,6 @@ impl AgentRightPane {
             draft.original = draft.edited.clone();
         }
         self.artifact_editor.commenting_target = None;
-        self.artifact_editor.commenting_quote = None;
         self.artifact_editor.comments_open = false;
         self.artifact_annotations.composer = None;
         cx.notify();
@@ -316,18 +245,15 @@ impl AgentRightPane {
         overwrite: bool,
         cx: &mut Context<Self>,
     ) {
-        let confirmed_path = self.artifact_editor.pending_overwrite_path.take();
+        let editor = &mut self.artifact_editor;
+        let confirmed_path = editor.pending_overwrite_path.take();
         let raw_path = if overwrite {
-            let Some(path) = confirmed_path else {
-                return;
-            };
-            path
+            confirmed_path
         } else {
-            self.artifact_editor
-                .save_path_input
-                .read(cx)
-                .value()
-                .to_string()
+            Some(editor.save_path_input.read(cx).value().to_string())
+        };
+        let Some(raw_path) = raw_path else {
+            return;
         };
         let rel_path = match validate_relative_artifact_path(&raw_path) {
             Ok(p) => p,
@@ -336,64 +262,43 @@ impl AgentRightPane {
                 return;
             }
         };
-        let Some((chat_id, art)) = self.resolve_active_artifact(cx) else {
+        let Some((_, _, content)) = self.active_artifact_content(cx) else {
             return;
         };
-        let content = self
-            .artifact_editor
-            .draft_for(&chat_id, &art.id)
-            .map(|d| d.edited.clone())
-            .unwrap_or(art.markdown);
-        let (project_id, runtime) = {
-            let s = self.state.read(cx);
-            (
-                s.active_project.as_ref().map(|p| p.id.clone()),
-                s.runtime.clone(),
-            )
-        };
-        let Some(project_id) = project_id else {
-            toast(
-                &self.state,
-                "Open a project folder before saving.",
-                true,
-                cx,
-            );
+        let Some((project_id, _, runtime)) = self.active_db_context(cx) else {
+            let msg = "Open a project folder before saving.";
+            toast(&self.state, msg, true, cx);
             return;
         };
         let rel_display = rel_path.clone();
         self.artifact_editor.save_task = Some(cx.spawn(async move |this, cx| {
             let outcome = cx
-                .background_executor()
-                .spawn(async move {
+                .background_spawn(async move {
                     let ws = runtime
                         .primary_workspace(&project_id)
                         .map_err(|e| e.to_string())?;
-                    match write_artifact_file(ws.root(), &rel_path, &content, overwrite)? {
-                        SaveOutcome::AlreadyExists => Ok::<_, String>(false),
-                        SaveOutcome::Written => {
-                            runtime
-                                .repo_state()
-                                .refresh(&project_id, RefreshReason::WorkspaceEdit);
-                            Ok(true)
-                        }
+                    let outcome = write_artifact_file(ws.root(), &rel_path, &content, overwrite)?;
+                    if outcome == SaveOutcome::Written {
+                        runtime
+                            .repo_state()
+                            .refresh(&project_id, RefreshReason::WorkspaceEdit);
                     }
+                    Ok::<_, String>(outcome)
                 })
                 .await;
             let _ = this.update(cx, |pane, cx| {
-                pane.artifact_editor.save_task = None;
+                let editor = &mut pane.artifact_editor;
+                editor.save_task = None;
                 match outcome {
-                    Ok(false) => {
-                        if pane.artifact_editor.save_form_open {
-                            pane.artifact_editor.pending_overwrite_path = Some(rel_display);
-                        }
+                    Ok(SaveOutcome::AlreadyExists) if editor.save_form_open => {
+                        editor.pending_overwrite_path = Some(rel_display);
                     }
-                    Ok(true) => {
-                        pane.artifact_editor.save_form_open = false;
-                        pane.artifact_editor.pending_overwrite_path = None;
-                        pane.state.update(cx, |st, cx| {
-                            st.push_toast(format!("Saved artifact to {rel_display}"), false);
-                            cx.notify();
-                        });
+                    Ok(SaveOutcome::AlreadyExists) => {}
+                    Ok(SaveOutcome::Written) => {
+                        editor.save_form_open = false;
+                        editor.pending_overwrite_path = None;
+                        let msg = format!("Saved artifact to {rel_display}");
+                        toast(&pane.state, msg, false, cx);
                     }
                     Err(err) => toast(&pane.state, format!("Save failed: {err}"), true, cx),
                 }
@@ -403,19 +308,16 @@ impl AgentRightPane {
     }
 
     pub(super) fn reset_artifact_draft(&mut self, cx: &mut Context<Self>) {
-        let Some(key) = self.artifact_editor.active_key.clone() else {
+        let editor = &mut self.artifact_editor;
+        let Some(draft) = (editor.active_key.as_ref()).and_then(|key| editor.drafts.get_mut(key))
+        else {
             return;
         };
-        let Some(draft) = self.artifact_editor.drafts.get_mut(&key) else {
-            return;
-        };
-        draft.original = draft.source_markdown.clone();
-        draft.edited = draft.source_markdown.clone();
+        draft.original.clone_from(&draft.source_markdown);
+        draft.edited.clone_from(&draft.source_markdown);
         draft.comments.clear();
-        let original = draft.original.clone();
-        self.artifact_editor.pending_sync_editor = Some(original);
-        self.artifact_editor.commenting_target = None;
-        self.artifact_editor.commenting_quote = None;
+        editor.pending_sync_editor = Some(draft.source_markdown.clone());
+        editor.commenting_target = None;
         self.artifact_editor.comments_open = false;
         toast(&self.state, "Reset artifact to agent output.", false, cx);
         cx.notify();
