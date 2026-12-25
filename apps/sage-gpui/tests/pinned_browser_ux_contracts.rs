@@ -288,6 +288,13 @@ fn a_site_tab_shows_only_in_the_chat_it_was_opened_in(cx: &mut TestAppContext) {
             (&[site][..], site)
         );
 
+        s.open_right_pane_lens(RightPaneLens::Terminal, cx);
+        s.select_chat(b.clone(), cx);
+        s.select_chat(a.clone(), cx);
+        assert_eq!(s.right_pane_tabs, [site, RightPaneLens::Terminal]);
+        assert_eq!(s.right_pane_lens, RightPaneLens::Terminal);
+        s.close_right_pane_tab(RightPaneLens::Terminal, cx);
+
         s.open_chat_to_side(c.clone(), cx);
         s.focus_visible_chat(c.clone(), cx);
         s.open_right_pane_lens(RightPaneLens::Files, cx);
