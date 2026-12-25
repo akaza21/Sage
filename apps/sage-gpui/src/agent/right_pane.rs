@@ -8,7 +8,6 @@ mod artifact_db_ops;
 mod artifact_diff;
 mod artifact_editor;
 mod artifact_explorer;
-mod artifact_export_menu;
 mod artifact_list;
 mod artifact_menus;
 pub(super) mod artifact_model;

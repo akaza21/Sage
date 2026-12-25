@@ -1,13 +1,7 @@
-//! Core Artifact Preview body dispatcher: routes non-Markdown artifacts (`Mermaid`, `Svg`, `Csv`,
-//! `Code`, `Image`, `Audio`, `Video`) to `mermaid::viewers::render_artifact_viewer`,
-//! keeping Markdown Preview on scope-isolated `SelectableMarkdown` with persistent annotation
-//! highlight marks. HTML Preview is the pane-owned live sandbox rendered by `artifact_render`.
-
 use std::rc::Rc;
 
 use gpui::{
-    AnyElement, Context, Div, Entity, IntoElement, ParentElement, SharedString, Styled, div,
-    prelude::*, px,
+    AnyElement, Context, Div, Entity, IntoElement, ParentElement, Styled, div, prelude::*, px,
 };
 use gpui_component::button::{Button, ButtonVariants as _};
 use gpui_component::input::Input;
@@ -31,15 +25,6 @@ use super::artifact_model::hash_artifact_text;
 use super::artifacts::ChatArtifact;
 use crate::ui::{ghost_icon_button, outlined_button, words};
 
-/// Seam payload passed to [`render_artifact_body`] for multi-format viewer dispatch
-/// (`DiagramCanvas`/`Csv`/`Html`/`Code`/`Media`), scope-isolated Markdown selection, and the
-/// open annotations painted as persistent Markdown highlight marks.
-pub(crate) struct ArtifactBodyHooks<'a> {
-    pub artifact: &'a ChatArtifact,
-    pub content: &'a str,
-    pub annotation_marks: AnnotationMarks,
-}
-
 pub(super) fn resolve_viewer_kind(kind: &str, lang: &str) -> ArtifactViewerKind {
     match kind {
         "Mermaid" => ArtifactViewerKind::Mermaid,
@@ -54,18 +39,17 @@ pub(super) fn resolve_viewer_kind(kind: &str, lang: &str) -> ArtifactViewerKind 
     }
 }
 
-/// Renders the core artifact body: dispatches non-Markdown kinds to `mermaid::viewers`
-/// while keeping Markdown Preview on scope-isolated `SelectableMarkdown`.
-pub(crate) fn render_artifact_body(
-    hooks: &ArtifactBodyHooks<'_>,
+pub(super) fn render_artifact_body(
+    sel: &ChatArtifact,
+    current: &str,
+    marks: AnnotationMarks,
     state: Entity<WorkbenchState>,
     on_selection: SelectionCaptureCallback,
     p: &SagePalette,
 ) -> AnyElement {
-    let (sel, current) = (hooks.artifact, hooks.content);
     let is_widget = sel.kind == "Widget";
     let viewer_kind = resolve_viewer_kind(sel.kind, sel.lang.as_str());
-    let content_el = if is_widget {
+    let content = if is_widget {
         crate::widgets::render_widget_artifact(&sel.id, current, state, p)
     } else if viewer_kind != ArtifactViewerKind::Markdown {
         let opts =
@@ -110,10 +94,10 @@ pub(crate) fn render_artifact_body(
         };
         render_artifact_viewer(input, opts, state, p)
     } else {
-        render_markdown_artifact_body(hooks, state, on_selection, p)
+        render_markdown_artifact_body(sel, current, marks, state, on_selection, p)
     };
     let Some(summary) = sel.summary.as_deref().filter(|s| !s.trim().is_empty()) else {
-        return content_el;
+        return content;
     };
     v_flex()
         .w_full()
@@ -127,95 +111,68 @@ pub(crate) fn render_artifact_body(
                 .text_color(p.text_muted)
                 .child(summary.to_owned()),
         )
-        .child(content_el)
+        .child(content)
         .into_any_element()
 }
 
 fn render_markdown_artifact_body(
-    hooks: &ArtifactBodyHooks<'_>,
+    sel: &ChatArtifact,
+    current: &str,
+    marks: AnnotationMarks,
     state: Entity<WorkbenchState>,
     on_selection: SelectionCaptureCallback,
     p: &SagePalette,
 ) -> AnyElement {
-    let (sel, current) = (hooks.artifact, hooks.content);
-    let hash = hash_artifact_text(current);
-    let segs = (current.contains("```") || current.contains("<svg"))
+    let id = format!("rp-art-md-{}-{}", sel.id, hash_artifact_text(current));
+    let text = |id: String, md: String, on_selection, marks| {
+        SelectableMarkdown::new(id, md, SelectionScope::ArtifactPane)
+            .on_selection_change(on_selection)
+            .annotation_marks(marks)
+    };
+    let segments = (current.contains("```") || current.contains("<svg"))
         .then(|| split_mermaid_blocks(current))
-        .filter(|s| needs_segments(s));
-    if let Some(segs) = segs {
-        let mut body = v_flex().w_full().gap(px(10.0));
-        let mut all_prose_buf = String::new();
-        for seg in &segs {
-            if let MarkdownSegment::Prose(md) | MarkdownSegment::Drawing(md) = seg {
-                all_prose_buf.push_str(md);
-                all_prose_buf.push('\n');
-            }
-        }
-        let all_prose: Rc<str> = Rc::from(all_prose_buf);
-        let mut prefix_end = 0usize;
-        let mut seen_before = vec![0usize; hooks.annotation_marks.marks.len()];
-        for (idx, seg) in segs.into_iter().enumerate() {
-            let id = format!("rp-art-md-{}-{hash}", sel.id);
-            let keeps_lines = matches!(seg, MarkdownSegment::Drawing(_));
-            let child = match seg {
-                MarkdownSegment::Prose(md) | MarkdownSegment::Drawing(md) => {
-                    let seg_marks = slice_marks_for_segment_with_counts(
-                        &hooks.annotation_marks,
-                        &md,
-                        &mut seen_before,
-                    );
-                    let seg_prefix_end = prefix_end;
-                    prefix_end += md.len() + 1;
-                    let prose_ref = Rc::clone(&all_prose);
-                    let cb = on_selection.clone();
-                    let seg_on_sel: SelectionCaptureCallback = Rc::new(move |mut cap, w, cx| {
-                        if let Some(c) = cap.as_mut() {
-                            let before =
-                                count_prose_matches(&prose_ref[..seg_prefix_end], &c.selected_text);
-                            c.occurrence = Some(c.occurrence.unwrap_or(0) + before);
-                        }
-                        cb(cap, w, cx);
-                    });
-                    SelectableMarkdown::new(
-                        SharedString::from(format!("{id}-p{idx}")),
-                        md,
-                        SelectionScope::ArtifactPane,
-                    )
+        .filter(|segments| needs_segments(segments));
+    let Some(segments) = segments else {
+        return text(id, current.to_owned(), on_selection, marks).into_any_element();
+    };
+    let prose = segments.iter().filter_map(|segment| match segment {
+        MarkdownSegment::Prose(md) | MarkdownSegment::Drawing(md) => Some([md.as_str(), "\n"]),
+        _ => None,
+    });
+    let all_prose: Rc<str> = Rc::from(prose.flatten().collect::<String>());
+    let mut prefix_end = 0;
+    let mut seen_before = vec![0usize; marks.marks.len()];
+    let children = segments.into_iter().enumerate().map(|(idx, segment)| {
+        let keeps_lines = matches!(segment, MarkdownSegment::Drawing(_));
+        let (tag, source, is_svg) = match segment {
+            MarkdownSegment::Prose(md) | MarkdownSegment::Drawing(md) => {
+                let marks = slice_marks_for_segment_with_counts(&marks, &md, &mut seen_before);
+                let (all_prose, before_end) = (Rc::clone(&all_prose), prefix_end);
+                prefix_end += md.len() + 1;
+                let report = on_selection.clone();
+                let on_selection: SelectionCaptureCallback = Rc::new(move |mut cap, w, cx| {
+                    if let Some(c) = cap.as_mut() {
+                        let before =
+                            count_prose_matches(&all_prose[..before_end], &c.selected_text);
+                        c.occurrence = Some(c.occurrence.unwrap_or(0) + before);
+                    }
+                    report(cap, w, cx);
+                });
+                return text(format!("{id}-p{idx}"), md, on_selection, marks)
                     .keep_lines(keeps_lines)
-                    .on_selection_change(seg_on_sel)
-                    .annotation_marks(seg_marks)
-                    .into_any_element()
-                }
-                MarkdownSegment::Mermaid(src) => render_diagram_canvas(
-                    format!("{id}-m{idx}"),
-                    &src,
-                    false,
-                    &sel.title,
-                    state.clone(),
-                    p,
-                ),
-                MarkdownSegment::Svg(src) => render_diagram_canvas(
-                    format!("{id}-s{idx}"),
-                    &src,
-                    true,
-                    &sel.title,
-                    state.clone(),
-                    p,
-                ),
-            };
-            body = body.child(child);
-        }
-        body.into_any_element()
-    } else {
-        SelectableMarkdown::new(
-            SharedString::from(format!("rp-art-md-{}-{hash}", sel.id)),
-            current.to_owned(),
-            SelectionScope::ArtifactPane,
-        )
-        .on_selection_change(on_selection)
-        .annotation_marks(hooks.annotation_marks.clone())
+                    .into_any_element();
+            }
+            MarkdownSegment::Mermaid(source) => ("m", source, false),
+            MarkdownSegment::Svg(source) => ("s", source, true),
+        };
+        let id = format!("{id}-{tag}{idx}");
+        render_diagram_canvas(id, &source, is_svg, &sel.title, state.clone(), p)
+    });
+    v_flex()
+        .w_full()
+        .gap(px(10.0))
+        .children(children)
         .into_any_element()
-    }
 }
 
 pub(super) fn render_reference_button(
@@ -252,7 +209,6 @@ pub(super) fn render_save_bar(
     );
     let path_row = h_flex()
         .w_full()
-        .items_center()
         .gap(px(6.0))
         .child(words(11.0, p.text_muted, "Workspace path").flex_shrink_0())
         .child(
@@ -263,11 +219,7 @@ pub(super) fn render_save_bar(
         )
         .child(confirm)
         .child(close);
-    let banner = pane
-        .artifact_editor
-        .pending_overwrite_path
-        .as_ref()
-        .map(|path| render_overwrite_banner(path, saving, p, cx));
+    let existing = pane.artifact_editor.pending_overwrite_path.as_deref();
     v_flex()
         .w_full()
         .flex_shrink_0()
@@ -278,7 +230,7 @@ pub(super) fn render_save_bar(
         .border_b_1()
         .border_color(p.hairline)
         .child(path_row)
-        .when_some(banner, |d, b| d.child(b))
+        .children(existing.map(|path| render_overwrite_banner(path, saving, p, cx)))
         .into_any_element()
 }
 
@@ -306,7 +258,6 @@ fn render_overwrite_banner(
         }));
     h_flex()
         .w_full()
-        .items_center()
         .justify_between()
         .gap(px(6.0))
         .px(px(8.0))
