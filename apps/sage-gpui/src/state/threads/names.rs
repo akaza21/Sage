@@ -25,6 +25,11 @@ impl WorkbenchState {
         shown.filter(is_side_chat).unwrap_or(thread_id).to_owned()
     }
 
+    pub(crate) fn reply_note(&self, thread_id: &str, shown: &str, goes_to: &str) -> Option<String> {
+        (shown != thread_id || goes_to != thread_id)
+            .then(|| format!("Your reply goes to {}", self.shown_chat_title(goes_to)))
+    }
+
     pub fn shown_chat_title(&self, chat_id: &str) -> String {
         let listed = || {
             let row = self.thread_of_chat(chat_id)?;

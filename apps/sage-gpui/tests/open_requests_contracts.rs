@@ -953,13 +953,12 @@ fn finished_work_can_be_reviewed_reopened_and_continued(cx: &mut TestAppContext)
     assert!(now.shows("carried-summary"), "it goes on in Surface");
 }
 
-#[gpui::test]
-fn now_opens_the_fork_whose_answer_or_request_it_shows(cx: &mut TestAppContext) {
-    let mut now = open_now(cx, &[]);
-    let (main, [session, turn]) = finished_chat(&mut now, "Fixed");
-    let (rt, project) =
-        (now.state).read_with(now.cx, |s, _| (s.runtime.clone(), s.projects[0].id.clone()));
-    let fork = rt.create_chat(&project).unwrap();
+fn answer_in_fork(
+    rt: &BackendRuntime,
+    project: &str,
+    [main, session, turn]: [&str; 3],
+    (fork, state): (&str, &str),
+) -> [String; 2] {
     rt.database()
         .write_connection()
         .unwrap()
@@ -967,13 +966,24 @@ fn now_opens_the_fork_whose_answer_or_request_it_shows(cx: &mut TestAppContext) 
             "INSERT INTO chat_lineage(child_project_id,child_chat_id,parent_project_id,
                parent_chat_id,source_session_id,source_turn_id,relation,created_at)
              VALUES(?1,?2,?1,?3,?4,?5,'nativeFork',1)",
-            [&project, &fork, &main, &session, &turn],
+            [project, fork, main, session, turn],
         )
         .unwrap();
-    let ids = seed_turn(&rt, &project, &fork, "completed", 30);
-    seed_item(&rt, &fork, &ids, "completed", RESULT, 31);
-    for asks in [false, true] {
-        if asks {
+    let ids = seed_turn(rt, project, fork, state, 30);
+    seed_item(rt, fork, &ids, "completed", RESULT, 31);
+    ids
+}
+
+#[gpui::test]
+fn now_opens_the_fork_whose_answer_or_request_it_shows(cx: &mut TestAppContext) {
+    let mut now = open_now(cx, &[]);
+    let (main, [session, turn]) = finished_chat(&mut now, "Fixed");
+    let (rt, project) =
+        (now.state).read_with(now.cx, |s, _| (s.runtime.clone(), s.projects[0].id.clone()));
+    for state in ["completed", "running"] {
+        let fork = rt.create_chat(&project).unwrap();
+        let ids = answer_in_fork(&rt, &project, [&main, &session, &turn], (&fork, state));
+        if state == "running" {
             seed_request_in(&rt, &project, &fork, &ids, PERMISSION, 40);
         }
         now.state.update(now.cx, |s, cx| {
@@ -989,6 +999,50 @@ fn now_opens_the_fork_whose_answer_or_request_it_shows(cx: &mut TestAppContext) 
         now.settle(1_000);
         let open = |s: &WorkbenchState, _: &gpui::App| s.active_chat_id.clone();
         assert_eq!(now.state.read_with(now.cx, open).as_ref(), Some(&fork));
+    }
+}
+
+#[gpui::test]
+fn a_reply_on_now_goes_to_the_chat_it_was_started_for(cx: &mut TestAppContext) {
+    let mut now = open_now(cx, &[]);
+    let (main, [session, turn]) = finished_chat(&mut now, "Fixed");
+    let (rt, project) =
+        (now.state).read_with(now.cx, |s, _| (s.runtime.clone(), s.projects[0].id.clone()));
+    let refresh = |now: &mut NowBench| {
+        now.state.update(now.cx, |s, cx| {
+            s.harnesses.clear();
+            s.handle_backend_event(BackendEvent::Resync, cx);
+        });
+        for _ in 0..3 {
+            now.settle(1_000);
+        }
+    };
+    now.state.update(now.cx, |s, cx| {
+        s.set_window_mode(WorkbenchWindowMode::Surface, cx);
+    });
+    refresh(&mut now);
+    now.click("now-reply");
+    now.cx.simulate_input("a");
+    now.settle(0);
+    assert!(!now.shows("now-reply-note"), "there is only one chat");
+    let fork = rt.create_chat(&project).unwrap();
+    answer_in_fork(
+        &rt,
+        &project,
+        [&main, &session, &turn],
+        (&fork, "completed"),
+    );
+    refresh(&mut now);
+    assert!(now.shows("now-reply-note"));
+    for (chat, text) in [(&main, "a"), (&fork, "b")] {
+        if chat == &fork {
+            now.click("now-reply");
+            now.cx.simulate_input("b");
+        }
+        now.press("enter");
+        now.settle(100);
+        let unsent = |s: &WorkbenchState, _: &gpui::App| s.restored_drafts.get(chat).cloned();
+        assert_eq!(now.state.read_with(now.cx, unsent).as_deref(), Some(text));
     }
 }
 
@@ -1629,7 +1683,7 @@ fn typing_or_a_search_takes_a_selected_answer_back_on_now(cx: &mut TestAppContex
     now.press("2");
     now.settle(400);
     now.click("now-reply");
-    now.press("a");
+    now.cx.simulate_input("a");
     now.settle(400);
     assert!(!now.shows("confirm-with-enter"));
 
@@ -2327,6 +2381,40 @@ fn a_reply_that_cannot_be_sent_returns_to_the_reply_box(cx: &mut TestAppContext)
         assert_eq!(s.composer_drafts[&chat], "hi");
         assert!(s.restored_drafts.is_empty(), "the reply box shows it");
     });
+}
+
+#[gpui::test]
+fn a_reply_in_peek_goes_to_the_chat_it_was_started_for(cx: &mut TestAppContext) {
+    let mut bench = open_notch(cx, SurfacePage::Threads);
+    let [main, fork, _] = bench.chats.clone();
+    let ids = seed_turn(&bench.rt, &bench.project, &main, "completed", 1);
+    seed_item(&bench.rt, &main, &ids, "completed", RESULT, 2);
+    bench.requests_changed();
+    bench.play(SETTLED);
+    bench.press("home space");
+    bench.play(SETTLED);
+    bench.state.update(bench.vcx, |s, _| s.harnesses.clear());
+    bench.click("peek-reply");
+    bench.press("a");
+    let [session, turn] = &ids;
+    let asked = answer_in_fork(
+        &bench.rt,
+        &bench.project,
+        [&main, session, turn],
+        (&fork, "running"),
+    );
+    seed_request_in(&bench.rt, &bench.project, &fork, &asked, PERMISSION, 40);
+    bench.requests_changed();
+    bench.play(SETTLED);
+    assert!(bench.shows("peek-reply-note"));
+    bench.press("enter");
+    bench.play(Duration::from_millis(200));
+    assert_eq!(bench.held(), 0, "the text was not meant for the fork");
+    assert_eq!(bench.draft(0), "a");
+
+    bench.press("b enter");
+    bench.play(Duration::from_millis(200));
+    assert_eq!(bench.held(), 1, "it answers what the fork asks");
 }
 
 #[gpui::test]
