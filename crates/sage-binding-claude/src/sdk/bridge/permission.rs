@@ -7,7 +7,7 @@ use super::permission_suggestions::{
 pub(super) use super::permission_suggestions::{ANSWER, REJECT, decision, deny};
 use super::{
     AfterAnswer, BridgeError, BridgeEvent, Inbound, MAX_TRACKED_TOOLS, OPEN_APPROVALS, Permission,
-    PermissionAsk, PermissionChoice, SdkBridge, Withdrawal,
+    PermissionAsk, PermissionChoice, SdkBridge,
 };
 use crate::option_admitted;
 use sage_acp_core::{MessageFields, refused};
@@ -173,12 +173,7 @@ impl SdkBridge {
                 self.answered_elsewhere
                     .insert(permission.tool, permission.agent);
             }
-            inbound
-                .events
-                .push(BridgeEvent::PermissionWithdrawn(Withdrawal {
-                    wire_id,
-                    tool_goes_on,
-                }));
+            inbound.withdrawn(wire_id, tool_goes_on);
         }
         Ok(())
     }
@@ -199,24 +194,14 @@ impl SdkBridge {
         self.answered_elsewhere = answered_elsewhere;
         for wire_id in withdrawn {
             self.permissions.remove(&wire_id);
-            inbound
-                .events
-                .push(BridgeEvent::PermissionWithdrawn(Withdrawal {
-                    wire_id,
-                    tool_goes_on: false,
-                }));
+            inbound.withdrawn(wire_id, false);
         }
     }
 
     pub(super) fn decline_open(&mut self, inbound: &mut Inbound) {
         let wires = self.deny_open(inbound);
         for wire_id in wires {
-            inbound
-                .events
-                .push(BridgeEvent::PermissionWithdrawn(Withdrawal {
-                    wire_id,
-                    tool_goes_on: false,
-                }));
+            inbound.withdrawn(wire_id, false);
         }
     }
 
@@ -250,12 +235,7 @@ impl SdkBridge {
                 self.outlived
                     .push((permission.request_id, permission.request));
             }
-            inbound
-                .events
-                .push(BridgeEvent::PermissionWithdrawn(Withdrawal {
-                    wire_id,
-                    tool_goes_on: false,
-                }));
+            inbound.withdrawn(wire_id, false);
         }
     }
 

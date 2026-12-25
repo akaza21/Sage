@@ -8,11 +8,7 @@ impl CodexAdapter {
         turn: &str,
         message: &str,
     ) -> Result<(), AdapterError> {
-        let fingerprints = if self
-            .active_turn_id
-            .as_ref()
-            .is_some_and(|active| active.as_str() == turn)
-        {
+        let fingerprints = if self.is_active_turn(turn) {
             &mut self.active_unretried_error_fingerprints
         } else {
             &mut self
@@ -34,11 +30,7 @@ impl CodexAdapter {
     }
 
     pub(crate) fn has_unretried_error(&self, turn: &str, message: &str) -> bool {
-        let fingerprints = if self
-            .active_turn_id
-            .as_ref()
-            .is_some_and(|active| active.as_str() == turn)
-        {
+        let fingerprints = if self.is_active_turn(turn) {
             Some(&self.active_unretried_error_fingerprints)
         } else {
             self.previous_turn

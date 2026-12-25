@@ -1,6 +1,6 @@
 use serde_json::Value;
 
-use super::{ClaudeSdkRuntime, InflightOutcome, SdkBridge, sdk_frame};
+use super::{ClaudeSdkRuntime, InflightOutcome};
 use crate::sdk::bridge::UsageReply;
 use sage_acp_core::{
     AdapterEgress, AdapterRuntimeError, EgressToken, MessageFields, NativeRpcReply, OrAdapterError,
@@ -73,14 +73,7 @@ impl ClaudeSdkRuntime {
         &mut self,
         sdk: &Value,
     ) -> Result<AdapterEgress, AdapterRuntimeError> {
-        let sent = SdkBridge::sent(sdk).or_frame()?;
-        let frame = match sdk_frame(sdk) {
-            Ok(frame) => frame,
-            Err(error) => {
-                self.bridge()?.undo(&sent);
-                return Err(error);
-            }
-        };
+        let (sent, frame) = self.framed(sdk)?;
         let token = EgressToken::protocol_notification();
         self.push_inflight(token.clone(), sent, InflightOutcome::Other);
         Ok(AdapterEgress::new(frame, token))

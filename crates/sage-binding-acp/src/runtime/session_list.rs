@@ -80,12 +80,7 @@ impl StandardAcpRuntime {
         if pending.request_id != id {
             return false;
         }
-        if matches!(
-            resolution,
-            EgressResolution::QueueRejected
-                | EgressResolution::WriteZeroBytes
-                | EgressResolution::DeliveryUnknown
-        ) {
+        if resolution.is_undelivered() {
             self.pending_native_read = None;
         }
         if resolution == EgressResolution::DeliveryUnknown {

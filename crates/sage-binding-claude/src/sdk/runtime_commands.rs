@@ -59,14 +59,7 @@ impl ClaudeSdkRuntime {
                     .bridge()?
                     .outbound(BridgeCommand::Cancel)
                     .or_operation()?;
-                let sent = SdkBridge::sent(&sdk).or_frame()?;
-                let frame = match sdk_frame(&sdk) {
-                    Ok(frame) => frame,
-                    Err(error) => {
-                        self.bridge()?.undo(&sent);
-                        return Err(error);
-                    }
-                };
+                let (sent, frame) = self.framed(&sdk)?;
                 let token = EgressToken::cancel_notification();
                 self.push_inflight(token.clone(), sent, InflightOutcome::Cancel);
                 Ok(AdapterEgress::new(frame, token))
@@ -96,14 +89,7 @@ impl ClaudeSdkRuntime {
         outcome: InflightOutcome,
     ) -> Result<AdapterEgress, AdapterRuntimeError> {
         let sdk = self.bridge()?.outbound(command).or_operation()?;
-        let sent = SdkBridge::sent(&sdk).or_frame()?;
-        let frame = match sdk_frame(&sdk) {
-            Ok(frame) => frame,
-            Err(error) => {
-                self.bridge()?.undo(&sent);
-                return Err(error);
-            }
-        };
+        let (sent, frame) = self.framed(&sdk)?;
         let id = self.reserve_request_id()?;
         let token = EgressToken::request(id);
         self.push_inflight(token.clone(), sent, outcome);
@@ -152,14 +138,7 @@ impl ClaudeSdkRuntime {
                 message_id: Some(client_message_id.as_str()),
             })
             .map_err(|_| AdapterRuntimeError::UnsupportedCommand)?;
-        let sent = SdkBridge::sent(&sdk).or_frame()?;
-        let frame = match sdk_frame(&sdk) {
-            Ok(frame) => frame,
-            Err(error) => {
-                self.bridge()?.undo(&sent);
-                return Err(error);
-            }
-        };
+        let (sent, frame) = self.framed(&sdk)?;
         let id = match self.reserve_request_id() {
             Ok(id) => id,
             Err(error) => {
@@ -254,14 +233,7 @@ impl ClaudeSdkRuntime {
                 BridgeError::Unsupported => AdapterRuntimeError::UnsupportedCommand,
                 _ => AdapterRuntimeError::Frame,
             })?;
-        let sent = SdkBridge::sent(&sdk).or_frame()?;
-        let frame = match sdk_frame(&sdk) {
-            Ok(frame) => frame,
-            Err(error) => {
-                self.bridge()?.undo(&sent);
-                return Err(error);
-            }
-        };
+        let (sent, frame) = self.framed(&sdk)?;
         if let Some(record) = self.denials.get_mut(request_id.as_str()) {
             record.reply = reply_kind;
         }

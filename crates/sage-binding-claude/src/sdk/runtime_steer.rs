@@ -98,10 +98,7 @@ impl Steering {
         else {
             return false;
         };
-        if matches!(
-            resolution,
-            EgressResolution::QueueRejected | EgressResolution::WriteZeroBytes
-        ) {
+        if resolution.is_unsent() {
             let OpenSteer {
                 uuid, request_id, ..
             } = self.open.swap_remove(index);
