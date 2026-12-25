@@ -33,8 +33,10 @@ impl WorkbenchView {
         let right_pane = self.agent_view.read(cx).right_pane().clone();
         self.keep_keyboard(window, cx);
         if let Some(place) = lost_in.filter(|it| right_pane.read(cx).holds(it, window)) {
-            cx.defer_in(window, move |_, window, cx| {
-                right_pane.update(cx, |pane, cx| pane.take_keyboard(&place, window, cx));
+            cx.defer_in(window, move |this, window, cx| {
+                if this.focus_handle.is_focused(window) {
+                    right_pane.update(cx, |pane, cx| pane.take_keyboard(&place, window, cx));
+                }
             });
         } else if returned && let Some(place) = self.usual_place(cx) {
             cx.defer_in(window, move |_, window, cx| window.focus(&place, cx));

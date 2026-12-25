@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 
 use sage_acp_protocol::contract::ProjectGeneration;
-use sage_terminal::TerminalScope;
+use sage_terminal::{INPUT_BYTES, TerminalScope};
 
 use super::authority::TerminalProjectAuthority;
 
@@ -41,6 +41,7 @@ pub struct TerminalSlot {
     pub generation: ProjectGeneration,
     pub phase: TabPhase,
     pub queued_command: Option<String>,
+    pub(super) typed: Vec<u8>,
 }
 
 #[derive(Debug, Default)]
@@ -91,6 +92,7 @@ impl TerminalTabRegistry {
             generation: scope.generation,
             phase: TabPhase::Starting,
             queued_command,
+            typed: Vec::new(),
         });
         Ok(tab_id)
     }
@@ -114,8 +116,23 @@ impl TerminalTabRegistry {
         slot.phase = TabPhase::Running;
         let slots = &mut self.started_then_starting;
         let after_started = slots.partition_point(|slot| !slot.is_starting());
-        slots.insert(after_started, slot.clone());
+        let running = TerminalSlot {
+            queued_command: None,
+            typed: Vec::new(),
+            ..slot.clone()
+        };
+        slots.insert(after_started, running);
         Some(slot)
+    }
+
+    pub(super) fn keep_typed(&mut self, tab_id: usize, bytes: &[u8]) {
+        let mut slots = self.started_then_starting.iter_mut();
+        if let Some(slot) = slots.find(|slot| slot.tab_id == tab_id && slot.is_starting())
+            && slot.queued_command.is_none()
+            && slot.typed.len() + bytes.len() <= INPUT_BYTES
+        {
+            slot.typed.extend_from_slice(bytes);
+        }
     }
 
     pub fn close_tab(&mut self, tab_id: usize) -> Option<String> {

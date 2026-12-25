@@ -68,8 +68,14 @@ impl TerminalDock {
     fn type_into_program(&mut self, bytes: Vec<u8>, cx: &mut Context<Self>) {
         if let Some(tab) = self.active_tab_mut() {
             tab.term.selection = None;
+        } else if let Some(tab_id) = self.active_tab_id() {
+            self.registry.keep_typed(tab_id, &bytes);
         }
         self.send_input(bytes, cx);
+    }
+
+    pub(super) fn takes_text(&self) -> bool {
+        self.active_tab().is_some() || self.active_shell_is_starting()
     }
 
     pub(super) fn on_key_down(
@@ -146,7 +152,7 @@ impl TerminalDock {
         }
         let app_cursor = self.uses_mode(TermMode::APP_CURSOR);
         let bytes = encode_keystroke_with_mode(keystroke, app_cursor);
-        let Some(bytes) = bytes.filter(|_| self.active_tab().is_some()) else {
+        let Some(bytes) = bytes.filter(|_| self.takes_text()) else {
             return false;
         };
         self.type_into_program(bytes, cx);
@@ -171,7 +177,7 @@ impl EntityInputHandler for TerminalDock {
         _window: &mut Window,
         _cx: &mut Context<Self>,
     ) -> Option<UTF16Selection> {
-        self.active_tab().map(|_| UTF16Selection {
+        self.takes_text().then_some(UTF16Selection {
             range: 0..0,
             reversed: false,
         })
@@ -247,7 +253,7 @@ impl EntityInputHandler for TerminalDock {
     }
 
     fn accepts_text_input(&self, _window: &mut Window, cx: &mut Context<Self>) -> bool {
-        is_terminal_visible_in_ui(self.state.read(cx)) && self.active_tab().is_some()
+        is_terminal_visible_in_ui(self.state.read(cx)) && self.takes_text()
     }
 }
 

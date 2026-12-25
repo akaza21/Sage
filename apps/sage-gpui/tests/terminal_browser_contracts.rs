@@ -4,9 +4,9 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use gpui::{
-    AppContext as _, Context, Entity, FocusHandle, InteractiveElement as _, IntoElement, Keystroke,
-    Modifiers, ParentElement as _, Render, Styled as _, TestAppContext, VisualTestContext, Window,
-    div,
+    AppContext as _, ClipboardItem, Context, Entity, FocusHandle, InteractiveElement as _,
+    IntoElement, Keystroke, Modifiers, ParentElement as _, Render, Styled as _, TestAppContext,
+    VisualTestContext, Window, div,
 };
 use gpui_component::Root;
 use sage_domain::chat::WorkbenchWindowMode;
@@ -181,13 +181,17 @@ fn nothing_has_the_keyboard(vcx: &mut VisualTestContext) -> bool {
     vcx.update(|window, cx| window.focused(cx).is_none())
 }
 
-fn type_from_an_input_method(vcx: &mut VisualTestContext, text: &str) {
+fn commit_text(vcx: &mut VisualTestContext, text: &str) {
     let keystroke = Keystroke {
         modifiers: Modifiers::none(),
         key: String::new(),
         key_char: Some(text.into()),
     };
     assert!(vcx.update(|window, cx| window.dispatch_keystroke(keystroke, cx)));
+}
+
+fn type_from_an_input_method(vcx: &mut VisualTestContext, text: &str) {
+    commit_text(vcx, text);
     vcx.simulate_keystrokes("enter");
 }
 
@@ -242,6 +246,31 @@ fn only_a_running_shell_takes_the_keyboard_and_a_closed_one_stays_closed(cx: &mu
     });
     shells.reopen(vcx);
     assert!(nothing_has_the_keyboard(vcx), "a shell that ended");
+}
+
+#[gpui::test]
+fn text_typed_while_a_shell_starts_reaches_only_that_shell(cx: &mut TestAppContext) {
+    let (shells, vcx) = &mut Shells::open(cx);
+    shells.change(vcx, |s| {
+        s.window_mode = WorkbenchWindowMode::Editor;
+        s.terminal_open = false;
+    });
+    shells.open_project(vcx, "first");
+    shells.change(vcx, |s| s.terminal_open = true);
+    vcx.update(|window, cx| window.draw(cx).clear(cx));
+    assert!(vcx.debug_bounds("term-starting-state").is_some());
+    commit_text(vcx, "mkdir for-");
+    vcx.write_to_clipboard(ClipboardItem::new_string("fir".into()));
+    vcx.simulate_keystrokes("ctrl-shift-v");
+    commit_text(vcx, "st\n");
+    shells.open_project(vcx, "second");
+    assert!(vcx.debug_bounds("term-starting-state").is_some());
+    commit_text(vcx, "mkdir for-second\n");
+    let made = |project: &str, name: &str| shells.folder.join(project).join(name).exists();
+    wait_until(vcx, "both commands", |_| {
+        made("first", "for-first") && made("second", "for-second")
+    });
+    assert!(!made("first", "for-second") && !made("second", "for-first"));
 }
 
 #[cfg(not(target_os = "macos"))]

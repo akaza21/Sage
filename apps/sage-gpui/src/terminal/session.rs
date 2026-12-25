@@ -256,6 +256,7 @@ impl TerminalDock {
             cleared_rows: 0,
             _reader: reader,
         };
+        tab.pty.write_bytes(slot.typed);
         self.sessions.insert(tab_id, tab);
         if let Some(command) = slot.queued_command {
             cx.spawn(async move |dock, cx| {

@@ -141,6 +141,7 @@ fn render_size_observer(dock: &TerminalDock, cx: &mut Context<TerminalDock>) -> 
     let geom = dock.viewport_geom.clone();
     let current = dock.active_tab().map(TerminalTab::size);
     let shown = current.unwrap_or(dock.viewport_size);
+    let takes_text = dock.takes_text();
     canvas(
         move |bounds, _, cx| {
             let cell = geom.get().cell;
@@ -157,7 +158,7 @@ fn render_size_observer(dock: &TerminalDock, cx: &mut Context<TerminalDock>) -> 
             }
         },
         move |bounds, _, window, cx| {
-            if current.is_some() {
+            if takes_text {
                 let handler = ElementInputHandler::new(bounds, entity);
                 window.handle_input(&focus_handle, handler, cx);
             }
