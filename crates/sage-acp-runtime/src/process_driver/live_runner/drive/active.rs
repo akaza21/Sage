@@ -15,7 +15,7 @@ use super::wait_deadline;
 
 enum Next {
     Continue,
-    Worker(WorkerEnvelope),
+    Worker(Box<WorkerEnvelope>),
     Reconcile,
     Fail,
     Lost,
@@ -33,7 +33,7 @@ pub(super) async fn step<H: HarnessProcess, Auth: ProjectIntentAuthority>(
     }
     let state = FirstTurnWorkerState::Active(active);
     match next {
-        Next::Worker(envelope) => handle_worker(state, context, envelope, pending_config).await,
+        Next::Worker(envelope) => handle_worker(state, context, *envelope, pending_config).await,
         Next::Lost => {
             drop(pending_config.take());
             Err(failed(state))
@@ -65,7 +65,7 @@ async fn next_step<H: HarnessProcess, Auth: ProjectIntentAuthority>(
             .await
         {
             Ok(DriverStep::Progress(..)) => Next::Continue,
-            Ok(DriverStep::YieldWorker { envelope, .. }) => Next::Worker(envelope),
+            Ok(DriverStep::YieldWorker { envelope, .. }) => Next::Worker(Box::new(envelope)),
             Err(DriverError::Refused(refusal)) if settle_refusal(pending_config, refusal) => {
                 Next::Continue
             }
@@ -78,7 +78,7 @@ async fn next_step<H: HarnessProcess, Auth: ProjectIntentAuthority>(
                 let deadline =
                     turn_deadline(active, pending_config, *eof_deadline_millis, None, clock);
                 match mailbox.wait_control_until(deadline, clock) {
-                    Ok(Some(ControlMessage::Worker(envelope))) => Next::Worker(envelope),
+                    Ok(Some(ControlMessage::Worker(envelope))) => Next::Worker(Box::new(envelope)),
                     Ok(Some(message)) if process_tail(&message) => Next::Continue,
                     Ok(None) if pending_config.is_some() || active.steer_pending() => {
                         Next::Continue
@@ -110,7 +110,7 @@ async fn next_step<H: HarnessProcess, Auth: ProjectIntentAuthority>(
         mailbox.wait_next_until(deadline, clock)
     };
     match next {
-        Ok(Some(ControlMessage::Worker(envelope))) => Next::Worker(envelope),
+        Ok(Some(ControlMessage::Worker(envelope))) => Next::Worker(Box::new(envelope)),
         Ok(Some(message)) if active.has_durable_terminal() && process_tail(&message) => {
             Next::Continue
         }

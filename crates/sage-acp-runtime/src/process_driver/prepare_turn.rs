@@ -8,7 +8,7 @@ use crate::{
 };
 
 pub(crate) enum TurnStart {
-    Message(PrepareTurnCommand),
+    Message(Box<PrepareTurnCommand>),
     Harness { now_millis: i64 },
 }
 
@@ -39,7 +39,7 @@ pub(super) async fn prepare<Auth: ProjectIntentAuthority>(
     start: TurnStart,
 ) -> Result<(ActiveDispatch, ActiveTurnIntent), (Option<PrepareRecovery>, PrepareTurnError)> {
     let prepared = match start {
-        TurnStart::Message(command) => lease.prepare_turn(coordinator, command).await,
+        TurnStart::Message(command) => lease.prepare_turn(coordinator, *command).await,
         TurnStart::Harness { now_millis } => lease
             .open_harness_turn(coordinator, authority, now_millis)
             .await

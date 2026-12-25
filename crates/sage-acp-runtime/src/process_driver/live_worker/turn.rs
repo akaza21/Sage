@@ -53,7 +53,10 @@ pub(super) async fn handle_reusable<H: HarnessProcess, Auth: ProjectIntentAuthor
             }
             let prompt = intent.command.prompt.clone();
             match parts
-                .prepare_and_bind(&context.coordinator, TurnStart::Message(intent.command))
+                .prepare_and_bind(
+                    &context.coordinator,
+                    TurnStart::Message(Box::new(intent.command)),
+                )
                 .await
             {
                 Ok(turn) => {
@@ -107,7 +110,10 @@ pub(super) async fn handle_idle<H: HarnessProcess, Auth: ProjectIntentAuthority>
             }
             let prompt = intent.command.prompt.clone();
             match parts
-                .prepare_first_turn(&context.coordinator, TurnStart::Message(intent.command))
+                .prepare_first_turn(
+                    &context.coordinator,
+                    TurnStart::Message(Box::new(intent.command)),
+                )
                 .await
             {
                 Ok(turn) => {

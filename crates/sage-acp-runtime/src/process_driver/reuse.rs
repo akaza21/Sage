@@ -6,8 +6,7 @@ use crate::{
     ActiveDispatch, AdapterBatchJournal, CompletedPumpParts, CoordinatorZeroToken, PrepareRecovery,
     ProjectIntentAuthority, SendCoordinator, SessionTreeLease, StdinTransport,
 };
-use sage_acp_core::ActiveTurnIntent;
-use sage_acp_core::{HarnessAdapter, TreeExit};
+use sage_acp_core::{ActiveTurnIntent, HarnessAdapter, TreeExit};
 use sage_acp_protocol::scheduler::RuntimeOwner;
 use sage_process::error::LaunchError;
 
