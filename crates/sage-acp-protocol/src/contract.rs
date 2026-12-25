@@ -41,24 +41,43 @@ pub fn has_unsafe_display_character(character: char) -> bool {
         )
 }
 
+macro_rules! checked_deserialize {
+    ([$($generics:tt)*] $type:ty, |$raw:ident: $wire:ty| $checked:expr) => {
+        impl<'de, $($generics)*> Deserialize<'de> for $type {
+            fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+                let $raw = <$wire>::deserialize(deserializer)?;
+                $checked.map_err(de::Error::custom)
+            }
+        }
+    };
+}
+
+fn bounded_text(
+    field: &'static str,
+    value: String,
+    minimum: usize,
+    maximum: usize,
+) -> Result<String, ContractError> {
+    if !(minimum..=maximum).contains(&value.len()) {
+        return Err(ContractError::InvalidLength {
+            field,
+            minimum,
+            maximum,
+        });
+    }
+    if value.contains('\0') {
+        return Err(ContractError::ForbiddenContent { field });
+    }
+    Ok(value)
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize)]
 #[serde(transparent)]
 pub struct SafeText<const MAX: usize>(String);
 
 impl<const MAX: usize> SafeText<MAX> {
     pub fn new(field: &'static str, value: impl Into<String>) -> Result<Self, ContractError> {
-        let value = value.into();
-        if value.len() > MAX {
-            return Err(ContractError::InvalidLength {
-                field,
-                minimum: 0,
-                maximum: MAX,
-            });
-        }
-        if value.contains('\0') {
-            return Err(ContractError::ForbiddenContent { field });
-        }
-        Ok(Self(value))
+        bounded_text(field, value.into(), 0, MAX).map(Self)
     }
 
     pub fn as_str(&self) -> &str {
@@ -66,15 +85,7 @@ impl<const MAX: usize> SafeText<MAX> {
     }
 }
 
-impl<'de, const MAX: usize> Deserialize<'de> for SafeText<MAX> {
-    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
-    where
-        D: Deserializer<'de>,
-    {
-        let value = String::deserialize(deserializer)?;
-        Self::new("text", value).map_err(de::Error::custom)
-    }
-}
+checked_deserialize!([const MAX: usize] SafeText<MAX>, |text: String| Self::new("text", text));
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize)]
 #[serde(transparent)]
@@ -98,14 +109,7 @@ impl<const MAX: usize> RequiredText<MAX> {
     }
 }
 
-impl<'de, const MAX: usize> Deserialize<'de> for RequiredText<MAX> {
-    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
-    where
-        D: Deserializer<'de>,
-    {
-        Self::new("text", String::deserialize(deserializer)?).map_err(de::Error::custom)
-    }
-}
+checked_deserialize!([const MAX: usize] RequiredText<MAX>, |text: String| Self::new("text", text));
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct SchemaVersionV1;
@@ -119,17 +123,9 @@ impl Serialize for SchemaVersionV1 {
     }
 }
 
-impl<'de> Deserialize<'de> for SchemaVersionV1 {
-    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
-    where
-        D: Deserializer<'de>,
-    {
-        match u8::deserialize(deserializer)? {
-            1 => Ok(Self),
-            _ => Err(de::Error::custom("schemaVersion must equal 1")),
-        }
-    }
-}
+checked_deserialize!([] SchemaVersionV1, |version: u8| {
+    (version == 1).then_some(Self).ok_or("schemaVersion must equal 1")
+});
 
 macro_rules! sage_id {
     ($name:ident, $prefix:literal) => {
@@ -149,20 +145,8 @@ macro_rules! sage_id {
             }
 
             pub fn parse(value: impl Into<String>) -> Result<Self, ContractError> {
-                let value = value.into();
-                if value.is_empty() || value.len() > LIMITS.wire.external_id_bytes as usize {
-                    return Err(ContractError::InvalidLength {
-                        field: stringify!($name),
-                        minimum: 1,
-                        maximum: LIMITS.wire.external_id_bytes as usize,
-                    });
-                }
-                if value.contains('\0') {
-                    return Err(ContractError::ForbiddenContent {
-                        field: stringify!($name),
-                    });
-                }
-                Ok(Self(value))
+                let maximum = LIMITS.wire.external_id_bytes as usize;
+                bounded_text(stringify!($name), value.into(), 1, maximum).map(Self)
             }
 
             pub fn as_str(&self) -> &str {
@@ -170,14 +154,7 @@ macro_rules! sage_id {
             }
         }
 
-        impl<'de> Deserialize<'de> for $name {
-            fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
-            where
-                D: Deserializer<'de>,
-            {
-                Self::parse(String::deserialize(deserializer)?).map_err(de::Error::custom)
-            }
-        }
+        checked_deserialize!([] $name, |id: String| Self::parse(id));
     };
 }
 
@@ -223,32 +200,21 @@ macro_rules! counter {
         }
 
         impl Serialize for $name {
-            fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
-            where
-                S: Serializer,
-            {
-                serializer.serialize_str(&self.0.to_string())
+            fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+                serializer.collect_str(&self.0)
             }
         }
 
-        impl<'de> Deserialize<'de> for $name {
-            fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
-            where
-                D: Deserializer<'de>,
-            {
-                let raw = String::deserialize(deserializer)?;
-                if raw.is_empty()
-                    || (raw.len() > 1 && raw.starts_with('0'))
-                    || !raw.bytes().all(|byte| byte.is_ascii_digit())
-                {
-                    return Err(de::Error::custom(ContractError::InvalidCounter {
-                        field: stringify!($name),
-                    }));
-                }
-                let value = raw.parse().map_err(de::Error::custom)?;
-                Self::new(value).map_err(de::Error::custom)
+        checked_deserialize!([] $name, |raw: String| {
+            let invalid = ContractError::InvalidCounter {
+                field: stringify!($name),
+            };
+            let canonical = raw == "0" || !raw.starts_with('0');
+            if raw.is_empty() || !canonical || !raw.bytes().all(|byte| byte.is_ascii_digit()) {
+                return Err(de::Error::custom(invalid));
             }
-        }
+            Self::new(raw.parse().map_err(de::Error::custom)?)
+        });
     };
 }
 
