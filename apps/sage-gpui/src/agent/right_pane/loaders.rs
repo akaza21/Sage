@@ -1,8 +1,8 @@
 //! Background async loaders for scoped diffs, pinned apps, and Git status.
 
 use gpui::{
-    AnyElement, AppContext as _, Context, Div, Entity, InteractiveElement, IntoElement,
-    ParentElement, Styled, Window, div, px,
+    AnyElement, Context, Div, Entity, InteractiveElement, IntoElement, ParentElement, Styled,
+    Window, div, px,
 };
 use gpui_component::button::{Button, ButtonVariants as _};
 use gpui_component::input::Input;
@@ -12,6 +12,7 @@ use sage_git::diff::GitDiffScope;
 use sage_repo_state::RefreshReason;
 
 use crate::editor::diff_model::PreparedDiff;
+use crate::later::load;
 pub(super) use crate::runtime::ChatTurn;
 use crate::state::{WorkbenchState, prompt_open_project_folder};
 use crate::theme::SagePalette;
@@ -107,23 +108,19 @@ impl AgentRightPane {
             return;
         }
         self.pinned_apps_requested = Some(req.clone());
-        self.pinned_apps_task = Some(cx.spawn(async move |this, cx| {
-            let outcome = cx.background_spawn(async move { runtime.pinned_apps(pid.as_deref()) });
-            let outcome = outcome.await;
-            let _ = this.update(cx, |pane, cx| {
-                if pane.pinned_apps_requested.as_ref() == Some(&req) {
-                    pane.pinned_apps_task = None;
-                    match outcome {
-                        Ok((_, apps)) => {
-                            pane.pinned_apps_cache = apps;
-                            cx.notify();
-                        }
-                        Err(err) => {
-                            tracing::warn!(error = %err, "Failed to load pinned web apps");
-                        }
-                    }
+        let read = move || runtime.pinned_apps(pid.as_deref());
+        self.pinned_apps_task = Some(load(cx, read, move |pane, apps, cx| {
+            if pane.pinned_apps_requested.as_ref() != Some(&req) {
+                return;
+            }
+            pane.pinned_apps_task = None;
+            match apps {
+                Ok((_, apps)) => {
+                    pane.pinned_apps_cache = apps;
+                    cx.notify();
                 }
-            });
+                Err(err) => tracing::warn!(error = %err, "Failed to load pinned web apps"),
+            }
         }));
     }
 
@@ -187,40 +184,34 @@ impl AgentRightPane {
         {
             return;
         }
-        if !self
-            .diff_cache
-            .as_ref()
-            .is_some_and(|(k, _)| same_target_file(k, &key))
-        {
+        let shown = self.diff_cache.as_ref();
+        if !shown.is_some_and(|(shown, _)| same_target_file(shown, &key)) {
             self.diff_cache = None;
             self.diff_surface.set_prepared(None);
         }
 
         self.diff_requested_key = Some(key.clone());
         self.diff_loading = true;
-        self.diff_task = Some(cx.spawn(async move |this, cx| {
-            let result = cx.background_spawn(async move {
-                match &chat {
-                    Some(chat) => {
-                        let git = runtime.git_file_diff(&pid, &resource);
-                        runtime.chat_diff(&pid, chat, &resource, git).0
-                    }
-                    None => runtime.git_scoped_file_diff(&pid, &resource, git_scope),
+        let read = move || {
+            match &chat {
+                Some(chat) => {
+                    let git = runtime.git_file_diff(&pid, &resource);
+                    runtime.chat_diff(&pid, chat, &resource, git).0
                 }
-                .map_err(|err| err.public_message())
-            });
-            let result = result.await;
-            let _ = this.update(cx, |pane, cx| {
-                if pane.diff_requested_key.as_ref() == Some(&key) {
-                    let old = pane.diff_cache.take().and_then(|(_, diff)| diff.ok());
-                    pane.diff_surface.follow_comment(old, result.as_ref().ok());
-                    pane.diff_cache = Some((key, result));
-                    pane.diff_surface.prepared = None;
-                    pane.diff_loading = false;
-                    pane.diff_task = None;
-                    cx.notify();
-                }
-            });
+                None => runtime.git_scoped_file_diff(&pid, &resource, git_scope),
+            }
+            .map_err(|err| err.public_message())
+        };
+        self.diff_task = Some(load(cx, read, move |pane, result, cx| {
+            if pane.diff_requested_key.as_ref() == Some(&key) {
+                let old = pane.diff_cache.take().and_then(|(_, diff)| diff.ok());
+                pane.diff_surface.follow_comment(old, result.as_ref().ok());
+                pane.diff_cache = Some((key, result));
+                pane.diff_surface.prepared = None;
+                pane.diff_loading = false;
+                pane.diff_task = None;
+                cx.notify();
+            }
         }));
     }
 

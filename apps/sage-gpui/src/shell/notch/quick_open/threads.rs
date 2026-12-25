@@ -1,14 +1,15 @@
 use std::collections::BTreeMap;
 
 use gpui::{
-    AppContext as _, Context, Div, ParentElement as _, Stateful, StatefulInteractiveElement as _,
-    Styled as _, div, prelude::FluentBuilder as _, px,
+    Context, Div, ParentElement as _, Stateful, StatefulInteractiveElement as _, Styled as _, div,
+    prelude::FluentBuilder as _, px,
 };
 use gpui_component::{StyledExt as _, h_flex, v_flex};
 use sage_acp_protocol::contract::SageChatId;
 
 use super::QuickOpen;
 use super::entries::{Entry, Rails};
+use crate::later::load;
 use crate::shell::chat_search::search_chats;
 use crate::shell::chat_search_text::{highlighted_text, render_chat_search_loading};
 use crate::shell::notch::shape::is_narrow;
@@ -35,27 +36,22 @@ impl QuickOpen {
         self.chats.begin(&projects, query.clone());
         let is_pending = self.chats.is_pending;
         self.list_found(cx);
-        self.task = Some(cx.spawn(async move |this, cx| {
-            if is_pending {
-                let runtime = runtime.clone();
-                let hits = cx
-                    .background_spawn(
-                        async move { search_chats(runtime.database(), &projects, &query) },
-                    )
-                    .await;
-                let _ = this.update(cx, |this, cx| {
-                    this.chats.finish(hits);
-                    this.list_found(cx);
-                });
-            }
-            let Ok(chats) = this.update(cx, |this, _| this.threads_without_status()) else {
-                return;
-            };
-            let rails = cx
-                .background_spawn(async move { runtime.load_rail_statuses(chats) })
-                .await;
-            let _ = this.update(cx, |this, cx| this.add_statuses(rails, cx));
+        if !is_pending {
+            return self.load_statuses(cx);
+        }
+        let search = move || search_chats(runtime.database(), &projects, &query);
+        self.task = Some(load(cx, search, |this, hits, cx| {
+            this.chats.finish(hits);
+            this.list_found(cx);
+            this.load_statuses(cx);
         }));
+    }
+
+    fn load_statuses(&mut self, cx: &mut Context<Self>) {
+        let runtime = self.state.read(cx).runtime.clone();
+        let chats = self.threads_without_status();
+        let read = move || runtime.load_rail_statuses(chats);
+        self.task = Some(load(cx, read, Self::add_statuses));
     }
 
     pub(super) fn add_statuses(&mut self, rails: Rails, cx: &mut Context<Self>) {

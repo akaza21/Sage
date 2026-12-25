@@ -5,18 +5,22 @@
 mod keep_alive;
 mod pinned_ux;
 
+pub(super) use keep_alive::right_pane_width;
 pub(super) use pinned_ux::RailHoverPrewarmState;
 
 use std::collections::HashSet;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use gpui::{AppContext as _, Context, Entity, Window};
 use sage_domain::chat::WorkbenchWindowMode;
 
 use crate::browser::{BrowserPane, BrowserTabState, LifecycleAction, shared_host_memory_bytes};
+use crate::later::{after, load};
 use crate::state::{BrowserTabMetaPatch, RightPaneLens};
 
 use super::AgentRightPane;
+
+const MEMORY_SAMPLE_PAUSE: Duration = Duration::from_secs(15);
 
 impl AgentRightPane {
     pub(super) fn mount_browser_tab(
@@ -125,16 +129,11 @@ impl AgentRightPane {
         let lifecycle = &mut self.browser_lifecycle;
         if !tabs.is_empty() && lifecycle.begin_keep_alive_refresh(pinned_rev, &projects) {
             let runtime = self.state.read(cx).runtime.clone();
-            cx.spawn(async move |this, cx| {
-                let rules = cx.background_spawn(async move {
-                    keep_alive::load_keep_alive_rules(&runtime, &projects)
-                });
-                let rules = rules.await;
-                let _ = this.update(cx, |pane, cx| {
-                    pane.browser_lifecycle
-                        .apply_keep_alive_rules(pinned_rev, rules);
-                    cx.notify();
-                });
+            let read = move || keep_alive::load_keep_alive_rules(&runtime, &projects);
+            load(cx, read, move |pane, rules, cx| {
+                pane.browser_lifecycle
+                    .apply_keep_alive_rules(pinned_rev, rules);
+                cx.notify();
             })
             .detach();
         }
@@ -189,17 +188,17 @@ impl AgentRightPane {
         self.schedule_memory_sample_timer(cx);
     }
 
-    fn set_tab_state(&self, id: u64, st: BrowserTabState, cx: &mut Context<Self>) {
-        self.state.update(cx, |s, cx| {
-            s.apply_browser_tab_patch(
-                id,
-                BrowserTabMetaPatch {
-                    lifecycle_state: Some(st),
-                    ..Default::default()
-                },
-                cx,
-            )
-        });
+    fn patch_tab(&self, id: u64, patch: BrowserTabMetaPatch, cx: &mut Context<Self>) {
+        self.state
+            .update(cx, |s, cx| s.apply_browser_tab_patch(id, patch, cx));
+    }
+
+    fn set_tab_state(&self, id: u64, state: BrowserTabState, cx: &mut Context<Self>) {
+        let patch = BrowserTabMetaPatch {
+            lifecycle_state: Some(state),
+            ..Default::default()
+        };
+        self.patch_tab(id, patch, cx);
     }
 
     fn apply_lifecycle_actions(
@@ -249,8 +248,7 @@ impl AgentRightPane {
                         patch.audible = Some(false);
                         patch.loading = Some(false);
                     }
-                    self.state
-                        .update(cx, |s, cx| s.apply_browser_tab_patch(id, patch, cx));
+                    self.patch_tab(id, patch, cx);
                 }
                 LifecycleAction::PreThaw(id) => {
                     if let Some(browser) = self.browsers.get(&id) {
@@ -274,19 +272,17 @@ impl AgentRightPane {
             return;
         }
         let wait = deadline.saturating_duration_since(Instant::now());
-        self.browser_lifecycle_task = Some((
-            deadline,
-            cx.spawn(async move |this, cx| {
-                cx.background_executor().timer(wait).await;
-                let _ = this.update(cx, |pane, cx| {
-                    pane.browser_lifecycle_task = None;
-                    let now = Instant::now().max(deadline);
-                    let actions = pane.browser_lifecycle.tick(now, 0);
-                    pane.apply_lifecycle_actions(actions, now, None, cx);
-                    pane.schedule_lifecycle_timer(cx);
-                });
-            }),
-        ));
+        let tick = after(wait, cx, move |pane, cx| {
+            pane.browser_lifecycle_task = None;
+            pane.tick_lifecycle(Instant::now().max(deadline), 0, cx);
+        });
+        self.browser_lifecycle_task = Some((deadline, tick));
+    }
+
+    fn tick_lifecycle(&mut self, now: Instant, memory: u64, cx: &mut Context<Self>) {
+        let actions = self.browser_lifecycle.tick(now, memory);
+        self.apply_lifecycle_actions(actions, now, None, cx);
+        self.schedule_lifecycle_timer(cx);
     }
 
     /// Dedicated bounded 15 s RSS sampler (`Y6`/`P2-5`): feeds each fresh reading to `tick` once.
@@ -298,21 +294,13 @@ impl AgentRightPane {
         if self.browser_mem_sample_task.is_some() {
             return;
         }
-        self.browser_mem_sample_task = Some(cx.spawn(async move |this, cx| {
-            cx.background_executor()
-                .timer(std::time::Duration::from_secs(15))
-                .await;
-            let mem_bytes = cx
-                .background_spawn(async { shared_host_memory_bytes() })
-                .await;
-            let _ = this.update(cx, |pane, cx| {
-                pane.browser_mem_sample_task = None;
-                let now = Instant::now();
-                let actions = pane.browser_lifecycle.tick(now, mem_bytes);
-                pane.apply_lifecycle_actions(actions, now, None, cx);
-                pane.schedule_lifecycle_timer(cx);
-                pane.schedule_memory_sample_timer(cx);
-            });
+        self.browser_mem_sample_task = Some(after(MEMORY_SAMPLE_PAUSE, cx, |pane, cx| {
+            pane.browser_mem_sample_task =
+                Some(load(cx, shared_host_memory_bytes, |pane, memory, cx| {
+                    pane.browser_mem_sample_task = None;
+                    pane.tick_lifecycle(Instant::now(), memory, cx);
+                    pane.schedule_memory_sample_timer(cx);
+                }));
         }));
     }
 
@@ -337,18 +325,13 @@ impl AgentRightPane {
             return;
         }
         let delay = self.browser_lifecycle.policy().hover_prethaw_delay;
-        self.browser_hover.hover_task = Some((
-            id,
-            cx.spawn(async move |this, cx| {
-                cx.background_executor().timer(delay).await;
-                let _ = this.update(cx, |pane, cx| {
-                    pane.browser_hover.hover_task = None;
-                    if let Some(action) = pane.browser_lifecycle.on_hover_rest(id) {
-                        pane.apply_lifecycle_actions(vec![action], Instant::now(), None, cx);
-                    }
-                });
-            }),
-        ));
+        let rest = after(delay, cx, move |pane, cx| {
+            pane.browser_hover.hover_task = None;
+            if let Some(action) = pane.browser_lifecycle.on_hover_rest(id) {
+                pane.apply_lifecycle_actions(vec![action], Instant::now(), None, cx);
+            }
+        });
+        self.browser_hover.hover_task = Some((id, rest));
     }
 
     pub(super) fn toggle_browser_tab_mute(&mut self, id: u64, cx: &mut Context<Self>) {
@@ -363,8 +346,7 @@ impl AgentRightPane {
             audible: next_muted.then_some(false),
             ..Default::default()
         };
-        self.state
-            .update(cx, |s, cx| s.apply_browser_tab_patch(id, patch, cx));
+        self.patch_tab(id, patch, cx);
         self.browser_lifecycle.set_audio_state(
             id,
             audible && !next_muted,

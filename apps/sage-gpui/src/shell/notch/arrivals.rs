@@ -6,6 +6,7 @@ use sage_domain::chat::WorkbenchWindowMode;
 use sage_workbench_store::UiTheme;
 
 use super::{FADE_OUT, KeptReply, Layer, Mode, Notch};
+use crate::later::{after, after_in};
 use crate::requests::{RequestCard, RequestTextBox};
 use crate::shell::titlebar_parts::editor_command_center_label;
 use crate::state::{ANSWER_HOLD, ActiveOverlay, SurfacePage, WorkbenchState};
@@ -92,11 +93,12 @@ impl Notch {
         }
         self.refresh(cx);
         let fresh = self.find_unannounced(cx);
-        let gone = self.layer.request.as_ref().is_some_and(|(request, _)| {
-            let id = request.request_id.as_str();
-            !self.seen.waiting.iter().any(|waiting| waiting == id)
+        let shown = self.layer.request.as_ref().map(|(request, _)| request);
+        let gone = shown.is_some_and(|shown| {
+            let mut waiting = self.seen.waiting.iter();
+            !waiting.any(|id| id == shown.request_id.as_str())
         });
-        let first = self.waiting.first().map(|(request, _)| request.clone());
+        let in_view = shown.is_some_and(|shown| self.seen.shows(shown));
         match self.layer.mode {
             mode if let Some(overlay) = self.seen.searching => {
                 let quick = self.quick_open.clone();
@@ -121,19 +123,11 @@ impl Notch {
                 self.return_typed_reply(window, cx);
                 self.close(window, cx);
             }
-            Mode::Open if self.layer.request.is_none() && first.is_some() => {
+            Mode::Open if self.layer.request.is_none() && !self.waiting.is_empty() => {
                 self.give_focus_back(window, cx);
-                self.show(Mode::Arrived, first, window, cx);
+                self.show(Mode::Arrived, self.first_waiting(), window, cx);
             }
-            Mode::Arrived
-                if gone
-                    || !self.seen.announces()
-                    || self
-                        .layer
-                        .request
-                        .as_ref()
-                        .is_some_and(|(r, _)| self.seen.shows(r)) =>
-            {
+            Mode::Arrived if gone || in_view || !self.seen.announces() => {
                 self.show(Mode::Rest, None, window, cx);
             }
             Mode::Rest if self.seen.announces() && !fresh.is_empty() => {
@@ -184,11 +178,16 @@ impl Notch {
         fresh
     }
 
+    pub(super) fn first_waiting(&self) -> Option<OpenRequest> {
+        self.waiting.first().map(|(request, _)| request.clone())
+    }
+
     pub(super) fn find_waiting(&self, id: &str) -> Option<OpenRequest> {
         self.waiting
             .iter()
-            .find(|(request, _)| request.request_id.as_str() == id)
-            .map(|(request, _)| request.clone())
+            .map(|(request, _)| request)
+            .find(|request| request.request_id.as_str() == id)
+            .cloned()
     }
 
     pub(super) fn show(
@@ -220,12 +219,9 @@ impl Notch {
         let old = std::mem::replace(&mut self.layer, next);
         if !cx.reduce_motion() {
             self.leaving = Some(old);
-            self.leave_task = Some(cx.spawn(async move |this, cx| {
-                cx.background_executor().timer(FADE_OUT).await;
-                let _ = this.update(cx, |this, cx| {
-                    this.leaving = None;
-                    cx.notify();
-                });
+            self.leave_task = Some(after(FADE_OUT, cx, |this, cx| {
+                this.leaving = None;
+                cx.notify();
             }));
         }
         self.shown_at = cx.background_executor().now();
@@ -254,12 +250,9 @@ impl Notch {
     ) {
         self.overdue = false;
         self.shrink_task = stays.map(|stays| {
-            cx.spawn_in(window, async move |this, cx| {
-                cx.background_executor().timer(stays).await;
-                let _ = this.update_in(cx, |this, window, cx| {
-                    this.overdue = true;
-                    this.shrink_unless_hovered(window, cx);
-                });
+            after_in(stays, window, cx, |this, window, cx| {
+                this.overdue = true;
+                this.shrink_unless_hovered(window, cx);
             })
         });
     }

@@ -3,7 +3,7 @@
 use std::rc::Rc;
 
 use gpui::{
-    AnyElement, Context, Div, FontWeight, InteractiveElement, IntoElement, ParentElement, Stateful,
+    AnyElement, Context, FontWeight, InteractiveElement, IntoElement, ParentElement,
     StatefulInteractiveElement, Styled, Window, div, prelude::*, px,
 };
 use gpui_component::button::{Button, ButtonVariants as _};
@@ -188,15 +188,17 @@ fn render_changes_toolbar(
     );
     let scope_open = pane.open_popover == Some(RightPopover::Scope);
     let options_open = pane.open_popover == Some(RightPopover::ViewOpts);
-    let gear = tinted_icon(
-        IconName::Settings2,
-        14.0,
-        if options_open {
-            p.text_primary
-        } else {
-            p.text_secondary
-        },
-    );
+    let gear = if options_open {
+        p.text_primary
+    } else {
+        p.text_secondary
+    };
+    let gear = tinted_icon(IconName::Settings2, 14.0, gear);
+    let last = count.saturating_sub(1);
+    let steps = [
+        ("rp-prev-file", IconName::ChevronUp, "Previous file", last),
+        ("rp-next-file", IconName::ChevronDown, "Next file", 1),
+    ];
     h_flex()
         .h(px(40.0))
         .flex_shrink_0()
@@ -224,24 +226,17 @@ fn render_changes_toolbar(
                 .child(words(12.0, p.text_muted, count_label))
                 .child(tinted_icon(IconName::ChevronDown, 11.0, p.text_secondary)),
         )
-        .child(step_file_btn(
-            "rp-prev-file",
-            IconName::ChevronUp,
-            "Previous file",
-            count.saturating_sub(1),
-            count,
-            p,
-            cx,
-        ))
-        .child(step_file_btn(
-            "rp-next-file",
-            IconName::ChevronDown,
-            "Next file",
-            1,
-            count,
-            p,
-            cx,
-        ))
+        .children(steps.map(|(id, icon, label, delta)| {
+            let icon = tinted_icon(icon, 12.0, p.text_secondary);
+            icon_button(id, icon, label)
+                .debug_selector(move || id.into())
+                .hover(|h| h.bg(p.row_hover))
+                .on_click(cx.listener(move |pane, _, _, cx| {
+                    if count > 0 {
+                        pane.open_change((pane.selected_change_idx + delta) % count, None, cx);
+                    }
+                }))
+        }))
         .child(div().flex_1())
         .child(change_counts(adds, dels, p).mr(px(4.0)))
         .child(if expanded {
@@ -257,24 +252,4 @@ fn render_changes_toolbar(
                     pane.toggle_popover(RightPopover::ViewOpts, window, cx);
                 })),
         )
-}
-
-fn step_file_btn(
-    id: &'static str,
-    icon: IconName,
-    label: &'static str,
-    delta: usize,
-    count: usize,
-    p: &SagePalette,
-    cx: &Context<AgentRightPane>,
-) -> Stateful<Div> {
-    let icon = tinted_icon(icon, 12.0, p.text_secondary);
-    icon_button(id, icon, label)
-        .debug_selector(move || id.into())
-        .hover(|h| h.bg(p.row_hover))
-        .on_click(cx.listener(move |pane, _, _, cx| {
-            if count > 0 {
-                pane.open_change((pane.selected_change_idx + delta) % count, None, cx);
-            }
-        }))
 }

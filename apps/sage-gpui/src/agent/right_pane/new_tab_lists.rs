@@ -16,6 +16,7 @@ use crate::browser::{
     resolve_omnibox_input,
 };
 use crate::file_icons::render_file_icon;
+use crate::later::load;
 use crate::popover::{popover_menu_row_shell, popover_surface};
 use crate::theme::SagePalette;
 
@@ -96,21 +97,18 @@ impl AgentRightPane {
         let query = self.new_tab_url_input.read(cx).value().to_string();
         let history = self.state.read(cx).runtime.browsing_history();
         let svg = cx.svg_renderer();
-        self.new_tab_search.task = Some(cx.spawn(async move |this, cx| {
-            let hits = cx.background_spawn(async move {
-                hydrate_favicons_from_history(&history, &svg);
-                query_history_suggestions(&history, &query)
-            });
-            let hits = hits.await;
-            let _ = this.update(cx, |pane, cx| {
-                flush_dropped_favicons(cx);
-                if pane.new_tab_search.seq != seq || !pane.new_tab_search.focused {
-                    return;
-                }
-                pane.new_tab_search.web_suggestions = hits;
-                pane.new_tab_search.selected = None;
-                cx.notify();
-            });
+        let find = move || {
+            hydrate_favicons_from_history(&history, &svg);
+            query_history_suggestions(&history, &query)
+        };
+        self.new_tab_search.task = Some(load(cx, find, move |pane, hits, cx| {
+            flush_dropped_favicons(cx);
+            if pane.new_tab_search.seq != seq || !pane.new_tab_search.focused {
+                return;
+            }
+            pane.new_tab_search.web_suggestions = hits;
+            pane.new_tab_search.selected = None;
+            cx.notify();
         }));
     }
 

@@ -14,7 +14,7 @@ use std::time::{Duration, Instant};
 
 use gpui::{
     AnimationExt as _, AppContext as _, Context, Entity, FocusHandle, InteractiveElement as _,
-    IntoElement, MouseButton, ParentElement as _, Render, SpringAnimation, SpringConfig,
+    IntoElement, MouseButton, ParentElement as _, Pixels, Render, SpringAnimation, SpringConfig,
     SpringPlayback, StatefulInteractiveElement as _, Styled as _, Subscription, Task, Window, div,
     prelude::FluentBuilder as _, px,
 };
@@ -54,6 +54,15 @@ struct Layer {
 struct KeptReply {
     chat: String,
     text: String,
+}
+
+impl KeptReply {
+    fn to(request: &OpenRequest, text: &str) -> Self {
+        Self {
+            chat: request.item.chat_id.as_str().to_owned(),
+            text: text.to_owned(),
+        }
+    }
 }
 
 struct Sent {
@@ -256,29 +265,29 @@ impl Render for Notch {
             let spring = SpringAnimation::new(config).to(px(to));
             spring.with_epsilon(0.1).playback(playback)
         };
-        let (width_drawn, height_drawn, center_drawn) =
-            (self.drawn.clone(), self.drawn.clone(), self.drawn.clone());
+        let keep = |set: fn(&mut Shape, f32)| {
+            let drawn = self.drawn.clone();
+            move |value: Pixels| {
+                let mut shape = drawn.get();
+                set(&mut shape, value.into());
+                drawn.set(shape);
+                shape
+            }
+        };
+        let keep_width = keep(|shape, width| shape.width = width);
+        let keep_height = keep(|shape, height| shape.height = height.max(REST_HEIGHT));
+        let keep_center = keep(|shape, center| shape.center = center);
         let frame = frame
             .with_spring(
                 "notch-width",
                 spring(self.springs.0, target.width),
-                move |frame, width| {
-                    let shape = Shape {
-                        width: f32::from(width),
-                        ..width_drawn.get()
-                    };
-                    width_drawn.set(shape);
-                    shape::draw(frame, shape, &palette, layers)
-                },
+                move |frame, width| shape::draw(frame, keep_width(width), &palette, layers),
             )
             .with_spring(
                 "notch-height",
                 spring(self.springs.1, target.height),
                 move |frame, height| {
-                    height_drawn.set(Shape {
-                        height: f32::from(height).max(REST_HEIGHT),
-                        ..height_drawn.get()
-                    });
+                    keep_height(height);
                     frame
                 },
             )
@@ -286,10 +295,7 @@ impl Render for Notch {
                 "notch-center",
                 spring(self.springs.0, target.center),
                 move |frame, center| {
-                    center_drawn.set(Shape {
-                        center: f32::from(center),
-                        ..center_drawn.get()
-                    });
+                    keep_center(center);
                     frame
                 },
             );

@@ -65,17 +65,17 @@ impl AgentRightPane {
         }
         let sent = self.state.update(cx, |s, cx| {
             let chat_id = s.active_chat_id.clone();
-            if let Some(cid) = chat_id.as_deref()
-                && s.chat_pages
-                    .get(cid)
-                    .is_some_and(|loaded| loaded.view.cancellable_turn_id.is_some())
-            {
-                if s.queue_prompt(cid, trimmed, cx) {
+            let running = chat_id.as_ref().filter(|id| {
+                let page = s.chat_pages.get(*id);
+                page.is_some_and(|loaded| loaded.view.cancellable_turn_id.is_some())
+            });
+            if let Some(chat_id) = running {
+                let queued = s.queue_prompt(chat_id, trimmed, cx);
+                if queued {
                     s.push_toast("Queued message for active chat.", false);
                     cx.notify();
-                    return true;
                 }
-                return false;
+                return queued;
             }
             s.dispatch_prompt_to_chat(chat_id, trimmed, false, cx)
                 .is_ok()

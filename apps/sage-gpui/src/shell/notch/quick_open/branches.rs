@@ -1,4 +1,4 @@
-use gpui::{AppContext as _, Context, Window};
+use gpui::{Context, Window};
 use gpui_kit_assets::IconName as AssetIcon;
 use sage_git::BranchDetail;
 
@@ -7,6 +7,7 @@ use super::{MORE_ROWS, QuickOpen};
 use crate::agent::format_relative_age;
 use crate::editor::BranchAction;
 use crate::editor::git_rules::admit_local_branch_name;
+use crate::later::load_in;
 use crate::shell::chat_search_text::find_case_insensitive_match_ranges;
 use crate::state::WorkbenchState;
 use sage_core::time::now_millis;
@@ -69,27 +70,18 @@ impl BranchList {
                 })
                 .collect(),
             BranchStep::Switch => {
+                use BranchStep::{Base, Delete, Name};
+                let (step, act) = (Run::BranchStep, Run::Branch);
+                let (plus, name) = (AssetIcon::Plus, Name { from: None });
                 let steps = [
-                    (
-                        "Create new branch…",
-                        AssetIcon::Plus,
-                        Run::BranchStep(BranchStep::Name { from: None }),
-                    ),
-                    (
-                        "Create new branch from…",
-                        AssetIcon::Plus,
-                        Run::BranchStep(BranchStep::Base),
-                    ),
+                    ("Create new branch…", plus, step(name)),
+                    ("Create new branch from…", plus, step(Base)),
                     (
                         "Create new worktree…",
                         AssetIcon::FolderGit2,
-                        Run::Branch(BranchAction::CreateWorktree),
+                        act(BranchAction::CreateWorktree),
                     ),
-                    (
-                        "Delete branch…",
-                        AssetIcon::Trash,
-                        Run::BranchStep(BranchStep::Delete),
-                    ),
+                    ("Delete branch…", AssetIcon::Trash, step(Delete)),
                 ];
                 let steps = steps.into_iter().filter(|(label, ..)| fits(label));
                 let mut entries: Vec<_> = steps
@@ -201,22 +193,18 @@ impl QuickOpen {
         };
         let runtime = state.runtime.clone();
         self.is_listing = true;
-        self.task = Some(cx.spawn_in(window, async move |this, cx| {
-            let found = cx
-                .background_spawn(async move { runtime.git_branch_details(&project, &root) })
-                .await;
-            let _ = this.update_in(cx, |this, window, cx| {
-                match found {
-                    Ok(found) => {
-                        this.branches.all = Some(found);
-                        let query = this.typed.trim().to_owned();
-                        this.show_branches(&query);
-                    }
-                    Err(_) => this.note = Some("Git could not list the branches."),
+        let read = move || runtime.git_branch_details(&project, &root);
+        self.task = Some(load_in(window, cx, read, |this, found, window, cx| {
+            match found {
+                Ok(found) => {
+                    this.branches.all = Some(found);
+                    let query = this.typed.trim().to_owned();
+                    this.show_branches(&query);
                 }
-                this.pick(0, cx);
-                this.finish_listing(window, cx);
-            });
+                Err(_) => this.note = Some("Git could not list the branches."),
+            }
+            this.pick(0, cx);
+            this.finish_listing(window, cx);
         }));
     }
 }
