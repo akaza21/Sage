@@ -387,7 +387,7 @@ impl BrowserPane {
         }
         if self.pending_preview_focus && matches!(self.surface, super::EngineSurface::Live(_)) {
             self.pending_preview_focus = false;
-            if !self.url_focused && self.pane_focus.contains_focused(window, cx) {
+            if self.pane_focus.is_focused(window) {
                 window.focus(&self.preview_focus, cx);
             }
         }
