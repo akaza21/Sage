@@ -21,7 +21,7 @@ use super::turn_window::{TurnFrame, render_resting_turn};
 use crate::state::{LoadedChat, WorkbenchState, is_edit_made, resolve_harness_id_for_binding};
 use crate::theme::SagePalette;
 
-#[derive(Default)]
+#[derive(Default, PartialEq)]
 pub(super) struct LoadedChatBodyProps {
     pub chat_id: Option<String>,
     pub harness_brand: Option<sage_domain::harness::HarnessBrand>,

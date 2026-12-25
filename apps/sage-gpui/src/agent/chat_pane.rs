@@ -64,6 +64,7 @@ mod tool_groups;
 mod tool_net_rows;
 mod tool_rows;
 mod tool_wording;
+mod transcript;
 mod turn;
 pub(super) mod turn_actions;
 mod turn_items;
@@ -172,7 +173,7 @@ pub(crate) struct ChatPane {
     last_live_turn_id: Option<String>,
     had_pending_send: bool,
     turn_window: turn_window::TurnWindow,
-    transcript: Entity<turn_window::Transcript>,
+    transcript: Entity<transcript::Transcript>,
     resize_anchor: resize_anchor::ResizeScrollTracker,
     pub(super) shimmer_task: Option<Task<()>>,
     pub(super) pending_shimmer_task: Option<Task<()>>,
@@ -195,7 +196,6 @@ impl ChatPane {
     ) -> Self {
         let (pane, weak_pane) = (cx.entity(), cx.weak_entity());
         let composer = cx.new(|cx| ComposerView::new(state.clone(), slot, weak_pane, window, cx));
-        let transcript = cx.new(|cx| turn_window::Transcript::new(&pane, cx));
         let find_input = cx.new(|cx| InputState::new(window, cx).placeholder("Find in chat…"));
         let approval_input = cx.new(|cx| {
             InputState::new(window, cx).placeholder("Or tell the agent what to do instead…")
@@ -275,7 +275,7 @@ impl ChatPane {
             last_live_turn_id: None,
             had_pending_send: false,
             turn_window: Default::default(),
-            transcript,
+            transcript: cx.new(|cx| transcript::Transcript::new(&pane, cx)),
             resize_anchor: resize_anchor::ResizeScrollTracker::default(),
             shimmer_task: None,
             pending_shimmer_task: None,

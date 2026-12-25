@@ -313,9 +313,11 @@ pub(super) fn render_loaded_chat_body(
         .as_deref()
         .unwrap_or(DRAFT_CHAT_KEY)
         .to_owned();
-    pane_ref
-        .transcript
-        .update(cx, |transcript, _| transcript.props = props);
+    let has_new_props = pane_ref.transcript.update(cx, |transcript, _| {
+        let is_new = transcript.props != props;
+        transcript.props = props;
+        is_new
+    });
     let state_snap = pane_ref.state.read(cx);
     let chat = state_snap.chat_pages.get(&chat_key);
     if chat.is_none() && !state_snap.pending_send_turns.contains_key(&chat_key) {
@@ -326,11 +328,10 @@ pub(super) fn render_loaded_chat_body(
         .filter(|_| pending_approval.is_some())
         .map_or(0, pending_permission_count);
     let transcript = pane_ref.transcript.clone();
-    let transcript = match pending_approval {
-        Some(_) => transcript.into_any_element(),
-        None => {
-            cached_unless_screen_reader(transcript, StyleRefinement::default().size_full(), window)
-        }
+    let transcript = if pending_approval.is_some() || has_new_props {
+        transcript.into_any_element()
+    } else {
+        cached_unless_screen_reader(transcript, StyleRefinement::default().size_full(), window)
     };
     let notices =
         chat.and_then(|chat| render_session_notices(chat, &chat_key, state_snap, palette));
