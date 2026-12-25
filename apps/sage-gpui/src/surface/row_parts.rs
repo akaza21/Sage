@@ -1,12 +1,12 @@
 use gpui::{
-    Div, FocusHandle, InteractiveElement as _, Role, SharedString, Stateful,
+    Div, FocusHandle, InteractiveElement as _, ParentElement as _, Role, SharedString, Stateful,
     StatefulInteractiveElement as _, Styled as _, div, prelude::FluentBuilder as _, px,
     transparent_black,
 };
 use gpui_component::{Icon, h_flex};
 
 use crate::theme::SagePalette;
-use crate::ui::{accent_ring, icon_button, keyboard_ring};
+use crate::ui::{icon_button, keyboard_ring};
 
 pub(super) fn selectable_list(
     focus: &FocusHandle,
@@ -51,7 +51,9 @@ pub(super) fn selectable_row(
             row.bg(palette.row_selected).rounded(px(8.0))
         })
         .when(focused, |row| {
-            row.aria_active_descendant().shadow(accent_ring(&palette))
+            let ring = div().absolute().inset_0().rounded(px(8.0));
+            row.aria_active_descendant()
+                .child(ring.border_1().border_color(palette.accent))
         })
 }
 

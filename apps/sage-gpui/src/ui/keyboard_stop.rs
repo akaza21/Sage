@@ -5,14 +5,10 @@ use gpui::{
 
 use crate::theme::SagePalette;
 
-pub fn accent_ring(palette: &SagePalette) -> Vec<BoxShadow> {
-    let ring = BoxShadow::new(px(0.0), px(0.0), palette.accent);
-    vec![ring.spread_radius(px(1.0)).inset()]
-}
-
 pub fn keyboard_ring(style: StyleRefinement, palette: &SagePalette) -> StyleRefinement {
-    let ring = accent_ring(palette);
-    style.border_color(palette.accent).shadow(ring)
+    let ring = BoxShadow::new(px(0.0), px(0.0), palette.accent);
+    let ring = ring.spread_radius(px(1.0)).inset();
+    style.border_color(palette.accent).shadow(vec![ring])
 }
 
 pub trait KeyboardStop: Sized {
