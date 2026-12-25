@@ -69,6 +69,9 @@ pub(super) fn redact_tokens(input: &str, tokens: Vec<ShellToken>) -> String {
             &input[token.start..token.end]
         });
         password_cli_context.advance(cooked);
+        if input[token.start..token.end].ends_with(';') {
+            password_cli_context = PasswordCliContext::None;
+        }
         redact_next = (separated_flag && !assigned)
             || auth_marker
             || (header && lower.ends_with(':'))

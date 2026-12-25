@@ -556,6 +556,9 @@ fn a_permission_card_shows_the_whole_command_and_hides_only_its_secrets() {
         "redis-cli -p 6379 get a",
         "echo done | tee notes.md",
         "echo done | grep password",
+        "curl https://x.dev; sort -nu names",
+        "redis-cli info; ls -a src",
+        "git diff curl -U5",
         "echo done || docker login",
         "echo \"$REGISTRY\" | docker login",
     ] {

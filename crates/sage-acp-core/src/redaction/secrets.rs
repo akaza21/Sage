@@ -60,7 +60,7 @@ impl PasswordCliContext {
     }
 
     pub(crate) fn has_attached_password(self, token: &str) -> bool {
-        self == Self::Curl && curl_login(token).is_some_and(|login| !login.is_empty())
+        self == Self::Curl && curl_login(token).is_some_and(|login| login.contains(':'))
     }
 
     pub(crate) fn is_plain_user_flag(self, token: &str) -> bool {
@@ -76,6 +76,7 @@ pub(crate) struct SecretContext {
     key_waiting: bool,
     colon_key_waiting: bool,
     password_cli_context: PasswordCliContext,
+    quoted_since_cli: bool,
 }
 
 impl SecretContext {
@@ -110,9 +111,11 @@ impl SecretContext {
     }
 
     pub(crate) fn finish_value(&mut self) {
-        let keep_cli = self.password_cli_context;
-        *self = Self::default();
-        self.password_cli_context = keep_cli;
+        *self = Self {
+            password_cli_context: self.password_cli_context,
+            quoted_since_cli: self.quoted_since_cli,
+            ..Self::default()
+        };
     }
 
     pub(crate) fn redact(
@@ -157,6 +160,8 @@ impl SecretContext {
                     .password_cli_context
                     .has_attached_password(body.trim_matches(['\'', '"', '`'])));
         if !body.is_empty() {
+            self.quoted_since_cli = self.password_cli_context != PasswordCliContext::None
+                && (self.quoted_since_cli || body.contains(['\'', '"']));
             let token = body.trim_matches(|character: char| {
                 matches!(character, '\'' | '"' | '`' | '{' | '}' | ',' | ';')
             });
@@ -165,7 +170,12 @@ impl SecretContext {
             } else if !literal_value {
                 self.password_cli_context.advance(token);
             }
-            let short_p_password = self.password_cli_context.is_short_password_flag(token);
+            let short_flag = self.password_cli_context.is_short_password_flag(token);
+            let closes_code = short_flag && mode == super::Mode::Prose && body.ends_with('`');
+            let short_p_password = short_flag && !closes_code;
+            if closes_code || (body.ends_with(';') && !self.quoted_since_cli) {
+                self.password_cli_context = PasswordCliContext::None;
+            }
             let separated_assignment = token
                 .split_once('=')
                 .or_else(|| token.split_once(':'))
