@@ -953,13 +953,12 @@ fn finished_work_can_be_reviewed_reopened_and_continued(cx: &mut TestAppContext)
     assert!(now.shows("carried-summary"), "it goes on in Surface");
 }
 
-#[gpui::test]
-fn now_opens_the_fork_whose_answer_or_request_it_shows(cx: &mut TestAppContext) {
-    let mut now = open_now(cx, &[]);
-    let (main, [session, turn]) = finished_chat(&mut now, "Fixed");
-    let (rt, project) =
-        (now.state).read_with(now.cx, |s, _| (s.runtime.clone(), s.projects[0].id.clone()));
-    let fork = rt.create_chat(&project).unwrap();
+fn answer_in_fork(
+    rt: &BackendRuntime,
+    project: &str,
+    [main, session, turn]: [&str; 3],
+    (fork, state): (&str, &str),
+) -> [String; 2] {
     rt.database()
         .write_connection()
         .unwrap()
@@ -967,17 +966,23 @@ fn now_opens_the_fork_whose_answer_or_request_it_shows(cx: &mut TestAppContext) 
             "INSERT INTO chat_lineage(child_project_id,child_chat_id,parent_project_id,
                parent_chat_id,source_session_id,source_turn_id,relation,created_at)
              VALUES(?1,?2,?1,?3,?4,?5,'nativeFork',1)",
-            [&project, &fork, &main, &session, &turn],
+            [project, fork, main, session, turn],
         )
         .unwrap();
-    let ids = seed_turn(&rt, &project, &fork, "completed", 30);
-    seed_item(&rt, &fork, &ids, "completed", RESULT, 31);
-    for asks in [false, true] {
-        if asks {
-            seed_request_in(&rt, &project, &fork, &ids, PERMISSION, 40);
-        }
+    let ids = seed_turn(rt, project, fork, state, 30);
+    seed_item(rt, fork, &ids, "completed", RESULT, 31);
+    ids
+}
+
+#[gpui::test]
+fn now_opens_the_chat_that_answered_works_or_asks(cx: &mut TestAppContext) {
+    let mut now = open_now(cx, &[]);
+    let (main, [session, turn]) = finished_chat(&mut now, "Fixed");
+    let (rt, project) =
+        (now.state).read_with(now.cx, |s, _| (s.runtime.clone(), s.projects[0].id.clone()));
+    let source = [&*main, &*session, &*turn];
+    let opened = |now: &mut NowBench, button: &'static str| {
         now.state.update(now.cx, |s, cx| {
-            s.select_chat(main.clone(), cx);
             s.set_window_mode(WorkbenchWindowMode::Surface, cx);
             s.handle_backend_event(BackendEvent::Resync, cx);
             s.handle_backend_event(BackendEvent::OpenRequestsChanged, cx);
@@ -985,11 +990,31 @@ fn now_opens_the_fork_whose_answer_or_request_it_shows(cx: &mut TestAppContext) 
         for _ in 0..3 {
             now.settle(1_000);
         }
-        now.click("now-card-open");
+        now.click(button);
         now.settle(1_000);
-        let open = |s: &WorkbenchState, _: &gpui::App| s.active_chat_id.clone();
-        assert_eq!(now.state.read_with(now.cx, open).as_ref(), Some(&fork));
-    }
+        now.state.read_with(now.cx, |s, _| s.active_chat_id.clone())
+    };
+    let answered = rt.create_chat(&project).unwrap();
+    answer_in_fork(&rt, &project, source, (&answered, "completed"));
+    assert_eq!(opened(&mut now, "now-card-open"), Some(answered));
+
+    let database = rt.database().write_connection().unwrap();
+    database
+        .execute(
+            "INSERT INTO turns(id,project_id,chat_id,session_id,runtime_epoch,ordinal,
+               client_intent_id,state,delivery_state,revision,created_at,updated_at)
+             SELECT 'works',project_id,chat_id,session_id,1,2,'works','running','correlated',1,50,50
+             FROM turns WHERE id=?1",
+            [&turn],
+        )
+        .unwrap();
+    drop(database);
+    assert_eq!(opened(&mut now, "now-only-open"), Some(main.clone()));
+
+    let asking = rt.create_chat(&project).unwrap();
+    let ids = answer_in_fork(&rt, &project, source, (&asking, "running"));
+    seed_request_in(&rt, &project, &asking, &ids, PERMISSION, 40);
+    assert_eq!(opened(&mut now, "now-card-open"), Some(asking));
 }
 
 #[gpui::test]

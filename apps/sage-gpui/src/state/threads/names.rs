@@ -1,8 +1,9 @@
 use std::sync::Arc;
 
 use sage_acp_store::OpenRequest;
+use sage_ui_model::RailSessionStatus;
 
-use super::{SideChat, ThreadRow};
+use super::{ChatWork, SideChat, ThreadRow};
 use crate::shell::display_chat_title;
 use crate::state::WorkbenchState;
 use crate::ui::Status;
@@ -23,6 +24,14 @@ impl WorkbenchState {
         };
         let shown = request.map_or_else(answered, |request| Some(request.item.chat_id.as_str()));
         shown.filter(is_side_chat).unwrap_or(thread_id).to_owned()
+    }
+
+    pub(crate) fn chat_that(&self, is: RailSessionStatus, thread_id: &str) -> String {
+        let matches = |work: &ChatWork| work.rail.is_some_and(|rail| rail.status == is);
+        let row = self.thread_of_chat(thread_id);
+        let row = row.filter(|row| !matches(&row.main_chat));
+        let side = row.and_then(|row| row.side_chats.iter().find(|side| matches(&side.work)));
+        side.map_or(thread_id, |side| &side.chat_id).to_owned()
     }
 
     pub fn shown_chat_title(&self, chat_id: &str) -> String {

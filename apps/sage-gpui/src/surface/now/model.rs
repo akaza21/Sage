@@ -168,7 +168,11 @@ impl NowModel {
                 });
             let row = ThreadRow {
                 id: chat.id.clone(),
-                opens: s.chat_to_open(&chat.id, None),
+                opens: match status {
+                    Status::Running => s.chat_that(RailSessionStatus::Working, &chat.id),
+                    Status::NeedsInput => s.chat_that(RailSessionStatus::Waiting, &chat.id),
+                    _ => s.chat_to_open(&chat.id, None),
+                },
                 project_id: Some(project.to_owned()),
                 project: project_name(s, project),
                 title: match unsent {
