@@ -12,7 +12,7 @@ use crate::{
 pub(crate) const MAX_QUERY_BYTES: usize = 512;
 pub const MAX_SEARCH_RESULTS: usize = 500;
 pub(crate) const MAX_SEARCH_FILES: u64 = MAX_WORKSPACE_FILES;
-pub(crate) const MAX_SEARCH_TOTAL_BYTES: u64 = 64 * 1024 * 1024;
+pub const MAX_SEARCH_TOTAL_BYTES: u64 = 512 * 1024 * 1024;
 pub(crate) const MAX_SEARCH_FILE_BYTES: u64 = 2 * 1024 * 1024;
 pub(crate) const MAX_SEARCH_ENTRIES: u64 = MAX_WORKSPACE_FILES;
 pub(crate) const MAX_SEARCH_DEPTH: usize = 32;
@@ -21,6 +21,22 @@ pub(crate) const MAX_RESOURCE_PATH_BYTES: usize = 16 * 1024;
 pub(crate) const MAX_SEARCH_DURATION: Duration = Duration::from_secs(10);
 pub(crate) const MAX_SEARCH_FILTER_PATTERNS: usize = 16;
 pub(crate) const MAX_SEARCH_FILTER_BYTES: usize = 2 * 1024;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SearchLimitReason {
+    Bytes,
+    Time,
+    Results,
+    Files,
+    FileSize,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WorkspaceSearchOutcome {
+    pub matches: Vec<WorkspaceSearchMatch>,
+    pub truncated: bool,
+    pub limit_reason: Option<SearchLimitReason>,
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct WorkspaceSearchMatch {

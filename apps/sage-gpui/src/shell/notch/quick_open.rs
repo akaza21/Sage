@@ -18,8 +18,7 @@ use sage_domain::chat::WorkbenchWindowMode;
 use sage_workspace::search::SearchControl;
 
 use self::branches::BranchList;
-use self::entries::{Entry, MAX_ROWS, Rails, Run};
-use crate::editor::symbols::document_symbols;
+use self::entries::{Entry, Rails, Run};
 use crate::editor::{ActiveCode, EditorView};
 use crate::runtime::next_file_search;
 use crate::shell::chat_search::ChatSearchState;
@@ -34,9 +33,9 @@ const KINDS: [(&str, ActiveOverlay); 5] = [
     ("%", ActiveOverlay::QuickSearch),
     ("?", ActiveOverlay::QuickAccess),
 ];
-const MORE_ROWS: &str = "There are more results. Type more to narrow the search.";
 const SEARCH_HINT: &str = "Search files by name, or type ? for more";
-const TYPING_PAUSE: Duration = Duration::from_millis(120);
+pub(super) const MORE_ROWS: &str = "There are more results. Type more to narrow the search.";
+pub(super) const TYPING_PAUSE: Duration = Duration::from_millis(120);
 
 pub(super) struct QuickOpen {
     state: Entity<WorkbenchState>,
@@ -52,6 +51,7 @@ pub(super) struct QuickOpen {
     overlay: ActiveOverlay,
     branches: BranchList,
     files: Vec<Entry>,
+    warm_project: Option<String>,
     text_search: SearchControl,
     chats: ChatSearchState,
     rails: Rails,
@@ -105,6 +105,7 @@ impl QuickOpen {
             overlay: ActiveOverlay::QuickOpen,
             branches: BranchList::default(),
             files: Vec::new(),
+            warm_project: None,
             text_search: SearchControl::default(),
             chats: ChatSearchState::default(),
             rails: Rails::new(),
@@ -127,6 +128,7 @@ impl QuickOpen {
         self.return_focus = window.focused(cx).filter(|it| *it != typing);
         self.session = next_file_search();
         self.files.clear();
+        self.warm_project = None;
         self.entries.clear();
         self.rails.clear();
         self.branches = BranchList::default();
@@ -234,71 +236,12 @@ impl QuickOpen {
         })
     }
 
-    fn active_code(&self, cx: &Context<Self>) -> Option<ActiveCode> {
+    pub(super) fn active_code(&self, cx: &Context<Self>) -> Option<ActiveCode> {
         let in_editor = self.state.read(cx).window_mode == WorkbenchWindowMode::Editor;
         in_editor.then(|| self.editor.read(cx).active_code(cx))?
     }
 
-    fn find_symbols(&mut self, query: String, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(code) = self.active_code(cx) else {
-            self.note = Some("Open a file in the Editor first to see its symbols.");
-            return;
-        };
-        self.is_listing = true;
-        self.task = Some(cx.spawn_in(window, async move |this, cx| {
-            let found = cx
-                .background_spawn(async move {
-                    let symbols = document_symbols(&code.text.to_string(), &code.path);
-                    Entry::symbols(symbols, &query)
-                })
-                .await;
-            let _ = this.update_in(cx, |this, window, cx| {
-                this.entries = found;
-                this.pick(0, cx);
-                this.finish_listing(window, cx);
-            });
-        }));
-    }
-
-    fn find_text(&mut self, query: String, window: &mut Window, cx: &mut Context<Self>) {
-        let state = self.state.read(cx);
-        let runtime = state.runtime.clone();
-        let project = state.active_project.as_ref().map(|it| it.id.clone());
-        let (Some(project), false) = (project, query.trim().is_empty()) else {
-            self.entries.clear();
-            self.note = Some("Type to search the text of every file in the open project.");
-            return;
-        };
-        self.is_listing = true;
-        let control = SearchControl::default();
-        self.text_search = control.clone();
-        self.task = Some(cx.spawn_in(window, async move |this, cx| {
-            cx.background_executor().timer(TYPING_PAUSE).await;
-            let found = cx
-                .background_spawn(async move {
-                    let options = Default::default();
-                    let found = runtime.search_workspace(&project, &query, &options, &control);
-                    found.map(|(hits, cut)| (Entry::text_matches(hits, &query), cut))
-                })
-                .await;
-            let _ = this.update_in(cx, |this, window, cx| {
-                (this.entries, this.note) = match found {
-                    Ok((entries, cut)) => {
-                        let cut = cut || entries.len() >= MAX_ROWS;
-                        (entries, cut.then_some(MORE_ROWS))
-                    }
-                    Err(_) => (
-                        Vec::new(),
-                        Some("The files of this project could not be searched."),
-                    ),
-                };
-                this.pick(0, cx);
-                this.finish_listing(window, cx);
-            });
-        }));
-    }
-
-    fn finish_listing(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn finish_listing(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.is_listing = false;
         if let Some(beside) = self.enter_when_found.take() {
             self.enter(beside, window, cx);
@@ -306,7 +249,7 @@ impl QuickOpen {
         cx.notify();
     }
 
-    fn pick(&mut self, index: usize, cx: &mut Context<Self>) {
+    pub(super) fn pick(&mut self, index: usize, cx: &mut Context<Self>) {
         self.picked = index;
         self.scroll.scroll_to_item(index);
         cx.notify();

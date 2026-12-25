@@ -2,12 +2,14 @@ use sage_core::error::{AppError, AppResult};
 
 use crate::Workspace;
 
+mod contained_dir;
 mod contained_file;
 mod control;
 mod engine;
 mod engine_walk;
 mod file_prefetch;
 mod file_scan;
+mod flat_scan;
 #[cfg(test)]
 mod listing_deadline_tests;
 mod literal_match;
@@ -18,7 +20,7 @@ pub mod types;
 pub use contained_file::handle_contract_relative;
 pub use control::SearchControl;
 pub use path_filter::search_globs;
-pub use types::WorkspaceSearchMatch;
+pub use types::{SearchLimitReason, WorkspaceSearchMatch, WorkspaceSearchOutcome};
 
 /// The Search panel's matching flags and path filters.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -68,25 +70,55 @@ pub fn search_workspaces(
     options: &WorkspaceSearchOptions,
     control: &SearchControl,
 ) -> AppResult<(Vec<WorkspaceSearchMatch>, bool)> {
-    search_workspaces_with(workspaces, query, options, &interactive_engine(control))
+    let outcome = search_workspaces_detailed(workspaces, query, options, control)?;
+    Ok((outcome.matches, outcome.truncated))
 }
 
+/// Multi-root search returning matches, truncation flag, and the exact
+/// `SearchLimitReason` when a limit stopped the search.
+pub fn search_workspaces_detailed(
+    workspaces: &[Workspace],
+    query: &str,
+    options: &WorkspaceSearchOptions,
+    control: &SearchControl,
+) -> AppResult<WorkspaceSearchOutcome> {
+    search_workspaces_with_outcome(workspaces, query, options, &interactive_engine(control))
+}
+
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "used by listing_deadline_tests")
+)]
 pub(crate) fn search_workspaces_with(
     workspaces: &[Workspace],
     query: &str,
     options: &WorkspaceSearchOptions,
     engine: &engine::SearchEngine,
 ) -> AppResult<(Vec<WorkspaceSearchMatch>, bool)> {
+    let outcome = search_workspaces_with_outcome(workspaces, query, options, engine)?;
+    Ok((outcome.matches, outcome.truncated))
+}
+
+pub(crate) fn search_workspaces_with_outcome(
+    workspaces: &[Workspace],
+    query: &str,
+    options: &WorkspaceSearchOptions,
+    engine: &engine::SearchEngine,
+) -> AppResult<WorkspaceSearchOutcome> {
     let query = query.trim();
     if query.is_empty() {
-        return Ok((Vec::new(), false));
+        return Ok(WorkspaceSearchOutcome {
+            matches: Vec::new(),
+            truncated: false,
+            limit_reason: None,
+        });
     }
-    let (matches, truncated) = engine.search(query, options, workspaces)?;
-    engine.control.note_matches(matches.len());
+    let outcome = engine.search(query, options, workspaces)?;
+    engine.control.note_matches(outcome.matches.len());
     if engine.control.is_cancelled() {
         return Err(AppError::TaskInterrupted(
             "workspace search was cancelled".into(),
         ));
     }
-    Ok((matches, truncated))
+    Ok(outcome)
 }

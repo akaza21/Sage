@@ -1,13 +1,19 @@
+use std::time::Duration;
+
 use gpui::{AppContext as _, Context, Window};
 use sage_core::error::AppResult;
 use sage_workspace::path_index::query::Outcome;
+use sage_workspace::search::SearchControl;
 
-use super::QuickOpen;
-use super::entries::{Entry, split_line};
+use super::entries::{Entry, MAX_ROWS, split_line};
+use super::{MORE_ROWS, QuickOpen, TYPING_PAUSE};
+use crate::editor::symbols::document_symbols;
 use crate::runtime::{FileQuery, next_file_search};
 
 const MAX_FILES: usize = 12;
 const FILES_AFTER_RECENT: usize = 4;
+const COLD_INDEX_DEBOUNCE: Duration = Duration::from_millis(40);
+const MAX_SYMBOL_SCAN_BYTES: usize = 2 * 1024 * 1024;
 
 impl QuickOpen {
     pub(super) fn find_files(&mut self, text: &str, window: &mut Window, cx: &mut Context<Self>) {
@@ -29,6 +35,10 @@ impl QuickOpen {
             (true, false) => "recently opened",
             (true, true) => "files",
         };
+        let is_warm = project
+            .as_deref()
+            .is_some_and(|pid| self.warm_project.as_deref() == Some(pid));
+        let debounce = (!is_warm && !name.is_empty()).then_some(COLD_INDEX_DEBOUNCE);
         let query = FileQuery {
             text: name,
             limit,
@@ -49,11 +59,17 @@ impl QuickOpen {
                 async move { runtime.load_rail_statuses(chats) }
             });
             if let Some(project) = project {
+                if let Some(delay) = debounce {
+                    cx.background_executor().timer(delay).await;
+                }
                 let found = cx
-                    .background_spawn(async move { runtime.find_files(&project, &query) })
+                    .background_spawn({
+                        let project = project.clone();
+                        async move { runtime.find_files(&project, &query) }
+                    })
                     .await;
                 let _ = this.update_in(cx, |this, window, cx| {
-                    this.show_files(found, line, group, cx);
+                    this.show_files(project, found, line, group, cx);
                     this.finish_listing(window, cx);
                 });
             }
@@ -64,6 +80,7 @@ impl QuickOpen {
 
     fn show_files(
         &mut self,
+        project: String,
         found: AppResult<Outcome>,
         line: Option<usize>,
         group: &'static str,
@@ -73,6 +90,7 @@ impl QuickOpen {
             Ok(Outcome::Ready {
                 results, truncated, ..
             }) => {
+                self.warm_project = Some(project);
                 let state = self.state.read(cx);
                 let files = results.into_iter().enumerate();
                 self.files = files
@@ -94,5 +112,75 @@ impl QuickOpen {
             }
         }
         self.list_found(cx);
+    }
+
+    pub(super) fn find_symbols(
+        &mut self,
+        query: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(code) = self.active_code(cx) else {
+            self.note = Some("Open a file in the Editor first to see its symbols.");
+            return;
+        };
+        self.is_listing = true;
+        self.task = Some(cx.spawn_in(window, async move |this, cx| {
+            let found = cx
+                .background_spawn(async move {
+                    let text = if code.text.len() > MAX_SYMBOL_SCAN_BYTES {
+                        let end = code.text.floor_char_boundary(MAX_SYMBOL_SCAN_BYTES);
+                        code.text.slice(..end).to_string()
+                    } else {
+                        code.text.to_string()
+                    };
+                    let symbols = document_symbols(&text, &code.path);
+                    Entry::symbols(symbols, &query)
+                })
+                .await;
+            let _ = this.update_in(cx, |this, window, cx| {
+                this.entries = found;
+                this.pick(0, cx);
+                this.finish_listing(window, cx);
+            });
+        }));
+    }
+
+    pub(super) fn find_text(&mut self, query: String, window: &mut Window, cx: &mut Context<Self>) {
+        let state = self.state.read(cx);
+        let runtime = state.runtime.clone();
+        let project = state.active_project.as_ref().map(|it| it.id.clone());
+        let (Some(project), false) = (project, query.trim().is_empty()) else {
+            self.entries.clear();
+            self.note = Some("Type to search the text of every file in the open project.");
+            return;
+        };
+        self.is_listing = true;
+        let control = SearchControl::default();
+        self.text_search = control.clone();
+        self.task = Some(cx.spawn_in(window, async move |this, cx| {
+            cx.background_executor().timer(TYPING_PAUSE).await;
+            let found = cx
+                .background_spawn(async move {
+                    let options = Default::default();
+                    let found = runtime.search_workspace(&project, &query, &options, &control);
+                    found.map(|(hits, cut)| (Entry::text_matches(hits, &query), cut))
+                })
+                .await;
+            let _ = this.update_in(cx, |this, window, cx| {
+                (this.entries, this.note) = match found {
+                    Ok((entries, cut)) => {
+                        let cut = cut || entries.len() >= MAX_ROWS;
+                        (entries, cut.then_some(MORE_ROWS))
+                    }
+                    Err(_) => (
+                        Vec::new(),
+                        Some("The files of this project could not be searched."),
+                    ),
+                };
+                this.pick(0, cx);
+                this.finish_listing(window, cx);
+            });
+        }));
     }
 }

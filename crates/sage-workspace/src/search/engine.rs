@@ -14,8 +14,23 @@ use super::{
     control::SearchControl,
     file_scan::ScanQuery,
     literal_match::search_query,
-    types::{SearchLimits, WorkspaceSearchMatch, validate_search},
+    path_filter::CompiledFilter,
+    types::{SearchLimitReason, SearchLimits, WorkspaceSearchOutcome, validate_search},
 };
+
+pub(super) struct RootSearchParams<'a> {
+    pub(super) query: ScanQuery<'a>,
+    pub(super) use_ignore_files: bool,
+    pub(super) filter: &'a CompiledFilter,
+    pub(super) excluded: &'a PathGlobs,
+}
+
+impl Copy for RootSearchParams<'_> {}
+impl Clone for RootSearchParams<'_> {
+    fn clone(&self) -> Self {
+        *self
+    }
+}
 
 pub(crate) struct SearchEngine {
     pub(super) limits: SearchLimits,
@@ -104,6 +119,26 @@ pub(super) struct SearchBudget {
     pub(super) entries_visited: u64,
     /// A limit or an unreadable entry left something out.
     pub(super) truncated: bool,
+    pub(super) limit_reason: Option<SearchLimitReason>,
+}
+
+impl SearchBudget {
+    pub(super) fn record_limit(&mut self, reason: SearchLimitReason) {
+        self.truncated = true;
+        let rank = |r: SearchLimitReason| match r {
+            SearchLimitReason::Results => 0,
+            SearchLimitReason::Time => 1,
+            SearchLimitReason::Bytes => 2,
+            SearchLimitReason::Files => 3,
+            SearchLimitReason::FileSize => 4,
+        };
+        if self
+            .limit_reason
+            .is_none_or(|existing| rank(reason) < rank(existing))
+        {
+            self.limit_reason = Some(reason);
+        }
+    }
 }
 
 impl SearchEngine {
@@ -129,7 +164,7 @@ impl SearchEngine {
         query: &str,
         options: &WorkspaceSearchOptions,
         workspaces: &[Workspace],
-    ) -> AppResult<(Vec<WorkspaceSearchMatch>, bool)> {
+    ) -> AppResult<WorkspaceSearchOutcome> {
         validate_search(query, options)?;
         let literal = search_query(query, options.case_sensitive, options.use_regex)?;
         let scan = ScanQuery {
@@ -141,6 +176,7 @@ impl SearchEngine {
         } else {
             &options.rules.files_exclude
         });
+        let filter = CompiledFilter::new(&options.include_patterns, &options.exclude_patterns);
         let mut matches = Vec::new();
         let mut budget = SearchBudget {
             started_at: self.now(),
@@ -148,27 +184,46 @@ impl SearchEngine {
             bytes_scanned: 0,
             entries_visited: 0,
             truncated: false,
+            limit_reason: None,
+        };
+        let use_ignore_files = options.rules.use_ignore_files && !options.include_ignored;
+        let root_params = RootSearchParams {
+            query: scan,
+            use_ignore_files,
+            filter: &filter,
+            excluded: &excluded,
         };
         for workspace in workspaces {
-            self.search_root(
-                workspace,
-                scan,
-                options,
-                &excluded,
-                &mut matches,
-                &mut budget,
-            );
+            self.search_root_with_options(workspace, root_params, &mut matches, &mut budget);
         }
-        Ok((matches, budget.truncated))
+        Ok(WorkspaceSearchOutcome {
+            matches,
+            truncated: budget.truncated,
+            limit_reason: budget.limit_reason,
+        })
     }
 
-    pub(super) fn limit_reached(&self, budget: &SearchBudget, result_count: usize) -> bool {
+    pub(super) fn check_limit(&self, budget: &mut SearchBudget, result_count: usize) -> bool {
         self.control.note_matches(result_count);
-        self.control.is_cancelled()
-            || result_count >= self.limits.max_results
-            || walk_over_cap(budget.files_seen, self.limits.max_files)
+        if self.control.is_cancelled() {
+            budget.truncated = true;
+            return true;
+        }
+        if result_count >= self.limits.max_results {
+            budget.record_limit(SearchLimitReason::Results);
+            return true;
+        }
+        if self.out_of_time(budget.started_at) {
+            budget.record_limit(SearchLimitReason::Time);
+            return true;
+        }
+        if walk_over_cap(budget.files_seen, self.limits.max_files)
             || walk_over_cap(budget.entries_visited, self.limits.max_entries)
-            || self.out_of_time(budget.started_at)
+        {
+            budget.record_limit(SearchLimitReason::Files);
+            return true;
+        }
+        false
     }
 
     pub(super) fn read_directory(
@@ -195,7 +250,7 @@ impl SearchEngine {
         self.now().saturating_duration_since(started_at)
     }
 
-    fn out_of_time(&self, started_at: Instant) -> bool {
+    pub(super) fn out_of_time(&self, started_at: Instant) -> bool {
         self.time_since(started_at) >= self.limits.max_duration
     }
 }

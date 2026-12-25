@@ -1,8 +1,132 @@
 use sage_core::error::{AppError, AppResult};
 
-use crate::path_glob::{path_glob_matches, valid_path_glob};
+use crate::path_glob::{
+    Segments, compile_segments, segments_match, segments_match_any_prefix, valid_path_glob,
+};
 
 use super::types::{MAX_SEARCH_FILTER_BYTES, MAX_SEARCH_FILTER_PATTERNS};
+
+pub(super) struct CompiledFilter {
+    includes: CompiledGlobs,
+    excludes: CompiledGlobs,
+    any_unanchored_include: bool,
+    include_prefixes: Vec<Segments>,
+}
+
+#[derive(Default)]
+struct CompiledGlobs {
+    names: Vec<String>,
+    suffixes: Vec<String>,
+    others: Vec<Segments>,
+}
+
+impl CompiledGlobs {
+    fn new(patterns: &[String]) -> Self {
+        let mut globs = Self::default();
+        for pattern in patterns {
+            let last = pattern
+                .strip_prefix("**/")
+                .filter(|rest| !rest.contains('/'));
+            let wild = |text: &str| text.contains(['*', '?']);
+            match last {
+                Some(name) if !wild(name) => globs.names.push(name.into()),
+                Some(name) if name.starts_with('*') && !wild(&name[1..]) => {
+                    globs.suffixes.push(name[1..].into())
+                }
+                _ => globs.others.push(compile_segments(pattern)),
+            }
+        }
+        globs
+    }
+
+    fn is_empty(&self) -> bool {
+        self.names.is_empty() && self.suffixes.is_empty() && self.others.is_empty()
+    }
+
+    fn matches_parts(&self, parts: &[&str]) -> bool {
+        if !self.names.is_empty()
+            && parts
+                .iter()
+                .any(|part| self.names.iter().any(|name| name == part))
+        {
+            return true;
+        }
+        if !self.suffixes.is_empty()
+            && parts
+                .iter()
+                .any(|part| self.suffixes.iter().any(|suffix| part.ends_with(suffix)))
+        {
+            return true;
+        }
+        self.others
+            .iter()
+            .any(|pattern| segments_match_any_prefix(pattern, parts, true))
+    }
+}
+
+impl CompiledFilter {
+    pub(super) fn new(includes: &[String], excludes: &[String]) -> Self {
+        let any_unanchored_include = includes
+            .iter()
+            .any(|pattern| pattern == "**" || pattern.starts_with("**/"));
+        let mut include_prefixes = Vec::new();
+        if !any_unanchored_include {
+            for pattern in includes {
+                for (end, _) in pattern.match_indices('/') {
+                    include_prefixes.push(compile_segments(&pattern[..end]));
+                }
+            }
+        }
+        Self {
+            includes: CompiledGlobs::new(includes),
+            excludes: CompiledGlobs::new(excludes),
+            any_unanchored_include,
+            include_prefixes,
+        }
+    }
+
+    pub(super) fn path_is_admitted(&self, path: &str) -> bool {
+        if self.includes.is_empty() && self.excludes.is_empty() {
+            return true;
+        }
+        with_split_parts(path, |parts| {
+            (self.includes.is_empty() || self.includes.matches_parts(parts))
+                && !self.excludes.matches_parts(parts)
+        })
+    }
+
+    pub(super) fn directory_is_admitted(&self, path: &str) -> bool {
+        if self.includes.is_empty() && self.excludes.is_empty() {
+            return true;
+        }
+        with_split_parts(path, |parts| {
+            if self.excludes.matches_parts(parts) {
+                return false;
+            }
+            self.includes.is_empty()
+                || self.any_unanchored_include
+                || self.includes.matches_parts(parts)
+                || self
+                    .include_prefixes
+                    .iter()
+                    .any(|prefix| segments_match(prefix, parts))
+        })
+    }
+}
+
+fn with_split_parts<R>(path: &str, f: impl FnOnce(&[&str]) -> R) -> R {
+    let mut stack = [""; 64];
+    let mut count = 0;
+    for part in path.split('/') {
+        if count == stack.len() {
+            let parts: Vec<&str> = path.split('/').collect();
+            return f(&parts);
+        }
+        stack[count] = part;
+        count += 1;
+    }
+    f(&stack[..count])
+}
 
 pub(super) fn validate_patterns(includes: &[String], excludes: &[String]) -> AppResult<()> {
     if includes.len() > MAX_SEARCH_FILTER_PATTERNS || excludes.len() > MAX_SEARCH_FILTER_PATTERNS {
@@ -22,50 +146,6 @@ pub(super) fn validate_patterns(includes: &[String], excludes: &[String]) -> App
         }
     }
     Ok(())
-}
-
-/// A pattern admits a file when it matches the file's path or one of its
-/// folders, so `apps` and `apps/**` both reach everything under `apps/`.
-pub(super) fn path_is_admitted(path: &str, includes: &[String], excludes: &[String]) -> bool {
-    (includes.is_empty()
-        || includes
-            .iter()
-            .any(|pattern| matches_path_or_folder(pattern, path)))
-        && !excludes
-            .iter()
-            .any(|pattern| matches_path_or_folder(pattern, path))
-}
-
-/// A directory is pruned when an exclude pattern already matches it (or an
-/// ancestor) or when no include pattern can match it or any descendant.
-/// Unanchored patterns (`**/apps/**`) still traverse sibling folders to keep
-/// VS Code glob parity; root-anchored patterns (`./apps/**` -> `apps/**`) prune.
-pub(super) fn directory_is_admitted(path: &str, includes: &[String], excludes: &[String]) -> bool {
-    if excludes
-        .iter()
-        .any(|pattern| matches_path_or_folder(pattern, path))
-    {
-        return false;
-    }
-    includes.is_empty()
-        || includes
-            .iter()
-            .any(|pattern| include_may_match_directory(pattern, path))
-}
-
-fn include_may_match_directory(pattern: &str, path: &str) -> bool {
-    // Assumes `path_glob` has whole-segment `**` and no brace alternation.
-    if pattern == "**" || pattern.starts_with("**/") || matches_path_or_folder(pattern, path) {
-        return true;
-    }
-    pattern
-        .match_indices('/')
-        .any(|(end, _)| path_glob_matches(&pattern[..end], path))
-}
-
-fn matches_path_or_folder(pattern: &str, path: &str) -> bool {
-    let mut ends = path.match_indices('/').map(|(end, _)| end);
-    path_glob_matches(pattern, path) || ends.any(|end| path_glob_matches(pattern, &path[..end]))
 }
 
 /// Splits the Search panel's comma-separated `files to include` and `files to

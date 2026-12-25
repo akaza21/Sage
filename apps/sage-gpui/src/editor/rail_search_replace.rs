@@ -1,3 +1,5 @@
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use gpui::{AnyElement, Context, Entity, FocusHandle, Task, Window, div, prelude::*, px};
@@ -26,6 +28,7 @@ pub(super) struct ReplaceState {
     pub(super) open: bool,
     pub(super) input: Entity<InputState>,
     task: Option<Task<()>>,
+    cancel: Arc<AtomicBool>,
     single_replaced_at: Option<Instant>,
     question: Option<ReplaceQuestion>,
     question_focus: FocusHandle,
@@ -52,6 +55,7 @@ impl ReplaceState {
             open: false,
             input: cx.new(|cx| InputState::new(window, cx).placeholder("Replace")),
             task: None,
+            cancel: Arc::new(AtomicBool::new(false)),
             single_replaced_at: None,
             question: None,
             question_focus: cx.focus_handle(),
@@ -59,8 +63,18 @@ impl ReplaceState {
         }
     }
 
+    pub(super) fn is_replacing(&self) -> bool {
+        self.task.is_some()
+    }
+
     pub(super) fn clear_question(&mut self) {
         self.question = None;
+    }
+
+    pub(super) fn clear_for_project_switch(&mut self) {
+        self.cancel.store(true, Ordering::Relaxed);
+        self.task = None;
+        self.last = None;
     }
 }
 
@@ -190,10 +204,14 @@ impl EditorRail {
             .into_iter()
             .partition(|(shown, _)| state.has_dirty_editor_tab(&project_id, &shown.resource));
         let seq = self.search.seq;
+        let cancel = Arc::new(AtomicBool::new(false));
+        self.search.replace.cancel = cancel.clone();
         self.search.replace.task = Some(cx.spawn(async move |this, cx| {
             let project = project_id.clone();
             let report = cx
-                .background_spawn(async move { runtime.replace_in_files(&project, &spec, files) })
+                .background_spawn(async move {
+                    runtime.replace_in_files(&project, &spec, files, &cancel)
+                })
                 .await;
             let _ = this.update(cx, |rail, cx| {
                 rail.search.replace.task = None;
@@ -210,6 +228,11 @@ impl EditorRail {
         cx.notify();
     }
 
+    pub(super) fn cancel_replace(&mut self, cx: &mut Cx) {
+        self.search.replace.cancel.store(true, Ordering::Relaxed);
+        cx.notify();
+    }
+
     fn show_replaced(
         &mut self,
         project_id: String,
@@ -219,11 +242,19 @@ impl EditorRail {
     ) {
         let search = &mut self.search;
         let (message, mut report) = match report {
+            Ok(report) if report.cancelled && report.replaced.is_empty() => {
+                ("Replace cancelled.".into(), report)
+            }
             Ok(report) if report.replaced.is_empty() => ("Nothing was replaced.".into(), report),
             Ok(report) => {
                 let count = report.replaced.iter().map(|file| file.count).sum::<u64>();
                 let results = counted_results([count as usize, report.replaced.len()]);
-                (format!("Replaced {results}."), report)
+                let msg = if report.cancelled {
+                    format!("Replace cancelled after {results}.")
+                } else {
+                    format!("Replaced {results}.")
+                };
+                (msg, report)
             }
             Err(error) => (plain_error(error), ReplaceReport::default()),
         };

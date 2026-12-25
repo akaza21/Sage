@@ -10,7 +10,10 @@ use sage_workspace::{
         self, IndexInputs,
         query::{Outcome, QuickOpenQuery},
     },
-    search::{SearchControl, WorkspaceSearchOptions, search_workspaces},
+    search::{
+        SearchControl, WorkspaceSearchOptions, search_workspaces, search_workspaces_detailed,
+        types::{MAX_SEARCH_RESULTS, MAX_SEARCH_TOTAL_BYTES, SearchLimitReason},
+    },
 };
 
 const FILES_WITH_NEEDLE: usize = 30;
@@ -117,4 +120,86 @@ fn search_first_batch_p95_stays_within_budget() {
         assert_eq!(hits.len(), FILES_WITH_NEEDLE);
         assert!(!truncated);
     });
+}
+
+#[test]
+fn binary_files_do_not_exhaust_text_budget_and_limit_reasons_surface() {
+    assert_eq!(MAX_SEARCH_TOTAL_BYTES, 512 * 1024 * 1024);
+    let root = TestTempDir::new("sage-search-binary-budget");
+    let mut binary = vec![b'A'; 1_500_000];
+    binary[100] = 0;
+    for idx in 0..50 {
+        fs::write(root.join(format!("asset_{idx:02}.bin")), &binary).unwrap();
+    }
+    fs::write(
+        root.join("z_source.rs"),
+        "let target = \"binaryBudgetOk\";\n",
+    )
+    .unwrap();
+
+    let outcome = search_workspaces_detailed(
+        &[open(&root)],
+        "binaryBudgetOk",
+        &WorkspaceSearchOptions::default(),
+        &SearchControl::default(),
+    )
+    .unwrap();
+    assert!(!outcome.truncated);
+    assert_eq!(outcome.limit_reason, None);
+    assert_eq!(outcome.matches.len(), 1);
+    assert_eq!(outcome.matches[0].resource.relative_path, "z_source.rs");
+
+    fs::write(root.join("huge.txt"), vec![b'x'; 2 * 1024 * 1024 + 1]).unwrap();
+    let oversized = search_workspaces_detailed(
+        &[open(&root)],
+        "binaryBudgetOk",
+        &WorkspaceSearchOptions::default(),
+        &SearchControl::default(),
+    )
+    .unwrap();
+    assert!(oversized.truncated);
+    assert_eq!(oversized.limit_reason, Some(SearchLimitReason::FileSize));
+
+    let many = "capNeedle\n".repeat(MAX_SEARCH_RESULTS + 5);
+    fs::write(root.join("many.txt"), many).unwrap();
+    let capped = search_workspaces_detailed(
+        &[open(&root)],
+        "capNeedle",
+        &WorkspaceSearchOptions::default(),
+        &SearchControl::default(),
+    )
+    .unwrap();
+    assert!(capped.truncated);
+    assert_eq!(capped.limit_reason, Some(SearchLimitReason::Results));
+}
+
+#[test]
+fn large_flat_dir_and_minified_line_preview_stay_bounded() {
+    let root = TestTempDir::new("sage-search-flat-minified");
+    for idx in 0..4_200 {
+        let line = if idx == 4_199 {
+            format!(
+                "{}minifiedNeedle{}",
+                "x".repeat(400_000),
+                "y".repeat(400_000)
+            )
+        } else {
+            "const nope = 1;\n".to_owned()
+        };
+        fs::write(root.join(format!("f_{idx:04}.js")), line).unwrap();
+    }
+    let started = Instant::now();
+    let outcome = search_workspaces_detailed(
+        &[open(&root)],
+        "minifiedneedle",
+        &WorkspaceSearchOptions::default(),
+        &SearchControl::default(),
+    )
+    .unwrap();
+    assert!(!outcome.truncated);
+    assert_eq!(outcome.matches.len(), 1);
+    let hit = &outcome.matches[0];
+    assert_eq!(&hit.preview[hit.preview_match.clone()], "minifiedNeedle");
+    assert!(hit.preview.chars().count() <= 240);
+    assert!(started.elapsed().as_secs() < 5);
 }
