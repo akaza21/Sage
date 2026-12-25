@@ -1,7 +1,11 @@
+use std::{borrow::Cow, path::Path};
+
 use serde_json::{Map, Value};
 
-use crate::incoming::sanitize_hiding_paths;
-use sage_acp_core::reply_text;
+use crate::incoming::{sanitize_hiding_paths, support::sanitized_command_line_with_roots};
+use sage_acp_core::{
+    reply_text, sanitize_command_summary_with_roots, sanitize_permission_command_with_roots,
+};
 
 const MAX_ACTIONS: usize = 8;
 const PHRASE_CHARS: usize = 120;
@@ -34,6 +38,63 @@ pub(crate) fn unwrapped_command(actions: &Value) -> Option<&str> {
         .as_str()
         .map(str::trim)
         .filter(|cmd| !cmd.is_empty() && !cmd.contains('\0'))
+}
+
+pub(crate) fn shown_command(item: &Map<String, Value>, roots: &[&Path]) -> Option<String> {
+    let raw = item.get("command").and_then(Value::as_str);
+    let raw = raw.filter(|command| !command.contains('\0'));
+    let command = item
+        .get("commandActions")
+        .and_then(unwrapped_command)
+        .filter(|command| Some(*command) != raw)
+        .map(Cow::Borrowed)
+        .or_else(|| raw.map(script_of))?;
+    let shown = match sanitize_command_summary_with_roots(&command, roots) {
+        Ok(shown) => shown
+            .as_str()
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" "),
+        Err(_) => sanitized_command_line_with_roots(&command, roots).ok()?,
+    };
+    (!shown.is_empty()).then_some(shown)
+}
+
+pub(crate) fn script_of(command: &str) -> Cow<'_, str> {
+    posix_script(command)
+        .map(Cow::Borrowed)
+        .or_else(|| powershell_script(command))
+        .unwrap_or(command.into())
+}
+
+fn posix_script(command: &str) -> Option<&str> {
+    let (shell, script) = command.split_once(" -lc ")?;
+    let whole = match script.strip_prefix('\'') {
+        Some(quoted) => quoted
+            .strip_suffix('\'')
+            .filter(|text| !text.contains('\''))?,
+        None => (!script.contains(['\'', '"', '\\'])).then_some(script)?,
+    };
+    (!shell.contains(char::is_whitespace)).then_some(whole)
+}
+
+fn powershell_script(command: &str) -> Option<Cow<'_, str>> {
+    let (shell, script) = command.split_once(" -Command ")?;
+    let shell = shell.strip_suffix(" -NoProfile").unwrap_or(shell);
+    let shell = sanitize_permission_command_with_roots(shell, &[]).ok()?;
+    if !["powershell.exe", "pwsh.exe"].contains(&shell.as_str().trim_matches(['"', '\''])) {
+        return None;
+    }
+    let quoted = |quote| script.strip_prefix(quote)?.strip_suffix(quote);
+    if let Some(text) = quoted('\'') {
+        return (!text.contains('\'')).then_some(text.into());
+    }
+    let Some(text) = quoted('"') else {
+        return (!script.contains(['\'', '"', '\\'])).then_some(script.into());
+    };
+    let unescaped = text.replace(r"\\", "").replace(r#"\""#, "");
+    (!unescaped.contains(['"', '\\']))
+        .then(|| text.replace(r#"\""#, "\"").replace(r"\\", r"\").into())
 }
 
 /// Display-only transcript grouping classifier for Codex `commandActions` (`V6`).
