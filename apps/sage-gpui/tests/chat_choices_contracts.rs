@@ -1,0 +1,532 @@
+//! Which agent, model and access a chat uses, and what happens to messages that wait in it.
+
+use std::collections::HashMap;
+
+use gpui::{AppContext as _, Entity, TestAppContext};
+use sage_acp_protocol::access_mode::SessionAccessMode::{
+    self, AcceptEdits, Ask, Auto, FullAccess, Plan, ReadOnly, WorkspaceWrite,
+};
+use sage_acp_protocol::contract::{
+    BoundedVec, ClientIntentId, EntityRevision, ProjectionRevision, RequiredText, RuntimeEpoch,
+    SafeText, SageAgentSessionId, SageChatId, SageProjectId,
+};
+use sage_acp_protocol::intent::user_input::{UserInputOption, UserInputQuestion, UserInputRequest};
+use sage_acp_protocol::intent::{BindingId, PermissionOptionKind};
+use sage_acp_protocol::lifecycle::{Residency, SessionState};
+use sage_acp_protocol::permissions::PermissionDecision;
+use sage_acp_protocol::scheduler::RuntimeOwner;
+use sage_acp_protocol::session_config::{ConfigId, ConfigMutation, ConfigValue};
+use sage_acp_store::{
+    PENDING_CAPABILITIES_JSON, SessionProjection, StartSessionCommand,
+    record_session_config_choice, start_session,
+};
+use sage_domain::harness::HarnessDefinition;
+use sage_gpui::agent::{build_approval_options, build_user_input_answers};
+use sage_gpui::runtime::{BackendEvent, BackendRuntime, SessionReusePlan, plan_session_reuse};
+use sage_gpui::state::selection_access::repeated_access_mode;
+use sage_gpui::state::{
+    WorkbenchState, resolve_default_agent_harness, resolve_harness_access_mode,
+    resolve_harness_id_for_binding,
+};
+use sage_workbench_store::NewChatDefaults;
+
+mod project_with_chat;
+use project_with_chat::ProjectWithChat;
+
+fn agents(runtime: &BackendRuntime) -> Vec<HarnessDefinition> {
+    let mut agents = runtime.harness_definitions();
+    for agent in &mut agents {
+        agent.install_state = "available".into();
+        if let Some(binding) = &agent.binding_id {
+            agent.access_modes = sage_acp_core::admitted_modes(binding, true, Ok(()));
+        }
+    }
+    agents
+}
+
+fn workbench(runtime: &BackendRuntime, cx: &mut TestAppContext) -> Entity<WorkbenchState> {
+    let mut state = WorkbenchState::new(runtime.clone());
+    state.harnesses = agents(runtime);
+    cx.new(|_| state)
+}
+
+fn start_with(
+    runtime: &BackendRuntime,
+    project: &str,
+    chat: &str,
+    binding: &str,
+) -> SageAgentSessionId {
+    let page = runtime.load_chat_page(project, chat).unwrap();
+    let command = StartSessionCommand {
+        project_id: page.project_id,
+        chat_id: page.chat_id,
+        expected_projection_revision: page.projection_revision,
+        client_intent_id: ClientIntentId::new(),
+        binding_id: BindingId::new("bindingId", binding).unwrap(),
+        binding_digest: "a".repeat(64),
+        harness_version: None,
+        model_id: None,
+        now_millis: 100,
+    };
+    let mut connection = runtime.database().write_connection().unwrap();
+    start_session(&mut connection, command).unwrap().session_id
+}
+
+fn access_of_the_agent(
+    runtime: &BackendRuntime,
+    project: &str,
+    chat: &str,
+) -> Option<SessionAccessMode> {
+    let owner = RuntimeOwner {
+        project_id: SageProjectId::parse(project).unwrap(),
+        chat_id: SageChatId::parse(chat).unwrap(),
+        session_id: SageAgentSessionId::parse("session").unwrap(),
+        runtime_epoch: RuntimeEpoch::new(1).unwrap(),
+    };
+    runtime
+        .resolve_harness_turn_access(&owner)
+        .map(|(mode, _)| mode)
+}
+
+#[gpui::test]
+fn lowered_access_reaches_the_agent_of_that_chat_at_once(cx: &mut TestAppContext) {
+    let at = ProjectWithChat::new();
+    let other_repo = at.folder.join("other");
+    std::fs::create_dir(&other_repo).unwrap();
+    let other = at.runtime.create_project(&other_repo).unwrap();
+    let other = other.project.unwrap().id;
+    let beside = at.runtime.create_chat(&other).unwrap();
+    let state = workbench(&at.runtime, cx);
+    state.update(cx, |s, cx| {
+        s.select_chat_in_project(&at.project.id, at.chat.clone(), cx);
+        for chat in [&at.chat, &beside] {
+            s.select_harness_for_chat(chat, "codex".into(), cx);
+            s.select_access_mode_for_chat(chat, Some(FullAccess), cx);
+        }
+        s.select_access_mode_for_chat(&beside, Some(ReadOnly), cx);
+        assert_eq!(s.effective_access_mode_for(&at.chat, false), FullAccess);
+        assert_eq!(s.strict_project_id_for_chat("unknown"), None);
+    });
+    let access = |project, chat| access_of_the_agent(&at.runtime, project, chat);
+    assert_eq!(access(&other, &beside), Some(ReadOnly));
+    assert_eq!(access(&at.project.id, &beside), None);
+    assert_eq!(access(&at.project.id, &at.chat), Some(FullAccess));
+}
+
+#[test]
+fn the_last_access_click_wins_when_saves_finish_out_of_order() {
+    let at = ProjectWithChat::new();
+    let (project, binding) = (&at.project.id, Some("codex-app-server"));
+    let clicks = [ReadOnly, FullAccess, ReadOnly].map(|mode| {
+        let click = at
+            .runtime
+            .begin_access_mode_update(project, &at.chat, binding, mode);
+        (mode, click)
+    });
+    let saved = clicks.into_iter().rev().map(|(mode, click)| {
+        let saving = at
+            .runtime
+            .persist_chat_access_mode_if_current(project, &at.chat, binding, mode, click);
+        saving.unwrap()
+    });
+    assert_eq!(saved.collect::<Vec<_>>(), [true, false, false]);
+    let live = access_of_the_agent(&at.runtime, project, &at.chat);
+    let kept = at.runtime.settings().chat_draft_access(&at.chat).unwrap();
+    assert_eq!(live, Some(ReadOnly));
+    assert_eq!(kept.map(|kept| kept.mode), Some(ReadOnly));
+}
+
+#[gpui::test]
+fn a_chat_comes_back_with_its_choices_and_asks_when_access_was_forgotten(cx: &mut TestAppContext) {
+    let at = ProjectWithChat::new();
+    let (rt, pid) = (&at.runtime, &at.project.id);
+    let [(used, session), (fork, _)] = [(); 2].map(|()| {
+        let chat = rt.create_chat(pid).unwrap();
+        let session = start_with(rt, pid, &chat, "claude-code-sdk");
+        let connection = rt.database().write_connection().unwrap();
+        for (id, value) in [("model", "changed"), ("effort", "high")] {
+            let choice = ConfigMutation::Option {
+                config_id: ConfigId::new("configId", id).unwrap(),
+                value: ConfigValue::Select {
+                    value: ConfigId::new("value", value).unwrap(),
+                },
+            };
+            record_session_config_choice(&connection, &session, &choice, 100).unwrap();
+        }
+        (chat, session.as_str().to_owned())
+    });
+    let comes_back = |chat: &String, mode, cx: &mut TestAppContext| {
+        let state = workbench(rt, cx);
+        for page_loaded in [false, true] {
+            state.update(cx, |s, cx| {
+                s.harnesses.retain(|agent| agent.id == "claude-code");
+                s.harnesses[0].install_state = "unavailable".into();
+                s.active_chat_id = None;
+                s.chat_selections.clear();
+                s.select_chat(chat.clone(), cx);
+                assert!(s.queue_prompt(chat, "next".into(), cx));
+                let sent = s.queued_prompts_for(chat).last().unwrap();
+                assert_eq!(s.effective_access_mode_for(chat, false), sent.access_mode);
+                assert_eq!(sent.access_mode, mode, "page loaded {page_loaded}");
+                assert_eq!(sent.model_id.as_deref(), Some("changed"));
+                assert_eq!(sent.effort.as_deref(), Some("high"));
+                s.flush_pending_chat_loads(cx);
+            });
+            cx.run_until_parked();
+        }
+    };
+    let write = |sql: String| {
+        let connection = rt.database().write_connection().unwrap();
+        connection.execute_batch(&sql).unwrap();
+    };
+    let digest = "a".repeat(64);
+    write(format!(
+        "INSERT INTO session_runtime_epochs(project_id,chat_id,session_id,runtime_epoch,state,artifact_digest,started_at,terminal_at,exit_kind)
+           VALUES('{pid}','{used}','{session}',1,'exited','{digest}',100,100,'expected');
+         INSERT INTO turns(id,project_id,chat_id,session_id,runtime_epoch,ordinal,client_intent_id,state,delivery_state,revision,created_at,updated_at,terminal_at)
+           VALUES('turn-used','{pid}','{used}','{session}',1,0,'intent-used','completed','correlated',1,100,100,100);"
+    ));
+    comes_back(&fork, Auto, cx);
+    write(format!(
+        "INSERT INTO chat_lineage(child_project_id,child_chat_id,parent_project_id,parent_chat_id,source_session_id,source_turn_id,relation,created_at)
+           VALUES('{pid}','{fork}','{pid}','{used}','{session}','turn-used','nativeFork',100);"
+    ));
+    comes_back(&fork, Ask, cx);
+    comes_back(&used, Ask, cx);
+    write(format!(
+        "DELETE FROM chat_session_heads WHERE session_id='{session}';
+         UPDATE agent_sessions SET state='closing' WHERE id='{session}';
+         UPDATE agent_sessions SET state='failed',terminal_at=updated_at WHERE id='{session}';"
+    ));
+    comes_back(&used, Ask, cx);
+    let settings = rt.settings();
+    settings.set_chat_access(&session, Auto, 300).unwrap();
+    comes_back(&used, Auto, cx);
+    rt.set_chat_access_mode(pid, &used, None, Plan).unwrap();
+    comes_back(&used, Plan, cx);
+}
+
+#[test]
+fn an_agent_never_gets_more_access_than_was_chosen() {
+    for (binding, chosen, is_plan, given) in [
+        ("claude-code-sdk", None, false, Auto),
+        ("claude-code-sdk", Some(ReadOnly), false, Plan),
+        ("claude-code-sdk", Some(WorkspaceWrite), false, AcceptEdits),
+        ("claude-code-sdk", Some(Auto), true, Plan),
+        ("antigravity-acp", Some(ReadOnly), false, Plan),
+        ("antigravity-acp", Some(Ask), false, Ask),
+        ("codex-app-server", None, false, ReadOnly),
+        ("codex-app-server", Some(Ask), false, Ask),
+        ("codex-app-server", Some(WorkspaceWrite), true, ReadOnly),
+    ] {
+        let modes = sage_acp_core::admitted_modes(binding, true, Ok(()));
+        assert_eq!(
+            resolve_harness_access_mode(&modes, chosen, is_plan),
+            given,
+            "{binding} {chosen:?} plan {is_plan}"
+        );
+    }
+    for (binding, ran_as, now, repeated) in [
+        ("codex-app-server", Plan, WorkspaceWrite, Plan),
+        ("codex-app-server", Ask, FullAccess, Ask),
+        ("codex-app-server", FullAccess, ReadOnly, ReadOnly),
+        ("claude-code-sdk", ReadOnly, Auto, Plan),
+        ("claude-code-sdk", Auto, Auto, Auto),
+        ("pi-rpc", Plan, FullAccess, ReadOnly),
+        ("pi-rpc", WorkspaceWrite, AcceptEdits, Ask),
+    ] {
+        let modes = sage_acp_core::admitted_modes(binding, true, Ok(()));
+        assert_eq!(
+            repeated_access_mode(binding, &modes, ran_as, now),
+            repeated,
+            "a retry of {ran_as:?} in {now:?} for {binding}"
+        );
+    }
+}
+
+#[gpui::test]
+fn another_agent_lowers_access_it_lacks_and_says_so(cx: &mut TestAppContext) {
+    let at = ProjectWithChat::new();
+    let chat = at.chat.as_str();
+    let state = workbench(&at.runtime, cx);
+    state.update(cx, |s, cx| {
+        s.harnesses
+            .iter_mut()
+            .find(|agent| agent.id == "pi")
+            .unwrap()
+            .access_modes
+            .retain(|mode| [ReadOnly, Ask].contains(&mode.id));
+        s.select_chat(at.chat.clone(), cx);
+        s.select_harness_for_chat(chat, "claude-code".into(), cx);
+        s.select_access_mode_for_chat(chat, Some(FullAccess), cx);
+        s.toasts.clear();
+        s.select_harness_for_chat_notifying(chat, "codex".into(), cx);
+        assert_eq!(s.effective_access_mode_for(chat, false), FullAccess);
+        assert!(s.toasts.is_empty());
+
+        s.select_harness_for_chat_notifying(chat, "pi".into(), cx);
+        assert_eq!(s.effective_access_mode_for(chat, false), Ask);
+        assert!(s.toasts.iter().any(|toast| toast.message.contains("Pi")));
+        s.select_harness_for_chat(chat, "claude-code".into(), cx);
+        assert!(s.toasts.is_empty(), "the notice is about Pi");
+        assert_eq!(s.effective_access_mode_for(chat, false), FullAccess);
+
+        let notice = s.select_harness_for_chat_with_notice(chat, "pi".into(), cx);
+        let notice = notice.unwrap();
+        assert!(s.is_access_stepped_down(chat, false, &notice));
+        assert!(!s.is_access_stepped_down(chat, true, &notice), "plan mode");
+        s.select_access_mode_for_chat(chat, Some(ReadOnly), cx);
+        assert!(!s.is_access_stepped_down(chat, false, &notice));
+        s.select_harness_for_chat(chat, "claude-code".into(), cx);
+        let kept = s.effective_access_mode_for(chat, false);
+        assert_eq!(kept, Plan, "the lower choice made on Pi stays");
+    });
+}
+
+#[gpui::test]
+fn an_empty_new_chat_takes_the_default_agent_until_another_is_picked(cx: &mut TestAppContext) {
+    let at = ProjectWithChat::new();
+    let used = at.runtime.create_chat(&at.project.id).unwrap();
+    at.runtime
+        .rename_chat(&at.project.id, &used, "Used")
+        .unwrap();
+    start_with(&at.runtime, &at.project.id, &used, "antigravity-acp");
+    let defaults = NewChatDefaults {
+        harness_id: Some("codex".into()),
+        model_id: Some("gpt-5.3-codex".into()),
+        effort: Some("high".into()),
+    };
+    at.runtime
+        .settings()
+        .set_new_chat_defaults(defaults)
+        .unwrap();
+    let state = workbench(&at.runtime, cx);
+    state.update(cx, |s, cx| {
+        let agent = |s: &WorkbenchState| s.selected_harness_id.clone().unwrap();
+        s.select_chat(used.clone(), cx);
+        assert_eq!(agent(s), "antigravity");
+        s.select_chat(at.chat.clone(), cx);
+        assert_eq!(agent(s), "codex");
+        assert_eq!(s.selected_model_id.as_deref(), Some("gpt-5.3-codex"));
+        assert_eq!(s.selected_effort.as_deref(), Some("high"));
+        s.select_harness_for_chat(&at.chat, "antigravity".into(), cx);
+        s.select_chat(used.clone(), cx);
+        s.select_chat(at.chat.clone(), cx);
+        assert_eq!(agent(s), "antigravity");
+
+        s.create_projectless_new_chat(cx);
+        let draft = s.active_chat_id.clone().unwrap();
+        assert!(s.is_active_project_private());
+        assert_eq!(agent(s), "codex");
+        s.select_harness_for_chat(&draft, "antigravity".into(), cx);
+        s.create_projectless_new_chat(cx);
+        assert_eq!(s.active_chat_id.as_ref(), Some(&draft));
+        assert_eq!(agent(s), "codex");
+        s.select_chat_in_project(&at.project.id, used.clone(), cx);
+        s.create_projectless_new_chat(cx);
+        assert_eq!(
+            s.active_chat_id.as_ref(),
+            Some(&draft),
+            "no second empty chat"
+        );
+        s.attach_active_chat_to_project(&at.project.id, cx);
+        assert!(!s.is_active_project_private());
+        assert_eq!(s.active_chat_id.as_ref(), Some(&draft));
+        s.navigate_back(cx);
+        assert_eq!(s.active_chat_id.as_ref(), Some(&used));
+
+        s.harnesses
+            .retain(|agent| ["codex", "antigravity"].contains(&agent.id.as_str()));
+        let default = |off: &[String]| {
+            let agent = resolve_default_agent_harness(Some("codex"), &s.harnesses, off);
+            agent.map(|agent| agent.id.clone())
+        };
+        assert_eq!(default(&["codex".into()]).as_deref(), Some("antigravity"));
+        assert_eq!(default(&["codex".into(), "antigravity".into()]), None);
+    });
+}
+
+#[gpui::test]
+fn messages_that_wait_or_fail_are_kept_as_they_were_written(cx: &mut TestAppContext) {
+    let at = ProjectWithChat::new();
+    let chat = &at.chat;
+    let state = workbench(&at.runtime, cx);
+    state.update(cx, |s, cx| {
+        s.select_chat(chat.clone(), cx);
+        s.select_harness_for_chat(chat, "codex".into(), cx);
+        assert!(s.queue_prompt_with_plan(chat, "first".into(), true, cx));
+        assert!(s.queue_prompt(chat, "second".into(), cx));
+        s.select_harness_for_chat(chat, "claude-code".into(), cx);
+        let [first, second] = s.queued_prompts_for(chat) else {
+            panic!("two messages wait");
+        };
+        assert!(first.plan_mode);
+        assert_eq!(first.harness_id.as_deref(), Some("codex"));
+        assert_eq!(first.access_mode, Plan);
+        let (first, second) = (first.id, second.id);
+
+        s.harnesses.clear();
+        assert!(!s.send_queued_now(chat, first, cx));
+        s.remove_queued_prompt(chat, second, cx);
+        assert!(!s.select_chat_in_project("unknown", "chat".into(), cx));
+        assert_eq!(s.active_chat_id.as_ref(), Some(chat));
+        let waiting = s.queued_prompts_for(chat).iter();
+        assert_eq!(
+            waiting.map(|sent| &sent.text).collect::<Vec<_>>(),
+            ["first"]
+        );
+
+        for prompt in ["one", "two"] {
+            let failed = BackendEvent::SendFailed {
+                chat_id: chat.clone(),
+                prompt: prompt.into(),
+                error: "no network".into(),
+            };
+            s.handle_backend_event(failed, cx);
+        }
+        assert_eq!(s.restored_drafts[chat], "one\n\ntwo");
+    });
+}
+
+#[test]
+fn a_request_offers_only_what_the_agent_allows_and_takes_every_answer() {
+    use PermissionOptionKind::{AllowAlways, AllowOnce};
+    let once = PermissionDecision::AllowOnce;
+    let always = PermissionDecision::ALLOW_ALWAYS;
+    let deny = PermissionDecision::DENY;
+    for (offered, shown) in [
+        (None, vec![once.clone(), always.clone(), deny.clone()]),
+        (Some(&[][..]), vec![deny.clone()]),
+        (Some(&[AllowOnce]), vec![once.clone(), deny.clone()]),
+        (Some(&[AllowOnce, AllowAlways]), vec![once, always, deny]),
+    ] {
+        let options = build_approval_options(offered);
+        let decisions: Vec<_> = options.into_iter().map(|option| option.decision).collect();
+        assert_eq!(decisions, shown, "{offered:?}");
+    }
+
+    let question = |id: &str| {
+        UserInputQuestion::text(
+            RequiredText::new("id", id).unwrap(),
+            SafeText::new("header", "Name").unwrap(),
+            SafeText::new("question", "Which one").unwrap(),
+        )
+    };
+    let option = UserInputOption {
+        label: RequiredText::new("label", "Option A").unwrap(),
+        description: SafeText::new("description", "").unwrap(),
+        value: None,
+    };
+    let choice = UserInputQuestion {
+        options: Some(BoundedVec::new("options", vec![option]).unwrap()),
+        ..question("choice")
+    };
+    let questions = vec![choice, question("name"), question("region")];
+    let request = UserInputRequest {
+        questions: BoundedVec::new("questions", questions).unwrap(),
+        auto_resolution_ms: None,
+        url: None,
+    };
+    let picked = HashMap::from([("choice".to_owned(), vec!["Option A".to_owned()])]);
+    let typed = [("name", "Alice"), ("region", "us-east")]
+        .map(|(question, text)| (question.to_owned(), text.to_owned()));
+    let answers = build_user_input_answers(&request, &picked, &HashMap::from(typed)).unwrap();
+    request.admit(&answers).unwrap();
+    let texts = answers.as_slice()[1..]
+        .iter()
+        .map(|answer| answer.text.as_ref().unwrap().as_str());
+    assert_eq!(texts.collect::<Vec<_>>(), ["Alice", "us-east"]);
+}
+
+#[test]
+fn a_message_goes_on_in_the_session_of_its_own_agent() {
+    use SessionState::{Closed, Ready, Starting};
+    let id = SageAgentSessionId::parse("session").unwrap();
+    let epoch = |number| RuntimeEpoch::new(number).unwrap();
+    let hot = SessionReusePlan::ReuseHot {
+        session_id: id.clone(),
+        runtime_epoch: epoch(2),
+        existing_model_id: None,
+    };
+    let cold = SessionReusePlan::ActivateCold {
+        session_id: id.clone(),
+        runtime_epoch: epoch(3),
+        existing_model_id: None,
+    };
+    let (sdk, codex) = ("claude-code-sdk", "codex-app-server");
+    assert_eq!(plan_session_reuse(None, sdk), SessionReusePlan::StartNew);
+    for (ran, residency, state, runs, next, asked, plan) in [
+        (sdk, Residency::Hot, Ready, Some(2), None, sdk, hot),
+        (
+            "claude-agent-acp",
+            Residency::Cold,
+            Ready,
+            None,
+            Some(3),
+            sdk,
+            cold,
+        ),
+        (
+            sdk,
+            Residency::Cold,
+            Ready,
+            None,
+            None,
+            sdk,
+            SessionReusePlan::Busy,
+        ),
+        (
+            sdk,
+            Residency::Cold,
+            Starting,
+            Some(1),
+            None,
+            sdk,
+            SessionReusePlan::Busy,
+        ),
+        (
+            sdk,
+            Residency::Hot,
+            Ready,
+            Some(1),
+            None,
+            codex,
+            SessionReusePlan::SwitchHead,
+        ),
+        (
+            sdk,
+            Residency::Cold,
+            Closed,
+            None,
+            None,
+            sdk,
+            SessionReusePlan::SwitchHead,
+        ),
+    ] {
+        let session = SessionProjection {
+            id: id.clone(),
+            ordinal: 0,
+            binding_id: BindingId::new("bindingId", ran).unwrap(),
+            model_id: None,
+            state,
+            residency,
+            runtime_epoch: runs.map(epoch),
+            next_runtime_epoch: next.map(epoch),
+            permission_requests: true,
+            capabilities: serde_json::from_str(PENDING_CAPABILITIES_JSON).unwrap(),
+            revision: EntityRevision::new(1).unwrap(),
+            projection_revision: ProjectionRevision::new(1).unwrap(),
+            legacy: false,
+        };
+        assert_eq!(
+            plan_session_reuse(Some(&session), asked),
+            plan,
+            "{ran} {residency:?} {state:?} for {asked}"
+        );
+    }
+    let at = ProjectWithChat::new();
+    let agents = agents(&at.runtime);
+    let agent_of = |binding| resolve_harness_id_for_binding(&agents, binding);
+    assert_eq!(agent_of("pi-rpc").as_deref(), Some("pi"));
+    assert_eq!(agent_of("claude-agent-acp").as_deref(), Some("claude-code"));
+}
