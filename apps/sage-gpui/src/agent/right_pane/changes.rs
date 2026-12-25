@@ -125,6 +125,11 @@ fn apply_pending_diff_focus(pane: &mut AgentRightPane, cx: &mut Context<AgentRig
     }
 }
 
+pub(super) fn counts_this_chat(state: &WorkbenchState) -> bool {
+    let chat = state.active_chat_id.as_deref();
+    chat.is_some_and(|chat| state.is_counting_edits(chat))
+}
+
 pub(super) fn total_stats(changes: &[FileChange]) -> (u64, u64) {
     changes.iter().fold((0, 0), |(adds, dels), change| {
         (
@@ -158,7 +163,14 @@ pub(super) fn render_changes_view(
             .into_any_element()
     } else if changes.is_empty() {
         let ent = cx.entity();
-        empty_state(IconName::Replace, pane.scope.empty_message(), p)
+        let is_counting =
+            pane.scope == ChangeScope::ThisChat && counts_this_chat(pane.state.read(cx));
+        let message = if is_counting {
+            "Looking for edits in older turns…"
+        } else {
+            pane.scope.empty_message()
+        };
+        empty_state(IconName::Replace, message, p)
             .child(
                 Button::new("rp-empty-refresh")
                     .icon(IconName::RefreshCw)
@@ -201,6 +213,7 @@ fn render_changes_toolbar(
     cx: &Context<AgentRightPane>,
 ) -> impl IntoElement {
     let count = changes.len();
+    let is_counting = pane.scope == ChangeScope::ThisChat && counts_this_chat(pane.state.read(cx));
     let is_truncated = {
         let st = pane.state.read(cx);
         match pane.scope {
@@ -210,7 +223,9 @@ fn render_changes_toolbar(
                     || count >= MAX_GIT_CHANGES
             }
             ChangeScope::ThisTurn => st.right_pane_this_turn().1.len() > MAX_GIT_CHANGES,
-            ChangeScope::ThisChat => st.active_chat_edited_files(false).len() > MAX_GIT_CHANGES,
+            ChangeScope::ThisChat => {
+                is_counting || st.active_chat_edited_files(false).len() > MAX_GIT_CHANGES
+            }
         }
     };
     let count_label = format_right_pane_changes_count(count, MAX_GIT_CHANGES, is_truncated);
@@ -300,8 +315,11 @@ fn render_changes_toolbar(
                 .gap(px(6.0))
                 .mr(px(4.0))
                 .text_size(px(12.0))
-                .child(div().text_color(p.success).child(format!("+{adds}")))
-                .child(div().text_color(p.danger).child(format!("−{dels}"))),
+                .when(!is_counting, |lines| {
+                    lines
+                        .child(div().text_color(p.success).child(format!("+{adds}")))
+                        .child(div().text_color(p.danger).child(format!("−{dels}")))
+                }),
         )
         .child(if expanded {
             open_btn.label("Open in Editor")

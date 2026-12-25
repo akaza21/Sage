@@ -179,10 +179,9 @@ fn collect_edits_from_turn_with_offset(
     total_turns: usize,
     repo_changes: &[FileChange],
 ) -> Vec<ChatEditedFile> {
-    let mut seen: HashMap<(String, String), (usize, bool)> = HashMap::new();
-    let mut out = Vec::new();
-    collect_edits_for_single_turn(turn, t_idx, total_turns, repo_changes, &mut seen, &mut out);
-    out
+    let mut edited = EditedFiles::default();
+    collect_edits_for_single_turn(turn, t_idx, total_turns, repo_changes, &mut edited);
+    edited.files
 }
 
 fn collect_edits_from_turns(
@@ -191,32 +190,18 @@ fn collect_edits_from_turns(
     repo_changes: &[FileChange],
     earlier: Option<&EarlierEdits>,
 ) -> Vec<ChatEditedFile> {
-    let mut seen: HashMap<(String, String), (usize, bool)> = HashMap::new();
-    let mut out = Vec::new();
+    let mut edited = EditedFiles::default();
     let earlier = earlier.filter(|earlier| earlier.fits(turns));
     let newer_turns = match earlier {
         Some(_) => turns.len().saturating_sub(1),
         None => turns.len(),
     };
     for (t_idx, turn) in turns[..newer_turns].iter().enumerate() {
-        collect_edits_for_single_turn(turn, t_idx, total_turns, repo_changes, &mut seen, &mut out);
+        collect_edits_for_single_turn(turn, t_idx, total_turns, repo_changes, &mut edited);
     }
-    for file in earlier.into_iter().flat_map(EarlierEdits::files) {
-        push_edited_file(
-            &mut seen,
-            &mut out,
-            &file.resource.root_id,
-            &file.resource.relative_path,
-            &file.worktree_status,
-            file.additions,
-            file.deletions,
-            file.by_command,
-            0,
-            "",
-            repo_changes,
-        );
-    }
-    out
+    let earlier_files = earlier.into_iter().flat_map(EarlierEdits::files);
+    edited.add_files(earlier_files, repo_changes);
+    edited.files
 }
 
 fn collect_edits_for_single_turn(
@@ -224,8 +209,7 @@ fn collect_edits_for_single_turn(
     t_idx: usize,
     total_turns: usize,
     repo_changes: &[FileChange],
-    seen: &mut HashMap<(String, String), (usize, bool)>,
-    out: &mut Vec<ChatEditedFile>,
+    edited: &mut EditedFiles,
 ) {
     let turn_num = if turn.ordinal > 0 {
         turn.ordinal as usize
@@ -233,7 +217,7 @@ fn collect_edits_for_single_turn(
         total_turns.saturating_sub(t_idx).max(1)
     };
     let items = turn.items.as_slice();
-    collect_edits_from_items(items, turn_num, turn.id.as_str(), repo_changes, seen, out);
+    collect_edits_from_items(items, turn_num, turn.id.as_str(), repo_changes, edited);
 }
 
 #[derive(Default)]
@@ -244,7 +228,28 @@ pub(super) struct EditedFiles {
 
 impl EditedFiles {
     pub(super) fn add_turn(&mut self, items: &[ItemProjection]) {
-        collect_edits_from_items(items, 0, "", &[], &mut self.seen, &mut self.files);
+        collect_edits_from_items(items, 0, "", &[], self);
+    }
+
+    pub(super) fn add_files<'a>(
+        &mut self,
+        files: impl Iterator<Item = &'a FileChange>,
+        repo_changes: &[FileChange],
+    ) {
+        for file in files {
+            push_edited_file(
+                self,
+                &file.resource.root_id,
+                &file.resource.relative_path,
+                &file.worktree_status,
+                file.additions,
+                file.deletions,
+                file.by_command,
+                0,
+                "",
+                repo_changes,
+            );
+        }
     }
 
     pub(super) fn into_changes(self) -> Vec<FileChange> {
@@ -279,8 +284,7 @@ fn collect_edits_from_items(
     turn_num: usize,
     turn_id: &str,
     repo_changes: &[FileChange],
-    seen: &mut HashMap<(String, String), (usize, bool)>,
-    out: &mut Vec<ChatEditedFile>,
+    edited: &mut EditedFiles,
 ) {
     let mut turn_diff_files: HashSet<(String, String)> = HashSet::new();
     for item in items {
@@ -304,8 +308,7 @@ fn collect_edits_from_items(
                 resource.relative_path.as_str().to_owned(),
             ));
             push_edited_file(
-                seen,
-                out,
+                edited,
                 resource.root_id.as_str(),
                 resource.relative_path.as_str(),
                 status,
@@ -360,8 +363,7 @@ fn collect_edits_from_items(
                 continue;
             }
             push_edited_file(
-                seen,
-                out,
+                edited,
                 resource.root_id.as_str(),
                 resource.relative_path.as_str(),
                 status,
@@ -381,8 +383,7 @@ fn collect_edits_from_items(
     reason = "Internal deduplicating accumulator for chat-scoped file edits"
 )]
 fn push_edited_file(
-    seen: &mut HashMap<(String, String), (usize, bool)>,
-    out: &mut Vec<ChatEditedFile>,
+    edited: &mut EditedFiles,
     root_id: &str,
     rel: &str,
     fallback_status: &str,
@@ -393,6 +394,7 @@ fn push_edited_file(
     turn_id: &str,
     repo_changes: &[FileChange],
 ) {
+    let EditedFiles { seen, files: out } = edited;
     let key = (root_id.to_owned(), rel.to_owned());
     if let Some(&(idx, from_repo_counts)) = seen.get(&key) {
         let entry = &mut out[idx].change;

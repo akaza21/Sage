@@ -178,15 +178,7 @@ pub(crate) fn render_overview_panel(
                         palette,
                     ))
                 })
-                .child(render_surfaces(
-                    state,
-                    model.changed_count,
-                    model.command_count,
-                    model.total_add,
-                    model.total_del,
-                    palette,
-                    cx,
-                ))
+                .child(render_surfaces(state, &model, palette, cx))
                 .when(!model.subagents.is_empty(), |el| {
                     el.child(render_subagents_section(
                         state,

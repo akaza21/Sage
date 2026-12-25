@@ -1,6 +1,8 @@
 mod chat_turns;
 mod project_with_chat;
 
+use std::cell::Cell;
+use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use chat_turns::{loaded, turn};
@@ -543,19 +545,30 @@ fn this_chat_counts_the_edits_of_turns_that_are_not_loaded(cx: &mut TestAppConte
             s.select_chat(chat.to_owned(), cx);
             s.reload_chat_page(&bench.project_id, chat, cx);
         });
+        let was_counting = Rc::new(Cell::new(false));
+        let seen = was_counting.clone();
+        let watch = bench.vcx.update(|_, cx| {
+            cx.observe(&bench.state, move |state, cx| {
+                let state = state.read(cx);
+                let chat = state.active_chat_id.as_deref();
+                seen.set(seen.get() || chat.is_some_and(|chat| state.is_counting_edits(chat)));
+            })
+        });
         settle(bench.vcx);
+        drop(watch);
+        assert!(!is_shown(bench.vcx, "ov-surf-changes-status"));
         bench.state.read_with(bench.vcx, |s, _| {
             let files = s.active_chat_edited_files(false);
             let lines: u64 = files.iter().filter_map(|file| file.additions).sum();
-            (files.len(), lines)
+            (files.len(), lines, was_counting.get())
         })
     };
     let chat = bench.chat.clone();
     let fork = bench.rt.create_chat(&bench.project_id).unwrap();
-    assert_eq!(counted(&mut bench, &chat), (25, 324));
+    assert_eq!(counted(&mut bench, &chat), (25, 324, true));
 
     add_turn(&bench, 26, "1.rs", 1);
-    assert_eq!(counted(&mut bench, &chat), (25, 325));
+    assert_eq!(counted(&mut bench, &chat), (25, 325, false));
 
     run_sql(
         &bench,
@@ -565,5 +578,9 @@ fn this_chat_counts_the_edits_of_turns_that_are_not_loaded(cx: &mut TestAppConte
             bench.project_id
         ),
     );
-    assert_eq!(counted(&mut bench, &fork), (25, 324), "a fork of turn 25");
+    assert_eq!(
+        counted(&mut bench, &fork),
+        (25, 324, true),
+        "a fork of turn 25"
+    );
 }

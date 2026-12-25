@@ -9,7 +9,7 @@ use sage_domain::chat::WorkbenchWindowMode;
 use sage_repo_state::RefreshReason;
 
 use super::WorkbenchState;
-use super::earlier_edits::EarlierEdits;
+use super::earlier_edits::edits_in_oldest_turn;
 
 const CHAT_PAGE_REFRESH_MIN_INTERVAL: Duration = Duration::from_millis(50);
 
@@ -190,7 +190,6 @@ impl WorkbenchState {
         let rt = self.runtime.clone();
         let (pid, cid) = (project_id.to_owned(), chat_id.to_owned());
         let delay = rt.chat_page_load_delay();
-        let known = self.async_refresh.earlier_edits.get(chat_id).cloned();
         cx.spawn(async move |this, cx| {
             if let Some(wait) = delay {
                 cx.background_executor().timer(wait).await;
@@ -200,8 +199,8 @@ impl WorkbenchState {
                 .background_executor()
                 .spawn(async move {
                     let page = rt.load_chat_page(&bg_pid, &bg_cid)?;
-                    let earlier = EarlierEdits::load(rt.database(), &page, known);
-                    Ok::<_, AppError>((page, earlier))
+                    let in_oldest_turn = edits_in_oldest_turn(rt.database(), &page);
+                    Ok::<_, AppError>((page, in_oldest_turn))
                 })
                 .await;
             let _ = this.update(cx, |s, cx| {
@@ -212,14 +211,12 @@ impl WorkbenchState {
                     return;
                 }
                 match res {
-                    Ok((page, earlier)) => {
-                        match earlier {
-                            Ok(earlier) => {
-                                let edits = &mut s.async_refresh.earlier_edits;
-                                edits.insert(cid.clone(), earlier);
-                            }
+                    Ok((page, in_oldest_turn)) => {
+                        match in_oldest_turn {
+                            Ok(files) => s.keep_earlier_edits(&cid, &page, files, cx),
                             Err(error) => {
-                                tracing::warn!(%error, "earlier edits of a chat were not read");
+                                tracing::warn!(%error, "edits of the oldest turn were not read");
+                                s.async_refresh.earlier_edits.remove(&cid);
                             }
                         }
                         s.apply_chat_page_update(&pid, &cid, page, from_projection, cx);

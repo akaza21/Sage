@@ -13,7 +13,7 @@ use sage_acp_store::{PlanEntry, PlanEntryState};
 use crate::shell::{ToggleTerminal, keys_of};
 use crate::ui::Labeled as _;
 
-use super::overview_model::PlanProceed;
+use super::overview_model::{OverviewModel, PlanProceed};
 use crate::state::{RightPaneLens, WorkbenchState};
 use crate::theme::SagePalette;
 
@@ -258,14 +258,26 @@ fn render_proceed_button(
 
 pub(super) fn render_surfaces(
     state: &Entity<WorkbenchState>,
-    changed_count: usize,
-    command_count: usize,
-    total_add: u64,
-    total_del: u64,
+    model: &OverviewModel,
     palette: SagePalette,
     cx: &App,
 ) -> impl IntoElement {
     let hover = palette.row_hover;
+    let &OverviewModel {
+        changed_count,
+        is_counting,
+        command_count,
+        total_add,
+        total_del,
+        ..
+    } = model;
+    let status = if is_counting {
+        Some("Counting…".to_owned())
+    } else {
+        (total_add == 0 && total_del == 0 && changed_count > 0)
+            .then(|| format!("{changed_count} files"))
+    };
+    let (changed_label, files_target) = overview_files_surface_action(changed_count);
     let (chg_st, files_st, term_st) = (state.clone(), state.clone(), state.clone());
     v_flex()
         .p(px(5.0))
@@ -300,7 +312,7 @@ pub(super) fn render_surfaces(
                         .text_color(palette.text_primary)
                         .child("Changes"),
                 )
-                .when(command_count > 0, |r| {
+                .when(command_count > 0 && !is_counting, |r| {
                     r.child(
                         div()
                             .text_size(px(11.0))
@@ -309,7 +321,7 @@ pub(super) fn render_surfaces(
                     )
                 })
                 .child(div().flex_1())
-                .when(total_add > 0 || total_del > 0, |r| {
+                .when(status.is_none() && (total_add > 0 || total_del > 0), |r| {
                     r.child(
                         h_flex()
                             .debug_selector(|| "ov-surf-changes-diff".into())
@@ -327,14 +339,13 @@ pub(super) fn render_surfaces(
                             ),
                     )
                 })
-                .when(total_add == 0 && total_del == 0 && changed_count > 0, |r| {
-                    r.child(
-                        div()
-                            .text_size(px(11.0))
-                            .text_color(palette.text_muted)
-                            .child(format!("{changed_count} files")),
-                    )
-                })
+                .children(status.map(|status| {
+                    div()
+                        .debug_selector(|| "ov-surf-changes-status".into())
+                        .text_size(px(11.0))
+                        .text_color(palette.text_muted)
+                        .child(status)
+                }))
                 .child(
                     Icon::new(IconName::ChevronRight)
                         .size(px(12.0))
@@ -352,7 +363,6 @@ pub(super) fn render_surfaces(
                 .cursor_pointer()
                 .hover(move |s| s.bg(hover))
                 .on_click(move |_, _, cx| {
-                    let (_, files_target) = overview_files_surface_action(changed_count);
                     files_st.update(cx, |s, cx| {
                         s.open_right_pane_lens(files_target, cx);
                     });
@@ -373,7 +383,7 @@ pub(super) fn render_surfaces(
                     div()
                         .text_size(px(11.0))
                         .text_color(palette.text_dim)
-                        .child(overview_files_surface_action(changed_count).0),
+                        .children((!is_counting).then_some(changed_label)),
                 ),
         )
         .child(
