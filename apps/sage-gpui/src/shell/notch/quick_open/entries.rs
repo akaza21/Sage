@@ -26,10 +26,10 @@ use crate::shell::{OpenCommandPalette, OpenQuickOpen, SearchAllText};
 use crate::state::{WorkbenchState, open_request_attention};
 use crate::ui::Status;
 
-pub(super) type Rails = HashMap<String, ChatRailStatusViewModel>;
-
 pub(super) const MAX_ROWS: usize = 200;
 const MATCHES_PER_FILE: usize = 4;
+
+pub(super) type Rails = HashMap<String, ChatRailStatusViewModel>;
 
 #[derive(Clone, Default)]
 pub(super) struct Entry {
