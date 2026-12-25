@@ -157,7 +157,7 @@ impl WorkerCtx {
             self.started_nav = Some(nav);
             return true;
         };
-        match s.finish_navigation(&nav, answer) {
+        match nav.finish(s, answer) {
             Ok(NavOutcome::Committed(snap)) => self.frame(nav.seq, Ok(snap), true),
             Ok(NavOutcome::DownloadStarted) => self.ok(|b| b.download_nav = Some(nav.seq)),
             Err(err) => self.navigation_failed(nav.seq, &nav.url, err),
@@ -188,7 +188,7 @@ impl WorkerCtx {
         let err = match cmd {
             C::Navigate(url) => {
                 (self.screencast_failures, self.screencast_retry_at) = (0, None);
-                match s.start_navigation(seq, &url) {
+                match StartedNavigation::start(s, seq, &url) {
                     Ok(nav) => {
                         self.started_nav = Some(nav);
                         return self.finish_started_navigation(s);

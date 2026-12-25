@@ -825,7 +825,7 @@ fn scrolling_right_after_a_resize_keeps_the_zoomed_page_whole(cx: &mut gpui::Tes
             "<!doctype html><title>Long</title><style>html{scrollbar-width:none}\
              body{margin:0;background:#fff;height:9000px}\
              div{position:fixed;left:0;right:0;bottom:0;height:40px;background:rgb(0,200,0)}</style><div></div>\
-             <script>onresize=()=>{document.title='x'+devicePixelRatio}</script>",
+             <script>onresize=onscroll=()=>{document.title='x'+devicePixelRatio+' y'+Math.round(scrollY)}</script>",
         )
     });
     vcx.simulate_scale_factor_change(1.0);
@@ -843,7 +843,7 @@ fn scrolling_right_after_a_resize_keeps_the_zoomed_page_whole(cx: &mut gpui::Tes
         pump_frame(vcx);
     };
     click(&mut vcx, "browser-menu-trigger");
-    for title in ["x1.25", "x1.5"] {
+    for title in ["x1.25 y0", "x1.5 y0"] {
         click(&mut vcx, "browser-zoom-in");
         assert!(wait_for(&mut vcx, 10, |v| title_is(v, title)));
     }
@@ -879,10 +879,24 @@ fn scrolling_right_after_a_resize_keeps_the_zoomed_page_whole(cx: &mut gpui::Tes
             touch_phase: gpui::TouchPhase::Moved,
             ..Default::default()
         });
-        std::thread::sleep(Duration::from_millis(900));
-        pump_frame(&mut vcx);
+        let end = format!("x1.5 y{}", (step + 1) * 360);
         assert!(
-            strip_is_drawn(&vcx),
+            wait_for(&mut vcx, 10, |v| title_is(v, &end)),
+            "the page must scroll to {end} after {scroll_after:?}, it is at {:?}",
+            bp.read_with(&vcx, |b, _| b.tab_title())
+        );
+        let (mut picture, mut still_since) = (None, Instant::now());
+        let whole = wait_for(&mut vcx, 10, |v| {
+            let now = bp
+                .read_with(v, |b, _| b.preview_thumbnail())
+                .map(|img| img.id);
+            if now != picture {
+                (picture, still_since) = (now, Instant::now());
+            }
+            still_since.elapsed() > Duration::from_millis(400) && strip_is_drawn(v)
+        });
+        assert!(
+            whole,
             "scrolling {scroll_after:?} after the resize to {width} must leave the whole page drawn"
         );
     }

@@ -13,6 +13,8 @@ use super::dom_scripts::{
 };
 use super::viewport_hygiene::emulated_color_scheme_params;
 
+const READY_POLL: Duration = Duration::from_millis(120);
+
 impl ChromiumSession {
     pub(super) fn set_viewport(
         &mut self,
@@ -152,6 +154,7 @@ impl ChromiumSession {
         let mut deadline = Instant::now() + Duration::from_millis(1200);
         let mut saw_dcl = false;
         let page_before = self.audio.top_frame_nav_gen;
+        let mut last_asked = Instant::now();
         let mut queued = self.bus.drain_session_events(&self.session_id).into_iter();
         loop {
             let msg = match queued.next() {
@@ -160,16 +163,32 @@ impl ChromiumSession {
                     let Some(rem) = deadline.checked_duration_since(Instant::now()) else {
                         return;
                     };
-                    match self.bus.try_recv_session_event(
-                        &self.session_id,
-                        rem.min(Duration::from_millis(120)),
-                    ) {
+                    match self
+                        .bus
+                        .try_recv_session_event(&self.session_id, rem.min(READY_POLL))
+                    {
                         Ok(m) => m,
                         Err(_) => return,
                     }
                 }
             };
+            let msg = match msg {
+                Some(frame) if frame["method"] == "Page.screencastFrame" => {
+                    let _ = super::media_guard::ack_screencast_frame(
+                        &self.bus,
+                        &self.session_id,
+                        &frame,
+                    );
+                    self.audio.pending_screencast = Some(frame);
+                    if last_asked.elapsed() < READY_POLL {
+                        continue;
+                    }
+                    None
+                }
+                other => other,
+            };
             let Some(msg) = msg else {
+                last_asked = Instant::now();
                 match self.ready_state() {
                     Ok(v) if v.as_str() == Some("complete") => return,
                     Ok(v) if v.as_str() == Some("interactive") => {
@@ -187,11 +206,6 @@ impl ChromiumSession {
                 continue;
             };
             let m = msg["method"].as_str().unwrap_or("");
-            if m == "Page.screencastFrame" {
-                let _ = super::media_guard::ack_screencast_frame(&self.bus, &self.session_id, &msg);
-                self.audio.pending_screencast = Some(msg);
-                continue;
-            }
             let top = nav_frame_id.or(self.audio.top_frame_id.as_deref());
             let fid = msg.pointer("/params/frameId").and_then(Value::as_str);
             let same_top = top.is_some() && fid == top;

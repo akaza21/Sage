@@ -48,16 +48,14 @@ impl StartedNavigation {
             }
         }
     }
-}
 
-impl ChromiumSession {
-    pub(super) fn start_navigation(
-        &mut self,
+    pub(super) fn start(
+        session: &mut ChromiumSession,
         seq: u64,
         url: &str,
-    ) -> Result<StartedNavigation, CdpError> {
+    ) -> Result<Self, CdpError> {
         let normalized = validate_and_normalize_url(url).map_err(CdpError::Command)?;
-        if self
+        if session
             .sandbox
             .as_ref()
             .is_some_and(|cfg| cfg.allowed_url != normalized.as_str())
@@ -66,41 +64,41 @@ impl ChromiumSession {
                 "Navigation blocked in sandboxed preview.".into(),
             ));
         }
-        if self.screencast_active {
-            self.ensure_front(true);
+        if session.screencast_active {
+            session.ensure_front(true);
         }
-        self.drain_and_process_events();
+        session.drain_and_process_events();
         let downloads_before = super::downloads::download_begin_seq();
-        let (command_id, payload) = self.bus.encode_command(
-            Some(&self.session_id),
+        let (command_id, payload) = session.bus.encode_command(
+            Some(&session.session_id),
             "Page.navigate",
             json!({ "url": normalized.as_str() }),
         );
-        let reply = self
+        let reply = session
             .bus
             .write_awaiting_reply(command_id, payload.as_bytes(), false)?;
-        Ok(StartedNavigation {
+        Ok(Self {
             seq,
             url: normalized.into(),
             command_id,
             reply,
             started: Instant::now(),
-            first_wait: if self.last_url.is_empty() {
+            first_wait: if session.last_url.is_empty() {
                 NAV_TIMEOUT
             } else {
                 PAGE_ANSWER_TIMEOUT
             },
             downloads_before,
-            page_before: self.audio.top_frame_nav_gen,
+            page_before: session.audio.top_frame_nav_gen,
         })
     }
 
-    pub(super) fn finish_navigation(
-        &mut self,
-        nav: &StartedNavigation,
+    pub(super) fn finish(
+        &self,
+        session: &mut ChromiumSession,
         answer: Result<Value, CdpError>,
     ) -> Result<NavOutcome, CdpError> {
-        self.bus.forget_reply(nav.command_id);
+        session.bus.forget_reply(self.command_id);
         let answer = answer?;
         let frame_id = answer.get("frameId").and_then(Value::as_str);
         if let Some(err) = answer
@@ -110,14 +108,14 @@ impl ChromiumSession {
         {
             if err == "net::ERR_ABORTED" {
                 let fid = frame_id
-                    .or(self.audio.top_frame_id.as_deref())
+                    .or(session.audio.top_frame_id.as_deref())
                     .map(str::to_owned);
                 for _ in 0..20 {
-                    self.drain_and_process_events();
+                    session.drain_and_process_events();
                     if super::downloads::has_download_for_navigation(
-                        nav.downloads_before,
+                        self.downloads_before,
                         fid.as_deref(),
-                        &nav.url,
+                        &self.url,
                     ) {
                         return Ok(NavOutcome::DownloadStarted);
                     }
@@ -130,12 +128,12 @@ impl ChromiumSession {
             .get("loaderId")
             .and_then(Value::as_str)
             .is_none_or(str::is_empty);
-        let already_loaded = self.audio.top_frame_nav_gen != nav.page_before
-            && self.audio.main_frame_loading == Some(false);
+        let already_loaded = session.audio.top_frame_nav_gen != self.page_before
+            && session.audio.main_frame_loading == Some(false);
         if !already_loaded {
-            self.wait_for_ready_for(frame_id, same_document);
+            session.wait_for_ready_for(frame_id, same_document);
         }
-        self.drain_and_process_events();
-        self.capture_frame().map(NavOutcome::Committed)
+        session.drain_and_process_events();
+        session.capture_frame().map(NavOutcome::Committed)
     }
 }
