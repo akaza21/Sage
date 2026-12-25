@@ -132,7 +132,7 @@ pub(super) fn load_fts_matches(
     database: &Database,
     connection: &rusqlite::Connection,
     project_id: &str,
-    query: &str,
+    needle: &str,
     chats: &mut Vec<ChatRow>,
     started: Instant,
     deadline: Duration,
@@ -141,7 +141,7 @@ pub(super) fn load_fts_matches(
     ensure_deadline(started, deadline)?;
     let hits = database
         .chat_search_index()
-        .query(project_id, query, MAX_FTS_CANDIDATES)?;
+        .query(project_id, needle, MAX_FTS_CANDIDATES)?;
     if hits.is_empty() {
         return Ok(());
     }
@@ -159,7 +159,7 @@ pub(super) fn load_fts_matches(
         {
             continue;
         }
-        let Some(position) = hit.content.find(query) else {
+        let Some(position) = hit.content.to_lowercase().find(needle) else {
             continue;
         };
         let welcome = if let Some(cached) = welcome_turns.get(&hit.chat_id) {
@@ -224,7 +224,7 @@ pub(super) fn load_fts_matches(
             by_id.insert(hit.chat_id.clone(), index);
             chats.push(ChatRow {
                 id: hit.chat_id,
-                matched_title: title.contains(query),
+                matched_title: title.to_lowercase().contains(needle),
                 title,
                 attached,
                 snippet: Some(match_snippet),

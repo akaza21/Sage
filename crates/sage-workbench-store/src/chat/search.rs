@@ -134,17 +134,18 @@ fn search_with_limits(
         ensure_deadline(started, limits.deadline)?;
 
         let mut chats = if query.is_empty() {
-            load_browse_chats(connection, &request.project_id, limits)?
+            load_title_matches(connection, &request.project_id, "", limits)?
         } else {
             if limits.max_item_rows < usize::MAX || limits.max_item_bytes < usize::MAX {
                 preflight_items(connection, &request.project_id, limits)?;
             }
-            let mut matched = load_title_matches(connection, &request.project_id, &query, limits)?;
+            let needle = query.to_lowercase();
+            let mut matched = load_title_matches(connection, &request.project_id, &needle, limits)?;
             fts::load_fts_matches(
                 database,
                 connection,
                 &request.project_id,
-                &query,
+                &needle,
                 &mut matched,
                 started,
                 limits.deadline,
@@ -206,41 +207,10 @@ fn search_with_limits(
     })
 }
 
-fn load_browse_chats(
-    connection: &rusqlite::Connection,
-    project_id: &str,
-    limits: SearchLimits,
-) -> AppResult<Vec<ChatRow>> {
-    let limit = i64::try_from(limits.max_results.saturating_add(1)).unwrap_or(i64::MAX);
-    let mut statement = connection
-        .prepare(
-            "SELECT c.id,c.title,EXISTS(
-               SELECT 1 FROM chat_tabs a WHERE a.project_id=c.project_id AND a.chat_id=c.id
-             ),c.updated_at,c.ordinal
-             FROM chats c WHERE c.project_id=?1 AND c.id NOT IN (SELECT id FROM workbench_tabs WHERE json_extract(metadata_json,'$.ephemeral')=1)
-             ORDER BY c.updated_at DESC,c.ordinal DESC,c.id ASC LIMIT ?2",
-        )
-        .db()?;
-    let rows = statement
-        .query_map(params![project_id, limit], |row| {
-            Ok(ChatRow {
-                id: row.get(0)?,
-                title: row.get(1)?,
-                attached: row.get(2)?,
-                matched_title: true,
-                snippet: None,
-                updated_at: row.get(3)?,
-                ordinal: row.get(4)?,
-            })
-        })
-        .db()?;
-    rows.collect::<Result<Vec<_>, _>>().db()
-}
-
 fn load_title_matches(
     connection: &rusqlite::Connection,
     project_id: &str,
-    query: &str,
+    needle: &str,
     limits: SearchLimits,
 ) -> AppResult<Vec<ChatRow>> {
     if limits.max_chat_rows < usize::MAX {
@@ -258,20 +228,19 @@ fn load_title_matches(
             ));
         }
     }
-    let limit = i64::try_from(limits.max_results.saturating_add(1)).unwrap_or(i64::MAX);
     let mut statement = connection
         .prepare(
             "SELECT c.id,c.title,EXISTS(
                SELECT 1 FROM chat_tabs a WHERE a.project_id=c.project_id AND a.chat_id=c.id
              ),c.updated_at,c.ordinal
              FROM chats c
-             WHERE c.project_id=?1 AND instr(c.title, ?2) > 0
+             WHERE c.project_id=?1
                AND c.id NOT IN (SELECT id FROM workbench_tabs WHERE json_extract(metadata_json,'$.ephemeral')=1)
-             ORDER BY c.updated_at DESC,c.ordinal DESC,c.id ASC LIMIT ?3",
+             ORDER BY c.updated_at DESC,c.ordinal DESC,c.id ASC",
         )
         .db()?;
     let rows = statement
-        .query_map(params![project_id, query, limit], |row| {
+        .query_map(params![project_id], |row| {
             Ok(ChatRow {
                 id: row.get(0)?,
                 title: row.get(1)?,
@@ -283,7 +252,13 @@ fn load_title_matches(
             })
         })
         .db()?;
-    rows.collect::<Result<Vec<_>, _>>().db()
+    rows.filter(|chat| {
+        chat.as_ref()
+            .map_or(true, |chat| chat.title.to_lowercase().contains(needle))
+    })
+    .take(limits.max_results.saturating_add(1))
+    .collect::<Result<Vec<_>, _>>()
+    .db()
 }
 
 fn preflight_items(
@@ -329,6 +304,7 @@ fn snippet(text: &str, match_start: usize) -> String {
     if text.len() <= MAX_CHAT_SEARCH_SNIPPET_BYTES {
         return text.into();
     }
+    let match_start = match_start.min(text.len());
     let mut start = match_start.saturating_sub(MAX_CHAT_SEARCH_SNIPPET_BYTES / 2);
     while start < match_start && !text.is_char_boundary(start) {
         start += 1;

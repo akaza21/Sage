@@ -247,6 +247,14 @@ fn full_text_chat_search_finds_transcript_body_and_strips_prefix() {
         hits[0].snippet
     );
 
+    let older_chat = runtime.create_chat(&proj.id).expect("create older chat");
+    runtime
+        .rename_chat(&proj.id, &older_chat, "Übersicht Walk 995")
+        .expect("rename older chat");
+    let hits = search_chats_full_text(runtime.database(), &containers, "übersicht walk", 20);
+    assert_eq!(hits.len(), 1, "a thread outside the sidebar");
+    assert_eq!(hits[0].chat_id, older_chat);
+
     let _ = fs::remove_dir_all(profile);
     let _ = fs::remove_dir_all(repo);
 }
