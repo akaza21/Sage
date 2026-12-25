@@ -110,17 +110,9 @@ impl StandardAcpRuntime {
         native_root: String,
         model: Option<ModelId>,
     ) -> Result<AdapterEgress, AdapterRuntimeError> {
-        if !self
-            .capabilities
-            .as_ref()
-            .is_some_and(|capabilities| capabilities.new_session)
-            || self.active.is_some()
-        {
-            return Err(AdapterRuntimeError::UnsupportedCommand);
-        }
+        let additional = self.begin_session_open(|offers| offers.new_session)?;
         let root = RequiredText::<16_384>::new("nativeRoot", native_root)
             .map_err(|_| AdapterRuntimeError::Operation)?;
-        let additional = self.wire_additional_directories();
         let value = self
             .handshake
             .new_session_with_dirs(root.as_str(), &additional)
@@ -140,17 +132,9 @@ impl StandardAcpRuntime {
         native_root: String,
         model: Option<ModelId>,
     ) -> Result<AdapterEgress, AdapterRuntimeError> {
-        if !self
-            .capabilities
-            .as_ref()
-            .is_some_and(|capabilities| capabilities.resume_session)
-            || self.active.is_some()
-        {
-            return Err(AdapterRuntimeError::UnsupportedCommand);
-        }
+        let additional = self.begin_session_open(|offers| offers.resume_session)?;
         let root = RequiredText::<16_384>::new("nativeRoot", native_root)
             .map_err(|_| AdapterRuntimeError::Operation)?;
-        let additional = self.wire_additional_directories();
         let value = self
             .handshake
             .resume_session(external_session_id.as_str(), root.as_str(), &additional)
@@ -174,17 +158,9 @@ impl StandardAcpRuntime {
         &mut self,
         external_session_id: ExternalId,
     ) -> Result<AdapterEgress, AdapterRuntimeError> {
-        if !self
-            .capabilities
-            .as_ref()
-            .is_some_and(|capabilities| capabilities.load_session)
-            || self.active.is_some()
-        {
-            return Err(AdapterRuntimeError::UnsupportedCommand);
-        }
+        let additional = self.begin_session_open(|offers| offers.load_session)?;
         let cwd_path = sage_core::win32_path::simplified(&self.workspace_root);
         let cwd = cwd_path.to_str().ok_or(AdapterRuntimeError::Operation)?;
-        let additional = self.wire_additional_directories();
         let value = self
             .handshake
             .load_session(external_session_id.as_str(), cwd, &additional)
@@ -201,18 +177,25 @@ impl StandardAcpRuntime {
         Ok(egress)
     }
 
-    fn wire_additional_directories(&self) -> Vec<String> {
-        if !self.supports_additional_directories {
-            return Vec::new();
+    fn begin_session_open(
+        &self,
+        offered: impl FnOnce(&CapabilitySnapshotV1) -> bool,
+    ) -> Result<Vec<String>, AdapterRuntimeError> {
+        if !self.capabilities.as_ref().is_some_and(offered) || self.active.is_some() {
+            return Err(AdapterRuntimeError::UnsupportedCommand);
         }
-        self.additional_roots
+        if !self.supports_additional_directories {
+            return Ok(Vec::new());
+        }
+        Ok(self
+            .additional_roots
             .iter()
             .filter_map(|root| {
                 sage_core::win32_path::simplified(root)
                     .to_str()
                     .map(str::to_owned)
             })
-            .collect()
+            .collect())
     }
 
     pub(super) fn finish_session_open(

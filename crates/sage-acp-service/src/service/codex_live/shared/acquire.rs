@@ -13,7 +13,7 @@ use super::super::{
     helpers::{after_launch, map_gate_error, recovery_required},
     types::{ActivationAbortIntent, PendingCodexRecovery},
 };
-use super::{CodexSharedHostPool, CodexStdin, CodexStdout, transport::RunnerCancellation};
+use super::{CodexSharedHostPool, CodexStdin, CodexStdout};
 
 pub(crate) struct AcquiredCodexPipes {
     pub(in super::super) session_lease: SessionTreeLease,
@@ -224,10 +224,7 @@ impl Lane<'_> {
                     .await);
             }
         };
-        if active
-            .register_cancellation(RunnerCancellation::arc(control.clone()))
-            .is_err()
-        {
+        if active.register_control(control.clone()).is_err() {
             return Err(self
                 .abort_pre_runner(
                     abort,

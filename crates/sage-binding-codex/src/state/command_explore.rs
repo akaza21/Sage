@@ -177,26 +177,14 @@ fn phrase(action: &Map<String, Value>, verb: String) -> String {
 }
 
 fn display_query(value: &str) -> Option<String> {
-    if value.contains('\0') {
-        return None;
-    }
-    let flat: String = value
-        .chars()
-        .map(|character| {
-            if character.is_control() {
-                ' '
-            } else {
-                character
-            }
-        })
-        .take(PHRASE_CHARS)
-        .collect();
-    let shown = reply_text(flat.trim());
-    let shown = shown.trim();
-    (!shown.is_empty()).then(|| shown.to_owned())
+    one_line(value, reply_text)
 }
 
 fn display(value: &str) -> Option<String> {
+    one_line(value, sanitize_hiding_paths)
+}
+
+fn one_line(value: &str, sanitize: impl FnOnce(&str) -> String) -> Option<String> {
     if value.contains('\0') {
         return None;
     }
@@ -211,7 +199,7 @@ fn display(value: &str) -> Option<String> {
         })
         .take(PHRASE_CHARS)
         .collect();
-    let shown = sanitize_hiding_paths(flat.trim());
+    let shown = sanitize(flat.trim());
     let shown = shown.trim();
     (!shown.is_empty()).then(|| shown.to_owned())
 }

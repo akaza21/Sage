@@ -5,15 +5,12 @@ use sage_acp_protocol::{
     contract::{BoundedVec, SafeText},
     declared_test::CommandActivity,
     intent::{NormalizedPayload, ToolCategory, ToolExecution},
-    lifecycle::{ItemLifecycle, TerminalUpdate, ToolState},
+    lifecycle::ToolState,
 };
 
-use super::super::{
-    CodexAdapter, IncomingEvent, IngressDisposition, IngressError, ItemUpdateMode,
-    support::{identity, text},
-};
+use super::super::{CodexAdapter, IngressDisposition, IngressError, support::text};
+use super::compaction::completed_item;
 use super::notices::{human, informational_session};
-use crate::state::ExternalKind;
 
 const LINE_BYTES: usize = 240;
 
@@ -47,33 +44,23 @@ pub(super) fn approval_review(
         subject(adapter, params)
     );
     let external = format!("approval-review-{review_id}");
-    let lifecycle = ItemLifecycle::Completed;
-    if adapter
-        .accept_item_terminal(turn, &external, lifecycle)
-        .map_err(identity)?
-        != TerminalUpdate::Apply
-    {
-        return Ok(IngressDisposition::DuplicateTerminal);
-    }
-    Ok(IncomingEvent::Item {
-        id: adapter
-            .scoped_in_turn(ExternalKind::Item, turn, &external)
-            .map_err(identity)?,
-        lifecycle,
-        tool_state: Some(ToolState::Completed),
-        payload: NormalizedPayload::ToolCall {
-            category: ToolCategory::Think,
-            label: SafeText::new("toolLabel", clip_display(&line, LINE_BYTES))
-                .map_err(|_| IngressError::Content)?,
-            input_summary: None,
-            output_summary: None,
-            locations: BoundedVec::default(),
-            command_activity: CommandActivity::Ordinary,
-            execution: ToolExecution::default(),
-        },
-        update_mode: ItemUpdateMode::Replace,
-    }
-    .into())
+    let payload = NormalizedPayload::ToolCall {
+        category: ToolCategory::Think,
+        label: SafeText::new("toolLabel", clip_display(&line, LINE_BYTES))
+            .map_err(|_| IngressError::Content)?,
+        input_summary: None,
+        output_summary: None,
+        locations: BoundedVec::default(),
+        command_activity: CommandActivity::Ordinary,
+        execution: ToolExecution::default(),
+    };
+    completed_item(
+        adapter,
+        turn,
+        &external,
+        Some(ToolState::Completed),
+        payload,
+    )
 }
 
 fn subject(adapter: &CodexAdapter, params: &Map<String, Value>) -> String {
