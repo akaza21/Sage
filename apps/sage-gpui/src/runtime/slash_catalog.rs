@@ -4,12 +4,13 @@
 
 use std::collections::HashSet;
 
-use sage_acp_core::{AvailableCommand, CommandDispatch, CommandSource, NativeControl};
+use sage_acp_core::{AvailableCommand, CommandDispatch, CommandList, CommandSource, NativeControl};
 use sage_acp_protocol::contract::{RuntimeEpoch, SageAgentSessionId, SageChatId, SageProjectId};
 use sage_acp_protocol::scheduler::RuntimeOwner;
 use sage_core::error::AppResult;
+use serde_json::Value;
 
-use super::BackendRuntime;
+use super::{BackendRuntime, RuntimeInner};
 
 /// Unified slash command entry displayed in the GPUI `/` popover.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -33,27 +34,8 @@ impl BackendRuntime {
         session_id: Option<&str>,
         runtime_epoch: Option<RuntimeEpoch>,
     ) -> u64 {
-        let (Some(pid), Some(cid), Some(sid), Some(epoch)) =
-            (project_id, chat_id, session_id, runtime_epoch)
-        else {
-            return 0;
-        };
-        let (Ok(project_id), Ok(chat_id), Ok(session_id)) = (
-            SageProjectId::parse(pid),
-            SageChatId::parse(cid),
-            SageAgentSessionId::parse(sid),
-        ) else {
-            return 0;
-        };
-        self.inner
-            .acp
-            .available_commands(&RuntimeOwner {
-                project_id,
-                chat_id,
-                session_id,
-                runtime_epoch: epoch,
-            })
-            .map_or(0, |state| state.snapshot().revision)
+        self.live_commands(project_id, chat_id, session_id, runtime_epoch)
+            .map_or(0, |commands| commands.revision)
     }
 
     /// Pure read-only slash command catalog for the active chat/harness: live session commands
@@ -70,18 +52,12 @@ impl BackendRuntime {
         let mut out: Vec<SlashCommandEntry> = Vec::new();
         let mut seen: HashSet<String> = HashSet::new();
 
-        if let (Some(pid), Some(cid), Some(sid), Some(epoch)) =
-            (project_id, chat_id, session_id, runtime_epoch)
-        {
-            for cmd in self.raw_live_commands(pid, cid, sid, epoch) {
-                if matches!(cmd.dispatch, CommandDispatch::Panel(_))
-                    || cmd.placement.control == Some(NativeControl::McpPanel)
-                {
-                    continue;
-                }
-                if seen.insert(cmd.name.to_ascii_lowercase()) {
-                    out.push(from_available_command(&cmd));
-                }
+        let live = self.live_commands(project_id, chat_id, session_id, runtime_epoch);
+        for cmd in live.iter().flat_map(|live| &live.commands) {
+            let opens_panel = matches!(cmd.dispatch, CommandDispatch::Panel(_))
+                || cmd.placement.control == Some(NativeControl::McpPanel);
+            if !opens_panel && seen.insert(cmd.name.to_ascii_lowercase()) {
+                out.push(from_available_command(cmd));
             }
         }
 
@@ -91,7 +67,11 @@ impl BackendRuntime {
                     .harnesses
                     .draft_commands(&self.inner.settings, harness_id, project_id)
             {
-                let Some(name) = value.get("name").and_then(serde_json::Value::as_str) else {
+                let text = |keys: &[&str]| {
+                    let found = keys.iter().find_map(|key| value.get(key));
+                    found.and_then(Value::as_str).map(str::to_owned)
+                };
+                let Some(name) = text(&["name"]) else {
                     continue;
                 };
                 let native_control = value
@@ -100,91 +80,35 @@ impl BackendRuntime {
                     .and_then(|v| serde_json::from_value::<NativeControl>(v).ok());
                 if draft_dispatch_is_panel(&value)
                     || native_control == Some(NativeControl::McpPanel)
+                    || !seen.insert(name.to_ascii_lowercase())
                 {
                     continue;
                 }
-                if !seen.insert(name.to_ascii_lowercase()) {
-                    continue;
-                }
                 out.push(SlashCommandEntry {
-                    name: name.to_owned(),
-                    description: value
-                        .get("description")
-                        .and_then(serde_json::Value::as_str)
-                        .unwrap_or("Harness command")
-                        .to_owned(),
-                    hint: value
-                        .get("inputHint")
-                        .or_else(|| value.get("argumentHint"))
-                        .and_then(serde_json::Value::as_str)
-                        .map(str::to_owned),
-                    source_label: value
-                        .get("sourceLabel")
-                        .or_else(|| value.get("source"))
-                        .and_then(serde_json::Value::as_str)
-                        .map(str::to_owned),
+                    name,
+                    description: text(&["description"])
+                        .unwrap_or_else(|| "Harness command".to_owned()),
+                    hint: text(&["inputHint", "argumentHint"]),
+                    source_label: text(&["sourceLabel", "source"]),
                     is_sage_builtin: false,
-                    is_action: draft_dispatch_is_action(&value),
+                    is_action: draft_dispatch_kind(&value) == Some("action"),
                     native_control,
                 });
             }
             if let Some(table_fn) = sage_acp_service::known_commands(harness_id) {
-                for (name, ctrl) in table_fn().native_controls() {
-                    let Some((desc, hint)) = cold_native_control_meta(ctrl) else {
-                        continue;
-                    };
-                    if seen.insert(name.to_ascii_lowercase()) {
-                        out.push(SlashCommandEntry {
-                            name: name.to_owned(),
-                            description: desc.to_owned(),
-                            hint: hint.map(str::to_owned),
-                            source_label: Some("Built-in".to_owned()),
-                            is_sage_builtin: false,
-                            is_action: false,
-                            native_control: Some(ctrl),
-                        });
-                    }
+                for (name, control) in table_fn().native_controls() {
+                    push_control(&mut out, &mut seen, name, control);
                 }
             }
         }
 
-        for (name, desc, hint, ctrl) in [
-            (
-                "goal",
-                "Set, pause, or clear a long-running goal",
-                Some("<objective>"),
-                NativeControl::GoalEditor,
-            ),
-            (
-                "model",
-                "Choose harness model",
-                None,
-                NativeControl::ModelPicker,
-            ),
-            (
-                "effort",
-                "Choose thinking effort",
-                None,
-                NativeControl::EffortPicker,
-            ),
-            (
-                "access",
-                "Choose access permissions",
-                None,
-                NativeControl::AccessMenu,
-            ),
+        for (name, control) in [
+            ("goal", NativeControl::GoalEditor),
+            ("model", NativeControl::ModelPicker),
+            ("effort", NativeControl::EffortPicker),
+            ("access", NativeControl::AccessMenu),
         ] {
-            if seen.insert(name.to_owned()) {
-                out.push(SlashCommandEntry {
-                    name: name.to_owned(),
-                    description: desc.to_owned(),
-                    hint: hint.map(str::to_owned),
-                    source_label: Some("Built-in".to_owned()),
-                    is_sage_builtin: false,
-                    is_action: false,
-                    native_control: Some(ctrl),
-                });
-            }
+            push_control(&mut out, &mut seen, name, control);
         }
 
         for (name, desc) in [
@@ -213,31 +137,28 @@ impl BackendRuntime {
         out
     }
 
-    fn raw_live_commands(
+    fn live_commands(
         &self,
-        project_id: &str,
-        chat_id: &str,
-        session_id: &str,
-        runtime_epoch: RuntimeEpoch,
-    ) -> Vec<AvailableCommand> {
-        let (Ok(project_id), Ok(chat_id), Ok(session_id)) = (
-            SageProjectId::parse(project_id),
-            SageChatId::parse(chat_id),
-            SageAgentSessionId::parse(session_id),
-        ) else {
-            return Vec::new();
-        };
+        project_id: Option<&str>,
+        chat_id: Option<&str>,
+        session_id: Option<&str>,
+        runtime_epoch: Option<RuntimeEpoch>,
+    ) -> Option<CommandList> {
         let owner = RuntimeOwner {
-            project_id,
-            chat_id,
-            session_id,
-            runtime_epoch,
+            project_id: SageProjectId::parse(project_id?).ok()?,
+            chat_id: SageChatId::parse(chat_id?).ok()?,
+            session_id: SageAgentSessionId::parse(session_id?).ok()?,
+            runtime_epoch: runtime_epoch?,
         };
-        self.inner
-            .acp
-            .available_commands(&owner)
-            .map(|state| state.snapshot().commands)
-            .unwrap_or_default()
+        let state = self.inner.acp.available_commands(&owner)?;
+        Some(state.snapshot())
+    }
+
+    fn harness_id_of(&self, binding_id: &str) -> Option<String> {
+        self.harness_definitions()
+            .into_iter()
+            .find(|h| h.binding_id.as_deref() == Some(binding_id) || h.id == binding_id)
+            .map(|h| h.id)
     }
 
     /// Persists live slash commands advertised by an activated session into `draft_commands`
@@ -249,12 +170,7 @@ impl BackendRuntime {
         project_id: String,
     ) {
         let weak = std::sync::Arc::downgrade(&self.inner);
-        let Some(hid) = self
-            .harness_definitions()
-            .into_iter()
-            .find(|h| h.binding_id.as_deref() == Some(binding_id.as_str()) || h.id == binding_id)
-            .map(|h| h.id)
-        else {
+        let Some(hid) = self.harness_id_of(&binding_id) else {
             return;
         };
         self.inner.tokio.spawn(async move {
@@ -263,18 +179,9 @@ impl BackendRuntime {
                 let Some(inner) = weak.upgrade() else {
                     return;
                 };
-                if let Some(st) = inner.acp.available_commands(&owner) {
-                    let list = st.snapshot();
-                    if !list.commands.is_empty() {
-                        let _ = sage_harness_catalog::record_draft_commands(
-                            &inner.settings,
-                            &hid,
-                            Some(&project_id),
-                            &list.commands,
-                        );
-                        let _ = inner.events.send(super::BackendEvent::CommandsChanged);
-                        return;
-                    }
+                if inner.record_live_commands(&owner, &hid, &project_id) {
+                    let _ = inner.events.send(super::BackendEvent::CommandsChanged);
+                    return;
                 }
             }
         });
@@ -309,11 +216,7 @@ impl BackendRuntime {
             }
             tokio::time::sleep(std::time::Duration::from_millis(80)).await;
         }
-        let harness_id = self
-            .harness_definitions()
-            .into_iter()
-            .find(|h| h.binding_id.as_deref() == Some(binding_id) || h.id == binding_id)
-            .map(|h| h.id);
+        let harness_id = self.harness_id_of(binding_id);
         let was_in_draft = !matched
             && !cmd_name.is_empty()
             && harness_id.as_deref().is_some_and(|hid| {
@@ -323,23 +226,12 @@ impl BackendRuntime {
                     .iter()
                     .any(|v| {
                         v.get("name")
-                            .and_then(serde_json::Value::as_str)
+                            .and_then(Value::as_str)
                             .is_some_and(|n| n.eq_ignore_ascii_case(cmd_name))
                     })
             });
-        if let (Some(hid), Some(st)) = (
-            harness_id.as_deref(),
-            self.inner.acp.available_commands(owner),
-        ) {
-            let list = st.snapshot();
-            if !list.commands.is_empty() {
-                let _ = sage_harness_catalog::record_draft_commands(
-                    &self.inner.settings,
-                    hid,
-                    Some(project_id),
-                    &list.commands,
-                );
-            }
+        if let Some(hid) = &harness_id {
+            self.inner.record_live_commands(owner, hid, project_id);
         }
         if was_in_draft {
             return Err(sage_core::error::AppError::InvalidRequest(format!(
@@ -350,22 +242,58 @@ impl BackendRuntime {
     }
 }
 
-fn draft_dispatch_is_panel(value: &serde_json::Value) -> bool {
-    value.get("panel").is_some()
-        || value
-            .pointer("/dispatch/kind")
-            .or_else(|| value.get("dispatch"))
-            .and_then(serde_json::Value::as_str)
-            == Some("panel")
-        || value.pointer("/dispatch/panel").is_some()
+impl RuntimeInner {
+    fn record_live_commands(&self, owner: &RuntimeOwner, harness: &str, project_id: &str) -> bool {
+        let Some(state) = self.acp.available_commands(owner) else {
+            return false;
+        };
+        let list = state.snapshot();
+        if list.commands.is_empty() {
+            return false;
+        }
+        let _ = sage_harness_catalog::record_draft_commands(
+            &self.settings,
+            harness,
+            Some(project_id),
+            &list.commands,
+        );
+        true
+    }
 }
 
-fn draft_dispatch_is_action(value: &serde_json::Value) -> bool {
+fn draft_dispatch_kind(value: &Value) -> Option<&str> {
     value
         .pointer("/dispatch/kind")
         .or_else(|| value.get("dispatch"))
-        .and_then(serde_json::Value::as_str)
-        == Some("action")
+        .and_then(Value::as_str)
+}
+
+fn draft_dispatch_is_panel(value: &Value) -> bool {
+    value.get("panel").is_some()
+        || draft_dispatch_kind(value) == Some("panel")
+        || value.pointer("/dispatch/panel").is_some()
+}
+
+fn push_control(
+    out: &mut Vec<SlashCommandEntry>,
+    seen: &mut HashSet<String>,
+    name: &str,
+    control: NativeControl,
+) {
+    let Some((description, hint)) = cold_native_control_meta(control) else {
+        return;
+    };
+    if seen.insert(name.to_ascii_lowercase()) {
+        out.push(SlashCommandEntry {
+            name: name.to_owned(),
+            description: description.to_owned(),
+            hint: hint.map(str::to_owned),
+            source_label: Some("Built-in".to_owned()),
+            is_sage_builtin: false,
+            is_action: false,
+            native_control: Some(control),
+        });
+    }
 }
 
 fn cold_native_control_meta(ctrl: NativeControl) -> Option<(&'static str, Option<&'static str>)> {
