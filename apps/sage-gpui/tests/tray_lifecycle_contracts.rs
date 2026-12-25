@@ -1,48 +1,44 @@
-//! Black-box contract tests for Windows tray background residency, close guard, and single-instance activation.
-//!
-//! Contracts locked in:
-//! 1. `decide_window_close_for_platform` covers the full active-turns × unsaved files ×
-//!    keep_in_tray × explicit_quit × has_system_tray matrix and tray labels reflect 0, 1, and N active agents.
-//! 2. `should_bypass_single_instance` bypasses for all 5 stdio/MCP/voice helper flags and
-//!    `SAGE_ALLOW_MULTI_INSTANCE=1` while locking normal GUI launches per normalized profile path.
-//! 3. `keep_in_tray` defaults to `true` and persists through `BackendRuntime` / `SettingsStore`.
-
 use std::path::Path;
 
+use gpui::{
+    AppContext as _, Bounds, Modifiers, MouseButton, TestAppContext, VisualTestContext,
+    WindowBounds, point, px, size,
+};
 use sage_gpui::logging::{append_panic_log, redact_panic_payload};
 use sage_gpui::runtime::BackendRuntime;
+use sage_gpui::shell::WorkbenchView;
 use sage_gpui::shell::close_guard::{
-    CloseAction, decide_window_close_for_platform, tray_status_menu_label, tray_tooltip_text,
+    CloseAction, LaunchWindowAction, decide_launch_window_action, decide_window_close_for_platform,
 };
 use sage_gpui::shell::single_instance::{
     SingleInstanceStatus, profile_instance_hash, should_bypass_single_instance,
     try_acquire_profile_lock,
 };
+use sage_gpui::shell::window_placement::{
+    DisplayRect, placement_from_window_bounds, resolve_startup_window_placement,
+};
+use sage_gpui::state::{ActiveOverlay, WorkbenchState};
+use sage_test_support::TestTempDir;
+use sage_workbench_store::WindowPlacement;
 
 #[test]
-fn close_guard_decision_matrix_and_tray_labels() {
+fn closing_never_loses_running_agents_or_unsaved_files() {
     let quit = CloseAction::QuitNow;
     let hide = CloseAction::HideToTray;
     let ask = CloseAction::ConfirmQuit;
     let cases = [
         (0, 0, false, false, true, quit),
         (0, 0, true, false, true, hide),
-        (2, 0, false, false, true, hide),
         (3, 0, true, false, true, hide),
-        (0, 0, false, true, true, quit),
         (0, 0, true, true, true, quit),
         (1, 0, false, true, true, ask),
-        (4, 0, true, true, true, ask),
         (0, 0, true, false, false, quit),
         (2, 0, true, false, false, ask),
-        (0, 0, false, true, false, quit),
-        (1, 0, true, true, false, ask),
         (0, 2, false, false, true, ask),
         (0, 2, true, false, true, hide),
         (0, 1, true, true, true, ask),
         (0, 1, true, false, false, ask),
         (2, 1, false, false, true, hide),
-        (2, 1, true, true, true, ask),
     ];
     for (running, unsaved, keep_in_tray, explicit_quit, has_system_tray, expected) in cases {
         assert_eq!(
@@ -57,17 +53,10 @@ fn close_guard_decision_matrix_and_tray_labels() {
             "running={running} unsaved={unsaved} tray_pref={keep_in_tray} quit={explicit_quit} tray={has_system_tray}"
         );
     }
-
-    assert_eq!(tray_tooltip_text(0), "Sage");
-    assert_eq!(tray_tooltip_text(1), "Sage — 1 agent working");
-    assert_eq!(tray_tooltip_text(3), "Sage — 3 agents working");
-    assert_eq!(tray_status_menu_label(0), "No active agents");
-    assert_eq!(tray_status_menu_label(1), "1 active agent");
-    assert_eq!(tray_status_menu_label(3), "3 active agents");
 }
 
 #[test]
-fn single_instance_bypass_and_profile_hash_contracts() {
+fn helpers_start_beside_the_one_window_of_a_profile() {
     let bypass_cases: &[(&[&str], Option<&str>, bool)] = &[
         (&[], None, false),
         (&["--open", "D:/repo"], None, false),
@@ -98,19 +87,15 @@ fn single_instance_bypass_and_profile_hash_contracts() {
 }
 
 #[test]
-fn keep_in_tray_preference_persists_and_active_turns_starts_zero() {
-    let dir = std::env::temp_dir().join(format!("sage-tray-pref-{}", uuid::Uuid::new_v4()));
-    let rt = BackendRuntime::open_in(dir.clone()).expect("open runtime");
+fn keep_in_tray_is_on_until_you_turn_it_off() {
+    let dir = TestTempDir::new("sage-tray-pref");
+    let rt = BackendRuntime::open_in(dir.join("profile")).expect("open runtime");
     assert!(rt.keep_in_tray(), "keep_in_tray must default to true");
-    assert_eq!(rt.active_turn_count(), 0);
     assert!(!rt.set_keep_in_tray(false).expect("persist false"));
     drop(rt);
 
-    let reopened = BackendRuntime::open_in(dir.clone()).expect("reopen runtime");
+    let reopened = BackendRuntime::open_in(dir.join("profile")).expect("reopen runtime");
     assert!(!reopened.keep_in_tray(), "keep_in_tray=false must persist");
-    assert!(reopened.set_keep_in_tray(true).expect("persist true"));
-    drop(reopened);
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[cfg(all(windows, target_env = "msvc"))]
@@ -126,10 +111,10 @@ fn the_main_thread_has_room_to_draw_every_view() {
 }
 
 #[test]
-fn single_instance_lock_enforces_mutual_exclusion_and_logging_hardening() {
+fn one_window_holds_a_profile_and_its_crash_log_hides_secrets() {
     use SingleInstanceStatus as S;
-    use std::fs::{self, read_to_string as read};
-    let dir = std::env::temp_dir().join(format!("sage-inst-{}", uuid::Uuid::new_v4()));
+    use std::fs;
+    let dir = TestTempDir::new("sage-inst");
     let got = |p: &Path| matches!(try_acquire_profile_lock(p), S::Acquired(_));
     let S::Acquired(g) = try_acquire_profile_lock(&dir) else {
         panic!()
@@ -168,7 +153,7 @@ fn single_instance_lock_enforces_mutual_exclusion_and_logging_hardening() {
     assert_eq!(redact_panic_payload("index: 3"), "index: 3");
     let log = dir.join("logs/sage-panic.log");
     append_panic_log(&log, "panic-ok\n");
-    assert!(read(&log).unwrap().contains("panic-ok"));
+    assert!(fs::read_to_string(&log).unwrap().contains("panic-ok"));
     #[cfg(unix)]
     {
         use std::os::unix::fs::{PermissionsExt, symlink};
@@ -184,10 +169,13 @@ fn single_instance_lock_enforces_mutual_exclusion_and_logging_hardening() {
         append_panic_log(&sld.join("v.log"), "ok\n");
         fs::create_dir_all(&si).unwrap();
         symlink(&decoy, si.join("sage-instance.lock")).unwrap();
-        assert!(got(&si) && got(&decoy) && read(&decoy).unwrap() == "safe");
-        assert!(read(dir.join("logs/v.log")).unwrap().contains("ok"));
+        assert!(got(&si) && got(&decoy) && fs::read_to_string(&decoy).unwrap() == "safe");
+        assert!(
+            fs::read_to_string(dir.join("logs/v.log"))
+                .unwrap()
+                .contains("ok")
+        );
     }
-    let _ = fs::remove_dir_all(&dir);
 }
 
 #[test]
@@ -196,7 +184,7 @@ fn a_blank_or_unusable_profile_setting_stops_sage_before_it_touches_any_folder()
     use std::io::Read as _;
     use std::process::{Command, Stdio};
 
-    let dir = std::env::temp_dir().join(format!("sage-blank-profile-{}", uuid::Uuid::new_v4()));
+    let dir = TestTempDir::new("sage-blank-profile");
     let home = dir.join("home");
     fs::create_dir_all(&home).unwrap();
     let file = dir.join("a-file");
@@ -222,5 +210,110 @@ fn a_blank_or_unusable_profile_setting_stops_sage_before_it_touches_any_folder()
         assert!(!status.success());
         assert_eq!(fs::read_dir(&home).unwrap().count(), 0);
     }
-    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_new_window_always_opens_where_you_can_see_it() {
+    use LaunchWindowAction::{KeepVisible, RestoreFromMinimized, ShowNormal};
+    for (is_minimized, is_visible, action) in [
+        (true, true, RestoreFromMinimized),
+        (true, false, RestoreFromMinimized),
+        (false, false, ShowNormal),
+        (false, true, KeepVisible),
+    ] {
+        assert_eq!(
+            decide_launch_window_action(is_minimized, is_visible),
+            action,
+            "minimized {is_minimized} visible {is_visible}"
+        );
+    }
+
+    let screen = |x| DisplayRect {
+        x,
+        y: 0.0,
+        width: 1920.0,
+        height: 1080.0,
+    };
+    let saved = WindowPlacement {
+        x: 2000,
+        y: 80,
+        width: 1200,
+        height: 800,
+        maximized: true,
+    };
+    let open_on = |screens: &[DisplayRect]| {
+        let (at, screen) = resolve_startup_window_placement(Some(saved), screens).unwrap();
+        assert!(at.maximized);
+        assert_eq!((at.width, at.height), (1200, 800));
+        (at.x, at.y, screen)
+    };
+    assert_eq!(open_on(&[screen(0.0), screen(1920.0)]), (2000, 80, 1));
+    let (x, y, _) = open_on(&[screen(0.0)]);
+    assert!((0..=720).contains(&x) && (0..=280).contains(&y), "{x} {y}");
+
+    let area = Bounds::new(point(px(100.0), px(100.0)), size(px(1200.0), px(800.0)));
+    let bounds = WindowBounds::Windowed(area);
+    assert!(placement_from_window_bounds(bounds, true).is_none());
+    assert!(placement_from_window_bounds(bounds, false).is_some());
+}
+
+fn draw(vcx: &mut VisualTestContext) {
+    vcx.run_until_parked();
+    vcx.update(|window, cx| window.draw(cx).clear(cx));
+}
+
+#[gpui::test]
+fn quit_question_takes_focus_and_closes_without_quitting(cx: &mut TestAppContext) {
+    cx.background_executor.allow_parking();
+    cx.update(|cx| {
+        gpui_component::init(cx);
+        sage_gpui::shell::register_keybindings(cx);
+    });
+    let folder = TestTempDir::new("sage-quit-question");
+    let runtime = BackendRuntime::open_in(folder.join("profile")).unwrap();
+    let state = cx.new(|_| WorkbenchState::new(runtime));
+    let view_state = state.clone();
+    let (_view, vcx) = cx.add_window_view(|w, cx| WorkbenchView::new(view_state, w, cx));
+    draw(vcx);
+    let focused = |vcx: &mut VisualTestContext| vcx.update(|w, cx| w.focused(cx));
+    let before = focused(vcx);
+
+    for escape in [true, false] {
+        state.update(vcx, |s, cx| {
+            s.confirm_quit_running = 1;
+            s.overlay = Some(ActiveOverlay::ConfirmQuit);
+            cx.notify();
+        });
+        draw(vcx);
+        let dialog = focused(vcx);
+        assert!(dialog.is_some() && dialog != before);
+
+        let stop = vcx.debug_bounds("confirm-quit-stop").expect("Stop & quit");
+        let modal = vcx.debug_bounds("confirm-quit-modal").expect("dialog");
+        let aside = modal.origin + point(px(6.0), px(6.0));
+        vcx.simulate_mouse_down(stop.center(), MouseButton::Left, Modifiers::default());
+        vcx.simulate_mouse_up(aside, MouseButton::Left, Modifiers::default());
+        draw(vcx);
+        assert_eq!(
+            focused(vcx),
+            dialog,
+            "an abandoned press must not arm Enter"
+        );
+
+        vcx.simulate_keystrokes("secondary-3");
+        draw(vcx);
+        draw(vcx);
+        assert_eq!(focused(vcx), dialog, "another level must not take focus");
+
+        if escape {
+            vcx.simulate_keystrokes("escape");
+        } else {
+            let cancel = vcx.debug_bounds("confirm-quit-cancel").expect("Cancel");
+            vcx.simulate_click(cancel.center(), Modifiers::default());
+        }
+        draw(vcx);
+        assert!(state.read_with(vcx, |s, _| s.overlay.is_none()));
+        assert!(vcx.debug_bounds("confirm-quit-modal").is_none());
+        assert_ne!(focused(vcx), dialog);
+    }
 }

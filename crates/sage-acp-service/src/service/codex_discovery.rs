@@ -338,9 +338,11 @@ impl CodexDiscoveryManager {
                     && catalog.generation() == catalog_generation
             },
             |published| {
-                if let Some(models) = launchable_models(published) {
-                    catalog.refresh(catalog_generation, binding_digest, models);
-                }
+                catalog.refresh(
+                    catalog_generation,
+                    binding_digest,
+                    launchable_models(published),
+                );
             },
         )
     }

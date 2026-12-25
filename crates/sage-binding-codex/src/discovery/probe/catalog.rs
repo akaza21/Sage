@@ -11,7 +11,7 @@ use sage_core::sync::lock;
 use super::{probe, probe_usage_only};
 use crate::{
     AdmittedCodexBinding,
-    discovery::{CodexDiscoveryModel, runner::CodexDiscoveryDeadline},
+    discovery::{CodexAccountSnapshot, CodexDiscoveryModel, runner::CodexDiscoveryDeadline},
 };
 
 const PROBE_OPERATION: Duration = Duration::from_secs(20);
@@ -30,6 +30,7 @@ struct CatalogState {
     generation: u64,
     revision: u64,
     listed: Option<([u8; 32], Listed)>,
+    signed_out: Option<[u8; 32]>,
     usage: Option<([u8; 32], Instant, UsageSnapshot)>,
     forbidden_modes: Option<([u8; 32], Vec<SessionAccessMode>)>,
 }
@@ -113,6 +114,9 @@ impl CodexModelCatalog {
         if state.generation != generation {
             return None;
         }
+        let signed_out = probed
+            .as_ref()
+            .is_some_and(|account| account.content.account == CodexAccountSnapshot::SignedOut);
         let models = probed.and_then(|account| {
             state.forbidden_modes = Some((digest, account.forbidden_modes));
             if let Some(snapshot) = account.usage {
@@ -131,7 +135,21 @@ impl CodexModelCatalog {
             .clone()
             .map_or_else(|| Listed::Failed(Instant::now()), Listed::Models);
         state.store(digest, listed);
+        state.signed_out = signed_out.then_some(digest);
         models
+    }
+
+    pub fn signed_out(&self, binding_digest: [u8; 32]) -> bool {
+        lock(&self.state).signed_out == Some(binding_digest)
+    }
+
+    /// Lets the next listing ask a signed-out Codex again. Returns whether there is one.
+    pub fn recheck_signed_out(&self) -> bool {
+        let mut state = lock(&self.state);
+        if state.signed_out.is_some() {
+            state.listed = None;
+        }
+        state.signed_out.is_some()
     }
 
     pub fn forbidden_modes(&self, binding_digest: [u8; 32]) -> Vec<SessionAccessMode> {
@@ -200,17 +218,21 @@ impl CodexModelCatalog {
         lock(&self.state).generation
     }
 
+    /// Keeps what a chat start learned; `None` when Codex is signed out.
     pub fn refresh(
         &self,
         generation: u64,
         binding_digest: [u8; 32],
-        models: Vec<ModelOption>,
+        models: Option<Vec<ModelOption>>,
     ) -> bool {
         let mut state = lock(&self.state);
         if state.generation != generation {
             return false;
         }
-        state.store(binding_digest, Listed::Models(models));
+        state.signed_out = models.is_none().then_some(binding_digest);
+        if let Some(models) = models {
+            state.store(binding_digest, Listed::Models(models));
+        }
         true
     }
 
@@ -218,6 +240,7 @@ impl CodexModelCatalog {
         let mut state = lock(&self.state);
         state.generation = state.generation.wrapping_add(1);
         state.listed = None;
+        state.signed_out = None;
         state.usage = None;
         state.forbidden_modes = None;
     }

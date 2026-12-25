@@ -9,11 +9,6 @@ const LISTED_SESSIONS_MAX: usize = 256;
 const MAX_ABANDONED_READS: usize = 4;
 
 impl CodexAdapter {
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn learn_child_for_test(&mut self, child: &str) {
-        self.child_threads
-            .push(sage_acp_protocol::contract::SafeText::new("child", child).unwrap());
-    }
     pub fn child_read_pending(&self) -> bool {
         self.pending_read.is_some()
     }

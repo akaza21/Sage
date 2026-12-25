@@ -3,7 +3,7 @@ use std::time::{Duration, Instant};
 
 use gpui::{
     AnyElement, App, Context, Div, Entity, InteractiveElement as _, IntoElement as _, Pixels,
-    ScrollHandle, Styled as _, Task, Window, canvas,
+    ScrollHandle, Styled as _, Task, Window, canvas, px,
 };
 use gpui_component::text::TextViewState;
 use sage_acp_protocol::contract::EntityRevision;
@@ -11,6 +11,7 @@ use sage_acp_store::{ItemContent, TurnProjection};
 use sage_workbench_store::{TranscriptDisplayPrefs, UiDensity};
 
 use super::ChatPane;
+use super::earlier_turns_ui::{LOAD_EARLIER_ROW_PX, TURN_GAP_PX};
 use super::find_registry::RenderedFindRegistry;
 use super::finished_work::centered_turn_slot;
 use super::selectable_md::{ActiveSelectionScope, SelectionScope};
@@ -94,6 +95,20 @@ impl TurnWindow {
                 cx.notify();
             });
         }));
+    }
+}
+
+impl ChatPane {
+    pub(super) fn height_above_oldest_turn(&self, cx: &App) -> Option<Pixels> {
+        let chat = (self.state.read(cx).chat_pages).get(self.last_chat_id.as_ref()?)?;
+        let window = &self.turn_window;
+        let oldest = (self.earlier_turns.chronological_turns(chat).iter())
+            .find_map(|(_, turn, _)| window.turns.get(turn.id.as_str()))?;
+        let top_of = |row| Some(self.scroll_handle.bounds_for_item(row)?.top());
+        let height = top_of(oldest.row)? - top_of(window.first_row)?;
+        let is_load_row_new = window.first_row == 0;
+        let load_row = px(LOAD_EARLIER_ROW_PX + TURN_GAP_PX);
+        Some(height - if is_load_row_new { load_row } else { px(0.0) })
     }
 }
 

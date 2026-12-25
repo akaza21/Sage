@@ -256,61 +256,32 @@ mod tests {
 
     #[test]
     fn per_model_thinking_levels_follow_reasoning_and_thinking_level_map() {
-        let available = json!({
-            "models": [
-                { "provider": "openai", "id": "gpt-4o", "name": "GPT-4o", "reasoning": false },
-                {
-                    "provider": "openai",
-                    "id": "o3",
-                    "name": "o3",
-                    "reasoning": true,
-                    "thinkingLevelMap": { "off": null, "minimal": null, "low": "low", "medium": "medium", "high": "high" }
-                },
-                {
-                    "provider": "anthropic",
-                    "id": "claude-sonnet-5-5",
-                    "name": "Claude Sonnet 5.5",
-                    "reasoning": true,
-                    "thinkingLevelMap": { "off": null, "max": "max" }
-                },
-                {
-                    "provider": "openai",
-                    "id": "gpt-5",
-                    "name": "GPT-5",
-                    "reasoning": true
-                }
+        let model = |reasoning: bool, map: serde_json::Value| {
+            json!({"provider": "openai", "id": "o3", "name": "o3",
+                "reasoning": reasoning, "thinkingLevelMap": map})
+        };
+        let low = json!({"off": null, "minimal": null, "low": "low"});
+        let options = model_options(
+            None,
+            &json!({"models": [
+                model(false, json!({})),
+                model(true, low),
+                model(true, json!({"off": null, "max": "max"})),
+                model(true, json!({})),
+            ]}),
+        );
+        let levels: Vec<_> = options
+            .iter()
+            .map(|option| option.effort_levels.as_ref().map(|levels| levels.join(" ")))
+            .collect();
+        assert_eq!(
+            levels,
+            [
+                None,
+                Some("low medium high".into()),
+                Some("minimal low medium high max".into()),
+                Some("off minimal low medium high".into()),
             ]
-        });
-        let options = model_options(None, &available);
-        assert_eq!(options.len(), 4);
-        assert_eq!(options[0].effort_levels, None);
-        assert_eq!(
-            options[1].effort_levels.as_deref(),
-            Some(&["low".into(), "medium".into(), "high".into()][..])
-        );
-        assert_eq!(
-            options[2].effort_levels.as_deref(),
-            Some(
-                &[
-                    "minimal".into(),
-                    "low".into(),
-                    "medium".into(),
-                    "high".into(),
-                    "max".into()
-                ][..]
-            )
-        );
-        assert_eq!(
-            options[3].effort_levels.as_deref(),
-            Some(
-                &[
-                    "off".into(),
-                    "minimal".into(),
-                    "low".into(),
-                    "medium".into(),
-                    "high".into()
-                ][..]
-            )
         );
         assert!(launch_effort_option(&options[1], "high").is_some());
         assert!(launch_effort_option(&options[1], "xhigh").is_none());
