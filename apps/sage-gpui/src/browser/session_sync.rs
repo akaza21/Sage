@@ -255,6 +255,7 @@ impl BrowserPane {
         cx: &mut Context<Self>,
     ) {
         (self.can_go_back, self.can_go_forward) = (back, fwd);
+        let same_page = self.last_live_frame.as_ref().is_some_and(|p| p.url == url);
         let patch = |live: &mut LiveFrame| {
             if !title.trim().is_empty() || is_error || url != live.url {
                 live.title.clone_from(&title);
@@ -269,8 +270,10 @@ impl BrowserPane {
             patch(prev);
         }
         if !url.is_empty() && !is_error {
-            self.current_url = Some(url.clone());
-            self.sync_url_display(&url, cx);
+            if !same_page {
+                self.current_url = Some(url.clone());
+                self.sync_url_display(&url, cx);
+            }
             if !self.mode.is_artifact_sandbox()
                 && !title.trim().is_empty()
                 && let Some(clean) = super::omnibox_rules::sanitize_history_url(&url)

@@ -55,6 +55,22 @@ impl ChromiumSession {
         Ok(snap)
     }
 
+    pub(super) fn scrolled_since_capture(&self, frame: &Value) -> bool {
+        let (x, y) = self.audio.last_scroll;
+        [("scrollOffsetX", x), ("scrollOffsetY", y)]
+            .iter()
+            .any(|(axis, captured)| {
+                frame["params"]["metadata"][*axis]
+                    .as_f64()
+                    .is_some_and(|now| (now - captured).abs() > 0.5)
+            })
+    }
+
+    /// After input the stream shows what the page does. A capture would catch a scroll halfway.
+    pub(super) fn cancel_settle_capture(&mut self) {
+        (self.settle_echo, self.input_frame_due) = (None, None);
+    }
+
     pub(super) fn set_color_scheme(&mut self, dark_mode: bool) -> Result<FrameSnapshot, CdpError> {
         self.dark_mode = dark_mode;
         self.send_cdp_async(
@@ -146,6 +162,7 @@ impl ChromiumSession {
         self.settle_capture_at = None;
         let mut deadline = Instant::now() + Duration::from_millis(1200);
         let mut saw_dcl = false;
+        let page_before = self.audio.top_frame_nav_gen;
         let mut queued = self.bus.drain_session_events(&self.session_id).into_iter();
         loop {
             let msg = match queued.next() {
@@ -164,7 +181,7 @@ impl ChromiumSession {
                 }
             };
             let Some(msg) = msg else {
-                match self.eval_value("document.readyState") {
+                match self.ready_state() {
                     Ok(v) if v.as_str() == Some("complete") => return,
                     Ok(v) if v.as_str() == Some("interactive") => {
                         if std::mem::replace(&mut saw_dcl, true) {
@@ -173,6 +190,9 @@ impl ChromiumSession {
                         deadline = deadline.min(Instant::now() + Duration::from_millis(80));
                     }
                     Err(err) if err.is_transport() => return,
+                    Err(CdpError::Timeout(_)) if self.audio.top_frame_nav_gen == page_before => {
+                        return;
+                    }
                     _ => {}
                 }
                 continue;
@@ -198,6 +218,16 @@ impl ChromiumSession {
                 return;
             }
         }
+    }
+
+    fn ready_state(&self) -> Result<Value, CdpError> {
+        let state = self.bus.send_command_timeout(
+            Some(&self.session_id),
+            "Runtime.evaluate",
+            json!({ "expression": "document.readyState", "returnByValue": true }),
+            super::cdp_pipe::PAGE_ANSWER_TIMEOUT,
+        )?;
+        Ok(state["result"]["value"].clone())
     }
 
     pub(super) fn eval_value(&mut self, expression: &str) -> Result<Value, CdpError> {
