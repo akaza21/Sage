@@ -72,7 +72,7 @@ impl BackendRuntime {
     pub fn list_workspace_files_bounded(
         &self,
         project_id: &str,
-    ) -> AppResult<(Vec<WorkspaceEntry>, bool)> {
+    ) -> AppResult<Option<(Vec<WorkspaceEntry>, bool)>> {
         let query = FileQuery {
             limit: MAX_QUICK_OPEN_FILES,
             session: next_file_search(),
@@ -85,11 +85,7 @@ impl BackendRuntime {
                 truncated,
                 ..
             } => (results, truncated || files > MAX_QUICK_OPEN_FILES),
-            Outcome::Superseded => {
-                return Err(AppError::InvalidRequest(
-                    "Listing the files was interrupted. Try again.".into(),
-                ));
-            }
+            Outcome::Superseded => return Ok(None),
         };
         let entries = found.into_iter().map(|file| WorkspaceEntry {
             name: Path::new(&file.relative_path)
@@ -103,7 +99,7 @@ impl BackendRuntime {
             byte_len: None,
             ignored: false,
         });
-        Ok((entries.collect(), more))
+        Ok(Some((entries.collect(), more)))
     }
 
     pub fn find_files(&self, project_id: &str, query: &FileQuery) -> AppResult<Outcome> {

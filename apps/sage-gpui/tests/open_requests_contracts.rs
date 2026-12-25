@@ -35,6 +35,7 @@ use sage_workbench_store::{
     ChatReadMark, CleanupScope, DataCleanupStore as _, PullRequestRecord, SurfacePreferences,
     UnsentWorkRow,
 };
+use sage_workspace::path_index::focus_project;
 use uuid::Uuid;
 
 const CAPABILITIES: &str = r#"{"schemaVersion":1,"protocolVersion":"1","newSession":true,"resumeSession":true,"loadSession":false,"closeSession":false,"prompt":true,"cancel":true,"nativeSessionFork":false,"activeTurnSteer":false,"childConversationProjection":false,"childTranscriptRead":false,"collaborationEventProjection":false,"multiRootExtensionSchemaId":null,"modelCount":0,"configCount":0}"#;
@@ -1464,10 +1465,17 @@ fn unsent_text_on_now_keeps_its_project_and_agent(cx: &mut TestAppContext) {
         s.select_harness_for_chat(NEW_THREAD_KEY, "antigravity".into(), cx);
         s.set_composer_draft(NEW_THREAD_KEY, "an idea".into(), cx);
     });
+    let others_open = std::thread::spawn(|| {
+        let started = std::time::Instant::now();
+        while started.elapsed() < Duration::from_millis(300) {
+            focus_project("another");
+        }
+    });
     now.cx.simulate_input(&format!(" @{shared}"));
     now.settle(0);
     now.cx.simulate_keystrokes("tab");
     now.settle(0);
+    others_open.join().unwrap();
     now.state.update(now.cx, |s, cx| {
         let mentioned = format!("an idea @{shared} ");
         assert_eq!(s.composer_drafts[NEW_THREAD_KEY], mentioned);
