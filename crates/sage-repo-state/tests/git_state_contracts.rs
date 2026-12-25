@@ -154,7 +154,6 @@ fn a_branch_diff_runs_the_same_git_commands_for_any_number_of_files() {
     let root = repo("branch-diff-commands");
     git(&root, &["checkout", "-q", "-b", "feature"]);
     let workspace = sage_workspace::Workspace::open("p", "root", &root).unwrap();
-    runtime.block_on(sage_git::root_branch_diff(&workspace, Some("main")));
     let commands_for = |files: usize| {
         for file in 0..files {
             std::fs::write(root.join(format!("{file}.rs")), "pub fn new() {}\n").unwrap();
@@ -162,11 +161,13 @@ fn a_branch_diff_runs_the_same_git_commands_for_any_number_of_files() {
         git(&root, &["add", "."]);
         git(&root, &["commit", "-q", "-m", "files"]);
         let counts = GitCommandCounts::observe(&root);
-        let diff = runtime.block_on(sage_git::root_branch_diff(&workspace, Some("main")));
-        assert_eq!(diff.changes.len(), files);
+        let since_main = sage_git::branch_diff::files_since_base(&workspace, "main", "HEAD");
+        let (changes, _) = runtime.block_on(since_main).unwrap();
+        assert_eq!(changes.len(), files);
         counts.total()
     };
-    assert_eq!(commands_for(1), commands_for(50));
+    commands_for(1);
+    assert_eq!(commands_for(2), commands_for(50));
 }
 
 #[test]

@@ -179,22 +179,6 @@ impl BindingProjectRoot {
     }
 }
 
-pub trait CodexRootAuthorityStore {
-    fn codex_project_root_authority(
-        &self,
-        context: &dyn ProjectRoots,
-    ) -> sage_core::error::AppResult<CodexProjectRootAuthority>;
-}
-
-impl CodexRootAuthorityStore for sage_db::database::Database {
-    fn codex_project_root_authority(
-        &self,
-        context: &dyn ProjectRoots,
-    ) -> sage_core::error::AppResult<CodexProjectRootAuthority> {
-        codex_root_authority(self, context).map_err(Into::into)
-    }
-}
-
 pub(super) fn codex_root_authority(
     database: &sage_db::database::Database,
     context: &dyn ProjectRoots,

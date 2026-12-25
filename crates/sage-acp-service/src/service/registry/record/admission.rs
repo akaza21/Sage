@@ -107,14 +107,6 @@ impl BindingRecord {
         }
     }
 
-    pub fn sends_prompt_blocks(&self) -> bool {
-        use Admission::{Antigravity, ClaudeSdk, CustomAcp, OpenCode};
-        matches!(
-            self.admission,
-            ClaudeSdk(_) | OpenCode(_) | Antigravity(_) | CustomAcp(_)
-        )
-    }
-
     pub(crate) fn admit(&self) -> Result<AdmittedBindingRecord<'_>, RegistryAdmissionUnavailable> {
         let binding = match &self.admission {
             Admission::Codex(admission) => admission

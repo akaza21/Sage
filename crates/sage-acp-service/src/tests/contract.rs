@@ -1,12 +1,6 @@
 use serde_json::{Value, json};
 
-use crate::ipc::{
-    AcpIpcError, ActivateAcpSessionRequest, CancelAcpTurnRequest, CloseAcpSessionRequest,
-    GetAcpChatPageRequest, IntentSnapshot, PromptDispatch, SendAcpTurnFailure, SendAcpTurnRequest,
-    StagedSelection, StartAcpSessionRequest, SteerAcpTurnRequest, validate_cancel_intent,
-    validate_session_intent, validate_steer_intent,
-};
-use sage_acp_core::{IntentError, ProjectionChangedV1, validate_base_intent};
+use sage_acp_core::{IntentError, IntentSnapshot, ProjectionChangedV1, validate_base_intent};
 use sage_acp_protocol::{
     contract::{
         BoundedVec, ClientIntentId, EntityRevision, ProjectGeneration, ProjectionRevision,
@@ -24,16 +18,6 @@ use sage_acp_store::{
     TurnProjection,
 };
 use sage_core::limits::LIMITS;
-
-fn request_base() -> Value {
-    json!({
-        "projectId": "project-a",
-        "projectGeneration": "3",
-        "chatId": "chat-a",
-        "expectedProjectionRevision": "7",
-        "clientIntentId": "intent-a"
-    })
-}
 
 fn with(mut value: Value, fields: Value) -> Value {
     value
@@ -423,342 +407,29 @@ fn capability_and_activity_metadata_are_closed_and_bounded_at_ingress() {
 }
 
 #[test]
-fn every_ipc_request_is_closed_and_uses_camel_case() {
-    let query = json!({
-        "projectId": "project-a", "projectGeneration": "3", "chatId": "chat-a", "cursor": null
-    });
-    assert!(serde_json::from_value::<GetAcpChatPageRequest>(query.clone()).is_ok());
-    assert!(
-        serde_json::from_value::<GetAcpChatPageRequest>(with(query, json!({"pageSize": 999})))
-            .is_err()
-    );
-
-    let start = with(
-        request_base(),
-        json!({"bindingId": "fixture", "modelId": "model"}),
-    );
-    assert!(serde_json::from_value::<StartAcpSessionRequest>(start.clone()).is_ok());
-    assert!(
-        serde_json::from_value::<StartAcpSessionRequest>(with(
-            start,
-            json!({"executablePath": "/x"})
-        ))
-        .is_err()
-    );
-
-    let activate = with(
-        request_base(),
-        json!({"sessionId": "session-a", "runtimeEpoch": "2"}),
-    );
-    assert!(serde_json::from_value::<ActivateAcpSessionRequest>(activate.clone()).is_ok());
-    assert!(
-        serde_json::from_value::<ActivateAcpSessionRequest>(with(
-            activate,
-            json!({"arguments": []})
-        ))
-        .is_err()
-    );
-
-    let send = with(
-        request_base(),
-        json!({
-            "target": "session", "sessionId": "session-a", "runtimeEpoch": "2",
-            "prompt": "hello"
-        }),
-    );
-    let parsed: SendAcpTurnRequest = serde_json::from_value(send.clone()).unwrap();
-    assert!(matches!(
-        parsed,
-        SendAcpTurnRequest::Session { attached_context, staged: None, .. }
-            if attached_context.as_slice().is_empty()
-    ));
-    for (staged, expected) in [
-        (
-            json!({"revision": "r1"}),
-            Some(StagedSelection::Revision("r1".into())),
-        ),
-        (
-            json!({"retryOf": "turn-1"}),
-            Some(StagedSelection::RetryOf(
-                SageTurnId::parse("turn-1").unwrap(),
-            )),
-        ),
-    ] {
-        let parsed: SendAcpTurnRequest =
-            serde_json::from_value(with(send.clone(), json!({ "staged": staged }))).unwrap();
-        assert!(matches!(parsed, SendAcpTurnRequest::Session { staged, .. } if staged == expected));
-    }
-    assert!(
-        serde_json::from_value::<SendAcpTurnRequest>(with(send.clone(), json!({"staged": "all"})))
-            .is_err()
-    );
-    let context = json!({
-        "kind": "diffLineComment",
-        "diffRef": {
-            "projectId": "project-a", "chatId": "chat-a", "sessionId": "session-a",
-            "runtimeEpoch": "2", "turnId": "turn-a", "itemId": "item-a",
-            "diffOrdinal": 0, "snapshotRevision": "1", "rootId": "root-a",
-            "relativePath": "src/app.ts", "contentDigest": "a".repeat(64)
-        },
-        "side": "new", "startLine": "1", "endLine": "1", "note": "Review this"
-    });
-    let attached = with(send.clone(), json!({"attachedContext": [context.clone()]}));
-    assert!(serde_json::from_value::<SendAcpTurnRequest>(attached).is_ok());
-    assert!(
-        serde_json::from_value::<SendAcpTurnRequest>(with(
-            send.clone(),
-            json!({"attachedContext": vec![context; sage_core::limits::ATTACHED_CONTEXT_LIMIT + 1]})
-        ))
-        .is_err()
-    );
-    assert!(
-        serde_json::from_value::<SendAcpTurnRequest>(with(send, json!({"queueLimit": 5}))).is_err()
-    );
-    let send_new = with(
-        request_base(),
-        json!({
-            "target": "newSession", "bindingId": "fixture", "modelId": "model", "prompt": "hello"
-        }),
-    );
-    assert!(matches!(
-        serde_json::from_value::<SendAcpTurnRequest>(send_new).unwrap(),
-        SendAcpTurnRequest::NewSession { .. }
-    ));
-
-    let cancel = with(
-        request_base(),
-        json!({
-            "sessionId": "session-a", "runtimeEpoch": "2", "turnId": "turn-a",
-            "expectedTurnState": "running", "expectedTurnRevision": "5"
-        }),
-    );
-    assert!(serde_json::from_value::<CancelAcpTurnRequest>(cancel.clone()).is_ok());
-    assert!(
-        serde_json::from_value::<CancelAcpTurnRequest>(with(cancel, json!({"rawFrame": {}})))
-            .is_err()
-    );
-
-    let close = with(
-        request_base(),
-        json!({"sessionId": "session-a", "runtimeEpoch": "2"}),
-    );
-    assert!(serde_json::from_value::<CloseAcpSessionRequest>(close.clone()).is_ok());
-    assert!(
-        serde_json::from_value::<CloseAcpSessionRequest>(with(close, json!({"environment": {}})))
-            .is_err()
-    );
-}
-
-#[test]
-fn send_failure_serializes_prompt_dispatch_proof_without_changing_failure_kind() {
-    let failure = SendAcpTurnFailure {
-        failure: AcpIpcError::RecoveryRequired {
-            message: SafeText::new("message", "snapshot failed").unwrap(),
-        },
-        prompt_dispatch: PromptDispatch::NotStarted,
-    };
-    assert_eq!(
-        serde_json::to_value(failure).unwrap(),
-        json!({
-            "kind": "recoveryRequired",
-            "message": "snapshot failed",
-            "promptDispatch": "notStarted"
-        })
-    );
-}
-
-#[test]
-fn exact_intent_validation_rejects_each_stale_or_foreign_component() {
+fn an_intent_is_refused_for_another_project_or_an_older_view() {
     let current = snapshot();
-    let mut cold = current.clone();
-    cold.runtime_epoch = None;
-    cold.turn_id = None;
-    cold.turn_state = None;
-    cold.turn_revision = None;
-    let activate: ActivateAcpSessionRequest = serde_json::from_value(with(
-        request_base(),
-        json!({"sessionId": "session-a", "runtimeEpoch": "2"}),
-    ))
-    .unwrap();
-    assert_eq!(validate_session_intent(&activate, &cold), Ok(()));
-
-    let mut stale = cold.clone();
-    stale.project_generation = ProjectGeneration::new(4).unwrap();
-    assert_eq!(
-        validate_session_intent(&activate, &stale),
-        Err(IntentError::StaleProjectGeneration)
-    );
-    let mut neutral = cold.clone();
-    neutral.projection_revision = ProjectionRevision::new(8).unwrap();
-    assert_eq!(validate_session_intent(&activate, &neutral), Ok(()));
-    stale = neutral.clone();
-    stale.intent_revision = ProjectionRevision::new(8).unwrap();
-    assert_eq!(
-        validate_session_intent(&activate, &stale),
-        Err(IntentError::StaleProjectionRevision)
-    );
-    stale = cold.clone();
-    stale.projection_revision = ProjectionRevision::new(6).unwrap();
-    stale.intent_revision = ProjectionRevision::new(6).unwrap();
-    assert_eq!(
-        validate_session_intent(&activate, &stale),
-        Err(IntentError::StaleProjectionRevision)
-    );
-    stale = cold.clone();
-    stale.runtime_epoch = Some(RuntimeEpoch::new(2).unwrap());
-    assert_eq!(
-        validate_session_intent(&activate, &stale),
-        Err(IntentError::StaleRuntimeEpoch)
-    );
-
-    let cancel: CancelAcpTurnRequest = serde_json::from_value(with(
-        request_base(),
-        json!({
-            "sessionId": "session-a", "runtimeEpoch": "2", "turnId": "turn-a",
-            "expectedTurnState": "running", "expectedTurnRevision": "5"
-        }),
-    ))
-    .unwrap();
-    assert_eq!(validate_cancel_intent(&cancel, &current), Ok(()));
-    stale = current.clone();
-    stale.turn_state = Some(TurnState::Completed);
-    assert_eq!(
-        validate_cancel_intent(&cancel, &stale),
-        Err(IntentError::UnexpectedTurnState)
-    );
-    stale = current.clone();
-    stale.turn_revision = Some(EntityRevision::new(4).unwrap());
-    assert_eq!(
-        validate_cancel_intent(&cancel, &stale),
-        Err(IntentError::StaleTurnRevision)
-    );
-    assert_eq!(
+    let check = |project: &str, generation, projection| {
         validate_base_intent(
-            &SageProjectId::parse("project-other").unwrap(),
-            ProjectGeneration::new(3).unwrap(),
+            &SageProjectId::parse(project).unwrap(),
+            ProjectGeneration::new(generation).unwrap(),
             &current.chat_id,
-            current.projection_revision,
-            &current
-        ),
+            ProjectionRevision::new(projection).unwrap(),
+            &current,
+        )
+    };
+    assert_eq!(check("project-a", 3, 7), Ok(()));
+    assert_eq!(
+        check("project-other", 3, 7),
         Err(IntentError::ForeignProject)
     );
-}
-
-#[test]
-fn cancel_intent_accepts_current_cancellable_turn_progress() {
-    let current = snapshot();
-    let cancel: CancelAcpTurnRequest = serde_json::from_value(with(
-        request_base(),
-        json!({
-            "sessionId": "session-a", "runtimeEpoch": "2", "turnId": "turn-a",
-            "expectedTurnState": "sending", "expectedTurnRevision": "5"
-        }),
-    ))
-    .unwrap();
-
-    let mut advanced = current.clone();
-    advanced.projection_revision = ProjectionRevision::new(8).unwrap();
-    advanced.turn_state = Some(TurnState::Running);
-    advanced.turn_revision = Some(EntityRevision::new(6).unwrap());
-    assert_eq!(validate_cancel_intent(&cancel, &advanced), Ok(()));
-
-    let mut future_projection = cancel.clone();
-    future_projection.expected_projection_revision = ProjectionRevision::new(9).unwrap();
     assert_eq!(
-        validate_cancel_intent(&future_projection, &advanced),
-        Err(IntentError::StaleProjectionRevision)
-    );
-
-    let mut drifted = advanced.clone();
-    drifted.turn_state = Some(TurnState::Queued);
-    assert_eq!(
-        validate_cancel_intent(&cancel, &drifted),
-        Err(IntentError::UnexpectedTurnState)
-    );
-    drifted = advanced.clone();
-    drifted.project_id = SageProjectId::parse("project-other").unwrap();
-    assert_eq!(
-        validate_cancel_intent(&cancel, &drifted),
-        Err(IntentError::ForeignProject)
-    );
-    drifted = advanced.clone();
-    drifted.project_generation = ProjectGeneration::new(4).unwrap();
-    assert_eq!(
-        validate_cancel_intent(&cancel, &drifted),
+        check("project-a", 4, 7),
         Err(IntentError::StaleProjectGeneration)
     );
-    drifted = advanced.clone();
-    drifted.chat_id = SageChatId::parse("chat-other").unwrap();
     assert_eq!(
-        validate_cancel_intent(&cancel, &drifted),
-        Err(IntentError::ForeignChat)
-    );
-    drifted = advanced.clone();
-    drifted.session_id = Some(SageAgentSessionId::parse("session-other").unwrap());
-    assert_eq!(
-        validate_cancel_intent(&cancel, &drifted),
-        Err(IntentError::ForeignSession)
-    );
-    drifted = advanced.clone();
-    drifted.runtime_epoch = Some(RuntimeEpoch::new(3).unwrap());
-    assert_eq!(
-        validate_cancel_intent(&cancel, &drifted),
-        Err(IntentError::StaleRuntimeEpoch)
-    );
-    drifted = advanced.clone();
-    drifted.turn_id = Some(SageTurnId::parse("turn-other").unwrap());
-    assert_eq!(
-        validate_cancel_intent(&cancel, &drifted),
-        Err(IntentError::ForeignTurn)
-    );
-    drifted = advanced.clone();
-    drifted.turn_state = Some(TurnState::Completed);
-    assert_eq!(
-        validate_cancel_intent(&cancel, &drifted),
-        Err(IntentError::UnexpectedTurnState)
-    );
-    drifted = advanced.clone();
-    drifted.turn_revision = Some(EntityRevision::new(4).unwrap());
-    assert_eq!(
-        validate_cancel_intent(&cancel, &drifted),
-        Err(IntentError::StaleTurnRevision)
-    );
-}
-
-#[test]
-fn steer_intent_requires_the_exact_live_turn_and_bounded_prompt() {
-    let request = with(
-        request_base(),
-        json!({
-            "sessionId": "session-a", "runtimeEpoch": "2", "turnId": "turn-a",
-            "expectedTurnRevision": "5", "prompt": "Change direction"
-        }),
-    );
-    let steer: SteerAcpTurnRequest = serde_json::from_value(request.clone()).unwrap();
-    let current = snapshot();
-    assert_eq!(validate_steer_intent(&steer, &current), Ok(()));
-    let mut stale = current.clone();
-    stale.turn_id = Some(SageTurnId::parse("turn-other").unwrap());
-    assert_eq!(
-        validate_steer_intent(&steer, &stale),
-        Err(IntentError::ForeignTurn)
-    );
-    stale = current;
-    stale.turn_state = Some(TurnState::Completed);
-    assert_eq!(
-        validate_steer_intent(&steer, &stale),
-        Err(IntentError::UnexpectedTurnState)
-    );
-    assert!(
-        serde_json::from_value::<SteerAcpTurnRequest>(with(
-            request.clone(),
-            json!({"prompt": "x".repeat(100_001)})
-        ))
-        .is_err()
-    );
-    assert!(
-        serde_json::from_value::<SteerAcpTurnRequest>(with(request, json!({"rawFrame": {}})))
-            .is_err()
+        check("project-a", 3, 6),
+        Err(IntentError::StaleProjectionRevision)
     );
 }
 

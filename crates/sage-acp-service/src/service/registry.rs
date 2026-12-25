@@ -19,7 +19,7 @@ mod pi_native;
 mod record;
 mod record_reason;
 mod record_root;
-pub use record_root::{BindingProjectRootError, CodexRootAuthorityStore, StandardAcpProjectRoots};
+pub use record_root::{BindingProjectRootError, StandardAcpProjectRoots};
 mod shell_facade;
 pub use shell_facade::{
     canonical_access_binding_key, check_custom_acp_executable, known_commands,

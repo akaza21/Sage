@@ -172,25 +172,3 @@ pub struct CreateAnnotationInput {
     pub comment: String,
     pub now_ms: i64,
 }
-
-pub trait ArtifactRepository {
-    fn create_artifact(&self, input: &CreateArtifactInput) -> AppResult<ArtifactRecord>;
-    fn update_artifact(&self, input: &UpdateArtifactInput) -> AppResult<ArtifactRecord>;
-    fn list_artifacts(&self, project_id: &str, chat_id: &str) -> AppResult<Vec<ArtifactSummary>>;
-    fn read_artifact(
-        &self,
-        project_id: &str,
-        chat_id: &str,
-        artifact_id: &str,
-        version: Option<i64>,
-    ) -> AppResult<ArtifactRecord>;
-    fn set_annotation_resolved(
-        &self,
-        project_id: &str,
-        chat_id: &str,
-        artifact_id: &str,
-        annotation_id: &str,
-        resolved: bool,
-        now_ms: i64,
-    ) -> AppResult<bool>;
-}

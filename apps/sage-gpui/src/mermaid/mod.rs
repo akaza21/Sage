@@ -423,16 +423,6 @@ pub fn sanitize_svg(raw: &str) -> Result<String, String> {
     Ok(ensure_svg_xmlns(trimmed))
 }
 
-/// Strips `<script>`, `<foreignObject>`, and inline `on*` attributes from an SVG string,
-/// then validates fail-closed against `file://`, UNC paths, `javascript:`, and unsafe SVG tags.
-pub fn strip_and_sanitize_svg(raw: &str) -> Result<String, String> {
-    if contains_unsafe_uri_or_path(raw) {
-        return Err("SVG blocked unsafe URI or local/UNC path.".into());
-    }
-    let stripped = sanitize::strip_unsafe_svg_markup(raw);
-    sanitize_svg(&stripped)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
