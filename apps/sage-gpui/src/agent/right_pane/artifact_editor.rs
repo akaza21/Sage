@@ -287,6 +287,12 @@ impl AgentRightPane {
         cx.notify();
     }
 
+    pub(super) fn open_comments_on(&self, chat_id: &str, artifact_id: &str) -> usize {
+        let draft = self.artifact_editor.draft_for(chat_id, artifact_id);
+        draft.map_or(0, |d| d.comments.len())
+            + self.artifact_annotations.open_count_for(artifact_id)
+    }
+
     pub(super) fn sync_artifact_editor(
         &mut self,
         active: Option<(String, String, String, String)>,

@@ -107,11 +107,6 @@ impl AgentRightPane {
         self.consume_pending_artifact_focus(&resolved, cx);
     }
 
-    pub(super) fn load_more_older_artifacts_async(&mut self, cx: &mut Context<Self>) {
-        self.state
-            .update(cx, |s, cx| s.load_more_older_artifacts_async(cx));
-    }
-
     /// Loads a historical version (`v1..vN`) of a persisted DB artifact off-thread.
     pub(super) fn load_artifact_version_async(
         &mut self,
