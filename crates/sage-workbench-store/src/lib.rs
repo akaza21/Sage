@@ -10,6 +10,7 @@ mod data_cleanup_stale;
 mod delegation;
 mod editor_persistence;
 mod image_artifacts;
+mod named;
 mod native_session_import;
 mod notifications;
 mod private_chat;
@@ -138,7 +139,7 @@ pub use settings_store::review_snapshots::{
     TurnFileEditPair, compute_changes_since_last_review, content_sha256_hex,
 };
 pub use settings_store::saved_thread_views::SavedThreadView;
-pub use settings_store::sidebar_enrichment::SidebarEnrichment;
+pub use settings_store::sidebar_enrichment::{SidebarEnrichment, ThreadOrder};
 pub use settings_store::surface_preferences::SurfacePreferences;
 pub use settings_store::transcript_display::{ToolTurnDisplay, TranscriptDisplayPrefs};
 pub use settings_store::ui_appearance::{

@@ -124,11 +124,11 @@ pub const AGENT_PANE_BOUNDS: (u16, u16, u16) = (280, 280, 1200);
 pub const AGENT_OVERVIEW_BOUNDS: (u16, u16, u16) = (20, 50, 80);
 pub const EDITOR_PANEL_BOUNDS: (u16, u16, u16) = (77, 264, 3000);
 
-fn clamp_size(value: f64, (min, default, max): (u16, u16, u16)) -> u16 {
+fn clamp_size(value: f64, (min, default, max): (u16, u16, u16)) -> f64 {
     if value.is_finite() {
-        value.round().clamp(f64::from(min), f64::from(max)) as u16
+        value.round().clamp(min.into(), max.into())
     } else {
-        default
+        default.into()
     }
 }
 
@@ -152,30 +152,19 @@ pub struct WorkbenchLayout {
 }
 
 impl WorkbenchLayout {
-    pub fn normalized_sizes(
-        self,
-    ) -> (
-        u16,
-        Option<u16>,
-        Option<u16>,
-        Option<u16>,
-        Option<u16>,
-        bool,
-    ) {
-        let rail = clamp_size(self.editor_tool_rail_width, EDITOR_TOOL_RAIL_BOUNDS);
-        let sidebar = self
-            .agent_sidebar_width
-            .map(|width| clamp_size(width, AGENT_SIDEBAR_BOUNDS));
-        let pane = self
-            .agent_pane_width
-            .map(|width| clamp_size(width, AGENT_PANE_BOUNDS));
-        let overview = self
-            .agent_overview_percent
-            .map(|percent| clamp_size(percent, AGENT_OVERVIEW_BOUNDS));
-        let panel = self
-            .editor_panel_height
-            .map(|height| clamp_size(height, EDITOR_PANEL_BOUNDS));
-        let maximized = self.agent_pane_open && self.agent_pane_maximized;
-        (rail, sidebar, pane, overview, panel, maximized)
+    pub fn normalized(self) -> Self {
+        let clamped = |size: Option<f64>, bounds| size.map(|size| clamp_size(size, bounds));
+        Self {
+            editor_tool_rail_width: clamp_size(
+                self.editor_tool_rail_width,
+                EDITOR_TOOL_RAIL_BOUNDS,
+            ),
+            agent_sidebar_width: clamped(self.agent_sidebar_width, AGENT_SIDEBAR_BOUNDS),
+            agent_pane_maximized: self.agent_pane_open && self.agent_pane_maximized,
+            agent_pane_width: clamped(self.agent_pane_width, AGENT_PANE_BOUNDS),
+            agent_overview_percent: clamped(self.agent_overview_percent, AGENT_OVERVIEW_BOUNDS),
+            editor_panel_height: clamped(self.editor_panel_height, EDITOR_PANEL_BOUNDS),
+            ..self
+        }
     }
 }

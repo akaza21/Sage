@@ -2,7 +2,7 @@ use std::path::{Component, Path};
 
 use rusqlite::{Connection, params};
 use sage_core::error::{AppError, AppResult};
-use sage_db::error::SqliteResultExt;
+use sage_db::query::Query;
 use serde::{Deserialize, Serialize};
 
 use super::SettingsStore;
@@ -22,16 +22,13 @@ pub struct HarnessOverride {
 }
 
 pub(super) fn migrate(connection: &Connection) -> AppResult<()> {
-    connection
-        .execute_batch(
-            "CREATE TABLE IF NOT EXISTS harness_overrides (
+    connection.script(
+        "CREATE TABLE IF NOT EXISTS harness_overrides (
                harness_id TEXT PRIMARY KEY,
                binary_path TEXT,
                config_dir TEXT
              ) STRICT;",
-        )
-        .db()?;
-    Ok(())
+    )
 }
 
 impl SettingsStore {
@@ -52,28 +49,23 @@ impl SettingsStore {
 
         let connection = self.lock();
         if binary_path.is_none() && config_dir.is_none() {
-            connection
-                .execute(
-                    "DELETE FROM harness_overrides WHERE harness_id = ?1",
-                    params![id],
-                )
-                .db()?;
+            connection.run(
+                "DELETE FROM harness_overrides WHERE harness_id = ?1",
+                params![id],
+            )?;
             return read_overrides(&connection);
         }
 
-        let exists: bool = connection
-            .query_row(
-                "SELECT EXISTS(SELECT 1 FROM harness_overrides WHERE harness_id = ?1)",
-                params![id],
-                |row| row.get(0),
-            )
-            .db()?;
+        let exists: bool = connection.one(
+            "SELECT EXISTS(SELECT 1 FROM harness_overrides WHERE harness_id = ?1)",
+            params![id],
+            |row| row.get(0),
+        )?;
         if !exists {
-            let count: i64 = connection
-                .query_row("SELECT COUNT(*) FROM harness_overrides", [], |row| {
+            let count: i64 =
+                connection.one("SELECT COUNT(*) FROM harness_overrides", [], |row| {
                     row.get(0)
-                })
-                .db()?;
+                })?;
             if usize::try_from(count).unwrap_or(usize::MAX) >= MAX_HARNESS_OVERRIDES {
                 return Err(AppError::ResourceLimit(format!(
                     "at most {MAX_HARNESS_OVERRIDES} harness overrides are allowed"
@@ -81,42 +73,33 @@ impl SettingsStore {
             }
         }
 
-        connection
-            .execute(
-                "INSERT INTO harness_overrides(harness_id, binary_path, config_dir)
+        connection.run(
+            "INSERT INTO harness_overrides(harness_id, binary_path, config_dir)
                  VALUES (?1, ?2, ?3)
                  ON CONFLICT(harness_id) DO UPDATE SET
                    binary_path = excluded.binary_path,
                    config_dir = excluded.config_dir",
-                params![id, binary_path, config_dir],
-            )
-            .db()?;
+            params![id, binary_path, config_dir],
+        )?;
         read_overrides(&connection)
     }
 }
 
 fn read_overrides(connection: &Connection) -> AppResult<Vec<HarnessOverride>> {
-    let mut statement = connection
-        .prepare(
-            "SELECT harness_id, binary_path, config_dir
+    connection.rows(
+        "SELECT harness_id, binary_path, config_dir
              FROM harness_overrides
              ORDER BY harness_id ASC
              LIMIT ?1",
-        )
-        .db()?;
-    let rows = statement
-        .query_map(
-            params![i64::try_from(MAX_HARNESS_OVERRIDES).unwrap_or(32)],
-            |row| {
-                Ok(HarnessOverride {
-                    harness_id: row.get(0)?,
-                    binary_path: row.get(1)?,
-                    config_dir: row.get(2)?,
-                })
-            },
-        )
-        .db()?;
-    rows.collect::<Result<Vec<_>, _>>().db()
+        params![i64::try_from(MAX_HARNESS_OVERRIDES).unwrap_or(32)],
+        |row| {
+            Ok(HarnessOverride {
+                harness_id: row.get(0)?,
+                binary_path: row.get(1)?,
+                config_dir: row.get(2)?,
+            })
+        },
+    )
 }
 
 fn validate_harness_id(raw: &str) -> AppResult<&str> {

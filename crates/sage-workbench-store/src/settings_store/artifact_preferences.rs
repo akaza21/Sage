@@ -1,9 +1,15 @@
 use rusqlite::Connection;
 use sage_core::error::AppResult;
-use sage_db::error::SqliteResultExt;
+use sage_db::query::Query;
 use serde::{Deserialize, Serialize};
 
-use super::{SettingsStore, save_choice, saved_choice};
+use super::SettingsStore;
+use super::single_row::SingleRow;
+
+const ROW: SingleRow = SingleRow {
+    table: "artifact_preferences",
+    columns: &["auto_open_artifacts"],
+};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -20,23 +26,18 @@ impl Default for ArtifactPreferences {
 }
 
 pub(super) fn migrate(connection: &Connection) -> AppResult<()> {
-    connection
-        .execute_batch(
-            "CREATE TABLE IF NOT EXISTS artifact_preferences (
+    connection.script(
+        "CREATE TABLE IF NOT EXISTS artifact_preferences (
                singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
                auto_open_artifacts INTEGER NOT NULL CHECK (auto_open_artifacts IN (0, 1))
              ) STRICT;",
-        )
-        .db()?;
-    Ok(())
+    )
 }
 
 impl SettingsStore {
     pub fn artifact_preferences(&self) -> AppResult<ArtifactPreferences> {
-        let auto_open_artifacts =
-            saved_choice(&self.lock(), "artifact_preferences", "auto_open_artifacts")?;
         Ok(ArtifactPreferences {
-            auto_open_artifacts,
+            auto_open_artifacts: ROW.choice(&self.lock())?,
         })
     }
 
@@ -44,12 +45,7 @@ impl SettingsStore {
         &self,
         preferences: ArtifactPreferences,
     ) -> AppResult<ArtifactPreferences> {
-        save_choice(
-            &self.lock(),
-            "artifact_preferences",
-            "auto_open_artifacts",
-            preferences.auto_open_artifacts,
-        )?;
+        ROW.save(&self.lock(), [preferences.auto_open_artifacts])?;
         Ok(preferences)
     }
 }

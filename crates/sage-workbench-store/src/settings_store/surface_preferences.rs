@@ -1,8 +1,21 @@
-use rusqlite::{Connection, OptionalExtension, params};
+use rusqlite::{Connection, params};
 use sage_core::error::AppResult;
-use sage_db::error::SqliteResultExt;
+use sage_db::query::Query;
 
 use super::SettingsStore;
+use super::single_row::SingleRow;
+
+const ROW: SingleRow = SingleRow {
+    table: "surface_preferences",
+    columns: &[
+        "show_labels",
+        "usage_rings",
+        "recent_results",
+        "since_you_left",
+        "open_new_threads_in_agent",
+        "request_notices",
+    ],
+};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct SurfacePreferences {
@@ -28,9 +41,8 @@ impl Default for SurfacePreferences {
 }
 
 pub(super) fn migrate(connection: &Connection) -> AppResult<()> {
-    connection
-        .execute_batch(
-            "CREATE TABLE IF NOT EXISTS surface_preferences (
+    connection.script(
+        "CREATE TABLE IF NOT EXISTS surface_preferences (
            singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
            show_labels INTEGER NOT NULL CHECK (show_labels IN (0, 1)),
            usage_rings INTEGER NOT NULL CHECK (usage_rings IN (0, 1)),
@@ -39,58 +51,35 @@ pub(super) fn migrate(connection: &Connection) -> AppResult<()> {
            open_new_threads_in_agent INTEGER NOT NULL CHECK (open_new_threads_in_agent IN (0, 1)),
            request_notices INTEGER NOT NULL CHECK (request_notices IN (0, 1))
          ) STRICT;",
-        )
-        .db()
+    )
 }
 
 impl SettingsStore {
     pub fn surface_preferences(&self) -> AppResult<SurfacePreferences> {
-        let connection = self.lock();
-        Ok(connection
-            .query_row(
-                "SELECT show_labels, usage_rings, recent_results, since_you_left,
-                        open_new_threads_in_agent, request_notices
-                 FROM surface_preferences WHERE singleton = 1",
-                [],
-                |row| {
-                    Ok(SurfacePreferences {
-                        show_labels: row.get(0)?,
-                        usage_rings: row.get(1)?,
-                        recent_results: row.get(2)?,
-                        since_you_left: row.get(3)?,
-                        open_new_threads_in_agent: row.get(4)?,
-                        request_notices: row.get(5)?,
-                    })
-                },
-            )
-            .optional()
-            .db()?
-            .unwrap_or_default())
+        let stored = ROW.read(&self.lock(), |row| {
+            Ok(SurfacePreferences {
+                show_labels: row.get(0)?,
+                usage_rings: row.get(1)?,
+                recent_results: row.get(2)?,
+                since_you_left: row.get(3)?,
+                open_new_threads_in_agent: row.get(4)?,
+                request_notices: row.get(5)?,
+            })
+        })?;
+        Ok(stored.unwrap_or_default())
     }
 
     pub fn set_surface_preferences(&self, value: SurfacePreferences) -> AppResult<()> {
-        let connection = self.lock();
-        connection
-            .execute(
-                "INSERT INTO surface_preferences(singleton, show_labels, usage_rings,
-                   recent_results, since_you_left, open_new_threads_in_agent, request_notices)
-                 VALUES (1, ?1, ?2, ?3, ?4, ?5, ?6)
-                 ON CONFLICT(singleton) DO UPDATE SET
-                   show_labels = excluded.show_labels, usage_rings = excluded.usage_rings,
-                   recent_results = excluded.recent_results,
-                   since_you_left = excluded.since_you_left,
-                   open_new_threads_in_agent = excluded.open_new_threads_in_agent,
-                   request_notices = excluded.request_notices",
-                params![
-                    value.show_labels,
-                    value.usage_rings,
-                    value.recent_results,
-                    value.since_you_left,
-                    value.open_new_threads_in_agent,
-                    value.request_notices
-                ],
-            )
-            .db()?;
-        Ok(())
+        ROW.save(
+            &self.lock(),
+            params![
+                value.show_labels,
+                value.usage_rings,
+                value.recent_results,
+                value.since_you_left,
+                value.open_new_threads_in_agent,
+                value.request_notices,
+            ],
+        )
     }
 }

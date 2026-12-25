@@ -1,9 +1,24 @@
-use rusqlite::{Connection, OptionalExtension, params};
+use rusqlite::{Connection, params};
 use sage_core::error::AppResult;
-use sage_db::error::SqliteResultExt;
+use sage_db::query::Query;
 use serde::{Deserialize, Serialize};
 
 use super::SettingsStore;
+use super::backup::table_sql;
+use super::single_row::SingleRow;
+use crate::named::Named;
+
+const ROW: SingleRow = SingleRow {
+    table: "agent_rail_view",
+    columns: &[
+        "organize",
+        "ordering",
+        "show_subtitle",
+        "show_timestamps",
+        "show_status_badges",
+        "auto_pin",
+    ],
+};
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -65,139 +80,53 @@ const CREATE_TABLE_SQL: &str = "CREATE TABLE IF NOT EXISTS agent_rail_view (
 ) STRICT;";
 
 pub(super) fn migrate(connection: &Connection) -> AppResult<()> {
-    let existing_sql: Option<String> = connection
-        .query_row(
-            "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'agent_rail_view'",
-            [],
-            |row| row.get(0),
-        )
-        .optional()
-        .db()?;
-    match existing_sql {
-        None => {
-            connection.execute_batch(CREATE_TABLE_SQL).db()?;
-        }
-        Some(sql) if !sql.contains("'status'") || !sql.contains("show_subtitle") => {
-            let legacy: Option<(String, String)> = connection
-                .query_row(
-                    "SELECT organize, ordering FROM agent_rail_view WHERE singleton = 1",
-                    [],
-                    |row| Ok((row.get(0)?, row.get(1)?)),
-                )
-                .optional()
-                .db()?;
-            connection
-                .execute_batch(&format!("DROP TABLE agent_rail_view; {CREATE_TABLE_SQL}"))
-                .db()?;
-            if let Some((organize, ordering)) = legacy {
-                let organize = match organize.as_str() {
-                    "list" => "list",
-                    "status" => "status",
-                    _ => "project",
-                };
-                let ordering = if ordering == "manual" {
-                    "manual"
-                } else {
-                    "recency"
-                };
-                connection
-                    .execute(
-                        "INSERT INTO agent_rail_view(singleton, organize, ordering) VALUES (1, ?1, ?2)",
-                        params![organize, ordering],
-                    )
-                    .db()?;
-            }
-        }
-        Some(_) => {}
+    let current = |sql: String| sql.contains("'status'") && sql.contains("show_subtitle");
+    if table_sql(connection, ROW.table)?.is_none_or(current) {
+        return connection.script(CREATE_TABLE_SQL);
+    }
+    let legacy = connection.maybe(
+        "SELECT organize, ordering FROM agent_rail_view WHERE singleton = 1",
+        [],
+        |row| <(Named<AgentRailOrganize>, Named<AgentRailOrdering>)>::try_from(row),
+    )?;
+    connection.script(&format!("DROP TABLE agent_rail_view; {CREATE_TABLE_SQL}"))?;
+    if let Some((organize, ordering)) = legacy {
+        connection.run(
+            "INSERT INTO agent_rail_view(singleton, organize, ordering) VALUES (1, ?1, ?2)",
+            params![organize, ordering],
+        )?;
     }
     Ok(())
 }
 
 impl SettingsStore {
     pub fn agent_rail_view(&self) -> AppResult<AgentRailView> {
-        let connection = self.lock();
-        let stored = connection
-            .query_row(
-                "SELECT organize, ordering, show_subtitle, show_timestamps, show_status_badges, auto_pin
-                 FROM agent_rail_view WHERE singleton = 1",
-                [],
-                |row| {
-                    Ok((
-                        row.get::<_, String>(0)?,
-                        row.get::<_, String>(1)?,
-                        row.get::<_, i64>(2)?,
-                        row.get::<_, i64>(3)?,
-                        row.get::<_, i64>(4)?,
-                        row.get::<_, i64>(5)?,
-                    ))
-                },
-            )
-            .optional()
-            .db()?;
-        Ok(stored
-            .map(
-                |(
-                    organize,
-                    ordering,
-                    show_subtitle,
-                    show_timestamps,
-                    show_status_badges,
-                    auto_pin,
-                )| {
-                    AgentRailView {
-                        organize: match organize.as_str() {
-                            "list" => AgentRailOrganize::List,
-                            "status" => AgentRailOrganize::Status,
-                            _ => AgentRailOrganize::Project,
-                        },
-                        ordering: if ordering == "manual" {
-                            AgentRailOrdering::Manual
-                        } else {
-                            AgentRailOrdering::Recency
-                        },
-                        show_subtitle: show_subtitle != 0,
-                        show_timestamps: show_timestamps != 0,
-                        show_status_badges: show_status_badges != 0,
-                        auto_pin: auto_pin != 0,
-                    }
-                },
-            )
-            .unwrap_or_default())
+        let stored = ROW.read(&self.lock(), |row| {
+            let (Named(organize), Named(ordering)) = (row.get(0)?, row.get(1)?);
+            Ok(AgentRailView {
+                organize,
+                ordering,
+                show_subtitle: row.get(2)?,
+                show_timestamps: row.get(3)?,
+                show_status_badges: row.get(4)?,
+                auto_pin: row.get(5)?,
+            })
+        })?;
+        Ok(stored.unwrap_or_default())
     }
 
     pub fn set_agent_rail_view(&self, value: AgentRailView) -> AppResult<AgentRailView> {
-        let organize = match value.organize {
-            AgentRailOrganize::Project => "project",
-            AgentRailOrganize::Status => "status",
-            AgentRailOrganize::List => "list",
-        };
-        let ordering = match value.ordering {
-            AgentRailOrdering::Recency => "recency",
-            AgentRailOrdering::Manual => "manual",
-        };
-        let connection = self.lock();
-        connection
-            .execute(
-                "INSERT INTO agent_rail_view(
-                   singleton, organize, ordering, show_subtitle, show_timestamps, show_status_badges, auto_pin
-                 ) VALUES (1, ?1, ?2, ?3, ?4, ?5, ?6)
-                 ON CONFLICT(singleton) DO UPDATE SET
-                   organize = excluded.organize,
-                   ordering = excluded.ordering,
-                   show_subtitle = excluded.show_subtitle,
-                   show_timestamps = excluded.show_timestamps,
-                   show_status_badges = excluded.show_status_badges,
-                   auto_pin = excluded.auto_pin",
-                params![
-                    organize,
-                    ordering,
-                    i64::from(value.show_subtitle),
-                    i64::from(value.show_timestamps),
-                    i64::from(value.show_status_badges),
-                    i64::from(value.auto_pin),
-                ],
-            )
-            .db()?;
+        ROW.save(
+            &self.lock(),
+            params![
+                Named(value.organize),
+                Named(value.ordering),
+                value.show_subtitle,
+                value.show_timestamps,
+                value.show_status_badges,
+                value.auto_pin,
+            ],
+        )?;
         Ok(value)
     }
 }
