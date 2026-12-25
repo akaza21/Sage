@@ -343,10 +343,7 @@ pub fn settle_lost_children(
 ) -> Result<(), StoreError> {
     let current = page.current_session_id.clone();
     let live_epoch = page
-        .sessions
-        .as_slice()
-        .iter()
-        .find(|session| Some(&session.id) == current.as_ref())
+        .current_session()
         .and_then(|session| session.runtime_epoch);
     for turn in page.turns.as_mut_slice() {
         if turn.terminal_at.is_none() {

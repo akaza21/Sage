@@ -30,12 +30,7 @@ pub(super) struct OverviewGoalView {
 /// surface an unmistakable Goal section above `Tasks`.
 pub(super) fn extract_overview_goal(chat: Option<&LoadedChat>) -> Option<OverviewGoalView> {
     let chat = chat?;
-    let caps = chat
-        .page
-        .current_session_id
-        .as_ref()
-        .and_then(|sid| chat.page.sessions.as_slice().iter().find(|s| &s.id == sid))
-        .map(|s| s.capabilities.goal);
+    let caps = chat.page.current_session().map(|s| s.capabilities.goal);
     if let GoalState::Goal { snapshot } = &chat.page.goal {
         let (status_label, active, done) = match snapshot.status {
             GoalStatus::Active => ("Active", true, false),

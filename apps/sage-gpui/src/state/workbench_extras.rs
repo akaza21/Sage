@@ -224,10 +224,7 @@ impl WorkbenchState {
                     && t.terminal_at.unwrap_or(t.updated_at) > failed_at
                     && loaded
                         .page
-                        .sessions
-                        .as_slice()
-                        .iter()
-                        .find(|s| s.id == t.session_id)
+                        .session(&t.session_id)
                         .and_then(|s| {
                             crate::state::resolve_harness_id_for_binding(
                                 &self.harnesses,

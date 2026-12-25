@@ -4,17 +4,19 @@ use sage_acp_protocol::codex_protocol::{
     ChildItem, ChildTranscriptSnapshot, ChildTurn, PINNED_PROTOCOL_IDENTITY,
 };
 use sage_acp_protocol::contract::{
-    BoundedVec, EntityRevision, RuntimeEpoch, SageAgentSessionId, SageTurnId,
+    BoundedVec, EntityRevision, RuntimeEpoch, SageAgentSessionId, SageChatId, SageProjectId,
+    SageTurnId,
 };
 use sage_acp_protocol::intent::PageCursor;
 use sage_acp_protocol::lifecycle::{ItemLifecycle, ToolState, TurnState};
+use sage_acp_protocol::scheduler::RuntimeOwner;
 use sage_acp_service::ChildTranscriptRead;
 use sage_acp_store::TurnProjection;
 use sage_gpui::agent::{
     EarlierTurnsState, FollowBottomState, LOAD_ERROR_BACKOFF_SECS, MAX_EARLIER_WINDOW_PAGES,
     MAX_UNLOADED_NEWER_CURSORS, should_reattach_live_for_activity,
 };
-use sage_gpui::runtime::{BackendRuntime, ChildTranscriptRequest};
+use sage_gpui::runtime::BackendRuntime;
 use sage_test_support::TestTempDir;
 use sage_ui_model::project_chat_page;
 
@@ -164,15 +166,15 @@ fn the_messages_of_a_subagent_stay_readable_after_its_agent_ended() {
            VALUES({owner},'child',2,'native','{messages}',{size},1);"
     ));
     let read = || {
-        let request = ChildTranscriptRequest {
-            project_id: &project,
-            chat_id: &chat,
-            session_id: "session",
+        let owner = RuntimeOwner {
+            project_id: SageProjectId::parse(&project).unwrap(),
+            chat_id: SageChatId::parse(&chat).unwrap(),
+            session_id: SageAgentSessionId::parse("session").unwrap(),
             runtime_epoch: RuntimeEpoch::new(2).unwrap(),
-            item_id: "item",
-            child_thread_id: "child",
         };
-        runtime.read_child_transcript(&request).unwrap()
+        runtime
+            .read_child_transcript(owner, "item".into(), "child".into())
+            .unwrap()
     };
     assert!(matches!(read(), ChildTranscriptRead::Current(_)));
     write(format!(

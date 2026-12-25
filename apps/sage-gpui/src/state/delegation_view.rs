@@ -303,21 +303,12 @@ impl WorkbenchState {
         let session_binding = parent_chat_id
             .and_then(|cid| self.chat_pages.get(cid))
             .and_then(|loaded| {
-                let sessions = loaded.page.sessions.as_slice();
-                if let Some(sid) = turn_session_id {
-                    sessions
-                        .iter()
-                        .find(|s| s.id.as_str() == sid)
-                        .map(|s| s.binding_id.as_str())
-                } else {
-                    loaded
-                        .page
-                        .current_session_id
-                        .as_ref()
-                        .and_then(|sid| sessions.iter().find(|s| &s.id == sid))
-                        .or_else(|| sessions.last())
-                        .map(|s| s.binding_id.as_str())
-                }
+                let page = &loaded.page;
+                let session = match turn_session_id {
+                    Some(sid) => (page.sessions.as_slice().iter()).find(|s| s.id.as_str() == sid),
+                    None => page.current_or_last_session(),
+                };
+                session.map(|s| s.binding_id.as_str())
             })
             .or(fallback_binding);
         self.with_harness_catalog(|catalog| {

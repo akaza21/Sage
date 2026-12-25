@@ -40,8 +40,7 @@ impl GpuiChildRunner {
             return Ok(binding.to_owned());
         }
         if let Ok(page) = rt.load_chat_page(project_id, chat_id)
-            && let Some(sid) = page.current_session_id.as_ref()
-            && let Some(sess) = page.sessions.as_slice().iter().find(|s| &s.id == sid)
+            && let Some(sess) = page.current_session()
         {
             return Ok(sess.binding_id.as_str().to_owned());
         }
@@ -100,15 +99,8 @@ impl ChildRunner for GpuiChildRunner {
         let page = rt
             .load_chat_page(&req.project_id, &req.chat_id)
             .map_err(|_| RunnerError::SteerUnsupported)?;
-        let session_id = page
-            .current_session_id
-            .as_ref()
-            .ok_or(RunnerError::SteerUnsupported)?;
         let session = page
-            .sessions
-            .as_slice()
-            .iter()
-            .find(|s| &s.id == session_id)
+            .current_session()
             .ok_or(RunnerError::SteerUnsupported)?;
         let active_turn = page
             .turns
@@ -119,7 +111,7 @@ impl ChildRunner for GpuiChildRunner {
         let steer_req = SteerTurnRequest {
             project_id: req.project_id.clone(),
             chat_id: req.chat_id.clone(),
-            session_id: session_id.as_str().to_owned(),
+            session_id: session.id.as_str().to_owned(),
             turn_id: active_turn.id.as_str().to_owned(),
             binding_id: session.binding_id.as_str().to_owned(),
             queue_id: 0,
