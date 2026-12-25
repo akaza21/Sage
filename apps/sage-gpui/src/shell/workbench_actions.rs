@@ -69,6 +69,7 @@ pub(super) fn focus_tracks_terminal_open(s: &WorkbenchState) -> bool {
             && s.right_pane_lens == RightPaneLens::Terminal)
 }
 
+#[derive(Clone, Copy)]
 pub(super) struct FocusTransition {
     pub overlay: Option<ActiveOverlay>,
     pub terminal_open: bool,
@@ -77,6 +78,20 @@ pub(super) struct FocusTransition {
     pub mode: WorkbenchWindowMode,
     pub composer_focus_seq: u64,
     pub settings_open: bool,
+}
+
+impl FocusTransition {
+    pub(super) fn capture(s: &WorkbenchState) -> Self {
+        Self {
+            overlay: s.overlay,
+            terminal_open: focus_tracks_terminal_open(s),
+            chat_find_open: s.chat_find_open,
+            lightbox_open: s.lightbox.is_some(),
+            mode: s.window_mode,
+            composer_focus_seq: s.composer_focus_seq,
+            settings_open: s.settings_page_open(),
+        }
+    }
 }
 
 impl WorkbenchView {
@@ -281,18 +296,19 @@ impl WorkbenchView {
             composer_focus_seq,
             settings_open,
         } = tr;
-        let mode_changed = self.last_mode != mode;
-        let terminal_closed = self.was_terminal_open && !terminal_open;
-        let find_closed = self.was_chat_find_open && !chat_find_open;
-        let lightbox_opened = !self.was_lightbox_open && lightbox_open;
-        let overlay_opened = self.last_overlay.is_none() && overlay.is_some();
-        let overlay_closed = self.last_overlay.is_some() && overlay.is_none();
-        let settings_toggled = self.was_settings_open != settings_open;
+        let last = std::mem::replace(&mut self.last_focus, tr);
+        let mode_changed = last.mode != mode;
+        let terminal_closed = last.terminal_open && !terminal_open;
+        let find_closed = last.chat_find_open && !chat_find_open;
+        let lightbox_opened = !last.lightbox_open && lightbox_open;
+        let overlay_opened = last.overlay.is_none() && overlay.is_some();
+        let overlay_closed = last.overlay.is_some() && overlay.is_none();
+        let settings_toggled = last.settings_open != settings_open;
         if lightbox_opened {
             window.focus(&self.focus_handle, cx);
         }
-        if !self.was_terminal_open && terminal_open {
-            self.focus_before_terminal = if self.last_overlay.is_some() {
+        if !last.terminal_open && terminal_open {
+            self.focus_before_terminal = if last.overlay.is_some() {
                 self.saved_focus.clone()
             } else {
                 window.focused(cx)
@@ -314,10 +330,10 @@ impl WorkbenchView {
             let restored = if settings_open {
                 self.focus_before_settings = before
                     .or_else(|| window.focused(cx))
-                    .map(|handle| (self.last_mode, handle));
+                    .map(|handle| (last.mode, handle));
                 None
             } else {
-                if self.last_mode == WorkbenchWindowMode::Editor {
+                if last.mode == WorkbenchWindowMode::Editor {
                     let keyboard = before.or_else(|| window.focused(cx));
                     self.remember_editor_place(keyboard, cx);
                 }
@@ -344,20 +360,15 @@ impl WorkbenchView {
         } else if find_closed && overlay.is_none() {
             window.focus(&self.focus_handle, cx);
         }
-        if composer_focus_seq != self.last_composer_focus_seq {
-            self.last_composer_focus_seq = composer_focus_seq;
-            if mode != WorkbenchWindowMode::Surface && overlay.is_none() && !lightbox_open {
-                self.schedule_focus_active_composer(window, cx);
-            }
+        if composer_focus_seq != last.composer_focus_seq
+            && mode != WorkbenchWindowMode::Surface
+            && overlay.is_none()
+            && !lightbox_open
+        {
+            self.schedule_focus_active_composer(window, cx);
         }
-        if self.was_lightbox_open && !lightbox_open {
+        if last.lightbox_open && !lightbox_open {
             self.give_keyboard_to_editor(window, cx);
         }
-        self.was_terminal_open = terminal_open;
-        self.was_chat_find_open = chat_find_open;
-        self.was_lightbox_open = lightbox_open;
-        self.last_overlay = overlay;
-        self.last_mode = mode;
-        self.was_settings_open = settings_open;
     }
 }

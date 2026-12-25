@@ -115,8 +115,7 @@ impl OverlayHost {
                     if s.overlay == Some(ActiveOverlay::Onboarding) {
                         s.complete_onboarding(cx);
                     } else {
-                        s.overlay = None;
-                        cx.notify();
+                        s.close_overlay(cx);
                     }
                 });
             })

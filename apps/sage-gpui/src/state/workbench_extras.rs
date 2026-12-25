@@ -143,6 +143,11 @@ impl WorkbenchState {
         self.show_overlay(ActiveOverlay::Onboarding, cx);
     }
 
+    pub(crate) fn close_overlay(&mut self, cx: &mut Context<Self>) {
+        self.overlay = None;
+        cx.notify();
+    }
+
     pub fn show_overlay(&mut self, overlay: ActiveOverlay, cx: &mut Context<Self>) {
         self.overlay = Some(overlay);
         cx.notify();
