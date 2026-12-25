@@ -136,7 +136,6 @@ and Sage uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Long lines in chat boxes with code, commands, plain text or output wrap, and the box grows down, so nothing is cut off. Tables with up to four columns wrap their cells to fit too, as long as the chat is wide enough to keep long words whole. Drawings made of text keep their lines, and they and other tables have a scrollbar at the bottom edge that a mouse can drag. `Shift` and the wheel scroll them too, without moving the chat.
 - The headings of tables in chats are easy to read in dark and light.
 - Search with `Ctrl/Cmd+K` finds threads outside the sidebar whatever capitals you type, like the search on the Threads page.
-- Sage does not switch the branch under an agent that is working in the same folder, and says why. Other worktrees are free.
 - A project with more than 64 archived chats opens, and more chats can be archived in it. Finished subagents count too, so a project with many of them could stop Sage from loading any project.
 - A project opens again when its open chat holds more than 5,000 messages, tool calls and other entries. Before, Sage showed an error instead of the project.
 - Overview and `This chat` in Changes count every file the chat changed, also in a long chat or a fork of one. Before, files from turns that were not loaded dropped out.
