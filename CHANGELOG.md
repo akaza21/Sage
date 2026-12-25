@@ -111,7 +111,7 @@ and Sage uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Scrolling down through a long chat no longer jumps when newer messages load again.
 - A browser tab that was in the background no longer stays paused on its old page when an address is opened in it.
 - Gemini CLI, Cursor Agent and Oh My Pi are listed as not supported yet, because Sage can't start chats with them. Before, they said "Needs setup" once installed, and offered to install and sign in.
-- Files that an agent changes through a terminal command now show in the chat, in Overview and in Changes, with their lines, like files it changes with its edit tool. This needs a Git repository. They are marked “by command”, Restore files leaves them as they are, and edits you make between two commands stay yours.
+- Search with `Ctrl/Cmd+K` finds threads outside the sidebar whatever capitals you type, like the search on the Threads page.
 - Sage does not switch the branch under an agent that is working in the same folder, and says why. Other worktrees are free.
 - A project with more than 64 archived chats opens, and more chats can be archived in it. Finished subagents count too, so a project with many of them could stop Sage from loading any project.
 - A project opens again when its open chat holds more than 5,000 messages, tool calls and other entries. Before, Sage showed an error instead of the project.
