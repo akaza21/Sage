@@ -139,12 +139,6 @@ pub struct AcpService {
     codex_runtime_identity: Arc<CodexRuntimeIdentityLedger>,
     #[cfg(test)]
     codex_runtime_release_fail_once: AtomicBool,
-    #[cfg(any(test, feature = "test-support"))]
-    lane_busy_refusals: std::sync::atomic::AtomicUsize,
-    #[cfg(any(test, feature = "test-support"))]
-    control_running_refusals: std::sync::atomic::AtomicUsize,
-    #[cfg(any(test, feature = "test-support"))]
-    yield_lane_on_busy: AtomicBool,
     #[cfg(test)]
     codex_runtime_release_fail_always: AtomicBool,
     #[cfg(all(test, windows))]

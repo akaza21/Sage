@@ -1,8 +1,8 @@
-use std::sync::{Arc, atomic::Ordering};
+use std::sync::Arc;
 
 use sage_acp_protocol::scheduler::RuntimeOwner;
 
-use super::{AcpService, live_lanes::LiveLane};
+use super::AcpService;
 use sage_acp_runtime::RuntimeHost;
 
 impl AcpService {
@@ -25,17 +25,6 @@ impl AcpService {
 
     pub fn holds_lane_for_test(&self, owner: &RuntimeOwner) -> bool {
         self.lane_for(owner).is_some()
-    }
-
-    pub(super) fn observe_control_running_for_test(&self) {
-        self.control_running_refusals.fetch_add(1, Ordering::AcqRel);
-    }
-
-    pub(super) fn observe_lane_busy_for_test(&self, lane: &LiveLane) {
-        self.lane_busy_refusals.fetch_add(1, Ordering::AcqRel);
-        if self.yield_lane_on_busy.swap(false, Ordering::AcqRel) {
-            lane.activating.store(false, Ordering::Release);
-        }
     }
 }
 
