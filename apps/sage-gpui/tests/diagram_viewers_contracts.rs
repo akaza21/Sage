@@ -823,10 +823,7 @@ fn diagram_cache_renders_six_large_diagrams_within_budget_and_recovers_after_evi
         x_shift < x_horiz - 10.0 && v_h.offset().y == v_before_shift,
         "L2 Shift+wheel"
     );
-    // W2: chat_text_view_style() locks assistant Markdown code blocks to horizontal axis so a
-    // vertical wheel over a wide fenced code block scrolls the transcript without sideways pan.
-    let style = sage_gpui::agent::chat_text_view_style();
-    assert_eq!(style.code_block.restrict_scroll_to_axis, Some(true));
+    // W2: a vertical wheel over a fenced code block scrolls the transcript.
     struct MdCodeHost {
         v: gpui::ScrollHandle,
         tv: gpui::Entity<gpui_component::text::TextViewState>,

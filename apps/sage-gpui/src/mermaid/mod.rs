@@ -51,7 +51,7 @@ pub use export::{
     prepare_export_svg,
 };
 pub use markdown::{
-    JumpAnchorSlot, SegmentedFindCtx, has_mermaid_blocks, may_contain_diagram,
+    JumpAnchorSlot, SegmentedFindCtx, may_contain_diagram, needs_segments,
     render_markdown_with_mermaid, split_mermaid_blocks,
 };
 pub use normalize::{
@@ -139,10 +139,12 @@ impl fmt::Display for MermaidError {
 
 impl std::error::Error for MermaidError {}
 
-/// Segment of an assistant Markdown document split around fenced `mermaid` and `svg` blocks.
+/// Segment of an assistant Markdown document split around fenced `mermaid` and `svg` blocks and
+/// fenced text drawings, which keep their fence.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum MarkdownSegment {
     Prose(String),
+    Drawing(String),
     Mermaid(String),
     Svg(String),
 }
@@ -611,7 +613,7 @@ mod tests {
 
         let md = "Intro\n```mermaid\nflowchart TD\nA --> B\n```\nMid\n```svg\n<svg viewBox=\"0 0 10 10\"></svg>\n```\nOutro\n";
         let segs = split_mermaid_blocks(md);
-        assert!(has_mermaid_blocks(&segs));
+        assert!(needs_segments(&segs));
         assert_eq!(
             segs,
             vec![
@@ -622,10 +624,10 @@ mod tests {
                 MarkdownSegment::Prose("Outro\n".into()),
             ]
         );
-        assert!(!has_mermaid_blocks(&split_mermaid_blocks(
+        assert!(!needs_segments(&split_mermaid_blocks(
             "```svg\n<svg></svg>"
         )));
-        assert!(!has_mermaid_blocks(&split_mermaid_blocks(
+        assert!(!needs_segments(&split_mermaid_blocks(
             "````md\n```svg\n<svg></svg>\n```\n````\n"
         )));
         let ten = "```mermaid\nflowchart TD\nA --> B\n```\n```svg\n<svg></svg>\n```\n".repeat(5);

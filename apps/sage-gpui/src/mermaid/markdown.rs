@@ -12,6 +12,7 @@ use gpui_component::{IconName, h_flex, v_flex};
 use super::canvas::{render_mermaid_card, render_svg_card};
 use super::{MAX_DIAGRAMS_PER_MESSAGE, MarkdownSegment};
 use crate::agent::chat_pane::selectable_md::{SelectableMarkdown, SelectionScope};
+use crate::agent::chat_pane::text_drawing::is_text_drawing;
 use crate::state::WorkbenchState;
 use crate::theme::SagePalette;
 use crate::ui::copy_and_toast;
@@ -26,15 +27,16 @@ pub fn may_contain_diagram(markdown: &str) -> bool {
             .any(|w| w.eq_ignore_ascii_case(b"<svg"))
 }
 
-/// Returns `true` when `segments` contain at least one Mermaid or SVG diagram block.
-pub fn has_mermaid_blocks(segments: &[MarkdownSegment]) -> bool {
+/// Returns `true` when a segment needs its own element beside the prose.
+pub fn needs_segments(segments: &[MarkdownSegment]) -> bool {
     segments
         .iter()
-        .any(|s| matches!(s, MarkdownSegment::Mermaid(_) | MarkdownSegment::Svg(_)))
+        .any(|s| !matches!(s, MarkdownSegment::Prose(_)))
 }
 
 /// Splits Markdown around fenced ```` ```mermaid ````, ```` ```svg ````, and standalone raw
-/// `<svg ...>...</svg>` blocks (capped at 8). Code fences in other languages stay untouched prose.
+/// `<svg ...>...</svg>` blocks (capped at 8). Text drawings in unindented fences stand alone; other
+/// code fences stay untouched prose.
 pub fn split_mermaid_blocks(markdown: &str) -> Vec<MarkdownSegment> {
     let (mut segments, mut prose, mut diagrams) = (Vec::new(), String::new(), 0usize);
     let mut outer_fence: Option<(char, usize, String)> = None;
@@ -60,10 +62,12 @@ pub fn split_mermaid_blocks(markdown: &str) -> Vec<MarkdownSegment> {
         }
         if let Some((fch, flen, mut fence_buf)) = outer_fence.take() {
             fence_buf.push_str(raw_line);
-            if is_close(trimmed, fch, flen) {
-                push_or_merge_prose(&mut segments, fence_buf);
-            } else {
+            if !is_close(trimmed, fch, flen) {
                 outer_fence = Some((fch, flen, fence_buf));
+            } else if fence_buf.starts_with(fch) && is_text_drawing(&fence_buf) {
+                segments.push(MarkdownSegment::Drawing(fence_buf));
+            } else {
+                push_or_merge_prose(&mut segments, fence_buf);
             }
             continue;
         }
@@ -217,10 +221,13 @@ pub fn render_markdown_with_mermaid(
 
     let mut diag_idx = 0usize;
     for (idx, seg) in segments.into_iter().enumerate() {
+        let keeps_lines = matches!(seg, MarkdownSegment::Drawing(_));
         let child = match seg {
-            MarkdownSegment::Prose(md) => {
+            MarkdownSegment::Prose(md) | MarkdownSegment::Drawing(md) => {
                 let id = SharedString::from(format!("{id_prefix}-p{idx}"));
-                let mut md_el = SelectableMarkdown::new(id, md, scope).state(state.clone());
+                let mut md_el = SelectableMarkdown::new(id, md, scope)
+                    .state(state.clone())
+                    .keep_lines(keeps_lines);
                 if let Some(ref fctx) = find_ctx {
                     md_el = md_el
                         .find_item(fctx.item_id.to_owned(), idx)

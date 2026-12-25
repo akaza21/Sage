@@ -9,12 +9,8 @@ use std::collections::HashMap;
 use std::path::{Component, Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
 
-use gpui::{
-    AnyElement, App, ClipboardItem, Entity, InteractiveElement as _, IntoElement as _,
-    ParentElement as _, StatefulInteractiveElement as _, Styled as _, div, px,
-};
+use gpui::{App, Entity};
 use gpui_component::text::TableData;
-use gpui_component::{ActiveTheme as _, Icon, IconName, h_flex};
 use sage_domain::resource::ResourceRef;
 
 use crate::state::WorkbenchState;
@@ -344,68 +340,4 @@ pub fn table_needs_horizontal_scroll(table: &TableData) -> bool {
         })
         .sum();
     est_px > 480.0
-}
-
-pub(super) fn render_table_scroll_footer(table: &TableData, cx: &App) -> AnyElement {
-    if !table_needs_horizontal_scroll(table) {
-        return div().into_any_element();
-    }
-    let theme = cx.theme();
-    let border = theme.ring;
-    let hover_bg = theme.secondary_hover;
-    let fg = theme.muted_foreground;
-    let fg_hover = theme.foreground;
-    let md = table.markdown.clone();
-    h_flex()
-        .w_full()
-        .items_center()
-        .justify_between()
-        .gap(px(8.0))
-        .px(px(6.0))
-        .py(px(2.0))
-        .child(
-            h_flex()
-                .items_center()
-                .gap(px(6.0))
-                .child(
-                    div()
-                        .w(px(64.0))
-                        .h(px(4.0))
-                        .rounded_full()
-                        .bg(border.opacity(0.45))
-                        .overflow_hidden()
-                        .child(
-                            div()
-                                .w(px(28.0))
-                                .h_full()
-                                .rounded_full()
-                                .bg(fg.opacity(0.65)),
-                        ),
-                )
-                .child(
-                    div()
-                        .text_size(px(10.5))
-                        .text_color(fg)
-                        .child("Scroll sideways for more columns →"),
-                ),
-        )
-        .child(
-            h_flex()
-                .id("copy-md-table")
-                .h(px(20.0))
-                .px(px(5.0))
-                .gap(px(3.0))
-                .rounded(px(4.0))
-                .items_center()
-                .cursor_pointer()
-                .text_size(px(10.0))
-                .text_color(fg)
-                .hover(move |s| s.bg(hover_bg).text_color(fg_hover))
-                .on_click(move |_, _, cx| {
-                    cx.write_to_clipboard(ClipboardItem::new_string(md.clone()));
-                })
-                .child(Icon::new(IconName::Copy).size(px(10.5)))
-                .child("Copy"),
-        )
-        .into_any_element()
 }

@@ -13,6 +13,8 @@ use gpui_component::v_flex;
 use super::find_registry::find_case_insensitive_ranges;
 use super::items::FindHighlight;
 use super::md_style::{CODE_BLOCK_MONO_FONT, code_block_font_fallbacks};
+use super::text_drawing::is_text_drawing;
+use crate::mermaid::highlight::unwrapped_lines;
 use crate::theme::SagePalette;
 
 /// One parsed slice of a user prompt bubble.
@@ -277,6 +279,7 @@ fn render_code_segment(
             .child(highlighted_text_el(label, hl, off, palette.is_dark))
     });
 
+    let keeps_lines = is_text_drawing(&code);
     let code_el: AnyElement = if fade_last_line {
         let (head, tail) = split_last_line(&code);
         let head_off = *occ_offset;
@@ -307,20 +310,18 @@ fn render_code_segment(
     };
 
     let mut code_box = div()
-        .whitespace_nowrap()
+        .when(keeps_lines, |lines| lines.whitespace_nowrap().pb(px(8.0)))
         .font_family(CODE_BLOCK_MONO_FONT)
         .text_size(px(12.5))
         .line_height(px(19.0))
         .child(code_el);
     code_box.style().text.font_fallbacks = Some(code_block_font_fallbacks());
-    let scroll_box = crate::mermaid::highlight::axis_locked_hscroll_box(
-        scroll_id,
-        crate::mermaid::highlight::HScrollHeight::Auto,
-        None,
-        0.0,
-        None,
-        code_box.into_any_element(),
-    );
+    let code_box = code_box.into_any_element();
+    let code_box = if keeps_lines {
+        unwrapped_lines(scroll_id, code_box)
+    } else {
+        code_box
+    };
 
     v_flex()
         .w_full()
@@ -333,7 +334,7 @@ fn render_code_segment(
         .border_1()
         .border_color(palette.hairline)
         .when_some(lang_el, |box_el, hdr| box_el.child(hdr))
-        .child(scroll_box)
+        .child(code_box)
         .into_any_element()
 }
 

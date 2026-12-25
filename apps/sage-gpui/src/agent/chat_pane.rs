@@ -57,6 +57,7 @@ mod subagent_project;
 mod subagent_row;
 mod subagent_view;
 mod summary_box;
+pub(crate) mod text_drawing;
 mod thread_links;
 mod tool_detail;
 mod tool_extra;
