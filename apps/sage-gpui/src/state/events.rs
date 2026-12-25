@@ -190,7 +190,7 @@ impl WorkbenchState {
 
     pub fn handle_backend_events(&mut self, mut events: Vec<BackendEvent>, cx: &mut Context<Self>) {
         self.flush_pending_chat_loads(cx);
-        events.retain(|event| !self.is_for_hidden_artifact(event));
+        events.retain(|event| !self.is_writing_in_hidden_chat(event));
         if events.is_empty() {
             return;
         }

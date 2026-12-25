@@ -154,15 +154,11 @@ impl PiArtifactStream {
         }
     }
 
-    pub(super) fn finish_execution(
-        &mut self,
-        tool_call_id: &str,
-        capability: &dyn ArtifactCapability,
-    ) {
+    pub(super) fn finish_execution(&mut self, tool_call_id: &str) {
         self.tool_names.remove(tool_call_id);
         self.saw_delta.remove(tool_call_id);
         self.flushed_on_toolcall_end.remove(tool_call_id);
-        self.tracker.finish_tool(tool_call_id, Some(capability));
+        self.tracker.finish_tool(tool_call_id, None);
     }
 }
 

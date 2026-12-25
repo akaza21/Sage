@@ -61,18 +61,16 @@ impl CodexRuntime {
         let Some(tool_name) = item.text("tool").and_then(canonical_artifact_tool_name) else {
             return;
         };
-        if let Some(arguments) = item.get("arguments") {
-            self.artifact_stream
-                .observe_raw_input(tool_call_id, tool_name, arguments, capability);
-        }
-        let terminal = method == "item/completed"
+        let ended = method == "item/completed"
             || matches!(
                 item.text("status"),
                 Some("completed" | "failed" | "cancelled")
             );
-        if terminal {
+        if ended {
+            self.artifact_stream.finish_tool(tool_call_id, None);
+        } else if let Some(arguments) = item.get("arguments") {
             self.artifact_stream
-                .finish_tool(tool_call_id, Some(capability));
+                .observe_raw_input(tool_call_id, tool_name, arguments, capability);
         }
     }
 }

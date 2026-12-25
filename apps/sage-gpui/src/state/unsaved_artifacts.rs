@@ -34,9 +34,11 @@ impl UnsavedArtifacts {
         true
     }
 
-    fn end(&mut self) {
-        let calls = self.shown.iter().map(|shown| shown.tool_call_id.clone());
-        self.ended.extend(calls);
+    fn end(&mut self, chat_id: &str) {
+        if self.chat_id == chat_id {
+            let calls = self.shown.iter().map(|shown| shown.tool_call_id.clone());
+            self.ended.extend(calls);
+        }
     }
 
     pub(super) fn drop_ended(&mut self) {
@@ -62,9 +64,10 @@ impl WorkbenchState {
         }
     }
 
-    pub(super) fn is_for_hidden_artifact(&self, event: &BackendEvent) -> bool {
+    pub(super) fn is_writing_in_hidden_chat(&self, event: &BackendEvent) -> bool {
         matches!(event, BackendEvent::ArtifactsNotice(notice)
-            if self.active_chat_id.as_deref() != Some(&notice.chat_id))
+            if matches!(notice.change, ArtifactChange::Writing(_))
+                && self.active_chat_id.as_deref() != Some(&notice.chat_id))
     }
 
     pub(super) fn apply_artifacts_notice(
@@ -83,7 +86,7 @@ impl WorkbenchState {
             }
             return;
         }
-        self.overview_artifacts.unsaved.end();
+        self.overview_artifacts.unsaved.end(&notice.chat_id);
         if self.overview_artifacts.requested.is_none() {
             self.overview_artifacts.unsaved.drop_ended();
         }

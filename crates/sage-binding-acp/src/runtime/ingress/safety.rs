@@ -357,16 +357,14 @@ impl StandardAcpRuntime {
                     .and_then(Value::as_str)
             })
             .unwrap_or_default();
-        if let Some(raw_input) = update.get("rawInput") {
-            self.artifact_stream
-                .observe_raw_input(tool_call_id, tool_name, raw_input, capability);
-        }
         if matches!(
             update.text("status"),
             Some("completed" | "failed" | "cancelled")
         ) {
+            self.artifact_stream.finish_tool(tool_call_id, None);
+        } else if let Some(raw_input) = update.get("rawInput") {
             self.artifact_stream
-                .finish_tool(tool_call_id, Some(capability));
+                .observe_raw_input(tool_call_id, tool_name, raw_input, capability);
         }
     }
 }

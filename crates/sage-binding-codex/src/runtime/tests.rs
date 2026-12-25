@@ -817,16 +817,19 @@ fn an_artifact_that_codex_sends_is_shown_before_it_is_saved() {
     let mut runtime = active_runtime();
     let shown = std::sync::Arc::new(ShownArtifacts::default());
     runtime.mcp.set_artifact_capability(shown.clone());
-    for (server, id) in [("other", "call-1"), ("sage-artifacts", "call-2")] {
-        for method in ["item/started", "item/completed"] {
-            runtime.feed_ok(json!({"method":method,"params":{
-                "threadId":"thread-1","turnId":"turn-1","item":{
-                    "type":"mcpToolCall","id":id,"server":server,"status":"inProgress",
-                    "tool":"sage_create_artifact",
-                    "arguments":{"title":"Plan","kind":"markdown","content":"One"}
-                }
-            }}));
-        }
+    for (method, server, id) in [
+        ("item/started", "other", "call-1"),
+        ("item/started", "sage-artifacts", "call-2"),
+        ("item/completed", "sage-artifacts", "call-2"),
+        ("item/completed", "sage-artifacts", "call-3"),
+    ] {
+        runtime.feed_ok(json!({"method":method,"params":{
+            "threadId":"thread-1","turnId":"turn-1","item":{
+                "type":"mcpToolCall","id":id,"server":server,"status":"inProgress",
+                "tool":"sage_create_artifact",
+                "arguments":{"title":"Plan","kind":"markdown","content":"One"}
+            }
+        }}));
     }
     let shown = shown.0.lock().unwrap();
     let [artifact] = &shown[..] else {

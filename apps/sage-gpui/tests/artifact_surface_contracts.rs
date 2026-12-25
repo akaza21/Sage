@@ -663,4 +663,31 @@ fn an_artifact_shows_while_the_agent_writes_it_until_it_is_saved_or_refused(
     assert!(shown(vcx, WRITING), "a new version of the open artifact");
     send(vcx, vec![notice(&saved.chat, ArtifactChange::Refused)]);
     assert!(shown(vcx, "rp-artifact-active-page") && !shown(vcx, WRITING));
+
+    let beside = saved.runtime.create_chat(&saved.project.id).unwrap();
+    let focus = |vcx: &mut VisualTestContext, chat: &str, tab| {
+        state.update(vcx, |state, cx| {
+            state.focus_visible_chat(chat.to_owned(), cx);
+            state.open_right_pane_lens(tab, cx);
+        });
+        settle(vcx);
+    };
+    state.update(vcx, |state, cx| state.open_chat_to_side(beside.clone(), cx));
+    focus(vcx, &saved.chat, RightPaneLens::Files);
+    send(
+        vcx,
+        vec![notice(
+            &saved.chat,
+            writing("call-3", Some("page"), "newer"),
+        )],
+    );
+    assert!(shown(vcx, WRITING));
+    focus(vcx, &saved.chat, RightPaneLens::Files);
+    focus(vcx, &beside, RightPaneLens::Files);
+    send(vcx, vec![notice(&saved.chat, ArtifactChange::Refused)]);
+    focus(vcx, &saved.chat, RightPaneLens::Artifacts);
+    assert!(
+        !shown(vcx, WRITING),
+        "it ended while the other chat was open"
+    );
 }
