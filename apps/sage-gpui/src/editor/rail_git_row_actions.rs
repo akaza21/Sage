@@ -45,39 +45,26 @@ impl ChangeRows<'_> {
         }
         let resources: Vec<ResourceRef> =
             files.iter().map(|change| change.resource.clone()).collect();
-        let change = |button: Button, action| {
+        let change = |button, action| {
             let (root_id, resources) = (self.root_id.to_owned(), resources.clone());
-            let row = id.to_owned();
-            button
-                .disabled(self.git.busy)
-                .on_click(first_click(cx.listener(move |rail, event, window, cx| {
-                    cx.stop_propagation();
-                    rail.git.list.select_by_keyboard(&row, event, window, cx);
-                    let (root_id, resources) = (root_id.clone(), resources.clone());
-                    rail.git
-                        .change_files(&rail.state, root_id, resources, action, cx);
-                })))
+            self.on_row_click(button, id, cx, move |rail, cx| {
+                rail.change_files(root_id.clone(), resources.clone(), action, cx);
+            })
         };
         match self.group {
             ChangeGroup::Conflicts => {
                 let Some(file) = open else {
                     return buttons;
                 };
-                let resolve = |button: Button, action, version| {
+                let resolve = |button, action, version| {
                     let resolution = Resolution {
                         file: file.clone(),
                         action,
                         version,
                     };
-                    let row = id.to_owned();
-                    button
-                        .disabled(self.git.busy)
-                        .on_click(first_click(cx.listener(move |rail, event, window, cx| {
-                            cx.stop_propagation();
-                            rail.git.list.select_by_keyboard(&row, event, window, cx);
-                            rail.git
-                                .resolve_conflict(&rail.state, resolution.clone(), false, cx);
-                        })))
+                    self.on_row_click(button, id, cx, move |rail, cx| {
+                        rail.resolve_conflict(resolution.clone(), false, cx);
+                    })
                 };
                 let sides = conflict_sides(self.sequence);
                 for ((label, version), action) in sides.into_iter().zip([KeepOurs, KeepTheirs]) {
@@ -138,6 +125,23 @@ impl ChangeRows<'_> {
         buttons
     }
 
+    fn on_row_click(
+        &self,
+        button: Button,
+        row: &str,
+        cx: &Cx,
+        run: impl Fn(&mut EditorRail, &mut Cx) + 'static,
+    ) -> Button {
+        let row = row.to_owned();
+        button
+            .disabled(self.git.busy)
+            .on_click(first_click(cx.listener(move |rail, event, window, cx| {
+                cx.stop_propagation();
+                rail.git.list.select_by_keyboard(&row, event, window, cx);
+                run(rail, cx);
+            })))
+    }
+
     pub(super) fn discard_question(
         &self,
         row: Stateful<Div>,
@@ -183,8 +187,7 @@ impl ChangeRows<'_> {
                 let (root_id, changed, new) = (root_id.clone(), changed.clone(), new.clone());
                 rail.update(cx, |rail, cx| {
                     rail.git.list.select(&row_id, window, cx);
-                    rail.git
-                        .discard_files(&rail.state, root_id, changed, new, cx);
+                    rail.discard_files(root_id, changed, new, cx);
                 });
             },
         );

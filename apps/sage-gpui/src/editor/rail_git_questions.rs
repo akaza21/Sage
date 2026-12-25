@@ -151,26 +151,23 @@ impl Question {
     }
 
     fn answer(self, rail: &mut EditorRail, root_id: String, cx: &mut Context<EditorRail>) {
-        let (git, state) = (&mut rail.git, &rail.state);
         match self {
             Self::StageAll(then) => {
-                let message = git.message(&root_id, cx);
-                git.commit_root(state, root_id, message, then, true, cx);
+                let message = rail.git.message(&root_id, cx);
+                rail.commit_root(root_id, message, then, true, cx);
             }
-            Self::DiscardAll => git.discard_all_safe_in_root(state, root_id, cx),
-            Self::Resolve(resolution) => git.resolve_conflict(state, resolution, true, cx),
-            Self::Amend(last) => git.amend(state, root_id, last.sha, cx),
-            Self::Abort(sequence) => git.abort_sequence(state, root_id, sequence, cx),
-            Self::Switch(branch) => git.checkout_branch(state, root_id, branch, cx),
+            Self::DiscardAll => rail.discard_all_safe_in_root(root_id, cx),
+            Self::Resolve(resolution) => rail.resolve_conflict(resolution, true, cx),
+            Self::Amend(last) => rail.amend(root_id, last.sha, cx),
+            Self::Abort(sequence) => rail.abort_sequence(root_id, sequence, cx),
+            Self::Switch(branch) => rail.checkout_branch(root_id, branch, cx),
             Self::OpenWorktree(shown) => rail.open_worktree(&shown, cx),
-            Self::Stash => git.save_stash(state, root_id, cx),
-            Self::DropStash(stash) => git.drop_stash(state, root_id, stash.oid, cx),
-            Self::CreateWorktree => git.create_worktree(state, root_id, cx),
+            Self::Stash => rail.save_stash(root_id, cx),
+            Self::DropStash(stash) => rail.drop_stash(root_id, stash.oid, cx),
+            Self::CreateWorktree => rail.create_worktree(root_id, cx),
             Self::DeleteWorktree(shown, _) => rail.delete_worktree(root_id, shown, true, cx),
             Self::DeleteEmptyFolder(folder) => rail.delete_empty_folder(root_id, folder, cx),
-            Self::Sync { remote } => {
-                git.run_transport(state, root_id, remote, Transport::Sync, cx);
-            }
+            Self::Sync { remote } => rail.run_transport(root_id, remote, Transport::Sync, cx),
         }
     }
 
@@ -197,6 +194,11 @@ impl Question {
 }
 
 impl GitRailState {
+    pub(super) fn close_questions(&mut self) {
+        self.question = None;
+        self.confirm_discard = None;
+    }
+
     pub(super) fn ask(
         &mut self,
         root_id: String,
@@ -243,8 +245,7 @@ impl GitRailState {
     }
 
     pub(super) fn cancel_question(&mut self, window: &mut Window, cx: &mut Context<EditorRail>) {
-        self.question = None;
-        self.confirm_discard = None;
+        self.close_questions();
         self.return_focus(window, cx);
         cx.notify();
     }

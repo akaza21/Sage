@@ -182,7 +182,7 @@ pub(super) fn render_status_bar(
                         .when(is_syncing, |button| button.opacity(0.5))
                         .on_click(first_click(cx.listener(move |this, _, _, cx| {
                             this.rail.update(cx, |rail, cx| {
-                                rail.git.sync_or_publish(&rail.state, &root_id, cx);
+                                rail.sync_or_publish(&root_id, cx);
                                 if rail.git.question.is_some() {
                                     rail.state.update(cx, |st, cx| {
                                         st.show_editor_side_bar(EditorRailTab::Git, cx)

@@ -147,22 +147,15 @@ pub const fn conflict_sides(
 }
 
 pub fn exclusive_sequence(root: &RootRepositoryStatus) -> Option<ExclusiveSequence> {
-    let mut active = None;
     let flags = [
         (root.merge_in_progress, ExclusiveSequence::Merge),
         (root.rebase_in_progress, ExclusiveSequence::Rebase),
         (root.cherry_pick_in_progress, ExclusiveSequence::CherryPick),
         (root.revert_in_progress, ExclusiveSequence::Revert),
     ];
-    for (on, kind) in flags {
-        if on {
-            if active.is_some() {
-                return None;
-            }
-            active = Some(kind);
-        }
-    }
-    active
+    let mut active = flags.into_iter().filter(|(is_on, _)| *is_on);
+    let (_, sequence) = active.next()?;
+    active.next().is_none().then_some(sequence)
 }
 
 pub fn has_conflicts(root: &RootRepositoryStatus) -> bool {
