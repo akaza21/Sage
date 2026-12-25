@@ -31,7 +31,7 @@ use sage_acp_store::{
     AcpChatPage, ItemContent, PENDING_CAPABILITIES_JSON, PermissionRequestSource, PlanEntry,
     PlanEntryState, SessionProjection, TextRole, ToolPresentation, TurnProjection, hex_digest,
 };
-use sage_domain::chat::WorkbenchWindowMode;
+use sage_domain::chat::{AgentChatSplit, WorkbenchWindowMode};
 use sage_domain::harness::HarnessDefinition;
 use sage_gpui::agent::artifact_surface::merge_chat_artifacts;
 use sage_gpui::agent::selectable_md::{
@@ -1414,7 +1414,10 @@ fn show_chat(
         s
     });
     let shown = state.clone();
-    let (_, vcx) = cx.add_window_view(move |w, cx| WorkbenchView::new(shown, w, cx));
+    let (_, vcx) = cx.add_window_view(move |w, cx| {
+        let view = cx.new(|cx| WorkbenchView::new(shown, w, cx));
+        gpui_component::Root::new(view, w, cx)
+    });
     settle(vcx);
     (state, vcx)
 }
@@ -1626,6 +1629,102 @@ fn keys_and_selected_text_survive_scrolling_far_away_in_a_long_chat(cx: &mut Tes
     vcx.simulate_keystrokes("end");
     rest(vcx);
     assert_eq!(selected(vcx), all);
+}
+
+#[gpui::test]
+fn the_first_drag_in_the_other_chat_of_a_split_selects_its_text(cx: &mut TestAppContext) {
+    let (_folder, rt, page) = empty_chat();
+    let project = page.project_id.as_str().to_owned();
+    let first = page.chat_id.as_str().to_owned();
+    let second = rt.create_chat(&project).unwrap();
+    let other = rt.load_chat_page(&project, &second).unwrap();
+    let answered = |page: &AcpChatPage| {
+        let said = says(TextRole::Assistant, "Made both files.");
+        turn(page, 1, TurnState::Completed, vec![(None, said)])
+    };
+    let shown = loaded(other.clone(), vec![answered(&other)]);
+    let mut page = page;
+    page.turns = BoundedVec::new("turns", vec![answered(&page)]).unwrap();
+    let (state, vcx) = show_chat(cx, rt, page);
+    state.update(vcx, |state, cx| {
+        state.chat_pages.insert(second.clone(), shown);
+        state.split_chats = Some(AgentChatSplit {
+            project_id: project,
+            primary_chat_id: first,
+            secondary_chat_id: second,
+            split_percent: 50,
+        });
+        cx.notify();
+    });
+    settle(vcx);
+    let scopes = [ChatScopeSlot::Primary, ChatScopeSlot::Secondary].map(SelectionScope::ChatPane);
+    let selected = |vcx: &VisualTestContext| {
+        let text = |scope| vcx.read(|cx| ActiveSelectionScope::selected_text_in_scope(scope, cx).0);
+        scopes.map(text)
+    };
+    let drag = |vcx: &mut VisualTestContext, text: &'static str| {
+        let text = vcx.debug_bounds(text).unwrap().origin;
+        let held = Some(gpui::MouseButton::Left);
+        vcx.simulate_mouse_move(text + point(px(1.0), px(8.0)), None, Modifiers::none());
+        settle(vcx);
+        let before = selected(vcx);
+        let from = text + point(px(1.0), px(8.0));
+        vcx.simulate_mouse_down(from, gpui::MouseButton::Left, Modifiers::none());
+        for x in [40.0, 250.0] {
+            vcx.simulate_mouse_move(text + point(px(x), px(8.0)), held, Modifiers::none());
+        }
+        let to = text + point(px(250.0), px(8.0));
+        vcx.simulate_mouse_up(to, gpui::MouseButton::Left, Modifiers::none());
+        settle(vcx);
+        before
+    };
+    let (none, all) = (String::new(), "Made both files.".to_owned());
+    drag(vcx, "md-primary-item-1-0");
+    assert_eq!(selected(vcx), [all.clone(), none.clone()]);
+    let before = drag(vcx, "md-secondary-item-1-0");
+    assert_eq!(before, [all.clone(), none.clone()], "pointing keeps it");
+    assert_eq!(selected(vcx), [none, all]);
+}
+
+#[gpui::test]
+fn a_quick_drag_quotes_all_the_words_and_knows_which_ones_they_are(cx: &mut TestAppContext) {
+    let (_folder, rt, mut page) = empty_chat();
+    let answer =
+        "Made both files.\n\nMade **both** files.\n\n- **Made both** files.\n\nMade both files.";
+    let said = vec![(None, says(TextRole::Assistant, answer))];
+    let answered = turn(&page, 1, TurnState::Completed, said);
+    page.turns = BoundedVec::new("turns", vec![answered]).unwrap();
+    let (_state, vcx) = show_chat(cx, rt, page);
+    let text = vcx.debug_bounds("md-primary-item-1-0").unwrap();
+    let mut quoted = Vec::new();
+    for y in (4..f32::from(text.size.height) as i32).step_by(6) {
+        let at = |x: f32| text.origin + point(px(x), px(y as f32));
+        let held = Some(gpui::MouseButton::Left);
+        vcx.simulate_mouse_down(at(1.0), gpui::MouseButton::Left, Modifiers::none());
+        vcx.simulate_mouse_move(at(40.0), held, Modifiers::none());
+        settle(vcx);
+        let moved = gpui::MouseMoveEvent {
+            position: at(400.0),
+            pressed_button: held,
+            ..Default::default()
+        };
+        let released = gpui::MouseUpEvent {
+            position: at(400.0),
+            click_count: 1,
+            ..Default::default()
+        };
+        vcx.update(|window, cx| {
+            window.dispatch_event(gpui::PlatformInput::MouseMove(moved), cx);
+            window.dispatch_event(gpui::PlatformInput::MouseUp(released), cx);
+        });
+        settle(vcx);
+        if let Some(capture) = vcx.read(ActiveSelectionScope::last_capture) {
+            quoted.push((capture.selected_text, capture.occurrence));
+        }
+    }
+    quoted.dedup();
+    let places = [0, 2, 3, 1].map(|nth| ("Made both files.".to_owned(), Some(nth)));
+    assert_eq!(quoted, places);
 }
 
 #[gpui::test]

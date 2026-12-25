@@ -2,8 +2,6 @@
 //! scoped to `ActiveSelectionScope` and `RenderedFindRegistry`, with optional persistent
 //! annotation marks (`annotations::marks`).
 
-use std::rc::Rc;
-
 use gpui::{
     AnyElement, App, Div, ElementId, Entity, IntoElement, ParentElement as _, RenderOnce,
     ScrollHandle, SharedString, Styled as _, Window, prelude::FluentBuilder as _, px,
@@ -12,7 +10,7 @@ use gpui_component::text::TextView;
 
 use super::annotations::marks::{
     AnnotationMarks, LinkedSpans, PaintedMarks, link_annotation_marks, mark_index_from_url,
-    mark_tooltip, occurrence_index_for_range, paint_marks, transcript_block_key,
+    mark_tooltip, paint_marks, transcript_block_key,
 };
 use super::find_registry::RenderedFindRegistry;
 use super::md_links::{MarkdownLinkTarget, handle_markdown_link_click, resolve_cached_link};
@@ -151,27 +149,7 @@ impl RenderOnce for SelectableMarkdown {
             }
             _ => (self.text, Vec::new()),
         };
-        let on_selection = self.on_selection_change.map(|cb| {
-            let src = text.clone();
-            Rc::new(
-                move |mut cap: Option<super::selection_scope::SelectionCapture>,
-                      w: &mut Window,
-                      cx: &mut App| {
-                    if let Some(c) = cap.as_mut()
-                        && c.occurrence.is_none()
-                        && let Some(r) = &c.source_range
-                    {
-                        c.occurrence = Some(occurrence_index_for_range(
-                            src.as_str(),
-                            &c.selected_text,
-                            r.start,
-                        ));
-                    }
-                    cb(cap, w, cx);
-                },
-            ) as SelectionCaptureCallback
-        });
-        let scope_src = text.clone();
+        let drawing = self.keeps_lines.then(|| text.clone());
         let item = self.item.as_ref();
         let known_view = item.and_then(|(item_id, segment)| {
             RenderedFindRegistry::view_of(self.scope, item_id, *segment, cx)
@@ -198,18 +176,12 @@ impl RenderOnce for SelectableMarkdown {
         }
         let marks = self.marks.as_ref();
         let painted = paint_marks(&self.id, &tv_state, marks, &linked_spans, window, cx);
-        ActiveSelectionScope::register_view_with_source(
-            self.scope,
-            tv_state.downgrade(),
-            item_key,
-            Some(scope_src.clone()),
-            cx,
-        );
+        ActiveSelectionScope::register_view(self.scope, tv_state.downgrade(), item_key, cx);
         let selectable = ActiveSelectionScope::is_scope_selectable(self.scope, cx);
         let text_view = TextView::new(&tv_state).selectable(selectable);
         let pane_width = (self.reveal_scroll.as_ref()).map(|pane| pane.bounds().size.width);
         let text_view = connect_text_view(
-            if self.keeps_lines {
+            if drawing.is_some() {
                 text_drawing_view(text_view)
             } else {
                 chat_text_view(text_view, columns, pane_width)
@@ -219,12 +191,11 @@ impl RenderOnce for SelectableMarkdown {
             self.state,
             self.marks.map(|marks| (marks, painted)),
         );
-        let content = if self.keeps_lines {
-            render_text_drawing(&self.id.to_string(), &scope_src, text_view, cx)
-        } else {
-            text_view
+        let content = match drawing {
+            Some(drawing) => render_text_drawing(&self.id.to_string(), &drawing, text_view, cx),
+            None => text_view,
         };
-        scope_container(self.id, self.scope, on_selection)
+        scope_container(self.id, self.scope, self.on_selection_change)
             .w_full()
             .child(content)
     }

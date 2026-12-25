@@ -1,6 +1,7 @@
 pub mod composer;
 pub mod marks;
 pub mod popover;
+mod quote_places;
 pub mod store;
 
 pub use self::composer::{AnnotationComposerCallbacks, AnnotationComposerView, comment_card};

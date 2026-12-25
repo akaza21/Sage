@@ -1,6 +1,6 @@
 //! `gpui_component::Root` keeps one selection for the whole window, and a drag that ends beside the
-//! text of one pane selects text in every pane at that height. So only the text of the pane the
-//! pointer was last in can be selected, and every other pane draws its text as not selectable.
+//! text of one pane selects text in every pane at that height. So text can be selected only in the
+//! pane with the selection and in the one under the pointer.
 
 use std::collections::HashMap;
 use std::ops::Range;
@@ -8,7 +8,7 @@ use std::rc::Rc;
 
 use gpui::{
     App, Div, ElementId, Entity, Global, InteractiveElement as _, MouseButton, Pixels, Point,
-    SharedString, Stateful, StatefulInteractiveElement as _, WeakEntity, Window, div,
+    Stateful, StatefulInteractiveElement as _, WeakEntity, Window, div,
 };
 use gpui_component::text::TextViewState;
 
@@ -65,7 +65,6 @@ pub struct SelectionCapture {
 struct RegisteredScopeView {
     view: WeakEntity<TextViewState>,
     item_key: Option<String>,
-    source_text: Option<SharedString>,
 }
 
 pub type SelectionCaptureCallback = Rc<dyn Fn(Option<SelectionCapture>, &mut Window, &mut App)>;
@@ -73,6 +72,7 @@ pub type SelectionCaptureCallback = Rc<dyn Fn(Option<SelectionCapture>, &mut Win
 /// The pane whose text can be selected, and what is selected there.
 pub struct ActiveSelectionScope {
     active_scope: SelectionScope,
+    hovered_scope: Option<SelectionScope>,
     dragging_scope: Option<SelectionScope>,
     views: HashMap<SelectionScope, Vec<RegisteredScopeView>>,
     last_capture: Option<SelectionCapture>,
@@ -85,6 +85,7 @@ impl Default for ActiveSelectionScope {
     fn default() -> Self {
         Self {
             active_scope: SelectionScope::ChatPane(ChatScopeSlot::Primary),
+            hovered_scope: None,
             dragging_scope: None,
             views: HashMap::new(),
             last_capture: None,
@@ -100,7 +101,8 @@ impl ActiveSelectionScope {
     }
 
     pub(crate) fn is_scope_selectable(scope: SelectionScope, cx: &App) -> bool {
-        Self::current(cx) == scope
+        let hovered = cx.try_global::<Self>().and_then(|it| it.hovered_scope);
+        Self::current(cx) == scope || hovered == Some(scope)
     }
 
     pub fn last_capture(cx: &App) -> Option<SelectionCapture> {
@@ -120,21 +122,16 @@ impl ActiveSelectionScope {
         cx.default_global::<Self>().listeners.remove(&scope);
     }
 
-    pub(super) fn register_view_with_source(
+    pub(super) fn register_view(
         scope: SelectionScope,
         view: WeakEntity<TextViewState>,
         item_key: Option<String>,
-        source_text: Option<SharedString>,
         cx: &mut App,
     ) {
         let id = view.entity_id();
         let views = cx.default_global::<Self>().views.entry(scope).or_default();
         views.retain(|known| known.view.upgrade().is_some());
-        let registered = RegisteredScopeView {
-            view,
-            item_key,
-            source_text,
-        };
+        let registered = RegisteredScopeView { view, item_key };
         match views.iter_mut().find(|known| known.view.entity_id() == id) {
             Some(known) => *known = registered,
             None => views.push(registered),
@@ -174,23 +171,23 @@ impl ActiveSelectionScope {
             source_item_id: None,
         };
         if let [(text, view, known)] = selected.as_slice() {
-            let range = view.read(cx).selected_source_range();
-            capture.occurrence = (range.as_ref().zip(known.source_text.as_ref()))
-                .map(|(range, source)| occurrence_index_for_range(source, text, range.start));
+            let view = view.read(cx);
+            let range = view.selected_source_range();
+            capture.occurrence = range.as_ref().map(|range| {
+                occurrence_index_for_range(view.rendered_text().source(), text, range.start)
+            });
             capture.source_range = range;
             capture.source_item_id.clone_from(&known.item_key);
         }
         (!selected.is_empty()).then_some(capture)
     }
 
-    /// Makes `scope` the one with selectable text and clears what is selected elsewhere.
-    fn activate(scope: SelectionScope, is_press: bool, window: &mut Window, cx: &mut App) {
+    /// Makes `scope` the one with the selection and clears what is selected elsewhere.
+    fn press(scope: SelectionScope, window: &mut Window, cx: &mut App) {
         let state = cx.default_global::<Self>();
         let last = std::mem::replace(&mut state.active_scope, scope);
-        if is_press {
-            state.dragging_scope = Some(scope);
-        }
-        let had_capture = (is_press || last != scope) && state.last_capture.take().is_some();
+        state.dragging_scope = Some(scope);
+        let had_capture = state.last_capture.take().is_some();
         let listener = state.listeners.get(&last).filter(|_| had_capture).cloned();
         let others = state.views.iter().filter(|(of, _)| **of != scope);
         let others: Vec<_> = others.flat_map(|(_, views)| live(views)).collect();
@@ -203,14 +200,11 @@ impl ActiveSelectionScope {
         }
     }
 
-    fn hover_scope(scope: SelectionScope, window: &mut Window, cx: &mut App) {
+    /// Text under the pointer can be selected at once, also while another pane keeps its selection.
+    fn hover(scope: SelectionScope, window: &mut Window, cx: &mut App) {
         let state = cx.default_global::<Self>();
-        let (current, is_dragging) = (state.active_scope, state.dragging_scope.is_some());
-        if current != scope
-            && !is_dragging
-            && Self::selected_text_in_scope(current, cx).0.is_empty()
-        {
-            Self::activate(scope, false, window, cx);
+        if state.dragging_scope.is_none() && state.hovered_scope.replace(scope) != Some(scope) {
+            window.refresh();
         }
     }
 
@@ -225,12 +219,12 @@ impl ActiveSelectionScope {
         if dragging.take_if(|dragging| *dragging == scope).is_none() {
             return;
         }
-        if !Self::emit_capture(scope, position, on_selection.as_ref(), window, cx) {
-            window.refresh();
+        window.refresh();
+        window.on_next_frame(move |window, _| {
             window.on_next_frame(move |window, cx| {
                 Self::emit_capture(scope, position, on_selection.as_ref(), window, cx);
             });
-        }
+        });
     }
 
     fn emit_capture(
@@ -239,9 +233,9 @@ impl ActiveSelectionScope {
         on_selection: Option<&SelectionCaptureCallback>,
         window: &mut Window,
         cx: &mut App,
-    ) -> bool {
+    ) {
         if Self::current(cx) != scope {
-            return false;
+            return;
         }
         let capture = Self::selected_in(scope, position, cx);
         let state = cx.default_global::<Self>();
@@ -253,7 +247,6 @@ impl ActiveSelectionScope {
                 callback(capture.clone(), window, cx);
             }
         }
-        capture.is_some()
     }
 
     pub(crate) fn clear_scope(scope: SelectionScope, cx: &mut App) {
@@ -287,11 +280,11 @@ pub fn scope_container(
         .id(id)
         .on_hover(move |hovered, window, cx| {
             if *hovered {
-                ActiveSelectionScope::hover_scope(scope, window, cx);
+                ActiveSelectionScope::hover(scope, window, cx);
             }
         })
         .on_mouse_down(MouseButton::Left, move |_, window, cx| {
-            ActiveSelectionScope::activate(scope, true, window, cx);
+            ActiveSelectionScope::press(scope, window, cx);
         })
         .on_mouse_up(MouseButton::Left, move |ev, window, cx| {
             ActiveSelectionScope::finish_press(scope, ev.position, on_up.clone(), window, cx);

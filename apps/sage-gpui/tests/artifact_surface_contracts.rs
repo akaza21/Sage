@@ -455,7 +455,11 @@ fn a_comment_marks_the_same_words_that_were_selected(cx: &mut TestAppContext) {
             "it Friday",
             "See [it Friday](https://x.dev).",
         ),
-        ("Ship **it** Friday", "it Friday", "Ship **it** Friday"),
+        (
+            "- **Ship it** Friday, \\*it* _Friday_",
+            "it Friday",
+            "- **Ship [it](sage-annotation:0)**[ Friday](sage-annotation:0), \\*it* _Friday_",
+        ),
         ("one\ntwo", "one\ntwo", "one\ntwo"),
     ] {
         let (out, _) = link_annotation_marks(source, &[mark("a", quote, 0)]);
@@ -470,8 +474,12 @@ fn a_comment_marks_the_same_words_that_were_selected(cx: &mut TestAppContext) {
             &["Review session one", "Review session two"][..],
         ),
         (
-            "**Review** session a.\n\nReview session b.",
-            &["Review session b"][..],
+            "**Review** session a.\n\nReview session b.\n\n- A **Review session** c.",
+            &[
+                "Review session b",
+                "Review session** c",
+                "Review** session a",
+            ][..],
         ),
     ] {
         let mut marks = Vec::new();
@@ -488,7 +496,8 @@ fn a_comment_marks_the_same_words_that_were_selected(cx: &mut TestAppContext) {
         let text = view.read_with(cx, |view, _| view.rendered_text());
         for (span, start) in spans.into_iter().zip(starts) {
             let range = text.range_for_source(span.unwrap()).unwrap();
-            assert!(text.as_str()[range.start..].starts_with(start), "{start}");
+            let shown = &text.as_str()[range.start..];
+            assert!(shown.starts_with(&start.replace("**", "")), "{start}");
         }
     }
 
