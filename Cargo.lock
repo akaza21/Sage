@@ -6509,6 +6509,7 @@ dependencies = [
  "sage-repo-state",
  "sage-resource-monitor",
  "sage-terminal",
+ "sage-test-support",
  "sage-ui-model",
  "sage-voice",
  "sage-workbench-store",

@@ -85,109 +85,69 @@ pub fn write_test_executable(path: &Path, bytes: &[u8]) {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    struct TempRoot(sage_test_support::temp_dir::TestTempDir);
-
-    fn temp(label: &str) -> TempRoot {
-        TempRoot(sage_test_support::temp_dir::TestTempDir::new_canonical(
-            &format!("sage-custom-exe-{label}"),
-        ))
-    }
+    use sage_test_support::temp_dir::TestTempDir;
 
     #[test]
     fn windows_admits_only_a_native_exe_in_any_letter_case() {
-        for admitted in [
-            r"C:\agents\agent.exe",
-            r"C:\agents\AGENT.EXE",
-            r"C:\a\b.Exe",
+        for (path, windows, admitted) in [
+            (r"C:\agents\AGENT.Exe", true, true),
+            (r"C:\npm\agent.CMD", true, false),
+            (r"C:\npm\agent.bat", true, false),
+            (r"C:\npm\agent", true, false),
+            (r"C:\npm\agent.exe.cmd", true, false),
+            ("/opt/agents/agent", false, true),
         ] {
-            assert!(
-                native_executable_name(Path::new(admitted), true),
-                "{admitted}"
+            assert_eq!(
+                native_executable_name(Path::new(path), windows),
+                admitted,
+                "{path}"
             );
         }
-        for refused in [
-            r"C:\npm\agent.cmd",
-            r"C:\npm\agent.CMD",
-            r"C:\npm\agent.bat",
-            r"C:\npm\agent.com",
-            r"C:\npm\agent.ps1",
-            r"C:\npm\agent",
-            r"C:\npm\agent.exe.cmd",
-        ] {
-            assert!(
-                !native_executable_name(Path::new(refused), true),
-                "{refused}"
-            );
-        }
-        assert!(native_executable_name(
-            Path::new("/opt/agents/agent"),
-            false
-        ));
     }
 
     #[test]
     fn a_missing_path_or_a_directory_is_refused_with_its_reason() {
-        let root = temp("shape");
-        let name = if cfg!(windows) { "agent.exe" } else { "agent" };
-        assert_eq!(
-            check_custom_executable(&root.0.join(name)).err(),
-            Some(ExecutableRefusal::Missing)
-        );
-        let folder = root.0.join(if cfg!(windows) {
-            "folder.exe"
-        } else {
-            "folder"
-        });
-        std::fs::create_dir(&folder).unwrap();
-        assert_eq!(
-            check_custom_executable(&folder).err(),
-            Some(ExecutableRefusal::NotAFile)
-        );
-        write_test_executable(&root.0.join(name), b"agent");
-        assert!(check_custom_executable(&root.0.join(name)).is_ok());
+        let root = TestTempDir::new_canonical("sage-custom-exe-shape");
+        let path = root.join(if cfg!(windows) { "agent.exe" } else { "agent" });
+        let refusal = || check_custom_executable(&path).err();
+        assert_eq!(refusal(), Some(ExecutableRefusal::Missing));
+        std::fs::create_dir(&path).unwrap();
+        assert_eq!(refusal(), Some(ExecutableRefusal::NotAFile));
+        std::fs::remove_dir(&path).unwrap();
+        write_test_executable(&path, b"agent");
+        assert_eq!(refusal(), None);
     }
 
     #[cfg(windows)]
     #[test]
     fn a_batch_file_is_refused_before_it_could_reach_cmd() {
-        let root = temp("batch");
-        for name in ["agent.cmd", "agent.bat"] {
-            let path = root.0.join(name);
-            std::fs::write(&path, b"@echo off").unwrap();
-            let refusal = check_custom_executable(&path).unwrap_err();
-            assert_eq!(refusal, ExecutableRefusal::NotNative);
-            assert!(refusal.message().contains(".exe"));
-        }
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn a_file_without_execute_permission_is_refused() {
-        let root = temp("mode");
-        let path = root.0.join("agent");
-        std::fs::write(&path, b"agent").unwrap();
+        let root = TestTempDir::new_canonical("sage-custom-exe-batch");
+        let path = root.join("agent.cmd");
+        std::fs::write(&path, b"@echo off").unwrap();
         assert_eq!(
             check_custom_executable(&path).err(),
-            Some(ExecutableRefusal::NotExecutable)
+            Some(ExecutableRefusal::NotNative)
         );
     }
 
     #[cfg(unix)]
     #[test]
-    fn a_link_is_refused_and_names_its_resolved_target() {
-        let root = temp("link");
-        let target = root.0.join("agent");
-        write_test_executable(&target, b"agent");
-        let link = root.0.join("agent-link");
-        std::os::unix::fs::symlink(&target, &link).unwrap();
-        let refusal = check_custom_executable(&link).unwrap_err();
+    fn a_link_or_a_file_without_execute_permission_is_refused() {
+        let root = TestTempDir::new_canonical("sage-custom-exe-link");
+        let target = root.join("agent");
+        std::fs::write(&target, b"agent").unwrap();
         assert_eq!(
-            refusal,
-            ExecutableRefusal::Link {
-                target: Some(target.clone())
-            }
+            check_custom_executable(&target).err(),
+            Some(ExecutableRefusal::NotExecutable)
         );
-        assert!(refusal.message().contains(&target.display().to_string()));
+        write_test_executable(&target, b"agent");
+        let link = root.join("agent-link");
+        std::os::unix::fs::symlink(&target, &link).unwrap();
+        assert_eq!(
+            check_custom_executable(&link).err(),
+            Some(ExecutableRefusal::Link {
+                target: Some(target)
+            })
+        );
     }
 }

@@ -113,26 +113,20 @@ pub(super) fn format_activation_error(
         || err_dbg.to_ascii_lowercase().contains("sign")
         || err_dbg.to_ascii_lowercase().contains("login")
         || err_dbg.to_ascii_lowercase().contains("unauthorized");
-    if let Some(sign_in) = rt
+    if let Some((name, sign_in)) = rt
         .harness_definitions()
         .into_iter()
         .find(|h| h.binding_id.as_deref() == Some(binding_id))
-        .and_then(|h| h.sign_in)
+        .and_then(|h| h.sign_in.map(|sign_in| (h.name, sign_in)))
         && (looks_like_auth
             || sign_in
                 .offered_methods
                 .as_ref()
                 .is_some_and(|m| !m.is_empty()))
     {
-        let cmd = sign_in.command.trim();
-        let hint = sign_in.hint.trim();
-        let detail = match (cmd.is_empty(), hint.is_empty()) {
-            (false, false) => format!("Sign-in required: run `{cmd}` ({hint})"),
-            (false, true) => format!("Sign-in required: run `{cmd}`"),
-            (true, false) => format!("Sign-in required: {hint}"),
-            (true, true) => "Sign-in required in Settings, Harnesses.".to_owned(),
-        };
-        return AppError::InvalidRequest(detail);
+        return AppError::InvalidRequest(format!(
+            "{name} needs sign-in. Sign in from Settings, Harnesses, then try again."
+        ));
     }
     tracing::warn!(binding_id, raw_error = %err_dbg, "activate session failed");
     // P2-6: surface the specific redacted session-activation reason instead of a single generic string.

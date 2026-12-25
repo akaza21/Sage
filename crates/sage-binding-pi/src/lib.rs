@@ -9,7 +9,7 @@ mod native_runtime;
 mod probe;
 mod protocol;
 mod runtime;
-#[cfg(any(test, feature = "test-support"))]
+#[cfg(test)]
 pub mod test_support;
 mod title_launch;
 mod title_reply;

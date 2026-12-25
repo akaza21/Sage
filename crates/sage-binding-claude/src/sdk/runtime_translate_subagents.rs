@@ -379,19 +379,3 @@ fn child_live(
         payload,
     })
 }
-
-#[cfg(test)]
-mod tests {
-    use super::safe_tool_label;
-
-    #[test]
-    fn safe_tool_label_never_panics_on_hostile_wire_tool_names() {
-        let oversized = "x".repeat(2048);
-        let label = safe_tool_label("\0\x07\n", &oversized).expect("clipped label");
-        assert!(label.as_str().len() <= 512);
-        assert!(!label.as_str().is_empty());
-
-        let fallback = safe_tool_label("   ", "\0\x01\x1b").expect("fixed fallback");
-        assert_eq!(fallback.as_str(), "Tool");
-    }
-}

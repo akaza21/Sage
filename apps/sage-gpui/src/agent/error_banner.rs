@@ -49,6 +49,38 @@ pub(super) fn render_turn_error_banner(
     }
 }
 
+pub(super) fn render_sign_in_button(
+    id: String,
+    chat_key: &str,
+    state: &Entity<WorkbenchState>,
+    palette: &SagePalette,
+) -> AnyElement {
+    let (st, chat_key) = (state.clone(), chat_key.to_owned());
+    render_banner_action_button(
+        id,
+        Icon::new(AssetIcon::Lock)
+            .size(px(11.5))
+            .text_color(palette.text_secondary)
+            .into_any_element(),
+        "Sign in",
+        BannerActionStyle::Pill,
+        palette,
+        move |_, _, cx| {
+            st.update(cx, |s, cx| {
+                if let Some(hid) = s
+                    .harness_for_chat(&chat_key)
+                    .or_else(|| s.selected_harness())
+                    .map(|h| h.id.clone())
+                {
+                    s.start_harness_sign_in_async(hid, cx);
+                } else {
+                    s.open_settings_section(SettingsSection::Harnesses, cx);
+                }
+            });
+        },
+    )
+}
+
 fn small_icon(icon: IconName, size: f32, color: Hsla) -> AnyElement {
     Icon::new(icon)
         .size(px(size))
@@ -137,33 +169,11 @@ fn render_semantic_card(
 
     let details = props.formatted.details.as_deref();
     let sign_in_el = (props.formatted.severity == TurnErrorSeverity::AuthRequired).then(|| {
-        let (st, cid) = (state.clone(), props.chat_id.map(str::to_owned));
-        render_banner_action_button(
+        render_sign_in_button(
             format!("err-signin-{}-{}", props.slot_tag, props.turn_id),
-            Icon::new(AssetIcon::Lock)
-                .size(px(11.5))
-                .text_color(palette.text_secondary)
-                .into_any_element(),
-            "Sign in",
-            BannerActionStyle::Pill,
+            props.chat_id.unwrap_or(crate::state::DRAFT_CHAT_KEY),
+            state,
             palette,
-            move |_, _, cx| {
-                let target_cid = cid.clone();
-                st.update(cx, |s, cx| {
-                    let key = target_cid
-                        .as_deref()
-                        .unwrap_or(crate::state::DRAFT_CHAT_KEY);
-                    if let Some(hid) = s
-                        .harness_for_chat(key)
-                        .or_else(|| s.selected_harness())
-                        .map(|h| h.id.clone())
-                    {
-                        s.start_harness_sign_in_async(hid, cx);
-                    } else {
-                        s.open_settings_section(SettingsSection::Harnesses, cx);
-                    }
-                });
-            },
         )
     });
     let settings_el = props.formatted.show_open_settings.then(|| {

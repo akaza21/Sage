@@ -145,6 +145,10 @@ impl Workspace {
             if entry.file_name() == ".git" {
                 continue;
             }
+            let entry_name = entry.file_name();
+            let Some(name) = entry_name.to_str().filter(|name| !name.contains('\\')) else {
+                continue;
+            };
             if entries.len() == MAX_DIRECTORY_ENTRIES {
                 truncated = true;
                 break;
@@ -160,12 +164,6 @@ impl Workspace {
             } else {
                 "other"
             };
-            let entry_name = entry.file_name();
-            let name = entry_name.to_str().ok_or_else(|| {
-                AppError::InvalidRequest(
-                    "filesystem entry name is not valid UTF-8 and cannot be a ResourceRef".into(),
-                )
-            })?;
             let path = join_contract_path(&relative_path, name);
             validate_relative_path(&path, false)?;
             let byte_len = if file_type.is_file() {
@@ -420,6 +418,21 @@ mod tests {
             assert!(Workspace::open("project", "root", &alias).is_ok());
             assert!(Workspace::open_registered_root("project", "root", &alias).is_err());
         }
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_name_sage_cannot_open_leaves_the_rest_of_the_folder_listed() {
+        use std::os::unix::ffi::OsStrExt as _;
+        let (root, workspace) = fixture_workspace();
+        fs::write(root.join("a\\b.txt"), "").unwrap();
+        fs::write(root.join(std::ffi::OsStr::from_bytes(b"caf\xe9.txt")), "").unwrap();
+        let listing = workspace
+            .list_directory(&workspace.resource_unchecked(""))
+            .unwrap();
+        assert_eq!(listing.entries.len(), 1);
+        assert_eq!(listing.entries[0].name, "src");
+        fs::remove_dir_all(root).unwrap();
     }
 
     #[test]
