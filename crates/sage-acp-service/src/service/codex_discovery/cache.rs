@@ -157,7 +157,7 @@ impl DiscoveryCache {
                 }]
             })
             .unwrap_or_default();
-        *lock(&self.entry) = Some(CachedDiscovery {
+        *sage_core::sync::lock(&self.entry) = Some(CachedDiscovery {
             key: CacheKey {
                 scope: scope.clone(),
                 runtime_epoch,

@@ -1,4 +1,3 @@
-use sage_core::sync::lock;
 use std::{sync::atomic::Ordering, time::Instant};
 
 use super::host::{
@@ -58,13 +57,13 @@ impl RuntimeHost {
     fn record_shutdown_phase(&self, _phase: &'static str) {
         #[cfg(any(test, feature = "test-support"))]
         {
-            *lock(&self.last_shutdown_phase) = _phase;
+            *sage_core::sync::lock(&self.last_shutdown_phase) = _phase;
         }
     }
 
     #[cfg(all(any(test, feature = "test-support"), windows))]
     pub fn last_shutdown_phase(&self) -> &'static str {
-        *lock(&self.last_shutdown_phase)
+        *sage_core::sync::lock(&self.last_shutdown_phase)
     }
 
     pub(crate) fn shutdown_before(&self, deadline: Instant) -> Result<(), HostError> {
