@@ -114,6 +114,7 @@ and Sage uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - An update of an agent no longer leaves Sage without it when the program you chose in Settings is gone. Sage uses the copy it finds, and Settings says so. A link you choose stays a link, so it follows updates.
 - Claude Code is found in every folder where the Claude desktop app for Windows keeps it. The folders of WinGet, Yarn, and pnpm 11 are searched on Windows, also when they are not on the search path.
 - When Codex is not signed in, a message no longer fails with "The chat session changed before sending". Sage says that Codex needs signing in, with a Sign in button beside it. Settings and the setup wizard show it too, and it goes away once you signed in and return to Sage.
+- Long lines in chat boxes with code, commands, plain text or output wrap, and the box grows down, so nothing is cut off. Drawings made of text keep their lines, and they and wide tables have a scrollbar at the bottom edge that a mouse can drag. `Shift` and the wheel scroll them too, without moving the chat.
 - Search with `Ctrl/Cmd+K` finds threads outside the sidebar whatever capitals you type, like the search on the Threads page.
 - A project with more than 64 archived chats opens, and more chats can be archived in it. Finished subagents count too, so a project with many of them could stop Sage from loading any project.
 - A project opens again when its open chat holds more than 5,000 messages, tool calls and other entries. Before, Sage showed an error instead of the project.
