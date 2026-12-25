@@ -11,7 +11,7 @@ use crate::theme::SagePalette;
 
 use super::super::BrowserPane;
 use super::super::worker::WorkerCommand;
-use crate::ui::{CanDisable, ReadAsDisabled as _, icon_button, words};
+use crate::ui::{CanDisable, KeyboardStop as _, ReadAsDisabled as _, icon_button, words};
 
 pub(in crate::browser) fn nav_icon_btn(
     id: &'static str,
@@ -28,6 +28,7 @@ pub(in crate::browser) fn nav_icon_btn(
     icon_button(id, icon.into().size(px(14.0)).text_color(fg), tip)
         .debug_selector(move || id.into())
         .when(!enabled, |d| d.cursor_default())
+        .keyboard_stop(&p)
         .when(enabled, |d| d.hover(|h| h.bg(p.row_hover)))
         .read_as_disabled(!enabled)
 }

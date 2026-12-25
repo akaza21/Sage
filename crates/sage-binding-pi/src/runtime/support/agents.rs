@@ -10,7 +10,7 @@ use sage_acp_core::{
 };
 
 use super::super::PiRuntime;
-use super::bridge::reply;
+use super::bridge::{refused_reply, reply};
 
 const AGENTS_PI_FRAME_BYTES: usize = 131_072;
 const MAX_IN_FLIGHT_AGENT_CALLS: usize = 8;
@@ -75,15 +75,7 @@ impl PiRuntime {
         id: &str,
         body: &str,
     ) -> Result<AdapterBatch, AdapterRuntimeError> {
-        let error_reply = |message: &str| -> Result<AdapterBatch, AdapterRuntimeError> {
-            let payload =
-                serde_json::to_string(&json!({ "ok": false, "error": message })).or_frame()?;
-            AdapterBatch::new(
-                Vec::new(),
-                vec![reply(id, &payload, EgressToken::protocol_notification())?],
-            )
-            .or_frame()
-        };
+        let error_reply = |message: &str| refused_reply(id, message);
         if body.len() > AGENTS_PI_FRAME_BYTES {
             return error_reply(Refusal::TooLarge.message());
         }
@@ -93,11 +85,7 @@ impl PiRuntime {
         if request.version != 1 || !is_agents_tool(&request.tool) {
             return error_reply("Unsupported Sage sub-agent tool call.");
         }
-        if !self
-            .active_turn
-            .as_ref()
-            .is_some_and(|turn| turn.tools.contains_key(&request.tool_call_id))
-        {
+        if !self.is_running_tool(&request.tool_call_id) {
             return error_reply("Sub-agent call must match an active tool execution.");
         }
         let Some(capability) = self.agents_capability.as_ref().cloned() else {

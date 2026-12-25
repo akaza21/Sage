@@ -11,9 +11,7 @@ use crate::agent::chat_pane::selectable_md::{
     AnnotationMarks, SelectableMarkdown, SelectionCaptureCallback, SelectionScope,
     count_prose_matches, slice_marks_for_segment_with_counts,
 };
-use crate::mermaid::viewers::{
-    ArtifactViewerInput, ArtifactViewerKind, ArtifactViewerOptions, render_artifact_viewer,
-};
+use crate::mermaid::viewers::{ArtifactFile, ArtifactViewerKind};
 use crate::mermaid::{
     MarkdownSegment, needs_segments, render_diagram_canvas, split_mermaid_blocks,
 };
@@ -52,47 +50,15 @@ pub(super) fn render_artifact_body(
     let content = if is_widget {
         crate::widgets::render_widget_artifact(&sel.id, current, state, p)
     } else if viewer_kind != ArtifactViewerKind::Markdown {
-        let opts =
-            ArtifactViewerOptions::artifact_pane(format!("rp-art-v-{}", sel.id), sel.title.clone());
-        let trimmed = current.trim();
-        let input = match viewer_kind {
-            ArtifactViewerKind::Mermaid => ArtifactViewerInput::Mermaid { source: current },
-            ArtifactViewerKind::Svg => ArtifactViewerInput::Svg { source: current },
-            ArtifactViewerKind::Csv => ArtifactViewerInput::Csv {
-                source: current,
-                delimiter: sel.lang.eq_ignore_ascii_case("tsv").then_some('\t'),
-            },
-            ArtifactViewerKind::Code => ArtifactViewerInput::Code {
-                source: current,
-                language: sel.lang.as_str(),
-            },
-            ArtifactViewerKind::Image => ArtifactViewerInput::Image {
-                label: &sel.title,
-                bytes: None,
-                data_url: trimmed.starts_with("data:").then_some(trimmed),
-                mime: None,
-                dimensions: None,
-            },
-            ArtifactViewerKind::Audio => ArtifactViewerInput::Audio {
-                title: &sel.title,
-                format: sel.lang.as_str(),
-                duration_secs: None,
-                byte_len: Some(current.len()),
-                source_url: (!trimmed.is_empty()).then_some(trimmed),
-            },
-            ArtifactViewerKind::Video => ArtifactViewerInput::Video {
-                title: &sel.title,
-                format: sel.lang.as_str(),
-                duration_secs: None,
-                dimensions: None,
-                byte_len: Some(current.len()),
-                source_url: (!trimmed.is_empty()).then_some(trimmed),
-            },
-            ArtifactViewerKind::Markdown | ArtifactViewerKind::Html => {
-                unreachable!("Markdown and HTML previews render outside the viewer registry")
-            }
+        let file = ArtifactFile {
+            id: format!("rp-art-v-{}", sel.id),
+            title: sel.title.clone(),
+            text: current.to_owned().into(),
+            language: sel.lang.clone(),
+            state,
+            palette: *p,
         };
-        render_artifact_viewer(input, opts, state, p)
+        file.render(viewer_kind)
     } else {
         render_markdown_artifact_body(sel, current, marks, state, on_selection, p)
     };

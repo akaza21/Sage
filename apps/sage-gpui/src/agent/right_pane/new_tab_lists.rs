@@ -1,8 +1,8 @@
 //! Real Pinned Apps and floating Home suggestions overlay (web history + workspace files) (`GG1`).
 
 use gpui::{
-    AnyElement, Context, Div, InteractiveElement, IntoElement, ParentElement, SharedString,
-    StatefulInteractiveElement, Styled, Task, Window, deferred, div, prelude::*, px,
+    AnyElement, Context, Div, InteractiveElement, IntoElement, ParentElement, ScrollHandle,
+    SharedString, StatefulInteractiveElement, Styled, Task, Window, deferred, div, prelude::*, px,
 };
 use gpui_component::input::InputEvent;
 use gpui_component::v_flex;
@@ -20,12 +20,13 @@ use crate::popover::{popover_menu_row_shell, popover_surface};
 use crate::theme::SagePalette;
 
 use super::{AgentRightPane, split_path};
-use crate::ui::{toast, words};
+use crate::ui::{KeyboardStop as _, toast, words};
 
 const MAX_FILE_HITS: usize = 6;
 
 #[derive(Default)]
 pub(super) struct NewTabSearchState {
+    pub scroll: ScrollHandle,
     pub focused: bool,
     pub selected: Option<usize>,
     pub web_suggestions: Vec<OmniboxSuggestion>,
@@ -243,6 +244,7 @@ pub(super) fn render_pinned_apps(
             .px(px(10.0))
             .gap(px(10.0))
             .rounded(px(8.0))
+            .button_stop(app.title.clone(), p)
             .on_click(cx.listener(move |pane, _, window, cx| {
                 pane.open_pinned_app(app_id.clone(), url.clone(), window, cx);
             }))

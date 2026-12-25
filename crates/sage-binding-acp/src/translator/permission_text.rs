@@ -5,11 +5,9 @@ use sage_acp_protocol::{contract::SafeText, intent::ToolCategory};
 use super::TranslationError;
 use super::decode::fits_permission_payload;
 use sage_acp_core::{
-    CommandSummaryError, MessageFields, push_pending_change, sanitize_permission_command_with_cwd,
-    sanitize_permission_cwd,
+    CommandSummaryError, MessageFields, pending_file_action, push_pending_change,
+    sanitize_permission_command_with_cwd, sanitize_permission_cwd, text_under_label,
 };
-
-const SWITCH_TEXT_CHARS: usize = 16_384;
 
 pub(super) fn card_summary(
     label: &str,
@@ -62,29 +60,7 @@ fn with_text_content(label: &str, tool: &Map<String, Value>) -> String {
         .filter(|text| !text.is_empty())
         .collect::<Vec<_>>()
         .join("\n\n");
-    let mut limit = SWITCH_TEXT_CHARS;
-    while limit > 0 && !text.is_empty() {
-        let mut shown = format!("{label}\n\n");
-        shown.extend(text.chars().take(limit));
-        if text.chars().nth(limit).is_some() {
-            shown.push('…');
-        }
-        if fits_permission_payload(&shown) {
-            return shown;
-        }
-        limit /= 2;
-    }
-    label.to_owned()
-}
-
-fn pending_file_action(label: &str) -> Option<String> {
-    [
-        ("Edited ", "Edit "),
-        ("Created ", "Create "),
-        ("Deleted ", "Delete "),
-    ]
-    .into_iter()
-    .find_map(|(done, ask)| label.strip_prefix(done).map(|path| format!("{ask}{path}?")))
+    text_under_label(label, &text, fits_permission_payload)
 }
 
 pub(super) fn permission_command(

@@ -1058,20 +1058,28 @@ fn recent_commits_stay_open_after_a_copy_and_lead_back(cx: &mut TestAppContext) 
     let sha = state.read_with(&vcx, |s, _| {
         s.repositories.roots[0].recent_commits[0].sha.clone()
     });
+    let before = vcx.update(|window, cx| window.focused(cx));
     click(&mut vcx, format!("scm-more-button-{root_id}").leak());
     click(&mut vcx, "scm-m-commits");
     click(&mut vcx, "scm-rc-0");
     let copied = vcx.read_from_clipboard().and_then(|item| item.text());
-    assert_eq!(copied, Some(sha));
+    assert_eq!(copied.as_ref(), Some(&sha));
     assert!(vcx.debug_bounds("scm-rc-0").is_some());
 
     click(&mut vcx, "scm-commits-back");
     assert!(vcx.debug_bounds("scm-rc-0").is_none());
     click(&mut vcx, "scm-m-commits");
+    vcx.write_to_clipboard(ClipboardItem::new_string(String::new()));
+    vcx.simulate_keystrokes("end enter");
+    let keystroke = Keystroke::parse("enter").unwrap();
+    vcx.simulate_event(KeyUpEvent { keystroke });
+    let copied = vcx.read_from_clipboard().and_then(|item| item.text());
+    assert_eq!(copied, Some(sha), "the list has the keyboard");
     vcx.simulate_keystrokes("escape");
     settle(&mut vcx);
     assert!(vcx.debug_bounds("scm-rc-0").is_none());
     assert!(vcx.debug_bounds("scm-m-commits").is_none());
+    assert_eq!(vcx.update(|window, cx| window.focused(cx)), before);
 }
 
 #[gpui::test]

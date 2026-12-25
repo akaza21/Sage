@@ -166,7 +166,7 @@ impl StandardAcpRuntime {
             return false;
         }
         use sage_acp_core::EgressResolution::*;
-        if matches!(resolution, QueueRejected | WriteZeroBytes | DeliveryUnknown) {
+        if resolution.is_undelivered() {
             read.finished = true;
         }
         if resolution == DeliveryUnknown {

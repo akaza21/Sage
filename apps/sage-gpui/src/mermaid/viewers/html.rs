@@ -1,11 +1,3 @@
-//! Live sandboxed HTML artifact preview: an ephemeral loopback server plus a locked-down
-//! `BrowserPane`. The host pane owns it while the artifact is in Preview and drops it on leave,
-//! which stops the server and releases the sandbox browser (zero idle RAM). Finished page text
-//! selections reach the host through `on_selection` for Copy / Comment / Ask (`PR-06c`).
-//! While Chromium boots on re-open (`EngineSurface::BlankPage` only), a cached thumbnail paints
-//! immediately (O(1) cached `card_thumb` fallback while full-res JPEG decodes off-thread) and
-//! clears on frame 1 or any error/idle transition.
-
 use std::sync::Arc;
 
 use gpui::{
@@ -15,21 +7,14 @@ use gpui::{
 use gpui_component::v_flex;
 
 pub use super::html_sandbox::{
-    ARTIFACT_TOKEN_HEADER, EphemeralHtmlServer, MAX_HTML_BYTES, SANDBOX_HTTP_CSP, SANDBOX_META_CSP,
-    inject_sandbox_csp_with_theme, sage_theme_tokens_css, validate_html_artifact,
+    ARTIFACT_TOKEN_HEADER, EphemeralHtmlServer, inject_sandbox_csp_with_theme,
+    validate_html_artifact,
 };
 use super::html_thumb_cache::{HtmlThumbKey, decode_jpeg_render_image};
 use crate::browser::{BrowserPane, SandboxAnnotationMark, SandboxSelectionHandler};
+use crate::editor::image_tab::drop_render_image;
 use crate::state::WorkbenchState;
 use crate::theme::SagePalette;
-
-/// Returns `true` only while the sandbox is booting (`BlankPage`) and has a cached thumbnail,
-/// never masking `Error`, `Idle`, or `Live` surfaces (`A1`).
-pub const fn should_show_boot_placeholder(is_booting: bool, has_placeholder: bool) -> bool {
-    is_booting && has_placeholder
-}
-
-/// A running sandboxed preview of one HTML artifact revision.
 pub struct HtmlLivePreview {
     browser: Entity<BrowserPane>,
     _server: EphemeralHtmlServer,
@@ -43,9 +28,6 @@ pub struct HtmlLivePreview {
 }
 
 impl HtmlLivePreview {
-    /// Validates `source`, serves it with the sandbox CSP and active Light/Dark `--sage-*` CSS
-    /// tokens on loopback, and loads it in a fresh artifact-sandbox `BrowserPane` (no autofill,
-    /// navigation, or outbound requests) that reports selections and mark clicks to `on_selection`.
     #[expect(
         clippy::too_many_arguments,
         reason = "sandbox startup wires source, marks, thumb key, host callbacks, and GPUI context"
@@ -64,13 +46,9 @@ impl HtmlLivePreview {
     ) -> Result<Self, String> {
         validate_html_artifact(source)?;
         let dark = state.read(cx).palette().is_dark;
-        let (cached_jpeg, fallback_thumb) = state.update(cx, |s, _| {
-            let jpeg = s
-                .html_thumb_cache
-                .get_jpeg(&thumb_key)
-                .map(|(bytes, _)| bytes);
-            let card = s.html_thumb_cache.card_thumb(&thumb_key);
-            (jpeg, card)
+        let (cached_jpeg, placeholder_thumb) = state.update(cx, |state, _| {
+            let cache = &mut state.html_thumb_cache;
+            (cache.get_jpeg(&thumb_key), cache.card_thumb(&thumb_key))
         });
         let server = EphemeralHtmlServer::start(inject_sandbox_csp_with_theme(source, dark))?;
         let (url, token) = (server.url.clone(), server.auth_token.clone());
@@ -83,15 +61,13 @@ impl HtmlLivePreview {
                 b.sync_sandbox_marks(initial_marks);
             }
         });
-        let placeholder_task = cached_jpeg.map(|bytes| {
+        let placeholder_task = cached_jpeg.map(|(bytes, _)| {
             let svg = cx.svg_renderer();
             cx.spawn(async move |cx| {
-                let decoded = cx
-                    .background_executor()
-                    .spawn(async move { decode_jpeg_render_image(&bytes, svg) })
-                    .await;
-                if let Some(img) = decoded {
-                    cx.update(|cx| on_placeholder_decoded(img, cx));
+                let decoded =
+                    cx.background_spawn(async move { decode_jpeg_render_image(&bytes, svg) });
+                if let Some(image) = decoded.await {
+                    cx.update(|cx| on_placeholder_decoded(image, cx));
                 }
             })
         });
@@ -105,7 +81,7 @@ impl HtmlLivePreview {
             _server: server,
             marks_key: initial_marks_key,
             thumb_key,
-            placeholder_thumb: fallback_thumb,
+            placeholder_thumb,
             placeholder_owned: false,
             captured_theme_dark: None,
             _placeholder_task: placeholder_task,
@@ -144,13 +120,10 @@ impl HtmlLivePreview {
     pub fn set_captured_theme_dark(&mut self, dark: bool) {
         self.captured_theme_dark = Some(dark);
     }
-
-    /// Attaches an off-thread decoded full-res boot placeholder if still booting; otherwise frees
-    /// the GPU texture immediately (`A7`).
     pub fn accept_decoded_placeholder(&mut self, img: Arc<RenderImage>, cx: &mut App) -> bool {
         self._placeholder_task = None;
         if !self.is_surface_booting(cx) {
-            crate::editor::image_tab::drop_render_image(img, cx);
+            drop_render_image(img, cx);
             return false;
         }
         self.clear_placeholder_thumb(cx);
@@ -158,21 +131,16 @@ impl HtmlLivePreview {
         self.placeholder_owned = true;
         true
     }
-
-    /// Drops the boot placeholder (freeing its GPU texture only if owned, never evicting a shared
-    /// `HtmlThumbCache::card_thumb` sprite). Returns `true` if a placeholder was removed.
     pub fn clear_placeholder_thumb(&mut self, cx: &mut App) -> bool {
         self._placeholder_task = None;
         let Some(img) = self.placeholder_thumb.take() else {
             return false;
         };
         if std::mem::take(&mut self.placeholder_owned) {
-            crate::editor::image_tab::drop_render_image(img, cx);
+            drop_render_image(img, cx);
         }
         true
     }
-
-    /// Updates persistent annotation marks in the live sandboxed DOM without reloading Chromium.
     pub fn sync_marks(&mut self, marks: Vec<SandboxAnnotationMark>, marks_key: u64, cx: &mut App) {
         if self.marks_key != marks_key {
             self.marks_key = marks_key;
@@ -180,76 +148,54 @@ impl HtmlLivePreview {
         }
     }
 }
-
-/// Renders the full-height, edge-to-edge live preview (with cached boot placeholder strictly during
-/// `EngineSurface::BlankPage` startup), or why the sandbox refused the HTML.
 pub fn render_html_preview(
     id: &str,
     live: Result<&HtmlLivePreview, &str>,
     p: &SagePalette,
     cx: &App,
 ) -> AnyElement {
-    let selector = format!("{id}-html-live");
-    match live {
-        Ok(preview) => {
-            let show_placeholder = should_show_boot_placeholder(
-                preview.is_surface_booting(cx),
-                preview.placeholder_thumb.is_some(),
-            );
-            let placeholder = show_placeholder
-                .then(|| preview.placeholder_thumb.as_ref().map(Arc::clone))
-                .flatten();
-            let ph_selector = format!("{selector}-thumb-placeholder");
-            div()
-                .debug_selector(move || selector)
-                .relative()
-                .flex_1()
-                .min_h_0()
-                .size_full()
-                .child(preview.browser.clone())
-                .when_some(placeholder, |d, thumb| {
-                    d.child(
-                        div()
-                            .debug_selector(move || ph_selector)
-                            .absolute()
-                            .inset_0()
-                            .bg(p.window)
-                            .occlude()
-                            .child(
-                                img(ImageSource::Render(thumb))
-                                    .size_full()
-                                    .object_fit(ObjectFit::Cover),
-                            )
-                            .child(
-                                div()
-                                    .absolute()
-                                    .top_0()
-                                    .left_0()
-                                    .right_0()
-                                    .h(px(2.0))
-                                    .bg(p.accent),
-                            ),
-                    )
-                })
-                .into_any_element()
+    let preview = match live {
+        Ok(preview) => preview,
+        Err(reason) => {
+            let title = div()
+                .text_xs()
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(p.danger)
+                .child("Sandboxed HTML Preview Blocked");
+            let reason = reason.to_owned();
+            return v_flex()
+                .w_full()
+                .p(px(14.0))
+                .gap(px(6.0))
+                .child(title)
+                .child(div().text_xs().text_color(p.text_muted).child(reason))
+                .into_any_element();
         }
-        Err(reason) => v_flex()
-            .w_full()
-            .p(px(14.0))
-            .gap(px(6.0))
+    };
+    let placeholder = preview.placeholder_thumb.clone();
+    let placeholder = placeholder.filter(|_| preview.is_surface_booting(cx));
+    let placeholder = placeholder.map(|thumb| {
+        let top_line = div().absolute().top_0().left_0().right_0();
+        div()
+            .debug_selector(|| format!("{id}-html-live-thumb-placeholder"))
+            .absolute()
+            .inset_0()
+            .bg(p.window)
+            .occlude()
             .child(
-                div()
-                    .text_xs()
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(p.danger)
-                    .child("Sandboxed HTML Preview Blocked"),
+                img(ImageSource::Render(thumb))
+                    .size_full()
+                    .object_fit(ObjectFit::Cover),
             )
-            .child(
-                div()
-                    .text_xs()
-                    .text_color(p.text_muted)
-                    .child(reason.to_owned()),
-            )
-            .into_any_element(),
-    }
+            .child(top_line.h(px(2.0)).bg(p.accent))
+    });
+    div()
+        .debug_selector(|| format!("{id}-html-live"))
+        .relative()
+        .flex_1()
+        .min_h_0()
+        .size_full()
+        .child(preview.browser.clone())
+        .children(placeholder)
+        .into_any_element()
 }

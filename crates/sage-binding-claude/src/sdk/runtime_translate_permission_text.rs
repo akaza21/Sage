@@ -15,9 +15,8 @@ use sage_acp_core::{
     AdapterRuntimeError, CommandSummaryError, OrAdapterError, ResourceMapper,
     sanitize_permission_command_with_cwd,
 };
-use sage_acp_core::{neutralized, redact_reply};
+use sage_acp_core::{neutralized, pending_file_action, redact_reply, text_under_label};
 
-const SWITCH_TEXT_CHARS: usize = 16_384;
 const PERMISSION_PAYLOAD_BYTES: usize = 65_536;
 
 pub(super) fn displayable_command(
@@ -147,30 +146,9 @@ fn with_plan_text(label: &str, plan: Option<&str>) -> String {
     } else {
         redact_reply("planMarkdown", raw, PERMISSION_PAYLOAD_BYTES).unwrap_or_default()
     };
-    let text = cleaned.trim();
-    let mut limit = SWITCH_TEXT_CHARS;
-    while limit > 0 && !text.is_empty() {
-        let mut shown = format!("{label}\n\n");
-        shown.extend(text.chars().take(limit));
-        if text.chars().nth(limit).is_some() {
-            shown.push('…');
-        }
-        if shown.len() <= PERMISSION_PAYLOAD_BYTES {
-            return shown;
-        }
-        limit /= 2;
-    }
-    label.to_owned()
-}
-
-fn pending_file_action(label: &str) -> Option<String> {
-    [
-        ("Edited ", "Edit "),
-        ("Created ", "Create "),
-        ("Deleted ", "Delete "),
-    ]
-    .into_iter()
-    .find_map(|(done, ask)| label.strip_prefix(done).map(|path| format!("{ask}{path}?")))
+    text_under_label(label, cleaned.trim(), |shown| {
+        shown.len() <= PERMISSION_PAYLOAD_BYTES
+    })
 }
 
 pub(super) fn always_allow_scopes_of(always: &[&PermissionChoice]) -> AlwaysAllowScopes {

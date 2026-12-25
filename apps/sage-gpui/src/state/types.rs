@@ -9,6 +9,7 @@ use sage_git::diff::GitDiffScope;
 use sage_ui_model::{ChatViewModel, ChatViewModelCache};
 use sage_workbench_store::{CommittedChange, EditorPlace};
 
+use crate::mermaid::{CachedDiagram, DiagramId, ViewportKey};
 use crate::runtime::VoiceProgressDto;
 
 pub use super::editor_options::FileOption;
@@ -391,19 +392,13 @@ pub struct LightboxImageItem {
     pub hit_index: Option<std::sync::Arc<crate::mermaid::hit_index::DiagramHitIndex>>,
 }
 
-/// Key identifying a lightbox hi-res raster `(index, source, dark, theme_fp, stage_w_bucket, stage_h_bucket, fit, zoom_q, crop_bucket_x, crop_bucket_y)`.
-pub type LightboxHiResKey = (usize, String, bool, u32, u16, u16, bool, u16, i16, i16);
+pub type LightboxHiResKey = (usize, DiagramId, ViewportKey);
 
 /// Cached hi-res raster for the currently displayed Lightbox diagram (`O1`).
 #[derive(Debug, Clone)]
 pub struct LightboxHiResDiagram {
     pub key: LightboxHiResKey,
-    pub image: std::sync::Arc<gpui::RenderImage>,
-    pub width: f32,
-    pub height: f32,
-    pub crop: Option<(f32, f32, f32, f32)>,
-    pub text_overlay: Option<std::sync::Arc<crate::mermaid::text_extract::DiagramTextOverlay>>,
-    pub hit_index: Option<std::sync::Arc<crate::mermaid::hit_index::DiagramHitIndex>>,
+    pub diagram: CachedDiagram,
 }
 
 /// Active Image Lightbox overlay state (supports Prev/Next, arrow keys, `Esc`, mini-thumb strip).
@@ -412,9 +407,6 @@ pub struct ImageLightboxState {
     pub images: Vec<LightboxImageItem>,
     pub active_index: usize,
     pub hi_res_diagram: Option<LightboxHiResDiagram>,
-    pub hi_res_gen: u64,
-    /// Shared atomic mirror of `hi_res_gen` checked on the background thread before rasterizing
-    /// so superseded zoom steps skip unnecessary 32 MB SVG renders (`P3-4`).
     pub hi_res_gen_live: std::sync::Arc<std::sync::atomic::AtomicU64>,
 }
 

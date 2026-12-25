@@ -65,7 +65,7 @@ impl AgentRightPane {
             } else {
                 self.focus_tracker.unread_artifacts && !(open && lens == RightPaneLens::Artifacts)
             };
-        self.focus_tracker = now;
+        let was_open = std::mem::replace(&mut self.focus_tracker, now).last_open;
         let app_in_view = s.overlay.is_none()
             && match mode {
                 WorkbenchWindowMode::Surface => true,
@@ -78,6 +78,12 @@ impl AgentRightPane {
             && lens == RightPaneLens::Artifacts)
         {
             self.drop_html_live_capturing_thumb(cx);
+        }
+        if was_open && !open && self.focus.contains_focused(window, cx) {
+            state.update(cx, |state, cx| {
+                state.request_composer_focus();
+                cx.notify();
+            });
         }
         if matches!(lens, RightPaneLens::Artifacts | RightPaneLens::NewTab) {
             self.sync_db_artifacts_async(cx);

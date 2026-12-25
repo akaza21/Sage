@@ -105,7 +105,7 @@ pub use private_chat::{
 };
 pub use project_registry::create::{ProjectCreateStore, project_name};
 pub use project_registry::{ProjectRegistryStore, active_project_id, folder_name, root_records};
-pub use sage_images::encode_bgra_snapshot_jpeg;
+pub use sage_images::{encode_bgra_png, encode_bgra_snapshot_jpeg};
 pub use settings_store::SettingsStore;
 pub use settings_store::access::SessionAccessModes;
 pub use settings_store::agent_panel_preferences::{AgentPanelPreferences, SubagentOpenTarget};

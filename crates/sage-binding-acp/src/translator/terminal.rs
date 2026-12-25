@@ -123,9 +123,12 @@ impl StandardAcpTranslator {
                 },
             });
         }
-        self.close_open_items(
-            &mut events,
-            frame.get("error").is_none() && terminal != PromptTerminal::Cancelled,
+        let delivered = frame.get("error").is_none() && terminal != PromptTerminal::Cancelled;
+        events.extend(
+            self.replies
+                .close_all(delivered)
+                .into_iter()
+                .map(Into::into),
         );
         self.drain_diffs(
             terminal == PromptTerminal::Completed,

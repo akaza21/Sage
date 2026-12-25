@@ -1,9 +1,10 @@
-use gpui::{Context, FocusHandle, Window};
+use gpui::{App, Context, Entity, FocusHandle, Window};
 use sage_domain::chat::WorkbenchWindowMode;
 
 use super::WorkbenchView;
 use super::keybindings::{CloseEditorTab, OpenMenuBar};
 use super::tray::TrayController;
+use crate::agent::ChatPane;
 
 impl WorkbenchView {
     pub(super) fn show_active_turns_in_tray(
@@ -47,13 +48,17 @@ impl WorkbenchView {
         }
     }
 
-    pub(super) fn chat_to_focus(&self, cx: &mut Context<Self>) -> Option<FocusHandle> {
+    pub(super) fn visible_agent_chat(&self, cx: &App) -> Option<Entity<ChatPane>> {
         let state = self.state.read(cx);
         let shows_chat = state.window_mode == WorkbenchWindowMode::Agent
             && state.subagent_stack.is_empty()
             && !(state.right_pane_open && state.right_pane_expanded);
-        let pane = shows_chat.then(|| self.agent_view.read(cx).active_pane(cx).clone())?;
-        pane.update(cx, |pane, cx| pane.keyboard_place(cx))
+        shows_chat.then(|| self.agent_view.read(cx).active_pane(cx).clone())
+    }
+
+    pub(super) fn request_to_focus(&self, cx: &mut Context<Self>) -> Option<FocusHandle> {
+        let pane = self.visible_agent_chat(cx)?;
+        pane.update(cx, |pane, cx| pane.request_focus(cx))
     }
 
     pub(super) fn focus_saved_or_root(
