@@ -25,16 +25,12 @@ pub use binary_cache::{
 };
 pub use candidates::{find_local_executable_in_path, look_for_installed_harnesses};
 pub use claude::cached_sha256_file;
-#[cfg(any(test, feature = "test-support"))]
-pub use display_versions::enrich_installed_harness_versions;
 pub use display_versions::{
     DisplayVersionCache, discover_installed_harness_presence_with_overrides,
     enrich_installed_harness_versions_each_with_sources, installed_programs,
 };
 pub use npm_package::shim_target;
 use parsing::parse_harness_display_version;
-#[cfg(any(test, feature = "test-support"))]
-pub use pi::discover_pi_launch;
 pub use pi::{DiscoveredPiLaunch, PiLaunchDiscovery, discover_pi_launch_near};
 use sage_domain::harness::HarnessBrand;
 pub use search_path::{complete_search_path, search_path_with};

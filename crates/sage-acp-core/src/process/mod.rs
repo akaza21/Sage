@@ -258,8 +258,5 @@ fn fixture_launch_failure_outcome<T>(failure: LaunchFailure) -> FixtureCandidate
     }
 }
 
-#[cfg(all(any(test, feature = "test-support"), windows))]
-pub use windows::retained_preview_recovery_with_retry_fault_for_test;
-
 #[cfg(test)]
 mod tests;

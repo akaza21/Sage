@@ -37,11 +37,6 @@ pub enum PiLaunchDiscovery {
     Present(Box<DiscoveredPiLaunch>),
 }
 
-#[cfg(any(test, feature = "test-support"))]
-pub fn discover_pi_launch() -> PiLaunchDiscovery {
-    discover_pi_launch_near(None)
-}
-
 pub fn discover_pi_launch_near(executable: Option<&Path>) -> PiLaunchDiscovery {
     let mut roots = Vec::new();
     if let Some(executable) = executable
