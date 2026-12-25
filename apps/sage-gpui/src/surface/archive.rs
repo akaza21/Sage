@@ -105,8 +105,7 @@ impl ArchivePage {
 
     fn set_deleting(&mut self, chat_id: Option<String>, cx: &mut Context<Self>) {
         self.deleting = chat_id;
-        self.list.refocus();
-        cx.notify();
+        self.take_keyboard(cx);
     }
 
     fn on_escape(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
@@ -118,7 +117,7 @@ impl ArchivePage {
         } else if self.search.focus_handle(cx).is_focused(window) {
             self.search
                 .update(cx, |search, cx| search.set_value("", window, cx));
-            self.list.refocus();
+            self.take_keyboard(cx);
             self.rebuild(cx);
         } else {
             return;
@@ -152,11 +151,9 @@ impl ListPage for ArchivePage {
         let palette = self.state.read(cx).palette();
         let chat = &self.chats[index];
         let (id, project_id) = (chat.id.clone(), chat.project_id.clone());
-        let row = self.row(&chat.id, ROW_PX, window, cx).child(row_text(
-            chat.title.clone(),
-            chat.place.clone(),
-            &palette,
-        ));
+        let row = self
+            .row(&chat.id, chat.title.clone(), ROW_PX, window, cx)
+            .child(row_text(chat.title.clone(), chat.place.clone(), &palette));
         if self.deleting.as_ref() == Some(&chat.id) {
             let (cancel, page, state) = (cx.weak_entity(), cx.weak_entity(), self.state.clone());
             return row
@@ -235,6 +232,6 @@ impl Render for ArchivePage {
             .on_key_down(cx.listener(Self::on_key_down))
             .child(page_column(tools).flex_shrink_0())
             .children(none.map(|line| page_column(page_note(line, palette)).flex_shrink_0()))
-            .child(self.render_list("surface-archive", None, cx))
+            .child(self.render_list("surface-archive", "Archived threads", None, cx))
     }
 }

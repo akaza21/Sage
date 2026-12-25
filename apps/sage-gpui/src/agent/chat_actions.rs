@@ -130,7 +130,7 @@ pub(crate) fn restore_archived_chat(
                 s.reload_bootstrap();
                 s.push_toast("Chat restored", false);
             }
-            Err(err) => s.push_toast(format!("Restore failed: {err}"), true),
+            Err(err) => s.push_toast(format!("Restore failed. {}", err.public_message()), true),
         }
         cx.notify();
     });

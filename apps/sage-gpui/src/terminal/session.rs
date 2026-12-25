@@ -40,6 +40,7 @@ pub(super) struct TerminalTab {
     pub(super) rows: u16,
     pub(super) ended: bool,
     pub(super) bell_active: bool,
+    pub(super) cleared_rows: usize,
     _reader_task: Task<()>,
 }
 
@@ -270,6 +271,7 @@ impl TerminalDock {
                                         tab.cwd = Some(cwd);
                                     }
                                     tab.parser.advance(&mut tab.term, &bytes);
+                                    tab.drop_cleared_rows();
                                     for ev in tab.listener.drain_events() {
                                         match ev {
                                             TerminalUiEvent::PtyWrite(reply) => {
@@ -350,6 +352,7 @@ impl TerminalDock {
                 rows,
                 ended: false,
                 bell_active: false,
+                cleared_rows: 0,
                 _reader_task: reader_task,
             },
         );

@@ -123,7 +123,7 @@ pub(super) fn render_chronological_turn_rows(
         .is_some_and(|w| w < 360.0);
     let chrono_turns = pane_ref.earlier_turns.chronological_turns(args.chat);
     let total_turns = chrono_turns.len();
-    let retry_folding = compute_retry_folding(&chrono_turns);
+    let retry_folding = compute_retry_folding(&chrono_turns, args.state_snap.transcript_display);
     let harnesses = &args.state_snap.harnesses;
     let turn_authors: Vec<Option<&HarnessDefinition>> = chrono_turns
         .iter()
@@ -331,7 +331,7 @@ pub(super) fn render_chronological_turn_rows(
 
     let mut rows = Vec::with_capacity(total_turns);
     for (display_idx, (vm, proj, from_newest_page)) in chrono_turns.iter().enumerate() {
-        if retry_folding.folded_into_next[display_idx] {
+        if retry_folding.without_row[display_idx] {
             continue;
         }
         let prior = &retry_folding.prior_attempts[display_idx];

@@ -7,8 +7,7 @@ use gpui::{
     px,
 };
 use gpui_component::input::{Input, InputState};
-use gpui_component::scroll::ScrollableElement as _;
-use gpui_component::{Icon, IconName, Sizable as _, h_flex, v_flex};
+use gpui_component::{Icon, IconName, Sizable as _, h_flex};
 use gpui_kit_assets::IconName as AssetIcon;
 use sage_domain::chat::WorkbenchWindowMode;
 use sage_domain::project::ProjectSummary;
@@ -19,7 +18,7 @@ use super::popovers::{ActivePopoverCtx, empty_hint};
 use crate::popover::popover_surface;
 use crate::state::EditorRailTab;
 use crate::theme::SagePalette;
-use crate::ui::{MenuRow, ghost_icon_button, picks};
+use crate::ui::{KeyboardStop as _, MenuRow, MenuScroll, ghost_icon_button, picks};
 
 pub(super) fn render_branch_popover(
     ctx: &ActivePopoverCtx<'_>,
@@ -77,11 +76,7 @@ pub(super) fn render_branch_popover(
 
         pop = pop.child(branch_input_box(filter_input, true, true, palette));
 
-        let mut list = v_flex()
-            .id(SharedString::from(format!("br-list-{slot_tag}")))
-            .max_h(px(210.0))
-            .gap(px(1.0))
-            .overflow_y_scrollbar();
+        let mut list = MenuScroll::new(format!("br-list-{slot_tag}"), px(210.0));
 
         if ctx.branch_loading && ctx.branch_list.is_none() {
             let rows =
@@ -111,6 +106,7 @@ pub(super) fn render_branch_popover(
                                 c.checkout_branch(root_id.clone(), target.clone(), window, cx);
                             }
                         })
+                        .keyboard_stop(palette)
                         .when(is_cur, |row| {
                             row.bg(palette.row_selected).font_weight(FontWeight::MEDIUM)
                         })
@@ -133,6 +129,7 @@ pub(super) fn render_branch_popover(
                 .text_size(px(11.5))
                 .text_color(palette.text_inverse)
                 .cursor_pointer()
+                .menu_stop("Create", palette)
                 .on_click(picks(composer, move |c, window, cx| {
                     c.submit_create_branch(root_id.clone(), window, cx);
                 }))
@@ -166,7 +163,8 @@ pub(super) fn render_branch_popover(
             pop = pop.child(
                 MenuRow::new(format!("br-new-{slot_tag}"), "Create new branch…")
                     .icon(IconName::Plus)
-                    .on_pick(palette, composer, ComposerView::begin_create_branch),
+                    .on_pick(palette, composer, ComposerView::begin_create_branch)
+                    .keyboard_stop(palette),
             );
         }
     }
@@ -214,7 +212,8 @@ pub(super) fn render_branch_popover(
                     s.editor_rail_tab = EditorRailTab::Git;
                     s.set_window_mode(WorkbenchWindowMode::Editor, cx);
                 });
-            }),
+            })
+            .keyboard_stop(palette),
         )
         .into_any_element()
 }

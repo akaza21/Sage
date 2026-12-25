@@ -114,7 +114,11 @@ impl NowPage {
         });
         let mut subscriptions = vec![
             cx.observe_in(&state, window, |page, _, window, cx| page.sync(window, cx)),
-            cx.on_focus_lost(window, Self::take_focus),
+            cx.on_focus_lost(window, |page, window, cx| {
+                if !page.focus.contains_focused(window, cx) {
+                    page.take_focus(window, cx);
+                }
+            }),
         ];
         subscriptions.extend(Self::watch_absence(window, cx));
         let mut page = Self {

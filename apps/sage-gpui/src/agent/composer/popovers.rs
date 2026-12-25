@@ -4,8 +4,8 @@
 use std::collections::HashSet;
 
 use gpui::{
-    AnyElement, Context, Div, Entity, FontWeight, Hsla, IntoElement, ParentElement, ScrollHandle,
-    SharedString, Stateful, Styled, Window, div, prelude::*, px,
+    AnyElement, Context, Div, Entity, FontWeight, Hsla, IntoElement, ParentElement, Role,
+    ScrollHandle, SharedString, Stateful, Styled, Toggled, Window, div, prelude::*, px,
 };
 use gpui_component::{Icon, IconName, h_flex, v_flex};
 use sage_acp_protocol::access_mode::{AccessModeCapability, SessionAccessMode};
@@ -24,7 +24,7 @@ use crate::popover::{popover_menu_row_shell, popover_surface};
 use crate::runtime::SlashCommandEntry;
 use crate::state::{ComposerContextChip, RightPaneLens, SettingsSection, access_mode_to_key};
 use crate::theme::{SagePalette, harness_mark_tinted};
-use crate::ui::{picks, switch_track};
+use crate::ui::{KeyboardStop as _, picks, switch_track};
 
 impl ComposerView {
     pub(super) fn open_settings(&mut self, section: SettingsSection, cx: &mut Context<Self>) {
@@ -168,6 +168,7 @@ pub(super) fn render_plus_popover(
     let slot_tag = ctx.slot_tag;
     let row = |name: &str, icon: IconName, title: &'static str, desc: &'static str| {
         picker_row(format!("plus-{name}-{slot_tag}"), palette)
+            .menu_stop(title, palette)
             .h_auto()
             .py(px(6.0))
             .gap(px(10.0))
@@ -223,6 +224,8 @@ pub(super) fn render_plus_popover(
                 "Plan mode",
                 "Plan first, ask before editing",
             )
+            .role(Role::MenuItemCheckBox)
+            .aria_toggled(Toggled::from(ctx.plan_mode))
             .child(switch_track(
                 format!("plus-plan-switch-{slot_tag}"),
                 ctx.plan_mode,
@@ -322,6 +325,9 @@ pub(super) fn render_access_popover(
         .py(px(8.0))
         .gap(px(10.0))
         .items_start()
+        .menu_stop(cap.label.clone(), palette)
+        .role(Role::MenuItemRadio)
+        .aria_toggled(Toggled::from(is_sel))
         .when(is_sel, |row| {
             row.bg(if is_full {
                 palette.warning.opacity(0.12)

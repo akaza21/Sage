@@ -3,18 +3,17 @@
 //! flyout cards vertically off screen.
 
 use gpui::{
-    AnyElement, Div, Entity, InteractiveElement as _, IntoElement, ParentElement as _,
-    SharedString, Stateful, StatefulInteractiveElement as _, Styled as _, div,
-    prelude::FluentBuilder as _, px,
+    AnyElement, Div, Entity, IntoElement, ParentElement as _, Role, Stateful,
+    StatefulInteractiveElement as _, Styled as _, Toggled, div, prelude::FluentBuilder as _, px,
 };
-use gpui_component::scroll::ScrollableElement as _;
 use gpui_component::v_flex;
 
 use super::model_flyouts::ShownModels;
+use super::model_menu::{EFFORT_LEVELS_ORDER, MORE_ORDER};
 use super::model_menu_parts::{RowMark, cap_effort, chosen_row, model_menu_row};
 use super::{ComposerView, ModelFlyout};
 use crate::theme::SagePalette;
-use crate::ui::picks;
+use crate::ui::{MenuScroll, picks};
 
 /// Narrow picker card bounds: compact width (clamped to the pane) and height.
 pub(super) const DRILL_CARD_W: f32 = 320.0;
@@ -30,7 +29,7 @@ pub(super) fn render_drill_body(
     let slot_tag = shown.ctx.slot_tag;
     let (title, back, list) = match shown.ctx.model_flyout {
         ModelFlyout::More if !shown.more.is_empty() => {
-            let mut list = shown.rows("m-more", shown.more, palette, composer);
+            let mut list = shown.rows("m-more", shown.more, MORE_ORDER, palette, composer);
             if !shown.older.is_empty() {
                 let older = shown.older_entry(false, palette);
                 list.push(older.on_click(picks(composer, |c, _, cx| {
@@ -43,7 +42,7 @@ pub(super) fn render_drill_body(
         ModelFlyout::Older if !shown.older.is_empty() => (
             "Older models",
             ModelFlyout::More,
-            shown.rows("m-older", shown.older, palette, composer),
+            shown.rows("m-older", shown.older, MORE_ORDER, palette, composer),
         ),
         ModelFlyout::Effort if !shown.effort_levels.is_empty() => (
             "Effort",
@@ -52,12 +51,8 @@ pub(super) fn render_drill_body(
         ),
         _ => return None,
     };
-    let scroll = v_flex()
-        .id(SharedString::from(format!("m-drill-scroll-{slot_tag}")))
-        .max_h(px(DRILL_LIST_MAX_H))
-        .gap(px(1.0))
-        .overflow_y_scrollbar()
-        .children(list);
+    let scroll =
+        MenuScroll::new(format!("m-drill-scroll-{slot_tag}"), px(DRILL_LIST_MAX_H)).children(list);
     Some(
         v_flex()
             .p(px(6.0))
@@ -111,11 +106,20 @@ pub(super) fn render_effort_rows(
         };
         let check = format!("{id}-check");
         let (chat_key, level) = (chat_key.to_owned(), level.cloned());
-        model_menu_row(id, RowMark::NoSlot, label, color, palette)
-            .when(is_on, |row| chosen_row(row, check, palette))
-            .on_click(picks(composer, move |c, _, cx| {
-                c.commit_effort_selection(&chat_key, level.clone(), cx);
-            }))
+        model_menu_row(
+            id,
+            RowMark::NoSlot,
+            label,
+            color,
+            EFFORT_LEVELS_ORDER,
+            palette,
+        )
+        .role(Role::MenuItemRadio)
+        .aria_toggled(Toggled::from(is_on))
+        .when(is_on, |row| chosen_row(row, check, palette))
+        .on_click(picks(composer, move |c, _, cx| {
+            c.commit_effort_selection(&chat_key, level.clone(), cx);
+        }))
     });
     rows.collect()
 }

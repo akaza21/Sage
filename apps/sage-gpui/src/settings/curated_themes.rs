@@ -14,6 +14,7 @@ use sage_workbench_store::UiTheme;
 
 use super::rows::{muted_text, row_title};
 use crate::theme::{DarkThemePreset, SagePalette};
+use crate::ui::KeyboardStop as _;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct CuratedTheme {
@@ -249,6 +250,7 @@ fn render_theme_tile(
         .rounded(px(9.0))
         .border_1()
         .cursor_pointer()
+        .choice_stop(theme.label, selected, &palette)
         .when(selected, |el| {
             el.bg(palette.row_selected)
                 .border_color(palette.hairline_strong)

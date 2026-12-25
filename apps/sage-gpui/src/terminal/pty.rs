@@ -57,6 +57,7 @@ pub(super) struct SpawnedSession {
 enum PtyCommand {
     Write(Vec<u8>),
     Resize { cols: u16, rows: u16 },
+    ClearAtPrompt,
 }
 
 /// Ordered, bounded async handle for writing VT bytes, resizing, and closing a PTY session.
@@ -100,6 +101,12 @@ impl PtyClient {
                             .resize(&auth, &worker_scope, handle, cols, rows)
                             .await;
                     }
+                    PtyCommand::ClearAtPrompt => {
+                        let _ = worker_runtime
+                            .terminals()
+                            .clear_at_prompt(&auth, &worker_scope, handle)
+                            .await;
+                    }
                 }
             }
         });
@@ -128,6 +135,12 @@ impl PtyClient {
             return;
         }
         let _ = self.tx.try_send(PtyCommand::Resize { cols, rows });
+    }
+
+    pub(super) fn clear_at_prompt(&self) {
+        if !self.closed.load(Ordering::Acquire) {
+            let _ = self.tx.try_send(PtyCommand::ClearAtPrompt);
+        }
     }
 
     pub(super) fn close(&self) {

@@ -21,7 +21,7 @@ use super::super::{TurnErrorBannerProps, render_turn_error_banner};
 use super::ChatPane;
 use super::artifact_card::render_turn_artifact_cards;
 use super::display_prefs::{resolve_disclosure, should_collapse_turn_work};
-use super::error_format::{format_turn_error_for_turn_state, should_render_turn_terminal_banner};
+use super::error_format::{format_turn_error_for_turn_state, shows_terminal_banner};
 use super::file_edits::{FILES_SHOWN_AT_FIRST, FileEditsProps, render_file_edits_card};
 use super::format::{collect_turn_file_changes, format_work_duration, resolved_turn_work_bounds};
 use super::images_strip::{ViewedImagesProps, images_sent_with, render_viewed_images_section};
@@ -236,15 +236,7 @@ pub(super) fn render_turn(
         ));
     }
 
-    let show_terminal_banner = should_render_turn_terminal_banner(
-        vm.failed,
-        vm.failure_item_id.is_some(),
-        vm.stopped,
-        vm.terminal,
-        turn.state,
-        turn.terminal_reason.as_ref(),
-    );
-    if show_terminal_banner {
+    if shows_terminal_banner(vm, turn) {
         let item_error = vm
             .failure_item_id
             .as_ref()

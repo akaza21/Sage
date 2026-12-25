@@ -3001,18 +3001,25 @@ fn code_wraps_in_its_box_while_drawings_and_tables_scroll_sideways(cx: &mut Test
     ];
     let row = format!("|{}|\n", columns.join("|"));
     let table = format!("{row}|{}\n{row}", "---|".repeat(columns.len()));
+    let fitted = format!("|a|b|c|\n|---|---|---|\n|1|2|`{path}`|\n");
     let boxes = vec![
         ("short", "```text\na\nb\n```\n".to_owned(), false),
         ("long", format!("```text\n{path}\n```\n"), false),
         ("drawing", drawing, true),
         ("table", table, false),
+        ("fitted", fitted, false),
     ];
     let (_, vcx) = cx.add_window_view(|window, cx| {
         gpui_component::Root::new(cx.new(|_| Boxes(boxes)), window, cx)
     });
     draw(vcx);
-    let bounds = ["short", "long", "drawing", "table"].map(|name| vcx.debug_bounds(name).unwrap());
-    let [short, long, drawing, table] = bounds;
+    let bounds =
+        ["short", "long", "drawing", "table", "fitted"].map(|name| vcx.debug_bounds(name).unwrap());
+    let [short, long, drawing, table, fitted] = bounds;
+    assert!(
+        fitted.size.height > long.size.height + px(40.0),
+        "{fitted:?} {long:?}"
+    );
     assert!(long.size.height > short.size.height + px(40.0));
     assert!((drawing.size.height - short.size.height).abs() < px(4.0));
 

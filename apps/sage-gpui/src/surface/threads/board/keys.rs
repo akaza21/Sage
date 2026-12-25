@@ -71,7 +71,6 @@ impl ThreadsPage {
         if let Some(index) = self.list.index_of(&ids[card.min(last)]) {
             self.select(index, window, cx);
         }
-        self.list.refocus();
     }
 
     pub(in super::super) fn reveal_selected_card(&self, cx: &mut Context<Self>) {

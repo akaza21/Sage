@@ -5,8 +5,8 @@ use gpui::{
 use gpui_component::{scroll::ScrollableElement as _, v_flex};
 use gpui_kit_assets::IconName as AssetIcon;
 
-use super::super::page_menu::{PageMenu, menu_item};
-use super::super::row_list::{ListPage as _, menu_id};
+use super::super::page_menu::{PageMenu, menu_id, menu_item};
+use super::super::row_list::ListPage as _;
 use super::super::thread_menu::{MENU_W, thread_menu};
 use super::ThreadsPage;
 use super::board::Grouping;

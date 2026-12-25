@@ -1,24 +1,38 @@
 //! Linear-style controls shared by Settings, the Agent right pane, the Editor, and viewers.
 
 use gpui::{
-    AnimationExt as _, App, ClickEvent, Div, FocusHandle, Hsla, InteractiveElement, IntoElement,
-    ParentElement, Role, SharedString, SpringAnimation, Stateful, StatefulInteractiveElement,
-    Styled, Window, div, prelude::FluentBuilder, px,
+    AnimationExt as _, App, BoxShadow, ClickEvent, Div, FocusHandle, Hsla, InteractiveElement,
+    IntoElement, ParentElement, Role, SharedString, SpringAnimation, Stateful,
+    StatefulInteractiveElement, Styled, Toggled, Window, div, prelude::FluentBuilder, px,
 };
 use gpui_component::button::{Button, ButtonVariants as _};
 use gpui_component::{Icon, IconName, Sizable as _, StyledExt as _, h_flex, v_flex};
 
+use super::keyboard_stop::KeyboardStop as _;
 use super::motion::SETTLE;
 use crate::theme::SagePalette;
 
 /// Understated Linear-style toggle switch (`32x18`).
 pub fn switch_control(
     id: impl Into<SharedString>,
+    label: impl Into<SharedString>,
     on: bool,
     palette: SagePalette,
     on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> impl IntoElement {
+    let id = id.into();
+    let selector = id.clone();
     switch_track(id, on, palette)
+        .debug_selector(move || selector.to_string())
+        .role(Role::Switch)
+        .aria_label(label)
+        .aria_toggled(Toggled::from(on))
+        .keyboard_stop(&palette)
+        .focus_visible(move |style| {
+            style.shadow(vec![
+                BoxShadow::new(px(0.0), px(0.0), palette.text_primary).spread_radius(px(2.0)),
+            ])
+        })
         .cursor_pointer()
         .on_click(on_click)
 }
@@ -124,6 +138,7 @@ pub fn segment_pill(
         .debug_selector(move || selector.to_string())
         .role(Role::Button)
         .aria_label(label.clone())
+        .keyboard_stop(&palette)
         .h(px(h))
         .px(px(pad))
         .gap(px(5.0))
@@ -185,8 +200,7 @@ pub fn action_button(
         .text_color(fg)
         .when(!disabled, |el| {
             el.cursor_pointer()
-                .tab_index(0)
-                .focus_visible(move |s| s.border_color(palette.accent))
+                .keyboard_stop(&palette)
                 .hover(move |s| s.bg(palette.fill_soft))
                 .on_click(on_click)
         })

@@ -309,7 +309,12 @@ impl SettingsView {
                 .update(cx, |s, cx| s.forget_deleted_chats(deleted, cx));
             match &res {
                 Ok(deleted) => toast(&this.state, done_message(deleted.len()), false, cx),
-                Err(err) => toast(&this.state, format!("{err_prefix}: {err}"), true, cx),
+                Err(err) => toast(
+                    &this.state,
+                    format!("{err_prefix}. {}", err.public_message()),
+                    true,
+                    cx,
+                ),
             }
         });
     }

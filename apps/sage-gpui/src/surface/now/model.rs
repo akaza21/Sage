@@ -192,16 +192,19 @@ impl NowModel {
                     _ => chat.finished_at.or(chat.updated_at),
                 },
                 subagents: summary.map_or_else(Vec::new, |summary| {
-                    summary
-                        .delegated_subagents
-                        .iter()
-                        .map(|subagent| {
-                            let state = subagent_state(subagent);
-                            (subagent.subthread_id.clone(), subagent.title.clone(), state)
-                        })
+                    let delegated = summary.delegated_subagents.iter().map(|subagent| {
+                        let state = subagent_state(subagent);
+                        (&subagent.subthread_id, &subagent.title, state)
+                    });
+                    let native = summary.native_subagents.iter();
+                    let native = native.map(|agent| (&agent.item_id, &agent.label, agent.state));
+                    delegated
+                        .chain(native)
                         .filter(|(_, _, state)| state.is_active())
                         .take(MAX_SUBAGENTS)
-                        .map(|(id, title, state)| (id, title, subagent_status(state)))
+                        .map(|(id, title, state)| {
+                            (id.clone(), title.clone(), Status::of_subagent(state))
+                        })
                         .collect()
                 }),
             };
@@ -394,14 +397,4 @@ fn subagent_state(subagent: &SubthreadView) -> SubagentUiState {
         subagent.state.as_str(),
         subagent.wait_reason.map(|reason| reason.as_str()),
     )
-}
-
-fn subagent_status(state: SubagentUiState) -> Status {
-    match state {
-        SubagentUiState::WaitingSpawnApproval
-        | SubagentUiState::WaitingApproval
-        | SubagentUiState::WaitingInput => Status::NeedsInput,
-        SubagentUiState::Queued => Status::Waiting,
-        _ => Status::Running,
-    }
 }

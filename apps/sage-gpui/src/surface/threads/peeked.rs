@@ -22,8 +22,7 @@ impl ThreadsPage {
             PeekEvent::Close => self.close_peek(window, cx),
             PeekEvent::Used => {}
         }
-        self.list.refocus();
-        cx.notify();
+        self.take_keyboard(cx);
     }
 
     pub(super) fn on_peek_key(
@@ -106,7 +105,7 @@ impl ThreadsPage {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.list.refocus();
+        self.take_keyboard(cx);
         if let Some(index) = self.list.index_of(thread_id) {
             self.peek_at(self.table.items[index].thread(), window, cx);
         }
@@ -140,8 +139,7 @@ impl ThreadsPage {
         }
         self.peek.update(cx, |peek, cx| peek.close(window, cx));
         self.list.select_neighbor();
-        self.list.refocus();
-        cx.notify();
+        self.take_keyboard(cx);
     }
 
     pub(super) fn sync_peek_steps(&self, cx: &mut Context<Self>) {

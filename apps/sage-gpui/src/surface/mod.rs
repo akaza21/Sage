@@ -11,6 +11,7 @@ mod rail;
 mod recents;
 mod row_details;
 mod row_list;
+mod row_parts;
 mod thread_menu;
 mod threads;
 mod usage_bars;
@@ -38,6 +39,7 @@ pub(crate) use self::quota_ring::{
     usage_card_id,
 };
 use self::recents::RecentsPage;
+use self::row_list::ListPage;
 pub(crate) use self::thread_menu::{MENU_W, thread_menu};
 use self::threads::ThreadsPage;
 use self::threads::filter::ProjectFilter;
@@ -211,6 +213,15 @@ impl SurfaceView {
         let state = self.state.read(cx);
         let is_shown = state.window_mode == WorkbenchWindowMode::Surface && state.shows_composer();
         is_shown.then(|| self.now.read(cx).composer_focus(cx))
+    }
+
+    fn give_keyboard_to_list(&self, page: SurfacePage, cx: &mut Context<Self>) {
+        match page {
+            SurfacePage::Threads => self.threads.update(cx, ThreadsPage::take_keyboard),
+            SurfacePage::Projects => self.projects.update(cx, ListPage::take_keyboard),
+            SurfacePage::Recents => self.recents.update(cx, ListPage::take_keyboard),
+            _ => {}
+        }
     }
 
     pub(crate) fn close_open_settings_part(&self, cx: &mut App) -> bool {

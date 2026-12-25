@@ -11,9 +11,10 @@ use gpui_kit_assets::IconName as AssetIcon;
 use sage_acp_protocol::access_mode::SessionAccessMode;
 
 use super::pill::access_mode_icon;
+use super::popover_router::opens;
 use super::{ComposerPopover, ComposerView};
 use crate::theme::SagePalette;
-use crate::ui::Labeled as _;
+use crate::ui::{KeyboardStop as _, Labeled as _};
 
 /// Resolved footer geometry for wide single-pane vs compact/split composer docks.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -88,13 +89,6 @@ pub(super) fn render_composer_footer(
     let is_full_access = props.access_mode == SessionAccessMode::FullAccess;
     let active_turn = props.active_turn;
 
-    let (dev_c, proj_c, branch_c, acc_c) = (
-        composer.clone(),
-        composer.clone(),
-        composer.clone(),
-        composer.clone(),
-    );
-
     let border_for = |kind: ComposerPopover| {
         if props.active_popover == Some(kind) {
             palette.hairline_strong
@@ -148,11 +142,8 @@ pub(super) fn render_composer_footer(
                 .cursor_pointer()
                 .hover(move |s| s.bg(hover))
                 .labeled(dev_tip)
-                .on_click(move |_, win, cx| {
-                    dev_c.update(cx, |c, cx| {
-                        c.toggle_popover(ComposerPopover::Device, win, cx);
-                    });
-                })
+                .keyboard_stop(palette)
+                .on_click(opens(composer, ComposerPopover::Device))
                 .child(
                     Icon::new(AssetIcon::Laptop)
                         .size(px(layout.icon_px))
@@ -196,11 +187,8 @@ pub(super) fn render_composer_footer(
                         chip.labeled(proj_tip)
                     }
                 })
-                .on_click(move |_, win, cx| {
-                    proj_c.update(cx, |c, cx| {
-                        c.toggle_popover(ComposerPopover::Project, win, cx);
-                    });
-                })
+                .keyboard_stop(palette)
+                .on_click(opens(composer, ComposerPopover::Project))
                 .child(
                     Icon::new(IconName::Folder)
                         .size(px(layout.icon_px))
@@ -248,11 +236,8 @@ pub(super) fn render_composer_footer(
                         .cursor_pointer()
                         .hover(move |s| s.bg(hover))
                         .labeled(br_tip)
-                        .on_click(move |_, win, cx| {
-                            branch_c.update(cx, |c, cx| {
-                                c.toggle_popover(ComposerPopover::Branch, win, cx);
-                            });
-                        })
+                        .keyboard_stop(palette)
+                        .on_click(opens(composer, ComposerPopover::Branch))
                         .child(
                             Icon::new(AssetIcon::GitBranch)
                                 .size(px(layout.icon_px))
@@ -294,15 +279,13 @@ pub(super) fn render_composer_footer(
                 })
                 .when(active_turn, |b| b.opacity(0.45))
                 .when(!active_turn, |b| {
-                    b.cursor_pointer().hover(move |s| s.bg(hover))
+                    b.cursor_pointer()
+                        .hover(move |s| s.bg(hover))
+                        .keyboard_stop(palette)
+                        .on_click(opens(composer, ComposerPopover::Access))
                 })
-                .on_click(move |_, win, cx| {
-                    if !active_turn {
-                        acc_c.update(cx, |c, cx| {
-                            c.toggle_popover(ComposerPopover::Access, win, cx);
-                        });
-                    }
-                })
+                .role(gpui::Role::Button)
+                .aria_label(format!("Access: {}", props.access_label))
                 .child(
                     Icon::new(access_mode_icon(props.access_mode))
                         .size(px(layout.icon_px))
