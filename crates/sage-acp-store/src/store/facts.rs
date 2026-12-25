@@ -5,6 +5,7 @@ use sha2::{Digest, Sha256};
 
 use super::{
     FactPayload, StoreError, TurnMutationCommand,
+    store_error::ensure_one,
     usage::{self, Growth},
 };
 
@@ -156,24 +157,6 @@ pub(crate) fn publish_send_neutral_projection(
     )
 }
 
-pub(crate) fn check_add(
-    current: i64,
-    added: i64,
-    limit: u64,
-    resource: &'static str,
-) -> Result<(), StoreError> {
-    if current < 0
-        || added < 0
-        || current
-            .checked_add(added)
-            .is_none_or(|next| next > limit as i64)
-    {
-        Err(StoreError::Capacity { resource, limit })
-    } else {
-        Ok(())
-    }
-}
-
 pub(crate) fn entity_revision_from_i64(value: i64) -> Result<EntityRevision, StoreError> {
     EntityRevision::new(u64::try_from(value).map_err(|_| StoreError::Corrupt("entity revision"))?)
         .map_err(|_| StoreError::Corrupt("entity revision"))
@@ -191,14 +174,6 @@ pub fn hex_digest(bytes: &[u8]) -> String {
         .iter()
         .map(|byte| format!("{byte:02x}"))
         .collect()
-}
-
-pub(crate) fn ensure_one(changed: usize, resource: &'static str) -> Result<(), StoreError> {
-    if changed == 1 {
-        Ok(())
-    } else {
-        Err(StoreError::Corrupt(resource))
-    }
 }
 
 pub(crate) fn commit(transaction: Transaction<'_>) -> Result<(), StoreError> {

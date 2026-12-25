@@ -7,9 +7,10 @@ use sage_acp_protocol::lifecycle::{
 use super::{
     MutationDisposition, SendObservation, StoreError, TurnMutation, TurnMutationCommand,
     facts::{
-        append_fact, commit, ensure_one, entity_revision_from_i64, next_projection_revision,
+        append_fact, commit, entity_revision_from_i64, next_projection_revision,
         projection_from_i64, publish_projection,
     },
+    store_error::ensure_one,
     terminal_reason,
 };
 

@@ -13,11 +13,10 @@ use sage_acp_protocol::{
 
 use super::{
     StoreError,
-    chat_change::ChatChange,
+    chat_change::{ChatChange, SessionMutation},
     facts::commit,
-    session_head::HeadSession,
+    session_head::{HeadSession, install_head},
     session_resume::{parked_head, unstarted_continuation},
-    sessions::SessionMutation,
     turn_undo::{UndoneThread, pending_thread_rewind},
 };
 
@@ -67,14 +66,17 @@ pub fn restart_undone_session(
     }
     let parked = parked_head(&transaction, project, chat, earlier)?.ok_or(conflict)?;
     change.close_idle(&command.session_id, parked.revision)?;
-    let session_id = change.install_head(HeadSession {
-        binding_id: &parked.binding_id,
-        binding_digest: &parked.binding_digest,
-        harness_version: parked.harness_version.as_deref(),
-        model_id: parked.model_id.as_deref(),
-        native: None,
-        resumes_session_id: None,
-    })?;
+    let session_id = install_head(
+        &change,
+        HeadSession {
+            binding_id: &parked.binding_id,
+            binding_digest: &parked.binding_digest,
+            harness_version: parked.harness_version.as_deref(),
+            model_id: parked.model_id.as_deref(),
+            native: None,
+            resumes_session_id: None,
+        },
+    )?;
     // The Chat goes on, so its confirmed config choices go on with it.
     crate::session_config::choices::copy(&transaction, &command.session_id, &session_id)?;
     let payload = serde_json::json!({"replacesSessionId": earlier});

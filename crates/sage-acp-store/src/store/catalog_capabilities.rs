@@ -73,7 +73,7 @@ pub fn refresh_catalog_capabilities(
         return Err(StoreError::PayloadTooLarge);
     }
     let projection = facts::next_projection_revision(&transaction, project, chat)?;
-    super::facts::ensure_one(
+    super::store_error::ensure_one(
         transaction.execute(
             "UPDATE agent_sessions SET capabilities_json=?2,updated_at=?3 WHERE id=?1",
             params![session, json, now_millis],

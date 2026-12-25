@@ -7,7 +7,7 @@ use sage_acp_protocol::{
 };
 use sage_db::database::Database;
 
-use super::{StoreError, chat_change::ChatChange, facts::ensure_one};
+use super::{StoreError, chat_change::ChatChange, store_error::ensure_one};
 
 /// Durable parent lineage recorded when a Chat was forked (`P2-1`, `P2-3`).
 #[derive(Debug, Clone, PartialEq, Eq)]
