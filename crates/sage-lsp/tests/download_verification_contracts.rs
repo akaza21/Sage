@@ -1,0 +1,231 @@
+use std::fs::{self, File};
+use std::io::{Cursor, Write};
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
+
+use flate2::Compression;
+use flate2::write::{DeflateEncoder, GzEncoder};
+use sage_lsp::{
+    ArchiveFormat, LspDownloadSpec, LspError, LspPaths, ServerId, validate_download_url,
+    verify_and_install_archive, verify_sha256,
+};
+use sha2::{Digest, Sha256};
+
+fn temp_dir(tag: &str) -> PathBuf {
+    let dir = std::env::temp_dir().join(format!(
+        "sage_lsp_dl_{tag}_{}_{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_nanos())
+    ));
+    fs::create_dir_all(&dir).expect("mkdir");
+    dir
+}
+
+fn sha256_hex(bytes: &[u8]) -> String {
+    let mut h = Sha256::new();
+    h.update(bytes);
+    h.finalize()
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect::<String>()
+}
+
+fn build_tar_gz(entry_name: &str, payload: &[u8]) -> Vec<u8> {
+    let mut tar = Vec::new();
+    let mut header = [0u8; 512];
+    header[..entry_name.len()].copy_from_slice(entry_name.as_bytes());
+    header[100..108].copy_from_slice(b"0000755\0");
+    let size_str = format!("{:011o}\0", payload.len());
+    header[124..136].copy_from_slice(size_str.as_bytes());
+    header[156] = b'0';
+    header[257..263].copy_from_slice(b"ustar\0");
+    header[148..156].copy_from_slice(b"        ");
+    let csum: u32 = header.iter().map(|&b| b as u32).sum();
+    let csum_str = format!("{csum:06o}\0 ");
+    header[148..156].copy_from_slice(csum_str.as_bytes());
+
+    tar.extend_from_slice(&header);
+    tar.extend_from_slice(payload);
+    let pad = (512 - (payload.len() % 512)) % 512;
+    tar.extend(std::iter::repeat_n(0u8, pad));
+    tar.extend(std::iter::repeat_n(0u8, 1024));
+
+    let mut gz = GzEncoder::new(Vec::new(), Compression::fast());
+    gz.write_all(&tar).expect("gz write");
+    gz.finish().expect("gz finish")
+}
+
+fn build_zip(entry_name: &str, payload: &[u8]) -> Vec<u8> {
+    let mut deflater = DeflateEncoder::new(Vec::new(), Compression::fast());
+    deflater.write_all(payload).expect("deflate");
+    let comp = deflater.finish().expect("finish");
+
+    let mut out = Cursor::new(Vec::new());
+    let local_offset = out.position() as u32;
+    out.write_all(b"PK\x03\x04").unwrap();
+    out.write_all(&20u16.to_le_bytes()).unwrap();
+    out.write_all(&0u16.to_le_bytes()).unwrap();
+    out.write_all(&8u16.to_le_bytes()).unwrap();
+    out.write_all(&0u32.to_le_bytes()).unwrap();
+    out.write_all(&0u32.to_le_bytes()).unwrap();
+    out.write_all(&(comp.len() as u32).to_le_bytes()).unwrap();
+    out.write_all(&(payload.len() as u32).to_le_bytes())
+        .unwrap();
+    out.write_all(&(entry_name.len() as u16).to_le_bytes())
+        .unwrap();
+    out.write_all(&0u16.to_le_bytes()).unwrap();
+    out.write_all(entry_name.as_bytes()).unwrap();
+    out.write_all(&comp).unwrap();
+
+    let cd_offset = out.position() as u32;
+    out.write_all(b"PK\x01\x02").unwrap();
+    out.write_all(&20u16.to_le_bytes()).unwrap();
+    out.write_all(&20u16.to_le_bytes()).unwrap();
+    out.write_all(&0u16.to_le_bytes()).unwrap();
+    out.write_all(&8u16.to_le_bytes()).unwrap();
+    out.write_all(&0u32.to_le_bytes()).unwrap();
+    out.write_all(&0u32.to_le_bytes()).unwrap();
+    out.write_all(&(comp.len() as u32).to_le_bytes()).unwrap();
+    out.write_all(&(payload.len() as u32).to_le_bytes())
+        .unwrap();
+    out.write_all(&(entry_name.len() as u16).to_le_bytes())
+        .unwrap();
+    out.write_all(&0u16.to_le_bytes()).unwrap();
+    out.write_all(&0u16.to_le_bytes()).unwrap();
+    out.write_all(&0u16.to_le_bytes()).unwrap();
+    out.write_all(&0u16.to_le_bytes()).unwrap();
+    out.write_all(&0u32.to_le_bytes()).unwrap();
+    out.write_all(&local_offset.to_le_bytes()).unwrap();
+    out.write_all(entry_name.as_bytes()).unwrap();
+    let cd_size = out.position() as u32 - cd_offset;
+
+    out.write_all(b"PK\x05\x06").unwrap();
+    out.write_all(&0u16.to_le_bytes()).unwrap();
+    out.write_all(&0u16.to_le_bytes()).unwrap();
+    out.write_all(&1u16.to_le_bytes()).unwrap();
+    out.write_all(&1u16.to_le_bytes()).unwrap();
+    out.write_all(&cd_size.to_le_bytes()).unwrap();
+    out.write_all(&cd_offset.to_le_bytes()).unwrap();
+    out.write_all(&0u16.to_le_bytes()).unwrap();
+    out.into_inner()
+}
+
+#[test]
+fn download_url_allowlist_and_https_enforced() {
+    for allowed in [
+        "https://github.com/rust-lang/rust-analyzer/releases/download/2025-01-01/ra.gz",
+        "https://objects.githubusercontent.com/github-production-release-asset/123",
+        "https://releases.astral.sh/ruff/0.9.0/ruff.tar.gz",
+    ] {
+        assert!(validate_download_url(allowed).is_ok(), "{allowed}");
+    }
+    for rejected in [
+        "http://github.com/rust-lang/rust-analyzer/releases/download/ra.gz",
+        "file:///C:/evil.exe",
+        "https://evil.example.com/ruff.tar.gz",
+        "https://github.com.evil.com/ruff.tar.gz",
+    ] {
+        assert!(
+            matches!(
+                validate_download_url(rejected),
+                Err(LspError::DisallowedUrl { .. })
+            ),
+            "expected DisallowedUrl for {rejected}"
+        );
+    }
+}
+
+#[test]
+fn sha256_mismatch_and_cancellation_leave_no_partial_install() {
+    let dir = temp_dir("verify");
+    let paths = LspPaths::new(&dir);
+    let payload = b"#!/bin/sh\necho ok\n";
+    let archive_path = dir.join("raw.bin");
+    fs::write(&archive_path, payload).expect("write");
+
+    let bad_spec = LspDownloadSpec {
+        server_id: ServerId::Biome,
+        url: "https://github.com/biomejs/biome/releases/download/v1/biome".to_owned(),
+        binary_name: "biome".to_owned(),
+        expected_sha256: "0".repeat(64),
+        expected_bytes: Some(payload.len() as u64),
+        archive: ArchiveFormat::Raw,
+    };
+    let cancel = Arc::new(AtomicBool::new(false));
+    assert!(matches!(
+        verify_and_install_archive(&archive_path, &bad_spec, &paths, &cancel, |_| {}),
+        Err(LspError::DigestMismatch { .. })
+    ));
+    assert!(!paths.managed_binary_path(ServerId::Biome).exists());
+
+    // Pre-cancelled installation cleans up and fails with DownloadCancelled.
+    let good_spec = LspDownloadSpec {
+        expected_sha256: sha256_hex(payload),
+        ..bad_spec
+    };
+    cancel.store(true, std::sync::atomic::Ordering::Release);
+    assert!(matches!(
+        verify_and_install_archive(&archive_path, &good_spec, &paths, &cancel, |_| {}),
+        Err(LspError::DownloadCancelled)
+    ));
+    assert!(!paths.temp_dir().join("biome.bin.part").exists());
+    assert!(!paths.managed_binary_path(ServerId::Biome).exists());
+
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn verified_archive_extraction_and_atomic_placement_contracts() {
+    let dir = temp_dir("extract");
+    let paths = LspPaths::new(&dir);
+    let binary_bytes = b"SAGE_LSP_FIXTURE_BINARY_PAYLOAD";
+    let cancel = Arc::new(AtomicBool::new(false));
+
+    let gz_bytes = {
+        let mut gz = GzEncoder::new(Vec::new(), Compression::fast());
+        gz.write_all(binary_bytes).unwrap();
+        gz.finish().unwrap()
+    };
+    let tar_gz_bytes = build_tar_gz("ruff-x86_64/ruff", binary_bytes);
+    let zip_bytes = build_zip("bin/oxlint", binary_bytes);
+
+    for (server_id, bin, format, archive_bytes) in [
+        (
+            ServerId::RustAnalyzer,
+            "rust-analyzer",
+            ArchiveFormat::Gz,
+            gz_bytes,
+        ),
+        (ServerId::Ruff, "ruff", ArchiveFormat::TarGz, tar_gz_bytes),
+        (ServerId::Oxlint, "oxlint", ArchiveFormat::Zip, zip_bytes),
+    ] {
+        let archive_path = dir.join(format!("{}.archive", server_id.id()));
+        let mut f = File::create(&archive_path).unwrap();
+        f.write_all(&archive_bytes).unwrap();
+
+        let spec = LspDownloadSpec {
+            server_id,
+            url: "https://github.com/org/repo/releases/download/v1/pkg".to_owned(),
+            binary_name: bin.to_owned(),
+            expected_sha256: sha256_hex(&archive_bytes),
+            expected_bytes: Some(archive_bytes.len() as u64),
+            archive: format,
+        };
+        assert!(verify_sha256(&archive_path, spec.expected_bytes, &spec.expected_sha256).is_ok());
+
+        let installed = verify_and_install_archive(&archive_path, &spec, &paths, &cancel, |_| {})
+            .expect("install");
+        assert_eq!(fs::read(&installed).expect("read installed"), binary_bytes);
+        assert!(
+            !paths
+                .temp_dir()
+                .join(format!("{}.bin.part", server_id.id()))
+                .exists()
+        );
+    }
+
+    let _ = fs::remove_dir_all(&dir);
+}

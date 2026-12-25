@@ -6558,6 +6558,25 @@ dependencies = [
 ]
 
 [[package]]
+name = "sage-lsp"
+version = "0.1.0"
+dependencies = [
+ "flate2",
+ "lsp-types",
+ "sage-core",
+ "sage-process",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "sysinfo 0.38.4",
+ "thiserror 2.0.19",
+ "tokio",
+ "tracing",
+ "ureq",
+ "url",
+]
+
+[[package]]
 name = "sage-process"
 version = "0.1.0"
 dependencies = [

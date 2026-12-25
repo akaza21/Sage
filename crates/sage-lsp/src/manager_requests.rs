@@ -1,0 +1,251 @@
+use std::path::Path;
+use std::sync::Arc;
+use std::time::Instant;
+
+use lsp_types::{
+    CodeActionResponse, CompletionContext, CompletionResponse, DocumentSymbolResponse,
+    GotoDefinitionResponse, Hover, Position, Range, TextDocumentContentChangeEvent,
+    TextDocumentSyncKind,
+};
+
+use crate::catalog::{LspActivationMode, ServerId};
+use crate::client::CancelHandle;
+use crate::error::{LspError, Result};
+use crate::manager::{LspManager, OpenDoc};
+use crate::manager_types::{DocumentChange, ServerKey};
+use crate::uri::{canonical_uri_key, path_to_uri};
+
+impl LspManager {
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "document open coordinates workspace, server, policy mode, path, language, and content"
+    )]
+    pub async fn open_document(
+        &self,
+        workspace_root: &Path,
+        server_id: ServerId,
+        mode: LspActivationMode,
+        user_initiated: bool,
+        file_path: &Path,
+        language_id: &str,
+        text: String,
+    ) -> Result<()> {
+        Self::admit_document(&text)?;
+        let key = ServerKey::new(workspace_root, server_id);
+        let uri = path_to_uri(file_path)?;
+        let uri_key = canonical_uri_key(&uri);
+        let client = self.get_or_spawn_client(&key, mode, user_initiated).await?;
+
+        let should_send_open = {
+            let mut st = self.state.lock().await;
+            let seq = self.next_seq();
+            let entry = st.servers.get_mut(&key).ok_or(LspError::ServerNotRunning {
+                server: server_id.id(),
+            })?;
+            entry.last_used_seq = seq;
+            entry.last_tab_closed_at = None;
+            let doc = entry.open_docs.entry(uri_key).or_insert_with(|| OpenDoc {
+                uri: uri.clone(),
+                ref_count: 0,
+                version: 1,
+            });
+            doc.ref_count = doc.ref_count.saturating_add(1);
+            doc.ref_count == 1
+        };
+
+        if should_send_open {
+            client
+                .did_open(uri, language_id.to_owned(), 1, text)
+                .await?;
+        }
+        Ok(())
+    }
+
+    pub async fn change_document(
+        &self,
+        workspace_root: &Path,
+        server_id: ServerId,
+        file_path: &Path,
+        change: DocumentChange,
+    ) -> Result<()> {
+        if let Some(full) = &change.full_text {
+            Self::admit_document(full)?;
+        }
+        let key = ServerKey::new(workspace_root, server_id);
+        let uri = path_to_uri(file_path)?;
+        let uri_key = canonical_uri_key(&uri);
+
+        let (client, version, norm_uri) = {
+            let mut st = self.state.lock().await;
+            let seq = self.next_seq();
+            let entry = st.servers.get_mut(&key).ok_or(LspError::ServerNotRunning {
+                server: server_id.id(),
+            })?;
+            entry.last_used_seq = seq;
+            let doc = entry
+                .open_docs
+                .get_mut(&uri_key)
+                .ok_or(LspError::InvalidUri(format!(
+                    "document not open in {}: {uri_key}",
+                    server_id.id()
+                )))?;
+            doc.version = doc.version.saturating_add(1);
+            (Arc::clone(&entry.client), doc.version, doc.uri.clone())
+        };
+
+        let event = match (client.sync_kind(), change.range, change.full_text) {
+            (TextDocumentSyncKind::INCREMENTAL, Some(range), _) => TextDocumentContentChangeEvent {
+                range: Some(range),
+                range_length: None,
+                text: change.text,
+            },
+            (_, _, Some(full)) => TextDocumentContentChangeEvent {
+                range: None,
+                range_length: None,
+                text: full,
+            },
+            (_, _, None) => TextDocumentContentChangeEvent {
+                range: None,
+                range_length: None,
+                text: change.text,
+            },
+        };
+        client.did_change(norm_uri, version, vec![event]).await
+    }
+
+    pub async fn save_document(
+        &self,
+        workspace_root: &Path,
+        server_id: ServerId,
+        file_path: &Path,
+        text: Option<String>,
+    ) -> Result<()> {
+        let key = ServerKey::new(workspace_root, server_id);
+        let uri = path_to_uri(file_path)?;
+        let client = self.running_client(&key).await?;
+        client.did_save(uri, text).await
+    }
+
+    pub async fn close_document(
+        &self,
+        workspace_root: &Path,
+        server_id: ServerId,
+        file_path: &Path,
+    ) -> Result<()> {
+        let key = ServerKey::new(workspace_root, server_id);
+        let uri = path_to_uri(file_path)?;
+        let uri_key = canonical_uri_key(&uri);
+
+        let close_target = {
+            let mut st = self.state.lock().await;
+            let Some(entry) = st.servers.get_mut(&key) else {
+                return Ok(());
+            };
+            let Some(doc) = entry.open_docs.get_mut(&uri_key) else {
+                return Ok(());
+            };
+            doc.ref_count = doc.ref_count.saturating_sub(1);
+            if doc.ref_count == 0 {
+                let removed = entry.open_docs.remove(&uri_key);
+                if entry.open_docs.is_empty() {
+                    entry.last_tab_closed_at = Some(Instant::now());
+                }
+                removed.map(|d| (Arc::clone(&entry.client), d.uri))
+            } else {
+                None
+            }
+        };
+
+        if let Some((client, doc_uri)) = close_target {
+            client.did_close(doc_uri).await?;
+        }
+        Ok(())
+    }
+
+    pub async fn hover(
+        &self,
+        workspace_root: &Path,
+        server_id: ServerId,
+        file_path: &Path,
+        position: Position,
+        cancel: Option<&CancelHandle>,
+    ) -> Result<Option<Hover>> {
+        let key = ServerKey::new(workspace_root, server_id);
+        let client = self.running_client(&key).await?;
+        client
+            .hover(path_to_uri(file_path)?, position, cancel)
+            .await
+    }
+
+    pub async fn definition(
+        &self,
+        workspace_root: &Path,
+        server_id: ServerId,
+        file_path: &Path,
+        position: Position,
+        cancel: Option<&CancelHandle>,
+    ) -> Result<Option<GotoDefinitionResponse>> {
+        let key = ServerKey::new(workspace_root, server_id);
+        let client = self.running_client(&key).await?;
+        client
+            .definition(path_to_uri(file_path)?, position, cancel)
+            .await
+    }
+
+    pub async fn completion(
+        &self,
+        workspace_root: &Path,
+        server_id: ServerId,
+        file_path: &Path,
+        position: Position,
+        context: Option<CompletionContext>,
+        cancel: Option<&CancelHandle>,
+    ) -> Result<Option<CompletionResponse>> {
+        let key = ServerKey::new(workspace_root, server_id);
+        let client = self.running_client(&key).await?;
+        client
+            .completion(path_to_uri(file_path)?, position, context, cancel)
+            .await
+    }
+
+    pub async fn code_action(
+        &self,
+        workspace_root: &Path,
+        server_id: ServerId,
+        file_path: &Path,
+        range: Range,
+        diagnostics: Vec<lsp_types::Diagnostic>,
+        cancel: Option<&CancelHandle>,
+    ) -> Result<Option<CodeActionResponse>> {
+        let key = ServerKey::new(workspace_root, server_id);
+        let client = self.running_client(&key).await?;
+        client
+            .code_action(path_to_uri(file_path)?, range, diagnostics, cancel)
+            .await
+    }
+
+    pub async fn document_symbol(
+        &self,
+        workspace_root: &Path,
+        server_id: ServerId,
+        file_path: &Path,
+        cancel: Option<&CancelHandle>,
+    ) -> Result<Option<DocumentSymbolResponse>> {
+        let key = ServerKey::new(workspace_root, server_id);
+        let client = self.running_client(&key).await?;
+        client
+            .document_symbol(path_to_uri(file_path)?, cancel)
+            .await
+    }
+
+    pub async fn cancel_request(
+        &self,
+        workspace_root: &Path,
+        server_id: ServerId,
+        request_id: i32,
+    ) -> Result<()> {
+        let key = ServerKey::new(workspace_root, server_id);
+        let client = self.running_client(&key).await?;
+        client.cancel_request(request_id).await
+    }
+}
