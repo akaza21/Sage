@@ -15,7 +15,9 @@ use sage_acp_protocol::contract::{
     BoundedVec, EntityRevision, ProjectionRevision, RequiredText, RuntimeEpoch, SafeText,
     SageServerRequestId,
 };
-use sage_acp_protocol::intent::session_event::{SessionNotice, SessionNoticeLevel};
+use sage_acp_protocol::intent::session_event::{
+    SessionNotice, SessionNoticeLevel, UsageLimitNotice,
+};
 use sage_acp_protocol::intent::{
     BindingId, CapabilitySnapshotV1, ImageMediaType, PermissionOptionKind, RewindCapability,
     RewindEffects, RewindTargets, ToolCategory,
@@ -79,7 +81,7 @@ fn find_counts_the_text_that_is_shown_and_not_its_markup(cx: &mut TestAppContext
 #[test]
 fn only_a_plan_that_ended_well_and_is_not_done_can_go_on() {
     let open_plan = PlanProceedGate {
-        is_latest_turn: true,
+        is_latest_prompt: true,
         chat_running: false,
         vm_failed: false,
         vm_stopped: false,
@@ -91,7 +93,7 @@ fn only_a_plan_that_ended_well_and_is_not_done_can_go_on() {
     };
     assert!(should_show_plan_proceed(open_plan));
     let blocked_by: [fn(&mut PlanProceedGate); 8] = [
-        |plan| plan.is_latest_turn = false,
+        |plan| plan.is_latest_prompt = false,
         |plan| plan.chat_running = true,
         |plan| plan.vm_failed = true,
         |plan| plan.vm_stopped = true,
@@ -1506,12 +1508,30 @@ fn a_note_about_an_agent_shows_only_while_it_is_true_for_the_selected_one(cx: &m
         )
     };
     let refused = sage_acp_core::CODEX_REFUSES_EDITS_START.to_owned();
-    for (text, mode, plans, shown) in [
-        (refused.clone(), M::WorkspaceWrite, false, true),
-        (refused.clone(), M::FullAccess, false, false),
-        (refused, M::WorkspaceWrite, true, false),
-        (restarted("Codex"), M::FullAccess, false, true),
-        (restarted("Claude Code"), M::FullAccess, false, false),
+    let limit = |resets_at| {
+        Some(UsageLimitNotice {
+            provider: RequiredText::new("provider", "Codex").unwrap(),
+            label: None,
+            used_percent: Some(90),
+            window_minutes: Some(300),
+            resets_at: Some(resets_at),
+        })
+    };
+    let near_limit = || "You're close to a Codex usage limit.".to_owned();
+    for (text, mode, plans, usage_limit, shown) in [
+        (refused.clone(), M::WorkspaceWrite, false, None, true),
+        (refused.clone(), M::FullAccess, false, None, false),
+        (refused, M::WorkspaceWrite, true, None, false),
+        (restarted("Codex"), M::FullAccess, false, None, true),
+        (restarted("Claude Code"), M::FullAccess, false, None, false),
+        (near_limit(), M::FullAccess, false, limit(1), false),
+        (
+            near_limit(),
+            M::FullAccess,
+            false,
+            limit(253_402_300_799),
+            true,
+        ),
     ] {
         state.update(vcx, |s, cx| {
             let mut codex = agent("codex-app-server", "Codex", &refuses);
@@ -1526,7 +1546,7 @@ fn a_note_about_an_agent_shows_only_while_it_is_true_for_the_selected_one(cx: &m
                 diagnostic: false,
                 text: RequiredText::new("notice", &text).unwrap(),
                 source: None,
-                usage_limit: None,
+                usage_limit,
             }];
             cx.notify();
         });

@@ -134,7 +134,7 @@ impl AcpService {
 mod tests {
     use std::sync::{Arc, Mutex};
 
-    use sage_acp_protocol::usage::{UsageCell, UsageWindow};
+    use sage_acp_protocol::usage::{UsageCell, UsageSnapshot, UsageWindow};
     use sage_db::provider_usage::{HarnessQuotaRecord, QuotaWindowInput};
 
     use super::super::usage::quota_observer;
@@ -166,6 +166,10 @@ mod tests {
             .unwrap();
 
         let cell = UsageCell::default();
+        let mut older = UsageSnapshot::default();
+        older.set_plan("max");
+        older.push(None, 3, Some(300), None);
+        cell.replace(older);
         cell.set_observer(Some(quota_observer(
             db.clone(),
             "claude-code-sdk".into(),
