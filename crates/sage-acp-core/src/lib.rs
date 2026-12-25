@@ -183,8 +183,8 @@ pub use mcp::inventory::{
     McpServer,
 };
 pub use mcp::{
-    BrowserStdio, JsonRpcEnvelope, McpAdmission, McpChangedV1, McpChannel, McpDescriptorError,
-    McpEnv, McpHeader, McpNoticeSink, McpServerDescriptor,
+    JsonRpcEnvelope, McpAdmission, McpChangedV1, McpChannel, McpDescriptorError, McpEnv, McpHeader,
+    McpNoticeSink, McpServerDescriptor,
 };
 pub use message_fields::MessageFields;
 pub use native_launch::{

@@ -1,9 +1,9 @@
 use crate::host_tools::{AgentsCapability, ArtifactCapability};
-use serde_json::{Value, json};
+use sage_core::text::clip_utf8;
+use serde_json::{Map, Value, json};
 use std::fmt;
 use std::sync::Arc;
 
-mod browser_notice;
 pub(crate) mod channel;
 mod claude;
 mod codex_tuning;
@@ -15,6 +15,7 @@ pub use channel::{McpChangedV1, McpChannel, McpNoticeSink};
 pub use envelope::JsonRpcEnvelope;
 pub use http::McpHeader;
 
+const BROWSER_MCP_SERVER_NAME: &str = "sage-browser";
 const MAX_SERVERS: usize = 32;
 const MAX_NAME: usize = 128;
 const MAX_COMMAND: usize = 16_384;
@@ -63,27 +64,13 @@ pub enum McpServerDescriptor {
         url: String,
         headers: Vec<McpHeader>,
     },
-    BrowserStdio(BrowserStdio),
-}
-
-#[derive(Clone, PartialEq, Eq)]
-pub struct BrowserStdio {
-    command: String,
-    args: Vec<String>,
-    env: Vec<McpEnv>,
 }
 
 impl fmt::Debug for McpServerDescriptor {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let (transport, name) = match self {
-            Self::Stdio { name, .. } => ("stdio", name.as_str()),
-            Self::Http { name, .. } => ("http", name.as_str()),
-            Self::Sse { name, .. } => ("sse", name.as_str()),
-            Self::BrowserStdio(..) => ("stdio", "sage-browser"),
-        };
         f.debug_struct("McpServerDescriptor")
-            .field("transport", &transport)
-            .field("name", &name)
+            .field("transport", &self.transport())
+            .field("name", &self.name())
             .finish()
     }
 }
@@ -118,8 +105,26 @@ impl McpServerDescriptor {
     fn name(&self) -> &str {
         match self {
             Self::Stdio { name, .. } | Self::Http { name, .. } | Self::Sse { name, .. } => name,
-            Self::BrowserStdio(..) => "sage-browser",
         }
+    }
+
+    fn transport(&self) -> &'static str {
+        match self {
+            Self::Stdio { .. } => "stdio",
+            Self::Http { .. } => "http",
+            Self::Sse { .. } => "sse",
+        }
+    }
+
+    fn env(&self) -> &[McpEnv] {
+        match self {
+            Self::Stdio { env, .. } => env,
+            Self::Http { .. } | Self::Sse { .. } => &[],
+        }
+    }
+
+    fn has_headers(&self) -> bool {
+        matches!(self, Self::Http { headers, .. } | Self::Sse { headers, .. } if !headers.is_empty())
     }
 
     fn validate(&self) -> Result<(), McpDescriptorError> {
@@ -143,24 +148,16 @@ impl McpServerDescriptor {
                 {
                     return Err(McpDescriptorError::Invalid);
                 }
+                Ok(())
             }
             Self::Http { url, headers, .. } | Self::Sse { url, headers, .. } => {
-                http::validate_http_descriptor(url, headers)?;
-            }
-            Self::BrowserStdio(browser) => {
-                McpServerDescriptor::Stdio {
-                    name: "sage-browser".into(),
-                    command: browser.command.clone(),
-                    args: browser.args.clone(),
-                    env: browser.env.clone(),
-                }
-                .validate()?;
+                http::validate_http_descriptor(url, headers)
             }
         }
-        Ok(())
     }
 
     fn wire(&self) -> Value {
+        let pair = |name: &str, value: &str| json!({"name": name, "value": value});
         match self {
             Self::Stdio {
                 name,
@@ -171,15 +168,13 @@ impl McpServerDescriptor {
                 "name": name,
                 "command": command,
                 "args": args,
-                "env": env.iter().map(|item| json!({"name":item.name,"value":item.value})).collect::<Vec<_>>(),
+                "env": env.iter().map(|item| pair(&item.name, &item.value)).collect::<Vec<_>>(),
             }),
-            Self::Http { name, url, headers } => http::wire_http_server("http", name, url, headers),
-            Self::Sse { name, url, headers } => http::wire_http_server("sse", name, url, headers),
-            Self::BrowserStdio(browser) => json!({
-                "name": "sage-browser",
-                "command": browser.command,
-                "args": browser.args,
-                "env": browser.env.iter().map(|item| json!({"name":item.name,"value":item.value})).collect::<Vec<_>>(),
+            Self::Http { name, url, headers } | Self::Sse { name, url, headers } => json!({
+                "type": self.transport(),
+                "name": name,
+                "url": url,
+                "headers": headers.iter().map(|item| pair(item.name(), item.value())).collect::<Vec<_>>(),
             }),
         }
     }
@@ -208,9 +203,11 @@ fn absolute_path(value: &str) -> bool {
             && matches!(bytes[2], b'\\' | b'/'))
 }
 
-#[derive(Clone)]
+#[derive(Clone, Default)]
 pub struct McpAdmission {
     servers: Vec<McpServerDescriptor>,
+    /// Whether the server named `sage-browser` is Sage's own. No other server may have that name.
+    has_browser: bool,
     browser_unavailable_notice: Option<&'static str>,
     artifact_capability: Option<Arc<dyn ArtifactCapability>>,
     agents_capability: Option<Arc<dyn AgentsCapability>>,
@@ -259,14 +256,15 @@ impl McpAdmission {
     }
 
     pub fn browser_failure_detail(&self, error: &str) -> String {
-        let Some(token) = self.servers.iter().find_map(|server| match server {
-            McpServerDescriptor::BrowserStdio(browser) => browser
-                .env
-                .iter()
-                .find(|item| item.name == "SAGE_BROWSER_MCP_TOKEN")
-                .map(|item| item.value.as_str()),
-            _ => None,
-        }) else {
+        let mut browser = self.servers.iter().filter(|_| self.has_browser);
+        let Some(token) = browser
+            .find(|server| server.name() == BROWSER_MCP_SERVER_NAME)
+            .and_then(|browser| {
+                let mut env = browser.env().iter();
+                env.find(|item| item.name == "SAGE_BROWSER_MCP_TOKEN")
+            })
+            .map(|item| item.value.as_str())
+        else {
             return "browser descriptor unavailable; raw detail withheld".to_owned();
         };
         if token.len() != 64 || !token.bytes().all(|byte| byte.is_ascii_hexdigit()) {
@@ -285,117 +283,97 @@ impl McpAdmission {
         if sanitized.len() <= 512 {
             return sanitized;
         }
-        let mut end = 509;
-        while !sanitized.is_char_boundary(end) {
-            end -= 1;
+        format!("{}…", clip_utf8(&sanitized, 509))
+    }
+
+    /// Every server by name, each written the way one harness reads it.
+    fn config_servers(
+        &self,
+        write: impl Fn(&McpServerDescriptor) -> Value,
+    ) -> Result<Map<String, Value>, McpDescriptorError> {
+        let mut servers = Map::new();
+        for server in &self.servers {
+            let name = server.name();
+            if name == BROWSER_MCP_SERVER_NAME && !self.has_browser {
+                return Err(McpDescriptorError::Invalid);
+            }
+            servers.insert(name.to_owned(), write(server));
         }
-        format!("{}…", &sanitized[..end])
+        Ok(servers)
     }
 
     pub fn codex_config(&self) -> Result<Option<Value>, McpDescriptorError> {
         if self.servers.is_empty() {
             return Ok(None);
         }
-        let mut servers = serde_json::Map::new();
-        let mut shell_exclusions = Vec::new();
-        for server in &self.servers {
-            let (name, command, args, env, browser) = match server {
-                McpServerDescriptor::Stdio {
-                    name,
-                    command,
-                    args,
-                    env,
-                } => (name.as_str(), command, args, env, false),
-                McpServerDescriptor::BrowserStdio(browser) => (
-                    "sage-browser",
-                    &browser.command,
-                    &browser.args,
-                    &browser.env,
-                    true,
-                ),
-                McpServerDescriptor::Http { name, url, .. }
-                | McpServerDescriptor::Sse { name, url, .. } => {
-                    if name == "sage-browser" || servers.contains_key(name.as_str()) {
-                        return Err(McpDescriptorError::Invalid);
-                    }
-                    servers.insert(name.to_owned(), json!({"url": url, "required": false}));
-                    continue;
-                }
-            };
-            if name == "sage-browser" && !browser {
-                return Err(McpDescriptorError::Invalid);
+        let env_names = |server: &McpServerDescriptor| -> Vec<String> {
+            server.env().iter().map(|item| item.name.clone()).collect()
+        };
+        let servers = self.config_servers(|server| match server {
+            McpServerDescriptor::Stdio {
+                name,
+                command,
+                args,
+                ..
+            } => {
+                let mut config = json!({
+                    "command": command,
+                    "args": args,
+                    "env_vars": env_names(server),
+                    "required": false
+                });
+                codex_tuning::apply_codex_server_tuning(name, &mut config);
+                config
             }
-            if servers.contains_key(name) {
-                return Err(McpDescriptorError::Invalid);
+            McpServerDescriptor::Http { url, .. } | McpServerDescriptor::Sse { url, .. } => {
+                json!({"url": url, "required": false})
             }
-            let mut config = json!({
-                "command": command,
-                "args": args,
-                "env_vars": env.iter().map(|item| item.name.as_str()).collect::<Vec<_>>(),
-                "required": false
-            });
-            codex_tuning::apply_codex_server_tuning(name, browser, &mut config);
-            servers.insert(name.to_owned(), config);
-            shell_exclusions.extend(env.iter().map(|item| item.name.as_str()));
-        }
+        })?;
+        let shell_exclusions: Vec<_> = self.servers.iter().flat_map(env_names).collect();
         Ok(Some(json!({
             "mcp_servers": servers,
             "shell_environment_policy": {"exclude": shell_exclusions}
         })))
     }
 
-    pub fn codex_environment(&self) -> Result<Vec<(String, String)>, McpDescriptorError> {
-        self.stdio_environment()
-    }
-
     pub fn browser_stdio(
         command: String,
         environment: [(String, String); 4],
     ) -> Result<Self, McpDescriptorError> {
-        Self::from_trusted_descriptors(vec![McpServerDescriptor::BrowserStdio(BrowserStdio {
+        let mut admission = Self {
+            has_browser: true,
+            ..Self::default()
+        };
+        admission.push_server(McpServerDescriptor::Stdio {
+            name: BROWSER_MCP_SERVER_NAME.into(),
             command,
             args: vec![crate::host_tools::HELPER_ARGUMENT.into()],
             env: environment
                 .into_iter()
                 .map(|(name, value)| McpEnv { name, value })
                 .collect(),
-        })])
+        })?;
+        Ok(admission)
     }
 
-    pub(crate) fn from_trusted_descriptors(
-        servers: Vec<McpServerDescriptor>,
-    ) -> Result<Self, McpDescriptorError> {
-        if servers.len() > MAX_SERVERS {
-            return Err(McpDescriptorError::Capacity);
+    /// Retain a bounded notice while discarding every browser descriptor and
+    /// environment entry before runtime construction.
+    #[cfg(windows)]
+    pub fn without_browser_tools(notice: &'static str) -> Self {
+        Self {
+            browser_unavailable_notice: Some(notice),
+            ..Self::default()
         }
-        for server in &servers {
-            server.validate()?;
-            if !matches!(server, McpServerDescriptor::BrowserStdio(..))
-                && server.name() == "sage-browser"
-            {
-                return Err(McpDescriptorError::Invalid);
-            }
-        }
-        Ok(Self {
-            servers,
-            browser_unavailable_notice: None,
-            artifact_capability: None,
-            agents_capability: None,
-        })
+    }
+
+    pub fn take_browser_unavailable_notice(&mut self) -> Option<&'static str> {
+        self.browser_unavailable_notice.take()
     }
 
     pub fn has_http_or_sse(&self) -> bool {
-        self.servers.iter().any(|server| {
-            matches!(
-                server,
-                McpServerDescriptor::Http { .. } | McpServerDescriptor::Sse { .. }
-            )
-        })
-    }
-
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn for_test(servers: Vec<McpServerDescriptor>) -> Result<Self, McpDescriptorError> {
-        Self::from_trusted_descriptors(servers)
+        self.servers
+            .iter()
+            .any(|server| !matches!(server, McpServerDescriptor::Stdio { .. }))
     }
 
     pub fn wire(&self) -> Vec<Value> {
