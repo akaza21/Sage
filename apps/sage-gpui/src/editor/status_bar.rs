@@ -1,8 +1,6 @@
 //! `24px` Editor status bar under the cards, and unboxed centered Editor welcome screen.
 
-use gpui::{
-    Action, AnyElement, App, Context, Entity, Role, SharedString, div, prelude::*, px, svg,
-};
+use gpui::{Action, AnyElement, App, Context, Entity, Role, SharedString, div, prelude::*, px};
 use gpui_component::{Icon, h_flex, v_flex};
 use gpui_kit_assets::IconName as AssetIcon;
 use sage_domain::repository::{FileChange, RootRepositoryStatus};
@@ -14,7 +12,7 @@ use crate::shell::{
     SwitchToAgentMode, ToggleTerminal, keys_of,
 };
 use crate::state::{ActiveOverlay, EditorRailTab, FileOption, WorkbenchState};
-use crate::theme::{SagePalette, harness_mark};
+use crate::theme::{SagePalette, harness_mark, sage_icon};
 use crate::ui::{Labeled as _, first_click, key_caps, words};
 
 use super::EditorView;
@@ -278,12 +276,7 @@ pub(super) fn render_empty_state(
         .gap(px(30.0))
         .w_full()
         .max_w(px(306.0))
-        .child(
-            svg()
-                .path("harnesses/sage-mark.svg")
-                .size(px(110.0))
-                .text_color(palette.row_selected),
-        )
+        .child(sage_icon(110.0))
         .child(
             v_flex().w_full().children(
                 commands

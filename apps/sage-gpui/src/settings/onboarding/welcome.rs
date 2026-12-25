@@ -5,8 +5,8 @@ use super::{OnboardingView, headline, icon_title};
 use crate::settings::appearance_actions::save_curated_theme;
 use crate::settings::curated_themes::{active_curated_theme_id, render_curated_theme_grid};
 use crate::settings::rows::muted_text;
-use crate::settings::ui::{card_row, card_section, card_surface, linear_card};
-use crate::theme::{SagePalette, sage_mark_icon};
+use crate::settings::ui::{card_row, card_section, linear_card};
+use crate::theme::{SagePalette, sage_icon};
 
 const CAPABILITIES: [(&str, &str, IconName); 4] = [
     (
@@ -63,31 +63,18 @@ impl OnboardingView {
 
 fn render_hero(palette: SagePalette) -> Div {
     let detail = "Run coding agents side by side, inspect diffs, edit code, and keep every session stored locally.";
-    h_flex()
-        .gap(px(14.0))
-        .child(
-            h_flex()
-                .size(px(42.0))
-                .rounded(px(10.0))
-                .bg(card_surface(palette))
-                .border_1()
-                .border_color(palette.hairline_strong)
-                .justify_center()
-                .flex_shrink_0()
-                .child(sage_mark_icon(22.0, palette.accent)),
-        )
-        .child(
-            v_flex()
-                .flex_1()
-                .min_w_0()
-                .gap(px(3.0))
-                .child(headline(
-                    18.0,
-                    "Your local-first AI coding workbench",
-                    palette,
-                ))
-                .child(muted_text(px(12.5), detail, palette).line_height(px(18.0))),
-        )
+    h_flex().gap(px(14.0)).child(sage_icon(42.0)).child(
+        v_flex()
+            .flex_1()
+            .min_w_0()
+            .gap(px(3.0))
+            .child(headline(
+                18.0,
+                "Your local-first AI coding workbench",
+                palette,
+            ))
+            .child(muted_text(px(12.5), detail, palette).line_height(px(18.0))),
+    )
 }
 
 fn render_capabilities(palette: SagePalette) -> Div {
