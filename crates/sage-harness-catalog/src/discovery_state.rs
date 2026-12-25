@@ -1,39 +1,33 @@
-use std::{
-    collections::HashMap,
-    sync::{Arc, RwLock},
-};
+use std::sync::{Arc, RwLock};
 
 use sage_acp_core::{DiscoverySource, InstalledHarness};
 use sage_acp_service::BindingRegistry;
 
-#[derive(Debug)]
-enum DiscoverySnapshot {
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+enum Phase {
+    #[default]
     Pending,
-    Presence(Vec<InstalledHarness>),
-    Discovered(Vec<InstalledHarness>),
+    Present,
+    Discovered,
 }
 
-#[derive(Debug)]
+#[derive(Debug, Default)]
 struct DiscoveryProgress {
-    snapshot: DiscoverySnapshot,
-    sources: HashMap<&'static str, DiscoverySource>,
+    phase: Phase,
+    found: Vec<(InstalledHarness, DiscoverySource)>,
     /// The present harnesses this discovery has already admitted; each is
     /// admitted once, as soon as its own probe answers.
     admitted: Vec<&'static str>,
 }
 
-#[derive(Debug, Clone)]
-pub(crate) struct DiscoveryState(Arc<RwLock<DiscoveryProgress>>);
-
-impl Default for DiscoveryState {
-    fn default() -> Self {
-        Self(Arc::new(RwLock::new(DiscoveryProgress {
-            snapshot: DiscoverySnapshot::Pending,
-            sources: HashMap::new(),
-            admitted: Vec::new(),
-        })))
+impl DiscoveryProgress {
+    fn find(&self, harness_id: &str) -> Option<&(InstalledHarness, DiscoverySource)> {
+        self.found.iter().find(|(known, _)| known.id == harness_id)
     }
 }
+
+#[derive(Debug, Default, Clone)]
+pub(crate) struct DiscoveryState(Arc<RwLock<DiscoveryProgress>>);
 
 /// The curated harnesses discovery admits; one absent from a discovery is
 /// admitted as absent when it settles.
@@ -81,14 +75,9 @@ impl DiscoveryState {
     ) {
         let mut progress = self.write();
         progress.admitted.clear();
-        if !matches!(progress.snapshot, DiscoverySnapshot::Discovered(_)) {
-            progress.sources = discovered
-                .iter()
-                .map(|(harness, source)| (harness.id, *source))
-                .collect();
-            progress.snapshot = DiscoverySnapshot::Presence(
-                discovered.into_iter().map(|(harness, _)| harness).collect(),
-            );
+        if progress.phase != Phase::Discovered {
+            progress.phase = Phase::Present;
+            progress.found = discovered;
         }
     }
 
@@ -103,14 +92,14 @@ impl DiscoveryState {
         admit(registry, probed.id, Some(probed));
         let mut progress = self.write();
         progress.admitted.push(probed.id);
-        progress.sources.insert(probed.id, source);
-        if let DiscoverySnapshot::Presence(harnesses) | DiscoverySnapshot::Discovered(harnesses) =
-            &mut progress.snapshot
-        {
-            match harnesses.iter_mut().find(|known| known.id == probed.id) {
-                Some(known) => *known = probed.clone(),
-                None => harnesses.push(probed.clone()),
-            }
+        if progress.phase == Phase::Pending {
+            return;
+        }
+        let answered = (probed.clone(), source);
+        let mut found = progress.found.iter_mut();
+        match found.find(|(known, _)| known.id == probed.id) {
+            Some(known) => *known = answered,
+            None => progress.found.push(answered),
         }
     }
 
@@ -119,29 +108,19 @@ impl DiscoveryState {
         registry: &BindingRegistry,
         discovered: Vec<(InstalledHarness, DiscoverySource)>,
     ) {
-        let items: Vec<InstalledHarness> = discovered
-            .iter()
-            .map(|(harness, _)| harness.clone())
-            .collect();
-        let sources: HashMap<&'static str, DiscoverySource> = discovered
-            .into_iter()
-            .map(|(harness, source)| (harness.id, source))
-            .collect();
         let admitted = self.read().admitted.clone();
+        let next = DiscoveryProgress {
+            phase: Phase::Discovered,
+            found: discovered,
+            admitted: Vec::new(),
+        };
         for id in DISCOVERED_HARNESSES {
             if !admitted.contains(&id) {
-                admit(
-                    registry,
-                    id,
-                    items.iter().find(|candidate| candidate.id == id),
-                );
+                admit(registry, id, next.find(id).map(|(harness, _)| harness));
             }
         }
         // One write, so no reader sees an admitted harness as checking again.
-        let mut progress = self.write();
-        progress.admitted.clear();
-        progress.sources = sources;
-        progress.snapshot = DiscoverySnapshot::Discovered(items);
+        *self.write() = next;
     }
 
     pub(crate) fn find(&self, harness_id: &str) -> Option<InstalledHarness> {
@@ -152,35 +131,18 @@ impl DiscoveryState {
     pub(crate) fn find_with_source(
         &self,
         harness_id: &str,
-    ) -> Option<(InstalledHarness, Option<DiscoverySource>)> {
-        let progress = self.read();
-        let source = progress.sources.get(harness_id).copied();
-        match &progress.snapshot {
-            DiscoverySnapshot::Pending => None,
-            DiscoverySnapshot::Presence(discovered) | DiscoverySnapshot::Discovered(discovered) => {
-                discovered
-                    .iter()
-                    .find(|candidate| candidate.id == harness_id)
-                    .cloned()
-                    .map(|harness| (harness, source))
-            }
-        }
+    ) -> Option<(InstalledHarness, DiscoverySource)> {
+        self.read().find(harness_id).cloned()
     }
 
     pub(crate) fn is_pending(&self) -> bool {
-        matches!(self.read().snapshot, DiscoverySnapshot::Pending)
+        self.read().phase == Phase::Pending
     }
 
     pub(crate) fn is_version_checking(&self, harness_id: &str) -> bool {
         let progress = self.read();
-        match &progress.snapshot {
-            DiscoverySnapshot::Presence(discovered) => {
-                !progress.admitted.contains(&harness_id)
-                    && discovered
-                        .iter()
-                        .any(|candidate| candidate.id == harness_id)
-            }
-            DiscoverySnapshot::Pending | DiscoverySnapshot::Discovered(_) => false,
-        }
+        progress.phase == Phase::Present
+            && !progress.admitted.contains(&harness_id)
+            && progress.find(harness_id).is_some()
     }
 }
