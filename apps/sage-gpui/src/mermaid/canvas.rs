@@ -15,11 +15,11 @@ use super::canvas_menu::{DiagramMenuCtx, render_diagram_more_popover};
 use super::card::{DiagramEntryState, DiagramRasterSpec, cached_diagram};
 use super::diagram_stage::{ArtifactZoomStageSpec, render_diagram_zoom_stage};
 use super::highlight::ScrollbarMode;
+use super::normalize::MAX_DISPLAY_H;
 use super::normalize::{
     BOLD_SMALL_TEXT_SCALE_THRESHOLD, HOVER_GUTTER_H, MAX_INLINE_DISPLAY_EDGE,
     compute_inline_display_size, inline_placeholder_height,
 };
-use super::svg_safe::MAX_DISPLAY_H;
 use super::text_overlay::render_image_with_optional_overlay;
 use super::viewport_pool::{
     ViewportRasterRequest, compute_artifact_stage_plan, release_viewport_raster,

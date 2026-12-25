@@ -11,6 +11,7 @@ use gpui::{App, Entity, EntityId, RenderImage};
 use sage_domain::chat::WorkbenchWindowMode;
 
 use super::card::{diagram_cache_bytes, evict_inline_to_budget};
+use super::normalize::MAX_DISPLAY_H;
 use super::normalize::{
     MAX_CACHE_BYTES, ViewportRasterPlan, ViewportRasterSpec, compute_diagram_display_layout,
     compute_viewport_raster_plan, set_shared_viewport_pool_bytes,
@@ -19,7 +20,6 @@ use super::raster::{
     ViewportStageKey, make_viewport_stage_key, rasterize_diagram_for_viewport,
     viewport_raster_debounce_ms,
 };
-use super::svg_safe::MAX_DISPLAY_H;
 use super::viewport_raster::{CachedDiagram, clear_parsed_svg_cache};
 use super::zoom_pan::{ARTIFACT_STAGE_PAD_PX, ZoomPanState, artifact_stage_height};
 use crate::editor::image_tab::drop_render_image;
