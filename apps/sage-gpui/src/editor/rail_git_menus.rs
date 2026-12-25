@@ -200,6 +200,7 @@ pub(super) fn render_recent_commits(
                 )
                 .child(
                     Button::new("scm-commits-back")
+                        .debug_selector(|| "scm-commits-back".into())
                         .xsmall()
                         .ghost()
                         .label("Back")
@@ -224,6 +225,7 @@ pub(super) fn render_recent_commits(
             panel = panel.child(
                 h_flex()
                     .id(SharedString::from(format!("scm-rc-{idx}")))
+                    .debug_selector(move || format!("scm-rc-{idx}"))
                     .px_1p5()
                     .py_0p5()
                     .gap_1p5()

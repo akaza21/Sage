@@ -149,10 +149,16 @@ pub(super) fn render_device_popover(
         .child(
             MenuRow::new(format!("dev-rename-{slot_tag}"), "Rename this device")
                 .icon(AssetIcon::Pencil)
-                .shortcut(local_name)
                 .on_pick(palette, composer, |c, _, cx| {
                     c.open_settings(SettingsSection::Appearance, cx);
-                }),
+                })
+                .child(
+                    div()
+                        .flex_shrink_0()
+                        .text_size(px(11.0))
+                        .text_color(palette.text_muted)
+                        .child(local_name),
+                ),
         )
         .child(
             h_flex()
