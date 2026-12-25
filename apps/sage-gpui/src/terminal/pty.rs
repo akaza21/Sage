@@ -1,4 +1,6 @@
 use std::path::PathBuf;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use sage_acp_protocol::contract::{ProjectGeneration, SageProjectId, SageRootId};
 use sage_core::text::clip_utf8;
@@ -24,7 +26,7 @@ const HOME_TERMINAL_ROOT_ID: &str = "sage-home-root";
 enum PtyCommand {
     Write(Vec<u8>),
     Resize(GridSize),
-    ClearAtPrompt,
+    ClearAtPrompt { rows: usize },
 }
 
 #[derive(Clone)]
@@ -131,12 +133,14 @@ pub(super) struct PtyClient {
     commands: mpsc::Sender<PtyCommand>,
     access: ShellAccess,
     handle: TerminalHandle,
+    cleared_rows: Arc<AtomicUsize>,
 }
 
 impl PtyClient {
     fn new(access: ShellAccess, handle: TerminalHandle) -> Self {
         let (commands, mut queue) = mpsc::channel(COMMAND_CHANNEL_CAP);
-        let worker = access.clone();
+        let cleared_rows = Arc::<AtomicUsize>::default();
+        let (worker, cleared) = (access.clone(), cleared_rows.clone());
         access.runtime.tokio_handle().spawn(async move {
             let (terminals, scope) = (worker.runtime.terminals(), &worker.scope);
             while let Some(command) = queue.recv().await {
@@ -145,8 +149,12 @@ impl PtyClient {
                     PtyCommand::Resize(GridSize { cols, rows }) => {
                         _ = terminals.resize(&worker, scope, handle, cols, rows).await;
                     }
-                    PtyCommand::ClearAtPrompt => {
-                        _ = terminals.clear_at_prompt(&worker, scope, handle).await;
+                    PtyCommand::ClearAtPrompt { rows } => {
+                        cleared.store(rows, Ordering::Release);
+                        let is_cleared = terminals.clear_at_prompt(&worker, scope, handle).await;
+                        if !is_cleared.unwrap_or_default() {
+                            cleared.store(0, Ordering::Release);
+                        }
                     }
                 }
             }
@@ -155,6 +163,7 @@ impl PtyClient {
             commands,
             access,
             handle,
+            cleared_rows,
         }
     }
 
@@ -167,8 +176,20 @@ impl PtyClient {
         _ = self.commands.try_send(PtyCommand::Resize(size));
     }
 
-    pub(super) fn clear_at_prompt(&self) {
-        _ = self.commands.try_send(PtyCommand::ClearAtPrompt);
+    pub(super) fn clear_at_prompt(&self, above: usize) {
+        if above > 0 {
+            let rows = above + 1;
+            _ = self.commands.try_send(PtyCommand::ClearAtPrompt { rows });
+        }
+    }
+
+    pub(super) fn take_cleared_rows(&self, scrolled_off: usize) -> usize {
+        let take = |rows: usize| {
+            let left = rows.saturating_sub(scrolled_off);
+            Some(if left > 1 { left } else { 0 })
+        };
+        let rows = (self.cleared_rows).fetch_update(Ordering::AcqRel, Ordering::Acquire, take);
+        rows.unwrap_or_default().min(scrolled_off)
     }
 
     pub(super) fn read_output(&self) -> mpsc::Receiver<Vec<u8>> {

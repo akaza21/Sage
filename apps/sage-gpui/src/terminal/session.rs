@@ -39,7 +39,6 @@ pub(super) struct TerminalTab {
     parser: Processor,
     pub(super) ended: bool,
     pub(super) bell_active: bool,
-    pub(super) cleared_rows: usize,
     _reader: Task<()>,
 }
 
@@ -253,7 +252,6 @@ impl TerminalDock {
             parser: Processor::new(),
             ended: false,
             bell_active: false,
-            cleared_rows: 0,
             _reader: reader,
         };
         tab.pty.write_bytes(slot.typed);

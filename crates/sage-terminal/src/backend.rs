@@ -15,8 +15,8 @@ pub trait TerminalProcess: Send {
     fn write(&mut self, bytes: &[u8]) -> Result<(), TerminalError>;
     fn resize(&mut self, columns: u16, rows: u16) -> Result<(), TerminalError>;
     fn terminate(&mut self) -> Result<(), TerminalError>;
-    fn clear_at_prompt(&mut self) -> Result<(), TerminalError> {
-        Ok(())
+    fn clear_at_prompt(&mut self) -> Result<bool, TerminalError> {
+        Ok(false)
     }
 }
 

@@ -219,7 +219,9 @@ impl WorkbenchState {
                 })
                 .await;
             let _ = this.update(cx, |s, cx| {
-                if s.async_refresh.chat_page_load_gen.get(&cid).copied() != Some(load_gen) {
+                let newest = s.async_refresh.chat_page_load_gen.get(&cid).copied();
+                let shows_something = s.chat_pages.contains_key(&cid) || res.is_err();
+                if newest != Some(load_gen) && shows_something {
                     return;
                 }
                 if !s.visible_chat_ids().iter().any(|id| id == &cid) {

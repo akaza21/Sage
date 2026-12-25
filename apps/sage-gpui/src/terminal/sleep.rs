@@ -12,9 +12,7 @@ impl TerminalDock {
     pub(super) fn input_tab_mut(&mut self) -> Option<&mut TerminalTab> {
         let tab_id = self.active_tab_id()?;
         self.sleepable_tabs.remove(&tab_id);
-        let tab = self.sessions.get_mut(&tab_id)?;
-        tab.cleared_rows = 0;
-        Some(tab)
+        self.sessions.get_mut(&tab_id)
     }
 
     pub(super) fn leave_editor_mode(&mut self, dock_visible: bool) {

@@ -12,6 +12,7 @@ use crate::runtime::BackendRuntime;
 use crate::state::RightPaneLens;
 
 use super::TerminalDock;
+use super::ansi::SCROLLBACK_HISTORY;
 use super::session::TerminalTab;
 use crate::ui::toast;
 
@@ -29,8 +30,11 @@ pub enum TerminalCommand {
 impl TerminalTab {
     pub(super) fn drop_cleared_rows(&mut self) {
         let scrolled_off = self.term.history_size();
-        if scrolled_off > 0 && scrolled_off <= std::mem::take(&mut self.cleared_rows) {
-            self.term.clear_screen(ClearMode::Saved);
+        let cleared = self.pty.take_cleared_rows(scrolled_off);
+        if cleared > 0 {
+            let grid = self.term.grid_mut();
+            grid.update_history(scrolled_off - cleared);
+            grid.update_history(SCROLLBACK_HISTORY);
         }
     }
 }
@@ -200,8 +204,7 @@ impl TerminalDock {
                 let above = usize::try_from(prompt.line.0).unwrap_or_default();
                 if cfg!(windows) {
                     tab.term.grid_mut().reset_region(..prompt.line);
-                    tab.cleared_rows = above + 1;
-                    tab.pty.clear_at_prompt();
+                    tab.pty.clear_at_prompt(above);
                 } else {
                     tab.term.scroll_up(above);
                     tab.term.move_up(above);
