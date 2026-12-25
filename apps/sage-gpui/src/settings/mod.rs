@@ -54,10 +54,9 @@ pub(crate) use self::editor_choices::TERMINAL_SHELLS;
 pub use self::editor_options::EditorOptions;
 pub use self::harness_actions::{join_multiline_args, parse_multiline_args};
 pub use self::harness_readiness::{
-    HarnessAuthDisplay, HarnessCardState, HarnessReadinessGroup, HarnessSummaryCounts,
-    ModelMenuEmptyState, card_status_summary, classify_harness_auth, classify_harness_readiness,
-    default_selector_harnesses, format_unavailable_reason, harness_has_live_quota,
-    is_default_eligible, is_harness_visible_in_settings, readiness_group,
+    HarnessAuthDisplay, HarnessCardState, HarnessSummaryCounts, ModelMenuEmptyState,
+    card_status_summary, classify_harness_auth, classify_harness_readiness,
+    default_selector_harnesses, format_unavailable_reason, is_harness_visible_in_settings,
     resolve_displayed_default_harness_id, summarize_harnesses, visible_harnesses_grouped,
 };
 

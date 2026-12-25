@@ -13,6 +13,7 @@ use sage_acp_protocol::{
         },
     },
 };
+use sage_core::text::clip_utf8;
 
 mod startup;
 
@@ -383,9 +384,8 @@ pub(in crate::sdk) fn clip(value: &str, max: usize) -> String {
     if value.len() <= max {
         return value.to_owned();
     }
-    let mut end = max.saturating_sub(CLIPPED.len());
-    while !value.is_char_boundary(end) {
-        end -= 1;
-    }
-    format!("{}{CLIPPED}", &value[..end])
+    format!(
+        "{}{CLIPPED}",
+        clip_utf8(value, max.saturating_sub(CLIPPED.len()))
+    )
 }

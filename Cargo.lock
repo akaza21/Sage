@@ -6727,7 +6727,6 @@ dependencies = [
  "serde_json",
  "time",
  "tokio",
- "uuid",
  "windows-sys 0.61.2",
 ]
 

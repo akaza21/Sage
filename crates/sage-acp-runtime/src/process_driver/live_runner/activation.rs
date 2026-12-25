@@ -1,6 +1,5 @@
 use crate::{ActivationProcessDriver, RunnerProcessControl};
 
-use super::WorkerState;
 use crate::process_driver::{
     DriverMailbox, FirstTurnWorkerState, HarnessProcess, RunnerStartSubstep,
 };
@@ -13,7 +12,7 @@ pub(super) struct ActivationCompletionFailure<H: HarnessProcess<Tree: RunnerProc
 pub(super) async fn complete<H: HarnessProcess<Tree: RunnerProcessControl>>(
     mut driver: ActivationProcessDriver<H>,
     mailbox: &DriverMailbox,
-) -> Result<WorkerState<H>, Box<ActivationCompletionFailure<H>>> {
+) -> Result<FirstTurnWorkerState<H>, Box<ActivationCompletionFailure<H>>> {
     if let Err(error) = driver.begin() {
         driver.log_startup_failure("live_runner.activation.begin", &error);
         return Err(Box::new(ActivationCompletionFailure {

@@ -12,6 +12,7 @@ use super::wire::{
     MessageResult, ReadArgs, ReadResult, SpawnArgs, SpawnResult, WaitArgs, WaitResult,
     wrap_error_envelope, wrap_success_envelope,
 };
+use crate::mcp_rpc::McpServerInfo;
 
 const MAX_FRAME_BYTES: usize = 131_072;
 pub const SERVER_INSTRUCTIONS: &str = "Completion wakes this chat. Do not poll. Use sage_list_harnesses to inspect capabilities, sage_spawn_subthread to start a child sub-agent, sage_read_subthread to inspect results, sage_message_subthread for follow-ups, sage_cancel_subthread to stop a child, sage_list_subthreads to list children, and sage_wait_subthread only when the current turn needs the result synchronously.";
@@ -51,38 +52,15 @@ impl<P: AgentsOrchestrationPort> AgentsMcpServer<P> {
         frame: &[u8],
         disconnect: Arc<WaitCancelToken>,
     ) -> Option<Vec<u8>> {
-        if frame.len() > MAX_FRAME_BYTES {
-            return Some(rpc_error(&Value::Null, -32600, "Frame exceeds limit"));
-        }
-        let value: Value = match serde_json::from_slice(frame) {
-            Ok(v) => v,
-            Err(_) => return Some(rpc_error(&Value::Null, -32700, "Invalid JSON")),
+        let server = McpServerInfo {
+            name: AGENTS_MCP_SERVER_NAME,
+            version: AGENTS_PROTOCOL_VERSION,
+            instructions: SERVER_INSTRUCTIONS.to_owned(),
+            tools: agents_mcp_tools,
         };
-        if JsonRpcEnvelope::is_notification(&value) {
-            return None;
-        }
-        let envelope: JsonRpcEnvelope = match serde_json::from_value(value) {
-            Ok(e) => e,
-            Err(_) => return Some(rpc_error(&Value::Null, -32600, "Invalid request")),
-        };
-        if envelope.jsonrpc != "2.0" || (!envelope.id.is_string() && !envelope.id.is_number()) {
-            return Some(rpc_error(&Value::Null, -32600, "Invalid JSON-RPC envelope"));
-        }
-        let result = match envelope.method.as_str() {
-            "initialize" => json!({
-                "protocolVersion": envelope.negotiated_protocol_version(),
-                "capabilities": {"tools": {}},
-                "serverInfo": {"name": AGENTS_MCP_SERVER_NAME, "version": AGENTS_PROTOCOL_VERSION},
-                "instructions": SERVER_INSTRUCTIONS
-            }),
-            "ping" => json!({}),
-            "tools/list" => json!({ "tools": agents_mcp_tools() }),
-            "tools/call" => self.handle_tool_call(envelope.params, disconnect),
-            "resources/list" => json!({ "resources": [] }),
-            "prompts/list" => json!({ "prompts": [] }),
-            _ => return Some(rpc_error(&envelope.id, -32601, "Method not found")),
-        };
-        serde_json::to_vec(&json!({"jsonrpc": "2.0", "id": envelope.id, "result": result})).ok()
+        server.answer(frame, MAX_FRAME_BYTES, |params| {
+            self.handle_tool_call(params, disconnect)
+        })
     }
 
     pub fn call_tool(&self, name: &str, args: Value, disconnect: Arc<WaitCancelToken>) -> Value {
@@ -131,15 +109,6 @@ fn decode_tool<A: for<'de> Deserialize<'de>, T: Serialize>(
     let parsed = serde_json::from_value::<A>(args)
         .map_err(|e| DelegationError::invalid_arguments(format!("Invalid arguments: {e}")))?;
     encode_tool(run(parsed))
-}
-
-fn rpc_error(id: &Value, code: i32, message: &str) -> Vec<u8> {
-    serde_json::to_vec(&json!({
-        "jsonrpc": "2.0",
-        "id": id,
-        "error": {"code": code, "message": message}
-    }))
-    .unwrap_or_default()
 }
 
 impl<P: AgentsOrchestrationPort> sage_acp_core::AgentsCapability for AgentsMcpServer<P> {

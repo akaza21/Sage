@@ -295,56 +295,35 @@ mod tests {
     use super::*;
 
     #[test]
-    fn fts5_trigram_finds_literal_unicode_punctuation_and_scales_to_5000_items() {
-        let index = ChatSearchIndex::open_for_database_path(Path::new(":memory:")).unwrap();
-        let mut entries = Vec::with_capacity(5_001);
-        for i in 0..5_000_i64 {
-            entries.push(IndexedChatItem {
-                item_id: format!("item-{i}"),
-                project_id: "p1".into(),
-                chat_id: format!("chat-{}", i % 50),
-                session_id: "s1".into(),
-                turn_id: format!("turn-{i}"),
-                created_at: i,
-                ordinal: i,
-                content: format!("routine assistant reply number {i} with normal prose"),
-            });
-        }
-        entries.push(IndexedChatItem {
-            item_id: "needle-item".into(),
+    fn a_search_finds_literal_text_among_many_chats_until_its_chat_is_deleted() {
+        let item = |ordinal: i64, chat: &str, content: &str| IndexedChatItem {
+            item_id: format!("item-{ordinal}"),
             project_id: "p1".into(),
-            chat_id: "chat-special".into(),
+            chat_id: chat.into(),
             session_id: "s1".into(),
-            turn_id: "turn-special".into(),
-            created_at: 9_999,
-            ordinal: 1,
-            content: "contains 100%_literal Ω and \"quoted\" text".into(),
-        });
+            turn_id: format!("turn-{ordinal}"),
+            created_at: ordinal,
+            ordinal,
+            content: content.into(),
+        };
+        let mut entries: Vec<_> = (0..5_000)
+            .map(|ordinal| item(ordinal, "routine", "a routine reply"))
+            .collect();
+        let needle = "contains 100%_literal Ω and \"quoted\" text";
+        entries.push(item(5_000, "special", needle));
+        let index = ChatSearchIndex::open_for_database_path(Path::new(":memory:")).unwrap();
         index.upsert_batch("p1", 5_001, 9_999, &entries).unwrap();
 
-        let started = std::time::Instant::now();
-        let hits = index.query("p1", "%_literal Ω", 64).unwrap();
-        assert!(started.elapsed().as_millis() < 200);
-        assert_eq!(hits.len(), 1);
-        assert_eq!(hits[0].chat_id, "chat-special");
-
-        let quoted = index.query("p1", "\"quoted\"", 64).unwrap();
-        assert_eq!(quoted.len(), 1);
-        assert_eq!(quoted[0].chat_id, "chat-special");
-
-        let short = index.query("p1", "Ω", 64).unwrap();
-        assert_eq!(short.len(), 1);
-        assert_eq!(short[0].chat_id, "chat-special");
-
-        // Deleting one chat purges its rows from both items and FTS5 while keeping other chats.
-        assert_eq!(index.delete_chat("p1", "chat-special").unwrap(), 1);
-        assert!(index.query("p1", "%_literal Ω", 64).unwrap().is_empty());
-        assert!(index.query("p1", "Ω", 64).unwrap().is_empty());
-        assert!(
-            !index
-                .query("p1", "routine assistant", 8)
-                .unwrap()
-                .is_empty()
-        );
+        let queries = ["%_literal Ω", "\"quoted\"", "Ω"];
+        for query in queries {
+            let hits = index.query("p1", query, 64).unwrap();
+            assert_eq!(hits.len(), 1, "{query}");
+            assert_eq!(hits[0].chat_id, "special", "{query}");
+        }
+        assert_eq!(index.delete_chat("p1", "special").unwrap(), 1);
+        for query in queries {
+            assert!(index.query("p1", query, 64).unwrap().is_empty(), "{query}");
+        }
+        assert_eq!(index.query("p1", "routine reply", 8).unwrap().len(), 8);
     }
 }

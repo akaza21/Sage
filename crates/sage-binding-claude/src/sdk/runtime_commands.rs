@@ -87,9 +87,17 @@ impl ClaudeSdkRuntime {
         {
             return Err(AdapterRuntimeError::Operation);
         }
+        self.send_request(BridgeCommand::Initialize, InflightOutcome::Initialize)
+    }
+
+    fn send_request(
+        &mut self,
+        command: BridgeCommand,
+        outcome: InflightOutcome,
+    ) -> Result<AdapterEgress, AdapterRuntimeError> {
         let sdk = self
             .bridge()?
-            .outbound(BridgeCommand::Initialize)
+            .outbound(command)
             .map_err(|_| AdapterRuntimeError::Operation)?;
         let sent = SdkBridge::sent(&sdk).ok_or(AdapterRuntimeError::Frame)?;
         let frame = match sdk_frame(&sdk) {
@@ -101,7 +109,7 @@ impl ClaudeSdkRuntime {
         };
         let id = self.reserve_request_id()?;
         let token = EgressToken::request(id);
-        self.push_inflight(token.clone(), sent, InflightOutcome::Initialize);
+        self.push_inflight(token.clone(), sent, outcome);
         Ok(AdapterEgress::new(frame, token))
     }
 
@@ -115,23 +123,9 @@ impl ClaudeSdkRuntime {
         }
         RequiredText::<16_384>::new("nativeRoot", native_root)
             .map_err(|_| AdapterRuntimeError::Operation)?;
-        let sdk = self
-            .bridge()?
-            .outbound(BridgeCommand::StartSession)
-            .map_err(|_| AdapterRuntimeError::Operation)?;
-        let sent = SdkBridge::sent(&sdk).ok_or(AdapterRuntimeError::Frame)?;
-        let frame = match sdk_frame(&sdk) {
-            Ok(frame) => frame,
-            Err(error) => {
-                self.bridge()?.undo(&sent);
-                return Err(error);
-            }
-        };
-        let id = self.reserve_request_id()?;
-        let token = EgressToken::request(id);
+        let egress = self.send_request(BridgeCommand::StartSession, InflightOutcome::Session)?;
         self.pending_session_open = Some(expected_id);
-        self.push_inflight(token.clone(), sent, InflightOutcome::Session);
-        Ok(AdapterEgress::new(frame, token))
+        Ok(egress)
     }
 
     fn start_prompt(

@@ -107,28 +107,7 @@ impl ClaudeSdkRuntime {
                 .filter(|record| record.state == DenialState::Pending)
                 .map(|record| record.tool_id.clone())
                 .ok_or(AdapterRuntimeError::MandatoryDenyTeardown)?;
-            let identity = turn_ids_of(
-                &self.binding,
-                self.epoch,
-                &self.session_id,
-                self.active.as_ref(),
-            )
-            .map_err(|_| AdapterRuntimeError::MandatoryDenyTeardown)?;
-            let events = self
-                .translator
-                .settle_tool_permission(
-                    &tool_id,
-                    ToolState::Cancelled,
-                    "Permission cancelled",
-                    &identity,
-                    &NoResources,
-                )
-                .map_err(|_| AdapterRuntimeError::MandatoryDenyTeardown)?;
-            self.deferred.extend(
-                events
-                    .into_iter()
-                    .filter(|event| matches!(event, sage_acp_core::AdapterEvent::Item { .. })),
-            );
+            self.settle_refused_tool(&tool_id, ToolState::Cancelled, "Permission cancelled")?;
             if let Some(record) = self.denials.get_mut(request_id) {
                 record.reply = PermissionReply::Cancelled;
                 record.state = DenialState::Committed;
@@ -152,28 +131,7 @@ impl ClaudeSdkRuntime {
             .map(|record| (record.state, record.tool_id.clone()))
             .ok_or(AdapterRuntimeError::MandatoryDenyTeardown)?;
         if state == DenialState::Pending {
-            let identity = turn_ids_of(
-                &self.binding,
-                self.epoch,
-                &self.session_id,
-                self.active.as_ref(),
-            )
-            .map_err(|_| AdapterRuntimeError::MandatoryDenyTeardown)?;
-            let events = self
-                .translator
-                .settle_tool_permission(
-                    &tool_id,
-                    ToolState::Declined,
-                    "Permission declined",
-                    &identity,
-                    &NoResources,
-                )
-                .map_err(|_| AdapterRuntimeError::MandatoryDenyTeardown)?;
-            self.deferred.extend(
-                events
-                    .into_iter()
-                    .filter(|event| matches!(event, sage_acp_core::AdapterEvent::Item { .. })),
-            );
+            self.settle_refused_tool(&tool_id, ToolState::Declined, "Permission declined")?;
             if let Some(record) = self.denials.get_mut(request_id) {
                 record.state = DenialState::Committed;
             }
@@ -188,6 +146,31 @@ impl ClaudeSdkRuntime {
             })
             .then_some(())
             .ok_or(AdapterRuntimeError::MandatoryDenyTeardown)
+    }
+
+    fn settle_refused_tool(
+        &mut self,
+        tool_id: &str,
+        state: ToolState,
+        message: &str,
+    ) -> Result<(), AdapterRuntimeError> {
+        let events = turn_ids_of(
+            &self.binding,
+            self.epoch,
+            &self.session_id,
+            self.active.as_ref(),
+        )
+        .and_then(|identity| {
+            self.translator
+                .settle_tool_permission(tool_id, state, message, &identity, &NoResources)
+        })
+        .map_err(|_| AdapterRuntimeError::MandatoryDenyTeardown)?;
+        self.deferred.extend(
+            events
+                .into_iter()
+                .filter(|event| matches!(event, sage_acp_core::AdapterEvent::Item { .. })),
+        );
+        Ok(())
     }
 
     pub(super) fn resolve_egress_inner(
@@ -227,14 +210,6 @@ impl ClaudeSdkRuntime {
             return Ok(());
         }
         if let Some(request_id) = token.allow_request() {
-            if matches!(
-                resolution,
-                EgressResolution::QueueRejected
-                    | EgressResolution::WriteZeroBytes
-                    | EgressResolution::DeliveryUnknown
-            ) {
-                return Err(AdapterRuntimeError::EgressIntent);
-            }
             let record = self
                 .denials
                 .get_mut(request_id)

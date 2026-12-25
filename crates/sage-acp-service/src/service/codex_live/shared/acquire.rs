@@ -13,7 +13,7 @@ use super::super::{
     helpers::{after_launch, map_gate_error, recovery_required},
     types::{ActivationAbortIntent, PendingCodexRecovery},
 };
-use super::{CodexSharedHostPool, CodexStdin, CodexStdout, transport::RunnerCancellation};
+use super::{CodexSharedHostPool, CodexStdin, CodexStdout};
 
 pub(crate) struct AcquiredCodexPipes {
     pub(in super::super) session_lease: SessionTreeLease,
@@ -125,14 +125,8 @@ impl Lane<'_> {
                     "Codex live session process launch failed"
                 );
                 return Err(self
-                    .abort_failed_launch(
-                        abort,
-                        session_lease,
-                        failure,
-                        ActivationAbortCategory::LaunchFailure,
-                    )
-                    .await
-                    .unwrap_err());
+                    .abort_failed_launch(abort, session_lease, failure)
+                    .await);
             }
         };
         let (operation_deadline, cleanup_deadline) = after_launch(
@@ -140,68 +134,32 @@ impl Lane<'_> {
             launch_started.elapsed(),
         );
         let (raw_stdin, raw_stdout, raw_control) = tree.into_parts();
-        if !CodexSharedHostPool::can_share(spec) {
-            let mut stdin = CodexStdin::Direct(raw_stdin);
-            let control = RunnerControl::from(raw_control);
-            let (session_lease, active) = self
-                .begin_active_operation(
-                    gate_prepared,
-                    abort,
-                    session_lease,
-                    &mut stdin,
-                    &control,
-                    cleanup_deadline,
-                )
-                .await?;
-            return Ok(AcquiredCodexPipes {
+        let mut stdin = CodexStdin::Direct(raw_stdin);
+        let control = RunnerControl::from(raw_control.clone());
+        let (session_lease, active) = self
+            .begin_active_operation(
+                gate_prepared,
+                abort,
                 session_lease,
-                stdin,
-                stdout: CodexStdout::Direct(raw_stdout),
-                control,
-                active,
-                operation_deadline,
+                &mut stdin,
+                &control,
                 cleanup_deadline,
-            });
-        }
-        let cancel_control = RunnerControl::from(raw_control.clone());
-        let active = match self.codex_gate.begin(&gate_prepared) {
-            Ok(active) => active,
-            Err(_) => {
-                let mut stdin = CodexStdin::Direct(raw_stdin);
-                return Err(self
-                    .abort_pre_runner(
-                        abort,
-                        session_lease,
-                        &mut stdin,
-                        &cancel_control,
-                        cleanup_deadline,
-                        ActivationAbortCategory::AssemblyFailure,
-                        CodexLaunchSetupError::ActiveOperation,
-                        None,
-                    )
-                    .await
-                    .unwrap_err());
+            )
+            .await?;
+        let raw_stdin = match stdin {
+            CodexStdin::Direct(raw_stdin) if CodexSharedHostPool::can_share(spec) => raw_stdin,
+            stdin => {
+                return Ok(AcquiredCodexPipes {
+                    session_lease,
+                    stdin,
+                    stdout: CodexStdout::Direct(raw_stdout),
+                    control,
+                    active,
+                    operation_deadline,
+                    cleanup_deadline,
+                });
             }
         };
-        if active
-            .register_cancellation(RunnerCancellation::arc(cancel_control.clone()))
-            .is_err()
-        {
-            let mut stdin = CodexStdin::Direct(raw_stdin);
-            return Err(self
-                .abort_pre_runner(
-                    abort,
-                    session_lease,
-                    &mut stdin,
-                    &cancel_control,
-                    cleanup_deadline,
-                    ActivationAbortCategory::AssemblyFailure,
-                    CodexLaunchSetupError::ControlRegistration,
-                    Some(active),
-                )
-                .await
-                .unwrap_err());
-        }
         match self.codex_shared_hosts.launch_first(
             &abort.binding_digest,
             spec,
@@ -260,18 +218,13 @@ impl Lane<'_> {
                         stdin,
                         control,
                         cleanup_deadline,
-                        ActivationAbortCategory::AssemblyFailure,
                         CodexLaunchSetupError::ActiveOperation,
                         None,
                     )
-                    .await
-                    .unwrap_err());
+                    .await);
             }
         };
-        if active
-            .register_cancellation(RunnerCancellation::arc(control.clone()))
-            .is_err()
-        {
+        if active.register_control(control.clone()).is_err() {
             return Err(self
                 .abort_pre_runner(
                     abort,
@@ -279,12 +232,10 @@ impl Lane<'_> {
                     stdin,
                     control,
                     cleanup_deadline,
-                    ActivationAbortCategory::AssemblyFailure,
                     CodexLaunchSetupError::ControlRegistration,
                     Some(active),
                 )
-                .await
-                .unwrap_err());
+                .await);
         }
         Ok((session_lease, active))
     }

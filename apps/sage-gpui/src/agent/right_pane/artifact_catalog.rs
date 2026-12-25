@@ -6,6 +6,7 @@ use std::collections::HashSet;
 
 use gpui_kit_assets::IconName as AssetIcon;
 use sage_core::artifacts::{ArtifactKind, ArtifactRecord};
+use sage_core::text::clip_utf8;
 use sage_domain::repository::FileChange;
 
 use crate::state::{ChatTurnFilter, LoadedChat, chat_edited_files_for_filter};
@@ -362,14 +363,7 @@ pub(super) struct ArtifactCatalogPage {
 }
 
 fn content_prefix(markdown: &str) -> &str {
-    if markdown.len() <= CONTENT_SEARCH_PREFIX_BYTES {
-        return markdown;
-    }
-    let mut end = CONTENT_SEARCH_PREFIX_BYTES;
-    while end > 0 && !markdown.is_char_boundary(end) {
-        end -= 1;
-    }
-    &markdown[..end]
+    clip_utf8(markdown, CONTENT_SEARCH_PREFIX_BYTES)
 }
 
 fn matches_query(art: &ChatArtifact, query_lower: &str) -> bool {

@@ -10,7 +10,7 @@ use super::{
         is_safe_explicit_path,
     },
     redact_tokens, rewrite_admitted_path,
-    set_aside::SetAside,
+    set_aside::{SetAside, hide_piped_secrets},
 };
 use crate::redaction::text::{
     self, Mode,
@@ -103,7 +103,7 @@ pub fn sanitize_permission_command_with_roots(
     let unescaped = collapse_windows_path_backslashes(&neutral);
     let mut aside = SetAside::new(unescaped.as_ref());
     let staged = aside.here_texts(unescaped.as_ref(), workspace_roots)?;
-    let staged = aside.plain_user_flags(&staged);
+    let staged = aside.plain_user_flags(&hide_piped_secrets(&staged));
     if staged
         .split_whitespace()
         .any(|word| is_forbidden_path_word(word, workspace_roots))

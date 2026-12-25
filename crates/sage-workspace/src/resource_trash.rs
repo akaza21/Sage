@@ -207,29 +207,5 @@ fn commit_from_observation(
 
 mod platform;
 
-/// Test-only hooks for the app's Trash command tests.
-#[cfg(any(test, feature = "test-support"))]
-pub mod test_support {
-    use sage_core::error::AppResult;
-    use sage_domain::resource::ResourceRef;
-
-    use super::{ResourceTrashMarker, TrashResourceKind};
-    use crate::Workspace;
-
-    /// The checks a Trash move makes before moving `source`, returning its
-    /// parent.
-    pub fn preflight_resource_trash(
-        workspace: &Workspace,
-        source: &ResourceRef,
-        kind: TrashResourceKind,
-    ) -> AppResult<ResourceRef> {
-        workspace.preflight_resource_trash(source, kind)
-    }
-
-    pub fn record_mutation_started(marker: &ResourceTrashMarker) {
-        marker.record_mutation_started();
-    }
-}
-
 #[cfg(test)]
 mod tests;

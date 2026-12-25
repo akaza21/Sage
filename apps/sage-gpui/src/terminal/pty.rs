@@ -5,6 +5,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use sage_acp_protocol::contract::{ProjectGeneration, SageProjectId, SageRootId};
 use sage_core::error::AppResult;
+use sage_core::text::clip_utf8;
 use sage_domain::resource::ResourceRef;
 use sage_project::ProjectRootAuthority;
 use sage_terminal::{
@@ -375,10 +376,7 @@ async fn write_bytes_chunked(
         let split_at = if rest.len() <= INPUT_BYTES {
             rest.len()
         } else {
-            let mut end = INPUT_BYTES;
-            while end > 0 && !rest.is_char_boundary(end) {
-                end -= 1;
-            }
+            let end = clip_utf8(rest, INPUT_BYTES).len();
             end.max(1)
         };
         let (chunk, tail) = rest.split_at(split_at);

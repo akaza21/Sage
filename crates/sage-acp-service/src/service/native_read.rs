@@ -114,20 +114,7 @@ fn page_reply(
         Ok(reply @ (NativeRpcReply::TurnsPage(_) | NativeRpcReply::SessionsPage(_))) => Ok(reply),
         Ok(NativeRpcReply::TooLarge) => Err(NativeReadError::TooLarge),
         Ok(NativeRpcReply::Rejected) => Err(NativeReadError::Rejected),
-        Ok(
-            NativeRpcReply::GoalApplied
-            | NativeRpcReply::GoalCommand(_)
-            | NativeRpcReply::Forked(_)
-            | NativeRpcReply::Released
-            | NativeRpcReply::UsageRead
-            | NativeRpcReply::BackgroundTerminals(_)
-            | NativeRpcReply::TerminalsStopped
-            | NativeRpcReply::Controlled(_)
-            | NativeRpcReply::ControlRefused(_)
-            | NativeRpcReply::FileRewindPlan(_)
-            | NativeRpcReply::McpServers(_)
-            | NativeRpcReply::McpSignIn(_),
-        ) => Err(NativeReadError::RecoveryRequired),
+        Ok(_) => Err(NativeReadError::RecoveryRequired),
         Err(HostError::Intent | HostError::State) => Err(NativeReadError::Unavailable),
         Err(_) => Err(NativeReadError::RecoveryRequired),
     }

@@ -1,4 +1,5 @@
 use crate::session_title::{is_line_break, title_line};
+use sage_core::text::clip_utf8;
 use unicode_segmentation::UnicodeSegmentation;
 
 const PREFIX_BYTES: usize = 4096;
@@ -28,10 +29,7 @@ fn trailing_punctuation(value: char) -> bool {
 }
 
 pub fn prompt_title(text: &str) -> Option<String> {
-    let mut end = text.len().min(PREFIX_BYTES);
-    while !text.is_char_boundary(end) {
-        end -= 1;
-    }
+    let end = clip_utf8(text, PREFIX_BYTES).len();
     let (line, prefix_truncated) =
         text[..end]
             .split_inclusive(is_line_break)

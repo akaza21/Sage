@@ -13,6 +13,7 @@ pub use exact::{
 };
 
 use sage_acp_protocol::contract::SafeText;
+pub use set_aside::hide_piped_secrets;
 use token_redaction::redact_tokens;
 
 use crate::redaction::text::{
@@ -66,6 +67,7 @@ pub fn sanitize_command_summary_with_roots(
     workspace_roots: &[&Path],
 ) -> Result<SafeText<MAX_COMMAND_BYTES>, CommandSummaryError> {
     let neutral = neutral_command(command)?;
+    let neutral = hide_piped_secrets(&neutral);
     let unescaped = collapse_windows_path_backslashes(&neutral);
     let normalized =
         rewrite_admitted_command_paths(unescaped.as_ref(), workspace_roots, HomePrefix::current());

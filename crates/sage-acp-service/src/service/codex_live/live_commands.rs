@@ -5,7 +5,7 @@ use std::{
 
 use crate::service::{CodexSessionError, live_lanes::Lane};
 use sage_acp_protocol::scheduler::RuntimeOwner;
-use sage_acp_runtime::{RuntimeHost, ZeroProcessProof};
+use sage_acp_runtime::{HostCloseIntent, HostOutcome, RuntimeHost, ZeroProcessProof};
 
 use super::{
     helpers::{map_host_error, map_slot_error},
@@ -22,7 +22,7 @@ impl Lane<'_> {
     pub(crate) fn cancel_session_turn(
         &self,
         intent: sage_acp_runtime::HostCancelIntent,
-    ) -> Result<sage_acp_runtime::HostOutcome, CodexSessionError> {
+    ) -> Result<HostOutcome, CodexSessionError> {
         let owner = intent.owner.clone();
         let turn_id = intent.turn_id.clone();
         let host = match self.runtime.for_owner(&owner) {
@@ -55,8 +55,8 @@ impl Lane<'_> {
         owner: RuntimeOwner,
         turn_id: sage_acp_protocol::contract::SageTurnId,
         host: Arc<RuntimeHost>,
-        outcome: sage_acp_runtime::HostOutcome,
-    ) -> Result<sage_acp_runtime::HostOutcome, CodexSessionError> {
+        outcome: HostOutcome,
+    ) -> Result<HostOutcome, CodexSessionError> {
         let obeys_until = Instant::now() + STOP_OBEY_LIMIT;
         #[cfg(all(test, windows))]
         self.record_cancel_stage("durable-wait");
@@ -108,14 +108,14 @@ impl Lane<'_> {
     pub(crate) fn close_session(
         &self,
         command: sage_acp_store::CloseSessionCommand,
-    ) -> Result<sage_acp_runtime::HostOutcome, CodexSessionError> {
+    ) -> Result<HostOutcome, CodexSessionError> {
         let owner = RuntimeOwner {
             project_id: command.project_id.clone(),
             chat_id: command.chat_id.clone(),
             session_id: command.session_id.clone(),
             runtime_epoch: command.runtime_epoch,
         };
-        let intent = sage_acp_runtime::HostCloseIntent { command };
+        let intent = HostCloseIntent { command };
         let host = match self.runtime.for_owner(&owner) {
             Ok(host) => host,
             Err(crate::service::runtime_slot::RuntimeSlotError::Recovery) => {
@@ -134,204 +134,103 @@ impl Lane<'_> {
                 ));
             }
         };
-        self.finish_closed_shutdown(owner, host, intent, outcome, false)
+        let authority = ClosedShutdownAuthority::Host;
+        self.finish_close(&owner, &host, intent, outcome, authority, false)
+            .unwrap_or_else(|phase| {
+                self.retain_live_failure_recovery(owner, host, phase);
+                Err(CodexSessionError::Recovery)
+            })
     }
 
     fn recover_live_close(
         &self,
         owner: RuntimeOwner,
-        intent: sage_acp_runtime::HostCloseIntent,
-    ) -> Result<sage_acp_runtime::HostOutcome, CodexSessionError> {
-        let Some(recovery) = self.take_live_host_recovery(&owner) else {
+        intent: HostCloseIntent,
+    ) -> Result<HostOutcome, CodexSessionError> {
+        let Some(LiveHostRecovery { host, phase, .. }) = self.take_live_host_recovery(|recovery| {
+            recovery.owner == owner && !recovery.phase.keeps_host()
+        }) else {
             if self.has_runtime_recovery_for(&owner) {
                 let deadline = Instant::now() + sage_acp_core::close_budget();
                 let _ = self.shutdown_codex_recovery(deadline);
             }
             return Err(CodexSessionError::Recovery);
         };
-        if recovery.owner != owner {
-            let host = Arc::clone(&recovery.host);
-            self.replace_live_host_inflight_recovery(
-                &owner,
-                &host,
-                Some(PendingCodexRecovery::LiveHost(recovery)),
-            );
-            return Err(CodexSessionError::Intent);
-        }
-        let LiveHostRecovery { host, phase, .. } = recovery;
-        match phase {
-            LiveHostRecoveryPhase::ReplacementPark
-            | LiveHostRecoveryPhase::NativeEnd
-            | LiveHostRecoveryPhase::NativeEndInFlight => Err(CodexSessionError::Recovery),
-            phase @ (LiveHostRecoveryPhase::SendEffect
-            | LiveHostRecoveryPhase::CancelEffect
-            | LiveHostRecoveryPhase::ConfigEffect) => {
-                let deadline = Instant::now() + sage_acp_core::close_budget();
-                if let Some(recovery) = self.shutdown_live_host_recovery(
-                    LiveHostRecovery {
-                        owner: owner.clone(),
-                        host: Arc::clone(&host),
-                        phase,
-                    },
-                    deadline,
-                ) {
-                    self.replace_live_host_inflight_recovery(&owner, &host, Some(recovery));
-                } else {
-                    self.replace_live_host_inflight_recovery(&owner, &host, None);
-                }
-                Err(CodexSessionError::Recovery)
-            }
+        let (left, result) = self.resume_live_close(&owner, &host, phase, intent);
+        self.replace_live_host_inflight_recovery(&owner, &host, left);
+        result
+    }
+
+    fn resume_live_close(
+        &self,
+        owner: &RuntimeOwner,
+        host: &Arc<RuntimeHost>,
+        phase: LiveHostRecoveryPhase,
+        intent: HostCloseIntent,
+    ) -> (
+        Option<PendingCodexRecovery>,
+        Result<HostOutcome, CodexSessionError>,
+    ) {
+        let left = |phase| Some(PendingCodexRecovery::live_host(owner, host, phase));
+        let (outcome, authority) = match phase {
             LiveHostRecoveryPhase::CloseEffect {
-                intent: retained_intent,
-            } => {
-                if retained_intent != intent {
-                    self.replace_live_host_inflight_recovery(
-                        &owner,
-                        &host,
-                        Some(PendingCodexRecovery::LiveHost(LiveHostRecovery {
-                            owner: owner.clone(),
-                            host: Arc::clone(&host),
-                            phase: LiveHostRecoveryPhase::CloseEffect {
-                                intent: retained_intent,
-                            },
-                        })),
-                    );
-                    return Err(CodexSessionError::Intent);
-                }
-                match host.recover_close(intent.clone()) {
-                    Ok(outcome) => self.finish_recovered_closed_authority(
-                        owner.clone(),
-                        Arc::clone(&host),
-                        intent,
-                        outcome,
-                        ClosedShutdownAuthority::Host,
-                    ),
-                    Err(error) => {
-                        self.replace_live_host_inflight_recovery(
-                            &owner,
-                            &host,
-                            Some(PendingCodexRecovery::LiveHost(LiveHostRecovery {
-                                owner: owner.clone(),
-                                host: Arc::clone(&host),
-                                phase: LiveHostRecoveryPhase::CloseEffect { intent },
-                            })),
-                        );
-                        Err(map_host_error(error))
-                    }
-                }
+                intent: ref retained,
             }
+            | LiveHostRecoveryPhase::Closed {
+                intent: ref retained,
+                ..
+            } if *retained != intent => {
+                return (left(phase), Err(CodexSessionError::Intent));
+            }
+            LiveHostRecoveryPhase::CloseEffect { .. } => match host.recover_close(intent.clone()) {
+                Ok(outcome) => (outcome, ClosedShutdownAuthority::Host),
+                Err(error) => {
+                    let phase = LiveHostRecoveryPhase::CloseEffect { intent };
+                    return (left(phase), Err(map_host_error(error)));
+                }
+            },
             LiveHostRecoveryPhase::Closed {
-                intent: retained_intent,
+                outcome, authority, ..
+            } => (outcome, authority),
+            phase => {
+                let recovery = LiveHostRecovery {
+                    owner: owner.clone(),
+                    host: Arc::clone(host),
+                    phase,
+                };
+                let deadline = Instant::now() + sage_acp_core::close_budget();
+                return (
+                    self.shutdown_live_host_recovery(recovery, deadline),
+                    Err(CodexSessionError::Recovery),
+                );
+            }
+        };
+        match self.finish_close(owner, host, intent, outcome, authority, true) {
+            Ok(result) => (None, result),
+            Err(phase) => (left(phase), Err(CodexSessionError::Recovery)),
+        }
+    }
+
+    #[expect(clippy::result_large_err, reason = "Err returns owned recovery state")]
+    fn finish_close(
+        &self,
+        owner: &RuntimeOwner,
+        host: &Arc<RuntimeHost>,
+        intent: HostCloseIntent,
+        outcome: HostOutcome,
+        authority: ClosedShutdownAuthority,
+        recovering: bool,
+    ) -> Result<Result<HostOutcome, CodexSessionError>, LiveHostRecoveryPhase> {
+        let deadline = Instant::now() + sage_acp_core::close_budget();
+        match self.converge_closed_shutdown(owner, host, authority, recovering, deadline) {
+            Ok(()) => Ok(super::super::host::retire_preview(self.app_host(), owner)
+                .then_some(outcome)
+                .ok_or(CodexSessionError::Recovery)),
+            Err(authority) => Err(LiveHostRecoveryPhase::Closed {
+                intent,
                 outcome,
                 authority,
-            } => {
-                if retained_intent != intent {
-                    self.replace_live_host_inflight_recovery(
-                        &owner,
-                        &host,
-                        Some(PendingCodexRecovery::LiveHost(LiveHostRecovery {
-                            owner: owner.clone(),
-                            host: Arc::clone(&host),
-                            phase: LiveHostRecoveryPhase::Closed {
-                                intent: retained_intent,
-                                outcome,
-                                authority,
-                            },
-                        })),
-                    );
-                    return Err(CodexSessionError::Intent);
-                }
-                self.finish_recovered_closed_authority(
-                    owner.clone(),
-                    Arc::clone(&host),
-                    intent,
-                    outcome,
-                    authority,
-                )
-            }
-        }
-    }
-
-    fn finish_recovered_closed_authority(
-        &self,
-        owner: RuntimeOwner,
-        host: Arc<RuntimeHost>,
-        intent: sage_acp_runtime::HostCloseIntent,
-        outcome: sage_acp_runtime::HostOutcome,
-        authority: ClosedShutdownAuthority,
-    ) -> Result<sage_acp_runtime::HostOutcome, CodexSessionError> {
-        let deadline = Instant::now() + sage_acp_core::close_budget();
-        match self.converge_closed_shutdown(&owner, &host, authority, true, deadline) {
-            Ok(()) => {
-                let result = super::super::host::retire_preview(self.app_host(), &owner)
-                    .then_some(outcome)
-                    .ok_or(CodexSessionError::Recovery);
-                self.replace_live_host_inflight_recovery(&owner, &host, None);
-                result
-            }
-            Err(authority) => {
-                self.replace_live_host_inflight_recovery(
-                    &owner,
-                    &host,
-                    Some(PendingCodexRecovery::LiveHost(LiveHostRecovery {
-                        owner: owner.clone(),
-                        host: Arc::clone(&host),
-                        phase: LiveHostRecoveryPhase::Closed {
-                            intent,
-                            outcome,
-                            authority,
-                        },
-                    })),
-                );
-                Err(CodexSessionError::Recovery)
-            }
-        }
-    }
-
-    fn finish_closed_shutdown(
-        &self,
-        owner: RuntimeOwner,
-        host: Arc<RuntimeHost>,
-        intent: sage_acp_runtime::HostCloseIntent,
-        outcome: sage_acp_runtime::HostOutcome,
-        recovering: bool,
-    ) -> Result<sage_acp_runtime::HostOutcome, CodexSessionError> {
-        self.finish_closed_authority(
-            owner,
-            host,
-            intent,
-            outcome,
-            ClosedShutdownAuthority::Host,
-            recovering,
-        )
-    }
-
-    fn finish_closed_authority(
-        &self,
-        owner: RuntimeOwner,
-        host: Arc<RuntimeHost>,
-        intent: sage_acp_runtime::HostCloseIntent,
-        outcome: sage_acp_runtime::HostOutcome,
-        authority: ClosedShutdownAuthority,
-        recovering: bool,
-    ) -> Result<sage_acp_runtime::HostOutcome, CodexSessionError> {
-        let deadline = Instant::now() + sage_acp_core::close_budget();
-        match self.converge_closed_shutdown(&owner, &host, authority, recovering, deadline) {
-            Ok(()) => super::super::host::retire_preview(self.app_host(), &owner)
-                .then_some(outcome)
-                .ok_or(CodexSessionError::Recovery),
-            Err(authority) => {
-                self.retain_live_failure_recovery(
-                    owner,
-                    host,
-                    LiveHostRecoveryPhase::Closed {
-                        intent,
-                        outcome,
-                        authority,
-                    },
-                );
-                Err(CodexSessionError::Recovery)
-            }
+            }),
         }
     }
 

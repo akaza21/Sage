@@ -7,6 +7,7 @@ use sage_acp_core::{
     sanitize_permission_command_with_roots, sanitize_permission_cwd,
 };
 use sage_acp_protocol::contract::SafeText;
+use sage_core::text::clip_utf8;
 
 use super::super::super::state::{
     CodexAdapter, FilesToApprove,
@@ -211,11 +212,7 @@ pub(super) fn reason(params: &Map<String, Value>, from_helper: bool) -> Option<S
         None if from_helper => "A helper agent asks.".to_owned(),
         None => return None,
     };
-    let mut end = reason.len().min(2048);
-    while !reason.is_char_boundary(end) {
-        end -= 1;
-    }
-    let reason = reason[..end].trim();
+    let reason = clip_utf8(&reason, 2048).trim();
     (!reason.is_empty())
         .then(|| SafeText::new("permissionReason", reason).ok())
         .flatten()

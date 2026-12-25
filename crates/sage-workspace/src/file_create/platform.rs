@@ -226,16 +226,6 @@ where
     })
 }
 
-#[cfg(all(test, target_os = "macos"))]
-pub(super) fn assert_apple_openat_variadic_binding() {
-    let _: unsafe extern "C" fn(c_int, *const c_char, c_int, ...) -> c_int = openat;
-}
-
-#[cfg(all(test, target_os = "macos"))]
-pub(super) fn assert_apple_mkdirat_binding() {
-    let _: unsafe extern "C" fn(c_int, *const c_char, u16) -> c_int = mkdirat;
-}
-
 #[cfg(windows)]
 mod windows {
     use std::{

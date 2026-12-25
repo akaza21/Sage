@@ -1,6 +1,7 @@
 use serde_json::{Map, Value};
 
 use sage_core::limits::LIMITS;
+use sage_core::text::truncate_utf8;
 
 use crate::transport::{Frame, StructuralError};
 
@@ -304,7 +305,7 @@ fn preview_value(value: &Value, max_bytes: usize) -> String {
     let mut out = String::new();
     write_bounded_json_preview(value, &mut out, inner_budget);
     if !out.ends_with(TRUNCATED_PAYLOAD_SUFFIX) && max_bytes >= TRUNCATED_PAYLOAD_SUFFIX.len() {
-        truncate_utf8_prefix(&mut out, inner_budget);
+        truncate_utf8(&mut out, inner_budget);
         out.push_str(TRUNCATED_PAYLOAD_SUFFIX);
     } else if out.len() > max_bytes {
         truncate_string_in_place(&mut out, max_bytes);
@@ -317,17 +318,9 @@ fn truncate_string_in_place(text: &mut String, max_bytes: usize) {
         return;
     }
     if max_bytes <= TRUNCATED_PAYLOAD_SUFFIX.len() {
-        truncate_utf8_prefix(text, max_bytes);
+        truncate_utf8(text, max_bytes);
         return;
     }
-    truncate_utf8_prefix(text, max_bytes - TRUNCATED_PAYLOAD_SUFFIX.len());
+    truncate_utf8(text, max_bytes - TRUNCATED_PAYLOAD_SUFFIX.len());
     text.push_str(TRUNCATED_PAYLOAD_SUFFIX);
-}
-
-fn truncate_utf8_prefix(text: &mut String, max_bytes: usize) {
-    let mut end = text.len().min(max_bytes);
-    while end > 0 && !text.is_char_boundary(end) {
-        end -= 1;
-    }
-    text.truncate(end);
 }

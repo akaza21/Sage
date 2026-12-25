@@ -31,7 +31,6 @@ pub use handle::{ActivationStartFailure, LiveRunnerExit, LiveRunnerHandle, Runne
 use shutdown::{cleanup_budget, finish};
 use terminal::{acknowledge as acknowledge_terminal, cursor as terminal_cursor};
 
-type WorkerState<H> = FirstTurnWorkerState<H>;
 type RetainedRunnerRecovery = Box<dyn Any + Send>;
 
 struct RunOutcome {
@@ -49,13 +48,13 @@ impl RunOutcome {
 }
 
 enum RunnerAction<H: HarnessProcess> {
-    Continue(WorkerState<H>),
-    Failure(WorkerState<H>),
-    Shutdown(Box<WorkerState<H>>, WorkerEnvelope),
+    Continue(FirstTurnWorkerState<H>),
+    Failure(FirstTurnWorkerState<H>),
+    Shutdown(Box<FirstTurnWorkerState<H>>, WorkerEnvelope),
 }
 
 pub(super) struct RunnerExit<H: HarnessProcess> {
-    state: WorkerState<H>,
+    state: FirstTurnWorkerState<H>,
     shutdown: Option<WorkerEnvelope>,
     pub(super) reason: TreeExit,
 }
@@ -236,27 +235,12 @@ fn recover_activation_startup<H: HarnessProcess<Tree: RunnerProcessControl>>(
     failure
 }
 
-fn closing<H: HarnessProcess>(state: &WorkerState<H>) -> bool {
+fn closing<H: HarnessProcess>(state: &FirstTurnWorkerState<H>) -> bool {
     match state {
-        FirstTurnWorkerState::ReusableDraining(_)
-        | FirstTurnWorkerState::ReusableZero(_)
-        | FirstTurnWorkerState::Draining(_)
-        | FirstTurnWorkerState::Zero(_)
-        | FirstTurnWorkerState::IdleDraining(_)
-        | FirstTurnWorkerState::IdleZero(_)
-        | FirstTurnWorkerState::Closed => true,
-        FirstTurnWorkerState::Recovery(recovery) => matches!(
-            recovery.as_ref(),
-            FirstTurnWorkerRecovery::BeginClose(_)
-                | FirstTurnWorkerRecovery::Converge(_)
-                | FirstTurnWorkerRecovery::Finalize(_)
-                | FirstTurnWorkerRecovery::IdleBegin(_)
-                | FirstTurnWorkerRecovery::IdleConverge(_)
-                | FirstTurnWorkerRecovery::IdleFinalize(_)
-                | FirstTurnWorkerRecovery::ReusableBegin(_)
-                | FirstTurnWorkerRecovery::ReusableConverge(_)
-                | FirstTurnWorkerRecovery::ReusableFinalize(_)
-        ),
+        FirstTurnWorkerState::Closing(_)
+        | FirstTurnWorkerState::Closed
+        | FirstTurnWorkerState::Recovery(FirstTurnWorkerRecovery::Closing(_)) => true,
+        FirstTurnWorkerState::Recovery(_) => false,
         other => other.has_durable_completed_cursor() || other.has_durable_cancelled_cursor(),
     }
 }
@@ -270,7 +254,7 @@ fn process_tail(message: &ControlMessage) -> bool {
     )
 }
 
-fn failed<H: HarnessProcess>(state: WorkerState<H>) -> RunnerExit<H> {
+fn failed<H: HarnessProcess>(state: FirstTurnWorkerState<H>) -> RunnerExit<H> {
     let reason = match &state {
         FirstTurnWorkerState::Active(active) => active
             .turn
@@ -287,7 +271,7 @@ fn failed<H: HarnessProcess>(state: WorkerState<H>) -> RunnerExit<H> {
 }
 
 fn failed_with_exit<H: HarnessProcess>(
-    state: WorkerState<H>,
+    state: FirstTurnWorkerState<H>,
     reason: TreeExit,
     pending_config: &mut Option<configuration::PendingConfig>,
 ) -> RunnerExit<H> {
@@ -300,7 +284,7 @@ fn failed_with_exit<H: HarnessProcess>(
 }
 
 pub(super) fn requested_shutdown<H: HarnessProcess>(
-    state: WorkerState<H>,
+    state: FirstTurnWorkerState<H>,
     envelope: WorkerEnvelope,
 ) -> RunnerExit<H> {
     let reason = if matches!(state, FirstTurnWorkerState::Closed)
