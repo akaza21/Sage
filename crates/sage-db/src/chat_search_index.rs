@@ -4,6 +4,7 @@ use rusqlite::{Connection, params};
 use sage_core::error::AppResult;
 use sage_core::sync::lock;
 
+use crate::connections::configure_writer;
 use crate::error::SqliteResultExt;
 use crate::query::Query;
 
@@ -41,15 +42,9 @@ impl ChatSearchIndex {
                 .parent()
                 .expect("validated database path")
                 .join("chat-search.db");
-            let conn = Connection::open(&sidecar).db()?;
-            conn.pragma_update(None, "journal_mode", "WAL").db()?;
-            conn.pragma_update(None, "synchronous", "NORMAL").db()?;
-            conn.pragma_update(None, "busy_timeout", 2_000).db()?;
-            conn.pragma_update(None, "cache_size", -512).db()?;
-            conn.pragma_update(None, "wal_autocheckpoint", 256).db()?;
-            conn.pragma_update(None, "journal_size_limit", 8 * 1024 * 1024)
-                .db()?;
-            conn
+            let connection = Connection::open(&sidecar).db()?;
+            configure_writer(&connection, 2_000, 512)?;
+            connection
         } else {
             Connection::open_in_memory().db()?
         };
@@ -61,8 +56,8 @@ impl ChatSearchIndex {
     }
 
     pub fn watermark(&self, project_id: &str) -> AppResult<(i64, i64)> {
-        let conn = self.lock();
-        Ok(conn
+        Ok(self
+            .lock()
             .maybe(
                 "SELECT max_rowid, max_updated_at FROM chat_search_watermarks WHERE project_id=?1",
                 [project_id],
@@ -80,33 +75,8 @@ impl ChatSearchIndex {
     ) -> AppResult<()> {
         let mut conn = self.lock();
         let tx = conn.transaction().db()?;
-        {
-            let mut stmt = tx
-                .prepare_cached(
-                    "INSERT INTO chat_search_items(
-                       item_id, project_id, chat_id, session_id, turn_id,
-                       created_at, ordinal, content
-                     ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
-                     ON CONFLICT(item_id) DO UPDATE SET
-                       content=excluded.content,
-                       created_at=excluded.created_at,
-                       ordinal=excluded.ordinal
-                     WHERE chat_search_items.content <> excluded.content",
-                )
-                .db()?;
-            for entry in entries {
-                stmt.execute(params![
-                    entry.item_id,
-                    entry.project_id,
-                    entry.chat_id,
-                    entry.session_id,
-                    entry.turn_id,
-                    entry.created_at,
-                    entry.ordinal,
-                    entry.content,
-                ])
-                .db()?;
-            }
+        for entry in entries {
+            upsert(&tx, entry)?;
         }
         tx.run(
             "INSERT INTO chat_search_watermarks(project_id, max_rowid, max_updated_at)
@@ -120,29 +90,7 @@ impl ChatSearchIndex {
     }
 
     pub fn upsert_item(&self, entry: &IndexedChatItem) -> AppResult<()> {
-        let conn = self.lock();
-        conn.run(
-            "INSERT INTO chat_search_items(
-               item_id, project_id, chat_id, session_id, turn_id,
-               created_at, ordinal, content
-             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
-             ON CONFLICT(item_id) DO UPDATE SET
-               content=excluded.content,
-               created_at=excluded.created_at,
-               ordinal=excluded.ordinal
-             WHERE chat_search_items.content <> excluded.content",
-            params![
-                entry.item_id,
-                entry.project_id,
-                entry.chat_id,
-                entry.session_id,
-                entry.turn_id,
-                entry.created_at,
-                entry.ordinal,
-                entry.content,
-            ],
-        )?;
-        Ok(())
+        upsert(&self.lock(), entry)
     }
 
     pub fn query(
@@ -151,43 +99,32 @@ impl ChatSearchIndex {
         query: &str,
         limit: usize,
     ) -> AppResult<Vec<ChatSearchHit>> {
-        let conn = self.lock();
-        let limit_i64 = i64::try_from(limit).unwrap_or(i64::MAX);
-        if query.chars().count() >= 3 {
-            let phrase = fts5_literal_phrase(query);
-            let mut stmt = conn
-                .prepare_cached(
-                    "SELECT i.chat_id, i.session_id, i.turn_id, i.content
-                     FROM chat_search_fts f
-                     JOIN chat_search_items i ON i.rowid = f.rowid
-                     WHERE chat_search_fts MATCH ?1 AND i.project_id = ?2
-                     ORDER BY i.created_at DESC, i.ordinal DESC, i.item_id ASC
-                     LIMIT ?3",
-                )
-                .db()?;
-            let rows = stmt
-                .query_map(params![phrase, project_id, limit_i64], |row| {
-                    Ok(ChatSearchHit {
-                        chat_id: row.get(0)?,
-                        session_id: row.get(1)?,
-                        turn_id: row.get(2)?,
-                        content: row.get(3)?,
-                    })
-                })
-                .db()?;
-            return rows.collect::<Result<Vec<_>, _>>().db();
-        }
-        let mut stmt = conn
-            .prepare_cached(
+        let limit = i64::try_from(limit).unwrap_or(i64::MAX);
+        let (sql, needle) = if query.chars().count() >= 3 {
+            let phrase = format!("\"{}\"", query.replace('"', "\"\""));
+            (
+                "SELECT i.chat_id, i.session_id, i.turn_id, i.content
+                 FROM chat_search_fts f
+                 JOIN chat_search_items i ON i.rowid = f.rowid
+                 WHERE chat_search_fts MATCH ?2 AND i.project_id = ?1
+                 ORDER BY i.created_at DESC, i.ordinal DESC, i.item_id ASC
+                 LIMIT ?3",
+                phrase,
+            )
+        } else {
+            (
                 "SELECT chat_id, session_id, turn_id, content
                  FROM chat_search_items
                  WHERE project_id = ?1 AND instr(lower(content), lower(?2)) > 0
                  ORDER BY created_at DESC, ordinal DESC, item_id ASC
                  LIMIT ?3",
+                query.to_owned(),
             )
-            .db()?;
-        let rows = stmt
-            .query_map(params![project_id, query, limit_i64], |row| {
+        };
+        let connection = self.lock();
+        let mut statement = connection.prepare_cached(sql).db()?;
+        statement
+            .query_map(params![project_id, needle, limit], |row| {
                 Ok(ChatSearchHit {
                     chat_id: row.get(0)?,
                     session_id: row.get(1)?,
@@ -195,17 +132,15 @@ impl ChatSearchIndex {
                     content: row.get(3)?,
                 })
             })
-            .db()?;
-        rows.collect::<Result<Vec<_>, _>>().db()
+            .and_then(Iterator::collect)
+            .db()
     }
 
     pub fn delete_chat(&self, project_id: &str, chat_id: &str) -> AppResult<usize> {
-        let conn = self.lock();
-        let removed = conn.run(
+        self.lock().run(
             "DELETE FROM chat_search_items WHERE project_id = ?1 AND chat_id = ?2",
             params![project_id, chat_id],
-        )?;
-        Ok(removed)
+        )
     }
 
     pub fn checkpoint_and_close(&self) {
@@ -222,17 +157,33 @@ impl ChatSearchIndex {
     }
 }
 
-fn fts5_literal_phrase(query: &str) -> String {
-    let mut phrase = String::with_capacity(query.len() + 2);
-    phrase.push('"');
-    for ch in query.chars() {
-        if ch == '"' {
-            phrase.push('"');
-        }
-        phrase.push(ch);
-    }
-    phrase.push('"');
-    phrase
+fn upsert(connection: &Connection, entry: &IndexedChatItem) -> AppResult<()> {
+    connection
+        .prepare_cached(
+            "INSERT INTO chat_search_items(
+               item_id, project_id, chat_id, session_id, turn_id,
+               created_at, ordinal, content
+             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
+             ON CONFLICT(item_id) DO UPDATE SET
+               content=excluded.content,
+               created_at=excluded.created_at,
+               ordinal=excluded.ordinal
+             WHERE chat_search_items.content <> excluded.content",
+        )
+        .and_then(|mut statement| {
+            statement.execute(params![
+                entry.item_id,
+                entry.project_id,
+                entry.chat_id,
+                entry.session_id,
+                entry.turn_id,
+                entry.created_at,
+                entry.ordinal,
+                entry.content,
+            ])
+        })
+        .db()?;
+    Ok(())
 }
 
 fn init_schema(connection: &Connection) -> AppResult<()> {

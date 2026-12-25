@@ -14,6 +14,7 @@ use std::{
 use rusqlite::Connection;
 use sage_core::error::{AppError, AppResult};
 
+use crate::connections::open_private;
 use crate::error::SqliteResultExt;
 pub use sage_core::artifacts::{
     ArtifactAnnotation, ArtifactKind, ArtifactRecord, ArtifactSummary, ArtifactVersionSummary,
@@ -38,9 +39,7 @@ impl ArtifactStore {
     }
 
     pub fn open_in_directory(profile_dir: &Path) -> AppResult<Self> {
-        let db_path = profile_dir.join("artifacts.db");
-        schema::reject_sidecar_aliases(&db_path)?;
-        let connection = Connection::open(&db_path).db()?;
+        let connection = open_private(profile_dir, "artifacts.db")?;
         schema::configure_connection(&connection)?;
         let files_root = profile_dir.join("artifacts");
         schema::ensure_directory_no_alias(&files_root)?;
@@ -64,17 +63,13 @@ impl ArtifactStore {
     }
 
     pub fn create_artifact(&self, input: &CreateArtifactInput) -> AppResult<ArtifactRecord> {
-        let mut connection = self.lock()?;
-        let mut record = queries::create_artifact(&mut connection, input)?;
-        drop(connection);
+        let mut record = queries::create_artifact(&mut *self.lock()?, input)?;
         self.mirror_and_attach_path(&mut record)?;
         Ok(record)
     }
 
     pub fn update_artifact(&self, input: &UpdateArtifactInput) -> AppResult<ArtifactRecord> {
-        let mut connection = self.lock()?;
-        let mut record = queries::update_artifact(&mut connection, input)?;
-        drop(connection);
+        let mut record = queries::update_artifact(&mut *self.lock()?, input)?;
         self.mirror_and_attach_path(&mut record)?;
         Ok(record)
     }
@@ -113,73 +108,18 @@ impl ArtifactStore {
         chat_id: &str,
         artifact_id: &str,
     ) -> AppResult<Vec<ArtifactAnnotation>> {
-        let connection = self.lock()?;
-        annotations::list_annotations(&connection, project_id, chat_id, artifact_id)
+        annotations::list_annotations(&*self.lock()?, project_id, chat_id, artifact_id)
     }
 
     pub fn create_annotation(
         &self,
         input: &CreateAnnotationInput,
     ) -> AppResult<ArtifactAnnotation> {
-        let mut connection = self.lock()?;
-        annotations::create_annotation(&mut connection, input)
-    }
-
-    pub fn update_annotation_comment(
-        &self,
-        project_id: &str,
-        chat_id: &str,
-        artifact_id: &str,
-        annotation_id: &str,
-        comment: &str,
-    ) -> AppResult<bool> {
-        let connection = self.lock()?;
-        annotations::update_annotation_comment(
-            &connection,
-            project_id,
-            chat_id,
-            artifact_id,
-            annotation_id,
-            comment,
-        )
-    }
-
-    pub fn set_annotation_resolved(
-        &self,
-        project_id: &str,
-        chat_id: &str,
-        artifact_id: &str,
-        annotation_id: &str,
-        resolved: bool,
-        now_ms: i64,
-    ) -> AppResult<bool> {
-        let connection = self.lock()?;
-        annotations::set_annotation_resolved(
-            &connection,
-            project_id,
-            chat_id,
-            artifact_id,
-            annotation_id,
-            resolved,
-            now_ms,
-        )
-    }
-
-    pub fn delete_annotation(
-        &self,
-        project_id: &str,
-        chat_id: &str,
-        artifact_id: &str,
-        annotation_id: &str,
-    ) -> AppResult<bool> {
-        let connection = self.lock()?;
-        annotations::delete_annotation(&connection, project_id, chat_id, artifact_id, annotation_id)
+        annotations::create_annotation(&mut *self.lock()?, input)
     }
 
     pub fn purge_chat(&self, project_id: &str, chat_id: &str) -> AppResult<usize> {
-        let connection = self.lock()?;
-        let deleted = queries::purge_chat(&connection, project_id, chat_id)?;
-        drop(connection);
+        let deleted = queries::purge_chat(&*self.lock()?, project_id, chat_id)?;
         if let Some(root) = &self.files_root {
             schema::remove_chat_mirror_dir(root, project_id, chat_id)?;
         }
