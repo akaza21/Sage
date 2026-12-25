@@ -118,11 +118,16 @@ impl BackendRuntime {
         earlier.is_some() && earlier != *known
     }
 
-    /// Window-focus check (`H4`): runs no subprocess while the installed programs are the same.
+    /// Window-focus check (`H4`): runs no subprocess while the installed programs are the same,
+    /// except to see whether a signed-out Codex was signed in meanwhile.
     /// Otherwise it discovers the agents again, before the next prompt meets a changed one, and
     /// returns what to tell the user.
     pub fn recheck_harness_binaries(&self) -> Vec<String> {
         if !self.installed_programs_changed(&self.harness_binary_overrides()) {
+            let codex = self.inner.harnesses.binding_registry().codex_admission();
+            if codex.model_catalog().recheck_signed_out() {
+                self.spawn_prewarm_available_harnesses();
+            }
             return Vec::new();
         }
         let before = self.harness_definitions();

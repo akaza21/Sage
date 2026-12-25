@@ -22,6 +22,7 @@ use super::waiting_messages::render_waiting_messages;
 use super::{ComposerPopover, ComposerView};
 use crate::agent::widgets::conversation_column;
 use crate::agent::{ChatSlot, EDITOR_CHAT_WIDTH, brand_color, resolve_slot_chat_id, slot_chat_key};
+use crate::settings::{HarnessCardState, classify_harness_readiness};
 use crate::shell::{ToggleDictation, with_keys};
 
 const SURFACE_RAIL_MAX_PX: f32 = 228.0;
@@ -331,6 +332,9 @@ impl Render for ComposerView {
             (popover_el, None)
         };
         let outdated_prompt = cur_h.as_ref().and_then(outdated_harness_prompt_for);
+        let needs_sign_in = cur_h.as_ref().is_some_and(|harness| {
+            classify_harness_readiness(harness) == HarnessCardState::NeedsSignIn
+        });
         let send_error = s.last_send_errors.get(&chat_key).cloned();
         let access_notice = self
             .access_change_notice
@@ -363,6 +367,7 @@ impl Render for ComposerView {
             .when_some(send_error, |col, err| {
                 col.child(render_send_error_banner(
                     err,
+                    needs_sign_in,
                     chat_key.clone(),
                     slot_tag,
                     &self.state,

@@ -10,6 +10,7 @@ use gpui_component::button::{Button, ButtonVariants as _};
 use gpui_component::{Icon, IconName, Sizable as _, h_flex, v_flex};
 use sage_domain::harness::{HarnessDefinition, HarnessUnavailableReason};
 
+use crate::agent::error_banner::render_sign_in_button;
 use crate::state::{SettingsSection, WorkbenchState};
 use crate::theme::{MONO_FONT_FAMILY, SagePalette};
 use crate::ui::copy_and_toast;
@@ -186,11 +187,20 @@ pub(super) fn render_outdated_harness_banner(
 /// Dismissible inline error banner above the composer when an async send fails (`FF1`).
 pub(super) fn render_send_error_banner(
     error: String,
+    needs_sign_in: bool,
     chat_key: String,
     slot_tag: &str,
     state: &Entity<WorkbenchState>,
     palette: &SagePalette,
 ) -> AnyElement {
+    let sign_in = needs_sign_in.then(|| {
+        render_sign_in_button(
+            format!("comp-send-err-signin-{slot_tag}"),
+            &chat_key,
+            state,
+            palette,
+        )
+    });
     let dismiss_st = state.clone();
     let dismiss_key = chat_key;
     let dbg_root = format!("send-error-banner-{slot_tag}");
@@ -221,6 +231,7 @@ pub(super) fn render_send_error_banner(
                 .text_color(palette.text_primary)
                 .child(error),
         )
+        .children(sign_in)
         .child(
             ghost_icon_button(
                 format!("comp-send-err-x-{slot_tag}"),
