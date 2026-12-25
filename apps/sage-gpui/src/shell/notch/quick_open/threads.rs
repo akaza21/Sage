@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, HashMap};
+use std::collections::BTreeMap;
 
 use gpui::{
     AppContext as _, Context, Div, ParentElement as _, Stateful, StatefulInteractiveElement as _,
@@ -6,10 +6,9 @@ use gpui::{
 };
 use gpui_component::{StyledExt as _, h_flex, v_flex};
 use sage_acp_protocol::contract::SageChatId;
-use sage_ui_model::ChatRailStatusViewModel;
 
 use super::QuickOpen;
-use super::entries::Entry;
+use super::entries::{Entry, Rails};
 use crate::shell::chat_search::run_chat_search_job;
 use crate::shell::chat_search_text::{highlighted_text, render_chat_search_loading};
 use crate::shell::notch::shape::is_narrow;
@@ -18,8 +17,6 @@ use crate::theme::{SagePalette, harness_mark};
 
 const MAX_THREADS: usize = 5;
 const MAX_RECENT_THREADS: usize = 3;
-
-pub(super) type Rails = HashMap<String, ChatRailStatusViewModel>;
 
 impl QuickOpen {
     pub(super) fn searches_threads(&self) -> bool {

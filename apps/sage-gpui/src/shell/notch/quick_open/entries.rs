@@ -8,12 +8,11 @@ use sage_core::error::AppError;
 use sage_core::time::now_millis;
 use sage_domain::resource::ResourceRef;
 use sage_git::clone::repository_name;
-use sage_ui_model::HarnessMark;
+use sage_ui_model::{ChatRailStatusViewModel, HarnessMark};
 use sage_workspace::path_index::query::Ranked;
 
 use super::branches::BranchStep;
 use super::layout::{LayoutPart, PLACED, SHOWN};
-use super::threads::Rails;
 use crate::agent::{binding_brand, format_relative_age};
 use crate::editor::rail_search_model::{SearchJumpTarget, SearchQueryOptions};
 use crate::editor::rail_search_results::group_search_hits;
@@ -26,6 +25,8 @@ use crate::shell::commands::{CommandPlaces, commands_for};
 use crate::shell::{OpenCommandPalette, OpenQuickOpen, SearchAllText};
 use crate::state::{WorkbenchState, open_request_attention};
 use crate::ui::Status;
+
+pub(super) type Rails = HashMap<String, ChatRailStatusViewModel>;
 
 pub(super) const MAX_ROWS: usize = 200;
 const MATCHES_PER_FILE: usize = 4;

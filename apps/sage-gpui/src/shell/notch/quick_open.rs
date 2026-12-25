@@ -18,8 +18,7 @@ use sage_domain::chat::WorkbenchWindowMode;
 use sage_workspace::search::SearchControl;
 
 use self::branches::BranchList;
-use self::entries::{Entry, MAX_ROWS, Run};
-use self::threads::Rails;
+use self::entries::{Entry, MAX_ROWS, Rails, Run};
 use crate::editor::symbols::document_symbols;
 use crate::editor::{ActiveCode, EditorView};
 use crate::runtime::next_file_search;

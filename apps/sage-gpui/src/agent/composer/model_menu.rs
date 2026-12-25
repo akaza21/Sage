@@ -12,14 +12,17 @@ use gpui::{
 use gpui_component::{h_flex, v_flex};
 use sage_domain::harness::{HarnessDefinition, ModelOption};
 
-use super::model_drill::{DRILL_CARD_MAX_H, DRILL_CARD_W, DrillProps, render_drill_body};
+use super::model_drill::{
+    DRILL_CARD_MAX_H, DRILL_CARD_W, DrillProps, render_drill_body, render_effort_card,
+    render_effort_rows,
+};
 use super::model_flyouts::{
     HarnessBarProps, ModelRowProps, MoreModelsProps, composer_bar_harnesses, render_harness_bar,
     render_model_row, render_more_models_card, render_older_models_card,
 };
 use super::model_menu_parts::{
-    RowMark, cap_effort, model_menu_row, opens_more, render_effort_bar, render_effort_card,
-    render_effort_rows, render_manage_bar, render_model_empty_state,
+    RowMark, cap_effort, model_menu_row, opens_more, render_effort_bar, render_manage_bar,
+    render_model_empty_state,
 };
 use super::{ComposerView, ModelFlyout};
 use crate::state::WorkbenchState;
