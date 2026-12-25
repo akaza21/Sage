@@ -44,6 +44,24 @@ fn complete(store: &TestStore, child: &str) {
 }
 
 #[test]
+fn a_move_whose_save_fails_is_reported() {
+    let store = TestStore::new();
+    let child = add_child(&store, &store.add_chat(&store.project));
+    let connection = store.db.write_connection().unwrap();
+    connection
+        .execute_batch(
+            "CREATE TABLE owners(id INTEGER PRIMARY KEY);
+             CREATE TABLE owned(id REFERENCES owners(id) DEFERRABLE INITIALLY DEFERRED);
+             CREATE TRIGGER fail_save AFTER UPDATE ON delegated_subthreads
+             BEGIN INSERT INTO owned VALUES (1); END;",
+        )
+        .unwrap();
+    drop(connection);
+    let start = SubthreadTransition::new(&[SubthreadState::Queued], SubthreadState::Starting);
+    assert!(move_subthread(&store.db, &store.project, &child, start).is_err());
+}
+
+#[test]
 fn deleting_a_parent_waits_for_active_children_then_removes_all_of_them() {
     let store = TestStore::new();
     let parent = store.add_chat(&store.project);

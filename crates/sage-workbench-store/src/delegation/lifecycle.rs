@@ -58,7 +58,7 @@ pub fn move_subthread(
         .iter()
         .map(|state| format!("'{}'", state.as_str()))
         .collect();
-    database.write_connection()?.maybe(
+    let mut moved = database.write_connection()?.rows(
         &format!(
             "UPDATE delegated_subthreads
              SET lifecycle=?3, state_reason=?4, wait_reason=?5,
@@ -79,7 +79,8 @@ pub fn move_subthread(
             now_millis(),
         ],
         |row| row.get(0),
-    )
+    )?;
+    Ok(moved.pop())
 }
 
 pub fn flush_last_progress_at(
@@ -123,7 +124,7 @@ pub fn cancel_subthread_cascade(
     let Some(Named(state)) = state else {
         return Ok(None);
     };
-    let cancelled_ids = tx.rows(
+    let mut cancelled_ids: Vec<String> = tx.rows(
         "UPDATE delegated_subthreads
              SET lifecycle='cancelled', state_reason=?3, wait_reason=NULL, initial_prompt=NULL,
                  settle_generation=settle_generation+?4, updated_at=?5
@@ -142,6 +143,7 @@ pub fn cancel_subthread_cascade(
         |row| row.get(0),
     )?;
     tx.commit().db()?;
+    cancelled_ids.sort_by_key(|id| id != child_chat_id);
     Ok(Some(CancelSubthreadOutcome {
         already_settled: state.is_settled(),
         cancelled_ids,
