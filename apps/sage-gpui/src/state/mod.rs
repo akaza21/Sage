@@ -7,7 +7,7 @@ mod browser_tab_writer;
 mod browser_tabs;
 mod changes;
 mod chat_loads;
-mod citation_format;
+pub(crate) mod citation_format;
 pub mod clipboard;
 pub mod composer;
 mod composer_chips;

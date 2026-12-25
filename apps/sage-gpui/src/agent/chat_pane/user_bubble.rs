@@ -4,9 +4,9 @@
 use std::sync::Arc;
 
 use gpui::{
-    AnyElement, Entity, FontWeight, Image, ImageSource, InteractiveElement, IntoElement, ObjectFit,
-    ParentElement, SharedString, StatefulInteractiveElement, Styled, StyledImage as _, div, img,
-    prelude::*, px, relative,
+    AnyElement, Div, Entity, FontWeight, Image, ImageSource, InteractiveElement, IntoElement,
+    ObjectFit, ParentElement, SharedString, StatefulInteractiveElement, Styled, StyledImage as _,
+    div, img, prelude::*, px, relative,
 };
 use gpui_component::{Icon, h_flex, v_flex};
 use gpui_kit_assets::IconName as AssetIcon;
@@ -54,10 +54,13 @@ pub(super) fn render_user_bubble(
     palette: &SagePalette,
 ) -> AnyElement {
     let effective_expanded = props.expanded || props.hl.is_active;
-    let (preview, is_clamped) = if effective_expanded {
-        (props.text.to_owned(), clamp_prompt_preview(props.text).1)
+    let (own_text, files) = sage_acp_core::split_attached_files(props.text);
+    let (preview, is_cut) = clamp_prompt_preview(&own_text);
+    let is_clamped = is_cut || !files.is_empty();
+    let preview = if effective_expanded {
+        props.text.to_owned()
     } else {
-        clamp_prompt_preview(props.text)
+        preview
     };
     let time_label = format_relative_clock(props.created_at);
     let copy = copy_button(
@@ -126,13 +129,8 @@ pub(super) fn render_user_bubble(
     let hover_bg = palette.row_hover;
 
     let body_id = format!("{}-{}", props.slot_tag, props.item_id);
-    let body_el = render_user_bubble_body(
-        &body_id,
-        &preview,
-        is_clamped && !expanded,
-        props.hl,
-        palette,
-    );
+    let body_el =
+        render_user_bubble_body(&body_id, &preview, is_cut && !expanded, props.hl, palette);
 
     let all_lb: Vec<LightboxImageItem> = props
         .attached_images
@@ -157,54 +155,47 @@ pub(super) fn render_user_bubble(
         })
         .when(props.hl.is_active, |d| d.border_2())
         .child(body_el)
-        .when(!props.attached_images.is_empty(), |d| {
-            let mut row = h_flex().flex_wrap().gap(px(6.0)).pt(px(2.0));
-            for (i, chip) in props.attached_images.iter().enumerate() {
-                let open_st = st.clone();
-                let list = all_lb.clone();
-                let thumb: AnyElement = if let Some(im) = chip.decoded.as_ref() {
-                    img(ImageSource::Image(im.clone()))
-                        .size(px(18.0))
-                        .rounded(px(4.0))
-                        .object_fit(ObjectFit::Cover)
-                        .into_any_element()
-                } else {
-                    Icon::new(AssetIcon::Images)
+        .when(
+            !props.attached_images.is_empty() || !files.is_empty(),
+            |d| {
+                let mut row = h_flex().flex_wrap().gap(px(6.0)).pt(px(2.0));
+                for (i, chip) in props.attached_images.iter().enumerate() {
+                    let open_st = st.clone();
+                    let list = all_lb.clone();
+                    let thumb: AnyElement = if let Some(im) = chip.decoded.as_ref() {
+                        img(ImageSource::Image(im.clone()))
+                            .size(px(18.0))
+                            .rounded(px(4.0))
+                            .object_fit(ObjectFit::Cover)
+                            .into_any_element()
+                    } else {
+                        Icon::new(AssetIcon::Images)
+                            .size(px(13.0))
+                            .text_color(palette.accent_text)
+                            .into_any_element()
+                    };
+                    row = row.child(
+                        attached_chip(thumb, chip.label.clone(), palette)
+                            .id(SharedString::from(format!(
+                                "uimg-{}-{}-{i}",
+                                props.slot_tag, props.item_id
+                            )))
+                            .cursor_pointer()
+                            .hover(move |s| s.bg(hover_bg))
+                            .on_click(move |_, _, cx| {
+                                let items = list.clone();
+                                open_st.update(cx, |s, cx| s.open_lightbox(items, i, cx));
+                            }),
+                    );
+                }
+                d.child(row.children(files.into_iter().map(|label| {
+                    let icon = Icon::new(AssetIcon::FileText)
                         .size(px(13.0))
-                        .text_color(palette.accent_text)
-                        .into_any_element()
-                };
-                row = row.child(
-                    h_flex()
-                        .id(SharedString::from(format!(
-                            "uimg-{}-{}-{i}",
-                            props.slot_tag, props.item_id
-                        )))
-                        .h(px(24.0))
-                        .px(px(6.0))
-                        .gap(px(5.0))
-                        .items_center()
-                        .rounded(px(6.0))
-                        .bg(palette.subcard)
-                        .border_1()
-                        .border_color(palette.hairline)
-                        .cursor_pointer()
-                        .hover(move |s| s.bg(hover_bg))
-                        .on_click(move |_, _, cx| {
-                            let items = list.clone();
-                            open_st.update(cx, |s, cx| s.open_lightbox(items, i, cx));
-                        })
-                        .child(thumb)
-                        .child(
-                            div()
-                                .text_size(px(11.5))
-                                .text_color(palette.accent_text)
-                                .child(chip.label.clone()),
-                        ),
-                );
-            }
-            d.child(row)
-        })
+                        .text_color(palette.accent_text);
+                    attached_chip(icon.into_any_element(), label, palette)
+                })))
+            },
+        )
         .when(is_clamped, |d| {
             d.child(
                 h_flex().w_full().justify_end().pt(px(2.0)).child(
@@ -261,4 +252,23 @@ pub(super) fn render_user_bubble(
                 .when_some(rewind, |d, el| d.child(el)),
         )
         .into_any_element()
+}
+
+fn attached_chip(icon: AnyElement, label: String, palette: &SagePalette) -> Div {
+    h_flex()
+        .h(px(24.0))
+        .px(px(6.0))
+        .gap(px(5.0))
+        .items_center()
+        .rounded(px(6.0))
+        .bg(palette.subcard)
+        .border_1()
+        .border_color(palette.hairline)
+        .child(icon)
+        .child(
+            div()
+                .text_size(px(11.5))
+                .text_color(palette.accent_text)
+                .child(label),
+        )
 }

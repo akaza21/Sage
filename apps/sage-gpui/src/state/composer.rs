@@ -14,6 +14,7 @@ use super::{
 };
 
 pub const MAX_ATTACHMENTS: usize = 8;
+pub(crate) const SECRET_KIND: &str = "secret";
 pub const MAX_DRAFT_CHATS: usize = 16;
 const MAX_PER_CHAT_DRAFTS: usize = 64;
 pub const DRAFT_CHAT_KEY: &str = "__draft__";
@@ -234,6 +235,21 @@ impl WorkbenchState {
 
     pub fn attachments_for(&self, chat_key: &str) -> &[ComposerAttachment] {
         slice_for(&self.composer_attachments, chat_key)
+    }
+
+    pub(super) fn notice_of_secret_files(&self, chat_key: &str) -> Option<String> {
+        let names: Vec<&str> = self
+            .attachments_for(chat_key)
+            .iter()
+            .filter(|file| file.kind == SECRET_KIND)
+            .map(|file| file.label.as_str())
+            .collect();
+        (!names.is_empty()).then(|| {
+            format!(
+                "{} may hold passwords or keys. The agent gets the content when you send.",
+                names.join(", ")
+            )
+        })
     }
 
     pub fn context_chips_for(&self, chat_key: &str) -> &[ComposerContextChip] {

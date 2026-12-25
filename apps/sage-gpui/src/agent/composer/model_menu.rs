@@ -140,8 +140,7 @@ pub(super) fn render_model_popover(
     if is_not_installed || most_used.is_empty() {
         models_sec = models_sec.child(render_model_empty_state(
             selected_harness,
-            props.models_loading,
-            slot_tag,
+            props,
             palette,
             state,
             composer,

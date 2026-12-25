@@ -2,6 +2,7 @@ mod access_policy;
 mod adapter;
 pub(crate) mod artifact_types;
 mod artifacts;
+mod attached_files;
 mod background_output;
 mod background_terminals;
 mod characterisation;
@@ -85,6 +86,7 @@ pub use artifacts::{
     ArtifactRecordDto, ArtifactStreamEventV1, ArtifactStreamTracker, ArtifactSummaryDto,
     ArtifactUpdatedEventV1, artifact_mcp_tools, canonical_artifact_tool_name, is_artifact_tool,
 };
+pub use attached_files::{attached_file_part, split_attached_files, without_attached_content};
 pub use background_output::{
     FileIdentity, OutputChunk, OutputReadError, OutputSource, file_identity, forget_session,
     read_file, read_text, remember, source,
