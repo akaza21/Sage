@@ -30,14 +30,13 @@ use super::artifact_body::{
     ArtifactBodyHooks, render_artifact_body, render_reference_button, render_save_bar,
     resolve_viewer_kind,
 };
-use super::artifact_comments::render_comment_box;
 use super::artifact_diff::{render_code_comment_gutter, render_comments_drawer, render_diff_mode};
 use super::artifact_explorer::render_artifact_explorer;
 use super::artifact_list::render_artifact_list;
 use super::artifact_menus::{HeaderMenuCtx, render_header_menu_overlay};
 use super::artifact_model::{
-    ArtifactComment, ArtifactHeaderInput, ArtifactOrigin, ArtifactViewMode, CommentSide,
-    build_artifact_header_model, hash_artifact_text, is_media,
+    ArtifactComment, ArtifactHeaderInput, ArtifactViewMode, build_artifact_header_model,
+    hash_artifact_text, is_media,
 };
 use super::artifact_sync::{HtmlLiveTarget, sync_html_live};
 use super::artifact_toolbar::{
@@ -63,19 +62,7 @@ pub(super) fn render_artifacts(
         )
         .into_any_element();
     }
-    let previewable_sel = pane
-        .selected_artifact_id
-        .as_deref()
-        .and_then(|id| {
-            artifacts
-                .iter()
-                .find(|a| a.id == id && !matches!(a.origin, ArtifactOrigin::WorkspaceFile { .. }))
-        })
-        .or_else(|| {
-            artifacts
-                .iter()
-                .find(|a| !matches!(a.origin, ArtifactOrigin::WorkspaceFile { .. }))
-        });
+    let previewable_sel = pane.previewed_artifact(&artifacts);
     let (Some(sel), false) = (previewable_sel, pane.artifact_explorer.open) else {
         pane.drop_html_live_capturing_thumb(cx);
         return render_artifact_explorer(pane, &artifacts, previewable_sel.is_some(), p, cx);
@@ -111,23 +98,15 @@ pub(super) fn render_artifacts(
         };
     let viewer_kind = resolve_viewer_kind(sel.kind, &sel.lang);
     let is_html = viewer_kind == ArtifactViewerKind::Html;
-    let pinned_version = pane.artifact_editor.selected_version.is_some();
     let html_target = (is_html && effective_mode == ArtifactViewMode::Preview).then(|| {
         let mut h = DefaultHasher::new();
         (&chat_id, &sel.id, active_version, current).hash(&mut h);
-        let marks_key = AgentRightPane::sandbox_marks_key(
-            &pane.artifact_annotations,
-            &sel.id,
-            active_version,
-            pinned_version,
-        );
         HtmlLiveTarget {
             slot_key: h.finish(),
             source: current,
             artifact_id: &sel.id,
-            active_version,
-            pinned_version,
-            marks_key,
+            version: u64::from(active_version.max(1)),
+            pinned: pane.artifact_editor.selected_version.is_some(),
             thumb_key: HtmlThumbKey {
                 chat_id: chat_id.clone(),
                 artifact_id: sel.id.clone(),
@@ -152,8 +131,6 @@ pub(super) fn render_artifacts(
         .artifact_editor
         .save_form_open
         .then(|| render_save_bar(pane, p, cx));
-    let selection_box = (pane.artifact_editor.commenting_target == Some((CommentSide::New, 0)))
-        .then(|| render_comment_box(pane, CommentSide::New, 0, p, cx));
     // An ultra-compact header folds its version pill and Reset into `Copy ⌄`.
     let folded = header_tier(pane) == HeaderTier::UltraCompact;
     let pane_w = artifact_pane_width(pane);
@@ -240,7 +217,6 @@ pub(super) fn render_artifacts(
         ))
         .child(header)
         .when_some(save_bar, |d, bar| d.child(bar))
-        .when_some(selection_box, |d, bx| d.child(bx))
         .child(body_stack)
         .into_any_element()
 }

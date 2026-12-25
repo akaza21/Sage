@@ -10,7 +10,7 @@ use crate::popover::{closing, popover_menu_row_shell, popover_surface, render_an
 use crate::theme::{MONO_FONT_FAMILY, SagePalette};
 
 use super::AgentRightPane;
-use super::artifact_model::{ArtifactComment, comment_badge_label};
+use super::artifact_model::{ArtifactComment, CommentSide};
 use super::header_model::{ChangeScope, collect_changes};
 use crate::ui::{
     MenuRow, ghost_icon_button, menu_caption, menu_separator, switch_track, tinted_icon, words,
@@ -163,9 +163,11 @@ pub(super) fn render_comment_refs(
 ) -> AnyElement {
     let rows = comments.iter().map(|comment| {
         let id = comment.id;
-        let has_quote = !comment.quote.is_empty();
-        let badge = comment_badge_label(comment.side, comment.line, has_quote, false);
-        let quote = has_quote.then(|| {
+        let badge = match comment.side {
+            CommentSide::Old => format!("-L{}", comment.line),
+            CommentSide::New => format!("L{}", comment.line),
+        };
+        let quote = (!comment.quote.is_empty()).then(|| {
             words(10.5, p.text_dim, comment.quote.clone())
                 .flex_1()
                 .min_w_0()
