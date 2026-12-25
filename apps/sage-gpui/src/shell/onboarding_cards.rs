@@ -1,12 +1,12 @@
 //! Pure leaf harness readiness rows for the 3-step Setup Wizard inside a unified Linear card.
 
 use gpui::{
-    AnyElement, App, ClickEvent, Entity, Hsla, InteractiveElement as _, IntoElement,
-    ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled as _, Window, div,
+    AnyElement, App, ClickEvent, Entity, InteractiveElement as _, IntoElement, ParentElement as _,
+    SharedString, StatefulInteractiveElement as _, Styled as _, Window, div,
     prelude::FluentBuilder as _, px,
 };
 use gpui_component::{IconName, StyledExt as _, h_flex, v_flex};
-use sage_domain::harness::{HarnessBrand, HarnessDefinition, HarnessUnavailableReason};
+use sage_domain::harness::{HarnessDefinition, HarnessUnavailableReason};
 use sage_workbench_store::NewChatDefaults;
 
 pub(super) use crate::settings::onboarding_ui::{
@@ -15,7 +15,7 @@ pub(super) use crate::settings::onboarding_ui::{
 };
 use crate::settings::{HarnessCardState, card_status_summary};
 use crate::state::{SettingsSection, WorkbenchState};
-use crate::theme::{SagePalette, harness_mark_tinted};
+use crate::theme::{SagePalette, harness_icon};
 use crate::ui::copy_and_toast;
 
 pub(super) fn render_harness_row(
@@ -27,7 +27,6 @@ pub(super) fn render_harness_row(
     state: &Entity<WorkbenchState>,
     on_toggle_enable: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> AnyElement {
-    let dot = brand_color(harness.brand, palette);
     let hid = harness.id.clone();
     let is_ready = harness.install_state == "available";
     let is_detecting = harness.install_state == "detecting" || harness.version_checking;
@@ -90,16 +89,7 @@ pub(super) fn render_harness_row(
                 .gap(px(10.0))
                 .flex_1()
                 .min_w(px(220.0))
-                .child(harness_mark_tinted(
-                    &sage_ui_model::HarnessMark::from_harness(
-                        harness.brand,
-                        &harness.name,
-                        harness.binding_id.as_deref().or(Some(harness.id.as_str())),
-                    ),
-                    18.0,
-                    dot,
-                    &palette,
-                ))
+                .child(harness_icon(harness, 18.0, &palette))
                 .child(
                     v_flex()
                         .flex_1()
@@ -282,15 +272,4 @@ pub(super) fn render_harness_row(
                 }),
         )
         .into_any_element()
-}
-
-fn brand_color(brand: Option<HarnessBrand>, palette: SagePalette) -> Hsla {
-    match brand {
-        Some(HarnessBrand::Claude) => palette.brand_claude,
-        Some(HarnessBrand::Codex) => palette.brand_codex,
-        Some(HarnessBrand::Antigravity) => palette.brand_antigravity,
-        Some(HarnessBrand::Pi) => palette.brand_pi,
-        Some(HarnessBrand::OpenCode) => palette.accent,
-        None => palette.text_muted,
-    }
 }

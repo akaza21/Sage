@@ -3,6 +3,7 @@
 use std::time::Duration;
 
 use gpui::Context;
+use sage_domain::harness::HarnessDefinition;
 
 use super::SettingsView;
 use super::actions::{harness_signature, should_poll_resources};
@@ -14,15 +15,20 @@ use crate::ui::toast;
 pub const RESOURCES_AUTO_POLL_INTERVAL_SECS: u64 = 3;
 
 impl SettingsView {
-    pub(super) fn effective_default_harness_id(&self, cx: &Context<Self>) -> Option<String> {
-        let s = self.state.read(cx);
+    pub(super) fn default_harness_id<'a>(
+        &self,
+        harnesses: &'a [HarnessDefinition],
+    ) -> Option<&'a str> {
         super::harness_readiness::resolve_displayed_default_harness_id(
-            &s.harnesses,
+            harnesses,
             &self.ui_appearance.disabled_harnesses,
             self.configured_default_harness_id.as_deref(),
-            s.selected_harness_id.as_deref(),
         )
-        .map(str::to_owned)
+    }
+
+    pub(super) fn effective_default_harness_id(&self, cx: &Context<Self>) -> Option<String> {
+        let harnesses = &self.state.read(cx).harnesses;
+        self.default_harness_id(harnesses).map(str::to_owned)
     }
 
     pub(super) fn refresh_harness_models(&mut self, cx: &mut Context<Self>) {
