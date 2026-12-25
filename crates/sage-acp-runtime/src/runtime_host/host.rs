@@ -34,8 +34,6 @@ pub struct RuntimeHost {
     timeout_override: Option<Duration>,
     #[cfg(any(test, feature = "test-support"))]
     timeout_override_suspended: std::sync::atomic::AtomicBool,
-    #[cfg(any(test, feature = "test-support"))]
-    pub last_shutdown_phase: Mutex<&'static str>,
 }
 
 #[path = "host_session_config.rs"]
@@ -96,8 +94,6 @@ impl RuntimeHost {
             timeout_override,
             #[cfg(any(test, feature = "test-support"))]
             timeout_override_suspended: std::sync::atomic::AtomicBool::new(false),
-            #[cfg(any(test, feature = "test-support"))]
-            last_shutdown_phase: Mutex::new("none"),
         })
     }
 
