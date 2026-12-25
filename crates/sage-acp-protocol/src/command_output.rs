@@ -9,16 +9,6 @@ pub struct RetainedCommandOutput {
     pub truncated: bool,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct HeadTailCommandOutput {
-    pub head: Option<String>,
-    pub tail: String,
-    pub truncated: bool,
-    pub total_bytes: u64,
-    pub omitted_bytes: u64,
-    pub omitted_lines: u64,
-}
-
 /// Callers must sanitize the joined value before retaining it: separate block
 /// sanitization would lose token context such as `Bearer` followed by a value.
 pub fn join_command_output_blocks<'a>(blocks: impl IntoIterator<Item = &'a str>) -> Option<String> {

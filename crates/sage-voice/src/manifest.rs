@@ -7,7 +7,6 @@ use sha2::{Digest, Sha256};
 use crate::error::VoiceError;
 
 pub const PARAKEET_TDT_V3_MODEL_ID: &str = "parakeet-tdt-0.6b-v3";
-pub const PARAKEET_TDT_V3_DISPLAY_NAME: &str = "Parakeet TDT 0.6B v3 (Multilingual, INT8)";
 pub(crate) const ORT_VERSION: &str = "1.23.2";
 
 #[cfg(test)]

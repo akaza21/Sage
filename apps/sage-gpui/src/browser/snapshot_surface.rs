@@ -121,9 +121,6 @@ pub(super) fn render_snapshot_surface(
 }
 
 impl BrowserPane {
-    pub fn is_surface_frozen_evicted(&self) -> bool {
-        matches!(self.surface, EngineSurface::FrozenEvicted)
-    }
     pub fn is_surface_snapshot(&self) -> bool {
         matches!(self.surface, EngineSurface::Snapshot(_))
     }

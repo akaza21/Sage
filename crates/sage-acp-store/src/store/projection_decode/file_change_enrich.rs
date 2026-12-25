@@ -32,10 +32,6 @@ fn file_tool_resources(presentation: &ToolPresentation) -> Option<&[SafeResource
     }
 }
 
-pub(in crate::store) fn is_file_tool_presentation(presentation: &ToolPresentation) -> bool {
-    file_tool_resources(presentation).is_some()
-}
-
 /// Derives `Edit`/`Create`/`Delete`/`Move` line counts (and `Move.original_resources`) once in
 /// the shared store layer from persisted `FileChangeDiff` items in the same turn so every
 /// harness projects identical counts without adapter-specific duplication.

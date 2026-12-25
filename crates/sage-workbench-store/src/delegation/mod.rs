@@ -204,24 +204,6 @@ impl WakeDeliveryMode {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub enum WakeRecordState {
-    Offered,
-    Accepted,
-    Lost,
-}
-
-impl WakeRecordState {
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Self::Offered => "offered",
-            Self::Accepted => "accepted",
-            Self::Lost => "lost",
-        }
-    }
-}
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DelegationToolKind {
     Spawn,

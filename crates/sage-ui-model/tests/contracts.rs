@@ -4,7 +4,7 @@
 //! 1. `reduce_agent_chat_split` enforces max-2 persistent pairs, clamps `30..=70`, mirrors swap, rejects stale close, and returns survivor.
 //! 2. `project_chat_rail_status` derives rail status, attention, live flag, and label.
 //! 3. `project_chat_page` + `ChatViewModelCache` enforce G10 `editing_fallback`, adjacent tool rollups (cap 64),
-//!    one row per `SwitchMode` (`H5`), and atomic `apply_delta` validation.
+//!    one row per `SwitchMode` (`H5`).
 //! 4. `project_composer_view` enforces disabled-reason priority, transient-wait flags, 100 KB byte cap, send/queue/steer gating, and harness status.
 //! 5. `reduce_editor_review` deduplicates and caps files at 300, tracks `active_resource` by full
 //!    `(root_id, relative_path)` without cross-root collisions, syncs live files, and restores popover mode.
@@ -21,15 +21,14 @@ use sage_acp_protocol::{
     lifecycle::{ItemLifecycle as L, Residency, SessionState, ToolState as TS, TurnState as T},
 };
 use sage_acp_store::{
-    AcpChatPage, ItemContent as IC, ItemOrigin, ItemProjection, ProjectionDeltaV1,
-    ProjectionItemAppendV1, SessionProjection, SubagentPresentationOrigin, TextRole,
-    ToolPresentation as TP, TurnProjection, TurnStatus,
+    AcpChatPage, ItemContent as IC, ItemOrigin, ItemProjection, SessionProjection,
+    SubagentPresentationOrigin, TextRole, ToolPresentation as TP, TurnProjection, TurnStatus,
 };
 use sage_domain::resource::ResourceRef;
 use sage_ui_model::{
     AgentChatSplitIntent as I, ChatViewModelCache, ComposerAvailabilityInput as CI,
-    ComposerHarnessDiscoveryPhase as Phase, DeltaMismatch as DM, EditorChatPopoverMode as Pop,
-    EditorReviewFile, EditorReviewIntent as RevI, EditorReviewScope as Scope, EditorReviewState,
+    ComposerHarnessDiscoveryPhase as Phase, EditorChatPopoverMode as Pop, EditorReviewFile,
+    EditorReviewIntent as RevI, EditorReviewScope as Scope, EditorReviewState,
     EnterEditorReviewPayload, ExpandedPopoverMode, MAX_EDITOR_REVIEW_FILES,
     MAX_EFFECTIVE_PROMPT_BYTES, MAX_TOOL_ROLLUP_ITEMS, RailAttention as A, RailSessionStatus as S,
     SESSION_PROMPT_REFUSAL, SubagentUiState, ToolRollupFamily, project_chat_page,
@@ -158,26 +157,6 @@ fn page(state: T, items: Vec<ItemProjection>) -> AcpChatPage {
         imported_history: false,
         child_projection_epoch: 0,
         session_notices: vec![],
-    }
-}
-
-fn delta(offset: usize, txt: &str, r: u64) -> ProjectionDeltaV1 {
-    ProjectionDeltaV1 {
-        project_id: SageProjectId::parse("p1").unwrap(),
-        chat_id: SageChatId::parse("c1").unwrap(),
-        session_id: SageAgentSessionId::parse("s1").unwrap(),
-        projection_revision: ProjectionRevision::new(2).unwrap(),
-        turn_id: SageTurnId::parse("t1").unwrap(),
-        turn_revision: Some(rev(2)),
-        items: vec![],
-        item_appends: vec![ProjectionItemAppendV1 {
-            item_id: SageItemId::parse("txt").unwrap(),
-            revision: rev(r),
-            field: "text",
-            offset,
-            append_text: txt.into(),
-            updated_at: 2,
-        }],
     }
 }
 
@@ -396,7 +375,7 @@ fn chat_turn_composer_and_editor_review_contracts() {
         .collect();
     assert_eq!(groups, [["before"], ["after"]], "a plan ends the group");
 
-    let mut p = page(T::Running, vec![asst("txt", 1, L::Streaming, "hi ")]);
+    let p = page(T::Running, vec![asst("txt", 1, L::Streaming, "hi ")]);
     let mut cache = ChatViewModelCache::new();
     let v0 = cache.apply_page(&p);
     assert!(v0.turns[0].tool_rollups.is_empty());
@@ -411,20 +390,6 @@ fn chat_turn_composer_and_editor_review_contracts() {
     let v1 = cache.apply_page(&p_with_tool);
     assert_eq!(v1.turns[0].tool_rollups.len(), 1);
     assert!(v1.turns[0].tool_rollups[0].live);
-    let _ = cache.apply_page(&p);
-    let ok = cache.apply_delta(&mut p, &delta(3, "there", 2)).unwrap();
-    assert_eq!(ok.turns[0].revision, rev(2));
-    let mut bad = delta(8, "x", 3);
-    bad.chat_id = SageChatId::parse("other").unwrap();
-    for (d, err) in [
-        (delta(0, "x", 3), DM::OffsetMismatch),
-        (delta(8, "x", 1), DM::RevisionRegression),
-        (delta(8, &"a".repeat(262_140), 3), DM::AppendTooLarge),
-        (bad, DM::OwnerMismatch),
-    ] {
-        assert_eq!(cache.apply_delta(&mut p, &d).unwrap_err(), err);
-    }
-
     let base = CI {
         available_binding: true,
         harness_available: true,

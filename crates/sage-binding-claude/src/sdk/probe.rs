@@ -106,13 +106,6 @@ pub fn known_usage(binding: &AdmittedClaudeSdkBinding) -> Option<UsageSnapshot> 
     }
 }
 
-pub fn probe_usage(binding: &AdmittedClaudeSdkBinding) -> Option<UsageSnapshot> {
-    match probe_usage_outcome(binding) {
-        UsageProbeOutcome::Limits(snapshot) => Some(snapshot),
-        UsageProbeOutcome::Unavailable | UsageProbeOutcome::TransientFailure => None,
-    }
-}
-
 pub fn probe_usage_outcome(binding: &AdmittedClaudeSdkBinding) -> UsageProbeOutcome {
     let digest = binding.binding_digest();
     let fresh = || match lock(&PROBED_USAGE).as_ref() {

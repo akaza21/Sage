@@ -8,8 +8,7 @@ pub(crate) mod writer;
 
 pub use downloads::{MAX_PERSISTED_DOWNLOADS, PersistedDownload};
 pub use store::{
-    Cursor, FrequentSite, HistoryHighlights, MAX_HIGHLIGHTS, MAX_PAGE, MAX_REMOVE,
-    MAX_SEARCH_CHARS, Visit, VisitPage,
+    Cursor, FrequentSite, HistoryHighlights, MAX_HIGHLIGHTS, MAX_PAGE, Visit, VisitPage,
 };
 pub use writer::{Write, Writer};
 

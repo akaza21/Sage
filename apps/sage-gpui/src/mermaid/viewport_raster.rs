@@ -138,38 +138,6 @@ pub fn parsed_svg_cache_stats() -> (usize, usize, u64, u64) {
     (g.entries.len(), g.total_bytes, g.hits, g.misses)
 }
 
-/// Returns the exact SVG bytes cached and parsed by the viewport rasterizer for
-/// `(src, raw, dark, bold_small_text, shapes_only)` (`DF2-10`).
-pub fn cached_parsed_svg_bytes(
-    src: &str,
-    raw: bool,
-    dark: bool,
-    bold_small_text: bool,
-    shapes_only: bool,
-) -> Option<Vec<u8>> {
-    let theme_fp = if raw {
-        0
-    } else {
-        crate::theme::active_diagram_theme_fingerprint(dark)
-    };
-    let eff_shapes = !raw && shapes_only;
-    let key = ParsedSvgCacheKey {
-        content_hash: content_hash(src),
-        content_len: src.len(),
-        dark: !raw && dark,
-        raw,
-        theme_fp,
-        bold_small_text: !raw && !eff_shapes && bold_small_text,
-        shapes_only: eff_shapes,
-    };
-    lock(parsed_lru())
-        .entries
-        .iter()
-        .rev()
-        .find(|(k, _)| *k == key)
-        .map(|(_, v)| v.svg.as_ref().clone())
-}
-
 /// Clears the bounded `ParsedSvg` LRU cache and resets hit/miss counters.
 pub fn clear_parsed_svg_cache() {
     *lock(parsed_lru()) = ParsedSvgLru::default();

@@ -33,7 +33,6 @@ pub(crate) mod open_requests;
 pub(crate) mod paging;
 pub(crate) mod permission_item;
 pub(crate) mod projection_decode;
-pub(crate) mod projection_delta;
 pub(crate) mod prompt_images;
 pub(crate) mod prompt_metadata;
 pub(crate) mod queries;

@@ -52,13 +52,6 @@ pub(crate) fn known_usage(binding: &AdmittedStandardAcpBinding) -> Option<UsageS
     }
 }
 
-pub(crate) fn usage(binding: &AdmittedStandardAcpBinding) -> Option<UsageSnapshot> {
-    match usage_outcome(binding) {
-        UsageProbeOutcome::Limits(snapshot) => Some(snapshot),
-        UsageProbeOutcome::Unavailable | UsageProbeOutcome::TransientFailure => None,
-    }
-}
-
 pub(crate) fn usage_outcome(binding: &AdmittedStandardAcpBinding) -> UsageProbeOutcome {
     let digest = binding.binding_digest();
     let ready = || match lock(&PROBED_USAGE).iter().find(|(key, _)| *key == digest) {

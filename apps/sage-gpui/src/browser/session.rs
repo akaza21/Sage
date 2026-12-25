@@ -59,10 +59,6 @@ impl BrowserPane {
         }
     }
 
-    pub fn synced_desktop_viewport(&self) -> Option<(u32, u32)> {
-        self.last_synced_desktop_vp
-    }
-
     pub(super) fn live_frame_backdrop(
         &self,
         frame: &super::LiveFrame,
@@ -72,13 +68,6 @@ impl BrowserPane {
             frame.edge_bg.map(gpui::Hsla::from).unwrap_or(fallback_bg)
         } else {
             fallback_bg
-        }
-    }
-
-    pub fn live_frame_edge_bg(&self) -> Option<gpui::Rgba> {
-        match &self.surface {
-            EngineSurface::Live(f) => f.edge_bg,
-            _ => None,
         }
     }
 

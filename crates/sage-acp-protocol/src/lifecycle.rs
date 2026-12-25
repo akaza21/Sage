@@ -41,36 +41,6 @@ pub enum Residency {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub enum RuntimeEpochState {
-    Legacy,
-    Starting,
-    Running,
-    Terminating,
-    Exited,
-    Failed,
-    Aborted,
-}
-
-impl RuntimeEpochState {
-    pub fn can_transition_to(self, next: Self) -> bool {
-        use RuntimeEpochState::*;
-        matches!(
-            (self, next),
-            (Starting, Running | Terminating | Failed | Aborted)
-                | (Running, Terminating | Exited | Failed)
-                | (Terminating, Exited | Failed)
-        )
-    }
-    pub fn is_terminal(self) -> bool {
-        matches!(
-            self,
-            Self::Legacy | Self::Exited | Self::Failed | Self::Aborted
-        )
-    }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
 pub enum TurnState {
     Queued,
     Sending,

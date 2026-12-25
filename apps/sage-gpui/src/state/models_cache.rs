@@ -101,16 +101,6 @@ impl WorkbenchState {
         }
     }
 
-    /// Immediately switches harness on the UI thread using cached models (`0ms` stall)
-    /// and schedules an off-UI-thread refresh with a generation guard.
-    pub fn select_harness_optimistic(&mut self, harness_id: String, cx: &mut Context<Self>) {
-        let key = self
-            .active_chat_id
-            .clone()
-            .unwrap_or_else(|| DRAFT_CHAT_KEY.to_owned());
-        self.select_harness_for_chat_notifying(&key, harness_id, cx);
-    }
-
     /// Canonical model selector for the active chat.
     pub fn select_model(&mut self, model_id: String, cx: &mut Context<Self>) {
         let key = self

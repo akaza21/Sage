@@ -32,10 +32,6 @@ pub fn open_migrated_database(path: &Path, options: DatabaseOptions) -> AppResul
     Database::open(path, connection, anchor, options)
 }
 
-pub fn chat_is_temporary(database: &Database, chat_id: &str) -> AppResult<bool> {
-    crate::is_temporary(&database.connection(), chat_id).db()
-}
-
 pub fn load_unstarted_continuation(
     database: &Database,
     project: &str,

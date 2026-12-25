@@ -122,11 +122,6 @@ impl CodexBindingRegistration {
         self.authority.models.known_usage(binding.binding_digest())
     }
 
-    pub fn probe_usage(&self) -> Option<sage_acp_protocol::usage::UsageSnapshot> {
-        let binding = self.admitted()?;
-        self.authority.models.probe_usage(&binding)
-    }
-
     pub fn probe_usage_outcome(&self) -> sage_acp_protocol::usage::UsageProbeOutcome {
         match self.admitted() {
             Some(binding) => self.authority.models.probe_usage_outcome(&binding),

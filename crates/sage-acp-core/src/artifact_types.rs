@@ -164,22 +164,6 @@ impl From<ArtifactRecord> for ArtifactRecordDto {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub struct ArtifactUpdatedEventV1 {
-    pub artifact: ArtifactSummaryDto,
-    pub open: bool,
-    pub is_new: bool,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub harness_label: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub active_block_text: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub active_section_offset: Option<usize>,
-    #[serde(default)]
-    pub streaming: bool,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
 pub struct ArtifactStreamEventV1 {
     pub project_id: String,
     pub chat_id: String,

@@ -68,7 +68,7 @@ pub use session_config::QueueError;
 mod session_control;
 mod session_surface;
 mod turn_undo;
-pub use turn_undo::UndoneRelaunchError;
+
 mod session_error;
 mod slash_commands;
 pub(crate) mod usage;

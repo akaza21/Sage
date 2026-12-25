@@ -16,14 +16,6 @@ pub enum ScmViewMode {
     Flat,
 }
 
-#[derive(Debug, Clone)]
-pub struct ScmFolderGroup<'a> {
-    pub dir: String,
-    pub display_label: String,
-    pub files: Vec<&'a FileChange>,
-    pub default_collapsed: bool,
-}
-
 /// Recursive folder tree node where child directories (e.g. `dist/assets/`) nest strictly
 /// inside their parent directory (`dist/`) instead of rendering as flat siblings.
 #[derive(Debug, Clone)]

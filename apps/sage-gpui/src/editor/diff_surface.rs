@@ -60,20 +60,6 @@ impl CommentDestination {
     }
 }
 
-/// Attaches `body` for `rel_path:line_no` as a composer context chip labelled
-/// `Comment · <file>:<line>`; returns whether the chip was attached.
-pub fn attach_line_comment(
-    state: &Entity<WorkbenchState>,
-    rel_path: &str,
-    line_no: u32,
-    body: &str,
-    dest: CommentDestination,
-    cx: &mut App,
-) -> bool {
-    let base = rel_path.rsplit('/').next().unwrap_or(rel_path);
-    attach_line_comment_with_label(state, base, rel_path, line_no, body, dest, cx)
-}
-
 /// Attaches `body` using a human-readable display `chip_name` (e.g. `alpha/lib.rs`) while keeping
 /// `payload_path` strictly agent-resolvable (`src/lib.rs` on primary root or absolute path on
 /// secondary roots) (`R1`).
