@@ -282,9 +282,13 @@ pub fn menu_caption(text: impl Into<SharedString>, palette: &SagePalette) -> Div
 
 fn step_menu_focus(menu: &FocusHandle, event: &KeyDownEvent, window: &mut Window, cx: &mut App) {
     let before = window.focused(cx);
-    match event.keystroke.key.as_str() {
-        "down" => window.focus_next(cx),
-        "up" if menu.is_focused(window) => focus_last_row(menu, window, cx),
+    let key = event.keystroke.key.as_str();
+    if matches!(key, "home" | "end") {
+        window.focus(menu, cx);
+    }
+    match key {
+        "down" | "home" => window.focus_next(cx),
+        "up" | "end" if menu.is_focused(window) => focus_last_row(menu, window, cx),
         "up" => window.focus_prev(cx),
         _ => return,
     }

@@ -80,6 +80,12 @@ impl AgentRightPane {
         {
             self.drop_html_live_capturing_thumb(cx);
         }
+        if prev_open && !cur_open && self.focus.contains_focused(window, cx) {
+            state.update(cx, |state, cx| {
+                state.request_composer_focus();
+                cx.notify();
+            });
+        }
         self.focus_tracker.last_open = cur_open;
         self.focus_tracker.last_lens = cur_lens;
         self.focus_tracker.last_artifacts_rev = cur_rev;

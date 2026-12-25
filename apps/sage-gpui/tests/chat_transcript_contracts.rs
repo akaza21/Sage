@@ -3100,7 +3100,9 @@ fn the_chat_scrolls_to_the_message_button_the_keyboard_reaches(cx: &mut TestAppC
     page.turns = BoundedVec::new("turns", turns).unwrap();
     let (_state, vcx) = show_chat(cx, rt, page);
     let prompt_is_shown = |vcx: &mut gpui::VisualTestContext| {
-        let prompt = vcx.debug_bounds("user-prompt-primary-item-1-0").expect("prompt");
+        let prompt = vcx
+            .debug_bounds("user-prompt-primary-item-1-0")
+            .expect("prompt");
         prompt.top() > px(40.0)
     };
     assert!(!prompt_is_shown(vcx), "the chat opens at its end");

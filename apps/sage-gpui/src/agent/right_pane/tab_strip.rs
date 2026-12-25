@@ -5,7 +5,7 @@
 //! `Follow latest` button (only when >1 tab or split chats), and maximize/restore.
 
 use gpui::{
-    Context, InteractiveElement, IntoElement, ParentElement, Role, SharedString,
+    Context, FocusHandle, InteractiveElement, IntoElement, ParentElement, Role, SharedString,
     StatefulInteractiveElement, Styled, div, hsla, prelude::*, px,
 };
 use gpui_component::button::Button;
@@ -219,7 +219,7 @@ pub(super) fn tab_pill_shell(
     tag: &str,
     label: &str,
     group_name: SharedString,
-    active: bool,
+    active: Option<&FocusHandle>,
     p: &SagePalette,
 ) -> gpui::Stateful<gpui::Div> {
     let dbg = tag.to_owned();
@@ -239,10 +239,12 @@ pub(super) fn tab_pill_shell(
         .cursor_pointer()
         .role(Role::Tab)
         .aria_label(label.to_owned())
-        .aria_selected(active)
+        .aria_selected(active.is_some())
         .keyboard_stop(p)
-        .when(active, |d| d.bg(p.row_selected))
-        .when(!active, |d| d.hover(|h| h.bg(p.row_hover)))
+        .map(|tab| match active {
+            Some(focus) => tab.track_focus(focus).bg(p.row_selected),
+            None => tab.hover(|h| h.bg(p.row_hover)),
+        })
 }
 
 fn render_tab_pill(
@@ -308,9 +310,10 @@ fn render_tab_pill(
     };
 
     let dbg_close = format!("{tag}-x");
+    let focus = on.then_some(&pane.active_tab_focus);
     let tab_bounds =
         hover_browser_id.and_then(|id| pane.browser_hover.tab_bounds.get(&id).cloned());
-    tab_pill_shell(&tag, &spec.label, group_name.clone(), on, p)
+    tab_pill_shell(&tag, &spec.label, group_name.clone(), focus, p)
         .when_some(subagent, |d, meta| d.labeled(meta.tooltip))
         .relative()
         .when_some(tab_bounds, |d, cell| {

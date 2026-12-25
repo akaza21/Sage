@@ -1,7 +1,7 @@
 //! `42px` Browser toolbar (`R08`), Find bar (`R10`), and Device toolbar (`R11`).
 
 use gpui::{
-    AnyElement, Context, Hsla, InteractiveElement, IntoElement, MouseButton, ParentElement, Role,
+    AnyElement, Context, Hsla, InteractiveElement, IntoElement, MouseButton, ParentElement,
     StatefulInteractiveElement, Styled, Window, div, prelude::FluentBuilder as _, px,
 };
 use gpui_component::tooltip::Tooltip;
@@ -100,6 +100,7 @@ pub(super) fn render_toolbar(
     let show_sec_badge = pane.url_focused
         || pane.url_dirty
         || pane.omnibox.site_info_open
+        || pane.site_info_focus.is_focused(window)
         || security != UrlSecurityKind::SecureHttps;
     let ask_pill = super::comment_ui::render_ask_harness_pill(pane, p, cx);
     let nav_hist_btn =
@@ -176,12 +177,16 @@ pub(super) fn render_toolbar(
                             .cursor_pointer()
                             .hover(|h| h.bg(p.row_hover))
                             .labeled("Site information")
+                            .track_focus(&pane.site_info_focus)
                             .keyboard_stop(&p)
                             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                             .on_click(cx.listener(|this, _, window, cx| {
                                 this.url_focused = false;
-                                window.focus(&this.pane_focus, cx);
                                 this.omnibox.site_info_open = !this.omnibox.site_info_open;
+                                if this.omnibox.site_info_open {
+                                    this.menu_opener = this.site_info_focus.clone();
+                                    window.focus(&this.menu_focus, cx);
+                                }
                                 this.menu_open = false;
                                 this.autofill_open = false;
                                 this.omnibox.open = false;
@@ -275,14 +280,12 @@ pub(super) fn render_toolbar(
         .children(super::downloads_ui::render_downloads_toolbar_button(
             pane, p, cx,
         ))
-        .child({
-            let focused = pane.menu_trigger_focus.is_focused(window);
+        .child(
             div()
                 .id("browser-menu-trigger")
                 .debug_selector(|| "browser-menu-trigger".into())
                 .track_focus(&pane.menu_trigger_focus)
-                .role(Role::Button)
-                .aria_label("More options")
+                .button_stop("More options", &p)
                 .size(px(28.0))
                 .rounded(px(6.0))
                 .flex()
@@ -291,9 +294,6 @@ pub(super) fn render_toolbar(
                 .cursor_pointer()
                 .hover(|h| h.bg(p.row_hover))
                 .when(pane.menu_open, |d| d.bg(p.row_selected))
-                .when(focused && !pane.menu_open, |d| {
-                    d.border_1().border_color(p.accent)
-                })
                 .when(!pane.menu_open, |d| {
                     d.tooltip(|win, cx| Tooltip::new("More options").build(win, cx))
                 })
@@ -311,11 +311,12 @@ pub(super) fn render_toolbar(
                     );
                     this.autofill_open = false;
                     if this.menu_open {
+                        this.menu_opener = this.menu_trigger_focus.clone();
                         win.focus(&this.menu_focus, cx);
                     }
                     cx.notify();
-                }))
-        });
+                })),
+        );
     bar.into_any_element()
 }
 

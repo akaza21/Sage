@@ -6,11 +6,12 @@ use gpui::{
     SharedString, Stateful, StatefulInteractiveElement, Styled, Window, div, prelude::*, px,
 };
 use gpui_component::input::Input;
-use gpui_component::scroll::ScrollableElement as _;
+use gpui_component::scroll::Scrollbar;
 use gpui_component::{Icon, IconName, Sizable as _, h_flex, v_flex};
 
 use crate::state::{AgentRightPaneMode, RightPaneLens, WorkbenchState};
 use crate::theme::SagePalette;
+use crate::ui::{KeyboardStop as _, follow_keyboard};
 
 use super::AgentRightPane;
 use super::new_tab_lists::{render_new_tab_suggestions_overlay, render_pinned_apps};
@@ -117,21 +118,10 @@ pub(super) fn render_new_tab(
     let pinned_section = render_pinned_apps(pinned_apps, p, cx);
     let ent_keys = cx.entity();
 
-    let st_ctrl_t = pane.state.clone();
-    v_flex()
-        .id("rp-newtab-scroll")
-        .key_context(crate::browser::keys::BROWSER_TAB_KEY_CONTEXT)
-        .on_action(move |_: &crate::browser::keys::BrowserNewTab, _, cx| {
-            st_ctrl_t.update(cx, |s, cx| {
-                s.open_new_browser_tab(None, cx);
-            });
-        })
-        .flex_1()
-        .min_h_0()
+    let content = v_flex()
         .px(px(NEW_TAB_PAD_X))
         .py(px(28.0))
         .gap(px(22.0))
-        .overflow_y_scrollbar()
         .child(
             div()
                 .relative()
@@ -219,6 +209,7 @@ pub(super) fn render_new_tab(
                                     .items_center()
                                     .cursor_pointer()
                                     .hover(|h| h.bg(p.row_hover))
+                                    .button_stop(format!("localhost:{port}"), p)
                                     .on_click(move |_, window, cx| {
                                         let url = target.clone();
                                         ent.update(cx, |pane, cx| {
@@ -250,7 +241,24 @@ pub(super) fn render_new_tab(
                     .child(section_label("Pinned Apps", p))
                     .child(pinned_section),
             )
+        });
+    let st_ctrl_t = pane.state.clone();
+    div()
+        .key_context(crate::browser::keys::BROWSER_TAB_KEY_CONTEXT)
+        .on_action(move |_: &crate::browser::keys::BrowserNewTab, _, cx| {
+            st_ctrl_t.update(cx, |s, cx| {
+                s.open_new_browser_tab(None, cx);
+            });
         })
+        .relative()
+        .flex_1()
+        .min_h_0()
+        .child(follow_keyboard(
+            v_flex().size_full().child(content),
+            "rp-newtab-scroll",
+            &pane.new_tab_search.scroll,
+        ))
+        .child(Scrollbar::vertical(&pane.new_tab_search.scroll))
         .into_any_element()
 }
 
@@ -289,6 +297,7 @@ fn open_tile(
         .border_color(p.hairline)
         .cursor_pointer()
         .hover(|h| h.bg(p.row_hover))
+        .button_stop(label, p)
         .child(Icon::new(icon).size(px(16.0)).text_color(p.text_secondary))
         .child(
             div()

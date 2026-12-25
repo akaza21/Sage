@@ -377,6 +377,22 @@ fn the_browser_bar_and_its_menus_work_by_keyboard(cx: &mut TestAppContext) {
     assert!(shown(vcx, "browser-site-info"));
     press(vcx, "escape");
     assert!(!shown(vcx, "browser-site-info"));
+    press(vcx, "enter");
+    vcx.update(|window, cx| window.focus_next(cx));
+    press(vcx, "enter");
+    assert!(
+        !shown(vcx, "browser-site-info"),
+        "Tab reaches Clear, and Enter presses it"
+    );
+    press(vcx, "enter");
+    press(vcx, "home end enter");
+    let settings = state.read_with(vcx, |state, _| state.settings_page_open());
+    assert!(settings, "End goes to the last row");
+    load(vcx, &pane, "https://example.com/");
+    from_address(vcx, |window, cx| window.focus_prev(cx));
+    press(vcx, "enter");
+    assert!(shown(vcx, "browser-site-info"), "also on a secure page");
+    press(vcx, "escape");
 
     from_address(vcx, |window, cx| window.focus_next(cx));
     press(vcx, "enter");

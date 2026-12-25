@@ -319,7 +319,7 @@ impl ComposerView {
         self.focus_handle.contains_focused(window, cx)
     }
 
-    pub(in crate::agent) fn is_focused_and_empty(&self, window: &Window, cx: &gpui::App) -> bool {
+    pub(crate) fn is_focused_and_empty(&self, window: &Window, cx: &gpui::App) -> bool {
         self.textarea.focus_handle(cx).is_focused(window)
             && self.textarea.read(cx).value().is_empty()
     }

@@ -9,7 +9,9 @@ use std::collections::HashMap;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
-use gpui::{App, Global, ScrollDelta, ScrollEvent, ScrollHandle, point, px};
+use gpui::{
+    App, Entity, Global, Pixels, Point, ScrollDelta, ScrollEvent, ScrollHandle, Window, point, px,
+};
 
 use super::header::FollowBottomState;
 use super::message_marks::SPACE_ABOVE_MESSAGE;
@@ -394,7 +396,7 @@ impl TranscriptScrollOwner {
 }
 
 impl super::ChatPane {
-    pub(super) fn scroll_by_key(&mut self, next_y: f32, cx: &mut gpui::Context<Self>) {
+    fn scroll_by_key(&mut self, next_y: f32, cx: &mut gpui::Context<Self>) {
         self.follow_bottom.pause();
         self.resize_anchor.clear_anchor();
         TranscriptScrollOwner::apply_offset(
@@ -406,4 +408,11 @@ impl super::ChatPane {
         );
         cx.notify();
     }
+}
+
+pub(super) fn scrolls_by_key(
+    pane: &Entity<super::ChatPane>,
+) -> impl Fn(Point<Pixels>, &mut Window, &mut App) + 'static {
+    let pane = pane.clone();
+    move |offset, _, cx| pane.update(cx, |pane, cx| pane.scroll_by_key(f32::from(offset.y), cx))
 }

@@ -517,6 +517,11 @@ fn a_frozen_page_shows_its_picture_and_hovering_a_pin_starts_no_browser(cx: &mut
     pane.update(vcx, |pane, cx| pane.set_frozen(false, cx));
     draw(vcx);
     assert!(shown(vcx, "browser-snapshot-loading"));
+    let title = pane.read_with(vcx, |pane, _| pane.tab_title());
+    assert_eq!(
+        title, None,
+        "the tab keeps the title it had, not the address"
+    );
     state.update(vcx, |state, cx| {
         state.theme = UiTheme::Light;
         cx.notify();

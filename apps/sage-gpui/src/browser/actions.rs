@@ -94,11 +94,16 @@ impl BrowserPane {
         self.set_url_input_value(display, window, cx);
         self.current_url = Some(normalized.clone());
         if browser_had_focus {
-            self.pending_preview_focus = true;
-            window.focus(&self.pane_focus, cx);
+            self.take_keyboard(window, cx);
         }
         self.navigate_live_or_fallback(normalized, cx);
         self.sync_tab_meta(cx);
+    }
+
+    pub(crate) fn take_keyboard(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.pending_preview_focus = true;
+        window.focus(&self.pane_focus, cx);
+        cx.notify();
     }
 
     pub(super) fn send_worker(&self, cmd: WorkerCommand) {

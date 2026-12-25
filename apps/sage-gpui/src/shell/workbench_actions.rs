@@ -273,8 +273,7 @@ impl WorkbenchView {
     }
 
     pub(super) fn shown_composer(&self, cx: &App) -> Option<FocusHandle> {
-        let chat = self.shown_chat(cx)?.read(cx);
-        Some(chat.composer.read(cx).textarea_focus_handle(cx))
+        Some(self.shown_chat(cx)?.read(cx).composer_focus(cx))
     }
 
     pub(super) fn restore_focus_after_popover(&self, window: &mut Window, cx: &mut Context<Self>) {
