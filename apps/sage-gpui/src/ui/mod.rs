@@ -33,7 +33,8 @@ pub use key_caps::key_caps;
 pub use keyboard_stop::{KeyboardStop, follow_keyboard, keyboard_ring, on_reached};
 pub(crate) use menu::with_menu_keys;
 pub use menu::{
-    MenuRow, context_menu_separator, context_menu_surface, menu_caption, menu_separator, picks,
+    MenuRow, asks_for_menu, context_menu_separator, context_menu_surface, menu_caption,
+    menu_separator, picks,
 };
 pub use menu_scroll::MenuScroll;
 pub use motion::{GROW_HEIGHT, GROW_WIDTH, SETTLE, SHRINK_WIDTH, apply_reduced_motion};
