@@ -1,24 +1,17 @@
 use sage_core::text::clip_utf8;
+
+use crate::host_tools::ends_with_tool;
+
 const MAX_ACTIVE_EXCERPT_BYTES: usize = 240;
 
 pub fn canonical_artifact_tool_name(name: &str) -> Option<&'static str> {
-    let trimmed = name.trim();
-    for candidate in [
+    [
         "sage_create_artifact",
         "sage_update_artifact",
         "sage_patch_artifact",
-    ] {
-        if trimmed == candidate
-            || trimmed.ends_with(&format!("__{candidate}"))
-            || trimmed.ends_with(&format!("_{candidate}"))
-            || trimmed.ends_with(&format!("/{candidate}"))
-            || trimmed.ends_with(&format!(":{candidate}"))
-            || trimmed.ends_with(&format!(".{candidate}"))
-        {
-            return Some(candidate);
-        }
-    }
-    None
+    ]
+    .into_iter()
+    .find(|tool| ends_with_tool(name.trim(), tool, &['_', '/', ':', '.']))
 }
 
 pub(crate) fn extract_active_block_excerpt(content: &str, offset: usize) -> Option<String> {

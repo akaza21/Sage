@@ -16,7 +16,7 @@ use super::selectable_md::{ActiveSelectionScope, SelectionScope};
 use super::selection_scope::printable_type_to_focus_text;
 use crate::shell::{OpenCommandPalette, SwitchToEditorMode, keys_of};
 use crate::state::{ReferencedThreadReturn, SubagentTranscriptView, WorkbenchState};
-use crate::theme::{SagePalette, sage_mark_icon};
+use crate::theme::{SagePalette, sage_icon};
 use sage_domain::harness::HarnessBrand;
 
 pub(crate) const STARTER_PROMPTS: [(&str, &str); 3] = [
@@ -327,7 +327,7 @@ pub(super) fn render_draft_view(
                 .justify_center()
                 .px(px(24.0))
                 .gap(px(8.0))
-                .child(sage_mark_icon(28.0, palette.text_muted))
+                .child(sage_icon(28.0))
                 .child(
                     div()
                         .pt(px(4.0))

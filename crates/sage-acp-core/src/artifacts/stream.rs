@@ -2,14 +2,14 @@ use sage_core::text::clip_utf8;
 use std::collections::BTreeMap;
 use std::time::{Duration, Instant};
 
-use sage_core::artifacts::MAX_CONTENT_BYTES;
+use sage_core::artifacts::{ArtifactKind, MAX_CONTENT_BYTES};
 use serde_json::Value;
 
 use super::mcp_tools::ArtifactCapability;
 pub use super::partial_json::canonical_artifact_tool_name;
 pub(super) use super::partial_json::extract_active_block_excerpt;
 use super::partial_json::{extract_partial_json_bool, extract_partial_json_string};
-use super::types::{ArtifactKindDto, ArtifactStreamEventV1};
+use super::types::ArtifactStreamEventV1;
 
 const MAX_CONCURRENT_STREAMS: usize = 4;
 const MAX_STREAM_BUFFER_BYTES: usize = MAX_CONTENT_BYTES + 16 * 1024;
@@ -135,7 +135,7 @@ impl ArtifactStreamTracker {
         let kind = object
             .get("kind")
             .and_then(Value::as_str)
-            .and_then(parse_kind_dto);
+            .and_then(parse_kind);
         let open = object.get("open").and_then(Value::as_bool).unwrap_or(true);
         let preview = if canonical == "sage_patch_artifact" {
             Self::preview_patch(
@@ -192,7 +192,7 @@ impl ArtifactStreamTracker {
         let summary = extract_partial_json_string(&entry.raw_json, "summary");
         let kind = extract_partial_json_string(&entry.raw_json, "kind")
             .as_deref()
-            .and_then(parse_kind_dto);
+            .and_then(parse_kind);
         let open = extract_partial_json_bool(&entry.raw_json, "open").unwrap_or(true);
         let preview = if entry.tool_name == "sage_patch_artifact" {
             let find = extract_partial_json_string(&entry.raw_json, "find");
@@ -312,7 +312,7 @@ impl ArtifactStreamTracker {
 struct StreamEmitPayload {
     explicit_id: Option<String>,
     title: Option<String>,
-    kind: Option<ArtifactKindDto>,
+    kind: Option<ArtifactKind>,
     summary: Option<String>,
     content: String,
     offset: usize,
@@ -321,10 +321,8 @@ struct StreamEmitPayload {
     open: bool,
 }
 
-fn parse_kind_dto(raw: &str) -> Option<ArtifactKindDto> {
-    sage_core::artifacts::ArtifactKind::parse(raw)
-        .ok()
-        .map(Into::into)
+fn parse_kind(raw: &str) -> Option<ArtifactKind> {
+    ArtifactKind::parse(raw).ok()
 }
 
 fn content_preview(content: &str) -> (String, usize, Option<String>) {
