@@ -1,6 +1,6 @@
 use super::credentials::{
-    assigned_auth_marker, auth_marker, is_pass_count, is_sensitive_prose_flag,
-    is_sensitive_prose_token, sensitive_assignment, sensitive_header, sensitive_key,
+    assigned_auth_marker, auth_marker, is_sensitive_prose_flag, is_sensitive_prose_token,
+    is_test_count, sensitive_assignment, sensitive_header, sensitive_key,
 };
 use super::prose::is_non_secret_prose_literal;
 use sage_acp_protocol::contract::ContractError;
@@ -129,7 +129,7 @@ impl SecretContext {
         let pass_count = self.pass_label
             && !continued
             && !self.authorization_line
-            && is_pass_count("pass", body.trim_end_matches([',', ';', '.', ')']));
+            && is_test_count(body.trim_end_matches([',', ';', '.', ')']));
         let non_secret_prose_value = non_secret_basic_word
             || pass_count
             || (mode == super::Mode::Prose

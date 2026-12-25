@@ -697,6 +697,9 @@ fn a_comment_or_a_count_of_passed_tests_is_shown_and_a_password_is_not() {
         "cat //server/share/x",
         "echo '//server/share'",
         "cat //etc/../x",
+        r"cat //server\share\x",
+        r"cat //etc\..\x",
+        "cat //.env",
     ] {
         assert_eq!(shown(path), Err(CommandSummaryError::Hidden), "{path}");
     }
@@ -707,6 +710,10 @@ fn a_comment_or_a_count_of_passed_tests_is_shown_and_a_password_is_not() {
         "pass: 4821",
         "pass: 1hunter",
         "password: 12",
+        "--pass:123",
+        "--pass: 123, x",
+        "admin:pass:123",
+        "admin:pass: 123, x",
         "pass: \"123\"",
     ] {
         assert!(reply_text(login).contains("[redacted]"), "{login}");

@@ -140,18 +140,13 @@ fn sensitive_token_key(key: &str) -> bool {
     })
 }
 
-pub(crate) fn is_pass_count(key: &str, value: &str) -> bool {
-    key.eq_ignore_ascii_case("pass")
-        && (1..=3).contains(&value.len())
-        && value.bytes().all(|byte| byte.is_ascii_digit())
+pub(crate) fn is_test_count(value: &str) -> bool {
+    (1..=3).contains(&value.len()) && value.bytes().all(|byte| byte.is_ascii_digit())
 }
 
 pub(crate) fn sensitive_assignment(key: &str, separator: char, value: &str) -> bool {
     let bare = key.trim_matches(['-', '\'', '"', '\x60', '{', '}', '\\']);
     if separator == ':' {
-        if is_pass_count(bare, value) {
-            return false;
-        }
         if super::locations::file_reference(bare, value) {
             return false;
         }
