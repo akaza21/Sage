@@ -2,7 +2,7 @@ use gpui::{AppContext as _, Modifiers, TestAppContext, VisualTestContext, point,
 use gpui_component::Root;
 use sage_browser::BROWSING_HISTORY_FILE_NAME;
 use sage_gpui::agent::AgentView;
-use sage_gpui::agent::artifact_surface::{build_right_pane_tabs, resolve_artifact_update_focus};
+use sage_gpui::agent::artifact_surface::{lens_after_artifact, shown_tabs};
 use sage_gpui::popover::PopoverDismissRegistry;
 use sage_gpui::runtime::BackendRuntime;
 use sage_gpui::settings::SettingsView;
@@ -28,13 +28,11 @@ fn a_new_artifact_never_takes_over_the_tab_in_use() {
         ("empty tab", true, RightPaneLens::NewTab, false, artifacts),
         ("clicked", true, browser, true, artifacts),
     ] {
-        let focus = resolve_artifact_update_focus(was_open, active, artifacts, clicked);
-        assert_eq!(focus.next_lens, next, "{case}");
-        assert_eq!(focus.mark_unread, next != artifacts, "{case}");
+        let shown = lens_after_artifact(was_open, active, artifacts, clicked);
+        assert_eq!(shown, next, "{case}");
     }
-    let tabs = build_right_pane_tabs(&[RightPaneLens::Changes], RightPaneLens::NewTab, &[], false);
-    let active = tabs.iter().find(|tab| tab.active).unwrap();
-    assert_eq!(active.lens, RightPaneLens::NewTab);
+    let (changes, empty) = (RightPaneLens::Changes, RightPaneLens::NewTab);
+    assert_eq!(shown_tabs(&[changes], empty), [changes, empty]);
 }
 
 fn draw(vcx: &mut VisualTestContext) {

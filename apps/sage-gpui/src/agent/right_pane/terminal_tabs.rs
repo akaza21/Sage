@@ -8,7 +8,7 @@ use gpui_component::input::Input;
 use gpui_component::{IconName, Sizable as _};
 
 use super::AgentRightPane;
-use super::tab_strip::{tab_close_button, tab_pill_shell};
+use super::tab_pill::{tab_close_button, tab_pill_shell};
 use crate::state::RightPaneLens;
 use crate::theme::SagePalette;
 use crate::ui::{tinted_icon, words};

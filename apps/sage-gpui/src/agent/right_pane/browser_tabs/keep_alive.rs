@@ -64,11 +64,9 @@ pub(super) fn load_keep_alive_rules(
             if !seen.insert(app.id.clone()) {
                 continue;
             }
-            let normalized_url = validate_and_normalize_url(&app.url)
-                .map_or_else(|_| app.url.trim().to_owned(), |u| u.to_string());
             rules.push(KeepAliveRule {
                 app_id: app.id,
-                normalized_url,
+                normalized_url: normalized(&app.url),
                 allowed_origin: app.allowed_origin,
                 project_id: (app.scope == PinnedAppScope::Project)
                     .then_some(app.project_id)
@@ -83,23 +81,12 @@ pub(super) fn load_keep_alive_rules(
     rules
 }
 
-pub(super) type OwnedTabDescriptor = (u64, Option<String>, Option<String>, Option<String>);
-
-pub(super) fn tab_pinned_app_ids(tabs: &[BrowserTabMeta]) -> Vec<(u64, String)> {
-    tabs.iter()
-        .filter_map(|t| t.pinned_app_id.as_ref().map(|aid| (t.id, aid.clone())))
-        .collect()
+/// The address and origin of a tab as `KeepAliveRule` compares them.
+pub(super) fn comparable_address(tab: &BrowserTabMeta) -> (Option<String>, Option<String>) {
+    let url = tab.url.as_deref();
+    (url.map(normalized), url.and_then(origin_of_url))
 }
 
-pub(super) fn tab_keep_alive_descriptors(tabs: &[BrowserTabMeta]) -> Vec<OwnedTabDescriptor> {
-    tabs.iter()
-        .map(|t| {
-            let norm = t.url.as_deref().map(|u| {
-                validate_and_normalize_url(u)
-                    .map_or_else(|_| u.trim().to_owned(), |v| v.to_string())
-            });
-            let orig = t.url.as_deref().and_then(origin_of_url);
-            (t.id, t.project_id.clone(), norm, orig)
-        })
-        .collect()
+fn normalized(url: &str) -> String {
+    validate_and_normalize_url(url).map_or_else(|_| url.trim().to_owned(), |url| url.to_string())
 }
