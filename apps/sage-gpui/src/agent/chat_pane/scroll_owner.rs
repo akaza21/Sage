@@ -395,6 +395,17 @@ impl TranscriptScrollOwner {
     }
 }
 
+pub(crate) fn keep_text_in_place(
+    scope: SelectionScope,
+    handle: &ScrollHandle,
+    grown_above: f32,
+    cx: &mut App,
+) {
+    let next_y = f32::from(handle.offset().y) - grown_above;
+    let kind = ScrollWriteKind::WindowingCompensate;
+    TranscriptScrollOwner::apply_offset(scope, handle, kind, next_y, cx);
+}
+
 impl super::ChatPane {
     fn scroll_by_key(&mut self, next_y: f32, cx: &mut gpui::Context<Self>) {
         self.follow_bottom.pause();
