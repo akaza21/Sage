@@ -394,6 +394,7 @@ fn run_worker(
             }
             if last_audio_poll.elapsed() >= Duration::from_secs(1) {
                 last_audio_poll = Instant::now();
+                session.audio.title_dirty = true;
                 if let Ok(audible) =
                     session
                         .audio
