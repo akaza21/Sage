@@ -22,6 +22,10 @@ impl WorkbenchState {
             _ => return,
         };
         let shown = self.chat_pages.get(chat_id).map(|chat| &chat.page);
+        let newest = |page: &AcpChatPage| page.turns.as_slice().first().map(|turn| turn.id.clone());
+        let has_new_turn = shown.and_then(newest) != newest(page);
+        let has_failed = |known: &EarlierEdits| known.count.as_ref().is_some_and(Task::is_ready);
+        let known = known.filter(|known| !(has_new_turn && has_failed(known)));
         let (before_page, count) = match known {
             Some(known) if known.oldest_turn == oldest_turn => (known.before_page, known.count),
             known => {
@@ -64,10 +68,7 @@ impl WorkbenchState {
                     s.sync_editor_review_for_chat(&chat_id, false);
                     cx.notify();
                 }
-                Err(error) => {
-                    tracing::warn!(%error, "earlier edits of a chat were not read");
-                    s.async_refresh.earlier_edits.remove(&chat_id);
-                }
+                Err(error) => tracing::warn!(%error, "earlier edits of a chat were not read"),
             });
         })
     }
