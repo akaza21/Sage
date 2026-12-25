@@ -5684,6 +5684,33 @@ fn a_note_about_an_agent_shows_only_while_it_is_true_for_the_selected_one(cx: &m
 }
 
 #[gpui::test]
+fn a_usage_limit_goes_away_by_itself_when_it_resets(cx: &mut TestAppContext) {
+    let said = ItemContent::UserPrompt {
+        text: SafeText::new("text", "add a file").unwrap(),
+    };
+    let (base, rt, mut page) = one_turn_page(TurnState::Completed, vec![said]);
+    let resets_at = sage_core::time::now_millis() / 1_000 + 3;
+    let notice = serde_json::json!({
+        "level": "warning", "source": null,
+        "text": "You're close to your Claude 5-hour limit (98% used).",
+        "usageLimit": {"provider": "Claude", "usedPercent": 98, "resetsAt": resets_at},
+    });
+    page.session_notices = vec![serde_json::from_value(notice).unwrap()];
+    let (_state, vcx) = show_chat(cx, rt, page, false);
+    let is_shown = |vcx: &mut gpui::VisualTestContext| {
+        settle(vcx);
+        vcx.debug_bounds("session-notices-strip").is_some()
+    };
+    assert!(is_shown(vcx));
+    while sage_core::time::now_millis() < resets_at * 1_000 {
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    vcx.executor().advance_clock(Duration::from_secs(5));
+    assert!(!is_shown(vcx));
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+#[gpui::test]
 fn stopping_an_open_question_leaves_no_retry_under_its_submit_button(cx: &mut TestAppContext) {
     let codex = FakeCodex::install();
     let rt = codex.open_runtime();

@@ -4,11 +4,9 @@
 use std::time::Duration;
 
 use gpui::{
-    AnyElement, App, AsyncApp, Context, Entity, InteractiveElement as _, IntoElement,
-    ParentElement, Styled, div, hsla, px,
+    AnyElement, App, AsyncApp, Context, Entity, IntoElement, ParentElement, Styled, div, hsla, px,
 };
 use gpui_component::{h_flex, v_flex};
-use sage_acp_protocol::intent::session_event::{SessionNotice, SessionNoticeLevel};
 use sage_domain::harness::HarnessDefinition;
 
 use super::ChatPane;
@@ -16,7 +14,6 @@ use super::items::FindHighlight;
 use super::shimmer::render_shimmer_text;
 use super::turn::render_reply_author;
 use super::user_bubble::{UserBubbleProps, UserImageChip, render_user_bubble};
-use crate::agent::widgets::conversation_column;
 use crate::agent::{ChatSlot, resolve_slot_chat_id};
 use crate::state::{DRAFT_CHAT_KEY, LightboxImageItem, PendingSendTurn, WorkbenchState};
 use crate::theme::SagePalette;
@@ -158,48 +155,6 @@ pub(super) fn render_pending_send_turn(
                     glow,
                 )),
         )
-}
-
-/// Renders up to 3 non-diagnostic session notices above the Composer.
-pub(super) fn render_session_notices_strip(
-    notices: &[&SessionNotice],
-    palette: &SagePalette,
-) -> AnyElement {
-    let mut strip = conversation_column()
-        .flex()
-        .flex_col()
-        .debug_selector(|| "session-notices-strip".into())
-        .pb(px(4.0))
-        .gap(px(4.0));
-    for notice in notices.iter().rev().take(3) {
-        let tone = match notice.level {
-            SessionNoticeLevel::Error => palette.danger,
-            SessionNoticeLevel::Warning => palette.warning,
-            SessionNoticeLevel::Info => palette.text_muted,
-        };
-        strip = strip.child(
-            h_flex()
-                .px(px(10.0))
-                .py(px(5.0))
-                .gap(px(7.0))
-                .items_center()
-                .rounded(px(8.0))
-                .bg(palette.subcard)
-                .border_1()
-                .border_color(palette.hairline)
-                .child(div().size(px(6.0)).rounded_full().bg(tone).flex_shrink_0())
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .whitespace_normal()
-                        .text_size(px(11.5))
-                        .text_color(palette.text_secondary)
-                        .child(notice.text.as_str().to_owned()),
-                ),
-        );
-    }
-    strip.into_any_element()
 }
 
 /// Narrowest transcript column kept beside a docked Overview (`260 + 8 + 440 = 708px`).

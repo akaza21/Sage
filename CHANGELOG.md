@@ -106,6 +106,7 @@ and Sage uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- "You're close to your Claude 5-hour limit" and the other usage limits above the message box go away when the limit resets. Before, they stayed until the next message.
 - A long question from an agent is shown whole in the chat, also when its answers have explanations.
 - Now lists the subagents an agent started by itself under the only running thread, as Threads and Agent do.
 - A chat no longer keeps empty agent headings after background subagents report back, also in chats from before.

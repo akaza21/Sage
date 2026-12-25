@@ -1,5 +1,7 @@
 //! Return-to-origin-thread pill banner and turn-scroll helper for `ChatPane`.
 
+mod session_notices;
+
 use gpui::{
     AnyElement, Context, Entity, InteractiveElement as _, IntoElement, MouseButton,
     ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled as _, div,
@@ -7,8 +9,8 @@ use gpui::{
 };
 use gpui_component::scroll::ScrollableElement as _;
 use gpui_component::{Icon, IconName, h_flex, v_flex};
-use sage_acp_protocol::intent::session_event::SessionNoticeLevel;
 
+use self::session_notices::SessionNotices;
 use super::ChatPane;
 use super::approval::latest_pending_permission_item;
 use super::approval_card::render_request_card;
@@ -21,9 +23,7 @@ use super::finished_work::{centered_turn_slot, render_finished_work};
 use super::image_cache::resolve_chronological_turn_media;
 use super::outline_rail::render_outline_rail;
 use super::pane_ops::slot_width;
-use super::pending_turn::{
-    chat_has_live_work, render_pending_send_turn, render_session_notices_strip,
-};
+use super::pending_turn::{chat_has_live_work, render_pending_send_turn};
 pub(super) use super::retry_folding::LoadedChatBodyProps;
 use super::retry_folding::{ChronologicalTurnsRenderArgs, render_chronological_turn_rows};
 use super::scroll_owner::{ScrollWriteKind, TranscriptScrollOwner};
@@ -289,27 +289,7 @@ pub(super) fn render_loaded_chat_body(
         scroll = scroll.child(centered_turn_slot(links));
     }
     pane_ref.resize_anchor.set_child_count(scroll_child_count);
-    let visible_notices: Vec<_> = chat
-        .map(|c| {
-            c.page
-                .session_notices
-                .iter()
-                .filter(|n| {
-                    !n.diagnostic
-                        && !(n.level == SessionNoticeLevel::Info && n.usage_limit.is_some())
-                        && (!(n.text.as_str())
-                            .starts_with(sage_acp_core::CODEX_REFUSES_EDITS_START)
-                            || state_snap.codex_refuses_edits_in(chat_key))
-                        && (n.text.as_str())
-                            .strip_suffix(crate::runtime::FORGETS_EARLIER_MESSAGES)
-                            .is_none_or(|name| {
-                                (state_snap.harness_for_chat(chat_key))
-                                    .is_none_or(|harness| harness.name == name)
-                            })
-                })
-                .collect()
-        })
-        .unwrap_or_default();
+    let notices = chat.and_then(|chat| SessionNotices::of(chat, state_snap, chat_key, *palette));
     let scroll_area = div()
         .relative()
         .size_full()
@@ -339,9 +319,7 @@ pub(super) fn render_loaded_chat_body(
                     cx,
                 )),
         )
-        .when(!visible_notices.is_empty(), |col| {
-            col.child(render_session_notices_strip(&visible_notices, palette))
-        })
+        .children(notices)
         .children(
             pending_approval.and_then(|item| {
                 render_request_card(pane_ref, item, pending_count, pane, palette, cx)
