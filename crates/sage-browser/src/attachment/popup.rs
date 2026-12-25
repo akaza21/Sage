@@ -2,7 +2,7 @@ use std::time::{Duration, Instant};
 
 use sage_acp_protocol::contract::{SageChatId, SageProjectId};
 
-use super::{AttachmentLease, BrowserAttachments};
+use super::{AttachedTab, AttachmentLease, BrowserAttachments, Chat, Holder, stop_where};
 
 pub(super) const AGENT_ACTION_WINDOW: Duration = Duration::from_secs(2);
 
@@ -56,30 +56,15 @@ impl BrowserAttachments {
     }
 
     pub fn joined_popups(&self, opener: &str) -> Vec<String> {
-        self.agent_entries.lock().map_or_else(
-            |_| Vec::new(),
-            |entries| {
-                entries
-                    .values()
-                    .filter(|lease| lease.opener.as_deref() == Some(opener))
-                    .map(|lease| lease.tab_label.clone())
-                    .collect()
-            },
+        self.list(
+            |tab| tab.opened_from(opener),
+            |tab| tab.lease.tab_label.clone(),
         )
     }
 
-    pub(super) fn drop_joined_popups(&self, opener: &str) {
+    pub(super) fn drop_joined_popups(&self, tabs: &mut Vec<AttachedTab>, opener: &str) {
         self.forget_popups(opener);
-        if let Ok(mut entries) = self.agent_entries.lock() {
-            entries.retain(|_, lease| {
-                if lease.opener.as_deref() == Some(opener) {
-                    lease.stop();
-                    false
-                } else {
-                    true
-                }
-            });
-        }
+        stop_where(tabs, |tab| tab.opened_from(opener));
     }
 
     pub fn adopt_popup(
@@ -128,38 +113,30 @@ impl BrowserAttachments {
             forget();
             return false;
         }
-        let Some((project, chat, session, opener_lease)) = self.opener_lease(&opener, turn_running)
-        else {
+        let Some((chat, session, opener_lease)) = self.opener_lease(&opener, turn_running) else {
             forget();
             return false;
         };
         let root = opener_lease.opener.clone().unwrap_or(opener);
-        let joined = self
-            .attach_agent_tab(
-                project.clone(),
-                chat.clone(),
-                &session,
-                child,
-                url,
-                revision,
-                Some((&root, &opener_lease)),
-            )
-            .is_ok();
-        if joined
+        let joined = self.attach_agent_tab(
+            chat,
+            &session,
+            child,
+            url,
+            revision,
+            Some((&root, &opener_lease)),
+        );
+        if let Ok(lease) = &joined
             && opener_lease.user_controls()
-            && let Some(number) = child
-                .strip_prefix("browser-")
-                .and_then(|value| value.parse::<u64>().ok())
-            && let Some(lease) = self.agent_resolve(&project, &chat, &session, number)
         {
             lease.set_user_control(true);
         }
-        if joined
+        if joined.is_ok()
             || url::Url::parse(url).is_ok_and(|parsed| matches!(parsed.scheme(), "http" | "https"))
         {
             forget();
         }
-        joined
+        joined.is_ok()
     }
 
     pub(super) fn forget_popups(&self, label: &str) {
@@ -179,32 +156,22 @@ impl BrowserAttachments {
         &self,
         opener: &str,
         turn_running: TurnRunning<'_>,
-    ) -> Option<(SageProjectId, SageChatId, String, AttachmentLease)> {
-        let user = self.entries.lock().ok().and_then(|entries| {
-            entries.iter().find_map(|((project, chat), lease)| {
-                (lease.tab_label == opener && lease.is_live()).then(|| {
-                    lease
-                        .last_session()
-                        .map(|session| (project.clone(), chat.clone(), session, lease.clone()))
-                })?
+    ) -> Option<(Chat, String, AttachmentLease)> {
+        let tabs = self.tabs.lock().ok()?;
+        let (tab, session) = tabs
+            .iter()
+            .filter(|tab| tab.shows(opener) && tab.lease.is_live())
+            .filter_map(|tab| {
+                let session = match &tab.holder {
+                    Holder::User => tab.lease.last_session()?,
+                    Holder::Agent(session) => session.clone(),
+                    Holder::Pinned => return None,
+                };
+                Some((tab, session))
             })
-        });
-        user.or_else(|| {
-            self.agent_entries.lock().ok().and_then(|entries| {
-                entries
-                    .iter()
-                    .find_map(|((project, chat, session, _), lease)| {
-                        (lease.tab_label == opener && lease.is_live()).then(|| {
-                            (
-                                project.clone(),
-                                chat.clone(),
-                                session.clone(),
-                                lease.clone(),
-                            )
-                        })
-                    })
-            })
-        })
-        .filter(|(project, chat, session, _)| turn_running(project, chat, session))
+            .min_by(|(one, _), (other, _)| one.holder.cmp(&other.holder))?;
+        let (chat, lease) = (tab.chat.clone(), tab.lease.clone());
+        drop(tabs);
+        turn_running(&chat.0, &chat.1, &session).then_some((chat, session, lease))
     }
 }
