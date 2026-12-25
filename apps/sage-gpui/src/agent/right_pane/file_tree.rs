@@ -21,7 +21,7 @@ const ROWS_PER_PAGE_KEY: usize = 10;
 
 pub(super) struct RightPaneFileTree {
     pub(super) focus: FocusHandle,
-    pub(super) selected: Option<ResourceRef>,
+    pub(super) selected: Option<(usize, ResourceRef)>,
     scrolls: [ScrollHandle; 2],
     pub(super) filter_input: Entity<InputState>,
     pub(super) tree: DirTreeCache,
@@ -87,10 +87,12 @@ impl RightPaneFileTree {
     }
 
     pub(super) fn selected_row(&self, rows: &[TreeRow]) -> usize {
-        let selected = self.selected.as_ref();
+        let Some((before, file)) = &self.selected else {
+            return 0;
+        };
         rows.iter()
-            .position(|row| Some(&row.entry.resource) == selected)
-            .unwrap_or(0)
+            .position(|row| row.entry.resource == *file)
+            .unwrap_or_else(|| (*before).min(rows.len().saturating_sub(1)))
     }
 
     pub(super) fn press_key(
@@ -131,7 +133,7 @@ impl RightPaneFileTree {
             _ => return false,
         };
         let next = next.min(last);
-        self.selected = Some(rows[next].entry.resource.clone());
+        self.selected = Some((next, rows[next].entry.resource.clone()));
         self.scroll(&query).scroll_to_item(next);
         cx.notify();
         true
@@ -144,6 +146,7 @@ impl RightPaneFileTree {
     ) -> gpui::Subscription {
         cx.subscribe_in(input, window, |this, _, event: &InputEvent, _, cx| {
             if matches!(event, InputEvent::Change) {
+                this.file_tree.selected = None;
                 if !this.file_tree.query(cx).is_empty() {
                     this.file_tree.ensure_flat_index(&this.state, cx);
                 }
@@ -162,6 +165,7 @@ impl RightPaneFileTree {
             return;
         }
         self.tree.reset(next_pid);
+        self.selected = None;
         self.flat_index.clear();
         self.flat_index_project = None;
         self.index_task = None;

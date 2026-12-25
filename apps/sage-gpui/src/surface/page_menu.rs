@@ -1,5 +1,5 @@
 use gpui::{
-    AnyElement, App, Bounds, Context, Div, FocusHandle, IntoElement as _, KeyDownEvent, Pixels,
+    AnyElement, App, Bounds, Context, Div, FocusHandle, IntoElement as _, Pixels,
     StatefulInteractiveElement as _, Window,
 };
 use gpui_component::VirtualListScrollHandle;
@@ -16,11 +16,6 @@ pub(super) struct RowMenu {
 
 pub(super) fn menu_id(key: &str) -> String {
     format!("surface-pop-{key}")
-}
-
-pub(super) fn asks_for_menu(event: &KeyDownEvent) -> bool {
-    let pressed = &event.keystroke;
-    pressed.key == "menu" || (pressed.key == "f10" && pressed.modifiers.shift)
 }
 
 pub(super) fn anchor_under_row(
