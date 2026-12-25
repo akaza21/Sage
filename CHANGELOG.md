@@ -84,6 +84,7 @@ and Sage uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 - Overview is now the lower half of Agent's left sidebar, open by default, instead of a panel behind a button in the title bar. Drag the line above it to share the height; a click on its heading or `Ctrl+Alt+O` folds it. It stays visible beside the right pane, and shows the usage left of every provider the thread uses and how much context the open chat has used.
 - Sage needs less memory with many chats and files open. A long chat keeps only the messages near the visible part drawn, and the Editor keeps the colors of the files you looked at last. Waiting and typing in a long chat redraws only the message box, not the whole chat.
+- Your own messages stand on a faint blue bubble, so they are easy to find while scrolling. A long message that is shortened no longer turns gray.
 - In Editor, `Ctrl/Cmd+Shift+E` shows the Explorer; `Ctrl/Cmd+2` goes to Agent. `Ctrl/Cmd+O` opens a folder. The Command Palette also has Open Keyboard Shortcuts and Toggle Inline View, and the Settings tab has a button for the shortcuts.
 - Code lines in the Editor are `20px` high at the standard size, as in changes. A line height you chose stays. Comments are gray in the light theme too.
 - The count of threads that need an answer stands left of the shortcut in the title bar's search field.
@@ -117,7 +118,7 @@ and Sage uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Clear Terminal keeps the prompt and what is typed there, and leaves a full-screen program alone. Before, the terminal stayed empty until `Enter`. On Windows the line moves to the top in PowerShell. In Command Prompt, or while a program or a second shell runs, the text above goes and the line stays on its row.
 - A waiting message that is edited and sent again keeps its place in the queue.
 - A site opened or pinned in one chat no longer shows as a tab in every other chat of the project. Every tab beside a chat stays with that chat, also after a restart, when two chats are side by side, and when the chat moves to another project. Opening a pinned site from Apps opens it in the open chat and leaves other chats' tabs alone. Site tabs from an older version go to one chat of their project, the open one if there is one.
-- A page in the browser no longer freezes while the next page is loading. It keeps drawing, reacts to clicks and scrolling, and fills the pane when the pane changes width, so the scrollbar stays at the edge.
+- A page in the browser no longer freezes while the next page is loading. It keeps drawing, reacts to clicks and scrolling, and fills the pane when the pane changes width, so the scrollbar stays at the edge. This also holds for an address you typed, Reload, Back, and Forward.
 - The last change on a page in the browser is always drawn after the pane changes width. Before, an old picture could stay until the page changed again.
 - An update of an agent no longer leaves Sage without it when the program you chose in Settings is gone. Sage uses the copy it finds, and Settings says so. A link you choose stays a link, so it follows updates.
 - Claude Code is found in every folder where the Claude desktop app for Windows keeps it. The folders of WinGet, Yarn, and pnpm 11 are searched on Windows, also when they are not on the search path.
