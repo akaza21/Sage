@@ -117,6 +117,10 @@ and Sage uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - A page in the browser stays sharp above 100% zoom. Before, its text turned slightly blurry a moment after the page loaded.
 - A chat opens as soon as its messages are read, also while news about it keeps coming. Before, each piece of news started the loading again, so the chat could stay empty for seconds after a start.
 - A chat with a large diagram opens at once, and `Rendering diagram…` stands in its place until it is drawn. Before, the whole window stood still while the diagram was measured, and the chat looked empty. The text you read stays where it is when the diagram arrives. Saving a diagram as SVG no longer stops the window either.
+- `Open in Agent` on Now and in Peek opens the fork or side thread whose answer or question is shown. Before, it opened the main chat of the thread.
+- A reply typed on Now or in Peek goes to the fork or side thread whose answer is shown, and a line under the box names that chat. If the card changes to another chat while you type, the reply still goes to the chat you started it for. Before, every reply went to the main chat of the thread.
+- In Projects and Threads, `Shift+F10` opens the menu of the first row when none is chosen yet. Before, it did nothing until an arrow key chose a row.
+- After a click on Refresh in Files, `Tab` goes on from there. Before, it could start at the top left of the window.
 - Clear Terminal in PowerShell leaves no empty lines at the top when you type right after it.
 - A file under Artifacts in Overview opens in Editor, as it does in the Artifacts tab. Before, the click did nothing you could see. With more than five artifacts, `Browse all` in the last row opens the list of all of them, with its search.
 - The notice that pinned apps could not be loaded shows once. Before, every browser tab showed it again.

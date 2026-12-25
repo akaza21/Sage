@@ -157,6 +157,12 @@ impl Peek {
                         .on_click(cx.listener(|this, _, window, cx| this.send_reply(window, cx))),
                     ),
             )
+            .children(self.reply_note(cx).map(|note| {
+                words(12.0, palette.text_muted, note)
+                    .debug_selector(|| "peek-reply-note".to_owned())
+                    .pl(px(14.0))
+                    .truncate()
+            }))
             .children(
                 self.reply_error
                     .as_ref()
