@@ -152,11 +152,18 @@ pub fn sort_and_filter_rows(table: &CsvTable, filter: &str, sort: Option<CsvSort
     shown
 }
 
-fn compare_cells(a: &str, b: &str) -> Ordering {
-    let (a, b) = (a.trim(), b.trim());
-    let number = |cell: &str| cell.parse::<f64>().ok().filter(|number| number.is_finite());
-    let numbers = number(a).zip(number(b));
-    numbers
-        .and_then(|(a, b)| a.partial_cmp(&b))
-        .unwrap_or_else(|| a.to_ascii_lowercase().cmp(&b.to_ascii_lowercase()))
+pub(crate) fn compare_cells(a: &str, b: &str) -> Ordering {
+    let (a, b) = (a.trim().to_ascii_lowercase(), b.trim().to_ascii_lowercase());
+    match (number_in(&a), number_in(&b)) {
+        (Some(a), Some(b)) => a.total_cmp(&b),
+        (Some(_), None) if !b.is_empty() => Ordering::Less,
+        (None, Some(_)) if !a.is_empty() => Ordering::Greater,
+        _ => a.cmp(&b),
+    }
+}
+
+fn number_in(cell: &str) -> Option<f64> {
+    let number = cell.trim_start_matches(['$', '€', '£', '+']);
+    let number = number.trim_end_matches('%').replace(',', "").parse();
+    number.ok().filter(|number: &f64| number.is_finite())
 }
