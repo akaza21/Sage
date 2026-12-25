@@ -205,11 +205,11 @@ pub(super) fn render_loaded_chat_body(
         .py(px(20.0))
         .gap(px(20.0));
     let mut scroll_child_count = 0usize;
-    pane_ref.scroll_turn_offset = 0;
+    pane_ref.turn_window.first_row = 0;
     if let Some(chat) = chat {
         let show_load_more = pane_ref.earlier_turns.has_load_button(&chat.page);
         if show_load_more {
-            pane_ref.scroll_turn_offset = 1;
+            pane_ref.turn_window.first_row = 1;
             scroll_child_count += 1;
             let next_cur = pane_ref.earlier_turns.effective_next_cursor(&chat.page);
             scroll = scroll.child(render_load_earlier_turns_row(
@@ -225,6 +225,14 @@ pub(super) fn render_loaded_chat_body(
                 palette,
             ));
         }
+        let mut turn_frame = pane_ref.turn_window.begin(
+            scope,
+            &pane_ref.scroll_handle,
+            state_snap.transcript_display,
+            jumped_to_turn,
+            window,
+            cx,
+        );
         let turn_rows = render_chronological_turn_rows(
             pane_ref,
             &ChronologicalTurnsRenderArgs {
@@ -235,10 +243,13 @@ pub(super) fn render_loaded_chat_body(
                 props,
                 chat_running,
                 has_pending_send: pending_send.is_some(),
+                cx,
             },
+            &mut turn_frame,
             palette,
             pane,
         );
+        pane_ref.turn_window.finish(turn_frame, cx);
         for (turn_dbg_id, turn_el) in turn_rows {
             scroll_child_count += 1;
             scroll = scroll.child(
