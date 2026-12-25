@@ -1,17 +1,11 @@
 use std::{collections::BTreeMap, path::Path};
 
 pub(crate) const MAX_TURN_WORKSPACE_CHANGES: usize = 300;
-pub(crate) const CAPTURE_BUDGET_MILLIS: u64 = capture_budget_millis();
-
-#[cfg(not(any(test, feature = "test-support")))]
-const fn capture_budget_millis() -> u64 {
+pub(crate) const CAPTURE_BUDGET_MILLIS: u64 = if cfg!(any(test, feature = "test-support")) {
+    60_000
+} else {
     2_000
-}
-
-#[cfg(any(test, feature = "test-support"))]
-const fn capture_budget_millis() -> u64 {
-    sage_test_support::test_wait::BUDGET.as_millis() as u64
-}
+};
 pub(crate) const MAX_CONCURRENT_CAPTURES: usize = 4;
 mod capture;
 mod command_changes;
