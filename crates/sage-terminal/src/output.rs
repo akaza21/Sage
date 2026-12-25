@@ -81,10 +81,6 @@ impl TerminalOutputBuffer {
         self.wake();
     }
 
-    pub fn is_stopped(&self) -> bool {
-        self.stopped.load(Ordering::Acquire)
-    }
-
     pub fn mark_exited(&self) {
         self.exited.store(true, Ordering::Release);
         self.wake();
