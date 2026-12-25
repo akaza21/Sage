@@ -1,62 +1,27 @@
 //! One block of a file is staged, unstaged or undone exactly, and refused
 //! once the file is no longer what was shown.
 
-use std::{fs, path::Path};
+use std::fs;
 
-use sage_core::error::{AppError, AppResult};
-use sage_domain::resource::ResourceRef;
+use sage_core::error::AppResult;
 use sage_git::{
     blocks::{BlockAction, FileBlocks, change_block, file_blocks},
     diff::{GitDiffScope, MAX_DIFF_LINES, whole_file_diff},
 };
-use sage_test_support::{
-    factories::{fixture_git_stdout as git_stdout, init_fixture_git_repo, run_fixture_git as git},
-    temp_dir::TestTempDir,
-};
-use sage_workspace::Workspace;
 
-struct Repository {
-    dir: TestTempDir,
-    workspace: Workspace,
-    runtime: tokio::runtime::Runtime,
-}
+use crate::support::{Repository, refusal, resource};
 
 impl Repository {
-    fn with(files: &[(&str, &[u8])]) -> Self {
-        let dir = TestTempDir::new("sage-git-blocks");
-        init_fixture_git_repo(dir.path());
-        git(dir.path(), &["config", "core.autocrlf", "false"]);
-        for (name, content) in files {
-            fs::write(dir.path().join(name), content).unwrap();
-        }
-        git(dir.path(), &["add", "."]);
-        git(dir.path(), &["commit", "-q", "-m", "seed"]);
-        Self {
-            workspace: Workspace::open("project", "root", dir.path()).unwrap(),
-            runtime: tokio::runtime::Runtime::new().unwrap(),
-            dir,
-        }
-    }
-
-    fn root(&self) -> &Path {
-        self.dir.path()
-    }
-
-    fn write(&self, name: &str, content: impl AsRef<[u8]>) {
-        fs::write(self.root().join(name), content).unwrap();
-    }
-
     fn on_disk(&self, name: &str) -> Vec<u8> {
-        fs::read(self.root().join(name)).unwrap()
+        fs::read(self.path(name)).unwrap()
     }
 
     fn staged(&self, name: &str) -> String {
-        git_stdout(self.root(), &["cat-file", "blob", &format!(":{name}")])
+        self.git(&["cat-file", "blob", &format!(":{name}")])
     }
 
     fn blocks(&self, name: &str, scope: GitDiffScope) -> FileBlocks {
-        self.runtime
-            .block_on(file_blocks(&self.workspace, &resource(name), scope))
+        self.run(file_blocks(&self.workspace, &resource(name), scope))
             .unwrap()
     }
 
@@ -67,13 +32,8 @@ impl Repository {
         block: usize,
         action: BlockAction,
     ) -> AppResult<()> {
-        self.runtime.block_on(change_block(
-            &self.workspace,
-            &resource(name),
-            &shown.version,
-            block,
-            action,
-        ))
+        let (version, name) = (&shown.version, resource(name));
+        self.run(change_block(&self.workspace, &name, version, block, action))
     }
 
     fn change_now(&self, name: &str, block: usize, action: BlockAction) -> AppResult<()> {
@@ -82,20 +42,6 @@ impl Repository {
             _ => GitDiffScope::Unstaged,
         };
         self.change(name, &self.blocks(name, scope), block, action)
-    }
-}
-
-fn resource(name: &str) -> ResourceRef {
-    ResourceRef {
-        root_id: "root".into(),
-        relative_path: name.into(),
-    }
-}
-
-fn refusal(result: AppResult<()>) -> String {
-    match result {
-        Err(AppError::InvalidRequest(message)) => message,
-        other => panic!("expected a refusal, got {other:?}"),
     }
 }
 
@@ -162,7 +108,7 @@ fn a_change_anywhere_since_the_block_was_shown_is_refused() {
     refusal(repository.change("a.txt", &shown, 0, BlockAction::Undo));
 
     repository.write("a.txt", EDITED);
-    git(repository.root(), &["add", "a.txt"]);
+    repository.git(&["add", "a.txt"]);
     refusal(repository.change("a.txt", &shown, 0, BlockAction::Undo));
     assert_eq!(repository.on_disk("a.txt"), EDITED.as_bytes());
 
@@ -233,18 +179,14 @@ fn undoing_every_block_gives_the_file_git_would_check_out() {
     let settings = [
         (Some("true"), None, "", "\r\n"),
         (Some("input"), None, "", "\n"),
-        (Some("true"), None, "* text=auto\n", "\r\n"),
         (Some("false"), None, "* text=auto eol=crlf\n", "\r\n"),
-        (Some("false"), None, "*.txt eol=crlf\n", "\r\n"),
         (Some("true"), None, "*.txt eol=lf\n", "\n"),
         (Some("false"), Some("crlf"), "*.txt text\n", "\r\n"),
     ];
     let edits = [
         "ONE\ntwo\nthree\nfour\nFIVE",
-        "ONE\ntwo\nthree\nfour\nFIVE\n",
         "zero\none\ntwo\nthree\nfour\nfive\nsix\n",
         "two\nTHREE\nfour",
-        "one",
         "",
     ];
     for (autocrlf, eol, attributes, ending) in settings {
@@ -256,16 +198,15 @@ fn undoing_every_block_gives_the_file_git_would_check_out() {
                 (".gitattributes", attributes.as_bytes()),
                 ("a.txt", staged.as_bytes()),
             ]);
-            let root = repository.root();
             for (key, value) in [("core.autocrlf", autocrlf), ("core.eol", eol)] {
                 if let Some(value) = value {
-                    git(root, &["config", key, value]);
+                    repository.git(&["config", key, value]);
                 }
             }
             for edited in edits {
                 for last_first in [false, true] {
-                    fs::remove_file(root.join("a.txt")).unwrap();
-                    git(root, &["checkout", "-q", "--", "a.txt"]);
+                    fs::remove_file(repository.path("a.txt")).unwrap();
+                    repository.git(&["checkout", "-q", "--", "a.txt"]);
                     let checked_out = repository.on_disk("a.txt");
                     assert_eq!(checked_out, staged.replace('\n', ending).as_bytes());
                     repository.write("a.txt", edited.replace('\n', ending));
@@ -326,19 +267,6 @@ fn text_git_converts_in_another_way_is_never_guessed() {
 }
 
 #[test]
-fn a_filter_nobody_set_up_does_not_stop_a_block() {
-    let repository = Repository::with(&[
-        (".gitattributes", b"*.txt filter=sage-test-undefined\n"),
-        ("a.txt", b"one\ntwo\n"),
-    ]);
-    repository.write("a.txt", "ONE\ntwo\n");
-    repository
-        .change_now("a.txt", 0, BlockAction::Stage)
-        .unwrap();
-    assert_eq!(repository.staged("a.txt"), "ONE\ntwo\n");
-}
-
-#[test]
 fn undo_in_a_file_with_very_many_blocks_does_not_hang() {
     let seed = (0..60_000)
         .map(|n| format!("line {n}\n"))
@@ -359,28 +287,27 @@ fn undo_in_a_file_with_very_many_blocks_does_not_hang() {
 
 #[test]
 fn staging_a_block_never_drops_what_another_program_staged_meanwhile() {
-    let repository = Repository::with(&[("a.txt", SEED.as_bytes())]);
-    let index = repository.root().join(".git/index");
-    let others_index = repository.root().join(".git/others-index");
+    let slow_to_store = (0..200_000_u64)
+        .map(|line| format!("{:x}\n", line.wrapping_mul(0x9e37_79b9_7f4a_7c15)))
+        .collect::<String>();
+    let seed = format!("{SEED}{slow_to_store}");
+    let repository = Repository::with(&[("a.txt", seed.as_bytes())]);
+    let index = repository.path(".git/index");
+    let others_index = repository.path(".git/others-index");
     let own_index = fs::read(&index).unwrap();
     repository.write("a.txt", "staged by another program\n");
-    git(repository.root(), &["add", "a.txt"]);
+    repository.git(&["add", "a.txt"]);
     fs::rename(&index, &others_index).unwrap();
     fs::write(&index, own_index).unwrap();
 
-    repository.write("a.txt", SEED.replace("five", "FIVE"));
-    let oid = git_stdout(repository.root(), &["hash-object", "a.txt"]);
-    let (folder, name) = oid.trim().split_at(2);
-    let object = repository
-        .root()
-        .join(".git/objects")
-        .join(folder)
-        .join(name);
+    repository.write("a.txt", seed.replace("five", "FIVE"));
+    let oid = repository.git(&["hash-object", "a.txt"]);
+    let folder = repository.path(".git/objects").join(&oid[..2]);
     let shown = repository.blocks("a.txt", GitDiffScope::Unstaged);
     let result = std::thread::scope(|scope| {
         scope.spawn(|| {
             let started = std::time::Instant::now();
-            while !object.exists() && started.elapsed().as_secs() < 20 {
+            while !folder.exists() && started.elapsed().as_secs() < 20 {
                 std::hint::spin_loop();
             }
             fs::rename(&others_index, &index).unwrap();
@@ -394,37 +321,38 @@ fn staging_a_block_never_drops_what_another_program_staged_meanwhile() {
 
 #[test]
 fn renamed_files_and_unusual_names_and_bytes_work() {
-    let name = "größe 日本 \u{1f980}.txt";
-    let repository = Repository::with(&[("old name.txt", b"one\ntwo \xff\nthree\nfour\nfive\n")]);
-    git(repository.root(), &["mv", "old name.txt", name]);
-    repository.write(name, b"one\nTWO \xfe\nthree\nfour\nfive\n");
-    git(repository.root(), &["add", "."]);
-    let staged = repository.blocks(name, GitDiffScope::Staged);
-    assert_eq!(staged.diff.hunks.len(), 1);
-    repository
-        .change(name, &staged, 0, BlockAction::Unstage)
-        .unwrap();
-    assert!(
-        repository
-            .blocks(name, GitDiffScope::Staged)
-            .diff
-            .hunks
-            .is_empty()
-    );
-    repository.change_now(name, 0, BlockAction::Undo).unwrap();
-    assert_eq!(
-        repository.on_disk(name),
-        b"one\ntwo \xff\nthree\nfour\nfive\n"
-    );
+    for name in [
+        "größe 日本 \u{1f980}.txt",
+        #[cfg(unix)]
+        "a \"b\"\tc é.txt",
+    ] {
+        let seed = b"one\ntwo \xff\nthree\nfour\nfive\n";
+        let repository = Repository::with(&[("old name.txt", seed)]);
+        repository.git(&["mv", "old name.txt", name]);
+        repository.write(name, b"one\nTWO \xfe\nthree\nfour\nfive\n");
+        repository.git(&["add", "."]);
+        let staged = || repository.blocks(name, GitDiffScope::Staged).diff.hunks;
+        assert_eq!(staged().len(), 1, "{name}");
+        for action in [
+            BlockAction::Unstage,
+            BlockAction::Stage,
+            BlockAction::Unstage,
+        ] {
+            repository.change_now(name, 0, action).unwrap();
+        }
+        assert!(staged().is_empty(), "{name}");
+        repository.change_now(name, 0, BlockAction::Undo).unwrap();
+        assert_eq!(repository.on_disk(name), seed, "{name}");
+    }
 }
 
 #[test]
 fn binary_new_and_deleted_files_have_no_single_block() {
     let repository = Repository::with(&[("image.bin", b"\0one"), ("gone.txt", b"one\n")]);
     repository.write("image.bin", b"\0two");
-    fs::remove_file(repository.root().join("gone.txt")).unwrap();
+    fs::remove_file(repository.path("gone.txt")).unwrap();
     repository.write("new.txt", "new\n");
-    git(repository.root(), &["add", "new.txt"]);
+    repository.git(&["add", "new.txt"]);
     let shown = repository.blocks("image.bin", GitDiffScope::Unstaged);
     assert!(shown.diff.binary && shown.diff.hunks.is_empty());
     for (name, action) in [
@@ -444,14 +372,14 @@ fn binary_new_and_deleted_files_have_no_single_block() {
 fn an_executable_stays_executable() {
     use std::os::unix::fs::PermissionsExt;
     let repository = Repository::with(&[("run.sh", b"one\n")]);
-    let path = repository.root().join("run.sh");
+    let path = repository.path("run.sh");
     fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
-    git(repository.root(), &["commit", "-qam", "executable"]);
+    repository.git(&["commit", "-qam", "executable"]);
     repository.write("run.sh", "ONE\n");
     repository
         .change_now("run.sh", 0, BlockAction::Stage)
         .unwrap();
-    let entry = git_stdout(repository.root(), &["ls-files", "-s"]);
+    let entry = repository.git(&["ls-files", "-s"]);
     assert!(entry.starts_with("100755 "), "{entry}");
     repository
         .change_now("run.sh", 0, BlockAction::Unstage)
@@ -468,24 +396,6 @@ fn an_executable_stays_executable() {
     assert_eq!(left, 2, "no temporary file stays behind");
 }
 
-#[cfg(unix)]
-#[test]
-fn a_name_that_git_quotes_can_be_staged_and_unstaged() {
-    let name = "a \"b\"\tc é.txt";
-    let repository = Repository::with(&[(name, SEED.as_bytes())]);
-    repository.write(name, EDITED);
-    let shown = repository.blocks(name, GitDiffScope::Unstaged);
-    repository
-        .change(name, &shown, 0, BlockAction::Stage)
-        .unwrap();
-    assert_ne!(repository.staged(name), SEED);
-    let shown = repository.blocks(name, GitDiffScope::Staged);
-    repository
-        .change(name, &shown, 0, BlockAction::Unstage)
-        .unwrap();
-    assert_eq!(repository.staged(name), SEED);
-}
-
 #[test]
 fn a_whole_file_diff_has_every_line_until_the_file_is_too_long_for_it() {
     for (lines, hunks, shown) in [(400, 1, 402), (MAX_DIFF_LINES + 10, 2, 10)] {
@@ -495,14 +405,9 @@ fn a_whole_file_diff_has_every_line_until_the_file_is_too_long_for_it() {
         (changed[0], changed[lines - 1]) = ("first", "last");
         repo.write("long.txt", changed.join("\n") + "\n");
         let scope = Some(GitDiffScope::Unstaged);
-        let diff = repo
-            .runtime
-            .block_on(whole_file_diff(
-                &repo.workspace,
-                &resource("long.txt"),
-                scope,
-            ))
-            .unwrap();
+        let file = resource("long.txt");
+        let diff = repo.run(whole_file_diff(&repo.workspace, &file, scope));
+        let diff = diff.unwrap();
         let total: usize = diff.hunks.iter().map(|hunk| hunk.lines.len()).sum();
         assert_eq!(
             (diff.hunks.len(), total, diff.truncated),

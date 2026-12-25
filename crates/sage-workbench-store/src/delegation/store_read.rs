@@ -2,6 +2,7 @@ use rusqlite::{OptionalExtension, params};
 use sage_acp_core::redact_prose_hiding_paths;
 use sage_acp_protocol::intent::NormalizedPayload;
 use sage_acp_store::{TextRole, decode_payload};
+use sage_core::text::clip_utf8;
 use sage_core::time::now_millis;
 use sage_db::{database::Database, error::SqliteResultExt};
 
@@ -257,14 +258,6 @@ fn summarize_event_payload(kind: &str, payload_json: &str) -> String {
     let clipped = clip_utf8(&raw, MAX_EVENT_SUMMARY_BYTES);
     redact_prose_hiding_paths("subthreadEvent", clipped, MAX_EVENT_SUMMARY_BYTES)
         .unwrap_or_else(|_| clipped.to_owned())
-}
-
-fn clip_utf8(raw: &str, max_bytes: usize) -> &str {
-    let mut end = raw.len().min(max_bytes);
-    while end > 0 && !raw.is_char_boundary(end) {
-        end -= 1;
-    }
-    &raw[..end]
 }
 
 pub fn encode_cursor(projection_revision: i64, item_ordinal: i64) -> String {

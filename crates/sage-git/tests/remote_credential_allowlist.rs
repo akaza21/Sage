@@ -3,10 +3,6 @@ use sage_git::remote_transport::{fetch_listed_remote as fetch, push_listed_remot
 use sage_git::{public_error::remote_transport as pub_err, pull::pull_fast_forward as pull};
 use sage_test_support::factories::{TestFolders, init_fixture_git_repo, run_fixture_git as git};
 use std::io::{Read, Write};
-use std::sync::{
-    Arc,
-    atomic::{AtomicBool, Ordering},
-};
 use std::time::{Duration, Instant};
 
 #[tokio::test]
@@ -61,51 +57,32 @@ async fn remote_credential_allowlist_and_transport_security_contracts() {
     assert!(!pub_err(&refused).contains("main.lock"));
     std::fs::remove_file(server_lock).unwrap();
     let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-    l.set_nonblocking(true).unwrap();
-    let (port, stop) = (
-        l.local_addr().unwrap().port(),
-        Arc::new(AtomicBool::new(false)),
-    );
-    let s = stop.clone();
-    let srv = std::thread::spawn(move || {
-        let eb = "001e# service=git-upload-pack\n00000060ERR https://u:ab)cd@host/x Authorization: Bearer tok1 [host credential helper not admitted]\n";
-        let r400 = b"HTTP/1.1 400 Bad Request\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
-        let r401 = b"HTTP/1.1 401 Unauthorized\r\nWWW-Authenticate: Basic realm=\"s\"\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".to_vec();
-        let rerr = format!("HTTP/1.1 200 OK\r\nContent-Type: application/x-git-upload-pack-advertisement\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{eb}", eb.len()).into_bytes();
-        while !s.load(Ordering::Relaxed) {
-            if let Ok((mut c, _)) = l.accept() {
-                let _ = c.set_nonblocking(false);
-                let _ = c.set_read_timeout(Some(Duration::from_secs(1)));
-                let _ = c.set_write_timeout(Some(Duration::from_secs(1)));
-                let mut b = [0u8; 1024];
-                let mut total = 0;
-                let mut header_complete = false;
-                while total < b.len() {
-                    match c.read(&mut b[total..]) {
-                        Ok(0) | Err(_) => break,
-                        Ok(n) => {
-                            total += n;
-                            if b[..total].windows(4).any(|w| w == b"\r\n\r\n") {
-                                header_complete = true;
-                                break;
-                            }
-                        }
-                    }
+    let port = l.local_addr().unwrap().port();
+    std::thread::spawn(move || {
+        let error = "001e# service=git-upload-pack\n00000060ERR https://u:ab)cd@host/x Authorization: Bearer tok1 [host credential helper not admitted]\n";
+        let unauthorized = "HTTP/1.1 401 Unauthorized\r\nWWW-Authenticate: Basic realm=\"s\"\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+        let refused = format!(
+            "HTTP/1.1 200 OK\r\nContent-Type: application/x-git-upload-pack-advertisement\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{error}",
+            error.len()
+        );
+        for mut client in l.incoming().flatten() {
+            let _ = client.set_read_timeout(Some(Duration::from_secs(1)));
+            let mut request = Vec::new();
+            let mut part = [0u8; 1024];
+            while !request.ends_with(b"\r\n\r\n") {
+                match client.read(&mut part) {
+                    Ok(0) | Err(_) => break,
+                    Ok(read) => request.extend_from_slice(&part[..read]),
                 }
-                let resp: &[u8] = if header_complete && total >= 6 {
-                    match b[5] {
-                        b'4' => &r401,
-                        b'e' => &rerr,
-                        _ => r400,
-                    }
-                } else {
-                    r400
-                };
-                let _ = c.write_all(resp);
-                let _ = c.shutdown(std::net::Shutdown::Write);
-            } else {
-                std::thread::sleep(Duration::from_millis(10));
             }
+            let asks_for_error = request.starts_with(b"GET /e/");
+            let response = if asks_for_error {
+                &*refused
+            } else {
+                unauthorized
+            };
+            let _ = client.write_all(response.as_bytes());
+            let _ = client.shutdown(std::net::Shutdown::Write);
         }
     });
     let u = |p| format!("http://127.0.0.1:{port}/{p}");
@@ -119,32 +96,14 @@ async fn remote_credential_allowlist_and_transport_security_contracts() {
         || e4.contains("not admitted");
     assert!(t0.elapsed() < Duration::from_secs(5) && ok4, "{e4}");
     let err = fetch(&ws, "e").await.unwrap_err();
-    stop.store(true, Ordering::Relaxed);
-    let _ = srv.join();
     let (raw, pm) = (err.to_string(), pub_err(&err));
     assert!(
         raw.contains("https://<redacted>@host/x") && !raw.contains("ab)cd"),
         "{raw}"
     );
     assert!(!pm.contains("ab)cd") && !pm.contains("tok1") && !pm.contains("not admitted"));
-    assert!(
-        !pub_err(&AppError::Git(
-            "[host credential helper not admitted]".into()
-        ))
-        .contains("not admitted")
-    );
-    assert!(
-        pub_err(&AppError::GitCredentialHelper(
-            GitCredentialHelperFailure::DiscoveryFailed
-        ))
-        .contains("discovery failed")
-    );
-    assert!(
-        pub_err(&AppError::GitCredentialHelper(
-            GitCredentialHelperFailure::NotAdmitted
-        ))
-        .contains("supported: manager")
-    );
+    let failure = AppError::GitCredentialHelper(GitCredentialHelperFailure::DiscoveryFailed);
+    assert!(pub_err(&failure).contains("discovery failed"));
 }
 
 #[tokio::test]

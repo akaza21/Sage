@@ -6,6 +6,7 @@
 //! the comment in its Comments drawer. Quotes inside code, links, HTML, or across lines keep the
 //! highlight only.
 
+use sage_core::text::clip_utf8;
 use std::ops::Range;
 use std::sync::Arc;
 
@@ -80,10 +81,7 @@ pub fn occurrence_index_for_range(source: &str, quote: &str, range_start: usize)
     if needle.is_empty() {
         return 0;
     }
-    let mut end = range_start.min(source.len());
-    while end > 0 && !source.is_char_boundary(end) {
-        end -= 1;
-    }
+    let end = clip_utf8(source, range_start).len();
     let (raw, raw_start) = unwrap_mark_links(source, end);
     if linkable_quote(needle) {
         prose_match_positions(&raw, needle)

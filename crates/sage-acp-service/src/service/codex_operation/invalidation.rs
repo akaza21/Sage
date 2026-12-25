@@ -24,8 +24,7 @@ impl Drop for CancelOnDrop {
                 })
         };
         if let Some(cancellation) = cancellation {
-            let _ = cancellation
-                .request_parent_shutdown_until(Instant::now() + Duration::from_millis(1));
+            let _ = stop_until(&cancellation, Instant::now() + Duration::from_millis(1));
         }
     }
 }
@@ -59,7 +58,7 @@ impl CodexOperationGate {
 
     fn request_ephemeral_cancel(
         active: &mut ActiveState,
-    ) -> (Vec<Settlement>, Option<Arc<dyn CodexOperationCancellation>>) {
+    ) -> (Vec<Settlement>, Option<RunnerControl>) {
         match active
             .running
             .iter_mut()
@@ -80,9 +79,7 @@ impl CodexOperationGate {
             Err(_) => return (Vec::new(), Err(CodexDiscoveryRunError::Cleanup)),
         };
         let deadline = Instant::now() + Duration::from_millis(1);
-        let result = cancellation.map_or(Ok(()), |value| {
-            value.request_parent_shutdown_until(deadline)
-        });
+        let result = cancellation.map_or(Ok(()), |value| stop_until(&value, deadline));
         (settlements, result)
     }
 
@@ -112,7 +109,7 @@ impl CodexOperationGate {
         let result = cancellations
             .into_iter()
             .flatten()
-            .map(|cancellation| cancellation.request_parent_shutdown_until(deadline))
+            .map(|cancellation| stop_until(&cancellation, deadline))
             .fold(Ok(()), Result::and);
         (settlements, result)
     }

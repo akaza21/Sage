@@ -258,7 +258,7 @@ mod tests {
 
     use crate::ProjectionMailbox;
     use sage_acp_protocol::{
-        contract::{ClientIntentId, EntityRevision, ProjectionRevision, RequiredText, SageTurnId},
+        contract::{ClientIntentId, EntityRevision, ProjectionRevision, SageTurnId},
         intent::ExternalId,
         lifecycle::{SessionState, TurnTerminalReason},
     };
@@ -451,14 +451,13 @@ mod tests {
                         lease
                             .finalize_close_after_zero_process_retained(finalize, proof)
                             .await
-                            .map_err(|(error, _)| error)
                     } else {
-                        lease.park_after_zero_process(park(), proof).await
+                        lease.park_after_shutdown(proof).await
                     };
                     match result {
                         Ok(_) => assert!(converges),
-                        Err(SessionCoordinatorError::Intent) => assert!(!converges),
-                        Err(error) => panic!("{error}"),
+                        Err((SessionCoordinatorError::Intent, _)) => assert!(!converges),
+                        Err((error, _)) => panic!("{error}"),
                     }
                     assert_eq!(h.scheduler.active().is_none(), converges);
                 }
@@ -621,17 +620,6 @@ mod tests {
             binding_digest: "a".repeat(64),
             artifact_digest: "b".repeat(64),
             category: ActivationAbortCategory::AssemblyFailure,
-            now_millis: 4,
-        }
-    }
-
-    fn park() -> ParkSessionCommand {
-        ParkSessionCommand {
-            project_id: project("one"),
-            chat_id: chat("one"),
-            session_id: session_id("one"),
-            runtime_epoch: RuntimeEpoch::new(1).unwrap(),
-            exit_kind: RequiredText::new("exit", "idle").unwrap(),
             now_millis: 4,
         }
     }

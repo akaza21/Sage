@@ -55,6 +55,17 @@ pub fn harness_mark(
     crate::theme_icons::render_harness_mark(mark, size_px, color, palette.is_dark)
 }
 
+pub fn harness_icon(
+    harness: &sage_domain::harness::HarnessDefinition,
+    size_px: f32,
+    palette: &SagePalette,
+) -> gpui::AnyElement {
+    let binding = harness.binding_id.as_ref().unwrap_or(&harness.id);
+    let mark =
+        sage_ui_model::HarnessMark::from_harness(harness.brand, &harness.name, Some(binding));
+    harness_mark(&mark, size_px, palette)
+}
+
 /// Like `harness_mark`, preserving a caller-chosen monochrome tint for curated SVG marks while
 /// still deriving monogram polarity strictly from `palette.is_dark` (`M1`).
 pub fn harness_mark_tinted(

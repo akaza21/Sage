@@ -1,3 +1,4 @@
+use sage_core::text::clip_utf8;
 use serde_json::Value;
 
 pub const TRUNCATED_PAYLOAD_SUFFIX: &str = "\n...[truncated oversized payload]";
@@ -14,10 +15,7 @@ pub fn write_bounded_json_preview(value: &Value, out: &mut String, max_bytes: us
         Value::Number(number) => out.push_str(&number.to_string()),
         Value::String(text) => {
             let remaining = max_bytes.saturating_sub(out.len());
-            let mut end = text.len().min(remaining);
-            while end > 0 && !text.is_char_boundary(end) {
-                end -= 1;
-            }
+            let end = clip_utf8(text, remaining).len();
             out.push_str(&text[..end]);
             if end < text.len() {
                 out.push_str(TRUNCATED_PAYLOAD_SUFFIX);
@@ -48,11 +46,7 @@ pub fn write_bounded_json_preview(value: &Value, out: &mut String, max_bytes: us
                     out.push_str(", ");
                 }
                 let remaining = max_bytes.saturating_sub(out.len());
-                let mut end = key.len().min(remaining).min(128);
-                while end > 0 && !key.is_char_boundary(end) {
-                    end -= 1;
-                }
-                out.push_str(&key[..end]);
+                out.push_str(clip_utf8(key, remaining.min(128)));
                 out.push_str(": ");
                 write_bounded_json_preview(entry_value, out, max_bytes);
             }

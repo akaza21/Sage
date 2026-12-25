@@ -2,7 +2,7 @@ use std::io::Write;
 use std::net::TcpStream;
 use std::sync::{
     Arc,
-    atomic::{AtomicBool, AtomicUsize, Ordering},
+    atomic::{AtomicBool, Ordering},
 };
 use std::time::Duration;
 
@@ -11,7 +11,7 @@ use sage_acp_core::ARTIFACT_MCP_FRAME_BYTES;
 use super::mcp::{ArtifactsMcpPort, ArtifactsMcpServer};
 use super::{ARTIFACTS_MCP_ADDR_ENV, ARTIFACTS_MCP_BRIDGE_ARG, ARTIFACTS_MCP_TOKEN_ENV};
 use crate::mcp_tcp::{
-    ActiveConnectionGuard, LoopbackMcpListener, authenticate_connection, read_bounded_line,
+    LoopbackMcpListener, authenticate_connection, read_bounded_line,
     run_stdio_tcp_bridge_if_requested,
 };
 
@@ -49,36 +49,17 @@ impl ArtifactsMcpTcpHost {
         stop: Arc<AtomicBool>,
         is_alive: impl Fn() -> bool + Send + 'static,
     ) {
-        let active = Arc::new(AtomicUsize::new(0));
-        while !stop.load(Ordering::Acquire) && is_alive() {
-            match self.listener.listener.accept() {
-                Ok((stream, _)) => {
-                    if stop.load(Ordering::Acquire) || !is_alive() {
-                        drop(stream);
-                        break;
-                    }
-                    let Some(guard) =
-                        ActiveConnectionGuard::try_acquire(&active, MAX_CONCURRENT_CONNECTIONS)
-                    else {
-                        drop(stream);
-                        continue;
-                    };
-                    let srv = Arc::clone(&server);
-                    let digest = self.listener.token_digest;
-                    let stop_conn = Arc::clone(&stop);
-                    let _ = std::thread::Builder::new()
-                        .name("sage-artifacts-mcp-conn".into())
-                        .spawn(move || {
-                            let _guard = guard;
-                            handle_tcp_connection(stream, srv, digest, stop_conn);
-                        });
-                }
-                Err(err) if err.kind() == std::io::ErrorKind::WouldBlock => {
-                    std::thread::sleep(Duration::from_millis(250));
-                }
-                Err(_) => break,
-            }
-        }
+        let digest = self.listener.token_digest;
+        self.listener.serve(
+            "sage-artifacts-mcp-conn",
+            MAX_CONCURRENT_CONNECTIONS,
+            || !stop.load(Ordering::Acquire) && is_alive(),
+            |stream| {
+                let server = Arc::clone(&server);
+                let stop = Arc::clone(&stop);
+                move || handle_tcp_connection(stream, server, digest, stop)
+            },
+        );
     }
 }
 

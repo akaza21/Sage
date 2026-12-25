@@ -64,7 +64,11 @@ impl ChatPane {
         }
     }
 
-    pub(crate) fn request_to_focus(&mut self, cx: &App) -> Option<FocusHandle> {
+    pub(crate) fn keyboard_place(&mut self, cx: &App) -> Option<FocusHandle> {
+        let composer = self.composer.read(cx);
+        if !composer.textarea.read(cx).value().is_empty() {
+            return Some(composer.textarea_focus_handle(cx));
+        }
         self.drawn_request(cx)?;
         self.approval_shown_at = cx.background_executor().now();
         (self.question_inputs.is_empty()).then(|| self.approval_focus.clone())

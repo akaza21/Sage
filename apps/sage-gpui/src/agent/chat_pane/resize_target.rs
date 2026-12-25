@@ -1,5 +1,6 @@
 //! Pure viewport reading-anchor target selection and text-probe range helpers (`V4`).
 
+use sage_core::text::clip_utf8;
 use std::ops::Range;
 
 use gpui::{App, Entity, ScrollHandle};
@@ -34,10 +35,7 @@ pub(super) fn pick_probe_range(text: &str, est_byte: usize) -> Option<Range<usiz
     if text.is_empty() {
         return None;
     }
-    let mut idx = est_byte.min(text.len().saturating_sub(1));
-    while idx > 0 && !text.is_char_boundary(idx) {
-        idx -= 1;
-    }
+    let idx = clip_utf8(text, est_byte.min(text.len().saturating_sub(1))).len();
     let start = text[idx..]
         .char_indices()
         .find(|(_, ch)| !ch.is_whitespace())

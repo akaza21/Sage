@@ -12,6 +12,7 @@ use sage_acp_protocol::{
     session_control::{ConversationTarget, SessionControl},
 };
 use sage_acp_store::{AgentWrites, BetweenTurns, FileKey};
+use sage_core::text::clip_utf8;
 
 mod view;
 
@@ -292,11 +293,7 @@ fn file_name(path: &Path) -> String {
     let name = path
         .file_name()
         .map_or_else(|| "(unnamed)".into(), |name| name.to_string_lossy());
-    let mut end = name.len().min(NAME_BYTES);
-    while !name.is_char_boundary(end) {
-        end -= 1;
-    }
-    name[..end].to_owned()
+    clip_utf8(&name, NAME_BYTES).to_owned()
 }
 
 impl AcpService {

@@ -1,3 +1,4 @@
+use sage_core::text::clip_utf8;
 use std::collections::BTreeMap;
 use std::time::{Duration, Instant};
 
@@ -7,9 +8,7 @@ use serde_json::Value;
 use super::mcp_tools::ArtifactCapability;
 pub use super::partial_json::canonical_artifact_tool_name;
 pub(super) use super::partial_json::extract_active_block_excerpt;
-use super::partial_json::{
-    clip_utf8_bytes, extract_partial_json_bool, extract_partial_json_string,
-};
+use super::partial_json::{extract_partial_json_bool, extract_partial_json_string};
 use super::types::{ArtifactKindDto, ArtifactStreamEventV1};
 
 const MAX_CONCURRENT_STREAMS: usize = 4;
@@ -149,7 +148,7 @@ impl ArtifactStreamTracker {
             )
         } else {
             object.get("content").and_then(Value::as_str).map(|c| {
-                let clipped = clip_utf8_bytes(c, MAX_CONTENT_BYTES);
+                let clipped = clip_utf8(c, MAX_CONTENT_BYTES).to_owned();
                 let offset = clipped.len();
                 let excerpt = extract_active_block_excerpt(&clipped, offset.saturating_sub(1));
                 (clipped, offset, excerpt)
@@ -211,7 +210,7 @@ impl ArtifactStreamTracker {
             )
         } else {
             extract_partial_json_string(&entry.raw_json, "content").map(|content| {
-                let clipped = clip_utf8_bytes(&content, MAX_CONTENT_BYTES);
+                let clipped = clip_utf8(&content, MAX_CONTENT_BYTES).to_owned();
                 let offset = clipped.len();
                 let excerpt = extract_active_block_excerpt(&clipped, offset.saturating_sub(1));
                 (clipped, offset, excerpt)
@@ -295,7 +294,7 @@ impl ArtifactStreamTracker {
             next.push_str(&base[..pos]);
             next.push_str(replacement);
             next.push_str(&base[pos + needle.len()..]);
-            let clipped = clip_utf8_bytes(&next, MAX_CONTENT_BYTES);
+            let clipped = clip_utf8(&next, MAX_CONTENT_BYTES).to_owned();
             let active_end = (pos + replacement.len()).min(clipped.len());
             let excerpt = extract_active_block_excerpt(&clipped, active_end.saturating_sub(1));
             return Some((clipped, pos, excerpt));
@@ -308,7 +307,7 @@ impl ArtifactStreamTracker {
             }
             let pos = next.len();
             next.push_str(extra);
-            let clipped = clip_utf8_bytes(&next, MAX_CONTENT_BYTES);
+            let clipped = clip_utf8(&next, MAX_CONTENT_BYTES).to_owned();
             let excerpt = extract_active_block_excerpt(&clipped, clipped.len().saturating_sub(1));
             return Some((clipped, pos, excerpt));
         }

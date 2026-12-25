@@ -7,6 +7,7 @@ const MAX_ABANDONED_LISTS: usize = 4;
 use crate::request::OutgoingRequest;
 use sage_acp_core::{CodexMcpPage, McpAuthUrl, McpInventory, NativeRpcReply};
 use sage_acp_protocol::{contract::SafeText, session_control::SessionControl};
+use sage_core::text::truncate_utf8;
 
 impl CodexAdapter {
     pub(crate) fn mcp_request(
@@ -243,10 +244,6 @@ fn reason(message: &str) -> Option<SafeText<512>> {
         .chars()
         .map(|c| if c.is_control() { ' ' } else { c })
         .collect();
-    let mut end = line.len().min(512);
-    while !line.is_char_boundary(end) {
-        end -= 1;
-    }
-    line.truncate(end);
+    truncate_utf8(&mut line, 512);
     SafeText::new("controlSummary", line.trim().to_owned()).ok()
 }

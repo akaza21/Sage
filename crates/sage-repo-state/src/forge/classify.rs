@@ -2,6 +2,7 @@
 //! and the redaction every message passes before it is stored or shown.
 //! Matching uses `gh`'s stable English output (`NO_COLOR=1`, no prompts).
 
+use sage_core::text::clip_utf8;
 use std::fmt;
 
 /// Longest error text ever stored or shown.
@@ -182,9 +183,5 @@ pub(crate) fn redact(text: &str, secrets: &[String]) -> String {
 /// One line, at most [`MAX_ERROR_BYTES`], cut on a char boundary.
 pub(crate) fn bounded(text: &str) -> String {
     let line: String = text.chars().filter(|c| !c.is_control()).collect();
-    let mut end = line.len().min(MAX_ERROR_BYTES);
-    while !line.is_char_boundary(end) {
-        end -= 1;
-    }
-    line[..end].to_owned()
+    clip_utf8(&line, MAX_ERROR_BYTES).to_owned()
 }

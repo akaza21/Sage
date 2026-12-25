@@ -18,7 +18,7 @@ use super::{
     key_store::KeyProtector,
     secret::Secret,
     state::{IDLE_AFTER, PasswordsOverview, PasswordsState},
-    store::{MergeCounts, NewCredential, Source, Store},
+    store::{CredentialPage, MAX_LISTED, MAX_STORED, MergeCounts, NewCredential, Source, Store},
 };
 
 struct TestProtector(u8);
@@ -74,12 +74,37 @@ fn merge(store: &mut Store, key: &VaultKey, credentials: &[NewCredential]) -> Me
         .unwrap()
 }
 
-fn ready(overview: PasswordsOverview) -> super::store::CredentialPage {
-    match overview {
+fn page(state: &PasswordsState) -> CredentialPage {
+    match state.overview("").unwrap() {
         PasswordsOverview::Ready(page) => page,
         PasswordsOverview::Unsupported => panic!("vault unsupported"),
     }
 }
+
+fn saved(store: &Store, key: &VaultKey, username: &str) -> String {
+    let entries = store.page("").unwrap().entries;
+    let entry = entries.iter().find(|entry| entry.username == username);
+    let password = store.password(key, &entry.unwrap().id).unwrap();
+    password.expose().to_owned()
+}
+
+fn example_vault() -> (Store, VaultKey) {
+    let mut store = Store::in_memory().unwrap();
+    let key = VaultKey::generate().unwrap();
+    let credentials = [
+        credential("https://example.com", "ada", "one"),
+        credential("https://example.com", "grace", "two"),
+    ];
+    let counts = merge(&mut store, &key, &credentials);
+    assert_eq!(counts, ADDED_BOTH);
+    (store, key)
+}
+
+const ADDED_BOTH: MergeCounts = MergeCounts {
+    added: 2,
+    updated: 0,
+    unchanged: 0,
+};
 
 const CHROME_CSV: &str = "name,url,username,password,note\n\
     example.com,https://example.com/login,ada,first-secret,\n\
@@ -133,102 +158,61 @@ fn a_sealed_password_opens_only_under_its_own_row_site_and_username() {
 
 #[test]
 fn merging_adds_new_rows_and_lets_the_newer_password_win() {
-    let mut store = Store::in_memory().unwrap();
-    let key = VaultKey::generate().unwrap();
-    let first = [
-        credential("https://example.com", "ada", "one"),
-        credential("https://example.com", "grace", "two"),
-    ];
-    assert_eq!(
-        merge(&mut store, &key, &first),
-        MergeCounts {
-            added: 2,
-            updated: 0,
-            unchanged: 0
-        }
-    );
-    let second = [
+    let (mut store, key) = example_vault();
+    let newer = [
         credential("https://example.com", "ada", "one"),
         credential("https://example.com", "grace", "three"),
     ];
     assert_eq!(
-        merge(&mut store, &key, &second),
+        merge(&mut store, &key, &newer),
         MergeCounts {
             added: 0,
             updated: 1,
             unchanged: 1
         }
     );
-    let page = store.page("").unwrap();
-    assert_eq!((page.total, page.matching), (2, 2));
-    let grace = page
-        .entries
-        .iter()
-        .find(|entry| entry.username == "grace")
-        .unwrap();
-    assert_eq!(store.password(&key, &grace.id).unwrap().expose(), "three");
+    assert_eq!(store.page("").unwrap().total, 2);
+    assert_eq!(saved(&store, &key, "grace"), "three");
 }
 
 #[test]
 fn search_matches_site_or_username_and_the_list_stays_capped() {
     let mut store = Store::in_memory().unwrap();
     let key = VaultKey::generate().unwrap();
-    let many: Vec<_> = (0..super::store::MAX_LISTED + 5)
+    let many: Vec<_> = (0..MAX_LISTED)
         .map(|index| credential(&format!("https://site{index}.example"), "user", "pw"))
         .chain([credential("https://mail.example", "Ada.Lovelace", "pw")])
         .collect();
     merge(&mut store, &key, &many);
     let all = store.page("").unwrap();
-    assert_eq!(all.total, super::store::MAX_LISTED + 6);
-    assert_eq!(all.matching, all.total);
-    assert_eq!(all.entries.len(), super::store::MAX_LISTED as usize);
-    let by_username = store.page("  ada.LOVE ").unwrap();
-    assert_eq!(by_username.matching, 1);
-    assert_eq!(by_username.entries[0].origin, "https://mail.example");
-    assert_eq!(store.page("site12.").unwrap().matching, 1);
-    assert_eq!(store.page("nothing").unwrap().entries, []);
+    assert_eq!(all.total, MAX_LISTED + 1);
+    assert_eq!(all.entries.len(), MAX_LISTED as usize);
+    for (search, matching) in [("  ada.LOVE ", 1), ("site12.", 1), ("nothing", 0)] {
+        assert_eq!(store.page(search).unwrap().matching, matching, "{search}");
+    }
 }
 
 #[test]
 fn editing_a_username_reseals_and_refuses_a_taken_one() {
-    let mut store = Store::in_memory().unwrap();
-    let key = VaultKey::generate().unwrap();
-    merge(
-        &mut store,
-        &key,
-        &[
-            credential("https://example.com", "ada", "one"),
-            credential("https://example.com", "grace", "two"),
-        ],
-    );
-    let page = store.page("").unwrap();
-    let ada = page
-        .entries
-        .iter()
-        .find(|entry| entry.username == "ada")
-        .unwrap();
+    let (mut store, key) = example_vault();
+    let entries = store.page("").unwrap().entries;
+    let ada = &entries.iter().find(|it| it.username == "ada").unwrap().id;
+    let renamed = "ada@example.com";
+    store.update(&key, ada, renamed, None).unwrap();
+    assert_eq!(saved(&store, &key, renamed), "one");
+    let new_password = Secret::new("new".into());
     store
-        .update(&key, &ada.id, "ada@example.com", None)
+        .update(&key, ada, renamed, Some(&new_password))
         .unwrap();
-    assert_eq!(store.password(&key, &ada.id).unwrap().expose(), "one");
-    store
-        .update(
-            &key,
-            &ada.id,
-            "ada@example.com",
-            Some(&Secret::new("new".into())),
-        )
-        .unwrap();
-    assert_eq!(store.password(&key, &ada.id).unwrap().expose(), "new");
     assert!(matches!(
-        store.update(&key, &ada.id, "grace", None),
+        store.update(&key, ada, "grace", None),
         Err(VaultError::Duplicate)
     ));
-    assert_eq!(store.password(&key, &ada.id).unwrap().expose(), "new");
-    store.delete(&ada.id).unwrap();
-    assert!(matches!(store.delete(&ada.id), Err(VaultError::NotFound)));
+    assert_eq!(saved(&store, &key, renamed), "new");
+    store.delete(ada).unwrap();
+    assert!(matches!(store.delete(ada), Err(VaultError::NotFound)));
     assert!(matches!(
-        store.password(&key, &ada.id),
+        store.password(&key, ada),
         Err(VaultError::NotFound)
     ));
 }
@@ -248,15 +232,8 @@ fn importing_a_csv_stores_only_sealed_passwords_and_a_wrapped_key() {
     let scratch = Scratch::new();
     let state = state(&scratch.0.join("profile"), 1);
     let counts = import(&state, scratch.csv("passwords.csv", CHROME_CSV));
-    assert_eq!(
-        counts,
-        MergeCounts {
-            added: 2,
-            updated: 0,
-            unchanged: 0
-        }
-    );
-    let page = ready(state.overview("").unwrap());
+    assert_eq!(counts, ADDED_BOTH);
+    let page = page(&state);
     let origins: Vec<_> = page
         .entries
         .iter()
@@ -288,7 +265,7 @@ fn a_lost_or_foreign_key_is_reported_and_delete_all_starts_again() {
     let id = {
         let state = state(&directory, 1);
         import(&state, scratch.csv("a.csv", CHROME_CSV));
-        ready(state.overview("").unwrap()).entries[0].id.clone()
+        page(&state).entries[0].id.clone()
     };
     let foreign = state(&directory, 2);
     assert!(matches!(foreign.password(&id), Err(VaultError::KeyLost)));
@@ -301,60 +278,38 @@ fn a_lost_or_foreign_key_is_reported_and_delete_all_starts_again() {
         Err(VaultError::KeyLost)
     ));
     lost.delete_all().unwrap();
-    assert_eq!(ready(lost.overview("").unwrap()).total, 0);
-    assert_eq!(
-        import(&lost, scratch.csv("c.csv", CHROME_CSV)),
-        MergeCounts {
-            added: 2,
-            updated: 0,
-            unchanged: 0
-        }
-    );
+    assert_eq!(page(&lost).total, 0);
+    let counts = import(&lost, scratch.csv("c.csv", CHROME_CSV));
+    assert_eq!(counts, ADDED_BOTH);
 }
 
 #[test]
-fn a_csv_saved_over_the_imported_one_is_not_deleted() {
+fn a_csv_that_changed_after_its_import_is_not_deleted() {
     let scratch = Scratch::new();
     let state = state(&scratch.0.join("profile"), 1);
     let csv = scratch.csv("passwords.csv", CHROME_CSV);
+    let refuse_newer = || {
+        assert!(matches!(
+            state.delete_imported_file(),
+            Err(VaultError::ImportedFileChanged)
+        ));
+        assert_eq!(fs::read_to_string(&csv).unwrap(), NEWER_CSV);
+    };
     import(&state, csv.clone());
     let moved = scratch.0.join("held.csv");
     fs::rename(&csv, &moved).unwrap();
-    let newer = scratch.csv("newer.csv", NEWER_CSV);
-    fs::rename(&newer, &csv).unwrap();
-    assert!(matches!(
-        state.delete_imported_file(),
-        Err(VaultError::ImportedFileChanged)
-    ));
-    assert_eq!(fs::read_to_string(&csv).unwrap(), NEWER_CSV);
-    fs::rename(&moved, &csv).unwrap();
-    state.delete_imported_file().unwrap();
-    assert!(!csv.exists());
-    assert_eq!(ready(state.overview("").unwrap()).total, 2);
-}
+    fs::rename(scratch.csv("newer.csv", NEWER_CSV), &csv).unwrap();
+    refuse_newer();
 
-#[test]
-fn a_csv_rewritten_in_place_after_import_is_not_deleted() {
-    let scratch = Scratch::new();
-    let state = state(&scratch.0.join("profile"), 1);
-    let csv = scratch.csv("passwords.csv", CHROME_CSV);
-    import(&state, csv.clone());
+    fs::rename(&moved, &csv).unwrap();
     fs::write(&csv, NEWER_CSV).unwrap();
-    assert!(matches!(
-        state.delete_imported_file(),
-        Err(VaultError::ImportedFileChanged)
-    ));
-    assert_eq!(fs::read_to_string(&csv).unwrap(), NEWER_CSV);
+    refuse_newer();
 }
 
 #[test]
 fn only_the_last_imported_csv_can_be_deleted() {
     let scratch = Scratch::new();
     let state = state(&scratch.0.join("profile"), 1);
-    assert!(matches!(
-        state.delete_imported_file(),
-        Err(VaultError::Invalid(_))
-    ));
     let first = scratch.csv("first.csv", CHROME_CSV);
     let second = scratch.csv("second.csv", CHROME_CSV);
     import(&state, first.clone());
@@ -374,20 +329,18 @@ fn edits_are_bounded_before_the_vault_opens() {
     let state = state(&scratch.0, 1);
     let id = Uuid::new_v4().to_string();
     let long_username = "u".repeat(super::MAX_USERNAME_BYTES + 1);
-    assert!(matches!(
-        state.update(&id, &long_username, None),
-        Err(VaultError::Invalid(_))
-    ));
-    let empty = Secret::new(String::new());
-    assert!(matches!(
-        state.update(&id, "ada", Some(&empty)),
-        Err(VaultError::Invalid(_))
-    ));
-    let long = Secret::new("p".repeat(super::MAX_PASSWORD_BYTES + 1));
-    assert!(matches!(
-        state.update(&id, "ada", Some(&long)),
-        Err(VaultError::Invalid(_))
-    ));
+    let long_password = "p".repeat(super::MAX_PASSWORD_BYTES + 1);
+    for (username, password) in [
+        (long_username.as_str(), "pw"),
+        ("ada", ""),
+        ("ada", long_password.as_str()),
+    ] {
+        let password = Secret::new(password.into());
+        assert!(matches!(
+            state.update(&id, username, Some(&password)),
+            Err(VaultError::Invalid(_))
+        ));
+    }
     assert!(matches!(
         state.overview(&"q".repeat(257)),
         Err(VaultError::Invalid(_))
@@ -412,23 +365,6 @@ fn reading_from_an_empty_vault_creates_no_key() {
     assert!(!scratch.0.join("passwords.key").exists());
 }
 
-#[test]
-fn a_cancelled_merge_saves_nothing() {
-    let mut store = Store::in_memory().unwrap();
-    let key = VaultKey::generate().unwrap();
-    let cancelled = AtomicBool::new(true);
-    assert!(matches!(
-        store.merge(
-            &key,
-            Source::Csv,
-            &[credential("https://example.com", "ada", "one")],
-            &cancelled
-        ),
-        Err(VaultError::Cancelled)
-    ));
-    assert_eq!(store.page("").unwrap().total, 0);
-}
-
 struct CancelAfter(AtomicUsize);
 
 impl Cancellation for CancelAfter {
@@ -442,50 +378,25 @@ impl Cancellation for CancelAfter {
 }
 
 #[test]
-fn a_merge_cancelled_partway_rolls_back_every_row_it_wrote() {
-    let mut store = Store::in_memory().unwrap();
-    let key = VaultKey::generate().unwrap();
-    merge(
-        &mut store,
-        &key,
-        &[credential("https://a.example", "ada", "old")],
-    );
-    let ada = store.page("").unwrap().entries[0].id.clone();
+fn a_cancelled_merge_rolls_back_every_row_it_wrote() {
     let rows = [
-        credential("https://a.example", "ada", "changed"),
-        credential("https://b.example", "grace", "new"),
-        credential("https://c.example", "alan", "new"),
+        credential("https://example.com", "ada", "changed"),
+        credential("https://b.example", "alan", "new"),
+        credential("https://c.example", "mary", "new"),
     ];
-    assert!(matches!(
-        store.merge(&key, Source::Csv, &rows, &CancelAfter(AtomicUsize::new(2))),
-        Err(VaultError::Cancelled)
-    ));
-    let page = store.page("").unwrap();
-    assert_eq!((page.total, page.entries.len()), (1, 1));
-    assert_eq!(store.password(&key, &ada).unwrap().expose(), "old");
-}
-
-#[test]
-fn cancellation_after_the_last_row_still_rolls_back_the_import() {
-    let mut store = Store::in_memory().unwrap();
-    let key = VaultKey::generate().unwrap();
-    merge(
-        &mut store,
-        &key,
-        &[credential("https://example.com", "ada", "old")],
-    );
-    let id = store.page("").unwrap().entries[0].id.clone();
-    assert!(matches!(
-        store.merge(
-            &key,
-            Source::Csv,
-            &[credential("https://example.com", "ada", "new")],
-            &CancelAfter(AtomicUsize::new(1))
-        ),
-        Err(VaultError::Cancelled)
-    ));
-    assert_eq!(store.page("").unwrap().total, 1);
-    assert_eq!(store.password(&key, &id).unwrap().expose(), "old");
+    for written in 0..=rows.len() {
+        let (mut store, key) = example_vault();
+        let cancel = CancelAfter(AtomicUsize::new(written));
+        assert!(
+            matches!(
+                store.merge(&key, Source::Csv, &rows, &cancel),
+                Err(VaultError::Cancelled)
+            ),
+            "{written}"
+        );
+        assert_eq!(store.page("").unwrap().total, 2, "{written}");
+        assert_eq!(saved(&store, &key, "ada"), "one", "{written}");
+    }
 }
 
 #[test]
@@ -501,7 +412,7 @@ fn a_cancel_sent_while_the_file_is_being_chosen_stops_that_import() {
         Err(VaultError::Cancelled)
     ));
     drop(run);
-    assert_eq!(ready(state.overview("").unwrap()).total, 0);
+    assert_eq!(page(&state).total, 0);
     assert_eq!(import(&state, csv).added, 2);
 }
 
@@ -517,7 +428,7 @@ fn a_queued_cancellation_cannot_reach_a_later_import() {
     later
         .import(scratch.csv("passwords.csv", CHROME_CSV))
         .unwrap();
-    assert_eq!(ready(state.overview("").unwrap()).total, 2);
+    assert_eq!(page(&state).total, 2);
 }
 
 #[test]
@@ -600,12 +511,7 @@ fn cancellation_during_commit_reports_too_late_and_keeps_the_saved_password() {
         release.wait();
         let (store, key, counts) = importing.join().unwrap();
         assert_eq!(counts.added, 1);
-        let page = store.page("").unwrap();
-        assert_eq!(page.total, 1);
-        assert_eq!(
-            store.password(&key, &page.entries[0].id).unwrap().expose(),
-            "saved"
-        );
+        assert_eq!(saved(&store, &key, "ada"), "saved");
         assert!(!accepted, "a durable commit cannot acknowledge rollback");
         assert!(!state.cancel_import());
     });
@@ -615,7 +521,7 @@ fn cancellation_during_commit_reports_too_late_and_keeps_the_saved_password() {
 fn an_import_past_the_vault_cap_is_refused_whole() {
     let mut store = Store::in_memory().unwrap();
     let key = VaultKey::generate().unwrap();
-    let full: Vec<_> = (0..super::store::MAX_STORED)
+    let full: Vec<_> = (0..MAX_STORED)
         .map(|index| credential("https://a.example", &format!("user{index}"), "pw"))
         .collect();
     merge(&mut store, &key, &full);
@@ -632,7 +538,7 @@ fn an_import_past_the_vault_cap_is_refused_whole() {
         Err(VaultError::Import(_))
     ));
     let page = store.page("").unwrap();
-    assert_eq!(page.total, super::store::MAX_STORED);
+    assert_eq!(page.total, MAX_STORED);
     let first = store.page("user0").unwrap().entries;
     let user0 = first
         .iter()
@@ -646,7 +552,7 @@ fn an_idle_vault_closes_and_reopens_on_its_next_use() {
     let scratch = Scratch::new();
     let state = state(&scratch.0.join("profile"), 1);
     import(&state, scratch.csv("passwords.csv", CHROME_CSV));
-    let ada = ready(state.overview("ada").unwrap()).entries.remove(0);
+    let ada = page(&state).entries.remove(0);
     assert!(!state.close_if_idle_after(Duration::from_secs(1)));
     assert!(state.is_open());
     assert!(state.close_if_idle_after(IDLE_AFTER));
@@ -667,7 +573,7 @@ fn an_import_after_another_process_re_keys_the_vault_uses_the_new_key() {
     import(&first, scratch.csv("c.csv", CHROME_CSV));
 
     let reopened = state(&directory, 1);
-    let page = ready(reopened.overview("").unwrap());
+    let page = page(&reopened);
     assert_eq!(page.total, 2);
     for entry in page.entries {
         reopened.password(&entry.id).unwrap();

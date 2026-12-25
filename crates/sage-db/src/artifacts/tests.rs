@@ -1,334 +1,175 @@
 use std::fs;
 
-use sage_core::error::AppError;
+use sage_core::{
+    artifacts::{
+        MAX_ARTIFACTS_PER_CHAT, MAX_CONTENT_BYTES, MAX_SUMMARY_BYTES, MAX_TITLE_BYTES,
+        MAX_VERSIONS_PER_ARTIFACT,
+    },
+    error::AppError,
+};
+use sage_test_support::temp_dir::TestTempDir;
 
 use super::*;
-use sage_core::artifacts::{
-    MAX_ARTIFACTS_PER_CHAT, MAX_CONTENT_BYTES, MAX_SUMMARY_BYTES, MAX_TITLE_BYTES,
-    MAX_VERSIONS_PER_ARTIFACT,
-};
 
-fn temp_dir(name: &str) -> std::path::PathBuf {
-    let path = std::env::temp_dir().join(format!(
-        "sage-artifacts-{name}-{}-{}",
-        std::process::id(),
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_nanos()
-    ));
-    fs::create_dir_all(&path).unwrap();
-    path
+fn plan() -> CreateArtifactInput {
+    CreateArtifactInput {
+        project_id: "p1".into(),
+        chat_id: "c1".into(),
+        turn_id: None,
+        id: "plan".into(),
+        title: "Plan".into(),
+        kind: ArtifactKind::Markdown,
+        language: None,
+        content: "Step 1".into(),
+        summary: "Rollout".into(),
+        actionable: true,
+        now_ms: 100,
+    }
+}
+
+fn update(content: &str) -> UpdateArtifactInput {
+    UpdateArtifactInput {
+        project_id: "p1".into(),
+        chat_id: "c1".into(),
+        turn_id: None,
+        id: "plan".into(),
+        content: content.into(),
+        summary: None,
+        title: None,
+        now_ms: 200,
+    }
 }
 
 #[test]
-fn creates_updates_lists_and_mirrors_files_under_profile_dir() {
-    let root = temp_dir("mirror");
+fn an_artifact_keeps_every_version_and_mirrors_the_latest_to_a_file() {
+    let root = TestTempDir::new("sage-artifacts-mirror");
     let store = ArtifactStore::open_in_directory(&root).unwrap();
-
-    let created = store
-        .create_artifact(&CreateArtifactInput {
-            project_id: "proj-1".into(),
-            chat_id: "chat-1".into(),
-            turn_id: Some("turn-1".into()),
-            id: "arch-plan".into(),
-            title: "Architecture Plan".into(),
-            kind: ArtifactKind::Markdown,
-            language: None,
-            content: "# Plan\n\nStep 1".into(),
-            summary: "High-level rollout plan".into(),
-            actionable: true,
-            now_ms: 100,
-        })
-        .unwrap();
-
-    assert_eq!(created.summary.version, 1);
-    assert!(created.summary.actionable);
-    let expected_file = root
-        .join("artifacts")
-        .join("proj-1")
-        .join("chat-1")
-        .join("arch-plan.md");
+    let created = store.create_artifact(&plan()).unwrap();
+    let file = root.join("artifacts").join("p1").join("c1").join("plan.md");
     assert_eq!(
         created.summary.file_path.as_deref(),
-        Some(expected_file.to_string_lossy().as_ref())
+        Some(file.to_string_lossy().as_ref())
     );
+    assert_eq!(fs::read_to_string(&file).unwrap(), "Step 1");
+
+    let updated = store.update_artifact(&update("Step 2")).unwrap();
+    assert_eq!((updated.summary.version, updated.versions.len()), (2, 2));
+    assert_eq!(fs::read_to_string(&file).unwrap(), "Step 2");
+    let first = store.read_artifact("p1", "c1", "plan", Some(1)).unwrap();
     assert_eq!(
-        fs::read_to_string(&expected_file).unwrap(),
-        "# Plan\n\nStep 1"
+        (first.content.as_str(), first.summary.version),
+        ("Step 1", 2)
     );
+    assert_eq!(store.list_artifacts("p1", "c1").unwrap().len(), 1);
 
-    let updated = store
-        .update_artifact(&UpdateArtifactInput {
-            project_id: "proj-1".into(),
-            chat_id: "chat-1".into(),
-            turn_id: Some("turn-2".into()),
-            id: "arch-plan".into(),
-            content: "# Plan\n\nStep 1\nStep 2".into(),
-            summary: Some("Updated rollout plan".into()),
-            title: None,
-            now_ms: 200,
-        })
-        .unwrap();
-
-    assert_eq!(updated.summary.version, 2);
-    assert_eq!(updated.summary.summary, "Updated rollout plan");
-    assert_eq!(updated.versions.len(), 2);
-    assert_eq!(
-        fs::read_to_string(&expected_file).unwrap(),
-        "# Plan\n\nStep 1\nStep 2"
-    );
-
-    let v1 = store
-        .read_artifact("proj-1", "chat-1", "arch-plan", Some(1))
-        .unwrap();
-    assert_eq!(v1.requested_version, 1);
-    assert_eq!(v1.summary.version, 2);
-    assert_eq!(v1.content, "# Plan\n\nStep 1");
-
-    let listed = store.list_artifacts("proj-1", "chat-1").unwrap();
-    assert_eq!(listed.len(), 1);
-    assert_eq!(listed[0].version, 2);
-
-    store.purge_chat("proj-1", "chat-1").unwrap();
-    assert!(store.list_artifacts("proj-1", "chat-1").unwrap().is_empty());
-    assert!(!expected_file.exists());
-    let _ = fs::remove_dir_all(root);
+    store.purge_chat("p1", "c1").unwrap();
+    assert!(store.list_artifacts("p1", "c1").unwrap().is_empty());
+    assert!(!file.exists());
 }
 
 #[test]
-fn enforces_bounds_and_caps_fail_closed() {
+fn oversized_and_surplus_artifacts_are_refused() {
     let store = ArtifactStore::open_in_memory().unwrap();
-
-    let too_long_title = "a".repeat(MAX_TITLE_BYTES + 1);
+    let long_title = CreateArtifactInput {
+        title: "a".repeat(MAX_TITLE_BYTES + 1),
+        ..plan()
+    };
+    let long_summary = CreateArtifactInput {
+        summary: "b".repeat(MAX_SUMMARY_BYTES + 1),
+        ..plan()
+    };
+    for input in [long_title, long_summary] {
+        assert!(matches!(
+            store.create_artifact(&input),
+            Err(AppError::InvalidRequest(_))
+        ));
+    }
+    let long_content = CreateArtifactInput {
+        content: "x".repeat(MAX_CONTENT_BYTES + 1),
+        ..plan()
+    };
     assert!(matches!(
-        store.create_artifact(&CreateArtifactInput {
-            project_id: "p1".into(),
-            chat_id: "c1".into(),
-            turn_id: None,
-            id: "a1".into(),
-            title: too_long_title,
-            kind: ArtifactKind::Markdown,
-            language: None,
-            content: "hi".into(),
-            summary: "ok".into(),
-            actionable: false,
-            now_ms: 1,
-        }),
-        Err(AppError::InvalidRequest(_))
-    ));
-
-    let too_long_summary = "b".repeat(MAX_SUMMARY_BYTES + 1);
-    assert!(matches!(
-        store.create_artifact(&CreateArtifactInput {
-            project_id: "p1".into(),
-            chat_id: "c1".into(),
-            turn_id: None,
-            id: "a1".into(),
-            title: "ok".into(),
-            kind: ArtifactKind::Mermaid,
-            language: None,
-            content: "flowchart LR\nA-->B".into(),
-            summary: too_long_summary,
-            actionable: false,
-            now_ms: 1,
-        }),
-        Err(AppError::InvalidRequest(_))
-    ));
-
-    let too_big_content = "x".repeat(MAX_CONTENT_BYTES + 1);
-    assert!(matches!(
-        store.create_artifact(&CreateArtifactInput {
-            project_id: "p1".into(),
-            chat_id: "c1".into(),
-            turn_id: None,
-            id: "a1".into(),
-            title: "ok".into(),
-            kind: ArtifactKind::Html,
-            language: None,
-            content: too_big_content,
-            summary: "ok".into(),
-            actionable: false,
-            now_ms: 1,
-        }),
+        store.create_artifact(&long_content),
         Err(AppError::ResourceLimit(_))
     ));
 
-    for i in 0..MAX_ARTIFACTS_PER_CHAT {
+    store.create_artifact(&plan()).unwrap();
+    for version in 2..=MAX_VERSIONS_PER_ARTIFACT {
         store
-            .create_artifact(&CreateArtifactInput {
-                project_id: "p1".into(),
-                chat_id: "c1".into(),
-                turn_id: None,
-                id: format!("art-{i}"),
-                title: format!("Artifact {i}"),
-                kind: ArtifactKind::Markdown,
-                language: None,
-                content: "body".into(),
-                summary: "sum".into(),
-                actionable: false,
-                now_ms: i as i64 + 1,
-            })
+            .update_artifact(&update(&format!("v{version}")))
             .unwrap();
     }
-
     assert!(matches!(
-        store.create_artifact(&CreateArtifactInput {
-            project_id: "p1".into(),
-            chat_id: "c1".into(),
-            turn_id: None,
-            id: "art-overflow".into(),
-            title: "Overflow".into(),
-            kind: ArtifactKind::Markdown,
-            language: None,
-            content: "body".into(),
-            summary: "sum".into(),
-            actionable: false,
-            now_ms: 99,
-        }),
+        store.update_artifact(&update("one too many")),
         Err(AppError::ResourceLimit(_))
     ));
-
-    for v in 2..=MAX_VERSIONS_PER_ARTIFACT {
-        store
-            .update_artifact(&UpdateArtifactInput {
-                project_id: "p1".into(),
-                chat_id: "c1".into(),
-                turn_id: None,
-                id: "art-0".into(),
-                content: format!("v{v}"),
-                summary: None,
-                title: None,
-                now_ms: v + 100,
-            })
-            .unwrap();
+    for index in 1..=MAX_ARTIFACTS_PER_CHAT {
+        let another = CreateArtifactInput {
+            id: format!("plan-{index}"),
+            ..plan()
+        };
+        let result = store.create_artifact(&another);
+        if index < MAX_ARTIFACTS_PER_CHAT {
+            result.unwrap();
+        } else {
+            assert!(matches!(result, Err(AppError::ResourceLimit(_))));
+        }
     }
-
-    assert!(matches!(
-        store.update_artifact(&UpdateArtifactInput {
-            project_id: "p1".into(),
-            chat_id: "c1".into(),
-            turn_id: None,
-            id: "art-0".into(),
-            content: "v21".into(),
-            summary: None,
-            title: None,
-            now_ms: 200,
-        }),
-        Err(AppError::ResourceLimit(_))
-    ));
 }
 
 #[test]
-fn annotation_lifecycle_filters_unresolved_and_tracks_resolved() {
+fn an_annotation_can_be_edited_resolved_and_deleted() {
     let store = ArtifactStore::open_in_memory().unwrap();
-    store
-        .create_artifact(&CreateArtifactInput {
-            project_id: "p1".into(),
-            chat_id: "c1".into(),
-            turn_id: None,
-            id: "plan".into(),
-            title: "Plan".into(),
-            kind: ArtifactKind::Markdown,
-            language: None,
-            content: "## Phase 1\nUse SQLite.".into(),
-            summary: "DB plan".into(),
-            actionable: true,
-            now_ms: 10,
-        })
-        .unwrap();
-
-    let note = store
-        .create_annotation(&CreateAnnotationInput {
-            id: "ann-1".into(),
-            project_id: "p1".into(),
-            chat_id: "c1".into(),
-            artifact_id: "plan".into(),
-            version: None,
-            quote: "Use SQLite.".into(),
-            anchor: "section:phase-1".into(),
-            comment: "Also enforce STRICT tables".into(),
-            now_ms: 20,
-        })
-        .unwrap();
-    assert!(!note.resolved);
-
-    let read = store.read_artifact("p1", "c1", "plan", None).unwrap();
-    assert_eq!(read.unresolved_annotations.len(), 1);
-    assert_eq!(read.summary.unresolved_annotation_count, 1);
-    assert_eq!(read.summary.resolved_annotation_count, 0);
+    store.create_artifact(&plan()).unwrap();
+    let note = CreateAnnotationInput {
+        id: "note".into(),
+        project_id: "p1".into(),
+        chat_id: "c1".into(),
+        artifact_id: "plan".into(),
+        version: None,
+        quote: "Step 1".into(),
+        anchor: "section:step-1".into(),
+        comment: "Why?".into(),
+        now_ms: 20,
+    };
+    store.create_annotation(&note).unwrap();
+    let edit = |id, comment| store.update_annotation_comment("p1", "c1", "plan", id, comment);
+    assert!(edit("note", "How?").unwrap());
+    assert!(!edit("missing", "How?").unwrap());
+    assert!(edit("note", "   ").is_err());
+    let read = || store.read_artifact("p1", "c1", "plan", None).unwrap();
+    let open = read();
+    assert_eq!(open.unresolved_annotations[0].comment, "How?");
+    assert_eq!(open.summary.unresolved_annotation_count, 1);
 
     assert!(
         store
-            .update_annotation_comment("p1", "c1", "plan", "ann-1", "Enforce STRICT + WAL")
+            .set_annotation_resolved("p1", "c1", "plan", "note", true, 30)
             .unwrap()
     );
-    assert!(
-        !store
-            .update_annotation_comment("p1", "c1", "plan", "missing", "No-op")
-            .unwrap()
-    );
-    assert!(
-        store
-            .update_annotation_comment("p1", "c1", "plan", "ann-1", "   ")
-            .is_err()
-    );
-    assert_eq!(
-        store
-            .read_artifact("p1", "c1", "plan", None)
-            .unwrap()
-            .annotations[0]
-            .comment,
-        "Enforce STRICT + WAL"
-    );
-
-    assert!(
-        store
-            .set_annotation_resolved("p1", "c1", "plan", "ann-1", true, 30)
-            .unwrap()
-    );
-
-    let after = store.read_artifact("p1", "c1", "plan", None).unwrap();
-    assert!(after.unresolved_annotations.is_empty());
-    assert_eq!(after.summary.unresolved_annotation_count, 0);
-    assert_eq!(after.summary.resolved_annotation_count, 1);
-    assert!(
-        store
-            .delete_annotation("p1", "c1", "plan", "ann-1")
-            .unwrap()
-    );
-    assert!(
-        store
-            .read_artifact("p1", "c1", "plan", None)
-            .unwrap()
-            .annotations
-            .is_empty()
-    );
-    assert!(
-        store
-            .list_annotations("p1", "c1", "plan")
-            .unwrap()
-            .is_empty()
-    );
+    let resolved = read();
+    assert!(resolved.unresolved_annotations.is_empty());
+    assert_eq!(resolved.summary.unresolved_annotation_count, 0);
+    assert_eq!(resolved.summary.resolved_annotation_count, 1);
+    assert!(store.delete_annotation("p1", "c1", "plan", "note").unwrap());
+    assert!(read().annotations.is_empty());
 }
 
-#[test]
-fn supports_all_rich_kinds_and_migrates_legacy_three_kind_schema() {
-    let root = temp_dir("legacy-migration");
-    let db_path = root.join("artifacts.db");
-    {
-        let conn = rusqlite::Connection::open(&db_path).unwrap();
-        conn.execute_batch(
+fn old_database(root: &TestTempDir, kinds: &str, max_version: u32, language: &str) {
+    let connection = Connection::open(root.join("artifacts.db")).unwrap();
+    connection
+        .execute_batch(&format!(
             "CREATE TABLE chat_artifacts (
                 id TEXT NOT NULL,
                 project_id TEXT NOT NULL,
                 chat_id TEXT NOT NULL,
                 turn_id TEXT,
                 title TEXT NOT NULL,
-                kind TEXT NOT NULL CHECK(kind IN ('markdown', 'diagram', 'html')),
+                kind TEXT NOT NULL CHECK(kind IN ({kinds})),
+                {language}
                 summary TEXT NOT NULL,
                 actionable INTEGER NOT NULL DEFAULT 0 CHECK(actionable IN (0, 1)),
-                version INTEGER NOT NULL DEFAULT 1 CHECK(version >= 1 AND version <= 20),
+                version INTEGER NOT NULL DEFAULT 1 CHECK(version >= 1 AND version <= {max_version}),
                 created_at INTEGER NOT NULL,
                 updated_at INTEGER NOT NULL,
                 PRIMARY KEY (project_id, chat_id, id)
@@ -337,22 +178,21 @@ fn supports_all_rich_kinds_and_migrates_legacy_three_kind_schema() {
                 project_id TEXT NOT NULL,
                 chat_id TEXT NOT NULL,
                 artifact_id TEXT NOT NULL,
-                version INTEGER NOT NULL CHECK(version >= 1 AND version <= 20),
+                version INTEGER NOT NULL CHECK(version >= 1 AND version <= {max_version}),
                 title TEXT NOT NULL,
                 summary TEXT NOT NULL,
                 content TEXT NOT NULL,
                 created_at INTEGER NOT NULL,
                 PRIMARY KEY (project_id, chat_id, artifact_id, version),
                 FOREIGN KEY (project_id, chat_id, artifact_id)
-                    REFERENCES chat_artifacts (project_id, chat_id, id)
-                    ON DELETE CASCADE
+                    REFERENCES chat_artifacts (project_id, chat_id, id) ON DELETE CASCADE
             ) STRICT;
             CREATE TABLE artifact_annotations (
                 id TEXT NOT NULL,
                 project_id TEXT NOT NULL,
                 chat_id TEXT NOT NULL,
                 artifact_id TEXT NOT NULL,
-                version INTEGER NOT NULL CHECK(version >= 1 AND version <= 20),
+                version INTEGER NOT NULL CHECK(version >= 1 AND version <= {max_version}),
                 quote TEXT NOT NULL,
                 anchor TEXT NOT NULL,
                 comment TEXT NOT NULL,
@@ -361,140 +201,70 @@ fn supports_all_rich_kinds_and_migrates_legacy_three_kind_schema() {
                 resolved_at INTEGER,
                 PRIMARY KEY (project_id, chat_id, artifact_id, id),
                 FOREIGN KEY (project_id, chat_id, artifact_id)
-                    REFERENCES chat_artifacts (project_id, chat_id, id)
-                    ON DELETE CASCADE
+                    REFERENCES chat_artifacts (project_id, chat_id, id) ON DELETE CASCADE
             ) STRICT;
-            INSERT INTO chat_artifacts
-                (id, project_id, chat_id, turn_id, title, kind, summary, actionable, version, created_at, updated_at)
-                VALUES ('legacy-diag', 'p1', 'c1', NULL, 'Old Diagram', 'diagram', 'Legacy', 0, 1, 10, 10);
+            INSERT INTO chat_artifacts(id,project_id,chat_id,title,kind,summary,version,created_at,updated_at)
+                VALUES ('old','p1','c1','Old','diagram','Legacy',2,10,20);
             INSERT INTO artifact_versions
-                (project_id, chat_id, artifact_id, version, title, summary, content, created_at)
-                VALUES ('p1', 'c1', 'legacy-diag', 1, 'Old Diagram', 'Legacy', 'graph TD; A-->B;', 10);",
-        )
+                VALUES ('p1','c1','old',1,'Old','Legacy','v1 body',10),('p1','c1','old',2,'Old','Legacy','v2 body',20);
+            INSERT INTO artifact_annotations
+                VALUES ('note','p1','c1','old',2,'v2 body','a1','keep me',0,25,NULL);"
+        ))
         .unwrap();
-    }
-
-    let store = ArtifactStore::open_in_directory(&root).unwrap();
-    let migrated = store
-        .read_artifact("p1", "c1", "legacy-diag", None)
-        .unwrap();
-    assert_eq!(migrated.summary.kind, ArtifactKind::Mermaid);
-    assert_eq!(migrated.summary.language, None);
-
-    let all_kinds = [
-        ("k-md", ArtifactKind::Markdown, None),
-        ("k-mmd", ArtifactKind::Mermaid, None),
-        ("k-svg", ArtifactKind::Svg, None),
-        ("k-html", ArtifactKind::Html, None),
-        ("k-csv", ArtifactKind::Csv, None),
-        ("k-code", ArtifactKind::Code, Some("rust")),
-        ("k-img", ArtifactKind::Image, None),
-        ("k-aud", ArtifactKind::Audio, None),
-        ("k-vid", ArtifactKind::Video, None),
-        ("k-wid", ArtifactKind::Widget, None),
-    ];
-    for (idx, (id, kind, lang)) in all_kinds.into_iter().enumerate() {
-        let rec = store
-            .create_artifact(&CreateArtifactInput {
-                project_id: "p1".into(),
-                chat_id: "c1".into(),
-                turn_id: None,
-                id: id.into(),
-                title: format!("Title {id}"),
-                kind,
-                language: lang.map(str::to_owned),
-                content: format!("payload-{id}"),
-                summary: format!("summary-{id}"),
-                actionable: false,
-                now_ms: 100 + idx as i64,
-            })
-            .unwrap();
-        assert_eq!(rec.summary.kind, kind);
-        assert_eq!(rec.summary.language.as_deref(), lang);
-    }
-    assert_eq!(store.list_artifacts("p1", "c1").unwrap().len(), 11);
-    let _ = fs::remove_dir_all(root);
 }
 
 #[test]
-fn migrates_ten_kind_pre_widget_schema_losslessly_and_is_idempotent() {
-    let root = temp_dir("ten-kind-pre-widget");
-    fs::create_dir_all(&root).unwrap();
-    let db_path = root.join("artifacts.db");
-    {
-        let conn = rusqlite::Connection::open(&db_path).unwrap();
-        conn.execute_batch(
-            "CREATE TABLE chat_artifacts (
-                id TEXT NOT NULL, project_id TEXT NOT NULL, chat_id TEXT NOT NULL, turn_id TEXT,
-                title TEXT NOT NULL,
-                kind TEXT NOT NULL CHECK(kind IN ('markdown', 'mermaid', 'svg', 'html', 'csv', 'code', 'image', 'audio', 'video', 'diagram')),
-                language TEXT, summary TEXT NOT NULL,
-                actionable INTEGER NOT NULL DEFAULT 0 CHECK(actionable IN (0, 1)),
-                version INTEGER NOT NULL DEFAULT 1 CHECK(version >= 1 AND version <= 200),
-                created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL,
-                PRIMARY KEY (project_id, chat_id, id)
-            ) STRICT;
-            CREATE TABLE artifact_versions (
-                project_id TEXT NOT NULL, chat_id TEXT NOT NULL, artifact_id TEXT NOT NULL,
-                version INTEGER NOT NULL CHECK(version >= 1 AND version <= 200),
-                title TEXT NOT NULL, summary TEXT NOT NULL, content TEXT NOT NULL, created_at INTEGER NOT NULL,
-                PRIMARY KEY (project_id, chat_id, artifact_id, version),
-                FOREIGN KEY (project_id, chat_id, artifact_id) REFERENCES chat_artifacts (project_id, chat_id, id) ON DELETE CASCADE
-            ) STRICT;
-            CREATE TABLE artifact_annotations (
-                id TEXT NOT NULL, project_id TEXT NOT NULL, chat_id TEXT NOT NULL, artifact_id TEXT NOT NULL,
-                version INTEGER NOT NULL CHECK(version >= 1 AND version <= 200),
-                quote TEXT NOT NULL, anchor TEXT NOT NULL, comment TEXT NOT NULL,
-                resolved INTEGER NOT NULL DEFAULT 0 CHECK(resolved IN (0, 1)),
-                created_at INTEGER NOT NULL, resolved_at INTEGER,
-                PRIMARY KEY (project_id, chat_id, artifact_id, id),
-                FOREIGN KEY (project_id, chat_id, artifact_id) REFERENCES chat_artifacts (project_id, chat_id, id) ON DELETE CASCADE
-            ) STRICT;
-            INSERT INTO chat_artifacts VALUES ('doc-1','p1','c1',NULL,'Spec','markdown',NULL,'S',0,2,10,20);
-            INSERT INTO artifact_versions VALUES ('p1','c1','doc-1',1,'Spec','S','v1 body',10),('p1','c1','doc-1',2,'Spec','S','v2 body',20);
-            INSERT INTO artifact_annotations VALUES ('ann-1','p1','c1','doc-1',2,'v2 body','a1','keep me',0,25,NULL);",
-        )
-        .unwrap();
+fn every_old_schema_upgrades_once_with_its_rows_and_takes_every_kind() {
+    let before_widgets =
+        "'markdown', 'mermaid', 'svg', 'html', 'csv', 'code', 'image', 'audio', 'video', 'diagram'";
+    for (kinds, max_version, language) in [
+        ("'markdown', 'diagram', 'html'", 20, ""),
+        (before_widgets, 200, "language TEXT,"),
+    ] {
+        let root = TestTempDir::new("sage-artifacts-upgrade");
+        old_database(&root, kinds, max_version, language);
+        let store = ArtifactStore::open_in_directory(&root).unwrap();
+        let latest = store.read_artifact("p1", "c1", "old", None).unwrap();
+        assert_eq!(latest.summary.kind, ArtifactKind::Mermaid, "{kinds}");
+        assert_eq!(latest.content, "v2 body", "{kinds}");
+        assert_eq!(latest.unresolved_annotations[0].comment, "keep me");
+        let first = store.read_artifact("p1", "c1", "old", Some(1)).unwrap();
+        assert_eq!(first.content, "v1 body", "{kinds}");
+
+        for (kind, language) in [
+            (ArtifactKind::Markdown, None),
+            (ArtifactKind::Mermaid, None),
+            (ArtifactKind::Svg, None),
+            (ArtifactKind::Html, None),
+            (ArtifactKind::Csv, None),
+            (ArtifactKind::Code, Some("rust")),
+            (ArtifactKind::Image, None),
+            (ArtifactKind::Audio, None),
+            (ArtifactKind::Video, None),
+            (ArtifactKind::Widget, None),
+        ] {
+            let input = CreateArtifactInput {
+                id: format!("{kind:?}"),
+                kind,
+                language: language.map(str::to_owned),
+                ..plan()
+            };
+            let created = store.create_artifact(&input).unwrap().summary;
+            assert_eq!(
+                (created.kind, created.language.as_deref()),
+                (kind, language)
+            );
+        }
+        drop(store);
+
+        let schema_version = || -> i64 {
+            Connection::open(root.join("artifacts.db"))
+                .unwrap()
+                .query_row("PRAGMA schema_version", [], |row| row.get(0))
+                .unwrap()
+        };
+        let upgraded = schema_version();
+        ArtifactStore::open_in_directory(&root).unwrap();
+        assert_eq!(schema_version(), upgraded, "a second open rebuilt {kinds}");
     }
-
-    let store = ArtifactStore::open_in_directory(&root).unwrap();
-    let v1 = store.read_artifact("p1", "c1", "doc-1", Some(1)).unwrap();
-    let v2 = store.read_artifact("p1", "c1", "doc-1", None).unwrap();
-    assert_eq!(v1.content, "v1 body");
-    assert_eq!(v2.content, "v2 body");
-    assert_eq!(v2.unresolved_annotations.len(), 1);
-    assert_eq!(v2.unresolved_annotations[0].comment, "keep me");
-
-    let widget = store
-        .create_artifact(&CreateArtifactInput {
-            project_id: "p1".into(),
-            chat_id: "c1".into(),
-            turn_id: None,
-            id: "w-1".into(),
-            title: "KPI".into(),
-            kind: ArtifactKind::Widget,
-            language: None,
-            content: r#"{"root":{"type":"divider"}}"#.into(),
-            summary: "w".into(),
-            actionable: false,
-            now_ms: 30,
-        })
-        .unwrap();
-    assert_eq!(widget.summary.kind, ArtifactKind::Widget);
-    drop(store);
-
-    let schema_ver_before: i64 = rusqlite::Connection::open(&db_path)
-        .unwrap()
-        .query_row("PRAGMA schema_version", [], |r| r.get(0))
-        .unwrap();
-    let _reopened = ArtifactStore::open_in_directory(&root).unwrap();
-    let schema_ver_after: i64 = rusqlite::Connection::open(&db_path)
-        .unwrap()
-        .query_row("PRAGMA schema_version", [], |r| r.get(0))
-        .unwrap();
-    assert_eq!(
-        schema_ver_before, schema_ver_after,
-        "second open must not rebuild schema again"
-    );
-    let _ = fs::remove_dir_all(root);
 }

@@ -8,11 +8,8 @@ use super::super::super::{
 };
 use super::super::{FirstTurnWorkerRecovery, FirstTurnWorkerState, RetainedRecoveryGuard};
 
-type ReusableParts<H> = CompletedDriverParts<H>;
-type ActivationParts<H> = CompletedActivationDriverParts<H>;
-
 pub(super) fn settle_first<H: HarnessProcess>(
-    failure: PrepareActivationTurnFailure<ActivationParts<H>>,
+    failure: PrepareActivationTurnFailure<CompletedActivationDriverParts<H>>,
     responder: WorkerResponder,
 ) -> FirstTurnWorkerState<H> {
     let reply = Err(map_prepare(&failure.error));
@@ -22,13 +19,13 @@ pub(super) fn settle_first<H: HarnessProcess>(
         "ACP worker halted after failing to prepare first Turn"
     );
     responder.respond(reply);
-    FirstTurnWorkerState::Recovery(Box::new(FirstTurnWorkerRecovery::Halted(Box::new(
+    FirstTurnWorkerState::Recovery(FirstTurnWorkerRecovery::Halted(Box::new(
         RetainedRecoveryGuard::from_activation_prepare("first-turn-prepare", failure),
-    ))))
+    )))
 }
 
 pub(super) fn settle_next<H: HarnessProcess>(
-    failure: Box<PrepareDriverTurnFailure<ReusableParts<H>>>,
+    failure: Box<PrepareDriverTurnFailure<CompletedDriverParts<H>>>,
     responder: WorkerResponder,
 ) -> FirstTurnWorkerState<H> {
     if let Some(pause) = repository_busy(&failure) {
@@ -43,9 +40,9 @@ pub(super) fn settle_next<H: HarnessProcess>(
         "ACP worker halted after failing to prepare reusable Turn"
     );
     responder.respond(reply);
-    FirstTurnWorkerState::Recovery(Box::new(FirstTurnWorkerRecovery::Halted(Box::new(
+    FirstTurnWorkerState::Recovery(FirstTurnWorkerRecovery::Halted(Box::new(
         RetainedRecoveryGuard::from_driver_prepare("next-turn-prepare", failure),
-    ))))
+    )))
 }
 
 pub(super) fn settle_bind<H: HarnessProcess>(
@@ -57,9 +54,7 @@ pub(super) fn settle_bind<H: HarnessProcess>(
         "ACP worker halted after failing to bind first prepared Turn"
     );
     responder.respond(Err(HostError::RecoveryRequired));
-    FirstTurnWorkerState::Recovery(Box::new(FirstTurnWorkerRecovery::Halted(Box::new(
-        failure.retained,
-    ))))
+    FirstTurnWorkerState::Recovery(FirstTurnWorkerRecovery::Halted(Box::new(failure.retained)))
 }
 
 fn map_prepare(error: &PrepareActivationTurnError) -> HostError {

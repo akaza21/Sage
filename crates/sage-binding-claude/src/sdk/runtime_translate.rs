@@ -6,6 +6,7 @@ use sage_acp_protocol::{
     lifecycle::{ItemLifecycle, ToolState},
 };
 use sage_core::limits::{COMMAND_RESOURCE_LIMIT, LIMITS};
+use sage_core::text::clip_utf8;
 
 use sage_acp_core::{AdapterEvent, AdapterIdentity, AdapterRuntimeError, ReplyStream, ToolLedger};
 
@@ -227,11 +228,7 @@ impl SdkTranslator {
         if max_add == 0 {
             return Ok(());
         }
-        let mut end = max_add.min(chunk.len());
-        while end > 0 && !chunk.is_char_boundary(end) {
-            end -= 1;
-        }
-        let clipped_chunk = &chunk[..end];
+        let clipped_chunk = clip_utf8(chunk, max_add);
         let aggregate = self.text_bytes.saturating_add(clipped_chunk.len());
         self.close_superseded_text(key.as_str(), is_thought, identity, out)?;
         let snapshot = self

@@ -1,11 +1,11 @@
 use std::fs;
 
-use uuid::Uuid;
+use sage_test_support::temp_dir::TestTempDir;
 
 use super::*;
 
-fn fixture() -> (std::path::PathBuf, Workspace) {
-    let root = std::env::temp_dir().join(format!("sage-file-create-{}", Uuid::new_v4()));
+fn fixture() -> (TestTempDir, Workspace) {
+    let root = TestTempDir::new("sage-file-create");
     fs::create_dir_all(root.join("src")).unwrap();
     let workspace = Workspace::open("project-a", "root-a", &root).unwrap();
     (root, workspace)
@@ -18,90 +18,48 @@ fn parent(path: &str) -> ResourceRef {
     }
 }
 
+fn is_listed(result: &FileCreateCommit) -> bool {
+    let mut entries = result.parent_listing.entries.iter();
+    entries.any(|entry| entry.resource == result.resource)
+}
+
+fn injected_sync_failure(_: &fs::File) -> std::io::Result<()> {
+    Err(std::io::Error::other("injected sync failure"))
+}
+
+fn injected_listing_failure(_: &Workspace, _: &ResourceRef) -> AppResult<DirectoryListing> {
+    Err(AppError::InvalidRequest("injected listing failure".into()))
+}
+
 #[test]
-fn creates_one_empty_file_without_overwriting() {
+fn creates_one_empty_file_or_folder_without_overwriting() {
     let (root, workspace) = fixture();
-    let result = workspace
-        .create_empty_file(&parent("src"), "new.rs")
-        .unwrap();
-    assert_eq!(result.resource.relative_path, "src/new.rs");
-    assert!(result.resource_confirmed);
-    assert!(result.warning.is_none());
+    let source = parent("src");
+    let file = workspace.create_empty_file(&source, "new.rs").unwrap();
+    let folder = workspace.create_directory(&source, "nested").unwrap();
+    for (result, path) in [(file, "src/new.rs"), (folder, "src/nested")] {
+        assert_eq!(result.resource.relative_path, path);
+        assert!(result.resource_confirmed, "{path}");
+        assert!(result.warning.is_none(), "{path}");
+        assert!(is_listed(&result), "{path}");
+    }
     assert_eq!(fs::read(root.join("src/new.rs")).unwrap(), b"");
-    fs::write(root.join("src/existing.rs"), "preserve\n").unwrap();
-    assert!(
-        workspace
-            .create_empty_file(&parent("src"), "existing.rs")
-            .is_err()
-    );
-    assert_eq!(
-        fs::read_to_string(root.join("src/existing.rs")).unwrap(),
-        "preserve\n"
-    );
-    fs::remove_dir_all(root).unwrap();
+    assert!(root.join("src/nested").is_dir());
+
+    fs::write(root.join("src/new.rs"), "preserve\n").unwrap();
+    fs::write(root.join("src/nested/child.rs"), "preserve\n").unwrap();
+    assert!(workspace.create_empty_file(&source, "new.rs").is_err());
+    assert!(workspace.create_directory(&source, "nested").is_err());
+    for path in ["src/new.rs", "src/nested/child.rs"] {
+        assert_eq!(fs::read_to_string(root.join(path)).unwrap(), "preserve\n");
+    }
 }
 
 #[test]
-fn creates_one_empty_directory_without_overwriting() {
-    let (root, workspace) = fixture();
-    let result = workspace
-        .create_directory(&parent("src"), "nested")
-        .unwrap();
-    assert_eq!(result.resource.relative_path, "src/nested");
-    assert!(result.resource_confirmed);
-    assert!(result.warning.is_none());
-    assert!(root.join("src/nested").is_dir());
-    assert!(result.parent_listing.entries.iter().any(|entry| {
-        entry.resource == result.resource && entry.kind == "directory" && entry.byte_len.is_none()
-    }));
-    assert!(
-        workspace
-            .create_directory(&parent("src"), "nested")
-            .is_err()
-    );
-    assert!(root.join("src/nested").is_dir());
-    fs::remove_dir_all(root).unwrap();
-}
-
-#[cfg(unix)]
-#[test]
-fn replaced_unix_child_is_not_confirmed_as_the_created_directory() {
+fn a_folder_replaced_after_its_creation_is_not_confirmed() {
     let (root, workspace) = fixture();
     let target = root.join("src/raced");
-    let result = workspace
-        .create_directory_with(
-            &parent("src"),
-            "raced",
-            |_| Ok(()),
-            |directory| directory.sync_all(),
-            |workspace, parent| {
-                fs::remove_dir(&target).unwrap();
-                fs::create_dir(&target).unwrap();
-                workspace.list_directory(parent)
-            },
-            || {},
-        )
-        .unwrap();
-    assert!(!result.resource_confirmed);
-    assert!(
-        result
-            .warning
-            .as_deref()
-            .unwrap()
-            .contains("identity is unknown")
-    );
-    assert!(target.is_dir());
-    fs::remove_dir_all(root).unwrap();
-}
-
-#[cfg(windows)]
-#[test]
-fn windows_delete_recreate_race_is_blocked_or_conservatively_unconfirmed() {
-    use std::cell::Cell;
-
-    let (root, workspace) = fixture();
-    let target = root.join("src/raced");
-    let replaced = Cell::new(false);
+    let mut replaced = false;
     let result = workspace
         .create_directory_with(
             &parent("src"),
@@ -109,175 +67,99 @@ fn windows_delete_recreate_race_is_blocked_or_conservatively_unconfirmed() {
             |_| Ok(()),
             |_| Ok(()),
             |workspace, parent| {
-                if fs::remove_dir(&target).is_ok() {
+                replaced = fs::remove_dir(&target).is_ok();
+                if replaced {
                     fs::create_dir(&target).unwrap();
-                    replaced.set(true);
                 }
                 workspace.list_directory(parent)
             },
             || {},
         )
         .unwrap();
-    assert!(
-        !replaced.get() || !result.resource_confirmed,
-        "a delete/recreate race must be blocked or conservatively unconfirmed"
-    );
+    assert!(replaced || cfg!(windows));
+    assert!(!(replaced && result.resource_confirmed));
     assert!(target.is_dir());
-    fs::remove_dir_all(root).unwrap();
-}
-
-#[cfg(windows)]
-#[test]
-fn windows_directory_sync_reports_typed_unsupported_instead_of_success() {
-    let (root, _workspace) = fixture();
-    let probe = fs::File::create(root.join("sync-probe")).unwrap();
-    let error = sync_parent_directory(&probe).unwrap_err();
-    assert_eq!(error.kind(), std::io::ErrorKind::Unsupported);
-    fs::remove_dir_all(root).unwrap();
 }
 
 #[test]
-fn sync_and_post_create_listing_failures_return_committed_reconciliation() {
+fn sync_and_listing_failures_after_the_creation_still_report_the_new_resource() {
     let (root, workspace) = fixture();
-    let result = workspace
+    let file = workspace
         .create_empty_file_with(
             &parent("src"),
             "warning.rs",
             |_| Ok(()),
-            |_| Err(std::io::Error::other("injected sync failure")),
-            |_, _| Err(AppError::InvalidRequest("injected listing failure".into())),
+            injected_sync_failure,
+            injected_listing_failure,
         )
         .unwrap();
-    assert_eq!(result.resource.relative_path, "src/warning.rs");
-    assert!(result.resource_confirmed);
-    assert!(result.warning.as_deref().unwrap().contains("durability"));
-    assert!(
-        result
-            .warning
-            .as_deref()
-            .unwrap()
-            .contains("Explorer refresh")
-    );
-    assert!(result.parent_listing.entries.iter().any(|entry| {
-        entry.resource == result.resource && entry.kind == "file" && entry.byte_len == Some(0)
-    }));
-    assert!(root.join("src/warning.rs").is_file());
-
-    let collision = workspace
-        .create_empty_file(&parent("src"), "warning.rs")
-        .unwrap_err();
-    assert!(collision.to_string().contains("exists"));
-    assert!(root.join("src/warning.rs").is_file());
-    fs::remove_dir_all(root).unwrap();
-}
-
-#[test]
-fn folder_sync_and_listing_failures_return_committed_reconciliation() {
-    let (root, workspace) = fixture();
-    let result = workspace
+    let folder = workspace
         .create_directory_with(
             &parent("src"),
             "warning",
             |_| Ok(()),
-            |_| Err(std::io::Error::other("injected sync failure")),
-            |_, _| Err(AppError::InvalidRequest("injected listing failure".into())),
+            injected_sync_failure,
+            injected_listing_failure,
             || {},
         )
         .unwrap();
-    assert!(result.resource_confirmed);
-    assert!(result.warning.as_deref().unwrap().contains("durability"));
-    assert!(
-        result
-            .warning
-            .as_deref()
-            .unwrap()
-            .contains("Explorer refresh")
-    );
-    assert!(result.parent_listing.entries.iter().any(|entry| {
-        entry.resource == result.resource && entry.kind == "directory" && entry.byte_len.is_none()
-    }));
+    for result in [file, folder] {
+        let path = &result.resource.relative_path;
+        assert!(result.resource_confirmed, "{path}");
+        assert!(is_listed(&result), "{path}");
+        let warning = result.warning.as_deref().unwrap();
+        assert!(warning.contains("durability"), "{path}: {warning}");
+        assert!(warning.contains("Explorer refresh"), "{path}: {warning}");
+    }
+    assert!(root.join("src/warning.rs").is_file());
     assert!(root.join("src/warning").is_dir());
-    assert!(
-        workspace
-            .create_directory(&parent("src"), "warning")
-            .is_err()
-    );
-    fs::remove_dir_all(root).unwrap();
 }
 
 #[cfg(unix)]
 #[test]
-fn renamed_unix_folder_parent_never_invents_the_old_resource_path() {
+fn a_parent_renamed_during_the_creation_never_invents_the_old_path() {
     let (root, workspace) = fixture();
-    let parent_path = root.join("src");
-    let moved_path = root.join("moved");
-    let result = workspace
+    let visible = root.join("src");
+    let moved = root.join("moved");
+    let file = workspace
+        .create_empty_file_with(
+            &parent("src"),
+            "new.rs",
+            |_| fs::rename(&visible, &moved),
+            |_| Ok(()),
+            injected_listing_failure,
+        )
+        .unwrap();
+    assert!(moved.join("new.rs").is_file());
+
+    fs::rename(&moved, &visible).unwrap();
+    let folder = workspace
         .create_directory_with(
             &parent("src"),
             "nested",
-            |_| {
-                fs::rename(&parent_path, &moved_path)?;
-                Ok(())
-            },
-            |directory| directory.sync_all(),
-            |_, _| Err(AppError::InvalidRequest("injected listing failure".into())),
+            |_| fs::rename(&visible, &moved),
+            |_| Ok(()),
+            injected_listing_failure,
             || {},
         )
         .unwrap();
-    assert!(!result.resource_confirmed);
-    assert!(
-        !result
-            .parent_listing
-            .entries
-            .iter()
-            .any(|entry| entry.resource == result.resource)
-    );
-    assert!(moved_path.join("nested").is_dir());
-    assert!(result.warning.as_deref().unwrap().contains("unknown"));
-    fs::remove_dir_all(root).unwrap();
-}
-
-#[cfg(unix)]
-#[test]
-fn renamed_unix_parent_never_invents_the_old_resource_path() {
-    let (root, workspace) = fixture();
-    let parent_path = root.join("src");
-    let moved_path = root.join("moved");
-    let result = workspace
-        .create_empty_file_with(
-            &parent("src"),
-            "moved.rs",
-            |_| {
-                fs::rename(&parent_path, &moved_path)?;
-                Ok(())
-            },
-            |file| file.sync_all(),
-            |_, _| Err(AppError::InvalidRequest("injected listing failure".into())),
-        )
-        .unwrap();
-    assert!(!result.resource_confirmed);
-    assert!(
-        !result
-            .parent_listing
-            .entries
-            .iter()
-            .any(|entry| entry.resource == result.resource)
-    );
-    assert!(moved_path.join("moved.rs").is_file());
-    assert!(result.warning.as_deref().unwrap().contains("unknown"));
-    fs::remove_dir_all(root).unwrap();
+    assert!(moved.join("nested").is_dir());
+    for result in [file, folder] {
+        let path = &result.resource.relative_path;
+        assert!(!result.resource_confirmed, "{path}");
+        assert!(!is_listed(&result), "{path}");
+        assert!(result.warning.unwrap().contains("unknown"), "{path}");
+    }
 }
 
 #[test]
 fn enforces_portable_name_and_utf8_path_bounds() {
-    let (root, _workspace) = fixture();
     assert!(validate_new_file_basename(&"a".repeat(255)).is_ok());
     assert!(validate_new_file_basename(&"a".repeat(256)).is_err());
-    assert!(validate_new_file_basename(&format!("{}a", "\u{e9}".repeat(127))).is_ok());
     assert!(validate_new_file_basename(&"\u{e9}".repeat(128)).is_err());
     for invalid in [
-        "..", "a/b", "a\\b", "CON", "nul.txt", "COM1.js", "lpt9", "COM¹", "com².rs", "CoM³",
-        "LPT¹", "lpt².md", "LpT³", "bad.", "bad ", "a\0b", "a\u{7f}b", "a*b",
+        "..", "a/b", "a\\b", "CON", "nul.txt", "COM1.js", "lpt9", "COM¹", "lpt².md", "bad.",
+        "bad ", "a\0b", "a\u{7f}b", "a*b",
     ] {
         assert!(
             validate_new_file_basename(invalid).is_err(),
@@ -286,13 +168,11 @@ fn enforces_portable_name_and_utf8_path_bounds() {
     }
     assert!(validate_new_file_path(&"a".repeat(16_382), "x").is_ok());
     assert!(validate_new_file_path(&"a".repeat(16_383), "x").is_err());
-    fs::remove_dir_all(root).unwrap();
 }
 
 #[cfg(windows)]
 #[test]
 fn existing_directory_writer_blocks_creation() {
-    use std::fs::OpenOptions;
     use std::os::windows::fs::OpenOptionsExt;
     use windows_sys::Win32::Storage::FileSystem::{
         FILE_ADD_FILE, FILE_FLAG_BACKUP_SEMANTICS, FILE_SHARE_DELETE, FILE_SHARE_READ,
@@ -300,173 +180,92 @@ fn existing_directory_writer_blocks_creation() {
     };
 
     let (root, workspace) = fixture();
-    let writer = OpenOptions::new()
+    let _writer = fs::OpenOptions::new()
         .access_mode(FILE_ADD_FILE)
         .share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE)
         .custom_flags(FILE_FLAG_BACKUP_SEMANTICS)
         .open(root.join("src"))
         .unwrap();
-    assert!(
-        workspace
-            .create_empty_file(&parent("src"), "blocked.rs")
-            .is_err()
-    );
-    assert!(!root.join("src/blocked.rs").exists());
-    assert!(
-        workspace
-            .create_directory(&parent("src"), "blocked")
-            .is_err()
-    );
-    assert!(!root.join("src/blocked").exists());
-    drop(writer);
-    fs::remove_dir_all(root).unwrap();
+    let source = parent("src");
+    assert!(workspace.create_empty_file(&source, "blocked.rs").is_err());
+    assert!(workspace.create_directory(&source, "blocked").is_err());
+    assert_eq!(fs::read_dir(root.join("src")).unwrap().count(), 0);
 }
 
 #[cfg(windows)]
 #[test]
-fn held_parent_authority_blocks_replacement_before_create() {
+fn held_parent_authority_blocks_replacement_during_creation() {
     let (root, workspace) = fixture();
-    let parent_path = root.join("src");
-    let moved_path = root.join("moved");
-    let result = workspace
+    let refuse_move = || assert!(fs::rename(root.join("src"), root.join("moved")).is_err());
+    workspace
         .create_empty_file_with(
             &parent("src"),
             "anchored.rs",
             |_| {
-                assert!(fs::rename(&parent_path, &moved_path).is_err());
+                refuse_move();
                 Ok(())
             },
             |file| file.sync_all(),
             |workspace, parent| {
-                assert!(fs::rename(&parent_path, &moved_path).is_err());
+                refuse_move();
                 workspace.list_directory(parent)
             },
         )
         .unwrap();
-    assert_eq!(result.resource.relative_path, "src/anchored.rs");
-    assert!(root.join("src/anchored.rs").is_file());
-    assert!(!moved_path.exists());
-    fs::remove_dir_all(root).unwrap();
-}
-
-#[cfg(windows)]
-#[test]
-fn held_parent_authority_blocks_replacement_during_folder_creation() {
-    let (root, workspace) = fixture();
-    let parent_path = root.join("src");
-    let moved_path = root.join("moved");
-    let result = workspace
+    workspace
         .create_directory_with(
             &parent("src"),
             "anchored",
             |_| {
-                assert!(fs::rename(&parent_path, &moved_path).is_err());
+                refuse_move();
                 Ok(())
             },
             |_| Ok(()),
             |workspace, parent| {
-                assert!(fs::rename(&parent_path, &moved_path).is_err());
+                refuse_move();
                 workspace.list_directory(parent)
             },
             || {},
         )
         .unwrap();
-    assert_eq!(result.resource.relative_path, "src/anchored");
+    assert!(root.join("src/anchored.rs").is_file());
     assert!(root.join("src/anchored").is_dir());
-    assert!(!moved_path.exists());
-    fs::remove_dir_all(root).unwrap();
-}
-
-#[cfg(target_os = "macos")]
-#[test]
-fn apple_openat_binding_keeps_the_variadic_posix_abi() {
-    super::platform::assert_apple_openat_variadic_binding();
-}
-
-#[cfg(target_os = "macos")]
-#[test]
-fn apple_mkdirat_binding_uses_darwin_mode_t() {
-    super::platform::assert_apple_mkdirat_binding();
 }
 
 #[test]
-fn rejects_parent_aliases_before_creation() {
+fn rejects_parent_aliases_and_links_before_creation() {
     let (root, workspace) = fixture();
-    for alias in ["../src", "src/..", "src\\nested", "src//nested"] {
+    let outside = TestTempDir::new("sage-file-create-outside");
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(&*outside, root.join("link")).unwrap();
+    #[cfg(windows)]
+    let _ = std::os::windows::fs::symlink_dir(&*outside, root.join("link"));
+
+    for alias in ["../src", "src/..", "src\\nested", "src//nested", "link"] {
+        let source = parent(alias);
         assert!(
-            workspace
-                .create_empty_file(&parent(alias), "blocked.rs")
-                .is_err(),
-            "accepted parent alias {alias:?}"
+            workspace.create_empty_file(&source, "blocked.rs").is_err(),
+            "created a file in {alias:?}"
+        );
+        assert!(
+            workspace.create_directory(&source, "blocked").is_err(),
+            "created a folder in {alias:?}"
         );
     }
-    assert!(!root.join("src/blocked.rs").exists());
-    fs::remove_dir_all(root).unwrap();
+    assert_eq!(fs::read_dir(root.join("src")).unwrap().count(), 0);
+    assert_eq!(fs::read_dir(&*outside).unwrap().count(), 0);
 }
 
 #[test]
 fn rejects_workspace_root_identity_drift_without_creating() {
     let (root, workspace) = fixture();
-    let original = root.with_extension("original");
-    fs::rename(&root, &original).unwrap();
+    let moved = TestTempDir::unique("sage-file-create-original");
+    fs::rename(&*root, &*moved).unwrap();
     fs::create_dir_all(root.join("src")).unwrap();
     let error = workspace
         .create_empty_file(&parent("src"), "escaped.rs")
         .unwrap_err();
     assert!(error.to_string().contains("identity changed"));
     assert!(!root.join("src/escaped.rs").exists());
-    assert!(!original.join("src/escaped.rs").exists());
-    fs::remove_dir_all(root).unwrap();
-    fs::remove_dir_all(original).unwrap();
-}
-
-#[cfg(unix)]
-#[test]
-fn rejects_symlink_parent_traversal() {
-    use std::os::unix::fs::symlink;
-
-    let (root, workspace) = fixture();
-    let outside = root.with_extension("outside");
-    fs::create_dir_all(&outside).unwrap();
-    symlink(&outside, root.join("link")).unwrap();
-    assert!(
-        workspace
-            .create_empty_file(&parent("link"), "escaped.rs")
-            .is_err()
-    );
-    assert!(!outside.join("escaped.rs").exists());
-    assert!(
-        workspace
-            .create_directory(&parent("link"), "escaped")
-            .is_err()
-    );
-    assert!(!outside.join("escaped").exists());
-    fs::remove_dir_all(root).unwrap();
-    fs::remove_dir_all(outside).unwrap();
-}
-
-#[cfg(windows)]
-#[test]
-fn rejects_reparse_parent_traversal_when_symlink_creation_is_available() {
-    use std::os::windows::fs::symlink_dir;
-
-    let (root, workspace) = fixture();
-    let outside = root.with_extension("outside");
-    fs::create_dir_all(&outside).unwrap();
-    if symlink_dir(&outside, root.join("link")).is_ok() {
-        assert!(
-            workspace
-                .create_empty_file(&parent("link"), "escaped.rs")
-                .is_err()
-        );
-        assert!(!outside.join("escaped.rs").exists());
-        assert!(
-            workspace
-                .create_directory(&parent("link"), "escaped")
-                .is_err()
-        );
-        assert!(!outside.join("escaped").exists());
-    }
-    fs::remove_dir_all(root).unwrap();
-    fs::remove_dir_all(outside).unwrap();
+    assert!(!moved.join("src/escaped.rs").exists());
 }

@@ -4,6 +4,7 @@ use sage_acp_protocol::{
     intent::{NormalizedPayload, ToolExecution},
 };
 use sage_acp_store::EncodedItemPayload;
+use sage_core::text::clip_utf8;
 
 use super::{
     error::AdapterPumpError,
@@ -395,10 +396,7 @@ fn clip_safe_text<const MAX: usize>(
         return SafeText::new(field, raw).map_err(|_| AdapterPumpError::BatchCapacity);
     }
     let prefix_limit = cap.saturating_sub(TRUNCATED_MARKER.len());
-    let mut end = prefix_limit.min(raw.len());
-    while end > 0 && !raw.is_char_boundary(end) {
-        end -= 1;
-    }
+    let end = clip_utf8(raw, prefix_limit).len();
     let mut out = String::with_capacity(end + TRUNCATED_MARKER.len());
     out.push_str(&raw[..end]);
     if cap >= TRUNCATED_MARKER.len() {
