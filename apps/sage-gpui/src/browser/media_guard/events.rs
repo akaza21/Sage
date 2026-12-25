@@ -1,11 +1,13 @@
 //! Per-session CDP navigation, screencast, and OOPIF target event handling for `AudioGuard`.
 
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 
 use super::super::cdp_pipe::{CdpError, CdpPipeBus};
 use super::{AudioGuard, MAX_CHILD_IFRAME_SESSIONS};
+
+const STREAM_QUIET: Duration = Duration::from_millis(150);
 
 pub(in super::super) fn ack_screencast_frame(
     bus: &CdpPipeBus,
@@ -20,6 +22,16 @@ pub(in super::super) fn ack_screencast_frame(
         )?;
     }
     Ok(())
+}
+
+pub(in super::super) fn frame_scroll(frame: &Value) -> Option<(f64, f64)> {
+    let metadata = &frame["params"]["metadata"];
+    let offset = |key| Some(metadata[key].as_f64()?.max(0.0));
+    Some((offset("scrollOffsetX")?, offset("scrollOffsetY")?))
+}
+
+pub(in super::super) fn scrolled(from: (f64, f64), to: (f64, f64)) -> bool {
+    (from.0 - to.0).abs() > 0.5 || (from.1 - to.1).abs() > 0.5
 }
 
 impl AudioGuard {
@@ -151,10 +163,16 @@ impl AudioGuard {
 
     pub(in super::super) fn replace_screencast(&mut self, msg: Value) {
         let differs = |old: &Value| old["params"]["data"] != msg["params"]["data"];
-        if self.pending_screencast.as_ref().is_some_and(differs) {
+        let skipped = self.pending_screencast.as_ref().is_some_and(differs);
+        if skipped || self.stream_behind_since.is_some() {
             self.stream_behind_since = Some(Instant::now());
         }
         self.pending_screencast = Some(msg);
+    }
+
+    pub(in super::super) fn stream_stayed_behind(&self) -> bool {
+        self.stream_behind_since
+            .is_some_and(|since| since.elapsed() > STREAM_QUIET)
     }
 
     pub(in super::super) fn drain_events(

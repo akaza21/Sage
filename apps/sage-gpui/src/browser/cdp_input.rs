@@ -9,6 +9,7 @@ use serde_json::{Value, json};
 
 use super::chromium::{CdpError, ChromiumSession, FrameSnapshot};
 use super::chromium_nav::{decode_capped_jpeg, jpeg_dimensions};
+use super::media_guard::{ack_screencast_frame, frame_scroll, scrolled};
 
 #[derive(Clone)]
 pub(super) struct LiveFrame {
@@ -107,7 +108,6 @@ pub(super) struct KeyInputSpec {
     pub modifiers: u8,
 }
 
-const STREAM_QUIET: Duration = Duration::from_millis(150);
 const MAX_SCROLL_DELTA: f64 = 20_000.0;
 
 #[derive(Default)]
@@ -274,16 +274,6 @@ pub(super) fn insert_text(
     finish_input(session, 16)
 }
 
-pub(super) fn frame_scroll(frame: &Value) -> Option<(f64, f64)> {
-    let metadata = &frame["params"]["metadata"];
-    let offset = |key| Some(metadata[key].as_f64()?.max(0.0));
-    Some((offset("scrollOffsetX")?, offset("scrollOffsetY")?))
-}
-
-pub(super) fn scrolled(from: (f64, f64), to: (f64, f64)) -> bool {
-    (from.0 - to.0).abs() > 0.5 || (from.1 - to.1).abs() > 0.5
-}
-
 fn cmd_err(msg: &str) -> CdpError {
     CdpError::Command(msg.to_owned())
 }
@@ -383,11 +373,8 @@ impl ChromiumSession {
         wait: Duration,
     ) -> Result<Option<FrameSnapshot>, CdpError> {
         let deadline = Instant::now() + wait;
-        if let Some(waiting) = self.audio.pending_screencast.take()
-            && !self.is_settle_echo(&waiting)
-        {
-            self.audio.pending_screencast = Some(waiting);
-        }
+        let waiting = self.audio.pending_screencast.take();
+        self.audio.pending_screencast = waiting.filter(|msg| !self.is_settle_echo(msg));
         for _ in 0..16 {
             let rem = if self.audio.pending_screencast.is_some() {
                 Duration::ZERO
@@ -408,24 +395,17 @@ impl ChromiumSession {
                 }
                 continue;
             }
-            super::media_guard::ack_screencast_frame(&self.bus, &self.session_id, &msg)?;
+            ack_screencast_frame(&self.bus, &self.session_id, &msg)?;
             if !self.is_settle_echo(&msg) {
                 self.audio.replace_screencast(msg);
             }
         }
         let Some(msg) = self.audio.pending_screencast.take() else {
-            if self
-                .audio
-                .stream_behind_since
-                .is_some_and(|t| t.elapsed() > STREAM_QUIET)
-            {
+            if self.audio.stream_stayed_behind() {
                 self.restart_screencast_if_active();
             }
             return Ok(None);
         };
-        if let Some(since) = &mut self.audio.stream_behind_since {
-            *since = Instant::now();
-        }
         let scroll = frame_scroll(&msg);
         if let Some(s) = scroll {
             self.audio.title_dirty |= scrolled(self.audio.last_scroll, s);

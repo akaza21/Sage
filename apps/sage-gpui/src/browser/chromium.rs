@@ -7,11 +7,10 @@ use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 
-use super::cdp_input::{frame_scroll, scrolled};
 pub(super) use super::cdp_pipe::CdpError;
 use super::cdp_pipe::CdpPipeBus;
 use super::chromium_launch::detect_chromium_binary;
-use super::media_guard::AudioGuard;
+use super::media_guard::{AudioGuard, frame_scroll, scrolled};
 use super::preview_fallback::LaunchError;
 use super::shared_host::SharedBrowserHost;
 use super::target_handle::{AdoptedPopupHandle, BrowserTargetHandle, acquire_browser_target};

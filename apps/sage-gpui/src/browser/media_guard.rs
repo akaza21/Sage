@@ -23,7 +23,7 @@ use self::scripts::{
 };
 use super::cdp_pipe::{CdpError, CdpPipeBus, PAGE_ANSWER_TIMEOUT};
 
-pub(super) use self::events::ack_screencast_frame;
+pub(super) use self::events::{ack_screencast_frame, frame_scroll, scrolled};
 
 const MAX_CHILD_IFRAME_SESSIONS: usize = 32;
 
