@@ -250,6 +250,12 @@ impl WorkbenchState {
         self.access_memory.step_downs.remove(chat_key);
         let mut sel = self.selection_for_chat(chat_key);
         let harness_id = sel.harness_id.clone();
+        let current = self.effective_access_mode_for(chat_key, false);
+        if mode != Some(SessionAccessMode::Plan) {
+            sel.access_before_plan = None;
+        } else if current != SessionAccessMode::Plan {
+            sel.access_before_plan = Some(current);
+        }
         sel.access_mode = mode;
         if self.active_chat_id.as_deref().unwrap_or(DRAFT_CHAT_KEY) == chat_key {
             self.selected_access_mode = mode;
@@ -258,6 +264,7 @@ impl WorkbenchState {
             && let Some(own) = &mut self.new_thread.own_selection
         {
             own.access_mode = mode;
+            own.access_before_plan = sel.access_before_plan;
         }
         self.insert_chat_selection(chat_key.to_owned(), sel);
         if let Some(next_mode) = mode {
