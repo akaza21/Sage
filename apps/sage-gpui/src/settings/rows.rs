@@ -105,7 +105,7 @@ pub(super) fn choice_row<T: Clone + PartialEq + 'static>(
     )
 }
 
-pub(super) fn row_title(text: impl Into<SharedString>, palette: SagePalette) -> Div {
+pub(crate) fn row_title(text: impl Into<SharedString>, palette: SagePalette) -> Div {
     div()
         .text_size(px(13.0))
         .font_medium()
@@ -113,7 +113,7 @@ pub(super) fn row_title(text: impl Into<SharedString>, palette: SagePalette) -> 
         .child(text.into())
 }
 
-pub(super) fn muted_text(
+pub(crate) fn muted_text(
     size: impl Into<Pixels>,
     text: impl Into<SharedString>,
     palette: SagePalette,

@@ -13,8 +13,8 @@ use sage_voice::{VoicePaths, current_ort_runtime_spec, total_disk_bytes};
 use sage_workbench_store::UiAppearance;
 
 use super::onboarding_cards::{
-    OnboardingVoiceProbe, render_capability_grid, render_harness_row, render_voice_launch_card,
-    render_welcome_hero,
+    OnboardingVoiceProbe, linear_card, render_capability_grid, render_harness_row,
+    render_voice_launch_card, render_welcome_hero,
 };
 use crate::settings::onboarding_chrome::{render_onboarding_footer, render_onboarding_header};
 use crate::settings::onboarding_theme_card::{
@@ -222,19 +222,9 @@ impl OnboardingView {
             .filter(|h| h.install_state == "available")
             .count();
 
-        let card_bg = if palette.is_dark {
-            palette.raised
-        } else {
-            palette.subcard
-        };
-        let mut list_card = v_flex()
+        let mut list_card = linear_card(palette)
             .id("onboard-harness-list")
             .max_h(px(340.0))
-            .rounded(px(10.0))
-            .bg(card_bg)
-            .border_1()
-            .border_color(palette.hairline)
-            .overflow_hidden()
             .overflow_y_scrollbar();
 
         for (idx, h) in harnesses.iter().enumerate() {

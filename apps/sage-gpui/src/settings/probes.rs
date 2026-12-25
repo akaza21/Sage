@@ -188,7 +188,6 @@ impl SettingsView {
     }
 
     fn load_passwords(&mut self, probe_clis: bool, cx: &mut Context<Self>) {
-        let runtime = self.state.read(cx).runtime.clone();
         let query = self.password_search_input.read(cx).value().to_string();
         self.passwords_seq = self.passwords_seq.wrapping_add(1);
         let seq = self.passwords_seq;
@@ -196,62 +195,47 @@ impl SettingsView {
             self.confirm_delete_credential = None;
             self.confirm_delete_all_passwords = false;
         }
-        // W56-P3-10 / S-027: run local SQLite overview off the UI thread in a fast task so the
-        // UI thread does zero DB I/O while slow external CLI probes run independently.
-        let rt_local = runtime.clone();
         self.passwords_loading = self.passwords_overview.is_none();
-        cx.notify();
-        self.passwords_load_task = Some(cx.spawn(async move |this, cx| {
-            let (provider, overview) = cx
-                .background_executor()
-                .spawn(async move {
-                    let provider = probe_clis.then(|| rt_local.vault_provider());
-                    let ov = rt_local
-                        .passwords()
-                        .overview(&query)
-                        .map_err(|e| e.to_string());
-                    (provider, ov)
-                })
-                .await;
-            let keep = this
-                .update(cx, |this, cx| {
-                    if this.passwords_seq != seq {
-                        return false;
-                    }
-                    if let Some(p) = provider {
-                        this.vault_provider = p;
-                    }
-                    match overview {
-                        Ok(ov) => {
-                            this.passwords_overview = Some(ov);
-                            this.passwords_error = None;
-                        }
-                        Err(err) => this.passwords_error = Some(err),
-                    }
-                    this.passwords_loading = false;
-                    if !probe_clis {
-                        this.passwords_load_task = None;
-                    }
-                    cx.notify();
-                    probe_clis
-                })
-                .unwrap_or(false);
-            if !keep {
-                return;
-            }
-            let statuses = cx
-                .background_executor()
-                .spawn(async move { probe_external_vault_clis() })
-                .await;
-            let _ = this.update(cx, |this, cx| {
+        self.passwords_load_task = self.in_background(
+            cx,
+            move |runtime| {
+                let provider = probe_clis.then(|| runtime.vault_provider());
+                (provider, runtime.passwords().overview(&query))
+            },
+            move |this, (provider, overview), cx| {
                 if this.passwords_seq != seq {
                     return;
                 }
-                this.cli_statuses = statuses;
+                if let Some(provider) = provider {
+                    this.vault_provider = provider;
+                }
+                match overview {
+                    Ok(overview) => {
+                        this.passwords_overview = Some(overview);
+                        this.passwords_error = None;
+                    }
+                    Err(err) => this.passwords_error = Some(err.to_string()),
+                }
+                this.passwords_loading = false;
                 this.passwords_load_task = None;
-                cx.notify();
-            });
-        }));
+                if probe_clis {
+                    this.probe_vault_clis(seq, cx);
+                }
+            },
+        );
+    }
+
+    fn probe_vault_clis(&mut self, seq: u64, cx: &mut Context<Self>) {
+        self.passwords_load_task = self.in_background(
+            cx,
+            |_| probe_external_vault_clis(),
+            move |this, statuses, _| {
+                if this.passwords_seq == seq {
+                    this.cli_statuses = statuses;
+                    this.passwords_load_task = None;
+                }
+            },
+        );
     }
 
     pub(super) fn select_vault_provider(
