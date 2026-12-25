@@ -1,7 +1,7 @@
 use std::path::Path;
 
 use gpui::{
-    AppContext as _, Bounds, Modifiers, MouseButton, TestAppContext, VisualTestContext,
+    AppContext as _, Bounds, Modifiers, MouseButton, Pixels, TestAppContext, VisualTestContext,
     WindowBounds, point, px, size,
 };
 use sage_gpui::logging::{append_panic_log, redact_panic_payload};
@@ -15,7 +15,7 @@ use sage_gpui::shell::single_instance::{
     try_acquire_profile_lock,
 };
 use sage_gpui::shell::window_placement::{
-    DisplayRect, placement_from_window_bounds, resolve_startup_window_placement,
+    placement_from_window_bounds, resolve_startup_window_placement,
 };
 use sage_gpui::state::{ActiveOverlay, WorkbenchState};
 use sage_test_support::TestTempDir;
@@ -228,12 +228,7 @@ fn a_new_window_always_opens_where_you_can_see_it() {
         );
     }
 
-    let screen = |x| DisplayRect {
-        x,
-        y: 0.0,
-        width: 1920.0,
-        height: 1080.0,
-    };
+    let screen = |x| Bounds::new(point(px(x), px(0.0)), size(px(1920.0), px(1080.0)));
     let saved = WindowPlacement {
         x: 2000,
         y: 80,
@@ -241,7 +236,7 @@ fn a_new_window_always_opens_where_you_can_see_it() {
         height: 800,
         maximized: true,
     };
-    let open_on = |screens: &[DisplayRect]| {
+    let open_on = |screens: &[Bounds<Pixels>]| {
         let (at, screen) = resolve_startup_window_placement(Some(saved), screens).unwrap();
         assert!(at.maximized);
         assert_eq!((at.width, at.height), (1200, 800));

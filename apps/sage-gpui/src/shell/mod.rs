@@ -49,7 +49,7 @@ use sage_domain::chat::WorkbenchWindowMode;
 
 use crate::agent::AgentView;
 use crate::editor::EditorView;
-use crate::state::{ActiveOverlay, WorkbenchState, prompt_open_project_folder};
+use crate::state::{WorkbenchState, prompt_open_project_folder};
 use crate::surface::SurfaceView;
 use crate::terminal::TerminalDock;
 use crate::theme::UI_FONT_FAMILY;
@@ -85,7 +85,7 @@ pub use crate::browser::keys::{
 };
 use crate::editor::RunSideCommand;
 
-use self::workbench_actions::{FocusTransition, focus_tracks_terminal_open, note_typed_keys};
+use self::workbench_actions::{FocusTransition, note_typed_keys};
 pub use self::workbench_actions::{handle_window_blur, handle_window_focus};
 use crate::popover::BoundsCell;
 
@@ -102,22 +102,15 @@ pub struct WorkbenchView {
     pub(super) focus_handle: FocusHandle,
     pub(super) saved_focus: Option<FocusHandle>,
     pub(super) focus_before_settings: Option<(WorkbenchWindowMode, FocusHandle)>,
-    pub(super) was_settings_open: bool,
     pub(super) focus_before_terminal: Option<FocusHandle>,
     left_editor_at: Option<keyboard_place::EditorPlace>,
-    pub(super) was_terminal_open: bool,
-    pub(super) was_chat_find_open: bool,
-    pub(super) was_lightbox_open: bool,
-    pub(super) last_overlay: Option<ActiveOverlay>,
+    last_focus: FocusTransition,
     last_overview_chat_id: Option<String>,
     last_overview_proj_rev: u64,
-    pub(super) last_composer_focus_seq: u64,
-    pub(super) last_mode: WorkbenchWindowMode,
     last_shell_sig: ShellRenderSig,
     last_tray_turn_sig: (u64, u64, usize),
     last_tray_active_turns: usize,
     pub(super) last_window_placement: Option<sage_workbench_store::WindowPlacement>,
-    pub(super) pending_window_placement: Option<sage_workbench_store::WindowPlacement>,
     pub(super) window_placement_save_task: Option<gpui::Task<()>>,
     _subscriptions: Vec<Subscription>,
 }
@@ -125,12 +118,7 @@ pub struct WorkbenchView {
 impl WorkbenchView {
     pub fn new(state: Entity<WorkbenchState>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let initial = state.read(cx);
-        let was_terminal_open = focus_tracks_terminal_open(initial);
-        let was_chat_find_open = initial.chat_find_open;
-        let was_lightbox_open = initial.lightbox.is_some();
-        let (last_overlay, last_mode) = (initial.overlay, initial.window_mode);
-        let was_settings_open = initial.settings_page_open();
-        let last_composer_focus_seq = initial.composer_focus_seq;
+        let last_focus = FocusTransition::capture(initial);
         let last_shell_sig = ShellRenderSig::capture(initial);
         let initial_popover_sig = crate::popover::PopoverContextSig::capture(initial);
         let last_tray_turn_sig = (
@@ -166,15 +154,7 @@ impl WorkbenchView {
             let (focus, overview_chat, proj_rev, tray_turn_sig, next_shell_sig, popover_sig) = {
                 let snap = state.read(cx);
                 (
-                    FocusTransition {
-                        overlay: snap.overlay,
-                        terminal_open: focus_tracks_terminal_open(snap),
-                        chat_find_open: snap.chat_find_open,
-                        lightbox_open: snap.lightbox.is_some(),
-                        mode: snap.window_mode,
-                        composer_focus_seq: snap.composer_focus_seq,
-                        settings_open: snap.settings_page_open(),
-                    },
+                    FocusTransition::capture(snap),
                     (snap.window_mode == WorkbenchWindowMode::Agent)
                         .then(|| snap.active_chat_id.clone())
                         .flatten(),
@@ -255,22 +235,15 @@ impl WorkbenchView {
             focus_handle,
             saved_focus: None,
             focus_before_settings: None,
-            was_settings_open,
             focus_before_terminal: None,
             left_editor_at: None,
-            was_terminal_open,
-            was_chat_find_open,
-            was_lightbox_open,
-            last_overlay,
+            last_focus,
             last_overview_chat_id: None,
             last_overview_proj_rev: 0,
-            last_composer_focus_seq,
-            last_mode,
             last_shell_sig,
             last_tray_turn_sig,
             last_tray_active_turns,
             last_window_placement: None,
-            pending_window_placement: None,
             window_placement_save_task: None,
             _subscriptions: vec![
                 activation_sub,

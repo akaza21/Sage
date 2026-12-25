@@ -301,10 +301,7 @@ impl Render for Notch {
             .occlude()
             .on_any_mouse_down(cx.listener(|this, _, _, cx| {
                 cx.stop_propagation();
-                this.state.update(cx, |state, cx| {
-                    state.overlay = None;
-                    cx.notify();
-                });
+                this.state.update(cx, |state, cx| state.close_overlay(cx));
             }));
         div()
             .absolute()
