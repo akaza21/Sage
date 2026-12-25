@@ -56,15 +56,7 @@ pub fn replace_session_head(
              JOIN agent_sessions s ON s.id=h.session_id
              WHERE h.project_id=?1 AND h.chat_id=?2",
             params![start.project_id.as_str(), start.chat_id.as_str()],
-            |row| {
-                Ok((
-                    row.get(0)?,
-                    row.get(1)?,
-                    row.get(2)?,
-                    row.get(3)?,
-                    row.get(4)?,
-                ))
-            },
+            |row| row.try_into(),
         )
         .optional()?;
 

@@ -170,7 +170,7 @@ impl Change {
             "SELECT old_blob, new_blob FROM acp_file_change_snapshots
              WHERE item_id=?1 AND snapshot_revision=?2",
             params![self.item, snapshot],
-            |row| Ok((row.get::<_, Vec<u8>>(0)?, row.get::<_, Vec<u8>>(1)?)),
+            |row| <(Vec<u8>, Vec<u8>)>::try_from(row),
         )?;
         Ok(String::from_utf8(found)
             .ok()

@@ -47,7 +47,7 @@ fn apply_request_state_in(
              WHERE project_id=?1 AND chat_id=?2 AND session_id=?3 AND turn_id=?4
                AND runtime_epoch=?5 AND id=?6",
             turn_params![command, command.request_id.as_str()],
-            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
+            |row| row.try_into(),
         )
         .optional()?
         .ok_or(StoreError::Conflict("request"))?;

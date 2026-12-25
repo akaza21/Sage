@@ -97,17 +97,7 @@ fn replay_recovered_runtime(
                 command.session_id.as_str(),
                 command.runtime_epoch.get() as i64,
             ],
-            |row| {
-                Ok((
-                    row.get::<_, String>(0)?,
-                    row.get::<_, String>(1)?,
-                    row.get::<_, i64>(2)?,
-                    row.get::<_, String>(3)?,
-                    row.get::<_, Option<String>>(4)?,
-                    row.get::<_, bool>(5)?,
-                    row.get::<_, bool>(6)?,
-                ))
-            },
+            |row| <(String, String, i64, String, Option<String>, bool, bool)>::try_from(row),
         )
         .optional()?;
     let Some((session, residency, revision, epoch, exit, has_head, has_live_turn)) = row else {

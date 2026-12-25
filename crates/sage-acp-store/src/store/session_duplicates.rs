@@ -1,3 +1,4 @@
+use crate::store::store_error::require;
 use rusqlite::{OptionalExtension, Transaction, params};
 
 use sage_acp_protocol::{contract::SageAgentSessionId, lifecycle::SessionState};
@@ -29,23 +30,13 @@ pub(super) fn start_duplicate(
                 command.harness_version.as_ref().map(|value| value.as_str()),
                 command.model_id.as_ref().map(|value| value.as_str())
             ],
-            |row| {
-                Ok((
-                    row.get(0)?,
-                    row.get(1)?,
-                    row.get(2)?,
-                    row.get(3)?,
-                    row.get(4)?,
-                ))
-            },
+            |row| row.try_into(),
         )
         .optional()?;
     let Some((session, same_start, state, revision, projection)) = row else {
         return Ok(None);
     };
-    if !same_start {
-        return Err(StoreError::Conflict("clientIntent"));
-    }
+    require(same_start, "clientIntent")?;
     let session =
         SageAgentSessionId::parse(session).map_err(|_| StoreError::Corrupt("session id"))?;
     let state = SessionState::stored(&state)?;
@@ -74,9 +65,10 @@ pub(super) fn activation_duplicate(
     let Some(committed_epoch) = committed_epoch else {
         return Ok(None);
     };
-    if committed_epoch != command.runtime_epoch.get() as i64 {
-        return Err(StoreError::Conflict("clientIntent"));
-    }
+    require(
+        committed_epoch == command.runtime_epoch.get() as i64,
+        "clientIntent",
+    )?;
     let artifact_digest: String = transaction.query_row(
         "SELECT artifact_digest FROM session_runtime_epochs WHERE session_id=?1
          AND runtime_epoch=?2",
@@ -86,13 +78,14 @@ pub(super) fn activation_duplicate(
         ],
         |row| row.get(0),
     )?;
-    if artifact_digest != command.artifact_digest {
-        return Err(StoreError::Conflict("activationArtifact"));
-    }
+    require(
+        artifact_digest == command.artifact_digest,
+        "activationArtifact",
+    )?;
     let (state, revision, projection): (String, i64, i64) = transaction.query_row(
         "SELECT state,revision,projection_revision FROM agent_sessions WHERE id=?1",
         [command.session_id.as_str()],
-        |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+        |row| row.try_into(),
     )?;
     SessionMutation::duplicate(
         command.session_id.clone(),

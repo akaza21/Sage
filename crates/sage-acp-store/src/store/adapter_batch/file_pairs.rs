@@ -1,3 +1,4 @@
+use crate::store::store_error::require;
 use rusqlite::Transaction;
 
 use super::{AdapterInboundEvent, AdapterStoreOwner, StoreError};
@@ -56,9 +57,10 @@ pub(super) fn apply_events(
             };
             super::scope::verify_item_scope(owner, item)?;
             super::scope::verify_scope(owner, pair, pair.runtime_epoch, "adapterItemOwner")?;
-            if item.external_item_id != pair.external_item_id {
-                return Err(StoreError::Conflict("filePairItem"));
-            }
+            require(
+                item.external_item_id == pair.external_item_id,
+                "filePairItem",
+            )?;
             let approx_bytes = item_encoded_bytes(item)
                 .saturating_add(pair.old_text.len() as u64)
                 .saturating_add(pair.new_text.len() as u64);

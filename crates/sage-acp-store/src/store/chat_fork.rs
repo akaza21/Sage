@@ -2,6 +2,7 @@
 //! forked, then installs the fork's resumable session head and the immutable
 //! `chat_lineage` row in the same transaction that creates the fork Chat.
 
+use crate::store::store_error::require;
 use rusqlite::{Connection, OptionalExtension, Transaction, params};
 use sage_db::database::Database;
 
@@ -64,15 +65,7 @@ pub(super) fn fork_source_in(
              JOIN session_runtime_epochs e ON e.session_id=s.id AND e.state='running'
              WHERE h.project_id=?1 AND h.chat_id=?2",
             params![project_id.as_str(), chat_id.as_str()],
-            |row| {
-                Ok((
-                    row.get(0)?,
-                    row.get(1)?,
-                    row.get(2)?,
-                    row.get(3)?,
-                    row.get(4)?,
-                ))
-            },
+            |row| row.try_into(),
         )
         .optional()?;
     let Some((session, state, residency, capabilities, epoch)) = head else {
@@ -157,15 +150,13 @@ fn next_visible_turn_after_completed(
                 " LIMIT 1"
             ),
             params![session, turn_id.as_str()],
-            |row| Ok((row.get(0)?, row.get(1)?)),
+            |row| row.try_into(),
         )
         .optional()?;
     let Some((ordinal, state)) = current else {
         return Err(StoreError::Conflict("forkTurn"));
     };
-    if state != "completed" {
-        return Err(StoreError::Conflict("forkTurn"));
-    }
+    require(state == "completed", "forkTurn")?;
     connection
         .query_row(
             concat!(
@@ -197,9 +188,7 @@ pub fn install_fork(
         &source.chat_id,
         &source.turn_id,
     )?;
-    if &current != source {
-        return Err(StoreError::Conflict("forkSource"));
-    }
+    require(&current == source, "forkSource")?;
     let (binding_id, binding_digest, harness_version, model_id, capabilities): (
         String,
         String,
@@ -210,15 +199,7 @@ pub fn install_fork(
         "SELECT binding_id,binding_digest,harness_version,model_id,capabilities_json
          FROM agent_sessions WHERE id=?1",
         [source.session_id.as_str()],
-        |row| {
-            Ok((
-                row.get(0)?,
-                row.get(1)?,
-                row.get(2)?,
-                row.get(3)?,
-                row.get(4)?,
-            ))
-        },
+        |row| row.try_into(),
     )?;
     let change = ChatChange::begin(transaction, &source.project_id, child_chat_id, now_millis)?;
     let session_id = install_head(
@@ -278,7 +259,7 @@ pub(crate) fn forked_from(
             "SELECT parent_chat_id,source_turn_id FROM chat_lineage
              WHERE child_project_id=?1 AND child_chat_id=?2 AND relation='nativeFork'",
             params![project_id.as_str(), chat_id.as_str()],
-            |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)),
+            |row| <(String, String)>::try_from(row),
         )
         .optional()?
         .map(|(parent, turn)| {

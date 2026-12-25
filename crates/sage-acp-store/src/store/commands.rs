@@ -54,14 +54,7 @@ pub(crate) fn lookup_active_turn(
              WHERE t.project_id=?1 AND t.chat_id=?2 AND t.session_id=?3 AND t.id=?4
                AND t.runtime_epoch=?5 LIMIT 1",
             turn_params![command],
-            |row| {
-                Ok((
-                    row.get::<_, String>(0)?,
-                    row.get::<_, String>(1)?,
-                    row.get::<_, i64>(2)?,
-                    row.get::<_, i64>(3)?,
-                ))
-            },
+            |row| <(String, String, i64, i64)>::try_from(row),
         )
         .optional()?;
     row.map(|(state, delivery, revision, projection)| {
@@ -228,7 +221,7 @@ fn duplicate_turn(
         "SELECT t.id,t.revision,t.runtime_epoch,i.id,t.project_id,t.chat_id FROM turns t
          JOIN items i ON i.turn_id=t.id AND i.ordinal=0 WHERE t.session_id=?1 AND t.client_intent_id=?2",
         params![command.session_id.as_str(),command.client_intent_id.as_str()],
-        |row| Ok((row.get(0)?,row.get(1)?,row.get(2)?,row.get(3)?,row.get(4)?,row.get(5)?)),
+        |row| row.try_into(),
     ).optional()?;
     let Some((turn, revision, epoch, item, project, chat)) = existing else {
         return Ok(None);

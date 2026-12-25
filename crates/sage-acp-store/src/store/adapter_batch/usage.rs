@@ -45,9 +45,7 @@ pub(super) fn apply(
     let output_tokens =
         i64::try_from(command.output_tokens).map_err(|_| StoreError::CounterExhausted)?;
     let current: Option<(i64, i64, Option<i64>, i64)> = transaction
-        .query_row(SELECT, turn_params![owner], |row| {
-            Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?))
-        })
+        .query_row(SELECT, turn_params![owner], |row| row.try_into())
         .optional()?;
     let context_window = command.context_window.map(i64::from);
     let revision = match current {
@@ -99,7 +97,7 @@ pub(crate) fn collect_provider_turn_spends(
         .query_row(
             "SELECT binding_id, model_id FROM agent_sessions WHERE id = ?1",
             [owner.session_id.as_str()],
-            |row| Ok((row.get(0)?, row.get(1)?)),
+            |row| row.try_into(),
         )
         .optional()
         .ok()

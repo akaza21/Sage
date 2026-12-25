@@ -1,3 +1,4 @@
+use crate::store::store_error::require;
 use std::collections::HashSet;
 
 use rusqlite::{OptionalExtension, Transaction, params};
@@ -70,7 +71,7 @@ fn store_live_item_in(
                 owner.runtime_epoch.get() as i64,
                 owner.external_session_id.as_str(),
             ],
-            |row| Ok((row.get(0)?, row.get(1)?)),
+            |row| row.try_into(),
         )
         .optional()?;
     let Some((item_id, recorded_turn)) = bound else {
@@ -292,9 +293,7 @@ fn store_turn_status_in(
         if turn.status == status || (is_running && turn.status != "inProgress") {
             return Ok(false);
         }
-        if turn.status != "inProgress" {
-            return Err(StoreError::Conflict("childTurnStatus"));
-        }
+        require(turn.status == "inProgress", "childTurnStatus")?;
         turn.status = status.into();
     } else {
         if snapshot.retention_limited {

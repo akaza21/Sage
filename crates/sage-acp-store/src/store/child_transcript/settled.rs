@@ -189,7 +189,7 @@ pub(super) fn record_child_state(
                 AND t.chat_id=i.chat_id AND t.session_id=i.session_id
               WHERE i.id=?1 AND i.kind='collaboration'",
             params![scope.item_id, scope.child_thread_id],
-            |row| Ok((row.get(0)?, row.get(1)?)),
+            |row| row.try_into(),
         )
         .optional()?;
     let after = Recorded {

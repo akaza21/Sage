@@ -301,12 +301,7 @@ fn migrate_tab_resources(
             .db()?;
         statement
             .query_map([MAX_TOTAL_LEGACY_TABS + 1], |row| {
-                Ok((
-                    row.get::<_, String>(0)?,
-                    row.get::<_, String>(1)?,
-                    row.get::<_, String>(2)?,
-                    row.get::<_, String>(3)?,
-                ))
+                <(String, String, String, String)>::try_from(row)
             })
             .db()?
             .collect::<Result<Vec<_>, _>>()

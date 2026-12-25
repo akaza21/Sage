@@ -1,3 +1,4 @@
+use crate::store::store_error::require;
 use rusqlite::{OptionalExtension, Transaction, params};
 
 use sage_acp_protocol::{
@@ -207,9 +208,7 @@ pub(super) fn transition_turn_in(
         return Err(StoreError::TerminalConflict("turn"));
     }
     let expected = entity_revision_from_i64(stored.revision)?;
-    if expected != command.expected_revision {
-        return Err(StoreError::Conflict("turnRevision"));
-    }
+    require(expected == command.expected_revision, "turnRevision")?;
     if current_state != next_state && !current_state.can_transition_to(next_state) {
         return Err(StoreError::InvalidTransition("turn"));
     }

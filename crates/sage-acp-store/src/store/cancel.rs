@@ -1,3 +1,4 @@
+use crate::store::store_error::require;
 use rusqlite::{OptionalExtension, Transaction, params};
 use sage_db::database::Database;
 
@@ -74,9 +75,7 @@ pub(super) fn begin_cancel_in(
     if state.is_terminal() {
         return Err(StoreError::TerminalConflict("turn"));
     }
-    if revision != turn.expected_revision {
-        return Err(StoreError::Conflict("turnRevision"));
-    }
+    require(revision == turn.expected_revision, "turnRevision")?;
     if !state.can_transition_to(TurnState::Cancelling) {
         return Err(StoreError::InvalidTransition("turnCancel"));
     }
@@ -131,7 +130,7 @@ fn cancel_intent_revisions(
             command.turn.turn_id.as_str(),
             command.client_intent_id.as_str()
         ],
-        |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+        |row| row.try_into(),
     )?;
     match row {
         (1, Some(expected), Some(resulting)) => {

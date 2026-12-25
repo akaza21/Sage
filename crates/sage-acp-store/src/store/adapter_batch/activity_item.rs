@@ -1,3 +1,4 @@
+use crate::store::store_error::require;
 use rusqlite::Transaction;
 
 use sage_acp_protocol::{
@@ -30,9 +31,7 @@ pub(super) fn apply(
         item,
     } = command.as_ref();
     super::scope::verify_item_scope(owner, item)?;
-    if item.activity_id.is_some() {
-        return Err(StoreError::Conflict("adapterActivityItem"));
-    }
+    require(item.activity_id.is_none(), "adapterActivityItem")?;
     let parent_item_id = resolve_parent_item(transaction, owner, parent_external_item_id)?;
     let parent_activity_id = parent_external_activity_id
         .as_ref()

@@ -166,13 +166,7 @@ pub fn ended_head(
                               WHERE h.project_id=?1 AND h.chat_id=?2)
              ORDER BY s.ordinal DESC LIMIT 1",
             params![project, chat],
-            |row| {
-                Ok((
-                    row.get::<_, String>(0)?,
-                    row.get::<_, String>(1)?,
-                    row.get::<_, Option<String>>(2)?,
-                ))
-            },
+            |row| <(String, String, Option<String>)>::try_from(row),
         )
         .optional()?;
     row.map(|(id, binding_id, model_id)| {
@@ -210,7 +204,7 @@ pub(super) fn resumable_conversation(
                  ORDER BY p.ordinal DESC LIMIT 1"
             ),
             params![project, chat, binding],
-            |row| Ok((row.get::<_, String>(0)?, row.get::<_, bool>(1)?)),
+            |row| <(String, bool)>::try_from(row),
         )
         .optional()?;
     match latest {
@@ -275,7 +269,7 @@ pub fn session_chat_and_binding(
         .query_row(
             "SELECT chat_id, binding_id FROM agent_sessions WHERE id=?1",
             [session.as_str()],
-            |row| Ok((row.get(0)?, row.get(1)?)),
+            |row| row.try_into(),
         )
         .optional()?)
 }
@@ -307,7 +301,7 @@ pub fn current_or_last_session(
              WHERE s.project_id=?1 AND s.chat_id=?2
              ORDER BY h.session_id IS NOT NULL DESC, s.ordinal DESC LIMIT 1",
             params![project_id, chat_id],
-            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
+            |row| row.try_into(),
         )
         .optional()?
     else {

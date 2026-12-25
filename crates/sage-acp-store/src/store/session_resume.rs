@@ -152,7 +152,7 @@ pub fn unstarted_continuation(
                  WHERE f.session_id=s.id AND f.kind='sessionRestarted'
                    AND json_extract(f.payload_json,'$.replacesSessionId')=?3))",
             params![project, chat, earlier],
-            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+            |row| row.try_into(),
         )
         .optional()?;
     row.map(|(id, revision, projection)| {

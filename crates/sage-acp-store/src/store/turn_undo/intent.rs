@@ -1,5 +1,6 @@
 use super::super::usage::{self, Growth};
 use super::*;
+use crate::store::store_error::require;
 use rusqlite::{Connection, OptionalExtension, Transaction, params};
 use sage_db::database::Database;
 
@@ -62,12 +63,7 @@ pub(crate) fn pending(
 ) -> Result<Option<PendingUndo>, StoreError> {
     connection
         .query_row(PENDING_SQL, params![project, chat], |row| {
-            Ok((
-                row.get::<_, i64>(0)?,
-                row.get::<_, String>(1)?,
-                row.get::<_, String>(2)?,
-                row.get::<_, String>(3)?,
-            ))
+            <(i64, String, String, String)>::try_from(row)
         })
         .optional()?
         .map(|(sequence, session, turn, json)| {
@@ -175,9 +171,7 @@ pub(super) fn rollback_in(
         return Ok(());
     };
     intent.command.now_millis = command.now_millis;
-    if intent.command != *command {
-        return Err(StoreError::Conflict("undoIntent"));
-    }
+    require(intent.command == *command, "undoIntent")?;
     release_reservation(tx, command)?;
     let write = SessionWrite::begin(tx, command, command.now_millis)?;
     append_settled(&write, intent.sequence, "rolledBack")?;

@@ -118,7 +118,7 @@ pub fn has_identity(
              AND json_extract(f.payload_json,'$.nativeTurnId') IS NOT NULL)
          FROM turns t WHERE t.session_id=?1 AND t.id=?2",
             params![session, turn],
-            |r| Ok((r.get(0)?, r.get(1)?)),
+            |r| r.try_into(),
         )
         .optional()?;
     let Some((delivered, native)) = identity else {

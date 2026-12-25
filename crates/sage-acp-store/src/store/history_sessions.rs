@@ -19,20 +19,20 @@ pub(super) fn load_sessions(
 ) -> Result<Vec<SessionProjection>, StoreError> {
     let mut statement=connection.prepare("SELECT s.id,s.ordinal,s.binding_id,s.model_id,s.state,s.residency,(SELECT MAX(e.runtime_epoch) FROM session_runtime_epochs e WHERE e.session_id=s.id AND e.state IN ('starting','running','terminating')),(SELECT MAX(e.runtime_epoch) FROM session_runtime_epochs e WHERE e.session_id=s.id),s.capabilities_json,s.revision,s.projection_revision,s.legacy FROM agent_sessions s WHERE s.project_id=?1 AND s.chat_id=?2 ORDER BY s.ordinal,id LIMIT 33")?;
     let rows = statement.query_map(params![project.as_str(), chat.as_str()], |row| {
-        Ok((
-            row.get::<_, String>(0)?,
-            row.get::<_, i64>(1)?,
-            row.get::<_, String>(2)?,
-            row.get::<_, Option<String>>(3)?,
-            row.get::<_, String>(4)?,
-            row.get::<_, String>(5)?,
-            row.get::<_, Option<i64>>(6)?,
-            row.get::<_, Option<i64>>(7)?,
-            row.get::<_, String>(8)?,
-            row.get::<_, i64>(9)?,
-            row.get::<_, i64>(10)?,
-            row.get::<_, i64>(11)?,
-        ))
+        <(
+            String,
+            i64,
+            String,
+            Option<String>,
+            String,
+            String,
+            Option<i64>,
+            Option<i64>,
+            String,
+            i64,
+            i64,
+            i64,
+        )>::try_from(row)
     })?;
     let mut result = Vec::with_capacity(32);
     for row in rows {

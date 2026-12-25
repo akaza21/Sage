@@ -48,15 +48,7 @@ pub(crate) fn park_session_after_zero_process_in(
                 command.session_id.as_str(),
                 command.runtime_epoch.get() as i64
             ],
-            |row| {
-                Ok((
-                    row.get(0)?,
-                    row.get(1)?,
-                    row.get(2)?,
-                    row.get(3)?,
-                    row.get(4)?,
-                ))
-            },
+            |row| row.try_into(),
         )
         .optional()?
         .ok_or(StoreError::Conflict("runtimeEpoch"))?;

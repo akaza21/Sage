@@ -169,7 +169,7 @@ fn owning_turn(
     let (ordinal, state): (i64, String) = transaction.query_row(
         "SELECT ordinal,state FROM turns WHERE session_id=?1 AND id=?2",
         params![owner.session_id.as_str(), current],
-        |row| Ok((row.get(0)?, row.get(1)?)),
+        |row| row.try_into(),
     )?;
     if TurnState::stored(&state)?.is_terminal() {
         return Ok(current.to_owned());

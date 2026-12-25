@@ -1,3 +1,4 @@
+use crate::store::store_error::require;
 use rusqlite::{OptionalExtension, params};
 use sha2::{Digest, Sha256};
 
@@ -93,9 +94,7 @@ pub(super) fn resolve(
         item_before,
         &turn_id,
     );
-    if expected != digest {
-        return Err(StoreError::Conflict("pageCursor"));
-    }
+    require(expected == digest, "pageCursor")?;
     Ok(Boundary {
         session_ordinal,
         turn_ordinal,

@@ -1,3 +1,4 @@
+use crate::store::store_error::require;
 use rusqlite::{OptionalExtension, Transaction, params};
 
 use sage_acp_protocol::{
@@ -50,9 +51,10 @@ fn open_harness_turn_in(
     if let Some(existing) = existing_turn(transaction, command)? {
         return Ok(existing);
     }
-    if command.expected_revision != EntityRevision::ZERO {
-        return Err(StoreError::Conflict("turnRevision"));
-    }
+    require(
+        command.expected_revision == EntityRevision::ZERO,
+        "turnRevision",
+    )?;
     require_current_runtime(
         transaction,
         command.project_id.as_str(),
@@ -105,23 +107,13 @@ fn existing_turn(
             "SELECT t.session_id,t.state,t.delivery_state,t.revision,s.projection_revision
              FROM turns t JOIN agent_sessions s ON s.id=t.session_id WHERE t.id=?1",
             [command.turn_id.as_str()],
-            |row| {
-                Ok((
-                    row.get(0)?,
-                    row.get(1)?,
-                    row.get(2)?,
-                    row.get(3)?,
-                    row.get(4)?,
-                ))
-            },
+            |row| row.try_into(),
         )
         .optional()?;
     let Some((session, state, delivery, revision, projection)) = row else {
         return Ok(None);
     };
-    if session != command.session_id.as_str() {
-        return Err(StoreError::Conflict("turn"));
-    }
+    require(session == command.session_id.as_str(), "turn")?;
     Ok(Some(TurnMutation {
         state: TurnState::stored(&state)?,
         delivery_state: DeliveryState::stored(&delivery)?,

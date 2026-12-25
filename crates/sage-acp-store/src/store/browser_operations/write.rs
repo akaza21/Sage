@@ -1,3 +1,4 @@
+use crate::store::store_error::require;
 use rusqlite::{OptionalExtension, params};
 use sage_db::database::Database;
 use serde::{Deserialize, Serialize};
@@ -48,9 +49,7 @@ pub fn start(
             record.turn_id.as_str(), epoch.get() as i64],
         |row| row.get(0),
     )?;
-    if !live {
-        return Err(StoreError::Conflict("browserOperationOwner"));
-    }
+    require(live, "browserOperationOwner")?;
     let duplicate: bool = tx.query_row(
         "SELECT EXISTS(SELECT 1 FROM session_facts WHERE session_id=?1 AND kind='browserOperation'
          AND json_extract(payload_json,'$.operationId')=?2)",
@@ -118,7 +117,7 @@ pub fn finish(database: &Database, record: &BrowserOperationProjection) -> Resul
                 record.turn_id.as_str(),
                 record.operation_id
             ],
-            |row| Ok((row.get(0)?, row.get(1)?)),
+            |row| row.try_into(),
         )
         .optional()?;
     let Some((sequence, previous)) = row else {
@@ -178,11 +177,7 @@ pub fn recover_started(database: &Database, now: i64) -> Result<u64, StoreError>
             let mut statement = tx.prepare_cached(RECOVER_SQL)?;
             statement
                 .query_map(params![cursor_session, cursor_sequence], |row| {
-                    Ok((
-                        row.get::<_, String>(0)?,
-                        row.get::<_, i64>(1)?,
-                        row.get::<_, String>(2)?,
-                    ))
+                    <(String, i64, String)>::try_from(row)
                 })?
                 .collect::<Result<Vec<_>, _>>()?
         };

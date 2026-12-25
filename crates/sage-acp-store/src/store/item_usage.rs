@@ -23,7 +23,7 @@ pub(super) fn ensure_capacity(
          FROM items WHERE project_id=?1 AND chat_id=?2 AND session_id=?3 AND turn_id=?4
            AND runtime_epoch=?5",
         turn_params![command],
-        |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+        |row| row.try_into(),
     )?;
     check_add(turn.0, count, LIMITS.wire.items_per_turn, "turnItems")?;
     check_add(

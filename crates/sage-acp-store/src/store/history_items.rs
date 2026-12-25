@@ -351,13 +351,7 @@ fn load_turn_usage(
              FROM acp_turn_usage_snapshots
              WHERE project_id=?1 AND chat_id=?2 AND session_id=?3 AND turn_id=?4 AND runtime_epoch=?5",
             params![turn.project_id, turn.chat_id, turn.session_id, turn.id, turn.runtime_epoch],
-            |row| {
-                Ok((
-                    row.get::<_, i64>(0)?,
-                    row.get::<_, i64>(1)?,
-                    row.get::<_, Option<i64>>(2)?,
-                ))
-            },
+            |row| <(i64, i64, Option<i64>)>::try_from(row),
         )
         .optional()?;
     let Some((input, output, context)) = snapshot else {

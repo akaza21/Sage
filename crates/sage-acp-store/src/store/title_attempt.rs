@@ -101,7 +101,7 @@ fn claim_with_timing(
          AND title_source IN ('default','prompt')
          AND EXISTS(SELECT 1 FROM chat_tabs WHERE project_id=c.project_id AND chat_id=c.id)",
             params![owner.project_id.as_str(), owner.chat_id.as_str()],
-            |row| Ok((row.get(0)?, row.get(1)?)),
+            |row| row.try_into(),
         )
         .optional()?;
     let Some((title, source)) = row else {

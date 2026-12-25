@@ -206,7 +206,7 @@ fn collect_terminal_text_items(
                     item.runtime_epoch.get() as i64,
                     item.external_item_id.as_str(),
                 ],
-                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+                |r| r.try_into(),
             )
             .optional()
             .ok()

@@ -148,7 +148,18 @@ pub fn activate_session(
         command.expected_projection_revision,
         command.now_millis,
     )?;
-    let (state,revision):(String,i64)=transaction.query_row("SELECT state,revision FROM agent_sessions WHERE project_id=?1 AND chat_id=?2 AND id=?3",params![command.project_id.as_str(),command.chat_id.as_str(),command.session_id.as_str()],|row|Ok((row.get(0)?,row.get(1)?))).optional()?.ok_or(StoreError::Conflict("session"))?;
+    let (state, revision): (String, i64) = transaction
+        .query_row(
+            "SELECT state,revision FROM agent_sessions WHERE project_id=?1 AND chat_id=?2 AND id=?3",
+            params![
+                command.project_id.as_str(),
+                command.chat_id.as_str(),
+                command.session_id.as_str()
+            ],
+            |row| row.try_into(),
+        )
+        .optional()?
+        .ok_or(StoreError::Conflict("session"))?;
     let target = match state.as_str() {
         "created" => SessionState::Starting,
         "ready" => SessionState::Recovering,
@@ -163,7 +174,7 @@ pub fn activate_session(
         "SELECT COUNT(*), COALESCE(SUM(session_id=?1),0) FROM session_runtime_epochs
          WHERE state IN ('starting','running','terminating')",
         [command.session_id.as_str()],
-        |row| Ok((row.get(0)?, row.get(1)?)),
+        |row| row.try_into(),
     )?;
     let capacity_available = open_for_session == 0
         && open < sage_core::limits::LIMITS.process.operational_live_trees as i64;

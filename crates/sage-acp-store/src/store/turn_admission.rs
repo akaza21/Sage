@@ -22,7 +22,7 @@ pub(super) fn require_current_runtime(
          JOIN session_runtime_epochs e ON e.session_id=s.id AND e.state='running'
          WHERE s.project_id=?1 AND s.chat_id=?2 AND s.id=?3 AND e.runtime_epoch=?4",
             params![project_id, chat_id, session_id, runtime_epoch.get() as i64],
-            |row| Ok((row.get(0)?, row.get(1)?)),
+            |row| row.try_into(),
         )
         .optional()?;
     match owner {

@@ -268,7 +268,16 @@ pub fn load_chat_status(
     chat_id: SageChatId,
     excluded_turn: Option<&str>,
 ) -> Result<ChatStatus, StoreError> {
-    let row = connection
+    let (title, state, updated_at, created_at, terminal_at, turn, session, epoch): (
+        String,
+        Option<String>,
+        Option<i64>,
+        Option<i64>,
+        Option<i64>,
+        Option<String>,
+        Option<String>,
+        Option<i64>,
+    ) = connection
         .prepare_cached(concat!(
                 "SELECT c.title,t.state,t.updated_at,t.created_at,t.terminal_at,t.id,t.session_id,t.runtime_epoch FROM chats c LEFT JOIN turns t ON t.id=(
                  SELECT latest.id FROM turns latest
@@ -289,28 +298,16 @@ pub fn load_chat_status(
                 chat_id.as_str(),
                 excluded_turn.unwrap_or("")
             ],
-            |row| {
-                Ok((
-                    row.get::<_, String>(0)?,
-                    row.get::<_, Option<String>>(1)?,
-                    row.get::<_, Option<i64>>(2)?,
-                    row.get::<_, Option<i64>>(3)?,
-                    row.get::<_, Option<i64>>(4)?,
-                    row.get::<_, Option<String>>(5)?,
-                    row.get::<_, Option<String>>(6)?,
-                    row.get::<_, Option<i64>>(7)?,
-                ))
-            },
+            |row| row.try_into(),
         )
         .optional()?
         .ok_or(StoreError::Conflict("chat"))?;
-    let latest_turn = row
-        .1
+    let latest_turn = state
         .map(|state| {
             let state = TurnState::stored(&state)?;
-            let turn = row.5.as_deref().unwrap_or_default();
-            let session = row.6.as_deref().unwrap_or_default();
-            let runtime_epoch = row.7.unwrap_or_default();
+            let turn = turn.as_deref().unwrap_or_default();
+            let session = session.as_deref().unwrap_or_default();
+            let runtime_epoch = epoch.unwrap_or_default();
             let terminal_reason =
                 terminal_reason::latest_kind(connection, turn, session, runtime_epoch)?;
             Ok::<_, StoreError>(TurnStatus {
@@ -319,7 +316,7 @@ pub fn load_chat_status(
                 interrupted_on_close: state == TurnState::Failed
                     && terminal_reason == Some(TurnTerminalReason::AppClosed),
                 terminal_reason,
-                background: row.4.is_some()
+                background: terminal_at.is_some()
                     && session_surface::runs_background_work_in(
                         connection,
                         project_id.as_str(),
@@ -328,16 +325,16 @@ pub fn load_chat_status(
                     )
                     .unwrap_or(false),
                 state,
-                updated_at: row.2.ok_or(StoreError::Corrupt("turn timestamp"))?,
-                created_at: row.3.ok_or(StoreError::Corrupt("turn timestamp"))?,
-                terminal_at: row.4,
+                updated_at: updated_at.ok_or(StoreError::Corrupt("turn timestamp"))?,
+                created_at: created_at.ok_or(StoreError::Corrupt("turn timestamp"))?,
+                terminal_at,
             })
         })
         .transpose()?;
     Ok(ChatStatus {
         project_id,
         chat_id,
-        title: SafeText::new("chatTitle", row.0).map_err(|_| StoreError::Corrupt("chat title"))?,
+        title: SafeText::new("chatTitle", title).map_err(|_| StoreError::Corrupt("chat title"))?,
         latest_turn,
     })
 }

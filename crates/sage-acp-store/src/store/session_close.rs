@@ -1,3 +1,4 @@
+use crate::store::store_error::require;
 use rusqlite::{OptionalExtension, Transaction, params};
 
 use sage_acp_protocol::lifecycle::{Residency, SessionState, TurnState};
@@ -37,7 +38,7 @@ impl ClosingRow {
                     command.chat_id.as_str(),
                     command.session_id.as_str()
                 ],
-                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+                |row| row.try_into(),
             )
             .optional()?
             .ok_or(StoreError::Conflict("session"))?;
@@ -83,9 +84,10 @@ pub fn close_session(
     let session = &command.session_id;
     let epoch = command.runtime_epoch;
     let epoch_state = epoch_state(&transaction, &command)?;
-    if !matches!(epoch_state.as_str(), "starting" | "running" | "terminating") {
-        return Err(StoreError::Conflict("runtimeEpoch"));
-    }
+    require(
+        matches!(epoch_state.as_str(), "starting" | "running" | "terminating"),
+        "runtimeEpoch",
+    )?;
     if epoch_state != "terminating" {
         ensure_one(
             transaction.execute(
@@ -186,8 +188,9 @@ fn ensure_same_intent(
             |row| row.get(0),
         )
         .optional()?;
-    if epoch != Some(command.runtime_epoch.get() as i64) {
-        return Err(StoreError::Conflict("clientIntent"));
-    }
+    require(
+        epoch == Some(command.runtime_epoch.get() as i64),
+        "clientIntent",
+    )?;
     Ok(())
 }

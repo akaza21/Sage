@@ -31,7 +31,7 @@ pub(super) fn retain_bounded_turn_prefix(
     let mut statement = connection.prepare(&sql)?;
     let mut counts = BTreeMap::new();
     for row in statement.query_map(params_from_iter(ids.iter()), |row| {
-        Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?))
+        <(String, i64)>::try_from(row)
     })? {
         let (turn_id, count) = row?;
         if count < 0 || count > LIMITS.native_thread_projection.activity_groups_per_turn as i64 {
@@ -74,17 +74,17 @@ pub(super) fn load_activities(
     let mut statement = connection.prepare(&sql)?;
     let mut seen = 0;
     for row in statement.query_map(params_from_iter(ids.iter()), |row| {
-        Ok((
-            row.get::<_, String>(0)?,
-            row.get::<_, String>(1)?,
-            row.get::<_, Option<String>>(2)?,
-            row.get::<_, String>(3)?,
-            row.get::<_, String>(4)?,
-            row.get::<_, String>(5)?,
-            row.get::<_, i64>(6)?,
-            row.get::<_, String>(7)?,
-            row.get::<_, i64>(8)?,
-        ))
+        <(
+            String,
+            String,
+            Option<String>,
+            String,
+            String,
+            String,
+            i64,
+            String,
+            i64,
+        )>::try_from(row)
     })? {
         seen += 1;
         if seen > 128 {

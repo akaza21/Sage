@@ -379,13 +379,7 @@ pub fn load(
     )?;
     let rows = statement.query_map(
         params![session.as_str(), SESSION_CONFIG_CHOICES_PER_SESSION as i64],
-        |row| {
-            Ok((
-                row.get::<_, String>(0)?,
-                row.get::<_, String>(1)?,
-                row.get::<_, String>(2)?,
-            ))
-        },
+        |row| <(String, String, String)>::try_from(row),
     )?;
     let mut choices = Vec::new();
     for row in rows {

@@ -28,7 +28,7 @@ pub fn browser_mcp_session_state_row(
                 owner.session_id.as_str(),
                 owner.runtime_epoch.get() as i64
             ],
-            |row| Ok((row.get::<_, String>(0)?, row.get::<_, Option<String>>(1)?)),
+            |row| <(String, Option<String>)>::try_from(row),
         )
         .optional()?)
 }
@@ -53,7 +53,7 @@ pub fn current_browser_owner_row(
                AND t.state NOT IN ('completed','interrupted','cancelled','failed','deliveryUnknown')
              ORDER BY t.ordinal DESC LIMIT 1",
             params![project_id, chat_id, session_id, turn_id],
-            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+            |row| row.try_into(),
         )
         .optional()?)
 }
@@ -125,7 +125,7 @@ pub fn probe_child_transcript(
                 scope.owner.project_id.as_str(),
                 scope.owner.chat_id.as_str()
             ],
-            |row| Ok((row.get(0)?, row.get(1)?)),
+            |row| row.try_into(),
         )
         .optional()
         .map_err(|e| ChildTranscriptStoreError::Projection(e.into()))?;
@@ -194,7 +194,7 @@ pub fn load_cut_off_turn_texts(
     let rows = statement
         .query_map(
             params![session.as_str(), runtime_epoch.get() as i64],
-            |row| Ok((row.get(0)?, row.get(1)?)),
+            |row| row.try_into(),
         )?
         .collect::<Result<Vec<_>, _>>()?;
     Ok(rows)

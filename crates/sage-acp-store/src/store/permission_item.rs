@@ -20,7 +20,7 @@ pub(super) fn ensure_request_capacity(
            FROM server_requests WHERE session_id=?1 LIMIT 513
          )",
         [intent.session_id.as_str()],
-        |row| Ok((row.get(0)?, row.get(1)?)),
+        |row| row.try_into(),
     )?;
     let global: (i64, i64) = transaction.query_row(
         "SELECT COUNT(*),COALESCE(SUM(payload_bytes),0) FROM (
@@ -28,7 +28,7 @@ pub(super) fn ensure_request_capacity(
            FROM server_requests LIMIT 4097
          )",
         [],
-        |row| Ok((row.get(0)?, row.get(1)?)),
+        |row| row.try_into(),
     )?;
     check_add(
         per_session.0,
@@ -111,14 +111,7 @@ pub(super) fn verify_pair(
     )?;
     let rows = statement.query_map(
         turn_params![intent, intent.external_request_id.as_str()],
-        |row| {
-            Ok((
-                row.get::<_, String>(0)?,
-                row.get::<_, String>(1)?,
-                row.get::<_, String>(2)?,
-                row.get::<_, Option<String>>(3)?,
-            ))
-        },
+        |row| <(String, String, String, Option<String>)>::try_from(row),
     )?;
     let mut matches = Vec::with_capacity(2);
     for row in rows {

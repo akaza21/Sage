@@ -27,13 +27,7 @@ pub(crate) fn load_recovery_candidates(
     )?;
     let live_tree_limit = sage_core::limits::LIMITS.process.operational_live_trees as usize;
     let rows = statement.query_map([live_tree_limit as i64 + 1], |row| {
-        Ok((
-            row.get::<_, String>(0)?,
-            row.get::<_, String>(1)?,
-            row.get::<_, String>(2)?,
-            row.get::<_, String>(3)?,
-            row.get::<_, i64>(4)?,
-        ))
+        <(String, String, String, String, i64)>::try_from(row)
     })?;
     let mut candidates = Vec::with_capacity(live_tree_limit);
     for row in rows {

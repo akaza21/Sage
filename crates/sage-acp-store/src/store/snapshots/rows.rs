@@ -1,4 +1,5 @@
 use super::{FilePairCommand, ItemIngressCommand, StoreError};
+use crate::store::store_error::require;
 use rusqlite::{OptionalExtension, Transaction, params};
 use sage_acp_protocol::{
     contract::SageItemId,
@@ -28,9 +29,7 @@ pub(super) fn lookup(
             params![resource.root_id.as_str(), command.project_id.as_str()],
             |row| row.get(0),
         )?;
-        if !owned {
-            return Err(StoreError::Conflict("filePairResource"));
-        }
+        require(owned, "filePairResource")?;
     }
     let mut statement = transaction.prepare(
         "SELECT id,project_id,chat_id,turn_id,payload_bytes,payload_digest,

@@ -267,7 +267,7 @@ pub(super) fn validate_chat_revision(
         .query_row(
             "SELECT intent_revision,projection_revision FROM chats WHERE project_id=?1 AND id=?2",
             params![project.as_str(), chat.as_str()],
-            |row| Ok((row.get(0)?, row.get(1)?)),
+            |row| row.try_into(),
         )
         .optional()?
         .ok_or(StoreError::Conflict("chat"))?;

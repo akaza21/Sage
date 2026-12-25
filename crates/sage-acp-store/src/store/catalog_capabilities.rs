@@ -49,7 +49,7 @@ pub fn refresh_catalog_capabilities(
              JOIN session_runtime_epochs e ON e.session_id=s.id
              WHERE s.project_id=?1 AND s.chat_id=?2 AND s.id=?3 AND e.runtime_epoch=?4",
             params![project, chat, session, owner.runtime_epoch.get() as i64],
-            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+            |row| row.try_into(),
         )
         .optional()?
         .ok_or(StoreError::Conflict("catalogCapabilities"))?;

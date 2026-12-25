@@ -207,7 +207,7 @@ pub fn chat_view(
     )?;
     let rows = statement
         .query_map(params![project, chat, current_session], |row| {
-            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+            <(String, String)>::try_from(row)
         })?
         .collect::<Result<Vec<_>, _>>()?;
     for (session_id, json) in rows {
@@ -333,7 +333,7 @@ pub fn is_undoable_turn(
                 " ORDER BY t.created_at DESC, t.ordinal DESC LIMIT 1"
             ),
             params![project, chat],
-            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+            |row| row.try_into(),
         )
         .optional()?;
     Ok(latest
@@ -351,7 +351,7 @@ pub(crate) fn read(
             "SELECT surface_json,revision FROM acp_session_surfaces
              WHERE project_id=?1 AND chat_id=?2 AND session_id=?3",
             params![project, chat, session],
-            |row| Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?)),
+            |row| <(String, i64)>::try_from(row),
         )
         .optional()?
     else {

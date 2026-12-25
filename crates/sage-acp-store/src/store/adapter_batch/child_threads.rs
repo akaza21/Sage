@@ -1,3 +1,4 @@
+use crate::store::store_error::require;
 use rusqlite::{OptionalExtension, Transaction, params};
 
 use sage_acp_protocol::{
@@ -32,24 +33,14 @@ pub(super) fn apply(
         turn_params![owner, mutation.item_id.as_str()],
         |row| row.get(0),
     )?;
-    if kind != "collaboration" {
-        return Err(StoreError::Conflict("childThreadItem"));
-    }
+    require(kind == "collaboration", "childThreadItem")?;
 
     let existing_owner: Option<(String, String, String, i64, String)> = transaction
         .query_row(
             "SELECT project_id,chat_id,session_id,runtime_epoch,parent_thread_id
              FROM acp_child_thread_owners WHERE native_child_thread_id=?1",
             [child.as_str()],
-            |row| {
-                Ok((
-                    row.get(0)?,
-                    row.get(1)?,
-                    row.get(2)?,
-                    row.get(3)?,
-                    row.get(4)?,
-                ))
-            },
+            |row| row.try_into(),
         )
         .optional()?;
     match existing_owner {

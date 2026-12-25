@@ -75,14 +75,7 @@ pub fn load(
             "SELECT config_id,saved,current,reason FROM acp_session_config_notices
              WHERE session_id=?1",
             [session.as_str()],
-            |row| {
-                Ok((
-                    row.get::<_, String>(0)?,
-                    row.get::<_, String>(1)?,
-                    row.get::<_, String>(2)?,
-                    row.get::<_, String>(3)?,
-                ))
-            },
+            |row| <(String, String, String, String)>::try_from(row),
         )
         .optional()
         .db()?;

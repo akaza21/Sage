@@ -159,9 +159,7 @@ pub(super) fn record_turn_undone_in(
     let mut pending = intent::pending(transaction, project, chat)?;
     if let Some(pending) = &mut pending {
         pending.command.now_millis = command.now_millis;
-        if pending.command != *command {
-            return Err(StoreError::Conflict("undoIntent"));
-        }
+        require(pending.command == *command, "undoIntent")?;
         intent::release_reservation(transaction, command)?;
     }
     let thread = if command.harness_reverted {
@@ -256,7 +254,7 @@ pub fn pending_thread_rewind(
                  ORDER BY f.sequence DESC LIMIT 1"
             ),
             [session],
-            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
+            |row| row.try_into(),
         )
         .optional()?;
     let Some((turn, thread, epoch, cut_at)) = row else {

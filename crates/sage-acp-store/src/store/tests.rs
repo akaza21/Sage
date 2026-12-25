@@ -132,7 +132,7 @@ fn a_harness_turn_runs_without_a_prompt_and_fails_when_the_app_crashes() {
             "SELECT ordinal,(SELECT COUNT(*) FROM items WHERE turn_id=turns.id),(SELECT state FROM agent_sessions)
              FROM turns WHERE id='turn-harness'",
             [],
-            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+            |row| row.try_into(),
         )
         .unwrap();
     assert_eq!(stored, (1, 0, "active".into()));
@@ -216,7 +216,7 @@ fn a_cancel_that_cannot_record_its_fact_rolls_back() {
         .query_row(
             "SELECT t.state,t.revision,c.projection_revision FROM turns t JOIN chats c ON c.id=t.chat_id",
             [],
-            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+            |row| row.try_into(),
         )
         .unwrap();
     let revision = running.revision.get() as i64;

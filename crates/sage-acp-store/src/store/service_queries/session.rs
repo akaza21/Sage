@@ -46,17 +46,7 @@ pub fn chat_intent_snapshot_row(
                               'waitingApproval','waitingUser','cancelling')
              WHERE c.project_id=?1 AND c.id=?2",
             params![project_id, chat_id],
-            |row| {
-                Ok((
-                    row.get(0)?,
-                    row.get(1)?,
-                    row.get(2)?,
-                    row.get(3)?,
-                    row.get(4)?,
-                    row.get(5)?,
-                    row.get(6)?,
-                ))
-            },
+            |row| row.try_into(),
         )
         .optional()?)
 }
@@ -172,7 +162,7 @@ pub fn session_binding_and_external(
         .query_row(
             "SELECT binding_id,external_session_id FROM agent_sessions WHERE id=?1",
             [session_id],
-            |row| Ok((row.get(0)?, row.get(1)?)),
+            |row| row.try_into(),
         )
         .optional()?)
 }
@@ -198,7 +188,7 @@ pub fn load_cold_rewind_plan<E>(
             "SELECT capabilities_json, binding_id, external_session_id
                  FROM agent_sessions WHERE project_id=?1 AND chat_id=?2 AND id=?3",
             params![project_id, chat_id, session_id],
-            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+            |row| row.try_into(),
         )
         .optional()?
     else {
