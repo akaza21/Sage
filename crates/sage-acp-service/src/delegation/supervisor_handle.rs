@@ -33,6 +33,13 @@ pub struct DelegationSupervisor {
     pub(super) stopped: bool,
 }
 
+#[derive(PartialEq, Eq)]
+pub(super) enum FollowUp {
+    None,
+    Started,
+    Failed,
+}
+
 #[derive(Clone)]
 pub struct DelegationHandle {
     pub(super) tx: mpsc::Sender<SupervisorCommand>,

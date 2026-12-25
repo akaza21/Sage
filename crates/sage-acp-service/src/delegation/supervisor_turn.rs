@@ -7,8 +7,7 @@ use sage_workbench_store::{
 use tokio::time::Instant;
 
 use super::runner::DelegationNotice;
-use super::supervisor_handle::{DelegationHandle, DelegationSupervisor};
-use super::supervisor_queue::FollowUp;
+use super::supervisor_handle::{DelegationHandle, DelegationSupervisor, FollowUp};
 use super::wake::{DeliveryOutcome, execute_parent_delivery};
 use super::watchdog::WatchdogActionKind;
 

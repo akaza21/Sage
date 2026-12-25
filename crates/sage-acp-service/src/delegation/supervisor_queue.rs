@@ -10,15 +10,8 @@ use sage_workbench_store::{
 use crate::chat_queue::ChatQueueStore as _;
 
 use super::runner::ChildTurnRequest;
-use super::supervisor_handle::{DelegationHandle, DelegationSupervisor};
+use super::supervisor_handle::{DelegationHandle, DelegationSupervisor, FollowUp};
 use super::supervisor_ops::child_turn;
-
-#[derive(PartialEq, Eq)]
-pub(super) enum FollowUp {
-    None,
-    Started,
-    Failed,
-}
 
 impl DelegationHandle {
     /// Clears any pending durable follow-up prompts on a cancelled/failed child so archive is never blocked.
