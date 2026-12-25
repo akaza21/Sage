@@ -3,11 +3,9 @@
 use super::types::WidgetSpecError;
 
 pub(super) fn check_safe_string(field: &'static str, value: &str) -> Result<(), WidgetSpecError> {
+    let unsafe_content = |reason| Err(WidgetSpecError::UnsafeContent { field, reason });
     if value.contains('\0') {
-        return Err(WidgetSpecError::UnsafeContent {
-            field,
-            reason: "NUL byte is not permitted",
-        });
+        return unsafe_content("NUL byte is not permitted");
     }
     let lower: String = value
         .chars()
@@ -19,108 +17,58 @@ pub(super) fn check_safe_string(field: &'static str, value: &str) -> Result<(), 
         || contains_script_uri(&lower, "javascript:")
         || contains_script_uri(&lower, "vbscript:")
     {
-        return Err(WidgetSpecError::UnsafeContent {
-            field,
-            reason: "local file/script URI scheme is not permitted",
-        });
+        return unsafe_content("local file/script URI scheme is not permitted");
     }
     if contains_unc_path(value) || contains_unc_path(&lower) {
-        return Err(WidgetSpecError::UnsafeContent {
-            field,
-            reason: "Windows UNC path is not permitted",
-        });
+        return unsafe_content("Windows UNC path is not permitted");
     }
     Ok(())
+}
+
+/// What follows each `scheme` that starts a word.
+fn after_scheme<'a>(lower: &'a str, scheme: &'a str) -> impl Iterator<Item = &'a str> {
+    lower
+        .match_indices(scheme)
+        .filter(|(start, _)| {
+            !lower[..*start].ends_with(|c: char| c.is_ascii_alphanumeric() || "_-.".contains(c))
+        })
+        .map(|(start, _)| &lower[start + scheme.len()..])
 }
 
 /// Rejects bare script URI invocations (`javascript:alert(1)`, `javascript://...`) while
 /// allowing ordinary prose containing a space after the colon (e.g. `"JavaScript: 42%"`,
 /// `"JavaScript: Node.js"`, `"JavaScript: React; TypeScript: Vue"`, `"JavaScript: done."`).
 fn contains_script_uri(lower: &str, scheme: &str) -> bool {
-    let bytes = lower.as_bytes();
-    let needle = scheme.as_bytes();
-    let mut i = 0;
-    while i + needle.len() <= bytes.len() {
-        if &bytes[i..i + needle.len()] == needle {
-            let prev_ok = i == 0
-                || !(bytes[i - 1].is_ascii_alphanumeric()
-                    || matches!(bytes[i - 1], b'_' | b'-' | b'.'));
-            if prev_ok {
-                let after = &lower[i + needle.len()..];
-                if after.starts_with("//") {
-                    return true;
-                }
-                let ab = after.as_bytes();
-                if let Some(&first) = ab.first()
-                    && (first.is_ascii_alphabetic() || first == b'_')
-                {
-                    let ident_len = ab
-                        .iter()
-                        .take_while(|&&b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'$'))
-                        .count();
-                    let rest = &after[ident_len..];
-                    if rest.starts_with(['(', '.', '=', ';', ':']) {
-                        return true;
-                    }
-                }
-            }
-        }
-        i += 1;
-    }
-    false
+    after_scheme(lower, scheme).any(|after| {
+        let rest =
+            after.trim_start_matches(|c: char| c.is_ascii_alphanumeric() || "_$".contains(c));
+        after.starts_with("//")
+            || (after.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_')
+                && rest.starts_with(['(', '.', '=', ';', ':']))
+    })
 }
 
 /// Rejects local file/SMB URI schemes (`file://...`, `file:\\...`, `smb://...`) without
 /// rejecting ordinary prose such as `"Config file: /etc/app.toml"`.
 fn contains_scheme_ref(lower: &str, scheme: &str) -> bool {
-    let bytes = lower.as_bytes();
-    let needle = scheme.as_bytes();
-    let mut i = 0;
-    while i + needle.len() <= bytes.len() {
-        if &bytes[i..i + needle.len()] == needle {
-            let prev_ok = i == 0
-                || !(bytes[i - 1].is_ascii_alphanumeric()
-                    || matches!(bytes[i - 1], b'_' | b'-' | b'.'));
-            if prev_ok {
-                let after = &lower[i + needle.len()..];
-                if after.starts_with("//") || after.starts_with("\\\\") {
-                    return true;
-                }
-            }
-        }
-        i += 1;
-    }
-    false
+    after_scheme(lower, scheme).any(|after| after.starts_with("//") || after.starts_with("\\\\"))
 }
 
 /// Detects Windows UNC and device paths (`\\server\share`, `\\?\...`, `\\.\...`) without
 /// rejecting ordinary escaped strings such as `\\n` or `\\t`.
 fn contains_unc_path(text: &str) -> bool {
-    let bytes = text.as_bytes();
-    let mut i = 0;
-    while i + 3 < bytes.len() {
-        if bytes[i] == b'\\' && bytes[i + 1] == b'\\' {
-            let next = bytes[i + 2];
-            if matches!(next, b'?' | b'.') && matches!(bytes[i + 3], b'\\' | b'/') {
-                return true;
-            }
-            if next.is_ascii_alphanumeric() {
-                let mut j = i + 2;
-                while j < bytes.len()
-                    && (bytes[j].is_ascii_alphanumeric() || matches!(bytes[j], b'-' | b'.' | b'_'))
-                {
-                    j += 1;
-                }
-                if j + 1 < bytes.len()
-                    && bytes[j] == b'\\'
-                    && !bytes[j + 1].is_ascii_whitespace()
-                    && bytes[j + 1] != b'\\'
-                {
-                    return true;
-                }
-            }
-        }
-        i += 1;
-    }
-    false
+    let is_name = |c: char| c.is_ascii_alphanumeric() || "-._".contains(c);
+    text.char_indices()
+        .filter_map(|(start, _)| text[start..].strip_prefix(r"\\"))
+        .any(|path| {
+            let share = path.trim_start_matches(is_name);
+            [r"?\", "?/", r".\", "./"]
+                .iter()
+                .any(|device| path.starts_with(device))
+                || (path.starts_with(|c: char| c.is_ascii_alphanumeric())
+                    && share.strip_prefix('\\').is_some_and(|share| {
+                        !share.is_empty()
+                            && !share.starts_with(|c: char| c.is_ascii_whitespace() || c == '\\')
+                    }))
+        })
 }
