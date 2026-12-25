@@ -321,12 +321,12 @@ fn add_finished_turns(rt: &BackendRuntime, page: &AcpChatPage, count: u32) {
         "PRAGMA foreign_keys=OFF;
          INSERT INTO agent_sessions(id,project_id,chat_id,ordinal,binding_id,binding_digest,
            capabilities_json,state,residency,created_at,updated_at)
-         VALUES('s','{project}','{chat}',0,'agent',printf('%064d',0),'{PENDING_CAPABILITIES_JSON}',
+         VALUES('session','{project}','{chat}',0,'agent',printf('%064d',0),'{PENDING_CAPABILITIES_JSON}',
            'ready','cold',1,1);
          WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i<{count})
          INSERT INTO turns(id,project_id,chat_id,session_id,runtime_epoch,ordinal,
            client_intent_id,state,delivery_state,created_at,updated_at,terminal_at)
-         SELECT 'turn-'||i,'{project}','{chat}','s',1,i,'intent-'||i,'completed','correlated',i,i,i
+         SELECT 'turn-'||i,'{project}','{chat}','session',1,i,'intent-'||i,'completed','correlated',i,i,i
          FROM n;
          INSERT INTO items(id,project_id,chat_id,session_id,turn_id,runtime_epoch,ordinal,
            origin,kind,lifecycle,external_item_id,payload_json,payload_bytes,payload_digest,
@@ -698,6 +698,7 @@ fn fork_and_rewind_are_offered_only_where_they_can_work() {
 #[gpui::test]
 fn rewind_asks_what_to_restore_and_an_agent_without_fork_does_nothing(cx: &mut TestAppContext) {
     let (_folder, rt, mut page) = empty_chat();
+    add_finished_turns(&rt, &page, 1);
     let edit = ItemContent::ToolCall {
         presentation: ToolPresentation::Edit {
             label: words("Edit src/lib.rs"),
@@ -774,6 +775,32 @@ fn rewind_asks_what_to_restore_and_an_agent_without_fork_does_nothing(cx: &mut T
             .iter()
             .all(|choice| vcx.debug_bounds(choice).is_none())
     );
+
+    let toast = |vcx: &mut VisualTestContext| {
+        settle(vcx);
+        state.update(vcx, |s, _| s.toasts.pop().unwrap().message)
+    };
+    let outcomes = choices.map(|choice| {
+        click(vcx, "rewind-u-primary-turn-1");
+        click(vcx, choice);
+        toast(vcx)
+    });
+    let expected = [false, true].map(|restores_files| {
+        state.update(vcx, |s, cx| {
+            let (session, turn) = (answered.session_id.as_str(), answered.id.as_str());
+            s.rewind_chat_to_turn(
+                chat.clone(),
+                session.into(),
+                turn.into(),
+                restores_files,
+                None,
+                cx,
+            );
+        });
+        toast(vcx)
+    });
+    assert_eq!(outcomes, expected);
+    assert_ne!(outcomes[0], outcomes[1]);
 
     state.update(vcx, |s, _| {
         let page = &mut s.chat_pages.get_mut(&chat).unwrap().page;

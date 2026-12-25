@@ -10,16 +10,16 @@ use sage_domain::{
     harness::HarnessDefinition,
     project::{BootstrapSnapshot, ProjectSwitchRequest},
 };
-use sage_project::MAX_PROJECTS;
+use sage_project::{MAX_PROJECTS, RootRecord};
 
 use super::bootstrap::{
-    active_project_in, empty_snapshot, load_chat_id, load_session, restore_harnesses,
+    OpenSession, active_project_in, empty_snapshot, load_chat_id, load_session, restore_harnesses,
 };
 use super::harness_catalog::HarnessCatalogRestore;
 use super::persist_layout_in;
 use crate::chat_rows::archived_chats_in;
 use crate::project_registry::ProjectRegistryStore;
-use crate::workbench::restore::restore_layout;
+use crate::workbench::restore::{RestoredLayout, restore_layout};
 
 #[cfg(any(test, feature = "test-support"))]
 pub(crate) struct EmptyHarnessCatalog;
@@ -94,11 +94,8 @@ impl WorkbenchStore for Database {
         let roots = self.root_records(&project_id)?;
         let (tabs, archived_chats, active_tab_id, selected_root_id, selected_resource, session) = {
             let connection = self.connection();
-            let restored = restore_layout(&connection, &project_id, &roots)?;
+            let (restored, session) = open_project_in(&connection, &project_id, &roots)?;
             let archived_chats = archived_chats_in(&connection, &project_id)?;
-            let chat_id =
-                load_chat_id(&connection, &project_id, restored.active_tab_id.as_deref())?;
-            let session = load_session(&connection, &project_id, chat_id.as_deref())?;
             (
                 restored.tabs,
                 archived_chats,
@@ -189,12 +186,25 @@ impl WorkbenchStore for Database {
     }
 
     fn switch_project(&self, request: &ProjectSwitchRequest) -> AppResult<()> {
+        let roots = self.root_records(&request.target_project_id)?;
+        open_project_in(&self.connection(), &request.target_project_id, &roots)?;
         let mut connection = self.write_connection()?;
         let transaction = connection.transaction().db()?;
         switch_project_in(&transaction, request)?;
         transaction.commit().db()?;
         Ok(())
     }
+}
+
+fn open_project_in(
+    connection: &rusqlite::Connection,
+    project_id: &str,
+    roots: &[RootRecord],
+) -> AppResult<(RestoredLayout, Option<OpenSession>)> {
+    let layout = restore_layout(connection, project_id, roots)?;
+    let chat_id = load_chat_id(connection, project_id, layout.active_tab_id.as_deref())?;
+    let session = load_session(connection, project_id, chat_id.as_deref())?;
+    Ok((layout, session))
 }
 
 pub(crate) fn switch_project_in(

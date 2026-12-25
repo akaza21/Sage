@@ -70,11 +70,13 @@ pub(super) fn active_project_in(
         .flatten())
 }
 
+pub(super) type OpenSession = (String, String, Option<String>);
+
 pub(super) fn load_session(
     connection: &rusqlite::Connection,
     project_id: &str,
     chat_id: Option<&str>,
-) -> AppResult<Option<(String, String, Option<String>)>> {
+) -> AppResult<Option<OpenSession>> {
     let Some(chat_id) = chat_id else {
         return Ok(None);
     };
