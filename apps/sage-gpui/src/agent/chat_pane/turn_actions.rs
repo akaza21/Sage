@@ -206,10 +206,9 @@ impl TurnMessageActions {
     ) -> Option<Button> {
         let (chat_id, turn_id, st) = (chat_id?.to_owned(), turn_id.to_owned(), st.clone());
         let tip = match self.fork_disabled_reason {
+            None if !self.can_fork => return None,
             _ if self.in_flight => "Waking session…",
-            Some(reason) => reason,
-            None if self.can_fork => "Fork from here",
-            None => return None,
+            reason => reason.unwrap_or("Fork from here"),
         };
         let selector = id.clone();
         let button =

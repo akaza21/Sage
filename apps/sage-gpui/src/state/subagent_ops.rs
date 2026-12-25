@@ -365,16 +365,19 @@ impl WorkbenchState {
         view.load_in_flight = false;
         view.loading = false;
         show(view);
-        let changed_meanwhile = std::mem::take(&mut view.load_dirty).then(|| view.clone());
-        cx.notify();
-        if let Some(view) = changed_meanwhile
-            && let (_, Some(load)) = self.resolve_child_load(
+        let changed_meanwhile = std::mem::take(&mut view.load_dirty).then(|| {
+            (
                 view.identity.origin,
-                &view.parent_chat_id,
-                &view.item_id,
-                &view.child_thread_id,
-                view.project_id.as_deref(),
+                view.parent_chat_id.clone(),
+                view.item_id.clone(),
+                view.child_thread_id.clone(),
+                view.project_id.clone(),
             )
+        });
+        cx.notify();
+        if let Some((origin, parent, item, child, project)) = changed_meanwhile
+            && let (_, Some(load)) =
+                self.resolve_child_load(origin, &parent, &item, &child, project.as_deref())
         {
             self.spawn_child_transcript_load(load, slot, cx);
         }
