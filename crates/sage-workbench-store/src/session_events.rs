@@ -10,7 +10,6 @@ use sage_core::{
 };
 use serde::{Deserialize, Serialize};
 
-use sage_core::limits::LIMITS;
 use sage_db::database::Database;
 use sage_domain::chat::{ChatMessage, SimulatorTurnResult};
 
@@ -188,7 +187,6 @@ fn messages_for_chat_in(
     connection: &rusqlite::Connection,
     chat_id: &str,
 ) -> AppResult<Vec<ChatMessage>> {
-    verify_chat_item_ledgers(connection, chat_id)?;
     let welcome = legacy_welcome_turn_id(connection, chat_id)
         .db()?
         .unwrap_or_default();
@@ -258,45 +256,4 @@ fn payload(role: &str, text: &str) -> AppResult<String> {
         ));
     }
     Ok(payload)
-}
-
-fn verify_chat_item_ledgers(connection: &rusqlite::Connection, chat_id: &str) -> AppResult<()> {
-    let session_count: i64 = connection
-        .query_row(
-            "SELECT COUNT(*) FROM (
-           SELECT 1 FROM agent_sessions WHERE chat_id=?1 LIMIT ?2
-         )",
-            params![chat_id, LIMITS.durable.sessions_per_chat as i64 + 1],
-            |row| row.get(0),
-        )
-        .db()?;
-    if session_count > LIMITS.durable.sessions_per_chat as i64 {
-        return Err(AppError::ResourceLimit(
-            "simulator Chat exceeds its session-attempt limit".into(),
-        ));
-    }
-    let mismatch: bool = connection
-        .query_row(
-            "SELECT EXISTS(
-           SELECT 1 FROM agent_sessions s
-           LEFT JOIN acp_session_usage u ON u.session_id=s.id
-           WHERE s.chat_id=?1 AND (
-             u.session_id IS NULL OR u.item_count > ?2 OR
-             u.item_count <> (
-               SELECT COUNT(*) FROM (
-                 SELECT 1 FROM items i WHERE i.session_id=s.id LIMIT ?3
-               )
-             )
-           ) LIMIT 1
-         )",
-            params![chat_id, MAX_SESSION_EVENTS, MAX_SESSION_EVENTS + 1],
-            |row| row.get(0),
-        )
-        .db()?;
-    if mismatch {
-        return Err(AppError::InvalidRequest(
-            "simulator Chat usage ledger does not match durable Items".into(),
-        ));
-    }
-    Ok(())
 }
