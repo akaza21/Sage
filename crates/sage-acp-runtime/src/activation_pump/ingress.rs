@@ -2,7 +2,7 @@ use super::{capabilities, *};
 use crate::adapter_pump::ingress::unadmittable::{
     DecodedStep, recover_or_route_dense_frame, route_unadmittable_envelope,
 };
-use sage_acp_core::Frame;
+use sage_acp_core::{Frame, FrameError};
 
 impl<A: HarnessAdapter, J: ActivationJournal, R: ResourceMapper> ActivationPump<A, J, R> {
     pub async fn push_stdout_chunk(
@@ -11,30 +11,8 @@ impl<A: HarnessAdapter, J: ActivationJournal, R: ResourceMapper> ActivationPump<
         now_millis: i64,
     ) -> Result<bool, ActivationPumpError> {
         self.ensure_live()?;
-        let was_aligned = self.decoder_frame_aligned;
-        let frame = self.decoder.push_chunk(chunk).map_err(|error| {
-            self.decoder_frame_aligned = false;
-            self.fail_closed();
-            let method = self
-                .decoder
-                .take_rejected_method()
-                .or_else(|| sage_acp_core::extract_wire_tag(chunk));
-            ActivationPumpError::Frame(sage_acp_core::FrameFailure::from_transport(error, method))
-        })?;
-        let step = if let Some(envelope) = self.decoder.take_unadmittable() {
-            DecodedStep::Unadmittable(Box::new(envelope))
-        } else if let Some(frame) = frame {
-            DecodedStep::Frame(frame)
-        } else {
-            DecodedStep::None
-        };
-        self.decoder_frame_aligned = match &step {
-            DecodedStep::Frame(_) | DecodedStep::Unadmittable(_) => {
-                !self.decoder.has_pending_input()
-            }
-            DecodedStep::None => was_aligned && chunk.is_empty(),
-        };
-        self.accept_optional(step, now_millis).await
+        let read = self.decoder.push_chunk(chunk);
+        self.accept_read(read, chunk, now_millis).await
     }
 
     pub(crate) async fn drain_stdout(
@@ -42,23 +20,8 @@ impl<A: HarnessAdapter, J: ActivationJournal, R: ResourceMapper> ActivationPump<
         now_millis: i64,
     ) -> Result<bool, ActivationPumpError> {
         self.ensure_live()?;
-        let frame = self.decoder.drain_pending().map_err(|error| {
-            self.decoder_frame_aligned = false;
-            self.fail_closed();
-            let method = self.decoder.take_rejected_method();
-            ActivationPumpError::Frame(sage_acp_core::FrameFailure::from_transport(error, method))
-        })?;
-        let step = if let Some(envelope) = self.decoder.take_unadmittable() {
-            DecodedStep::Unadmittable(Box::new(envelope))
-        } else if let Some(frame) = frame {
-            DecodedStep::Frame(frame)
-        } else {
-            DecodedStep::None
-        };
-        if !matches!(step, DecodedStep::None) && !self.decoder.has_pending_input() {
-            self.decoder_frame_aligned = true;
-        }
-        self.accept_optional(step, now_millis).await
+        let read = self.decoder.drain_pending();
+        self.accept_read(read, &[], now_millis).await
     }
 
     pub(crate) async fn finish_stdout(
@@ -66,21 +29,23 @@ impl<A: HarnessAdapter, J: ActivationJournal, R: ResourceMapper> ActivationPump<
         now_millis: i64,
     ) -> Result<bool, ActivationPumpError> {
         self.ensure_live()?;
-        let frame = self.decoder.finish().map_err(|error| {
-            self.decoder_frame_aligned = false;
-            self.fail_closed();
-            let method = self.decoder.take_rejected_method();
-            ActivationPumpError::Frame(sage_acp_core::FrameFailure::from_transport(error, method))
-        })?;
-        let step = if let Some(envelope) = self.decoder.take_unadmittable() {
-            DecodedStep::Unadmittable(Box::new(envelope))
-        } else if let Some(frame) = frame {
-            DecodedStep::Frame(frame)
-        } else {
-            DecodedStep::None
-        };
-        self.decoder_frame_aligned = !self.decoder.has_pending_input();
-        self.accept_optional(step, now_millis).await
+        let read = self.decoder.finish();
+        self.accept_read(read, &[], now_millis).await
+    }
+
+    async fn accept_read(
+        &mut self,
+        read: Result<Option<Frame>, FrameError>,
+        chunk: &[u8],
+        now_millis: i64,
+    ) -> Result<bool, ActivationPumpError> {
+        match DecodedStep::take(&mut self.decoder, read, chunk) {
+            Ok(step) => self.accept_optional(step, now_millis).await,
+            Err(failure) => {
+                self.fail_closed();
+                Err(ActivationPumpError::Frame(failure))
+            }
+        }
     }
 
     async fn accept_optional(

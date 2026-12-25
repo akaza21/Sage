@@ -3,17 +3,12 @@ use crate::{
 };
 use sage_acp_store::{SendObservation, StoreError};
 
-use super::{
-    FirstTurnWorkerContext, FirstTurnWorkerState, HarnessProcess, RunnerExit,
-    configuration::{PendingConfig, fail_pending_config},
-    failed,
-};
+use super::{FirstTurnWorkerContext, FirstTurnWorkerState, HarnessProcess, RunnerExit, failed};
 use crate::PreparedProcessWrite;
 
 pub(super) async fn reconcile<H: HarnessProcess, Auth: ProjectIntentAuthority>(
     mut active: PreparedProcessWrite<H>,
     context: &FirstTurnWorkerContext<Auth>,
-    pending_config: &mut Option<PendingConfig>,
 ) -> RunnerExit<H> {
     if active.steer_pending() {
         active.reject_steer(HostError::SteerOutcomeUnknown);
@@ -23,7 +18,7 @@ pub(super) async fn reconcile<H: HarnessProcess, Auth: ProjectIntentAuthority>(
     }
     active = match reconcile_unknown(active, context).await {
         Ok(active) => active,
-        Err(active) => return fail(active, pending_config),
+        Err(active) => return fail(active),
     };
     if !active.turn.dispatch.is_terminal()
         || (matches!(
@@ -41,13 +36,13 @@ pub(super) async fn reconcile<H: HarnessProcess, Auth: ProjectIntentAuthority>(
                 let active = failure.state.mark_durable_mutation_unknown();
                 match reconcile_unknown(active, context).await {
                     Ok(active) => active,
-                    Err(active) => return fail(active, pending_config),
+                    Err(active) => return fail(active),
                 }
             }
-            Err(failure) => return fail(failure.state, pending_config),
+            Err(failure) => return fail(failure.state),
         };
     }
-    fail(active, pending_config)
+    fail(active)
 }
 
 async fn reconcile_unknown<H: HarnessProcess, Auth: ProjectIntentAuthority>(
@@ -64,11 +59,7 @@ async fn reconcile_unknown<H: HarnessProcess, Auth: ProjectIntentAuthority>(
         .map_err(|failure| failure.state)
 }
 
-fn fail<H: HarnessProcess>(
-    active: PreparedProcessWrite<H>,
-    pending_config: &mut Option<PendingConfig>,
-) -> RunnerExit<H> {
-    fail_pending_config(pending_config, HostError::RecoveryRequired);
+fn fail<H: HarnessProcess>(active: PreparedProcessWrite<H>) -> RunnerExit<H> {
     failed(FirstTurnWorkerState::Active(Box::new(active)))
 }
 

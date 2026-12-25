@@ -29,13 +29,11 @@ pub(crate) fn refused_turn_notice() -> Result<SessionNotice, AdapterPumpError> {
     })
 }
 
+use crate::adapter_pump::ingress::unadmittable::transport_failure;
+
 impl<A: HarnessAdapter, J: AdapterBatchJournal, R: ResourceMapper> CompletedPumpParts<A, J, R> {
     pub fn turn_started(&self) -> bool {
         self.turn_started
-    }
-
-    pub(crate) fn harness_turn_authority(&self) -> Option<sage_acp_core::HarnessTurnAuthority> {
-        self.adapter.harness_turn_authority()
     }
 
     pub async fn decline_started_turn(
@@ -60,8 +58,7 @@ impl<A: HarnessAdapter, J: AdapterBatchJournal, R: ResourceMapper> CompletedPump
         crate::adapter_pump::write_idle_egress(&mut self.adapter, egress, transport)?;
         let frame = if self.idle_decoder.has_pending_input() {
             self.idle_decoder.drain_pending().map_err(|error| {
-                let method = self.idle_decoder.take_rejected_method();
-                AdapterPumpError::Frame(sage_acp_core::FrameFailure::from_transport(error, method))
+                AdapterPumpError::Frame(transport_failure(&mut self.idle_decoder, error, &[]))
             })?
         } else {
             None

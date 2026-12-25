@@ -1,8 +1,8 @@
 use std::collections::HashSet;
 
 use sage_acp_core::{
-    AdapterEvent, AdapterRuntimeError, EgressTransport, Frame, HarnessAdapter,
-    IncrementalFrameDecoder, ResourceMapper,
+    AdapterEvent, AdapterRuntimeError, Frame, HarnessAdapter, IncrementalFrameDecoder,
+    ResourceMapper,
 };
 use sage_acp_protocol::{
     intent::{ExternalId, session_event::PendingSessionEvents},
@@ -18,38 +18,15 @@ use super::{
     error::{AdapterPumpError, NonfatalRefusal},
     events::{DurableAdapterEvent, TurnScope},
     payload::hex,
-    session_config::poll_title,
 };
 
 mod harness_turn;
 mod rebind;
 pub(crate) use harness_turn::{JOINED_TURN_REFUSED, refused_turn_notice};
 
-impl<A: HarnessAdapter, J: AdapterBatchJournal, R: ResourceMapper> CompletedPumpParts<A, J, R> {
-    pub(crate) fn poll_title(
-        &mut self,
-        cancel: bool,
-        transport: &mut impl EgressTransport,
-    ) -> Result<bool, crate::HostError> {
-        poll_title(&mut self.adapter, cancel, transport)
-    }
-    pub(crate) fn validate_command_prompt(
-        &self,
-        prompt: &sage_acp_core::Prompt,
-        access: sage_acp_protocol::access_mode::SessionAccessMode,
-    ) -> Result<(), crate::HostError> {
-        if let Some(refusal) = self.adapter.prompt_refusal(prompt, access) {
-            return Err(crate::HostError::PromptRefused(refusal));
-        }
-        if let Some(revision) = prompt.command_revision {
-            self.adapter
-                .available_commands()
-                .validate(revision, prompt.as_str())
-                .map_err(|_| crate::HostError::Intent)?;
-        }
-        Ok(())
-    }
+use crate::adapter_pump::ingress::unadmittable::transport_failure;
 
+impl<A: HarnessAdapter, J: AdapterBatchJournal, R: ResourceMapper> CompletedPumpParts<A, J, R> {
     pub async fn accept_idle_stdout_chunk(
         &mut self,
         chunk: &[u8],
@@ -62,11 +39,7 @@ impl<A: HarnessAdapter, J: AdapterBatchJournal, R: ResourceMapper> CompletedPump
         self.idle_decoder
             .set_envelope_spec(self.adapter.envelope_spec());
         let frame = self.idle_decoder.push_chunk(chunk).map_err(|error| {
-            let method = self
-                .idle_decoder
-                .take_rejected_method()
-                .or_else(|| sage_acp_core::extract_wire_tag(chunk));
-            AdapterPumpError::Frame(sage_acp_core::FrameFailure::from_transport(error, method))
+            AdapterPumpError::Frame(transport_failure(&mut self.idle_decoder, error, chunk))
         })?;
         self.read_idle_frames(frame, chunk.len(), now_millis, transport)
             .await
@@ -229,8 +202,7 @@ impl<A: HarnessAdapter, J: AdapterBatchJournal, R: ResourceMapper> CompletedPump
                 break;
             }
             frame = self.idle_decoder.drain_pending().map_err(|error| {
-                let method = self.idle_decoder.take_rejected_method();
-                AdapterPumpError::Frame(sage_acp_core::FrameFailure::from_transport(error, method))
+                AdapterPumpError::Frame(transport_failure(&mut self.idle_decoder, error, &[]))
             })?;
         }
         self.commit_session_events(session_events, chunk_bytes, now_millis)
@@ -311,7 +283,6 @@ impl<A: HarnessAdapter, J: AdapterBatchJournal, R: ResourceMapper> CompletedPump
 impl<A: HarnessAdapter, J: AdapterBatchJournal, R: ResourceMapper> AdapterPump<A, J, R> {
     pub(crate) fn restore_decoder(&mut self, mut decoder: IncrementalFrameDecoder) {
         decoder.set_envelope_spec(self.adapter.envelope_spec());
-        self.decoder_frame_aligned = decoder.is_frame_aligned();
         self.decoder = decoder;
     }
     pub(crate) fn queued_stdout_repeats_terminal(&self, chunks: &[Vec<u8>]) -> bool {
@@ -354,7 +325,7 @@ impl<A: HarnessAdapter, J: AdapterBatchJournal, R: ResourceMapper> AdapterPump<A
             && self.terminal.is_some()
             && self.pending.is_empty()
             && self.pending_permissions.is_empty()
-            && (self.decoder_frame_aligned || self.next_turn_started)
+            && (self.decoder.is_frame_aligned() || self.next_turn_started)
             && data_empty
             && control_empty
             && reply_empty

@@ -68,7 +68,6 @@ impl<A: HarnessAdapter, J: AdapterBatchJournal, R: ResourceMapper> CompletedPump
             admission,
         );
         pump.next_synthetic_item = next_synthetic_item;
-        pump.decoder_frame_aligned = self.idle_decoder.is_frame_aligned();
         pump.decoder = self.idle_decoder;
         Ok(pump)
     }

@@ -1,7 +1,8 @@
 use sage_acp_core::{
-    AdapterBatch, AdapterRuntimeError, EnvelopeKind, EnvelopeReason, Frame, FrameFailure,
-    FrameFailureKind, HarnessAdapter, OversizedResponseOutcome, ResourceMapper, ScannedEnvelope,
-    StructuralError, scan_envelope,
+    AdapterBatch, AdapterRuntimeError, EnvelopeKind, EnvelopeReason, Frame, FrameError,
+    FrameFailure, FrameFailureKind, HarnessAdapter, IncrementalFrameDecoder,
+    OversizedResponseOutcome, ResourceMapper, ScannedEnvelope, StructuralError, extract_wire_tag,
+    scan_envelope,
 };
 
 use super::{
@@ -17,6 +18,32 @@ pub(crate) enum DecodedStep {
     None,
     Frame(Frame),
     Unadmittable(Box<ScannedEnvelope>),
+}
+
+impl DecodedStep {
+    pub(crate) fn take(
+        decoder: &mut IncrementalFrameDecoder,
+        read: Result<Option<Frame>, FrameError>,
+        chunk: &[u8],
+    ) -> Result<Self, FrameFailure> {
+        let frame = read.map_err(|error| transport_failure(decoder, error, chunk))?;
+        Ok(match (decoder.take_unadmittable(), frame) {
+            (Some(envelope), _) => Self::Unadmittable(Box::new(envelope)),
+            (None, Some(frame)) => Self::Frame(frame),
+            (None, None) => Self::None,
+        })
+    }
+}
+
+pub(crate) fn transport_failure(
+    decoder: &mut IncrementalFrameDecoder,
+    error: FrameError,
+    chunk: &[u8],
+) -> FrameFailure {
+    let method = decoder
+        .take_rejected_method()
+        .or_else(|| extract_wire_tag(chunk));
+    FrameFailure::from_transport(error, method)
 }
 
 /// Unified Plane A router for oversized (`> 1 MiB`) and structurally dense

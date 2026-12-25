@@ -10,7 +10,7 @@ use sage_acp_store::StoreError;
 use super::{
     FirstTurnWorkerContext, FirstTurnWorkerRecovery, FirstTurnWorkerState, HarnessProcess,
     RunnerExit,
-    configuration::{PendingConfig, settle_idle_refusal},
+    configuration::{PendingConfig, settle_refusal},
     failed,
 };
 use crate::{
@@ -73,7 +73,7 @@ async fn open<H: HarnessProcess, Auth: ProjectIntentAuthority>(
             {
                 Ok(()) => {}
                 Err(AdapterPumpError::Refused(refusal))
-                    if settle_idle_refusal(pending_config, refusal) => {}
+                    if settle_refusal(pending_config, refusal) => {}
                 Err(error) => {
                     tracing::warn!(
                         activation_checkpoint = "live_runner.harness_turn.decline",

@@ -1,5 +1,5 @@
 use crate::{AdapterBatchJournal, PrepareRecovery, ProjectIntentAuthority, SendCoordinator};
-use sage_acp_core::ActiveTurnIntent;
+use sage_acp_core::{ActiveTurnIntent, HarnessAdapter};
 
 use super::{
     CompletedDriverParts, PrepareDriverTurnError, PrepareDriverTurnFailure, PreparedDriverTurn,
@@ -19,7 +19,7 @@ impl<H: HarnessProcess, J: AdapterBatchJournal> CompletedDriverParts<H, J> {
                 error: PrepareDriverTurnError::MissingLease,
             }));
         };
-        let mode = self.completed.harness_turn_authority();
+        let mode = self.completed.adapter.harness_turn_authority();
         let dispatch = match lease.open_harness_turn(coordinator, mode, now_millis).await {
             Ok(dispatch) => dispatch,
             Err(failure) => {

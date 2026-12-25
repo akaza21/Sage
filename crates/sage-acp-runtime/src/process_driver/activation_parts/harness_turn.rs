@@ -1,5 +1,6 @@
 use super::*;
 use crate::HarnessProcess;
+use sage_acp_core::HarnessAdapter;
 
 impl<H: HarnessProcess> CompletedActivationDriverParts<H> {
     pub(crate) async fn prepare_first_harness_turn<Auth: ProjectIntentAuthority>(
@@ -7,7 +8,7 @@ impl<H: HarnessProcess> CompletedActivationDriverParts<H> {
         coordinator: &SendCoordinator<Auth>,
         now_millis: i64,
     ) -> Result<PreparedActivationTurn<H>, Box<PrepareActivationTurnFailure<Self>>> {
-        let mode = self.parts.harness_turn_authority();
+        let mode = self.parts.adapter.harness_turn_authority();
         let dispatch = match self
             .parts
             .journal()

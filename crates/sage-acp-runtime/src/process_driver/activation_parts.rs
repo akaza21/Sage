@@ -8,8 +8,8 @@ use crate::{
     ProjectionPublisher, RecoveryActivationParts, SendCoordinator, SessionPumpIntent,
     SessionTreeLease, SqliteAdapterBatchJournal, TeardownActivationParts,
 };
-use sage_acp_core::ActiveTurnIntent;
 use sage_acp_core::IncrementalFrameDecoder;
+use sage_acp_core::{ActiveTurnIntent, HarnessAdapter};
 use sage_acp_protocol::scheduler::RuntimeOwner;
 use sage_acp_store::PrepareTurnCommand;
 
@@ -126,9 +126,9 @@ impl<H: HarnessProcess> PreparedActivationTurn<H> {
     ) -> FirstTurnDriverResult<H> {
         if started_by_harness != self.parts.parts.turn_started()
             || !(started_by_harness || self.parts.ready_to_bind())
-            || (self.parts.parts.config_pending()
+            || (self.parts.parts.adapter.config_pending()
                 && !(started_by_harness
-                    && self.parts.parts.harness_turn_authority()
+                    && self.parts.parts.adapter.harness_turn_authority()
                         == Some(sage_acp_core::HarnessTurnAuthority::Questions)))
         {
             return Err(FirstTurnBindFailure::retained(

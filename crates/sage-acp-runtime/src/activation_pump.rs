@@ -125,7 +125,6 @@ pub struct ActivationPump<A, J, R> {
     resources: R,
     intent: ActivationIntent,
     decoder: IncrementalFrameDecoder,
-    decoder_frame_aligned: bool,
     egress: ReservedQueue<AdapterEgress>,
     phase: Phase,
     initialize_attempts: u8,
@@ -181,7 +180,6 @@ impl<A: HarnessAdapter, J: ActivationJournal, R: ResourceMapper> ActivationPump<
             resources,
             intent,
             decoder,
-            decoder_frame_aligned: true,
             egress,
             phase: Phase::Dormant,
             initialize_attempts: 0,
@@ -217,8 +215,7 @@ impl<A: HarnessAdapter, J: ActivationJournal, R: ResourceMapper> ActivationPump<
     pub fn completion_ready(&self) -> bool {
         self.phase == Phase::Ready
             && self.ready.is_some()
-            && self.decoder_frame_aligned
-            && !self.decoder.has_pending_input()
+            && self.decoder.is_frame_aligned()
             && self.queues_empty()
     }
 

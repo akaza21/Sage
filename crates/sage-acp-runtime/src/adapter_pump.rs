@@ -48,14 +48,14 @@ use sage_acp_core::{ActiveTurnIntent, EgressTransport};
 use steer::SteeredItems;
 
 pub struct CompletedPumpParts<A, J, R> {
-    pub(super) adapter: A,
+    pub(crate) adapter: A,
     pub(super) journal: J,
     resources: R,
     publisher: Arc<dyn ProjectionPublisher>,
     session_intent: SessionPumpIntent,
     terminal_cursor: AdapterTurnCursor,
     next_synthetic_item: u64,
-    pub(super) idle_decoder: IncrementalFrameDecoder,
+    pub(crate) idle_decoder: IncrementalFrameDecoder,
     pub(super) turn_started: bool,
     started_child_turns: HashSet<ExternalId>,
 }
@@ -109,13 +109,12 @@ pub enum FlushDisposition {
 
 pub struct AdapterPump<A, J, R> {
     foreground: Option<sage_acp_core::ForegroundLease>,
-    adapter: A,
+    pub(crate) adapter: A,
     journal: J,
     resources: R,
     publisher: Arc<dyn ProjectionPublisher>,
     intent: PumpIntent,
     decoder: IncrementalFrameDecoder,
-    decoder_frame_aligned: bool,
     stdout_preamble: Option<StdoutPreambleWindow>,
     egress: ReservedQueue<AdapterEgress>,
     pending: PendingIngress,
@@ -200,7 +199,6 @@ impl<A: HarnessAdapter, J: AdapterBatchJournal, R: ResourceMapper> AdapterPump<A
             publisher,
             intent,
             decoder,
-            decoder_frame_aligned: true,
             stdout_preamble: Some(StdoutPreambleWindow::default()),
             egress: admission.egress,
             pending: PendingIngress::new(),

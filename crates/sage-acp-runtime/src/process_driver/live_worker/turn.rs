@@ -1,6 +1,7 @@
 use std::sync::Arc;
 
-use crate::{HostError, ProjectIntentAuthority};
+use crate::{HostError, HostPromptIntent, ProjectIntentAuthority};
+use sage_acp_core::HarnessAdapter;
 
 use super::super::{
     ActiveCloseBeginState, CompletedActivationDriverParts, CompletedDriverParts, DriverError,
@@ -12,6 +13,23 @@ use super::{ClosingStage, FirstTurnWorkerContext, FirstTurnWorkerState, closing}
 
 #[path = "turn/prepare_error.rs"]
 mod prepare_error;
+
+fn validate_command_prompt(
+    adapter: &impl HarnessAdapter,
+    intent: &HostPromptIntent,
+) -> Result<(), HostError> {
+    let prompt = &intent.command.prompt;
+    if let Some(refusal) = adapter.prompt_refusal(prompt, intent.access_mode) {
+        return Err(HostError::PromptRefused(refusal));
+    }
+    if let Some(revision) = prompt.command_revision {
+        adapter
+            .available_commands()
+            .validate(revision, prompt.as_str())
+            .map_err(|_| HostError::Intent)?;
+    }
+    Ok(())
+}
 
 pub(super) async fn handle_reusable<H: HarnessProcess, Auth: ProjectIntentAuthority>(
     parts: Box<CompletedDriverParts<H>>,
@@ -25,10 +43,7 @@ pub(super) async fn handle_reusable<H: HarnessProcess, Auth: ProjectIntentAuthor
                 responder.respond(Err(HostError::Intent));
                 return FirstTurnWorkerState::Reusable(parts);
             }
-            if let Err(error) = parts
-                .completed
-                .validate_command_prompt(&intent.command.prompt, intent.access_mode)
-            {
+            if let Err(error) = validate_command_prompt(&parts.completed.adapter, &intent) {
                 responder.respond(Err(error));
                 return FirstTurnWorkerState::Reusable(parts);
             }
@@ -82,10 +97,7 @@ pub(super) async fn handle_idle<H: HarnessProcess, Auth: ProjectIntentAuthority>
                 responder.respond(Err(HostError::Intent));
                 return FirstTurnWorkerState::Idle(parts);
             }
-            if let Err(error) = parts
-                .parts
-                .validate_command_prompt(&intent.command.prompt, intent.access_mode)
-            {
+            if let Err(error) = validate_command_prompt(&parts.parts.adapter, &intent) {
                 responder.respond(Err(error));
                 return FirstTurnWorkerState::Idle(parts);
             }

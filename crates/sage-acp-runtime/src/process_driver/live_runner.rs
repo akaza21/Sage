@@ -1,8 +1,7 @@
 use std::{any::Any, sync::Arc, time::Instant};
 
 use crate::{
-    ActivationProcessDriver, BlockingStdout, HostError, ProjectIntentAuthority,
-    RunnerProcessControl,
+    ActivationProcessDriver, BlockingStdout, ProjectIntentAuthority, RunnerProcessControl,
 };
 use sage_acp_core::TreeExit;
 
@@ -11,7 +10,10 @@ use super::{
     FirstTurnWorkerContext, FirstTurnWorkerRecovery, FirstTurnWorkerState, HarnessProcess,
     ProcessExitWatcher, WorkerEnvelope,
 };
-use crate::BoundedThread;
+use crate::{
+    BoundedThread,
+    adapter_pump::session_config::{hydrate_goal, hydrate_model_config},
+};
 
 mod activation;
 mod classification;
@@ -47,11 +49,13 @@ impl RunOutcome {
     }
 }
 
-enum RunnerAction<H: HarnessProcess> {
-    Continue(FirstTurnWorkerState<H>),
-    Failure(FirstTurnWorkerState<H>),
-    Shutdown(Box<FirstTurnWorkerState<H>>, WorkerEnvelope),
-}
+type RunnerStep<H> = Result<
+    (
+        FirstTurnWorkerState<H>,
+        Option<sage_acp_store::AdapterTurnCursor>,
+    ),
+    RunnerExit<H>,
+>;
 
 pub(super) struct RunnerExit<H: HarnessProcess> {
     state: FirstTurnWorkerState<H>,
@@ -145,8 +149,9 @@ fn run<
             }
         };
     if let FirstTurnWorkerState::Idle(parts) = &mut initial {
-        parts.parts.hydrate_model_config(&mut parts.transport);
-        parts.parts.hydrate_goal(&mut parts.transport);
+        let adapter = &mut parts.parts.adapter;
+        hydrate_model_config(adapter, &mut parts.transport);
+        hydrate_goal(adapter, &mut parts.transport);
     }
     if ready.send(Ok(())).is_err() {
         let (recovery, _) = finish(
@@ -263,19 +268,6 @@ fn failed<H: HarnessProcess>(state: FirstTurnWorkerState<H>) -> RunnerExit<H> {
             .unwrap_or(TreeExit::ProtocolFailure),
         _ => TreeExit::ProtocolFailure,
     };
-    RunnerExit {
-        state,
-        shutdown: None,
-        reason,
-    }
-}
-
-fn failed_with_exit<H: HarnessProcess>(
-    state: FirstTurnWorkerState<H>,
-    reason: TreeExit,
-    pending_config: &mut Option<configuration::PendingConfig>,
-) -> RunnerExit<H> {
-    configuration::fail_pending_config(pending_config, HostError::RecoveryRequired);
     RunnerExit {
         state,
         shutdown: None,
