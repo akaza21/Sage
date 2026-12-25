@@ -38,9 +38,9 @@ use sage_workbench_store::{
     ArchivedChatDeleteStore, ChatArchiveStore, ChildGenerationRef, CreateSubthreadInput,
     CreateSubthreadOutcome, DelegatedSubthreadSummary, HarnessCatalogRestore,
     MAX_WAKES_PER_ROOT_LIFETIME, OfferWakeOutcome, ProjectCreateStore, SubthreadState,
-    TransitionRequest, WaitReason, WakeDeliveryMode, WakeMode, WorkbenchStore, WorkspaceMode,
+    SubthreadTransition, WaitReason, WakeDeliveryMode, WakeMode, WorkbenchStore, WorkspaceMode,
     create_delegated_subthread, encode_cursor, get_delegated_subthread, insert_new_chat,
-    offer_wake, reconcile_delegation_on_startup, transition_subthread_state,
+    move_subthread, offer_wake, reconcile_delegation_on_startup,
 };
 use serde_json::{Value, json};
 use tokio::runtime::Runtime;
@@ -310,17 +310,11 @@ impl Delegation {
     }
 
     fn transition(&self, child: &str, to_state: SubthreadState, wait_reason: Option<WaitReason>) {
-        let request = TransitionRequest {
-            project_id: &self.project,
-            child_chat_id: child,
-            allowed_from: &[SubthreadState::Queued, SubthreadState::Starting],
-            to_state,
-            state_reason: None,
-            wait_reason,
-            increment_settle_generation: to_state == SubthreadState::Completed,
-            progress_at_ms: Some(10),
-        };
-        transition_subthread_state(&self.db, request).unwrap();
+        let from = &[SubthreadState::Queued, SubthreadState::Starting];
+        let transition = SubthreadTransition::new(from, to_state)
+            .waiting_for(wait_reason)
+            .settling(to_state == SubthreadState::Completed);
+        move_subthread(&self.db, &self.project, child, transition).unwrap();
     }
 
     fn offer_wake(&self, parent: &str, children: &[ChildGenerationRef]) -> String {

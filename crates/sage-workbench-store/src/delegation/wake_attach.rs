@@ -2,7 +2,9 @@ use rusqlite::params;
 use sage_core::{error::AppResult, time::now_millis};
 use sage_db::{database::Database, error::SqliteResultExt, query::Query};
 
-use super::wakes::{ChildGenerationRef, PendingWakeChild, collect_pending_wake_children};
+use super::wakes::{
+    ChildGenerationRef, PendingWakeChild, collect_pending_wake_children, notify_children,
+};
 
 pub fn peek_pending_attached_updates(
     database: &Database,
@@ -33,38 +35,18 @@ pub fn commit_attached_updates(
     if children.is_empty() {
         return Ok(());
     }
-    let now = now_millis();
     let mut connection = database.write_connection()?;
     let tx = connection.transaction().db()?;
-    for item in children {
-        tx.run(
-            "UPDATE delegated_subthreads
-             SET notified_generation = MIN(settle_generation, MAX(notified_generation, ?3)),
-                 updated_at = ?4
-             WHERE project_id=?1 AND child_chat_id=?2",
-            params![project_id, item.child_chat_id, item.generation, now],
-        )?;
-    }
-    let has_more_pending: bool = tx.one(
-        "SELECT EXISTS(
-               SELECT 1 FROM delegated_subthreads
-               WHERE project_id=?1 AND parent_chat_id=?2
-                 AND wake_mode='always'
-                 AND lifecycle <> 'orphaned'
-                 AND notified_generation < settle_generation
-                 AND offered_wake_id IS NULL
-             )",
-        params![project_id, parent_chat_id],
-        |r| r.get(0),
-    )?;
-    if !has_more_pending {
-        tx.run(
-            "UPDATE delegation_wakes
-             SET state='accepted', updated_at=?3
+    notify_children(&tx, project_id, children, None)?;
+    tx.run(
+        "UPDATE delegation_wakes SET state='accepted', updated_at=?3
+         WHERE project_id=?1 AND parent_chat_id=?2 AND mode='capped' AND state='offered'
+           AND NOT EXISTS(
+             SELECT 1 FROM delegated_subthreads
              WHERE project_id=?1 AND parent_chat_id=?2
-               AND mode='capped' AND state='offered'",
-            params![project_id, parent_chat_id, now],
-        )?;
-    }
+               AND wake_mode='always' AND lifecycle <> 'orphaned'
+               AND notified_generation < settle_generation AND offered_wake_id IS NULL)",
+        params![project_id, parent_chat_id, now_millis()],
+    )?;
     tx.commit().db()
 }

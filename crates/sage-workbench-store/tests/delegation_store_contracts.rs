@@ -5,9 +5,8 @@ use rusqlite::params;
 use sage_domain::chat::ChatDeleteRequest;
 use sage_workbench_store::{
     ArchivedChatDeleteStore, CreateSubthreadInput, CreateSubthreadOutcome, SubthreadState,
-    TransitionRequest, WakeMode, WorkspaceMode, cancel_descendants_in_store,
-    create_delegated_subthread, insert_new_chat, reconcile_delegation_on_startup,
-    transition_subthread_state,
+    SubthreadTransition, WakeMode, WorkspaceMode, cancel_descendants_in_store,
+    create_delegated_subthread, insert_new_chat, move_subthread, reconcile_delegation_on_startup,
 };
 
 fn add_child(store: &TestStore, parent: &str) -> String {
@@ -39,21 +38,9 @@ fn add_child(store: &TestStore, parent: &str) -> String {
 }
 
 fn complete(store: &TestStore, child: &str) {
-    let outcome = transition_subthread_state(
-        &store.db,
-        TransitionRequest {
-            project_id: &store.project,
-            child_chat_id: child,
-            allowed_from: &[SubthreadState::Queued],
-            to_state: SubthreadState::Completed,
-            state_reason: None,
-            wait_reason: None,
-            increment_settle_generation: true,
-            progress_at_ms: Some(100),
-        },
-    )
-    .unwrap();
-    assert!(outcome.applied);
+    let completed = SubthreadTransition::new(&[SubthreadState::Queued], SubthreadState::Completed);
+    let parent = move_subthread(&store.db, &store.project, child, completed.settling(true));
+    assert!(parent.unwrap().is_some());
 }
 
 #[test]
