@@ -6,16 +6,6 @@ use crate::adapter_pump::{JournalRejectReason, PumpJournalError};
 use sage_acp_protocol::intent::NormalizedPayload;
 use sage_core::limits::LIMITS;
 
-#[cfg(test)]
-std::thread_local! {
-    static VERIFY_COUNT: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-}
-
-#[cfg(test)]
-pub(super) fn record_verify() {
-    VERIFY_COUNT.with(|count| count.set(count.get().saturating_add(1)));
-}
-
 #[derive(Default)]
 pub(super) struct CountingDigest {
     bytes: usize,
@@ -58,8 +48,6 @@ pub(crate) fn verify_payload(
     payload: &NormalizedPayload,
     expected_digest: &str,
 ) -> Result<usize, PumpJournalError> {
-    #[cfg(test)]
-    record_verify();
     let mut sink = CountingDigest::default();
     if let Err(error) = serde_json::to_writer(&mut sink, payload) {
         let reason = if error.is_io() {

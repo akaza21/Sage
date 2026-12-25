@@ -76,16 +76,10 @@ pub struct PreviewLaunchRecovery {
     pub(super) stdio: Option<StdioSet>,
     pub(super) job: PreviewJobBoundary,
     pub(super) assigned: bool,
-    #[cfg(any(test, feature = "test-support"))]
-    pub(super) retry_zero_fault: Option<LaunchError>,
 }
 
 impl PreviewLaunchRecovery {
     pub fn retry_zero(&mut self) -> Result<(), LaunchError> {
-        #[cfg(any(test, feature = "test-support"))]
-        if let Some(error) = self.retry_zero_fault.take() {
-            return Err(error);
-        }
         suspended::terminate_and_reap_exact(
             &self.job.0,
             self.process.raw(),
@@ -154,8 +148,6 @@ impl PreviewWindowsProcess {
                         stdio: Some(stdio),
                         job,
                         assigned: false,
-                        #[cfg(any(test, feature = "test-support"))]
-                        retry_zero_fault: None,
                     }
                     .fail());
                 }
@@ -167,8 +159,6 @@ impl PreviewWindowsProcess {
             stdio: Some(stdio),
             job,
             assigned: false,
-            #[cfg(any(test, feature = "test-support"))]
-            retry_zero_fault: None,
         };
         let outcome = (|| {
             recovery.job.assign_process(recovery.process.raw())?;

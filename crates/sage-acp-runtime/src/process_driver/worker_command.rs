@@ -230,8 +230,6 @@ pub struct ProcessLivePort {
     mailbox: Arc<DriverMailbox>,
     deadline_abort: Arc<dyn WorkerDeadlineAbort>,
     pub(super) managed_runner: Option<Arc<super::LiveRunnerHandle>>,
-    #[cfg(test)]
-    timeout_override_millis: Option<u64>,
     #[cfg(any(test, feature = "test-support"))]
     finish_park_failure: bool,
 }
@@ -258,8 +256,6 @@ impl ProcessLivePort {
             mailbox,
             deadline_abort,
             managed_runner: None,
-            #[cfg(test)]
-            timeout_override_millis: None,
             #[cfg(any(test, feature = "test-support"))]
             finish_park_failure: false,
         }
@@ -273,8 +269,6 @@ impl ProcessLivePort {
             mailbox,
             deadline_abort,
             managed_runner: Some(runner),
-            #[cfg(test)]
-            timeout_override_millis: None,
             #[cfg(any(test, feature = "test-support"))]
             finish_park_failure: false,
         }
@@ -287,8 +281,6 @@ impl ProcessLivePort {
 
     pub(super) fn call(&self, command: WorkerCommand) -> Result<WorkerReply, HostError> {
         let deadline_millis = command.deadline_millis();
-        #[cfg(test)]
-        let deadline_millis = self.timeout_override_millis.unwrap_or(deadline_millis);
         let deadline = Instant::now() + Duration::from_millis(deadline_millis);
         self.call_until(command, deadline)
     }

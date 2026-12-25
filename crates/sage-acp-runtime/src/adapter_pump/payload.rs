@@ -10,11 +10,6 @@ use super::{
     payload_degrade::{encode_observation_or_degrade, measure_observation_or_degrade},
 };
 
-#[cfg(test)]
-std::thread_local! {
-    static PAYLOAD_HASH_COUNT: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-}
-
 fn finish(writer: PayloadWriter) -> Result<(Option<String>, PayloadMeasurement), AdapterPumpError> {
     writer.finish().ok_or(AdapterPumpError::BatchCapacity)
 }
@@ -221,8 +216,6 @@ pub(super) fn payload_estimate_bytes(
 pub(super) fn payload_measure(
     payload: &NormalizedPayload,
 ) -> Result<PayloadMeasurement, AdapterPumpError> {
-    #[cfg(test)]
-    PAYLOAD_HASH_COUNT.with(|c| c.set(c.get().saturating_add(1)));
     let mut writer = PayloadWriter::new(LIMITS.wire.normalized_item_bytes as usize, false);
     serde_json::to_writer(&mut writer, payload).map_err(|_| AdapterPumpError::BatchCapacity)?;
     finish(writer).map(|(_, measurement)| measurement)
@@ -231,8 +224,6 @@ pub(super) fn payload_measure(
 pub(super) fn payload_encode(
     payload: &NormalizedPayload,
 ) -> Result<EncodedItemPayload, AdapterPumpError> {
-    #[cfg(test)]
-    PAYLOAD_HASH_COUNT.with(|c| c.set(c.get().saturating_add(1)));
     EncodedItemPayload::encode(payload).map_err(|_| AdapterPumpError::BatchCapacity)
 }
 
@@ -282,11 +273,6 @@ pub(super) fn finalize_event_payload(
     let measured = measure_observation_or_degrade(payload)?;
     *digest = measured.digest;
     Ok(Some(measured.bytes))
-}
-
-#[cfg(test)]
-pub fn normalized_payload_bytes(payload: &NormalizedPayload) -> Result<usize, AdapterPumpError> {
-    payload_measure(payload).map(|m| m.bytes)
 }
 
 pub(super) fn payload_json(

@@ -10,8 +10,6 @@ mod writer;
 pub use crate::wire::StructuralError;
 pub use command_catalog::CommandWirePath;
 pub use diagnostic::{BoundedMethodTag, FrameFailure, FrameFailureKind, extract_wire_tag};
-#[cfg(any(test, feature = "test-support"))]
-pub use egress::EgressQueue;
 pub use egress::{QueueError, ReservedQueue};
 pub use envelope::{
     EnvelopeId, EnvelopeKind, EnvelopeReason, EnvelopeScanner, EnvelopeSpec, ScannedEnvelope,

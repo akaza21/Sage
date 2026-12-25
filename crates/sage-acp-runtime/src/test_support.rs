@@ -1,11 +1,3 @@
-#[cfg(test)]
-pub(crate) mod live_capacity;
-#[cfg(test)]
-pub(crate) mod normalizer;
-#[cfg(any(test, feature = "test-support"))]
-pub(crate) mod stub_engine;
-
-#[cfg(any(test, feature = "test-support"))]
 impl crate::ActivatedSession {
     pub fn for_test(
         owner: sage_acp_protocol::scheduler::RuntimeOwner,

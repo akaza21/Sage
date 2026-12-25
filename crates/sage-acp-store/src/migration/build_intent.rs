@@ -64,8 +64,6 @@ pub(super) fn resume(paths: &MigrationPaths) -> AppResult<()> {
         replacement_database,
     );
     write_stage(&paths.replacement_manifest, &manifest)?;
-    #[cfg(any(test, feature = "test-support"))]
-    super::test_failpoint::hit("replacement-manifest-fsync")?;
     finalize_published_manifest(paths)
 }
 
@@ -103,8 +101,6 @@ pub(super) fn finalize_published_manifest(paths: &MigrationPaths) -> AppResult<(
     drop(anchor);
     stage_owner::retire_owner(&paths.replacement_stage_owner)?;
     remove_synced(&paths.replacement_build_intent)?;
-    #[cfg(any(test, feature = "test-support"))]
-    super::test_failpoint::hit("replacement-build-intent-remove-or-parent-fsync")?;
     Ok(())
 }
 

@@ -68,17 +68,6 @@ pub(super) type RetainedActivationDriverConstruction<H, J> = Result<
 >;
 
 impl<H: HarnessProcess, J: ActivationJournal> ActivationProcessDriver<H, J> {
-    #[cfg(test)]
-    pub fn new(
-        pump: ActivationPump<H::Adapter, J, H::Resources>,
-        transport: H::Input,
-        control: H::Tree,
-        owner: RuntimeOwner,
-        clock: Arc<dyn DriverClock>,
-    ) -> Result<Self, ActivationDriverError> {
-        Self::new_retained(pump, transport, control, owner, clock).map_err(|failure| failure.5)
-    }
-
     pub fn new_retained(
         pump: ActivationPump<H::Adapter, J, H::Resources>,
         transport: H::Input,
@@ -171,22 +160,6 @@ impl<H: HarnessProcess, J: ActivationJournal> ActivationProcessDriver<H, J> {
         match message {
             ControlMessage::StdoutChunk(chunk) => {
                 self.accept_chunk(&chunk, mailbox, now_millis).await
-            }
-            #[cfg(any(test, feature = "test-support"))]
-            ControlMessage::Prompt(intent) => {
-                intent.reject(super::DriverError::RejectedIntent);
-                Ok(DriverProgress {
-                    rejected_controls: 1,
-                    ..DriverProgress::default()
-                })
-            }
-            #[cfg(test)]
-            ControlMessage::Cancel(_) => {
-                let progress = DriverProgress {
-                    rejected_controls: 1,
-                    ..DriverProgress::default()
-                };
-                Ok(progress)
             }
             ControlMessage::Worker(envelope) => {
                 envelope.reject(crate::HostError::State);
@@ -286,18 +259,11 @@ impl<H: HarnessProcess, J: ActivationJournal> ActivationProcessDriver<H, J> {
     ) -> Result<(), ActivationDriverError> {
         while let Some(control) = mailbox.try_pop_control() {
             match control {
-                #[cfg(test)]
-                ControlMessage::Cancel(_) => progress.rejected_controls += 1,
                 ControlMessage::ProcessExit(exit) => {
                     self.record_exit(exit, self.clock.now_millis());
                 }
                 ControlMessage::ReaderTerminal(_) | ControlMessage::StdoutChunk(_) => {
                     return Err(self.latch(TeardownCause::ProtocolFailure));
-                }
-                #[cfg(any(test, feature = "test-support"))]
-                ControlMessage::Prompt(intent) => {
-                    intent.reject(super::DriverError::RejectedIntent);
-                    progress.rejected_controls += 1;
                 }
                 ControlMessage::Worker(envelope) => {
                     envelope.reject(crate::HostError::State);

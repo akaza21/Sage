@@ -84,15 +84,6 @@ impl CoordinatorActivationJournal {
         }
     }
 
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn set_shutdown_phase_for_test(&mut self, runtime: bool) {
-        self.state = if runtime {
-            State::Ready
-        } else {
-            State::Rejected
-        };
-    }
-
     pub fn into_pending_lease(mut self) -> Result<SessionTreeLease, Box<Self>> {
         if self.state != State::Pending {
             return Err(Box::new(self));

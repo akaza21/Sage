@@ -9,8 +9,6 @@ pub(crate) mod delegation_and_limits;
 pub(crate) mod delegation_delivery;
 pub(crate) mod file_artifact;
 pub(crate) mod fingerprint;
-#[cfg(any(test, feature = "test-support"))]
-pub(crate) mod fixture_observation;
 pub(crate) mod fork_rebind_identity_guard;
 pub(crate) mod identity;
 pub(crate) mod imported_history;
@@ -40,8 +38,6 @@ pub(crate) mod stage_owner;
 pub(crate) mod step;
 #[cfg(any(test, feature = "test-support"))]
 pub(crate) mod test_failpoint;
-#[cfg(any(test, feature = "test-support"))]
-pub(crate) mod test_schema;
 pub(crate) mod title_provenance;
 pub(crate) mod title_source;
 pub(crate) mod tool_result_fold;
@@ -51,15 +47,6 @@ pub(crate) mod turn_usage_limit_reset;
 pub(crate) mod v18_backup;
 pub(crate) mod workspace_changes;
 
-#[cfg(any(test, feature = "test-support"))]
-pub(crate) use fingerprint::CURRENT_SCHEMA_VERSION;
-
-#[cfg(any(test, feature = "test-support"))]
-pub fn legacy_binding_digest(binding_id: &str, harness_version: &Option<String>) -> String {
-    identity::legacy_binding_digest(binding_id, harness_version)
-}
-#[cfg(any(test, feature = "test-support"))]
-pub(crate) use fingerprint::historical_object_sql;
 use sage_core::files::sync_parent;
 use sage_db::error::SqliteResultExt;
 
@@ -81,16 +68,6 @@ use self::{
     schema_upgrade::{apply_through_v18, build_fresh_v18, upgrade_current_through_v9},
 };
 
-#[cfg(test)]
-use crate::project_migration;
-#[cfg(test)]
-use rusqlite::OptionalExtension;
-
-#[cfg(all(test, windows))]
-use self::manifest::{ReplacementManifest, write_stage};
-#[cfg(test)]
-use self::schema_upgrade::{apply_v5, apply_v6};
-
 const INITIAL: &str = include_str!("../../migrations/001_initial.sql");
 const V2: &str = include_str!("../../migrations/002_diff_tabs.sql");
 const V3: &str = include_str!("../../migrations/003_editor_buffers.sql");
@@ -105,11 +82,6 @@ const V13: &str = include_str!("../../migrations/013_chat_queued_prompts.sql");
 const V14: &str = include_str!("../../migrations/014_chat_image_artifacts.sql");
 const V15: &str = include_str!("../../migrations/015_acp_child_thread_bindings.sql");
 const V16: &str = include_str!("../../migrations/016_acp_child_thread_transcripts.sql");
-
-#[cfg(all(any(test, feature = "test-support"), not(windows)))]
-pub fn complete_v4_upgrade_for_test(connection: &mut Connection) -> AppResult<()> {
-    apply_through_v18(connection)
-}
 
 pub fn open_or_migrate(path: &Path) -> AppResult<OpenedDatabase> {
     let mut opened = open_through_v18(path)?;
@@ -216,8 +188,6 @@ fn migrate_replacement(paths: &MigrationPaths) -> AppResult<OpenedDatabase> {
             "replacement publication did not converge".into(),
         ));
     }
-    #[cfg(any(test, feature = "test-support"))]
-    test_failpoint::hit("postcommit-reopen")?;
     let anchor = platform::anchor_existing_sqlite(&paths.live, true)?;
     let connection = Connection::open(&paths.live).db()?;
     verify_current(&connection)?;
@@ -288,11 +258,6 @@ fn build_replacement(
     }
     sync_file(&paths.replacement_stage)?;
     sync_parent(&paths.replacement_stage)
-}
-
-#[cfg(all(test, windows))]
-fn inject_replacement_build_failure_once() {
-    test_failpoint::arm("replacement-build");
 }
 
 fn fail_replacement_build_if_injected() -> AppResult<()> {

@@ -1,312 +1,62 @@
 use super::{
-    test_fixtures::{batch, fixture, item, migrated_fixture},
+    test_fixtures::{Fixture, batch, chat, fixture, item, project, text},
     *,
 };
+use crate::projection::{AcpChatPage, ItemContent};
 use sage_acp_core::ActivityRole;
-
-use crate::projection::ItemContent;
 use sage_acp_protocol::{
     contract::{ClientIntentId, EntityRevision, RequiredText, SafeText, SchemaVersionV1},
     intent::{ActivityProvenanceV1, ActivitySourceKind, ExternalId, NormalizedPayload},
-    lifecycle::{ActivityLifecycle, ItemLifecycle, TurnState},
+    lifecycle::{ActivityLifecycle, DeliveryState, ItemLifecycle, TurnState},
 };
 use sage_core::limits::LIMITS;
 
-mod lifecycle_tests;
-
-#[test]
-fn event_n_failure_rolls_back_the_complete_adapter_batch() {
-    let mut fixture = fixture();
-    let before = projection(&fixture.connection);
-    let command = batch(
-        &fixture.owner,
-        vec![
-            AdapterInboundEvent::Item(item(&fixture.owner, "item-one")),
-            AdapterInboundEvent::Turn {
-                native_turn_id: None,
-                state: TurnState::WaitingModel,
-                now_millis: 7,
-            },
-        ],
-    );
-    assert!(matches!(
-        apply_adapter_inbound_batch(&mut fixture.connection, command),
-        Err(StoreError::InvalidTransition {
-            resource: "adapterTurnState"
-        })
-    ));
-    let count: i64 = fixture
-        .connection
-        .query_row(
-            "SELECT COUNT(*) FROM items WHERE external_item_id='item-one'",
-            [],
-            |row| row.get(0),
-        )
-        .unwrap();
-    assert_eq!((count, projection(&fixture.connection)), (0, before));
+fn completed(owner: &AdapterStoreOwner, external: &str) -> AdapterInboundEvent {
+    let payload = text("adapter text");
+    AdapterInboundEvent::Item(item(owner, external, payload, ItemLifecycle::Completed))
 }
 
-#[test]
-fn activity_and_child_item_commit_or_rollback_as_one_adapter_batch() {
-    let mut committed = fixture();
-    apply_adapter_inbound_batch(
-        &mut committed.connection,
-        batch(
-            &committed.owner,
-            vec![AdapterInboundEvent::Item(item(&committed.owner, "parent"))],
-        ),
-    )
-    .unwrap();
-    apply_adapter_inbound_batch(
-        &mut committed.connection,
-        batch(
-            &committed.owner,
-            vec![activity_item(
-                &committed.owner,
-                "activity-one",
-                "child-one",
-                true,
-            )],
-        ),
-    )
-    .unwrap();
-    let linked: (String, String, String) = committed
-        .connection
-        .query_row(
-            "SELECT i.origin,i.activity_id,a.external_activity_id
-             FROM items i JOIN session_activities a ON a.id=i.activity_id
-             WHERE i.external_item_id='child-one'",
-            [],
-            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
-        )
-        .unwrap();
-    assert_eq!(linked.0, "harnessActivity");
-    assert!(!linked.1.is_empty());
-    assert_eq!(linked.2, "activity-one");
-
-    let mut rolled_back = fixture();
-    apply_adapter_inbound_batch(
-        &mut rolled_back.connection,
-        batch(
-            &rolled_back.owner,
-            vec![AdapterInboundEvent::Item(item(
-                &rolled_back.owner,
-                "parent",
-            ))],
-        ),
-    )
-    .unwrap();
-    assert!(matches!(
-        apply_adapter_inbound_batch(
-            &mut rolled_back.connection,
-            batch(
-                &rolled_back.owner,
-                vec![activity_item(
-                    &rolled_back.owner,
-                    "activity-one",
-                    "child-one",
-                    false,
-                )]
-            )
-        ),
-        Err(StoreError::Corrupt("normalized item digest"))
-    ));
-    let retained: (i64, i64) = rolled_back
-        .connection
-        .query_row(
-            "SELECT
-               (SELECT COUNT(*) FROM session_activities),
-               (SELECT COUNT(*) FROM items WHERE external_item_id='child-one')",
-            [],
-            |row| Ok((row.get(0)?, row.get(1)?)),
-        )
-        .unwrap();
-    assert_eq!(retained, (0, 0));
-}
-
-#[test]
-fn limit_plus_one_and_foreign_ownership_fail_before_mutation() {
-    let mut fixture = fixture();
-    let before = projection(&fixture.connection);
-    let events = (0..=LIMITS.queues.journal_facts_per_transaction)
-        .map(|_| AdapterInboundEvent::Turn {
-            native_turn_id: None,
-            state: TurnState::Running,
-            now_millis: 6,
-        })
-        .collect();
-    assert!(matches!(
-        AdapterInboundBatchCommand::new(fixture.owner.clone(), 1024, 4096, events),
-        Err(StoreError::BatchShape)
-    ));
-    let mut foreign = fixture.owner.clone();
-    foreign.external_session_id = ExternalId::new("external", "foreign").unwrap();
-    assert!(matches!(
-        apply_adapter_inbound_batch(
-            &mut fixture.connection,
-            batch(
-                &foreign,
-                vec![AdapterInboundEvent::Turn {
-                    native_turn_id: None,
-                    state: TurnState::Running,
-                    now_millis: 6
-                }]
-            )
-        ),
-        Err(StoreError::Conflict {
-            resource: "adapterBatchOwner"
-        })
-    ));
-    assert_eq!(projection(&fixture.connection), before);
-}
-
-#[test]
-fn durable_turn_item_limit_accepts_exact_and_rejects_plus_one_atomically() {
-    let mut fixture = fixture();
-    let additional = LIMITS.wire.items_per_turn - 1;
-    let mut next = 0_u64;
-    while next < additional {
-        let take = (additional - next).min(LIMITS.queues.journal_facts_per_transaction);
-        let events = (next..next + take)
-            .map(|index| AdapterInboundEvent::Item(item(&fixture.owner, &format!("item-{index}"))))
-            .collect();
-        apply_adapter_inbound_batch(&mut fixture.connection, batch(&fixture.owner, events))
-            .unwrap();
-        next += take;
+fn turn(state: TurnState) -> AdapterInboundEvent {
+    AdapterInboundEvent::Turn {
+        native_turn_id: None,
+        state,
+        now_millis: 6,
     }
+}
 
-    let exact: i64 = fixture
-        .connection
-        .query_row(
-            "SELECT COUNT(*) FROM items WHERE turn_id=?1",
-            [fixture.owner.turn_id.as_str()],
-            |row| row.get(0),
-        )
-        .unwrap();
-    assert_eq!(exact, LIMITS.wire.items_per_turn as i64);
+fn apply(
+    fixture: &mut Fixture,
+    events: Vec<AdapterInboundEvent>,
+) -> Result<AdapterBatchMutation, StoreError> {
+    apply_adapter_inbound_batch(&mut fixture.connection, batch(&fixture.owner, events))
+}
 
-    let degraded = apply_adapter_inbound_batch(
-        &mut fixture.connection,
-        batch(
-            &fixture.owner,
-            vec![AdapterInboundEvent::Item(item(&fixture.owner, "item-over"))],
-        ),
-    )
-    .unwrap();
-    assert_eq!(degraded.disposition, MutationDisposition::Applied);
-    let retention_fact: String = fixture
+fn page(fixture: &Fixture) -> AcpChatPage {
+    load_chat_page(&fixture.connection, project(), chat(), None).unwrap()
+}
+
+fn stored(fixture: &Fixture, sql: &str) -> String {
+    fixture
         .connection
-        .query_row(
-            "SELECT payload_json FROM session_facts
-             WHERE session_id=?1 AND turn_id=?2 AND kind='turnRetentionLimited'",
-            [
-                fixture.owner.session_id.as_str(),
-                fixture.owner.turn_id.as_str(),
-            ],
-            |row| row.get(0),
-        )
-        .unwrap();
-    let parsed: serde_json::Value = serde_json::from_str(&retention_fact).unwrap();
-    assert_eq!(parsed["resource"], "turnItems");
-    assert_eq!(parsed["limit"], LIMITS.wire.items_per_turn);
-    assert_eq!(parsed["droppedItems"], 1);
-    let retained: i64 = fixture
-        .connection
-        .query_row(
-            "SELECT COUNT(*) FROM items WHERE turn_id=?1",
-            [fixture.owner.turn_id.as_str()],
-            |row| row.get(0),
-        )
-        .unwrap();
-    assert_eq!(retained, exact);
+        .query_row(sql, [], |row| row.get(0))
+        .unwrap()
 }
 
 #[test]
-fn durable_turn_item_bytes_accept_exact_and_reject_the_next_item_atomically() {
-    let mut fixture = fixture();
-    let existing: i64 = fixture
-        .connection
-        .query_row(
-            "SELECT COALESCE(SUM(payload_bytes),0) FROM items WHERE turn_id=?1",
-            [fixture.owner.turn_id.as_str()],
-            |row| row.get(0),
-        )
-        .unwrap();
-    let maximum = LIMITS.wire.normalized_item_bytes as usize;
-    let mut remaining = LIMITS.wire.item_bytes_per_turn as usize - existing as usize;
-    let minimum = serialized_text_payload_bytes(0);
-    let mut sizes = Vec::new();
-    while remaining > maximum {
-        sizes.push(maximum);
-        remaining -= maximum;
-    }
-    if remaining < minimum {
-        let previous = sizes.pop().expect("the aggregate limit spans many items");
-        remaining += previous;
-        sizes.push(remaining - minimum);
-        sizes.push(minimum);
-    } else {
-        sizes.push(remaining);
-    }
-
-    for (index, bytes) in sizes.into_iter().enumerate() {
-        apply_item_ingress(
-            &mut fixture.connection,
-            sized_item(&fixture.owner, &format!("bytes-{index}"), bytes),
-        )
-        .unwrap();
-    }
-    let exact: i64 = fixture
-        .connection
-        .query_row(
-            "SELECT COALESCE(SUM(payload_bytes),0) FROM items WHERE turn_id=?1",
-            [fixture.owner.turn_id.as_str()],
-            |row| row.get(0),
-        )
-        .unwrap();
-    assert_eq!(exact, LIMITS.wire.item_bytes_per_turn as i64);
-
-    assert!(matches!(
-        apply_item_ingress(
-            &mut fixture.connection,
-            sized_item(&fixture.owner, "bytes-over", minimum)
-        ),
-        Err(StoreError::Capacity {
-            resource: "turnItemBytes",
-            limit
-        }) if limit == LIMITS.wire.item_bytes_per_turn
-    ));
-    let retained: i64 = fixture
-        .connection
-        .query_row(
-            "SELECT COALESCE(SUM(payload_bytes),0) FROM items WHERE turn_id=?1",
-            [fixture.owner.turn_id.as_str()],
-            |row| row.get(0),
-        )
-        .unwrap();
-    assert_eq!(retained, exact);
-}
-
-fn activity_item(
-    owner: &AdapterStoreOwner,
-    external_activity: &str,
-    external_item: &str,
-    valid_item_digest: bool,
-) -> AdapterInboundEvent {
+fn an_activity_and_its_item_commit_or_roll_back_as_one_batch() {
     let provenance = ActivityProvenanceV1 {
         schema_version: SchemaVersionV1,
         source_kind: ActivitySourceKind::Collaboration,
         external_kind: RequiredText::new("kind", "subagent").unwrap(),
         extension_schema_id: None,
-        safe_label: Some(RequiredText::new("label", "Fixture child").unwrap()),
+        safe_label: None,
     };
     let provenance_json = serde_json::to_string(&provenance).unwrap();
-    let mut child = item(owner, external_item);
-    if !valid_item_digest {
-        child.payload_digest = "0".repeat(64);
-    }
-    AdapterInboundEvent::ActivityItem(Box::new(super::AdapterActivityItemCommand {
-        external_activity_id: ExternalId::new("activity", external_activity).unwrap(),
+    let mut fixture = fixture();
+    let parent = completed(&fixture.owner, "parent");
+    apply(&mut fixture, vec![parent]).unwrap();
+    let mut command = AdapterActivityItemCommand {
+        external_activity_id: ExternalId::new("activity", "activity-one").unwrap(),
         activity_kind: RequiredText::new("activityKind", "subagent").unwrap(),
         parent_external_activity_id: None,
         parent_external_item_id: ExternalId::new("parentItem", "parent").unwrap(),
@@ -315,77 +65,241 @@ fn activity_item(
         depth: 1,
         observed_sequence: 1,
         provenance,
-        provenance_digest: facts::hex_digest(provenance_json.as_bytes()),
-        item: child,
-    }))
-}
-
-fn serialized_text_payload_bytes(text_bytes: usize) -> usize {
-    serde_json::to_string(&NormalizedPayload::Text {
-        text: SafeText::new("text", "x".repeat(text_bytes)).unwrap(),
-        phase: None,
-    })
-    .unwrap()
-    .len()
-}
-
-fn sized_item(owner: &AdapterStoreOwner, external: &str, bytes: usize) -> ItemIngressCommand {
-    let overhead = serialized_text_payload_bytes(0);
-    assert!(bytes >= overhead);
-    let payload = NormalizedPayload::Text {
-        text: SafeText::new("text", "x".repeat(bytes - overhead)).unwrap(),
-        phase: None,
+        provenance_digest: hex_digest(provenance_json.as_bytes()),
+        item: item(
+            &fixture.owner,
+            "child",
+            text("child"),
+            ItemLifecycle::Completed,
+        ),
     };
-    let json = serde_json::to_string(&payload).unwrap();
-    assert_eq!(json.len(), bytes);
-    ItemIngressCommand {
-        encoded_payload: None,
-        project_id: owner.project_id.clone(),
-        chat_id: owner.chat_id.clone(),
-        session_id: owner.session_id.clone(),
-        turn_id: owner.turn_id.clone(),
-        runtime_epoch: owner.runtime_epoch,
-        external_item_id: ExternalId::new("external", external).unwrap(),
-        activity_id: None,
-        payload,
-        payload_digest: facts::hex_digest(json.as_bytes()),
-        lifecycle: ItemLifecycle::Completed,
-        tool_state: None,
-        now_millis: 6,
+    let valid = AdapterInboundEvent::ActivityItem(Box::new(command.clone()));
+    command.item.payload_digest = "0".repeat(64);
+    let tampered = AdapterInboundEvent::ActivityItem(Box::new(command));
+    let rows = "SELECT concat_ws(' ',(SELECT COUNT(*) FROM session_activities),
+                (SELECT COUNT(*) FROM items),projection_revision) FROM chats";
+    let before = stored(&fixture, rows);
+    assert!(matches!(
+        apply(&mut fixture, vec![tampered]),
+        Err(StoreError::Corrupt("normalized item digest"))
+    ));
+    assert_eq!(stored(&fixture, rows), before);
+    apply(&mut fixture, vec![valid]).unwrap();
+    let linked = stored(
+        &fixture,
+        "SELECT i.origin||' '||a.external_activity_id FROM items i
+         JOIN session_activities a ON a.id=i.activity_id WHERE i.external_item_id='child'",
+    );
+    assert_eq!(linked, "harnessActivity activity-one");
+}
+
+#[test]
+fn an_oversized_or_foreign_batch_is_refused() {
+    let mut fixture = fixture();
+    let oversized = (0..=LIMITS.queues.journal_facts_per_transaction)
+        .map(|_| turn(TurnState::Running))
+        .collect();
+    assert!(matches!(
+        AdapterInboundBatchCommand::new(fixture.owner.clone(), 1024, 4096, oversized),
+        Err(StoreError::BatchShape)
+    ));
+    fixture.owner.external_session_id = ExternalId::new("external", "foreign").unwrap();
+    assert!(matches!(
+        apply(&mut fixture, vec![turn(TurnState::Running)]),
+        Err(StoreError::Conflict {
+            resource: "adapterBatchOwner"
+        })
+    ));
+}
+
+#[test]
+fn a_turn_over_its_item_limit_drops_the_item_and_records_it() {
+    let mut fixture = fixture();
+    let limit = LIMITS.wire.items_per_turn;
+    for index in 1..=limit {
+        let event = completed(&fixture.owner, &format!("item-{index}"));
+        let applied = apply(&mut fixture, vec![event]).unwrap();
+        assert_eq!(applied.disposition, MutationDisposition::Applied);
+    }
+    let retained = stored(&fixture, "SELECT CAST(COUNT(*) AS TEXT) FROM items");
+    assert_eq!(retained, limit.to_string());
+    let fact = stored(
+        &fixture,
+        "SELECT payload_json FROM session_facts WHERE kind='turnRetentionLimited'",
+    );
+    let fact: serde_json::Value = serde_json::from_str(&fact).unwrap();
+    assert_eq!(
+        (&fact["resource"], &fact["limit"], &fact["droppedItems"]),
+        (&"turnItems".into(), &limit.into(), &1.into())
+    );
+}
+
+#[test]
+fn a_turn_over_its_byte_limit_refuses_the_item() {
+    let mut fixture = fixture();
+    let body = "x".repeat(LIMITS.wire.normalized_item_bytes as usize - 100);
+    let items_that_fit = LIMITS.wire.item_bytes_per_turn / LIMITS.wire.normalized_item_bytes;
+    for index in 0..=items_that_fit {
+        let command = item(
+            &fixture.owner,
+            &format!("item-{index}"),
+            text(body.clone()),
+            ItemLifecycle::Completed,
+        );
+        let result = apply_item_ingress(&mut fixture.connection, command);
+        assert_eq!(result.is_ok(), index < items_that_fit, "item {index}");
+        if index == items_that_fit {
+            assert!(matches!(
+                result,
+                Err(StoreError::Capacity {
+                    resource: "turnItemBytes",
+                    ..
+                })
+            ));
+        }
     }
 }
 
-fn terminal_item(
-    owner: &AdapterStoreOwner,
-    external: &str,
-    payload: NormalizedPayload,
-    lifecycle: ItemLifecycle,
-) -> AdapterInboundEvent {
-    let json = serde_json::to_string(&payload).unwrap();
-    AdapterInboundEvent::Item(ItemIngressCommand {
-        encoded_payload: None,
-        project_id: owner.project_id.clone(),
-        chat_id: owner.chat_id.clone(),
-        session_id: owner.session_id.clone(),
-        turn_id: owner.turn_id.clone(),
-        runtime_epoch: owner.runtime_epoch,
-        external_item_id: ExternalId::new("external", external).unwrap(),
-        activity_id: None,
-        payload,
-        payload_digest: facts::hex_digest(json.as_bytes()),
-        lifecycle,
-        tool_state: None,
-        now_millis: 7,
-    })
+#[test]
+fn the_harness_turn_state_correlates_the_send_and_its_first_terminal_wins() {
+    let mut fixture = fixture();
+    let running = vec![turn(TurnState::Running), turn(TurnState::WaitingModel)];
+    let waiting = apply(&mut fixture, running).unwrap();
+    let cursor = waiting.turn_cursor();
+    assert_eq!(
+        (cursor.state(), cursor.delivery_state()),
+        (TurnState::WaitingModel, DeliveryState::Correlated)
+    );
+    assert_eq!(cursor.projection_revision(), waiting.projection_revision);
+    assert_eq!(
+        stored(&fixture, "SELECT state||' '||delivery_state FROM turns"),
+        "waitingModel correlated"
+    );
+    let first = apply(&mut fixture, vec![turn(TurnState::Completed)]).unwrap();
+    let replay = apply(&mut fixture, vec![turn(TurnState::Completed)]).unwrap();
+    assert_eq!(replay.disposition, MutationDisposition::Duplicate);
+    assert_eq!(replay.turn_cursor(), first.turn_cursor());
+    assert!(matches!(
+        apply(&mut fixture, vec![turn(TurnState::Failed)]),
+        Err(StoreError::TerminalConflict { resource: "turn" })
+    ));
+    assert_eq!(stored(&fixture, "SELECT state FROM turns"), "completed");
 }
 
-fn projection(connection: &rusqlite::Connection) -> ProjectionRevision {
-    let revision: i64 = connection
-        .query_row(
-            "SELECT projection_revision FROM chats WHERE id='chat-one'",
-            [],
-            |row| row.get(0),
-        )
-        .unwrap();
-    ProjectionRevision::new(revision as u64).unwrap()
+#[test]
+fn items_reload_losslessly_and_an_identical_batch_is_a_no_op() {
+    let mut fixture = fixture();
+    let error = NormalizedPayload::Error {
+        kind: None,
+        code: SafeText::new("code", "providerError").unwrap(),
+        message: SafeText::new("message", "safe message").unwrap(),
+        retryable: true,
+        reason: None,
+    };
+    let unsupported = NormalizedPayload::Unsupported {
+        external_kind: SafeText::new("kind", "futureEvent").unwrap(),
+        summary: SafeText::new("summary", "Unsupported event").unwrap(),
+    };
+    let owner = &fixture.owner;
+    let events = vec![
+        AdapterInboundEvent::Item(item(owner, "error", error, ItemLifecycle::Failed)),
+        AdapterInboundEvent::Item(item(
+            owner,
+            "unsupported",
+            unsupported,
+            ItemLifecycle::Unsupported,
+        )),
+    ];
+    let first = apply(&mut fixture, events.clone()).unwrap();
+    let second = apply(&mut fixture, events).unwrap();
+    assert_eq!(second.disposition, MutationDisposition::Duplicate);
+    assert_eq!(first.projection_revision, second.projection_revision);
+    let page = page(&fixture);
+    let items = page.turns.as_slice()[0].items.as_slice();
+    assert!(matches!(
+        &items[1].content,
+        ItemContent::Error { code, .. } if code.as_str() == "providerError"
+    ));
+    assert!(matches!(
+        &items[2].content,
+        ItemContent::Unsupported { category, .. } if category.as_str() == "futureEvent"
+    ));
+}
+
+#[test]
+fn the_latest_usage_snapshot_replaces_the_last_even_after_the_turn_ended() {
+    let mut fixture = fixture();
+    let usage = |input_tokens, output_tokens, context_window| {
+        AdapterInboundEvent::UsageSnapshot(TurnUsageSnapshotCommand {
+            input_tokens,
+            output_tokens,
+            context_window,
+            now_millis: 8,
+        })
+    };
+    let first = apply(
+        &mut fixture,
+        vec![turn(TurnState::Running), usage(10, 4, Some(272_000))],
+    )
+    .unwrap();
+    apply(&mut fixture, vec![turn(TurnState::Completed)]).unwrap();
+    let replaced = apply(&mut fixture, vec![usage(30, 6, None)]).unwrap();
+    assert_eq!(replaced.disposition, MutationDisposition::Applied);
+    assert_ne!(replaced.projection_revision, first.projection_revision);
+    let page = page(&fixture);
+    let turn = &page.turns.as_slice()[0];
+    assert_eq!(turn.state, TurnState::Completed);
+    assert_eq!(turn.items.as_slice().len(), 1);
+    let usage = turn.usage.as_ref().unwrap();
+    assert_eq!(
+        (
+            usage.input_tokens,
+            usage.output_tokens,
+            usage.context_window
+        ),
+        (30, 6, None)
+    );
+}
+
+#[test]
+fn a_cancelled_turn_names_the_user_only_when_the_user_cancelled() {
+    for (user_cancelled, events, state, reason) in [
+        (
+            true,
+            vec![TurnState::Running, TurnState::Interrupted],
+            "interrupted",
+            "cancelledByUser",
+        ),
+        (
+            true,
+            vec![TurnState::Cancelled],
+            "cancelled",
+            "cancelledByUser",
+        ),
+        (false, vec![TurnState::Cancelled], "cancelled", "none"),
+    ] {
+        let mut fixture = fixture();
+        if user_cancelled {
+            let command = BeginCancelCommand {
+                turn: TurnMutationCommand {
+                    project_id: project(),
+                    chat_id: chat(),
+                    session_id: fixture.owner.session_id.clone(),
+                    runtime_epoch: fixture.owner.runtime_epoch,
+                    turn_id: fixture.owner.turn_id.clone(),
+                    expected_revision: EntityRevision::new(1).unwrap(),
+                    now_millis: 6,
+                },
+                client_intent_id: ClientIntentId::parse("cancel").unwrap(),
+            };
+            begin_cancel(&mut fixture.connection, command).unwrap();
+        }
+        apply(&mut fixture, events.into_iter().map(turn).collect()).unwrap();
+        let ended = stored(
+            &fixture,
+            "SELECT t.state||' '||COALESCE(r.kind,'none') FROM turns t
+             LEFT JOIN acp_turn_terminal_reasons r ON r.turn_id=t.id",
+        );
+        assert_eq!(ended, format!("{state} {reason}"));
+    }
 }

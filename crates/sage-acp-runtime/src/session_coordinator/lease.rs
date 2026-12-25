@@ -24,17 +24,6 @@ impl SessionTreeLease {
         &self.owner
     }
 
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn reserve_turn_for_test(
-        &self,
-    ) -> Result<sage_acp_protocol::scheduler::TurnReservation, SessionCoordinatorError> {
-        self.tree
-            .as_ref()
-            .ok_or(SessionCoordinatorError::Converged)?
-            .reserve_turn()
-            .map_err(Into::into)
-    }
-
     pub async fn prepare_turn<A: ProjectIntentAuthority>(
         &self,
         coordinator: &SendCoordinator<A>,
@@ -103,23 +92,6 @@ impl SessionTreeLease {
         Ok(mutation)
     }
 
-    #[cfg(test)]
-    pub async fn fail_activation_after_zero_process(
-        &mut self,
-        command: FailActivationCommand,
-        proof: ZeroProcessProof,
-    ) -> Result<SessionMutation, SessionCoordinatorError> {
-        self.validate_proof(&proof)?;
-        self.validate(
-            &command.project_id,
-            &command.chat_id,
-            &command.session_id,
-            command.runtime_epoch,
-        )?;
-        self.commit_terminal(StoreMutation::FailActivation(command), proof)
-            .await
-    }
-
     pub async fn abort_activation_after_zero_process_retained(
         &mut self,
         command: sage_acp_store::AbortActivationCommand,
@@ -159,19 +131,6 @@ impl SessionTreeLease {
         );
         self.converge_committed(committed)
             .map_err(|error| (error, proof))
-    }
-
-    #[cfg(test)]
-    pub(super) fn converge(
-        &mut self,
-        proof: ZeroProcessProof,
-    ) -> Result<(), SessionCoordinatorError> {
-        self.validate_proof(&proof)?;
-        self.tree
-            .take()
-            .ok_or(SessionCoordinatorError::Converged)?
-            .zero_process_converged()?;
-        Ok(())
     }
 
     pub(super) fn validate_proof(

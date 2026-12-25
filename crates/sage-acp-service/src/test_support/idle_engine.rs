@@ -1,16 +1,22 @@
-use super::*;
 use sage_acp_core::{BackgroundTerminal, NativeRpcReply};
-use sage_acp_protocol::contract::SageTurnId;
+use sage_acp_protocol::{
+    contract::SageTurnId,
+    scheduler::{RuntimeOwner, TreeLease},
+};
 use sage_acp_runtime::*;
 use sage_acp_store::AdapterTurnCursor;
-use std::time::Instant;
+use std::{
+    sync::{Arc, Mutex},
+    time::Instant,
+};
 
 #[derive(Default)]
-pub(super) struct IdleEngine {
-    pub(super) answering: Option<Arc<Mutex<Option<NativeRpcCompletionSink>>>>,
-    pub(super) prepares: Option<SageTurnId>,
-    pub(super) process_gone: bool,
-    pub(super) runs_command: bool,
+pub struct IdleEngine {
+    pub answering: Option<Arc<Mutex<Option<NativeRpcCompletionSink>>>>,
+    pub prepares: Option<SageTurnId>,
+    pub process_gone: bool,
+    pub runs_command: bool,
+    pub tree: Option<TreeLease>,
 }
 
 impl RuntimeEngine for IdleEngine {
@@ -100,11 +106,14 @@ impl RuntimeEngine for IdleEngine {
         Ok(())
     }
     fn shutdown(&mut self, _: Instant) -> Result<(), HostError> {
+        if let Some(tree) = self.tree.take() {
+            let _ = tree.zero_process_converged();
+        }
         Ok(())
     }
 }
 
-pub(super) struct Shutdown;
+pub struct Shutdown;
 
 impl RuntimeShutdownRecovery for Shutdown {
     fn shutdown_recovery_before(

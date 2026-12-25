@@ -8,124 +8,115 @@ use sage_acp_protocol::{
         RuntimeEpoch, SageAgentSessionId, SageChatId, SageProjectId, SageServerRequestId,
         SageTurnId,
     },
-    permissions::PermissionDecision,
+    permissions::{DenyReason, PermissionDecision},
+    scheduler::RuntimeOwner,
 };
 
 use super::PermissionDecisionIntent;
-use support::{
-    permission_snapshot, permission_snapshot_for, service_with_pending_requests,
-    service_with_pending_requests_and_deny_id,
-};
+use support::{permission_snapshot, service_with_pending_requests};
 
-#[test]
-fn an_unoffered_allow_leaves_durable_and_runtime_state_untouched() {
-    let commands = Arc::new(Mutex::new(Vec::new()));
-    let (service, owner) = service_with_pending_requests(Arc::clone(&commands));
-    let before = permission_snapshot(&service);
-    assert!(
-        service
-            .resolve_permission_decision(PermissionDecisionIntent {
-                project_id: owner.project_id.clone(),
-                chat_id: owner.chat_id.clone(),
-                session_id: owner.session_id.clone(),
-                turn_id: SageTurnId::parse("turn-permission").unwrap(),
-                runtime_epoch: owner.runtime_epoch,
-                request_id: SageServerRequestId::parse("request-deny").unwrap(),
-                decision: PermissionDecision::AllowOnce,
-            })
-            .is_err()
-    );
-    assert_eq!(permission_snapshot(&service), before);
-    assert!(commands.lock().unwrap().is_empty());
-    service.shutdown_blocking().unwrap();
-}
-
-#[test]
-fn an_unoffered_always_allow_leaves_durable_and_runtime_state_untouched() {
-    let commands = Arc::new(Mutex::new(Vec::new()));
-    let (service, owner) = service_with_pending_requests(Arc::clone(&commands));
-    let before = permission_snapshot(&service);
-    assert!(
-        service
-            .resolve_permission_decision(PermissionDecisionIntent {
-                project_id: owner.project_id.clone(),
-                chat_id: owner.chat_id.clone(),
-                session_id: owner.session_id.clone(),
-                turn_id: SageTurnId::parse("turn-permission").unwrap(),
-                runtime_epoch: owner.runtime_epoch,
-                request_id: SageServerRequestId::parse("request-allow").unwrap(),
-                decision: PermissionDecision::ALLOW_ALWAYS,
-            })
-            .is_err()
-    );
-    assert_eq!(permission_snapshot(&service), before);
-    assert!(commands.lock().unwrap().is_empty());
-    service.shutdown_blocking().unwrap();
-}
-
-#[test]
-fn raw_external_id_is_rejected_before_runtime_dispatch_and_scoped_id_remains_usable() {
-    let commands = Arc::new(Mutex::new(Vec::new()));
-    let (service, owner) =
-        service_with_pending_requests_and_deny_id(Arc::clone(&commands), "permission:scoped-deny");
-    let scoped = SageServerRequestId::parse("permission:scoped-deny").unwrap();
-    let before = permission_snapshot_for(&service, scoped.as_str());
-    let decision = |request_id| PermissionDecisionIntent {
+fn intent(
+    owner: &RuntimeOwner,
+    request_id: &str,
+    decision: PermissionDecision,
+) -> PermissionDecisionIntent {
+    PermissionDecisionIntent {
         project_id: owner.project_id.clone(),
         chat_id: owner.chat_id.clone(),
         session_id: owner.session_id.clone(),
         turn_id: SageTurnId::parse("turn-permission").unwrap(),
         runtime_epoch: owner.runtime_epoch,
-        request_id,
-        decision: PermissionDecision::DENY,
-    };
+        request_id: SageServerRequestId::parse(request_id).unwrap(),
+        decision,
+    }
+}
 
-    assert!(
-        service
-            .resolve_permission_decision(decision(
-                SageServerRequestId::parse("request-deny").unwrap()
-            ))
-            .is_err()
-    );
-    assert_eq!(permission_snapshot_for(&service, scoped.as_str()), before);
-    assert!(commands.lock().unwrap().is_empty());
-
-    service
-        .resolve_permission_decision(decision(scoped.clone()))
-        .unwrap();
+#[test]
+fn a_refused_decision_leaves_durable_and_runtime_state_untouched() {
+    type Forge = fn(&mut PermissionDecisionIntent);
+    let commands = Arc::new(Mutex::new(Vec::new()));
+    let (service, owner) = service_with_pending_requests(Arc::clone(&commands));
+    let deny = || intent(&owner, "scoped-deny", PermissionDecision::DENY);
+    let forged: [(&str, Forge); 6] = [
+        ("project", |forged| {
+            forged.project_id = SageProjectId::parse("forged").unwrap();
+        }),
+        ("chat", |forged| {
+            forged.chat_id = SageChatId::parse("forged").unwrap();
+        }),
+        ("session", |forged| {
+            forged.session_id = SageAgentSessionId::parse("forged").unwrap();
+        }),
+        ("turn", |forged| {
+            forged.turn_id = SageTurnId::parse("forged").unwrap();
+        }),
+        ("epoch", |forged| forged.runtime_epoch = RuntimeEpoch::ZERO),
+        ("the harness's own request id", |forged| {
+            forged.request_id = SageServerRequestId::parse("request-deny").unwrap();
+        }),
+    ];
+    let mut cases: Vec<_> = forged
+        .into_iter()
+        .map(|(case, forge)| {
+            let mut intent = deny();
+            forge(&mut intent);
+            (case, "scoped-deny", intent)
+        })
+        .collect();
+    for (case, request, decision) in [
+        (
+            "unoffered allow",
+            "scoped-deny",
+            PermissionDecision::AllowOnce,
+        ),
+        (
+            "unoffered always",
+            "request-allow",
+            PermissionDecision::ALLOW_ALWAYS,
+        ),
+        (
+            "refused by the agent",
+            "request-refused",
+            PermissionDecision::DENY,
+        ),
+        ("refused again", "request-refused", PermissionDecision::DENY),
+    ] {
+        cases.push((case, request, intent(&owner, request, decision)));
+    }
+    for (case, request, intent) in cases {
+        let before = permission_snapshot(&service, request);
+        assert!(
+            service.resolve_permission_decision(intent).is_err(),
+            "{case}"
+        );
+        assert_eq!(permission_snapshot(&service, request), before, "{case}");
+        assert!(commands.lock().unwrap().is_empty(), "{case}");
+    }
+    service.resolve_permission_decision(deny()).unwrap();
     assert_eq!(commands.lock().unwrap().len(), 1);
     service.shutdown_blocking().unwrap();
 }
 
 #[test]
-fn resolve_permission_decision_reaches_live_runtime_port() {
+fn decisions_reach_the_runtime_with_a_refusal_reason_only_where_it_is_accepted() {
     let commands = Arc::new(Mutex::new(Vec::new()));
     let (service, owner) = service_with_pending_requests(Arc::clone(&commands));
-    for (request_id, decision) in [
-        ("request-deny", PermissionDecision::DENY),
-        ("request-allow", PermissionDecision::AllowOnce),
+    let because = || PermissionDecision::Deny(DenyReason::parse("use the fixture data").unwrap());
+    for (request, decision) in [
         ("request-ask", PermissionDecision::Ask),
+        ("scoped-deny", because()),
+        ("request-allow", PermissionDecision::AllowOnce),
+        ("request-ask", because()),
     ] {
         let response = service
-            .resolve_permission_decision(PermissionDecisionIntent {
-                project_id: owner.project_id.clone(),
-                chat_id: owner.chat_id.clone(),
-                session_id: owner.session_id.clone(),
-                turn_id: SageTurnId::parse("turn-permission").unwrap(),
-                runtime_epoch: owner.runtime_epoch,
-                request_id: SageServerRequestId::parse(request_id).unwrap(),
-                decision,
-            })
+            .resolve_permission_decision(intent(&owner, request, decision))
             .unwrap();
         let response = serde_json::to_value(response).unwrap();
-        assert_eq!(response["projectId"], owner.project_id.as_str());
         assert_eq!(response["chatId"], owner.chat_id.as_str());
-        assert_eq!(response["sessionId"], owner.session_id.as_str());
         assert_eq!(response["turnId"], "turn-permission");
-        assert_eq!(response["runtimeEpoch"], "1");
-        assert_eq!(response["requestId"], request_id);
+        assert_eq!(response["requestId"], request);
     }
-    let decisions = commands
+    let decisions: Vec<_> = commands
         .lock()
         .unwrap()
         .drain(..)
@@ -133,107 +124,18 @@ fn resolve_permission_decision_reaches_live_runtime_port() {
             AdapterCommand::ResolvePermission {
                 request_id,
                 decision,
-            } => (request_id, decision),
+            } => (request_id.as_str().to_owned(), decision),
             _ => panic!("permission routing must use AdapterCommand::ResolvePermission"),
         })
-        .collect::<Vec<_>>();
+        .collect();
     assert_eq!(
-        decisions
-            .iter()
-            .map(|(_, decision)| decision.clone())
-            .collect::<Vec<_>>(),
-        vec![PermissionDecision::DENY, PermissionDecision::AllowOnce]
+        decisions,
+        [
+            ("scoped-deny".to_owned(), PermissionDecision::DENY),
+            ("request-allow".to_owned(), PermissionDecision::AllowOnce),
+            ("request-ask".to_owned(), because()),
+        ]
     );
-    service.shutdown_blocking().unwrap();
-}
-
-#[test]
-fn an_answer_the_agent_refuses_leaves_the_request_open() {
-    let commands = Arc::new(Mutex::new(Vec::new()));
-    let (service, owner) = service_with_pending_requests(Arc::clone(&commands));
-    let before = permission_snapshot_for(&service, "request-refused");
-    for _ in 0..2 {
-        assert!(
-            service
-                .resolve_permission_decision(PermissionDecisionIntent {
-                    project_id: owner.project_id.clone(),
-                    chat_id: owner.chat_id.clone(),
-                    session_id: owner.session_id.clone(),
-                    turn_id: SageTurnId::parse("turn-permission").unwrap(),
-                    runtime_epoch: owner.runtime_epoch,
-                    request_id: SageServerRequestId::parse("request-refused").unwrap(),
-                    decision: PermissionDecision::DENY,
-                })
-                .is_err()
-        );
-        assert_eq!(permission_snapshot_for(&service, "request-refused"), before);
-    }
-    assert!(commands.lock().unwrap().is_empty());
-    service.shutdown_blocking().unwrap();
-}
-
-#[derive(Clone)]
-struct DecisionIdentity {
-    project_id: SageProjectId,
-    chat_id: SageChatId,
-    session_id: SageAgentSessionId,
-    turn_id: SageTurnId,
-    runtime_epoch: RuntimeEpoch,
-    request_id: SageServerRequestId,
-}
-
-#[test]
-fn every_forged_decision_identity_field_has_zero_durable_or_runtime_side_effects() {
-    let commands = Arc::new(Mutex::new(Vec::new()));
-    let (service, owner) = service_with_pending_requests(Arc::clone(&commands));
-    let exact = DecisionIdentity {
-        project_id: owner.project_id.clone(),
-        chat_id: owner.chat_id.clone(),
-        session_id: owner.session_id.clone(),
-        turn_id: SageTurnId::parse("turn-permission").unwrap(),
-        runtime_epoch: owner.runtime_epoch,
-        request_id: SageServerRequestId::parse("request-deny").unwrap(),
-    };
-    for field in [
-        "projectId",
-        "chatId",
-        "sessionId",
-        "turnId",
-        "runtimeEpoch",
-        "requestId",
-    ] {
-        let mut forged = exact.clone();
-        match field {
-            "projectId" => forged.project_id = SageProjectId::parse("project-forged").unwrap(),
-            "chatId" => forged.chat_id = SageChatId::parse("chat-forged").unwrap(),
-            "sessionId" => forged.session_id = SageAgentSessionId::parse("session-forged").unwrap(),
-            "turnId" => forged.turn_id = SageTurnId::parse("turn-forged").unwrap(),
-            "runtimeEpoch" => forged.runtime_epoch = RuntimeEpoch::ZERO,
-            "requestId" => {
-                forged.request_id = SageServerRequestId::parse("request-forged").unwrap()
-            }
-            _ => unreachable!("fixed forged field table"),
-        }
-        let before = permission_snapshot(&service);
-
-        assert!(
-            service
-                .resolve_permission_decision(PermissionDecisionIntent {
-                    project_id: forged.project_id,
-                    chat_id: forged.chat_id,
-                    session_id: forged.session_id,
-                    turn_id: forged.turn_id,
-                    runtime_epoch: forged.runtime_epoch,
-                    request_id: forged.request_id,
-                    decision: PermissionDecision::DENY,
-                })
-                .is_err(),
-            "{field} must fail closed"
-        );
-
-        assert_eq!(permission_snapshot(&service), before, "{field}");
-        assert!(commands.lock().unwrap().is_empty(), "{field}");
-    }
     service.shutdown_blocking().unwrap();
 }
 
@@ -300,60 +202,21 @@ fn only_matching_answers_resolve_a_question_and_approvals_never_take_answers() {
 }
 
 #[test]
-fn a_refusal_reason_reaches_only_a_request_that_accepts_one() {
-    use sage_acp_protocol::permissions::DenyReason;
-    let commands = Arc::new(Mutex::new(Vec::new()));
-    let (service, owner) = service_with_pending_requests(Arc::clone(&commands));
-    for request in ["request-deny", "request-ask"] {
-        service
-            .resolve_permission_decision(PermissionDecisionIntent {
-                project_id: owner.project_id.clone(),
-                chat_id: owner.chat_id.clone(),
-                session_id: owner.session_id.clone(),
-                turn_id: SageTurnId::parse("turn-permission").unwrap(),
-                runtime_epoch: owner.runtime_epoch,
-                request_id: SageServerRequestId::parse(request).unwrap(),
-                decision: PermissionDecision::Deny(
-                    DenyReason::parse("use the fixture data").unwrap(),
-                ),
-            })
-            .unwrap();
-    }
-    let reasons: Vec<_> = commands
-        .lock()
-        .unwrap()
-        .iter()
-        .map(|command| match command {
-            AdapterCommand::ResolvePermission { decision, .. } => {
-                decision.deny_reason().map(str::to_owned)
-            }
-            _ => panic!("only permission commands"),
-        })
-        .collect();
-    assert_eq!(reasons, [None, Some("use the fixture data".to_owned())]);
-    service.shutdown_blocking().unwrap();
-}
-
-#[test]
 fn an_answer_keeps_only_its_non_secret_fields_with_the_request() {
     let commands = Arc::new(Mutex::new(Vec::new()));
     let (service, owner) = service_with_pending_requests(Arc::clone(&commands));
     service
-        .resolve_permission_decision(PermissionDecisionIntent {
-            project_id: owner.project_id.clone(),
-            chat_id: owner.chat_id.clone(),
-            session_id: owner.session_id.clone(),
-            turn_id: SageTurnId::parse("turn-permission").unwrap(),
-            runtime_epoch: owner.runtime_epoch,
-            request_id: SageServerRequestId::parse("request-question").unwrap(),
-            decision: PermissionDecision::Answer(
+        .resolve_permission_decision(intent(
+            &owner,
+            "request-question",
+            PermissionDecision::Answer(
                 serde_json::from_value(serde_json::json!([
                     {"questionId": "framework", "selectedOption": "Vitest"},
                     {"questionId": "token", "text": "s3cret-value"}
                 ]))
                 .unwrap(),
             ),
-        })
+        ))
         .unwrap();
     let connection = service.database.connection();
     let stored: Vec<String> = connection

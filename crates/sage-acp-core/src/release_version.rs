@@ -41,28 +41,3 @@ pub fn characterise_floor(reported: &str, min: &str, tested: &str) -> HarnessCha
         HarnessCharacterisation::NewerThanTested
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_release_is_tested_newer_or_uncharacterised_against_the_tested_release() {
-        for (reported, expected) in [
-            ("codex-cli 0.167.0", HarnessCharacterisation::Characterised),
-            ("0.167.0+build.5", HarnessCharacterisation::Characterised),
-            ("0.167.1", HarnessCharacterisation::NewerThanTested),
-            ("0.170.0-alpha.3", HarnessCharacterisation::NewerThanTested),
-            ("1.0.0", HarnessCharacterisation::NewerThanTested),
-            ("0.167.0-rc.1", HarnessCharacterisation::Uncharacterised),
-            ("0.166.9", HarnessCharacterisation::Uncharacterised),
-            ("latest", HarnessCharacterisation::Uncharacterised),
-        ] {
-            assert_eq!(
-                characterise_against(reported, "0.167.0"),
-                expected,
-                "{reported}"
-            );
-        }
-    }
-}

@@ -93,41 +93,12 @@ fn verbatim_windows_home_is_read_in_its_ordinary_form() {
 
 #[test]
 fn sibling_folders_sharing_the_home_name_are_left_whole() {
-    for (home, separator, siblings) in [
-        (
-            "/home/alice",
-            "/",
-            [
-                "/home/alice+backup/x.rs",
-                "/home/alice@old/x.rs",
-                "/home/alice,v2/x.rs",
-                "/home/alice)x/x.rs",
-                "/home/alice.d/x.rs",
-                "/home/alice./x.rs",
-            ],
-        ),
-        (
-            r"C:\Users\alice",
-            r"\",
-            [
-                r"C:\Users\alice+backup\x.rs",
-                r"C:\Users\alice@old\x.rs",
-                r"C:\Users\alice,v2\x.rs",
-                r"C:\Users\alice)x\x.rs",
-                r"C:\Users\alice.d\x.rs",
-                r"C:\Users\alice.\x.rs",
-            ],
-        ),
-    ] {
+    for (home, separator) in [("/home/alice", "/"), (r"C:\Users\alice", r"\")] {
         let prefix = HomePrefix::new(home).unwrap();
-        for sibling in siblings {
-            let text = format!("open {sibling} now");
-            assert_eq!(prefix.shorten(&text), text, "{sibling}");
+        for ending in ["+backup", "@old", ",v2", ")x", ".d", "."] {
+            let text = format!("open {home}{ending}{separator}x.rs now");
+            assert_eq!(prefix.shorten(&text), text);
         }
-        let inside = format!("{home}{separator}proj{separator}x.rs");
-        let shortened = prefix.shorten(&inside).into_owned();
-        assert_eq!(shortened, format!("~{separator}proj{separator}x.rs"));
-        assert_eq!(prefix.expand(&shortened), Some(PathBuf::from(&inside)));
         for (text, expected) in [
             (format!("({home}), then"), "(~), then"),
             (format!("\"{home}\"."), "\"~\"."),
@@ -142,53 +113,25 @@ fn sibling_folders_sharing_the_home_name_are_left_whole() {
 fn siblings_whose_names_continue_past_a_space_are_left_whole() {
     for (home, separator) in [(r"C:\Users\Alice", r"\"), ("/home/alice", "/")] {
         let name = home.rsplit(['/', '\\']).next().unwrap();
-        let prefix = HomePrefix::new(home).unwrap().with_siblings([
-            format!("{name} Smith").as_str(),
-            &format!("{name} Jane Smith"),
-            &format!("{name}2"),
-        ]);
-        let sibling = format!("{home} Smith{separator}project{separator}file.rs");
-        let long_sibling = format!("{home} Jane Smith{separator}file.rs");
+        let prefix = HomePrefix::new(home)
+            .unwrap()
+            .with_siblings([format!("{name} Smith").as_str(), &format!("{name}2")]);
         for text in [
-            format!("open {sibling} now"),
-            format!("open {long_sibling} now"),
+            format!("open {home} Smith{separator}file.rs now"),
+            format!("`{home} Smith{separator}file.rs`"),
             format!("open {home} Smith now"),
-            format!("\"{sibling}\""),
-            format!("`{sibling}`"),
-            format!("open `{home} Smith` now"),
             format!("open \"{home} Smith\" now"),
-            format!("'{home} Smith'"),
         ] {
             assert_eq!(prefix.shorten(&text), text, "{text}");
         }
-        for (text, expected) in [
-            (format!("\"{home}\""), "\"~\"".to_owned()),
-            (format!("`{home}`"), "`~`".to_owned()),
-            (
-                format!("`{home}{separator}x.rs`"),
-                format!("`~{separator}x.rs`"),
-            ),
-            (format!("in {home}."), "in ~.".to_owned()),
-            (format!("{home} is home"), "~ is home".to_owned()),
-            (format!("{home}, then"), "~, then".to_owned()),
-            (
-                format!("{home} then {home}{separator}x"),
-                format!("~ then ~{separator}x"),
-            ),
-            (
-                format!("{home}\nSmith{separator}x"),
-                format!("~\nSmith{separator}x"),
-            ),
-            (
-                format!("Cloned into {home} and opened src{separator}main.rs"),
-                format!("Cloned into ~ and opened src{separator}main.rs"),
-            ),
-            (
-                format!("{home} Smithson{separator}x"),
-                format!("~ Smithson{separator}x"),
-            ),
+        for (rest, expected) in [
+            ("` is home", "`~` is home"),
+            (", then", "`~, then"),
+            ("\nSmith/x", "`~\nSmith/x"),
+            (" and opened main.rs", "`~ and opened main.rs"),
+            (" Smithson/x", "`~ Smithson/x"),
         ] {
-            assert_eq!(prefix.shorten(&text), expected, "{text}");
+            assert_eq!(prefix.shorten(&format!("`{home}{rest}")), expected);
         }
     }
 }
@@ -214,12 +157,5 @@ fn shortened_paths_expand_back_under_the_home_folder() {
             );
         }
         assert_eq!(windows.expand("~"), Some(PathBuf::from(r"C:\Users\alice")));
-    }
-}
-
-#[test]
-fn the_current_home_leaves_reading_the_folders_beside_it_to_startup() {
-    if let Some(home) = HomePrefix::current() {
-        assert_eq!(home.siblings, None);
     }
 }

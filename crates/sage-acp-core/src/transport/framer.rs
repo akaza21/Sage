@@ -398,11 +398,6 @@ impl<R: AsyncRead + Unpin> FrameReader<R> {
             }
         }
     }
-
-    #[cfg(test)]
-    pub(super) fn assembly_capacity(&self) -> usize {
-        self.decoder.capacities().0
-    }
 }
 
 pub(super) fn frame_limit() -> usize {

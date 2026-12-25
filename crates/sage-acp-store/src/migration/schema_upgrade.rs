@@ -14,12 +14,6 @@ use super::{
 
 pub(crate) mod child_thread;
 pub(crate) mod item_kind;
-#[cfg(all(test, unix))]
-pub(super) use child_thread::apply_through_v16;
-#[cfg(test)]
-pub(super) use child_thread::build_fresh_v16;
-#[cfg(all(test, unix))]
-pub(super) use item_kind::apply_through_v17;
 pub(super) use item_kind::{
     apply_through_v18, apply_v17_steps, apply_v18_steps, build_fresh_v18,
     upgrade_current_through_v9,
@@ -271,18 +265,6 @@ pub(super) fn build_fresh_v13(connection: &mut Connection) -> AppResult<()> {
 pub(super) fn build_fresh_v14(connection: &mut Connection) -> AppResult<()> {
     build_fresh_v13(connection)?;
     apply_v14(connection)
-}
-
-#[cfg(test)]
-pub(super) fn build_fresh_v9(connection: &mut Connection) -> AppResult<()> {
-    connection.execute_batch(INITIAL).db()?;
-    connection.execute_batch(V2).db()?;
-    connection.execute_batch(V3).db()?;
-    project_migration::migrate(connection)?;
-    apply_v5(connection)?;
-    apply_v6_and_v7_atomically(connection)?;
-    apply_v8(connection)?;
-    apply_v9(connection)
 }
 
 pub(super) fn build_fresh_v10(connection: &mut Connection) -> AppResult<()> {
