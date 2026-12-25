@@ -30,10 +30,13 @@ impl TerminalDock {
     }
 
     fn paste_text_with_guard(&mut self, text: String, cx: &mut Context<Self>) {
-        if text.is_empty() || self.active_tab().is_none() {
+        if text.is_empty() {
             return;
         }
-        if needs_multiline_paste_guard(&text, self.uses_mode(TermMode::BRACKETED_PASTE)) {
+        if self.active_tab().is_none() {
+            let is_one_line = !needs_multiline_paste_guard(&text, false);
+            self.keep_typed(is_one_line.then(|| wrap_bracketed_paste(&text, false)));
+        } else if needs_multiline_paste_guard(&text, self.uses_mode(TermMode::BRACKETED_PASTE)) {
             self.pending_paste = Some(text);
             cx.notify();
         } else {
@@ -68,10 +71,16 @@ impl TerminalDock {
     fn type_into_program(&mut self, bytes: Vec<u8>, cx: &mut Context<Self>) {
         if let Some(tab) = self.active_tab_mut() {
             tab.term.selection = None;
-        } else if let Some(tab_id) = self.active_tab_id() {
-            self.registry.keep_typed(tab_id, &bytes);
+        } else {
+            return self.keep_typed(Some(bytes));
         }
         self.send_input(bytes, cx);
+    }
+
+    fn keep_typed(&mut self, bytes: Option<Vec<u8>>) {
+        if let Some(tab_id) = self.active_tab_id() {
+            self.registry.keep_typed(tab_id, bytes);
+        }
     }
 
     pub(super) fn takes_text(&self) -> bool {

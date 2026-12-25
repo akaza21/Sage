@@ -285,28 +285,6 @@ impl TerminalSessionPort {
         current.page(cursor)
     }
 
-    pub async fn close(
-        &self,
-        authority: &dyn TerminalAuthority,
-        scope: &TerminalScope,
-        handle: TerminalHandle,
-    ) -> Result<(), TerminalError> {
-        let _lease = authority
-            .lock_project(&scope.project, scope.generation)
-            .await?;
-        let mut sessions = self.sessions.lock().map_err(|_| TerminalError::Backend)?;
-        let session = sessions
-            .get_mut(&handle.id)
-            .ok_or(TerminalError::UnknownSession)?;
-        if session.scope != *scope || session.revision != handle.revision {
-            return Err(TerminalError::InvalidScope);
-        }
-        session.process.terminate()?;
-        session.output.stop();
-        sessions.remove(&handle.id);
-        Ok(())
-    }
-
     pub fn close_chat(
         &self,
         project: &SageProjectId,

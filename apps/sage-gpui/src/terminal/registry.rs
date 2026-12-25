@@ -41,7 +41,7 @@ pub struct TerminalSlot {
     pub generation: ProjectGeneration,
     pub phase: TabPhase,
     pub queued_command: Option<String>,
-    pub(super) typed: Vec<u8>,
+    pub(super) typed: Option<Vec<u8>>,
 }
 
 #[derive(Debug, Default)]
@@ -66,11 +66,11 @@ impl TerminalTabRegistry {
     }
 
     pub fn can_spawn_for(&self, project_id: &str) -> Result<(), TerminalCapacityError> {
-        if self.total_count() >= MAX_TERMINAL_TABS {
-            return Err(TerminalCapacityError::GlobalLimit);
-        }
         if self.project_count(project_id) >= MAX_TERMINALS_PER_PROJECT {
             return Err(TerminalCapacityError::PerProjectLimit);
+        }
+        if self.total_count() >= MAX_TERMINAL_TABS {
+            return Err(TerminalCapacityError::GlobalLimit);
         }
         Ok(())
     }
@@ -92,7 +92,7 @@ impl TerminalTabRegistry {
             generation: scope.generation,
             phase: TabPhase::Starting,
             queued_command,
-            typed: Vec::new(),
+            typed: Some(Vec::new()),
         });
         Ok(tab_id)
     }
@@ -118,20 +118,20 @@ impl TerminalTabRegistry {
         let after_started = slots.partition_point(|slot| !slot.is_starting());
         let running = TerminalSlot {
             queued_command: None,
-            typed: Vec::new(),
+            typed: None,
             ..slot.clone()
         };
         slots.insert(after_started, running);
         Some(slot)
     }
 
-    pub(super) fn keep_typed(&mut self, tab_id: usize, bytes: &[u8]) {
+    pub(super) fn keep_typed(&mut self, tab_id: usize, bytes: Option<Vec<u8>>) {
         let mut slots = self.started_then_starting.iter_mut();
-        if let Some(slot) = slots.find(|slot| slot.tab_id == tab_id && slot.is_starting())
-            && slot.queued_command.is_none()
-            && slot.typed.len() + bytes.len() <= INPUT_BYTES
-        {
-            slot.typed.extend_from_slice(bytes);
+        if let Some(slot) = slots.find(|slot| slot.tab_id == tab_id && slot.is_starting()) {
+            let typed = slot.typed.take().zip(bytes);
+            slot.typed = typed
+                .map(|(typed, bytes)| [typed, bytes].concat())
+                .filter(|typed| typed.len() <= INPUT_BYTES && slot.queued_command.is_none());
         }
     }
 
