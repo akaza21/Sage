@@ -2095,6 +2095,8 @@ fn bp8_real_chromium_downloads_e2e(cx: &mut gpui::TestAppContext) {
     let port = listener.local_addr().unwrap().port();
     let stop = Arc::new(AtomicBool::new(false));
     let stop_srv = Arc::clone(&stop);
+    let title_seen = Arc::new(AtomicBool::new(false));
+    let may_leave = Arc::clone(&title_seen);
     let srv = thread::spawn(move || {
         while !stop_srv.load(Ordering::Relaxed) {
             if let Ok((mut stream, _)) = listener.accept() {
@@ -2106,7 +2108,14 @@ fn bp8_real_chromium_downloads_e2e(cx: &mut gpui::TestAppContext) {
                     continue;
                 }
                 let req = String::from_utf8_lossy(&buf[..n]);
-                if req.starts_with("GET /no-content ") {
+                let asks_to_leave = req.starts_with("GET /leave ");
+                while asks_to_leave
+                    && !may_leave.swap(false, Ordering::Relaxed)
+                    && !stop_srv.load(Ordering::Relaxed)
+                {
+                    thread::sleep(Duration::from_millis(10));
+                }
+                if asks_to_leave || req.starts_with("GET /no-content ") {
                     let _ =
                         stream.write_all(b"HTTP/1.1 204 No Content\r\nConnection: close\r\n\r\n");
                     continue;
@@ -2127,13 +2136,13 @@ fn bp8_real_chromium_downloads_e2e(cx: &mut gpui::TestAppContext) {
                     (
                         "text/html",
                         "",
-                        "<html><head><title>Emptied</title></head><body onload=\"setTimeout(()=>location='about:blank',500)\"></body></html>",
+                        "<html><head><title>Emptied</title></head><body onload=\"fetch('/leave').then(()=>location='about:blank')\"></body></html>",
                     )
                 } else if req.starts_with("GET /moving ") {
                     (
                         "text/html",
                         "",
-                        "<html><head><title>Moving</title></head><body onload=\"setTimeout(()=>history.pushState(0,'','#moved'),500)\"></body></html>",
+                        "<html><head><title>Moving</title></head><body onload=\"fetch('/leave').then(()=>history.pushState(0,'','#moved'))\"></body></html>",
                     )
                 } else if req.starts_with("GET /prev ") {
                     (
@@ -2216,16 +2225,18 @@ fn bp8_real_chromium_downloads_e2e(cx: &mut gpui::TestAppContext) {
         bp.load_url(format!("http://127.0.0.1:{port}/emptied"), window, cx);
     });
     wait_title(&mut vcx, &bp, "Emptied");
-    let deadline = Instant::now() + Duration::from_secs(15);
-    while bp.read_with(&vcx, |b, _| b.tab_title()).as_deref() == Some("Emptied") {
-        assert!(Instant::now() < deadline, "the page never emptied itself");
-        thread::sleep(Duration::from_millis(60));
-        vcx.run_until_parked();
-    }
-    assert_eq!(
-        bp.read_with(&vcx, |b, _| b.current_url().map(str::to_owned)),
-        Some("about:blank".to_owned()),
-        "a page that empties itself must not keep its old address"
+    title_seen.store(true, Ordering::Relaxed);
+    let wait_for_blank = |vcx: &mut VisualTestContext, why: &str| {
+        let deadline = Instant::now() + Duration::from_secs(15);
+        while bp.read_with(vcx, |b, _| b.current_url() != Some("about:blank")) {
+            assert!(Instant::now() < deadline, "{why}");
+            thread::sleep(Duration::from_millis(60));
+            vcx.run_until_parked();
+        }
+    };
+    wait_for_blank(
+        &mut vcx,
+        "a page that empties itself must not keep its old address",
     );
     bp.update_in(&mut vcx, |bp, window, cx| {
         bp.load_url(format!("http://127.0.0.1:{port}/emptied"), window, cx);
@@ -2235,6 +2246,7 @@ fn bp8_real_chromium_downloads_e2e(cx: &mut gpui::TestAppContext) {
         bp.set_visible(false, cx);
         bp.set_frozen(true, cx);
     });
+    title_seen.store(true, Ordering::Relaxed);
     thread::sleep(Duration::from_secs(1));
     state.update(&mut vcx, |s, cx| {
         s.set_theme_and_preset(UiTheme::Light, DarkThemePreset::Original, None, cx);
@@ -2245,20 +2257,15 @@ fn bp8_real_chromium_downloads_e2e(cx: &mut gpui::TestAppContext) {
         bp.set_visible(true, cx);
         bp.set_frozen(false, cx);
     });
-    let until = Instant::now() + Duration::from_secs(3);
-    while Instant::now() < until {
-        thread::sleep(Duration::from_millis(60));
-        vcx.run_until_parked();
-    }
-    assert_eq!(
-        bp.read_with(&vcx, |b, _| b.current_url().map(str::to_owned)),
-        Some("about:blank".to_owned()),
-        "a page that emptied itself in the background must not keep its old address"
+    wait_for_blank(
+        &mut vcx,
+        "a page that emptied itself in the background must not keep its old address",
     );
     bp.update_in(&mut vcx, |bp, window, cx| {
         bp.load_url(format!("http://127.0.0.1:{port}/moving"), window, cx);
     });
     wait_title(&mut vcx, &bp, "Moving");
+    title_seen.store(true, Ordering::Relaxed);
     thread::sleep(Duration::from_secs(1));
     let next = format!("http://127.0.0.1:{port}/page-a");
     bp.update_in(&mut vcx, |bp, window, cx| {

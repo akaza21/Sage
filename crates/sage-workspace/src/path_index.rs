@@ -207,12 +207,12 @@ pub fn focus_project(project_id: &str) {
     }
 }
 
-fn claim_generation(generation: u64) -> bool {
-    LATEST_GENERATION.fetch_max(generation, Ordering::AcqRel) <= generation
+fn claim_generation(generation: Option<u64>) -> bool {
+    generation.is_none_or(|own| LATEST_GENERATION.fetch_max(own, Ordering::AcqRel) <= own)
 }
 
-fn superseded(generation: u64) -> bool {
-    LATEST_GENERATION.load(Ordering::Acquire) > generation
+fn superseded(generation: Option<u64>) -> bool {
+    generation.is_some_and(|own| LATEST_GENERATION.load(Ordering::Acquire) > own)
 }
 
 pub struct Readied {
@@ -224,7 +224,7 @@ pub struct Readied {
 fn ready(
     inputs: &IndexInputs,
     session: u64,
-    generation: u64,
+    generation: Option<u64>,
     ticket: Ticket,
 ) -> Option<(Arc<ProjectIndex>, Readied)> {
     let started = Instant::now();
