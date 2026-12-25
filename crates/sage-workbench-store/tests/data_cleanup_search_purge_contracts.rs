@@ -49,7 +49,7 @@ fn cleaning_up_archived_chats_also_removes_their_text_from_search() {
         .unwrap();
     assert_eq!(outcome.deleted, [archived]);
     assert!(outcome.refusal.is_none());
-    assert_eq!(found(), [live.clone()]);
+    assert_eq!(found(), [live.as_str()]);
 
     let short = store.db.chat_search_index().query(&store.project, "NE", 10);
     assert_eq!(short.unwrap().len(), 1);
