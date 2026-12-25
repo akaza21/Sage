@@ -141,38 +141,13 @@ pub fn clamp_popover_rect(spec: PopoverPlacement) -> ClampedPopoverPos {
             let above_top = top - spec.height - spec.gap_above - origin_y;
             let below_top = bottom + spec.gap_below - origin_y;
 
-            if spec.prefer_below {
-                if below_top + spec.height + EDGE_MARGIN_PX <= container_h {
-                    ClampedPopoverPos {
-                        left: clamped_left,
-                        top: below_top.max(EDGE_MARGIN_PX),
-                        placed_below: true,
-                    }
-                } else if above_top >= EDGE_MARGIN_PX {
-                    ClampedPopoverPos {
-                        left: clamped_left,
-                        top: above_top.min(max_top),
-                        placed_below: false,
-                    }
-                } else {
-                    ClampedPopoverPos {
-                        left: clamped_left,
-                        top: below_top.clamp(EDGE_MARGIN_PX, max_top),
-                        placed_below: true,
-                    }
-                }
-            } else if above_top >= EDGE_MARGIN_PX {
-                ClampedPopoverPos {
-                    left: clamped_left,
-                    top: above_top.min(max_top),
-                    placed_below: false,
-                }
-            } else {
-                ClampedPopoverPos {
-                    left: clamped_left,
-                    top: below_top.clamp(EDGE_MARGIN_PX, max_top),
-                    placed_below: true,
-                }
+            let fits_below = below_top + spec.height + EDGE_MARGIN_PX <= container_h;
+            let placed_below = above_top < EDGE_MARGIN_PX || (spec.prefer_below && fits_below);
+            let top = if placed_below { below_top } else { above_top };
+            ClampedPopoverPos {
+                left: clamped_left,
+                top: top.clamp(EDGE_MARGIN_PX, max_top),
+                placed_below,
             }
         }
         PopoverAnchor::Cursor(ax, ay) => ClampedPopoverPos {
