@@ -370,7 +370,9 @@ fn the_browser_bar_and_its_menus_work_by_keyboard(cx: &mut TestAppContext) {
     };
     let page = "http://127.0.0.1:9/a/strips.html";
     load(vcx, &pane, page);
-    draw(vcx);
+    wait_for(vcx, "the closed port", |vcx| {
+        shown(vcx, "browser-error-page")
+    });
 
     from_address(vcx, |window, cx| window.focus_prev(cx));
     press(vcx, "enter");
@@ -390,7 +392,9 @@ fn the_browser_bar_and_its_menus_work_by_keyboard(cx: &mut TestAppContext) {
     press(vcx, "home end enter");
     let settings = state.read_with(vcx, |state, _| state.settings_page_open());
     assert!(settings, "End goes to the last row");
-    load(vcx, &pane, "https://example.com/");
+    let silent = TcpListener::bind("127.0.0.1:0").unwrap();
+    let secure = format!("https://{}/", silent.local_addr().unwrap());
+    load(vcx, &pane, &secure);
     from_address(vcx, |window, cx| window.focus_prev(cx));
     press(vcx, "enter");
     assert!(shown(vcx, "browser-site-info"), "also on a secure page");
@@ -411,6 +415,35 @@ fn the_browser_bar_and_its_menus_work_by_keyboard(cx: &mut TestAppContext) {
     press(vcx, "enter");
     press(vcx, "down enter");
     assert!(shown(vcx, "browser-find-close"));
+}
+
+#[gpui::test]
+fn a_page_that_arrives_late_leaves_the_keyboard_in_the_find_bar(cx: &mut TestAppContext) {
+    let _chromium = claim_shared_chromium(cx);
+    let typed = Arc::new(AtomicBool::new(false));
+    let may_arrive = Arc::clone(&typed);
+    let port = serve(move |_, _| {
+        while !may_arrive.load(Ordering::Relaxed) {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        html("<title>Late</title>")
+    });
+    let folder = TestTempDir::new("sage-late-page");
+    let state =
+        cx.new(|_| WorkbenchState::new(BackendRuntime::open_in(folder.to_owned()).unwrap()));
+    let (pane, mut vcx) = open_pane(cx, &state, 1);
+    let vcx = &mut vcx;
+    pane.update_in(vcx, |pane, window, cx| pane.focus_address_bar(window, cx));
+    load(vcx, &pane, &format!("http://127.0.0.1:{port}/"));
+    draw(vcx);
+    pane.update_in(vcx, |pane, window, cx| pane.open_find_bar(window, cx));
+    draw(vcx);
+    let find_bar = vcx.update(|window, cx| window.focused(cx));
+    typed.store(true, Ordering::Relaxed);
+    wait_for_title(vcx, &pane, "Late");
+    draw(vcx);
+    let focused = vcx.update(|window, cx| window.focused(cx));
+    assert_eq!(focused, find_bar);
 }
 
 #[gpui::test]
@@ -850,7 +883,7 @@ fn comments_end_with_the_page_and_attach_a_bounded_number_of_pictures(cx: &mut T
 
 #[gpui::test]
 fn the_browser_settings_are_saved(cx: &mut TestAppContext) {
-    cx.update(gpui_component::init);
+    let _chromium = claim_shared_chromium(cx);
     let folder = TestTempDir::new("sage-browser-settings");
     let runtime = BackendRuntime::open_in(folder.to_owned()).unwrap();
     let state = cx.new(|_| WorkbenchState::new(runtime.clone()));

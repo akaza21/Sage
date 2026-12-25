@@ -18,7 +18,8 @@ pub(crate) fn wait_until_chromium_is_gone() {
     }
 }
 
-/// All tabs of a process share one Chromium, so these tests must run one at a time.
+/// All tabs of a process share one Chromium and one set of download settings, which every new
+/// `WorkbenchState` replaces, so these tests must run one at a time.
 pub(crate) fn claim_shared_chromium(cx: &mut TestAppContext) -> MutexGuard<'static, ()> {
     let guard = SHARED_CHROMIUM
         .lock()
