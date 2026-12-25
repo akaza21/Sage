@@ -317,7 +317,7 @@ impl StandardAcpRuntime {
                     ("planSafetyViolation", "Plan mode")
                 }
                 Some(sage_acp_protocol::access_mode::SessionAccessMode::Ask) => {
-                    ("askSafetyViolation", "Ask mode")
+                    ("askSafetyViolation", "Supervised")
                 }
                 _ => ("readOnlySafetyViolation", "Read-only"),
             };

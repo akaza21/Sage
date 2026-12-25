@@ -31,7 +31,8 @@ pub(super) fn is_forbidden_path_word(raw: &str, workspace_roots: &[&Path]) -> bo
         && candidate.as_bytes()[0].is_ascii_alphabetic()
         && candidate.as_bytes()[1] == b':'
         && matches!(candidate.as_bytes()[2], b'\\' | b'/');
-    let is_posix_abs = candidate.starts_with('/') && candidate[1..].contains('/');
+    let is_posix_abs =
+        candidate.starts_with('/') && candidate.trim_start_matches('/').contains('/');
     if !is_drive_abs && !is_posix_abs {
         return false;
     }
