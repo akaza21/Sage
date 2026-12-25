@@ -12,9 +12,9 @@ use crate::popover::bounds_tracker;
 use crate::shell::DismissOverlay;
 use crate::ui::{confirm_buttons, first_click, panel_icon_button};
 
-use super::git_rules::{conflict_sides, is_safe_discard, is_untracked};
+use super::git_rules::{Resolution, conflict_sides, is_safe_discard, is_untracked};
 use super::rail::EditorRail;
-use super::rail_git_questions::{Resolution, keep_in_question};
+use super::rail_git_questions::keep_in_question;
 use super::rail_git_rows::{ChangeGroup, ChangeRows};
 
 type Cx<'a> = Context<'a, EditorRail>;

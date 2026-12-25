@@ -5,11 +5,10 @@ use gpui::{
     WindowBounds, point, px, size,
 };
 use sage_gpui::logging::{append_panic_log, redact_panic_payload};
+use sage_gpui::platform::{LaunchWindowAction, decide_launch_window_action};
 use sage_gpui::runtime::BackendRuntime;
 use sage_gpui::shell::WorkbenchView;
-use sage_gpui::shell::close_guard::{
-    CloseAction, LaunchWindowAction, decide_launch_window_action, decide_window_close_for_platform,
-};
+use sage_gpui::shell::close_guard::{CloseAction, decide_window_close_for_platform};
 use sage_gpui::shell::single_instance::{
     SingleInstanceStatus, profile_instance_hash, should_bypass_single_instance,
     try_acquire_profile_lock,

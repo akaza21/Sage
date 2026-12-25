@@ -11,7 +11,6 @@ use gpui_component::input::Input;
 use gpui_component::{Disableable as _, Sizable as _, h_flex, v_flex};
 use sage_domain::file_operations::GitFileMutationAction;
 use sage_domain::repository::{GitRecentCommit, RootRepositoryStatus};
-use sage_domain::resource::ResourceRef;
 
 use sage_git::stash::Stash;
 use sage_workspace::resource_trash::TRASH_NAME;
@@ -22,17 +21,10 @@ use crate::theme::SagePalette;
 
 use crate::ui::first_click;
 
-use super::git_rules::{ExclusiveSequence, Transport, has_staged_changes};
+use super::git_rules::{ExclusiveSequence, Resolution, Transport, has_staged_changes};
 use super::rail::EditorRail;
 use super::rail_git::GitRailState;
 use super::rail_git_tree::is_root_truncated;
-
-#[derive(Clone)]
-pub(super) struct Resolution {
-    pub(super) file: ResourceRef,
-    pub(super) action: GitFileMutationAction,
-    pub(super) version: &'static str,
-}
 
 #[derive(Clone)]
 pub(super) enum Question {

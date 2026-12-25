@@ -21,7 +21,7 @@ mod win32 {
         SW_SHOWNORMAL, SetForegroundWindow, ShowWindow, ShowWindowAsync,
     };
 
-    use crate::shell::close_guard::{LaunchWindowAction, decide_launch_window_action};
+    use crate::platform::{LaunchWindowAction, decide_launch_window_action};
 
     pub(crate) fn hide_native_window(hwnd: isize) {
         // SAFETY: Windows rejects `hwnd` if the window is already gone.

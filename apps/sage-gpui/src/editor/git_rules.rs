@@ -2,10 +2,19 @@
 
 use std::collections::HashMap;
 
+use sage_domain::file_operations::GitFileMutationAction;
 use sage_domain::project::ProjectRootSummary;
 use sage_domain::repository::{FileChange, RootRepositoryStatus};
+use sage_domain::resource::ResourceRef;
 
 use crate::state::{git_status_is_staged, git_status_is_unstaged};
+
+#[derive(Clone)]
+pub(super) struct Resolution {
+    pub(super) file: ResourceRef,
+    pub(super) action: GitFileMutationAction,
+    pub(super) version: &'static str,
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Transport {

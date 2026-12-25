@@ -10,11 +10,11 @@ use sage_workspace::resource_trash::TRASH_NAME;
 
 use crate::ui::toast;
 
-use super::git_rules::is_safe_discard;
+use super::git_rules::{Resolution, is_safe_discard};
 use super::rail::EditorRail;
 use super::rail_explorer_crud::refuse_if_dirty;
 use super::rail_git::{is_list_cut, repository};
-use super::rail_git_questions::{Question, Resolution};
+use super::rail_git_questions::Question;
 
 const CHANGE_FAILED: &str = "Git action failed";
 
