@@ -7,7 +7,7 @@ use crate::{
     change_stamp::change_stamp,
     diff::untracked_line_counts,
     ensure_success,
-    parse::{MAX_CHANGES, ParsedStatus, is_conflicted, merge_numstat, parse_status},
+    parse::{MAX_CHANGES, NumstatByPath, ParsedStatus, is_conflicted, merge_numstat, parse_status},
     repository_boundary, repository_diff_base, run_git,
     status_cache::{self, CachedRefMetadata},
 };
@@ -27,8 +27,6 @@ pub(crate) const STATUS_ARGUMENTS: [&str; 5] = [
 const MAX_ALL_CHANGES_BYTES: usize = 16 * 1024 * 1024;
 const MAX_STATUS_BYTES: usize = 4 * 1024 * 1024;
 const MAX_NUMSTAT_PATH_ARG_BYTES: usize = 16 * 1024;
-pub(crate) type NumstatCounts = (Option<u64>, Option<u64>);
-pub(crate) type NumstatByPath = HashMap<String, NumstatCounts>;
 pub(crate) type StatusCounts = (NumstatByPath, NumstatByPath);
 
 pub async fn status(workspace: &Workspace) -> AppResult<RootRepositoryStatus> {
