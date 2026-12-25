@@ -161,6 +161,14 @@ fn assignment_start(
     {
         return None;
     }
+    let starts_word = key_start == 0 || bytes[key_start - 1].is_ascii_whitespace();
+    if starts_word
+        && value > separator + 1
+        && input[key_start..=separator].eq_ignore_ascii_case("pass:")
+        && super::credentials::is_test_count(&input[value..literal_end])
+    {
+        return None;
+    }
     if !(structured && sensitive_key(key))
         && !sensitive_assignment(
             key,

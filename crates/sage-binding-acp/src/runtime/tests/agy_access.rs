@@ -527,28 +527,47 @@ fn plan_mode_shows_the_agents_own_plan_file_and_still_stops_every_other_write() 
     };
     let text = |path: std::path::PathBuf| path.to_string_lossy().into_owned();
 
-    let mut fix = agy_runtime("own-plan", false, false);
-    open_agy_session(&mut fix);
-    let prompt_id = begin_turn_in_mode(&mut fix, SessionAccessMode::Plan, "msg-own-plan");
-    let folder = brain(&fix, SESSION);
-    let plan = folder.join("implementation_plan.md");
-    std::fs::remove_dir(&folder).unwrap();
-    write(&mut fix, "in_progress", at(&text(plan.clone())));
-    brain(&fix, SESSION);
-    std::fs::write(&plan, "# Fix both tests\n").unwrap();
-    assert!(!stopped(write(&mut fix, "completed", json!({})).events()));
-    let ended = fix
-        .runtime
-        .ingest(
-            &frame(json!({"jsonrpc":"2.0","id":prompt_id,"result":{"stopReason":"end_turn"}})),
-            &Mapper,
-        )
-        .unwrap();
-    assert!(ended.events().iter().any(|event| matches!(
-        event,
-        AdapterEvent::Item { payload: NormalizedPayload::Plan { summary }, .. }
-            if summary.as_str().trim() == "# Fix both tests"
-    )));
+    let plan_shown = |name: &str, later: &str| {
+        let mut fix = agy_runtime(name, false, false);
+        open_agy_session(&mut fix);
+        let prompt_id = begin_turn_in_mode(&mut fix, SessionAccessMode::Plan, "msg-own-plan");
+        let folder = brain(&fix, SESSION);
+        std::fs::remove_dir(&folder).unwrap();
+        write(&mut fix, "in_progress", at(&text(folder.join(name))));
+        brain(&fix, SESSION);
+        for file in [name, later] {
+            std::fs::write(folder.join(file), format!("# {file}\n")).unwrap();
+            let written = write(&mut fix, "completed", at(&text(folder.join(file))));
+            assert!(!stopped(written.events()));
+        }
+        let ended = fix
+            .runtime
+            .ingest(
+                &frame(json!({"jsonrpc":"2.0","id":prompt_id,"result":{"stopReason":"end_turn"}})),
+                &Mapper,
+            )
+            .unwrap();
+        let shown = ended.events().iter().find_map(|event| match event {
+            AdapterEvent::Item {
+                payload: NormalizedPayload::Plan { summary },
+                ..
+            } => Some(summary.as_str().trim().to_owned()),
+            _ => None,
+        });
+        (fix, folder, shown)
+    };
+    for (name, later, shown) in [
+        (
+            "swan_stork_plan.md",
+            "walkthrough.md",
+            Some("# swan_stork_plan.md"),
+        ),
+        ("task.md", "walkthrough.md", None),
+    ] {
+        assert_eq!(plan_shown(name, later).2.as_deref(), shown);
+    }
+    let (mut fix, folder, shown) = plan_shown("implementation_plan.md", "notes.md");
+    assert_eq!(shown.as_deref(), Some("# implementation_plan.md"));
 
     begin_turn_in_mode(&mut fix, SessionAccessMode::AcceptEdits, "msg-implement");
     for (path, files) in [

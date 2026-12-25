@@ -82,6 +82,7 @@ and Sage uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- Sage needs less memory with many chats and files open. A long chat keeps only the messages near the visible part drawn, and the Editor keeps the colors of the files you looked at last.
 - In Editor, `Ctrl/Cmd+Shift+E` shows the Explorer; `Ctrl/Cmd+2` goes to Agent. `Ctrl/Cmd+O` opens a folder. The Command Palette also has Open Keyboard Shortcuts and Toggle Inline View, and the Settings tab has a button for the shortcuts.
 - Code lines in the Editor are `20px` high at the standard size, as in changes. A line height you chose stays. Comments are gray in the light theme too.
 - The count of threads that need an answer stands left of the shortcut in the title bar's search field.
@@ -105,8 +106,13 @@ and Sage uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- Gemini CLI, Cursor Agent and Oh My Pi are listed as not supported yet, because Sage can't start chats with them. Before, they said "Needs setup" once installed, and offered to install and sign in.
 - Files that an agent changes through a terminal command now show in the chat, in Overview and in Changes, with their lines, like files it changes with its edit tool. This needs a Git repository. They are marked “by command”, Restore files leaves them as they are, and edits you make between two commands stay yours.
 - Sage does not switch the branch under an agent that is working in the same folder, and says why. Other worktrees are free.
+- A project opens again when its open chat holds more than 5,000 messages, tool calls and other entries. Before, Sage showed an error instead of the project.
+- Files that an agent changes through a terminal command now show in the chat, in Overview and in Changes, with their lines, like files it changes with its edit tool. This needs a Git repository. They are marked “by command” in all three, also when the edit tool changed the same file, Restore files leaves them as they are, and edits you make between two commands stay yours.
+- A file that Git stopped tracking but that is still on disk shows its lines under Unstaged, and its counts in This turn and This chat are those of the chat.
+- Sage does not switch the branch under an agent that is working in the same folder, also not to a new one, and says why. Other worktrees are free.
 - Rewinding a chat asks first when its files changed and the agent cannot put them back, and says that they stay as they are. Before, Codex chats were rewound at the first click.
 - When a rewind cannot restore the files, the message names the file that changed.
 - A chat that starts with a picture gets a title about its message, not an answer to it.
@@ -116,10 +122,12 @@ and Sage uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - When Claude asks to use a tool of an MCP server, the question names the server and shows the values, as with Codex.
 - Antigravity: after Sage stops a turn because a tool ran without approval, the next message is sent again instead of failing. The message names the tool.
 - When you change the agent in a chat and come back, the first agent goes on in its old conversation and gets the messages it missed. Of files attached in those messages it gets only the names. An agent that is new to the chat says before you send that it will not know the earlier messages.
+- The note that an agent does not remember the earlier messages shows only for the agent it is about, and is gone once that agent goes on with what it missed.
+- `New chat` keeps the project of a folder you just opened, instead of starting without one.
 - An attached text file shows as a chip in the sent message; `Show full message` shows its content. Plan titles in Overview no longer show backticks.
 - The agent menu can also pick an agent that lists no models.
 - Attaching a file that may hold passwords or keys, such as `.env`, says so at the message box before you send.
-- Antigravity: Plan mode no longer stops when the agent writes its own plan, and the plan shows with "Implement plan".
+- Antigravity: Plan mode no longer stops when the agent writes its own plan, and the plan shows with "Implement plan", whatever the agent calls its file.
 - Back and Forward find a chat again after it was moved to a project, such as one started with `Ctrl+N`.
 - Undo to this point also puts the pictures of the message back into the message box.
 - The ages on Now, Threads, and Recents go on while nothing else changes.

@@ -1,6 +1,6 @@
 use std::time::Duration;
 
-use gpui::{App, Context, Entity, Focusable as _, KeyDownEvent, Keystroke, Window};
+use gpui::{App, Context, Entity, FocusHandle, Focusable as _, KeyDownEvent, Keystroke, Window};
 use gpui_component::input::{InputState, Paste};
 use sage_acp_protocol::lifecycle::ServerRequestState;
 use sage_acp_store::{ItemContent, ItemProjection};
@@ -62,6 +62,12 @@ impl ChatPane {
                 });
             }
         }
+    }
+
+    pub(crate) fn request_to_focus(&mut self, cx: &App) -> Option<FocusHandle> {
+        self.drawn_request(cx)?;
+        self.approval_shown_at = cx.background_executor().now();
+        (self.question_inputs.is_empty()).then(|| self.approval_focus.clone())
     }
 
     pub(crate) fn has_keyboard(&self, window: &Window, cx: &App) -> bool {

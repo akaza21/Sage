@@ -15,6 +15,9 @@ use super::session_lifecycle::{
 };
 use super::{BackendEvent, BackendRuntime};
 
+pub(crate) const FORGETS_EARLIER_MESSAGES: &str =
+    " started a new conversation in this chat and does not remember the messages before it.";
+
 impl BackendRuntime {
     pub(super) async fn start_new_session(
         &self,
@@ -163,9 +166,7 @@ impl BackendRuntime {
             }
         }
         self.warn_in_chat(req, owner, |harness| {
-            format!(
-                "{harness} started a new conversation in this chat and does not remember the messages before it."
-            )
+            format!("{harness}{FORGETS_EARLIER_MESSAGES}")
         });
     }
 
