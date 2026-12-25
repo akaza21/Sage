@@ -5,13 +5,14 @@ use serde_json::{Value, json};
 
 use sage_acp_core::{
     EnvelopeId, EnvelopeKind, FrameError, FrameWriteOutcome, IncrementalFrameDecoder,
-    OutboundFrame, StdoutEndpoint, TreeExit,
+    OutboundFrame, StdoutEndpoint, TreeExit, ZeroProcessToken,
 };
 use sage_acp_runtime::shared_host::LeaseSlot;
 use sage_core::limits::LIMITS;
 use sage_core::sync::lock;
+use sage_process::error::LaunchError;
 
-use super::host::{CodexSharedHost, HandshakeState};
+use super::host::{CodexSharedHost, HandshakeState, HostInner, json_line};
 
 const HOST_IO_JOIN_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(2);
 
@@ -126,8 +127,7 @@ impl CodexSharedHost {
                             | "item/mcpToolCall/progress"
                     )
                 );
-                if let Ok(mut bytes) = serde_json::to_vec(&val) {
-                    bytes.push(b'\n');
+                if let Some(bytes) = json_line(&val) {
                     to_send.push((slot, bytes, droppable));
                 }
             }
@@ -215,28 +215,26 @@ impl CodexSharedHost {
     }
 
     fn mark_stream_failed(&self) {
-        self.evict_from_pool();
-        let mut inner = lock(&self.inner);
-        inner.dead = true;
-        inner.poolable = false;
-        if matches!(inner.handshake, HandshakeState::Pending) {
-            inner.handshake = HandshakeState::Failed;
-        }
-        for entry in inner.leases.values_mut() {
-            entry.tx = None;
-        }
-        self.cv.notify_all();
+        self.mark_dead(|inner| {
+            for entry in inner.leases.values_mut() {
+                entry.tx = None;
+            }
+        });
     }
 
     pub(super) fn mark_os_exited(&self, exit: TreeExit) {
+        self.mark_dead(|inner| inner.os_exit = Some(exit));
+    }
+
+    fn mark_dead(&self, also: impl FnOnce(&mut HostInner)) {
         self.evict_from_pool();
         let mut inner = lock(&self.inner);
-        inner.os_exit = Some(exit);
         inner.dead = true;
         inner.poolable = false;
         if matches!(inner.handshake, HandshakeState::Pending) {
             inner.handshake = HandshakeState::Failed;
         }
+        also(&mut inner);
         self.cv.notify_all();
     }
 
@@ -246,24 +244,12 @@ impl CodexSharedHost {
         let _ = self
             .os_control
             .request_termination(TreeExit::ParentShutdown);
-        let claim_winner = {
+        {
             let mut inner = lock(&self.inner);
             inner.poolable = false;
             inner.tearing_down_os = true;
-            if !inner.os_zero_claimed {
-                inner.os_zero_claimed = true;
-                true
-            } else {
-                false
-            }
-        };
-        if claim_winner {
-            let os_res = self.os_control.wait_zero_before(deadline);
-            self.join_io_threads();
-            let mut inner = lock(&self.inner);
-            inner.os_zero_result = Some(os_res.map(|(exit, _)| exit));
-            self.cv.notify_all();
         }
+        let _ = self.claim_os_zero(deadline);
     }
 
     pub(super) fn write_values(&self, values: Vec<Value>) {
@@ -297,12 +283,26 @@ impl CodexSharedHost {
         }
     }
 
-    pub(super) fn join_io_threads(&self) {
-        if let Some(mut thread) = lock(&self.reader_thread).take() {
-            let _ = thread.wait(HOST_IO_JOIN_TIMEOUT);
+    fn join_io_threads(&self) {
+        for thread in [&self.reader_thread, &self.watcher_thread] {
+            if let Some(mut thread) = lock(thread).take() {
+                let _ = thread.wait(HOST_IO_JOIN_TIMEOUT);
+            }
         }
-        if let Some(mut thread) = lock(&self.watcher_thread).take() {
-            let _ = thread.wait(HOST_IO_JOIN_TIMEOUT);
+    }
+
+    pub(super) fn claim_os_zero(
+        &self,
+        deadline: Instant,
+    ) -> Option<Result<(TreeExit, ZeroProcessToken), LaunchError>> {
+        if std::mem::replace(&mut lock(&self.inner).os_zero_claimed, true) {
+            return None;
         }
+        let zero = self.os_control.wait_zero_before(deadline);
+        self.join_io_threads();
+        let exit = zero.as_ref().map(|(exit, _)| *exit).map_err(|error| *error);
+        lock(&self.inner).os_zero_result = Some(exit);
+        self.cv.notify_all();
+        Some(zero)
     }
 }

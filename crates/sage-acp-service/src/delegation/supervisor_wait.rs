@@ -1,20 +1,18 @@
 use sage_core::sync::lock;
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::sync::{
     Arc, Mutex,
     atomic::{AtomicBool, Ordering},
 };
 use std::time::Duration;
 
-use sage_db::database::Database;
-use sage_workbench_store::{SubthreadState, list_delegated_subthreads};
+use sage_workbench_store::{DelegatedSubthreadSummary, SubthreadState, list_delegated_subthreads};
 use tokio::sync::Notify;
 use tokio::time::Instant;
 
-use super::runner::{AdmittedHarness, ChildRunner};
-use super::wire::{
-    DelegationError, DelegationErrorCode, SubthreadView, WaitArgs, WaitResult, summary_to_view,
-};
+use super::runner::{AdmittedHarness, find_harness};
+use super::supervisor_handle::DelegationHandle;
+use super::wire::{DelegationError, SubthreadView, WaitArgs, WaitResult, summary_to_view};
 
 const MAX_WAIT_SECS: u64 = 30;
 const DEFAULT_WAIT_SECS: u64 = 20;
@@ -54,29 +52,20 @@ impl WaitCancelToken {
     }
 }
 
-pub(super) struct WaitContext<'a> {
-    pub database: &'a Database,
-    pub waiters: &'a Arc<Mutex<HashMap<String, Arc<Notify>>>>,
-    pub stalled: &'a Arc<Mutex<HashSet<String>>>,
-    pub shutdown: &'a Arc<Notify>,
-    pub runner: Option<Arc<dyn ChildRunner>>,
-}
+type Waiters = Arc<Mutex<HashMap<String, Arc<Notify>>>>;
 
 struct WaiterGuard {
-    waiters: Arc<Mutex<HashMap<String, Arc<Notify>>>>,
+    waiters: Waiters,
     parent_chat_id: String,
     notify: Arc<Notify>,
 }
 
 impl WaiterGuard {
-    fn acquire(waiters: &Arc<Mutex<HashMap<String, Arc<Notify>>>>, parent_chat_id: &str) -> Self {
-        let notify = {
-            let mut guard = lock(waiters);
-            guard
-                .entry(parent_chat_id.to_owned())
-                .or_insert_with(|| Arc::new(Notify::new()))
-                .clone()
-        };
+    fn acquire(waiters: &Waiters, parent_chat_id: &str) -> Self {
+        let notify = lock(waiters)
+            .entry(parent_chat_id.to_owned())
+            .or_default()
+            .clone();
         Self {
             waiters: Arc::clone(waiters),
             parent_chat_id: parent_chat_id.to_owned(),
@@ -97,165 +86,141 @@ impl Drop for WaiterGuard {
     }
 }
 
-/// Zero-polling, cancellation-safe wait (Hardening H4 + F5 active-set snapshot).
-pub(super) async fn wait_for_subthreads(
-    ctx: WaitContext<'_>,
-    project_id: &str,
-    parent_chat_id: &str,
-    args: &WaitArgs,
-    disconnect: Arc<WaitCancelToken>,
-) -> Result<WaitResult, DelegationError> {
-    let wait_all = match args.wait_for.as_deref().unwrap_or("any") {
-        "any" => false,
-        "all" => true,
-        other => {
-            return Err(DelegationError::invalid_arguments(format!(
-                "Invalid waitFor '{other}'"
-            )));
-        }
-    };
-    let settled_only = match args.until.as_deref().unwrap_or("attention") {
-        "attention" => false,
-        "settled" => true,
-        other => {
-            return Err(DelegationError::invalid_arguments(format!(
-                "Invalid until '{other}'"
-            )));
-        }
-    };
-    let timeout_secs = args
-        .timeout_secs
-        .unwrap_or(DEFAULT_WAIT_SECS)
-        .clamp(1, MAX_WAIT_SECS);
-    let deadline = Instant::now() + Duration::from_secs(timeout_secs);
+impl DelegationHandle {
+    /// Zero-polling, cancellation-safe wait (Hardening H4 + F5 active-set snapshot).
+    pub async fn wait_for(
+        &self,
+        project_id: &str,
+        parent_chat_id: &str,
+        args: &WaitArgs,
+        disconnect: Arc<WaitCancelToken>,
+    ) -> Result<WaitResult, DelegationError> {
+        let wait_all = match args.wait_for.as_deref().unwrap_or("any") {
+            "any" => false,
+            "all" => true,
+            other => return Err(DelegationError::unknown("waitFor", other)),
+        };
+        let settled_only = match args.until.as_deref().unwrap_or("attention") {
+            "attention" => false,
+            "settled" => true,
+            other => return Err(DelegationError::unknown("until", other)),
+        };
+        let timeout_secs = args
+            .timeout_secs
+            .unwrap_or(DEFAULT_WAIT_SECS)
+            .clamp(1, MAX_WAIT_SECS);
+        let deadline = Instant::now() + Duration::from_secs(timeout_secs);
 
-    // F5: default wait snapshots the currently non-settled children once so
-    // already-settled siblings never trigger immediate busy-loop returns.
-    let target_ids: Vec<String> = match &args.subthread_ids {
-        Some(ids) => ids.clone(),
-        None => {
-            let active = sage_core::blocking::in_place(|| {
-                list_delegated_subthreads(ctx.database, project_id, Some(parent_chat_id), true)
-            })
-            .map_err(|_| {
-                DelegationError::new(DelegationErrorCode::Internal, "Failed to read sub-agents")
-            })?;
-            if active.is_empty() {
-                return Ok(WaitResult {
-                    timed_out: false,
-                    subthreads: Vec::new(),
-                });
+        // F5: default wait snapshots the currently non-settled children once so
+        // already-settled siblings never trigger immediate busy-loop returns.
+        let target_ids: Vec<String> = match &args.subthread_ids {
+            Some(ids) => ids.clone(),
+            None => {
+                let active = self.children(project_id, parent_chat_id, true)?;
+                active.into_iter().map(|s| s.child_chat_id).collect()
             }
-            active.into_iter().map(|s| s.child_chat_id).collect()
-        }
-    };
-
-    let guard = WaiterGuard::acquire(ctx.waiters, parent_chat_id);
-    loop {
-        let notified = guard.notify.notified();
-        tokio::pin!(notified);
-        notified.as_mut().enable();
-
-        let views = load_wait_targets(&ctx, project_id, parent_chat_id, &target_ids)?;
-        if disconnect.is_cancelled() {
-            return Ok(WaitResult {
-                timed_out: true,
-                subthreads: views,
-            });
-        }
-        if views.is_empty() || matches_wait_condition(&views, wait_all, settled_only) {
+        };
+        if args.subthread_ids.is_none() && target_ids.is_empty() {
             return Ok(WaitResult {
                 timed_out: false,
-                subthreads: views,
+                subthreads: Vec::new(),
             });
         }
+        let load = || self.wait_targets(project_id, parent_chat_id, &target_ids);
+        let is_met = |views: &[SubthreadView]| {
+            let mut met = views.iter().map(|view| {
+                view.state.is_settled() || !settled_only && view.state == SubthreadState::Waiting
+            });
+            if wait_all {
+                met.all(|met| met)
+            } else {
+                met.any(|met| met)
+            }
+        };
 
-        let sleep = tokio::time::sleep_until(deadline);
-        tokio::pin!(sleep);
-        tokio::select! {
-            _ = &mut notified => continue,
-            _ = &mut sleep => {
-                let final_views = load_wait_targets(&ctx, project_id, parent_chat_id, &target_ids)?;
-                let met = matches_wait_condition(&final_views, wait_all, settled_only);
-                return Ok(WaitResult { timed_out: !met, subthreads: final_views });
+        let guard = WaiterGuard::acquire(&self.waiters, parent_chat_id);
+        loop {
+            let notified = guard.notify.notified();
+            tokio::pin!(notified);
+            notified.as_mut().enable();
+
+            let subthreads = load()?;
+            let cancelled = disconnect.is_cancelled();
+            if cancelled || subthreads.is_empty() || is_met(&subthreads) {
+                return Ok(WaitResult {
+                    timed_out: cancelled,
+                    subthreads,
+                });
             }
-            _ = disconnect.cancelled() => {
-                let final_views = load_wait_targets(&ctx, project_id, parent_chat_id, &target_ids)?;
-                return Ok(WaitResult { timed_out: true, subthreads: final_views });
-            }
-            _ = ctx.shutdown.notified() => {
-                let final_views = load_wait_targets(&ctx, project_id, parent_chat_id, &target_ids)?;
-                return Ok(WaitResult { timed_out: true, subthreads: final_views });
-            }
+            let expired = tokio::select! {
+                () = &mut notified => continue,
+                () = tokio::time::sleep_until(deadline) => true,
+                () = disconnect.cancelled() => false,
+                () = self.shutdown.notified() => false,
+            };
+            let subthreads = load()?;
+            return Ok(WaitResult {
+                timed_out: !(expired && is_met(&subthreads)),
+                subthreads,
+            });
         }
     }
-}
 
-fn load_wait_targets(
-    ctx: &WaitContext<'_>,
-    project_id: &str,
-    parent_chat_id: &str,
-    target_ids: &[String],
-) -> Result<Vec<SubthreadView>, DelegationError> {
-    let all = sage_core::blocking::in_place(|| {
-        list_delegated_subthreads(ctx.database, project_id, Some(parent_chat_id), false)
-    })
-    .map_err(|_| {
-        DelegationError::new(DelegationErrorCode::Internal, "Failed to read sub-agents")
-    })?;
-    let harnesses = ctx
-        .runner
-        .as_ref()
-        .map(|r| r.admitted_harnesses())
-        .unwrap_or_default();
-    let stalled_set = lock(ctx.stalled).clone();
-    let mut out = Vec::with_capacity(target_ids.len());
-    for id in target_ids {
-        let found = all
-            .iter()
-            .find(|s| &s.child_chat_id == id)
-            .cloned()
-            .ok_or_else(|| {
-                DelegationError::new(DelegationErrorCode::NotFound, "Sub-agent not found")
-            })?;
-        let stalled = stalled_set.contains(&found.child_chat_id);
-        let (brand, model_name) = resolve_display(&found.binding_id, &found.model_id, &harnesses);
-        out.push(summary_to_view(found, brand, model_name, stalled));
-    }
-    Ok(out)
-}
-
-fn matches_wait_condition(views: &[SubthreadView], wait_all: bool, settled_only: bool) -> bool {
-    let check = |v: &SubthreadView| {
-        if settled_only {
-            v.state.is_settled()
-        } else {
-            v.state.is_settled() || v.state == SubthreadState::Waiting
-        }
-    };
-    if wait_all {
-        views.iter().all(check)
-    } else {
-        views.iter().any(check)
-    }
-}
-
-pub(crate) fn resolve_display(
-    binding_id: &Option<String>,
-    model_id: &Option<String>,
-    harnesses: &[AdmittedHarness],
-) -> (Option<sage_domain::harness::HarnessBrand>, Option<String>) {
-    let harness = binding_id
-        .as_deref()
-        .and_then(|id| harnesses.iter().find(|h| h.harness_id == id));
-    let brand = harness.and_then(|h| h.brand);
-    let model_name = model_id.as_deref().and_then(|mid| {
-        harness.and_then(|h| {
-            h.models
-                .iter()
-                .find(|m| m.model_id == mid)
-                .map(|m| m.display_name.clone())
+    fn children(
+        &self,
+        project_id: &str,
+        parent_chat_id: &str,
+        active_only: bool,
+    ) -> Result<Vec<DelegatedSubthreadSummary>, DelegationError> {
+        sage_core::blocking::in_place(|| {
+            list_delegated_subthreads(
+                &self.database,
+                project_id,
+                Some(parent_chat_id),
+                active_only,
+            )
         })
-    });
-    (brand, model_name)
+        .map_err(|_| DelegationError::internal("Failed to read sub-agents"))
+    }
+
+    fn wait_targets(
+        &self,
+        project_id: &str,
+        parent_chat_id: &str,
+        target_ids: &[String],
+    ) -> Result<Vec<SubthreadView>, DelegationError> {
+        let all = self.children(project_id, parent_chat_id, false)?;
+        let harnesses = self.harnesses();
+        target_ids
+            .iter()
+            .map(|id| {
+                all.iter()
+                    .find(|child| child.child_chat_id == *id)
+                    .map(|child| self.view(child.clone(), &harnesses))
+                    .ok_or_else(DelegationError::not_found)
+            })
+            .collect()
+    }
+
+    pub(super) fn harnesses(&self) -> Vec<AdmittedHarness> {
+        self.runner()
+            .map(|runner| runner.admitted_harnesses())
+            .unwrap_or_default()
+    }
+
+    pub(super) fn view(
+        &self,
+        child: DelegatedSubthreadSummary,
+        harnesses: &[AdmittedHarness],
+    ) -> SubthreadView {
+        let harness = find_harness(harnesses, child.binding_id.as_deref());
+        let model = harness.and_then(|harness| harness.model(child.model_id.as_deref()));
+        let stalled = self.is_stalled(&child.child_chat_id);
+        summary_to_view(
+            child,
+            harness.and_then(|harness| harness.brand),
+            model.map(|model| model.display_name.clone()),
+            stalled,
+        )
+    }
 }

@@ -72,6 +72,23 @@ pub struct AdmittedHarness {
     pub images: bool,
 }
 
+impl AdmittedHarness {
+    pub(super) fn model(&self, model_id: Option<&str>) -> Option<&AdmittedModel> {
+        self.models
+            .iter()
+            .find(|model| Some(model.model_id.as_str()) == model_id)
+    }
+}
+
+pub(super) fn find_harness<'a>(
+    harnesses: &'a [AdmittedHarness],
+    harness_id: Option<&str>,
+) -> Option<&'a AdmittedHarness> {
+    harnesses
+        .iter()
+        .find(|harness| Some(harness.harness_id.as_str()) == harness_id)
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum RunnerError {
     #[error("Child chat queue is full.")]

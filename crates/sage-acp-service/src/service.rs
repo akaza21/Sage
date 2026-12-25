@@ -141,25 +141,11 @@ pub struct AcpService {
     codex_runtime_release_fail_once: AtomicBool,
     #[cfg(test)]
     codex_runtime_release_fail_always: AtomicBool,
-    #[cfg(all(test, windows))]
-    last_shutdown_stage: Mutex<&'static str>,
-    #[cfg(all(test, windows))]
-    last_cancel_stage: Mutex<&'static str>,
     #[cfg(test)]
     runtime_port_finish_park_failure: Mutex<bool>,
 }
 
 impl AcpService {
-    #[cfg(all(test, windows))]
-    fn record_shutdown_stage(&self, stage: &'static str) {
-        *sage_core::sync::lock(&self.last_shutdown_stage) = stage;
-    }
-
-    #[cfg(all(test, windows))]
-    pub(super) fn record_cancel_stage(&self, stage: &'static str) {
-        *sage_core::sync::lock(&self.last_cancel_stage) = stage;
-    }
-
     #[cfg(any(test, feature = "test-support"))]
     pub fn codex_registration(&self) -> CodexBindingRegistration {
         self.registry.codex_admission().clone()
@@ -181,7 +167,6 @@ impl AcpService {
         &self,
         requested: &BindingId,
     ) -> Result<AdmittedBindingRecord<'_>, RegistryUnavailable> {
-        self.session_operation_binding(requested)?;
         self.registry
             .resolve(requested.as_str())
             .inspect_err(|error| {
@@ -193,17 +178,6 @@ impl AcpService {
                     self.codex_auth.invalidate();
                 }
             })
-    }
-
-    fn session_operation_binding(
-        &self,
-        requested: &BindingId,
-    ) -> Result<&crate::service::registry::BindingRecord, RegistryUnavailable> {
-        let binding = self.registry.route(requested.as_str())?;
-        binding
-            .session_operations_enabled()
-            .then_some(binding)
-            .ok_or(RegistryUnavailable::UnknownBinding)
     }
 
     pub fn dispatch_session_turn(
@@ -228,7 +202,8 @@ impl AcpService {
         binding_id: &BindingId,
         intent: sage_acp_runtime::HostCancelIntent,
     ) -> Result<sage_acp_runtime::HostOutcome, SessionDispatchError> {
-        self.session_operation_binding(binding_id)
+        self.registry
+            .route(binding_id.as_str())
             .map_err(|_| SessionDispatchError::Binding)?
             .dispatch_cancel(self, intent)
             .map_err(SessionDispatchError::Operation)

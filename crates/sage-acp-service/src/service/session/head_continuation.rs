@@ -1,10 +1,10 @@
 use sage_acp_core::ReleaseVersion;
 use sage_acp_protocol::{contract::SafeText, scheduler::RuntimeOwner};
-use sage_acp_store::ActivateSessionCommand;
+use sage_acp_store::{ActivateSessionCommand, DurableSessionRow};
 use sage_binding_acp::OPENCODE_BINDING_ID;
 use sage_binding_claude::sdk::CLAUDE_SDK_BINDING_ID;
 
-use super::{super::AcpService, CodexSessionError, DurableSession, load_durable_session};
+use super::{super::AcpService, CodexSessionError, load_durable_session};
 
 impl AcpService {
     pub(in crate::service) fn continue_head_session(
@@ -13,12 +13,7 @@ impl AcpService {
         command: ActivateSessionCommand,
     ) -> Result<ActivateSessionCommand, CodexSessionError> {
         let identity = admitted.identity();
-        let session = load_durable_session(
-            &self.database,
-            &command.owner.project_id,
-            &command.owner.chat_id,
-            &command.owner.session_id,
-        )?;
+        let session = load_durable_session(&self.database, &command.owner)?;
         let continued = if session.state == "closed" {
             let head = sage_acp_store::load_unstarted_continuation(
                 &self.database,
@@ -110,7 +105,7 @@ fn resumes_sessions(
 /// OpenCode release. For other agents a new digest can also mean another config folder,
 /// where the chat does not exist.
 fn continues_on_installed_copy(
-    session: &DurableSession,
+    session: &DurableSessionRow,
     binding_id: &str,
     harness_version: &str,
     binding_digest: &str,
@@ -131,7 +126,7 @@ fn continues_on_installed_copy(
 
 pub(super) fn restarts_after_undo(
     database: &sage_db::database::Database,
-    session: &DurableSession,
+    session: &DurableSessionRow,
     session_id: &sage_acp_protocol::contract::SageAgentSessionId,
 ) -> Result<bool, CodexSessionError> {
     if session.state != "ready" || session.residency != "cold" {
@@ -157,7 +152,7 @@ mod tests {
     #[test]
     fn a_chat_continues_on_another_copy_of_its_release_or_a_later_one() {
         let continues = |binding: &str, stored: &str, installed: &str, digest: &str| {
-            let session = DurableSession {
+            let session = DurableSessionRow {
                 binding_id: binding.into(),
                 binding_digest: "saved".into(),
                 harness_version: Some(stored.into()),

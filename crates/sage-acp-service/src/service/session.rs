@@ -1,12 +1,14 @@
 use crate::bindings::runtime::NativeRuntime;
-use sage_acp_core::ActivationMode;
+use sage_acp_core::{ActivationMode, ChatRuntimeRelease};
 use sage_acp_protocol::{
     contract::SafeText,
     intent::{ExternalId, ModelId},
     scheduler::RuntimeOwner,
 };
 use sage_acp_runtime::ActivationIntent;
-use sage_acp_store::{ActivateSessionCommand, SessionMutation, StartSessionCommand};
+use sage_acp_store::{
+    ActivateSessionCommand, DurableSessionRow, SessionMutation, StartSessionCommand,
+};
 
 use super::{AcpService, CodexSessionError};
 
@@ -21,17 +23,6 @@ pub(super) struct PreparedActivation {
     pub(super) artifacts_mcp_guard: Option<super::host::McpListenerGuard>,
     #[cfg(any(debug_assertions, feature = "diagnostics"))]
     pub(super) harness_version: String,
-}
-
-struct DurableSession {
-    binding_id: String,
-    binding_digest: String,
-    harness_version: Option<String>,
-    model_id: Option<String>,
-    external_session_id: Option<String>,
-    resumed_thread: Option<String>,
-    state: String,
-    residency: String,
 }
 
 impl AcpService {
@@ -173,12 +164,7 @@ impl AcpService {
             CodexSessionError::LaunchSetup(super::CodexLaunchSetupError::ProjectRoot)
         })?;
         let owner = command.owner.clone();
-        let session = load_durable_session(
-            &self.database,
-            &owner.project_id,
-            &owner.chat_id,
-            &owner.session_id,
-        )?;
+        let session = load_durable_session(&self.database, &owner)?;
         validate_session_identity(
             &session,
             registered_binding_id,
@@ -280,40 +266,32 @@ pub(super) fn binding_of(
     database: &sage_db::database::Database,
     owner: &RuntimeOwner,
 ) -> Option<String> {
-    load_durable_session(
-        database,
-        &owner.project_id,
-        &owner.chat_id,
-        &owner.session_id,
-    )
-    .ok()
-    .map(|session| session.binding_id)
+    load_durable_session(database, owner)
+        .ok()
+        .map(|session| session.binding_id)
 }
 
 fn load_durable_session(
     database: &sage_db::database::Database,
-    project_id: &sage_acp_protocol::contract::SageProjectId,
-    chat_id: &sage_acp_protocol::contract::SageChatId,
-    session_id: &sage_acp_protocol::contract::SageAgentSessionId,
-) -> Result<DurableSession, CodexSessionError> {
-    let row = sage_acp_store::durable_session_row(
+    owner: &RuntimeOwner,
+) -> Result<DurableSessionRow, CodexSessionError> {
+    sage_acp_store::durable_session_row(
         database,
-        project_id.as_str(),
-        chat_id.as_str(),
-        session_id.as_str(),
+        owner.project_id.as_str(),
+        owner.chat_id.as_str(),
+        owner.session_id.as_str(),
     )
     .map_err(|_| CodexSessionError::Intent)?
-    .ok_or(CodexSessionError::Intent)?;
-    Ok(DurableSession {
-        binding_id: row.binding_id,
-        binding_digest: row.binding_digest,
-        harness_version: row.harness_version,
-        model_id: row.model_id,
-        external_session_id: row.external_session_id,
-        state: row.state,
-        residency: row.residency,
-        resumed_thread: row.resumed_thread,
-    })
+    .ok_or(CodexSessionError::Intent)
+}
+
+fn release_refusal(release: ChatRuntimeRelease, running: &'static str) -> CodexSessionError {
+    match release {
+        ChatRuntimeRelease::TurnRunning => CodexSessionError::PromptRefused(running),
+        ChatRuntimeRelease::LaneBusy
+        | ChatRuntimeRelease::ControlRunning
+        | ChatRuntimeRelease::Unsettled => CodexSessionError::Recovery,
+    }
 }
 
 fn pending_cut(
@@ -329,7 +307,7 @@ fn pending_cut(
 }
 
 fn activation_mode(
-    session: DurableSession,
+    session: DurableSessionRow,
     native_root: String,
     model: Option<ModelId>,
     rewind_at: Option<String>,
@@ -363,7 +341,7 @@ fn activation_mode(
 }
 
 fn validate_session_identity(
-    session: &DurableSession,
+    session: &DurableSessionRow,
     binding_id: &str,
     binding_digest: &str,
     harness_version: &str,

@@ -101,29 +101,18 @@ impl Lane<'_> {
                     .await);
             }
         };
-        prepared
-            .runtime
-            .attach_commands(abort.owner.clone(), Arc::clone(&self.runtime.commands));
-        prepared
-            .runtime
-            .attach_mcp(abort.owner.clone(), Arc::clone(&self.runtime.mcp));
-        prepared
-            .runtime
-            .attach_config(abort.owner.clone(), Arc::clone(&self.runtime.config));
-        prepared
-            .runtime
-            .attach_goal(abort.owner.clone(), Arc::clone(&self.runtime.goal));
-        prepared
-            .runtime
-            .attach_usage(abort.owner.clone(), Arc::clone(&self.runtime.usage));
-        prepared
-            .runtime
-            .observe_usage(crate::service::usage::quota_observer(
-                self.database.clone(),
-                binding_id.clone(),
-                std::sync::Arc::clone(&self.quota_changed),
-            ));
-        prepared.runtime.attach_catalog_capabilities(
+        let (runtime, slot) = (&mut prepared.runtime, &self.runtime);
+        runtime.attach_commands(abort.owner.clone(), Arc::clone(&slot.commands));
+        runtime.attach_mcp(abort.owner.clone(), Arc::clone(&slot.mcp));
+        runtime.attach_config(abort.owner.clone(), Arc::clone(&slot.config));
+        runtime.attach_goal(abort.owner.clone(), Arc::clone(&slot.goal));
+        runtime.attach_usage(abort.owner.clone(), Arc::clone(&slot.usage));
+        runtime.observe_usage(crate::service::usage::quota_observer(
+            self.database.clone(),
+            binding_id.clone(),
+            Arc::clone(&self.quota_changed),
+        ));
+        runtime.attach_catalog_capabilities(
             super::super::catalog_capabilities::CatalogCapabilities::new(
                 abort.owner.clone(),
                 (
@@ -141,7 +130,7 @@ impl Lane<'_> {
             Arc::clone(&self.title_admission),
         )
         .with_preferences(self.title_settings(), binding_id);
-        prepared.runtime.attach_titles(titles);
+        runtime.attach_titles(titles);
         let pump = match ActivationPump::new_retained(
             prepared.runtime,
             CoordinatorActivationJournal::new(session_lease),
@@ -203,21 +192,15 @@ impl Lane<'_> {
             }
         };
         let runner = LiveRunnerHandle::new(Arc::clone(&mailbox), control);
-        #[cfg(test)]
-        let finish_park_failure = {
-            let mut failure = lock(&self.runtime_port_finish_park_failure);
-            std::mem::take(&mut *failure)
-        };
-        #[cfg(test)]
-        let port = if finish_park_failure {
-            let mut port = ProcessLivePort::new_managed(abort.owner.clone(), Arc::clone(&runner));
-            port.set_finish_park_failure();
-            port
-        } else {
-            ProcessLivePort::new_managed(abort.owner.clone(), Arc::clone(&runner))
-        };
-        #[cfg(not(test))]
         let port = ProcessLivePort::new_managed(abort.owner.clone(), Arc::clone(&runner));
+        #[cfg(test)]
+        let port = {
+            let mut port = port;
+            if std::mem::take(&mut *lock(&self.runtime_port_finish_park_failure)) {
+                port.set_finish_park_failure();
+            }
+            port
+        };
         let host = match RuntimeHost::start_with_shutdown_recovery(
             LiveRuntimeEngine::new(port),
             Arc::clone(&runner),
@@ -236,30 +219,20 @@ impl Lane<'_> {
                     .await);
             }
         };
-        if host.activate(abort.owner.clone()).is_err() {
+        let refused = if host.activate(abort.owner.clone()).is_err() {
+            Some(CodexLaunchSetupError::HostActivation)
+        } else {
+            let slot = self.runtime.finish_start(&abort.owner, Arc::clone(&host));
+            slot.err().map(|_| CodexLaunchSetupError::RuntimeSlot)
+        };
+        if let Some(setup) = refused {
             return Err(self
                 .abort_driver_before_runner(
                     &abort,
                     activation,
                     cleanup_deadline,
-                    CodexLaunchSetupError::HostActivation,
-                    Some((Arc::clone(&host), false)),
-                    Some(active),
-                )
-                .await);
-        }
-        if self
-            .runtime
-            .finish_start(&abort.owner, Arc::clone(&host))
-            .is_err()
-        {
-            return Err(self
-                .abort_driver_before_runner(
-                    &abort,
-                    activation,
-                    cleanup_deadline,
-                    CodexLaunchSetupError::RuntimeSlot,
-                    Some((Arc::clone(&host), false)),
+                    setup,
+                    Some((host, false)),
                     Some(active),
                 )
                 .await);

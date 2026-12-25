@@ -81,6 +81,22 @@ impl DelegationError {
     pub fn invalid_arguments(message: impl Into<String>) -> Self {
         Self::new(DelegationErrorCode::InvalidArguments, message)
     }
+
+    pub(crate) fn unknown(what: &str, value: &str) -> Self {
+        Self::invalid_arguments(format!("Invalid {what} '{value}'"))
+    }
+
+    pub(crate) fn internal(message: impl Into<String>) -> Self {
+        Self::new(DelegationErrorCode::Internal, message)
+    }
+
+    pub(crate) fn store_read<E>(_: E) -> Self {
+        Self::internal("Store read failed")
+    }
+
+    pub(crate) fn not_found() -> Self {
+        Self::new(DelegationErrorCode::NotFound, "Sub-agent not found")
+    }
 }
 
 impl fmt::Display for DelegationError {
@@ -98,36 +114,24 @@ pub(crate) struct EmptyArgs {}
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct SpawnArgs {
-    #[serde(default)]
     pub client_request_id: Option<String>,
     pub title: String,
     pub prompt: String,
-    #[serde(default)]
     pub role: Option<String>,
-    #[serde(default)]
     pub harness_id: Option<String>,
-    #[serde(default)]
     pub model_id: Option<String>,
-    #[serde(default)]
     pub effort: Option<String>,
-    #[serde(default)]
     pub access_mode: Option<String>,
-    #[serde(default)]
     pub workspace_mode: Option<String>,
-    #[serde(default)]
     pub wake: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct WaitArgs {
-    #[serde(default)]
     pub subthread_ids: Option<Vec<String>>,
-    #[serde(default)]
     pub wait_for: Option<String>,
-    #[serde(default)]
     pub until: Option<String>,
-    #[serde(default)]
     pub timeout_secs: Option<u64>,
 }
 
@@ -135,39 +139,31 @@ pub struct WaitArgs {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ReadArgs {
     pub subthread_id: String,
-    #[serde(default)]
     pub cursor: Option<String>,
-    #[serde(default)]
     pub max_bytes: Option<usize>,
-    #[serde(default)]
     pub include: Option<Vec<String>>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct MessageArgs {
-    #[serde(default)]
     pub client_request_id: Option<String>,
     pub subthread_id: String,
     pub prompt: String,
-    #[serde(default)]
     pub delivery: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct CancelArgs {
-    #[serde(default)]
     pub client_request_id: Option<String>,
     pub subthread_id: String,
-    #[serde(default)]
     pub cascade: Option<bool>,
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ListSubthreadsArgs {
-    #[serde(default)]
     pub filter: Option<String>,
 }
 

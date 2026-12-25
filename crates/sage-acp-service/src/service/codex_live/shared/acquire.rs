@@ -2,7 +2,7 @@ use std::time::Instant;
 
 use sage_acp_core::{LaunchSpec, PlatformSupervisor, TreeExit};
 use sage_acp_runtime::{RunnerControl, RunnerProcessControl, SessionTreeLease};
-use sage_acp_store::{ActivateSessionCommand, ActivationAbortCategory};
+use sage_acp_store::ActivateSessionCommand;
 
 use super::super::super::{
     CodexLaunchSetupError, CodexSessionError,
@@ -11,9 +11,9 @@ use super::super::super::{
 };
 use super::super::{
     helpers::{after_launch, map_gate_error, recovery_required},
-    types::{ActivationAbortIntent, PendingCodexRecovery},
+    types::{AbortedStart, ActivationAbortIntent, PendingCodexRecovery},
 };
-use super::{CodexSharedHostPool, CodexStdin, CodexStdout};
+use super::{CodexSharedHostPool, CodexStdin, CodexStdout, lease::LeasePipes};
 
 pub(crate) struct AcquiredCodexPipes {
     pub(in super::super) session_lease: SessionTreeLease,
@@ -33,7 +33,6 @@ impl Lane<'_> {
         spec: &LaunchSpec,
         deadlines: (Instant, Instant),
     ) -> Result<AcquiredCodexPipes, CodexSessionError> {
-        let (operation_deadline, cleanup_deadline) = deadlines;
         let gate_prepared = match self.codex_gate.prepare_live() {
             Ok(gate) => gate,
             Err(error) => {
@@ -42,100 +41,75 @@ impl Lane<'_> {
             }
         };
         let lease_epoch = abort.owner.runtime_epoch.get();
-        let existing =
+        let shared =
             self.codex_shared_hosts
                 .try_acquire_existing(&abort.binding_digest, spec, lease_epoch);
-        let process_lease = if existing.is_none() {
-            Some(
-                self.live_trees
-                    .try_acquire(spec.limits.descendants)
-                    .map_err(|_| {
-                        let _ = self.runtime.abandon_start(&abort.owner);
-                        CodexSessionError::Capacity
-                    })?,
-            )
-        } else {
-            None
+        let process = match shared {
+            Some(pipes) => Ok(pipes),
+            None => Err(self
+                .live_trees
+                .try_acquire(spec.limits.descendants)
+                .map_err(|_| {
+                    let _ = self.runtime.abandon_start(&abort.owner);
+                    CodexSessionError::Capacity
+                })?),
         };
         let session_lease = match self.sessions.activate_session(command).await {
             Ok(lease) => lease,
             Err(mut failure) => {
-                if let Some(recovery) = failure.recovery.take() {
-                    match recovery.retry().await {
-                        Ok(lease) => lease,
-                        Err(mut retry) => {
-                            if let Some(pipes) = existing {
-                                let _ = pipes.control.terminate_zero_before(
-                                    TreeExit::ParentShutdown,
-                                    cleanup_deadline,
-                                );
-                            }
-                            let _ = self.runtime.mark_recovery(&abort.owner);
-                            if let Some(recovery) = retry.recovery.take() {
-                                self.retain_codex_recovery(PendingCodexRecovery::Activation {
-                                    recovery,
-                                });
-                            }
-                            return Err(recovery_required("session activation is unconfirmed"));
-                        }
-                    }
-                } else {
-                    if let Some(pipes) = existing {
-                        let _ = pipes
-                            .control
-                            .terminate_zero_before(TreeExit::ParentShutdown, cleanup_deadline);
-                    }
+                let Some(recovery) = failure.recovery.take() else {
+                    stop_shared(process, deadlines.1);
                     let _ = self.runtime.abandon_start(&abort.owner);
                     return Err(CodexSessionError::Session(failure.error));
+                };
+                match recovery.retry().await {
+                    Ok(lease) => lease,
+                    Err(mut retry) => {
+                        stop_shared(process, deadlines.1);
+                        let _ = self.runtime.mark_recovery(&abort.owner);
+                        if let Some(recovery) = retry.recovery.take() {
+                            self.retain_codex_recovery(PendingCodexRecovery::Activation {
+                                recovery,
+                            });
+                        }
+                        return Err(recovery_required("session activation is unconfirmed"));
+                    }
                 }
             }
         };
-        if let Some(pipes) = existing {
-            let mut stdin = CodexStdin::Shared(pipes.stdin);
-            let stdout = CodexStdout::Shared(pipes.stdout);
-            let control = RunnerControl::new(pipes.control);
-            let (session_lease, active) = self
-                .begin_active_operation(
-                    gate_prepared,
-                    abort,
-                    session_lease,
-                    &mut stdin,
-                    &control,
-                    cleanup_deadline,
+        let mut deadlines = deadlines;
+        let (mut stdin, stdout, control, launched) = match process {
+            Ok(pipes) => (
+                CodexStdin::Shared(pipes.stdin),
+                CodexStdout::Shared(pipes.stdout),
+                RunnerControl::new(pipes.control),
+                None,
+            ),
+            Err(process_lease) => {
+                let launch_started = Instant::now();
+                let tree = match PlatformSupervisor::launch(spec, process_lease) {
+                    Ok(tree) => tree,
+                    Err(failure) => {
+                        tracing::warn!(
+                            launch_error = ?failure.error(),
+                            runtime_epoch = lease_epoch,
+                            "Codex live session process launch failed"
+                        );
+                        return Err(self
+                            .abort_failed_launch(abort, session_lease, failure)
+                            .await);
+                    }
+                };
+                deadlines = after_launch(deadlines, launch_started.elapsed());
+                let (stdin, stdout, control) = tree.into_parts();
+                (
+                    CodexStdin::Direct(stdin),
+                    CodexStdout::Direct(stdout),
+                    RunnerControl::from(control.clone()),
+                    Some(control),
                 )
-                .await?;
-            return Ok(AcquiredCodexPipes {
-                session_lease,
-                stdin,
-                stdout,
-                control,
-                active,
-                operation_deadline,
-                cleanup_deadline,
-            });
-        }
-        let process_lease = process_lease.expect("checked above when no shared host exists");
-        let launch_started = Instant::now();
-        let tree = match PlatformSupervisor::launch(spec, process_lease) {
-            Ok(tree) => tree,
-            Err(failure) => {
-                tracing::warn!(
-                    launch_error = ?failure.error(),
-                    runtime_epoch = lease_epoch,
-                    "Codex live session process launch failed"
-                );
-                return Err(self
-                    .abort_failed_launch(abort, session_lease, failure)
-                    .await);
             }
         };
-        let (operation_deadline, cleanup_deadline) = after_launch(
-            (operation_deadline, cleanup_deadline),
-            launch_started.elapsed(),
-        );
-        let (raw_stdin, raw_stdout, raw_control) = tree.into_parts();
-        let mut stdin = CodexStdin::Direct(raw_stdin);
-        let control = RunnerControl::from(raw_control.clone());
         let (session_lease, active) = self
             .begin_active_operation(
                 gate_prepared,
@@ -143,45 +117,49 @@ impl Lane<'_> {
                 session_lease,
                 &mut stdin,
                 &control,
-                cleanup_deadline,
+                deadlines.1,
             )
             .await?;
-        let raw_stdin = match stdin {
-            CodexStdin::Direct(raw_stdin) if CodexSharedHostPool::can_share(spec) => raw_stdin,
-            stdin => {
-                return Ok(AcquiredCodexPipes {
-                    session_lease,
-                    stdin,
-                    stdout: CodexStdout::Direct(raw_stdout),
-                    control,
-                    active,
-                    operation_deadline,
-                    cleanup_deadline,
-                });
+        let acquired = |stdin, stdout, control, session_lease, active| AcquiredCodexPipes {
+            session_lease,
+            stdin,
+            stdout,
+            control,
+            active,
+            operation_deadline: deadlines.0,
+            cleanup_deadline: deadlines.1,
+        };
+        let raw = match (stdin, stdout, launched) {
+            (CodexStdin::Direct(stdin), CodexStdout::Direct(stdout), Some(control))
+                if CodexSharedHostPool::can_share(spec) =>
+            {
+                (stdin, stdout, control)
+            }
+            (stdin, stdout, _) => {
+                return Ok(acquired(stdin, stdout, control, session_lease, active));
             }
         };
         match self.codex_shared_hosts.launch_first(
             &abort.binding_digest,
             spec,
             lease_epoch,
-            (raw_stdin, raw_stdout, raw_control),
-            (operation_deadline, cleanup_deadline),
+            raw,
+            deadlines,
         ) {
-            Ok((pipes, _poolable)) => Ok(AcquiredCodexPipes {
+            Ok((pipes, _poolable)) => Ok(acquired(
+                CodexStdin::Shared(pipes.stdin),
+                CodexStdout::Shared(pipes.stdout),
+                RunnerControl::new(pipes.control),
                 session_lease,
-                stdin: CodexStdin::Shared(pipes.stdin),
-                stdout: CodexStdout::Shared(pipes.stdout),
-                control: RunnerControl::new(pipes.control),
                 active,
-                operation_deadline,
-                cleanup_deadline,
-            }),
+            )),
             Err(Some(token)) => {
                 drop(active);
                 if let Err(pending) = self.shutdown_activation_after_token(
-                    abort.clone(),
-                    ActivationAbortCategory::AssemblyFailure,
-                    session_lease,
+                    AbortedStart {
+                        abort: abort.clone(),
+                        lease: session_lease,
+                    },
                     token,
                 ) {
                     self.retain_codex_recovery(pending);
@@ -208,9 +186,16 @@ impl Lane<'_> {
         control: &RunnerControl,
         cleanup_deadline: Instant,
     ) -> Result<(SessionTreeLease, ActiveCodexOperation), CodexSessionError> {
-        let active = match self.codex_gate.begin(&gate_prepared) {
+        let begun = match self.codex_gate.begin(&gate_prepared) {
+            Err(_) => Err((CodexLaunchSetupError::ActiveOperation, None)),
+            Ok(active) if active.register_control(control.clone()).is_err() => {
+                Err((CodexLaunchSetupError::ControlRegistration, Some(active)))
+            }
+            Ok(active) => Ok(active),
+        };
+        let active = match begun {
             Ok(active) => active,
-            Err(_) => {
+            Err((setup, active)) => {
                 return Err(self
                     .abort_pre_runner(
                         abort,
@@ -218,25 +203,20 @@ impl Lane<'_> {
                         stdin,
                         control,
                         cleanup_deadline,
-                        CodexLaunchSetupError::ActiveOperation,
-                        None,
+                        setup,
+                        active,
                     )
                     .await);
             }
         };
-        if active.register_control(control.clone()).is_err() {
-            return Err(self
-                .abort_pre_runner(
-                    abort,
-                    session_lease,
-                    stdin,
-                    control,
-                    cleanup_deadline,
-                    CodexLaunchSetupError::ControlRegistration,
-                    Some(active),
-                )
-                .await);
-        }
         Ok((session_lease, active))
+    }
+}
+
+fn stop_shared<L>(process: Result<LeasePipes, L>, deadline: Instant) {
+    if let Ok(pipes) = process {
+        let _ = pipes
+            .control
+            .terminate_zero_before(TreeExit::ParentShutdown, deadline);
     }
 }

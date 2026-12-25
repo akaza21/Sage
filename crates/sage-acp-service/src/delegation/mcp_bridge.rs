@@ -10,36 +10,20 @@ pub(super) fn parse_request_id(trimmed: &str) -> Option<Value> {
     (id.is_string() || id.is_number()).then(|| id.clone())
 }
 
-pub(super) fn parse_wait_subthread_request_id(trimmed: &str) -> Option<Value> {
-    let val = serde_json::from_str::<Value>(trimmed).ok()?;
-    if val.get("method").and_then(Value::as_str) == Some("tools/call")
-        && val
-            .get("params")
-            .and_then(|p| p.get("name"))
-            .and_then(Value::as_str)
-            == Some("sage_wait_subthread")
-    {
-        return val.get("id").cloned();
-    }
-    None
+pub(super) enum Incoming {
+    Cancel(Value),
+    Wait(Value),
+    Other,
 }
 
-pub(super) fn is_cancel_notification(trimmed: &str) -> bool {
-    serde_json::from_str::<Value>(trimmed)
-        .ok()
-        .is_some_and(|v| v.get("method").and_then(Value::as_str) == Some("notifications/cancelled"))
-}
-
-pub(super) fn is_matching_cancel_notification(trimmed: &str, wait_request_id: &Value) -> bool {
-    let Ok(val) = serde_json::from_str::<Value>(trimmed) else {
-        return false;
-    };
-    if val.get("method").and_then(Value::as_str) != Some("notifications/cancelled") {
-        return false;
-    }
-    match val.get("params").and_then(|p| p.get("requestId")) {
-        None | Some(Value::Null) => true,
-        Some(id) => id == wait_request_id,
+pub(super) fn classify(frame: &str) -> Incoming {
+    let value = serde_json::from_str::<Value>(frame).unwrap_or_default();
+    match value["method"].as_str() {
+        Some("notifications/cancelled") => Incoming::Cancel(value["params"]["requestId"].clone()),
+        Some("tools/call") if value["params"]["name"] == "sage_wait_subthread" => value
+            .get("id")
+            .map_or(Incoming::Other, |id| Incoming::Wait(id.clone())),
+        _ => Incoming::Other,
     }
 }
 
