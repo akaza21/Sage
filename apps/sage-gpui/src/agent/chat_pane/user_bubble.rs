@@ -1,4 +1,4 @@
-//! Right-aligned user message bubbles with soft-fade clamp, `Show full message` and inline
+//! Right-aligned user message bubbles with a 6-line clamp, `Show full message` and inline
 //! clickable image chips.
 
 use std::sync::Arc;
@@ -44,7 +44,7 @@ pub(super) struct UserBubbleProps<'a> {
     pub attached_images: &'a [UserImageChip],
 }
 
-/// Renders a right-aligned `20px` radius user bubble (`max-width: 80%`, soft-fade 6-line clamp
+/// Renders a right-aligned `20px` radius user bubble (`max-width: 80%`, 6-line clamp
 /// with right-aligned `Show full message` / `Show less` toggle and inline image chips).
 pub(super) fn render_user_bubble(
     props: &UserBubbleProps<'_>,
@@ -118,11 +118,10 @@ pub(super) fn render_user_bubble(
     let exp_pane = pane.clone();
     let exp_key = format!("{}-p-{}", props.slot_tag, props.item_id);
     let expanded = effective_expanded;
-    let hover_bg = palette.row_hover;
+    let (hover_bg, toggle_hover) = (palette.row_hover, palette.fill_soft);
 
     let body_id = format!("{}-{}", props.slot_tag, props.item_id);
-    let body_el =
-        render_user_bubble_body(&body_id, &preview, is_cut && !expanded, props.hl, palette);
+    let body_el = render_user_bubble_body(&body_id, &preview, props.hl, palette);
 
     let all_lb: Vec<LightboxImageItem> = props
         .attached_images
@@ -138,12 +137,12 @@ pub(super) fn render_user_bubble(
         .py(px(10.0))
         .gap(px(6.0))
         .rounded(px(20.0))
-        .bg(palette.composer)
+        .bg(palette.accent_surface)
         .border_1()
         .border_color(if props.hl.is_match {
             palette.accent
         } else {
-            palette.hairline_strong
+            palette.accent_surface
         })
         .when(props.hl.is_active, |d| d.border_2())
         .child(body_el)
@@ -200,10 +199,10 @@ pub(super) fn render_user_bubble(
                         .py(px(2.0))
                         .rounded(px(6.0))
                         .cursor_pointer()
-                        .hover(move |s| s.bg(hover_bg))
+                        .hover(move |s| s.bg(toggle_hover))
                         .text_size(px(11.5))
                         .font_weight(FontWeight::MEDIUM)
-                        .text_color(palette.text_muted)
+                        .text_color(palette.text_secondary)
                         .on_click(move |_, _, cx| {
                             exp_pane.update(cx, |this, cx| {
                                 if !this.expanded_prompts.remove(&exp_key) {

@@ -237,7 +237,7 @@ fn at_most_two_pinned_apps_stay_alive_in_their_own_tabs() {
 }
 
 #[gpui::test]
-fn a_pinned_app_has_one_tab_through_sign_in_projects_and_a_restart(cx: &mut TestAppContext) {
+fn a_pinned_app_keeps_one_tab_through_sign_in_and_a_restart(cx: &mut TestAppContext) {
     let _chromium = claim_shared_chromium(cx);
     let folder = TestTempDir::new("sage-pinned-app");
     let runtime = BackendRuntime::open_in(folder.to_owned()).unwrap();
@@ -255,17 +255,12 @@ fn a_pinned_app_has_one_tab_through_sign_in_projects_and_a_restart(cx: &mut Test
     let state = cx.new(|_| state_in_project(&runtime, "one"));
     let tab = state.update(cx, |s, cx| {
         let mut open = |s: &mut WorkbenchState| {
-            s.open_or_focus_pinned_app(app.id.clone(), app.url.clone(), app.scope, cx)
+            s.open_or_focus_pinned_app(app.id.clone(), app.url.clone(), cx)
                 .unwrap()
         };
         let tab = open(s);
         assert!(is_pinned(s, tab));
         assert_eq!(open(s), tab);
-        s.active_project = Some(project("two"));
-        assert_eq!(open(s), tab);
-        assert_eq!(s.browser_tabs.len(), 1);
-        let moved_to = s.browser_tab_meta(tab).unwrap().project_id.as_deref();
-        assert_eq!(moved_to, Some("two"));
         for (url, pinned) in [
             ("http://127.0.0.1:41234/dashboard#sec", true),
             ("https://login.example.com/sso", false),
@@ -282,10 +277,10 @@ fn a_pinned_app_has_one_tab_through_sign_in_projects_and_a_restart(cx: &mut Test
         tab
     });
 
-    let restarted = cx.new(|_| state_in_project(&runtime, "two"));
+    let restarted = cx.new(|_| state_in_project(&runtime, "one"));
     restarted.update(cx, |s, cx| {
         assert!(is_pinned(s, tab));
-        let opened = s.open_or_focus_pinned_app(app.id.clone(), app.url.clone(), app.scope, cx);
+        let opened = s.open_or_focus_pinned_app(app.id.clone(), app.url.clone(), cx);
         assert_eq!(opened, Some(tab));
         s.set_right_pane(true, false, cx);
         s.sidebar_collapsed = true;
@@ -307,8 +302,9 @@ fn a_pinned_app_has_one_tab_through_sign_in_projects_and_a_restart(cx: &mut Test
     });
 }
 
-#[test]
-fn two_windows_pin_and_unpin_one_app_without_a_double() {
+#[gpui::test]
+fn two_windows_pin_and_unpin_one_app_without_a_double(cx: &mut TestAppContext) {
+    let _chromium = claim_shared_chromium(cx);
     let folder = TestTempDir::new("sage-pin-race");
     let runtime = BackendRuntime::open_in(folder.to_owned()).unwrap();
     let toggle = || runtime.toggle_pinned_app("Docs", "https://docs.rs/guide", Some("one"));
@@ -322,6 +318,101 @@ fn two_windows_pin_and_unpin_one_app_without_a_double() {
     assert_eq!(count(), 0);
     toggle().unwrap();
     assert_eq!(count(), 1);
+}
+
+#[gpui::test]
+fn a_site_tab_shows_only_in_the_chat_it_was_opened_in(cx: &mut TestAppContext) {
+    let root = TestTempDir::new("sage-tab-owner");
+    let (repo, other_repo) = (root.join("repo"), root.join("other"));
+    fs::create_dir_all(&repo).unwrap();
+    fs::create_dir_all(&other_repo).unwrap();
+    let rt = BackendRuntime::open_in(root.join("profile")).unwrap();
+    let other = rt.create_project(&other_repo).unwrap().project.unwrap().id;
+    let project = rt.create_project(&repo).unwrap().project.unwrap().id;
+    let [a, b, c] = [(); 3].map(|()| rt.create_chat(&project).unwrap());
+    rt.persist_active_chat_id(&project, &a);
+    let url = "https://en.wikipedia.org/wiki/Edo";
+    let app = rt.add_pinned_app("Edo", url, None).unwrap().1.remove(0);
+    let from_older_version = sage_workbench_store::PersistedBrowserTab {
+        id: 1,
+        project_id: Some(project.clone()),
+        chat_id: None,
+        url: Some(url.into()),
+        title: None,
+        position: 0,
+        is_active: false,
+        pinned_app_id: Some(app.id.clone()),
+    };
+    rt.settings()
+        .upsert_browser_tab(&from_older_version)
+        .unwrap();
+    let site = RightPaneLens::Browser(1);
+
+    let st = cx.new(|_| WorkbenchState::new(rt.clone()));
+    let in_b = st.update(cx, |s, cx| {
+        assert_eq!(s.active_chat_id.as_ref(), Some(&a));
+        assert_eq!(
+            s.right_pane_tabs,
+            [site],
+            "an older tab goes to the open chat"
+        );
+        s.open_right_pane_lens(site, cx);
+
+        s.select_chat(b.clone(), cx);
+        assert!(s.right_pane_tabs.is_empty());
+        assert_eq!(s.right_pane_lens, RightPaneLens::NewTab);
+        let in_b = s
+            .open_or_focus_pinned_app(app.id.clone(), app.url.clone(), cx)
+            .unwrap();
+        assert_ne!(
+            in_b, 1,
+            "opening the app here leaves the other chat's tab there"
+        );
+        let popup = s.open_browser_tab_after(Some(1), Some("https://a.test/".into()), cx);
+        assert_eq!(s.right_pane_tabs, [RightPaneLens::Browser(in_b)]);
+        s.close_right_pane_tab(RightPaneLens::Browser(popup.unwrap()), cx);
+        assert_eq!(s.right_pane_lens, RightPaneLens::Browser(in_b));
+
+        s.select_chat(a.clone(), cx);
+        assert_eq!(
+            (&s.right_pane_tabs[..], s.right_pane_lens),
+            (&[site][..], site)
+        );
+
+        s.open_chat_to_side(c.clone(), cx);
+        s.focus_visible_chat(c.clone(), cx);
+        s.open_right_pane_lens(RightPaneLens::Files, cx);
+        s.close_split_slot(&c, cx);
+        assert_eq!(
+            s.right_pane_tabs,
+            [site],
+            "closing a side shows the other chat's tabs"
+        );
+        s.select_chat(b.clone(), cx);
+        s.flush_browser_tab_persistence();
+        in_b
+    });
+
+    let st = cx.new(|_| WorkbenchState::new(rt.clone()));
+    st.update(cx, |s, cx| {
+        assert_eq!(s.active_chat_id.as_ref(), Some(&b));
+        assert_eq!(s.right_pane_lens, RightPaneLens::Browser(in_b));
+        s.select_chat(a.clone(), cx);
+        assert_eq!(
+            (&s.right_pane_tabs[..], s.right_pane_lens),
+            (&[site][..], site)
+        );
+        s.move_thread(&project, &other, "other", &a, cx);
+    });
+    cx.run_until_parked();
+    st.update(cx, |s, cx| {
+        assert!(s.select_chat_in_project(&other, a.clone(), cx));
+        assert_eq!(s.right_pane_tabs, [site], "a moved chat keeps its tabs");
+        s.purge_chat_ephemeral_state(&a, cx);
+        s.flush_browser_tab_persistence();
+    });
+    let saved = rt.settings().load_browser_tabs().unwrap();
+    assert_eq!(saved.iter().map(|t| t.id).collect::<Vec<_>>(), [in_b]);
 }
 
 #[test]
@@ -463,9 +554,11 @@ fn an_unreadable_pin_database_is_reported_once(cx: &mut TestAppContext) {
     fs::create_dir(folder.join(PINNED_APPS_FILE_NAME)).unwrap();
     let state =
         cx.new(|_| WorkbenchState::new(BackendRuntime::open_in(folder.to_owned()).unwrap()));
-    let (_pane, mut vcx) = open_pane(cx, &state, 1);
+    let (_pane, vcx) = &mut open_pane(cx, &state, 1);
+    let told = |vcx: &VisualTestContext| state.read_with(vcx, |state, _| state.toasts.len());
+    wait_for(vcx, "the notice", |vcx| told(vcx) > 0);
     for _ in 0..8 {
-        draw(&mut vcx);
+        draw(vcx);
     }
-    assert!(state.read_with(&vcx, |state, _| state.toasts.len() <= 1));
+    assert_eq!(told(vcx), 1);
 }

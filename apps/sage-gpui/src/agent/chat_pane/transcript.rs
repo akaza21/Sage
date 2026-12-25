@@ -1,11 +1,12 @@
 use gpui::{
-    Context, Entity, IntoElement, ParentElement as _, Render, Styled as _, Subscription, Task,
-    WeakEntity, Window, div,
+    AnyElement, App, Context, Entity, IntoElement, ParentElement as _, Render, StyleRefinement,
+    Styled as _, Subscription, Task, WeakEntity, Window, div,
 };
 
 use super::ChatPane;
 use super::return_banner::{LoadedChatBodyProps, render_transcript};
 use crate::surface::AGES_CHANGE_AFTER;
+use crate::ui::cached_unless_screen_reader;
 
 pub(super) struct Transcript {
     pane: WeakEntity<ChatPane>,
@@ -39,5 +40,18 @@ impl Render for Transcript {
             .pane
             .update(cx, |pane, cx| render_transcript(pane, props, window, cx));
         div().size_full().children(drawn.ok())
+    }
+}
+
+impl ChatPane {
+    pub(crate) fn render_cached(chat: &Entity<Self>, window: &Window, cx: &App) -> AnyElement {
+        let pane = chat.read(cx);
+        let is_resting = pane.shimmer_task.is_none();
+        if is_resting && pane.composer.read(cx).contains_focus(window, cx) {
+            chat.clone().into_any_element()
+        } else {
+            let full_size = StyleRefinement::default().size_full();
+            cached_unless_screen_reader(chat.clone(), full_size, window)
+        }
     }
 }

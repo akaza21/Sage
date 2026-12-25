@@ -37,12 +37,15 @@ pub(super) fn render_harness_row(
     let supported = card_state != HarnessCardState::NotSupported;
     let enabled = view.ui_appearance.is_harness_enabled(&harness.id);
     let (saved_bin, saved_cfg) = view.saved_override(&harness.id);
-    let is_custom_bin =
-        harness.binary_source == Some(HarnessBinarySource::Override) || saved_bin.is_some();
+    let is_custom_bin = harness.binary_source == Some(HarnessBinarySource::Override);
     let has_custom_cfg = saved_cfg.is_some();
-    let configurable = (supported || is_custom_bin || has_custom_cfg)
+    let configurable = (supported || saved_bin.is_some() || has_custom_cfg)
         && sage_acp_core::known_harness_spec(&harness.id).is_some();
     let expanded = configurable && view.expanded_harness_id.as_deref() == Some(harness.id.as_str());
+    let unusable_choice = view
+        .unusable_harness_paths
+        .iter()
+        .find(|path| saved_bin.as_ref() == Some(*path));
     let auth_display = classify_harness_auth(harness, card_state, provider_usage);
     let show_default_badge = is_default
         && enabled
@@ -61,7 +64,7 @@ pub(super) fn render_harness_row(
         .update
         .as_ref()
         .map(|u| format!("Update {}", u.latest_version));
-    let display_path = harness.resolved_path.clone().or(saved_bin);
+    let display_path = harness.resolved_path.clone();
 
     let subtitle_text = match card_state {
         HarnessCardState::Ready => display_path.clone().unwrap_or_else(|| summary.clone()),
@@ -94,7 +97,18 @@ pub(super) fn render_harness_row(
     let can_sign_in = auth_display == HarnessAuthDisplay::NeedsSignIn && harness.sign_in.is_some();
     let inline_issue = (card_state == HarnessCardState::NeedsSetup)
         .then(|| harness.unavailable_reason.map(format_unavailable_reason))
-        .flatten();
+        .flatten()
+        .map(str::to_owned)
+        .into_iter()
+        .chain(unusable_choice.map(|chosen| {
+            let instead = if harness.resolved_path.is_some() {
+                "Sage uses the copy it found instead."
+            } else {
+                "Sage found no other copy."
+            };
+            format!("The program you chose is missing or cannot be used: {chosen}. {instead} Open Configure to choose again.")
+        }))
+        .reduce(|setup, choice| format!("{setup} {choice}"));
     let inline_signin_cmd = (card_state == HarnessCardState::NeedsSignIn)
         .then(|| harness.sign_in.as_ref().map(|s| s.command.clone()))
         .flatten()

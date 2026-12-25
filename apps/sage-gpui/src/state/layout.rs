@@ -308,10 +308,7 @@ impl WorkbenchState {
             self.right_pane_subagents.tabs.retain(|(tid, _)| *tid != id);
         }
         if let super::RightPaneLens::Browser(id) = lens {
-            self.browser_tabs.retain(|t| t.id != id);
-            self.pending_browser_navs.retain(|(tid, _)| *tid != id);
-            self.async_refresh.pending_browser_popups.remove(&id);
-            self.spawn_delete_browser_tab(id, cx);
+            self.drop_browser_tabs(vec![id], cx);
         }
         if self.right_pane_tabs.is_empty() {
             self.right_pane_lens = super::RightPaneLens::NewTab;

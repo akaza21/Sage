@@ -361,6 +361,11 @@ fn editing_a_waiting_message_moves_it_to_the_message_box_unless_it_is_being_sent
         s.edit_queued_prompt(chat, sending, cx);
         let left = s.queued_prompts_for(chat).iter().map(|q| q.id);
         assert_eq!(left.collect::<Vec<_>>(), [sending, stays]);
+        assert!(s.queue_prompt(chat, "A comment on an artifact".into(), cx));
+        assert!(s.queue_prompt_with_plan_and_images(chat, "Better".into(), true, vec![], cx));
+        let texts = s.queued_prompts_for(chat).iter().map(|q| q.text.as_str());
+        let expected = ["Better", "On its way", "Stays", "A comment on an artifact"];
+        assert_eq!(texts.collect::<Vec<_>>(), expected);
     });
 }
 

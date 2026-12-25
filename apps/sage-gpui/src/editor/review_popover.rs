@@ -132,7 +132,12 @@ impl Render for ReviewPopover {
             .overflow_hidden()
             .border_1()
             .child(header)
-            .child(div().flex_1().min_h_0().child(self.chat.clone()));
+            .child(
+                div()
+                    .flex_1()
+                    .min_h_0()
+                    .child(ChatPane::render_cached(&self.chat, window, cx)),
+            );
         if mode == EditorChatPopoverMode::Docked {
             card.size_full()
                 .rounded(px(8.0))
