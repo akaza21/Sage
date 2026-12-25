@@ -30,7 +30,7 @@ pub enum TerminalCommand {
 impl TerminalTab {
     pub(super) fn drop_cleared_rows(&mut self) {
         let scrolled_off = self.term.history_size();
-        let cleared = self.pty.take_cleared_rows(scrolled_off);
+        let cleared = self.pty.take_cleared_rows(self.term.grid());
         if cleared > 0 {
             let grid = self.term.grid_mut();
             grid.update_history(scrolled_off - cleared);

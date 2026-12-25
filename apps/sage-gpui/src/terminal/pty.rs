@@ -2,6 +2,8 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
+use alacritty_terminal::grid::{Dimensions as _, Grid};
+use alacritty_terminal::term::cell::Cell;
 use sage_acp_protocol::contract::{ProjectGeneration, SageProjectId, SageRootId};
 use sage_core::text::clip_utf8;
 use sage_domain::resource::ResourceRef;
@@ -183,13 +185,18 @@ impl PtyClient {
         }
     }
 
-    pub(super) fn take_cleared_rows(&self, scrolled_off: usize) -> usize {
+    pub(super) fn take_cleared_rows(&self, grid: &Grid<Cell>) -> usize {
+        let (scrolled_off, mut empty) = (grid.history_size(), 0);
+        let oldest = grid.topmost_line();
         let take = |rows: usize| {
-            let left = rows.saturating_sub(scrolled_off);
-            Some(if left > 1 { left } else { 0 })
+            let is_empty = |row: &usize| grid[oldest + *row].is_clear();
+            empty = (0..rows.min(scrolled_off)).take_while(is_empty).count();
+            let left = rows - empty;
+            let is_waiting = empty == scrolled_off && left > 1;
+            Some(if is_waiting { left } else { 0 })
         };
-        let rows = (self.cleared_rows).fetch_update(Ordering::AcqRel, Ordering::Acquire, take);
-        rows.unwrap_or_default().min(scrolled_off)
+        _ = (self.cleared_rows).fetch_update(Ordering::AcqRel, Ordering::Acquire, take);
+        empty
     }
 
     pub(super) fn read_output(&self) -> mpsc::Receiver<Vec<u8>> {
