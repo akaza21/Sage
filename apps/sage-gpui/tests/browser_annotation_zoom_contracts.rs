@@ -48,7 +48,7 @@ fn serve_loopback(route: fn(&str) -> (&'static str, &'static str)) -> std::net::
                 let path = req.split_whitespace().nth(1).unwrap_or("/");
                 let (ct, body) = route(path);
                 let resp = format!(
-                    "HTTP/1.1 200 OK\r\nContent-Type: {ct}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    "HTTP/1.1 200 OK\r\nContent-Type: {ct}\r\nContent-Length: {}\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n{body}",
                     body.len()
                 );
                 let _ = s.write_all(resp.as_bytes());
@@ -696,66 +696,210 @@ fn r4_zoom_150_sharpness_capture_vs_screencast(cx: &mut gpui::TestAppContext) {
 fn a_page_waiting_for_the_next_one_keeps_drawing_and_follows_the_pane_width(
     cx: &mut gpui::TestAppContext,
 ) {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    static ACCOUNTS_IS_SLOW: AtomicBool = AtomicBool::new(false);
+    static NEXT_PAGE_SENT: AtomicBool = AtomicBool::new(false);
     let _serial = serial_shared_host();
     let (dir, _rt, _state, mut vcx, bp) = mount_browser_tab(cx, "sage-slow-next", 71);
     let addr = serve_loopback(|path| {
+        if path == "/next" || (path == "/accounts" && ACCOUNTS_IS_SLOW.load(Ordering::Relaxed)) {
+            std::thread::sleep(Duration::from_secs(7));
+            NEXT_PAGE_SENT.store(true, Ordering::Relaxed);
+        }
         let body = match path {
-            "/next" => {
-                std::thread::sleep(Duration::from_secs(8));
-                "<!doctype html><title>Next</title>"
-            }
+            "/next" => "<!doctype html><title>Next</title>",
             _ => {
                 "<!doctype html><title>Accounts</title><body style='margin:0'><p id='c'></p><script>\
+                 document.title=location.pathname.slice(1);\
+                 navigator.locks.request('no-back-forward-cache',()=>new Promise(()=>{}));\
                  let n=0;setInterval(()=>{c.textContent=n++},100);\
-                 onclick=()=>{document.title='Waiting';\
-                 location='http://localhost:'+location.port+'/next'}</script></body>"
+                 onclick=()=>{location='http://localhost:'+location.port+'/next'}</script></body>"
             }
         };
         ("text/html", body)
     });
-    vcx.simulate_resize(gpui::size(gpui::px(574.0), gpui::px(800.0)));
-    pump_frame(&mut vcx);
-    bp.update_in(&mut vcx, |b, w, cx| {
-        b.load_url(format!("http://{addr}/accounts"), w, cx)
-    });
     let title_is = |v: &VisualTestContext, t: &str| {
         bp.read_with(v, |b, _| b.tab_title().as_deref() == Some(t))
     };
-    assert!(wait_for(&mut vcx, 20, |v| title_is(v, "Accounts")));
-    let page = vcx.debug_bounds("browser-live-img").expect("live page");
-    vcx.simulate_click(page.center(), Modifiers::none());
-    assert!(wait_for(&mut vcx, 5, |v| title_is(v, "Waiting")));
-
-    vcx.simulate_resize(gpui::size(gpui::px(834.0), gpui::px(800.0)));
-    let page_fills_pane = wait_for(&mut vcx, 2, |v| {
-        v.debug_bounds("browser-live-img")
-            .is_some_and(|b| f32::from(b.size.width) > 800.0)
-    });
-    assert!(page_fills_pane, "the page must follow the wider pane");
-
     let frame = |v: &VisualTestContext| {
         bp.read_with(v, |b, _| b.preview_thumbnail())
             .map(|img| img.id)
     };
-    let (mut last, mut changed_at, mut longest_pause) =
-        (frame(&vcx), Instant::now(), Duration::ZERO);
-    let watched = Instant::now();
-    while watched.elapsed() < Duration::from_secs(3) {
-        pump_frame(&mut vcx);
-        if frame(&vcx) != last {
-            (last, changed_at) = (frame(&vcx), Instant::now());
+    for way in ["link", "address", "reload", "back"] {
+        ACCOUNTS_IS_SLOW.store(false, Ordering::Relaxed);
+        vcx.simulate_resize(gpui::size(gpui::px(574.0), gpui::px(800.0)));
+        let pages: &[&str] = if way == "back" {
+            &["accounts", "other"]
+        } else {
+            &["accounts"]
+        };
+        for page in pages {
+            bp.update_in(&mut vcx, |b, w, cx| {
+                b.load_url(format!("http://{addr}/{page}"), w, cx)
+            });
+            assert!(wait_for(&mut vcx, 20, |v| title_is(v, page)));
         }
-        longest_pause = longest_pause.max(changed_at.elapsed());
-        std::thread::sleep(Duration::from_millis(20));
+        ACCOUNTS_IS_SLOW.store(true, Ordering::Relaxed);
+        NEXT_PAGE_SENT.store(false, Ordering::Relaxed);
+        match way {
+            "link" => {
+                let page = vcx.debug_bounds("browser-live-img").expect("live page");
+                vcx.simulate_click(page.center(), Modifiers::none());
+            }
+            "address" => bp.update_in(&mut vcx, |b, w, cx| {
+                b.load_url(format!("http://{addr}/next"), w, cx)
+            }),
+            _ => {
+                let at = vcx
+                    .debug_bounds(if way == "back" {
+                        "browser-back"
+                    } else {
+                        "browser-reload"
+                    })
+                    .expect("toolbar button")
+                    .center();
+                vcx.simulate_click(at, Modifiers::none());
+            }
+        }
+        pump_frame(&mut vcx);
+        std::thread::sleep(Duration::from_millis(500));
+
+        vcx.simulate_resize(gpui::size(gpui::px(834.0), gpui::px(800.0)));
+        let page_fills_pane = wait_for(&mut vcx, 2, |v| {
+            v.debug_bounds("browser-live-img")
+                .is_some_and(|b| f32::from(b.size.width) > 800.0)
+        });
+        assert!(
+            page_fills_pane,
+            "{way}: the page must follow the wider pane"
+        );
+
+        let (mut last, mut changed_at, mut longest_pause) =
+            (frame(&vcx), Instant::now(), Duration::ZERO);
+        let watched = Instant::now();
+        while watched.elapsed() < Duration::from_secs(2) {
+            pump_frame(&mut vcx);
+            if frame(&vcx) != last {
+                (last, changed_at) = (frame(&vcx), Instant::now());
+            }
+            longest_pause = longest_pause.max(changed_at.elapsed());
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert!(
+            !NEXT_PAGE_SENT.load(Ordering::Relaxed),
+            "{way}: the next page must still be loading"
+        );
+        assert!(
+            longest_pause < Duration::from_secs(1),
+            "{way}: the waiting page must keep drawing, it paused for {longest_pause:?}"
+        );
+        if way == "address" {
+            let shown = bp.read_with(&vcx, |b, _| b.current_url().map(str::to_owned));
+            assert!(
+                shown.is_some_and(|u| u.ends_with("/next")),
+                "the address bar must keep the address being opened"
+            );
+        }
+        let arrived = if way == "link" || way == "address" {
+            "Next"
+        } else {
+            "accounts"
+        };
+        assert!(
+            wait_for(&mut vcx, 12, |v| {
+                NEXT_PAGE_SENT.load(Ordering::Relaxed) && title_is(v, arrived)
+            }),
+            "{way}: the next page must arrive"
+        );
     }
-    assert!(
-        title_is(&vcx, "Waiting"),
-        "the next page must still be loading"
-    );
-    assert!(
-        longest_pause < Duration::from_secs(1),
-        "the waiting page must keep drawing, it paused for {longest_pause:?}"
-    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[gpui::test]
+fn scrolling_right_after_a_resize_keeps_the_zoomed_page_whole(cx: &mut gpui::TestAppContext) {
+    let _serial = serial_shared_host();
+    let (dir, _rt, _state, mut vcx, bp) = mount_browser_tab(cx, "sage-zoom-scroll", 73);
+    let addr = serve_loopback(|_| {
+        (
+            "text/html",
+            "<!doctype html><title>Long</title><style>html{scrollbar-width:none}\
+             body{margin:0;background:#fff;height:9000px}\
+             div{position:fixed;left:0;right:0;bottom:0;height:40px;background:rgb(0,200,0)}</style><div></div>\
+             <script>onresize=onscroll=()=>{document.title='x'+devicePixelRatio+' y'+Math.round(scrollY)}</script>",
+        )
+    });
+    vcx.simulate_scale_factor_change(1.0);
+    vcx.simulate_resize(gpui::size(gpui::px(850.0), gpui::px(900.0)));
+    bp.update_in(&mut vcx, |b, w, cx| {
+        b.load_url(format!("http://{addr}/"), w, cx)
+    });
+    let title_is = |v: &VisualTestContext, t: &str| {
+        bp.read_with(v, |b, _| b.tab_title().as_deref() == Some(t))
+    };
+    assert!(wait_for(&mut vcx, 20, |v| title_is(v, "Long")));
+    let click = |vcx: &mut VisualTestContext, id: &'static str| {
+        let at = vcx.debug_bounds(id).expect("zoom control").center();
+        vcx.simulate_click(at, Modifiers::none());
+        pump_frame(vcx);
+    };
+    click(&mut vcx, "browser-menu-trigger");
+    for title in ["x1.25 y0", "x1.5 y0"] {
+        click(&mut vcx, "browser-zoom-in");
+        assert!(wait_for(&mut vcx, 10, |v| title_is(v, title)));
+    }
+    vcx.simulate_keystrokes("escape");
+    let strip_is_drawn = |v: &VisualTestContext| {
+        bp.read_with(v, |b, _| b.preview_thumbnail())
+            .is_some_and(|img| {
+                let (w, h) = (
+                    u32::from(img.size(0).width) as usize,
+                    u32::from(img.size(0).height) as usize,
+                );
+                let at = ((h - 1 - h / 100) * w + w * 3 / 10) * 4;
+                img.as_bytes(0)
+                    .is_some_and(|px| px[at] < 60 && px[at + 1] > 140 && px[at + 2] < 60)
+            })
+    };
+    for step in 0..16u64 {
+        let width = if step % 2 == 0 { 520.0 } else { 850.0 };
+        vcx.simulate_resize(gpui::size(gpui::px(width), gpui::px(900.0)));
+        pump_frame(&mut vcx);
+        vcx.executor().advance_clock(Duration::from_millis(150));
+        pump_frame(&mut vcx);
+        let scroll_after = Duration::from_millis(60 + step * 15);
+        std::thread::sleep(scroll_after);
+        let at = vcx
+            .debug_bounds("browser-live-img")
+            .expect("live page")
+            .center();
+        vcx.simulate_event(gpui::ScrollEvent {
+            position: at,
+            delta: gpui::ScrollDelta::Pixels(gpui::point(gpui::px(0.0), gpui::px(-360.0))),
+            modifiers: Modifiers::none(),
+            touch_phase: gpui::TouchPhase::Moved,
+            ..Default::default()
+        });
+        let end = format!("x1.5 y{}", (step + 1) * 360);
+        assert!(
+            wait_for(&mut vcx, 10, |v| title_is(v, &end)),
+            "the page must scroll to {end} after {scroll_after:?}, it is at {:?}",
+            bp.read_with(&vcx, |b, _| b.tab_title())
+        );
+        let (mut picture, mut still_since) = (None, Instant::now());
+        let whole = wait_for(&mut vcx, 10, |v| {
+            let now = bp
+                .read_with(v, |b, _| b.preview_thumbnail())
+                .map(|img| img.id);
+            if now != picture {
+                (picture, still_since) = (now, Instant::now());
+            }
+            still_since.elapsed() > Duration::from_millis(400) && strip_is_drawn(v)
+        });
+        assert!(
+            whole,
+            "scrolling {scroll_after:?} after the resize to {width} must leave the whole page drawn"
+        );
+    }
     let _ = std::fs::remove_dir_all(&dir);
 }
 

@@ -233,6 +233,7 @@ fn finish_input(
 ) -> Result<Option<FrameSnapshot>, CdpError> {
     if session.screencast_active && session.sandbox.is_none() {
         session.audio.title_dirty = true;
+        session.cancel_settle_capture();
         return session.poll_screencast_frame(Duration::ZERO);
     }
     session
@@ -309,6 +310,7 @@ impl ChromiumSession {
         // 16 ms worker loop paint intermediate + final frames at frame rate.
         if self.screencast_active {
             self.audio.title_dirty = true;
+            self.cancel_settle_capture();
             return Ok(None);
         }
         thread::sleep(Duration::from_millis(30));

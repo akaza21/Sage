@@ -47,6 +47,7 @@ mod site_info;
 pub mod snapshot_cache;
 mod snapshot_disk;
 mod snapshot_surface;
+mod started_navigation;
 mod target_handle;
 mod toolbar;
 pub mod viewport_hygiene;
