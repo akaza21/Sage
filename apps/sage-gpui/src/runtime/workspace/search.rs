@@ -22,6 +22,7 @@ use sage_workspace::search::{
 use super::{BackendRuntime, SearchHit};
 
 const MAX_QUICK_OPEN_FILES: usize = 5_000;
+const MAX_FILE_LIST_READINGS: usize = 3;
 
 #[derive(Default)]
 pub struct FileQuery {
@@ -78,17 +79,21 @@ impl BackendRuntime {
             session: next_file_search(),
             ..Default::default()
         };
-        let (found, more) = match self.find_files(project_id, &query)? {
-            Outcome::Ready {
-                results,
-                files,
-                truncated,
-                ..
-            } => (results, truncated || files > MAX_QUICK_OPEN_FILES),
-            Outcome::Superseded => {
-                return Err(AppError::InvalidRequest(
-                    "Listing the files was interrupted. Try again.".into(),
-                ));
+        let mut readings = 1;
+        let (found, more) = loop {
+            match self.find_files(project_id, &query)? {
+                Outcome::Ready {
+                    results,
+                    files,
+                    truncated,
+                    ..
+                } => break (results, truncated || files > MAX_QUICK_OPEN_FILES),
+                Outcome::Superseded if readings < MAX_FILE_LIST_READINGS => readings += 1,
+                Outcome::Superseded => {
+                    return Err(AppError::InvalidRequest(
+                        "Listing the files was interrupted. Try again.".into(),
+                    ));
+                }
             }
         };
         let entries = found.into_iter().map(|file| WorkspaceEntry {

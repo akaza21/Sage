@@ -18,6 +18,7 @@ use sage_acp_runtime::{
 use sage_acp_store::{ItemContent, TextRole};
 use sage_gpui::runtime::{BackendEvent, BackendRuntime, coalesce_backend_events};
 use sage_gpui::state::{WorkbenchState, extract_github_pr_urls};
+use sage_workspace::path_index::focus_project;
 
 #[derive(Default)]
 struct RecordingSink(Mutex<Vec<NotificationRecovery>>);
@@ -41,6 +42,25 @@ fn agents_know_the_active_project_right_after_a_restart() {
             runtime.synced_acp_project_id(),
             Some(created.project.id.clone())
         );
+    }
+}
+
+#[test]
+fn a_file_list_is_complete_when_another_project_opens_meanwhile() {
+    let open = ProjectWithChat::new();
+    for number in 0..500 {
+        std::fs::write(open.folder.join(format!("repo/{number}.txt")), "").unwrap();
+    }
+    for delay in 0..20 {
+        focus_project("another");
+        std::thread::scope(|scope| {
+            let listing =
+                scope.spawn(|| open.runtime.list_workspace_files_bounded(&open.project.id));
+            std::thread::sleep(Duration::from_micros(delay * 100));
+            focus_project("another");
+            let (files, _) = listing.join().unwrap().unwrap();
+            assert!(files.len() >= 500);
+        });
     }
 }
 
