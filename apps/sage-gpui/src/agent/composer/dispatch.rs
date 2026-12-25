@@ -211,7 +211,7 @@ pub(super) fn execute_slash_action(
         SlashAction::Usage => s.start_quota_refresh_with_toast(cx),
         SlashAction::Editor => s.set_window_mode(WorkbenchWindowMode::Editor, cx),
         SlashAction::Settings => s.open_settings(cx),
-        SlashAction::New => s.create_projectless_new_chat(cx),
+        SlashAction::New => s.create_new_chat(cx),
         SlashAction::Plan => {}
     });
 }

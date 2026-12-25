@@ -4,17 +4,16 @@ use std::{
 };
 
 use crate::{
-    ActivationProcessDriver, ActivationTransport, BlockingStdout, BoundedThread,
-    CoordinatorActivationJournal, HostError, ProjectIntentAuthority, RunnerControl,
-    RunnerProcessControl, RuntimeHost, RuntimeShutdownRecovery, ThreadWaitError,
+    ActivationProcessDriver, BlockingStdout, BoundedThread, HostError, ProjectIntentAuthority,
+    RunnerControl, RunnerProcessControl, RuntimeHost, RuntimeShutdownRecovery, ThreadWaitError,
 };
 #[cfg(any(debug_assertions, feature = "diagnostics"))]
 use sage_acp_core::TreeControl;
-use sage_acp_core::{HarnessAdapter, ResourceMapper, TreeExit};
+use sage_acp_core::TreeExit;
 
 use super::{RetainedRunnerRecovery, RunOutcome, cleanup_budget, run};
 use crate::process_driver::{
-    DriverMailbox, FirstTurnWorkerContext, StdinTransport, worker_command::WorkerDeadlineAbort,
+    DriverMailbox, FirstTurnWorkerContext, HarnessProcess, worker_command::WorkerDeadlineAbort,
 };
 
 const LIVE_RUNNER_STACK_BYTES: usize = 8 * 1024 * 1024;
@@ -62,23 +61,19 @@ impl LiveRunnerHandle {
     }
 
     #[expect(clippy::result_large_err, reason = "Err returns owned recovery state")]
-    pub fn start_activation<A, R, T, Auth, C, Out>(
+    pub fn start_activation<
+        H: HarnessProcess<Tree: RunnerProcessControl>,
+        Auth: ProjectIntentAuthority + 'static,
+        Out: BlockingStdout + Send + 'static,
+    >(
         self: &Arc<Self>,
-        activation: ActivationProcessDriver<A, CoordinatorActivationJournal, R, T, C>,
+        activation: ActivationProcessDriver<H>,
         context: FirstTurnWorkerContext<Auth>,
         stdout: Out,
         host: Weak<RuntimeHost>,
         startup_deadline: Instant,
         cleanup_deadline: Instant,
-    ) -> Result<(), ActivationStartFailure<A, R, T, C>>
-    where
-        A: HarnessAdapter + Send + 'static,
-        R: ResourceMapper + Send + 'static,
-        T: StdinTransport + ActivationTransport + Send + 'static,
-        Auth: ProjectIntentAuthority + 'static,
-        Out: BlockingStdout + Send + 'static,
-        C: RunnerProcessControl + Clone + Send + 'static,
-    {
+    ) -> Result<(), ActivationStartFailure<H>> {
         if startup_deadline > cleanup_deadline || Instant::now() >= startup_deadline {
             let mut activation = activation;
             activation.fail_before_runner();

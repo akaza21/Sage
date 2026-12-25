@@ -171,6 +171,29 @@ async fn deleted_worktree_files_keep_their_staged_and_unstaged_content() {
 }
 
 #[tokio::test]
+async fn a_file_git_stopped_tracking_shows_its_lines_and_what_changed_since_the_commit() {
+    let (repo, workspace) = fixture();
+    fs::write(repo.0.join("kept.txt"), "one\ntwo\n").unwrap();
+    git(&repo.0, &["add", "."]);
+    git(&repo.0, &["commit", "-q", "-m", "fixture"]);
+    git(&repo.0, &["rm", "-q", "--cached", "kept.txt"]);
+    fs::write(repo.0.join("kept.txt"), "one\n2\n").unwrap();
+    let resource = workspace.resource("kept.txt").unwrap();
+    for (scope, expected) in [
+        (Some(GitDiffScope::Staged), "removed one, removed two"),
+        (Some(GitDiffScope::Unstaged), "added one, added 2"),
+        (None, "context one, removed two, added 2"),
+    ] {
+        let diff = scoped_file_diff(&workspace, &resource, scope)
+            .await
+            .unwrap();
+        let lines = diff.hunks.iter().flat_map(|hunk| &hunk.lines);
+        let lines = lines.map(|line| format!("{} {}", line.kind, line.text));
+        assert_eq!(lines.collect::<Vec<_>>().join(", "), expected);
+    }
+}
+
+#[tokio::test]
 async fn large_diffs_exceeding_1200_lines_are_returned_cleanly() {
     let (repo, workspace) = fixture();
     let initial: String = (1..=3000).map(|i| format!("line {i}\n")).collect();

@@ -1,25 +1,16 @@
-use crate::{HostError, ProjectIntentAuthority, SqliteAdapterBatchJournal};
-use sage_acp_core::{HarnessAdapter, ResourceMapper};
+use crate::{HostError, ProjectIntentAuthority};
 
 use super::super::{
-    ActiveCloseBeginState, CloseError, CloseFailure, ClosingProcessWrite, CoordinatorZeroToken,
-    ProcessTreeControl, StdinTransport, WorkerCommand, WorkerEnvelope, WorkerReply, ZeroCloseState,
+    ActiveCloseBeginState, CloseError, CloseFailure, ClosingProcessWrite, HarnessProcess,
+    WorkerCommand, WorkerEnvelope, WorkerReply, ZeroCloseState,
 };
 use super::{FirstTurnWorkerContext, FirstTurnWorkerRecovery, FirstTurnWorkerState};
 
-pub(super) async fn handle_begin<A, R, T, C, Auth>(
-    state: ActiveCloseBeginState<A, SqliteAdapterBatchJournal, R, T, C>,
+pub(super) async fn handle_begin<H: HarnessProcess, Auth: ProjectIntentAuthority>(
+    state: ActiveCloseBeginState<H>,
     _context: &FirstTurnWorkerContext<Auth>,
     envelope: WorkerEnvelope,
-) -> FirstTurnWorkerState<A, R, T, C>
-where
-    A: HarnessAdapter,
-    R: ResourceMapper,
-    T: StdinTransport,
-    C: ProcessTreeControl,
-    C::ZeroProof: CoordinatorZeroToken,
-    Auth: ProjectIntentAuthority,
-{
+) -> FirstTurnWorkerState<H> {
     if !matches!(
         &envelope.command,
         WorkerCommand::BeginClose(command) if command == state.command()
@@ -35,17 +26,10 @@ where
     begin(state, envelope).await
 }
 
-pub(super) async fn begin<A, R, T, C>(
-    state: ActiveCloseBeginState<A, SqliteAdapterBatchJournal, R, T, C>,
+pub(super) async fn begin<H: HarnessProcess>(
+    state: ActiveCloseBeginState<H>,
     envelope: WorkerEnvelope,
-) -> FirstTurnWorkerState<A, R, T, C>
-where
-    A: HarnessAdapter,
-    R: ResourceMapper,
-    T: StdinTransport,
-    C: ProcessTreeControl,
-    C::ZeroProof: CoordinatorZeroToken,
-{
+) -> FirstTurnWorkerState<H> {
     match state.begin().await {
         Ok(closing) => {
             envelope.respond(Ok(WorkerReply::Unit));
@@ -58,19 +42,11 @@ where
     }
 }
 
-pub(super) async fn handle_draining<A, R, T, C, Auth>(
-    closing: Box<ClosingProcessWrite<A, SqliteAdapterBatchJournal, R, T, C>>,
+pub(super) async fn handle_draining<H: HarnessProcess, Auth: ProjectIntentAuthority>(
+    closing: Box<ClosingProcessWrite<H>>,
     context: &FirstTurnWorkerContext<Auth>,
     envelope: WorkerEnvelope,
-) -> FirstTurnWorkerState<A, R, T, C>
-where
-    A: HarnessAdapter,
-    R: ResourceMapper,
-    T: StdinTransport,
-    C: ProcessTreeControl,
-    C::ZeroProof: CoordinatorZeroToken,
-    Auth: ProjectIntentAuthority,
-{
+) -> FirstTurnWorkerState<H> {
     let WorkerCommand::WaitZero { owner } = &envelope.command else {
         envelope.reject(HostError::State);
         return FirstTurnWorkerState::Draining(closing);
@@ -99,19 +75,11 @@ where
     }
 }
 
-pub(super) async fn handle_zero<A, R, T, C, Auth>(
-    zero: Box<ZeroCloseState<A, SqliteAdapterBatchJournal, R, T, C>>,
+pub(super) async fn handle_zero<H: HarnessProcess, Auth: ProjectIntentAuthority>(
+    zero: Box<ZeroCloseState<H>>,
     _context: &FirstTurnWorkerContext<Auth>,
     envelope: WorkerEnvelope,
-) -> FirstTurnWorkerState<A, R, T, C>
-where
-    A: HarnessAdapter,
-    R: ResourceMapper,
-    T: StdinTransport,
-    C: ProcessTreeControl,
-    C::ZeroProof: CoordinatorZeroToken,
-    Auth: ProjectIntentAuthority,
-{
+) -> FirstTurnWorkerState<H> {
     let WorkerCommand::FinalizeClose { command, proof } = &envelope.command else {
         envelope.reject(HostError::State);
         return FirstTurnWorkerState::Zero(zero);

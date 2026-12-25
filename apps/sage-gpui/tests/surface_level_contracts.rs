@@ -996,7 +996,9 @@ fn leaving_a_project_that_cannot_be_read_keeps_its_chats(cx: &mut TestAppContext
                capabilities_json,state,residency,created_at,updated_at)
              SELECT 's-'||id,project_id,id,0,'agent',printf('%064d',0),'{}','ready','cold',1,1
              FROM chats;
-             DELETE FROM acp_session_usage;",
+             INSERT INTO chat_session_heads(project_id,chat_id,session_id,installed_revision,
+               installed_at)
+             SELECT project_id,chat_id,id,0,1 FROM agent_sessions;",
         )
         .unwrap();
     drop(connection);

@@ -20,6 +20,7 @@ use sage_acp_store::{
     PENDING_CAPABILITIES_JSON, SessionProjection, StartSessionCommand,
     record_session_config_choice, start_session,
 };
+use sage_domain::chat::WorkbenchWindowMode;
 use sage_domain::harness::HarnessDefinition;
 use sage_gpui::agent::{build_approval_options, build_user_input_answers};
 use sage_gpui::runtime::{BackendEvent, BackendRuntime, SessionReusePlan, plan_session_reuse};
@@ -28,6 +29,7 @@ use sage_gpui::state::{
     WorkbenchState, resolve_default_agent_harness, resolve_harness_access_mode,
     resolve_harness_id_for_binding,
 };
+use sage_test_support::TestTempDir;
 use sage_workbench_store::NewChatDefaults;
 
 mod project_with_chat;
@@ -280,6 +282,32 @@ fn another_agent_lowers_access_it_lacks_and_says_so(cx: &mut TestAppContext) {
         s.select_harness_for_chat(chat, "claude-code".into(), cx);
         let kept = s.effective_access_mode_for(chat, false);
         assert_eq!(kept, Plan, "the lower choice made on Pi stays");
+    });
+}
+
+#[gpui::test]
+fn a_new_chat_goes_into_the_open_folder_until_it_is_detached(cx: &mut TestAppContext) {
+    let folder = TestTempDir::new("sage-new-chat-folder");
+    let repo = folder.join("repo");
+    std::fs::create_dir(&repo).unwrap();
+    let runtime = BackendRuntime::open_in(folder.join("profile")).unwrap();
+    let project = runtime.create_project(&repo).unwrap().project.unwrap().id;
+    let state = workbench(&runtime, cx);
+    state.update(cx, |s, cx| {
+        s.window_mode = WorkbenchWindowMode::Editor;
+        assert_eq!(s.active_chat_id, None);
+        s.create_new_chat(cx);
+        let chat = s.active_chat_id.clone().expect("a chat");
+        assert_eq!(s.project_id_for_chat(&chat), Some(project));
+        assert_eq!(s.window_mode, WorkbenchWindowMode::Agent);
+
+        s.select_access_mode_for_chat(&chat, Some(ReadOnly), cx);
+        s.create_new_chat(cx);
+        assert_eq!(s.active_chat_id.as_ref(), Some(&chat), "no second chat");
+        assert_eq!(s.selection_for_chat(&chat).access_mode, Some(ReadOnly));
+
+        s.detach_to_projectless_chat(cx);
+        assert!(s.is_active_project_private());
     });
 }
 

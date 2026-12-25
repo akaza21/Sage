@@ -1,26 +1,21 @@
+use crate::RunnerProcessControl;
+use crate::{ProcessTreeControl, StdinTransport};
 use std::time::Instant;
 
-use crate::{ActivationJournal, ActivationTransport};
-use sage_acp_core::{HarnessAdapter, ResourceMapper, TreeExit, ZeroProcessToken};
+use crate::ActivationJournal;
+use sage_acp_core::TreeExit;
 use sage_process::error::LaunchError;
 
 use super::{ActivationDriverError, ActivationProcessDriver, State};
 use crate::process_driver::{
-    DriverMailbox, ProcessTreeControl, StdinTransport,
+    DriverMailbox, HarnessProcess, ZeroProofOf,
     activation_parts::{
         ActivationDriverHandoff, ActivationProjectionRecoveryHandoff, ActivationRebindFailure,
         ActivationZeroProcessHandoff, CompletedActivationDriverParts,
     },
 };
 
-impl<A, J, R, T, C> ActivationProcessDriver<A, J, R, T, C>
-where
-    A: HarnessAdapter,
-    J: ActivationJournal,
-    R: ResourceMapper,
-    T: StdinTransport + ActivationTransport,
-    C: ProcessTreeControl,
-{
+impl<H: HarnessProcess, J: ActivationJournal> ActivationProcessDriver<H, J> {
     pub(crate) fn completion_ready(&self, mailbox: &DriverMailbox) -> bool {
         self.state == State::Running
             && self.pending_exit.is_none()
@@ -31,7 +26,7 @@ where
     pub(crate) fn try_into_idle_parts(
         self,
         mailbox: &DriverMailbox,
-    ) -> ActivationDriverHandoff<CompletedActivationDriverParts<A, J, R, T, C>, Self> {
+    ) -> ActivationDriverHandoff<CompletedActivationDriverParts<H, J>, Self> {
         if !self.completion_ready(mailbox) {
             return Err(Box::new(ActivationRebindFailure {
                 driver: self,
@@ -76,8 +71,8 @@ where
 
     fn take_zero_process_handoff_after(
         self,
-        wait_zero: impl FnOnce(&C) -> Result<(TreeExit, C::ZeroProof), LaunchError>,
-    ) -> ActivationDriverHandoff<ActivationZeroProcessHandoff<A, J, R, C::ZeroProof>, Self> {
+        wait_zero: impl FnOnce(&H::Tree) -> Result<(TreeExit, ZeroProofOf<H>), LaunchError>,
+    ) -> ActivationDriverHandoff<ActivationZeroProcessHandoff<H, J>, Self> {
         let cause = match self.state {
             State::Teardown(cause) => cause,
             _ => {
@@ -142,26 +137,17 @@ where
     }
 }
 
-impl<A, J, R, T, C> ActivationProcessDriver<A, J, R, T, C>
-where
-    A: HarnessAdapter,
-    J: ActivationJournal,
-    R: ResourceMapper,
-    T: StdinTransport + ActivationTransport,
-    C: super::super::RunnerProcessControl,
+impl<H: HarnessProcess<Tree: RunnerProcessControl>, J: ActivationJournal>
+    ActivationProcessDriver<H, J>
 {
-    pub(crate) fn clone_control(&self) -> C
-    where
-        C: Clone,
-    {
+    pub(crate) fn clone_control(&self) -> H::Tree {
         self.control.clone()
     }
 
     pub(crate) fn take_projection_recovery_before(
         self,
         deadline: Instant,
-    ) -> ActivationDriverHandoff<ActivationProjectionRecoveryHandoff<A, J, R, ZeroProcessToken>, Self>
-    {
+    ) -> ActivationDriverHandoff<ActivationProjectionRecoveryHandoff<H, J>, Self> {
         if self.state != State::ProjectionRecovery {
             return Err(Box::new(ActivationRebindFailure {
                 driver: self,
@@ -221,8 +207,7 @@ where
     pub fn take_zero_process_handoff_before(
         self,
         deadline: Instant,
-    ) -> ActivationDriverHandoff<ActivationZeroProcessHandoff<A, J, R, ZeroProcessToken>, Self>
-    {
+    ) -> ActivationDriverHandoff<ActivationZeroProcessHandoff<H, J>, Self> {
         self.take_zero_process_handoff_after(|control| control.wait_zero_before(deadline))
     }
 }

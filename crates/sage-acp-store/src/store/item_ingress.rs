@@ -13,7 +13,7 @@ use sage_core::limits::LIMITS;
 
 use super::{
     EntityMutation, MutationDisposition, StoreError,
-    facts::{entity_revision_from_i64, next_projection_revision, publish_projection},
+    facts::{commit, entity_revision_from_i64, next_projection_revision, publish_projection},
     state::{item_lifecycle_text, tool_state_text},
 };
 
@@ -100,9 +100,7 @@ pub fn apply_item_ingress(
 ) -> Result<ItemIngressMutation, StoreError> {
     let transaction = connection.transaction()?;
     let result = apply_item_ingress_in(&transaction, &command)?;
-    transaction
-        .commit()
-        .map_err(|_| StoreError::CommitUnknown)?;
+    commit(transaction)?;
     Ok(result)
 }
 
@@ -217,7 +215,11 @@ fn apply_ingress_in(
             terminal
         ],
     )?;
-    super::item_usage::update(transaction, command, 1, bytes)?;
+    super::usage::record(
+        transaction,
+        command.session_id.as_str(),
+        super::usage::Growth::items(1, bytes),
+    )?;
     super::item_usage::append_fact(transaction, command, &item_id, projection)?;
     publish_projection(
         transaction,

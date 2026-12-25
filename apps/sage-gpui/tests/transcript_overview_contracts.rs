@@ -146,8 +146,23 @@ fn only_edits_that_were_written_are_listed_and_each_counts_once() {
         additions: Some(10),
         deletions: Some(2),
         blob_hash: None,
+        by_command: false,
     };
-    assert_eq!(listed(&[in_git])[0], ("kept.rs".to_owned(), 10, 2));
+    assert_eq!(
+        listed(std::slice::from_ref(&in_git))[0],
+        ("kept.rs".to_owned(), 10, 2)
+    );
+    let untracked_again = [
+        FileChange {
+            index_status: "deleted".into(),
+            ..in_git.clone()
+        },
+        FileChange {
+            worktree_status: "untracked".into(),
+            ..in_git
+        },
+    ];
+    assert_eq!(listed(&untracked_again)[0], ("kept.rs".to_owned(), 3, 1));
 }
 
 #[test]

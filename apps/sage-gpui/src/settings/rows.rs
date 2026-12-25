@@ -1,15 +1,16 @@
 use gpui::{
-    App, ClickEvent, Context, Div, IntoElement, ParentElement, Pixels, SharedString, Stateful,
-    Styled, Window, div, prelude::FluentBuilder, px,
+    App, ClickEvent, Context, Div, Hsla, IntoElement, ParentElement, Pixels, SharedString,
+    Stateful, Styled, Window, div, prelude::FluentBuilder, px,
 };
-use gpui_component::{StyledExt as _, v_flex};
+use gpui_component::{IconName, Sizable as _, StyledExt as _, h_flex, input::Input, v_flex};
 
 use super::SettingsView;
 use super::ui::{
-    SegmentSize, card_row, divider, linear_card, section_header, segment_pill, segmented_bar,
-    setting_row, status_badge, subsection_header_with_right, switch_control,
+    SegmentSize, action_button, card_row, divider, linear_card, section_header, segment_pill,
+    segmented_bar, setting_row, status_badge, subsection_header_with_right, switch_control,
 };
 use crate::theme::SagePalette;
+use crate::ui::copy_and_toast;
 
 pub(super) fn page(title: &'static str, subtitle: &'static str, palette: SagePalette) -> Div {
     v_flex()
@@ -133,4 +134,36 @@ pub(super) fn error_text(text: impl Into<SharedString>, palette: SagePalette) ->
 
 pub(super) fn count_badge(text: impl Into<SharedString>, palette: SagePalette) -> Div {
     status_badge(text, palette.row_selected, palette.text_secondary)
+}
+
+pub(super) fn input_well(input: Input, bg: Hsla, palette: SagePalette) -> Div {
+    h_flex()
+        .h(px(30.0))
+        .px(px(9.0))
+        .items_center()
+        .rounded(px(7.0))
+        .bg(bg)
+        .border_1()
+        .border_color(palette.hairline_strong)
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .text_size(px(12.5))
+                .child(input.small().appearance(false).bordered(false)),
+        )
+}
+
+pub(super) fn copy_button(
+    id: String,
+    label: &'static str,
+    text: String,
+    told: &'static str,
+    palette: SagePalette,
+    cx: &Context<SettingsView>,
+) -> Stateful<Div> {
+    let copy = cx.listener(move |view, _, _, cx| {
+        copy_and_toast(&view.state, text.clone(), told, cx);
+    });
+    action_button(id, label, IconName::Copy, false, palette, copy)
 }

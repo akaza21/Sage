@@ -6,16 +6,18 @@ use std::{
 use crate::service::{CodexSessionError, live_lanes::Lane};
 use sage_acp_core::NativeResourceMapper;
 use sage_acp_runtime::{
-    ActivationProcessDriver, ActivationPump, CoordinatorActivationJournal, DriverClock,
-    DriverMailbox, FirstTurnWorkerContext, LiveRunnerHandle, LiveRuntimeEngine, ProcessLivePort,
-    RuntimeHost, SendCoordinator, SystemDriverClock,
+    ActivationPump, CoordinatorActivationJournal, DriverClock, DriverMailbox,
+    FirstTurnWorkerContext, LiveRunnerHandle, LiveRuntimeEngine, ProcessLivePort, RuntimeHost,
+    SendCoordinator, SystemDriverClock,
 };
 use sage_acp_store::{ActivateSessionCommand, ActivationAbortCategory};
 
 use super::{
     helpers::{LAUNCH_ALLOWANCE, map_slot_error, observe_runner, recovery_required},
     shared::AcquiredCodexPipes,
-    types::{ActivationAbortIntent, DatabaseAuthority, PendingCodexRecovery},
+    types::{
+        ActivationAbortIntent, CodexActivationDriver, DatabaseAuthority, PendingCodexRecovery,
+    },
 };
 
 impl Lane<'_> {
@@ -167,7 +169,7 @@ impl Lane<'_> {
             }
         };
         let clock = Arc::new(SystemDriverClock) as Arc<dyn DriverClock>;
-        let activation = match ActivationProcessDriver::new_retained(
+        let activation = match CodexActivationDriver::new_retained(
             pump,
             stdin,
             control.clone(),

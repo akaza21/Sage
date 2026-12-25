@@ -81,10 +81,3 @@ pub(super) fn applied(
         disposition: MutationDisposition::Applied,
     }
 }
-pub(super) fn ensure_one(changed: usize, resource: &'static str) -> Result<(), StoreError> {
-    if changed == 1 {
-        Ok(())
-    } else {
-        Err(StoreError::Corrupt(resource))
-    }
-}

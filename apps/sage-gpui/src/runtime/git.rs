@@ -368,12 +368,10 @@ impl BackendRuntime {
     ) -> AppResult<()> {
         let (branch, from) = (branch.to_owned(), from.map(str::to_owned));
         self.git_mutation(project_id, root_id, |ws| async move {
-            let switch =
-                || sage_git::branch_create::switch_to_new_branch(&ws, &branch, from.as_deref());
-            match from {
-                Some(_) => self.while_no_agent_works(&ws, switch).await,
-                None => switch().await,
-            }
+            self.while_no_agent_works(&ws, || {
+                sage_git::branch_create::switch_to_new_branch(&ws, &branch, from.as_deref())
+            })
+            .await
         })
     }
 

@@ -1,21 +1,11 @@
 use crate::AdapterBatchJournal;
-use sage_acp_core::{HarnessAdapter, ResourceMapper};
 
 use super::ProcessAdapterDriver;
 use crate::process_driver::{
-    DispatchSource, DriverError, DriverProgress, ProcessTreeControl, StdinTransport, TeardownCause,
-    TreeLeaseOwner,
+    DispatchSource, DriverError, DriverProgress, HarnessProcess, TeardownCause, TreeLeaseOwner,
 };
 
-impl<A, J, R, T, C, L> ProcessAdapterDriver<A, J, R, T, C, L>
-where
-    A: HarnessAdapter,
-    J: AdapterBatchJournal,
-    R: ResourceMapper,
-    T: StdinTransport,
-    C: ProcessTreeControl,
-    L: TreeLeaseOwner,
-{
+impl<H: HarnessProcess, J: AdapterBatchJournal, L: TreeLeaseOwner> ProcessAdapterDriver<H, J, L> {
     pub(super) async fn auto_resolve_due(
         &mut self,
         now_millis: i64,

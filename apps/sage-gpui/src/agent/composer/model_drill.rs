@@ -4,14 +4,15 @@
 
 use gpui::{
     AnyElement, Div, Entity, InteractiveElement as _, IntoElement, MouseButton, ParentElement as _,
-    SharedString, StatefulInteractiveElement as _, Styled as _, div, px,
+    SharedString, StatefulInteractiveElement as _, Styled as _, div, prelude::FluentBuilder as _,
+    px,
 };
 use gpui_component::scroll::ScrollableElement as _;
 use gpui_component::v_flex;
 use sage_domain::harness::ModelOption;
 
 use super::model_flyouts::{ModelRowProps, render_model_row};
-use super::model_menu_parts::{RowMark, cap_effort, model_menu_row, opens_more};
+use super::model_menu_parts::{RowMark, cap_effort, chosen_row, model_menu_row, opens_more};
 use super::{ComposerView, ModelFlyout};
 use crate::state::WorkbenchState;
 use crate::theme::SagePalette;
@@ -170,8 +171,10 @@ pub(super) fn render_effort_rows(
         } else {
             palette.text_body
         };
+        let check = format!("{id}-check");
         rows.push(
-            model_menu_row(id, RowMark::Check.when(on), label, color, palette)
+            model_menu_row(id, RowMark::NoSlot, label, color, palette)
+                .when(on, |row| chosen_row(row, check, palette))
                 .on_click(move |_, _, cx| {
                     comp.update(cx, |c, cx| {
                         c.commit_effort_selection(&ckey, next_eff.clone(), cx)

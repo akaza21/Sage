@@ -14,6 +14,7 @@ use super::ChatPane;
 use super::finished_work::TurnReview;
 use super::format::changed_file_name;
 use super::items::subcard_box;
+use crate::agent::widgets::file_badges;
 use crate::file_icons::render_file_icon;
 use crate::state::WorkbenchState;
 use crate::theme::{MONO_FONT_FAMILY, SagePalette};
@@ -191,7 +192,6 @@ impl RenderOnce for FileEditRow {
                 .then(|| st.root_display_name(&res.root_id).map(str::to_owned))
                 .flatten()
         });
-        let badges = [root_badge, self.by_command.then(|| "by command".to_owned())];
         let review_st = self.state.clone();
         let review_res = self.clickable.clone();
         let row_chat_id = self.chat_id.clone();
@@ -223,17 +223,7 @@ impl RenderOnce for FileEditRow {
                     .text_color(self.op_color)
                     .child(self.op_tag),
             )
-            .children(badges.into_iter().flatten().map(|rn| {
-                div()
-                    .px(px(4.0))
-                    .py(px(1.0))
-                    .flex_shrink_0()
-                    .rounded(px(4.0))
-                    .bg(self.palette.fill_soft)
-                    .text_size(px(10.0))
-                    .text_color(self.palette.text_muted)
-                    .child(rn)
-            }))
+            .children(file_badges(root_badge, self.by_command, &self.palette))
             .child(
                 div()
                     .flex_1()

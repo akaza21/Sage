@@ -1,26 +1,17 @@
 use crate::{HostError, ProjectIntentAuthority};
-use sage_acp_core::{HarnessAdapter, ResourceMapper};
 use sage_acp_store::CloseSessionCommand;
 
 use super::super::{
-    CoordinatorZeroToken, IdleCloseBeginState, IdleCloseError, IdleCloseFailure, IdleClosingState,
-    IdleZeroState, ProcessTreeControl, StdinTransport, WorkerCommand, WorkerEnvelope, WorkerReply,
+    HarnessProcess, IdleCloseBeginState, IdleCloseError, IdleCloseFailure, IdleClosingState,
+    IdleZeroState, WorkerCommand, WorkerEnvelope, WorkerReply,
 };
 use super::{FirstTurnWorkerContext, FirstTurnWorkerRecovery, FirstTurnWorkerState};
 
-pub(super) async fn handle_begin<A, R, T, C, Auth>(
-    state: IdleCloseBeginState<A, R, T, C>,
+pub(super) async fn handle_begin<H: HarnessProcess, Auth: ProjectIntentAuthority>(
+    state: IdleCloseBeginState<H>,
     _context: &FirstTurnWorkerContext<Auth>,
     envelope: WorkerEnvelope,
-) -> FirstTurnWorkerState<A, R, T, C>
-where
-    A: HarnessAdapter,
-    R: ResourceMapper,
-    T: StdinTransport,
-    C: ProcessTreeControl,
-    C::ZeroProof: CoordinatorZeroToken,
-    Auth: ProjectIntentAuthority,
-{
+) -> FirstTurnWorkerState<H> {
     let (command, responder) = envelope.into_parts();
     let WorkerCommand::BeginClose(command) = command else {
         responder.respond(Err(HostError::RecoveryRequired));
@@ -34,18 +25,11 @@ where
     begin(state, command, responder).await
 }
 
-pub(super) async fn begin<A, R, T, C>(
-    state: IdleCloseBeginState<A, R, T, C>,
+pub(super) async fn begin<H: HarnessProcess>(
+    state: IdleCloseBeginState<H>,
     command: CloseSessionCommand,
     responder: super::super::worker_command::WorkerResponder,
-) -> FirstTurnWorkerState<A, R, T, C>
-where
-    A: HarnessAdapter,
-    R: ResourceMapper,
-    T: StdinTransport,
-    C: ProcessTreeControl,
-    C::ZeroProof: CoordinatorZeroToken,
-{
+) -> FirstTurnWorkerState<H> {
     match state.begin(command).await {
         Ok(closing) => {
             responder.respond(Ok(WorkerReply::Unit));
@@ -58,19 +42,11 @@ where
     }
 }
 
-pub(super) async fn handle_draining<A, R, T, C, Auth>(
-    closing: Box<IdleClosingState<A, R, T, C>>,
+pub(super) async fn handle_draining<H: HarnessProcess, Auth: ProjectIntentAuthority>(
+    closing: Box<IdleClosingState<H>>,
     context: &FirstTurnWorkerContext<Auth>,
     envelope: WorkerEnvelope,
-) -> FirstTurnWorkerState<A, R, T, C>
-where
-    A: HarnessAdapter,
-    R: ResourceMapper,
-    T: StdinTransport,
-    C: ProcessTreeControl,
-    C::ZeroProof: CoordinatorZeroToken,
-    Auth: ProjectIntentAuthority,
-{
+) -> FirstTurnWorkerState<H> {
     let WorkerCommand::WaitZero { owner } = &envelope.command else {
         envelope.reject(HostError::State);
         return FirstTurnWorkerState::IdleDraining(closing);
@@ -95,19 +71,11 @@ where
     }
 }
 
-pub(super) async fn handle_zero<A, R, T, C, Auth>(
-    zero: Box<IdleZeroState<A, R, T, C>>,
+pub(super) async fn handle_zero<H: HarnessProcess, Auth: ProjectIntentAuthority>(
+    zero: Box<IdleZeroState<H>>,
     _context: &FirstTurnWorkerContext<Auth>,
     envelope: WorkerEnvelope,
-) -> FirstTurnWorkerState<A, R, T, C>
-where
-    A: HarnessAdapter,
-    R: ResourceMapper,
-    T: StdinTransport,
-    C: ProcessTreeControl,
-    C::ZeroProof: CoordinatorZeroToken,
-    Auth: ProjectIntentAuthority,
-{
+) -> FirstTurnWorkerState<H> {
     let WorkerCommand::FinalizeClose { command, proof } = &envelope.command else {
         envelope.reject(HostError::State);
         return FirstTurnWorkerState::IdleZero(zero);

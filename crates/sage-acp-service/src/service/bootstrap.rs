@@ -111,12 +111,6 @@ impl AcpService {
             codex_runtime_identity: Arc::new(super::CodexRuntimeIdentityLedger::new()),
             #[cfg(test)]
             codex_runtime_release_fail_once: std::sync::atomic::AtomicBool::new(false),
-            #[cfg(any(test, feature = "test-support"))]
-            lane_busy_refusals: Default::default(),
-            #[cfg(any(test, feature = "test-support"))]
-            control_running_refusals: Default::default(),
-            #[cfg(any(test, feature = "test-support"))]
-            yield_lane_on_busy: Default::default(),
             #[cfg(test)]
             codex_runtime_release_fail_always: std::sync::atomic::AtomicBool::new(false),
             #[cfg(all(test, windows))]

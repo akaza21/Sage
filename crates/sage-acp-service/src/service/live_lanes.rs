@@ -267,8 +267,6 @@ impl AcpService {
                 .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
                 .is_err()
             {
-                #[cfg(any(test, feature = "test-support"))]
-                self.observe_lane_busy_for_test(lane);
                 return Err(ChatRuntimeRelease::LaneBusy);
             }
             let _claim = ActivationClaim { lane };
@@ -297,8 +295,6 @@ impl AcpService {
                         .is_ok_and(|host| host.has_shutdown_recovery())
                 })
             {
-                #[cfg(any(test, feature = "test-support"))]
-                self.observe_control_running_for_test();
                 return Err(ChatRuntimeRelease::ControlRunning);
             }
             if held.is_some() || lane.recovery_owner().as_ref().is_some_and(same) {

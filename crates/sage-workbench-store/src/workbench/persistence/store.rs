@@ -19,7 +19,6 @@ use super::harness_catalog::HarnessCatalogRestore;
 use super::persist_layout_in;
 use crate::chat_rows::archived_chats_in;
 use crate::project_registry::ProjectRegistryStore;
-use crate::session_events::SessionEventStore;
 use crate::workbench::restore::restore_layout;
 
 #[cfg(any(test, feature = "test-support"))]
@@ -89,20 +88,11 @@ impl WorkbenchStore for Database {
         let Some(project_id) = active_project_id else {
             let mut snapshot = empty_snapshot(projects);
             snapshot.unscoped_chats = unscoped_chats;
-            snapshot.harnesses = harnesses.definitions();
             return Ok(snapshot);
         };
         let project = self.project_summary(&project_id)?;
         let roots = self.root_records(&project_id)?;
-        let (
-            tabs,
-            archived_chats,
-            active_tab_id,
-            selected_root_id,
-            selected_resource,
-            chat_id,
-            session,
-        ) = {
+        let (tabs, archived_chats, active_tab_id, selected_root_id, selected_resource, session) = {
             let connection = self.connection();
             let restored = restore_layout(&connection, &project_id, &roots)?;
             let archived_chats = archived_chats_in(&connection, &project_id)?;
@@ -115,13 +105,8 @@ impl WorkbenchStore for Database {
                 restored.active_tab_id,
                 restored.selected_root_id,
                 restored.selected_resource,
-                chat_id,
                 session,
             )
-        };
-        let messages = match &chat_id {
-            Some(id) => self.messages_for_chat(id)?,
-            None => Vec::new(),
         };
         let mut definitions = restore_harnesses(&self.connection(), &project_id, &tabs, harnesses)?;
         let (selected_harness_id, selected_model_id) = match &session {
@@ -135,7 +120,6 @@ impl WorkbenchStore for Database {
             },
         };
         Ok(BootstrapSnapshot {
-            transition_epoch: 0,
             projects,
             unscoped_chats,
             project: Some(project),
@@ -144,14 +128,9 @@ impl WorkbenchStore for Database {
             active_tab_id,
             selected_root_id,
             selected_resource,
-            harnesses: definitions,
             session_id: session.as_ref().map(|value| value.0.clone()),
             selected_harness_id,
             selected_model_id,
-            messages,
-            turn_changes: Vec::new(),
-            recovered_buffers: Vec::new(),
-            recovery_notice: None,
         })
     }
 
