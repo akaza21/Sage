@@ -8,16 +8,15 @@ use crate::{
         file_rewind::{RESTORED_NOT_CUT, RESTORED_RECOVERING},
     },
     test_support::rewind_history as history,
-    transcript_quote::Prompt,
 };
 use sage_acp_core::{NativeRpcReply, SessionControlError};
 use sage_acp_protocol::{
-    contract::{RuntimeEpoch, SafeText, SageAgentSessionId, SageRootId, SageTurnId},
-    intent::{ExternalId, SafeResourceRef},
+    contract::{SafeText, SageRootId, SageTurnId},
+    intent::SafeResourceRef,
     scheduler::RuntimeOwner,
     session_control::SessionControl,
 };
-use sage_acp_store::{AdapterStoreOwner, TurnUndoneCommand, record_agent_write};
+use sage_acp_store::{TurnUndoneCommand, record_agent_write};
 use sha2::Digest;
 use std::{path::PathBuf, sync::Mutex};
 
@@ -47,9 +46,8 @@ fn written(on_disk: &str, claude: &str, legacy: bool) -> Written {
     let mut capabilities: sage_acp_protocol::intent::CapabilitySnapshotV1 =
         serde_json::from_str(CAPABILITIES).unwrap();
     capabilities.rewind = rewind;
-    let fixture = Fixture::with_thread(
+    let fixture = Fixture::new(
         sage_binding_claude::sdk::CLAUDE_SDK_BINDING_ID,
-        "thread-a",
         &serde_json::to_string(&capabilities).unwrap(),
     );
     let service = AcpService::new(fixture.database.clone()).unwrap();
@@ -58,20 +56,15 @@ fn written(on_disk: &str, claude: &str, legacy: bool) -> Written {
         fixture,
         turns: Vec::new(),
     };
-    let prompt = Prompt::new("prompt", "edit a.rs").unwrap();
     if legacy {
-        history.historical_turn(prompt, None);
+        history.historical_turn("edit a.rs");
     } else {
-        history.turn(prompt, None);
+        history.turn("edit a.rs");
     }
     let fixture = &history.fixture;
     let turn = history.turns[0].clone();
-    let owner = RuntimeOwner {
-        project_id: fixture.project.clone(),
-        chat_id: fixture.chat.clone(),
-        session_id: SageAgentSessionId::parse("session-a").unwrap(),
-        runtime_epoch: RuntimeEpoch::new(fixture.epoch() as u64).unwrap(),
-    };
+    let owner = fixture.owner();
+    let store_owner = fixture.store_owner(&turn);
     let root = sage_workbench_store::ProjectRegistryStore::root_records(
         &fixture.database,
         fixture.project.as_str(),
@@ -87,15 +80,7 @@ fn written(on_disk: &str, claude: &str, legacy: bool) -> Written {
     for name in ["a.rs", "b.rs"] {
         record_agent_write(
             &transaction,
-            &AdapterStoreOwner {
-                project_id: owner.project_id.clone(),
-                chat_id: owner.chat_id.clone(),
-                session_id: owner.session_id.clone(),
-                runtime_epoch: owner.runtime_epoch,
-                turn_id: turn.clone(),
-                binding_digest: "c2".repeat(32),
-                external_session_id: ExternalId::new("externalSessionId", "thread-a").unwrap(),
-            },
+            &store_owner,
             &SafeResourceRef::new(SageRootId::parse(&root.id).unwrap(), name).unwrap(),
             Some(&sha2::Sha256::digest(AGENT.as_bytes()).into()),
             1,
@@ -253,46 +238,41 @@ fn undo_refuses_a_file_changed_since_the_agent_wrote_it_and_leaves_it_untouched(
 }
 
 #[test]
-fn undo_with_clean_files_restores_them_then_cuts_the_turn() {
-    let written = written(AGENT, PREVIEWS, false);
-    let (outcome, steps) = written.rewind(UNDO, CUT);
-    let (command, summary, restored) = outcome.unwrap();
-    assert_eq!(steps, ["dry run", "restore", "dry run", "cut"]);
-    assert!(restored);
-    assert_eq!(summary.unwrap().as_str(), "Restored 1 file");
-    written.cut(&command);
-}
-
-#[test]
-fn undo_names_the_files_that_could_not_be_restored() {
-    let mut written = written(AGENT, PREVIEWS, false);
-    written.planned.push(written.locked.clone());
-    let (outcome, _) = written.rewind(UNDO, CUT);
-    let (command, summary, restored) = outcome.unwrap();
-    assert!(restored);
-    assert_eq!(summary.unwrap().as_str(), "Restored 1 of 2 files");
-    written.cut(&command);
-}
-
-#[test]
-fn undo_of_a_turn_the_seam_cannot_check_cuts_the_conversation_and_keeps_files() {
-    let written = written(AGENT, PREVIEWS, true);
-    let (outcome, steps) = written.rewind(UNDO, CUT);
-    let (command, summary, restored) = outcome.unwrap();
-    assert!(steps.is_empty() && !restored);
-    assert_eq!(summary.unwrap().as_str(), FILES_STAY);
-    assert_eq!(written.on_disk(), AGENT);
-    written.cut(&command);
-}
-
-#[test]
-fn undo_without_a_file_preview_keeps_the_bindings_own_undo() {
-    let written = written(AGENT, "2.1.300", false);
-    let (outcome, steps) = written.rewind(UNDO, CUT);
-    let (command, _, restored) = outcome.unwrap();
-    assert_eq!(steps, ["undo"]);
-    assert!(!restored);
-    written.cut(&command);
+fn undo_restores_the_files_it_can_check_and_says_what_it_left() {
+    let restoring = &["dry run", "restore", "dry run", "cut"][..];
+    for (case, claude, legacy, locked_file, steps, said) in [
+        (
+            "clean",
+            PREVIEWS,
+            false,
+            false,
+            restoring,
+            Some("Restored 1 file"),
+        ),
+        (
+            "locked",
+            PREVIEWS,
+            false,
+            true,
+            restoring,
+            Some("Restored 1 of 2 files"),
+        ),
+        ("unrecorded", PREVIEWS, true, false, &[], Some(FILES_STAY)),
+        ("no preview", "2.1.300", false, false, &["undo"], None),
+    ] {
+        let mut written = written(AGENT, claude, legacy);
+        if locked_file {
+            written.planned.push(written.locked.clone());
+        }
+        let (outcome, taken) = written.rewind(UNDO, CUT);
+        let (command, summary, restored) = outcome.unwrap();
+        assert_eq!(taken, steps, "{case}");
+        assert_eq!(restored, steps == restoring, "{case}");
+        assert_eq!(summary.as_ref().map(SafeText::as_str), said, "{case}");
+        let left = if restored { BEFORE } else { AGENT };
+        assert_eq!(written.on_disk(), left, "{case}");
+        written.cut(&command);
+    }
 }
 
 #[test]
@@ -372,39 +352,32 @@ fn a_file_with_windows_line_ends_is_restored_turn_after_turn() {
 }
 
 #[test]
-fn an_edit_by_hand_between_two_turns_survives_undoing_one_after_the_other() {
-    let mut written = Written::edited_in_turns(&[&[(BEFORE, AGENT)], &[(PERSON, THIRD)]]);
+fn an_edit_by_hand_between_turns_or_after_an_undo_is_never_overwritten() {
+    let between: &[&[(&str, &str)]] = &[&[(BEFORE, AGENT)], &[(PERSON, THIRD)]];
+    let mut written = Written::edited_in_turns(between);
     written.undo_from(2, PERSON, UNDO).unwrap();
     assert_refused_as_changed(&written.undo_from(1, BEFORE, UNDO));
     assert_eq!(written.on_disk(), PERSON);
-}
 
-#[test]
-fn an_edit_by_hand_between_two_turns_refuses_undoing_both_at_once() {
-    let mut written = Written::edited_in_turns(&[&[(BEFORE, AGENT)], &[(PERSON, THIRD)]]);
-    assert_refused_as_changed(&written.undo_from(1, BEFORE, FROM_HERE));
-    assert_eq!(written.on_disk(), THIRD);
-}
+    let mut both_at_once = Written::edited_in_turns(between);
+    assert_refused_as_changed(&both_at_once.undo_from(1, BEFORE, FROM_HERE));
+    assert_eq!(both_at_once.on_disk(), THIRD);
 
-#[test]
-fn a_command_that_changed_the_file_between_two_edits_refuses_undoing_both_at_once() {
-    let mut written = Written::edited_in_turns(&[&[(BEFORE, AGENT)]]);
-    let file = SafeResourceRef::new(written.root.clone(), "c.rs").unwrap();
-    let history = &mut written.history;
-    history.turn_with_command(&file, (AGENT, SECOND));
-    history.turn_editing(&file, &[(SECOND, THIRD)], THIRD);
-    std::fs::write(&written.file, THIRD).unwrap();
-    assert_refused_as_changed(&written.undo_from(1, BEFORE, FROM_HERE));
-    assert_eq!(written.on_disk(), THIRD);
-}
+    let mut by_command = Written::edited_in_turns(&[&[(BEFORE, AGENT)]]);
+    let file = SafeResourceRef::new(by_command.root.clone(), "c.rs").unwrap();
+    by_command.history.turn_with_command(&file, (AGENT, SECOND));
+    by_command
+        .history
+        .turn_editing(&file, &[(SECOND, THIRD)], THIRD);
+    std::fs::write(&by_command.file, THIRD).unwrap();
+    assert_refused_as_changed(&by_command.undo_from(1, BEFORE, FROM_HERE));
+    assert_eq!(by_command.on_disk(), THIRD);
 
-#[test]
-fn an_edit_by_hand_after_an_undo_refuses_the_next_one() {
-    let mut written = Written::edited_in_turns(&[&[(BEFORE, AGENT)], &[(AGENT, SECOND)]]);
-    written.undo_from(2, AGENT, UNDO).unwrap();
-    std::fs::write(&written.file, PERSON).unwrap();
-    assert_refused_as_changed(&written.undo_from(1, BEFORE, UNDO));
-    assert_eq!(written.on_disk(), PERSON);
+    let mut after_undo = Written::edited_in_turns(&[&[(BEFORE, AGENT)], &[(AGENT, SECOND)]]);
+    after_undo.undo_from(2, AGENT, UNDO).unwrap();
+    std::fs::write(&after_undo.file, PERSON).unwrap();
+    assert_refused_as_changed(&after_undo.undo_from(1, BEFORE, UNDO));
+    assert_eq!(after_undo.on_disk(), PERSON);
 }
 
 #[test]

@@ -172,11 +172,6 @@ impl RuntimeHost {
         Duration::from_millis(command.deadline_millis())
     }
 
-    #[cfg(test)]
-    pub(in crate::runtime_host) fn join(&self) -> Result<(), HostError> {
-        self.join_with_timeout(self.cleanup_timeout())
-    }
-
     pub(super) fn cleanup_timeout(&self) -> Duration {
         sage_acp_core::close_budget()
     }

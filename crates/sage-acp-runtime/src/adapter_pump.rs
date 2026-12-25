@@ -46,9 +46,6 @@ use sage_acp_core::PumpIntent;
 use sage_acp_core::{ActiveTurnIntent, EgressTransport};
 use steer::SteeredItems;
 
-#[cfg(test)]
-pub use payload::normalized_payload_bytes;
-
 pub struct CompletedPumpParts<A, J, R> {
     pub(super) adapter: A,
     pub(super) journal: J,

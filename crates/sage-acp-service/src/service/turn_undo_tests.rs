@@ -1,8 +1,6 @@
 use crate::{service::AcpService, test_support::turn_undo_fixture::Fixture};
-use sage_acp_protocol::{
-    contract::{RuntimeEpoch, SageAgentSessionId, SageTurnId},
-    scheduler::RuntimeOwner,
-};
+use sage_acp_protocol::contract::{SageAgentSessionId, SageTurnId};
+use sage_acp_store::UndoneThread;
 use sage_binding_claude::sdk::CLAUDE_SDK_BINDING_ID;
 
 fn running(binding: &str) -> (Fixture, AcpService) {
@@ -15,7 +13,7 @@ fn running(binding: &str) -> (Fixture, AcpService) {
         caps.rewind.on_resume = false;
         caps.rewind.runtime_checkpoint = true;
     }
-    let fixture = Fixture::with_thread(binding, "thread-a", &serde_json::to_string(&caps).unwrap());
+    let fixture = Fixture::new(binding, &serde_json::to_string(&caps).unwrap());
     let service = AcpService::new(fixture.database.clone()).unwrap();
     fixture.run();
     (fixture, service)
@@ -27,14 +25,8 @@ fn offer((fixture, service): &(Fixture, AcpService), turn: &str) -> (Option<Stri
         .session_surface
         .and_then(|surface| surface.undo_turn)
         .map(|turn| turn.as_str().to_owned());
-    let owner = RuntimeOwner {
-        project_id: fixture.project.clone(),
-        chat_id: fixture.chat.clone(),
-        session_id: SageAgentSessionId::parse("session-a".to_owned()).unwrap(),
-        runtime_epoch: RuntimeEpoch::new(fixture.epoch() as u64).unwrap(),
-    };
     let allowed = service
-        .undoable_turn(&owner, &SageTurnId::parse(turn.to_owned()).unwrap())
+        .undoable_turn(&fixture.owner(), &SageTurnId::parse(turn).unwrap())
         .unwrap()
         .is_some();
     (offered, allowed)
@@ -78,22 +70,19 @@ fn fork_lineage_does_not_withhold_a_capable_conversation_rewind() {
 
 #[test]
 fn a_pre_upgrade_claude_turn_with_an_attachment_keeps_its_uuid_checkpoint_undo() {
-    use crate::test_support::rewind_history as history;
-    use sage_acp_store::{UndoneThread, record_turn_undone, rewind_has_identity};
+    use sage_acp_core::{Prompt, Resource, Resources};
+    use sage_acp_store::{record_turn_undone, rewind_has_identity};
     use sage_binding_claude::sdk;
     let (fixture, service) = running(CLAUDE_SDK_BINDING_ID);
     let turn = SageTurnId::parse("turn-00000000-0000-4000-8000-000000000003").unwrap();
     fixture.turn(turn.as_str(), 0);
-    let prompt = history::file_prompt();
-    let payload = serde_json::json!({"kind":"text","payload":prompt.user_payload()}).to_string();
-    let epoch = fixture.epoch();
-    fixture.database.connection().execute(
-        "INSERT INTO items(id,project_id,chat_id,session_id,turn_id,runtime_epoch,ordinal,
-         origin,kind,lifecycle,payload_json,payload_bytes,payload_digest,revision,created_at,updated_at,terminal_at)
-         VALUES('legacy-prompt',?1,?2,'session-a',?3,?4,0,'primary','text','completed',?5,?6,?7,0,1,1,1)",
-        rusqlite::params![fixture.project.as_str(), fixture.chat.as_str(), turn.as_str(),
-            epoch, payload, payload.len() as i64, format!("{:x}", <sha2::Sha256 as sha2::Digest>::digest(payload.as_bytes()))],
-    ).unwrap();
+    let mut prompt = Prompt::new("prompt", "Explain").unwrap();
+    prompt.resources = Resources(std::sync::Arc::new(vec![Resource {
+        id: "attachment".into(),
+        name: "context.txt".into(),
+        bytes: b"snapshot-only\n".to_vec(),
+    }]));
+    fixture.user_prompt(turn.as_str(), &prompt);
     let session = "00000000-0000-4000-8000-000000000090";
     let config = fixture.root.join("profile");
     let directory = config.join("projects").join("project");
@@ -103,12 +92,7 @@ fn a_pre_upgrade_claude_turn_with_an_attachment_keeps_its_uuid_checkpoint_undo()
         "{\"type\":\"assistant\",\"uuid\":\"00000000-0000-4000-8000-000000000002\",\"parentUuid\":\"00000000-0000-4000-8000-000000000001\"}\n",
         "{\"type\":\"user\",\"uuid\":\"00000000-0000-4000-8000-000000000003\",\"parentUuid\":\"00000000-0000-4000-8000-000000000002\"}\n"
     )).unwrap();
-    let owner = RuntimeOwner {
-        project_id: fixture.project.clone(),
-        chat_id: fixture.chat.clone(),
-        session_id: SageAgentSessionId::parse("session-a").unwrap(),
-        runtime_epoch: RuntimeEpoch::new(fixture.epoch() as u64).unwrap(),
-    };
+    let owner = fixture.owner();
     assert!(
         !rewind_has_identity(&fixture.database.connection(), "session-a", turn.as_str()).unwrap()
     );
@@ -169,7 +153,7 @@ fn runtime_checkpoint_undo_cannot_undo_consecutively() {
     checkpoint.0.turn("turn-1", 0);
     checkpoint.0.turn("turn-2", 1);
     assert_eq!(offer(&checkpoint, "turn-2"), (Some("turn-2".into()), true));
-    checkpoint.0.undo("turn-2", true);
+    checkpoint.0.undo_reverted("turn-2");
     assert_eq!(offer(&checkpoint, "turn-1"), (None, false));
     checkpoint.0.turn("turn-3", 2);
     assert_eq!(offer(&checkpoint, "turn-3"), (Some("turn-3".into()), true));
@@ -182,26 +166,14 @@ fn cold_on_resume_session_allows_chained_multi_turn_rewinds() {
     let t1 = SageTurnId::parse("turn-00000000-0000-4000-8000-000000000001").unwrap();
     let t2 = SageTurnId::parse("turn-00000000-0000-4000-8000-000000000002").unwrap();
     let t3 = SageTurnId::parse("turn-00000000-0000-4000-8000-000000000003").unwrap();
-    let runtime_epoch = RuntimeEpoch::new(fixture.epoch() as u64).unwrap();
     for (ordinal, id) in [(0, &t1), (1, &t2), (2, &t3)] {
         fixture.turn(id.as_str(), ordinal);
+        let owner = fixture.store_owner(id);
         let mut conn = fixture.database.write_connection().unwrap();
         let tx = conn.transaction().unwrap();
         sage_acp_store::record_native_turn(
             &tx,
-            &sage_acp_store::AdapterStoreOwner {
-                project_id: fixture.project.clone(),
-                chat_id: fixture.chat.clone(),
-                session_id: session.clone(),
-                runtime_epoch,
-                turn_id: id.clone(),
-                binding_digest: "a".repeat(64),
-                external_session_id: sage_acp_protocol::intent::ExternalId::new(
-                    "externalSessionId",
-                    "thread-a",
-                )
-                .unwrap(),
-            },
+            &owner,
             &sage_acp_protocol::intent::ExternalId::new("nativeTurnId", id.as_str()).unwrap(),
             10 + ordinal,
         )
@@ -217,35 +189,27 @@ fn cold_on_resume_session_allows_chained_multi_turn_rewinds() {
         )
         .unwrap();
 
-    service
-        .rewind_conversation_cold_with(
-            &fixture.project,
-            &fixture.chat,
-            &session,
-            t2.clone(),
-            |_, _, _| Ok::<_, &str>(Some("reply-before-turn-2".to_owned())),
-        )
-        .unwrap();
-    assert_eq!(fixture.page_turns(), vec![t1.as_str().to_owned()]);
-    assert_eq!(
-        fixture.pending(),
-        Some((t2.as_str().into(), sage_acp_store::UndoneThread::Cut))
-    );
-
-    service
-        .rewind_conversation_cold_with(
-            &fixture.project,
-            &fixture.chat,
-            &session,
-            t1.clone(),
-            |_, _, _| Ok::<_, &str>(None),
-        )
-        .unwrap();
-    assert!(fixture.page_turns().is_empty());
-    assert_eq!(
-        fixture.pending(),
-        Some((t1.as_str().into(), sage_acp_store::UndoneThread::Restart))
-    );
+    for (turn, cut_at, left, thread) in [
+        (
+            &t2,
+            Some("reply-before-turn-2"),
+            vec![t1.as_str()],
+            UndoneThread::Cut,
+        ),
+        (&t1, None, Vec::new(), UndoneThread::Restart),
+    ] {
+        service
+            .rewind_conversation_cold_with(
+                &fixture.project,
+                &fixture.chat,
+                &session,
+                turn.clone(),
+                |_, _, _| Ok::<_, &str>(cut_at.map(str::to_owned)),
+            )
+            .unwrap();
+        assert_eq!(fixture.page_turns(), left);
+        assert_eq!(fixture.pending(), Some((turn.as_str().into(), thread)));
+    }
 }
 
 #[test]
