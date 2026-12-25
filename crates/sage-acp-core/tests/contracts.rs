@@ -552,6 +552,12 @@ fn a_permission_card_shows_the_whole_command_and_hides_only_its_secrets() {
         "git commit -F - <<EOF\nShow who asks\n\nAll tests pass, the key case too.\nEOF",
         "systemctl --user restart sage",
         "bash <<< \"echo two words\"",
+        "curl -sSo out.json https://x.dev/a",
+        "redis-cli -p 6379 get a",
+        "echo done | tee notes.md",
+        "echo done | grep password",
+        "echo done || docker login",
+        "echo \"$REGISTRY\" | docker login",
     ] {
         assert_eq!(shown(command), command);
     }
@@ -634,6 +640,30 @@ fn a_permission_card_shows_the_whole_command_and_hides_only_its_secrets() {
         ("other -u me:hunter2 run", "run"),
         ("tool --token \\\n  hunter2 run", "run"),
         ("cd a\nmysql -p 'hunter2' db\necho end", "cd a\nmysql"),
+        ("curl -su me:hunter2 https://x.dev", "https://x.dev"),
+        ("curl -sSume:hunter2 https://x.dev", "https://x.dev"),
+        (
+            "X=\"$(curl -su me:hunter2 https://x.dev)\"",
+            "https://x.dev",
+        ),
+        ("redis-cli -h x -a hunter2 ping", "ping"),
+        (
+            "echo hunter2 | docker login x.dev --password-stdin",
+            "docker login",
+        ),
+        ("echo 'my|hunter2'|sudo -S ls", "sudo -S ls"),
+        (
+            "bash -c \"echo -n hunter2 | gh auth login --with-token\"",
+            "gh auth login",
+        ),
+        (
+            "(printf '%s' hunter2) | docker login --password-stdin",
+            "docker login",
+        ),
+        (
+            "'my hunter2' | docker login --password-stdin",
+            "docker login",
+        ),
     ] {
         let shown = shown(command);
         assert!(!shown.contains("hunter2"), "leaked: {shown}");

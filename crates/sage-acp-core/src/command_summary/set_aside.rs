@@ -1,4 +1,4 @@
-use std::{collections::HashMap, path::Path, sync::LazyLock};
+use std::{borrow::Cow, collections::HashMap, path::Path, sync::LazyLock};
 
 use regex::{Captures, Regex};
 
@@ -37,6 +37,7 @@ const LOGIN_READERS: [&str; 10] = [
     "su",
     "telnet",
 ];
+const SEARCH_TOOLS: [&str; 7] = ["awk", "findstr", "grep", "jq", "rg", "sed", "select-string"];
 const PROSE_WORDS: [&str; 5] = ["auth", "key", "p", "pass", "session"];
 
 pub(super) struct SetAside<'a> {
@@ -248,6 +249,56 @@ pub(super) fn names_secret(text: &str) -> bool {
         && (is_lone_word
             || text.to_ascii_lowercase().contains("identified by")
             || text.lines().any(names))
+}
+
+pub fn hide_piped_secrets(command: &str) -> Cow<'_, str> {
+    static PIPED_TEXT: LazyLock<Regex> = LazyLock::new(|| {
+        let quoted = r#"'[^']*'|"(?:[^"\\]|\\.)*""#;
+        let word = format!(r#"(?:{quoted}|\\.|`\n|>&|[^|;&\n'"\\])"#);
+        let echo = r#"(?:^|[\s;&|(`'"{/\\])(?:echo|printf|write-output|write-host)[ \t]+"#;
+        let literal = r#"(?:^|[;&|(\n]|["'])\s*"#;
+        Regex::new(&format!(
+            r"(?is)(?:({echo})({word}+?)|({literal})({quoted}))(\s*;?\s*[)}}]?\s*\|)"
+        ))
+        .expect("valid piped text pattern")
+    });
+    PIPED_TEXT.replace_all(command, |found: &Captures<'_>| {
+        let part = |group| found.get(group).map_or("", |part| part.as_str());
+        let end = found.get(0).map_or(0, |whole| whole.end());
+        let text = [part(2), part(4)].concat();
+        if names_no_text(&text) || !pipes_into_secret(&command[end..]) {
+            return part(0).to_owned();
+        }
+        [part(1), part(3), REDACTED, part(5)].concat()
+    })
+}
+
+fn names_no_text(text: &str) -> bool {
+    let is_variable = |word: &str| {
+        word.strip_prefix('$').is_some_and(|name| {
+            let name = name.strip_prefix("env:").unwrap_or(name);
+            let name = name.trim_start_matches('{').trim_end_matches('}');
+            name.bytes()
+                .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_')
+        })
+    };
+    let quotes = ['"', '\'', '\\'];
+    text.trim_start_matches(quotes).starts_with("$(")
+        || text.split_whitespace().all(|word| {
+            let word = word.trim_matches(quotes);
+            is_variable(word) || ["-n", "-e", "-ne", "-en", "%s", r"%s\n"].contains(&word)
+        })
+}
+
+fn pipes_into_secret(rest: &str) -> bool {
+    let rest = rest.replace("\\\n", " ").replace("`\n", " ");
+    let rest = rest.strip_prefix('&').unwrap_or(&rest).trim_start();
+    let line = rest.split([';', '&', '\n']).next().unwrap_or(rest);
+    !rest.starts_with('|')
+        && line.split('|').any(|command| {
+            let program = command.split_whitespace().next().unwrap_or_default();
+            !SEARCH_TOOLS.contains(&&*program_name(program)) && reads_secret(command)
+        })
 }
 
 pub(super) fn reads_secret(command: &str) -> bool {

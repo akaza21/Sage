@@ -50,7 +50,8 @@ pub(super) fn redact_tokens(input: &str, tokens: Vec<ShellToken>) -> String {
         let assigned = cooked.split_once('=').is_some_and(|(key, value)| {
             sensitive_assignment(key, '=', value) || sensitive_flag(key)
         });
-        let attached = attached_short_value(cooked);
+        let attached =
+            attached_short_value(cooked) || password_cli_context.has_attached_password(cooked);
         let separated_flag = password_cli_context.is_short_password_flag(cooked)
             || (is_sensitive_prose_flag(cooked)
                 && !password_cli_context.is_plain_user_flag(cooked));

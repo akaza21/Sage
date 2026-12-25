@@ -14,6 +14,8 @@ pub(crate) enum PasswordCliContext {
     ContainerCli,
     ShortLowerP,
     ArchiveLowerAndUpperP,
+    Curl,
+    Redis,
     Git,
     GitPlainUser,
 }
@@ -52,7 +54,13 @@ impl PasswordCliContext {
             Self::None | Self::ContainerCli | Self::Git | Self::GitPlainUser => false,
             Self::ShortLowerP => token == "-p",
             Self::ArchiveLowerAndUpperP => matches!(token, "-p" | "-P"),
+            Self::Curl => curl_login(token) == Some(""),
+            Self::Redis => token == "-a",
         }
+    }
+
+    pub(crate) fn has_attached_password(self, token: &str) -> bool {
+        self == Self::Curl && curl_login(token).is_some_and(|login| !login.is_empty())
     }
 
     pub(crate) fn is_plain_user_flag(self, token: &str) -> bool {
@@ -144,7 +152,10 @@ impl SecretContext {
                 || (header
                     && !body.eq_ignore_ascii_case("authorization:")
                     && !body.eq_ignore_ascii_case("proxy-authorization:"))
-                || is_sensitive_prose_token(body));
+                || is_sensitive_prose_token(body)
+                || self
+                    .password_cli_context
+                    .has_attached_password(body.trim_matches(['\'', '"', '`'])));
         if !body.is_empty() {
             let token = body.trim_matches(|character: char| {
                 matches!(character, '\'' | '"' | '`' | '{' | '}' | ',' | ';')
@@ -227,17 +238,29 @@ pub(crate) fn append(
 }
 
 fn classify_password_cli(token: &str) -> PasswordCliContext {
-    let base = token.rsplit(['/', '\\']).next().unwrap_or(token);
+    let base = token
+        .rsplit(['/', '\\', '(', '`', '"', '\'', ';', '|', '&'])
+        .next()
+        .unwrap_or(token);
     let lower = base.to_ascii_lowercase();
     let stem = lower.strip_suffix(".exe").unwrap_or(&lower);
     match stem {
         "zip" | "unzip" | "7z" | "rar" => PasswordCliContext::ArchiveLowerAndUpperP,
         "docker" | "podman" | "buildah" | "nerdctl" | "helm" => PasswordCliContext::ContainerCli,
-        "mysql" | "mariadb" | "mysqldump" | "psql" | "redis-cli" | "sqlcmd" | "mongo"
-        | "mongosh" | "sshpass" | "htpasswd" | "openssl" | "smbclient" | "ftp" | "lftp"
-        | "kinit" | "--user" | "--username" => PasswordCliContext::ShortLowerP,
+        "mysql" | "mariadb" | "mysqldump" | "psql" | "sqlcmd" | "mongo" | "mongosh" | "sshpass"
+        | "htpasswd" | "openssl" | "smbclient" | "ftp" | "lftp" | "kinit" | "--user"
+        | "--username" => PasswordCliContext::ShortLowerP,
+        "curl" => PasswordCliContext::Curl,
+        "redis-cli" | "valkey-cli" => PasswordCliContext::Redis,
         _ => PasswordCliContext::None,
     }
+}
+
+fn curl_login(token: &str) -> Option<&str> {
+    let flags = token.strip_prefix('-')?;
+    let login =
+        flags.trim_start_matches(|flag| "0123456789#afgijklnpqsvBGIJLMNORSZ".contains(flag));
+    login.strip_prefix(['u', 'U'])
 }
 
 fn is_git(token: &str) -> bool {

@@ -108,6 +108,7 @@ and Sage uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Sage does not switch the branch under an agent that is working in the same folder, and says why. Other worktrees are free.
 - Rewinding a chat asks first when its files changed and the agent cannot put them back, and says that they stay as they are. Before, Codex chats were rewound at the first click.
 - When a rewind cannot restore the files, the message names the file that changed.
+- Passwords in `curl -su name:password`, `echo password | docker login --password-stdin` and `redis-cli -a password` are hidden in requests and in the steps of a chat, as in other commands.
 - A chat that starts with a picture gets a title about its message, not an answer to it.
 - A thread says `Running` as soon as its first message is on its way, also after Undo.
 - When Sage stops a turn because the agent used a tool you had not approved, the chat says so. The details stay one click away.
