@@ -668,7 +668,7 @@ fn w56_sweep_error_search_palette_layout_and_scoped_tabs_contracts(cx: &mut gpui
         src_hit.preview
     );
 
-    // S-030 & N-001: Non-browser right-pane tabs scope per chat while browser tabs stay global
+    // S-030 & N-001: Every right-pane tab belongs to its chat,
     // and returning from a project-less chat restores the active browser tab without a New tab.
     let chat_a = rt.create_chat(&proj_id).unwrap();
     let chat_b = rt.create_chat(&proj_id).unwrap();
@@ -689,7 +689,7 @@ fn w56_sweep_error_search_palette_layout_and_scoped_tabs_contracts(cx: &mut gpui
             !s.right_pane_tabs
                 .contains(&sage_gpui::state::RightPaneLens::Files)
         );
-        assert!(s.right_pane_tabs.contains(&browser_tab));
+        assert!(!s.right_pane_tabs.contains(&browser_tab));
         s.open_right_pane_lens(sage_gpui::state::RightPaneLens::Changes, cx);
         s.select_chat(chat_a.clone(), cx);
         assert!(

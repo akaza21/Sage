@@ -418,15 +418,15 @@ fn bp1_project_scope_persistence_url_dedupe_and_l1_address_select_all(
     );
     let tab_b1 = state.update(cx, |s, cx| {
         s.active_project = Some(proj_b.clone());
-        s.sync_right_pane_browser_tabs_for_active_project();
-        assert!(s.active_project_browser_tabs().is_empty());
+        s.sync_right_pane_tabs();
+        assert!(s.open_chat_browser_tabs().next().is_none());
         assert!(!s.right_pane_tabs.contains(&RightPaneLens::Browser(tab_a1)));
         s.open_new_browser_tab(Some("https://b.example/".into()), cx)
             .unwrap()
     });
     state.update(cx, |s, _| {
         s.active_project = Some(proj_a.clone());
-        s.sync_right_pane_browser_tabs_for_active_project();
+        s.sync_right_pane_tabs();
         assert!(s.right_pane_tabs.contains(&RightPaneLens::Browser(tab_a1)));
         assert!(!s.right_pane_tabs.contains(&RightPaneLens::Browser(tab_b1)));
         s.flush_browser_tab_persistence();
@@ -521,7 +521,7 @@ fn bp1_project_scope_persistence_url_dedupe_and_l1_address_select_all(
     restarted.update(cx, |s, _| {
         s.active_project = Some(proj_a.clone());
         s.right_pane_lens = RightPaneLens::NewTab;
-        s.sync_right_pane_browser_tabs_for_active_project();
+        s.sync_right_pane_tabs();
         assert_eq!(
             s.browser_tabs.len(),
             3,
@@ -1421,13 +1421,8 @@ fn wave42_browser_parity_and_loading_contracts(cx: &mut gpui::TestAppContext) {
     let t1 = state.update(cx, |s, cx| s.open_new_browser_tab(None, cx).unwrap());
     let t2 = state.update(cx, |s, cx| s.open_new_browser_tab(None, cx).unwrap());
     let pop = state.update(cx, |s, cx| {
-        s.open_browser_tab_after(
-            Some(t1),
-            None,
-            Some("https://oauth.example/login".into()),
-            cx,
-        )
-        .unwrap()
+        s.open_browser_tab_after(Some(t1), Some("https://oauth.example/login".into()), cx)
+            .unwrap()
     });
     let order: Vec<u64> = state.read_with(cx, |s, _| s.browser_tabs.iter().map(|t| t.id).collect());
     assert_eq!(
