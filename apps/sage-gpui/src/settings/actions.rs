@@ -65,11 +65,8 @@ impl SettingsView {
                 .set_offset(gpui::point(gpui::px(0.0), gpui::px(0.0)));
         }
         self.active_section = section;
-        self.confirm_delete_pinned = None;
+        self.confirm_delete = None;
         self.editing_pinned_app_id = None;
-        self.confirm_delete_credential = None;
-        self.confirm_delete_all_passwords = false;
-        self.confirm_delete_archived = None;
         self.sync_resources_auto_poll(cx);
         match section {
             SettingsSection::Harnesses | SettingsSection::Chats => {

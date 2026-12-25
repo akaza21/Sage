@@ -305,12 +305,8 @@ fn render_vault_card(
         };
         rows.push(note_row(empty, palette));
     }
-    for (idx, entry) in entries.iter().enumerate() {
-        let confirming = view.confirm_delete_credential.as_deref() == Some(entry.id.as_str());
-        rows.push(render_credential_row(
-            entry, idx, confirming, palette, mono, cx,
-        ));
-    }
+    let entries = entries.iter();
+    rows.extend(entries.map(|entry| render_credential_row(view, entry, palette, mono, cx)));
 
     section_with_right(
         "Local Encrypted Vault",

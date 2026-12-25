@@ -13,7 +13,7 @@ pub(super) use super::ui_metrics::{
 };
 use crate::theme::{SagePalette, density_px};
 pub(super) use crate::ui::{
-    SegmentSize, action_button, divider, icon_button, inline_pill, section_header, section_heading,
+    SegmentSize, action_button, divider, icon_button, section_header, section_heading,
     segment_pill, segmented_bar, status_badge, switch_control,
 };
 

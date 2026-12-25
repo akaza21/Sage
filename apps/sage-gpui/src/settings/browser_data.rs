@@ -5,14 +5,14 @@
 
 use gpui::{
     AnyElement, AppContext as _, Context, Div, Entity, InteractiveElement, IntoElement,
-    ParentElement, SharedString, StatefulInteractiveElement, Styled, Task, Window, div,
+    ParentElement, StatefulInteractiveElement, Styled, Task, Window, div,
     prelude::FluentBuilder as _, px,
 };
 use gpui_component::{Icon, IconName, StyledExt as _, h_flex, input::InputState, v_flex};
 use sage_workbench_store::Visit;
 
 use super::SettingsView;
-use super::rows::{muted_text, row_title};
+use super::rows::{choice_chips, muted_text, row_title};
 use super::ui::{action_button, card_row, card_section, divider, linear_card, setting_row};
 use crate::browser::ClearTimeRange;
 use crate::theme::SagePalette;
@@ -97,25 +97,19 @@ pub(super) fn render_browser_privacy_section(
     ));
 
     if bd.clear_modal_open {
-        let mut range_pills = h_flex().flex_wrap().items_center().gap(px(4.0));
-        for range in ClearTimeRange::ALL {
-            let rid = range.id();
-            range_pills = range_pills.child(
-                div()
-                    .debug_selector(move || format!("browser-clear-range-{rid}"))
-                    .child(crate::popover::filter_chip(
-                        SharedString::from(format!("browser-clear-range-{rid}")),
-                        range.label(),
-                        bd.clear_range == range,
-                        !bd.clear_busy,
-                        &palette,
-                        cx.listener(move |this, _, _, cx| {
-                            this.browser_data.clear_range = range;
-                            cx.notify();
-                        }),
-                    )),
-            );
-        }
+        let ranges = choice_chips(
+            ClearTimeRange::ALL.map(|range| {
+                let id = format!("browser-clear-range-{}", range.id());
+                (id, range.label(), range)
+            }),
+            bd.clear_range,
+            palette,
+            cx,
+            |this, range, cx| {
+                this.browser_data.clear_range = range;
+                cx.notify();
+            },
+        );
         let (btn_bg, btn_border, btn_fg) = if can_clear {
             (palette.danger_surface, palette.danger, palette.danger)
         } else {
@@ -139,7 +133,7 @@ pub(super) fn render_browser_privacy_section(
                             .text_color(palette.text_secondary)
                             .child("Time range"),
                     )
-                    .child(range_pills),
+                    .child(ranges),
             )
             .child(v_flex().gap(px(6.0)).children(
                 [
