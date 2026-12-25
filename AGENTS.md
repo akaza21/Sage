@@ -31,12 +31,12 @@
   (owner decision 2026-12-15). The right pane also admits closable read-only
   Subagent tabs for that chat's subagents, the default target for subagent
   rows (`Settings -> Chats -> Threads` can route them to the center
-  breadcrumb view instead; owner decision 2026-12-18). The Overview panel is
-  persistent and non-modal: it opens on launch by default, never occupies
-  the modal overlay or intercepts input outside its bounds, and closes only
-  from its `X`, the titlebar toggle, or `Ctrl+Alt+O` (owner decision
-  2026-12-18). It is hidden while the right pane is open, because both use
-  the same space (owner decision 2026-12-22). There is no Explorer /
+  breadcrumb view instead; owner decision 2026-12-18). Overview is the
+  lower half of the left side, under the open thread's chats: it is open on
+  launch, stays beside an open right pane, and folds to its heading from that
+  heading, from a click on the line above it, or with `Ctrl+Alt+O`. That line
+  drags to share the height. Overview also shows the usage left of each
+  provider the thread uses (owner decision 2026-12-24). There is no Explorer /
   Search / Git / Problems / Outline chrome in Agent mode.
 - Editor view is a pure editor that follows RS Code's layout with Sage's
   fonts, colors, and icons: a menu bar in the title bar; Explorer, Search,

@@ -3,7 +3,9 @@
 
 use gpui::{App, AppContext as _, Context, Task, Window};
 use sage_core::error::AppResult;
-use sage_domain::chat::{AGENT_SIDEBAR_BOUNDS, EDITOR_PANEL_BOUNDS, EDITOR_TOOL_RAIL_BOUNDS};
+use sage_domain::chat::{
+    AGENT_OVERVIEW_BOUNDS, AGENT_SIDEBAR_BOUNDS, EDITOR_PANEL_BOUNDS, EDITOR_TOOL_RAIL_BOUNDS,
+};
 use sage_workbench_store::{NewChatDefaults, SettingsStore, UiAppearance, UiTheme};
 
 use super::SettingsView;
@@ -157,6 +159,7 @@ impl SettingsView {
             s.editor_tool_rail_width = f32::from(EDITOR_TOOL_RAIL_BOUNDS.1);
             s.editor_panel_height = f32::from(EDITOR_PANEL_BOUNDS.1);
             s.agent_right_pane_width = None;
+            s.agent_overview_percent = f32::from(AGENT_OVERVIEW_BOUNDS.1);
             s.set_right_pane(false, false, cx);
             s.persist_layout();
             cx.notify();

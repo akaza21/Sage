@@ -47,7 +47,7 @@
 | `item/reasoning/summaryTextDelta`, `item/reasoning/summaryPartAdded` | `deltas.rs` | Streaming `NormalizedPayload::ThoughtSummary` (`item/reasoning/textDelta` raw reasoning intentionally dropped per privacy contract) | Collapsible `Thought for Xs` block |
 | `item/commandExecution/outputDelta` | `deltas.rs` | Bounded streaming command output (`retain_command_output`) | Live expanding command output in `Ran N commands` |
 | `item/mcpToolCall/progress` | `mcp_progress.rs` | Progress update on active MCP tool call | Live status in `Called N tools` |
-| `item/plan/delta`, `turn/plan/updated` | `deltas.rs`, `plan.rs` | `NormalizedPayload::Plan` + `NormalizedPlanEntry[]` | Floating Overview vertical `Tasks` stepper |
+| `item/plan/delta`, `turn/plan/updated` | `deltas.rs`, `plan.rs` | `NormalizedPayload::Plan` + `NormalizedPlanEntry[]` | Overview vertical `Tasks` stepper |
 | `account/rateLimits/updated` | `notifications.rs`, `rate_limits.rs` | `IngressDisposition::UsageUpdated(bucket)` -> `UsageCell` -> SQLite | Live Codex split-arc ring & popover update |
 | `account/updated` | `notifications.rs` | Resets stale usage cache on auth mode switch | Clean quota refresh |
 | `thread/tokenUsage/updated` | `notifications.rs` | `IncomingEvent::Usage` (context window fill) + `TurnSpendReport` | Composer context ring % & spend ledger |

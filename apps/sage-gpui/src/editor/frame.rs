@@ -224,6 +224,7 @@ impl EditorView {
             .child(render_horizontal_splitter(
                 "splitter-editor-panel",
                 SplitterKind::EditorPanel,
+                false,
                 palette,
             ))
     }

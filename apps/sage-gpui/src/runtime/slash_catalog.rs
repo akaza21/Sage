@@ -191,7 +191,7 @@ impl BackendRuntime {
             ("new", "Start a new projectless chat"),
             ("plan", "Toggle plan mode"),
             ("changes", "Open workspace Changes diff lens"),
-            ("overview", "Toggle the floating thread Overview popover"),
+            ("overview", "Show Overview under the chats in the sidebar"),
             ("files", "Quick-open a workspace file"),
             ("usage", "Refresh provider usage and quota"),
             ("editor", "Switch to Editor mode"),

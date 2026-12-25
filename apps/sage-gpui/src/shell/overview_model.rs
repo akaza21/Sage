@@ -8,30 +8,48 @@
 use std::collections::HashSet;
 
 use sage_acp_store::{ItemContent, PlanEntry, PlanEntryState};
+use sage_domain::harness::HarnessBrand;
 use sage_ui_model::{
     HarnessMark, IdentitySource, SubagentIdentity, SubagentOrigin, SubagentUiState,
     transcript_subagents,
 };
 
 use super::overview_git::OverviewArtifactRow;
+use super::overview_git_model::{OverviewGitModel, overview_git_model_for};
+use super::overview_goal::{OverviewGoalView, extract_overview_goal};
 use super::overview_sections::{OverviewBgTask, OverviewSubagent, collect_bg_tasks};
 use crate::agent::transcript_format::{
     PlanProceedGate, build_plan_proceed_prompt, format_work_duration, should_show_plan_proceed,
     turn_work_bounds,
 };
-use crate::state::{LoadedChat, WorkbenchState};
+use crate::agent::{binding_brand, chat_brands, chat_context_usage, resolve_chat_brand};
+use crate::state::{DRAFT_CHAT_KEY, LoadedChat, WorkbenchState};
+use crate::surface::{ProviderQuotaView, QUOTA_RING_BRANDS, provider_quota};
+use crate::theme::shows_context_usage;
 
 /// Maximum real artifact rows shown in Overview's `Artifacts` section.
 const MAX_ARTIFACT_ROWS: usize = 5;
 
+#[derive(PartialEq)]
+pub(super) struct ContextUsed {
+    pub pct: u8,
+    pub tokens: u64,
+}
+
 /// `Proceed` target for a plan whose latest turn completed cleanly with steps remaining.
+#[derive(PartialEq)]
 pub(super) struct PlanProceed {
     pub chat_id: String,
     pub prompt: String,
 }
 
-#[derive(Default)]
+#[derive(Default, PartialEq)]
 pub(super) struct OverviewModel {
+    pub goal: Option<OverviewGoalView>,
+    pub git: OverviewGitModel,
+    pub referenced_threads: Vec<(String, String, String)>,
+    pub usage: Vec<ProviderQuotaView>,
+    pub context_used: Option<ContextUsed>,
     pub plan_steps: Vec<PlanEntry>,
     pub plan_turn_ended: bool,
     pub plan_proceed: Option<PlanProceed>,
@@ -48,10 +66,16 @@ pub(super) struct OverviewModel {
 impl OverviewModel {
     pub(super) fn collect(snap: &WorkbenchState) -> Self {
         let active_cid = snap.active_chat_id.as_deref();
-        let Some(chat) = active_cid.and_then(|id| snap.chat_pages.get(id)) else {
-            return Self::default();
+        let mut model = Self {
+            git: overview_git_model_for(snap),
+            ..Self::default()
         };
-        let mut model = Self::default();
+        let Some(chat) = active_cid.and_then(|id| snap.chat_pages.get(id)) else {
+            model.collect_usage(snap);
+            return model;
+        };
+        model.goal = extract_overview_goal(Some(chat));
+        model.referenced_threads = forked_from(snap, chat).into_iter().collect();
         model.collect_plan(chat);
         model.subagents = collect_subagents(snap, chat);
         let terminals = if snap.overview_terminals_chat_id.as_deref() == active_cid {
@@ -77,7 +101,26 @@ impl OverviewModel {
                 artifact_id: a.id,
             })
             .collect();
+        model.collect_usage(snap);
         model
+    }
+
+    fn collect_usage(&mut self, snap: &WorkbenchState) {
+        let chat_key = snap.active_chat_id.as_deref().unwrap_or(DRAFT_CHAT_KEY);
+        let brands = used_brands(snap, chat_key, &self.subagents);
+        self.usage = QUOTA_RING_BRANDS
+            .into_iter()
+            .filter(|brand| brands.contains(brand))
+            .map(|brand| provider_quota(brand, snap))
+            .collect();
+        let context = chat_context_usage(snap, chat_key);
+        self.context_used = context
+            .pct()
+            .filter(|_| shows_context_usage() && context.used() > 0)
+            .map(|pct| ContextUsed {
+                pct: pct as u8,
+                tokens: context.used(),
+            });
     }
 
     /// Reads agent-owned Tasks from the newest turn carrying a non-empty Plan (`page.turns` is
@@ -123,6 +166,54 @@ impl OverviewModel {
             prompt: build_plan_proceed_prompt(entries),
         });
     }
+}
+
+fn used_brands(
+    snap: &WorkbenchState,
+    chat_key: &str,
+    subagents: &[OverviewSubagent],
+) -> Vec<HarnessBrand> {
+    let thread = snap.thread_of_chat(chat_key);
+    let in_thread = |id: &str| {
+        id == chat_key || thread.is_some_and(|thread| thread.chat_ids.iter().any(|chat| chat == id))
+    };
+    let chosen = snap.selection_for_chat(chat_key).harness_id;
+    let chosen = (snap.harnesses.iter())
+        .find(|harness| Some(&harness.id) == chosen.as_ref())
+        .or_else(|| snap.selected_harness());
+    let known = chat_brands(snap);
+    let chats = (snap.all_chat_containers())
+        .flat_map(|container| &container.rail_chats)
+        .filter(|chat| in_thread(&chat.id))
+        .filter_map(|chat| resolve_chat_brand(chat, &known, &snap.harnesses));
+    let main_chat = thread
+        .and_then(|thread| binding_brand(thread.thread.binding_id.as_deref()?, &snap.harnesses));
+    let delegated = (thread.iter())
+        .flat_map(|thread| &thread.chat_ids)
+        .flat_map(|id| snap.delegated_subthreads_for(id))
+        .map(|row| snap.resolve_sagerun_subagent_identity(row).mark);
+    let marks = subagents.iter().map(|subagent| subagent.identity.mark);
+    let helpers = marks.chain(delegated).filter_map(|mark| match mark {
+        HarnessMark::Brand(brand) => Some(brand),
+        HarnessMark::Monogram { .. } => None,
+    });
+    (chosen.and_then(|harness| harness.brand).into_iter())
+        .chain(main_chat)
+        .chain(chats)
+        .chain(helpers)
+        .collect()
+}
+
+fn forked_from(snap: &WorkbenchState, chat: &LoadedChat) -> Option<(String, String, String)> {
+    let parent = chat.page.forked_from.as_ref()?.as_str();
+    snap.all_chat_containers().find_map(|container| {
+        let chat = container.rail_chats.iter().find(|chat| chat.id == parent)?;
+        let title = match chat.title.trim() {
+            "" => "Parent thread",
+            _ => &chat.title,
+        };
+        Some((container.id.clone(), chat.id.clone(), title.to_owned()))
+    })
 }
 
 fn collect_subagents(snap: &WorkbenchState, chat: &LoadedChat) -> Vec<OverviewSubagent> {

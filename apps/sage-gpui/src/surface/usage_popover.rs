@@ -22,8 +22,8 @@ pub(super) type CloseCard = Rc<dyn Fn(&mut App)>;
 
 /// Summary extracted for one provider ring (`5-hour` and `weekly` used percentages,
 /// `None` when no quota data is available so the ring draws track-only instead of fake 100%).
-#[derive(Debug, Clone)]
-pub(super) struct ProviderQuotaView {
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct ProviderQuotaView {
     pub brand: HarnessBrand,
     pub display_name: &'static str,
     pub binding_id: &'static str,
@@ -33,6 +33,7 @@ pub(super) struct ProviderQuotaView {
     pub available: bool,
     pub five_hr_used: Option<u8>,
     pub weekly_used: Option<u8>,
+    pub weekly_window: &'static str,
     pub remaining_credits: Option<f64>,
     pub stale_age: Option<String>,
     pub rows: Vec<QuotaRowView>,
@@ -105,6 +106,7 @@ pub(super) fn build_provider_quota_view(
             available,
             five_hr_used: None,
             weekly_used: None,
+            weekly_window: "7d",
             remaining_credits: None,
             stale_age: None,
             rows: Vec::new(),
@@ -113,14 +115,20 @@ pub(super) fn build_provider_quota_view(
     };
 
     let (mut five_hr_used, mut weekly_used): (Option<u8>, Option<u8>) = (None, None);
+    let mut weekly_window = "7d";
     let mut rows = Vec::new();
     for w in &quota.windows {
         let used = w.used_percent.round().clamp(0.0, 100.0) as u8;
         let rem = 100u8.saturating_sub(used);
         if w.window_minutes <= 360 {
             five_hr_used = Some(five_hr_used.map_or(used, |cur| cur.max(used)));
-        } else {
-            weekly_used = Some(weekly_used.map_or(used, |cur| cur.max(used)));
+        } else if weekly_used.is_none_or(|cur| used > cur) {
+            weekly_used = Some(used);
+            weekly_window = if w.window_minutes <= 1_440 {
+                "1d"
+            } else {
+                "7d"
+            };
         }
         rows.push(QuotaRowView {
             label: format_window_label(brand, w),
@@ -149,6 +157,7 @@ pub(super) fn build_provider_quota_view(
         available,
         five_hr_used,
         weekly_used,
+        weekly_window,
         remaining_credits: quota.remaining_credits,
         stale_age,
         rows,
@@ -188,6 +197,8 @@ fn format_reset_countdown(resets_at_ms: i64, now_ms: i64) -> Option<String> {
     })
 }
 
+pub(crate) const USAGE_CARD_W: f32 = 388.0;
+
 /// Renders the finalized **headerless** per-provider compact usage popover (`388px` wide,
 /// single-line `[Label] [Slim 4px bar] [XX% left] [Reset]` rows matching `akaza-usage-agy.png`).
 ///
@@ -209,8 +220,7 @@ pub(super) fn render_provider_usage_popover(
 
     let mut card = v_flex()
         .id(SharedString::from(format!("usage-pop-{}", view.binding_id)))
-        .w(px(388.0))
-        .max_w(px(388.0))
+        .w(px(USAGE_CARD_W))
         .rounded(px(11.0))
         .bg(palette.popover)
         .border_1()

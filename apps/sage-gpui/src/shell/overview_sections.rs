@@ -1,4 +1,4 @@
-//! `Subagents` and `Background Tasks` sections for the floating `Overview` popover,
+//! `Subagents` and `Background Tasks` sections for `Overview`,
 //! wired to real `session_surface.activities` (Claude/ACP) and `background_terminals` (Codex).
 
 #[path = "overview_subagents.rs"]
@@ -18,6 +18,7 @@ use super::overview_tasks::count_pill;
 use crate::state::WorkbenchState;
 use crate::theme::{MONO_FONT_FAMILY, SagePalette};
 
+#[derive(PartialEq)]
 pub(super) struct OverviewSubagent {
     pub item_id: String,
     pub child_thread_id: Option<String>,
@@ -30,6 +31,7 @@ pub(super) struct OverviewSubagent {
     pub is_shared_write: bool,
 }
 
+#[derive(PartialEq)]
 pub(super) struct OverviewBgTask {
     pub label: String,
     pub status: String,

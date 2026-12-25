@@ -1,4 +1,4 @@
-//! `Artifacts` and `Referenced Threads` sections for the floating `Overview` popover.
+//! `Artifacts` and `Referenced Threads` sections for `Overview`.
 
 use gpui::{
     Entity, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _, SharedString,
@@ -12,6 +12,7 @@ use crate::state::{PendingArtifactFocus, WorkbenchState};
 use crate::theme::SagePalette;
 
 /// One Overview `Artifacts` row pointing to a real artifact in the right pane.
+#[derive(PartialEq)]
 pub(super) struct OverviewArtifactRow {
     pub label: String,
     pub artifact_id: String,

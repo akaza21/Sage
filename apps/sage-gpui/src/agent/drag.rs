@@ -1,14 +1,42 @@
 //! Local splitter drag handling for `AgentView` so pointer moves only re-render `AgentView`
 //! and commit once to `WorkbenchState` + SQLite on drop.
 
-use gpui::{Context, DragMoveEvent};
-use sage_domain::chat::{AGENT_SIDEBAR_BOUNDS, MAX_SPLIT_PERCENT, MIN_SPLIT_PERCENT};
+use gpui::{Context, DragMoveEvent, KeyDownEvent, Window};
+use sage_domain::chat::{
+    AGENT_OVERVIEW_BOUNDS, AGENT_SIDEBAR_BOUNDS, MAX_SPLIT_PERCENT, MIN_SPLIT_PERCENT,
+};
 
+use crate::shell::OVERVIEW_MIN_H;
 use crate::shell::splitter::{SPLITTER_WIDTH_PX, SplitterDrag, SplitterKind};
 
 use super::{AGENT_CENTER_MIN_PX, AgentView};
 
+fn overview_percent(percent: f32, height: f32) -> f32 {
+    let (min, _, max) = AGENT_OVERVIEW_BOUNDS;
+    let least = f32::from(min).max(OVERVIEW_MIN_H * 100.0 / height.max(1.0));
+    percent.max(least).min(f32::from(max))
+}
+
 impl AgentView {
+    pub(super) fn move_overview_line(
+        &mut self,
+        event: &KeyDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let step = match event.keystroke.key.as_str() {
+            "up" => 5.0,
+            "down" => -5.0,
+            _ => return,
+        };
+        let percent = self.state.read(cx).agent_overview_percent + step;
+        let height = f32::from(window.viewport_size().height);
+        self.dragging = Some(SplitterKind::AgentOverview);
+        self.drag_overview_percent = Some(overview_percent(percent, height));
+        self.finish_drag(cx);
+        cx.stop_propagation();
+    }
+
     pub(super) fn finish_drag(&mut self, cx: &mut Context<Self>) {
         let Some(kind) = self.dragging.take() else {
             return;
@@ -19,6 +47,15 @@ impl AgentView {
                     self.state.update(cx, |s, cx| {
                         s.set_agent_sidebar_width(width, cx);
                         s.persist_layout();
+                    });
+                }
+            }
+            SplitterKind::AgentOverview => {
+                if let Some(percent) = self.drag_overview_percent.take() {
+                    self.state.update(cx, |s, cx| {
+                        s.agent_overview_percent = percent;
+                        s.persist_layout();
+                        cx.notify();
                     });
                 }
             }
@@ -68,6 +105,16 @@ impl AgentView {
                     .is_none_or(|prev| (prev - panel_w).abs() >= 0.5)
                 {
                     self.drag_sidebar_width = Some(panel_w);
+                    cx.notify();
+                }
+            }
+            SplitterKind::AgentOverview => {
+                let from_bottom = f32::from(event.bounds.bottom() - event.event.position.y);
+                let height = f32::from(event.bounds.size.height) - 8.0 - SPLITTER_WIDTH_PX;
+                let from_line = from_bottom - 8.0 - SPLITTER_WIDTH_PX * 0.5;
+                let percent = overview_percent(from_line * 100.0 / height.max(1.0), height);
+                if self.drag_overview_percent != Some(percent) {
+                    self.drag_overview_percent = Some(percent);
                     cx.notify();
                 }
             }

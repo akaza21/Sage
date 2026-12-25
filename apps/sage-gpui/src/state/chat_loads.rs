@@ -151,6 +151,9 @@ impl WorkbenchState {
                 self.mark_chat_read(project_id, chat_id);
             }
             if was_running && !now_running {
+                if let Some(harness_id) = self.selection_for_chat(chat_id).harness_id {
+                    self.refresh_usage_of(&harness_id);
+                }
                 self.sync_editor_review_for_chat(chat_id, true);
                 self.refresh_repo_state(project_id, RefreshReason::TurnSettled);
                 self.runtime

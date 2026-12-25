@@ -1,4 +1,4 @@
-//! Async background-terminal refresh and stop actions for the floating `Overview` popover.
+//! Async background-terminal refresh and stop actions for `Overview`.
 
 use gpui::{App, Entity};
 use sage_acp_core::TerminalAction;
@@ -6,7 +6,7 @@ use sage_acp_protocol::contract::RuntimeEpoch;
 
 use crate::state::WorkbenchState;
 
-#[derive(Clone)]
+#[derive(Clone, PartialEq)]
 pub(super) enum BgTaskStopAction {
     Activity {
         project_id: String,
