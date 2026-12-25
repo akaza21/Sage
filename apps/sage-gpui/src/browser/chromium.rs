@@ -291,8 +291,8 @@ impl ChromiumSession {
         self.drain_and_process_events();
         if self.zoom > 1.0
             && let Some(msg) = self.audio.pending_screencast.take()
-            && (self.scrolled_since_capture(&msg)
-                || (self.settle_echo.is_some() && !self.is_settle_echo(&msg)))
+            && self.settle_echo.is_some()
+            && !self.is_settle_echo(&msg)
         {
             self.audio.pending_screencast = Some(msg);
         }

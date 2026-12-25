@@ -55,17 +55,6 @@ impl ChromiumSession {
         Ok(snap)
     }
 
-    pub(super) fn scrolled_since_capture(&self, frame: &Value) -> bool {
-        let (x, y) = self.audio.last_scroll;
-        [("scrollOffsetX", x), ("scrollOffsetY", y)]
-            .iter()
-            .any(|(axis, captured)| {
-                frame["params"]["metadata"][*axis]
-                    .as_f64()
-                    .is_some_and(|now| (now - captured).abs() > 0.5)
-            })
-    }
-
     /// After input the stream shows what the page does. A capture would catch a scroll halfway.
     pub(super) fn cancel_settle_capture(&mut self) {
         (self.settle_echo, self.input_frame_due) = (None, None);
