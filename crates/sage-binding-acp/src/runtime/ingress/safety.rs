@@ -7,13 +7,15 @@ use sage_acp_core::{
 use sage_acp_protocol::{
     contract::SafeText,
     intent::{NormalizedPayload, ToolCategory},
-    lifecycle::{ToolState, TurnState},
+    lifecycle::{ToolState, TurnState, TurnTerminalReason},
 };
 
 use super::super::super::translator::AdapterEvent as StandardEvent;
 use super::super::{PermissionReply, PermissionState, StandardAcpRuntime, map_translation};
 use super::created_file::attach_completed_created_file;
 use super::{MapperBridge, unsupported};
+
+const STOPPED_FOR_SAFETY: &str = "Sage stopped this turn because the agent used a tool you had not approved. Check the project for changes.";
 
 impl StandardAcpRuntime {
     pub(in super::super) fn ingest_notification(
@@ -334,6 +336,13 @@ impl StandardAcpRuntime {
                         retryable: false,
                         reason: None,
                     }),
+                    SharedEvent::TerminalReason {
+                        id: self.turn_identity()?,
+                        reason: TurnTerminalReason::Other,
+                        message: SafeText::new("errorMessage", &message).ok(),
+                        remediation: Some(STOPPED_FOR_SAFETY),
+                        resets_at_ms: None,
+                    },
                     SharedEvent::Turn {
                         id: self.turn_identity()?,
                         state: TurnState::Failed,

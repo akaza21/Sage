@@ -64,16 +64,28 @@ impl FileRewindPreview {
     pub fn refusal(&self) -> Option<SessionControlError> {
         if self.conflict_count > 0 {
             return Some(refusal(&format!(
-                "{} of the files changed since the agent wrote them. Rewind the conversation only.",
-                self.conflict_count
+                "{} changed since the agent's last edit. Rewind the conversation only.",
+                named(&self.conflicts, self.conflict_count),
             )));
         }
         (self.unverified_count > 0).then(|| {
             refusal(&format!(
-                "Sage can't verify {} of the files in this chat. Rewind the conversation only.",
-                self.unverified_count
+                "Sage can't verify {}. Rewind the conversation only.",
+                named(&self.unverified, self.unverified_count)
             ))
         })
+    }
+}
+
+fn named(files: &[String], count: u32) -> String {
+    let first = files.first().map_or("", String::as_str);
+    let first = match first.len() {
+        ..=NAME_BYTES => first.to_owned(),
+        _ => file_name(Path::new(first)),
+    };
+    match count {
+        1 => format!("“{first}”"),
+        count => format!("“{first}” and {} more", count - 1),
     }
 }
 

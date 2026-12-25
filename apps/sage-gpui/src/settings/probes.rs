@@ -284,8 +284,7 @@ impl SettingsView {
         &mut self,
         work: impl FnOnce(BackendRuntime) -> Result<(), String> + Send + 'static,
         ok_msg: &'static str,
-        clear_csv: bool,
-        refresh: bool,
+        on_ok: impl FnOnce(&mut Self, &mut Context<Self>) + 'static,
         cx: &mut Context<Self>,
     ) {
         if std::mem::replace(&mut self.passwords_op_busy, true) {
@@ -295,15 +294,10 @@ impl SettingsView {
         self.confirm_delete_all_passwords = false;
         self.passwords_op_task = self.in_background(cx, work, move |this, res, cx| {
             this.passwords_op_busy = false;
-            if clear_csv {
-                this.passwords_can_delete_csv = false;
-            }
             match res {
                 Ok(()) => {
                     toast(&this.state, ok_msg, false, cx);
-                    if refresh {
-                        this.refresh_passwords_overview(cx);
-                    }
+                    on_ok(this, cx);
                 }
                 Err(err) => toast(&this.state, err, true, cx),
             }

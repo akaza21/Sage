@@ -3,15 +3,15 @@
 //! flyout cards vertically off screen.
 
 use gpui::{
-    AnyElement, Entity, InteractiveElement as _, IntoElement, ParentElement as _, SharedString,
-    StatefulInteractiveElement as _, Styled as _, div, px,
+    AnyElement, Div, Entity, InteractiveElement as _, IntoElement, MouseButton, ParentElement as _,
+    SharedString, StatefulInteractiveElement as _, Styled as _, div, px,
 };
 use gpui_component::scroll::ScrollableElement as _;
 use gpui_component::v_flex;
 use sage_domain::harness::ModelOption;
 
 use super::model_flyouts::{ModelRowProps, render_model_row};
-use super::model_menu_parts::{RowMark, model_menu_row, opens_more, render_effort_rows};
+use super::model_menu_parts::{RowMark, cap_effort, model_menu_row, opens_more};
 use super::{ComposerView, ModelFlyout};
 use crate::state::WorkbenchState;
 use crate::theme::SagePalette;
@@ -144,4 +144,56 @@ fn render_older_entry(
         })
         .child(opens_more(palette))
         .into_any_element()
+}
+
+/// Effort option rows (`Default` + each harness-listed level), shared by the wide `Effort`
+/// flyout card and the narrow picker's in-place `Effort` drill-down.
+pub(super) fn render_effort_rows(
+    effort_levels: &[String],
+    selected_effort: Option<&str>,
+    chat_key: &str,
+    slot_tag: &str,
+    palette: &SagePalette,
+    composer: &Entity<ComposerView>,
+) -> Vec<AnyElement> {
+    let mut rows = Vec::with_capacity(effort_levels.len() + 1);
+    for opt in std::iter::once(None).chain(effort_levels.iter().map(Some)) {
+        let on = selected_effort == opt.map(String::as_str);
+        let id = opt.map_or_else(
+            || format!("m-eff-def-{slot_tag}"),
+            |lv| format!("m-eff-{slot_tag}-{lv}"),
+        );
+        let label = opt.map_or_else(|| "Default".to_owned(), |lv| cap_effort(lv));
+        let (comp, next_eff, ckey) = (composer.clone(), opt.cloned(), chat_key.to_owned());
+        let color = if on {
+            palette.text_primary
+        } else {
+            palette.text_body
+        };
+        rows.push(
+            model_menu_row(id, RowMark::Check.when(on), label, color, palette)
+                .on_click(move |_, _, cx| {
+                    comp.update(cx, |c, cx| {
+                        c.commit_effort_selection(&ckey, next_eff.clone(), cx)
+                    });
+                })
+                .into_any_element(),
+        );
+    }
+    rows
+}
+
+pub(super) fn render_effort_card(rows: Vec<AnyElement>, palette: &SagePalette) -> Div {
+    v_flex()
+        .w(px(148.0))
+        .p(px(5.0))
+        .gap(px(1.0))
+        .bg(palette.popover)
+        .rounded(px(12.0))
+        .border_1()
+        .border_color(palette.hairline_strong)
+        .shadow_lg()
+        .occlude()
+        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+        .children(rows)
 }

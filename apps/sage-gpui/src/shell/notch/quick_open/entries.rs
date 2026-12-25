@@ -1,32 +1,35 @@
-use std::collections::VecDeque;
+use std::collections::{HashMap, VecDeque};
 use std::ops::Range;
 
 use gpui::{Action, App, SharedString, Window};
 use gpui_component::RopeExt as _;
 use gpui_kit_assets::IconName as AssetIcon;
 use sage_core::error::AppError;
+use sage_core::time::now_millis;
 use sage_domain::resource::ResourceRef;
 use sage_git::clone::repository_name;
-use sage_ui_model::HarnessMark;
+use sage_ui_model::{ChatRailStatusViewModel, HarnessMark};
 use sage_workspace::path_index::query::Ranked;
 
 use super::branches::BranchStep;
 use super::layout::{LayoutPart, PLACED, SHOWN};
+use crate::agent::{binding_brand, format_relative_age};
 use crate::editor::rail_search_model::{SearchJumpTarget, SearchQueryOptions};
 use crate::editor::rail_search_results::group_search_hits;
 use crate::editor::symbols::DocumentSymbol;
 use crate::editor::{ActiveCode, BranchAction, FileChange, GoToLine, GoToSymbol};
 use crate::runtime::SearchHit;
-use crate::shell::chat_search_text::find_case_insensitive_match_ranges;
+use crate::shell::chat_search_text::{ChatSearchHitRow, find_case_insensitive_match_ranges};
 use crate::shell::command_list::Command;
 use crate::shell::commands::{CommandPlaces, commands_for};
-use crate::shell::notch::search::Row;
 use crate::shell::{OpenCommandPalette, OpenQuickOpen, SearchAllText};
-use crate::state::WorkbenchState;
+use crate::state::{WorkbenchState, open_request_attention};
 use crate::ui::Status;
 
 pub(super) const MAX_ROWS: usize = 200;
 const MATCHES_PER_FILE: usize = 4;
+
+pub(super) type Rails = HashMap<String, ChatRailStatusViewModel>;
 
 #[derive(Clone, Default)]
 pub(super) struct Entry {
@@ -38,6 +41,8 @@ pub(super) struct Entry {
     pub(super) group: Option<SharedString>,
     pub(super) mark: Option<HarnessMark>,
     pub(super) shortcut: String,
+    pub(super) snippet: Option<(String, Vec<Range<usize>>)>,
+    pub(super) age: String,
     pub(super) run: Option<Run>,
 }
 
@@ -96,18 +101,50 @@ impl Entry {
         }
     }
 
-    pub(super) fn thread(thread: Row) -> Self {
-        Self {
-            icon: Some(EntryIcon::Status(thread.status)),
-            matches: thread.title_matches,
-            detail: thread.hit.project_name,
-            mark: thread.mark,
-            run: Some(Run::OpenThread {
-                project: thread.hit.project_id,
-                chat: thread.hit.chat_id,
+    pub(super) fn threads(
+        hits: &[ChatSearchHitRow],
+        query: &str,
+        rails: &Rails,
+        state: &WorkbenchState,
+    ) -> Vec<Self> {
+        let bindings: HashMap<_, _> = state
+            .all_chat_containers()
+            .flat_map(|project| &project.rail_chats)
+            .filter_map(|chat| Some((chat.id.as_str(), chat.last_binding_id.as_deref()?)))
+            .collect();
+        let requests = state.open_requests.list();
+        let done = state.settled_chat_ids();
+        let now = now_millis();
+        let entry = |hit: &ChatSearchHitRow| Self {
+            icon: Some(EntryIcon::Status(rails.get(&hit.chat_id).map(|rail| {
+                let rail = rail.with_open_request(open_request_attention(requests, &hit.chat_id));
+                Status::of_chat(Some(rail), done.contains(&hit.chat_id))
+            }))),
+            label: hit.title.clone(),
+            matches: find_case_insensitive_match_ranges(&hit.title, query),
+            detail: hit.project_name.clone(),
+            mark: bindings.get(hit.chat_id.as_str()).map(|binding| {
+                let brand = binding_brand(binding, &state.harnesses);
+                HarnessMark::from_harness(brand, binding, Some(binding))
             }),
-            label: thread.hit.title,
+            run: Some(Run::OpenThread {
+                project: hit.project_id.clone(),
+                chat: hit.chat_id.clone(),
+            }),
+            snippet: hit.snippet.clone().map(|snippet| {
+                let matches = find_case_insensitive_match_ranges(&snippet, query);
+                (snippet, matches)
+            }),
+            age: format_relative_age(Some(hit.updated_at).filter(|at| *at > 0), now),
             ..Default::default()
+        };
+        hits.iter().map(entry).collect()
+    }
+
+    pub(super) fn thread(&self) -> Option<(&str, &str)> {
+        match &self.run {
+            Some(Run::OpenThread { project, chat }) => Some((project, chat)),
+            _ => None,
         }
     }
 

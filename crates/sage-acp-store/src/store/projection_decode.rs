@@ -207,6 +207,7 @@ pub(super) fn content(
             content_digest,
             pair_available,
             operation,
+            by_command,
         } => {
             let pair = admitted_pair_view(
                 truncated,
@@ -233,6 +234,7 @@ pub(super) fn content(
                             }
                         },
                         original_resource: None,
+                        by_command,
                         summary,
                         additions: projected_line_count(additions),
                         deletions: projected_line_count(deletions),

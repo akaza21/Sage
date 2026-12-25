@@ -15,7 +15,8 @@ use sage_gpui::platform::label;
 use sage_gpui::runtime::{BackendEvent, BackendRuntime};
 use sage_gpui::shell::{WorkbenchView, display_chat_title};
 use sage_gpui::state::{
-    ActiveOverlay, EditorOriginChat, SettingsSection, SurfacePage, WorkbenchState,
+    ActiveOverlay, EditorOriginChat, PendingSendSnapshot, SettingsSection, SurfacePage,
+    WorkbenchState,
 };
 use sage_gpui::ui::Status;
 use sage_ui_model::EditorChatPopoverMode;
@@ -1150,7 +1151,19 @@ fn board_moves_a_card_to_done_by_mouse_and_keyboard(cx: &mut TestAppContext) {
     bench.click("threads-as-board");
     bench.vcx.simulate_resize(size(px(1800.0), px(900.0)));
     bench.settle();
-    assert!(bench.is_card_in("t-3", "lane-Not started"));
+    let sending = PendingSendSnapshot {
+        raw_draft: "Go on".into(),
+        attachments: Vec::new(),
+        chips: Vec::new(),
+    };
+    for (sent, lane) in [(Some(sending), "lane-Running"), (None, "lane-Not started")] {
+        bench.state.update(bench.vcx, |state, cx| {
+            state.pending_sends = sent.map(|turn| ("t-3".into(), turn)).into_iter().collect();
+            cx.notify();
+        });
+        bench.settle();
+        assert!(bench.is_card_in("t-3", lane), "{lane}");
+    }
 
     let done = bench.vcx.debug_bounds("lane-Done").unwrap().center();
     for escape in [true, false] {

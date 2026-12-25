@@ -1,5 +1,7 @@
 //! Pure citation bounding, preview truncation, and composer prompt serialization helpers.
 
+use sage_acp_core::attached_file_part;
+
 use super::{CitationSource, ComposerAttachment, ComposerCitationMeta, ComposerContextChip};
 
 pub(super) const MAX_CITATION_QUOTE_BYTES: usize = 1024;
@@ -110,12 +112,6 @@ pub fn compose_prompt(
     if slash_first && !body.is_empty() {
         parts.push(body.to_owned());
     }
-    parts.extend(
-        attachments
-            .iter()
-            .filter(|a| a.image_bytes.is_none())
-            .map(|a| format!("[Attachment: {} ({})]\n{}", a.label, a.kind, a.content)),
-    );
     let context = |c: &ComposerContextChip| {
         if let Some(meta) = &c.citation {
             let formatted = format_citation_payload(meta);
@@ -136,5 +132,7 @@ pub fn compose_prompt(
         parts.push(body.to_owned());
     }
     parts.extend(carried.into_iter().filter_map(context));
+    let files = attachments.iter().filter(|a| a.image_bytes.is_none());
+    parts.extend(files.map(|a| attached_file_part(&a.label, &a.kind, &a.content)));
     parts.join("\n\n")
 }

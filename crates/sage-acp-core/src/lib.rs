@@ -2,6 +2,7 @@ mod access_policy;
 mod adapter;
 pub(crate) mod artifact_types;
 mod artifacts;
+mod attached_files;
 mod background_output;
 mod background_terminals;
 mod characterisation;
@@ -82,6 +83,7 @@ pub use artifacts::{
     ArtifactStreamTracker, ArtifactSummaryDto, ArtifactUpdatedEventV1, artifact_mcp_tools,
     canonical_artifact_tool_name, is_artifact_tool,
 };
+pub use attached_files::{attached_file_part, split_attached_files, without_attached_content};
 pub use background_output::{
     FileIdentity, OutputChunk, OutputReadError, OutputSource, file_identity, forget_session,
     read_file, read_text, remember, source,
@@ -236,6 +238,7 @@ pub use redaction::{
 pub use release_version::{ReleaseVersion, characterise_against, characterise_floor};
 pub use resource_mapper::{
     ConfiguredResourceRoot, ContentProbe, ContentState, NativeResourceMapper, ResourceMapError,
+    read_diff_text,
 };
 pub use rewind::OLDER_MESSAGES;
 pub use runtime::{

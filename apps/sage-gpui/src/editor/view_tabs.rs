@@ -21,6 +21,8 @@ use super::welcome::render_welcome;
 use crate::ui::cached_unless_screen_reader;
 
 const MAX_UNFINISHED_REVIEWS: usize = 32;
+const MAX_TEXT_WITH_SYNTAX_TREES: usize = 1024 * 1024;
+const MAX_SHOWN_SIDES: usize = 2;
 
 const fn shows_changes(kind: &EditorTabKind) -> bool {
     matches!(
@@ -120,6 +122,7 @@ impl EditorView {
         cx: &mut Context<Self>,
     ) -> Option<Entity<CodeTabView>> {
         let key: SideTab = (at, tab.id.clone());
+        self.drop_syntax_trees_of_old_tabs(&key, cx);
         if let Some((view, _)) = self.code_tabs.get(&key) {
             return Some(view.clone());
         }
@@ -145,6 +148,27 @@ impl EditorView {
         });
         self.code_tabs.insert(key, (view.clone(), events));
         Some(view)
+    }
+
+    fn drop_syntax_trees_of_old_tabs(&mut self, shown: &SideTab, cx: &mut Context<Self>) {
+        let recent = &mut self.recent_code_tabs;
+        if recent.last() == Some(shown) {
+            return;
+        }
+        recent.retain(|tab| tab != shown && self.code_tabs.contains_key(tab));
+        recent.push(shown.clone());
+        let mut text_len = 0;
+        let is_over = |tab: &SideTab| {
+            let view = self.code_tabs.get(tab);
+            text_len += view.map_or(0, |(view, _)| view.read(cx).text_len(cx));
+            text_len > MAX_TEXT_WITH_SYNTAX_TREES
+        };
+        let old = recent.iter().rposition(is_over).map_or(0, |last| last + 1);
+        for tab in recent.drain(..old.min(recent.len().saturating_sub(MAX_SHOWN_SIDES))) {
+            if let Some((view, _)) = self.code_tabs.get(&tab) {
+                view.update(cx, |view, cx| view.drop_syntax_tree(cx));
+            }
+        }
     }
 
     pub(super) fn keep_view_of_moved_file(&mut self, moved: &MovedFile, cx: &mut Context<Self>) {

@@ -1,7 +1,7 @@
 //! Empty-state readiness actions and effort/manage footer bars for the cascading model menu.
 
 use gpui::{
-    AnyElement, Div, Entity, FontWeight, Hsla, InteractiveElement as _, IntoElement, MouseButton,
+    AnyElement, Div, Entity, FontWeight, Hsla, InteractiveElement as _, IntoElement,
     ParentElement as _, SharedString, Stateful, StatefulInteractiveElement as _, Styled as _, div,
     prelude::FluentBuilder as _, px,
 };
@@ -37,6 +37,7 @@ pub(super) fn render_model_empty_state(
     selected_harness: Option<&HarnessDefinition>,
     models_loading: bool,
     slot_tag: &str,
+    can_pick_for_chat: Option<&str>,
     palette: &SagePalette,
     state: &Entity<WorkbenchState>,
     composer: &Entity<ComposerView>,
@@ -137,24 +138,31 @@ pub(super) fn render_model_empty_state(
     } else if empty_state == crate::settings::ModelMenuEmptyState::NeedsSignIn {
         let (sign_st, sign_c, sign_hid) = (state.clone(), composer.clone(), hid_cur.to_owned());
         box_el = box_el.child(
-            h_flex().px(px(8.0)).pb(px(4.0)).child(
-                div()
-                    .id(SharedString::from(format!("m-signin-{slot_tag}")))
-                    .px(px(9.0))
-                    .py(px(4.0))
-                    .rounded(px(6.0))
-                    .bg(palette.accent)
-                    .text_size(px(11.5))
-                    .text_color(palette.text_inverse)
-                    .cursor_pointer()
-                    .hover(move |s| s.bg(palette.accent_hover))
-                    .on_click(move |_, _, cx| {
-                        sign_c.update(cx, |c, cx| c.close_popover_silent(cx));
-                        sign_st.update(cx, |s, cx| {
-                            s.start_harness_sign_in_async(sign_hid.clone(), cx);
-                        });
-                    })
-                    .child("Sign in"),
+            empty_state_button(
+                format!("m-signin-{slot_tag}"),
+                "Sign in".to_owned(),
+                palette,
+            )
+            .on_click(move |_, _, cx| {
+                sign_c.update(cx, |c, cx| c.close_popover_silent(cx));
+                sign_st.update(cx, |s, cx| {
+                    s.start_harness_sign_in_async(sign_hid.clone(), cx);
+                });
+            }),
+        );
+    } else if empty_state == crate::settings::ModelMenuEmptyState::DefaultModel
+        && let Some(chat_key) = can_pick_for_chat
+    {
+        let (composer, chat_key) = (composer.clone(), chat_key.to_owned());
+        let label = format!("Use {harness_full}");
+        box_el = box_el.child(
+            empty_state_button(format!("m-use-{slot_tag}"), label, palette).on_click(
+                move |_, window, cx| {
+                    composer.update(cx, |c, cx| {
+                        c.commit_browsed_harness(&chat_key, cx);
+                        c.close_popover(window, cx);
+                    });
+                },
             ),
         );
     }
@@ -218,6 +226,24 @@ pub(super) fn opens_more(palette: &SagePalette) -> Icon {
     Icon::new(IconName::ChevronRight)
         .size(px(12.0))
         .text_color(palette.text_dim)
+}
+
+fn empty_state_button(id: String, label: String, palette: &SagePalette) -> Stateful<Div> {
+    let hover = palette.accent_hover;
+    div()
+        .id(SharedString::from(id))
+        .mx(px(8.0))
+        .mb(px(4.0))
+        .self_start()
+        .px(px(9.0))
+        .py(px(4.0))
+        .rounded(px(6.0))
+        .bg(palette.accent)
+        .text_size(px(11.5))
+        .text_color(palette.text_inverse)
+        .cursor_pointer()
+        .hover(move |s| s.bg(hover))
+        .child(label)
 }
 
 pub(super) fn render_effort_bar(
@@ -359,56 +385,4 @@ pub(super) fn render_manage_bar(
                 ),
         )
         .into_any_element()
-}
-
-/// Effort option rows (`Default` + each harness-listed level), shared by the wide `Effort`
-/// flyout card and the narrow picker's in-place `Effort` drill-down.
-pub(super) fn render_effort_rows(
-    effort_levels: &[String],
-    selected_effort: Option<&str>,
-    chat_key: &str,
-    slot_tag: &str,
-    palette: &SagePalette,
-    composer: &Entity<ComposerView>,
-) -> Vec<AnyElement> {
-    let mut rows = Vec::with_capacity(effort_levels.len() + 1);
-    for opt in std::iter::once(None).chain(effort_levels.iter().map(Some)) {
-        let on = selected_effort == opt.map(String::as_str);
-        let id = opt.map_or_else(
-            || format!("m-eff-def-{slot_tag}"),
-            |lv| format!("m-eff-{slot_tag}-{lv}"),
-        );
-        let label = opt.map_or_else(|| "Default".to_owned(), |lv| cap_effort(lv));
-        let (comp, next_eff, ckey) = (composer.clone(), opt.cloned(), chat_key.to_owned());
-        let color = if on {
-            palette.text_primary
-        } else {
-            palette.text_body
-        };
-        rows.push(
-            model_menu_row(id, RowMark::Check.when(on), label, color, palette)
-                .on_click(move |_, _, cx| {
-                    comp.update(cx, |c, cx| {
-                        c.commit_effort_selection(&ckey, next_eff.clone(), cx)
-                    });
-                })
-                .into_any_element(),
-        );
-    }
-    rows
-}
-
-pub(super) fn render_effort_card(rows: Vec<AnyElement>, palette: &SagePalette) -> Div {
-    v_flex()
-        .w(px(148.0))
-        .p(px(5.0))
-        .gap(px(1.0))
-        .bg(palette.popover)
-        .rounded(px(12.0))
-        .border_1()
-        .border_color(palette.hairline_strong)
-        .shadow_lg()
-        .occlude()
-        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-        .children(rows)
 }

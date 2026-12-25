@@ -193,7 +193,21 @@ fn claim_with_timing(
         return Ok(TitleClaim::Stopped);
     }
     let mut attempt = attempt;
-    attempt.input = format!("User:\n{}", prefix(&user, 2000));
+    let pictures: u32 = transaction.query_row(
+        "SELECT count(*) FROM items WHERE turn_id=?1 AND session_id=?2 AND origin='primary'
+         AND kind='image' AND json_extract(payload_json,'$.payload.source')='user'",
+        params![attempt.anchor.as_str(), attempt.owner.session_id.as_str()],
+        |row| row.get(0),
+    )?;
+    let attached = if pictures == 0 {
+        String::new()
+    } else {
+        format!(" It came with {pictures} attached picture(s), left out here.")
+    };
+    attempt.input = format!(
+        "Name the chat that starts with the message below. Do not answer it.{attached}\n\nUser:\n{}",
+        prefix(&user, 2000)
+    );
     append_state(
         &transaction,
         &attempt,

@@ -27,6 +27,7 @@ pub struct TurnActionInput {
     pub next_turn_has_target: bool,
     pub turn_in_current_session: bool,
     pub turn_has_file_changes: bool,
+    pub turn_has_command_changes: bool,
     pub turns_removed: usize,
     pub session_is_hot: bool,
     pub session_can_resume: bool,
@@ -45,6 +46,7 @@ pub struct TurnMessageActions {
     pub can_rewind_conversation: bool,
     pub rewind_disabled_reason: Option<&'static str>,
     pub can_rewind_files: bool,
+    pub files_stay_changed: bool,
     pub retry_uses_rewind: bool,
     pub turns_removed: usize,
     pub in_flight: bool,
@@ -134,6 +136,9 @@ pub fn resolve_turn_message_actions(input: TurnActionInput) -> TurnMessageAction
         can_rewind_conversation,
         rewind_disabled_reason,
         can_rewind_files,
+        files_stay_changed: can_rewind_conversation
+            && (input.turn_has_command_changes
+                || (input.turn_has_file_changes && !can_rewind_files)),
         retry_uses_rewind,
         turns_removed: if can_rewind_conversation {
             input.turns_removed.max(1)
@@ -226,6 +231,7 @@ pub(super) struct RewindControlProps<'a> {
     pub session_id: String,
     pub turn_id: String,
     pub can_rewind_files: bool,
+    pub files_stay_changed: bool,
     pub turns_removed: usize,
     pub has_unloaded_newer: bool,
     pub menu_open: bool,
@@ -249,6 +255,7 @@ pub(super) fn rewind_turn_control(
         session_id,
         turn_id,
         can_rewind_files,
+        files_stay_changed,
         turns_removed,
         has_unloaded_newer,
         menu_open,
@@ -268,7 +275,8 @@ pub(super) fn rewind_turn_control(
             .disabled(true)
             .into_any_element();
     }
-    let needs_choice = can_rewind_files || turns_removed > 1 || has_unloaded_newer;
+    let needs_choice =
+        can_rewind_files || files_stay_changed || turns_removed > 1 || has_unloaded_newer;
     if !needs_choice {
         return action_icon_btn(id, IconName::Undo2, "Rewind to before this message")
             .debug_selector(move || dbg_btn.clone())
@@ -364,7 +372,17 @@ pub(super) fn rewind_turn_control(
         (n, false) => Some(format!("Removes {n} later turns:")),
         (n, true) => Some(format!("Removes {n} and later turns not loaded:")),
     };
-    let conv_label = if can_rewind_files {
+    let stay = if can_rewind_files {
+        "Files changed by commands stay as they are"
+    } else {
+        "Changed files stay as they are"
+    };
+    let warn_label = match warn_label {
+        warn if !files_stay_changed => warn,
+        None => Some(format!("{stay}:")),
+        Some(warn) => Some(format!("{stay}. {warn}")),
+    };
+    let conv_label = if can_rewind_files || files_stay_changed {
         "Conversation only".to_owned()
     } else {
         "Confirm rewind".to_owned()

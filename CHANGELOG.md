@@ -106,7 +106,19 @@ and Sage uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ### Fixed
 
 - When Claude asks to use a tool of an MCP server, the question names the server and shows the values, as with Codex.
+- Files that an agent changes through a terminal command now show in the chat, in Overview and in Changes, with their lines, like files it changes with its edit tool. This needs a Git repository. They are marked “by command”, Restore files leaves them as they are, and edits you make between two commands stay yours.
+- Sage does not switch the branch under an agent that is working in the same folder, and says why. Other worktrees are free.
+- Rewinding a chat asks first when its files changed and the agent cannot put them back, and says that they stay as they are. Before, Codex chats were rewound at the first click.
+- When a rewind cannot restore the files, the message names the file that changed.
+- A chat that starts with a picture gets a title about its message, not an answer to it.
+- A thread says `Running` as soon as its first message is on its way, also after Undo.
+- When Sage stops a turn because the agent used a tool you had not approved, the chat says so. The details stay one click away.
+- In Source Control, the name of a file no longer covers the row's buttons once the pointer is on them.
 - Antigravity: after Sage stops a turn because a tool ran without approval, the next message is sent again instead of failing. The message names the tool.
+- When you change the agent in a chat and come back, the first agent goes on in its old conversation and gets the messages it missed. Of files attached in those messages it gets only the names. An agent that is new to the chat says before you send that it will not know the earlier messages.
+- An attached text file shows as a chip in the sent message; `Show full message` shows its content. Plan titles in Overview no longer show backticks.
+- The agent menu can also pick an agent that lists no models.
+- Attaching a file that may hold passwords or keys, such as `.env`, says so at the message box before you send.
 - Antigravity: Plan mode no longer stops when the agent writes its own plan, and the plan shows with "Implement plan".
 - Back and Forward find a chat again after it was moved to a project, such as one started with `Ctrl+N`.
 - Undo to this point also puts the pictures of the message back into the message box.

@@ -95,6 +95,9 @@ impl<A: HarnessAdapter, J: AdapterBatchJournal, R: ResourceMapper> AdapterPump<A
         };
         self.publish_revision(revision)?;
         self.enqueue(egress)?;
+        if allowed {
+            self.command_files.approved();
+        }
         let revision = match self
             .journal
             .transition_permission(&intent, ServerRequestState::ResponseQueued, now_millis)
