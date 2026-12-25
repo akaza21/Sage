@@ -1,5 +1,6 @@
 use sage_core::error::{AppError, AppResult};
 
+use crate::parse::trim_trailing_newlines;
 use sage_workspace::Workspace;
 
 pub(crate) const MAX_REMOTES: usize = 16;
@@ -83,12 +84,4 @@ fn remote_records(bytes: &[u8]) -> AppResult<Vec<&str>> {
                 .map_err(|_| AppError::Git("Git returned a non-UTF-8 remote name".into()))
         })
         .collect()
-}
-
-fn trim_trailing_newlines(bytes: &[u8]) -> &[u8] {
-    let mut end = bytes.len();
-    while end > 0 && matches!(bytes[end - 1], b'\n' | b'\r') {
-        end -= 1;
-    }
-    &bytes[..end]
 }

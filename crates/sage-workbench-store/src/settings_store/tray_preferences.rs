@@ -1,8 +1,8 @@
-use rusqlite::{Connection, OptionalExtension, params};
+use rusqlite::Connection;
 use sage_core::error::AppResult;
 use sage_db::error::SqliteResultExt;
 
-use super::SettingsStore;
+use super::{SettingsStore, save_choice, saved_choice};
 
 pub(super) fn migrate(connection: &Connection) -> AppResult<()> {
     connection
@@ -18,27 +18,11 @@ pub(super) fn migrate(connection: &Connection) -> AppResult<()> {
 
 impl SettingsStore {
     pub fn keep_in_tray(&self) -> AppResult<bool> {
-        let connection = self.lock();
-        Ok(connection
-            .query_row(
-                "SELECT keep_in_tray FROM tray_preferences WHERE singleton = 1",
-                [],
-                |row| row.get::<_, bool>(0),
-            )
-            .optional()
-            .db()?
-            .unwrap_or(true))
+        saved_choice(&self.lock(), "tray_preferences", "keep_in_tray")
     }
 
     pub fn set_keep_in_tray(&self, enabled: bool) -> AppResult<bool> {
-        let connection = self.lock();
-        connection
-            .execute(
-                "INSERT INTO tray_preferences(singleton, keep_in_tray) VALUES (1, ?1)
-             ON CONFLICT(singleton) DO UPDATE SET keep_in_tray = excluded.keep_in_tray",
-                params![enabled],
-            )
-            .db()?;
+        save_choice(&self.lock(), "tray_preferences", "keep_in_tray", enabled)?;
         Ok(enabled)
     }
 }

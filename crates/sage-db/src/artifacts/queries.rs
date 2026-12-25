@@ -121,31 +121,19 @@ pub(super) fn create_artifact(
         }
     };
 
-    tx.execute(
-        "INSERT INTO artifact_versions
-         (project_id, chat_id, artifact_id, version, title, summary, content, created_at)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
-        params![
-            &input.project_id,
-            &input.chat_id,
-            &input.id,
-            next_version,
-            &title,
-            &summary,
-            &input.content,
-            input.now_ms
-        ],
-    )
-    .db()?;
-
+    let version = NewVersion {
+        project_id: &input.project_id,
+        chat_id: &input.chat_id,
+        id: &input.id,
+        version: next_version,
+        title: &title,
+        summary: &summary,
+        content: &input.content,
+        now_ms: input.now_ms,
+    };
+    version.insert(&tx)?;
     tx.commit().db()?;
-    read_artifact(
-        connection,
-        &input.project_id,
-        &input.chat_id,
-        &input.id,
-        None,
-    )
+    version.read_back(connection)
 }
 
 pub(super) fn update_artifact(
@@ -210,31 +198,56 @@ pub(super) fn update_artifact(
     )
     .db()?;
 
-    tx.execute(
-        "INSERT INTO artifact_versions
-         (project_id, chat_id, artifact_id, version, title, summary, content, created_at)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
-        params![
-            &input.project_id,
-            &input.chat_id,
-            &input.id,
-            next_version,
-            &title,
-            &summary,
-            &input.content,
-            input.now_ms
-        ],
-    )
-    .db()?;
-
+    let version = NewVersion {
+        project_id: &input.project_id,
+        chat_id: &input.chat_id,
+        id: &input.id,
+        version: next_version,
+        title: &title,
+        summary: &summary,
+        content: &input.content,
+        now_ms: input.now_ms,
+    };
+    version.insert(&tx)?;
     tx.commit().db()?;
-    read_artifact(
-        connection,
-        &input.project_id,
-        &input.chat_id,
-        &input.id,
-        None,
-    )
+    version.read_back(connection)
+}
+
+struct NewVersion<'a> {
+    project_id: &'a str,
+    chat_id: &'a str,
+    id: &'a str,
+    version: i64,
+    title: &'a str,
+    summary: &'a str,
+    content: &'a str,
+    now_ms: i64,
+}
+
+impl NewVersion<'_> {
+    fn insert(&self, tx: &rusqlite::Transaction<'_>) -> AppResult<()> {
+        tx.execute(
+            "INSERT INTO artifact_versions
+             (project_id, chat_id, artifact_id, version, title, summary, content, created_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+            params![
+                self.project_id,
+                self.chat_id,
+                self.id,
+                self.version,
+                self.title,
+                self.summary,
+                self.content,
+                self.now_ms
+            ],
+        )
+        .db()?;
+        Ok(())
+    }
+
+    fn read_back(&self, connection: &Connection) -> AppResult<ArtifactRecord> {
+        read_artifact(connection, self.project_id, self.chat_id, self.id, None)
+    }
 }
 
 pub(super) fn purge_chat(

@@ -1,5 +1,6 @@
 use rusqlite::{Connection, OptionalExtension, params};
 use sage_core::error::AppResult;
+use sage_db::columns::has_column;
 use sage_db::error::SqliteResultExt;
 use serde::{Deserialize, Serialize};
 
@@ -67,15 +68,7 @@ pub(super) fn migrate(connection: &Connection) -> AppResult<()> {
          ) STRICT;",
         )
         .db()?;
-    let mut stmt = connection
-        .prepare("PRAGMA table_info(browser_preferences)")
-        .db()?;
-    let cols: Vec<String> = stmt
-        .query_map([], |row| row.get::<_, String>(1))
-        .db()?
-        .collect::<Result<Vec<_>, _>>()
-        .db()?;
-    if !cols.iter().any(|c| c == "search_engine") {
+    if !has_column(connection, "browser_preferences", "search_engine")? {
         connection
             .execute(
                 "ALTER TABLE browser_preferences ADD COLUMN search_engine TEXT NOT NULL DEFAULT 'google'",
@@ -83,7 +76,7 @@ pub(super) fn migrate(connection: &Connection) -> AppResult<()> {
             )
             .db()?;
     }
-    if !cols.iter().any(|c| c == "download_dir") {
+    if !has_column(connection, "browser_preferences", "download_dir")? {
         connection
             .execute(
                 "ALTER TABLE browser_preferences ADD COLUMN download_dir TEXT",
@@ -91,7 +84,7 @@ pub(super) fn migrate(connection: &Connection) -> AppResult<()> {
             )
             .db()?;
     }
-    if !cols.iter().any(|c| c == "ask_download") {
+    if !has_column(connection, "browser_preferences", "ask_download")? {
         connection
             .execute(
                 "ALTER TABLE browser_preferences ADD COLUMN ask_download INTEGER NOT NULL DEFAULT 0 CHECK (ask_download IN (0, 1))",

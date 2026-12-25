@@ -1,8 +1,9 @@
 use rusqlite::{Connection, params};
 use sage_core::error::{AppError, AppResult};
+use sage_db::columns::has_column;
 use sage_db::error::SqliteResultExt;
 
-use super::{SettingsStore, table_has_column};
+use super::SettingsStore;
 
 const MAX_SAVED_VIEWS: i64 = 50;
 const MAX_NAME_CHARS: usize = 80;
@@ -35,7 +36,7 @@ pub(super) fn migrate(connection: &Connection) -> AppResult<()> {
         ("layout", "TEXT NOT NULL DEFAULT 'List'"),
         ("has_pull_request", "INTEGER NOT NULL DEFAULT 0"),
     ] {
-        if !table_has_column(connection, "saved_thread_views", column)? {
+        if !has_column(connection, "saved_thread_views", column)? {
             connection
                 .execute_batch(&format!(
                     "ALTER TABLE saved_thread_views ADD COLUMN {column} {definition};"

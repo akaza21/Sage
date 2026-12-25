@@ -2,11 +2,12 @@ use std::path::Path;
 
 use rusqlite::{Connection, OptionalExtension, params};
 use sage_core::error::AppResult;
+use sage_db::columns::has_column;
 use sage_db::error::SqliteResultExt;
 use sage_domain::chat::{WorkbenchLayout, WorkbenchWindowMode};
 
+use super::SettingsStore;
 use super::backup::{backup_once, table_sql};
-use super::{SettingsStore, table_has_column};
 
 fn mode_as_str(mode: WorkbenchWindowMode) -> &'static str {
     match mode {
@@ -54,7 +55,7 @@ pub(super) fn migrate(connection: &Connection, two_level_backed_up: bool) -> App
         ("agent_pane_width", 280, 1200),
         ("editor_panel_height", 77, 3000),
     ] {
-        if !table_has_column(connection, "workbench_layout", column)? {
+        if !has_column(connection, "workbench_layout", column)? {
             connection
                 .execute_batch(&format!(
                     "ALTER TABLE workbench_layout ADD COLUMN {column} INTEGER

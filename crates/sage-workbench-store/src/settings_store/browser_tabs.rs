@@ -1,6 +1,7 @@
 use rusqlite::{Connection, params};
 use sage_core::error::AppResult;
 use sage_core::text::clip_utf8;
+use sage_db::columns::has_column;
 use sage_db::error::SqliteResultExt;
 use serde::{Deserialize, Serialize};
 
@@ -41,13 +42,7 @@ pub(super) fn migrate(connection: &Connection) -> AppResult<()> {
            ON browser_tabs(project_id, position, id);",
         )
         .db()?;
-    let mut stmt = connection.prepare("PRAGMA table_info(browser_tabs)").db()?;
-    let cols: Vec<String> = stmt
-        .query_map([], |row| row.get::<_, String>(1))
-        .db()?
-        .collect::<Result<Vec<_>, _>>()
-        .db()?;
-    if !cols.iter().any(|c| c == "is_active") {
+    if !has_column(connection, "browser_tabs", "is_active")? {
         connection
             .execute(
                 "ALTER TABLE browser_tabs ADD COLUMN is_active INTEGER NOT NULL DEFAULT 0 CHECK (is_active IN (0, 1))",
@@ -55,7 +50,7 @@ pub(super) fn migrate(connection: &Connection) -> AppResult<()> {
             )
             .db()?;
     }
-    if !cols.iter().any(|c| c == "pinned_app_id") {
+    if !has_column(connection, "browser_tabs", "pinned_app_id")? {
         connection
             .execute("ALTER TABLE browser_tabs ADD COLUMN pinned_app_id TEXT", [])
             .db()?;

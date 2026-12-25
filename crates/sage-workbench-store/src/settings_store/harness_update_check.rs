@@ -1,8 +1,8 @@
-use rusqlite::{Connection, OptionalExtension, params};
+use rusqlite::Connection;
 use sage_core::error::AppResult;
 use sage_db::error::SqliteResultExt;
 
-use super::SettingsStore;
+use super::{SettingsStore, save_choice, saved_choice};
 
 pub(super) fn migrate(connection: &Connection) -> AppResult<()> {
     connection
@@ -18,27 +18,11 @@ pub(super) fn migrate(connection: &Connection) -> AppResult<()> {
 
 impl SettingsStore {
     pub fn harness_update_check(&self) -> AppResult<bool> {
-        let connection = self.lock();
-        Ok(connection
-            .query_row(
-                "SELECT enabled FROM harness_update_check WHERE singleton = 1",
-                [],
-                |row| row.get::<_, bool>(0),
-            )
-            .optional()
-            .db()?
-            .unwrap_or(true))
+        saved_choice(&self.lock(), "harness_update_check", "enabled")
     }
 
     pub fn set_harness_update_check(&self, enabled: bool) -> AppResult<bool> {
-        let connection = self.lock();
-        connection
-            .execute(
-                "INSERT INTO harness_update_check(singleton, enabled) VALUES (1, ?1)
-             ON CONFLICT(singleton) DO UPDATE SET enabled = excluded.enabled",
-                params![enabled],
-            )
-            .db()?;
+        save_choice(&self.lock(), "harness_update_check", "enabled", enabled)?;
         Ok(enabled)
     }
 }

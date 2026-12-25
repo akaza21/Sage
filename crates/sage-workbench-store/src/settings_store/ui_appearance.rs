@@ -1,5 +1,6 @@
-use rusqlite::{Connection, Transaction, params};
+use rusqlite::{Transaction, params};
 use sage_core::error::{AppError, AppResult};
+use sage_db::columns::has_column;
 use sage_db::error::SqliteResultExt;
 use serde::{Deserialize, Serialize};
 
@@ -226,10 +227,7 @@ fn legacy_density_str(density: UiDensity) -> &'static str {
     }
 }
 
-pub(super) fn migrate(
-    transaction: &Transaction<'_>,
-    table_has_column: fn(&Connection, &str, &str) -> AppResult<bool>,
-) -> AppResult<()> {
+pub(super) fn migrate(transaction: &Transaction<'_>) -> AppResult<()> {
     transaction
         .execute_batch(
             "CREATE TABLE IF NOT EXISTS ui_appearance (
@@ -239,7 +237,7 @@ pub(super) fn migrate(
              ) STRICT;",
         )
         .db()?;
-    if !table_has_column(transaction, "ui_appearance", "theme")? {
+    if !has_column(transaction, "ui_appearance", "theme")? {
         transaction
             .execute_batch(
                 "ALTER TABLE ui_appearance
@@ -248,7 +246,7 @@ pub(super) fn migrate(
             )
             .db()?;
     }
-    if !table_has_column(transaction, "ui_appearance", "preferences_json")? {
+    if !has_column(transaction, "ui_appearance", "preferences_json")? {
         transaction
             .execute_batch(
                 "ALTER TABLE ui_appearance

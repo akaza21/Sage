@@ -322,43 +322,23 @@ pub fn forget_removed_chat_access(
     database: &sage_db::database::Database,
     settings: &SettingsStore,
 ) {
-    let result = settings.retain_chat_access(|session| {
+    let exists = |table: &str, id: &str| {
         database
             .connection()
             .query_row(
-                "SELECT EXISTS(SELECT 1 FROM agent_sessions WHERE id=?1)",
-                [session],
+                &format!("SELECT EXISTS(SELECT 1 FROM {table} WHERE id=?1)"),
+                [id],
                 |row| row.get::<_, bool>(0),
             )
             .db()
-    });
-    if let Err(error) = result {
+    };
+    if let Err(error) = settings.retain_chat_access(|session| exists("agent_sessions", session)) {
         tracing::warn!(?error, "Chat access cleanup will retry later");
     }
-    let draft_result = settings.retain_chat_draft_access(|chat_id| {
-        database
-            .connection()
-            .query_row(
-                "SELECT EXISTS(SELECT 1 FROM chats WHERE id=?1)",
-                [chat_id],
-                |row| row.get::<_, bool>(0),
-            )
-            .db()
-    });
-    if let Err(error) = draft_result {
+    if let Err(error) = settings.retain_chat_draft_access(|chat| exists("chats", chat)) {
         tracing::warn!(?error, "Chat draft access cleanup will retry later");
     }
-    let overview_result = settings.retain_overview_chats(|chat_id| {
-        database
-            .connection()
-            .query_row(
-                "SELECT EXISTS(SELECT 1 FROM chats WHERE id=?1)",
-                [chat_id],
-                |row| row.get::<_, bool>(0),
-            )
-            .db()
-    });
-    if let Err(error) = overview_result {
+    if let Err(error) = settings.retain_overview_chats(|chat| exists("chats", chat)) {
         tracing::warn!(?error, "Overview chat cleanup will retry later");
     }
 }
