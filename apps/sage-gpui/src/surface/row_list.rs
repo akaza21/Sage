@@ -13,7 +13,7 @@ use gpui_kit_assets::IconName as AssetIcon;
 use sage_domain::chat::WorkbenchWindowMode;
 
 use super::page::page_column;
-use super::page_menu::{PageMenu, anchor_under_row, asks_for_menu};
+use super::page_menu::{PageMenu, RowMenu, anchor_under_row, asks_for_menu, menu_id};
 use super::row_parts::{row_action, selectable_list, selectable_row};
 use crate::popover::{
     BoundsCell, PopoverAnchor, PopoverDismissRegistry, anchor_from_button_bounds,
@@ -33,12 +33,6 @@ pub(super) struct RowList {
     pub(super) last_index: usize,
     refocus: bool,
     showing: bool,
-}
-
-pub(super) struct RowMenu {
-    pub(super) key: String,
-    pub(super) anchor: Option<PopoverAnchor>,
-    confirming: bool,
 }
 
 pub(super) trait ListPage: Render + Sized {
@@ -188,13 +182,11 @@ pub(super) trait ListPage: Render + Sized {
     }
 
     fn close_menu(&mut self, cx: &mut Context<Self>) -> bool {
-        let list = self.list_mut();
-        let Some(menu) = list.menu.take() else {
+        let Some(menu) = self.list_mut().menu.take() else {
             return false;
         };
-        list.refocus = true;
+        self.take_keyboard(cx);
         PopoverDismissRegistry::unregister(&menu_id(&menu.key), cx);
-        cx.notify();
         true
     }
 
@@ -281,9 +273,8 @@ pub(super) trait ListPage: Render + Sized {
             move |this, event: &ClickEvent, _, cx| {
                 cx.stop_propagation();
                 if event.click_count() <= 1 {
-                    this.list_mut().refocus = true;
+                    this.take_keyboard(cx);
                     run(this, cx);
-                    cx.notify();
                 }
             },
         ))
@@ -348,10 +339,6 @@ pub(super) trait ListPage: Render + Sized {
     }
 }
 
-pub(super) fn menu_id(key: &str) -> String {
-    format!("surface-pop-{key}")
-}
-
 impl RowList {
     pub(super) fn new<V>(cx: &Context<V>) -> Self {
         Self {
@@ -366,10 +353,6 @@ impl RowList {
             refocus: false,
             showing: false,
         }
-    }
-
-    pub(super) const fn refocus(&mut self) {
-        self.refocus = true;
     }
 
     pub(super) fn is_selected(&self, key: &str) -> bool {

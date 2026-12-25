@@ -105,8 +105,7 @@ impl ArchivePage {
 
     fn set_deleting(&mut self, chat_id: Option<String>, cx: &mut Context<Self>) {
         self.deleting = chat_id;
-        self.list.refocus();
-        cx.notify();
+        self.take_keyboard(cx);
     }
 
     fn on_escape(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
@@ -118,7 +117,7 @@ impl ArchivePage {
         } else if self.search.focus_handle(cx).is_focused(window) {
             self.search
                 .update(cx, |search, cx| search.set_value("", window, cx));
-            self.list.refocus();
+            self.take_keyboard(cx);
             self.rebuild(cx);
         } else {
             return;
