@@ -325,6 +325,25 @@ fn every_artifact_of_a_long_chat_can_be_found_and_opened(cx: &mut TestAppContext
     assert!(listed.iter().any(|artifact| artifact.from_db));
 }
 
+#[gpui::test]
+fn a_file_picked_in_overview_opens_while_the_list_is_shown(cx: &mut TestAppContext) {
+    let saved = ProjectWithChat::new();
+    fs::write(saved.folder.join("repo/page.html"), "<p>Page</p>").unwrap();
+    let page = empty_page(&saved);
+    let files = changed_files(&saved, &["page.html"]);
+    let turn = finished_turn(&page, 1, vec![files]);
+    let (state, vcx) = open_artifacts_pane(cx, saved.runtime.clone(), &saved);
+    show_chat(vcx, &state, &saved, loaded(page, vec![turn]));
+    assert!(shown(vcx, "rp-art-explorer"));
+    let listed = state.read_with(vcx, |state, _| state.active_chat_artifact_catalog());
+    open_artifact(vcx, &state, &listed[0].id);
+    state.read_with(vcx, |state, _| {
+        let (_, file) = state.active_editor_file().unwrap();
+        assert_eq!(file.relative_path, "page.html");
+        assert_eq!(state.window_mode, WorkbenchWindowMode::Editor);
+    });
+}
+
 #[test]
 fn the_catalog_lists_documents_once_in_order_and_no_source_code() {
     for (path, group) in [

@@ -199,6 +199,10 @@ impl BrowserPane {
                 .await;
             let _ = this.update(cx, |this, cx| {
                 this.pin_refresh_task = None;
+                let is_unreadable = outcome.is_err();
+                let was_unreadable = this.state.update(cx, |state, _| {
+                    std::mem::replace(&mut state.pinned_apps_unreadable, is_unreadable)
+                });
                 match outcome {
                     Ok((rev, apps)) => {
                         this.apply_pinned_apps(&expected_pid, rev.max(attempted_rev), apps, cx);
@@ -208,8 +212,10 @@ impl BrowserPane {
                             this.applied_pinned_rev = this.applied_pinned_rev.max(attempted_rev);
                         }
                         tracing::warn!(error = %err, "Failed to load pinned web apps");
-                        let msg = format!("Could not load pinned apps: {err}");
-                        toast(&this.state, msg, true, cx);
+                        if !was_unreadable {
+                            let msg = format!("Could not load pinned apps: {err}");
+                            toast(&this.state, msg, true, cx);
+                        }
                     }
                 }
             });

@@ -10,6 +10,7 @@ use sage_domain::chat::{
 };
 
 use super::{ActiveOverlay, WorkbenchState};
+use crate::agent::artifact_surface::ArtifactOrigin;
 
 pub const AGENT_RIGHT_PANE_MIN_PX: f32 = AGENT_PANE_BOUNDS.0 as f32;
 const AGENT_RIGHT_PANE_MAX_PX: f32 = AGENT_PANE_BOUNDS.2 as f32;
@@ -334,6 +335,15 @@ impl WorkbenchState {
         focus: Option<super::PendingArtifactFocus>,
         cx: &mut Context<Self>,
     ) {
+        if let Some(super::PendingArtifactFocus::Id(id)) = &focus {
+            let mut catalog = self.active_chat_artifact_catalog().into_iter();
+            if let Some(ArtifactOrigin::WorkspaceFile { resource, .. }) =
+                catalog.find(|art| art.id == *id).map(|art| art.origin)
+            {
+                self.open_file_in_editor(resource, cx);
+                return;
+            }
+        }
         if focus.is_some() {
             self.pending_focus_artifact = focus;
         }

@@ -116,6 +116,9 @@ and Sage uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - A page in the browser stays sharp above 100% zoom. Before, its text turned slightly blurry a moment after the page loaded.
 - A chat opens as soon as its messages are read, also while news about it keeps coming. Before, each piece of news started the loading again, so the chat could stay empty for seconds after a start.
 - Clear Terminal in PowerShell leaves no empty lines at the top when you type right after it.
+- A file under Artifacts in Overview opens in Editor, as it does in the Artifacts tab. Before, the click did nothing you could see. With more than five artifacts, `Browse all` in the last row leads to the rest.
+- The notice that pinned apps could not be loaded shows once. Before, every browser tab showed it again.
+- Screen readers name the `PNG` and `SVG` buttons in a diagram's menu, and the same words show as their tooltip.
 - A long question from an agent is shown whole in the chat, also when its answers have explanations. A scrollbar shows when there are more answers below.
 - A waiting message says how many text files it carries. Editing it, or undoing a sent message, puts the files back as files instead of as text in the message box.
 - The first message of a thread started from Now no longer shows twice for a moment when the thread is opened in Agent.
