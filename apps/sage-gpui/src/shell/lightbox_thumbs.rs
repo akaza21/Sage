@@ -184,12 +184,7 @@ pub(super) fn render_lightbox_thumbs(
             .hover(|d| d.opacity(1.0));
         thumbs = thumbs.child(
             thumb
-                .on_click(picks(state, move |s, _, cx| {
-                    if let Some(shown) = s.lightbox.as_mut() {
-                        shown.active_index = i;
-                        cx.notify();
-                    }
-                }))
+                .on_click(picks(state, move |s, _, cx| s.show_lightbox_image(i, cx)))
                 .child(mini),
         );
     }

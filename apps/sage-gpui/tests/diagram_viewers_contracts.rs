@@ -353,7 +353,7 @@ fn a_late_picture_never_replaces_the_next_one(cx: &mut TestAppContext) {
         DiagramId::of(source, false, true),
         ViewportKey::of(spec, plan),
     );
-    for steps_before_the_next in 0..8 {
+    for (steps_before_the_next, by_thumbnail) in (0..16).map(|n| (n / 2, n % 2 == 1)) {
         state.update(cx, |state, cx| {
             state.open_lightbox(vec![item.clone(), item.clone()], 0, cx);
             state.request_lightbox_hi_res(first, spec, false, cx);
@@ -361,7 +361,10 @@ fn a_late_picture_never_replaces_the_next_one(cx: &mut TestAppContext) {
         for _ in 0..steps_before_the_next {
             cx.background_executor.tick();
         }
-        state.update(cx, |state, cx| state.step_lightbox(1, cx));
+        state.update(cx, |state, cx| match by_thumbnail {
+            true => state.show_lightbox_image(1, cx),
+            false => state.step_lightbox(1, cx),
+        });
         cx.run_until_parked();
         state.read_with(cx, |state, _| {
             let shown = &state.lightbox.as_ref().unwrap().hi_res_diagram;

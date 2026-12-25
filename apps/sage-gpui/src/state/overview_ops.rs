@@ -107,15 +107,20 @@ impl WorkbenchState {
     }
 
     pub fn step_lightbox(&mut self, delta: isize, cx: &mut Context<Self>) {
-        if let Some(lb) = &mut self.lightbox
+        if let Some(lb) = &self.lightbox
             && !lb.images.is_empty()
         {
             let len = lb.images.len();
-            lb.active_index = if delta >= 0 {
-                (lb.active_index + 1) % len
-            } else {
-                (lb.active_index + len - 1) % len
-            };
+            let by = if delta >= 0 { 1 } else { len - 1 };
+            self.show_lightbox_image((lb.active_index + by) % len, cx);
+        }
+    }
+
+    pub fn show_lightbox_image(&mut self, index: usize, cx: &mut Context<Self>) {
+        if let Some(lb) = &mut self.lightbox
+            && lb.active_index != index
+        {
+            lb.active_index = index;
             lb.forget_drawing(cx);
             cx.notify();
         }
