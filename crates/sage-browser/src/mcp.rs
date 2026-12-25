@@ -7,7 +7,7 @@ use sage_acp_core::{
 };
 use sage_core::limits::BROWSER_LIMITS;
 use serde::Deserialize;
-use serde_json::{Value, json};
+use serde_json::{Map, Value, json};
 use sha2::{Digest, Sha256};
 use std::sync::Arc;
 
@@ -17,8 +17,10 @@ mod developer;
 mod pinned;
 mod schema;
 pub(crate) use artifacts::read_bounded_line;
-use artifacts::{CallFailure, call_artifact, json_rpc_error, mcp_tool_ok, valid_tools_list_params};
-use schema::tools;
+use artifacts::{
+    CallFailure, call_artifact, json_rpc_error, mcp_tool_ok, tool_error, valid_tools_list_params,
+};
+use schema::{TOOLS, tools};
 
 pub struct BrowserMcpToken(String);
 
@@ -58,14 +60,55 @@ pub enum BrowserMcpError {
 
 pub(crate) const MAX_SESSION_CONNECTIONS: u8 = 4;
 
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+const NO_TAB: &str =
+    "No browser tab attached; call openTab with an HTTP(S) URL, or ask the user to attach one.";
+const ISSUED_OUTCOME_UNKNOWN: &str = "The browser operation was issued, but its outcome is unknown. Do not retry automatically; inspect the page state first.";
+
+impl From<BrowserFailure> for BrowserMcpError {
+    fn from(failure: BrowserFailure) -> Self {
+        match failure {
+            BrowserFailure::Capacity => Self::Capacity,
+            BrowserFailure::Denied => Self::Unauthorized,
+            BrowserFailure::InvalidRequest | BrowserFailure::StaleHandle => Self::InvalidRequest,
+            BrowserFailure::OutcomeUnknown => Self::OutcomeUnknown,
+            BrowserFailure::Unavailable
+            | BrowserFailure::NoAttachment
+            | BrowserFailure::UserControl => Self::Unavailable,
+        }
+    }
+}
+
+fn rejected(failure: BrowserFailure) -> BrowserMcpError {
+    match failure {
+        BrowserFailure::Capacity => BrowserMcpError::Capacity,
+        _ => BrowserMcpError::InvalidRequest,
+    }
+}
+
+fn command_arguments(
+    mut arguments: Map<String, Value>,
+    kind: String,
+) -> Result<Map<String, Value>, BrowserMcpError> {
+    if arguments.contains_key("kind") {
+        return Err(BrowserMcpError::InvalidRequest);
+    }
+    if kind == "act"
+        && arguments
+            .get("action")
+            .and_then(Value::as_object)
+            .is_some_and(|action| !action.contains_key("kind"))
+    {
+        return Err(BrowserMcpError::InvalidActionShape);
+    }
+    arguments.insert("kind".into(), Value::String(kind));
+    Ok(arguments)
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default, rename_all = "camelCase", deny_unknown_fields)]
 struct ToolScope {
-    #[serde(default)]
     tab_id: Option<u64>,
-    #[serde(default)]
     app_id: Option<String>,
-    #[serde(default)]
     session_id: Option<String>,
 }
 
@@ -181,33 +224,31 @@ impl<P: BrowserCapability> BrowserMcpServer<P> {
                 Err(CallFailure::InvalidParams(detail)) => {
                     return json_rpc_error(&envelope.id, -32602, &detail);
                 }
-                Err(CallFailure::Protocol(BrowserMcpError::InvalidRequest)) => {
-                    return json_rpc_error(&envelope.id, -32602, "Invalid params");
-                }
-                Err(CallFailure::Protocol(BrowserMcpError::InvalidActionShape)) => {
-                    return json_rpc_error(
-                        &envelope.id,
-                        -32602,
-                        "Invalid params: action.kind is required; use action.kind, action.handle, and action.value directly for fill",
-                    );
-                }
-                Err(CallFailure::Protocol(BrowserMcpError::OutcomeUnknown)) => json!({
-                    "content":[{"type":"text","text":"The browser operation may have been issued, but its outcome is unknown. Do not retry automatically; inspect the page state first."}],
-                    "isError":true
+                Err(CallFailure::Protocol(error)) => tool_error(match error {
+                    BrowserMcpError::InvalidRequest => {
+                        return json_rpc_error(&envelope.id, -32602, "Invalid params");
+                    }
+                    BrowserMcpError::InvalidActionShape => {
+                        return json_rpc_error(
+                            &envelope.id,
+                            -32602,
+                            "Invalid params: action.kind is required; use action.kind, action.handle, and action.value directly for fill",
+                        );
+                    }
+                    BrowserMcpError::OutcomeUnknown => {
+                        "The browser operation may have been issued, but its outcome is unknown. Do not retry automatically; inspect the page state first."
+                    }
+                    BrowserMcpError::Unavailable => {
+                        "The browser operation failed or is unavailable. Inspect the page state before retrying."
+                    }
+                    BrowserMcpError::Capacity => {
+                        "The browser operation exceeded a configured limit."
+                    }
+                    BrowserMcpError::Unauthorized => {
+                        "Browser scope is not authorized for this session."
+                    }
+                    BrowserMcpError::Expired => return Err(error),
                 }),
-                Err(CallFailure::Protocol(BrowserMcpError::Unavailable)) => json!({
-                    "content":[{"type":"text","text":"The browser operation failed or is unavailable. Inspect the page state before retrying."}],
-                    "isError":true
-                }),
-                Err(CallFailure::Protocol(BrowserMcpError::Capacity)) => json!({
-                    "content":[{"type":"text","text":"The browser operation exceeded a configured limit."}],
-                    "isError":true
-                }),
-                Err(CallFailure::Protocol(BrowserMcpError::Unauthorized)) => json!({
-                    "content":[{"type":"text","text":"Browser scope is not authorized for this session."}],
-                    "isError":true
-                }),
-                Err(CallFailure::Protocol(error)) => return Err(error),
             },
             _ => return json_rpc_error(&envelope.id, -32601, "Method not found"),
         };
@@ -240,10 +281,10 @@ impl<P: BrowserCapability> BrowserMcpServer<P> {
         let mut dispatched = false;
         let result = self.call_inner(params, &mut dispatched);
         if !dispatched && let Some(request) = refusal {
-            let failed = result
+            if result
                 .as_ref()
-                .map_or(true, |response| response["isError"] == true);
-            if failed {
+                .map_or(true, |response| response["isError"] == true)
+            {
                 self.port.refused(&request, BrowserFailure::Denied);
             }
         }
@@ -254,13 +295,12 @@ impl<P: BrowserCapability> BrowserMcpServer<P> {
         let (name, args_value) = JsonRpcEnvelope::parse_tool_call_params(params)
             .map_err(|err| CallFailure::InvalidParams(err.to_string()))?;
         if name == "listSurfaces" {
-            return pinned::dispatch_list_surfaces(&self.port, &args_value);
+            return pinned::list_surfaces(&self.port, &args_value);
         }
-        let kind = match name.as_str() {
-            "openTab" | "navigate" | "snapshotPage" | "act" | "waitFor" | "screenshot"
-            | "readConsole" | "readNetwork" | "cdp" => name,
-            _ => return Err(CallFailure::InvalidParams(format!("Unknown tool: {name}"))),
-        };
+        if name != "cdp" && !TOOLS.contains(&name.as_str()) {
+            return Err(CallFailure::InvalidParams(format!("Unknown tool: {name}")));
+        }
+        let kind = name;
         let mut arguments = args_value
             .as_object()
             .cloned()
@@ -279,15 +319,14 @@ impl<P: BrowserCapability> BrowserMcpServer<P> {
             return Err(BrowserMcpError::Unauthorized.into());
         }
         if let Some(app_id) = supplied_scope.app_id {
-            let req = pinned::PinnedDispatch {
-                session_id: &self.session_id,
-                fixed_scope: self.fixed_scope.is_some(),
-                tab_id_supplied: supplied_scope.tab_id.is_some(),
-                app_id: &app_id,
-                kind,
-                arguments,
-            };
-            return pinned::dispatch_pinned_scope(&mut self.port, req, dispatched);
+            if kind == "openTab" || supplied_scope.tab_id.is_some() {
+                return Err(BrowserMcpError::InvalidRequest.into());
+            }
+            if self.fixed_scope.is_some() {
+                return Err(BrowserMcpError::Unauthorized.into());
+            }
+            *dispatched = true;
+            return pinned::perform(&mut self.port, &self.session_id, &app_id, kind, arguments);
         }
         let tab_id = if kind == "openTab" {
             if supplied_scope.tab_id.is_some() {
@@ -300,9 +339,7 @@ impl<P: BrowserCapability> BrowserMcpServer<P> {
                 .or_else(|| self.fixed_scope.as_ref().map(|scope| scope.tab_id))
                 .or_else(|| self.port.attached_tab_id())
             else {
-                return Ok(
-                    json!({"content":[{"type":"text","text":"No browser tab attached; call openTab with an HTTP(S) URL, or ask the user to attach one."}],"isError":true}),
-                );
+                return Ok(tool_error(NO_TAB));
             };
             tab_id
         };
@@ -317,18 +354,7 @@ impl<P: BrowserCapability> BrowserMcpServer<P> {
         {
             return Err(BrowserMcpError::Unauthorized.into());
         }
-        if arguments.contains_key("kind") {
-            return Err(BrowserMcpError::InvalidRequest.into());
-        }
-        if kind == "act"
-            && arguments
-                .get("action")
-                .and_then(Value::as_object)
-                .is_some_and(|action| !action.contains_key("kind"))
-        {
-            return Err(BrowserMcpError::InvalidActionShape.into());
-        }
-        arguments.insert("kind".into(), Value::String(kind));
+        let arguments = command_arguments(arguments, kind)?;
         let bytes = serde_json::to_vec(&json!({"scope":scope,"command":arguments}))
             .map_err(|_| BrowserMcpError::InvalidRequest)?;
         if bytes.len() > BROWSER_LIMITS.request_bytes {
@@ -339,10 +365,7 @@ impl<P: BrowserCapability> BrowserMcpServer<P> {
         if let Err(failure) = super::validate_request(&request) {
             *dispatched = true;
             self.port.refused(&request, failure);
-            return Err(match failure {
-                BrowserFailure::Capacity => BrowserMcpError::Capacity.into(),
-                _ => BrowserMcpError::InvalidRequest.into(),
-            });
+            return Err(rejected(failure).into());
         }
         if let Some(observer) = self.operation_observer.as_mut() {
             observer.started(&request)?;
@@ -353,22 +376,16 @@ impl<P: BrowserCapability> BrowserMcpServer<P> {
             observer.finished(&request, &outcome)?;
         }
         let response = match outcome {
-            Err(super::BrowserFailure::NoAttachment) => return Ok(json!({"content":[{"type":"text","text":"No browser tab attached; call openTab with an HTTP(S) URL, or ask the user to attach one."}],"isError":true})),
-            Err(super::BrowserFailure::UserControl) => return Ok(json!({"content":[{"type":"text","text":"The user took over this browser tab and has not handed it back. Do not retry now; tell the user you will continue once they hand the tab back."}],"isError":true})),
-            Err(super::BrowserFailure::OutcomeUnknown) => return Ok(json!({"content":[{"type":"text","text":"The browser operation was issued, but its outcome is unknown. Do not retry automatically; inspect the page state first."}],"isError":true})),
-            other => other,
-        }.map_err(|failure| match failure {
-            super::BrowserFailure::Capacity => BrowserMcpError::Capacity,
-            super::BrowserFailure::Denied => BrowserMcpError::Unauthorized,
-            super::BrowserFailure::InvalidRequest | super::BrowserFailure::StaleHandle => {
-                BrowserMcpError::InvalidRequest
+            Ok(response) => response,
+            Err(BrowserFailure::NoAttachment) => return Ok(tool_error(NO_TAB)),
+            Err(BrowserFailure::UserControl) => {
+                return Ok(tool_error(
+                    "The user took over this browser tab and has not handed it back. Do not retry now; tell the user you will continue once they hand the tab back.",
+                ));
             }
-            super::BrowserFailure::Unavailable => BrowserMcpError::Unavailable,
-            super::BrowserFailure::OutcomeUnknown => BrowserMcpError::OutcomeUnknown,
-            super::BrowserFailure::NoAttachment | super::BrowserFailure::UserControl => {
-                BrowserMcpError::Unavailable
-            }
-        })?;
+            Err(BrowserFailure::OutcomeUnknown) => return Ok(tool_error(ISSUED_OUTCOME_UNKNOWN)),
+            Err(failure) => return Err(BrowserMcpError::from(failure).into()),
+        };
         let value = serde_json::to_value(&response).map_err(|_| BrowserMcpError::Unavailable)?;
         mcp_tool_ok(&value).map_err(Into::into)
     }
