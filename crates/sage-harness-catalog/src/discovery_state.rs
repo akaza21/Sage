@@ -3,7 +3,7 @@ use std::{
     sync::{Arc, RwLock},
 };
 
-use sage_acp_core::{BinaryFileIdentity, DiscoverySource, InstalledHarness, read_binary_identity};
+use sage_acp_core::{DiscoverySource, InstalledHarness};
 use sage_acp_service::BindingRegistry;
 
 #[derive(Debug)]
@@ -20,8 +20,6 @@ struct DiscoveryProgress {
     /// The present harnesses this discovery has already admitted; each is
     /// admitted once, as soon as its own probe answers.
     admitted: Vec<&'static str>,
-    /// Each discovered binary's `path + size + mtime` when discovery last admitted it.
-    identities: HashMap<&'static str, BinaryFileIdentity>,
 }
 
 #[derive(Debug, Clone)]
@@ -33,7 +31,6 @@ impl Default for DiscoveryState {
             snapshot: DiscoverySnapshot::Pending,
             sources: HashMap::new(),
             admitted: Vec::new(),
-            identities: HashMap::new(),
         })))
     }
 }
@@ -45,18 +42,7 @@ const DISCOVERED_HARNESSES: [&str; 5] = ["codex", "claude-code", "opencode", "an
 fn admit(registry: &BindingRegistry, id: &str, discovered: Option<&InstalledHarness>) {
     match id {
         "codex" => registry.admit_discovered_codex(discovered),
-        "claude-code" => registry.claude_sdk_admission().apply_discovery(
-            discovered
-                .and_then(|candidate| {
-                    Some(InstalledHarness {
-                        executable: crate::claude_auth::native_claude_executable(
-                            &candidate.executable,
-                        )?,
-                        ..candidate.clone()
-                    })
-                })
-                .as_ref(),
-        ),
+        "claude-code" => registry.claude_sdk_admission().apply_discovery(discovered),
         "opencode" => registry.opencode_admission().apply_discovery(discovered),
         "antigravity" => registry.antigravity_admission().apply_discovery(discovered),
         "pi" => registry
@@ -141,7 +127,6 @@ impl DiscoveryState {
             .into_iter()
             .map(|(harness, source)| (harness.id, source))
             .collect();
-        let identities = binary_identities(&items);
         let admitted = self.read().admitted.clone();
         for id in DISCOVERED_HARNESSES {
             if !admitted.contains(&id) {
@@ -155,7 +140,6 @@ impl DiscoveryState {
         // One write, so no reader sees an admitted harness as checking again.
         let mut progress = self.write();
         progress.admitted.clear();
-        progress.identities = identities.into_iter().collect();
         progress.sources = sources;
         progress.snapshot = DiscoverySnapshot::Discovered(items);
     }
@@ -183,22 +167,6 @@ impl DiscoveryState {
         }
     }
 
-    fn changed_binaries(&self) -> Vec<&'static str> {
-        let current = match &self.read().snapshot {
-            DiscoverySnapshot::Discovered(items) => binary_identities(items),
-            DiscoverySnapshot::Pending | DiscoverySnapshot::Presence(_) => return Vec::new(),
-        };
-        let mut progress = self.write();
-        let mut changed = Vec::new();
-        for (id, identity) in current {
-            if progress.identities.get(id) != Some(&identity) {
-                progress.identities.insert(id, identity);
-                changed.push(id);
-            }
-        }
-        changed
-    }
-
     pub(crate) fn is_pending(&self) -> bool {
         matches!(self.read().snapshot, DiscoverySnapshot::Pending)
     }
@@ -214,21 +182,5 @@ impl DiscoveryState {
             }
             DiscoverySnapshot::Pending | DiscoverySnapshot::Discovered(_) => false,
         }
-    }
-}
-
-fn binary_identities(items: &[InstalledHarness]) -> Vec<(&'static str, BinaryFileIdentity)> {
-    items
-        .iter()
-        .filter_map(|harness| Some((harness.id, read_binary_identity(&harness.executable)?)))
-        .collect()
-}
-
-impl crate::HarnessCatalog {
-    /// Harnesses whose discovered binary changed (`path + size + mtime`) since discovery admitted
-    /// it, re-armed so each change reports once. Metadata reads only and never a subprocess, so
-    /// window focus can afford it (`H4`).
-    pub fn changed_harness_binaries(&self) -> Vec<&'static str> {
-        self.discovered.changed_binaries()
     }
 }

@@ -168,19 +168,6 @@ pub(crate) fn known_models(binding: &AdmittedStandardAcpBinding) -> Option<Vec<M
     lookup_cached(&id).flatten()
 }
 
-pub(crate) fn listing_failed(binding: &AdmittedStandardAcpBinding) -> bool {
-    let Some(id) = read_binary_identity(&binding.candidate().runtime.path) else {
-        return false;
-    };
-    let mut state = lock(&PROBED);
-    ensure_loaded(&mut state);
-    state
-        .entries
-        .iter()
-        .find(|e| e.id == id)
-        .is_some_and(|e| e.models.is_none() && e.was_started)
-}
-
 pub fn binding_environment(binding: &AdmittedStandardAcpBinding) -> Vec<(OsString, OsString)> {
     launch_environment(binding.profile())
 }

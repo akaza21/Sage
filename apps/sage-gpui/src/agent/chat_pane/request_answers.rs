@@ -6,22 +6,32 @@ use sage_acp_store::{ItemContent, ItemProjection};
 
 use super::ChatPane;
 use super::approval::{
-    build_approval_options_for_request, deny_and_send_alternative, hides_part,
-    latest_pending_permission_item, resolve_permission,
+    build_approval_options_for_request, default_selection_for_item, deny_and_send_alternative,
+    hides_part, latest_pending_permission_item, resolve_permission,
 };
 use super::summary_box::SummaryBox;
 use crate::agent::resolve_slot_chat_id;
 use crate::requests::{
-    RequestChoice, allows, answer_tick, lasts, question_choices, single_question,
+    RequestChoice, allows, answer_tick, lasts, offered, question_choices, single_question,
 };
 use crate::state::PermissionTarget;
 
 #[derive(Default)]
 pub(super) struct Answering {
-    pub(super) selected: usize,
+    pub(super) selected: Option<(usize, bool)>,
     pub(super) picked: Option<Task<()>>,
     pub(super) summary: SummaryBox,
     pub(super) missing_answer_message: Option<u64>,
+}
+
+impl Answering {
+    pub(super) fn selected(&self, offer: &Offer, offered: usize) -> usize {
+        let hides_text = self.summary.hides_text();
+        self.selected
+            .filter(|(_, hid_text)| *hid_text == hides_text)
+            .map_or(offer.suggested, |(index, _)| index)
+            .min(offered.saturating_sub(1))
+    }
 }
 
 pub(super) struct Offer {
@@ -29,6 +39,7 @@ pub(super) struct Offer {
     pub(super) choices: Vec<RequestChoice>,
     pub(super) asks_question: bool,
     hidden: bool,
+    suggested: usize,
 }
 
 impl Offer {
@@ -66,11 +77,12 @@ impl Offer {
             choices,
             asks_question: asked.is_some(),
             hidden: hides_part(summary.as_str(), *category),
+            suggested: default_selection_for_item(item),
         })
     }
 
-    pub(super) fn waits_for_enter(&self, decision: &PermissionDecision, text_is_cut: bool) -> bool {
-        lasts(decision) || allows(decision) && (self.hidden || text_is_cut)
+    pub(super) fn waits_for_enter(&self, decision: &PermissionDecision) -> bool {
+        lasts(decision) || allows(decision) && self.hidden
     }
 }
 
@@ -99,6 +111,13 @@ impl ChatPane {
         }
     }
 
+    pub(super) fn show_all(&mut self, cx: &mut Context<Self>) {
+        self.answering.summary.show_all();
+        self.answering.picked = None;
+        self.approval_shown_at = cx.background_executor().now();
+        cx.notify();
+    }
+
     pub(super) fn choose(
         &mut self,
         index: usize,
@@ -109,7 +128,8 @@ impl ChatPane {
         let Some(offer) = self.offer(cx) else {
             return;
         };
-        let Some(choice) = offer.choices.get(index) else {
+        let hides_text = self.answering.summary.hides_text();
+        let Some(choice) = offered(&offer.choices, hides_text).nth(index) else {
             return;
         };
         let typing = by_number && !self.state.read(cx).open_requests.numbers.counts();
@@ -117,13 +137,16 @@ impl ChatPane {
         if picking || typing || self.too_soon_to_answer(cx) {
             return;
         }
+        let Some(choice) = choice else {
+            return self.show_all(cx);
+        };
         self.select(index, &offer, window, cx);
         let decision = choice.decision.clone();
         if !by_number {
             self.answering.picked = None;
             return resolve_permission(&self.state, &offer.target, decision, cx);
         }
-        if offer.waits_for_enter(&decision, self.answering.summary.hides_text()) {
+        if offer.waits_for_enter(&decision) {
             return;
         }
         let tick = answer_tick(by_number, cx);
@@ -140,7 +163,7 @@ impl ChatPane {
     }
 
     fn select(&mut self, index: usize, offer: &Offer, window: &mut Window, cx: &mut Context<Self>) {
-        self.answering.selected = index;
+        self.answering.selected = Some((index, self.answering.summary.hides_text()));
         if let Some(field) = self.reply_field(offer.asks_question).cloned() {
             field.update(cx, |field, cx| {
                 if !field.value().is_empty() {
@@ -170,14 +193,16 @@ impl ChatPane {
         if event.is_held || event.keystroke.modifiers.modified() {
             return false;
         }
-        let last = offer.choices.len().saturating_sub(1);
-        let selected = self.answering.selected.min(last);
+        let hides_text = self.answering.summary.hides_text();
+        let choices: Vec<_> = offered(&offer.choices, hides_text).collect();
+        let last = choices.len().saturating_sub(1);
+        let selected = self.answering.selected(&offer, choices.len());
         let number = key.parse::<usize>().ok().and_then(|n| n.checked_sub(1));
         match (key, number) {
-            (_, Some(index)) if index < offer.choices.len() => {
+            (_, Some(index)) if index < choices.len() => {
                 self.choose(index, true, window, cx);
             }
-            (_, Some(index)) if index == offer.choices.len() => {
+            (_, Some(index)) if index == choices.len() => {
                 if self.too_soon_to_answer(cx) {
                     return true;
                 }
@@ -193,14 +218,15 @@ impl ChatPane {
             }
             ("enter", _) => {
                 let replies = field.filter(|field| !field.read(cx).value().trim().is_empty());
-                match (replies, offer.choices.get(selected)) {
+                match (replies, choices.get(selected)) {
                     (Some(_), _) if offer.asks_question => {
                         self.submit_pending_question_answer(window, cx);
                     }
                     (Some(field), _) => {
                         deny_and_send_alternative(&self.state, &offer.target, &field, window, cx);
                     }
-                    (None, Some(choice)) => {
+                    (None, Some(None)) => self.show_all(cx),
+                    (None, Some(Some(choice))) => {
                         let decision = choice.decision.clone();
                         resolve_permission(&self.state, &offer.target, decision, cx);
                     }

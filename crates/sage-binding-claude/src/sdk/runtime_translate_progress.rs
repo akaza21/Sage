@@ -69,6 +69,16 @@ pub(super) fn apply_display_title(tool: &mut TrackedTool, display_title: Option<
     }
 }
 
+fn has_plan(tool: &TrackedTool) -> bool {
+    matches!(
+        tool.execution.detail.as_deref(),
+        Some(ToolDetail::SwitchMode {
+            plan_markdown: Some(_),
+            ..
+        })
+    )
+}
+
 impl SdkTranslator {
     pub(in crate::sdk) fn can_enrich_tracked_tool(
         &self,
@@ -80,6 +90,7 @@ impl SdkTranslator {
                 !existing.state.is_terminal()
                     && existing.locations.is_empty()
                     && existing.input_summary.is_none()
+                    && !has_plan(existing)
                     && !self.diffs.has_for_tool(id)
             })
     }

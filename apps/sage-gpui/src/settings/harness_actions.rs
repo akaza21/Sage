@@ -1,9 +1,10 @@
 //! Harness override and custom ACP agent mutations for `SettingsView`.
 
-use gpui::{Context, PathPromptOptions, Window};
+use gpui::{AppContext as _, Context, PathPromptOptions, Window};
 use sage_workbench_store::CustomAcpAgentDraft;
 
 use super::SettingsView;
+use super::harness_mcp::McpServers;
 use crate::ui::toast;
 
 impl SettingsView {
@@ -15,6 +16,7 @@ impl SettingsView {
     ) {
         if self.expanded_harness_id.as_deref() == Some(harness_id.as_str()) {
             self.expanded_harness_id = None;
+            self.harness_mcp = None;
             self.clear_harness_verify_state();
             cx.notify();
             return;
@@ -38,8 +40,9 @@ impl SettingsView {
             self.harness_cfg_input
                 .update(cx, |inp, cx| inp.set_value(cfg, window, cx));
         }
-        self.expanded_harness_id = Some(harness_id);
+        self.expanded_harness_id = Some(harness_id.clone());
         self.clear_harness_verify_state();
+        self.harness_mcp = Some(cx.new(|cx| McpServers::new(self.state.clone(), harness_id, cx)));
         cx.notify();
     }
 

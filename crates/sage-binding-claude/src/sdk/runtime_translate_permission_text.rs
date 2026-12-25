@@ -52,6 +52,14 @@ pub(super) fn build_summary(
                 .or_else(|| pending_file_action(label))
                 .unwrap_or_else(|| label.to_owned())
         }
+        ToolCategory::Mcp => {
+            let values = command_input.map(|values| format!("\n{}", values.as_str()));
+            let server = spec.mcp_server.as_deref().map(|name| format!(" · {name}"));
+            [Some(label.to_owned()), server, values]
+                .into_iter()
+                .flatten()
+                .collect()
+        }
         _ => label.to_owned(),
     };
     SafeText::new("permissionSummary", shown)

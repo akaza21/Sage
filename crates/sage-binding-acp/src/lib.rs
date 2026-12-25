@@ -19,8 +19,6 @@ mod translator;
 #[cfg(test)]
 mod conformance_tests;
 #[cfg(test)]
-mod manifest_launch_tests;
-#[cfg(test)]
 mod retired_replay_profiles;
 #[cfg(test)]
 mod tests;
@@ -28,7 +26,7 @@ mod tests;
 pub(crate) use admission::admit;
 pub use admission::{
     AdmittedStandardAcpBinding, StandardAcpAdmissionError, StandardAcpArtifact,
-    StandardAcpArtifactProvenance, StandardAcpCandidate, StandardAcpLaunchExtension,
+    StandardAcpCandidate, StandardAcpLaunchExtension,
 };
 pub use antigravity::{
     ANTIGRAVITY_BINDING_ID, AntigravityAdmissionUnavailable, AntigravityBindingRegistration,
@@ -52,16 +50,14 @@ pub use custom_executable::write_test_executable;
 pub use custom_executable::{ExecutableRefusal, check_custom_executable};
 pub use handshake::{StandardAcpHandshake, StandardAcpHandshakeError};
 pub(crate) use launch::AcpLaunchAuthority;
-#[cfg(test)]
-pub(crate) use opencode::candidate_from_global_npm_shim;
 pub use opencode::{
     OPENCODE_BINDING_ID, OpenCodeAdmissionUnavailable, OpenCodeBindingRegistration,
 };
 #[cfg(any(test, feature = "test-support"))]
 pub use profile::PROFILES;
 pub use profile::{
-    NpmPackageManifestRequirement, StandardAcpCapabilityCeiling, StandardAcpClientCapabilities,
-    StandardAcpLaunchPolicy, StandardAcpProfile, StandardAcpVersionShape, profile_for,
+    StandardAcpCapabilityCeiling, StandardAcpClientCapabilities, StandardAcpLaunchPolicy,
+    StandardAcpProfile, StandardAcpVersionShape, profile_for,
 };
 pub use runtime::{StandardAcpBindingSource, StandardAcpRuntimeFactory};
 pub use surface::UnmappedUpdate;

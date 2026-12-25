@@ -83,7 +83,7 @@ fn quick_open_first_result_p95_stays_within_budget() {
         &QuickOpenQuery {
             text: "quick_open_budget",
             limit: 50,
-            generation: 1,
+            generation: Some(1),
             session: 1,
             recent: &[],
             browse: false,
@@ -110,7 +110,7 @@ fn quick_open_first_result_p95_stays_within_budget() {
             &QuickOpenQuery {
                 text: "quick_open_budget",
                 limit: 50,
-                generation,
+                generation: Some(generation),
                 session: 1,
                 recent: &[],
                 browse: false,
@@ -129,6 +129,23 @@ fn quick_open_first_result_p95_stays_within_budget() {
         }
         samples_ms.push(elapsed_ms);
     }
+
+    let listing = path_index::query::run(
+        &inputs,
+        &QuickOpenQuery {
+            text: "",
+            limit: 5_000,
+            generation: None,
+            session: 2,
+            recent: &[],
+            browse: true,
+        },
+        ticket,
+    );
+    assert!(
+        matches!(listing, Outcome::Ready { results, .. } if results.len() >= 201),
+        "a newer query must not empty the file list of the tree or of @ mentions"
+    );
 
     drop(_index_guard);
 

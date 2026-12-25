@@ -94,6 +94,8 @@
 
 - **Models (`agy models` probe in `antigravity_models.rs`):** Parses `<id>\t<displayName>` rows, folds effort suffixes (`-low`, `-medium`, `-high`, `-xhigh`, `-max`) into `ModelOption.effort_levels` on the base model family (e.g., `gemini-4-pro`, `gemini-4-neon`, `gemini-3.5-pro`). When live session starts, `session/new` `configOptions` further synchronizes exact active model and effort options.
 - **Access Modes:** `mode_governed_access: true` — maps Sage `SessionAccessMode` to ACP `session/set_mode` (`plan`, `default`, `accept-edits`, `auto`), with `agy acp` `1.5.30` honoring configured permissions.
+- **Plan:** `plan` is an access mode here, not a switch. **Implement plan** goes back to the access the chat had before Plan, or to `Supervised` when Sage no longer knows it, for example after a restart.
+- **Its own files:** What the agent writes in its own session folder (`implementation_plan.md`, `task.md`, `walkthrough.md`) shows as a step and never counts as a changed project file (`runtime/ingress/own_files.rs`).
 
 ---
 

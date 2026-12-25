@@ -34,8 +34,6 @@ pub(super) fn render_harness_drawer(
     let saved_cfg = saved_ov.and_then(|o| o.config_dir.as_deref()).unwrap_or("");
     let current_bin = view.harness_bin_input.read(cx).value().trim().to_owned();
     let current_cfg = view.harness_cfg_input.read(cx).value().trim().to_owned();
-    let has_bin_override = !saved_bin.is_empty();
-    let has_cfg_override = !saved_cfg.is_empty();
     let bin_dirty = current_bin != saved_bin;
     let cfg_dirty = current_cfg != saved_cfg;
     let verifying = view.harness_verifying;
@@ -163,7 +161,7 @@ pub(super) fn render_harness_drawer(
                                 this.save_harness_binary(hid_save_bin.clone(), cx);
                             }),
                         ))
-                        .when(has_bin_override, |row| {
+                        .when(!saved_bin.is_empty(), |row| {
                             row.child(action_button(
                                 format!("hc-reset-bin-{hid}"),
                                 "Reset to auto",
@@ -215,7 +213,7 @@ pub(super) fn render_harness_drawer(
                                     this.save_harness_config_dir(hid_save_cfg.clone(), cx);
                                 }),
                             ))
-                            .when(has_cfg_override, |row| {
+                            .when(!saved_cfg.is_empty(), |row| {
                                 row.child(action_button(
                                     format!("hc-reset-cfg-{hid}"),
                                     "Reset",
@@ -237,6 +235,7 @@ pub(super) fn render_harness_drawer(
                     }),
             )
         })
+        .children(view.harness_mcp.clone())
         .when(has_version_details, |col| {
             col.child(divider(palette)).child(render_version_details(
                 harness, palette, mono, cx,

@@ -14,19 +14,11 @@ pub struct StandardAcpArtifact {
     pub path: PathBuf,
     pub sha256: String,
     pub byte_len: u64,
-    pub provenance: StandardAcpArtifactProvenance,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum StandardAcpArtifactProvenance {
-    Direct,
-    NpmGlobal { root: PathBuf, relative: PathBuf },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StandardAcpCandidate {
     pub runtime: StandardAcpArtifact,
-    pub package_manifest: Option<StandardAcpArtifact>,
     pub reported_version: String,
 }
 
@@ -80,15 +72,7 @@ impl AdmittedStandardAcpBinding {
     }
 
     pub fn revalidate(&self) -> Result<(), StandardAcpAdmissionError> {
-        validate_direct_launch(&self.candidate.runtime)?;
-        validate_artifact(&self.candidate.runtime)?;
-        validate_package_manifest(
-            self.profile,
-            self.candidate.package_manifest.as_ref(),
-            &self.candidate.reported_version,
-        )?;
-        validate_package_runtime_link(self.profile, &self.candidate)?;
-        Ok(())
+        validate_artifact(&self.candidate.runtime)
     }
 }
 
@@ -115,14 +99,7 @@ pub(crate) fn admit_extended(
         .chain_update(BINDING_DIGEST_DOMAIN)
         .chain_update(binding_id.as_bytes())
         .chain_update(candidate.reported_version.as_bytes())
-        .chain_update(candidate.runtime.sha256.as_bytes())
-        .chain_update(
-            candidate
-                .package_manifest
-                .as_ref()
-                .map(|artifact| artifact.sha256.as_bytes())
-                .unwrap_or_default(),
-        );
+        .chain_update(candidate.runtime.sha256.as_bytes());
     if extension != StandardAcpLaunchExtension::default() {
         for (tag, values) in [(b'a', &extension.args), (b'e', &extension.saved_env_names)] {
             for value in values {
@@ -153,71 +130,7 @@ fn validate_candidate(
     if !profile.version_shape.accepts(&candidate.reported_version) {
         return Err(StandardAcpAdmissionError::Version);
     }
-    validate_direct_launch(&candidate.runtime)?;
-    validate_artifact(&candidate.runtime)?;
-    validate_package_manifest(
-        profile,
-        candidate.package_manifest.as_ref(),
-        &candidate.reported_version,
-    )?;
-    validate_package_runtime_link(profile, candidate)
-}
-
-fn validate_direct_launch(runtime: &StandardAcpArtifact) -> Result<(), StandardAcpAdmissionError> {
-    let user_named = runtime.provenance == StandardAcpArtifactProvenance::Direct;
-    if user_named && !super::custom_executable::native_executable_name(&runtime.path, cfg!(windows))
-    {
-        return Err(StandardAcpAdmissionError::Path);
-    }
-    Ok(())
-}
-
-fn validate_package_manifest(
-    profile: &StandardAcpProfile,
-    package_manifest: Option<&StandardAcpArtifact>,
-    reported_version: &str,
-) -> Result<(), StandardAcpAdmissionError> {
-    match (profile.package_manifest, package_manifest) {
-        (None, None) => Ok(()),
-        (None, Some(_)) | (Some(_), None) => Err(StandardAcpAdmissionError::Manifest),
-        (Some(requirement), Some(artifact)) => {
-            validate_artifact_location(artifact)?;
-            super::opencode::validate_package_manifest(artifact, requirement, reported_version)
-        }
-    }
-}
-
-fn validate_package_runtime_link(
-    profile: &StandardAcpProfile,
-    candidate: &StandardAcpCandidate,
-) -> Result<(), StandardAcpAdmissionError> {
-    let Some(requirement) = profile.package_manifest else {
-        return Ok(());
-    };
-    let Some(manifest) = candidate.package_manifest.as_ref() else {
-        return Err(StandardAcpAdmissionError::Manifest);
-    };
-    let StandardAcpArtifactProvenance::NpmGlobal {
-        root: manifest_root,
-        ..
-    } = &manifest.provenance
-    else {
-        return Err(StandardAcpAdmissionError::Manifest);
-    };
-    let expected_relative = super::opencode::runtime_relative(requirement)
-        .ok_or(StandardAcpAdmissionError::Manifest)?;
-    let StandardAcpArtifactProvenance::NpmGlobal {
-        root: runtime_root,
-        relative,
-    } = &candidate.runtime.provenance
-    else {
-        return Err(StandardAcpAdmissionError::Manifest);
-    };
-    (runtime_root == manifest_root
-        && relative == &expected_relative
-        && candidate.runtime.path == manifest_root.join(expected_relative))
-    .then_some(())
-    .ok_or(StandardAcpAdmissionError::Manifest)
+    validate_artifact(&candidate.runtime)
 }
 
 fn validate_artifact(artifact: &StandardAcpArtifact) -> Result<(), StandardAcpAdmissionError> {
@@ -239,16 +152,8 @@ fn validate_artifact_location(
 ) -> Result<(), StandardAcpAdmissionError> {
     let path = &artifact.path;
     validate_path(path)?;
-    if path.file_name().is_none() {
-        return Err(StandardAcpAdmissionError::Path);
-    }
-    match &artifact.provenance {
-        StandardAcpArtifactProvenance::Direct => sage_acp_core::authentic_regular_file(path),
-        StandardAcpArtifactProvenance::NpmGlobal { root, relative } => {
-            path == &root.join(relative)
-                && sage_acp_core::authentic_npm_global_descendant(root, relative)
-        }
-    }
+    (super::custom_executable::native_executable_name(path, cfg!(windows))
+        && sage_acp_core::authentic_regular_file(path))
     .then_some(())
     .ok_or(StandardAcpAdmissionError::Path)
 }

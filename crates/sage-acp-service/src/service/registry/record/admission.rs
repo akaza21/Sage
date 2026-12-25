@@ -23,16 +23,6 @@ impl BindingRecord {
         }
     }
 
-    pub fn launch_models_unlisted(&self) -> bool {
-        match &self.admission {
-            Admission::ClaudeSdk(registration) => registration
-                .admitted()
-                .is_some_and(|binding| sage_binding_claude::sdk::listing_failed(&binding)),
-            Admission::Antigravity(registration) => registration.launch_models_unlisted(),
-            _ => false,
-        }
-    }
-
     pub fn probed_commands(&self) -> Option<Vec<sage_acp_core::AvailableCommand>> {
         match &self.admission {
             Admission::ClaudeSdk(registration) => registration

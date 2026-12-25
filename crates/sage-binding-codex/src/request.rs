@@ -8,7 +8,7 @@ use super::CODEX_BROWSE_TOOL_NAME;
 use super::manifest::Platform;
 use super::turn_policy::{TurnPolicySurface, TurnSettings, turn_policy, validate_turn_policy};
 
-const APPROVAL_POLICY_NEVER: &str = "never";
+const APPROVAL_POLICY_ASK: &str = "on-request";
 const SANDBOX_READ_ONLY: &str = "read-only";
 
 mod background_terminals;
@@ -203,7 +203,7 @@ impl OutgoingRequest {
             json!({
                 "model": model.map(RequiredText::as_str),
                 "cwd": root.as_str(),
-                "approvalPolicy": APPROVAL_POLICY_NEVER,
+                "approvalPolicy": APPROVAL_POLICY_ASK,
                 "sandbox": SANDBOX_READ_ONLY,
                 "ephemeral": false,
                 "dynamicTools": codex_dynamic_tools()
@@ -224,7 +224,7 @@ impl OutgoingRequest {
                 "threadId": thread_id.as_str(),
                 "model": model.map(RequiredText::as_str),
                 "cwd": root.as_str(),
-                "approvalPolicy": APPROVAL_POLICY_NEVER,
+                "approvalPolicy": APPROVAL_POLICY_ASK,
                 "sandbox": SANDBOX_READ_ONLY,
                 "excludeTurns": true
             }),
@@ -247,7 +247,7 @@ impl OutgoingRequest {
     ) -> Result<Self, RequestError> {
         let mut params = json!({
             "threadId": thread_id.as_str(),
-            "approvalPolicy": APPROVAL_POLICY_NEVER,
+            "approvalPolicy": APPROVAL_POLICY_ASK,
             "sandbox": SANDBOX_READ_ONLY,
             "excludeTurns": true,
             "ephemeral": false

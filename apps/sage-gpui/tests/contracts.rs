@@ -78,12 +78,6 @@ fn backend_runtime_project_chat_workspace_and_pinned_apps_contract() {
     assert!(!hits.is_empty());
     assert!(hits.len() <= MAX_SEARCH_MATCHES);
 
-    let (quick, truncated) = runtime
-        .list_workspace_files_bounded(&project.id)
-        .expect("quick open");
-    assert!(!truncated);
-    assert!(quick.iter().any(|e| e.name == "main.rs"));
-
     // Atomic save conflict contract: external write after open must return "conflict"
     // without overwriting disk, and discard_editor_document cleanly reloads disk content.
     let doc = runtime

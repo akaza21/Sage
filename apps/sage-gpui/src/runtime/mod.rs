@@ -55,6 +55,7 @@ pub use self::voice::VoiceProgressDto;
 #[cfg(windows)]
 pub(crate) use self::voice::shutdown_limit;
 
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
@@ -186,6 +187,7 @@ pub(super) struct RuntimeInner {
     pub acp: AcpService,
     pub harnesses: HarnessCatalog,
     pub harness_version_cache: DisplayVersionCache,
+    pub installed_programs: Mutex<Option<HashSet<sage_acp_core::BinaryFileIdentity>>>,
     pub harness_refresh_in_flight: std::sync::atomic::AtomicBool,
     pub startup_reconcile_done: std::sync::atomic::AtomicBool,
     pub startup_reconcile_ready: tokio::sync::watch::Receiver<bool>,
@@ -219,9 +221,8 @@ impl BackendRuntime {
             .build()
             .map_err(|err| AppError::InvalidRequest(format!("tokio runtime init failed: {err}")))?;
 
-        let db_path = profile_dir.join("sage.db");
         let database = open_migrated_database(
-            &db_path,
+            &profile_dir.join("sage.db"),
             DatabaseOptions {
                 reader_busy_timeout: sage_workbench_store::READER_BUSY_TIMEOUT,
                 storage_limits: StorageLimits::production(),
@@ -300,6 +301,7 @@ impl BackendRuntime {
             acp,
             harnesses,
             harness_version_cache,
+            installed_programs: Default::default(),
             harness_refresh_in_flight: std::sync::atomic::AtomicBool::new(false),
             startup_reconcile_done: std::sync::atomic::AtomicBool::new(false),
             startup_reconcile_ready: reconcile_ready_rx,
@@ -402,11 +404,10 @@ impl BackendRuntime {
     }
 
     pub fn bootstrap(&self) -> AppResult<BootstrapSnapshot> {
-        let harnesses = &self.inner.harnesses;
         let mut snapshot = self
             .inner
             .database
-            .bootstrap_snapshot_with_catalog(harnesses)?;
+            .bootstrap_snapshot_with_catalog(&self.inner.harnesses)?;
         self.list_archived_threads(&mut snapshot)?;
         Ok(snapshot)
     }

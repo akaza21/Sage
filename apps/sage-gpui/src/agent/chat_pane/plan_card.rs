@@ -8,13 +8,15 @@ use gpui::{
 use gpui_component::text::TextView;
 use gpui_component::{Icon, IconName, h_flex, v_flex};
 use sage_acp_protocol::lifecycle::{ServerRequestState, ToolState};
+use sage_acp_store::{ItemContent, ItemProjection, ToolPresentation};
 
+use super::approval::is_plan_approval_card;
 use super::md_style::chat_text_view_style;
 use crate::theme::SagePalette;
 
-pub(super) fn proposed_plan(item: &sage_acp_store::ItemProjection) -> Option<&str> {
+pub(super) fn proposed_plan(item: &ItemProjection) -> Option<&str> {
     match &item.content {
-        sage_acp_store::ItemContent::Plan {
+        ItemContent::Plan {
             markdown: Some(plan),
             ..
         } => Some(plan.as_str().trim()).filter(|plan| !plan.is_empty()),
@@ -22,11 +24,11 @@ pub(super) fn proposed_plan(item: &sage_acp_store::ItemProjection) -> Option<&st
     }
 }
 
-pub(crate) fn plan_markdown(item: &sage_acp_store::ItemProjection) -> Option<&str> {
+pub(crate) fn plan_markdown(item: &ItemProjection) -> Option<&str> {
     match &item.content {
-        sage_acp_store::ItemContent::ToolCall {
+        ItemContent::ToolCall {
             presentation:
-                sage_acp_store::ToolPresentation::SwitchMode {
+                ToolPresentation::SwitchMode {
                     plan_markdown: Some(plan),
                     ..
                 },
@@ -36,17 +38,17 @@ pub(crate) fn plan_markdown(item: &sage_acp_store::ItemProjection) -> Option<&st
     }
 }
 
-pub(super) fn is_persistent_plan_card_item(item: &sage_acp_store::ItemProjection) -> bool {
+pub(super) fn is_persistent_plan_card_item(item: &ItemProjection) -> bool {
     plan_markdown(item).is_some()
 }
 
 /// Returns true for Claude internal scratch plan file edits (`"Drafted plan"` / `"Updated plan"` /
 /// `"Reviewed plan"`) that should be merged/suppressed when a turn already has a real plan card (`R6`).
-pub(super) fn is_redundant_plan_draft_item(item: &sage_acp_store::ItemProjection) -> bool {
+pub(super) fn is_redundant_plan_draft_item(item: &ItemProjection) -> bool {
     matches!(
         &item.content,
-        sage_acp_store::ItemContent::ToolCall {
-            presentation: sage_acp_store::ToolPresentation::Think { label },
+        ItemContent::ToolCall {
+            presentation: ToolPresentation::Think { label },
             ..
         } if matches!(label.as_str(), "Drafted plan" | "Updated plan" | "Reviewed plan")
     )
@@ -211,27 +213,57 @@ pub(super) fn render_switch_mode_row(
         .into_any_element()
 }
 
-/// Renders the user's persisted plan-approval refusal note directly beneath a resolved plan card
-/// (`BB3`/`Z6`). Reads ONLY `user_deny_note` from the turn's own plan approval request, never
-/// harness-authored `PermissionRequest.reason`.
+pub(super) fn plan_request<'a>(
+    turn_items: &'a [ItemProjection],
+    plan: &ItemProjection,
+) -> Option<(ServerRequestState, Option<&'a str>)> {
+    let request = |item: &'a ItemProjection| match &item.content {
+        ItemContent::PermissionRequest {
+            is_plan_approval,
+            summary,
+            state,
+            user_deny_note,
+            ..
+        } if is_plan_approval_card(*is_plan_approval, summary.as_str()) => {
+            Some((*state, user_deny_note.as_ref().map(|note| note.as_str())))
+        }
+        _ => None,
+    };
+    let is_plan = |item: &ItemProjection| {
+        matches!(
+            item.content,
+            ItemContent::ToolCall {
+                presentation: ToolPresentation::SwitchMode { .. },
+                ..
+            }
+        )
+    };
+    let at = turn_items.iter().position(|item| item.id == plan.id)?;
+    let (before, after) = (&turn_items[..at], &turn_items[at + 1..]);
+    after
+        .iter()
+        .take_while(|item| !is_plan(item))
+        .find_map(request)
+        .or_else(|| {
+            let is_first_plan = !before.iter().any(is_plan);
+            before
+                .iter()
+                .rev()
+                .filter(|_| is_first_plan)
+                .find_map(request)
+        })
+}
+
+/// Renders the user's persisted plan-approval refusal note directly beneath its own plan card
+/// (`BB3`/`Z6`), never the harness-authored `PermissionRequest.reason`.
 pub(super) fn render_plan_user_feedback_note(
     turn: &sage_acp_store::TurnProjection,
+    plan: &ItemProjection,
     palette: &SagePalette,
 ) -> Option<AnyElement> {
-    let note = turn
-        .items
-        .as_slice()
-        .iter()
-        .rev()
-        .find_map(|it| match &it.content {
-            sage_acp_store::ItemContent::PermissionRequest {
-                is_plan_approval: true,
-                user_deny_note: Some(note),
-                ..
-            } if !note.as_str().trim().is_empty() => Some(note.as_str().trim()),
-            _ => None,
-        })?;
-    let dbg = format!("plan-user-note-{}", turn.id.as_str());
+    let (_, note) = plan_request(turn.items.as_slice(), plan)?;
+    let note = note.map(str::trim).filter(|note| !note.is_empty())?;
+    let dbg = format!("plan-user-note-{}", plan.id.as_str());
     Some(
         div()
             .debug_selector(move || dbg.clone())

@@ -177,6 +177,17 @@ impl AcpService {
             .for_owner(owner)
     }
 
+    pub(super) fn latest_live_owner(
+        &self,
+        serves: impl Fn(&RuntimeOwner) -> bool,
+    ) -> Option<RuntimeOwner> {
+        self.lanes
+            .iter()
+            .filter_map(|lane| Some((lane, lane.runtime.owner().filter(|owner| serves(owner))?)))
+            .max_by_key(|(lane, _)| lane.last_activation.load(Ordering::Relaxed))
+            .map(|(_, owner)| owner)
+    }
+
     pub(super) fn live_runtime_count(&self) -> usize {
         self.lanes
             .iter()

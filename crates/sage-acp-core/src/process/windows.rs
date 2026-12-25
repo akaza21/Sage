@@ -24,9 +24,7 @@ use windows_sys::Win32::System::Threading::ResumeThread;
 
 use self::artifact::VerifiedArtifact;
 pub use self::authority::{RunningTree, TreeControl};
-#[cfg(feature = "test-support")]
-pub use self::batch::batch_launch_plan_for_test;
-use self::batch::parse_npm_codex_launcher;
+use self::batch::node_launch_plan;
 use self::encoding::{cmd_batch_launcher_command_line, cmd_working_directory};
 pub use self::encoding::{command_line, environment_block, wide_z};
 pub use self::io::{StdinEndpoint, StdoutEndpoint};
@@ -71,7 +69,7 @@ pub(super) fn launch(
             }
         };
     }
-    let (artifact, manifest_guard) = pre_spawn!(VerifiedArtifact::open_with_manifest(spec));
+    let (artifact, _manifest_guard) = pre_spawn!(VerifiedArtifact::open_with_manifest(spec));
     #[cfg(any(test, feature = "test-support"))]
     if let Some(hook) = &spec.test_after_artifact_verified {
         hook();
@@ -88,13 +86,18 @@ pub(super) fn launch(
             spec.fixed_args.as_slice().to_vec(),
         ),
         EntryPointKind::WindowsBatchLauncher => {
-            let plan = pre_spawn!(parse_npm_codex_launcher(
-                &artifact,
-                manifest_guard.as_ref(),
-                &spec.environment,
-                &spec.fixed_args,
-                spec.artifact.batch_script
-            ));
+            let plan = pre_spawn!(
+                spec.artifact
+                    .batch_script
+                    .as_deref()
+                    .ok_or(LaunchError::IdentityMismatch)
+                    .and_then(|script| node_launch_plan(
+                        &artifact,
+                        script,
+                        &spec.environment,
+                        &spec.fixed_args
+                    ))
+            );
             (plan.node, plan.args)
         }
     };
