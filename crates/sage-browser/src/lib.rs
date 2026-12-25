@@ -34,7 +34,7 @@ pub use error::{
 };
 pub use favicon::{admit_favicon_png, admitted_data_url};
 pub use pinned_error::PinnedAppCallError;
-pub use redact::redact_console;
+pub use redact::{redact_console, render_page_prompt};
 pub(crate) use redact::{redact_url, safe_page_text};
 #[cfg(any(test, feature = "test-support"))]
 pub use test_support::fake::FakeBrowserCapability;
