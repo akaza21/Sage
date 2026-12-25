@@ -8,7 +8,7 @@ mod transcript_subagents;
 mod workbench_split;
 
 pub use chat_turn::{
-    ChatViewModel, ChatViewModelCache, DeltaMismatch, MAX_CHAT_VIEW_TURNS, MAX_TOOL_ROLLUP_ITEMS,
+    ChatViewModel, ChatViewModelCache, MAX_CHAT_VIEW_TURNS, MAX_TOOL_ROLLUP_ITEMS,
     ToolRollupFamily, ToolRollupView, TurnViewModel, project_chat_page,
 };
 pub use composer::{

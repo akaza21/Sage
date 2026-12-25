@@ -14,9 +14,9 @@ pub mod test_database;
 pub use chat_title::auto_title::auto_title_first_prompt_in;
 pub use chat_title::title_source::{apply_harness_title_in, clear_harness_title_in};
 pub use db::{
-    chat_is_temporary, load_pending_thread_rewind, load_rewind_target,
-    load_stored_session_config_choices, load_unstarted_continuation, open_migrated_database,
-    remember_start_session_config_choice, store_session_config_choice,
+    load_pending_thread_rewind, load_rewind_target, load_stored_session_config_choices,
+    load_unstarted_continuation, open_migrated_database, remember_start_session_config_choice,
+    store_session_config_choice,
 };
 pub use migration::open_or_migrate;
 pub use migration::opened::{LivePathAnchor, OpenedDatabase};
@@ -115,9 +115,6 @@ pub use store::native_import::{
 };
 pub use store::open_requests::{OpenRequest, load_open_requests};
 pub use store::projection_decode::decode_payload;
-pub use store::projection_delta::{
-    ProjectionDeltaTracker, ProjectionDeltaV1, ProjectionItemAppendV1,
-};
 pub use store::prompt_images::{SentPicture, pictures_sent_with_message};
 pub use store::prompt_metadata::{PromptMetadata, load_prompt_metadata};
 pub use store::queries::{

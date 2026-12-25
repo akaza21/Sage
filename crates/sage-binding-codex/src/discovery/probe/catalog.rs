@@ -163,13 +163,6 @@ impl CodexModelCatalog {
         lock(&self.state).known_usage(binding_digest)
     }
 
-    pub fn probe_usage(&self, binding: &AdmittedCodexBinding) -> Option<UsageSnapshot> {
-        match self.probe_usage_outcome(binding) {
-            sage_acp_protocol::usage::UsageProbeOutcome::Limits(s) => Some(s),
-            _ => None,
-        }
-    }
-
     pub fn probe_usage_outcome(
         &self,
         binding: &AdmittedCodexBinding,

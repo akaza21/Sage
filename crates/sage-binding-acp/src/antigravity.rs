@@ -120,11 +120,6 @@ impl AntigravityBindingRegistration {
         super::antigravity_usage::known_usage(&binding)
     }
 
-    pub fn probe_usage(&self) -> Option<UsageSnapshot> {
-        let binding = self.admitted()?;
-        super::antigravity_usage::usage(&binding)
-    }
-
     pub fn probe_usage_outcome(&self) -> sage_acp_protocol::usage::UsageProbeOutcome {
         let Some(binding) = self.admitted() else {
             return sage_acp_protocol::usage::UsageProbeOutcome::TransientFailure;

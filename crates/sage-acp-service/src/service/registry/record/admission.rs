@@ -45,13 +45,6 @@ impl BindingRecord {
         }
     }
 
-    pub fn probe_usage(&self) -> Option<UsageSnapshot> {
-        match self.probe_usage_outcome() {
-            sage_acp_protocol::usage::UsageProbeOutcome::Limits(snapshot) => Some(snapshot),
-            _ => None,
-        }
-    }
-
     pub fn probe_usage_outcome(&self) -> sage_acp_protocol::usage::UsageProbeOutcome {
         use sage_acp_protocol::usage::UsageProbeOutcome;
         match &self.admission {

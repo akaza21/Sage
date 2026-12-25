@@ -55,28 +55,6 @@ pub enum DelayedPhase {
     Slow,
 }
 
-pub struct DelayedStatus;
-
-impl DelayedStatus {
-    pub const fn phase(elapsed: Duration) -> DelayedPhase {
-        if elapsed.as_millis() < SHOW_DELAY.as_millis() {
-            DelayedPhase::Hidden
-        } else if elapsed.as_millis() < SLOW_THRESHOLD.as_millis() {
-            DelayedPhase::Active
-        } else {
-            DelayedPhase::Slow
-        }
-    }
-
-    pub const fn label<'a>(elapsed: Duration, active: &'a str, slow: &'a str) -> Option<&'a str> {
-        match Self::phase(elapsed) {
-            DelayedPhase::Hidden => None,
-            DelayedPhase::Active => Some(active),
-            DelayedPhase::Slow => Some(slow),
-        }
-    }
-}
-
 /// Drives real `Hidden -> Active (300 ms) -> Slow (8 s)` phase transitions on GPUI's executor so
 /// fast loads never flash a skeleton and slow loads always surface the hint + Retry (`P2-4`).
 #[derive(Default)]

@@ -114,27 +114,6 @@ pub fn resolve_agent_layout(
     }
 }
 
-pub fn resolve_agent_right_pane_mode(
-    viewport_w: f32,
-    sidebar_w: f32,
-    splitter_w: f32,
-    right_open: bool,
-    right_expanded: bool,
-    has_split: bool,
-    preferred_right_w: f32,
-) -> AgentRightPaneMode {
-    resolve_agent_layout(
-        viewport_w,
-        sidebar_w,
-        splitter_w,
-        right_open,
-        right_expanded,
-        has_split,
-        preferred_right_w,
-    )
-    .right_mode
-}
-
 pub(super) struct InitialLayout {
     pub window_mode: WorkbenchWindowMode,
     pub agent_sidebar_width: f32,

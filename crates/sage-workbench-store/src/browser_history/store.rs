@@ -7,8 +7,6 @@ pub(crate) const MAX_URL_BYTES: usize = 2048;
 pub(crate) const MAX_TITLE_CHARS: usize = 256;
 pub const MAX_PAGE: u32 = 100;
 pub const MAX_HIGHLIGHTS: u32 = 12;
-pub const MAX_SEARCH_CHARS: usize = 256;
-pub const MAX_REMOVE: usize = 100;
 const SCHEMA_VERSION: i64 = 4;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]

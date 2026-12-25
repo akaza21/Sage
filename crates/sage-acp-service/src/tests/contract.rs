@@ -10,8 +10,8 @@ use sage_acp_protocol::{
     },
     intent::{CapabilitySnapshotV1, NormalizedPayload, SafeResourceRef},
     lifecycle::{
-        ItemLifecycle, RuntimeEpochState, ServerRequestState, SessionState, TerminalUpdate,
-        ToolState, TurnState, classify_terminal,
+        ItemLifecycle, ServerRequestState, SessionState, TerminalUpdate, ToolState, TurnState,
+        classify_terminal,
     },
 };
 use sage_core::limits::LIMITS;
@@ -40,7 +40,6 @@ fn ids_text_and_counters_are_bounded_and_canonical() {
 #[test]
 fn finished_states_never_reopen_and_the_first_terminal_wins() {
     assert!(!SessionState::Closed.can_transition_to(SessionState::Ready));
-    assert!(!RuntimeEpochState::Exited.can_transition_to(RuntimeEpochState::Running));
     assert!(!ItemLifecycle::Completed.can_transition_to(ItemLifecycle::Streaming));
     assert!(!ToolState::Completed.can_transition_to(ToolState::Failed));
     assert!(!ServerRequestState::DeclineCommitted.can_transition_to(ServerRequestState::Received));

@@ -26,8 +26,8 @@ pub use browser_credentials::{
 };
 pub use browser_history::{
     Cursor, FrequentSite, HistoryDb, HistoryHighlights, MAX_HIGHLIGHTS, MAX_PAGE,
-    MAX_PERSISTED_DOWNLOADS, MAX_REMOVE, MAX_SEARCH_CHARS, PersistedDownload, Visit, VisitPage,
-    Write as HistoryWrite, Writer as HistoryWriter,
+    MAX_PERSISTED_DOWNLOADS, PersistedDownload, Visit, VisitPage, Write as HistoryWrite,
+    Writer as HistoryWriter,
 };
 pub use browser_pinned_apps::PinnedAppError;
 pub use browser_pinned_apps::store::PinnedAppStore;
@@ -89,7 +89,7 @@ pub use delegation::{
     DelegationToolKind, DeliveryState, MAX_ACTIVE_CHILDREN_PER_PARENT, MAX_ACTIVE_DELEGATED_GLOBAL,
     MAX_DELEGATION_DEPTH, MAX_READ_OUTPUT_BYTES, MAX_SUBTHREADS_PER_PARENT,
     MAX_WAKES_PER_ROOT_LIFETIME, SubthreadAnswer, SubthreadEventSummary, SubthreadState,
-    WaitReason, WakeDeliveryMode, WakeMode, WakeRecordState, WorkspaceMode,
+    WaitReason, WakeDeliveryMode, WakeMode, WorkspaceMode,
 };
 pub use editor_persistence::replace_record::ReplaceRecordStore;
 pub use editor_persistence::store::EditorBufferStore;
@@ -119,7 +119,7 @@ pub use settings_store::chat_access_draft::ChatDraftAccessChoice;
 pub use settings_store::chat_read_marks::{ChatReadMark, ChatReadMarkWrite, ChatReadMarks};
 pub use settings_store::custom_acp_agents::{CustomAcpAgentDraft, validate_custom_acp_agent};
 pub use settings_store::device_preferences::{
-    DeviceEntry, DeviceKind, DevicePreferences, LOCAL_DEVICE_ID, MAX_REMOTE_DEVICES,
+    DeviceEntry, DeviceKind, DevicePreferences, MAX_REMOTE_DEVICES,
 };
 pub use settings_store::editor_open_tabs::{
     CommittedChange, EditorPlace, SavedEditorSide, SavedEditorTab, SavedEditorTabs,

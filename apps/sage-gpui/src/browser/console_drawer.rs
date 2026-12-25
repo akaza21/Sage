@@ -172,10 +172,6 @@ impl BrowserPane {
         }
         cx.notify();
     }
-
-    pub fn is_console_open(&self) -> bool {
-        self.console.open
-    }
 }
 
 pub(super) fn render_console_drawer(

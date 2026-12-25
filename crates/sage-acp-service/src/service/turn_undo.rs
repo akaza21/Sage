@@ -264,12 +264,6 @@ impl AcpService {
     }
 }
 
-#[derive(Debug)]
-pub enum UndoneRelaunchError {
-    Parking(ChatRuntimeRelease),
-    Activation(CodexSessionError),
-}
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct TurnUndo {
     pub(super) keeps_files: bool,

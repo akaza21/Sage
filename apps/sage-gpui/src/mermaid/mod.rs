@@ -90,8 +90,8 @@ pub use viewport_pool::{
     release_viewport_raster, viewport_raster_for_stage, viewport_raster_pool_bytes,
 };
 pub use viewport_raster::{
-    MAX_PARSED_SVG_CACHE_BYTES, PARSED_SVG_LRU_CAP, ParsedSvgCacheKey, cached_parsed_svg_bytes,
-    clear_parsed_svg_cache, parsed_svg_cache_stats,
+    MAX_PARSED_SVG_CACHE_BYTES, PARSED_SVG_LRU_CAP, ParsedSvgCacheKey, clear_parsed_svg_cache,
+    parsed_svg_cache_stats,
 };
 pub use zoom_pan::{DRAG_THRESHOLD_PX, ZoomPanState, artifact_stage_height};
 

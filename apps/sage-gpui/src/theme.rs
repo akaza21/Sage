@@ -23,10 +23,10 @@ pub fn sync_system_appearance(window: &Window) {
 pub mod presets;
 
 pub use self::presets::{
-    ACCENT_SWATCHES, AccentSwatch, active_accent_hex, active_conversation_width,
-    active_dark_preset, active_diagram_theme_fingerprint, active_ui_density, active_ui_font_size,
-    apply_accent_rgb, density_px, format_rgb_hex, parse_hex_rgb, reset_appearance_tokens,
-    shows_context_usage, swatch_for_hex, sync_active_line_highlight, sync_appearance_tokens,
+    ACCENT_SWATCHES, AccentSwatch, active_conversation_width, active_dark_preset,
+    active_diagram_theme_fingerprint, active_ui_density, active_ui_font_size, apply_accent_rgb,
+    density_px, format_rgb_hex, parse_hex_rgb, shows_context_usage, sync_active_line_highlight,
+    sync_appearance_tokens,
 };
 pub use crate::theme_icons::{
     antigravity_logo_image, context_ring_fill_svg_path, context_ring_track_svg_path,
@@ -122,11 +122,6 @@ impl DarkThemePreset {
             Self::Original => "Obsidian Dark",
         }
     }
-}
-
-/// Raw TTF bytes for the bundled `Google Sans Flex` UI font.
-pub fn bundled_ui_font_bytes() -> &'static [u8] {
-    GOOGLE_SANS_FLEX_TTF
 }
 
 /// Registers bundled UI fonts (`Google Sans Flex`) with GPUI's text system.
@@ -375,10 +370,6 @@ impl SagePalette {
         }
     }
 
-    pub fn for_ui_theme(theme: UiTheme) -> Self {
-        Self::for_theme_and_preset(theme, DarkThemePreset::Warm)
-    }
-
     pub fn for_theme_and_preset(theme: UiTheme, preset: DarkThemePreset) -> Self {
         let mut palette = match theme {
             UiTheme::Light => Self::light(),
@@ -391,11 +382,6 @@ impl SagePalette {
         presets::apply_active_accent(&mut palette);
         palette
     }
-}
-
-/// Synchronizes `gpui_component::Theme` colors, fonts, and radii with Sage's active palette.
-pub fn apply_sage_theme(theme: UiTheme, window: Option<&mut Window>, cx: &mut App) {
-    apply_sage_theme_preset(theme, DarkThemePreset::Warm, window, cx);
 }
 
 pub fn apply_sage_theme_preset(

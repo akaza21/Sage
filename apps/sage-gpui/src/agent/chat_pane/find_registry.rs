@@ -132,12 +132,6 @@ impl RenderedFindRegistry {
         }
     }
 
-    pub fn scope_entry_count(scope: SelectionScope, cx: &App) -> usize {
-        cx.try_global::<Self>().map_or(0, |reg| {
-            reg.views.keys().filter(|(sc, _)| *sc == scope).count()
-        })
-    }
-
     pub(super) fn set_resting_views(scope: SelectionScope, views: HashSet<EntityId>, cx: &mut App) {
         Self::ensure(cx).resting.insert(scope, views);
     }

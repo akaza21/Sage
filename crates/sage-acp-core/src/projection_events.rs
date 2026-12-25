@@ -17,12 +17,3 @@ pub struct ProjectionChangedV1 {
 fn is_zero_epoch(epoch: &u64) -> bool {
     *epoch == 0
 }
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct ChildProjectionChangedV1 {
-    pub project_id: SageProjectId,
-    pub chat_id: SageChatId,
-    pub session_id: SageAgentSessionId,
-    pub child_projection_epoch: u64,
-}

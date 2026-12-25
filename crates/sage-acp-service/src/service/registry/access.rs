@@ -1,8 +1,5 @@
 use crate::service::registry::{BindingRegistry, record::BoundBuild};
-use sage_acp_core::{
-    ResolvedTurnAccess, Unavailable, admitted_modes, native_access_modes, resolve_turn_among,
-    session_mode,
-};
+use sage_acp_core::{Unavailable, admitted_modes, native_access_modes};
 use sage_acp_protocol::access_mode::{AccessModeCapability, SessionAccessMode};
 
 #[cfg(test)]
@@ -67,25 +64,12 @@ pub(crate) fn turn_mode(
     chat: Option<SessionAccessMode>,
     default: Option<SessionAccessMode>,
 ) -> Option<SessionAccessMode> {
-    resolve_turn_among(
+    sage_acp_core::resolve_turn_among(
         &access_modes(binding, version, characterised),
         chat,
         default,
     )
     .map(|resolved| resolved.applied)
-}
-
-pub fn admitted_access_modes_for_binding(
-    registry: &BindingRegistry,
-    binding: &str,
-) -> Vec<AccessModeCapability> {
-    let Ok(record) = registry.route(binding) else {
-        return Vec::new();
-    };
-    let Some(bound) = record.bound_build() else {
-        return Vec::new();
-    };
-    bound_access_modes(record.access_policy_binding_id(), &bound)
 }
 
 pub fn bound_access_modes(binding: &str, bound: &BoundBuild) -> Vec<AccessModeCapability> {
@@ -107,32 +91,6 @@ pub fn bound_access_modes(binding: &str, bound: &BoundBuild) -> Vec<AccessModeCa
     modes
 }
 
-pub fn resolve_turn_mode_for_binding(
-    registry: &BindingRegistry,
-    binding: &str,
-    chat: Option<SessionAccessMode>,
-    default: Option<SessionAccessMode>,
-) -> Option<ResolvedTurnAccess> {
-    let admitted = admitted_access_modes_for_binding(registry, binding);
-    if admitted.is_empty() {
-        return None;
-    }
-    resolve_turn_among(&admitted, chat, default)
-}
-
-pub fn turn_mode_for_binding(
-    registry: &BindingRegistry,
-    binding: &str,
-    chat: Option<SessionAccessMode>,
-    default: Option<SessionAccessMode>,
-) -> Option<SessionAccessMode> {
-    resolve_turn_mode_for_binding(registry, binding, chat, default).map(|resolved| resolved.applied)
-}
-
-pub fn offers_mode(registry: &BindingRegistry, binding: &str, mode: SessionAccessMode) -> bool {
-    turn_mode_for_binding(registry, binding, Some(mode), None) == Some(mode)
-}
-
 pub fn lists_mode(registry: &BindingRegistry, binding: &str, mode: SessionAccessMode) -> bool {
     let Ok(record) = registry.route(binding) else {
         return false;
@@ -147,15 +105,4 @@ pub fn governs_session_modes(registry: &BindingRegistry, binding: &str) -> Optio
         .route(binding)
         .ok()
         .map(|record| !native_access_modes(record.access_policy_binding_id()).is_empty())
-}
-
-pub fn session_mode_for_binding(
-    registry: &BindingRegistry,
-    binding: &str,
-    mode: SessionAccessMode,
-) -> Option<&'static str> {
-    session_mode(
-        registry.route(binding).ok()?.access_policy_binding_id(),
-        mode,
-    )
 }

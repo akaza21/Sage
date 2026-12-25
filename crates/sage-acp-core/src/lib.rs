@@ -77,11 +77,11 @@ pub use adapter::{
     compact_dense_value, json_bytes, response_id_for_discard, write_bounded_json_preview,
 };
 pub use artifact_types::{ArtifactKindDto, ArtifactVersionSummaryDto};
-pub use artifacts::mcp_tools::ArtifactMutationEvent;
+
 pub use artifacts::{
     ARTIFACT_MCP_FRAME_BYTES, ArtifactAnnotationDto, ArtifactRecordDto, ArtifactStreamEventV1,
-    ArtifactStreamTracker, ArtifactSummaryDto, ArtifactUpdatedEventV1, artifact_mcp_tools,
-    canonical_artifact_tool_name, is_artifact_tool,
+    ArtifactStreamTracker, ArtifactSummaryDto, artifact_mcp_tools, canonical_artifact_tool_name,
+    is_artifact_tool,
 };
 pub use attached_files::{attached_file_part, split_attached_files, without_attached_content};
 pub use background_output::{
@@ -215,7 +215,7 @@ pub use process::{
 };
 #[cfg(any(test, feature = "test-support"))]
 pub use process::{launch_exiting_for_test, launch_fixture_for_test};
-pub use projection_events::{ChildProjectionChangedV1, ProjectionChangedV1};
+pub use projection_events::ProjectionChangedV1;
 pub use prompt::{
     Mention, Mentions, Prompt, PromptBlocksError, PromptContext, Resource, Resources,
     is_leading_slash_command, prompt_blocks, prompt_blocks_with_text,

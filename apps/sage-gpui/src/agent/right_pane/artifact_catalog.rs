@@ -148,11 +148,6 @@ pub fn artifact_group_for_path(path: &str) -> Option<ArtifactGroup> {
     }
 }
 
-/// True when `path` is a document/media file admitted to the per-chat Artifacts catalog (`AR1`).
-pub fn is_artifact_document_path(path: &str) -> bool {
-    artifact_group_for_path(path).is_some()
-}
-
 /// Maps an artifact's `(kind, lang)` into one of the six catalog groups (never a `Code` group).
 pub fn artifact_group_for_kind(kind: &str, lang: &str) -> ArtifactGroup {
     match (kind, lang.to_ascii_lowercase().as_str()) {

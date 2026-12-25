@@ -13,7 +13,6 @@ use serde::{Deserialize, Serialize};
 use super::SettingsStore;
 
 pub const MAX_REMOTE_DEVICES: usize = 32;
-pub const LOCAL_DEVICE_ID: &str = "local";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]

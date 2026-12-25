@@ -46,7 +46,6 @@ use gpui::{
 use gpui_component::input::{InputEvent, InputState};
 use gpui_component::v_flex;
 use sage_domain::editor::FileDiff;
-use sage_domain::resource::ResourceRef;
 use sage_workbench_store::PinnedAppRecord;
 
 use crate::browser::BrowserPane;
@@ -283,12 +282,6 @@ impl AgentRightPane {
             pane.probe_dev_servers_async(cx);
         }
         pane
-    }
-
-    pub fn selected_change_resource(&self, cx: &gpui::App) -> Option<ResourceRef> {
-        changes::collect_changes(self.state.read(cx), self.scope)
-            .get(self.selected_change_idx)
-            .map(|c| c.resource.clone())
     }
 }
 
