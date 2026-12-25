@@ -17,9 +17,9 @@ impl CodexAdapter {
         if self.negotiated.is_none() {
             return Err(AdapterError::CapabilityUnavailable);
         }
-        let lists_held = matches!(control, SessionControl::ReadMcpServers)
+        let held = !matches!(control, SessionControl::ReloadMcpServers)
             && self.mcp.read_tombstones.len() >= MAX_ABANDONED_LISTS;
-        if self.mcp_pending() || lists_held {
+        if self.mcp_pending() || held {
             return Err(AdapterError::TurnIntentConflict);
         }
         let thread = self
@@ -45,7 +45,7 @@ impl CodexAdapter {
         let read = self
             .pending
             .iter()
-            .find(|(_, kind)| *kind == RequestKind::McpList)
+            .find(|(_, kind)| matches!(kind, RequestKind::McpList | RequestKind::McpSignIn))
             .map(|(id, _)| *id);
         if let Some(id) = read {
             self.take_pending(id);

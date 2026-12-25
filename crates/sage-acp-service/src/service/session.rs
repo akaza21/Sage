@@ -284,6 +284,20 @@ impl AcpService {
     }
 }
 
+pub(super) fn binding_of(
+    database: &sage_db::database::Database,
+    owner: &RuntimeOwner,
+) -> Option<String> {
+    load_durable_session(
+        database,
+        &owner.project_id,
+        &owner.chat_id,
+        &owner.session_id,
+    )
+    .ok()
+    .map(|session| session.binding_id)
+}
+
 fn load_durable_session(
     database: &sage_db::database::Database,
     project_id: &sage_acp_protocol::contract::SageProjectId,

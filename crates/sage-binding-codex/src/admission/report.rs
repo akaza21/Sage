@@ -84,16 +84,16 @@ impl AdmittedCodexBinding {
     }
 
     #[cfg(windows)]
-    pub fn package_manifest(&self) -> Option<&sage_acp_core::ManifestExpectation> {
-        self.observed.as_ref()?.manifest.as_ref()
+    pub(crate) fn npm_launch(&self) -> Option<&super::NpmLaunch> {
+        self.observed.as_ref()?.npm.as_ref()
     }
 
     pub(crate) fn is_same_installation(&self, other: &Self) -> bool {
         #[cfg(windows)]
-        let same_manifest = self.package_manifest() == other.package_manifest();
+        let same_package = self.npm_launch() == other.npm_launch();
         #[cfg(not(windows))]
-        let same_manifest = true;
-        same_manifest
+        let same_package = true;
+        same_package
             && self.artifact_digest() == other.artifact_digest()
             && self.harness_version() == other.harness_version()
             && self.binding_digest() == other.binding_digest()

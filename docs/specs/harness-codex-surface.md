@@ -10,7 +10,7 @@
 
 ## 1. Discovery, Admission & Process Containment
 
-- **Discovery (`sage-harness-catalog`):** Locates `codex` (`codex.exe` / npm shim resolved to native `codex.exe` binary on Windows) and parses `codex --version`.
+- **Discovery (`sage-harness-catalog`):** Locates `codex` (`codex.exe`, or on Windows the `codex.cmd` that npm, pnpm, yarn or Volta made, whose `codex.js` Sage starts with Node) and parses `codex --version`.
 - **Admission & Build Characterisation (`crates/sage-binding-codex`, `crates/sage-acp-protocol/src/codex_proven_builds.json`):**
   - Verifies executable canonical path, SHA-256, byte length, and `initialize` identity (`userAgent`, `codexHome`, platform fields).
   - Proven builds table marks verified versions (`Characterised`); newer builds on the `0.x` line degrade gracefully or admit observed capabilities (`NewerThanTested`) without hard-failing when compatible.
@@ -34,7 +34,7 @@
 | `turn/start`, `turn/steer`, `turn/interrupt` | Prompt submit, active-turn steer, Stop | Live turn streaming & clean cancellation |
 | `review/start` | `/review` slash command | Native Codex review flow |
 | `thread/goal/{get,set,clear}` | Goal controls | Session goal tracking |
-| `mcpServerStatus/list` | `/mcp` panel | MCP server health & tools |
+| `mcpServerStatus/list` | Settings > Harnesses > Configure | MCP servers of the running chat: state, tools, error, sign-in |
 | `thread/backgroundTerminals/{list,terminate,clean}` | Background terminals (`AcpService::background_terminals`) | Overview `Background Tasks` list & Stop actions |
 
 ### 2.2 Server -> Client Notifications & Server Requests

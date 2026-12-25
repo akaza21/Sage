@@ -10,6 +10,7 @@ use sage_acp_protocol::{
     },
     lifecycle::ServerRequestState,
     permissions::PermissionDecision,
+    session_control::SessionControl,
 };
 
 use super::IncomingEvent;
@@ -393,4 +394,22 @@ fn running_delta(adapter: &mut CodexAdapter) {
         ingest(adapter, &delta),
         IngressDisposition::Events(_)
     ));
+}
+
+#[test]
+fn a_sign_in_nobody_waits_for_any_more_does_not_block_the_next_mcp_request() {
+    let mut adapter = live();
+    let name = RequiredText::new("name", "tickets").unwrap();
+    let sign_in = SessionControl::SignInMcpServer { name };
+    adapter.mcp_request(90, &sign_in).unwrap();
+    adapter.abandon_mcp_read();
+    adapter
+        .mcp_request(91, &SessionControl::ReadMcpServers)
+        .unwrap();
+    let late = json!({"id": 90, "result": {"authorizationUrl": "https://example.com/sign-in"}});
+    assert!(matches!(
+        ingest(&mut adapter, &late),
+        IngressDisposition::IgnoredLate
+    ));
+    assert!(adapter.mcp_pending());
 }

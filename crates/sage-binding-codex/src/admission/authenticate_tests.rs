@@ -11,7 +11,12 @@ pub(super) fn admitted_binding_fixture() -> AdmittedCodexBinding {
     std::fs::create_dir_all(&package).unwrap();
     std::fs::write(package.join("package.json"), br#"{"name":"@openai/codex"}"#).unwrap();
     let executable = parent.join("codex.cmd");
-    std::fs::write(&executable, b"@echo off\r\n").unwrap();
+    std::fs::write(package.join("codex.js"), b"").unwrap();
+    std::fs::write(
+        &executable,
+        br#"@"%~dp0\node_modules\@openai\codex\codex.js" %*"#,
+    )
+    .unwrap();
     std::fs::write(parent.join("node.exe"), b"node").unwrap();
     let mut binding = AdmittedCodexBinding::admit_observed(
         executable,

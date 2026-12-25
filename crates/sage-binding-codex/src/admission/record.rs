@@ -14,8 +14,7 @@ impl AdmittedCodexBinding {
         }
         let entrypoint = observed_entrypoint_identity(&executable)?;
         #[cfg(windows)]
-        let manifest = npm_manifest_expectation(&entrypoint.path)
-            .map_err(|_| CodexAdmissionUnavailable::IndependentAdmission)?;
+        let npm = npm_launch(&entrypoint.path)?;
         let binding_digest = observed_binding_digest(&entrypoint, codex_home.as_deref());
         let artifact_digest = sha256_hex(entrypoint.sha256);
         let binding_digest_hex = sha256_hex(binding_digest);
@@ -25,7 +24,7 @@ impl AdmittedCodexBinding {
             observed: Some(ObservedEntrypoint {
                 codex_home,
                 #[cfg(windows)]
-                manifest,
+                npm,
             }),
             binding_digest,
             binding_digest_hex,
@@ -39,41 +38,30 @@ impl AdmittedCodexBinding {
 }
 
 #[cfg(windows)]
-fn npm_manifest_expectation(
-    entrypoint: &std::path::Path,
-) -> Result<Option<sage_acp_core::ManifestExpectation>, sage_process::error::LaunchError> {
-    use sage_acp_core::ManifestExpectation;
-    use sage_process::error::LaunchError;
+pub(crate) fn is_batch_launcher(path: &std::path::Path) -> bool {
+    matches!(
+        path.extension()
+            .and_then(|extension| extension.to_str())
+            .map(str::to_ascii_lowercase)
+            .as_deref(),
+        Some("cmd" | "bat")
+    )
+}
 
-    let extension = entrypoint.extension().and_then(|value| value.to_str());
-    if !extension
-        .is_some_and(|value| value.eq_ignore_ascii_case("cmd") || value.eq_ignore_ascii_case("bat"))
-    {
+#[cfg(windows)]
+fn npm_launch(
+    entrypoint: &std::path::Path,
+) -> Result<Option<super::NpmLaunch>, CodexAdmissionUnavailable> {
+    let unavailable = CodexAdmissionUnavailable::IndependentAdmission;
+    if !is_batch_launcher(entrypoint) {
         return Ok(None);
     }
-    let parent = entrypoint
-        .parent()
-        .ok_or(LaunchError::InvalidAbsolutePath)?;
-    let candidates = [
-        parent
-            .join("node_modules")
-            .join("@openai")
-            .join("codex")
-            .join("package.json"),
-        parent
-            .join("global")
-            .join("5")
-            .join("node_modules")
-            .join("@openai")
-            .join("codex")
-            .join("package.json"),
-    ];
-    for candidate in candidates {
-        if candidate.is_file() {
-            return ManifestExpectation::record(candidate).map(Some);
-        }
-    }
-    // pnpm, Volta, Scoop, and Bun shims may live outside a sibling `node_modules` tree.
-    // Still pin the shim file digest via `entrypoint`, without requiring a sibling manifest.
-    Ok(None)
+    let script = sage_acp_core::shim_target(entrypoint).ok_or(unavailable)?;
+    let manifest = script
+        .ancestors()
+        .map(|folder| folder.join("package.json"))
+        .find(|manifest| manifest.is_file())
+        .and_then(|manifest| sage_acp_core::ManifestExpectation::record(manifest).ok())
+        .ok_or(unavailable)?;
+    Ok(Some(super::NpmLaunch { script, manifest }))
 }

@@ -20,8 +20,8 @@ pub fn handle_window_blur(state: &Entity<WorkbenchState>, cx: &mut App) {
 }
 
 /// On window focus, revalidates Git state spawn-free, runs the metadata-only harness binary
-/// check and quietly says which harness updated; running chats keep their session until
-/// restarted (`H4`).
+/// check in the background and quietly says which agent changed; running chats keep their session
+/// until restarted (`H4`).
 pub fn handle_window_focus(state: &Entity<WorkbenchState>, cx: &mut App) {
     state.update(cx, |state, cx| {
         state.repo_window_focus(true);
@@ -30,19 +30,20 @@ pub fn handle_window_focus(state: &Entity<WorkbenchState>, cx: &mut App) {
         }
         cx.notify();
     });
-    let updated = state.read(cx).runtime.recheck_harness_binaries();
-    if updated.is_empty() {
-        return;
-    }
-    state.update(cx, |s, cx| {
-        for name in updated {
-            s.push_toast(
-                format!("{name} updated · restart a chat's session to use it"),
-                false,
-            );
-        }
-        cx.notify();
-    });
+    let (runtime, state) = (state.read(cx).runtime.clone(), state.downgrade());
+    cx.spawn(async move |cx| {
+        let notices = cx
+            .background_executor()
+            .spawn(async move { runtime.recheck_harness_binaries() })
+            .await;
+        let _ = state.update(cx, |state, cx| {
+            for notice in notices {
+                state.push_toast(notice, false);
+                cx.notify();
+            }
+        });
+    })
+    .detach();
 }
 
 pub(super) fn note_typed_keys(

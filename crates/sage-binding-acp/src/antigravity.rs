@@ -10,9 +10,8 @@ use sage_acp_core::ReleaseVersion;
 use sage_acp_core::{InstalledHarness, authentic_regular_file, cached_sha256_file};
 
 use super::{
-    AdmittedStandardAcpBinding, StandardAcpArtifact, StandardAcpArtifactProvenance,
-    StandardAcpCandidate, admit, antigravity_probe, profile_for,
-    registration::StandardAcpRegistrationCore,
+    AdmittedStandardAcpBinding, StandardAcpArtifact, StandardAcpCandidate, admit,
+    antigravity_probe, profile_for, registration::StandardAcpRegistrationCore,
 };
 
 pub const ANTIGRAVITY_BINDING_ID: &str = "antigravity-acp";
@@ -115,11 +114,6 @@ impl AntigravityBindingRegistration {
         }
     }
 
-    pub fn launch_models_unlisted(&self) -> bool {
-        self.admitted()
-            .is_some_and(|binding| antigravity_probe::listing_failed(&binding))
-    }
-
     pub fn known_probed_usage(&self) -> Option<UsageSnapshot> {
         let binding = self.admitted()?;
         super::antigravity_usage::known_usage(&binding)
@@ -194,9 +188,7 @@ impl AntigravityBindingRegistration {
                 path: canonical,
                 sha256,
                 byte_len: metadata.len(),
-                provenance: StandardAcpArtifactProvenance::Direct,
             },
-            package_manifest: None,
             reported_version: normalized_version,
         };
         admit(profile, candidate).map_err(|_| AntigravityAdmissionUnavailable::CandidateInvalid)

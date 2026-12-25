@@ -202,21 +202,6 @@ impl VerifiedArtifact {
                 )
             })
     }
-
-    pub(super) fn read_launcher_bytes(&self, maximum: u64) -> Result<Vec<u8>, LaunchError> {
-        if self.bytes > maximum {
-            return Err(LaunchError::IdentityMismatch);
-        }
-        let mut file = self.file.try_clone().map_err(|_| LaunchError::Io)?;
-        file.seek(SeekFrom::Start(0)).map_err(|_| LaunchError::Io)?;
-        let mut bytes = Vec::with_capacity(usize::try_from(self.bytes).unwrap_or(usize::MAX));
-        file.take(self.bytes)
-            .read_to_end(&mut bytes)
-            .map_err(|_| LaunchError::Io)?;
-        (bytes.len() as u64 == self.bytes)
-            .then_some(bytes)
-            .ok_or(LaunchError::IdentityMismatch)
-    }
 }
 
 #[derive(Clone)]

@@ -34,7 +34,7 @@ const PROBE_ARGS: [&str; 3] = [
 
 enum Probed {
     Models(Vec<ModelOption>, Option<Value>, Vec<AvailableCommand>),
-    Failed(Instant, bool),
+    Failed(Instant),
 }
 
 static PROBED: Mutex<Option<([u8; 32], Probed)>> = Mutex::new(None);
@@ -56,7 +56,7 @@ pub fn models(binding: &AdmittedClaudeSdkBinding) -> Option<Vec<ModelOption>> {
     let digest = binding.binding_digest();
     let ready = || match lock(&PROBED).as_ref() {
         Some((key, Probed::Models(models, ..))) if *key == digest => Some(Some(models.clone())),
-        Some((key, Probed::Failed(at, _))) if *key == digest && at.elapsed() < RETRY_AFTER => {
+        Some((key, Probed::Failed(at))) if *key == digest && at.elapsed() < RETRY_AFTER => {
             Some(None)
         }
         _ => None,
@@ -68,13 +68,12 @@ pub fn models(binding: &AdmittedClaudeSdkBinding) -> Option<Vec<ModelOption>> {
     if let Some(known) = ready() {
         return known;
     }
-    let started = binding
+    let raw = binding
         .revalidate()
         .ok()
         .and(binding.probe_executable())
-        .and_then(|executable| run(executable, &binding.effective_launch_environment()));
-    let unanswered = matches!(started, Some(None));
-    let raw = started.flatten();
+        .and_then(|executable| run(executable, &binding.effective_launch_environment()))
+        .flatten();
     if let Some(snapshot) = raw
         .as_ref()
         .and_then(|(_, _, usage)| usage.as_ref())
@@ -88,7 +87,7 @@ pub fn models(binding: &AdmittedClaudeSdkBinding) -> Option<Vec<ModelOption>> {
     *lock(&PROBED) = Some((
         digest,
         probed.clone().map_or_else(
-            || Probed::Failed(Instant::now(), unanswered),
+            || Probed::Failed(Instant::now()),
             |(models, settings, commands)| Probed::Models(models, settings, commands),
         ),
     ));
@@ -157,13 +156,6 @@ pub fn known_models(binding: &AdmittedClaudeSdkBinding) -> Option<Vec<ModelOptio
         }
         _ => None,
     }
-}
-
-pub fn listing_failed(binding: &AdmittedClaudeSdkBinding) -> bool {
-    matches!(
-        lock(&PROBED).as_ref(),
-        Some((key, Probed::Failed(_, true))) if *key == binding.binding_digest()
-    )
 }
 
 pub fn known_start_mode(binding: &AdmittedClaudeSdkBinding) -> Option<&'static str> {

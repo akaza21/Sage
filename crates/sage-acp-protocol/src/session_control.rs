@@ -80,13 +80,15 @@ impl SessionControl {
     /// Whether a control missing its deadline leaves Sage's state as it
     /// was: the binding stops waiting and drops the late reply, and the
     /// harness may still finish the work. A rename is cosmetic, reading the
-    /// MCP servers changes nothing, and reconnecting a server keeps its
-    /// configuration.
+    /// MCP servers changes nothing, and reconnecting or signing in to a
+    /// server keeps its configuration.
     pub fn abandons_at_deadline(&self) -> bool {
         self.answers_at_once()
             || matches!(
                 self,
-                Self::ReconnectMcpServer { .. } | Self::RewindFiles { dry_run: true, .. }
+                Self::ReconnectMcpServer { .. }
+                    | Self::SignInMcpServer { .. }
+                    | Self::RewindFiles { dry_run: true, .. }
             )
     }
 
