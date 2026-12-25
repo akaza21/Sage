@@ -328,6 +328,7 @@ impl Render for CodeTabView {
             .capture_action(cx.listener(Self::show_cursor_before::<MoveDown>))
             .capture_action(cx.listener(Self::show_cursor_before::<MovePageUp>))
             .capture_action(cx.listener(Self::show_cursor_before::<MovePageDown>))
+            .capture_action(cx.listener(Self::keep_line_ending_on_enter))
             .capture_action(cx.listener(Self::undo_in_last_edited_view))
             .capture_action(cx.listener(Self::redo_in_last_edited_view))
             .debug_selector(move || {

@@ -103,6 +103,10 @@ and Sage uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- A chat that starts with a picture gets a title about its message, not an answer to it.
+- A thread says `Running` as soon as its first message is on its way, also after Undo.
+- When Sage stops a turn because the agent used a tool you had not approved, the chat says so. The details stay one click away.
+- In Source Control, the name of a file no longer covers the row's buttons once the pointer is on them.
 - Antigravity: after Sage stops a turn because a tool ran without approval, the next message is sent again instead of failing. The message names the tool.
 - Antigravity: Plan mode no longer stops when the agent writes its own plan, and the plan shows with "Implement plan".
 - Back and Forward find a chat again after it was moved to a project, such as one started with `Ctrl+N`.

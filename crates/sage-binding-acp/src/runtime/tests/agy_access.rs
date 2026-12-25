@@ -441,6 +441,7 @@ fn plan_and_ask_safety_gate_stops_file_creation_and_side_effect_tools() {
             )
             .expect("safety gate batch");
         assert!(batch.events().iter().any(|e| matches!(e, AdapterEvent::Error(NormalizedPayload::Error { code, .. }) if code.as_str() == expected_code)), "{tag}");
+        assert!(batch.events().iter().any(|e| matches!(e, AdapterEvent::TerminalReason { remediation: Some(why), .. } if why.starts_with("Sage stopped this turn"))), "{tag}");
         assert!(
             batch.events().iter().any(|e| matches!(
                 e,
