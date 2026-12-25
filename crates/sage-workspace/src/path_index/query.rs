@@ -28,7 +28,6 @@ const BROWSED: i32 = i32::MAX / 2;
 pub struct QuickOpenQuery<'a> {
     pub text: &'a str,
     pub limit: usize,
-    /// `None` for a listing that no newer query replaces.
     pub generation: Option<u64>,
     pub session: u64,
     pub recent: &'a [ResourceRef],
