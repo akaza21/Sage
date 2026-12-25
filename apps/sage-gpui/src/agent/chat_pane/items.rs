@@ -12,7 +12,7 @@ use gpui_component::{IconName, h_flex, v_flex};
 use super::annotations::ScopedAnnotationMarks;
 use super::format::format_relative_clock;
 use super::selectable_md::{ChatScopeSlot, SelectableMarkdown, SelectionScope};
-use super::turn_actions::{TurnMessageActions, fork_turn_button, retry_turn_button};
+use super::turn_actions::{TurnMessageActions, retry_turn_button};
 use crate::state::{SentPrompt, WorkbenchState};
 use crate::theme::SagePalette;
 use crate::ui::copy_and_toast;
@@ -92,20 +92,12 @@ pub(super) fn render_assistant_footer(
                 st.clone(),
             )
         });
-    let fork = (props.actions.can_fork || props.actions.fork_disabled_reason.is_some())
-        .then_some(props.chat_id)
-        .flatten()
-        .map(|cid| {
-            fork_turn_button(
-                format!("fork-a-{}-{}", props.slot_tag, props.turn_id),
-                format!("fork-a-{}-{}", props.slot_tag, props.turn_id),
-                cid.to_owned(),
-                props.turn_id.to_owned(),
-                props.actions.fork_disabled_reason,
-                props.actions.in_flight,
-                st,
-            )
-        });
+    let fork = props.actions.fork_button(
+        format!("fork-a-{}-{}", props.slot_tag, props.turn_id),
+        props.chat_id,
+        props.turn_id,
+        &st,
+    );
     h_flex()
         .gap(px(6.0))
         .items_center()

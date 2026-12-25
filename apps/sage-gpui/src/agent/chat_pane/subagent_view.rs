@@ -5,12 +5,14 @@
 //! (honoring max 2 center panes / never auto-split).
 
 use gpui::{
-    AnyElement, App, Entity, InteractiveElement as _, IntoElement, ParentElement as _, ScrollDelta,
-    ScrollEvent, ScrollHandle, SharedString, StatefulInteractiveElement as _, Styled as _, Window,
-    div, point, prelude::FluentBuilder as _, px,
+    AnyElement, App, Div, Entity, InteractiveElement as _, IntoElement, ParentElement as _,
+    ScrollDelta, ScrollEvent, ScrollHandle, SharedString, Stateful,
+    StatefulInteractiveElement as _, Styled as _, Window, div, point, prelude::FluentBuilder as _,
+    px,
 };
 use gpui_component::{h_flex, v_flex};
-use sage_ui_model::HarnessMark;
+use sage_acp_store::TurnProjection;
+use sage_ui_model::{HarnessMark, TurnViewModel};
 
 use super::ChatPane;
 use super::earlier_turns::compute_scroll_offset_after_top_change;
@@ -74,6 +76,51 @@ pub(super) fn render_subagent_transcript_view(
     let harness_brand = match view.identity.mark {
         HarnessMark::Brand(b) => Some(b),
         HarnessMark::Monogram { .. } => None,
+    };
+
+    let chat_id = if view.sagerun_page.is_some() {
+        view.child_thread_id.as_str()
+    } else {
+        view.parent_chat_id.as_str()
+    };
+    let render_one = |turn: &TurnViewModel,
+                      projection: &TurnProjection,
+                      chat_running: bool,
+                      is_latest_turn: bool,
+                      base_item_idx: usize| {
+        let selector = format!("sub-turn-row-{}", projection.id.as_str());
+        let ctx = TurnRenderCtx {
+            chat_id: Some(chat_id),
+            harness_id: view.identity.harness_id.as_deref(),
+            harness_brand,
+            harness_display_name,
+            author: None,
+            chat_running,
+            is_latest_turn,
+            read_only: true,
+            access_is_read_only: true,
+            auth_recovered: false,
+            hide_user_bubble: false,
+            base_item_idx,
+            active_find: None,
+            find_query: None,
+            shimmer_phase: 0.0,
+            transcript_display,
+            turn_actions: super::turn_actions::TurnMessageActions::default(),
+            viewed_images: &[],
+            resolved_images: &[],
+            resolved_attachments: &[],
+            resolved_attachment_names: &[],
+            turn_items: projection.items.as_slice(),
+            artifact_ctx: Default::default(),
+            annotation_marks: None,
+        };
+        let turn = render_turn(pane_ref, turn, projection, &ctx, None, palette, pane);
+        div()
+            .id(SharedString::from(selector.clone()))
+            .debug_selector(move || selector.clone())
+            .child(turn)
+            .into_any_element()
     };
 
     let mut body = conversation_column()
@@ -140,74 +187,26 @@ pub(super) fn render_subagent_transcript_view(
                     }
                     _ => None,
                 };
-                let hover = palette.row_hover;
                 body = body.child(
-                    h_flex()
-                        .id("subagent-sagerun-load-earlier")
-                        .debug_selector(|| "subagent-sagerun-load-earlier".into())
-                        .h(px(30.0))
-                        .px(px(12.0))
-                        .mx_auto()
-                        .rounded(px(8.0))
-                        .bg(palette.subcard)
-                        .border_1()
-                        .border_color(palette.hairline)
-                        .items_center()
-                        .justify_center()
-                        .cursor_pointer()
-                        .hover(move |s| s.bg(hover))
-                        .text_size(px(12.0))
-                        .text_color(palette.text_secondary)
-                        .on_click(move |_, _, cx| {
+                    load_earlier_button("subagent-sagerun-load-earlier", start, palette).on_click(
+                        move |_, _, cx| {
                             st_earlier.update(cx, |s, cx| {
                                 s.load_earlier_sagerun_turns(&cid_earlier, rp_id, cx);
                             });
-                        })
-                        .child(format!("Load earlier turns ({start} earlier)")),
+                        },
+                    ),
                 );
             }
+            let running = view.ui_state.is_running_pulse();
             let mut base_item_idx = 0usize;
             for (idx, (tvm, proj)) in turns.into_iter().enumerate().skip(start) {
-                let turn_sel = format!("sub-turn-row-{}", proj.id.as_str());
-                body = body.child(
-                    div()
-                        .id(SharedString::from(turn_sel.clone()))
-                        .debug_selector(move || turn_sel.clone())
-                        .child(render_turn(
-                            pane_ref,
-                            tvm,
-                            proj,
-                            &TurnRenderCtx {
-                                chat_id: Some(view.child_thread_id.as_str()),
-                                harness_id: view.identity.harness_id.as_deref(),
-                                harness_brand,
-                                harness_display_name,
-                                author: None,
-                                chat_running: view.ui_state.is_running_pulse(),
-                                is_latest_turn: idx + 1 == total,
-                                read_only: true,
-                                access_is_read_only: true,
-                                auth_recovered: false,
-                                hide_user_bubble: false,
-                                base_item_idx,
-                                active_find: None,
-                                find_query: None,
-                                shimmer_phase: 0.0,
-                                transcript_display,
-                                turn_actions: super::turn_actions::TurnMessageActions::default(),
-                                viewed_images: &[],
-                                resolved_images: &[],
-                                resolved_attachments: &[],
-                                resolved_attachment_names: &[],
-                                turn_items: proj.items.as_slice(),
-                                artifact_ctx: Default::default(),
-                                annotation_marks: None,
-                            },
-                            None,
-                            palette,
-                            pane,
-                        )),
-                );
+                body = body.child(render_one(
+                    tvm,
+                    proj,
+                    running,
+                    idx + 1 == total,
+                    base_item_idx,
+                ));
                 base_item_idx += proj.items.as_slice().len();
             }
         }
@@ -240,72 +239,15 @@ pub(super) fn render_subagent_transcript_view(
                 auto_load_key = Some(key.clone());
                 let key_click = key;
                 let pane_click = pane.clone();
-                let hover = palette.row_hover;
                 body = body.child(
-                    h_flex()
-                        .id("subagent-load-earlier")
-                        .debug_selector(|| "subagent-load-earlier".into())
-                        .h(px(30.0))
-                        .px(px(12.0))
-                        .mx_auto()
-                        .rounded(px(8.0))
-                        .bg(palette.subcard)
-                        .border_1()
-                        .border_color(palette.hairline)
-                        .items_center()
-                        .justify_center()
-                        .cursor_pointer()
-                        .hover(move |s| s.bg(hover))
-                        .text_size(px(12.0))
-                        .text_color(palette.text_secondary)
-                        .on_click(move |_, _, cx| {
-                            load_earlier_subagent_page(&key_click, &pane_click, cx);
-                        })
-                        .child(format!("Load earlier turns ({start} earlier)")),
+                    load_earlier_button("subagent-load-earlier", start, palette).on_click(
+                        move |_, _, cx| load_earlier_subagent_page(&key_click, &pane_click, cx),
+                    ),
                 );
             }
             let mut base_item_idx = 0usize;
             for (idx, (vm, proj)) in projected.chunks.iter().enumerate().skip(start) {
-                let turn_sel = format!("sub-turn-row-{}", proj.id.as_str());
-                body = body.child(
-                    div()
-                        .id(SharedString::from(turn_sel.clone()))
-                        .debug_selector(move || turn_sel.clone())
-                        .child(render_turn(
-                            pane_ref,
-                            vm,
-                            proj,
-                            &TurnRenderCtx {
-                                chat_id: Some(view.parent_chat_id.as_str()),
-                                harness_id: view.identity.harness_id.as_deref(),
-                                harness_brand,
-                                harness_display_name,
-                                author: None,
-                                chat_running: false,
-                                is_latest_turn: idx + 1 == total,
-                                read_only: true,
-                                access_is_read_only: true,
-                                auth_recovered: false,
-                                hide_user_bubble: false,
-                                base_item_idx,
-                                active_find: None,
-                                find_query: None,
-                                shimmer_phase: 0.0,
-                                transcript_display,
-                                turn_actions: super::turn_actions::TurnMessageActions::default(),
-                                viewed_images: &[],
-                                resolved_images: &[],
-                                resolved_attachments: &[],
-                                resolved_attachment_names: &[],
-                                turn_items: proj.items.as_slice(),
-                                artifact_ctx: Default::default(),
-                                annotation_marks: None,
-                            },
-                            None,
-                            palette,
-                            pane,
-                        )),
-                );
+                body = body.child(render_one(vm, proj, false, idx + 1 == total, base_item_idx));
                 base_item_idx += proj.items.as_slice().len();
             }
         }
@@ -371,4 +313,25 @@ pub(super) fn render_subagent_transcript_view(
             wrap.child(read_only_footer(view, palette))
         })
         .into_any_element()
+}
+
+fn load_earlier_button(id: &'static str, earlier: usize, palette: &SagePalette) -> Stateful<Div> {
+    let hover = palette.row_hover;
+    h_flex()
+        .id(id)
+        .debug_selector(move || id.to_owned())
+        .h(px(30.0))
+        .px(px(12.0))
+        .mx_auto()
+        .rounded(px(8.0))
+        .bg(palette.subcard)
+        .border_1()
+        .border_color(palette.hairline)
+        .items_center()
+        .justify_center()
+        .cursor_pointer()
+        .hover(move |style| style.bg(hover))
+        .text_size(px(12.0))
+        .text_color(palette.text_secondary)
+        .child(format!("Load earlier turns ({earlier} earlier)"))
 }

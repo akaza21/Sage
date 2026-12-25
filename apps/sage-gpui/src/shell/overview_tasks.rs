@@ -3,34 +3,18 @@
 
 use gpui::{
     AnyElement, App, Entity, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _,
-    SharedString, StatefulInteractiveElement as _, Styled as _, div, prelude::FluentBuilder as _,
-    px,
+    StatefulInteractiveElement as _, Styled as _, div, prelude::FluentBuilder as _, px,
 };
 use gpui_component::{Icon, IconName, h_flex, v_flex};
 use gpui_kit_assets::IconName as AssetIcon;
 use sage_acp_store::{PlanEntry, PlanEntryState};
 
-use crate::shell::{ToggleTerminal, keys_of};
-use crate::ui::Labeled as _;
-
 use super::overview_model::PlanProceed;
+use super::overview_parts::{count_pill, link_row, row_label, section_title};
+use crate::shell::{ToggleTerminal, keys_of};
 use crate::state::{RightPaneLens, WorkbenchState};
 use crate::theme::SagePalette;
-
-pub(super) fn count_pill(text: impl Into<SharedString>, palette: SagePalette) -> impl IntoElement {
-    div()
-        .px(px(6.0))
-        .h(px(18.0))
-        .rounded(px(5.0))
-        .bg(palette.row_hover)
-        .border_1()
-        .border_color(palette.hairline)
-        .flex()
-        .items_center()
-        .text_size(px(10.5))
-        .text_color(palette.text_muted)
-        .child(text.into())
-}
+use crate::ui::{Labeled as _, change_counts, picks};
 
 /// Formats the Overview `Tasks` progress pill, marking unfinished steps of a dead turn as
 /// `"Stopped"` instead of active in-progress (`S-125`).
@@ -101,13 +85,7 @@ pub(super) fn render_tasks_stepper(
                         .size(px(13.0))
                         .text_color(palette.accent),
                 )
-                .child(
-                    div()
-                        .text_size(px(12.0))
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(palette.text_muted)
-                        .child("Tasks"),
-                )
+                .child(section_title("Tasks", palette))
                 .child(count_pill(pill_text, palette)),
         );
 
@@ -119,51 +97,35 @@ pub(super) fn render_tasks_stepper(
         } else {
             step.state
         };
-        let node: AnyElement = match effective_state {
-            PlanEntryState::Completed => div()
+        let ring = |color, inside: Option<AnyElement>| {
+            h_flex()
                 .size(px(14.0))
                 .rounded_full()
                 .border_1()
-                .border_color(palette.success.opacity(0.75))
-                .flex()
-                .items_center()
+                .border_color(color)
                 .justify_center()
-                .child(
-                    Icon::new(IconName::Check)
-                        .size(px(9.0))
-                        .text_color(palette.success),
-                )
-                .into_any_element(),
-            PlanEntryState::InProgress => div()
-                .size(px(14.0))
-                .rounded_full()
-                .border_1()
-                .border_color(palette.accent)
-                .flex()
-                .items_center()
-                .justify_center()
-                .child(div().size(px(4.0)).rounded_full().bg(palette.accent))
-                .into_any_element(),
-            PlanEntryState::Failed => div()
-                .size(px(14.0))
-                .rounded_full()
-                .border_1()
-                .border_color(palette.danger.opacity(0.8))
-                .flex()
-                .items_center()
-                .justify_center()
-                .child(
-                    Icon::new(IconName::Close)
-                        .size(px(8.5))
-                        .text_color(palette.danger),
-                )
-                .into_any_element(),
-            PlanEntryState::Pending | PlanEntryState::Skipped => div()
-                .size(px(14.0))
-                .rounded_full()
-                .border_1()
-                .border_color(palette.text_dim.opacity(0.6))
-                .into_any_element(),
+                .children(inside)
+        };
+        let icon = |icon: IconName, size: f32, color| {
+            let icon = Icon::new(icon).size(px(size)).text_color(color);
+            Some(icon.into_any_element())
+        };
+        let node = match effective_state {
+            PlanEntryState::Completed => {
+                let color = palette.success;
+                ring(color.opacity(0.75), icon(IconName::Check, 9.0, color))
+            }
+            PlanEntryState::InProgress => {
+                let dot = div().size(px(4.0)).rounded_full().bg(palette.accent);
+                ring(palette.accent, Some(dot.into_any_element()))
+            }
+            PlanEntryState::Failed => {
+                let color = palette.danger;
+                ring(color.opacity(0.8), icon(IconName::Close, 8.5, color))
+            }
+            PlanEntryState::Pending | PlanEntryState::Skipped => {
+                ring(palette.text_dim.opacity(0.6), None)
+            }
         };
 
         let line_col = palette.hairline_strong;
@@ -197,15 +159,10 @@ pub(super) fn render_tasks_stepper(
                 .items_center()
                 .child(gutter)
                 .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .truncate()
-                        .text_size(px(12.0))
+                    row_label(step.label.as_str().to_owned(), palette)
                         .line_height(px(16.0))
                         .when(is_active, |d| d.font_weight(FontWeight::MEDIUM))
-                        .text_color(text_col)
-                        .child(step.label.as_str().to_owned()),
+                        .text_color(text_col),
                 )
                 .when(is_stopped, |r| {
                     r.child(
@@ -229,7 +186,7 @@ fn render_proceed_button(
     go: &PlanProceed,
     palette: SagePalette,
 ) -> impl IntoElement {
-    let (st, cid, prompt) = (state.clone(), go.chat_id.clone(), go.prompt.clone());
+    let (chat_id, prompt) = (go.chat_id.clone(), go.prompt.clone());
     let hover = palette.accent_hover;
     h_flex()
         .id("ov-plan-proceed")
@@ -247,12 +204,10 @@ fn render_proceed_button(
         .text_size(px(12.0))
         .font_weight(FontWeight::SEMIBOLD)
         .text_color(palette.text_inverse)
-        .on_click(move |_, _, cx| {
-            let (target, prompt) = (cid.clone(), prompt.clone());
-            st.update(cx, |s, cx| {
-                let _ = s.dispatch_prompt_to_chat(Some(target), prompt, false, cx);
-            });
-        })
+        .on_click(picks(state, move |state, _, cx| {
+            let chat_id = Some(chat_id.clone());
+            let _ = state.dispatch_prompt_to_chat(chat_id, prompt.clone(), false, cx);
+        }))
         .child("Proceed")
 }
 
@@ -265,150 +220,74 @@ pub(super) fn render_surfaces(
     palette: SagePalette,
     cx: &App,
 ) -> impl IntoElement {
-    let hover = palette.row_hover;
-    let (chg_st, files_st, term_st) = (state.clone(), state.clone(), state.clone());
+    let row = |id: &'static str, icon: Icon, label: &'static str| {
+        let icon = icon.size(px(14.0)).text_color(palette.text_muted);
+        let label = row_label(label, palette).text_size(px(12.5));
+        link_row(id, 27.0, palette)
+            .rounded(px(7.0))
+            .child(icon)
+            .child(label)
+    };
+    let note = |text: String, color| div().text_size(px(11.0)).text_color(color).child(text);
+    let has_counts = total_add > 0 || total_del > 0;
+    let changes = link_row("ov-surf-changes", 29.0, palette)
+        .rounded(px(7.0))
+        .bg(palette.row_hover.opacity(0.6))
+        .on_click(picks(state, |state, _, cx| {
+            state.open_right_pane_lens(RightPaneLens::Changes, cx);
+        }))
+        .child(
+            Icon::new(AssetIcon::FileDiff)
+                .size(px(14.0))
+                .text_color(palette.text_primary),
+        )
+        .child(
+            div()
+                .text_size(px(12.5))
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(palette.text_primary)
+                .child("Changes"),
+        )
+        .when(command_count > 0, |row| {
+            let by_command = format!("{command_count} by command");
+            row.child(note(by_command, palette.text_muted).truncate())
+        })
+        .child(div().flex_1())
+        .when(has_counts, |row| {
+            row.child(
+                change_counts(total_add, total_del, &palette)
+                    .debug_selector(|| "ov-surf-changes-diff".into())
+                    .gap(px(5.0))
+                    .text_size(px(11.5)),
+            )
+        })
+        .when(!has_counts && changed_count > 0, |row| {
+            row.child(note(format!("{changed_count} files"), palette.text_muted))
+        })
+        .child(
+            Icon::new(IconName::ChevronRight)
+                .size(px(12.0))
+                .text_color(palette.text_dim),
+        );
+    let (files_label, files_lens) = overview_files_surface_action(changed_count);
+    let files = row("ov-surf-files", Icon::new(IconName::File), "Files")
+        .on_click(picks(state, move |state, _, cx| {
+            state.open_right_pane_lens(files_lens, cx);
+        }))
+        .child(note(files_label, palette.text_dim));
+    let terminal = row(
+        "ov-surf-terminal",
+        Icon::new(AssetIcon::Terminal),
+        "Terminal",
+    )
+    .on_click(picks(state, |state, _, cx| state.open_terminal_surface(cx)))
+    .child(note(keys_of(&ToggleTerminal, cx), palette.text_dim));
     v_flex()
         .p(px(5.0))
         .gap(px(1.0))
         .border_b_1()
         .border_color(palette.hairline)
-        .child(
-            h_flex()
-                .id("ov-surf-changes")
-                .h(px(29.0))
-                .px(px(8.0))
-                .gap(px(8.0))
-                .items_center()
-                .rounded(px(7.0))
-                .bg(palette.row_hover.opacity(0.6))
-                .cursor_pointer()
-                .hover(move |s| s.bg(hover))
-                .on_click(move |_, _, cx| {
-                    chg_st.update(cx, |s, cx| {
-                        s.open_right_pane_lens(RightPaneLens::Changes, cx);
-                    });
-                })
-                .child(
-                    Icon::new(AssetIcon::FileDiff)
-                        .size(px(14.0))
-                        .text_color(palette.text_primary),
-                )
-                .child(
-                    div()
-                        .text_size(px(12.5))
-                        .font_weight(FontWeight::MEDIUM)
-                        .text_color(palette.text_primary)
-                        .child("Changes"),
-                )
-                .when(command_count > 0, |r| {
-                    r.child(
-                        div()
-                            .truncate()
-                            .text_size(px(11.0))
-                            .text_color(palette.text_muted)
-                            .child(format!("{command_count} by command")),
-                    )
-                })
-                .child(div().flex_1())
-                .when(total_add > 0 || total_del > 0, |r| {
-                    r.child(
-                        h_flex()
-                            .debug_selector(|| "ov-surf-changes-diff".into())
-                            .gap(px(5.0))
-                            .text_size(px(11.5))
-                            .child(
-                                div()
-                                    .text_color(palette.success)
-                                    .child(format!("+{total_add}")),
-                            )
-                            .child(
-                                div()
-                                    .text_color(palette.danger)
-                                    .child(format!("−{total_del}")),
-                            ),
-                    )
-                })
-                .when(total_add == 0 && total_del == 0 && changed_count > 0, |r| {
-                    r.child(
-                        div()
-                            .text_size(px(11.0))
-                            .text_color(palette.text_muted)
-                            .child(format!("{changed_count} files")),
-                    )
-                })
-                .child(
-                    Icon::new(IconName::ChevronRight)
-                        .size(px(12.0))
-                        .text_color(palette.text_dim),
-                ),
-        )
-        .child(
-            h_flex()
-                .id("ov-surf-files")
-                .h(px(27.0))
-                .px(px(8.0))
-                .gap(px(8.0))
-                .items_center()
-                .rounded(px(7.0))
-                .cursor_pointer()
-                .hover(move |s| s.bg(hover))
-                .on_click(move |_, _, cx| {
-                    let (_, files_target) = overview_files_surface_action(changed_count);
-                    files_st.update(cx, |s, cx| {
-                        s.open_right_pane_lens(files_target, cx);
-                    });
-                })
-                .child(
-                    Icon::new(IconName::File)
-                        .size(px(14.0))
-                        .text_color(palette.text_muted),
-                )
-                .child(
-                    div()
-                        .flex_1()
-                        .text_size(px(12.5))
-                        .text_color(palette.text_body)
-                        .child("Files"),
-                )
-                .child(
-                    div()
-                        .text_size(px(11.0))
-                        .text_color(palette.text_dim)
-                        .child(overview_files_surface_action(changed_count).0),
-                ),
-        )
-        .child(
-            h_flex()
-                .id("ov-surf-terminal")
-                .h(px(27.0))
-                .px(px(8.0))
-                .gap(px(8.0))
-                .items_center()
-                .rounded(px(7.0))
-                .cursor_pointer()
-                .hover(move |s| s.bg(hover))
-                .on_click(move |_, _, cx| {
-                    term_st.update(cx, |s, cx| {
-                        s.open_terminal_surface(cx);
-                    });
-                })
-                .child(
-                    Icon::new(AssetIcon::Terminal)
-                        .size(px(14.0))
-                        .text_color(palette.text_muted),
-                )
-                .child(
-                    div()
-                        .flex_1()
-                        .text_size(px(12.5))
-                        .text_color(palette.text_body)
-                        .child("Terminal"),
-                )
-                .child(
-                    div()
-                        .text_size(px(11.0))
-                        .text_color(palette.text_dim)
-                        .child(keys_of(&ToggleTerminal, cx)),
-                ),
-        )
+        .child(changes)
+        .child(files)
+        .child(terminal)
 }

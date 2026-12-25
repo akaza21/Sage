@@ -13,6 +13,7 @@ use sage_git::stash::Stash;
 
 use crate::state::WorkbenchState;
 use crate::theme::SagePalette;
+use crate::ui::fold_icon;
 use crate::ui::{Labeled as _, first_click, panel_icon_button};
 
 use super::git_rules::{current_local_branch, has_conflicts};
@@ -169,11 +170,6 @@ impl GitRailState {
             ),
         };
         let group = SharedString::from(format!("scm-part-{title}-{root_id}"));
-        let chevron = if open {
-            IconName::ChevronDown
-        } else {
-            IconName::ChevronRight
-        };
         let stash = (part == RepositoryPart::Stashes).then(|| {
             let (root_id, id) = (root_id.clone(), format!("scm-stash-{root_id}"));
             let button = panel_icon_button(id, IconName::Plus, "Stash Changes…")
@@ -200,7 +196,7 @@ impl GitRailState {
                 }
                 cx.notify();
             }))
-            .child(row_icon(Icon::new(chevron), p))
+            .child(row_icon(fold_icon(open), p))
             .child(row_icon(Icon::new(icon), p))
             .child(div().flex_1().min_w_0().truncate().child(title))
             .children(stash)

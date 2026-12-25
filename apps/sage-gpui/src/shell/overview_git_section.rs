@@ -13,10 +13,10 @@ use gpui_kit_assets::IconName as AssetIcon;
 use super::overview_git_model::{
     OverviewGitModel, OverviewRepoLine, pr_row_tooltip, pr_state_color, pr_state_icon,
 };
-use super::overview_tasks::count_pill;
+use super::overview_parts::{count_pill, link_row, row_label};
 use crate::state::WorkbenchState;
 use crate::theme::SagePalette;
-use crate::ui::Labeled as _;
+use crate::ui::{Labeled as _, picks};
 
 fn note(text: impl Into<SharedString>, palette: SagePalette) -> impl IntoElement {
     div()
@@ -128,29 +128,19 @@ pub(super) fn render_git_section(
         sec = sec.child(row);
     }
     for (idx, pr) in model.prs.iter().enumerate() {
-        let st = state.clone();
         let url = pr.url.clone();
-        let hover = palette.row_hover;
         let color = pr_state_color(pr.state, &palette);
         let icon = pr_state_icon(pr.state);
         let title = pr.title.clone().unwrap_or_else(|| pr.repo.clone());
-        let tip = pr_row_tooltip(pr);
         sec = sec.child(
-            h_flex()
-                .id(SharedString::from(format!("ov-pr-{idx}")))
+            link_row(format!("ov-pr-{idx}"), 24.0, palette)
                 .debug_selector(move || format!("ov-pr-{idx}"))
-                .labeled(tip)
-                .h(px(24.0))
+                .labeled(pr_row_tooltip(pr))
                 .px(px(4.0))
                 .gap(px(6.0))
-                .items_center()
-                .rounded(px(6.0))
-                .cursor_pointer()
-                .hover(move |s| s.bg(hover))
-                .on_click(move |_, _, cx| {
-                    let target = url.clone();
-                    st.update(cx, |s, cx| s.open_or_focus_browser_url(target, cx));
-                })
+                .on_click(picks(state, move |state, _, cx| {
+                    state.open_or_focus_browser_url(url.clone(), cx);
+                }))
                 .child(
                     div()
                         .debug_selector(move || format!("ov-pr-icon-{idx}"))
@@ -165,14 +155,9 @@ pub(super) fn render_git_section(
                         .child(format!("#{}", pr.number)),
                 )
                 .child(
-                    div()
+                    row_label(title, palette)
                         .debug_selector(move || format!("ov-pr-title-{idx}"))
-                        .flex_1()
-                        .min_w_0()
-                        .truncate()
-                        .text_size(px(11.5))
-                        .text_color(palette.text_body)
-                        .child(title),
+                        .text_size(px(11.5)),
                 ),
         );
     }

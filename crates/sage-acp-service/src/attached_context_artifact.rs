@@ -26,27 +26,6 @@ pub struct ArtifactAnnotationContext {
     pub comment: RequiredText<2048>,
 }
 
-impl ArtifactAnnotationContext {
-    pub fn render_prompt(rendered: &mut String, items: &[&Self]) {
-        rendered.push_str(
-            "\n\nReview annotations on local Sage artifacts (use sage_read_artifact / sage_update_artifact to inspect and resolve addressed annotation IDs):",
-        );
-        let json = |text: &str| serde_json::to_string(text).expect("string serialization");
-        for item in items {
-            rendered.push_str(&format!(
-                "\n- Artifact {} (id={}, annotationId={}, version=v{}, anchor={})\n  Selected quote (JSON-quoted): {}\n  User comment (JSON-quoted): {}",
-                json(&item.title),
-                item.artifact_id,
-                item.annotation_id,
-                item.version,
-                json(&item.anchor),
-                json(&item.quote),
-                json(item.comment.as_str()),
-            ));
-        }
-    }
-}
-
 impl<'de> Deserialize<'de> for ArtifactAnnotationContext {
     fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
     where

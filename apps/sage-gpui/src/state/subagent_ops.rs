@@ -301,44 +301,22 @@ impl WorkbenchState {
                     })
                     .await;
                 let _ = this.update(cx, |state, cx| {
-                    let follow_up = {
-                        let Some(view) = state.subagent_frame_mut(&slot) else {
-                            return;
-                        };
-                        if view.load_gen != req_gen {
-                            return;
+                    state.finish_child_load(slot, req_gen, cx, |view| match result {
+                        Ok(
+                            ChildTranscriptRead::Current(s)
+                            | ChildTranscriptRead::FromEarlierSession(s),
+                        ) => {
+                            view.snapshot = Some(s);
+                            view.snapshot_rev = view.snapshot_rev.wrapping_add(1);
+                            view.error = None;
                         }
-                        view.load_in_flight = false;
-                        view.loading = false;
-                        match result {
-                            Ok(
-                                ChildTranscriptRead::Current(s)
-                                | ChildTranscriptRead::FromEarlierSession(s),
-                            ) => {
-                                view.snapshot = Some(s);
-                                view.snapshot_rev = view.snapshot_rev.wrapping_add(1);
-                                view.error = None;
-                            }
-                            Ok(ChildTranscriptRead::TooLarge) => {
-                                view.error =
-                                    Some("This subagent wrote more than Sage can show.".into());
-                            }
-                            Err(_) if view.snapshot.is_some() => view.error = None,
-                            Err(err) => view.error = Some(err.to_string()),
+                        Ok(ChildTranscriptRead::TooLarge) => {
+                            view.error =
+                                Some("This subagent wrote more than Sage can show.".into());
                         }
-                        let dirty = std::mem::take(&mut view.load_dirty);
-                        dirty.then(|| {
-                            (
-                                view.identity.origin,
-                                view.parent_chat_id.clone(),
-                                view.item_id.clone(),
-                                view.child_thread_id.clone(),
-                                view.project_id.clone(),
-                            )
-                        })
-                    };
-                    cx.notify();
-                    state.maybe_reload_dirty_subagent_frame(follow_up, slot, cx);
+                        Err(_) if view.snapshot.is_some() => view.error = None,
+                        Err(err) => view.error = Some(err.to_string()),
+                    });
                 });
             }
             ChildLoad::SageRun {
@@ -356,56 +334,52 @@ impl WorkbenchState {
                     })
                     .await;
                 let _ = this.update(cx, |state, cx| {
-                    let follow_up = {
-                        let Some(view) = state.subagent_frame_mut(&slot) else {
-                            return;
-                        };
-                        if view.load_gen != req_gen {
-                            return;
+                    state.finish_child_load(slot, req_gen, cx, |view| match result {
+                        Ok((page, vm)) => {
+                            view.sagerun_page = Some(page);
+                            view.sagerun_vm = Some(vm);
+                            view.snapshot_rev = view.snapshot_rev.wrapping_add(1);
+                            view.error = None;
                         }
-                        view.load_in_flight = false;
-                        view.loading = false;
-                        match result {
-                            Ok((page, vm)) => {
-                                view.sagerun_page = Some(page);
-                                view.sagerun_vm = Some(vm);
-                                view.snapshot_rev = view.snapshot_rev.wrapping_add(1);
-                                view.error = None;
-                            }
-                            Err(err) => {
-                                view.error = Some(format!("Subagent chat page unavailable: {err}"));
-                            }
+                        Err(err) => {
+                            view.error = Some(format!("Subagent chat page unavailable: {err}"));
                         }
-                        let dirty = std::mem::take(&mut view.load_dirty);
-                        dirty.then(|| {
-                            (
-                                view.identity.origin,
-                                view.parent_chat_id.clone(),
-                                view.item_id.clone(),
-                                view.child_thread_id.clone(),
-                                view.project_id.clone(),
-                            )
-                        })
-                    };
-                    cx.notify();
-                    state.maybe_reload_dirty_subagent_frame(follow_up, slot, cx);
+                    });
                 });
             }
         })
         .detach();
     }
 
-    fn maybe_reload_dirty_subagent_frame(
+    fn finish_child_load(
         &mut self,
-        follow_up: Option<(SubagentOrigin, String, String, String, Option<String>)>,
         slot: SubagentFrameSlot,
+        load_gen: u64,
         cx: &mut Context<Self>,
+        show: impl FnOnce(&mut SubagentTranscriptView),
     ) {
-        if let Some((orig, pid, iid, cid, proj)) = follow_up
-            && let (_, Some(next_load)) =
-                self.resolve_child_load(orig, &pid, &iid, &cid, proj.as_deref())
+        let Some(view) = (self.subagent_frame_mut(&slot)).filter(|view| view.load_gen == load_gen)
+        else {
+            return;
+        };
+        view.load_in_flight = false;
+        view.loading = false;
+        show(view);
+        let changed_meanwhile = std::mem::take(&mut view.load_dirty).then(|| {
+            (
+                view.identity.origin,
+                view.parent_chat_id.clone(),
+                view.item_id.clone(),
+                view.child_thread_id.clone(),
+                view.project_id.clone(),
+            )
+        });
+        cx.notify();
+        if let Some((origin, parent, item, child, project)) = changed_meanwhile
+            && let (_, Some(load)) =
+                self.resolve_child_load(origin, &parent, &item, &child, project.as_deref())
         {
-            self.spawn_child_transcript_load(next_load, slot, cx);
+            self.spawn_child_transcript_load(load, slot, cx);
         }
     }
 }

@@ -6,15 +6,15 @@ mod overview_subagents;
 pub(super) use overview_subagents::render_subagents_section;
 
 use gpui::{
-    Entity, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _, SharedString,
-    StatefulInteractiveElement as _, Styled as _, div, prelude::FluentBuilder as _, px,
+    Entity, InteractiveElement as _, IntoElement, ParentElement as _,
+    StatefulInteractiveElement as _, Styled as _, div, px,
 };
-use gpui_component::{Icon, h_flex, v_flex};
+use gpui_component::{Icon, h_flex};
 use gpui_kit_assets::IconName as AssetIcon;
 use sage_ui_model::{SubagentIdentity, SubagentUiState};
 
 use super::overview_actions::{BgTaskStopAction, execute_stop_bg_task};
-use super::overview_tasks::count_pill;
+use super::overview_parts::{counted_section, row_label, small_button};
 use crate::state::WorkbenchState;
 use crate::theme::{MONO_FONT_FAMILY, SagePalette};
 
@@ -150,86 +150,43 @@ pub(super) fn render_bg_tasks_section(
     tasks: &[OverviewBgTask],
     palette: SagePalette,
 ) -> impl IntoElement {
-    let hover = palette.row_hover;
-    let mut sec = v_flex()
+    let rows = tasks.iter().take(6).enumerate().map(|(idx, task)| {
+        let stop = task.stop_action.clone().map(|action| {
+            let state = state.clone();
+            small_button(format!("ov-bg-stop-{idx}"), "Stop", palette)
+                .bg(palette.fill_soft)
+                .text_size(px(10.0))
+                .text_color(palette.danger)
+                .on_click(move |_, _, cx| execute_stop_bg_task(&state, action.clone(), cx))
+        });
+        h_flex()
+            .h(px(26.0))
+            .px(px(8.0))
+            .gap(px(7.0))
+            .child(
+                Icon::new(AssetIcon::Terminal)
+                    .size(px(12.0))
+                    .text_color(palette.text_muted),
+            )
+            .child(
+                row_label(task.label.clone(), palette)
+                    .font_family(MONO_FONT_FAMILY)
+                    .text_size(px(11.5)),
+            )
+            .child(
+                div()
+                    .flex_shrink_0()
+                    .text_size(px(10.5))
+                    .text_color(if task.running {
+                        palette.accent_text
+                    } else {
+                        palette.text_dim
+                    })
+                    .child(task.status.clone()),
+            )
+            .children(stop)
+    });
+    counted_section("Background Tasks", tasks.len(), palette)
         .debug_selector(|| "ov-bg-tasks-section".into())
-        .px(px(6.0))
-        .py(px(5.0))
-        .gap(px(2.0))
-        .border_b_1()
-        .border_color(palette.hairline)
-        .child(
-            h_flex()
-                .h(px(22.0))
-                .px(px(6.0))
-                .gap(px(7.0))
-                .items_center()
-                .child(
-                    div()
-                        .text_size(px(12.0))
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(palette.text_muted)
-                        .child("Background Tasks"),
-                )
-                .child(count_pill(tasks.len().to_string(), palette)),
-        );
-
-    for (idx, task) in tasks.iter().take(6).enumerate() {
-        let stop_action = task.stop_action.clone();
-        let stop_st = state.clone();
-        sec = sec.child(
-            h_flex()
-                .h(px(26.0))
-                .px(px(8.0))
-                .gap(px(7.0))
-                .items_center()
-                .child(
-                    Icon::new(AssetIcon::Terminal)
-                        .size(px(12.0))
-                        .text_color(palette.text_muted),
-                )
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .truncate()
-                        .font_family(MONO_FONT_FAMILY)
-                        .text_size(px(11.5))
-                        .text_color(palette.text_body)
-                        .child(task.label.clone()),
-                )
-                .child(
-                    div()
-                        .flex_shrink_0()
-                        .text_size(px(10.5))
-                        .text_color(if task.running {
-                            palette.accent_text
-                        } else {
-                            palette.text_dim
-                        })
-                        .child(task.status.clone()),
-                )
-                .when_some(stop_action, |row, action| {
-                    row.child(
-                        div()
-                            .id(SharedString::from(format!("ov-bg-stop-{idx}")))
-                            .px(px(6.0))
-                            .h(px(19.0))
-                            .rounded(px(5.0))
-                            .bg(palette.fill_soft)
-                            .flex()
-                            .items_center()
-                            .cursor_pointer()
-                            .hover(move |s| s.bg(hover))
-                            .text_size(px(10.0))
-                            .text_color(palette.danger)
-                            .on_click(move |_, _, cx| {
-                                execute_stop_bg_task(&stop_st, action.clone(), cx);
-                            })
-                            .child("Stop"),
-                    )
-                }),
-        );
-    }
-    sec
+        .children(rows)
 }

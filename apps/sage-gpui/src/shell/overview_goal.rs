@@ -2,15 +2,17 @@
 //! `page.goal` (`GoalState::Goal`) with fallback to active `/goal <objective>` prompts.
 
 use gpui::{
-    Entity, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _,
-    StatefulInteractiveElement as _, Styled as _, div, prelude::FluentBuilder as _, px,
+    Entity, FontWeight, IntoElement, ParentElement as _, StatefulInteractiveElement as _,
+    Styled as _, div, prelude::FluentBuilder as _, px,
 };
 use gpui_component::{Icon, h_flex, v_flex};
 use gpui_kit_assets::IconName as AssetIcon;
 use sage_acp_core::{GoalAction, GoalState, GoalStatus};
 
+use super::overview_parts::{section_title, small_button};
 use crate::state::{LoadedChat, WorkbenchState};
 use crate::theme::SagePalette;
+use crate::ui::picks;
 
 #[derive(PartialEq)]
 pub(super) struct OverviewGoalView {
@@ -110,8 +112,11 @@ pub(super) fn render_goal_section(
     goal: &OverviewGoalView,
     palette: SagePalette,
 ) -> impl IntoElement {
-    let hover = palette.row_hover;
-    let (pause_st, clear_st) = (state.clone(), state.clone());
+    let action = |id, label, action: GoalAction| {
+        small_button(id, label, palette).on_click(picks(state, move |state, _, cx| {
+            state.mutate_active_goal(action.clone(), cx);
+        }))
+    };
     let badge_fg = if goal.status_is_done {
         palette.success
     } else if goal.status_is_active {
@@ -139,13 +144,7 @@ pub(super) fn render_goal_section(
                         .size(px(13.0))
                         .text_color(palette.accent),
                 )
-                .child(
-                    div()
-                        .text_size(px(12.0))
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(palette.text_muted)
-                        .child("Goal"),
-                )
+                .child(section_title("Goal", palette))
                 .child(
                     div()
                         .px(px(6.0))
@@ -169,46 +168,10 @@ pub(super) fn render_goal_section(
                 })
                 .child(div().flex_1())
                 .when(goal.can_pause, |row| {
-                    row.child(
-                        div()
-                            .id("ov-goal-pause")
-                            .px(px(6.0))
-                            .h(px(19.0))
-                            .rounded(px(5.0))
-                            .flex()
-                            .items_center()
-                            .cursor_pointer()
-                            .hover(move |s| s.bg(hover))
-                            .text_size(px(10.5))
-                            .text_color(palette.text_muted)
-                            .on_click(move |_, _, cx| {
-                                pause_st.update(cx, |s, cx| {
-                                    s.mutate_active_goal(GoalAction::PauseExisting, cx);
-                                });
-                            })
-                            .child("Pause"),
-                    )
+                    row.child(action("ov-goal-pause", "Pause", GoalAction::PauseExisting))
                 })
                 .when(goal.can_clear, |row| {
-                    row.child(
-                        div()
-                            .id("ov-goal-clear")
-                            .px(px(6.0))
-                            .h(px(19.0))
-                            .rounded(px(5.0))
-                            .flex()
-                            .items_center()
-                            .cursor_pointer()
-                            .hover(move |s| s.bg(hover))
-                            .text_size(px(10.5))
-                            .text_color(palette.text_muted)
-                            .on_click(move |_, _, cx| {
-                                clear_st.update(cx, |s, cx| {
-                                    s.mutate_active_goal(GoalAction::ClearExisting, cx);
-                                });
-                            })
-                            .child("Clear"),
-                    )
+                    row.child(action("ov-goal-clear", "Clear", GoalAction::ClearExisting))
                 }),
         )
         .child(

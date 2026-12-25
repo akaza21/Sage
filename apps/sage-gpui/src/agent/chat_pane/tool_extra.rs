@@ -3,16 +3,15 @@
 
 use gpui::{
     AnyElement, Entity, InteractiveElement as _, IntoElement, ParentElement as _, SharedString,
-    StatefulInteractiveElement as _, Styled as _, div, hsla, prelude::FluentBuilder as _, px,
+    StatefulInteractiveElement as _, Styled as _, div, px,
 };
 use gpui_component::{Icon, IconName, h_flex, v_flex};
 use gpui_kit_assets::IconName as AssetIcon;
 use sage_acp_protocol::intent::SafeResourceLocation;
-use sage_acp_protocol::lifecycle::ToolState;
 use sage_domain::resource::ResourceRef;
 
-use super::display_prefs::is_tool_live;
-use super::shimmer::render_shimmer_text;
+use super::display_prefs::ToolRowEnv;
+use super::tool_detail::{filled, tool_row_shell};
 use crate::state::WorkbenchState;
 use crate::theme::{MONO_FONT_FAMILY, SagePalette};
 
@@ -139,62 +138,37 @@ pub(super) fn render_tool_output_summary(
 pub(super) fn render_think_row(
     label: &str,
     summary: Option<&str>,
-    tool_state: Option<ToolState>,
-    shimmer_phase: f32,
-    palette: &SagePalette,
+    env: &ToolRowEnv<'_>,
 ) -> AnyElement {
-    let live = is_tool_live(tool_state);
-    let heading = if label.trim().is_empty() {
-        if live { "Thinking…" } else { "Thought" }
-    } else {
-        label
+    let (live, palette) = (env.is_live(), env.palette);
+    let heading = match filled(Some(label)) {
+        Some(label) => label,
+        None if live => "Thinking…",
+        None => "Thought",
     };
-    let glow = if palette.is_dark {
-        hsla(0.0, 0.0, 0.98, 1.0)
-    } else {
+    let icon_color = if live {
         palette.accent
+    } else {
+        palette.text_muted
     };
-    let base = palette.text_muted;
+    let icon = Icon::new(AssetIcon::Brain)
+        .size(px(12.5))
+        .text_color(icon_color);
+    let id = SharedString::from(format!("think-{}-{}", env.slot_tag, env.item_id));
     v_flex()
         .gap(px(3.0))
         .child(
-            h_flex()
-                .min_h(px(24.0))
-                .px(px(6.0))
-                .gap(px(7.0))
-                .items_center()
-                .child(
-                    Icon::new(AssetIcon::Brain)
-                        .size(px(12.5))
-                        .text_color(if live {
-                            palette.accent
-                        } else {
-                            palette.text_muted
-                        }),
-                )
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .truncate()
-                        .text_size(px(12.0))
-                        .text_color(base)
-                        .child(render_shimmer_text(
-                            heading,
-                            live,
-                            shimmer_phase,
-                            base,
-                            glow,
-                        )),
-                ),
+            tool_row_shell(id, icon).child(
+                env.moving_text(heading, palette.text_muted)
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
+                    .text_size(px(12.0)),
+            ),
         )
-        .when_some(summary.filter(|s| !s.trim().is_empty()), |col, sum| {
-            col.child(render_tool_output_summary(
-                sum,
-                tool_state == Some(ToolState::Failed),
-                palette,
-            ))
-        })
+        .children(
+            filled(summary).map(|text| render_tool_output_summary(text, env.has_failed(), palette)),
+        )
         .into_any_element()
 }
 

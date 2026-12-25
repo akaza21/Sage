@@ -225,6 +225,16 @@ pub fn inline_pill() -> Div {
         .text_size(px(12.0))
 }
 
+/// Added and removed lines, such as `+12 −3`.
+pub fn change_counts<N: std::fmt::Display>(added: N, removed: N, palette: &SagePalette) -> Div {
+    let count = |text: String, color| div().text_color(color).child(text);
+    h_flex()
+        .gap(px(6.0))
+        .text_size(px(12.0))
+        .child(count(format!("+{added}"), palette.success))
+        .child(count(format!("−{removed}"), palette.danger))
+}
+
 /// `1px` full-width hairline.
 pub fn divider(palette: SagePalette) -> Div {
     div().h(px(1.0)).w_full().bg(palette.hairline)
@@ -358,4 +368,13 @@ pub fn outlined_button(
         .font_medium()
         .text_color(palette.text_primary)
         .child(label)
+}
+
+/// The arrow of something that folds: down while open, right while closed.
+pub fn fold_icon(open: bool) -> Icon {
+    Icon::new(if open {
+        IconName::ChevronDown
+    } else {
+        IconName::ChevronRight
+    })
 }

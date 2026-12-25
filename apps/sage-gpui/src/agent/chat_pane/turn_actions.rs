@@ -195,33 +195,35 @@ pub(super) fn retry_turn_button(
     })
 }
 
-/// Shared `"Fork from here"` ghost icon button shown on user and assistant messages when admitted.
-pub(super) fn fork_turn_button(
-    id: String,
-    dbg_selector: String,
-    chat_id: String,
-    turn_id: String,
-    disabled_reason: Option<&'static str>,
-    in_flight: bool,
-    st: Entity<WorkbenchState>,
-) -> Button {
-    let tip = if in_flight {
-        "Waking session…"
-    } else {
-        disabled_reason.unwrap_or("Fork from here")
-    };
-    let btn =
-        action_icon_btn(id, AssetIcon::GitBranch, tip).debug_selector(move || dbg_selector.clone());
-    if in_flight {
-        return btn.loading(true).disabled(true);
+impl TurnMessageActions {
+    /// Shared `"Fork from here"` ghost icon button shown on user and assistant messages when admitted.
+    pub(super) fn fork_button(
+        &self,
+        id: String,
+        chat_id: Option<&str>,
+        turn_id: &str,
+        st: &Entity<WorkbenchState>,
+    ) -> Option<Button> {
+        let (chat_id, turn_id, st) = (chat_id?.to_owned(), turn_id.to_owned(), st.clone());
+        let tip = match self.fork_disabled_reason {
+            None if !self.can_fork => return None,
+            _ if self.in_flight => "Waking session…",
+            reason => reason.unwrap_or("Fork from here"),
+        };
+        let selector = id.clone();
+        let button =
+            action_icon_btn(id, AssetIcon::GitBranch, tip).debug_selector(move || selector.clone());
+        Some(if self.in_flight {
+            button.loading(true).disabled(true)
+        } else if self.fork_disabled_reason.is_some() {
+            button.disabled(true)
+        } else {
+            button.on_click(move |_, _, cx| {
+                let (chat_id, turn_id) = (chat_id.clone(), turn_id.clone());
+                st.update(cx, |s, cx| s.fork_chat_from_turn(chat_id, turn_id, cx));
+            })
+        })
     }
-    if disabled_reason.is_some() {
-        return btn.disabled(true);
-    }
-    btn.on_click(move |_, _, cx| {
-        let (cid, tid) = (chat_id.clone(), turn_id.clone());
-        st.update(cx, |s, cx| s.fork_chat_from_turn(cid, tid, cx));
-    })
 }
 
 pub(super) struct RewindControlProps<'a> {

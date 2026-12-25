@@ -5,6 +5,7 @@ use gpui::{
 };
 use gpui_component::{Icon, IconName, StyledExt as _, h_flex, v_flex};
 
+use crate::requests::choice_colors;
 use crate::theme::SagePalette;
 
 pub(super) fn choice_row(
@@ -15,19 +16,7 @@ pub(super) fn choice_row(
     palette: &SagePalette,
 ) -> Stateful<Div> {
     let selector = id.clone();
-    let (fill, text, border) = if primary {
-        (
-            palette.text_primary,
-            palette.text_inverse,
-            palette.text_primary,
-        )
-    } else {
-        (
-            palette.row_selected,
-            palette.text_primary,
-            palette.hairline_strong,
-        )
-    };
+    let (fill, text, border) = choice_colors(primary, palette);
     let (hover, focus) = (palette.fill_active, palette.accent);
     h_flex()
         .id(SharedString::from(id))

@@ -2,9 +2,9 @@
 
 use gpui::{
     AnyElement, Entity, InteractiveElement, IntoElement, ParentElement, SharedString,
-    StatefulInteractiveElement, Styled, div, hsla, px,
+    StatefulInteractiveElement, Styled, div, px,
 };
-use gpui_component::{Icon, IconName, h_flex, v_flex};
+use gpui_component::{Icon, h_flex, v_flex};
 use sage_acp_store::{ItemContent, ItemProjection, SubagentPresentationOrigin, ToolPresentation};
 use sage_domain::harness::HarnessBrand;
 use sage_ui_model::{HarnessMark, SubagentIdentity};
@@ -21,6 +21,7 @@ use super::format::{ToolFamily, ToolRunGroup};
 use super::shimmer::render_shimmer_text;
 use super::subagent_row::render_mark_stack;
 use crate::theme::SagePalette;
+use crate::ui::fold_icon;
 
 pub(super) struct ToolGroupRenderCtx<'a> {
     pub chat_id: Option<&'a str>,
@@ -89,11 +90,6 @@ pub(super) fn render_tool_group(
     let label = group_summary_label(group, group_live);
     let hover = palette.row_hover;
     let (toggle_pane, toggle_key) = (pane.clone(), group_key.clone());
-    let glow = if palette.is_dark {
-        hsla(0.0, 0.0, 0.98, 1.0)
-    } else {
-        palette.accent
-    };
     let label_base = if header_live {
         palette.text_muted
     } else {
@@ -103,11 +99,6 @@ pub(super) fn render_tool_group(
         palette.accent
     } else {
         palette.text_muted
-    };
-    let chevron = if open {
-        IconName::ChevronDown
-    } else {
-        IconName::ChevronRight
     };
 
     let leading_mark: AnyElement = if group.family == ToolFamily::Subagents {
@@ -148,14 +139,10 @@ pub(super) fn render_tool_group(
                         header_live,
                         ctx.shimmer_phase,
                         label_base,
-                        glow,
+                        palette,
                     )),
             )
-            .child(
-                Icon::new(chevron)
-                    .size(px(11.0))
-                    .text_color(palette.text_dim),
-            ),
+            .child(fold_icon(open).size(px(11.0)).text_color(palette.text_dim)),
     );
     if open {
         let mut inner = v_flex()

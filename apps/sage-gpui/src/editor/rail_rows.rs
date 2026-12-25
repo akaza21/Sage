@@ -13,6 +13,7 @@ use crate::file_icons::render_file_icon;
 use crate::shell::{CloneRepository, ShowWelcome};
 use crate::state::{WorkbenchState, prompt_open_project_folder};
 use crate::theme::SagePalette;
+use crate::ui::fold_icon;
 
 use super::dir_tree::TreeRow;
 use super::rail::{EditorRail, EditorRailEvent};
@@ -78,13 +79,9 @@ pub(super) fn pane_header(
         .cursor_pointer()
         .hover(move |header| header.bg(palette.row_hover))
         .child(
-            Icon::new(if open {
-                IconName::ChevronDown
-            } else {
-                IconName::ChevronRight
-            })
-            .size(px(14.0))
-            .text_color(palette.text_secondary),
+            fold_icon(open)
+                .size(px(14.0))
+                .text_color(palette.text_secondary),
         )
         .child(
             div()
@@ -194,11 +191,6 @@ impl ExplorerState {
         } else {
             palette.text_primary
         };
-        let chevron = if row.expanded {
-            IconName::ChevronDown
-        } else {
-            IconName::ChevronRight
-        };
         let leading_icon: AnyElement = if is_dir {
             Icon::new(dir_icon)
                 .size(px(14.0))
@@ -299,7 +291,7 @@ impl ExplorerState {
             }))
             .child(div().size(px(16.0)).flex_shrink_0().when(is_dir, |slot| {
                 slot.child(
-                    Icon::new(chevron)
+                    fold_icon(row.expanded)
                         .size(px(16.0))
                         .text_color(palette.text_secondary),
                 )

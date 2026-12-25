@@ -28,6 +28,7 @@ pub mod overview_git_model;
 mod overview_git_section;
 mod overview_goal;
 mod overview_model;
+mod overview_parts;
 mod overview_sections;
 mod overview_tasks;
 mod shell_sig;
