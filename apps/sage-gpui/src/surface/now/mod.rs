@@ -91,7 +91,6 @@ pub(super) struct NowPage {
     focus: FocusHandle,
     number_down: Option<usize>,
     numbers_off: bool,
-    rests_in_composer: bool,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -101,7 +100,6 @@ impl NowPage {
     }
 
     fn focus_composer(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.rests_in_composer = false;
         window.focus(&self.composer_focus(cx), cx);
     }
 
@@ -146,7 +144,6 @@ impl NowPage {
             focus: cx.focus_handle(),
             number_down: None,
             numbers_off: false,
-            rests_in_composer: false,
             _subscriptions: subscriptions,
         };
         page.sync(window, cx);
@@ -241,9 +238,7 @@ impl NowPage {
         }
         let before = std::mem::replace(&mut self.model, model);
         self.sync_deck(&before, window, cx);
-        let rests =
-            self.rests_in_composer && self.composer.read(cx).is_focused_and_empty(window, cx);
-        if rests || self.focus.is_focused(window) {
+        if self.focus.is_focused(window) {
             self.take_focus(window, cx);
         }
         if self.is_welcome() && !was_welcome && self.state.read(cx).overlay.is_none() {
