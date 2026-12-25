@@ -1,7 +1,6 @@
 use rusqlite::params;
 use sage_acp_core::{CHAT_TITLE_PREFIX, MAX_CHAT_TITLE_BYTES, chat_display_title};
 use sage_acp_protocol::{contract::SageChatId, intent::ExternalId};
-use sage_acp_store::MAX_RESTORED_TABS;
 use sage_acp_store::{ForkSource, install_fork};
 use sage_core::text::clip_utf8;
 use sage_core::{
@@ -12,7 +11,8 @@ use sage_db::{database::Database, query::Query};
 use sage_domain::chat::ProjectLayoutRequest;
 
 use crate::{
-    chat::lifecycle::insert_new_chat, chat_rows::validate_chat_identifier,
+    chat::lifecycle::insert_new_chat,
+    chat_rows::{chat_title, validate_chat_identifier},
     workbench::persistence::persist_layout_in,
 };
 
@@ -105,17 +105,16 @@ fn stage_fork_chat(
         current_layout,
         "Fork a Chat from its own active Project",
     )?;
-    let titles = {
-        transaction.rows(
-            "SELECT title FROM chats WHERE project_id=?1 ORDER BY ordinal LIMIT 4097",
-            [project],
-            |row| row.get::<_, String>(0),
-        )?
-    };
-    let parent_title: String = transaction.one(
-        "SELECT title FROM chats WHERE project_id=?1 AND id=?2",
-        params![project, source.chat_id.as_str()],
-        |row| row.get(0),
+    let titles = transaction.rows(
+        "SELECT title FROM chats WHERE project_id=?1 ORDER BY ordinal LIMIT 4097",
+        [project],
+        |row| row.get::<_, String>(0),
+    )?;
+    let parent_title = chat_title(
+        transaction,
+        project,
+        source.chat_id.as_str(),
+        "The forked Chat no longer exists",
     )?;
     let title = fork_title(&parent_title, titles.iter().map(String::as_str));
     let now = now_millis();
@@ -148,17 +147,8 @@ pub(crate) fn insert_layout_chat(
     inactive: &str,
 ) -> AppResult<String> {
     let project = current_layout.project_id.as_str();
-    if current_layout.tabs.len() >= MAX_RESTORED_TABS {
-        return Err(AppError::ResourceLimit(format!(
-            "project layout has reached its {MAX_RESTORED_TABS}-tab limit"
-        )));
-    }
-    let active: Option<String> = transaction.one(
-        "SELECT active_project_id FROM app_state WHERE singleton=1",
-        [],
-        |row| row.get(0),
-    )?;
-    if active.as_deref() != Some(project) {
+    crate::chat_rows::require_tab_room(current_layout.tabs.len())?;
+    if !crate::project_registry::is_active_project(transaction, project)? {
         return Err(AppError::InvalidRequest(inactive.into()));
     }
     persist_layout_in(transaction, current_layout)?;

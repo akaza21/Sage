@@ -3,7 +3,7 @@ use serde::{Deserialize, Serialize};
 use crate::{repository::RepositoryRef, resource::ResourceRef};
 use sage_acp_protocol::file_diff::DiffRef;
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct WorkbenchTab {
     pub id: String,

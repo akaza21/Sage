@@ -1,6 +1,6 @@
 use std::path::Path;
 
-use rusqlite::{OptionalExtension, Transaction, params};
+use rusqlite::{Transaction, params};
 use sage_core::error::AppResult;
 use sage_db::error::SqliteResultExt;
 use sage_project::{conservative_overlap_key, persisted_path_text};
@@ -72,18 +72,6 @@ pub fn seed_empty_project(
         )
         .db()?;
     Ok(())
-}
-
-pub fn active_project_in(transaction: &Transaction<'_>) -> AppResult<Option<String>> {
-    Ok(transaction
-        .query_row(
-            "SELECT active_project_id FROM app_state WHERE singleton = 1",
-            [],
-            |row| row.get(0),
-        )
-        .optional()
-        .db()?
-        .flatten())
 }
 
 pub fn insert_chat_records(

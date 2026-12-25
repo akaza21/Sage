@@ -1,9 +1,9 @@
 use crate::{
-    chat::move_chat::move_chat_in,
-    project_registry::seed::{insert_root, seed_empty_project, seed_project},
+    chat::move_chat::move_chat_in, project_registry::seed::seed_project,
     workbench::persistence::persist_layout_in,
 };
 use rusqlite::params;
+use sage_acp_store::{insert_root, seed_empty_project};
 use sage_core::{
     error::{AppError, AppResult},
     limits::LIMITS,
@@ -139,7 +139,7 @@ fn create_chat(database: &Database, chat: &str, activate: bool) -> AppResult<()>
     let result = (|| {
         let mut connection = database.write_connection()?;
         let transaction = connection.transaction().db()?;
-        let previous = sage_acp_store::active_project_in(&transaction)?;
+        let previous = crate::project_registry::active_project_id(&transaction)?;
         insert_in(&transaction, &project, &folder, Some(chat))?;
         if !activate {
             transaction.run(
@@ -259,12 +259,7 @@ pub(crate) fn admit_chat(
     project: &str,
     parent: Option<&str>,
 ) -> AppResult<()> {
-    let private: bool = transaction.one(
-        "SELECT kind='privateChat' FROM projects WHERE id=?1",
-        [project],
-        |row| row.get(0),
-    )?;
-    if !private || parent.is_some() {
+    if !is_internal(transaction, project)? || parent.is_some() {
         return Ok(());
     }
     let count: i64 = transaction.one(

@@ -6,11 +6,12 @@ use sage_core::{
     time::now_millis,
 };
 use sage_db::query::Query;
-use serde_json::json;
+use serde_json::{Map, Value, json};
 
 use crate::{
-    chat_rows::{attach_chat_tab_in, durable_chat_title_in},
+    chat_rows::{attach_chat_tab_in, chat_title},
     workbench::restore::{
+        ALLOWED_TAB_KINDS, admitted_browser_url, admitted_owner_chat,
         validate_layout_tab_repository, validate_resource_for_project, validate_root_membership,
         validate_tab_projection,
     },
@@ -39,59 +40,32 @@ pub(crate) fn persist_layout_in(
     )?;
     for tab in &request.tabs {
         let title = if tab.kind == "chat" {
-            durable_chat_title_in(transaction, &request.project_id, &tab.id)?
+            chat_title(
+                transaction,
+                &request.project_id,
+                &tab.id,
+                "Chat tab does not reference an existing durable Chat",
+            )?
         } else {
             tab.title.clone()
         };
-        crate::workbench::diff_ref::validate_diff_ref_for_persist(&request.project_id, tab)?;
-        let browser_url = if tab.kind == "browser" {
-            tab.browser_url
-                .as_deref()
-                .filter(|url| url.len() <= 2048 && sage_core::browser_url::admit_url(url).is_ok())
-        } else if tab.browser_url.is_some() {
-            return Err(AppError::InvalidRequest(
-                "only Browser tabs may carry a persisted browser URL.".into(),
-            ));
-        } else {
-            None
-        };
-        let owner_chat_id = if tab.kind == "browser" {
-            tab.owner_chat_id.as_deref().filter(|id| {
-                crate::chat_rows::validate_chat_identifier("Browser owner Chat ID", id).is_ok()
-            })
-        } else if tab.owner_chat_id.is_some() {
-            return Err(AppError::InvalidRequest(
-                "only Browser tabs may carry a persisted owner chat.".into(),
-            ));
-        } else {
-            None
-        };
-        let metadata = match (
-            &tab.resource,
-            &tab.repository,
-            &tab.diff_ref,
-            browser_url,
-            owner_chat_id,
-        ) {
-            (Some(resource), Some(repository), None, None, None) => {
-                json!({ "resource": resource, "repository": repository })
-            }
-            (Some(resource), None, Some(diff_ref), None, None) => {
-                json!({ "resource": resource, "diffRef": diff_ref })
-            }
-            (Some(resource), None, None, None, None) => json!({ "resource": resource }),
-            (None, None, None, Some(url), Some(chat_id)) => {
-                json!({ "browserUrl": url, "ownerChatId": chat_id })
-            }
-            (None, None, None, Some(url), None) => json!({ "browserUrl": url }),
-            (None, None, None, None, Some(chat_id)) => json!({ "ownerChatId": chat_id }),
-            (None, None, None, None, None) => json!({}),
-            _ => {
-                return Err(AppError::InvalidRequest(
-                    "snapshot Diff tabs require their exact resource and no Git repository.".into(),
-                ));
-            }
-        };
+        let metadata: Map<String, Value> = [
+            ("resource", json!(tab.resource)),
+            ("repository", json!(tab.repository)),
+            ("diffRef", json!(tab.diff_ref)),
+            (
+                "browserUrl",
+                json!(tab.browser_url.as_deref().and_then(admitted_browser_url)),
+            ),
+            (
+                "ownerChatId",
+                json!(tab.owner_chat_id.as_deref().and_then(admitted_owner_chat)),
+            ),
+        ]
+        .into_iter()
+        .filter(|(_, value)| !value.is_null())
+        .map(|(name, value)| (name.to_owned(), value))
+        .collect();
         transaction.run(
             "INSERT INTO workbench_tabs
              (id, project_id, kind, title, position, pinned, dirty, status,
@@ -115,7 +89,7 @@ pub(crate) fn persist_layout_in(
                 i64::from(tab.pinned),
                 i64::from(tab.dirty),
                 tab.status,
-                metadata.to_string(),
+                Value::Object(metadata).to_string(),
                 now
             ],
         )?;
@@ -129,20 +103,17 @@ pub(crate) fn persist_layout_in(
         }
     }
     let retained: HashSet<_> = request.tabs.iter().map(|tab| tab.id.as_str()).collect();
-    let existing = {
-        let rows = transaction.rows(
-            "SELECT id FROM workbench_tabs WHERE project_id = ?1
+    let existing = transaction.rows(
+        "SELECT id FROM workbench_tabs WHERE project_id = ?1
              ORDER BY id LIMIT ?2",
-            params![request.project_id, MAX_RESTORED_TABS as i64 + 1],
-            |row| row.get::<_, String>(0),
-        )?;
-        if rows.len() > MAX_RESTORED_TABS {
-            return Err(AppError::ResourceLimit(format!(
-                "persisted project exceeds its {MAX_RESTORED_TABS}-tab limit"
-            )));
-        }
-        rows
-    };
+        params![request.project_id, MAX_RESTORED_TABS as i64 + 1],
+        |row| row.get::<_, String>(0),
+    )?;
+    if existing.len() > MAX_RESTORED_TABS {
+        return Err(AppError::ResourceLimit(format!(
+            "persisted project exceeds its {MAX_RESTORED_TABS}-tab limit"
+        )));
+    }
     for stale_id in existing
         .into_iter()
         .filter(|id| !retained.contains(id.as_str()))
@@ -212,20 +183,14 @@ pub(crate) fn validate_layout(
                 "tab identity already belongs to another project".into(),
             ));
         }
-        if !matches!(
-            tab.kind.as_str(),
-            "chat"
-                | "file"
-                | "diff"
-                | "terminal"
-                | "search"
-                | "problems"
-                | "output"
-                | "settings"
-                | "browser"
-        ) {
+        if !ALLOWED_TAB_KINDS.contains(&tab.kind.as_str()) {
             return Err(AppError::InvalidRequest(
                 "project layout contains an unsupported tab kind".into(),
+            ));
+        }
+        if tab.kind != "browser" && (tab.browser_url.is_some() || tab.owner_chat_id.is_some()) {
+            return Err(AppError::InvalidRequest(
+                "only Browser tabs may carry a persisted browser URL or owner chat.".into(),
             ));
         }
         if let Some(resource) = &tab.resource {
@@ -234,7 +199,12 @@ pub(crate) fn validate_layout(
                     "only File and Diff tabs may carry a resource".into(),
                 ));
             }
-            validate_resource_for_project(transaction, &request.project_id, resource)?;
+            validate_resource_for_project(
+                transaction,
+                &request.project_id,
+                &resource.root_id,
+                &resource.relative_path,
+            )?;
         } else if tab.kind == "file" || tab.kind == "diff" {
             return Err(AppError::InvalidRequest(
                 "File and Diff tabs require a resource identity".into(),
@@ -247,7 +217,7 @@ pub(crate) fn validate_layout(
             tab.resource.as_ref(),
             tab.repository.as_ref(),
         )?;
-        crate::workbench::diff_ref::validate_diff_ref_for_persist(&request.project_id, tab)?;
+        crate::workbench::diff_ref::validate_diff_ref(&request.project_id, tab)?;
     }
     if request
         .active_tab_id
@@ -262,7 +232,12 @@ pub(crate) fn validate_layout(
         validate_root_membership(transaction, &request.project_id, root_id)?;
     }
     if let Some(resource) = &request.selected_resource {
-        validate_resource_for_project(transaction, &request.project_id, resource)?;
+        validate_resource_for_project(
+            transaction,
+            &request.project_id,
+            &resource.root_id,
+            &resource.relative_path,
+        )?;
         if request.selected_root_id.as_deref() != Some(resource.root_id.as_str()) {
             return Err(AppError::InvalidRequest(
                 "selected resource and selected root do not match".into(),

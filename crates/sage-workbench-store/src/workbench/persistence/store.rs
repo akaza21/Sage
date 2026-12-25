@@ -14,12 +14,12 @@ use sage_domain::{
 use sage_project::{MAX_PROJECTS, RootRecord};
 
 use super::bootstrap::{
-    OpenSession, active_project_in, empty_snapshot, load_chat_id, load_session, restore_harnesses,
+    OpenSession, empty_snapshot, load_chat_id, load_session, restore_harnesses,
 };
 use super::harness_catalog::HarnessCatalogRestore;
 use super::persist_layout_in;
 use crate::chat_rows::archived_chats_in;
-use crate::project_registry::ProjectRegistryStore;
+use crate::project_registry::{ProjectRegistryStore, is_active_project, project_exists};
 use crate::workbench::restore::{RestoredLayout, restore_layout};
 
 #[cfg(any(test, feature = "test-support"))]
@@ -147,8 +147,7 @@ impl WorkbenchStore for Database {
     fn persist_project_layout(&self, request: &ProjectLayoutRequest) -> AppResult<()> {
         let mut connection = self.write_connection()?;
         let transaction = connection.transaction().db()?;
-        let active = active_project_in(&transaction)?;
-        if active.as_deref() != Some(request.project_id.as_str()) {
+        if !is_active_project(&transaction, &request.project_id)? {
             return Err(AppError::InvalidRequest(
                 "layout does not belong to the active project".into(),
             ));
@@ -206,19 +205,14 @@ pub(crate) fn switch_project_in(
     request: &ProjectSwitchRequest,
 ) -> AppResult<()> {
     if let Some(layout) = &request.current_layout {
-        if active_project_in(transaction)?.as_deref() != Some(layout.project_id.as_str()) {
+        if !is_active_project(transaction, &layout.project_id)? {
             return Err(AppError::InvalidRequest(
                 "project changed before the requested transition".into(),
             ));
         }
         persist_layout_in(transaction, layout)?;
     }
-    let target_exists: bool = transaction.one(
-        "SELECT EXISTS(SELECT 1 FROM projects WHERE id = ?1)",
-        [&request.target_project_id],
-        |row| row.get(0),
-    )?;
-    if !target_exists {
+    if !project_exists(transaction, &request.target_project_id)? {
         return Err(AppError::InvalidRequest(
             "target project does not exist".into(),
         ));

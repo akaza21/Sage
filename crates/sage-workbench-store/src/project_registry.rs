@@ -7,7 +7,7 @@ pub(crate) mod seed;
 
 use std::path::{Path, PathBuf};
 
-use rusqlite::{Connection, params};
+use rusqlite::{Connection, Row, params};
 use sage_acp_protocol::contract::{ProjectGeneration, SageProjectId, SageRootId};
 use sage_core::{
     error::{AppError, AppResult},
@@ -24,7 +24,7 @@ use sage_workspace::Workspace;
 use uuid::Uuid;
 
 use self::rail::load_project_list;
-use self::seed::{active_project_in, insert_root};
+use sage_acp_store::insert_root;
 
 pub fn active_project_id(connection: &Connection) -> AppResult<Option<String>> {
     Ok(connection
@@ -36,22 +36,25 @@ pub fn active_project_id(connection: &Connection) -> AppResult<Option<String>> {
         .flatten())
 }
 
+pub(crate) fn is_active_project(connection: &Connection, project_id: &str) -> AppResult<bool> {
+    Ok(active_project_id(connection)?.as_deref() == Some(project_id))
+}
+
+pub(crate) fn project_exists(connection: &Connection, project_id: &str) -> AppResult<bool> {
+    connection.one(
+        "SELECT EXISTS(SELECT 1 FROM projects WHERE id=?1)",
+        [project_id],
+        |row| row.get(0),
+    )
+}
+
 pub fn root_records(connection: &Connection, project_id: &str) -> AppResult<Vec<RootRecord>> {
     let roots = connection.rows(
         "SELECT id, project_id, absolute_path, ordinal
          FROM project_roots WHERE project_id = ?1
          ORDER BY ordinal LIMIT ?2",
         params![project_id, MAX_ROOTS_PER_PROJECT + 1],
-        |row| {
-            Ok(RootRecord {
-                id: row.get(0)?,
-                project_id: row.get(1)?,
-                absolute_path: sage_core::win32_path::simplified(Path::new(
-                    &row.get::<_, String>(2)?,
-                )),
-                ordinal: row.get(3)?,
-            })
-        },
+        root_record,
     )?;
     if roots.len() > MAX_ROOTS_PER_PROJECT as usize {
         return Err(AppError::ResourceLimit(format!(
@@ -59,6 +62,15 @@ pub fn root_records(connection: &Connection, project_id: &str) -> AppResult<Vec<
         )));
     }
     Ok(roots)
+}
+
+pub(crate) fn root_record(row: &Row<'_>) -> rusqlite::Result<RootRecord> {
+    Ok(RootRecord {
+        id: row.get(0)?,
+        project_id: row.get(1)?,
+        absolute_path: sage_core::win32_path::simplified(Path::new(&row.get::<_, String>(2)?)),
+        ordinal: row.get(3)?,
+    })
 }
 
 pub trait ProjectRegistryStore {
@@ -140,13 +152,7 @@ impl ProjectRegistryStore for Database {
     fn repair_active_project(&self) -> AppResult<Option<String>> {
         let mut connection = self.write_connection()?;
         let transaction = connection.transaction().db()?;
-        let configured = transaction
-            .maybe(
-                "SELECT active_project_id FROM app_state WHERE singleton = 1",
-                [],
-                |row| row.get::<_, Option<String>>(0),
-            )?
-            .flatten();
+        let configured = active_project_id(&transaction)?;
         let configured_exists = configured.as_ref().is_some_and(|project_id| {
             transaction
                 .query_row(
@@ -196,16 +202,7 @@ impl ProjectRegistryStore for Database {
                 "SELECT id, project_id, absolute_path, ordinal
                  FROM project_roots WHERE id = ?1",
                 [root_id],
-                |row| {
-                    Ok(RootRecord {
-                        id: row.get(0)?,
-                        project_id: row.get(1)?,
-                        absolute_path: sage_core::win32_path::simplified(Path::new(
-                            &row.get::<_, String>(2)?,
-                        )),
-                        ordinal: row.get(3)?,
-                    })
-                },
+                root_record,
             )?
             .ok_or_else(|| AppError::InvalidRequest("unknown project root".into()))
     }
@@ -217,8 +214,7 @@ impl ProjectRegistryStore for Database {
         let canonical_key = conservative_overlap_key(&canonical);
         let mut connection = self.write_connection()?;
         let transaction = connection.transaction().db()?;
-        let active = active_project_in(&transaction)?;
-        if active.as_deref() != Some(project_id) {
+        if !is_active_project(&transaction, project_id)? {
             return Err(AppError::InvalidRequest(
                 "roots can only be added to the active project".into(),
             ));
@@ -266,13 +262,8 @@ pub(crate) fn project_summary_in(
         .into_iter()
         .map(|root| root_summary(&root))
         .collect();
-    let is_internal = connection.one(
-        "SELECT kind='privateChat' FROM projects WHERE id=?1",
-        [project_id],
-        |row| row.get(0),
-    )?;
     Ok(ProjectSummary {
-        is_internal,
+        is_internal: crate::private_chat::is_internal(connection, project_id)?,
         id: project_id.into(),
         name,
         roots,

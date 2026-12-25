@@ -1,4 +1,5 @@
-use rusqlite::params;
+use rusqlite::{Connection, params};
+use sage_acp_store::MAX_RESTORED_TABS;
 use sage_core::error::{AppError, AppResult};
 use sage_core::limits::LIMITS;
 use sage_db::query::Query;
@@ -16,7 +17,7 @@ pub fn validate_chat_identifier(label: &str, value: &str) -> AppResult<()> {
 }
 
 pub(crate) fn archived_chats_in(
-    connection: &rusqlite::Connection,
+    connection: &Connection,
     project_id: &str,
 ) -> AppResult<Vec<ArchivedChatSummary>> {
     connection.rows(
@@ -42,20 +43,81 @@ pub(crate) fn archived_chats_in(
     )
 }
 
-pub(crate) fn durable_chat_title_in(
-    transaction: &rusqlite::Transaction<'_>,
+pub(crate) fn require_tab_room(open_tabs: usize) -> AppResult<()> {
+    if open_tabs >= MAX_RESTORED_TABS {
+        return Err(AppError::ResourceLimit(format!(
+            "project layout has reached its {MAX_RESTORED_TABS}-tab limit"
+        )));
+    }
+    Ok(())
+}
+
+pub(crate) fn require_stored_tab_room(connection: &Connection, project_id: &str) -> AppResult<()> {
+    let open_tabs: i64 = connection.one(
+        "SELECT COUNT(*) FROM workbench_tabs WHERE project_id=?1",
+        [project_id],
+        |row| row.get(0),
+    )?;
+    require_tab_room(open_tabs as usize)
+}
+
+pub(crate) fn next_tab_position(connection: &Connection, project_id: &str) -> AppResult<i64> {
+    connection.one(
+        "SELECT COALESCE(MAX(position),-1)+1 FROM workbench_tabs WHERE project_id=?1",
+        [project_id],
+        |row| row.get(0),
+    )
+}
+
+pub(crate) fn first_chat_tab(
+    connection: &Connection,
+    project_id: &str,
+) -> AppResult<Option<String>> {
+    connection.maybe(
+        "SELECT id FROM workbench_tabs WHERE project_id=?1 AND kind='chat'
+         ORDER BY position, id LIMIT 1",
+        [project_id],
+        |row| row.get(0),
+    )
+}
+
+pub(crate) fn show_chat_tab(
+    connection: &Connection,
     project_id: &str,
     chat_id: &str,
+    now: i64,
+) -> AppResult<usize> {
+    connection.run(
+        "UPDATE project_layouts SET active_tab_id=?2, updated_at=?3 WHERE project_id=?1",
+        params![project_id, chat_id, now],
+    )
+}
+
+pub(crate) fn chat_is_attached(
+    connection: &Connection,
+    project_id: &str,
+    chat_id: &str,
+) -> AppResult<bool> {
+    connection.one(
+        "SELECT EXISTS(SELECT 1 FROM chat_tabs WHERE project_id=?1 AND chat_id=?2)",
+        [project_id, chat_id],
+        |row| row.get(0),
+    )
+}
+
+pub(crate) fn chat_title(
+    connection: &Connection,
+    project_id: &str,
+    chat_id: &str,
+    missing: &str,
 ) -> AppResult<String> {
-    transaction
+    connection
         .maybe(
             "SELECT title FROM chats WHERE project_id=?1 AND id=?2",
             params![project_id, chat_id],
             |row| row.get(0),
         )?
-        .ok_or_else(|| {
-            AppError::InvalidRequest("Chat tab does not reference an existing durable Chat".into())
-        })
+        .ok_or_else(|| AppError::InvalidRequest(missing.into()))
 }
 
 pub(crate) fn attach_chat_tab_in(
