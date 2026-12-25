@@ -1,4 +1,6 @@
-use sage_acp_core::{AdapterEgress, AdapterEvent, AdapterRuntimeError, ResourceMapper};
+use sage_acp_core::{
+    AdapterEgress, AdapterEvent, AdapterRuntimeError, OrAdapterError, ResourceMapper,
+};
 use sage_acp_protocol::{
     contract::SafeText,
     intent::NormalizedPayload,
@@ -26,7 +28,7 @@ impl PiRuntime {
                     "toolOutput",
                     "Pi attempted unapproved authority; blocked and abort requested",
                 )
-                .map_err(|_| AdapterRuntimeError::Frame)?,
+                .or_frame()?,
             );
         }
         self.deny = Some(DenyIntent {

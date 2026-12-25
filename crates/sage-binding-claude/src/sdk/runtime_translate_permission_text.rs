@@ -12,7 +12,8 @@ use super::super::{
 };
 use super::diffs::pending_file_change;
 use sage_acp_core::{
-    AdapterRuntimeError, CommandSummaryError, ResourceMapper, sanitize_permission_command_with_cwd,
+    AdapterRuntimeError, CommandSummaryError, OrAdapterError, ResourceMapper,
+    sanitize_permission_command_with_cwd,
 };
 use sage_acp_core::{neutralized, redact_reply};
 
@@ -64,7 +65,7 @@ pub(super) fn build_summary(
     };
     SafeText::new("permissionSummary", shown)
         .or_else(|_| SafeText::new("permissionSummary", label))
-        .map_err(|_| AdapterRuntimeError::Frame)
+        .or_frame()
 }
 
 pub(super) fn build_reason(

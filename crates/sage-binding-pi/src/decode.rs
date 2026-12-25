@@ -1,8 +1,8 @@
 use serde_json::Value;
 
 use super::protocol::AdapterError;
-use sage_acp_core::CommandWirePath;
 use sage_acp_core::reply_text;
+use sage_acp_core::{CommandWirePath, MessageFields};
 
 pub(super) const FRAME_BYTES: usize = 1_048_576;
 pub(super) const EXTERNAL_ID_BYTES: usize = 512;
@@ -79,8 +79,8 @@ pub(crate) fn decode_value_with_optional_request<'a>(
     let kind = bounded_field(object.get("type"), "record type", 128)?;
     if kind == "response" {
         if !object.contains_key("id")
-            && object.get("success").and_then(Value::as_bool) == Some(false)
-            && let Some(command) = object.get("command").and_then(Value::as_str)
+            && object.flag("success") == Some(false)
+            && let Some(command) = object.text("command")
             && let Some(id) = optional_request_id(command)
         {
             object.insert("id".into(), Value::String(id.to_owned()));
@@ -88,12 +88,9 @@ pub(crate) fn decode_value_with_optional_request<'a>(
         return Ok(Record::Response(Response {
             id: bounded_field(object.get("id"), "command ID", EXTERNAL_ID_BYTES)?,
             command: bounded_field(object.get("command"), "command", 128)?,
-            success: object
-                .get("success")
-                .and_then(Value::as_bool)
-                .ok_or(AdapterError::Malformed)?,
+            success: object.flag("success").ok_or(AdapterError::Malformed)?,
             data: object.remove("data").unwrap_or(Value::Null),
-            error: object.get("error").and_then(Value::as_str).map(|error| {
+            error: object.text("error").map(|error| {
                 let mut end = error.len().min(RESPONSE_ERROR_BYTES);
                 while !error.is_char_boundary(end) {
                     end -= 1;

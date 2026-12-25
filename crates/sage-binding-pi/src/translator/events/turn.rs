@@ -1,5 +1,6 @@
 use super::super::{ActiveTurn, PiTranslator, TurnPhase};
 use crate::{AdapterError, AdapterOutput, TerminalOutcome, protocol::CompactionSummary};
+use sage_acp_core::MessageFields;
 use sage_acp_protocol::intent::session_event::SessionActivityState;
 use serde_json::Value;
 
@@ -17,11 +18,10 @@ impl PiTranslator {
 
     pub(super) fn agent_end(&mut self, value: &Value) -> Result<Vec<AdapterOutput>, AdapterError> {
         let assistant_messages: Vec<&Value> = value
-            .get("messages")
-            .and_then(Value::as_array)
+            .list("messages")
             .into_iter()
             .flatten()
-            .filter(|message| message.get("role").and_then(Value::as_str) == Some("assistant"))
+            .filter(|message| message.text("role") == Some("assistant"))
             .collect();
         self.settle_injected();
         self.end_run(&assistant_messages)
@@ -88,7 +88,7 @@ impl PiTranslator {
         let mut outputs = Vec::new();
 
         if let Some(usage) = last_message.and_then(|message| message.get("usage")) {
-            let tokens = |key| usage.get(key).and_then(Value::as_u64).unwrap_or(0);
+            let tokens = |key| usage.number(key).unwrap_or(0);
             let input_raw = tokens("input");
             let output_tokens = tokens("output");
             let cache_read_tokens = tokens("cacheRead");
@@ -112,17 +112,17 @@ impl PiTranslator {
         let mut model_id: Option<String> = None;
         let mut provider_id: Option<String> = None;
         for message in messages {
-            if let Some(model) = message.get("model").and_then(Value::as_str) {
+            if let Some(model) = message.text("model") {
                 model_id = Some(model.to_owned());
             }
-            if let Some(provider) = message.get("provider").and_then(Value::as_str) {
+            if let Some(provider) = message.text("provider") {
                 provider_id = Some(provider.to_owned());
             }
             let Some(usage) = message.get("usage") else {
                 continue;
             };
             has_usage = true;
-            let tokens = |key| usage.get(key).and_then(Value::as_u64).unwrap_or(0);
+            let tokens = |key| usage.number(key).unwrap_or(0);
             total_input = total_input.saturating_add(tokens("input"));
             total_output = total_output.saturating_add(tokens("output"));
             total_cache_read = total_cache_read.saturating_add(tokens("cacheRead"));
@@ -177,11 +177,7 @@ impl PiTranslator {
         &mut self,
         value: &Value,
     ) -> Result<Vec<AdapterOutput>, AdapterError> {
-        let Some(attempt) = value
-            .get("attempt")
-            .and_then(Value::as_u64)
-            .filter(|attempt| *attempt > 0)
-        else {
+        let Some(attempt) = value.number("attempt").filter(|attempt| *attempt > 0) else {
             return Ok(vec![AdapterOutput::Absorbed]);
         };
         let turn = self.session_turn()?;
@@ -199,8 +195,7 @@ impl PiTranslator {
         turn.settlement_message =
             failure_detail(value.get("errorMessage")).or_else(|| turn.settlement_message.take());
         let max_attempts = value
-            .get("maxAttempts")
-            .and_then(Value::as_u64)
+            .number("maxAttempts")
             .filter(|maximum| *maximum >= attempt);
         turn.retry_waiting = Some(attempt);
         Ok(vec![
@@ -218,7 +213,7 @@ impl PiTranslator {
     }
 
     pub(super) fn retry_end(&mut self, value: &Value) -> Result<Vec<AdapterOutput>, AdapterError> {
-        let Some(success) = value.get("success").and_then(Value::as_bool) else {
+        let Some(success) = value.flag("success") else {
             return Ok(vec![AdapterOutput::Absorbed]);
         };
         let turn = self.session_turn()?;
@@ -305,7 +300,7 @@ fn bound_detail(detail: &str) -> Option<String> {
 }
 
 pub(super) fn summary_retry(value: &Value) -> AdapterOutput {
-    let attempt = |key| value.get(key).and_then(Value::as_u64).unwrap_or(1);
+    let attempt = |key| value.number(key).unwrap_or(1);
     let reason = super::display_text(value.get("errorMessage"), 512)
         .map_or_else(String::new, |reason| format!(": {reason}"));
     let text = Value::String(format!(

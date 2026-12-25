@@ -1,5 +1,5 @@
 use crate::protocol::CompactionSummary;
-use sage_acp_core::{AdapterEvent, AdapterRuntimeError};
+use sage_acp_core::{AdapterEvent, AdapterRuntimeError, OrAdapterError};
 use sage_acp_core::{clip_display, neutralized};
 use sage_acp_protocol::{
     contract::RequiredText,
@@ -20,10 +20,7 @@ const PI_COMPACTION_ACTIVITY: &str = "pi-compaction";
 impl PiRuntime {
     pub(super) fn start_compaction(&mut self) -> Result<AdapterEvent, AdapterRuntimeError> {
         let id = self.next_local_item("compaction")?;
-        self.active_turn
-            .as_mut()
-            .ok_or(AdapterRuntimeError::Operation)?
-            .compaction_id = Some(id.clone());
+        self.active_turn.as_mut().or_operation()?.compaction_id = Some(id.clone());
         self.item(
             id,
             ItemLifecycle::Started,
@@ -71,14 +68,11 @@ impl PiRuntime {
             .filter(|text| !text.is_empty())
             .map(|text| RequiredText::new("activityProgress", text))
             .transpose()
-            .map_err(|_| AdapterRuntimeError::Frame)?;
+            .or_frame()?;
         let activity = SessionActivity {
-            id: ExternalId::new("activityId", PI_COMPACTION_ACTIVITY)
-                .map_err(|_| AdapterRuntimeError::Frame)?,
-            kind: RequiredText::new("activityKind", "compaction")
-                .map_err(|_| AdapterRuntimeError::Frame)?,
-            label: RequiredText::new("activityLabel", label)
-                .map_err(|_| AdapterRuntimeError::Frame)?,
+            id: ExternalId::new("activityId", PI_COMPACTION_ACTIVITY).or_frame()?,
+            kind: RequiredText::new("activityKind", "compaction").or_frame()?,
+            label: RequiredText::new("activityLabel", label).or_frame()?,
             state: SessionActivityState::Completed,
             progress,
             command_line: None,
@@ -98,7 +92,7 @@ impl PiRuntime {
             .active_turn
             .as_mut()
             .and_then(|turn| turn.compaction_id.take())
-            .ok_or(AdapterRuntimeError::Operation)?;
+            .or_operation()?;
         self.item(id, lifecycle, None, NormalizedPayload::CompactionNotice)
     }
 }

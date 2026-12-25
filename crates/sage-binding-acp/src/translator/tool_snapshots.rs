@@ -11,7 +11,7 @@ use sage_core::text::clip_utf8;
 
 use super::super::surface::ToolCallContentKind;
 use super::{ResourceMapper, StandardAcpTranslator, TranslationError};
-use sage_acp_core::{sanitized_command_output, sanitized_content_output};
+use sage_acp_core::{MessageFields, sanitized_command_output, sanitized_content_output};
 
 type CommandSnapshot = (
     Option<SafeText<65536>>,
@@ -189,8 +189,7 @@ pub(super) fn path_locations(
             let mut mapped = Vec::with_capacity(cap);
             for location in locations.iter().take(cap) {
                 let path = location
-                    .get("path")
-                    .and_then(Value::as_str)
+                    .text("path")
                     .ok_or(TranslationError::MalformedFrame)?;
                 mapped.push(map_location(path, resources));
             }
@@ -245,7 +244,7 @@ pub(super) fn command_update_payload(
     update: &Map<String, Value>,
     locations: Option<BoundedVec<SafeResourceLocation, COMMAND_RESOURCE_LIMIT>>,
 ) -> Result<CommandPatch, TranslationError> {
-    if let Some(output) = update.get("rawOutput").and_then(Value::as_str) {
+    if let Some(output) = update.text("rawOutput") {
         let (_, unwrapped) = unwrap_command_envelope(output);
         return Ok(CommandPatch {
             output: Some(Some(retained_output(unwrapped)?)),
@@ -303,17 +302,16 @@ fn command_block_text(entry: &Value) -> Option<&str> {
 }
 
 pub(super) fn content_block_text(entry: &Value) -> Option<&str> {
-    if entry.get("type").and_then(Value::as_str) == Some("text")
-        && let Some(text) = entry.get("text").and_then(Value::as_str)
+    if entry.text("type") == Some("text")
+        && let Some(text) = entry.text("text")
     {
         return Some(text);
     }
-    let content = (entry.get("type").and_then(Value::as_str)
-        == Some(ToolCallContentKind::Content.as_wire()))
-    .then(|| entry.get("content"))
-    .flatten()?;
-    (content.get("type").and_then(Value::as_str) == Some("text"))
-        .then(|| content.get("text").and_then(Value::as_str))
+    let content = (entry.text("type") == Some(ToolCallContentKind::Content.as_wire()))
+        .then(|| entry.get("content"))
+        .flatten()?;
+    (content.text("type") == Some("text"))
+        .then(|| content.text("text"))
         .flatten()
 }
 

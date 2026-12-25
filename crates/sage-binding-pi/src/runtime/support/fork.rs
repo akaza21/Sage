@@ -1,7 +1,7 @@
 use serde_json::Value;
 
 use crate::{NativeCommand, NativeRequest, Operation, session_file_key};
-use sage_acp_core::{AdapterEgress, AdapterRuntimeError, NativeRpcReply};
+use sage_acp_core::{AdapterEgress, AdapterRuntimeError, NativeRpcReply, OrAdapterError};
 use sage_acp_protocol::intent::ExternalId;
 
 use super::super::{PiRuntime, RequestKind};
@@ -63,7 +63,7 @@ impl PiRuntime {
         if self.forks.len() >= MAX_TRACKED_FORKS {
             return Err(AdapterRuntimeError::BatchCount);
         }
-        let home = self.home_path().ok_or(AdapterRuntimeError::Operation)?;
+        let home = self.home_path().or_operation()?;
         let egress = self.begin_native(NativeRequest::ForkMessages)?;
         let command_id = self.command_id(&egress)?;
         self.fork = Some(Fork {
@@ -80,7 +80,7 @@ impl PiRuntime {
         if self.forks.len() >= MAX_TRACKED_FORKS {
             return Err(AdapterRuntimeError::BatchCount);
         }
-        let home = self.home_path().ok_or(AdapterRuntimeError::Operation)?;
+        let home = self.home_path().or_operation()?;
         let egress = self.begin_native(NativeRequest::Clone)?;
         let command_id = self.command_id(&egress)?;
         self.fork = Some(Fork {
@@ -111,12 +111,7 @@ impl PiRuntime {
         data: Option<Value>,
         awaited: bool,
     ) -> Result<Option<AdapterEgress>, AdapterRuntimeError> {
-        let step = self
-            .fork
-            .as_ref()
-            .ok_or(AdapterRuntimeError::Frame)?
-            .step
-            .clone();
+        let step = self.fork.as_ref().or_frame()?.step.clone();
         let cancelled = data.as_ref().map(|data| data["cancelled"].as_bool());
         let (step, request) = match (step, command) {
             (ForkStep::Selecting { home, target }, NativeCommand::ForkMessages) => {
@@ -156,7 +151,7 @@ impl PiRuntime {
             _ => return Err(self.lost_fork()),
         };
 
-        self.fork.as_mut().ok_or(AdapterRuntimeError::Frame)?.step = step;
+        self.fork.as_mut().or_frame()?.step = step;
         let Ok(egress) = self.begin_one(Operation::Native(request), RequestKind::Native) else {
             return Err(self.lost_fork());
         };
@@ -166,10 +161,7 @@ impl PiRuntime {
         if awaited {
             self.native_pending = Some(command_id.clone());
         }
-        self.fork
-            .as_mut()
-            .ok_or(AdapterRuntimeError::Frame)?
-            .command_id = command_id;
+        self.fork.as_mut().or_frame()?.command_id = command_id;
         Ok(Some(egress))
     }
 
@@ -243,7 +235,7 @@ impl PiRuntime {
             .forks
             .iter()
             .position(|known| known.key.as_ref() == Some(fork))
-            .ok_or(AdapterRuntimeError::Operation)?;
+            .or_operation()?;
         let released = if committed {
             self.forks.remove(index);
             true

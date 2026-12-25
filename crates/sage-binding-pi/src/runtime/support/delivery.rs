@@ -1,5 +1,6 @@
 use sage_acp_core::{
-    AdapterEgress, AdapterRuntimeError, EgressResolution, EgressToken, OutboundFrame,
+    AdapterEgress, AdapterRuntimeError, EgressResolution, EgressToken, OrAdapterError,
+    OutboundFrame,
 };
 
 use super::super::{DeliveryPhase, DenyStage, PiRuntime, RequestKind};
@@ -7,10 +8,7 @@ use crate::Operation;
 
 impl PiRuntime {
     pub(in crate::runtime) fn rollback(&mut self, id: u64) -> Result<(), AdapterRuntimeError> {
-        let reservation = self
-            .reservations
-            .remove(&id)
-            .ok_or(AdapterRuntimeError::EgressIntent)?;
+        let reservation = self.reservations.remove(&id).or_egress_intent()?;
         self.translator
             .reject_before_write(&reservation.command_id)
             .map_err(super::map_pi)?;
@@ -48,24 +46,16 @@ impl PiRuntime {
         token: &EgressToken,
         resolution: EgressResolution,
     ) -> Result<(), AdapterRuntimeError> {
-        let id = token
-            .request_id()
-            .ok_or(AdapterRuntimeError::EgressIntent)?;
+        let id = token.request_id().or_egress_intent()?;
         match resolution {
             EgressResolution::QueueRejected | EgressResolution::WriteZeroBytes => self.rollback(id),
             EgressResolution::Queued => {
-                let reservation = self
-                    .reservations
-                    .get_mut(&id)
-                    .ok_or(AdapterRuntimeError::EgressIntent)?;
+                let reservation = self.reservations.get_mut(&id).or_egress_intent()?;
                 reservation.phase = DeliveryPhase::Queued;
                 Ok(())
             }
             EgressResolution::Written => {
-                let reservation = self
-                    .reservations
-                    .get(&id)
-                    .ok_or(AdapterRuntimeError::EgressIntent)?;
+                let reservation = self.reservations.get(&id).or_egress_intent()?;
                 if reservation.phase != DeliveryPhase::Queued
                     && !matches!(
                         reservation.kind,
@@ -90,10 +80,7 @@ impl PiRuntime {
                 Ok(())
             }
             EgressResolution::DeliveryUnknown => {
-                let reservation = self
-                    .reservations
-                    .remove(&id)
-                    .ok_or(AdapterRuntimeError::EgressIntent)?;
+                let reservation = self.reservations.remove(&id).or_egress_intent()?;
 
                 if self.native_pending.as_ref() == Some(&reservation.command_id) {
                     self.native_pending = None;
@@ -118,28 +105,18 @@ impl PiRuntime {
     }
 
     pub(super) fn mandatory_abort(&mut self) -> Result<Option<AdapterEgress>, AdapterRuntimeError> {
-        let deny = self
-            .deny
-            .as_ref()
-            .ok_or(AdapterRuntimeError::MandatoryDenyTeardown)?;
+        let deny = self.deny.as_ref().or_teardown()?;
         if !deny.command_id.is_empty() {
             return Ok(None);
         }
-        let mut outbound = self
-            .translator
-            .begin(Operation::Abort)
-            .map_err(|_| AdapterRuntimeError::MandatoryDenyTeardown)?;
+        let mut outbound = self.translator.begin(Operation::Abort).or_teardown()?;
         if outbound.len() != 1 {
             return Err(AdapterRuntimeError::MandatoryDenyTeardown);
         }
         self.translator.latch_authority_denial();
         let outbound = outbound.remove(0);
-        let frame = OutboundFrame::new(outbound.line.into_bytes())
-            .map_err(|_| AdapterRuntimeError::MandatoryDenyTeardown)?;
-        let deny = self
-            .deny
-            .as_mut()
-            .ok_or(AdapterRuntimeError::MandatoryDenyTeardown)?;
+        let frame = OutboundFrame::new(outbound.line.into_bytes()).or_teardown()?;
+        let deny = self.deny.as_mut().or_teardown()?;
         deny.command_id = outbound.command_id;
         Ok(Some(AdapterEgress::new(
             frame,
@@ -148,16 +125,11 @@ impl PiRuntime {
     }
 
     pub(crate) fn commit_deny(&mut self, token: &EgressToken) -> Result<(), AdapterRuntimeError> {
-        let (request, replay) = token
-            .deny_request()
-            .ok_or(AdapterRuntimeError::EgressIntent)?;
+        let (request, replay) = token.deny_request().or_egress_intent()?;
         if replay {
             return Err(AdapterRuntimeError::EgressIntent);
         }
-        let deny = self
-            .deny
-            .as_mut()
-            .ok_or(AdapterRuntimeError::EgressIntent)?;
+        let deny = self.deny.as_mut().or_egress_intent()?;
         if deny.request_id.as_str() != request {
             return Err(AdapterRuntimeError::EgressIntent);
         }
@@ -173,9 +145,7 @@ impl PiRuntime {
         token: EgressToken,
         resolution: EgressResolution,
     ) -> Result<(), AdapterRuntimeError> {
-        let (request, replay) = token
-            .deny_request()
-            .ok_or(AdapterRuntimeError::EgressIntent)?;
+        let (request, replay) = token.deny_request().or_egress_intent()?;
         if replay {
             return Err(AdapterRuntimeError::EgressIntent);
         }
@@ -188,10 +158,7 @@ impl PiRuntime {
             self.poison();
             return Err(AdapterRuntimeError::MandatoryDenyTeardown);
         }
-        let deny = self
-            .deny
-            .as_mut()
-            .ok_or(AdapterRuntimeError::EgressIntent)?;
+        let deny = self.deny.as_mut().or_egress_intent()?;
         if deny.request_id.as_str() != request {
             return Err(AdapterRuntimeError::EgressIntent);
         }

@@ -1,5 +1,5 @@
 use super::super::PiRuntime;
-use sage_acp_core::{AdapterEgress, AdapterRuntimeError};
+use sage_acp_core::{AdapterEgress, AdapterRuntimeError, OrAdapterError};
 
 impl PiRuntime {
     pub(in crate::runtime) fn begin_title_request(
@@ -8,7 +8,7 @@ impl PiRuntime {
     ) -> Result<(), AdapterRuntimeError> {
         self.launch
             .as_ref()
-            .ok_or(AdapterRuntimeError::LaunchUnavailable)?
+            .or_launch_unavailable()?
             .revalidate_title()?;
         let model = self
             .title_model_override
@@ -25,14 +25,14 @@ impl PiRuntime {
                         .find(|model| format!("{}:{}", model.provider, model.id) == *current)
                 })
             })
-            .ok_or(AdapterRuntimeError::Operation)?;
+            .or_operation()?;
         if self.active_turn.is_some() || self.title_request.is_some() || input.len() > 4096 {
             return Err(AdapterRuntimeError::Operation);
         }
         let command = self
             .title_launch
             .as_ref()
-            .ok_or(AdapterRuntimeError::LaunchUnavailable)?
+            .or_launch_unavailable()?
             .command(model)?;
         self.title_request = Some(crate::title_request::start(command, input)?);
         Ok(())

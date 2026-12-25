@@ -5,7 +5,7 @@ use crate::{
 };
 use sage_acp_core::{
     AdapterBatch, AdapterEgress, AdapterEvent, AdapterRuntimeError, EgressToken, Frame,
-    OutboundFrame, request_payload_digest,
+    MessageFields, OrAdapterError, OutboundFrame, request_payload_digest,
 };
 use sage_acp_protocol::{
     access_mode::SessionAccessMode,
@@ -24,9 +24,9 @@ pub(super) fn reply(
     token: EgressToken,
 ) -> Result<AdapterEgress, AdapterRuntimeError> {
     let bytes = serde_json::to_vec(&json!({"type":"extension_ui_response", "id":id,"value":value}))
-        .map_err(|_| AdapterRuntimeError::Frame)?;
+        .or_frame()?;
     Ok(AdapterEgress::new(
-        OutboundFrame::new(bytes).map_err(|_| AdapterRuntimeError::Frame)?,
+        OutboundFrame::new(bytes).or_frame()?,
         token,
     ))
 }
@@ -47,7 +47,7 @@ impl PiRuntime {
             root_id.as_str(),
             root.as_path(),
         )
-        .map_err(|_| AdapterRuntimeError::LaunchUnavailable)?;
+        .or_launch_unavailable()?;
         self.enable_bridge(workspace);
         Ok(())
     }
@@ -70,11 +70,10 @@ impl PiRuntime {
         frame: &Frame,
     ) -> Result<AdapterBatch, AdapterRuntimeError> {
         let id = value
-            .get("id")
-            .and_then(Value::as_str)
+            .text("id")
             .filter(|id| !id.is_empty() && id.len() <= 512)
-            .ok_or(AdapterRuntimeError::Frame)?;
-        crate::decode::validate_opaque_text(id, 512).map_err(|_| AdapterRuntimeError::Frame)?;
+            .or_frame()?;
+        crate::decode::validate_opaque_text(id, 512).or_frame()?;
         let refused = |refusal: Refusal| {
             AdapterBatch::new(
                 Vec::new(),
@@ -85,12 +84,9 @@ impl PiRuntime {
                 )?],
             )
         };
-        let title = value.get("title").and_then(Value::as_str).unwrap_or("");
-        let body = value
-            .get("placeholder")
-            .and_then(Value::as_str)
-            .unwrap_or("");
-        if value.get("method").and_then(Value::as_str) != Some("input") {
+        let title = value.text("title").unwrap_or("");
+        let body = value.text("placeholder").unwrap_or("");
+        if value.text("method") != Some("input") {
             return refused(Refusal::Unsupported);
         }
         if self.active_turn.is_none() || self.poisoned {
@@ -170,12 +166,10 @@ impl PiRuntime {
                 form: None,
                 received_at: std::time::Instant::now(),
                 timeout_ms: None,
-                digest: request_payload_digest(frame).map_err(|_| AdapterRuntimeError::Frame)?,
+                digest: request_payload_digest(frame).or_frame()?,
             });
-            let event = self.permission_event(
-                id.into(),
-                request_payload_digest(frame).map_err(|_| AdapterRuntimeError::Frame)?,
-            )?;
+            let event =
+                self.permission_event(id.into(), request_payload_digest(frame).or_frame()?)?;
             if let AdapterEvent::PermissionRequest { payload, .. } = &event
                 && !sage_acp_core::permission_payload_fits(payload)
             {
@@ -213,22 +207,21 @@ impl PiRuntime {
             return refused(Refusal::Inactive);
         }
         let root_id = sage_acp_protocol::contract::SageRootId::parse(bridge.workspace.root_id())
-            .map_err(|_| AdapterRuntimeError::Frame)?;
+            .or_frame()?;
         let resource =
             sage_acp_protocol::intent::SafeResourceRef::new(root_id, edit.relative.clone())
-                .map_err(|_| AdapterRuntimeError::Frame)?;
+                .or_frame()?;
         let admission = admit_pair(&edit.old, &edit.new);
         if let Err(refusal) = write::commit(&bridge.workspace, &edit) {
             return refused(refusal);
         }
-        let external = ExternalId::new("piFileId", format!("file-{}", edit.tool_id))
-            .map_err(|_| AdapterRuntimeError::Frame)?;
+        let external = ExternalId::new("piFileId", format!("file-{}", edit.tool_id)).or_frame()?;
         let (additions, deletions) = sage_acp_protocol::intent::line_delta(&edit.old, &edit.new);
         let verb = if edit.created { "Created" } else { "Edited" };
         let facts = FileChangeFacts {
             resource: SafeResourceLocation::Resource { resource },
             summary: SafeText::new("fileSummary", format!("{verb} {}", edit.relative))
-                .map_err(|_| AdapterRuntimeError::Frame)?,
+                .or_frame()?,
             additions: Some(additions),
             deletions: Some(deletions),
             operation: if edit.created {

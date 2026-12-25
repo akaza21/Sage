@@ -8,7 +8,9 @@ use sage_acp_protocol::{
 use sage_core::limits::{COMMAND_RESOURCE_LIMIT, LIMITS};
 use sage_core::text::clip_utf8;
 
-use sage_acp_core::{AdapterEvent, AdapterIdentity, AdapterRuntimeError, ReplyStream, ToolLedger};
+use sage_acp_core::{
+    AdapterEvent, AdapterIdentity, AdapterRuntimeError, OrAdapterError, ReplyStream, ToolLedger,
+};
 
 #[path = "runtime_translate_diffs.rs"]
 pub(super) mod diffs;
@@ -41,7 +43,7 @@ pub(super) struct TurnIds<'a> {
 
 impl TurnIds<'_> {
     pub(super) fn turn_id(&self) -> Result<AdapterIdentity, AdapterRuntimeError> {
-        let (turn_id, client_message_id) = self.turn.ok_or(AdapterRuntimeError::Frame)?;
+        let (turn_id, client_message_id) = self.turn.or_frame()?;
         Ok(AdapterIdentity {
             binding_digest: self.binding_digest,
             runtime_epoch: self.runtime_epoch,
@@ -53,7 +55,7 @@ impl TurnIds<'_> {
     }
 
     pub(super) fn item_id(&self, key: &ExternalId) -> Result<AdapterIdentity, AdapterRuntimeError> {
-        let (turn_id, client_message_id) = self.turn.ok_or(AdapterRuntimeError::Frame)?;
+        let (turn_id, client_message_id) = self.turn.or_frame()?;
         Ok(AdapterIdentity {
             binding_digest: self.binding_digest,
             runtime_epoch: self.runtime_epoch,
@@ -244,7 +246,7 @@ impl SdkTranslator {
         } else {
             snapshot.streaming()
         };
-        let safe = SafeText::new("text", shown).map_err(|_| AdapterRuntimeError::Frame)?;
+        let safe = SafeText::new("text", shown).or_frame()?;
         let payload = if is_thought {
             NormalizedPayload::ThoughtSummary {
                 summary: safe,

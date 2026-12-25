@@ -1,3 +1,4 @@
+use sage_acp_core::MessageFields;
 use serde_json::{Map, Value};
 use sha2::{Digest, Sha256};
 
@@ -81,7 +82,7 @@ pub(super) fn hook_run(
         None | Some(Value::Null) => None,
         Some(_) => text(params, "turnId", 512).ok(),
     };
-    let Some(run) = params.get("run").and_then(Value::as_object) else {
+    let Some(run) = params.object("run") else {
         record_unprojected(method);
         return Ok(IngressDisposition::IgnoredLate);
     };
@@ -202,12 +203,11 @@ fn progress(run: &Map<String, Value>, status: RunStatus) -> Option<String> {
         prefix => SESSION_ACTIVITY_PROGRESS_BYTES - prefix.len() - ": ".len(),
     };
     let output = run
-        .get("entries")
-        .and_then(Value::as_array)
+        .list("entries")
         .into_iter()
         .flatten()
         .filter_map(Value::as_object)
-        .find(|entry| entry.get("kind").and_then(Value::as_str) != Some("context"))
+        .find(|entry| entry.text("kind") != Some("context"))
         .and_then(|entry| bounded_wire_text(entry.get("text")))
         .and_then(|text| status_line(text, budget));
     match (prefix, output) {

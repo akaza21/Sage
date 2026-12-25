@@ -1,5 +1,5 @@
 use sage_acp_core::Prompt;
-use sage_acp_core::{AdapterEgress, AdapterEvent, AdapterRuntimeError};
+use sage_acp_core::{AdapterEgress, AdapterEvent, AdapterRuntimeError, OrAdapterError};
 
 use super::super::{PiRuntime, RequestKind};
 use crate::Operation;
@@ -25,10 +25,7 @@ impl PiRuntime {
             },
             RequestKind::Steer,
         )?;
-        let request_id = egress
-            .token()
-            .request_id()
-            .ok_or(AdapterRuntimeError::Operation)?;
+        let request_id = egress.token().request_id().or_operation()?;
         let command_id = self.reservations[&request_id].command_id.clone();
         self.steering = Steering {
             pending: Some((command_id, request_id)),

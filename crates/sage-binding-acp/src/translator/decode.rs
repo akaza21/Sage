@@ -12,7 +12,7 @@ use sage_core::limits::LIMITS;
 
 use super::super::profile::StandardAcpProfile;
 use super::{AdapterEvent, TranslationError};
-use sage_acp_core::{normalized_label_text, normalized_text};
+use sage_acp_core::{MessageFields, normalized_label_text, normalized_text};
 
 const PERMISSION_ENVELOPE_BYTES: usize = 512;
 
@@ -20,7 +20,7 @@ pub(super) fn structural_subagent(update: &Map<String, Value>) -> bool {
     if super::collaboration::has_structural_subagent_shape(update) {
         return true;
     }
-    let Some(meta) = update.get("_meta").and_then(Value::as_object) else {
+    let Some(meta) = update.object("_meta") else {
         return false;
     };
     [
@@ -86,8 +86,7 @@ pub(super) fn offered_option_kinds(
     params: &Map<String, Value>,
 ) -> Result<Option<BoundedVec<PermissionOptionKind, 8>>, TranslationError> {
     params
-        .get("options")
-        .and_then(Value::as_array)
+        .list("options")
         .map(|options| {
             if options.len() > 8 {
                 return Err(TranslationError::PermissionLimit);
@@ -96,16 +95,14 @@ pub(super) fn offered_option_kinds(
                 .iter()
                 .filter(|option| {
                     option
-                        .get("optionId")
-                        .and_then(Value::as_str)
+                        .text("optionId")
                         .is_some_and(|id| !id.is_empty() && id.len() <= 64)
                 })
                 .filter_map(|option| {
                     match option
-                        .get("kind")
-                        .and_then(Value::as_str)
+                        .text("kind")
                         .filter(|kind| !kind.is_empty())
-                        .or_else(|| option.get("name").and_then(Value::as_str))
+                        .or_else(|| option.text("name"))
                         .filter(|text| text.len() <= 64)?
                         .to_ascii_lowercase()
                         .as_str()
@@ -132,8 +129,7 @@ pub(super) fn plan_event(
     external_key: ExternalId,
 ) -> Result<AdapterEvent, TranslationError> {
     let entries = update
-        .get("entries")
-        .and_then(Value::as_array)
+        .list("entries")
         .ok_or(TranslationError::MalformedFrame)?;
     if entries.len() > MAX_PLAN_ENTRIES {
         return Err(TranslationError::PlanLimit);
@@ -141,14 +137,9 @@ pub(super) fn plan_event(
     let mut normalized = Vec::with_capacity(entries.len());
     for entry in entries {
         let content = entry
-            .get("content")
-            .and_then(Value::as_str)
+            .text("content")
             .ok_or(TranslationError::MalformedFrame)?;
-        let state = match entry
-            .get("status")
-            .and_then(Value::as_str)
-            .unwrap_or("pending")
-        {
+        let state = match entry.text("status").unwrap_or("pending") {
             "pending" => NormalizedPlanState::Pending,
             "in_progress" | "inProgress" => NormalizedPlanState::InProgress,
             "completed" => NormalizedPlanState::Completed,
@@ -172,10 +163,7 @@ pub(super) fn plan_event(
 }
 
 pub(super) fn usage_object(parent: &Map<String, Value>) -> &Map<String, Value> {
-    parent
-        .get("usage")
-        .and_then(Value::as_object)
-        .unwrap_or(parent)
+    parent.object("usage").unwrap_or(parent)
 }
 
 pub(super) fn stated_context_window(usage: &Map<String, Value>) -> Option<u32> {
@@ -207,7 +195,7 @@ pub(super) fn optional_external_key(
     fallback: &str,
     turn_scope: Option<&str>,
 ) -> Result<ExternalId, TranslationError> {
-    match object.get("itemId").and_then(Value::as_str) {
+    match object.text("itemId") {
         Some(stated) => RequiredText::new("externalItemId", stated).map_err(Into::into),
         None => turn_scoped_key(fallback, turn_scope),
     }
@@ -297,10 +285,7 @@ pub(super) fn object<'a>(
     parent: &'a Value,
     key: &str,
 ) -> Result<&'a Map<String, Value>, TranslationError> {
-    parent
-        .get(key)
-        .and_then(Value::as_object)
-        .ok_or(TranslationError::MalformedFrame)
+    parent.object(key).ok_or(TranslationError::MalformedFrame)
 }
 
 pub(super) fn object_value(value: Option<&Value>) -> Result<&Map<String, Value>, TranslationError> {
@@ -313,8 +298,5 @@ pub(super) fn string<'a>(
     object: &'a Map<String, Value>,
     key: &str,
 ) -> Result<&'a str, TranslationError> {
-    object
-        .get(key)
-        .and_then(Value::as_str)
-        .ok_or(TranslationError::MalformedFrame)
+    object.text(key).ok_or(TranslationError::MalformedFrame)
 }

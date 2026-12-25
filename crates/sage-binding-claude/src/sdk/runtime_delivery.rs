@@ -9,7 +9,7 @@ use super::{
     ActiveSdkSession, ClaudeSdkRuntime, DeliveryUnknown, InflightOutcome, MAX_OPEN_DELIVERIES,
     Sent, oversize::NoResources,
 };
-use sage_acp_core::{AdapterRuntimeError, EgressResolution, EgressToken};
+use sage_acp_core::{AdapterRuntimeError, EgressResolution, EgressToken, OrAdapterError};
 use sage_acp_protocol::{
     contract::{RuntimeEpoch, SageAgentSessionId},
     lifecycle::ToolState,
@@ -21,7 +21,7 @@ pub(super) fn turn_ids_of<'a>(
     session_id: &'a SageAgentSessionId,
     active: Option<&'a ActiveSdkSession>,
 ) -> Result<TurnIds<'a>, AdapterRuntimeError> {
-    let active = active.ok_or(AdapterRuntimeError::Frame)?;
+    let active = active.or_frame()?;
     Ok(TurnIds {
         binding_digest: binding.binding_digest(),
         runtime_epoch: epoch,
@@ -106,7 +106,7 @@ impl ClaudeSdkRuntime {
                 .get(request_id)
                 .filter(|record| record.state == DenialState::Pending)
                 .map(|record| record.tool_id.clone())
-                .ok_or(AdapterRuntimeError::MandatoryDenyTeardown)?;
+                .or_teardown()?;
             self.settle_refused_tool(&tool_id, ToolState::Cancelled, "Permission cancelled")?;
             if let Some(record) = self.denials.get_mut(request_id) {
                 record.reply = PermissionReply::Cancelled;
@@ -123,13 +123,13 @@ impl ClaudeSdkRuntime {
                 .get(request_id)
                 .is_some_and(|record| record.state == DenialState::Written)
                 .then_some(())
-                .ok_or(AdapterRuntimeError::MandatoryDenyTeardown);
+                .or_teardown();
         }
         let (state, tool_id) = self
             .denials
             .get(request_id)
             .map(|record| (record.state, record.tool_id.clone()))
-            .ok_or(AdapterRuntimeError::MandatoryDenyTeardown)?;
+            .or_teardown()?;
         if state == DenialState::Pending {
             self.settle_refused_tool(&tool_id, ToolState::Declined, "Permission declined")?;
             if let Some(record) = self.denials.get_mut(request_id) {
@@ -145,7 +145,7 @@ impl ClaudeSdkRuntime {
                 )
             })
             .then_some(())
-            .ok_or(AdapterRuntimeError::MandatoryDenyTeardown)
+            .or_teardown()
     }
 
     fn settle_refused_tool(
@@ -164,7 +164,7 @@ impl ClaudeSdkRuntime {
             self.translator
                 .settle_tool_permission(tool_id, state, message, &identity, &NoResources)
         })
-        .map_err(|_| AdapterRuntimeError::MandatoryDenyTeardown)?;
+        .or_teardown()?;
         self.deferred.extend(
             events
                 .into_iter()
@@ -219,7 +219,7 @@ impl ClaudeSdkRuntime {
                         PermissionReply::AllowOnce | PermissionReply::AllowAlways
                     )
                 })
-                .ok_or(AdapterRuntimeError::EgressIntent)?;
+                .or_egress_intent()?;
             record.state = match (resolution, record.state) {
                 (EgressResolution::Queued, DenialState::Pending | DenialState::Queued) => {
                     DenialState::Queued
@@ -245,7 +245,7 @@ impl ClaudeSdkRuntime {
                 .denials
                 .get_mut(request_id)
                 .filter(|record| record.reply == PermissionReply::Cancelled)
-                .ok_or(AdapterRuntimeError::EgressIntent)?;
+                .or_egress_intent()?;
             record.state = match (resolution, record.state) {
                 (EgressResolution::Queued, DenialState::Committed | DenialState::Queued) => {
                     DenialState::Queued
@@ -275,12 +275,9 @@ impl ClaudeSdkRuntime {
                 .get(request_id)
                 .is_some_and(|record| record.state == DenialState::Written)
                 .then_some(())
-                .ok_or(AdapterRuntimeError::MandatoryDenyTeardown);
+                .or_teardown();
         }
-        let record = self
-            .denials
-            .get_mut(request_id)
-            .ok_or(AdapterRuntimeError::MandatoryDenyTeardown)?;
+        let record = self.denials.get_mut(request_id).or_teardown()?;
         record.state = match (resolution, record.state) {
             (EgressResolution::Queued, DenialState::Committed | DenialState::Queued) => {
                 DenialState::Queued

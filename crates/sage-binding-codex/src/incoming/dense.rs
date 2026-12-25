@@ -5,7 +5,8 @@ use sage_core::text::truncate_utf8;
 
 use super::{CodexAdapter, IngressError, record_unprojected};
 use sage_acp_core::{
-    DenseSchema, TRUNCATED_PAYLOAD_SUFFIX, compact_dense_value, write_bounded_json_preview,
+    DenseSchema, MessageFields, TRUNCATED_PAYLOAD_SUFFIX, compact_dense_value,
+    write_bounded_json_preview,
 };
 
 const BOUNDED_PREVIEW_BYTES: usize = 8_192;
@@ -26,7 +27,7 @@ pub(super) fn compact_dense_notification(
     if object.contains_key("result") || object.contains_key("error") {
         return None;
     }
-    let Some(method) = object.get("method").and_then(Value::as_str) else {
+    let Some(method) = object.text("method") else {
         return Some(Err(IngressError::Malformed));
     };
     if method.is_empty()
@@ -66,10 +67,7 @@ pub(super) fn compact_dense_notification(
         return Some(Err(IngressError::Malformed));
     };
 
-    let thread = params
-        .get("threadId")
-        .and_then(Value::as_str)
-        .map(str::to_owned);
+    let thread = params.text("threadId").map(str::to_owned);
     if let Some(thread_id) = thread.as_deref()
         && !adapter.is_bound_child_thread(thread_id)
         && adapter.ignore_unbound_thread_notification(thread_id)
@@ -203,16 +201,8 @@ fn is_critical_projected_notification(method: &str) -> bool {
 }
 
 fn compact_item_payload(item: &mut Map<String, Value>, is_bound_child: bool, method: &str) {
-    let kind = item
-        .get("type")
-        .and_then(Value::as_str)
-        .map(str::to_owned)
-        .unwrap_or_default();
-    let item_id = item
-        .get("id")
-        .and_then(Value::as_str)
-        .map(str::to_owned)
-        .unwrap_or_default();
+    let kind = item.text("type").map(str::to_owned).unwrap_or_default();
+    let item_id = item.text("id").map(str::to_owned).unwrap_or_default();
 
     if is_bound_child
         && !matches!(

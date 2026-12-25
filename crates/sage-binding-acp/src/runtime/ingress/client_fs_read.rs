@@ -1,3 +1,4 @@
+use sage_acp_core::MessageFields;
 use std::{
     fs::File,
     io::{BufRead, BufReader, Read},
@@ -18,20 +19,14 @@ impl StandardAcpRuntime {
         if !self.profile.client_capabilities.read_text_file {
             return Err(-32000);
         }
-        let params = value
-            .get("params")
-            .and_then(Value::as_object)
-            .ok_or(-32602)?;
+        let params = value.object("params").ok_or(-32602)?;
         for key in params.keys() {
             if !matches!(key.as_str(), "sessionId" | "path" | "line" | "limit") {
                 return Err(-32602);
             }
         }
-        let session = params
-            .get("sessionId")
-            .and_then(Value::as_str)
-            .ok_or(-32602)?;
-        let raw_path = params.get("path").and_then(Value::as_str).ok_or(-32602)?;
+        let session = params.text("sessionId").ok_or(-32602)?;
+        let raw_path = params.text("path").ok_or(-32602)?;
         let line = parse_positive_usize(params.get("line"))?;
         let limit = parse_positive_usize(params.get("limit"))?;
 

@@ -7,7 +7,7 @@ use std::{
 
 use serde_json::Value;
 
-use sage_acp_core::{ReleaseVersion, cache_entry};
+use sage_acp_core::{MessageFields, ReleaseVersion, cache_entry};
 use sage_acp_protocol::usage::{MAX_USAGE_WINDOWS, UsageProbeOutcome, UsageSnapshot};
 
 use super::{
@@ -180,7 +180,7 @@ fn looks_signed_out(bytes: &[u8]) -> bool {
 
 fn unspent_reply(bytes: &[u8]) -> Option<Value> {
     let root: Value = serde_json::from_slice(bytes).ok()?;
-    let turns = root.get("num_turns").and_then(Value::as_u64);
+    let turns = root.number("num_turns");
     (turns.unwrap_or(0) == 0).then_some(root)
 }
 
@@ -194,7 +194,7 @@ fn reply_data(root: &Value) -> Option<&serde_json::Map<String, Value>> {
 pub(crate) fn parse_usage_output(bytes: &[u8]) -> Option<UsageSnapshot> {
     let root = unspent_reply(bytes)?;
     let data = reply_data(&root)?;
-    let groups = data.get("groups").and_then(Value::as_array)?;
+    let groups = data.list("groups")?;
 
     let mut snapshot = UsageSnapshot::default();
 
@@ -202,12 +202,9 @@ pub(crate) fn parse_usage_output(bytes: &[u8]) -> Option<UsageSnapshot> {
         if snapshot.windows.len() >= MAX_USAGE_WINDOWS {
             break;
         }
-        let group_name = group
-            .get("name")
-            .and_then(Value::as_str)
-            .unwrap_or_default();
+        let group_name = group.text("name").unwrap_or_default();
         let group_prefix = short_group_label(group_name);
-        let Some(buckets) = group.get("buckets").and_then(Value::as_array) else {
+        let Some(buckets) = group.list("buckets") else {
             continue;
         };
         for bucket in buckets {
@@ -231,9 +228,8 @@ pub(crate) fn parse_usage_output(bytes: &[u8]) -> Option<UsageSnapshot> {
                 continue;
             };
             let window_raw = bucket
-                .get("window")
-                .and_then(Value::as_str)
-                .or_else(|| bucket.get("name").and_then(Value::as_str))
+                .text("window")
+                .or_else(|| bucket.text("name"))
                 .unwrap_or_default();
             let Some((window_label, window_minutes)) = parse_window_kind(window_raw) else {
                 continue;

@@ -1,3 +1,4 @@
+use sage_acp_core::MessageFields;
 use serde_json::{Map, Value};
 
 use sage_acp_protocol::{
@@ -50,10 +51,9 @@ pub(super) fn build_web_fetch_detail(
         }) => Some((url, title, content_type)),
         _ => None,
     };
-    let raw_input = update.get("rawInput").and_then(Value::as_object);
+    let raw_input = update.object("rawInput");
     let raw_title = update
-        .get("title")
-        .and_then(Value::as_str)
+        .text("title")
         .map(str::trim)
         .filter(|s| !s.is_empty());
     let title_url = raw_title
@@ -97,7 +97,7 @@ fn parse_parenthesized_mime(title: &str) -> Option<&str> {
 
 fn parse_web_sources_from_update(update: &Map<String, Value>) -> Vec<WebSource> {
     let mut sources = Vec::new();
-    if let Some(arr) = update.get("content").and_then(Value::as_array) {
+    if let Some(arr) = update.list("content") {
         for block in arr {
             if let Some(text) = content_block_text(block) {
                 parse_title_url_pairs(text, &mut sources);

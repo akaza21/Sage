@@ -3,7 +3,7 @@ use thiserror::Error;
 
 use super::{AdapterError, CodexAdapter};
 use crate::request::OutgoingRequest;
-use sage_acp_core::{GoalSnapshot, GoalState, GoalStatus, valid_objective};
+use sage_acp_core::{GoalSnapshot, GoalState, GoalStatus, MessageFields, valid_objective};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Error)]
 pub(crate) enum GoalResultError {
@@ -241,11 +241,10 @@ impl CodexAdapter {
 fn goal_snapshot(value: &Value) -> Result<GoalSnapshot, GoalSnapshotError> {
     let object = value.as_object().ok_or(GoalSnapshotError::ObjectMissing)?;
     let objective = object
-        .get("objective")
-        .and_then(Value::as_str)
+        .text("objective")
         .filter(|s| valid_objective(s))
         .ok_or(GoalSnapshotError::ObjectiveInvalid)?;
-    let status = match object.get("status").and_then(Value::as_str) {
+    let status = match object.text("status") {
         Some("active") => GoalStatus::Active,
         Some("paused") => GoalStatus::Paused,
         Some("blocked") => GoalStatus::Blocked,
@@ -256,8 +255,7 @@ fn goal_snapshot(value: &Value) -> Result<GoalSnapshot, GoalSnapshotError> {
     };
     let number = |key: &'static str| -> Result<u64, GoalSnapshotError> {
         object
-            .get(key)
-            .and_then(Value::as_u64)
+            .number(key)
             .filter(|value| *value <= 9_007_199_254_740_991)
             .ok_or(GoalSnapshotError::FieldInvalid(key))
     };

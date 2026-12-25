@@ -18,7 +18,7 @@ use super::tool_mcp::tool_name_candidates;
 use super::{
     AdapterEvent, MAX_TRACKED_TOOLS, ResourceMapper, StandardAcpTranslator, TranslationError,
 };
-use sage_acp_core::normalized_label_text;
+use sage_acp_core::{MessageFields, normalized_label_text};
 
 #[derive(Debug, Default)]
 pub(super) struct StructuralToolState {
@@ -43,22 +43,20 @@ pub(super) fn verified_write_file(
     update: &Map<String, Value>,
     resources: &impl ResourceMapper,
 ) -> bool {
-    if update.get("kind").and_then(Value::as_str) != Some("write") {
+    if update.text("kind") != Some("write") {
         return false;
     }
     let mapped_location = update
-        .get("locations")
-        .and_then(Value::as_array)
+        .list("locations")
         .filter(|locations| locations.len() == 1)
         .and_then(|locations| locations[0].get("path"))
         .and_then(Value::as_str)
         .is_some_and(|path| resources.map_existing(path).is_ok());
     let mapped_diff = update
-        .get("content")
-        .and_then(Value::as_array)
+        .list("content")
         .filter(|content| content.len() == 1)
         .and_then(|content| content[0].as_object())
-        .filter(|content| content.get("type").and_then(Value::as_str) == Some("diff"))
+        .filter(|content| content.text("type") == Some("diff"))
         .and_then(|content| content.get("path"))
         .and_then(Value::as_str)
         .is_some_and(|path| resources.map_existing(path).is_ok());
@@ -89,7 +87,7 @@ pub(super) fn file_action_label(
                 None => Ok(None),
             };
         }
-        let operation = match update.get("kind").and_then(Value::as_str) {
+        let operation = match update.text("kind") {
             Some("write") => FileChangeOperation::Created,
             _ if category == ToolCategory::Create => FileChangeOperation::Created,
             Some("edit") if category == ToolCategory::Edit => FileChangeOperation::Updated,
@@ -97,10 +95,7 @@ pub(super) fn file_action_label(
         };
         (operation, locations.as_slice()[0].clone())
     } else if category == ToolCategory::Read
-        && update
-            .get("title")
-            .and_then(Value::as_str)
-            .is_some_and(contains_native_path)
+        && update.text("title").is_some_and(contains_native_path)
     {
         return Ok(Some(SafeText::new("toolLabel", "Read file")?));
     } else {
@@ -129,8 +124,7 @@ fn read_location_label(
         return Some(format!("Read {display}"));
     }
     update
-        .get("title")
-        .and_then(Value::as_str)
+        .text("title")
         .is_some_and(contains_native_path)
         .then(|| "Read file".to_owned())
 }
@@ -230,28 +224,21 @@ impl StandardAcpTranslator {
 }
 
 fn is_step_plan_tool(update: &Map<String, Value>) -> bool {
-    matches!(
-        update.get("kind").and_then(Value::as_str),
-        None | Some("other")
-    ) && (tool_name_candidates(update).any(|n| matches!(n.trim(), "update_steps" | "todowrite"))
-        || update
-            .get("title")
-            .and_then(Value::as_str)
-            .is_some_and(|t| matches!(t.trim(), "todowrite" | "update_steps")))
+    matches!(update.text("kind"), None | Some("other"))
+        && (tool_name_candidates(update).any(|n| matches!(n.trim(), "update_steps" | "todowrite"))
+            || update
+                .text("title")
+                .is_some_and(|t| matches!(t.trim(), "todowrite" | "update_steps")))
 }
 
 fn step_checklist_plan(
     update: &Map<String, Value>,
 ) -> Result<Option<NormalizedPayload>, TranslationError> {
-    if !matches!(
-        update.get("kind").and_then(Value::as_str),
-        None | Some("other")
-    ) {
+    if !matches!(update.text("kind"), None | Some("other")) {
         return Ok(None);
     }
     let Some(steps) = update
-        .get("rawInput")
-        .and_then(Value::as_object)
+        .object("rawInput")
         .and_then(|input| input.get("steps").or_else(|| input.get("todos")))
         .or_else(|| {
             update
@@ -282,11 +269,7 @@ fn step_checklist_plan(
         else {
             return Ok(None);
         };
-        let state = match entry
-            .get("status")
-            .and_then(Value::as_str)
-            .unwrap_or("pending")
-        {
+        let state = match entry.text("status").unwrap_or("pending") {
             "pending" => NormalizedPlanState::Pending,
             "in_progress" | "inProgress" => NormalizedPlanState::InProgress,
             "done" | "completed" => NormalizedPlanState::Completed,

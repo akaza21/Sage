@@ -3,7 +3,7 @@ use std::fmt::Write as _;
 use serde_json::{Map, Value};
 
 use crate::state::{ScopedExternalId, WarningKind};
-use sage_acp_core::{clip_display as clip, neutralized};
+use sage_acp_core::{MessageFields, clip_display as clip, neutralized};
 use sage_acp_protocol::{
     contract::RequiredText,
     intent::session_event::{
@@ -224,7 +224,7 @@ pub(super) fn model_verification(
     let Some(session) = informational_session(adapter, params)? else {
         return Ok(IngressDisposition::IgnoredLate);
     };
-    let Some(verifications) = params.get("verifications").and_then(Value::as_array) else {
+    let Some(verifications) = params.list("verifications") else {
         record_unprojected("model/verification");
         return Ok(IngressDisposition::IgnoredLate);
     };
@@ -292,9 +292,9 @@ pub(super) fn world_writable_warning(
     params: &Map<String, Value>,
 ) -> Result<IngressDisposition, IngressError> {
     let (Some(samples), Some(extra), Some(failed_scan)) = (
-        params.get("samplePaths").and_then(Value::as_array),
-        params.get("extraCount").and_then(Value::as_u64),
-        params.get("failedScan").and_then(Value::as_bool),
+        params.list("samplePaths"),
+        params.number("extraCount"),
+        params.flag("failedScan"),
     ) else {
         record_unprojected("windows/worldWritableWarning");
         return Ok(IngressDisposition::IgnoredLate);

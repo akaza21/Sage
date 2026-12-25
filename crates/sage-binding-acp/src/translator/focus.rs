@@ -2,7 +2,7 @@ use std::collections::{BTreeMap, VecDeque};
 
 use serde_json::{Map, Value};
 
-use sage_acp_core::neutralized;
+use sage_acp_core::{MessageFields, neutralized};
 use sage_acp_protocol::{
     contract::{RequiredText, SafeText},
     intent::{
@@ -29,16 +29,14 @@ impl StandardAcpTranslator {
         id: &ExternalId,
         update: &Map<String, Value>,
     ) -> Result<Option<Vec<AdapterEvent>>, TranslationError> {
-        let is_focus = update.get("name").and_then(Value::as_str) == Some("update_focus")
+        let is_focus = update.text("name") == Some("update_focus")
             || update
-                .get("_meta")
-                .and_then(Value::as_object)
+                .object("_meta")
                 .and_then(|m| m.get("toolName"))
                 .and_then(Value::as_str)
                 == Some("update_focus");
         let focus = update
-            .get("rawInput")
-            .and_then(Value::as_object)
+            .object("rawInput")
             .and_then(|input| first_str(input, &["focus", "summary", "status"]));
         if !is_focus || focus.is_none() {
             return Ok(None);
@@ -65,8 +63,7 @@ impl StandardAcpTranslator {
             return Ok(None);
         };
         let focus = update
-            .get("rawInput")
-            .and_then(Value::as_object)
+            .object("rawInput")
             .and_then(|input| first_str(input, &["focus", "summary", "status"]))
             .unwrap_or(&existing);
         let state = parse_activity_state(
@@ -200,7 +197,7 @@ pub(super) fn activity_event(
 }
 
 pub(super) fn is_async_update(frame: &Value) -> bool {
-    frame.get("method").and_then(Value::as_str) == Some("session/update")
+    frame.text("method") == Some("session/update")
         && matches!(
             frame
                 .pointer("/params/update/sessionUpdate")

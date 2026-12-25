@@ -9,7 +9,7 @@ use super::{
 };
 use sage_acp_core::{
     AdapterBatch, AdapterBatchBuilder, AdapterEgress, AdapterEvent, AdapterRuntimeError,
-    EgressToken, ResourceMapper,
+    EgressToken, OrAdapterError, ResourceMapper,
 };
 use sage_acp_protocol::{contract::RequiredText, intent::ExternalId};
 
@@ -26,17 +26,14 @@ impl ClaudeSdkRuntime {
             return Err(AdapterRuntimeError::SessionNotFound);
         }
         self.log_init_tool_roster(&sdk);
-        let inbound = self
-            .bridge()?
-            .inbound(&sdk)
-            .map_err(|_| AdapterRuntimeError::Frame)?;
+        let inbound = self.bridge()?.inbound(&sdk).or_frame()?;
         let mut batch = AdapterBatchBuilder::new();
         let mut observed = self.translate_or_start(&mut batch, inbound, resources)?;
         if let Some(ended) = self.bridge()?.settled_turn_end() {
             observed |= self.translate(&mut batch, ended, resources)?;
         }
         let outlived = self.bridge()?.ask_outlived();
-        if let Some(asked) = outlived.map_err(|_| AdapterRuntimeError::Frame)? {
+        if let Some(asked) = outlived.or_frame()? {
             observed |= self.translate_or_start(&mut batch, asked, resources)?;
         }
         if !observed {
@@ -52,7 +49,7 @@ impl ClaudeSdkRuntime {
         resources: &dyn ResourceMapper,
     ) -> Result<bool, AdapterRuntimeError> {
         if inbound.started && self.harness_turn_admitted() {
-            let active = self.active.as_ref().ok_or(AdapterRuntimeError::Frame)?;
+            let active = self.active.as_ref().or_frame()?;
             let id = self.session_identity(active.external_id.clone());
             self.started = Some(inbound);
             self.held
@@ -60,10 +57,7 @@ impl ClaudeSdkRuntime {
             return Ok(true);
         }
         if inbound.started {
-            inbound = self
-                .bridge()?
-                .decline()
-                .map_err(|_| AdapterRuntimeError::Frame)?;
+            inbound = self.bridge()?.decline().or_frame()?;
         }
         self.translate(batch, inbound, resources)
     }
@@ -73,26 +67,21 @@ impl ClaudeSdkRuntime {
         client_message_id: RequiredText<512>,
         resources: &dyn ResourceMapper,
     ) -> Result<AdapterBatch, AdapterRuntimeError> {
-        let inbound = self.started.take().ok_or(AdapterRuntimeError::Operation)?;
+        let inbound = self.started.take().or_operation()?;
         if !self.harness_turn_admitted() {
             return Err(AdapterRuntimeError::Operation);
         }
-        let seq = self
-            .next_turn_seq
-            .checked_add(1)
-            .ok_or(AdapterRuntimeError::Operation)?;
+        let seq = self.next_turn_seq.checked_add(1).or_operation()?;
         let client_request_id = seq.to_string();
-        let external_turn_id = ExternalId::new("externalTurnId", format!("prompt-{seq}"))
-            .map_err(|_| AdapterRuntimeError::Operation)?;
-        let native_mode = self
-            .admitted_current_mode()
-            .ok_or(AdapterRuntimeError::Operation)?;
+        let external_turn_id =
+            ExternalId::new("externalTurnId", format!("prompt-{seq}")).or_operation()?;
+        let native_mode = self.admitted_current_mode().or_operation()?;
         self.next_turn_seq = seq;
         self.translator.begin_prompt(&client_request_id);
         self.bridge()?
             .adopt(client_request_id.clone())
-            .map_err(|_| AdapterRuntimeError::Operation)?;
-        let active = self.active.as_mut().ok_or(AdapterRuntimeError::Operation)?;
+            .or_operation()?;
+        let active = self.active.as_mut().or_operation()?;
         active.turn = Some(ActiveTurn {
             client_request_id,
             external_turn_id,
@@ -185,17 +174,13 @@ impl ClaudeSdkRuntime {
                     .push_event(batch, AdapterEvent::Initialized { capabilities })?;
             }
             BridgeEvent::SessionReady { commands } => {
-                let expected = self
-                    .pending_session_open
-                    .take()
-                    .ok_or(AdapterRuntimeError::Frame)?;
+                let expected = self.pending_session_open.take().or_frame()?;
                 let external_str = self
                     .bridge
                     .as_ref()
                     .map(SdkBridge::session_id_str)
-                    .ok_or(AdapterRuntimeError::Frame)?;
-                let external_id = ExternalId::new("externalSessionId", external_str)
-                    .map_err(|_| AdapterRuntimeError::Frame)?;
+                    .or_frame()?;
+                let external_id = ExternalId::new("externalSessionId", external_str).or_frame()?;
                 if expected.as_ref().is_some_and(|exp| exp != &external_id) {
                     return Err(AdapterRuntimeError::Frame);
                 }
@@ -203,9 +188,9 @@ impl ClaudeSdkRuntime {
                     .bridge
                     .as_ref()
                     .and_then(SdkBridge::session_settings)
-                    .ok_or(AdapterRuntimeError::Frame)?
+                    .or_frame()?
                     .session_config()
-                    .map_err(|_| AdapterRuntimeError::Frame)?;
+                    .or_frame()?;
                 self.active = Some(ActiveSdkSession {
                     external_id: external_id.clone(),
                     turn: None,

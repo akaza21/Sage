@@ -1,3 +1,4 @@
+use sage_acp_core::MessageFields;
 use serde_json::{Map, Value};
 
 use sage_acp_protocol::{
@@ -40,10 +41,7 @@ pub(in crate::incoming) fn normalize_all<M: ResourceMapper + ?Sized>(
     mapper: &M,
     retain_pair: bool,
 ) -> Result<Vec<NormalizedFileEntry>, IngressError> {
-    let changes = item
-        .get("changes")
-        .and_then(Value::as_array)
-        .ok_or(IngressError::Malformed)?;
+    let changes = item.list("changes").ok_or(IngressError::Malformed)?;
     if changes.is_empty() {
         return Err(IngressError::Malformed);
     }
@@ -73,10 +71,7 @@ pub(in crate::incoming) fn normalize<M: ResourceMapper + ?Sized>(
     mapper: &M,
     retain_pair: bool,
 ) -> Result<FileChangeNormalization, IngressError> {
-    let changes = item
-        .get("changes")
-        .and_then(Value::as_array)
-        .ok_or(IngressError::Malformed)?;
+    let changes = item.list("changes").ok_or(IngressError::Malformed)?;
     if changes.len() > 1 {
         // One Edit row naming every file, never an Unsupported pill (`H5`).
         let locations = changes
@@ -153,18 +148,11 @@ fn normalize_one<M: ResourceMapper + ?Sized>(
     mapper: &M,
     retain_pair: bool,
 ) -> Result<FileChangeNormalization, IngressError> {
-    let decoded = change
-        .get("diff")
-        .and_then(Value::as_str)
-        .map(|diff| match facts.operation {
-            sage_acp_protocol::intent::FileChangeOperation::Created => {
-                patch::raw_content(diff, true)
-            }
-            sage_acp_protocol::intent::FileChangeOperation::Deleted => {
-                patch::raw_content(diff, false)
-            }
-            sage_acp_protocol::intent::FileChangeOperation::Updated => patch::decode(diff),
-        });
+    let decoded = change.text("diff").map(|diff| match facts.operation {
+        sage_acp_protocol::intent::FileChangeOperation::Created => patch::raw_content(diff, true),
+        sage_acp_protocol::intent::FileChangeOperation::Deleted => patch::raw_content(diff, false),
+        sage_acp_protocol::intent::FileChangeOperation::Updated => patch::decode(diff),
+    });
     let mut pair = None;
     let mut admitted = None;
     let mut truncated = matches!(decoded, Some(Err(patch::PatchError::Oversized)));
@@ -172,7 +160,7 @@ fn normalize_one<M: ResourceMapper + ?Sized>(
         facts.additions = Some(patch.additions);
         facts.deletions = Some(patch.deletions);
         if retain_pair
-            && item.get("status").and_then(Value::as_str) == Some("completed")
+            && item.text("status") == Some("completed")
             && let SafeResourceLocation::Resource { resource } = &facts.resource
         {
             let context = patch
@@ -218,7 +206,7 @@ fn describe_one<'a, M: ResourceMapper + ?Sized>(
     change: &'a Map<String, Value>,
     mapper: &M,
 ) -> Result<DescribedChange<'a>, IngressError> {
-    let kind_obj = change.get("kind").and_then(Value::as_object);
+    let kind_obj = change.object("kind");
     let operation = match kind_obj
         .and_then(|kind| kind.get("type"))
         .and_then(Value::as_str)

@@ -14,7 +14,7 @@ use super::decode::{
 };
 use super::permission_text::{card_summary, permission_command};
 use super::{AdapterEvent, StandardAcpTranslator, TranslationError};
-use sage_acp_core::normalized_label_text;
+use sage_acp_core::{MessageFields, normalized_label_text};
 
 const MAX_PERMISSION_REQUESTS: usize = 8;
 
@@ -34,7 +34,7 @@ impl StandardAcpTranslator {
         if self.terminal.is_some() {
             return Ok(vec![AdapterEvent::IgnoredLate]);
         }
-        if frame.get("method").and_then(Value::as_str) != Some("session/request_permission") {
+        if frame.text("method") != Some("session/request_permission") {
             return Err(TranslationError::UnexpectedMethod);
         }
         let params = object(&frame, "params")?;
@@ -171,8 +171,7 @@ impl StandardAcpTranslator {
             return None;
         }
         let label = tool
-            .get("title")
-            .and_then(Value::as_str)
+            .text("title")
             .filter(|title| !title.trim().is_empty())
             .and_then(|title| normalized_label_text::<512>("toolLabel", title).ok())?;
         self.tool_labels
@@ -210,8 +209,7 @@ impl StandardAcpTranslator {
         tool: &Map<String, Value>,
     ) -> ToolCategory {
         let requested = tool
-            .get("kind")
-            .and_then(Value::as_str)
+            .text("kind")
             .map(ToolCategory::from_wire)
             .filter(|category| *category != ToolCategory::Other);
         let existing = self.tool_categories.get(tool_call_id).copied();

@@ -2,7 +2,9 @@ use serde_json::Value;
 
 use super::{ClaudeSdkRuntime, InflightOutcome, SdkBridge, sdk_frame};
 use crate::sdk::bridge::UsageReply;
-use sage_acp_core::{AdapterEgress, AdapterRuntimeError, EgressToken, NativeRpcReply};
+use sage_acp_core::{
+    AdapterEgress, AdapterRuntimeError, EgressToken, MessageFields, NativeRpcReply, OrAdapterError,
+};
 use sage_acp_protocol::{
     contract::RequiredText,
     intent::{CapabilitySnapshotV1, GoalCapabilities},
@@ -11,15 +13,14 @@ use sage_acp_protocol::{
 impl ClaudeSdkRuntime {
     pub(super) fn log_init_tool_roster(&mut self, sdk: &Value) {
         if self.logged_init_tools
-            || sdk.get("type").and_then(Value::as_str) != Some("system")
-            || sdk.get("subtype").and_then(Value::as_str) != Some("init")
+            || sdk.text("type") != Some("system")
+            || sdk.text("subtype") != Some("init")
         {
             return;
         }
         self.logged_init_tools = true;
         let builtin_tool_count = sdk
-            .get("tools")
-            .and_then(Value::as_array)
+            .list("tools")
             .map(|arr| {
                 arr.iter()
                     .filter_map(Value::as_str)
@@ -35,7 +36,7 @@ impl ClaudeSdkRuntime {
         action: &sage_acp_core::GoalAction,
     ) -> Result<bool, AdapterRuntimeError> {
         use sage_acp_core::{GoalAction, GoalCommand, valid_objective};
-        let bridge = self.bridge.as_ref().ok_or(AdapterRuntimeError::Operation)?;
+        let bridge = self.bridge.as_ref().or_operation()?;
         let capabilities = bridge.goal_capabilities();
         let input = match action {
             GoalAction::Set { objective }
@@ -62,10 +63,8 @@ impl ClaudeSdkRuntime {
         }
         self.native = Some(NativeRpcReply::GoalCommand(GoalCommand {
             revision: commands.revision,
-            name: RequiredText::new("goalCommand", name)
-                .map_err(|_| AdapterRuntimeError::Operation)?,
-            input: RequiredText::new("goalInput", input)
-                .map_err(|_| AdapterRuntimeError::Operation)?,
+            name: RequiredText::new("goalCommand", name).or_operation()?,
+            input: RequiredText::new("goalInput", input).or_operation()?,
         }));
         Ok(true)
     }
@@ -74,7 +73,7 @@ impl ClaudeSdkRuntime {
         &mut self,
         sdk: &Value,
     ) -> Result<AdapterEgress, AdapterRuntimeError> {
-        let sent = SdkBridge::sent(sdk).ok_or(AdapterRuntimeError::Frame)?;
+        let sent = SdkBridge::sent(sdk).or_frame()?;
         let frame = match sdk_frame(sdk) {
             Ok(frame) => frame,
             Err(error) => {
@@ -96,7 +95,7 @@ impl ClaudeSdkRuntime {
             let sdk = self
                 .bridge()?
                 .fork_at(config, target.turn_id.clone())
-                .map_err(|_| AdapterRuntimeError::Operation)?;
+                .or_operation()?;
             return self.control_egress(&sdk);
         }
         let sdk = self
@@ -123,10 +122,7 @@ impl ClaudeSdkRuntime {
     }
 
     pub(super) fn usage_request(&mut self) -> Result<AdapterEgress, AdapterRuntimeError> {
-        let sdk = self
-            .bridge()?
-            .usage_read()
-            .map_err(|_| AdapterRuntimeError::Operation)?;
+        let sdk = self.bridge()?.usage_read().or_operation()?;
         self.control_egress(&sdk)
     }
 
@@ -138,10 +134,7 @@ impl ClaudeSdkRuntime {
 
     pub(super) fn fork_egress(&mut self) -> Result<AdapterEgress, AdapterRuntimeError> {
         let config = self.binding.config_directory();
-        let sdk = self
-            .bridge()?
-            .fork(config)
-            .map_err(|_| AdapterRuntimeError::Operation)?;
+        let sdk = self.bridge()?.fork(config).or_operation()?;
         self.control_egress(&sdk)
     }
 }

@@ -16,7 +16,9 @@ use super::progress::{
 use super::{SdkTranslator, TrackedTool, TurnIds};
 use crate::SIGN_IN_REMEDIATION;
 use sage_acp_core::redact_reply;
-use sage_acp_core::{AdapterEvent, AdapterRuntimeError, RefusalDetail, ResourceMapper};
+use sage_acp_core::{
+    AdapterEvent, AdapterRuntimeError, OrAdapterError, RefusalDetail, ResourceMapper,
+};
 use sage_acp_core::{
     normalized_label_text, sanitized_command_output, sanitized_content_output,
     sanitized_read_output,
@@ -65,8 +67,7 @@ impl SdkTranslator {
         let (label, generic_label) = match diff_label {
             Some(l) => (l, false),
             None => (
-                normalized_label_text::<512>("toolLabel", &spec.label)
-                    .map_err(|_| AdapterRuntimeError::Frame)?,
+                normalized_label_text::<512>("toolLabel", &spec.label).or_frame()?,
                 spec.generic_label,
             ),
         };
@@ -275,17 +276,15 @@ impl SdkTranslator {
                 "externalItemId",
                 format!("error:{}", self.turn_scope.as_deref().unwrap_or("turn")),
             )
-            .map_err(|_| AdapterRuntimeError::Frame)?;
+            .or_frame()?;
             out.push(AdapterEvent::Item {
                 id: identity.item_id(&err_key)?,
                 lifecycle: ItemLifecycle::Failed,
                 tool_state: None,
                 payload: NormalizedPayload::Error {
                     kind: None,
-                    code: SafeText::new("errorCode", "claude_error")
-                        .map_err(|_| AdapterRuntimeError::Frame)?,
-                    message: SafeText::new("errorMessage", text.as_str())
-                        .map_err(|_| AdapterRuntimeError::Frame)?,
+                    code: SafeText::new("errorCode", "claude_error").or_frame()?,
+                    message: SafeText::new("errorMessage", text.as_str()).or_frame()?,
                     retryable: false,
                     reason: None,
                 },

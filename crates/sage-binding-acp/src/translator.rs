@@ -11,7 +11,7 @@ use sage_core::limits::COMMAND_RESOURCE_LIMIT;
 use sage_core::limits::LIMITS;
 use sage_core::text::clip_utf8;
 
-use sage_acp_core::{ReplyStream, ToolLedger};
+use sage_acp_core::{MessageFields, ReplyStream, ToolLedger};
 
 use super::{
     profile::StandardAcpProfile,
@@ -176,8 +176,7 @@ impl StandardAcpTranslator {
             return Ok(vec![AdapterEvent::IgnoredLate]);
         }
         let method = frame
-            .get("method")
-            .and_then(Value::as_str)
+            .text("method")
             .ok_or(TranslationError::UnexpectedMethod)?;
         if method != "session/update" {
             if frame.get("id").is_some() {
@@ -188,8 +187,7 @@ impl StandardAcpTranslator {
         let params = object(&frame, "params")?;
         self.validate_session(params.get("sessionId"))?;
         let update = params
-            .get("update")
-            .and_then(Value::as_object)
+            .object("update")
             .ok_or(TranslationError::MalformedFrame)?;
         let kind = string(update, "sessionUpdate")?;
         let mut events = match SessionUpdateKind::parse(kind) {
@@ -243,8 +241,7 @@ impl StandardAcpTranslator {
             self.context_window = Some(window);
         }
         match usage
-            .get("used")
-            .and_then(Value::as_u64)
+            .number("used")
             .filter(|_| self.pending_prompt.is_some())
         {
             Some(used) => AdapterEvent::Usage(NormalizedPayload::Usage {
@@ -301,8 +298,7 @@ impl StandardAcpTranslator {
         thought: bool,
     ) -> Result<AdapterEvent, TranslationError> {
         let content = update
-            .get("content")
-            .and_then(Value::as_object)
+            .object("content")
             .ok_or(TranslationError::MalformedFrame)?;
         match string(content, "type")? {
             "text" => self.text_event(update, content, thought),

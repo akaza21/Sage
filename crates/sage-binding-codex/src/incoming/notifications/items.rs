@@ -6,6 +6,7 @@ use super::super::{
     support::{expect_thread_and_turn, identity, text},
 };
 use super::{child_thread, provisional};
+use sage_acp_core::MessageFields;
 use sage_acp_protocol::{
     intent::NormalizedPayload,
     lifecycle::{ItemLifecycle, TerminalUpdate, ToolState},
@@ -23,15 +24,12 @@ pub(super) fn item_event<M: ResourceMapper + ?Sized>(
         return provisional::verify_first_user_message(adapter, params, requested);
     }
     let turn = expect_thread_and_turn(adapter, params)?;
-    let item = params
-        .get("item")
-        .and_then(Value::as_object)
-        .ok_or(IngressError::Malformed)?;
+    let item = params.object("item").ok_or(IngressError::Malformed)?;
     let external = text(item, "id", 512)?;
     if adapter.turn_is_terminal(turn) && !adapter.item_is_terminal(turn, external) {
         return Ok(IngressDisposition::IgnoredLate);
     }
-    let command = (item.get("type").and_then(Value::as_str) == Some("commandExecution"))
+    let command = (item.text("type") == Some("commandExecution"))
         .then(|| {
             adapter.materialize_command_item(
                 turn,
@@ -43,11 +41,10 @@ pub(super) fn item_event<M: ResourceMapper + ?Sized>(
             )
         })
         .transpose()?;
-    let file_change = item.get("type").and_then(Value::as_str) == Some("fileChange")
+    let file_change = item.text("type") == Some("fileChange")
         && (requested.is_terminal()
             || item
-                .get("changes")
-                .and_then(Value::as_array)
+                .list("changes")
                 .is_some_and(|changes| !changes.is_empty()));
     if file_change {
         let files = (!requested.is_terminal())
@@ -160,10 +157,7 @@ pub(super) fn item_event<M: ResourceMapper + ?Sized>(
         return Ok(IngressDisposition::IgnoredLate);
     }
     if let Some(command) = command {
-        if let (Some(process), Some(thread)) = (
-            item.get("processId").and_then(Value::as_str),
-            params.get("threadId").and_then(Value::as_str),
-        ) {
+        if let (Some(process), Some(thread)) = (item.text("processId"), params.text("threadId")) {
             sage_acp_core::remember(
                 thread,
                 process,
@@ -184,7 +178,7 @@ pub(super) fn item_event<M: ResourceMapper + ?Sized>(
     }
     adapter.enrich_subagent_payload(&mut payload);
     adapter.learn_child_threads(&payload);
-    if item.get("type").and_then(Value::as_str) == Some("mcpToolCall") {
+    if item.text("type") == Some("mcpToolCall") {
         if lifecycle.is_terminal() || tool_state != Some(ToolState::InProgress) {
             adapter.forget_running_mcp_tool(external);
         } else if child_thread_id.is_none() {

@@ -15,7 +15,7 @@ use super::super::{
 use super::diffs::DiffStore;
 use super::{SdkTranslator, TurnIds, map_locations};
 use sage_acp_core::ReplyStream;
-use sage_acp_core::{AdapterEvent, AdapterRuntimeError, ResourceMapper};
+use sage_acp_core::{AdapterEvent, AdapterRuntimeError, OrAdapterError, ResourceMapper};
 use sage_acp_core::{
     normalized_label_text, normalized_text, sanitized_command_output, sanitized_content_output,
 };
@@ -79,8 +79,7 @@ impl SdkTranslator {
                 };
                 out.push(child_thread_event(identity, &key, &row, "running")?);
                 if !row.prompt.is_empty() {
-                    let text = SafeText::new("text", row.prompt.as_str())
-                        .map_err(|_| AdapterRuntimeError::Frame)?;
+                    let text = SafeText::new("text", row.prompt.as_str()).or_frame()?;
                     out.push(child_live(
                         &key,
                         "prompt",
@@ -98,8 +97,8 @@ impl SdkTranslator {
                 }
                 let mut stream = ReplyStream::new(&text);
                 let shown = stream.finished();
-                let safe = normalized_text::<262_144>("text", clip_child_text(&shown))
-                    .map_err(|_| AdapterRuntimeError::Frame)?;
+                let safe =
+                    normalized_text::<262_144>("text", clip_child_text(&shown)).or_frame()?;
                 out.push(child_live(
                     &key,
                     &item_id,
@@ -118,8 +117,8 @@ impl SdkTranslator {
                 }
                 let mut stream = ReplyStream::new(&text);
                 let shown = stream.finished();
-                let safe = normalized_text::<262_144>("thought", clip_child_text(&shown))
-                    .map_err(|_| AdapterRuntimeError::Frame)?;
+                let safe =
+                    normalized_text::<262_144>("thought", clip_child_text(&shown)).or_frame()?;
                 out.push(child_live(
                     &key,
                     &item_id,
@@ -266,8 +265,7 @@ impl SdkTranslator {
                 if row.turn.is_some() && current_turn == row.turn.as_ref() {
                     out.push(child_thread_event(identity, &key, &row, state)?);
                 }
-                let thread = ExternalId::new("childThreadId", key)
-                    .map_err(|_| AdapterRuntimeError::Frame)?;
+                let thread = ExternalId::new("childThreadId", key).or_frame()?;
                 out.push(AdapterEvent::ChildTurnStatus {
                     child_thread_id: thread.clone(),
                     child_turn_id: thread,
@@ -285,14 +283,13 @@ fn child_thread_event(
     row: &ChildRow,
     state: &str,
 ) -> Result<AdapterEvent, AdapterRuntimeError> {
-    let agent = SafeText::new("agentKey", key).map_err(|_| AdapterRuntimeError::Frame)?;
+    let agent = SafeText::new("agentKey", key).or_frame()?;
     let label = if row.label.is_empty() {
         "Subagent"
     } else {
         &row.label
     };
-    let external = ExternalId::new("externalItemId", format!("agent:{key}"))
-        .map_err(|_| AdapterRuntimeError::Frame)?;
+    let external = ExternalId::new("externalItemId", format!("agent:{key}")).or_frame()?;
     Ok(AdapterEvent::ChildThreadItem {
         id: identity.item_id(&external)?,
         lifecycle: if state == "running" {
@@ -301,43 +298,33 @@ fn child_thread_event(
             ItemLifecycle::Completed
         },
         payload: NormalizedPayload::Collaboration {
-            label: SafeText::new("label", "Subagent").map_err(|_| AdapterRuntimeError::Frame)?,
+            label: SafeText::new("label", "Subagent").or_frame()?,
             message: (!row.prompt.is_empty())
                 .then(|| SafeText::new("message", row.prompt.as_str()))
                 .transpose()
-                .map_err(|_| AdapterRuntimeError::Frame)?,
+                .or_frame()?,
             receiver_labels: BoundedVec::new(
                 "receiverLabels",
-                vec![
-                    SafeText::new("receiverLabel", label)
-                        .map_err(|_| AdapterRuntimeError::Frame)?,
-                ],
+                vec![SafeText::new("receiverLabel", label).or_frame()?],
             )
-            .map_err(|_| AdapterRuntimeError::Frame)?,
-            operation: Some(
-                SafeText::new("operation", "spawnAgent").map_err(|_| AdapterRuntimeError::Frame)?,
-            ),
+            .or_frame()?,
+            operation: Some(SafeText::new("operation", "spawnAgent").or_frame()?),
             agent_key: None,
-            agent_keys: BoundedVec::new("agentKeys", vec![agent.clone()])
-                .map_err(|_| AdapterRuntimeError::Frame)?,
+            agent_keys: BoundedVec::new("agentKeys", vec![agent.clone()]).or_frame()?,
             agent_states: BoundedVec::new(
                 "agentStates",
-                vec![(
-                    agent,
-                    SafeText::new("agentState", state).map_err(|_| AdapterRuntimeError::Frame)?,
-                )],
+                vec![(agent, SafeText::new("agentState", state).or_frame()?)],
             )
-            .map_err(|_| AdapterRuntimeError::Frame)?,
+            .or_frame()?,
             model: row
                 .model
                 .as_deref()
                 .map(|m| SafeText::new("model", m))
                 .transpose()
-                .map_err(|_| AdapterRuntimeError::Frame)?,
+                .or_frame()?,
             reasoning_effort: None,
         },
-        child_thread_id: ExternalId::new("childThreadId", key)
-            .map_err(|_| AdapterRuntimeError::Frame)?,
+        child_thread_id: ExternalId::new("childThreadId", key).or_frame()?,
     })
 }
 
@@ -354,7 +341,7 @@ fn safe_tool_label(spec_label: &str, raw_name: &str) -> Result<SafeText<512>, Ad
             return Ok(label);
         }
     }
-    SafeText::new("toolLabel", "Tool").map_err(|_| AdapterRuntimeError::Frame)
+    SafeText::new("toolLabel", "Tool").or_frame()
 }
 
 fn child_live(
@@ -365,10 +352,8 @@ fn child_live(
     tool_state: Option<ToolState>,
     payload: NormalizedPayload,
 ) -> Result<AdapterEvent, AdapterRuntimeError> {
-    let thread =
-        ExternalId::new("childThreadId", thread_key).map_err(|_| AdapterRuntimeError::Frame)?;
-    let item_id =
-        ExternalId::new("childItemId", item_key).map_err(|_| AdapterRuntimeError::Frame)?;
+    let thread = ExternalId::new("childThreadId", thread_key).or_frame()?;
+    let item_id = ExternalId::new("childItemId", item_key).or_frame()?;
     Ok(AdapterEvent::ChildLiveItem {
         child_thread_id: thread.clone(),
         child_turn_id: thread,

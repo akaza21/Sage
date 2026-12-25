@@ -1,7 +1,7 @@
 use super::{SdkBridge, Sent, sdk_frame};
 use crate::sdk::bridge::SteerState;
 use sage_acp_core::{
-    AdapterEgress, AdapterEvent, AdapterRuntimeError, EgressResolution, EgressToken,
+    AdapterEgress, AdapterEvent, AdapterRuntimeError, EgressResolution, EgressToken, OrAdapterError,
 };
 
 const STEER_REQUESTS: u64 = 1 << 62;
@@ -41,9 +41,7 @@ impl Steering {
         bridge: &mut SdkBridge,
         prompt: &sage_acp_core::Prompt,
     ) -> Result<AdapterEgress, AdapterRuntimeError> {
-        let (sdk, uuid) = bridge
-            .steer(prompt)
-            .map_err(|_| AdapterRuntimeError::Operation)?;
+        let (sdk, uuid) = bridge.steer(prompt).or_operation()?;
         let frame = match sdk_frame(&sdk) {
             Ok(frame) => frame,
             Err(error) => {

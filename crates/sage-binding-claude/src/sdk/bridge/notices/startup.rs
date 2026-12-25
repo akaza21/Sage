@@ -1,3 +1,4 @@
+use sage_acp_core::MessageFields;
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 
@@ -6,19 +7,13 @@ use super::{Inbound, MAX_STARTUP_NOTICES, SdkBridge, SessionNoticeLevel, push_no
 impl SdkBridge {
     pub(super) fn startup_diagnostics(&self, sdk: &Value, inbound: &mut Inbound) {
         let mut emitted = 0usize;
-        for server in sdk
-            .get("mcp_servers")
-            .and_then(Value::as_array)
-            .into_iter()
-            .flatten()
-        {
+        for server in sdk.list("mcp_servers").into_iter().flatten() {
             if emitted >= MAX_STARTUP_NOTICES {
                 break;
             }
-            let status = server.get("status").and_then(Value::as_str);
+            let status = server.text("status");
             let name = server
-                .get("name")
-                .and_then(Value::as_str)
+                .text("name")
                 .map(str::trim)
                 .filter(|n| !n.is_empty())
                 .unwrap_or("unknown");
@@ -40,12 +35,7 @@ impl SdkBridge {
                 &text,
             ));
         }
-        for plugin in sdk
-            .get("plugin_errors")
-            .and_then(Value::as_array)
-            .into_iter()
-            .flatten()
-        {
+        for plugin in sdk.list("plugin_errors").into_iter().flatten() {
             if emitted >= MAX_STARTUP_NOTICES {
                 break;
             }

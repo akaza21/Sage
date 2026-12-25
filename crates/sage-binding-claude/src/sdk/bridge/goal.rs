@@ -3,7 +3,7 @@ use serde_json::Value;
 use super::SdkBridge;
 use sage_acp_core::{
     AvailableCommand, CommandSource, GoalProgress, GoalSnapshot, GoalState, GoalStatus,
-    valid_objective,
+    MessageFields, valid_objective,
 };
 use sage_acp_protocol::intent::GoalCapabilities;
 
@@ -45,7 +45,7 @@ impl SdkBridge {
         if !self.goals_enabled {
             return;
         }
-        if sdk.get("session_id").and_then(Value::as_str) != Some(self.session_id.as_str()) {
+        if sdk.text("session_id") != Some(self.session_id.as_str()) {
             return;
         }
         self.goal = match sdk.get("value") {

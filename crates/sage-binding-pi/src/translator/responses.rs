@@ -1,4 +1,5 @@
 use super::*;
+use sage_acp_core::MessageFields;
 
 impl PiTranslator {
     pub(crate) fn configuration_refresh_pending(&self) -> bool {
@@ -208,7 +209,7 @@ impl PiTranslator {
             }
             PendingKind::Resume => {
                 let id = self.resuming.take().ok_or(AdapterError::Correlation)?;
-                if response.data.get("cancelled").and_then(Value::as_bool) == Some(true) {
+                if response.data.flag("cancelled") == Some(true) {
                     return Ok(vec![AdapterOutput::Error {
                         command_id: response.id.clone(),
                         code: "session_switch_cancelled",
@@ -221,7 +222,7 @@ impl PiTranslator {
             PendingKind::Prompt | PendingKind::Compact => {
                 let active = self.active.as_mut().ok_or(AdapterError::StaleIntent)?;
                 let handled = kind == PendingKind::Compact
-                    || response.data.get("disposition").and_then(Value::as_str) == Some("handled");
+                    || response.data.text("disposition") == Some("handled");
                 if active.lifecycle.acknowledged(true, handled)? {
                     return self.finish_turn(TerminalOutcome::Completed);
                 }

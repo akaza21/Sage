@@ -3,7 +3,7 @@ use serde_json::{Value, json};
 
 use super::{BridgeError, Pending, SdkBridge};
 use crate::sdk::config::{EFFORT_ID, MODE_ID, MODEL_ID, SessionSettings};
-use sage_acp_core::{Prompt, admit_sizes};
+use sage_acp_core::{MessageFields, Prompt, admit_sizes};
 use sage_acp_protocol::{intent::CapabilitySnapshotV1, permissions::PermissionDecision};
 use sage_core::limits::PROMPT_IMAGE_TOTAL_BYTES;
 
@@ -196,25 +196,16 @@ pub(super) fn prompt_content(
     }
 
     for mention in prompt.mentions.blocks(embedded) {
-        match mention.get("type").and_then(Value::as_str) {
+        match mention.text("type") {
             Some("resource") => {
                 let res = &mention["resource"];
-                let uri = res
-                    .get("uri")
-                    .and_then(Value::as_str)
-                    .ok_or(BridgeError::Unsupported)?;
-                let body = res
-                    .get("text")
-                    .and_then(Value::as_str)
-                    .ok_or(BridgeError::Unsupported)?;
+                let uri = res.text("uri").ok_or(BridgeError::Unsupported)?;
+                let body = res.text("text").ok_or(BridgeError::Unsupported)?;
                 let context = format!("<context ref=\"{uri}\">\n{body}\n</context>");
                 content.push(json!({"type": "text", "text": context}));
             }
             Some("resource_link") => {
-                let uri = mention
-                    .get("uri")
-                    .and_then(Value::as_str)
-                    .ok_or(BridgeError::Unsupported)?;
+                let uri = mention.text("uri").ok_or(BridgeError::Unsupported)?;
                 let path = url::Url::parse(uri)
                     .ok()
                     .filter(|url| url.scheme() == "file")

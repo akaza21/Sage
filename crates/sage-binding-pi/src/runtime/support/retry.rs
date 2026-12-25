@@ -1,4 +1,4 @@
-use sage_acp_core::{AdapterEvent, AdapterRuntimeError};
+use sage_acp_core::{AdapterEvent, AdapterRuntimeError, OrAdapterError};
 use sage_acp_protocol::{
     contract::RequiredText,
     intent::{
@@ -38,7 +38,7 @@ impl PiRuntime {
                     "activityId",
                     format!("{RETRY_PREFIX}{}", turn.external_id.as_str()),
                 )
-                .map_err(|_| AdapterRuntimeError::Frame)?,
+                .or_frame()?,
                 kind: text("activityKind", "retry".to_owned())?,
                 label: text("activityLabel", "Retry after an error".to_owned())?,
                 state,
@@ -66,5 +66,5 @@ fn text<const N: usize>(
     field: &'static str,
     value: String,
 ) -> Result<RequiredText<N>, AdapterRuntimeError> {
-    RequiredText::new(field, value).map_err(|_| AdapterRuntimeError::Frame)
+    RequiredText::new(field, value).or_frame()
 }

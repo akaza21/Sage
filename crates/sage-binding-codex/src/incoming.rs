@@ -1,3 +1,4 @@
+use sage_acp_core::MessageFields;
 use serde_json::{Map, Value};
 
 use sage_acp_protocol::{
@@ -376,14 +377,11 @@ fn ingest_parsed_value<M: ResourceMapper + ?Sized>(
         return response(adapter, object, mapper);
     }
     let method = text(object, "method", LIMITS.wire.method_bytes as usize)?;
-    let params = object
-        .get("params")
-        .and_then(Value::as_object)
-        .ok_or(IngressError::Malformed)?;
+    let params = object.object("params").ok_or(IngressError::Malformed)?;
     if object.contains_key("id") {
         return server_request(adapter, object, method, params, &mapper.lexical_roots());
     }
-    let thread = params.get("threadId").and_then(Value::as_str).or_else(|| {
+    let thread = params.text("threadId").or_else(|| {
         (method == "thread/started")
             .then(|| params.get("thread")?.get("id")?.as_str())
             .flatten()

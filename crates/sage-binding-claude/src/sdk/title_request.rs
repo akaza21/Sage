@@ -1,6 +1,6 @@
 use sage_acp_core::{
-    AdapterRuntimeError, LaunchSpec, MAX_TITLE_INPUT_BYTES, TITLE_DEADLINE, TitleExchange,
-    TitleOutcome, TitleProcess, TitleReply, TitleStdout,
+    AdapterRuntimeError, LaunchSpec, MAX_TITLE_INPUT_BYTES, OrAdapterError, TITLE_DEADLINE,
+    TitleExchange, TitleOutcome, TitleProcess, TitleReply, TitleStdout,
 };
 use std::{ffi::OsString, path::PathBuf, process::Command, time::Instant};
 use tokio::{io::AsyncReadExt, sync::Semaphore};
@@ -71,9 +71,7 @@ impl ClaudeTitleLaunch {
         binding: &AdmittedClaudeSdkBinding,
         model_override: Option<&str>,
     ) -> Result<Command, AdapterRuntimeError> {
-        binding
-            .revalidate()
-            .map_err(|_| AdapterRuntimeError::LaunchUnavailable)?;
+        binding.revalidate().or_launch_unavailable()?;
         let model = validated_model(model_override).unwrap_or(DEFAULT_CLAUDE_TITLE_MODEL);
         let mut command = Command::new(&self.executable);
         command
@@ -125,10 +123,7 @@ impl ClaudeTitleState {
         if self.request.is_some() || input.len() > MAX_TITLE_INPUT_BYTES {
             return Err(AdapterRuntimeError::Operation);
         }
-        let launch = self
-            .launch
-            .as_ref()
-            .ok_or(AdapterRuntimeError::LaunchUnavailable)?;
+        let launch = self.launch.as_ref().or_launch_unavailable()?;
         self.request = Some(start_request(
             binding,
             launch,

@@ -7,7 +7,7 @@ use serde_json::{Value, json};
 
 use sage_acp_core::{
     AdapterBatch, AdapterEgress, AdapterEvent, AdapterRuntimeError, EgressToken, HarnessReplyKind,
-    json_bytes,
+    MessageFields, OrAdapterError, json_bytes,
 };
 use sage_acp_protocol::{contract::SafeText, intent::NormalizedPayload};
 use sage_core::limits::{LIMITS, MAX_CLIENT_WRITE_BYTES};
@@ -22,7 +22,7 @@ impl StandardAcpRuntime {
         value: Value,
     ) -> Result<AdapterBatch, AdapterRuntimeError> {
         let (_, _, wire_id) = super::super::permission_identity(value.get("id"))?;
-        let method = value.get("method").and_then(Value::as_str).unwrap_or("");
+        let method = value.text("method").unwrap_or("");
         if method == "fs/read_text_file" {
             let (response, kind) = match self.read_client_file(&value) {
                 Ok(content) => {
@@ -74,10 +74,8 @@ impl StandardAcpRuntime {
             };
             vec![AdapterEvent::Error(NormalizedPayload::Error {
                 kind: Some(sage_acp_protocol::intent::ErrorKind::Notice),
-                code: SafeText::new("errorCode", "clientFileWriteRefused")
-                    .map_err(|_| AdapterRuntimeError::Frame)?,
-                message: SafeText::new("errorMessage", &reason)
-                    .map_err(|_| AdapterRuntimeError::Frame)?,
+                code: SafeText::new("errorCode", "clientFileWriteRefused").or_frame()?,
+                message: SafeText::new("errorMessage", &reason).or_frame()?,
                 retryable: false,
                 reason: None,
             })]
@@ -110,10 +108,7 @@ impl StandardAcpRuntime {
         if !self.profile.client_capabilities.write_text_file {
             return Err(-32000);
         }
-        let params = value
-            .get("params")
-            .and_then(Value::as_object)
-            .ok_or(-32602)?;
+        let params = value.object("params").ok_or(-32602)?;
         if params.len() != 3
             || !params.contains_key("sessionId")
             || !params.contains_key("path")

@@ -1,3 +1,4 @@
+use sage_acp_core::MessageFields;
 use serde_json::Value;
 
 use crate::{
@@ -32,14 +33,10 @@ pub(super) fn parse_model(model: &Value) -> Result<ModelSummary, AdapterError> {
         .ok_or(AdapterError::Malformed)?;
     let name = bounded_string(model.get("name"), MODEL_NAME_BYTES)?.unwrap_or_else(|| id.clone());
     let context_window = model
-        .get("contextWindow")
-        .and_then(Value::as_u64)
+        .number("contextWindow")
         .and_then(|tokens| u32::try_from(tokens).ok())
         .filter(|tokens| *tokens > 0);
-    let reasoning = model
-        .get("reasoning")
-        .and_then(Value::as_bool)
-        .unwrap_or(false);
+    let reasoning = model.flag("reasoning").unwrap_or(false);
     let effort_levels = supported_thinking_levels(reasoning, model.get("thinkingLevelMap"));
     Ok(ModelSummary {
         provider,
@@ -80,10 +77,7 @@ fn supported_thinking_levels(reasoning: bool, map: Option<&Value>) -> Option<Vec
 }
 
 pub(crate) fn parse_thinking_levels(value: &Value) -> Result<Vec<String>, AdapterError> {
-    let levels = value
-        .get("levels")
-        .and_then(Value::as_array)
-        .ok_or(AdapterError::Malformed)?;
+    let levels = value.list("levels").ok_or(AdapterError::Malformed)?;
     if levels.len() > 7 {
         return Err(AdapterError::Limit("thinking levels"));
     }
@@ -115,8 +109,7 @@ pub(crate) fn parse_state(value: &Value) -> Result<StateSnapshot, AdapterError> 
         session_id: opaque_id(value.get("sessionId"), 128)?,
 
         session_file: value
-            .get("sessionFile")
-            .and_then(Value::as_str)
+            .text("sessionFile")
             .filter(|file| {
                 file.len()
                     <= sage_core::limits::LIMITS
@@ -130,6 +123,6 @@ pub(crate) fn parse_state(value: &Value) -> Result<StateSnapshot, AdapterError> 
             .or_else(|| value.get("is_streaming"))
             .and_then(Value::as_bool)
             .unwrap_or(false),
-        auto_compaction: value.get("autoCompactionEnabled").and_then(Value::as_bool),
+        auto_compaction: value.flag("autoCompactionEnabled"),
     })
 }

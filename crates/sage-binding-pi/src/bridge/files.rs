@@ -1,4 +1,5 @@
 use super::Refusal;
+use sage_acp_core::MessageFields;
 use sage_workspace::{Workspace, open_workspace_text_file};
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
@@ -106,8 +107,7 @@ fn shell(workspace: &Workspace, request: Request) -> Result<Shell, Refusal> {
         return Err(Refusal::Unsupported);
     }
     let command = args
-        .get("command")
-        .and_then(serde_json::Value::as_str)
+        .text("command")
         .filter(|command| !command.trim().is_empty())
         .ok_or(Refusal::Unsupported)?;
     if command.len() > MAX_COMMAND_BYTES {
@@ -128,11 +128,7 @@ fn shell(workspace: &Workspace, request: Request) -> Result<Shell, Refusal> {
 
 fn prepare_edit(workspace: &Workspace, request: Request) -> Result<Edit, Refusal> {
     let args = request.args.as_object().ok_or(Refusal::Unsupported)?;
-    let text = |key| {
-        args.get(key)
-            .and_then(serde_json::Value::as_str)
-            .ok_or(Refusal::Unsupported)
-    };
+    let text = |key| args.text(key).ok_or(Refusal::Unsupported);
     let replaces = match (request.tool.as_str(), args.len()) {
         ("write", 2) => false,
         ("edit", 3) => true,

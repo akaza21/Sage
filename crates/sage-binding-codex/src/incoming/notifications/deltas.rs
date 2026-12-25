@@ -1,3 +1,4 @@
+use sage_acp_core::MessageFields;
 use serde_json::{Map, Value};
 
 use crate::state::ExternalKind;
@@ -20,7 +21,7 @@ pub(super) fn summary_part_added(
     adapter: &mut CodexAdapter,
     params: &Map<String, Value>,
 ) -> Result<IngressDisposition, IngressError> {
-    let Some(index) = params.get("summaryIndex").and_then(Value::as_u64) else {
+    let Some(index) = params.number("summaryIndex") else {
         expect_thread_and_turn(adapter, params)?;
         super::super::record_unprojected("item/reasoning/summaryPartAdded");
         return Ok(IngressDisposition::IgnoredLate);
@@ -45,8 +46,7 @@ pub(super) fn command_output_delta(
         return Ok(IngressDisposition::IgnoredLate);
     }
     let delta = params
-        .get("delta")
-        .and_then(Value::as_str)
+        .text("delta")
         .filter(|value| value.len() <= LIMITS.wire.frame_bytes as usize && !value.contains('\0'))
         .ok_or(IngressError::Malformed)?;
     let command = adapter.append_command_output_delta(turn, external, delta)?;

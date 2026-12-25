@@ -3,7 +3,7 @@ use std::sync::Arc;
 use sage_core::error::AppResult;
 
 use crate::admission::AdmittedCodexBinding;
-use sage_acp_core::AdapterRuntimeError;
+use sage_acp_core::{AdapterRuntimeError, OrAdapterError};
 use sage_acp_protocol::contract::{SageProjectId, SageRootId};
 use sage_project::ProjectRootAuthority;
 
@@ -65,13 +65,8 @@ impl RuntimeLaunchAuthority {
         binding: Arc<AdmittedCodexBinding>,
         project_root: CodexProjectRootAuthority,
     ) -> Result<Self, AdapterRuntimeError> {
-        binding
-            .revalidate()
-            .map_err(|_| AdapterRuntimeError::LaunchUnavailable)?;
-        project_root
-            .0
-            .revalidate()
-            .map_err(|_| AdapterRuntimeError::LaunchUnavailable)?;
+        binding.revalidate().or_launch_unavailable()?;
+        project_root.0.revalidate().or_launch_unavailable()?;
         Ok(Self {
             binding: Some(binding),
             project_root: Some(project_root.into_inner()),
@@ -79,27 +74,21 @@ impl RuntimeLaunchAuthority {
     }
 
     pub(super) fn revalidate(&self) -> Result<(), AdapterRuntimeError> {
-        self.binding()?
-            .revalidate()
-            .map_err(|_| AdapterRuntimeError::LaunchUnavailable)?;
+        self.binding()?.revalidate().or_launch_unavailable()?;
         self.project_root
             .as_ref()
-            .ok_or(AdapterRuntimeError::LaunchUnavailable)?
+            .or_launch_unavailable()?
             .revalidate()
-            .map_err(|_| AdapterRuntimeError::LaunchUnavailable)
+            .or_launch_unavailable()
     }
 
     pub(super) fn binding(&self) -> Result<&AdmittedCodexBinding, AdapterRuntimeError> {
-        self.binding
-            .as_deref()
-            .ok_or(AdapterRuntimeError::LaunchUnavailable)
+        self.binding.as_deref().or_launch_unavailable()
     }
 
     pub(super) fn take_project_root(
         &mut self,
     ) -> Result<ProjectRootAuthority, AdapterRuntimeError> {
-        self.project_root
-            .take()
-            .ok_or(AdapterRuntimeError::LaunchUnavailable)
+        self.project_root.take().or_launch_unavailable()
     }
 }

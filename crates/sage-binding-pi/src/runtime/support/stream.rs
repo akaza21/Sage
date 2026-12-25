@@ -1,5 +1,5 @@
-use sage_acp_core::AdapterRuntimeError;
 use sage_acp_core::ReplyStream;
+use sage_acp_core::{AdapterRuntimeError, OrAdapterError};
 use sage_core::limits::LIMITS;
 use sage_core::text::clip_utf8;
 
@@ -7,7 +7,7 @@ pub(super) fn append_snapshot(
     snapshot: &mut Option<ReplyStream>,
     delta: &str,
 ) -> Result<String, AdapterRuntimeError> {
-    let mut stream = snapshot.take().ok_or(AdapterRuntimeError::Operation)?;
+    let mut stream = snapshot.take().or_operation()?;
     let max_bytes =
         (LIMITS.wire.normalized_item_bytes as usize).min(LIMITS.wire.item_bytes_per_turn as usize);
     let room = max_bytes.saturating_sub(stream.len());
@@ -25,7 +25,7 @@ pub(super) fn append_snapshot(
 pub(super) fn closed_snapshot(
     snapshot: &mut Option<ReplyStream>,
 ) -> Result<String, AdapterRuntimeError> {
-    let mut stream = snapshot.take().ok_or(AdapterRuntimeError::Operation)?;
+    let mut stream = snapshot.take().or_operation()?;
     bounded(stream.finished())
 }
 

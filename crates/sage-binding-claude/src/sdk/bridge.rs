@@ -1,3 +1,4 @@
+use sage_acp_core::MessageFields;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 use serde_json::{Value, json};
@@ -225,7 +226,7 @@ impl SdkBridge {
     }
 
     pub(super) fn sent(sdk: &Value) -> Option<Sent> {
-        match sdk.get("type").and_then(Value::as_str)? {
+        match sdk.text("type")? {
             "user" => Some(Sent::Prompt),
             "control_request" => Some(Sent::Control(sdk.get("request_id")?.as_str()?.to_owned())),
             "control_response" => Some(Sent::Answer(
@@ -259,7 +260,7 @@ impl SdkBridge {
                         kept[key] = value.clone();
                     }
                 }
-                let usage = sdk.get("usage").and_then(Value::as_object);
+                let usage = sdk.object("usage");
                 for (key, count) in usage.into_iter().flatten() {
                     if count.is_u64() {
                         kept["usage"][key] = count.clone();

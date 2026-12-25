@@ -1,3 +1,4 @@
+use sage_acp_core::MessageFields;
 use serde_json::Value;
 
 use sage_acp_protocol::intent::ToolCategory;
@@ -29,7 +30,7 @@ pub(super) struct ToolSpec {
 
 impl ToolSpec {
     pub(super) fn from_call(name: &str, input: &Value) -> Self {
-        let text = |key: &str| input.get(key).and_then(Value::as_str);
+        let text = |key: &str| input.text(key);
         let file_path = text("file_path").or_else(|| text("notebook_path"));
         let mut paths: Vec<String> = file_path.into_iter().map(str::to_owned).collect();
         let mut diffs = Vec::new();
@@ -69,17 +70,10 @@ impl ToolSpec {
                 (ToolCategory::Edit, titled("Edit", file_path))
             }
             "MultiEdit" => {
-                for edit in input
-                    .get("edits")
-                    .and_then(Value::as_array)
-                    .into_iter()
-                    .flatten()
-                {
-                    if let Some(d) = diff_entry(
-                        file_path,
-                        edit.get("old_string").and_then(Value::as_str),
-                        edit.get("new_string").and_then(Value::as_str),
-                    ) {
+                for edit in input.list("edits").into_iter().flatten() {
+                    if let Some(d) =
+                        diff_entry(file_path, edit.text("old_string"), edit.text("new_string"))
+                    {
                         diffs.push(d);
                     }
                 }
