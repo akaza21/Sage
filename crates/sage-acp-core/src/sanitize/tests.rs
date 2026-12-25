@@ -250,6 +250,10 @@ fn authorization_schemes_and_mixed_case_bearer_never_expose_values() {
             "Authorization: Bearer\nordinary prose",
             "Authorization: [redacted]\nordinary prose",
         ),
+        (
+            "Authorization: --token\nordinary prose",
+            "Authorization: [redacted]\nordinary prose",
+        ),
     ] {
         assert_eq!(
             normalized_text::<512>("text", input).unwrap().as_str(),

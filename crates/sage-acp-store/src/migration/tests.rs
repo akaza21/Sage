@@ -172,7 +172,7 @@ fn seed_backup_where_creation_is_unavailable(paths: &MigrationPaths) {
 
 #[test]
 fn every_schema_upgrades_with_its_rows_and_a_verified_backup() {
-    for version in (5..=18).chain([CURRENT_SCHEMA_VERSION - 1]) {
+    for version in 5..CURRENT_SCHEMA_VERSION {
         let case = format!("source v{version}");
         let directory = TestDir::at_version(version);
         let rows = user_rows(&open_read_only(&directory.database()).unwrap());
