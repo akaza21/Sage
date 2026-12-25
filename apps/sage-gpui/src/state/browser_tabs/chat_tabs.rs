@@ -1,9 +1,7 @@
 use gpui::Context;
 
-use super::super::browser_tab_writer::PersistOp;
+use super::super::browser_tab_writer::{PersistOp, TabOwner};
 use super::super::{BrowserTabMeta, RightPaneLens, WorkbenchState};
-
-pub(in crate::state) type TabOwner = (Option<String>, Option<String>);
 
 #[derive(Default)]
 pub(crate) struct ChatRightPaneTabs {

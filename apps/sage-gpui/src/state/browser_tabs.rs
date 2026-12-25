@@ -10,9 +10,9 @@ use gpui::Context;
 use crate::browser::lifecycle::{BrowserTabState, MAX_BROWSER_TABS, MAX_BROWSER_TABS_PER_CHAT};
 use crate::browser::validate_and_normalize_url;
 
-pub(super) use chat_tabs::{ChatRightPaneTabs, TabOwner};
+pub(super) use chat_tabs::ChatRightPaneTabs;
 
-use super::browser_tab_writer::PersistOp;
+use super::browser_tab_writer::{PersistOp, TabOwner};
 use super::{BrowserTabMeta, BrowserTabMetaPatch, RightPaneLens, WorkbenchState};
 
 fn normalize_url_key(raw: &str) -> String {

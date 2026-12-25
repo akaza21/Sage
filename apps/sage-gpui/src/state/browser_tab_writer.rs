@@ -9,7 +9,6 @@ use std::time::{Duration, Instant};
 use gpui::Context;
 use sage_workbench_store::PersistedBrowserTab;
 
-use super::browser_tabs::TabOwner;
 use super::{BrowserTabMeta, WorkbenchState};
 use crate::browser::{
     MAX_URL_BYTES, lifecycle::BrowserTabState, sanitize_url_for_persistence as clean_url,
@@ -67,6 +66,8 @@ pub(super) fn hydrate_persisted_browser_tabs(
         .collect();
     (tabs, max_id.saturating_add(1).max(1))
 }
+
+pub(super) type TabOwner = (Option<String>, Option<String>);
 
 pub(super) enum PersistOp {
     UpsertBatch(Vec<PersistedBrowserTab>),
