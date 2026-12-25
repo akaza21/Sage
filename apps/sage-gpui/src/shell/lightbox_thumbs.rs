@@ -116,7 +116,8 @@ impl LightboxPicture<'_> {
             Some((source, is_raw_svg)) => Some(SavedPicture::Drawing {
                 source: source.clone(),
                 is_raw_svg: *is_raw_svg,
-                shown: (item.render_image.clone()).filter(|_| item.text_overlay.is_none()),
+                shown: (item.render_image.clone())
+                    .filter(|_| self.crop.is_none() && item.text_overlay.is_none()),
             }),
             None => self.decoded.cloned().map(SavedPicture::File),
         };
