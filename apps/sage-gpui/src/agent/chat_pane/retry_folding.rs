@@ -217,7 +217,7 @@ pub(super) fn render_chronological_turn_rows(
     let citation_marks = super::selection_overlay::transcript_citation_marks(
         args.state_snap,
         args.chat_key,
-        pane_ref.selection.pending_highlight.as_ref(),
+        pane_ref.selection.pending.as_ref(),
         pane,
     );
     let access_is_read_only = args.props.chat_id.as_deref().is_some_and(|id| {

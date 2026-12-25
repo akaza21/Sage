@@ -300,7 +300,7 @@ pub(super) fn render_transcript(
             marks.set_rows(row_of, pane_ref.scroll_handle.clone());
         });
     }
-    wrap_chat_scroll_with_selection_scope(pane_ref, chat_id, scroll_area, palette, cx)
+    wrap_chat_scroll_with_selection_scope(pane_ref, scroll_area, palette, cx)
 }
 
 pub(super) fn render_loaded_chat_body(

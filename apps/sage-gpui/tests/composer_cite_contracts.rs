@@ -3,8 +3,8 @@ use std::rc::Rc;
 
 use gpui::{AppContext as _, TestAppContext};
 use sage_gpui::agent::annotations::{
-    AnnotationComposerCallbacks, AnnotationComposerView, AnnotationEditSeed, SelectionSource,
-    TextSelectionAnchor, stage_annotations_feedback_in_composer, stage_citation_chip_in_composer,
+    AnnotationComposerCallbacks, AnnotationComposerView, SelectionSource, TextSelectionAnchor,
+    stage_annotations_feedback_in_composer,
 };
 use sage_gpui::runtime::BackendRuntime;
 use sage_gpui::state::{
@@ -61,14 +61,11 @@ fn a_comment_that_cannot_be_saved_stays_typed_and_deleting_it_stops_dictation(
         }
     };
     let (view, vcx) = cx.add_window_view(|window, cx| {
-        AnnotationComposerView::new_for_edit(
+        AnnotationComposerView::new(
             state.clone(),
             "chat-primary".into(),
             selection(SelectionSource::ChatTranscript),
-            AnnotationEditSeed {
-                id: "chip-1".into(),
-                initial_comment: Some("a note".into()),
-            },
+            Some("a note".into()),
             callbacks(),
             window,
             cx,
@@ -95,6 +92,7 @@ fn a_comment_that_cannot_be_saved_stays_typed_and_deleting_it_stops_dictation(
             state.clone(),
             "art-1".into(),
             anchor,
+            None,
             callbacks(),
             window,
             cx,
@@ -123,8 +121,9 @@ fn cited_text_goes_out_with_its_chat_only_and_once(cx: &mut TestAppContext) {
         s.select_chat(chat.clone(), cx);
         s.select_harness_for_chat(&chat, "codex".into(), cx);
     });
-    let cite = |meta| {
-        cx.update(|cx| stage_citation_chip_in_composer(&state, Some(&chat), meta, cx))
+    let mut cite = |meta| {
+        state
+            .update(cx, |s, cx| s.upsert_citation_chip(&chat, meta, cx))
             .unwrap()
     };
     let first = cite(citation("msg-3", "Yes", Some("Comment A")));
@@ -163,7 +162,9 @@ fn cited_text_goes_out_with_its_chat_only_and_once(cx: &mut TestAppContext) {
     for (version, is_new) in [(1, true), (1, false), (2, true)] {
         let feedback = format!("Review feedback v{version}");
         let is_staged = cx.update(|cx| {
-            stage_annotations_feedback_in_composer(&state, "art-9", "Design", version, feedback, cx)
+            stage_annotations_feedback_in_composer(
+                &state, "art-9", "Design", version, &feedback, cx,
+            )
         });
         assert_eq!(is_staged, is_new, "version {version}");
     }
