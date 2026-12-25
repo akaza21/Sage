@@ -1,9 +1,8 @@
 //! Metric tiles, utilization bars, and byte formatting helpers for `SettingsView`.
 
-use gpui::{Div, Hsla, ParentElement, SharedString, Styled, div, px, relative};
+use gpui::{Div, Hsla, ParentElement, Pixels, SharedString, Styled, div, px, relative};
 use gpui_component::{StyledExt as _, h_flex, v_flex};
 
-use super::rows::{muted_text, row_title};
 use crate::theme::{SagePalette, density_px};
 
 /// Subtle elevated charcoal surface for Linear multi-row cards on dark canvases,
@@ -70,4 +69,23 @@ pub(super) fn utilization_bar(ratio: f32, color: Hsla, palette: SagePalette) -> 
 
 pub(super) fn format_mb(bytes: u64) -> String {
     format!("{:.1} MB", bytes as f64 / (1024.0 * 1024.0))
+}
+
+pub(crate) fn row_title(text: impl Into<SharedString>, palette: SagePalette) -> Div {
+    div()
+        .text_size(px(13.0))
+        .font_medium()
+        .text_color(palette.text_primary)
+        .child(text.into())
+}
+
+pub(crate) fn muted_text(
+    size: impl Into<Pixels>,
+    text: impl Into<SharedString>,
+    palette: SagePalette,
+) -> Div {
+    div()
+        .text_size(size.into())
+        .text_color(palette.text_muted)
+        .child(text.into())
 }

@@ -8,9 +8,8 @@ use gpui::{
 use gpui_component::input::{Input, InputState};
 use gpui_component::{Icon, IconName, Sizable as _, StyledExt as _, h_flex, v_flex};
 
-use super::rows::{muted_text, row_title};
 pub(super) use super::ui_metrics::{
-    card_surface, format_mb, linear_card, metric_tiles, utilization_bar,
+    card_surface, format_mb, linear_card, metric_tiles, muted_text, row_title, utilization_bar,
 };
 use crate::theme::{SagePalette, density_px};
 use crate::ui::KeyboardStop as _;
