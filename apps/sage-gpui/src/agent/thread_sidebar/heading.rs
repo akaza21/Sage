@@ -3,7 +3,7 @@ use gpui::{
     ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled as _, Window, div,
     prelude::FluentBuilder as _, px, transparent_black,
 };
-use gpui_component::{IconName, StyledExt as _, h_flex, v_flex};
+use gpui_component::{IconName, StyledExt as _, h_flex};
 
 use super::ThreadSidebar;
 use crate::popover::{
@@ -11,7 +11,7 @@ use crate::popover::{
 };
 use crate::surface::{PageMenu, THREAD_MENU_SIZE, thread_menu};
 use crate::theme::{SagePalette, harness_mark};
-use crate::ui::{Labeled as _, quiet_button, status_label};
+use crate::ui::{quiet_button, status_label, unread_dot};
 
 fn menu_id(chat_id: &str) -> String {
     format!("thread-sidebar-menu-{chat_id}")
@@ -58,10 +58,9 @@ impl ThreadSidebar {
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         let anchor = self.menu?;
-        let side_threads = self.shown.side_chats.iter();
-        let mut threads = side_threads
-            .filter_map(|chat| chat.thread.as_ref())
-            .chain(&self.shown.thread);
+        let mut threads = std::iter::once(&self.shown.main_chat)
+            .chain(&self.shown.side_chats)
+            .filter_map(|chat| chat.thread.as_ref());
         let thread = threads.find(|thread| thread.thread_id == self.menu_chat_id)?;
         let close = Self::close_menu;
         let content = thread_menu(
@@ -138,44 +137,34 @@ impl ThreadSidebar {
         palette: &SagePalette,
         cx: &Context<Self>,
     ) -> impl IntoElement + use<> {
-        let title = self.shown.title.clone();
-        let thread = self.shown.thread.as_ref();
-        let thread_id = thread.map(|thread| thread.thread_id.as_str());
-        v_flex()
-            .mx(px(13.0))
-            .pt(px(17.0))
-            .pb(px(16.0))
+        let chat = &self.shown.main_chat;
+        let chat_id = chat.chat_id.as_deref().unwrap_or_default();
+        let more = chat.thread.as_ref().map(|thread| {
+            let group = "row-thread-heading".into();
+            self.render_more_button("thread-more".into(), &thread.thread_id, group, palette, cx)
+        });
+        self.chat_row(chat, "thread-heading".to_owned(), palette, cx)
+            .mt(px(8.0))
+            .py(px(8.0))
+            .flex_col()
+            .items_stretch()
             .gap(px(4.0))
-            .border_b_1()
-            .border_color(palette.hairline)
-            .group("thread-heading")
-            .when_some(thread_id, |heading, id| {
-                Self::open_menu_on_right_click(heading, id.to_owned(), cx)
-            })
             .child(
                 h_flex()
-                    .gap(px(4.0))
+                    .gap(px(6.0))
                     .child(
                         div()
-                            .id("thread-heading")
-                            .debug_selector(|| "thread-heading".to_owned())
-                            .flex_1()
                             .min_w_0()
                             .truncate()
                             .text_size(px(14.0))
                             .line_height(px(21.0))
                             .font_semibold()
                             .text_color(palette.text_primary)
-                            .aria_label(title.clone())
-                            .when(!thread_id.is_some_and(|id| self.has_menu(id)), |heading| {
-                                heading.labeled(title.clone())
-                            })
-                            .child(title),
+                            .child(chat.title.clone()),
                     )
-                    .children(thread_id.map(|id| {
-                        let group = "thread-heading".into();
-                        self.render_more_button("thread-more".into(), id, group, palette, cx)
-                    })),
+                    .children(unread_dot(chat_id, chat.unread, palette))
+                    .child(div().flex_1())
+                    .children(more),
             )
             .child(
                 h_flex()
