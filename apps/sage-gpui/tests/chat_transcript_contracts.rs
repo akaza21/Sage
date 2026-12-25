@@ -2419,6 +2419,15 @@ fn wave38_owner_and_approval_contracts(cx: &mut gpui::TestAppContext) {
         vcx.run_until_parked();
     }
     assert!(vcx.debug_bounds("perm-hidden-deny-warning").is_some());
+    assert!(vcx.debug_bounds("perm-opt-deny-selected").is_some());
+    assert!(vcx.debug_bounds("perm-opt-allow-idle").is_none());
+    vcx.executor().advance_clock(Duration::from_millis(400));
+    let show_all = vcx.debug_bounds("perm-opt-show-all-idle").unwrap();
+    vcx.simulate_click(show_all.center(), gpui::Modifiers::none());
+    for _ in 0..3 {
+        vcx.update(|w, cx| w.draw(cx).clear(cx));
+        vcx.run_until_parked();
+    }
     let deny = vcx.debug_bounds("perm-opt-deny-selected").unwrap();
     let always = vcx.debug_bounds("perm-opt-always-0-idle").unwrap();
     let write_in = vcx.debug_bounds("perm-writein-idle").unwrap();

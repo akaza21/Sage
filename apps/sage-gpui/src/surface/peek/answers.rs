@@ -3,7 +3,7 @@ use sage_acp_protocol::permissions::PermissionDecision;
 
 use super::{Peek, PeekEvent};
 use crate::requests::{
-    IGNORE_ANSWERS, RequestCard, RequestChoice, allows, answer_tick, is_cut, lasts,
+    IGNORE_ANSWERS, RequestCard, RequestChoice, answer_tick, is_cut, lasts, offered,
 };
 
 #[derive(Default)]
@@ -24,12 +24,7 @@ impl Reading {
         card: &'a RequestCard,
     ) -> impl Iterator<Item = Option<&'a RequestChoice>> + use<'a> {
         let hides_text = !self.shows_all && is_cut(&self.question);
-        let choices = card.choices.iter();
-        let choices = choices.filter(move |choice| !hides_text || !allows(&choice.decision));
-        hides_text
-            .then_some(None)
-            .into_iter()
-            .chain(choices.map(Some))
+        offered(&card.choices, hides_text)
     }
 }
 

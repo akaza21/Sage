@@ -14,6 +14,8 @@ pub(crate) enum PasswordCliContext {
     ContainerCli,
     ShortLowerP,
     ArchiveLowerAndUpperP,
+    Git,
+    GitPlainUser,
 }
 
 impl PasswordCliContext {
@@ -30,20 +32,29 @@ impl PasswordCliContext {
             } else {
                 Self::ContainerCli
             };
-        } else {
-            let cli_ctx = classify_password_cli(token);
-            if cli_ctx != Self::None {
-                *self = cli_ctx;
-            }
+            return;
         }
+        *self = match (*self, classify_password_cli(token)) {
+            (Self::None, Self::None) if is_git(token) => Self::Git,
+            (Self::Git, Self::None) if ["push", "branch", "add", "stash"].contains(&token) => {
+                Self::GitPlainUser
+            }
+            (Self::GitPlainUser, Self::None) if !token.starts_with('-') => Self::Git,
+            (current, Self::None) => current,
+            (_, found) => found,
+        };
     }
 
     pub(crate) fn is_short_password_flag(self, token: &str) -> bool {
         match self {
-            Self::None | Self::ContainerCli => false,
+            Self::None | Self::ContainerCli | Self::Git | Self::GitPlainUser => false,
             Self::ShortLowerP => token == "-p",
             Self::ArchiveLowerAndUpperP => matches!(token, "-p" | "-P"),
         }
+    }
+
+    pub(crate) fn is_plain_user_flag(self, token: &str) -> bool {
+        self == Self::GitPlainUser && token == "-u"
     }
 }
 
@@ -161,7 +172,8 @@ impl SecretContext {
                 || separator
                 || (!literal_value
                     && (auth_marker(body, mode)
-                        || is_sensitive_prose_flag(body)
+                        || (is_sensitive_prose_flag(body)
+                            && !self.password_cli_context.is_plain_user_flag(token))
                         || short_p_password
                         || separated_assignment
                         || (self.key_waiting
@@ -224,6 +236,11 @@ fn classify_password_cli(token: &str) -> PasswordCliContext {
         | "kinit" | "--user" | "--username" => PasswordCliContext::ShortLowerP,
         _ => PasswordCliContext::None,
     }
+}
+
+fn is_git(token: &str) -> bool {
+    let word = token.trim_start_matches(['*', '`', '(', '"']);
+    matches!(word, "git" | "git.exe")
 }
 
 fn is_ordinary_prose_word(body: &str) -> bool {

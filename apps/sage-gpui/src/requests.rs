@@ -227,6 +227,17 @@ pub(crate) fn single_question(input: &UserInputRequest) -> Option<&UserInputQues
     }
 }
 
+pub(crate) fn offered(
+    choices: &[RequestChoice],
+    hides_text: bool,
+) -> impl Iterator<Item = Option<&RequestChoice>> {
+    let seen = move |choice: &&RequestChoice| !hides_text || !allows(&choice.decision);
+    let show_all = hides_text.then_some(None);
+    show_all
+        .into_iter()
+        .chain(choices.iter().filter(seen).map(Some))
+}
+
 pub(crate) fn is_cut(text_box: &ScrollHandle) -> bool {
     text_box.max_offset().y > px(1.0)
 }

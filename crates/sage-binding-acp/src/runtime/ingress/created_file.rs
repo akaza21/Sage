@@ -10,6 +10,19 @@ pub(super) fn target_absent(path: &Path) -> bool {
     std::fs::symlink_metadata(path).is_err_and(|error| error.kind() == ErrorKind::NotFound)
 }
 
+pub(super) fn asks_for_new_file(request: &Value, root: &Path) -> bool {
+    let only_path = |list: &str| {
+        let entries = request.pointer(list)?.as_array()?;
+        let [entry] = entries.as_slice() else {
+            return None;
+        };
+        entry.get("path")?.as_str()
+    };
+    only_path("/params/toolCall/content")
+        .or_else(|| only_path("/params/toolCall/locations"))
+        .is_some_and(|path| target_absent(&root.join(path)))
+}
+
 pub(super) fn created_file_content(
     request: &Value,
     approved_path: Option<&Path>,

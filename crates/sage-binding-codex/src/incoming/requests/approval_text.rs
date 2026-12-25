@@ -1,4 +1,4 @@
-use std::path::Path;
+use std::{borrow::Cow, path::Path};
 
 use serde_json::{Map, Value};
 
@@ -58,12 +58,18 @@ fn command(
     let command = present(params, "commandActions")
         .filter(|actions| actions.pointer("/0/type") == Some(&Value::from("unknown")))
         .and_then(unwrapped_command)
+        .map(Cow::Borrowed)
         .or_else(|| {
             let raw = present(params, "command")?.as_str()?;
-            Some(posix_script(raw).unwrap_or(raw))
+            let script = posix_script(raw).map(Cow::Borrowed);
+            Some(
+                script
+                    .or_else(|| powershell_script(raw))
+                    .unwrap_or(raw.into()),
+            )
         })
         .ok_or(undisplayable)?;
-    let shown = sanitize_permission_command_with_roots(command, workspace_roots)?;
+    let shown = sanitize_permission_command_with_roots(&command, workspace_roots)?;
     let shown = match present(params, "cwd").and_then(Value::as_str) {
         Some(cwd) => {
             let folder = if workspace_roots.contains(&Path::new(cwd)) {
@@ -100,6 +106,25 @@ fn posix_script(command: &str) -> Option<&str> {
         None => (!script.contains(['\'', '"', '\\'])).then_some(script)?,
     };
     (!shell.contains(char::is_whitespace)).then_some(whole)
+}
+
+fn powershell_script(command: &str) -> Option<Cow<'_, str>> {
+    let (shell, script) = command.split_once(" -Command ")?;
+    let shell = shell.strip_suffix(" -NoProfile").unwrap_or(shell);
+    let shell = sanitize_permission_command_with_roots(shell, &[]).ok()?;
+    if !["powershell.exe", "pwsh.exe"].contains(&shell.as_str().trim_matches(['"', '\''])) {
+        return None;
+    }
+    let quoted = |quote| script.strip_prefix(quote)?.strip_suffix(quote);
+    if let Some(text) = quoted('\'') {
+        return (!text.contains('\'')).then_some(text.into());
+    }
+    let Some(text) = quoted('"') else {
+        return (!script.contains(['\'', '"', '\\'])).then_some(script.into());
+    };
+    let unescaped = text.replace(r"\\", "").replace(r#"\""#, "");
+    (!unescaped.contains(['"', '\\']))
+        .then(|| text.replace(r#"\""#, "\"").replace(r"\\", r"\").into())
 }
 
 fn file_change(

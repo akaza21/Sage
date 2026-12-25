@@ -398,6 +398,29 @@ fn local_sage_artifacts_auto_approves_in_auto_and_accept_edits_only() {
 }
 
 #[test]
+fn a_new_file_is_asked_about_as_new_and_an_empty_one_as_an_edit() {
+    let mut fix = agy_runtime("new-file", false, false);
+    open_agy_session(&mut fix);
+    begin_turn_in_mode(&mut fix, SessionAccessMode::Ask, "m-1");
+    std::fs::write(fix.root.join("empty.txt"), "").unwrap();
+    for (req_id, name, asked) in [
+        (201, "heron.txt", "Create file?\n+hello"),
+        (202, "empty.txt", "Edit file?\n+hello"),
+    ] {
+        let path = fix.root.join(name);
+        let call = json!({"toolCallId": name, "title": format!("Edited {name}"), "kind": "edit",
+            "locations": [{"path": path}],
+            "content": [{"type": "diff", "path": path, "oldText": "", "newText": "hello\n"}]});
+        let batch = ingest_tool_and_permission(&mut fix, req_id, call);
+        let summary = batch.events().iter().find_map(|event| match event {
+            AdapterEvent::PermissionRequest { payload, .. } => Some(serde_json::to_value(payload)),
+            _ => None,
+        });
+        assert_eq!(summary.unwrap().unwrap()["payload"]["summary"], asked);
+    }
+}
+
+#[test]
 fn plan_and_ask_safety_gate_stops_file_creation_and_side_effect_tools() {
     use sage_acp_protocol::{intent::NormalizedPayload, lifecycle::TurnState};
 
