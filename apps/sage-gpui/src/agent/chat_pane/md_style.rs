@@ -1,17 +1,20 @@
-//! Shared Markdown `TextViewStyle` (horizontal-scroll code blocks & tables, compact copy-pill
+//! Shared Markdown `TextViewStyle` (wrapping code blocks, horizontal-scroll tables, compact copy-pill
 //! clearance, box-drawing monospace fallbacks), retained `TextViewState` lifecycle with zero
 //! per-frame rehashing (`S-74`), and line-accurate `ScrollHandle` reveal helpers for
 //! `SelectableMarkdown` (whose `TextView` builder lives in `md_view`).
+
+mod table_footer;
 
 use gpui::{
     AnyElement, App, AppContext as _, Bounds, ClipboardItem, ElementId, Entity, FontFallbacks,
     Hsla, InteractiveElement as _, IntoElement as _, Overflow, ParentElement as _, Pixels,
     ScrollHandle, SharedString, StatefulInteractiveElement as _, StyleRefinement, Styled as _,
-    Subscription, Window, div, hsla, prelude::FluentBuilder as _, px,
+    Subscription, Window, div, hsla, prelude::FluentBuilder as _, px, transparent_black,
 };
-use gpui_component::text::{RangeHighlight, RenderedText, TextViewState, TextViewStyle};
+use gpui_component::text::{RangeHighlight, RenderedText, TextView, TextViewState, TextViewStyle};
 use gpui_component::{ActiveTheme as _, Icon, IconName, Theme, h_flex};
 
+use self::table_footer::render_table_footer;
 use super::find_registry::{RenderedFindRegistry, find_case_insensitive_ranges};
 use super::md_preprocess::preprocess_chat_markdown;
 use super::selection_scope::SelectionScope;
@@ -67,32 +70,43 @@ pub fn code_block_corner_colors(theme: &Theme) -> CodeBlockCornerColors {
 }
 
 /// Builds the shared `TextViewStyle` for chat transcripts and Markdown artifacts:
-/// - Fenced code blocks never wrap (`whitespace_nowrap` + `overflow_x: scroll`), use a slim top
-///   header clearance (`CODE_BLOCK_HEADER_CLEARANCE_PX`) with normal symmetric horizontal padding
+/// - Fenced code blocks wrap and grow downwards, use a slim top header clearance
+///   (`CODE_BLOCK_HEADER_CLEARANCE_PX`) with normal symmetric horizontal padding
 ///   (`CODE_BLOCK_HORIZONTAL_PADDING_PX`) so narrow panes never waste 96 px on the right (`S-91`),
 ///   and use a consistent non-ligature monospace stack covering box-drawing and math glyphs.
-/// - Tables scroll horizontally (`overflow_x: scroll`) with a cell floor so inline code tokens
-///   like `--permission-prompt-tool stdio` never crush mid-token.
+/// - Tables wrap their cells and scroll horizontally (`overflow_x: scroll`) once a column would get
+///   too narrow to read.
 pub fn chat_text_view_style() -> TextViewStyle {
     let mut code_block = StyleRefinement::default()
         .pt(px(CODE_BLOCK_HEADER_CLEARANCE_PX))
         .pb(px(CODE_BLOCK_BOTTOM_PADDING_PX))
         .px(px(CODE_BLOCK_HORIZONTAL_PADDING_PX))
-        .font_family(CODE_BLOCK_MONO_FONT)
-        .whitespace_nowrap();
+        .font_family(CODE_BLOCK_MONO_FONT);
     code_block.text.font_fallbacks = Some(code_block_font_fallbacks());
-    code_block.overflow.x = Some(Overflow::Scroll);
-    code_block.restrict_scroll_to_axis = Some(true);
 
     let mut table = StyleRefinement::default();
     table.overflow.x = Some(Overflow::Scroll);
 
-    let table_cell = StyleRefinement::default().min_w(px(140.0));
+    TextViewStyle::default().code_block(code_block).table(table)
+}
 
-    TextViewStyle::default()
-        .code_block(code_block)
-        .table(table)
-        .table_cell(table_cell)
+/// Applies the chat style with the code-block corner and the table scrollbar to `view`.
+pub(super) fn chat_text_view(view: TextView) -> TextView {
+    view.style(chat_text_view_style())
+        .code_block_actions(|block, _, cx| render_code_block_corner(block.lang(), block.code(), cx))
+        .table_actions(render_table_footer)
+}
+
+/// Shows the one fenced block in `view` with its own line breaks only and without its box, which
+/// `render_text_drawing` draws around the scroll area.
+pub(super) fn text_drawing_view(view: TextView) -> TextView {
+    let mut style = chat_text_view_style();
+    style.code_block = style
+        .code_block
+        .whitespace_nowrap()
+        .bg(transparent_black())
+        .border_0();
+    view.style(style).code_block_actions(|_, _, _| div())
 }
 
 /// Renders the slim top-right language label + Copy button strip inside fenced code blocks (`S-91`),

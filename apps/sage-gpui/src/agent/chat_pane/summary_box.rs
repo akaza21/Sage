@@ -4,12 +4,11 @@ use gpui::{
     canvas, div, prelude::FluentBuilder as _, px,
 };
 use gpui_component::scroll::Scrollbar;
-use gpui_component::text::TextView;
 use gpui_component::{StyledExt as _, h_flex, v_flex};
 use sage_acp_protocol::intent::ToolCategory;
 
 use super::approval::{extract_plan_markdown_body, hides_part, is_plan_approval_card};
-use super::md_style::chat_text_view_style;
+use super::text_drawing::CardMarkdown;
 use crate::requests::{change_lines, is_cut, is_file_change};
 use crate::theme::{MONO_FONT_FAMILY, SagePalette};
 
@@ -91,13 +90,10 @@ impl SummaryBox {
                         .py(px(10.0))
                         .text_size(px(12.5))
                         .line_height(px(19.0))
-                        .child(
-                            TextView::markdown(
-                                SharedString::from(format!("perm-plan-md-{slot_tag}-{item_id}")),
-                                extract_plan_markdown_body(text).to_owned(),
-                            )
-                            .style(chat_text_view_style()),
-                        )
+                        .child(CardMarkdown::new(
+                            format!("perm-plan-md-{slot_tag}-{item_id}"),
+                            extract_plan_markdown_body(text),
+                        ))
                 } else {
                     text_box
                         .px(px(10.0))

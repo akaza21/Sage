@@ -3,7 +3,6 @@ use gpui::{
     SharedString, Stateful, StatefulInteractiveElement as _, Styled as _, div,
     prelude::FluentBuilder as _, px,
 };
-use gpui_component::text::TextView;
 use gpui_component::{Icon, StyledExt as _, h_flex, v_flex};
 use gpui_kit_assets::IconName as AssetIcon;
 use sage_core::time::now_millis;
@@ -12,6 +11,7 @@ use sage_domain::repository::FileChange;
 use super::Peek;
 use super::answers::Reading;
 use super::shown::{SentAnswer, Shown};
+use crate::agent::chat_pane::text_drawing::CardMarkdown;
 use crate::file_icons::render_file_icon;
 use crate::loading::render_load_error_box;
 use crate::requests::{ChoiceMark, choice_row, tick};
@@ -112,7 +112,7 @@ impl Peek {
                         } else {
                             palette.text_primary
                         })
-                        .child(TextView::markdown(id, result.text.clone())),
+                        .child(CardMarkdown::new(id, result.text.clone())),
                 )
                 .into_any_element(),
         )
