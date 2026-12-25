@@ -502,7 +502,7 @@ fn a_frozen_page_shows_its_picture_and_hovering_a_pin_starts_no_browser(cx: &mut
     let (pane, mut page) = open_pane(cx, &state, 1);
     let vcx = &mut page;
     pane.update(vcx, |pane, cx| {
-        pane.test_install_live_frame(home, Some(small_jpeg()), false, cx);
+        pane.test_install_live_frame(home, &small_jpeg(), cx);
         pane.set_frozen(true, cx);
     });
     draw(vcx);
@@ -520,7 +520,7 @@ fn a_frozen_page_shows_its_picture_and_hovering_a_pin_starts_no_browser(cx: &mut
     assert!(!stale, "a dark picture in the light theme");
     pane.update(vcx, |pane, cx| {
         let sign_in = "https://accounts.google.com/signin";
-        pane.test_install_live_frame(sign_in, None, false, cx);
+        pane.test_install_live_frame(sign_in, &small_jpeg(), cx);
         pane.set_frozen(true, cx);
     });
     draw(vcx);

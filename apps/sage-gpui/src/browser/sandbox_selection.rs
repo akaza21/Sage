@@ -15,6 +15,7 @@ use gpui::{App, Context, KeyDownEvent, Pixels, Point};
 use serde_json::{Value, json};
 
 use super::BrowserPane;
+use super::actions::is_primary_chord;
 use super::chromium::{CdpError, ChromiumSession, FrameSnapshot};
 pub use super::viewport_hygiene::SandboxAnnotationMark;
 use super::viewport_hygiene::{HOVER_MOVE_INTERVAL_MS, HoverMoveDecision, decide_hover_move};
@@ -229,17 +230,11 @@ impl BrowserPane {
     /// Handles `Ctrl+C` / `Cmd+C` in an artifact sandbox by copying the raw page selection
     /// (preserving `\n` line breaks and `\t` table tabs).
     pub(super) fn intercept_sandbox_copy(&mut self, ev: &KeyDownEvent) -> bool {
-        let m = &ev.keystroke.modifiers;
-        let primary = if cfg!(target_os = "macos") {
-            m.platform && !m.control
-        } else {
-            m.control && !m.platform
-        };
-        let copy = primary && !m.alt && !m.shift && ev.keystroke.key.eq_ignore_ascii_case("c");
-        if copy && self.mode.is_artifact_sandbox() {
+        let copy = self.mode.is_artifact_sandbox() && is_primary_chord(ev, "c");
+        if copy {
             self.request_sandbox_selection(SelectionIntent::Copy);
         }
-        copy && self.mode.is_artifact_sandbox()
+        copy
     }
 
     pub(super) fn apply_sandbox_selection(

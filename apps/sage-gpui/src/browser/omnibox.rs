@@ -12,6 +12,7 @@ use crate::popover::{popover_menu_row_shell, popover_surface};
 use crate::theme::SagePalette;
 
 use super::BrowserPane;
+use super::actions::select_all;
 use super::omnibox_rules::format_suggestion_url;
 pub use super::omnibox_rules::{
     MAX_OMNIBOX_SUGGESTIONS, OmniboxDecision, OmniboxSuggestion, UrlSecurityKind,
@@ -64,18 +65,8 @@ impl BrowserPane {
                 self.warm_start(cx);
                 if !self.url_focused {
                     self.url_focused = true;
-                    if !self.url_dirty
-                        && let Some(full) = self.current_url.clone()
-                        && self.url_input.read(cx).value().as_str() != full.as_str()
-                    {
-                        self.set_url_input_value(full, window, cx);
-                    }
-                    self.url_input.update(cx, |inp, cx| {
-                        let n = inp.text().len();
-                        if n > 0 {
-                            inp.set_selected_range(0..n, cx);
-                        }
-                    });
+                    self.show_full_url(window, cx);
+                    self.url_input.update(cx, select_all);
                 }
             }
             InputEvent::Blur => {

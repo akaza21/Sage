@@ -8,10 +8,11 @@ pub(in crate::browser) use nav_history::{dismiss_menu_popover, nav_icon_btn};
 use gpui::{AnyElement, App, ClipboardItem, Context, SharedString, Window, point, px};
 use sage_browser::render_page_prompt;
 
-use crate::state::{DRAFT_CHAT_KEY, citation_format::PAGE_LABEL};
+use crate::state::citation_format::PAGE_LABEL;
 use crate::theme::SagePalette;
 
 use super::BrowserPane;
+use super::omnibox_rules::host_of_url;
 use super::viewport_hygiene::sanitize_url_for_prompt;
 use super::worker::WorkerCommand;
 use crate::ui::{ContextMenu, ContextMenuItem, copy_and_toast};
@@ -62,10 +63,7 @@ impl BrowserPane {
             .as_deref()
             .map(sanitize_url_for_prompt)
             .unwrap_or_default();
-        let host = url::Url::parse(&url)
-            .ok()
-            .and_then(|u| u.host_str().map(str::to_owned))
-            .unwrap_or_else(|| "page".to_owned());
+        let host = host_of_url(&url).unwrap_or_else(|| "page".to_owned());
         let selected = sage_browser::redact_console(hit.selected_text.trim());
         let title = self.tab_title().unwrap_or_else(|| host.clone());
         let title = sage_browser::redact_console(&title);
@@ -78,12 +76,7 @@ impl BrowserPane {
         let mut payload = String::new();
         render_page_prompt(&mut payload, &url, &title, &selected);
         let payload = payload.trim_start().to_owned();
-        let chat_key = self
-            .state
-            .read(cx)
-            .active_chat_id
-            .clone()
-            .unwrap_or_else(|| DRAFT_CHAT_KEY.to_owned());
+        let chat_key = self.state.read(cx).active_chat_key();
         self.state.update(cx, |s, cx| {
             let _ =
                 s.push_rich_context_chip(&chat_key, label, payload, vec![detail], Vec::new(), cx);
