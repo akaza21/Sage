@@ -27,6 +27,7 @@ pub struct TurnActionInput {
     pub next_turn_has_target: bool,
     pub turn_in_current_session: bool,
     pub turn_has_file_changes: bool,
+    pub turn_has_command_changes: bool,
     pub turns_removed: usize,
     pub session_is_hot: bool,
     pub session_can_resume: bool,
@@ -136,8 +137,8 @@ pub fn resolve_turn_message_actions(input: TurnActionInput) -> TurnMessageAction
         rewind_disabled_reason,
         can_rewind_files,
         files_stay_changed: can_rewind_conversation
-            && input.turn_has_file_changes
-            && !can_rewind_files,
+            && (input.turn_has_command_changes
+                || (input.turn_has_file_changes && !can_rewind_files)),
         retry_uses_rewind,
         turns_removed: if can_rewind_conversation {
             input.turns_removed.max(1)
@@ -371,10 +372,15 @@ pub(super) fn rewind_turn_control(
         (n, false) => Some(format!("Removes {n} later turns:")),
         (n, true) => Some(format!("Removes {n} and later turns not loaded:")),
     };
+    let stay = if can_rewind_files {
+        "Files changed by commands stay as they are"
+    } else {
+        "Changed files stay as they are"
+    };
     let warn_label = match warn_label {
         warn if !files_stay_changed => warn,
-        None => Some("Changed files stay as they are:".to_owned()),
-        Some(warn) => Some(format!("Changed files stay as they are. {warn}")),
+        None => Some(format!("{stay}:")),
+        Some(warn) => Some(format!("{stay}. {warn}")),
     };
     let conv_label = if can_rewind_files || files_stay_changed {
         "Conversation only".to_owned()

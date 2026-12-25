@@ -27,6 +27,12 @@ pub(crate) enum FileText {
 }
 
 impl FileText {
+    pub(crate) fn read_now(root: &Path, path: &str) -> Self {
+        root_identity_path(root).map_or(Self::Unreadable, |identity| {
+            Self::read(root, identity, path)
+        })
+    }
+
     fn read(root: &Path, identity: RootIdentity, path: &str) -> Self {
         match read_diff_text(root, identity, path) {
             Some(text) => Self::Text(text),
@@ -64,6 +70,9 @@ impl TreeBeforeCommand {
         let BaselineCapture::Captured(mark) = capture_uncached_baseline(&root).await else {
             return None;
         };
+        if mark.truncated {
+            return None;
+        }
         spawn_blocking(move || {
             let mut tree = Self {
                 identity: root_identity_path(&root).ok()?,
@@ -82,14 +91,14 @@ impl TreeBeforeCommand {
         .ok()?
     }
 
-    pub(crate) fn note_reported_edit(&mut self, path: &str) {
-        let text = FileText::read(&self.root, self.identity, path);
-        self.texts.insert(path.to_owned(), text);
+    pub(crate) fn note_reported_edit(&mut self, path: String, text: FileText) {
+        self.texts.remove(&path);
+        keep_text(&mut self.texts, &path, text);
     }
 
     pub(crate) async fn changes_since(
         mut self,
-        started: Option<SystemTime>,
+        started: SystemTime,
     ) -> Option<(Self, Vec<CommandFileChange>)> {
         let taken = SystemTime::now();
         let after = capture_after(&self.root, &self.mark).await?;
@@ -110,10 +119,9 @@ impl TreeBeforeCommand {
         })
         .await
         .ok()?;
-        let between_commands = started.and_then(|started| {
-            let started = started.checked_sub(START_REPORT_DELAY)?;
-            Some(nanos(self.taken)?..nanos(started)?)
-        });
+        let between_commands = started
+            .checked_sub(START_REPORT_DELAY)
+            .and_then(|started| Some(nanos(self.taken)?..nanos(started)?));
         let mut changes = Vec::new();
         let mut committed = JoinSet::new();
         for (change, text) in found {

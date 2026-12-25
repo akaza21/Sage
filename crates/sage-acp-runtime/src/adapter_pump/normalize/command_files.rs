@@ -1,4 +1,8 @@
-use std::{path::Path, time::SystemTime};
+use std::{
+    collections::HashMap,
+    path::{Path, PathBuf},
+    time::SystemTime,
+};
 
 use sage_acp_core::{
     AdapterBatch, AdapterEvent, AdapterIdentity, HarnessAdapter, ResourceMapper,
@@ -11,29 +15,38 @@ use sage_acp_protocol::{
         ExternalId, FileChangeFacts, FileChangeOperation, NormalizedPayload, SafeResourceLocation,
         ToolCategory,
     },
-    lifecycle::ItemLifecycle,
+    lifecycle::{ItemLifecycle, TurnState},
 };
 use sage_core::limits::LIMITS;
-use tokio::task::JoinHandle;
+use tokio::{
+    task::JoinHandle,
+    time::{Instant, timeout_at},
+};
 
 use super::super::{AdapterPump, batch_journal::AdapterBatchJournal};
-use crate::turn_workspace::{CommandFileChange, FileText, TreeBeforeCommand};
+use crate::turn_workspace::{CAPTURE_DEADLINE, CommandFileChange, FileText, TreeBeforeCommand};
 
 const RUNNING_COMMANDS: usize = 64;
 const FILES_PER_TURN: usize = LIMITS.wire.items_per_turn as usize / 2;
+
+type Compared = Vec<(TreeBeforeCommand, Vec<CommandFileChange>)>;
 
 #[derive(Default)]
 enum Trees {
     #[default]
     NotTaken,
-    Taking(JoinHandle<Vec<TreeBeforeCommand>>),
+    Working(JoinHandle<Compared>),
     Ready(Vec<TreeBeforeCommand>),
+    Stopped,
 }
 
 #[derive(Default)]
 pub(in crate::adapter_pump) struct CommandFiles {
     trees: Trees,
     running: Vec<(ExternalId, SystemTime)>,
+    waiting: Option<(AdapterIdentity, SystemTime)>,
+    comparing: Option<AdapterIdentity>,
+    edits: HashMap<(PathBuf, String), FileText>,
     reported: usize,
 }
 
@@ -44,12 +57,73 @@ impl CommandFiles {
         }
     }
 
-    async fn take_trees(&mut self) -> Vec<TreeBeforeCommand> {
-        match std::mem::take(&mut self.trees) {
-            Trees::NotTaken => Vec::new(),
-            Trees::Taking(trees) => trees.await.unwrap_or_default(),
-            Trees::Ready(trees) => trees,
+    fn note(&mut self, id: &AdapterIdentity, lifecycle: ItemLifecycle) {
+        let known = self
+            .running
+            .iter()
+            .position(|(key, _)| *key == id.external_id);
+        if !lifecycle.is_terminal() {
+            if known.is_none() && self.running.len() < RUNNING_COMMANDS {
+                self.running
+                    .push((id.external_id.clone(), SystemTime::now()));
+            }
+            return;
         }
+        let mut started = known.map_or(SystemTime::UNIX_EPOCH, |_| SystemTime::now());
+        for (_, other) in &self.running {
+            started = started.min(*other);
+        }
+        if let Some(known) = known {
+            self.running.swap_remove(known);
+        }
+        if let Some((_, waiting)) = &self.waiting {
+            started = started.min(*waiting);
+        }
+        self.waiting = Some((id.clone(), started));
+    }
+
+    fn compare_waiting(&mut self) {
+        let Trees::Ready(_) = &self.trees else {
+            return;
+        };
+        let Some((id, started)) = self.waiting.take() else {
+            return;
+        };
+        if let Trees::Ready(trees) = std::mem::take(&mut self.trees) {
+            self.comparing = Some(id);
+            self.trees = Trees::Working(tokio::spawn(async move {
+                let mut compared = Vec::new();
+                for tree in trees {
+                    compared.extend(tree.changes_since(started).await);
+                }
+                compared
+            }));
+        }
+    }
+
+    async fn compared(&mut self, deadline: Option<Instant>) -> Option<Compared> {
+        let Trees::Working(task) = &mut self.trees else {
+            return None;
+        };
+        if deadline.is_none() && !task.is_finished() {
+            return None;
+        }
+        let until = deadline.unwrap_or_else(Instant::now);
+        let mut compared = match timeout_at(until, &mut *task).await {
+            Ok(done) => done.unwrap_or_default(),
+            Err(_) => {
+                task.abort();
+                Vec::new()
+            }
+        };
+        for ((root, path), text) in self.edits.drain() {
+            for (tree, changes) in compared.iter_mut().filter(|(tree, _)| tree.root == root) {
+                changes.retain(|change| change.path != path || change.after != text);
+                tree.note_reported_edit(path.clone(), text.clone());
+            }
+        }
+        self.trees = Trees::Stopped;
+        Some(compared)
     }
 }
 
@@ -59,69 +133,73 @@ impl<A: HarnessAdapter, J: AdapterBatchJournal, R: ResourceMapper> AdapterPump<A
         events: &[AdapterEvent],
     ) -> Vec<AdapterBatch> {
         let mut batches = Vec::new();
-        if self.terminal.is_some() {
+        if self.terminal.is_some() || matches!(self.command_files.trees, Trees::Stopped) {
             return batches;
         }
         if matches!(self.command_files.trees, Trees::NotTaken) {
-            let roots: Vec<_> = self.resources.lexical_roots();
+            let roots = self.resources.lexical_roots();
             let roots: Vec<_> = roots.into_iter().map(Path::to_path_buf).collect();
-            self.command_files.trees = Trees::Taking(tokio::spawn(async move {
+            self.command_files.trees = Trees::Working(tokio::spawn(async move {
                 let mut trees = Vec::new();
                 for root in roots {
-                    trees.extend(TreeBeforeCommand::take(root).await);
+                    let tree = TreeBeforeCommand::take(root).await;
+                    trees.extend(tree.map(|tree| (tree, Vec::new())));
                 }
                 trees
             }));
         }
-        let edits: Vec<_> = events.iter().filter_map(reported_edit).collect();
-        if !edits.is_empty() {
-            let mut trees = self.command_files.take_trees().await;
-            for tree in &mut trees {
-                edits.iter().for_each(|path| tree.note_reported_edit(path));
+        for path in events.iter().filter_map(reported_edit) {
+            for root in self.resources.lexical_roots() {
+                let text = FileText::read_now(root, path);
+                match &mut self.command_files.trees {
+                    Trees::Ready(trees) => trees
+                        .iter_mut()
+                        .filter(|tree| tree.root == root)
+                        .for_each(|tree| tree.note_reported_edit(path.to_owned(), text.clone())),
+                    _ => {
+                        let file = (root.to_path_buf(), path.to_owned());
+                        self.command_files.edits.insert(file, text);
+                    }
+                }
+            }
+        }
+        if self.command_files.edits.len() > RUNNING_COMMANDS {
+            self.command_files.edits.clear();
+            self.command_files.trees = Trees::Stopped;
+            return batches;
+        }
+        for (id, lifecycle) in events.iter().filter_map(writing_command) {
+            self.command_files.note(id, lifecycle);
+        }
+        let deadline = events
+            .iter()
+            .any(ends_turn)
+            .then(|| Instant::now() + CAPTURE_DEADLINE * 2);
+        loop {
+            self.command_files.compare_waiting();
+            let files = &self.command_files;
+            let wait = deadline.filter(|_| files.comparing.is_some() || files.waiting.is_some());
+            let Some(compared) = self.command_files.compared(wait).await else {
+                return batches;
+            };
+            let command = self.command_files.comparing.take();
+            let mut trees = Vec::new();
+            for (tree, changes) in compared {
+                let room = FILES_PER_TURN - self.command_files.reported;
+                for change in changes.into_iter().take(room) {
+                    let file = command
+                        .as_ref()
+                        .and_then(|command| self.command_file(&tree.root, command, change));
+                    self.command_files.reported += usize::from(file.is_some());
+                    batches.extend(file);
+                }
+                trees.push(tree);
+            }
+            if trees.is_empty() {
+                return batches;
             }
             self.command_files.trees = Trees::Ready(trees);
         }
-        for event in events {
-            let Some((id, lifecycle)) = writing_command(event) else {
-                continue;
-            };
-            let running = &mut self.command_files.running;
-            let known = running.iter().position(|(key, _)| *key == id.external_id);
-            if !lifecycle.is_terminal() {
-                if known.is_none() && running.len() < RUNNING_COMMANDS {
-                    running.push((id.external_id.clone(), SystemTime::now()));
-                    let trees = self.command_files.take_trees().await;
-                    self.command_files.trees = Trees::Ready(trees);
-                }
-                continue;
-            }
-            let started = running.iter().map(|(_, started)| *started).min();
-            if let Some(known) = known {
-                running.swap_remove(known);
-            }
-            let mut next = Vec::new();
-            let mut all_known = true;
-            for tree in self.command_files.take_trees().await {
-                let Some((tree, changes)) = tree.changes_since(started).await else {
-                    all_known = false;
-                    continue;
-                };
-                let room = FILES_PER_TURN - self.command_files.reported;
-                let known = batches.len();
-                batches.extend(
-                    changes
-                        .into_iter()
-                        .take(room)
-                        .filter_map(|change| self.command_file(&tree.root, id, change)),
-                );
-                self.command_files.reported += batches.len() - known;
-                next.push(tree);
-            }
-            if all_known {
-                self.command_files.trees = Trees::Ready(next);
-            }
-        }
-        batches
     }
 
     fn command_file(
@@ -179,6 +257,7 @@ impl<A: HarnessAdapter, J: AdapterBatchJournal, R: ResourceMapper> AdapterPump<A
             ),
             _ => (NormalizedPayload::file_summary_only(facts, true), None),
         };
+        let payload = payload.found_by_command(true);
         let item = AdapterEvent::Item {
             id,
             lifecycle: ItemLifecycle::Completed,
@@ -217,6 +296,7 @@ fn reported_edit(event: &AdapterEvent) -> Option<&str> {
         payload:
             NormalizedPayload::FileChangeDiff {
                 resource: SafeResourceLocation::Resource { resource },
+                by_command: false,
                 ..
             },
         ..
@@ -225,4 +305,14 @@ fn reported_edit(event: &AdapterEvent) -> Option<&str> {
         return None;
     };
     Some(resource.relative_path.as_str())
+}
+
+fn ends_turn(event: &AdapterEvent) -> bool {
+    matches!(
+        event,
+        AdapterEvent::Turn {
+            state: TurnState::Completed | TurnState::Failed,
+            ..
+        }
+    )
 }

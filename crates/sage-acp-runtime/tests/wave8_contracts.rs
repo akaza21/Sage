@@ -973,18 +973,25 @@ async fn files_a_codex_command_changes_are_reported_and_other_edits_are_not() {
         pump.push_stdout_chunk(line.as_bytes(), now).await.unwrap();
     };
     push(frame("turn/started", Value::Null)).await;
+    tokio::time::sleep(std::time::Duration::from_secs(1)).await;
     for (id, change) in by_command {
         push(frame("item/started", command(id, "inProgress"))).await;
         change();
         push(frame("item/completed", command(id, "completed"))).await;
+        tokio::time::sleep(std::time::Duration::from_secs(1)).await;
         if id == "one" {
             push(frame("item/started", patch("inProgress"))).await;
             write("readme.txt", "patched\n");
             push(frame("item/completed", patch("completed"))).await;
             write("dirty.txt", "mine again\n");
-            tokio::time::sleep(std::time::Duration::from_millis(2_100)).await;
         }
+        tokio::time::sleep(std::time::Duration::from_millis(2_100)).await;
     }
+    push(
+        json!({"method":"turn/completed","params":{"threadId":"parent-session-1",
+        "turn":{"id":"turn-1","status":"completed"}}}),
+    )
+    .await;
     drop(pump);
     handle.shutdown();
     let _ = runner_task.await;
@@ -998,7 +1005,8 @@ async fn files_a_codex_command_changes_are_reported_and_other_edits_are_not() {
         .filter_map(|item| match &item.content {
             ItemContent::FileChangeDiff { changes, .. } => {
                 let change = &changes.as_slice()[0];
-                let summary = change.summary.as_str().to_owned();
+                let by = ["tool", "command"][usize::from(change.by_command)];
+                let summary = format!("{} by {by}", change.summary.as_str());
                 Some((summary, change.additions, change.deletions))
             }
             _ => None,
@@ -1006,12 +1014,12 @@ async fn files_a_codex_command_changes_are_reported_and_other_edits_are_not() {
         .collect();
     let _ = std::fs::remove_dir_all(&root);
     let expected = [
-        ("Edited dirty.txt", 1, 0),
-        ("Deleted gone.txt", 0, 1),
-        ("Created made.txt", 1, 0),
-        ("Edited readme.txt", 1, 1),
-        ("Edited readme.txt", 1, 1),
-        ("Edited readme.txt", 1, 0),
+        ("Edited dirty.txt by command", 1, 0),
+        ("Deleted gone.txt by command", 0, 1),
+        ("Created made.txt by command", 1, 0),
+        ("Edited readme.txt by command", 1, 1),
+        ("Edited readme.txt by tool", 1, 1),
+        ("Edited readme.txt by command", 1, 0),
     ];
     assert_eq!(
         files,

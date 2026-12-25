@@ -144,20 +144,28 @@ pub(super) fn render_chronological_turn_rows(
         offset += proj.items.as_slice().len();
     }
     // P3-21: precompute per-session suffix turn counts, file-change flags, and next-turn targets in O(n).
-    let (mut turns_removed_from, mut suffix_file_changes, mut next_turn_has_target) = (
+    let (
+        mut turns_removed_from,
+        mut suffix_file_changes,
+        mut suffix_command_changes,
+        mut next_turn_has_target,
+    ) = (
         vec![0usize; total_turns],
+        vec![false; total_turns],
         vec![false; total_turns],
         vec![false; total_turns],
     );
     let mut sess_counts = std::collections::HashMap::<&str, usize>::new();
     let mut sess_files = std::collections::HashMap::<&str, bool>::new();
+    let mut sess_commands = std::collections::HashMap::<&str, bool>::new();
     let mut sess_next_target = std::collections::HashMap::<&str, bool>::new();
     for idx in (0..total_turns).rev() {
         let (_, proj, _) = &chrono_turns[idx];
         let sid = proj.session_id.as_str();
-        let this_has_files = !super::format::collect_turn_file_changes(proj.items.as_slice())
-            .0
-            .is_empty()
+        let (changes, _) = super::format::collect_turn_file_changes(proj.items.as_slice());
+        let has_commands = sess_commands.get(sid).copied().unwrap_or(false)
+            || changes.iter().any(|change| change.by_command);
+        let this_has_files = changes.iter().any(|change| !change.by_command)
             || proj.items.as_slice().iter().any(|it| {
                 it.tool_state == Some(sage_acp_protocol::lifecycle::ToolState::Completed)
                     && matches!(
@@ -176,9 +184,11 @@ pub(super) fn render_chronological_turn_rows(
         let next_target = sess_next_target.get(sid).copied().unwrap_or(false);
         sess_counts.insert(sid, count);
         sess_files.insert(sid, has_files);
+        sess_commands.insert(sid, has_commands);
         sess_next_target.insert(sid, proj.conversation_target);
         turns_removed_from[idx] = count;
         suffix_file_changes[idx] = has_files;
+        suffix_command_changes[idx] = has_commands;
         next_turn_has_target[idx] = next_target;
     }
     let is_auth_recovered = |idx: usize| -> bool {
@@ -261,6 +271,7 @@ pub(super) fn render_chronological_turn_rows(
                         next_turn_has_target: next_turn_has_target[idx],
                         turn_in_current_session: in_current_session,
                         turn_has_file_changes: suffix_file_changes[idx],
+                        turn_has_command_changes: suffix_command_changes[idx],
                         turns_removed: turns_removed_from[idx],
                         session_is_hot: s.residency == sage_acp_protocol::lifecycle::Residency::Hot,
                         session_can_resume: s.next_runtime_epoch.is_some()

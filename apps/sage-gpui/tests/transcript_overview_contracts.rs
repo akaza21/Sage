@@ -242,6 +242,7 @@ fn s125_s126_s138_overview_tasks_files_and_file_preview_diff_gate_contracts() {
                             vec![FileChangeProjection {
                                 resource: res_loc(rel),
                                 operation: FileOperation::Updated,
+                                by_command: false,
                                 original_resource: None,
                                 summary: SafeText::new("sum", format!("+{a} -{d}")).unwrap(),
                                 additions: Some(a),

@@ -193,6 +193,7 @@ fn changes_since(
              json_extract(i.payload_json,'$.payload.truncated') AS truncated
            FROM turns t JOIN items i ON i.session_id=t.session_id AND i.turn_id=t.id
            WHERE t.session_id=?1 AND i.kind='fileChangeDiff' AND i.lifecycle='completed'
+             AND json_extract(i.payload_json,'$.payload.byCommand') IS NULL
              AND t.ordinal >= (SELECT ordinal FROM turns WHERE session_id=?1 AND id=?2)
              AND ",
         super::turn_undo::visible_turn!("t.session_id", "t.id"),

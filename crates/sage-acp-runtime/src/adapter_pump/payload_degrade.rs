@@ -169,6 +169,7 @@ fn degrade_observation_payload(
             content_digest,
             pair_available,
             operation,
+            by_command,
         } => {
             for cap in [4_096_usize, 512, 128] {
                 let candidate = NormalizedPayload::FileChangeDiff {
@@ -183,6 +184,7 @@ fn degrade_observation_payload(
                     content_digest: content_digest.clone(),
                     pair_available,
                     operation,
+                    by_command,
                 };
                 if let Ok(encoded) = try_encode(&candidate) {
                     return Ok((candidate, encoded));

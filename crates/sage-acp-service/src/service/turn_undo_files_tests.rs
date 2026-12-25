@@ -33,6 +33,7 @@ struct Written {
     service: AcpService,
     owner: RuntimeOwner,
     turn: SageTurnId,
+    root: SageRootId,
     file: PathBuf,
     locked: PathBuf,
     planned: Vec<PathBuf>,
@@ -108,6 +109,7 @@ fn written(on_disk: &str, claude: &str, legacy: bool) -> Written {
         service,
         owner,
         turn,
+        root: SageRootId::parse(&root.id).unwrap(),
         planned: vec![file.clone()],
         file,
         locked,
@@ -186,7 +188,7 @@ impl Written {
         .remove(0);
         written.file = root.absolute_path.join("c.rs");
         written.planned = vec![written.file.clone()];
-        let file = SafeResourceRef::new(SageRootId::parse(&root.id).unwrap(), "c.rs").unwrap();
+        let file = SafeResourceRef::new(written.root.clone(), "c.rs").unwrap();
         for (edits, left) in turns {
             written.history.turn_editing(&file, edits, left);
             std::fs::write(&written.file, left).unwrap();
@@ -380,6 +382,18 @@ fn an_edit_by_hand_between_two_turns_survives_undoing_one_after_the_other() {
 #[test]
 fn an_edit_by_hand_between_two_turns_refuses_undoing_both_at_once() {
     let mut written = Written::edited_in_turns(&[&[(BEFORE, AGENT)], &[(PERSON, THIRD)]]);
+    assert_refused_as_changed(&written.undo_from(1, BEFORE, FROM_HERE));
+    assert_eq!(written.on_disk(), THIRD);
+}
+
+#[test]
+fn a_command_that_changed_the_file_between_two_edits_refuses_undoing_both_at_once() {
+    let mut written = Written::edited_in_turns(&[&[(BEFORE, AGENT)]]);
+    let file = SafeResourceRef::new(written.root.clone(), "c.rs").unwrap();
+    let history = &mut written.history;
+    history.turn_with_command(&file, (AGENT, SECOND));
+    history.turn_editing(&file, &[(SECOND, THIRD)], THIRD);
+    std::fs::write(&written.file, THIRD).unwrap();
     assert_refused_as_changed(&written.undo_from(1, BEFORE, FROM_HERE));
     assert_eq!(written.on_disk(), THIRD);
 }

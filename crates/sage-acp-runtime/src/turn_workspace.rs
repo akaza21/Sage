@@ -24,7 +24,9 @@ mod terminal_capture;
 use sage_acp_store::{TurnWorkspaceChange, TurnWorkspaceChanges, TurnWorkspaceOperation};
 pub(crate) const FAILED_BASELINE_JSON: &str = r#"{"captureFailed":true}"#;
 pub(crate) const PENDING_BASELINE_JSON: &str = r#"{"capturePending":true}"#;
-pub(crate) use capture::{BaselineCapture, capture_after, capture_uncached_baseline};
+pub(crate) use capture::{
+    BaselineCapture, CAPTURE_DEADLINE, capture_after, capture_uncached_baseline,
+};
 pub use terminal_capture::prepare_terminal;
 pub(crate) use terminal_capture::{discard_rejected_staging, needs_terminal_capture};
 

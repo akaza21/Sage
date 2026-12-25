@@ -13,7 +13,7 @@ use sage_workspace::file_walk::MAX_WORKSPACE_FILES;
 const MAX_INDEX_BYTES: usize = 16 * 1024 * 1024;
 const MAX_STATUS_BYTES: usize = 1024 * 1024;
 const MAX_CACHED_SIZE_CHECKS: usize = 16;
-pub(super) const CAPTURE_DEADLINE: Duration = Duration::from_millis(super::CAPTURE_BUDGET_MILLIS);
+pub(crate) const CAPTURE_DEADLINE: Duration = Duration::from_millis(super::CAPTURE_BUDGET_MILLIS);
 static SNAPSHOTS: tokio::sync::Semaphore =
     tokio::sync::Semaphore::const_new(super::MAX_CONCURRENT_CAPTURES);
 
@@ -127,7 +127,7 @@ pub(super) async fn capture_with_limit(root: &Path, limit: u64) -> Option<Worksp
 }
 
 async fn capture_known_repository(root: &Path, limit: u64) -> Option<WorkspaceMark> {
-    let _permit = SNAPSHOTS.try_acquire().ok()?;
+    let _permit = SNAPSHOTS.acquire().await.ok()?;
     let deadline = Instant::now() + CAPTURE_DEADLINE;
     let anchor = Directory::root(root)?;
     let identity = anchor.identity()?;
