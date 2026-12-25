@@ -1,7 +1,9 @@
 use std::sync::Arc;
 
 use sage_acp_protocol::usage::UsageSnapshot;
-use sage_domain::harness::{HarnessCharacterisation, ModelOption, OfferedAuthMethod};
+use sage_domain::harness::{
+    HarnessCharacterisation, ModelOption, OfferedAuthKind, OfferedAuthMethod,
+};
 
 use sage_binding_acp::{CUSTOM_ACP_POLICY_ID, StandardAcpBindingSource};
 
@@ -73,6 +75,17 @@ impl BindingRecord {
             Admission::CustomAcp(registration) => (
                 registration.sign_in_notice(),
                 registration.offered_auth_methods(),
+            ),
+            Admission::Codex(registration) if registration.signed_out() => (
+                None,
+                vec![OfferedAuthMethod {
+                    id: "codex-login".into(),
+                    name: "Sign in".into(),
+                    description: None,
+                    kind: OfferedAuthKind::Terminal,
+                    terminal_args: Vec::new(),
+                    env_var: None,
+                }],
             ),
             _ => (None, Vec::new()),
         }
