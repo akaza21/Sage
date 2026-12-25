@@ -1,6 +1,6 @@
 mod browser_pane;
 
-use std::sync::Arc;
+use std::sync::{Arc, Barrier};
 use std::time::Duration;
 
 use browser_pane::*;
@@ -62,18 +62,25 @@ fn title_numbers(vcx: &VisualTestContext, pane: &Entity<BrowserPane>) -> Option<
 #[gpui::test]
 fn marks_follow_the_page_until_it_goes_to_another_one(cx: &mut TestAppContext) {
     let _chromium = claim_shared_chromium(cx);
-    let port = serve(|path, _| match path {
-        "/next" => {
-            html("<title>Next</title><script>history.replaceState(null,'','/next#clean')</script>")
+    let leave = Arc::new(Barrier::new(2));
+    let left = Arc::clone(&leave);
+    let port = serve(move |path, _| match path {
+        "/leave" => {
+            left.wait();
+            html("")
         }
+        "/next" => html(
+            "<title>Soon</title><script>history.replaceState(null,'','/next#clean');setTimeout(()=>{document.title='Next'},1500)</script>",
+        ),
         "/data" => response("Content-Type: application/json", r#"{"ok":true}"#),
         _ => html(
             "<!doctype html><html style='scroll-behavior:smooth'><title>0</title>\
              <body style='margin:0;height:2400px;background:#fff'>\
-             <button onclick=\"document.title='leaving';setTimeout(()=>location='/next',3000)\" style='position:fixed;top:0;left:0;width:36px;height:36px'></button>\
+             <button onclick=\"document.title='leaving';fetch('/leave').then(()=>location='/next')\" style='position:fixed;top:0;left:0;width:36px;height:36px'></button>\
              <div style='position:absolute;top:200px;left:60px;width:240px;height:40px;background:#ddd'>Alpha</div>\
              <div style='position:absolute;top:420px;left:60px;width:240px;height:40px;background:#ccc'>Beta</div>\
-             <script>addEventListener('scroll',()=>{document.title=Math.round(scrollY)})</script></html>",
+             <script>addEventListener('scroll',()=>{document.title=Math.round(scrollY)});\
+             addEventListener('keydown',e=>{e.preventDefault();scrollBy(0,120)})</script></html>",
         ),
     });
     let folder = TestTempDir::new("sage-page-marks");
@@ -120,12 +127,9 @@ fn marks_follow_the_page_until_it_goes_to_another_one(cx: &mut TestAppContext) {
     assert!(!shown(vcx, MARK_3), "a click on a number adds no mark");
 
     let before = scrolled(vcx);
-    for _ in 0..4 {
-        vcx.simulate_keystrokes("down");
-        draw(vcx);
-    }
+    vcx.simulate_keystrokes("down");
     wait_for(vcx, "the second mark moves with a smooth scroll", |vcx| {
-        scrolled(vcx) > before + 30. && follows(vcx, MARK_2, 420.)
+        scrolled(vcx) >= before + 120. && follows(vcx, MARK_2, 420.)
     });
 
     click(vcx, "browser-comment-toggle");
@@ -135,6 +139,7 @@ fn marks_follow_the_page_until_it_goes_to_another_one(cx: &mut TestAppContext) {
     assert!(shown(vcx, MARK_2), "marks survive leaving comment mode");
     click_at(vcx, beta);
     wait_for(vcx, "a third mark", |vcx| shown(vcx, MARK_3));
+    leave.wait();
     wait_for_title(vcx, &pane, "Next");
     wait_for(vcx, "no mark on the next page", |vcx| {
         let commenting = pane.read_with(vcx, |pane, _| pane.is_comment_mode_active());
