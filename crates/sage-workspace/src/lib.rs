@@ -145,6 +145,10 @@ impl Workspace {
             if entry.file_name() == ".git" {
                 continue;
             }
+            let entry_name = entry.file_name();
+            let Some(name) = entry_name.to_str().filter(|name| !name.contains('\\')) else {
+                continue;
+            };
             if entries.len() == MAX_DIRECTORY_ENTRIES {
                 truncated = true;
                 break;
@@ -160,12 +164,6 @@ impl Workspace {
             } else {
                 "other"
             };
-            let entry_name = entry.file_name();
-            let name = entry_name.to_str().ok_or_else(|| {
-                AppError::InvalidRequest(
-                    "filesystem entry name is not valid UTF-8 and cannot be a ResourceRef".into(),
-                )
-            })?;
             let path = join_contract_path(&relative_path, name);
             validate_relative_path(&path, false)?;
             let byte_len = if file_type.is_file() {
@@ -444,6 +442,21 @@ mod tests {
         fs::remove_dir_all(root).unwrap();
     }
 
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_name_sage_cannot_open_leaves_the_rest_of_the_folder_listed() {
+        use std::os::unix::ffi::OsStrExt as _;
+        let (root, workspace) = fixture_workspace();
+        fs::write(root.join("a\\b.txt"), "").unwrap();
+        fs::write(root.join(std::ffi::OsStr::from_bytes(b"caf\xe9.txt")), "").unwrap();
+        let listing = workspace
+            .list_directory(&workspace.resource_unchecked(""))
+            .unwrap();
+        assert_eq!(listing.entries.len(), 1);
+        assert_eq!(listing.entries[0].name, "src");
+        fs::remove_dir_all(root).unwrap();
+    }
+
     #[test]
     fn marks_ignored_entries_and_everything_inside_an_ignored_folder() {
         let (root, workspace) = fixture_workspace();
@@ -593,70 +606,6 @@ mod tests {
             error,
             AppError::InvalidRequest(message)
                 if message.contains("canonical root-relative spelling")
-        ));
-        fs::remove_dir_all(root).unwrap();
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn directory_listing_rejects_backslash_entry_before_resource_egress() {
-        let (root, workspace) = fixture_workspace();
-        let unsupported = root.join("back\\slash.txt");
-        fs::write(&unsupported, "unsupported\n").unwrap();
-
-        let error = workspace
-            .list_directory(&ResourceRef {
-                root_id: "root-test".into(),
-                relative_path: String::new(),
-            })
-            .unwrap_err();
-        assert!(matches!(
-            error,
-            AppError::InvalidRequest(message)
-                if message.contains("canonical root-relative spelling")
-        ));
-        fs::remove_dir_all(root).unwrap();
-    }
-
-    #[cfg(target_os = "linux")]
-    fn filesystem_rejected_invalid_name(error: &std::io::Error) -> bool {
-        const LINUX_EILSEQ: i32 = 84;
-        error.kind() == std::io::ErrorKind::InvalidFilename
-            || error.raw_os_error() == Some(LINUX_EILSEQ)
-    }
-
-    #[cfg(target_os = "linux")]
-    #[test]
-    fn directory_ingress_rejects_linux_non_utf8_names() {
-        use std::{ffi::OsString, os::unix::ffi::OsStringExt};
-
-        let (root, workspace) = fixture_workspace();
-        let unsupported = root.join(OsString::from_vec(b"non-utf8-\xff".to_vec()));
-        match fs::write(&unsupported, "unsupported\n") {
-            Ok(()) => {}
-            Err(error) if filesystem_rejected_invalid_name(&error) => {
-                eprintln!(
-                    "skipping raw invalid-byte entry fixture: filesystem rejected the test name: {error}"
-                );
-                fs::remove_dir_all(root).unwrap();
-                return;
-            }
-            Err(error) => {
-                let cleanup = fs::remove_dir_all(&root);
-                panic!(
-                    "raw invalid-byte entry setup failed unexpectedly: {error}; cleanup: {cleanup:?}"
-                );
-            }
-        }
-        let error = workspace
-            .list_directory(&ResourceRef {
-                root_id: "root-test".into(),
-                relative_path: String::new(),
-            })
-            .unwrap_err();
-        assert!(matches!(
-            error,
-            AppError::InvalidRequest(message) if message.contains("not valid UTF-8")
         ));
         fs::remove_dir_all(root).unwrap();
     }
