@@ -29,13 +29,7 @@ impl SessionTreeLease {
         coordinator: &SendCoordinator<A>,
         command: sage_acp_store::PrepareTurnCommand,
     ) -> Result<PrepareDispatch, Box<crate::PrepareFailure>> {
-        self.validate(
-            &command.project_id,
-            &command.chat_id,
-            &command.session_id,
-            command.runtime_epoch,
-        )
-        .map_err(|error| {
+        self.validate(&command.owner).map_err(|error| {
             Box::new(crate::PrepareFailure {
                 error: map_session_prepare_error(error),
                 recovery: None,
@@ -73,12 +67,7 @@ impl SessionTreeLease {
         &mut self,
         command: CompleteActivationCommand,
     ) -> Result<SessionMutation, SessionCoordinatorError> {
-        self.validate(
-            &command.project_id,
-            &command.chat_id,
-            &command.session_id,
-            command.runtime_epoch,
-        )?;
+        self.validate(&command.owner)?;
         let mutation = self
             .coordinator
             .commit(
@@ -97,13 +86,7 @@ impl SessionTreeLease {
         command: sage_acp_store::AbortActivationCommand,
         proof: ZeroProcessProof,
     ) -> Result<SessionMutation, (SessionCoordinatorError, ZeroProcessProof)> {
-        if let Err(error) = self.validate_zero(
-            &proof,
-            &command.project_id,
-            &command.chat_id,
-            &command.session_id,
-            command.runtime_epoch,
-        ) {
+        if let Err(error) = self.validate_zero(&proof, &command.owner) {
             return Err((error, proof));
         }
         self.commit_terminal_retained(StoreMutation::AbortActivation(command), proof)
@@ -116,13 +99,7 @@ impl SessionTreeLease {
         command: sage_acp_store::AbortActivationCommand,
         proof: ZeroProcessProof,
     ) -> Result<SessionMutation, (SessionCoordinatorError, ZeroProcessProof)> {
-        if let Err(error) = self.validate_zero(
-            &proof,
-            &command.project_id,
-            &command.chat_id,
-            &command.session_id,
-            command.runtime_epoch,
-        ) {
+        if let Err(error) = self.validate_zero(&proof, &command.owner) {
             return Err((error, proof));
         }
         let committed = self.coordinator.commit_blocking(
@@ -146,28 +123,14 @@ impl SessionTreeLease {
     pub(super) fn validate_zero(
         &self,
         proof: &ZeroProcessProof,
-        project: &SageProjectId,
-        chat: &SageChatId,
-        session: &SageAgentSessionId,
-        epoch: RuntimeEpoch,
+        owner: &RuntimeOwner,
     ) -> Result<(), SessionCoordinatorError> {
         self.validate_proof(proof)?;
-        self.validate(project, chat, session, epoch)
+        self.validate(owner)
     }
 
-    pub(super) fn validate(
-        &self,
-        project: &SageProjectId,
-        chat: &SageChatId,
-        session: &SageAgentSessionId,
-        epoch: RuntimeEpoch,
-    ) -> Result<(), SessionCoordinatorError> {
-        if self.tree.is_none()
-            || project != &self.owner.project_id
-            || chat != &self.owner.chat_id
-            || session != &self.owner.session_id
-            || epoch != self.owner.runtime_epoch
-        {
+    pub(super) fn validate(&self, owner: &RuntimeOwner) -> Result<(), SessionCoordinatorError> {
+        if self.tree.is_none() || owner != &self.owner {
             return Err(SessionCoordinatorError::Intent);
         }
         Ok(())

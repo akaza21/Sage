@@ -5,10 +5,11 @@ use sage_acp_core::{
     AdapterEgress, HarnessAdapter, IncrementalFrameDecoder, ReservedQueue, ResourceMapper,
 };
 use sage_acp_protocol::{
-    contract::{RuntimeEpoch, SageAgentSessionId, SageChatId, SageProjectId, SageServerRequestId},
+    contract::{RuntimeEpoch, SageServerRequestId},
     intent::ExternalId,
     lifecycle::{ServerRequestState, TurnState},
     permissions::PermissionIntent,
+    scheduler::RuntimeOwner,
 };
 use sage_acp_store::AdapterTurnCursor;
 use sage_core::limits::LIMITS;
@@ -66,41 +67,27 @@ type PumpHandoff<T, P> = Result<T, Box<(P, AdapterPumpError)>>;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SessionPumpIntent {
     pub binding_digest: [u8; 32],
-    pub project_id: SageProjectId,
-    pub chat_id: SageChatId,
-    pub session_id: SageAgentSessionId,
+    pub owner: RuntimeOwner,
     pub external_session_id: ExternalId,
-    pub runtime_epoch: RuntimeEpoch,
 }
 
 impl SessionPumpIntent {
     pub(crate) fn session_scope(&self) -> SessionScope {
         SessionScope {
-            project_id: self.project_id.clone(),
-            chat_id: self.chat_id.clone(),
-            session_id: self.session_id.clone(),
-            runtime_epoch: self.runtime_epoch,
+            owner: self.owner.clone(),
             binding_digest: hex(&self.binding_digest),
         }
     }
 
     pub(crate) fn owns(&self, id: &sage_acp_core::AdapterIdentity) -> bool {
-        id.is_exact_session(
-            &self.binding_digest,
-            self.runtime_epoch,
-            &self.session_id,
-            &self.external_session_id,
-        )
+        id.is_exact_session(&self.binding_digest, &self.owner, &self.external_session_id)
     }
 
     pub fn bind_turn(self, active_turn: ActiveTurnIntent) -> PumpIntent {
         PumpIntent {
             binding_digest: self.binding_digest,
-            project_id: self.project_id,
-            chat_id: self.chat_id,
-            session_id: self.session_id,
+            owner: self.owner,
             external_session_id: self.external_session_id,
-            runtime_epoch: self.runtime_epoch,
             active_turn,
         }
     }
@@ -186,7 +173,7 @@ impl<A: HarnessAdapter, J: AdapterBatchJournal, R: ResourceMapper> AdapterPump<A
     }
 
     pub(crate) fn admit(intent: &PumpIntent) -> Result<AdapterPumpAdmission, AdapterPumpError> {
-        if intent.runtime_epoch == RuntimeEpoch::ZERO || intent.binding_digest == [0; 32] {
+        if intent.owner.runtime_epoch == RuntimeEpoch::ZERO || intent.binding_digest == [0; 32] {
             return Err(AdapterPumpError::Intent);
         }
         Ok(AdapterPumpAdmission {
@@ -260,16 +247,15 @@ impl<A: HarnessAdapter, J: AdapterBatchJournal, R: ResourceMapper> AdapterPump<A
     fn exact_session(&self, id: &sage_acp_core::AdapterIdentity) -> bool {
         id.is_exact_session(
             &self.intent.binding_digest,
-            self.intent.runtime_epoch,
-            &self.intent.session_id,
+            &self.intent.owner,
             &self.intent.external_session_id,
         )
     }
 
     fn exact_turn(&mut self, id: &sage_acp_core::AdapterIdentity) -> bool {
         let exact_scope = id.binding_digest == self.intent.binding_digest
-            && id.runtime_epoch == self.intent.runtime_epoch
-            && id.session_id == self.intent.session_id
+            && id.runtime_epoch == self.intent.owner.runtime_epoch
+            && id.session_id == self.intent.owner.session_id
             && id.turn_client_message_id.as_ref()
                 == Some(&self.intent.active_turn.client_message_id);
         if !exact_scope {
@@ -289,10 +275,7 @@ impl<A: HarnessAdapter, J: AdapterBatchJournal, R: ResourceMapper> AdapterPump<A
 
     fn scope(&self) -> TurnScope {
         TurnScope {
-            project_id: self.intent.project_id.clone(),
-            chat_id: self.intent.chat_id.clone(),
-            session_id: self.intent.session_id.clone(),
-            runtime_epoch: self.intent.runtime_epoch,
+            owner: self.intent.owner.clone(),
             turn_id: self.intent.active_turn.turn_id.clone(),
             binding_digest: hex(&self.intent.binding_digest),
         }
@@ -300,10 +283,7 @@ impl<A: HarnessAdapter, J: AdapterBatchJournal, R: ResourceMapper> AdapterPump<A
 
     fn session_scope(&self) -> SessionScope {
         SessionScope {
-            project_id: self.intent.project_id.clone(),
-            chat_id: self.intent.chat_id.clone(),
-            session_id: self.intent.session_id.clone(),
-            runtime_epoch: self.intent.runtime_epoch,
+            owner: self.intent.owner.clone(),
             binding_digest: hex(&self.intent.binding_digest),
         }
     }

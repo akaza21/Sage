@@ -2,12 +2,10 @@ use rusqlite::{Transaction, params};
 
 use sage_acp_core::PayloadWriter;
 use sage_acp_protocol::{
-    contract::{
-        EntityRevision, RuntimeEpoch, SageActivityId, SageAgentSessionId, SageChatId, SageItemId,
-        SageProjectId, SageTurnId,
-    },
+    contract::{EntityRevision, SageActivityId, SageItemId, SageTurnId},
     intent::{ExternalId, NormalizedPayload},
     lifecycle::{ItemLifecycle, ToolState},
+    scheduler::RuntimeOwner,
 };
 use sage_core::limits::LIMITS;
 
@@ -20,11 +18,8 @@ use super::{
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ItemIngressCommand {
-    pub project_id: SageProjectId,
-    pub chat_id: SageChatId,
-    pub session_id: SageAgentSessionId,
+    pub owner: RuntimeOwner,
     pub turn_id: SageTurnId,
-    pub runtime_epoch: RuntimeEpoch,
     pub external_item_id: ExternalId,
     pub activity_id: Option<SageActivityId>,
     pub payload: NormalizedPayload,
@@ -162,13 +157,9 @@ fn apply_ingress_in(
          origin,activity_id,kind,lifecycle,tool_state,external_item_id,payload_json,payload_bytes,
          payload_digest,revision,created_at,updated_at,terminal_at)
          VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,0,?17,?17,?18)",
-        params![
-            item_id.as_str(),
-            command.project_id.as_str(),
-            command.chat_id.as_str(),
-            command.session_id.as_str(),
-            command.turn_id.as_str(),
-            command.runtime_epoch.get() as i64,
+        turn_params![
+            [item_id.as_str()],
+            command,
             ordinal,
             if command.activity_id.is_some() {
                 "harnessActivity"
@@ -189,7 +180,7 @@ fn apply_ingress_in(
     )?;
     super::usage::record(
         transaction,
-        command.session_id.as_str(),
+        command.owner.session_id.as_str(),
         super::usage::Growth::items(1, bytes),
     )?;
     write.state_fact("itemIngress", item_id.as_str(), command.lifecycle.as_str())?;
@@ -223,8 +214,8 @@ fn existing_item(
     )?;
     let rows = statement.query_map(
         params![
-            command.session_id.as_str(),
-            command.runtime_epoch.get() as i64,
+            command.owner.session_id.as_str(),
+            command.owner.runtime_epoch.get() as i64,
             command.payload.kind().as_str(),
             command.external_item_id.as_str()
         ],
@@ -298,6 +289,10 @@ fn duplicate(
 ) -> Result<ItemIngressMutation, StoreError> {
     Ok(ItemIngressMutation {
         item_id: SageItemId::parse(existing.item_id).map_err(|_| StoreError::Corrupt("item id"))?,
-        entity: duplicate_entity(transaction, command.session_id.as_str(), existing.revision)?,
+        entity: duplicate_entity(
+            transaction,
+            command.owner.session_id.as_str(),
+            existing.revision,
+        )?,
     })
 }

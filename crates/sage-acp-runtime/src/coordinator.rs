@@ -113,15 +113,15 @@ impl<A: ProjectIntentAuthority> SendCoordinator<A> {
             .current_snapshot(&command)
             .ok_or_else(|| prepare_failure(CoordinatorError::Intent))?;
         validate_base_intent(
-            &command.project_id,
+            &command.owner.project_id,
             command.project_generation,
-            &command.chat_id,
+            &command.owner.chat_id,
             command.expected_projection_revision,
             &snapshot,
         )
         .map_err(|_| prepare_failure(CoordinatorError::Intent))?;
-        if snapshot.session_id.as_ref() != Some(&command.session_id)
-            || snapshot.runtime_epoch != Some(command.runtime_epoch)
+        if snapshot.session_id.as_ref() != Some(&command.owner.session_id)
+            || snapshot.runtime_epoch != Some(command.owner.runtime_epoch)
         {
             return Err(prepare_failure(CoordinatorError::Intent));
         }
@@ -138,12 +138,7 @@ impl<A: ProjectIntentAuthority> SendCoordinator<A> {
             return Err(prepare_failure(SchedulerError::TurnCapacity.into()));
         }
 
-        let tree_owner = tree.owner();
-        if tree_owner.project_id != command.project_id
-            || tree_owner.chat_id != command.chat_id
-            || tree_owner.session_id != command.session_id
-            || tree_owner.runtime_epoch != command.runtime_epoch
-        {
+        if tree.owner() != &command.owner {
             return Err(prepare_failure(CoordinatorError::Intent));
         }
         let reservation = match tree.reserve_turn() {
@@ -175,9 +170,9 @@ impl<A: ProjectIntentAuthority> SendCoordinator<A> {
                 .map_err(|error| prepare_failure(error.into()))?;
             publish(
                 &self.publisher,
-                &command.project_id,
-                &command.chat_id,
-                &command.session_id,
+                &command.owner.project_id,
+                &command.owner.chat_id,
+                &command.owner.session_id,
                 prepared.projection_revision,
             )
             .map_err(prepare_failure)?;
@@ -201,9 +196,9 @@ impl<A: ProjectIntentAuthority> SendCoordinator<A> {
         };
         if let Err(error) = publish(
             &active.publisher,
-            &active.command.project_id,
-            &active.command.chat_id,
-            &active.command.session_id,
+            &active.command.owner.project_id,
+            &active.command.owner.chat_id,
+            &active.command.owner.session_id,
             active.accepted_projection_revision,
         ) {
             return Err(Box::new(PrepareFailure {

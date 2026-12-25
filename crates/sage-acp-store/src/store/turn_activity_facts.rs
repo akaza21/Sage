@@ -63,7 +63,7 @@ pub(super) fn record(
     row: &SessionActivity,
 ) -> Result<bool, StoreError> {
     let transaction = write.transaction;
-    let session = owner.session_id.as_str();
+    let session = owner.owner.session_id.as_str();
     let turn = owning_turn(transaction, owner, row.in_previous_turn)?;
     let (rows, count) = folded(transaction, session, &turn)?;
     let fact = ActivityFact {
@@ -168,7 +168,7 @@ fn owning_turn(
     }
     let (ordinal, state): (i64, String) = transaction.query_row(
         "SELECT ordinal,state FROM turns WHERE session_id=?1 AND id=?2",
-        params![owner.session_id.as_str(), current],
+        params![owner.owner.session_id.as_str(), current],
         |row| row.try_into(),
     )?;
     if TurnState::stored(&state)?.is_terminal() {
@@ -179,8 +179,8 @@ fn owning_turn(
             "SELECT id FROM turns WHERE session_id=?1 AND runtime_epoch=?2 AND ordinal<?3
              ORDER BY ordinal DESC LIMIT 1",
             params![
-                owner.session_id.as_str(),
-                owner.runtime_epoch.get() as i64,
+                owner.owner.session_id.as_str(),
+                owner.owner.runtime_epoch.get() as i64,
                 ordinal
             ],
             |row| row.get::<_, String>(0),

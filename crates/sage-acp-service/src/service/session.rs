@@ -166,18 +166,13 @@ impl AcpService {
     ) -> Result<PreparedActivation, CodexSessionError> {
         let registered_binding_id = admitted.binding_id();
         let identity = admitted.identity();
-        if !project_root.project_matches(&command.project_id) {
+        if !project_root.project_matches(&command.owner.project_id) {
             return Err(CodexSessionError::Intent);
         }
         project_root.revalidate().map_err(|_| {
             CodexSessionError::LaunchSetup(super::CodexLaunchSetupError::ProjectRoot)
         })?;
-        let owner = RuntimeOwner {
-            project_id: command.project_id.clone(),
-            chat_id: command.chat_id.clone(),
-            session_id: command.session_id.clone(),
-            runtime_epoch: command.runtime_epoch,
-        };
+        let owner = command.owner.clone();
         let session = load_durable_session(
             &self.database,
             &owner.project_id,
@@ -208,10 +203,7 @@ impl AcpService {
         let intent = ActivationIntent {
             binding_digest: identity.binding_digest,
             artifact_digest: command.artifact_digest.clone(),
-            project_id: owner.project_id.clone(),
-            chat_id: owner.chat_id.clone(),
-            session_id: owner.session_id.clone(),
-            runtime_epoch: owner.runtime_epoch,
+            owner: owner.clone(),
             mode,
             curated_ceiling: ceiling.clone(),
             sage_policy: ceiling,

@@ -16,7 +16,7 @@ pub(super) fn apply(
     next: TurnState,
     now_millis: i64,
 ) -> Result<TurnMutation, StoreError> {
-    let stored = StoredTurn::load(transaction, owner, owner.runtime_epoch)?;
+    let stored = StoredTurn::load(transaction, owner, owner.owner.runtime_epoch)?;
     let (state, delivery) = (stored.state, stored.delivery);
     let next = match (state, next) {
         (TurnState::Cancelling | TurnState::Cancelled, TurnState::Completed) => {
@@ -26,13 +26,13 @@ pub(super) fn apply(
     };
     if state.is_terminal() {
         return if state == next {
-            stored.duplicate(transaction, owner.session_id.as_str())
+            stored.duplicate(transaction, owner.owner.session_id.as_str())
         } else {
             Err(StoreError::TerminalConflict("turn"))
         };
     }
     if state == next {
-        return stored.duplicate(transaction, owner.session_id.as_str());
+        return stored.duplicate(transaction, owner.owner.session_id.as_str());
     }
     let next = match next {
         TurnState::Sending
@@ -51,7 +51,7 @@ pub(super) fn apply(
                         | DeliveryState::CompleteBytes
                 );
             if !first_sign_of_the_agent {
-                return stored.duplicate(transaction, owner.session_id.as_str());
+                return stored.duplicate(transaction, owner.owner.session_id.as_str());
             }
             TurnState::Cancelling
         }
@@ -92,10 +92,7 @@ pub(super) fn apply(
     let mutation = transition_turn_in(
         transaction,
         TurnMutationCommand {
-            project_id: owner.project_id.clone(),
-            chat_id: owner.chat_id.clone(),
-            session_id: owner.session_id.clone(),
-            runtime_epoch: owner.runtime_epoch,
+            owner: owner.owner.clone(),
             turn_id: owner.turn_id.clone(),
             expected_revision: entity_revision_from_i64(stored.revision)?,
             now_millis,
@@ -111,8 +108,8 @@ pub(super) fn apply(
     if next.is_terminal() && mutation.disposition == MutationDisposition::Applied {
         terminalize_turn_descendants(
             transaction,
-            &owner.session_id,
-            owner.runtime_epoch,
+            &owner.owner.session_id,
+            owner.owner.runtime_epoch,
             &owner.turn_id,
             now_millis,
         )?;
@@ -124,8 +121,8 @@ pub(super) fn cursor(
     transaction: &Transaction<'_>,
     owner: &AdapterStoreOwner,
 ) -> Result<AdapterTurnCursor, StoreError> {
-    let turn = StoredTurn::load(transaction, owner, owner.runtime_epoch)?
-        .duplicate(transaction, owner.session_id.as_str())?;
+    let turn = StoredTurn::load(transaction, owner, owner.owner.runtime_epoch)?
+        .duplicate(transaction, owner.owner.session_id.as_str())?;
     Ok(AdapterTurnCursor {
         turn_id: owner.turn_id.clone(),
         state: turn.state,

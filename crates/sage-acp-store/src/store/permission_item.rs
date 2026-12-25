@@ -19,7 +19,7 @@ pub(super) fn ensure_request_capacity(
            SELECT length(CAST(normalized_payload_json AS BLOB)) AS payload_bytes
            FROM server_requests WHERE session_id=?1 LIMIT 513
          )",
-        [intent.session_id.as_str()],
+        [intent.owner.session_id.as_str()],
         |row| row.try_into(),
     )?;
     let global: (i64, i64) = transaction.query_row(
@@ -54,7 +54,7 @@ pub(super) fn ensure_request_capacity(
            SELECT 1 FROM server_requests
            WHERE session_id=?1 AND state NOT IN ('resolvedAllowed','resolvedDeclined','cancelled') LIMIT 33
          )",
-        [intent.session_id.as_str()],
+        [intent.owner.session_id.as_str()],
         |row| row.get(0),
     )?;
     let live_global: i64 = transaction.query_row(
@@ -89,8 +89,8 @@ pub(super) fn ensure_absent(
              AND kind='permissionRequest' AND external_item_id=?3 LIMIT 2
          )",
         params![
-            intent.session_id.as_str(),
-            intent.runtime_epoch.get() as i64,
+            intent.owner.session_id.as_str(),
+            intent.owner.runtime_epoch.get() as i64,
             intent.external_request_id.as_str()
         ],
         |row| row.get(0),

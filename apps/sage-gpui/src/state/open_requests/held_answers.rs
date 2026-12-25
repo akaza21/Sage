@@ -96,7 +96,7 @@ impl WorkbenchState {
             return;
         };
         let text = held.typed_text().map(str::to_owned);
-        let chat_id = target.chat_id.as_str().to_owned();
+        let chat_id = target.owner.chat_id.as_str().to_owned();
         let Some(answer) = self.answer_request(&target, held.decision, held.follow_up, cx) else {
             return;
         };
@@ -146,7 +146,7 @@ impl WorkbenchState {
                 }
             };
             if let Some(text) = unsent {
-                self.merge_restored_draft(target.chat_id.as_str().to_owned(), text);
+                self.merge_restored_draft(target.owner.chat_id.as_str().to_owned(), text);
             }
         }
         self.save_unsent_work_now();

@@ -15,6 +15,7 @@ use sage_acp_protocol::{
             SessionSurfaceView, SurfaceChange,
         },
     },
+    scheduler::RuntimeOwner,
 };
 
 use super::{AdapterStoreOwner, StoreError, facts::SessionWrite, owner::Owner};
@@ -43,23 +44,21 @@ pub(super) fn apply_in(
         }
         _ => false,
     };
-    fold_in(&write, owner.runtime_epoch.get(), command, recorded)
+    fold_in(&write, owner.owner.runtime_epoch.get(), command, recorded)
 }
 
 /// Folds a notice no Turn owns into the session's row: the caller has
-/// verified that `runtime_epoch` is the session's live one.
+/// verified that `owner` holds the session's live epoch.
 pub(super) fn notice_in(
     transaction: &Transaction<'_>,
-    [project, chat, session]: [&str; 3],
-    runtime_epoch: u64,
+    owner: &RuntimeOwner,
     command: &SessionEventCommand,
 ) -> Result<Option<ProjectionRevision>, StoreError> {
     if !matches!(command.event, SessionScopedEvent::Notice(_)) {
         return Err(StoreError::BatchShape);
     }
-    let owner = Owner::session(project, chat, session);
     let write = SessionWrite::begin(transaction, owner, command.now_millis)?;
-    let applied = fold_in(&write, runtime_epoch, command, false)?;
+    let applied = fold_in(&write, owner.runtime_epoch.get(), command, false)?;
     Ok(applied.then_some(write.projection))
 }
 

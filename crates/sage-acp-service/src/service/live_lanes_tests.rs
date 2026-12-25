@@ -7,7 +7,7 @@ use crate::test_support::{
 use sage_acp_core::NativeRpcReply;
 use sage_acp_protocol::{
     contract::{RuntimeEpoch, SageAgentSessionId, SageChatId, SageProjectId},
-    scheduler::TreeLease,
+    scheduler::{RuntimeOwner, TreeLease},
 };
 use sage_acp_runtime::NativeRpcCompletionSink;
 use std::time::Duration;
@@ -129,12 +129,14 @@ fn durable_activation_admits_at_most_the_live_tree_limit() {
                 .await
                 .unwrap();
             let command = ActivateSessionCommand {
-                project_id: project_id.clone(),
-                chat_id,
+                owner: RuntimeOwner {
+                    project_id: project_id.clone(),
+                    chat_id,
+                    session_id: started.session_id,
+                    runtime_epoch: RuntimeEpoch::new(1).unwrap(),
+                },
                 expected_projection_revision: started.projection_revision,
                 client_intent_id: ClientIntentId::new(),
-                session_id: started.session_id,
-                runtime_epoch: RuntimeEpoch::new(1).unwrap(),
                 artifact_digest: "22".repeat(32),
                 now_millis: sage_core::time::now_millis(),
             };

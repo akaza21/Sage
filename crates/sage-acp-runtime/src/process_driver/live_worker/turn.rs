@@ -130,7 +130,7 @@ pub(super) async fn handle_prepared<H: HarnessProcess, Auth>(
     match &envelope.command {
         WorkerCommand::DispatchPrompt { owner, turn_id }
             if owner == &context.owner && turn_id == turn.dispatch.turn_id() => {}
-        WorkerCommand::BeginClose(command) if command.is_for(&context.owner) => {
+        WorkerCommand::BeginClose(command) if command.owner == context.owner => {
             drop(prompt);
             return closing::begin_idle(
                 IdleCloseBeginState::prepared(*turn),
@@ -242,7 +242,7 @@ pub(super) async fn handle_active<H: HarnessProcess, Auth>(
         WorkerCommand::ParkAfterZero { .. } => {
             super::turn_park::park_after_zero_active(*active, context, envelope)
         }
-        WorkerCommand::BeginClose(command) if command.is_for(&context.owner) => {
+        WorkerCommand::BeginClose(command) if command.owner == context.owner => {
             active.reject_steer(HostError::Closed);
             closing::begin_active(
                 ActiveCloseBeginState::new(*active, command.clone()),

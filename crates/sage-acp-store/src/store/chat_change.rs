@@ -6,6 +6,7 @@ use sage_acp_protocol::{
         SageChatId, SageProjectId, admits_projection,
     },
     lifecycle::{Residency, SessionState},
+    scheduler::RuntimeOwner,
 };
 
 use super::{
@@ -52,6 +53,14 @@ impl<'a> ChatChange<'a> {
             projection: self.projection,
             now_millis: self.now_millis,
         }
+    }
+
+    pub(super) fn begin_for(
+        transaction: &'a Transaction<'a>,
+        owner: &'a RuntimeOwner,
+        now_millis: i64,
+    ) -> Result<Self, StoreError> {
+        Self::begin(transaction, &owner.project_id, &owner.chat_id, now_millis)
     }
 
     /// Begins a change the user asked for on the `expected` view of the Chat.

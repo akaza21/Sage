@@ -5,6 +5,7 @@ use sage_acp_protocol::{
         SageTurnId,
     },
     lifecycle::ServerRequestState,
+    scheduler::RuntimeOwner,
 };
 use sage_acp_runtime::{JournalLane, TurnNotice};
 use sage_acp_store::{RequestStateCommand, StoreMutation};
@@ -15,11 +16,8 @@ use std::time::{Duration, Instant};
 
 #[derive(Clone)]
 pub struct BrowserPermissionOwner {
-    pub project_id: SageProjectId,
-    pub chat_id: SageChatId,
-    pub session_id: SageAgentSessionId,
+    pub owner: RuntimeOwner,
     pub turn_id: SageTurnId,
-    pub runtime_epoch: RuntimeEpoch,
     pub binding_digest: String,
 }
 
@@ -68,10 +66,7 @@ impl super::AcpService {
     pub fn browser_owner_witness_matches(&self, owner: &BrowserPermissionOwner) -> bool {
         self.lanes().any(|lane| {
             lane.scheduler.active().is_some_and(|active| {
-                active.tree.project_id == owner.project_id
-                    && active.tree.chat_id == owner.chat_id
-                    && active.tree.session_id == owner.session_id
-                    && active.tree.runtime_epoch == owner.runtime_epoch
+                active.tree == owner.owner
                     && active.turn_id.as_ref() == Some(&owner.turn_id)
                     && lane.runtime.for_owner(&active.tree).is_ok()
             })
@@ -79,12 +74,16 @@ impl super::AcpService {
     }
 
     pub fn browser_owner_precheck_matches(&self, owner: &BrowserPermissionOwner) -> bool {
-        self.current_browser_owner(&owner.project_id, &owner.chat_id, &owner.session_id)
-            .is_some_and(|current| {
-                current.turn_id == owner.turn_id
-                    && current.runtime_epoch == owner.runtime_epoch
-                    && current.binding_digest == owner.binding_digest
-            })
+        self.current_browser_owner(
+            &owner.owner.project_id,
+            &owner.owner.chat_id,
+            &owner.owner.session_id,
+        )
+        .is_some_and(|current| {
+            current.turn_id == owner.turn_id
+                && current.owner.runtime_epoch == owner.owner.runtime_epoch
+                && current.binding_digest == owner.binding_digest
+        })
     }
 
     pub fn current_browser_owner(
@@ -111,11 +110,13 @@ impl super::AcpService {
         )
         .ok()??;
         Some(BrowserPermissionOwner {
-            project_id: project_id.clone(),
-            chat_id: chat_id.clone(),
-            session_id: session_id.clone(),
+            owner: RuntimeOwner {
+                project_id: project_id.clone(),
+                chat_id: chat_id.clone(),
+                session_id: session_id.clone(),
+                runtime_epoch: RuntimeEpoch::new(u64::try_from(epoch).ok()?).ok()?,
+            },
             turn_id: SageTurnId::parse(turn_id).ok()?,
-            runtime_epoch: RuntimeEpoch::new(u64::try_from(epoch).ok()?).ok()?,
             binding_digest: digest,
         })
     }
@@ -127,11 +128,8 @@ impl super::AcpService {
     ) -> Result<String, sage_acp_runtime::HostError> {
         sage_acp_store::server_request_kind(
             &self.database,
-            owner.project_id.as_str(),
-            owner.chat_id.as_str(),
-            owner.session_id.as_str(),
+            &owner.owner,
             owner.turn_id.as_str(),
-            owner.runtime_epoch.get() as i64,
             request_id.as_str(),
         )
         .map_err(|_| sage_acp_runtime::HostError::RecoveryRequired)?
@@ -156,11 +154,8 @@ impl super::AcpService {
             let Some(pending) = requests.get(&request_id) else {
                 return Err(HostError::Intent);
             };
-            if pending.owner.project_id != owner.project_id
-                || pending.owner.chat_id != owner.chat_id
-                || pending.owner.session_id != owner.session_id
+            if pending.owner.owner != owner.owner
                 || pending.owner.turn_id != owner.turn_id
-                || pending.owner.runtime_epoch != owner.runtime_epoch
                 || !choice_fits(pending.elevated, choice)
             {
                 return Err(HostError::Intent);
@@ -175,11 +170,11 @@ impl super::AcpService {
         let _ = pending.sender.send(choice);
         Ok(BrowserPermissionDecisionResponse {
             source: "browser",
-            project_id: owner.project_id,
-            chat_id: owner.chat_id,
-            session_id: owner.session_id,
+            project_id: owner.owner.project_id,
+            chat_id: owner.owner.chat_id,
+            session_id: owner.owner.session_id,
             turn_id: owner.turn_id,
-            runtime_epoch: owner.runtime_epoch,
+            runtime_epoch: owner.owner.runtime_epoch,
             request_id,
             decision: match choice {
                 BrowserPermissionChoice::AllowOnce => "allowOnce",
@@ -200,7 +195,7 @@ impl super::AcpService {
         prompt: &BrowserPermissionPrompt,
         still_live: impl Fn() -> bool + Send + Sync + 'static,
     ) -> BrowserPermissionChoice {
-        if prompt.scope.session_id != owner.session_id.as_str()
+        if prompt.scope.session_id != owner.owner.session_id.as_str()
             || (prompt.scope.tab_id == 0 && prompt.operation != "openTab")
             || !matches!(
                 prompt.operation,
@@ -264,13 +259,7 @@ impl super::AcpService {
             return BrowserPermissionChoice::Deny;
         };
         let _ = self.publisher.publish_committed_with(
-            ProjectionChangedV1 {
-                project_id: owner.project_id.clone(),
-                chat_id: owner.chat_id.clone(),
-                session_id: owner.session_id.clone(),
-                projection_revision: commit.projection_revision,
-                child_projection_epoch: 0,
-            },
+            ProjectionChangedV1::for_owner(&owner.owner, commit.projection_revision),
             TurnNotice::Possible,
         );
         let deadline = Instant::now() + Duration::from_secs(300);
@@ -298,11 +287,8 @@ impl super::AcpService {
     fn browser_turn_live(&self, owner: &BrowserPermissionOwner) -> bool {
         sage_acp_store::browser_turn_is_live(
             &self.database,
-            owner.project_id.as_str(),
-            owner.chat_id.as_str(),
-            owner.session_id.as_str(),
+            &owner.owner,
             owner.turn_id.as_str(),
-            owner.runtime_epoch.get() as i64,
             &owner.binding_digest,
         )
         .unwrap_or(false)
@@ -349,11 +335,8 @@ impl super::AcpService {
                 .enqueue_one(
                     JournalLane::Control,
                     StoreMutation::RequestState(RequestStateCommand {
-                        project_id: owner.project_id.clone(),
-                        chat_id: owner.chat_id.clone(),
-                        session_id: owner.session_id.clone(),
+                        owner: owner.owner.clone(),
                         turn_id: owner.turn_id.clone(),
-                        runtime_epoch: owner.runtime_epoch,
                         request_id: request_id.clone(),
                         state: *state,
                         kept_answers: None,

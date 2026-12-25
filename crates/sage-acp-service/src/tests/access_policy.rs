@@ -382,12 +382,14 @@ fn antigravity_full_access_sets_its_launch_flag_and_a_switch_relaunches_only_an_
             .prepare_session_activation_override_args_for_test(
                 admitted,
                 ActivateSessionCommand {
-                    project_id: project_id.clone(),
-                    chat_id: chat_id.clone(),
+                    owner: RuntimeOwner {
+                        project_id: project_id.clone(),
+                        chat_id: chat_id.clone(),
+                        session_id: started.session_id.clone(),
+                        runtime_epoch: RuntimeEpoch::new(1).unwrap(),
+                    },
                     expected_projection_revision: started.projection_revision,
                     client_intent_id: ClientIntentId::new(),
-                    session_id: started.session_id.clone(),
-                    runtime_epoch: RuntimeEpoch::new(1).unwrap(),
                     artifact_digest,
                     now_millis: sage_core::time::now_millis(),
                 },
@@ -429,7 +431,7 @@ fn antigravity_full_access_sets_its_launch_flag_and_a_switch_relaunches_only_an_
         )
     };
     let unchanged = recycle(Auto).expect("the running mode keeps its runtime");
-    assert_eq!(unchanged.command.runtime_epoch, owner.runtime_epoch);
+    assert_eq!(unchanged.command.owner.runtime_epoch, owner.runtime_epoch);
     assert!(service.holds_lane_for_test(&owner));
 
     let refused = recycle(FullAccess)

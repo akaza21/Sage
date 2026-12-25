@@ -1,15 +1,13 @@
 use sage_acp_core::ActivityRole;
 use sage_acp_protocol::{
-    contract::{
-        RequiredText, RuntimeEpoch, SageAgentSessionId, SageChatId, SageProjectId,
-        SageServerRequestId, SageTurnId,
-    },
+    contract::{RequiredText, SageServerRequestId, SageTurnId},
     intent::{ActivityProvenanceV1, ExternalId, NormalizedPayload},
     lifecycle::{
         ActivityLifecycle, ItemLifecycle, ServerRequestState, ToolState, TurnState,
         TurnTerminalReason,
     },
     permissions::PermissionIntent,
+    scheduler::RuntimeOwner,
 };
 use sage_acp_store::EncodedItemPayload;
 
@@ -35,20 +33,14 @@ pub struct DurableActivityItem {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TurnScope {
-    pub project_id: SageProjectId,
-    pub chat_id: SageChatId,
-    pub session_id: SageAgentSessionId,
-    pub runtime_epoch: RuntimeEpoch,
+    pub owner: RuntimeOwner,
     pub turn_id: SageTurnId,
     pub binding_digest: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SessionScope {
-    pub project_id: SageProjectId,
-    pub chat_id: SageChatId,
-    pub session_id: SageAgentSessionId,
-    pub runtime_epoch: RuntimeEpoch,
+    pub owner: RuntimeOwner,
     pub binding_digest: String,
 }
 

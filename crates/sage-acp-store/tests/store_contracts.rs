@@ -50,12 +50,18 @@ fn external(id: &str) -> ExternalId {
     ExternalId::new("external", id).unwrap()
 }
 
-fn owner(turn_id: &str) -> AdapterStoreOwner {
-    AdapterStoreOwner {
+fn runtime() -> RuntimeOwner {
+    RuntimeOwner {
         project_id: project(),
         chat_id: chat(),
         session_id: session(),
         runtime_epoch: epoch(),
+    }
+}
+
+fn owner(turn_id: &str) -> AdapterStoreOwner {
+    AdapterStoreOwner {
+        owner: runtime(),
         turn_id: turn(turn_id),
         binding_digest: "a".repeat(64),
         external_session_id: external("native-session"),
@@ -129,11 +135,8 @@ fn add_item(connection: &mut Connection, id: &str, tool_state: Option<ToolState>
     let live = tool_state.is_some_and(|state| !state.is_terminal());
     let owner = owner("turn-1");
     let command = ItemIngressCommand {
-        project_id: owner.project_id,
-        chat_id: owner.chat_id,
-        session_id: owner.session_id,
+        owner: owner.owner,
         turn_id: owner.turn_id,
-        runtime_epoch: owner.runtime_epoch,
         external_item_id: external(id),
         activity_id: None,
         lifecycle: if live {
@@ -257,12 +260,7 @@ fn a_title_is_made_from_the_users_first_message_only() {
         add_item(&mut connection, "answer", None, text("I refuse"));
     }
     end_turn(&db, "turn-1", "native-1");
-    let runtime = RuntimeOwner {
-        project_id: project(),
-        chat_id: chat(),
-        session_id: session(),
-        runtime_epoch: epoch(),
-    };
+    let runtime = runtime();
     let claim = claim_title_attempt(&db, runtime, turn("turn-1"), true).unwrap();
     let TitleClaim::Started(attempt) = claim else {
         panic!("a new chat has no title attempt yet");
@@ -765,11 +763,8 @@ fn a_refused_plan_keeps_the_users_note_apart_from_the_harness_reason() {
         ))
         .unwrap();
     let decline = RequestStateCommand {
-        project_id: project(),
-        chat_id: chat(),
-        session_id: session(),
+        owner: runtime(),
         turn_id: turn("turn-1"),
-        runtime_epoch: epoch(),
         request_id: SageServerRequestId::parse("request").unwrap(),
         state: ServerRequestState::DeclinePending,
         kept_answers: None,
@@ -807,10 +802,7 @@ fn every_message_you_sent_is_listed_but_not_the_undone_ones() {
 
     end_turn(&db, "turn-1", "native-1");
     let undone = TurnUndoneCommand {
-        project_id: project(),
-        chat_id: chat(),
-        session_id: session(),
-        runtime_epoch: epoch(),
+        owner: runtime(),
         turn_id: turn("turn-1"),
         rewind_turns: vec![turn("turn-1")],
         harness_reverted: true,
@@ -838,10 +830,7 @@ fn a_fork_includes_its_source_turn_and_leaves_out_later_and_undone_ones() {
     assert_eq!(target.inclusive_native_turn_id, Some(external("native-1")));
 
     let undone = TurnUndoneCommand {
-        project_id: project(),
-        chat_id: chat(),
-        session_id: session(),
-        runtime_epoch: epoch(),
+        owner: runtime(),
         turn_id: turn("turn-2"),
         rewind_turns: vec![turn("turn-2")],
         harness_reverted: false,

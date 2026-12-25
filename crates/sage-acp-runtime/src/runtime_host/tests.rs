@@ -323,11 +323,8 @@ fn owner(value: &str) -> RuntimeOwner {
 fn prompt(owner: &RuntimeOwner) -> HostPromptIntent {
     HostPromptIntent {
         command: sage_acp_store::PrepareTurnCommand {
-            project_id: owner.project_id.clone(),
+            owner: owner.clone(),
             project_generation: ProjectGeneration::new(1).unwrap(),
-            chat_id: owner.chat_id.clone(),
-            session_id: owner.session_id.clone(),
-            runtime_epoch: owner.runtime_epoch,
             expected_projection_revision: ProjectionRevision::ZERO,
             client_intent_id: ClientIntentId::parse("intent-prompt").unwrap(),
             prompt: Prompt::new("prompt", "hello").unwrap(),
@@ -370,12 +367,9 @@ fn config(owner: &RuntimeOwner, mode: &str) -> ConfigIntent {
 fn close(owner: &RuntimeOwner) -> HostCloseIntent {
     HostCloseIntent {
         command: sage_acp_store::CloseSessionCommand {
-            project_id: owner.project_id.clone(),
-            chat_id: owner.chat_id.clone(),
+            owner: owner.clone(),
             expected_projection_revision: ProjectionRevision::ZERO,
             client_intent_id: ClientIntentId::parse("intent-close").unwrap(),
-            session_id: owner.session_id.clone(),
-            runtime_epoch: owner.runtime_epoch,
             now_millis: sage_core::time::now_millis(),
         },
     }

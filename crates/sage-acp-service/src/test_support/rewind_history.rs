@@ -7,7 +7,6 @@ use sage_acp_protocol::{
         SafeResourceRef,
     },
     lifecycle::{ItemLifecycle, TurnState},
-    scheduler::RuntimeOwner,
 };
 use sage_acp_store::{
     AdapterInboundBatchCommand, AdapterInboundEvent, AdapterStoreOwner, FilePairCommand,
@@ -35,21 +34,13 @@ impl History {
 
     fn record_turn(&mut self, prompt: &str, edited: Option<Edited<'_>>) {
         let fixture = &self.fixture;
-        let RuntimeOwner {
-            project_id,
-            chat_id,
-            session_id,
-            runtime_epoch,
-        } = fixture.owner();
+        let runtime = fixture.owner();
         let expected_projection_revision = fixture.revision();
         let mut connection = fixture.database.connection();
         let prepared = prepare_turn(
             &mut connection,
             PrepareTurnCommand {
-                project_id: project_id.clone(),
-                chat_id: chat_id.clone(),
-                session_id: session_id.clone(),
-                runtime_epoch,
+                owner: runtime.clone(),
                 project_generation: ProjectGeneration::new(1).unwrap(),
                 expected_projection_revision,
                 client_intent_id: ClientIntentId::new(),
@@ -61,10 +52,7 @@ impl History {
         begin_send(
             &mut connection,
             TurnMutationCommand {
-                project_id,
-                chat_id,
-                session_id,
-                runtime_epoch,
+                owner: runtime,
                 turn_id: prepared.turn_id.clone(),
                 expected_revision: prepared.turn_revision,
                 now_millis: 11,
@@ -151,10 +139,7 @@ fn edit(
     [
         AdapterInboundEvent::Item(ItemIngressCommand {
             encoded_payload: None,
-            project_id: owner.project_id.clone(),
-            chat_id: owner.chat_id.clone(),
-            session_id: owner.session_id.clone(),
-            runtime_epoch: owner.runtime_epoch,
+            owner: owner.owner.clone(),
             turn_id: owner.turn_id.clone(),
             external_item_id: external_item_id.clone(),
             activity_id: None,
@@ -165,11 +150,8 @@ fn edit(
             now_millis: 13,
         }),
         AdapterInboundEvent::FilePair(FilePairCommand {
-            project_id: owner.project_id.clone(),
-            chat_id: owner.chat_id.clone(),
-            session_id: owner.session_id.clone(),
+            owner: owner.owner.clone(),
             turn_id: owner.turn_id.clone(),
-            runtime_epoch: owner.runtime_epoch,
             external_item_id,
             old_text: old.to_owned(),
             new_text: new.to_owned(),

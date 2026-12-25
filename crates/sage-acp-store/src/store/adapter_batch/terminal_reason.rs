@@ -28,7 +28,7 @@ pub(super) fn apply(
     crate::store::terminal_reason::record_in(
         transaction,
         owner.into(),
-        owner.runtime_epoch,
+        owner.owner.runtime_epoch,
         &outcome,
         command.now_millis,
     )

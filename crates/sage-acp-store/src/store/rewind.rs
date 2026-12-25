@@ -19,7 +19,7 @@ pub fn record_native_turn(
         .query_row(
             "SELECT json_extract(payload_json,'$.nativeTurnId') FROM session_facts
          WHERE session_id=?1 AND turn_id=?2 AND kind='nativeTurnTarget' LIMIT 1",
-            params![owner.session_id.as_str(), owner.turn_id.as_str()],
+            params![owner.owner.session_id.as_str(), owner.turn_id.as_str()],
             |r| r.get(0),
         )
         .optional()?;

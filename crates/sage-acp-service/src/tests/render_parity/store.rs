@@ -7,6 +7,7 @@ use sage_acp_protocol::{
         SageProjectId, SageTurnId,
     },
     intent::ExternalId,
+    scheduler::RuntimeOwner,
 };
 use sage_acp_store::{
     AdapterInboundBatchCommand, AdapterInboundEvent, AdapterStoreOwner, BeginCancelCommand,
@@ -45,10 +46,12 @@ impl Store {
         Self {
             connection,
             owner: AdapterStoreOwner {
-                project_id: SageProjectId::parse("project-one").unwrap(),
-                chat_id: SageChatId::parse("chat-one").unwrap(),
-                session_id: SageAgentSessionId::parse("session-one").unwrap(),
-                runtime_epoch: RuntimeEpoch::new(1).unwrap(),
+                owner: RuntimeOwner {
+                    project_id: SageProjectId::parse("project-one").unwrap(),
+                    chat_id: SageChatId::parse("chat-one").unwrap(),
+                    session_id: SageAgentSessionId::parse("session-one").unwrap(),
+                    runtime_epoch: RuntimeEpoch::new(1).unwrap(),
+                },
                 turn_id: SageTurnId::parse("turn-one").unwrap(),
                 binding_digest: "a".repeat(64),
                 external_session_id: ExternalId::new("external", "parity-session").unwrap(),
@@ -76,11 +79,8 @@ impl Store {
         let owner = &self.owner;
         AdapterInboundEvent::Item(ItemIngressCommand {
             encoded_payload: None,
-            project_id: owner.project_id.clone(),
-            chat_id: owner.chat_id.clone(),
-            session_id: owner.session_id.clone(),
+            owner: owner.owner.clone(),
             turn_id: owner.turn_id.clone(),
-            runtime_epoch: owner.runtime_epoch,
             external_item_id: ExternalId::new("external", key).expect("item key"),
             activity_id: None,
             payload: *payload,
@@ -94,11 +94,8 @@ impl Store {
     fn pair(&mut self, key: String, old_text: String, new_text: String) -> AdapterInboundEvent {
         let owner = &self.owner;
         AdapterInboundEvent::FilePair(FilePairCommand {
-            project_id: owner.project_id.clone(),
-            chat_id: owner.chat_id.clone(),
-            session_id: owner.session_id.clone(),
+            owner: owner.owner.clone(),
             turn_id: owner.turn_id.clone(),
-            runtime_epoch: owner.runtime_epoch,
             external_item_id: ExternalId::new("external", key).expect("pair key"),
             old_text,
             new_text,
@@ -123,10 +120,7 @@ impl Store {
             &mut self.connection,
             BeginCancelCommand {
                 turn: TurnMutationCommand {
-                    project_id: owner.project_id,
-                    chat_id: owner.chat_id,
-                    session_id: owner.session_id,
-                    runtime_epoch: owner.runtime_epoch,
+                    owner: owner.owner,
                     turn_id: owner.turn_id,
                     expected_revision: EntityRevision::new(revision as u64).expect("revision"),
                     now_millis,
@@ -182,8 +176,8 @@ pub(super) fn project(facts: Vec<Fact>) -> Result<Value, StoreError> {
     }
     let page = load_chat_page(
         &store.connection,
-        store.owner.project_id.clone(),
-        store.owner.chat_id.clone(),
+        store.owner.owner.project_id.clone(),
+        store.owner.owner.chat_id.clone(),
         None,
     )?;
     let [turn] = page.turns.as_slice() else {

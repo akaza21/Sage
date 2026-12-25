@@ -9,6 +9,7 @@ use sage_acp_protocol::{
     },
     intent::{BindingId, ExternalId, ModelId, NormalizedPayload},
     lifecycle::ItemLifecycle,
+    scheduler::RuntimeOwner,
 };
 
 use super::{
@@ -148,11 +149,13 @@ pub fn fixture() -> Fixture {
     let prepared = prepare_turn(
         &mut connection,
         PrepareTurnCommand {
-            project_id: project(),
+            owner: RuntimeOwner {
+                project_id: project(),
+                chat_id: chat(),
+                session_id: session_id.clone(),
+                runtime_epoch,
+            },
             project_generation: ProjectGeneration::new(1).unwrap(),
-            chat_id: chat(),
-            session_id: session_id.clone(),
-            runtime_epoch,
             expected_projection_revision: ProjectionRevision::ZERO,
             client_intent_id: ClientIntentId::parse("adapter-turn").unwrap(),
             prompt: Prompt::new("prompt", "test").unwrap(),
@@ -161,19 +164,23 @@ pub fn fixture() -> Fixture {
     )
     .unwrap();
     let owner = AdapterStoreOwner {
-        project_id: project(),
-        chat_id: chat(),
-        session_id,
-        runtime_epoch,
+        owner: RuntimeOwner {
+            project_id: project(),
+            chat_id: chat(),
+            session_id,
+            runtime_epoch,
+        },
         turn_id: prepared.turn_id,
         binding_digest: "a".repeat(64),
         external_session_id: ExternalId::new("external", "adapter-session").unwrap(),
     };
     let sending = TurnMutationCommand {
-        project_id: project(),
-        chat_id: chat(),
-        session_id: owner.session_id.clone(),
-        runtime_epoch,
+        owner: RuntimeOwner {
+            project_id: project(),
+            chat_id: chat(),
+            session_id: owner.owner.session_id.clone(),
+            runtime_epoch,
+        },
         turn_id: owner.turn_id.clone(),
         expected_revision: prepared.turn_revision,
         now_millis: 5,
@@ -198,11 +205,8 @@ pub fn item(
     let json = serde_json::to_string(&payload).unwrap();
     ItemIngressCommand {
         encoded_payload: None,
-        project_id: owner.project_id.clone(),
-        chat_id: owner.chat_id.clone(),
-        session_id: owner.session_id.clone(),
+        owner: owner.owner.clone(),
         turn_id: owner.turn_id.clone(),
-        runtime_epoch: owner.runtime_epoch,
         external_item_id: ExternalId::new("external", external).unwrap(),
         activity_id: None,
         payload,

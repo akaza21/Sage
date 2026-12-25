@@ -58,7 +58,7 @@ pub(super) fn begin_cancel_in(
     command: BeginCancelCommand,
 ) -> Result<TurnMutation, StoreError> {
     let turn = &command.turn;
-    let stored = StoredTurn::load(transaction, turn, turn.runtime_epoch)?;
+    let stored = StoredTurn::load(transaction, turn, turn.owner.runtime_epoch)?;
     let (state, delivery) = (stored.state, stored.delivery);
     let revision = entity_revision_from_i64(stored.revision)?;
     if state == TurnState::Cancelling {
@@ -70,7 +70,7 @@ pub(super) fn begin_cancel_in(
         if turn.expected_revision != revision && turn.expected_revision != original_revision {
             return Err(StoreError::Conflict("turnRevision"));
         }
-        return stored.duplicate(transaction, turn.session_id.as_str());
+        return stored.duplicate(transaction, turn.owner.session_id.as_str());
     }
     if state.is_terminal() {
         return Err(StoreError::TerminalConflict("turn"));
@@ -124,9 +124,9 @@ fn cancel_intent_revisions(
            AND kind='turnCancelIntent'
            AND json_extract(payload_json,'$.clientIntentId')=?5",
         params![
-            command.turn.project_id.as_str(),
-            command.turn.chat_id.as_str(),
-            command.turn.session_id.as_str(),
+            command.turn.owner.project_id.as_str(),
+            command.turn.owner.chat_id.as_str(),
+            command.turn.owner.session_id.as_str(),
             command.turn.turn_id.as_str(),
             command.client_intent_id.as_str()
         ],

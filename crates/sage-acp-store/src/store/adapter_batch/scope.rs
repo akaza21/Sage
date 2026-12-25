@@ -22,7 +22,7 @@ pub(super) fn preflight(command: &AdapterInboundBatchCommand) -> Result<(), Stor
         || command.actual_bytes > LIMITS.queues.journal_bytes_per_transaction as usize
         || command.retained_bytes == 0
         || command.retained_bytes > LIMITS.queues.journal_bytes_per_transaction as usize
-        || command.owner.runtime_epoch == RuntimeEpoch::ZERO
+        || command.owner.owner.runtime_epoch == RuntimeEpoch::ZERO
         || !valid_digest(&command.owner.binding_digest)
     {
         return Err(StoreError::BatchShape);
@@ -58,7 +58,7 @@ pub(super) fn verify_scope<'a>(
     claimed_epoch: RuntimeEpoch,
     resource: &'static str,
 ) -> Result<(), StoreError> {
-    let same = claimed.into() == Owner::from(owner) && claimed_epoch == owner.runtime_epoch;
+    let same = claimed.into() == Owner::from(owner) && claimed_epoch == owner.owner.runtime_epoch;
     require(same, resource)
 }
 
@@ -66,7 +66,7 @@ pub(super) fn verify_item_scope(
     owner: &AdapterStoreOwner,
     item: &ItemIngressCommand,
 ) -> Result<(), StoreError> {
-    verify_scope(owner, item, item.runtime_epoch, "adapterItemOwner")
+    verify_scope(owner, item, item.owner.runtime_epoch, "adapterItemOwner")
 }
 
 pub(super) fn verify_permission_scope(
@@ -74,7 +74,7 @@ pub(super) fn verify_permission_scope(
     intent: &PermissionIntent,
 ) -> Result<(), StoreError> {
     let refusal = "adapterPermissionOwner";
-    verify_scope(owner, intent, intent.runtime_epoch, refusal)?;
+    verify_scope(owner, intent, intent.owner.runtime_epoch, refusal)?;
     require(intent.binding_digest == owner.binding_digest, refusal)
 }
 
@@ -87,9 +87,9 @@ pub(super) fn current_projection(
             "SELECT projection_revision FROM agent_sessions
              WHERE project_id=?1 AND chat_id=?2 AND id=?3",
             params![
-                owner.project_id.as_str(),
-                owner.chat_id.as_str(),
-                owner.session_id.as_str()
+                owner.owner.project_id.as_str(),
+                owner.owner.chat_id.as_str(),
+                owner.owner.session_id.as_str()
             ],
             |row| row.get(0),
         )

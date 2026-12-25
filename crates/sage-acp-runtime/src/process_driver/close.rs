@@ -174,7 +174,7 @@ impl<H: HarnessProcess, J: AdapterBatchJournal> ActiveCloseBeginState<H, J> {
 
     pub async fn begin(mut self) -> Result<ClosingProcessWrite<H, J>, Box<CloseFailure<Self>>> {
         let owner = self.active.turn.driver.runtime_owner().clone();
-        if !self.command.is_for(&owner) {
+        if self.command.owner != owner {
             return Err(failure(self, CloseError::Intent));
         }
         if self.durable_mutation_unknown {

@@ -49,7 +49,7 @@ pub fn record(
     digest: Option<&[u8; 32]>,
     now_millis: i64,
 ) -> Result<bool, StoreError> {
-    let session = owner.session_id.as_str();
+    let session = owner.owner.session_id.as_str();
     let (root, path) = (resource.root_id.as_str(), resource.relative_path.as_str());
     let used: i64 = transaction.query_row(
         "SELECT fact_count FROM acp_session_usage WHERE session_id=?1",

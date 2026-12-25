@@ -1,4 +1,5 @@
 use super::*;
+use sage_acp_protocol::scheduler::RuntimeOwner;
 
 /// Authority needed to adopt work the harness started without a prompt.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -28,13 +29,12 @@ impl AdapterIdentity {
     pub fn is_exact_session(
         &self,
         binding_digest: &[u8; 32],
-        runtime_epoch: RuntimeEpoch,
-        session_id: &SageAgentSessionId,
+        owner: &RuntimeOwner,
         external_session_id: &ExternalId,
     ) -> bool {
         &self.binding_digest == binding_digest
-            && self.runtime_epoch == runtime_epoch
-            && &self.session_id == session_id
+            && self.runtime_epoch == owner.runtime_epoch
+            && self.session_id == owner.session_id
             && &self.external_id == external_session_id
             && self.turn_id.is_none()
             && self.turn_client_message_id.is_none()

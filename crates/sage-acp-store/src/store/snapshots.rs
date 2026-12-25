@@ -4,9 +4,10 @@
 use super::{EncodedItemPayload, ItemIngressCommand, MutationDisposition, StoreError};
 use rusqlite::Transaction;
 use sage_acp_protocol::{
-    contract::{RuntimeEpoch, SageAgentSessionId, SageChatId, SageProjectId, SageTurnId},
+    contract::SageTurnId,
     file_diff::{PairAdmission, admit_pair},
     intent::{ExternalId, NormalizedPayload},
+    scheduler::RuntimeOwner,
 };
 use sage_core::limits::DIFFS_PER_TURN;
 
@@ -14,11 +15,8 @@ pub(crate) mod rows;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FilePairCommand {
-    pub project_id: SageProjectId,
-    pub chat_id: SageChatId,
-    pub session_id: SageAgentSessionId,
+    pub owner: RuntimeOwner,
     pub turn_id: SageTurnId,
-    pub runtime_epoch: RuntimeEpoch,
     pub external_item_id: ExternalId,
     pub old_text: String,
     pub new_text: String,
@@ -135,7 +133,7 @@ pub(super) fn apply_pair_in(
         if pair_bytes > 0 {
             super::usage::record(
                 transaction,
-                command.session_id.as_str(),
+                command.owner.session_id.as_str(),
                 super::usage::Growth::items(0, pair_bytes),
             )?;
         }

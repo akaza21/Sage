@@ -328,12 +328,14 @@ impl super::BackendRuntime {
                 ))
             })?;
         let cmd = ActivateSessionCommand {
-            project_id: req.project_id.clone(),
-            chat_id: req.chat_id.clone(),
+            owner: RuntimeOwner {
+                project_id: req.project_id.clone(),
+                chat_id: req.chat_id.clone(),
+                session_id: req.session_id.clone(),
+                runtime_epoch: req.runtime_epoch,
+            },
             expected_projection_revision: req.projection_revision,
             client_intent_id: ClientIntentId::new(),
-            session_id: req.session_id.clone(),
-            runtime_epoch: req.runtime_epoch,
             artifact_digest: admitted.identity().binding_digest_hex.to_owned(),
             now_millis: sage_core::time::now_millis(),
         };

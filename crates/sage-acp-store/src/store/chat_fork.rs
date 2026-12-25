@@ -9,6 +9,7 @@ use sage_db::database::Database;
 use sage_acp_protocol::{
     contract::{RuntimeEpoch, SageAgentSessionId, SageChatId, SageProjectId, SageTurnId},
     intent::{CapabilitySnapshotV1, ExternalId},
+    scheduler::RuntimeOwner,
     session_control::ConversationTarget,
 };
 
@@ -22,10 +23,7 @@ use super::{
 /// A validated loaded-history target of the Chat's live head session.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ForkSource {
-    pub project_id: SageProjectId,
-    pub chat_id: SageChatId,
-    pub session_id: SageAgentSessionId,
-    pub runtime_epoch: RuntimeEpoch,
+    pub owner: RuntimeOwner,
     pub turn_id: SageTurnId,
     pub target: Option<ConversationTarget>,
 }
@@ -121,14 +119,16 @@ pub(super) fn fork_source_in(
         }
     };
     Ok(ForkSource {
-        project_id: project_id.clone(),
-        chat_id: chat_id.clone(),
-        session_id: SageAgentSessionId::parse(session)
-            .map_err(|_| StoreError::Corrupt("fork session id"))?,
-        runtime_epoch: u64::try_from(epoch)
-            .ok()
-            .and_then(|value| RuntimeEpoch::new(value).ok())
-            .ok_or(StoreError::Corrupt("fork runtime epoch"))?,
+        owner: RuntimeOwner {
+            project_id: project_id.clone(),
+            chat_id: chat_id.clone(),
+            session_id: SageAgentSessionId::parse(session)
+                .map_err(|_| StoreError::Corrupt("fork session id"))?,
+            runtime_epoch: u64::try_from(epoch)
+                .ok()
+                .and_then(|value| RuntimeEpoch::new(value).ok())
+                .ok_or(StoreError::Corrupt("fork runtime epoch"))?,
+        },
         turn_id: turn_id.clone(),
         target,
     })
@@ -184,8 +184,8 @@ pub fn install_fork(
 ) -> Result<SageAgentSessionId, StoreError> {
     let current = fork_source_in(
         transaction,
-        &source.project_id,
-        &source.chat_id,
+        &source.owner.project_id,
+        &source.owner.chat_id,
         &source.turn_id,
     )?;
     require(&current == source, "forkSource")?;
@@ -198,10 +198,15 @@ pub fn install_fork(
     ) = transaction.query_row(
         "SELECT binding_id,binding_digest,harness_version,model_id,capabilities_json
          FROM agent_sessions WHERE id=?1",
-        [source.session_id.as_str()],
+        [source.owner.session_id.as_str()],
         |row| row.try_into(),
     )?;
-    let change = ChatChange::begin(transaction, &source.project_id, child_chat_id, now_millis)?;
+    let change = ChatChange::begin(
+        transaction,
+        &source.owner.project_id,
+        child_chat_id,
+        now_millis,
+    )?;
     let session_id = install_head(
         &change,
         HeadSession {
@@ -218,12 +223,12 @@ pub fn install_fork(
     )?;
     // The fork continues the parent's session, so it keeps the parent's
     // confirmed config choices.
-    crate::session_config::choices::copy(transaction, &source.session_id, &session_id)?;
+    crate::session_config::choices::copy(transaction, &source.owner.session_id, &session_id)?;
     let payload = serde_json::json!({
-        "parentChatId": source.chat_id.as_str(),
+        "parentChatId": source.owner.chat_id.as_str(),
         "sourceTurnId": source.turn_id.as_str(),
         "beforePrompt": false,
-        "sourceSequence": transaction.query_row("SELECT COALESCE(MAX(sequence),0) FROM session_facts WHERE session_id=?1",[source.session_id.as_str()],|r|r.get::<_,i64>(0))?,
+        "sourceSequence": transaction.query_row("SELECT COALESCE(MAX(sequence),0) FROM session_facts WHERE session_id=?1",[source.owner.session_id.as_str()],|r|r.get::<_,i64>(0))?,
     });
     change.record(&session_id, "sessionForked", "committed", payload)?;
     change.publish()?;
@@ -234,10 +239,10 @@ pub fn install_fork(
                external_operation_id,created_at)
              VALUES(?1,?2,?1,?3,?4,?5,'nativeFork',NULL,?6)",
             params![
-                source.project_id.as_str(),
+                source.owner.project_id.as_str(),
                 child_chat_id.as_str(),
-                source.chat_id.as_str(),
-                source.session_id.as_str(),
+                source.owner.chat_id.as_str(),
+                source.owner.session_id.as_str(),
                 source.turn_id.as_str(),
                 now_millis
             ],

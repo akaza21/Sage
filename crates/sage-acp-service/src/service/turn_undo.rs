@@ -135,13 +135,9 @@ impl AcpService {
             ));
         };
         if let Some(projection_revision) = recorded.published {
-            let _ = self.publisher.publish_committed(ProjectionChangedV1 {
-                project_id: owner.project_id.clone(),
-                chat_id: owner.chat_id.clone(),
-                session_id: owner.session_id.clone(),
-                projection_revision,
-                child_projection_epoch: 0,
-            });
+            let _ = self
+                .publisher
+                .publish_committed(ProjectionChangedV1::for_owner(owner, projection_revision));
         }
         drop(claim);
         if recorded.thread == UndoneThread::Reverted || self.runs_background_tasks(owner) {

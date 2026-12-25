@@ -110,8 +110,8 @@ impl<A: HarnessAdapter, J: AdapterBatchJournal, R: ResourceMapper> AdapterPump<A
     ) -> Result<(), AdapterPumpError> {
         self.ensure_live()?;
         let active = &self.intent.active_turn;
-        if session_id != &self.intent.session_id
-            || epoch != self.intent.runtime_epoch
+        if session_id != &self.intent.owner.session_id
+            || epoch != self.intent.owner.runtime_epoch
             || turn_id != &active.turn_id
             || client_message_id != &active.client_message_id
             || self.terminal.is_some()

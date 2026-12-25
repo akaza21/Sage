@@ -12,7 +12,7 @@ use super::{
     MutationDisposition, PrepareTurnCommand, PreparedTurn, StoreError, StoredName, TurnMutation,
     TurnMutationCommand,
     facts::{
-        SessionWrite, entity_revision_from_i64, hex_digest, projection_from_i64,
+        SessionWrite, entity_revision_from_i64, hex_digest, owner_params, projection_from_i64,
         session_projection, turn_params,
     },
     owner::Owner,
@@ -87,8 +87,8 @@ pub(super) fn prepare_turn_in(
 ) -> Result<PreparedTurn, StoreError> {
     super::turn_undo::intent::ensure_settled_in(
         transaction,
-        command.project_id.as_str(),
-        command.chat_id.as_str(),
+        command.owner.project_id.as_str(),
+        command.owner.chat_id.as_str(),
     )?;
     let user_payload = command.prompt.user_payload();
     let item_payload = user_item_payload(&user_payload)?;
@@ -101,31 +101,27 @@ pub(super) fn prepare_turn_in(
         return Ok(existing);
     }
     validate_prepare_owner(transaction, &command)?;
-    turn_admission::ensure_repository_unleased(transaction, command.project_id.as_str())?;
+    turn_admission::ensure_repository_unleased(transaction, command.owner.project_id.as_str())?;
     let growth = Growth {
         turns: 1,
         items: 1,
         item_bytes,
         ..Growth::default()
     };
-    usage::ensure_capacity(transaction, command.session_id.as_str(), growth)?;
+    usage::ensure_capacity(transaction, command.owner.session_id.as_str(), growth)?;
     let turn_id = SageTurnId::new();
     let item_id = SageItemId::new();
-    let ordinal = turn_admission::next_turn_ordinal(transaction, command.session_id.as_str())?;
-    let (project, chat, session) = (
-        command.project_id.as_str(),
-        command.chat_id.as_str(),
-        command.session_id.as_str(),
-    );
-    let owner = Owner::session(project, chat, session).with_turn(turn_id.as_str());
+    let ordinal =
+        turn_admission::next_turn_ordinal(transaction, command.owner.session_id.as_str())?;
+    let owner = Owner::from(&command.owner).with_turn(turn_id.as_str());
     let write = SessionWrite::begin(transaction, owner, command.now_millis)?;
     let projection = write.projection;
     // A session action's `/` text names no topic, so it never titles a chat.
     if command.prompt.action.is_none() {
         crate::chat_title::auto_title_first_prompt_in(
             transaction,
-            command.project_id.as_str(),
-            command.chat_id.as_str(),
+            command.owner.project_id.as_str(),
+            command.owner.chat_id.as_str(),
             user_payload["text"].as_str().unwrap_or_default(),
             command.now_millis,
         )?;
@@ -134,12 +130,9 @@ pub(super) fn prepare_turn_in(
         "INSERT INTO turns (id,project_id,chat_id,session_id,runtime_epoch,ordinal,
          client_intent_id,state,delivery_state,revision,created_at,updated_at)
          VALUES (?1,?2,?3,?4,?5,?6,?7,'queued','notWritten',0,?8,?8)",
-        params![
-            turn_id.as_str(),
-            command.project_id.as_str(),
-            command.chat_id.as_str(),
-            command.session_id.as_str(),
-            command.runtime_epoch.get() as i64,
+        owner_params![
+            [turn_id.as_str()],
+            command.owner,
             ordinal,
             command.client_intent_id.as_str(),
             command.now_millis
@@ -150,10 +143,10 @@ pub(super) fn prepare_turn_in(
          origin,activity_id,kind,lifecycle,tool_state,external_item_id,payload_json,payload_bytes,
          payload_digest,revision,created_at,updated_at,terminal_at)
          VALUES (?1,?2,?3,?4,?5,?6,0,'primary',NULL,'text','completed',NULL,NULL,?7,?8,?9,0,?10,?10,?10)",
-        params![item_id.as_str(),command.project_id.as_str(),command.chat_id.as_str(),command.session_id.as_str(),turn_id.as_str(),command.runtime_epoch.get() as i64,item_payload,item_bytes,item_digest,command.now_millis],
+        params![item_id.as_str(),command.owner.project_id.as_str(),command.owner.chat_id.as_str(),command.owner.session_id.as_str(),turn_id.as_str(),command.owner.runtime_epoch.get() as i64,item_payload,item_bytes,item_digest,command.now_millis],
     )?;
     super::prompt_images::insert_user_images(transaction, &command, &turn_id)?;
-    usage::record(transaction, command.session_id.as_str(), growth)?;
+    usage::record(transaction, command.owner.session_id.as_str(), growth)?;
     let fact_payload = serde_json::json!({
         "kind":"sendIntent", "entityId":turn_id.as_str(), "state":"queued",
         // Display text excludes some attached context. Preserve the native
@@ -166,7 +159,7 @@ pub(super) fn prepare_turn_in(
             "UPDATE agent_sessions SET state='active',revision=revision+1,projection_revision=?2,
          updated_at=?3 WHERE id=?1",
             params![
-                command.session_id.as_str(),
+                command.owner.session_id.as_str(),
                 projection.get() as i64,
                 command.now_millis
             ],
@@ -177,8 +170,8 @@ pub(super) fn prepare_turn_in(
         transaction.execute(
             "UPDATE chats SET projection_revision=?3,updated_at=?4 WHERE project_id=?1 AND id=?2",
             params![
-                command.project_id.as_str(),
-                command.chat_id.as_str(),
+                command.owner.project_id.as_str(),
+                command.owner.chat_id.as_str(),
                 projection.get() as i64,
                 command.now_millis
             ],
@@ -200,17 +193,11 @@ fn validate_prepare_owner(
 ) -> Result<(), StoreError> {
     super::chat_change::validate_chat_revision(
         transaction,
-        &command.project_id,
-        &command.chat_id,
+        &command.owner.project_id,
+        &command.owner.chat_id,
         command.expected_projection_revision,
     )?;
-    require_current_runtime(
-        transaction,
-        command.project_id.as_str(),
-        command.chat_id.as_str(),
-        command.session_id.as_str(),
-        command.runtime_epoch,
-    )
+    require_current_runtime(transaction, &command.owner)
 }
 
 fn duplicate_turn(
@@ -221,7 +208,7 @@ fn duplicate_turn(
     let existing: Option<(String,i64,i64,String,String,String)> = connection.query_row(
         "SELECT t.id,t.revision,t.runtime_epoch,i.id,t.project_id,t.chat_id FROM turns t
          JOIN items i ON i.turn_id=t.id AND i.ordinal=0 WHERE t.session_id=?1 AND t.client_intent_id=?2",
-        params![command.session_id.as_str(),command.client_intent_id.as_str()],
+        params![command.owner.session_id.as_str(),command.client_intent_id.as_str()],
         |row| row.try_into(),
     ).optional()?;
     let Some((turn, revision, epoch, item, project, chat)) = existing else {
@@ -232,10 +219,10 @@ fn duplicate_turn(
         [&item],
         |row| row.get(0),
     )?;
-    if epoch != command.runtime_epoch.get() as i64
+    if epoch != command.owner.runtime_epoch.get() as i64
         || stored_digest != digest
-        || project != command.project_id.as_str()
-        || chat != command.chat_id.as_str()
+        || project != command.owner.project_id.as_str()
+        || chat != command.owner.chat_id.as_str()
     {
         return Err(StoreError::Conflict("clientIntent"));
     }
@@ -243,7 +230,7 @@ fn duplicate_turn(
         turn_id: SageTurnId::parse(turn).map_err(|_| StoreError::Corrupt("turn id"))?,
         item_id: SageItemId::parse(item).map_err(|_| StoreError::Corrupt("item id"))?,
         turn_revision: entity_revision_from_i64(revision)?,
-        projection_revision: session_projection(connection, command.session_id.as_str())?,
+        projection_revision: session_projection(connection, command.owner.session_id.as_str())?,
         disposition: MutationDisposition::Duplicate,
     }))
 }

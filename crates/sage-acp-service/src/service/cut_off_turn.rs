@@ -18,7 +18,7 @@ pub(super) fn attach_cut_off_turn(database: &Database, command: &PrepareTurnComm
     if is_leading_slash_command(&prompt) {
         return prompt;
     }
-    let missed = sage_acp_store::load_texts_missed_by_agent(database, &command.session_id)
+    let missed = sage_acp_store::load_texts_missed_by_agent(database, &command.owner.session_id)
         .inspect_err(|error| tracing::warn!(?error, "the missed messages could not be read"))
         .unwrap_or_default();
     if !missed.is_empty() {
@@ -30,8 +30,8 @@ pub(super) fn attach_cut_off_turn(database: &Database, command: &PrepareTurnComm
     }
     let newest_first = sage_acp_store::load_cut_off_turn_texts(
         database,
-        &command.session_id,
-        command.runtime_epoch,
+        &command.owner.session_id,
+        command.owner.runtime_epoch,
     )
     .inspect_err(|error| tracing::warn!(?error, "the cut-off turn could not be read"))
     .unwrap_or_default();

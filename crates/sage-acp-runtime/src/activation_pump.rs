@@ -5,16 +5,13 @@ use sage_acp_core::{
     AdapterRuntimeError, EgressResolution, FrameWriteOutcome, HarnessAdapter,
     IncrementalFrameDecoder, ReservedQueue, ResourceMapper,
 };
-use sage_acp_protocol::scheduler::RuntimeOwner;
 use sage_acp_protocol::{
-    contract::{
-        ProjectionRevision, RequiredText, RuntimeEpoch, SageAgentSessionId, SageChatId,
-        SageProjectId,
-    },
+    contract::{ProjectionRevision, RequiredText},
     intent::{
         CapabilitySnapshotV1, ExternalId, PageCursor,
         session_event::{PendingSessionEvents, SessionScopedEvent},
     },
+    scheduler::RuntimeOwner,
 };
 use sage_acp_store::CompleteActivationCommand;
 use sage_core::limits::LIMITS;
@@ -46,10 +43,7 @@ pub(crate) use startup_step::ActivationStartupStep;
 pub struct ActivationIntent {
     pub binding_digest: [u8; 32],
     pub artifact_digest: String,
-    pub project_id: SageProjectId,
-    pub chat_id: SageChatId,
-    pub session_id: SageAgentSessionId,
-    pub runtime_epoch: RuntimeEpoch,
+    pub owner: RuntimeOwner,
     pub mode: ActivationMode,
     pub curated_ceiling: CapabilitySnapshotV1,
     pub sage_policy: CapabilitySnapshotV1,
@@ -58,11 +52,8 @@ pub struct ActivationIntent {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ActivatedSession {
     pub binding_digest: [u8; 32],
-    pub project_id: SageProjectId,
-    pub chat_id: SageChatId,
-    pub session_id: SageAgentSessionId,
+    pub owner: RuntimeOwner,
     pub external_session_id: ExternalId,
-    pub runtime_epoch: RuntimeEpoch,
     pub capabilities: CapabilitySnapshotV1,
     pub models: Vec<AdapterModel>,
     pub next_model_cursor: Option<PageCursor>,
@@ -212,12 +203,7 @@ impl<A: HarnessAdapter, J: ActivationJournal, R: ResourceMapper> ActivationPump<
     }
 
     pub fn runtime_owner(&self) -> RuntimeOwner {
-        RuntimeOwner {
-            project_id: self.intent.project_id.clone(),
-            chat_id: self.intent.chat_id.clone(),
-            session_id: self.intent.session_id.clone(),
-            runtime_epoch: self.intent.runtime_epoch,
-        }
+        self.intent.owner.clone()
     }
 
     pub fn force_teardown(&mut self) {
@@ -251,8 +237,7 @@ impl<A: HarnessAdapter, J: ActivationJournal, R: ResourceMapper> ActivationPump<
         for (id, event) in self.pending_session.take() {
             if id.is_exact_session(
                 &session.binding_digest,
-                session.runtime_epoch,
-                &session.session_id,
+                &session.owner,
                 &session.external_session_id,
             ) {
                 pending.push(event);

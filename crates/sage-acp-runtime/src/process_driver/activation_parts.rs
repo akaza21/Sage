@@ -140,11 +140,8 @@ impl<H: HarnessProcess> PreparedActivationTurn<H> {
         let session = self.parts.parts.session();
         let pump_intent = SessionPumpIntent {
             binding_digest: session.binding_digest,
-            project_id: session.project_id.clone(),
-            chat_id: session.chat_id.clone(),
-            session_id: session.session_id.clone(),
+            owner: session.owner.clone(),
             external_session_id: session.external_session_id.clone(),
-            runtime_epoch: session.runtime_epoch,
         }
         .bind_turn(self.active_turn.clone());
         let pump_admission =

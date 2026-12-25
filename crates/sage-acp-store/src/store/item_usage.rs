@@ -34,7 +34,7 @@ pub(super) fn ensure_capacity(
     )?;
     usage::ensure_capacity(
         transaction,
-        command.session_id.as_str(),
+        command.owner.session_id.as_str(),
         Growth::items(count, bytes),
     )?;
     if turn.2 < 0 {

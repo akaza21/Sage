@@ -5,11 +5,10 @@ use std::sync::Arc;
 
 use gpui::Context;
 use sage_acp_protocol::access_mode::SessionAccessMode;
-use sage_acp_protocol::contract::{
-    RuntimeEpoch, SageAgentSessionId, SageChatId, SageProjectId, SageServerRequestId, SageTurnId,
-};
+use sage_acp_protocol::contract::{SageServerRequestId, SageTurnId};
 use sage_acp_protocol::lifecycle::ServerRequestState;
 use sage_acp_protocol::permissions::PermissionDecision;
+use sage_acp_protocol::scheduler::RuntimeOwner;
 use sage_acp_service::PermissionDecisionIntent;
 use sage_acp_store::{AcpChatPage, ItemContent, ItemProjection, OpenRequest};
 use sage_ui_model::RailAttention;
@@ -98,11 +97,8 @@ pub fn open_request_attention(list: &[OpenRequest], chat_id: &str) -> Option<Rai
 
 #[derive(Clone)]
 pub struct PermissionTarget {
-    pub project_id: SageProjectId,
-    pub chat_id: SageChatId,
-    pub session_id: SageAgentSessionId,
+    pub owner: RuntimeOwner,
     pub turn_id: SageTurnId,
-    pub runtime_epoch: RuntimeEpoch,
     pub request_id: SageServerRequestId,
     pub accepts_deny_reason: bool,
     pub is_plan_approval: bool,
@@ -121,11 +117,8 @@ impl PermissionTarget {
             return None;
         };
         Some(Self {
-            project_id: item.project_id.clone(),
-            chat_id: item.chat_id.clone(),
-            session_id: item.session_id.clone(),
+            owner: item.owner(),
             turn_id: item.turn_id.clone(),
-            runtime_epoch: item.runtime_epoch,
             request_id: request_id.clone(),
             accepts_deny_reason: *accepts_deny_reason,
             is_plan_approval: *is_plan_approval,
@@ -134,11 +127,8 @@ impl PermissionTarget {
 
     pub(super) fn intent(&self, decision: PermissionDecision) -> PermissionDecisionIntent {
         PermissionDecisionIntent {
-            project_id: self.project_id.clone(),
-            chat_id: self.chat_id.clone(),
-            session_id: self.session_id.clone(),
+            owner: self.owner.clone(),
             turn_id: self.turn_id.clone(),
-            runtime_epoch: self.runtime_epoch,
             request_id: self.request_id.clone(),
             decision,
         }
@@ -214,8 +204,8 @@ impl WorkbenchState {
         .filter(|_| target.is_plan_approval);
         let intent = target.intent(decision);
         let runtime = self.runtime.clone();
-        let project_id = target.project_id.as_str().to_owned();
-        let chat_id = target.chat_id.as_str().to_owned();
+        let project_id = target.owner.project_id.as_str().to_owned();
+        let chat_id = target.owner.chat_id.as_str().to_owned();
         let (accepted, answer) = tokio::sync::oneshot::channel();
         cx.spawn(async move |this, cx| {
             let result = cx

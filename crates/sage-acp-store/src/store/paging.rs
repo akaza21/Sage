@@ -1,17 +1,15 @@
 use sage_acp_protocol::{
     contract::{RuntimeEpoch, SageAgentSessionId, SageChatId, SageProjectId},
     lifecycle::SessionState,
+    scheduler::RuntimeOwner,
 };
 
 use super::StoreError;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct RecoveryCandidate {
-    pub project_id: SageProjectId,
-    pub chat_id: SageChatId,
-    pub session_id: SageAgentSessionId,
+    pub owner: RuntimeOwner,
     pub session_state: SessionState,
-    pub runtime_epoch: RuntimeEpoch,
 }
 
 pub(crate) fn load_recovery_candidates(
@@ -42,14 +40,16 @@ pub(crate) fn load_recovery_candidates(
             .and_then(|value| RuntimeEpoch::new(value).ok())
             .ok_or(StoreError::Corrupt("runtime epoch"))?;
         candidates.push(RecoveryCandidate {
-            project_id: SageProjectId::parse(row.0)
-                .map_err(|_| StoreError::Corrupt("project id"))?,
-            chat_id: SageChatId::parse(row.1).map_err(|_| StoreError::Corrupt("chat id"))?,
-            session_id: SageAgentSessionId::parse(row.2)
-                .map_err(|_| StoreError::Corrupt("session id"))?,
+            owner: RuntimeOwner {
+                project_id: SageProjectId::parse(row.0)
+                    .map_err(|_| StoreError::Corrupt("project id"))?,
+                chat_id: SageChatId::parse(row.1).map_err(|_| StoreError::Corrupt("chat id"))?,
+                session_id: SageAgentSessionId::parse(row.2)
+                    .map_err(|_| StoreError::Corrupt("session id"))?,
+                runtime_epoch,
+            },
             session_state: SessionState::parse(&row.3)
                 .ok_or(StoreError::Corrupt("session state"))?,
-            runtime_epoch,
         });
     }
     Ok(candidates)

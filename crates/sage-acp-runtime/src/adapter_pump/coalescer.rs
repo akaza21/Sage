@@ -49,10 +49,10 @@ fn event_chat_visible(event: &DurableAdapterEvent) -> bool {
         DurableAdapterEvent::Item { scope, .. }
         | DurableAdapterEvent::UsageSnapshot { scope, .. }
         | DurableAdapterEvent::ChildThreadItem { scope, .. } => {
-            sage_acp_core::visibility::is_chat_visible(scope.chat_id.as_str())
+            sage_acp_core::visibility::is_chat_visible(scope.owner.chat_id.as_str())
         }
         DurableAdapterEvent::Session { scope, .. } => {
-            sage_acp_core::visibility::is_chat_visible(scope.chat_id.as_str())
+            sage_acp_core::visibility::is_chat_visible(scope.owner.chat_id.as_str())
         }
         _ => true,
     }
@@ -304,14 +304,22 @@ impl PendingIngress {
                 external_item_id
             }
             DurableAdapterEvent::UsageSnapshot { scope, .. } => {
-                return self.facts.iter().enumerate().rev().take_while(|(_, pending)| {
-                    !matches!(&pending.fact.event, DurableAdapterEvent::Turn { .. })
-                }).find_map(|(index, pending)| matches!(&pending.fact.event,
-                    DurableAdapterEvent::UsageSnapshot { scope: candidate, .. }
-                    if candidate.project_id == scope.project_id && candidate.chat_id == scope.chat_id
-                        && candidate.session_id == scope.session_id && candidate.runtime_epoch == scope.runtime_epoch
-                        && candidate.turn_id == scope.turn_id
-                ).then_some(index));
+                return self
+                    .facts
+                    .iter()
+                    .enumerate()
+                    .rev()
+                    .take_while(|(_, pending)| {
+                        !matches!(&pending.fact.event, DurableAdapterEvent::Turn { .. })
+                    })
+                    .find_map(|(index, pending)| {
+                        matches!(&pending.fact.event,
+                            DurableAdapterEvent::UsageSnapshot { scope: candidate, .. }
+                            if candidate.owner == scope.owner
+                                && candidate.turn_id == scope.turn_id
+                        )
+                        .then_some(index)
+                    });
             }
             DurableAdapterEvent::Session { event, .. } => {
                 return self.facts.iter().rposition(|pending| {

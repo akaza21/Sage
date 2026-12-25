@@ -54,9 +54,9 @@ pub(super) fn activation_duplicate(
                AND kind='sessionActivateIntent'
                AND json_extract(payload_json,'$.clientIntentId')=?4 LIMIT 1",
             params![
-                command.project_id.as_str(),
-                command.chat_id.as_str(),
-                command.session_id.as_str(),
+                command.owner.project_id.as_str(),
+                command.owner.chat_id.as_str(),
+                command.owner.session_id.as_str(),
                 command.client_intent_id.as_str()
             ],
             |row| row.get(0),
@@ -66,15 +66,15 @@ pub(super) fn activation_duplicate(
         return Ok(None);
     };
     require(
-        committed_epoch == command.runtime_epoch.get() as i64,
+        committed_epoch == command.owner.runtime_epoch.get() as i64,
         "clientIntent",
     )?;
     let artifact_digest: String = transaction.query_row(
         "SELECT artifact_digest FROM session_runtime_epochs WHERE session_id=?1
          AND runtime_epoch=?2",
         params![
-            command.session_id.as_str(),
-            command.runtime_epoch.get() as i64
+            command.owner.session_id.as_str(),
+            command.owner.runtime_epoch.get() as i64
         ],
         |row| row.get(0),
     )?;
@@ -84,12 +84,12 @@ pub(super) fn activation_duplicate(
     )?;
     let (state, revision, projection): (String, i64, i64) = transaction.query_row(
         "SELECT state,revision,projection_revision FROM agent_sessions WHERE id=?1",
-        [command.session_id.as_str()],
+        [command.owner.session_id.as_str()],
         |row| row.try_into(),
     )?;
     SessionMutation::duplicate(
-        command.session_id.clone(),
-        Some(command.runtime_epoch),
+        command.owner.session_id.clone(),
+        Some(command.owner.runtime_epoch),
         SessionState::stored(&state)?,
         revision,
         projection,

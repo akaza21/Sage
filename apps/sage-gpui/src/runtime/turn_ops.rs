@@ -312,11 +312,8 @@ impl BackendRuntime {
                     let generation = ProjectGeneration::new(1).map_err(bad_req)?;
                     let intent = HostPromptIntent {
                         command: PrepareTurnCommand {
-                            project_id: owner.project_id,
+                            owner,
                             project_generation: generation,
-                            chat_id: owner.chat_id,
-                            session_id: owner.session_id,
-                            runtime_epoch: owner.runtime_epoch,
                             expected_projection_revision: page.projection_revision,
                             client_intent_id: ClientIntentId::new(),
                             prompt,

@@ -7,6 +7,7 @@ use sage_acp_protocol::contract::{
 use sage_acp_protocol::intent::{BindingId, CapabilitySnapshotV1, ExternalId, NormalizedPayload};
 use sage_acp_protocol::lifecycle::{ItemLifecycle, TurnState, TurnTerminalReason};
 use sage_acp_protocol::permissions::PermissionIntent;
+use sage_acp_protocol::scheduler::RuntimeOwner;
 use sage_acp_store::{
     AcpStore as _, ActivateSessionCommand, AdapterInboundBatchCommand, AdapterInboundEvent,
     AdapterStoreOwner, CloseSessionCommand, CompleteActivationCommand, DatabaseAcpStore,
@@ -68,15 +69,18 @@ impl LiveTurn {
                 };
                 (seen, session.session_id, RuntimeEpoch::new(1)?)
             };
+        let runtime = RuntimeOwner {
+            project_id: project_id.clone(),
+            chat_id: chat_id.clone(),
+            session_id: session_id.clone(),
+            runtime_epoch,
+        };
         commit(
             &mut store,
             StoreMutation::ActivateSession(ActivateSessionCommand {
-                project_id: project_id.clone(),
-                chat_id: chat_id.clone(),
+                owner: runtime.clone(),
                 expected_projection_revision: seen,
                 client_intent_id: ClientIntentId::new(),
-                session_id: session_id.clone(),
-                runtime_epoch,
                 artifact_digest: artifact_digest.clone(),
                 now_millis,
             }),
@@ -86,10 +90,7 @@ impl LiveTurn {
         let (seen, _) = commit(
             &mut store,
             StoreMutation::CompleteActivation(CompleteActivationCommand {
-                project_id: project_id.clone(),
-                chat_id: chat_id.clone(),
-                session_id: session_id.clone(),
-                runtime_epoch,
+                owner: runtime.clone(),
                 binding_digest: binding_digest.clone(),
                 artifact_digest,
                 external_session_id: external_session_id.clone(),
@@ -100,11 +101,8 @@ impl LiveTurn {
         let (_, prepared) = commit(
             &mut store,
             StoreMutation::PrepareTurn(PrepareTurnCommand {
-                project_id: project_id.clone(),
+                owner: runtime.clone(),
                 project_generation: ProjectGeneration::ZERO,
-                chat_id: chat_id.clone(),
-                session_id: session_id.clone(),
-                runtime_epoch,
                 expected_projection_revision: seen,
                 client_intent_id: ClientIntentId::new(),
                 prompt: Prompt::new("prompt", prompt)?,
@@ -115,19 +113,13 @@ impl LiveTurn {
             return Err("the store did not prepare a turn".into());
         };
         let owner = AdapterStoreOwner {
-            project_id,
-            chat_id,
-            session_id,
-            runtime_epoch,
+            owner: runtime,
             turn_id: prepared.turn_id,
             binding_digest,
             external_session_id,
         };
         let command = |expected_revision: EntityRevision| TurnMutationCommand {
-            project_id: owner.project_id.clone(),
-            chat_id: owner.chat_id.clone(),
-            session_id: owner.session_id.clone(),
-            runtime_epoch,
+            owner: owner.owner.clone(),
             turn_id: owner.turn_id.clone(),
             expected_revision,
             now_millis,
@@ -157,11 +149,8 @@ impl LiveTurn {
         let encoded = EncodedItemPayload::encode(&payload)?;
         let mut events = vec![
             AdapterInboundEvent::Item(ItemIngressCommand {
-                project_id: self.owner.project_id.clone(),
-                chat_id: self.owner.chat_id.clone(),
-                session_id: self.owner.session_id.clone(),
+                owner: self.owner.owner.clone(),
                 turn_id: self.owner.turn_id.clone(),
-                runtime_epoch: self.owner.runtime_epoch,
                 external_item_id: ExternalId::new("externalItemId", "answer")?,
                 activity_id: None,
                 payload,
@@ -190,12 +179,9 @@ impl LiveTurn {
         }
         self.receive(events)?;
         let close = CloseSessionCommand {
-            project_id: self.owner.project_id,
-            chat_id: self.owner.chat_id,
+            owner: self.owner.owner,
             expected_projection_revision: self.seen,
             client_intent_id: ClientIntentId::new(),
-            session_id: self.owner.session_id,
-            runtime_epoch: self.owner.runtime_epoch,
             now_millis,
         };
         commit(&mut self.store, StoreMutation::CloseSession(close.clone()))?;
@@ -214,11 +200,8 @@ impl LiveTurn {
         let intent = PermissionIntent {
             external_request_id: ExternalId::new("externalRequestId", request_id.as_str())?,
             request_id,
-            project_id: self.owner.project_id.clone(),
-            chat_id: self.owner.chat_id.clone(),
-            session_id: self.owner.session_id.clone(),
+            owner: self.owner.owner.clone(),
             turn_id: self.owner.turn_id.clone(),
-            runtime_epoch: self.owner.runtime_epoch,
             binding_digest: self.owner.binding_digest.clone(),
             kind: RequiredText::new("kind", "permission")?,
             payload_digest: encoded.digest().to_owned(),

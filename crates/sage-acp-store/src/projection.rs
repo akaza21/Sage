@@ -228,6 +228,17 @@ pub struct ItemProjection {
     pub content: ItemContent,
 }
 
+impl ItemProjection {
+    pub fn owner(&self) -> RuntimeOwner {
+        RuntimeOwner {
+            project_id: self.project_id.clone(),
+            chat_id: self.chat_id.clone(),
+            session_id: self.session_id.clone(),
+            runtime_epoch: self.runtime_epoch,
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ActivityProjection {

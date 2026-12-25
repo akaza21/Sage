@@ -1,3 +1,4 @@
+use crate::store::facts::owner_params;
 use std::collections::{HashMap, HashSet};
 
 use rusqlite::{Connection, OptionalExtension, params};
@@ -228,13 +229,7 @@ pub fn background_output_tool_payload(
              WHERE project_id=?1 AND chat_id=?2 AND session_id=?3 AND runtime_epoch=?4
                AND external_item_id=?5 AND kind='toolCall'
              ORDER BY rowid DESC LIMIT 1",
-            params![
-                owner.project_id.as_str(),
-                owner.chat_id.as_str(),
-                owner.session_id.as_str(),
-                owner.runtime_epoch.get() as i64,
-                external_item_id
-            ],
+            owner_params![owner, external_item_id],
             |row| row.get(0),
         )
         .optional()?)

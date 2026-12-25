@@ -51,12 +51,7 @@ impl AcpService {
         full_access_override: Option<bool>,
     ) -> Result<RuntimeOwner, CodexSessionError> {
         let command = self.continue_head_session(&admitted, command)?;
-        let owner = RuntimeOwner {
-            project_id: command.project_id.clone(),
-            chat_id: command.chat_id.clone(),
-            session_id: command.session_id.clone(),
-            runtime_epoch: command.runtime_epoch,
-        };
+        let owner = command.owner.clone();
         let deadlines = super::codex_live::deadlines()?;
         {
             let (lane, _claim) = self.claim_activation_lane(&owner, deadlines.1)?;
@@ -87,10 +82,7 @@ impl AcpService {
         let projection_revision = store_session_notice(
             &self.database,
             &SessionNoticeCommand {
-                project_id: owner.project_id.clone(),
-                chat_id: owner.chat_id.clone(),
-                session_id: owner.session_id.clone(),
-                runtime_epoch: owner.runtime_epoch,
+                owner: owner.clone(),
                 notice: SessionNotice {
                     identity: None,
                     level: SessionNoticeLevel::Warning,
@@ -102,13 +94,9 @@ impl AcpService {
                 now_millis: sage_core::time::now_millis(),
             },
         )?;
-        let _ = self.publisher.publish_committed(ProjectionChangedV1 {
-            project_id: owner.project_id.clone(),
-            chat_id: owner.chat_id.clone(),
-            session_id: owner.session_id.clone(),
-            projection_revision,
-            child_projection_epoch: 0,
-        });
+        let _ = self
+            .publisher
+            .publish_committed(ProjectionChangedV1::for_owner(owner, projection_revision));
         Ok(())
     }
 
@@ -187,12 +175,7 @@ impl AcpService {
         &self,
         command: CloseSessionCommand,
     ) -> Result<HostOutcome, CodexSessionError> {
-        let owner = RuntimeOwner {
-            project_id: command.project_id.clone(),
-            chat_id: command.chat_id.clone(),
-            session_id: command.session_id.clone(),
-            runtime_epoch: command.runtime_epoch,
-        };
+        let owner = command.owner.clone();
         self.lane_for(&owner)
             .ok_or(CodexSessionError::Intent)?
             .close_session(command)

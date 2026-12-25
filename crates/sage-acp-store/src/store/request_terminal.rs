@@ -56,11 +56,11 @@ fn apply_request_state_in(
         if current.is_terminal() {
             verify_terminal_item(transaction, command, &row.2, &row.3)?;
         }
-        return duplicate(transaction, command.session_id.as_str(), row.1);
+        return duplicate(transaction, command.owner.session_id.as_str(), row.1);
     }
     if current.is_terminal() {
         if authority == ResolutionAuthority::Harness {
-            return duplicate(transaction, command.session_id.as_str(), row.1);
+            return duplicate(transaction, command.owner.session_id.as_str(), row.1);
         }
         return Err(StoreError::TerminalConflict("request"));
     }

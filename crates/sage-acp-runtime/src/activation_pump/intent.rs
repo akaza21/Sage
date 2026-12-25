@@ -5,7 +5,7 @@ use super::{ActivationIntent, ActivationMode, ActivationPumpError};
 
 pub(super) fn validate_intent(intent: &ActivationIntent) -> Result<(), ActivationPumpError> {
     if intent.binding_digest == [0; 32]
-        || intent.runtime_epoch == RuntimeEpoch::ZERO
+        || intent.owner.runtime_epoch == RuntimeEpoch::ZERO
         || !valid_digest(&intent.artifact_digest)
     {
         return Err(ActivationPumpError::Intent);

@@ -42,8 +42,8 @@ pub(super) fn find(
         params![
             intent.request_id.as_str(),
             intent.binding_digest,
-            intent.session_id.as_str(),
-            intent.runtime_epoch.get() as i64,
+            intent.owner.session_id.as_str(),
+            intent.owner.runtime_epoch.get() as i64,
             intent.external_request_id.as_str(),
             intent.kind.as_str()
         ],
@@ -77,11 +77,11 @@ pub(super) fn find(
 
 pub(super) fn verify(row: &RequestRow, intent: &PermissionIntent) -> Result<(), StoreError> {
     if row.id != intent.request_id.as_str()
-        || row.project_id != intent.project_id.as_str()
-        || row.chat_id != intent.chat_id.as_str()
-        || row.session_id != intent.session_id.as_str()
+        || row.project_id != intent.owner.project_id.as_str()
+        || row.chat_id != intent.owner.chat_id.as_str()
+        || row.session_id != intent.owner.session_id.as_str()
         || row.turn_id != intent.turn_id.as_str()
-        || row.runtime_epoch != intent.runtime_epoch.get() as i64
+        || row.runtime_epoch != intent.owner.runtime_epoch.get() as i64
         || row.binding_digest != intent.binding_digest
         || row.external_id != intent.external_request_id.as_str()
         || row.kind != intent.kind.as_str()

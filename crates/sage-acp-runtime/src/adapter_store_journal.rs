@@ -107,11 +107,8 @@ impl AdapterBatchJournal for SqliteAdapterBatchJournal {
             .enqueue_one(
                 JournalLane::Control,
                 StoreMutation::RequestState(RequestStateCommand {
-                    project_id: intent.project_id.clone(),
-                    chat_id: intent.chat_id.clone(),
-                    session_id: intent.session_id.clone(),
+                    owner: intent.owner.clone(),
                     turn_id: intent.turn_id.clone(),
-                    runtime_epoch: intent.runtime_epoch,
                     request_id: intent.request_id.clone(),
                     state,
                     kept_answers: None,

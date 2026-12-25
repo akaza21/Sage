@@ -135,10 +135,7 @@ impl<A: HarnessAdapter, J: AdapterBatchJournal, R: ResourceMapper> CompletedPump
                                     let measured = super::payload::payload_measure(&payload)?;
                                     let notice = self.child_item_notice(&child_turn_id);
                                     let scope = TurnScope {
-                                        project_id: self.session_intent.project_id.clone(),
-                                        chat_id: self.session_intent.chat_id.clone(),
-                                        session_id: self.session_intent.session_id.clone(),
-                                        runtime_epoch: self.session_intent.runtime_epoch,
+                                        owner: self.session_intent.owner.clone(),
                                         turn_id: self.terminal_cursor.turn_id().clone(),
                                         binding_digest: hex(&self.session_intent.binding_digest),
                                     };
@@ -169,10 +166,7 @@ impl<A: HarnessAdapter, J: AdapterBatchJournal, R: ResourceMapper> CompletedPump
                                     status,
                                 } => {
                                     let scope = TurnScope {
-                                        project_id: self.session_intent.project_id.clone(),
-                                        chat_id: self.session_intent.chat_id.clone(),
-                                        session_id: self.session_intent.session_id.clone(),
-                                        runtime_epoch: self.session_intent.runtime_epoch,
+                                        owner: self.session_intent.owner.clone(),
                                         turn_id: self.terminal_cursor.turn_id().clone(),
                                         binding_digest: hex(&self.session_intent.binding_digest),
                                     };
@@ -272,13 +266,10 @@ impl<A: HarnessAdapter, J: AdapterBatchJournal, R: ResourceMapper> CompletedPump
         }
         let _ = self
             .publisher
-            .publish_committed(sage_acp_core::ProjectionChangedV1 {
-                project_id: self.session_intent.project_id.clone(),
-                chat_id: self.session_intent.chat_id.clone(),
-                session_id: self.session_intent.session_id.clone(),
-                projection_revision: receipt.projection_revision,
-                child_projection_epoch: 0,
-            });
+            .publish_committed(sage_acp_core::ProjectionChangedV1::for_owner(
+                &self.session_intent.owner,
+                receipt.projection_revision,
+            ));
         Ok(())
     }
 
@@ -299,11 +290,11 @@ impl<A: HarnessAdapter, J: AdapterBatchJournal, R: ResourceMapper> CompletedPump
         };
         let _ = self.publisher.publish_committed_with(
             sage_acp_core::ProjectionChangedV1 {
-                project_id: self.session_intent.project_id.clone(),
-                chat_id: self.session_intent.chat_id.clone(),
-                session_id: self.session_intent.session_id.clone(),
-                projection_revision: receipt.projection_revision,
                 child_projection_epoch,
+                ..sage_acp_core::ProjectionChangedV1::for_owner(
+                    &self.session_intent.owner,
+                    receipt.projection_revision,
+                )
             },
             turn_notice,
         );
@@ -392,11 +383,8 @@ impl<A: HarnessAdapter, J: AdapterBatchJournal, R: ResourceMapper> AdapterPump<A
         }
         let session_intent = SessionPumpIntent {
             binding_digest: self.intent.binding_digest,
-            project_id: self.intent.project_id,
-            chat_id: self.intent.chat_id,
-            session_id: self.intent.session_id,
+            owner: self.intent.owner,
             external_session_id: self.intent.external_session_id,
-            runtime_epoch: self.intent.runtime_epoch,
         };
         Ok(CompletedPumpParts {
             adapter: self.adapter,
