@@ -218,7 +218,10 @@ impl<A: HarnessAdapter, J: AdapterBatchJournal, R: ResourceMapper> AdapterPump<A
         };
         let texts = change.before.as_str().zip(change.after.as_str());
         let (additions, deletions) = texts
-            .and_then(|(old, new)| line_change_counts(old, new))
+            .and_then(|(old, new)| {
+                let [old, new] = [old, new].map(|text| text.replace("\r\n", "\n"));
+                line_change_counts(&old, &new)
+            })
             .unzip();
         let facts = FileChangeFacts {
             summary: SafeText::new("fileSummary", operation.describe(&resource)).ok()?,
