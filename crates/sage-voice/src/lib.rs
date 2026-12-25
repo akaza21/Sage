@@ -21,8 +21,7 @@ pub use download::{VoiceDownloadProgress, delete_all_artifacts, download_all_art
 pub use error::VoiceError;
 pub use manifest::{
     ModelFileSpec, OrtRuntimeSpec, PARAKEET_TDT_V3_MODEL_ID, PARAKEET_V3_FILES, VoicePaths,
-    current_ort_runtime_spec, file_matches_size, hex_lower, is_allowed_download_host,
-    total_disk_bytes, total_download_bytes, verify_file_digest,
+    current_ort_runtime_spec, total_disk_bytes,
 };
 pub use permission::{
     MicrophonePermissionStatus, ensure_microphone_permission_for_capture,
