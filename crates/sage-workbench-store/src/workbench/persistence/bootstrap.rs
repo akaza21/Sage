@@ -42,7 +42,6 @@ pub(super) fn restore_harnesses<C: HarnessCatalogRestore>(
 
 pub(super) fn empty_snapshot(projects: Vec<ProjectListItem>) -> BootstrapSnapshot {
     BootstrapSnapshot {
-        transition_epoch: 0,
         projects,
         unscoped_chats: Vec::new(),
         project: None,
@@ -51,14 +50,9 @@ pub(super) fn empty_snapshot(projects: Vec<ProjectListItem>) -> BootstrapSnapsho
         active_tab_id: None,
         selected_root_id: None,
         selected_resource: None,
-        harnesses: Vec::new(),
         session_id: None,
         selected_harness_id: None,
         selected_model_id: None,
-        messages: Vec::new(),
-        turn_changes: Vec::new(),
-        recovered_buffers: Vec::new(),
-        recovery_notice: None,
     }
 }
 

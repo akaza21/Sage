@@ -30,7 +30,7 @@ pub use self::worktrees::{AGENT_IS_WORKING, ProjectWorktree, WorktreeUsers};
 mod external_vault;
 mod git;
 mod model_discovery;
-mod new_session;
+pub(crate) mod new_session;
 mod open_requests;
 mod passwords;
 mod preferences;

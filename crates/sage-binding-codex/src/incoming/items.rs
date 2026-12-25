@@ -256,11 +256,7 @@ fn command_execution<M: ResourceMapper + ?Sized>(
     let explore = item
         .get("commandActions")
         .and_then(crate::state::command_explore::classify);
-    let display_command = item
-        .get("commandActions")
-        .and_then(crate::state::command_explore::unwrapped_command)
-        .and_then(|cmd| sanitized_command_line_with_roots(cmd, &roots).ok())
-        .filter(|cmd| !cmd.is_empty());
+    let display_command = crate::state::command_explore::shown_command(item, &roots);
     let (category, label) = explore_presentation(
         explore.as_ref(),
         CommandActivity::Ordinary,

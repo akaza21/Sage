@@ -65,6 +65,14 @@ async fn staged_and_unstaged_content_stay_separate() {
     check("edited.txt", unstaged.clone(), &edit).await;
     check("deleted.txt", unstaged.clone(), &[("removed", "indexed")]).await;
     git(&root, &["add", "-u"]);
-    check("deleted.txt", staged, &[("removed", "base")]).await;
-    check("deleted.txt", unstaged, &[]).await;
+    check("deleted.txt", staged.clone(), &[("removed", "base")]).await;
+    check("deleted.txt", unstaged.clone(), &[]).await;
+
+    git(&root, &["rm", "-q", "--cached", "new.txt"]);
+    write("new.txt", "working\nmore\n");
+    let rest = [("added", "working"), ("added", "more")];
+    let since_the_commit = [("context", "working"), ("added", "more")];
+    check("new.txt", staged, &[("removed", "working")]).await;
+    check("new.txt", unstaged, &rest).await;
+    check("new.txt", None, &since_the_commit).await;
 }

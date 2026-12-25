@@ -4,11 +4,6 @@ use std::{sync::Arc, time::Duration};
 use super::{containment, test_support};
 use crate::budget;
 
-#[cfg(any(test, feature = "test-support"))]
-pub(super) type GitProcessHook = Arc<dyn Fn() + Send + Sync>;
-#[cfg(any(test, feature = "test-support"))]
-pub(super) type GitSpawnHook = Arc<dyn Fn(u32) + Send + Sync>;
-
 pub(crate) type CloneProgress = Arc<dyn Fn(&str) + Send + Sync>;
 
 #[derive(Clone)]
@@ -23,21 +18,11 @@ pub struct GitProcessPolicy {
     pub(super) remote_transport: bool,
     pub(super) clone: Option<CloneProgress>,
     #[cfg(any(test, feature = "test-support"))]
-    pub(super) post_reap_failure: bool,
-    #[cfg(any(test, feature = "test-support"))]
     pub(super) post_spawn_failure: bool,
-    #[cfg(any(test, feature = "test-support"))]
-    pub(super) stdout_reader_failure: bool,
     #[cfg(any(test, feature = "test-support"))]
     pub(super) reaper_control: Option<Arc<test_support::ReaperTestControl>>,
     #[cfg(any(test, feature = "test-support"))]
     pub(super) containment_registry: Option<Arc<containment::ContainmentRegistry>>,
-    #[cfg(any(test, feature = "test-support"))]
-    pub(super) before_spawn_hook: Option<GitProcessHook>,
-    #[cfg(any(test, feature = "test-support"))]
-    pub(super) after_process_hook: Option<GitProcessHook>,
-    #[cfg(any(test, feature = "test-support"))]
-    pub(super) spawned_hook: Option<GitSpawnHook>,
     #[cfg(any(test, feature = "test-support"))]
     pub(crate) trace2_event: Option<std::path::PathBuf>,
 }
@@ -60,21 +45,11 @@ impl GitProcessPolicy {
             remote_transport: false,
             clone: None,
             #[cfg(any(test, feature = "test-support"))]
-            post_reap_failure: false,
-            #[cfg(any(test, feature = "test-support"))]
             post_spawn_failure: false,
-            #[cfg(any(test, feature = "test-support"))]
-            stdout_reader_failure: false,
             #[cfg(any(test, feature = "test-support"))]
             reaper_control: None,
             #[cfg(any(test, feature = "test-support"))]
             containment_registry: Some(containment::ContainmentRegistry::isolated()),
-            #[cfg(any(test, feature = "test-support"))]
-            before_spawn_hook: None,
-            #[cfg(any(test, feature = "test-support"))]
-            after_process_hook: None,
-            #[cfg(any(test, feature = "test-support"))]
-            spawned_hook: None,
             #[cfg(any(test, feature = "test-support"))]
             trace2_event: None,
         }
@@ -122,10 +97,5 @@ impl GitProcessPolicy {
 
     pub(crate) fn has_visible_effect(&self) -> bool {
         self.visible_effect
-    }
-
-    #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn after_process_hook(&self) -> Option<GitProcessHook> {
-        self.after_process_hook.clone()
     }
 }

@@ -5,6 +5,7 @@ pub(crate) mod agent_writes;
 pub(crate) mod browser_operations;
 pub(crate) mod cancel;
 pub(crate) mod catalog_capabilities;
+pub(crate) mod chat_change;
 pub(crate) mod chat_fork;
 pub(crate) mod chat_fork_lineage;
 pub(crate) mod child_transcript;
@@ -63,6 +64,7 @@ pub(crate) mod threads;
 pub(crate) mod turn_activity_facts;
 pub(crate) mod turn_admission;
 pub(crate) mod turn_undo;
+mod usage;
 pub(crate) mod workspace_queries;
 pub(crate) mod workspace_settle;
 
@@ -76,17 +78,6 @@ use sage_acp_protocol::{
     },
     lifecycle::{DeliveryState, ServerRequestState, TurnState, TurnTerminalOutcome},
 };
-
-type StartDuplicateRow = (
-    String,
-    String,
-    String,
-    Option<String>,
-    Option<String>,
-    String,
-    i64,
-    i64,
-);
 
 pub(crate) use activation_outcome::fail_activation;
 pub(crate) use activation_outcome::{
@@ -341,9 +332,7 @@ fn commit_batch(
         };
         results.push(result);
     }
-    transaction
-        .commit()
-        .map_err(|_| StoreError::CommitUnknown)?;
+    facts::commit(transaction)?;
     Ok(StoreCommit {
         projection_revision,
         results,

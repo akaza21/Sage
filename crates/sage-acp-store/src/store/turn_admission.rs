@@ -3,9 +3,8 @@
 //! runs inside the opening transaction on the store writer.
 
 use rusqlite::{OptionalExtension, Transaction, params};
-use sage_core::limits::LIMITS;
 
-use super::{StoreError, facts::check_add};
+use super::StoreError;
 
 /// The session's head runs `runtime_epoch`, is resident, and holds no Turn
 /// the user undid, so a Turn may open on it.
@@ -58,72 +57,4 @@ pub(super) fn ensure_repository_unleased(
         return Err(StoreError::RepositoryBusy(pause));
     }
     Ok(())
-}
-
-/// What opening a Turn adds to the durable history.
-pub(super) struct TurnFootprint {
-    pub(super) items: i64,
-    pub(super) item_bytes: i64,
-}
-
-pub(super) fn ensure_turn_capacity(
-    transaction: &Transaction<'_>,
-    project_id: &str,
-    session_id: &str,
-    TurnFootprint { items, item_bytes }: TurnFootprint,
-) -> Result<(), StoreError> {
-    let session:(i64,i64,i64,i64)=transaction.query_row("SELECT turn_count,item_count,item_bytes,payload_bytes FROM acp_session_usage WHERE session_id=?1",[session_id],|row|Ok((row.get(0)?,row.get(1)?,row.get(2)?,row.get(3)?))).optional()?.ok_or(StoreError::Corrupt("missing session usage"))?;
-    let project: (i64, i64) = transaction
-        .query_row(
-            "SELECT turn_count,item_count FROM acp_project_usage WHERE project_id=?1",
-            [project_id],
-            |row| Ok((row.get(0)?, row.get(1)?)),
-        )
-        .optional()?
-        .ok_or(StoreError::Corrupt("missing project usage"))?;
-    let global:(i64,i64,i64,i64)=transaction.query_row("SELECT turn_count,item_count,item_bytes,shared_payload_bytes FROM acp_store_usage WHERE singleton=1",[],|row|Ok((row.get(0)?,row.get(1)?,row.get(2)?,row.get(3)?))).optional()?.ok_or(StoreError::Corrupt("missing global usage"))?;
-    check_add(
-        session.0,
-        1,
-        LIMITS.durable.turns_per_session,
-        "sessionTurns",
-    )?;
-    check_add(
-        session.1,
-        items,
-        LIMITS.durable.items_per_session,
-        "sessionItems",
-    )?;
-    check_add(
-        session.2,
-        item_bytes,
-        LIMITS.durable.item_bytes_per_session,
-        "sessionItemBytes",
-    )?;
-    check_add(
-        session.3,
-        item_bytes,
-        LIMITS.durable.shared_payload_bytes_global,
-        "sessionPayload",
-    )?;
-    check_add(
-        project.0,
-        1,
-        LIMITS.durable.turns_per_project,
-        "projectTurns",
-    )?;
-    check_add(global.0, 1, LIMITS.durable.turns_global, "globalTurns")?;
-    check_add(global.1, items, LIMITS.durable.items_global, "globalItems")?;
-    check_add(
-        global.2,
-        item_bytes,
-        LIMITS.durable.item_bytes_global,
-        "globalItemBytes",
-    )?;
-    check_add(
-        global.3,
-        item_bytes,
-        LIMITS.durable.shared_payload_bytes_global,
-        "globalPayload",
-    )
 }

@@ -3669,17 +3669,8 @@ fn a_chat_started_without_a_model_shows_and_keeps_the_one_the_agent_runs(cx: &mu
     let _ = std::fs::remove_dir_all(&codex.base);
 }
 
-#[test]
-fn an_agent_picked_again_remembers_the_chat_and_gets_what_it_missed() {
-    let codex = FakeCodex::install();
-    let (project, chat) = {
-        let rt = codex.open_runtime();
-        let _shutdown = ShutdownRuntime(rt.clone());
-        codex.chat_with_one_turn(&rt)
-    };
-    let rt = codex.open_runtime();
-    let _shutdown = ShutdownRuntime(rt.clone());
-    let page = rt.load_chat_page(&project, &chat).unwrap();
+fn another_agent_answers(rt: &BackendRuntime, project: &str, chat: &str) -> String {
+    let page = rt.load_chat_page(project, chat).unwrap();
     let digest = "a".repeat(64);
     let other = sage_acp_store::replace_session_head(
         rt.database(),
@@ -3701,7 +3692,7 @@ fn an_agent_picked_again_remembers_the_chat_and_gets_what_it_missed() {
     )
     .unwrap()
     .session_id;
-    let other = other.as_str();
+    let other = other.as_str().to_owned();
     let connection = rt.database().write_connection().unwrap();
     connection
         .execute_batch(&format!(
@@ -3711,6 +3702,21 @@ fn an_agent_picked_again_remembers_the_chat_and_gets_what_it_missed() {
                VALUES('turn-other','{project}','{chat}','{other}',1,0,'intent-other','completed','correlated',1,100,100,100);"
         ))
         .unwrap();
+    other
+}
+
+#[test]
+fn an_agent_picked_again_remembers_the_chat_and_gets_what_it_missed() {
+    let codex = FakeCodex::install();
+    let (project, chat) = {
+        let rt = codex.open_runtime();
+        let _shutdown = ShutdownRuntime(rt.clone());
+        codex.chat_with_one_turn(&rt)
+    };
+    let rt = codex.open_runtime();
+    let _shutdown = ShutdownRuntime(rt.clone());
+    let other = another_agent_answers(&rt, &project, &chat);
+    let connection = rt.database().write_connection().unwrap();
     let question = sage_gpui::state::compose_prompt(
         "When does the harbour open?",
         &[sage_gpui::state::ComposerAttachment {
@@ -4027,6 +4033,22 @@ fn a_chat_the_agent_no_longer_has_continues_in_a_new_conversation_and_says_so() 
     );
     codex.wait_turn_complete(&rt, &project, &chat, 3);
     assert_eq!(codex.count_rpc("thread/start"), 2);
+    rt.shutdown_background_workers();
+
+    std::fs::write(codex.mode_file(), "").unwrap();
+    let rt = codex.open_runtime();
+    let _shutdown = ShutdownRuntime(rt.clone());
+    another_agent_answers(&rt, &project, &chat);
+    rt.send_prompt_async(
+        codex_prompt(&project, &chat, Some("high"), "fourth"),
+        Box::new(|| ()),
+    );
+    let page = codex.wait_turn_complete(&rt, &project, &chat, 5);
+    assert_eq!(codex.count_rpc("thread/start"), 2);
+    assert!(
+        page.session_notices.is_empty(),
+        "it was given what it missed"
+    );
     let _ = std::fs::remove_dir_all(&codex.base);
 }
 
@@ -4699,6 +4721,64 @@ fn settle(vcx: &mut gpui::VisualTestContext) {
         vcx.update(|w, cx| w.draw(cx).clear(cx));
         vcx.run_until_parked();
     }
+}
+
+#[gpui::test]
+fn keys_and_selected_text_survive_scrolling_far_away_in_a_long_chat(cx: &mut TestAppContext) {
+    use sage_gpui::agent::RenderedFindRegistry;
+    use sage_gpui::agent::selectable_md::{ActiveSelectionScope, ChatScopeSlot, SelectionScope};
+
+    let answer = ItemContent::Text {
+        role: TextRole::Assistant,
+        text: SafeText::new("text", "A sentence of a long answer. ".repeat(60)).unwrap(),
+        phase: None,
+    };
+    let (base, rt, mut page) = one_turn_page(TurnState::Completed, vec![answer]);
+    let turns = (1..=20).rev().map(|n| {
+        let mut turn = page.turns.as_slice()[0].clone();
+        turn.id = SageTurnId::parse(format!("t-{n}")).unwrap();
+        turn.ordinal = n;
+        let mut item = turn.items.as_slice()[0].clone();
+        item.id = SageItemId::parse(format!("i-{n}")).unwrap();
+        item.turn_id = turn.id.clone();
+        turn.items = BoundedVec::new("items", vec![item]).unwrap();
+        turn
+    });
+    page.turns = BoundedVec::new("turns", turns.collect()).unwrap();
+    let (_state, vcx) = show_chat(cx, rt, page, false);
+    let rest = |vcx: &mut gpui::VisualTestContext| {
+        for _ in 0..3 {
+            vcx.executor().advance_clock(Duration::from_millis(600));
+            vcx.update(|w, cx| w.simulate_next_frame(cx));
+            settle(vcx);
+        }
+    };
+    rest(vcx);
+    let scope = SelectionScope::ChatPane(ChatScopeSlot::Primary);
+    let turn = vcx.debug_bounds("turn-row-t-19").unwrap();
+    let click = turn.bottom_center() - gpui::point(px(0.0), px(80.0));
+    vcx.simulate_click(click, gpui::Modifiers::none());
+    for press in 1..=5 {
+        let before = vcx.debug_bounds("turn-row-t-20").unwrap().top();
+        vcx.simulate_keystrokes("pageup");
+        rest(vcx);
+        let after = vcx.debug_bounds("turn-row-t-20").unwrap().top();
+        assert!(
+            after > before + px(100.0),
+            "Page Up {press} must still scroll"
+        );
+    }
+    let selected = |vcx: &gpui::VisualTestContext| {
+        vcx.read(|cx| ActiveSelectionScope::selected_text_in_scope(scope, cx).0)
+    };
+    let shown = vcx.read(|cx| RenderedFindRegistry::views_for_item(scope, "i-14", cx));
+    shown[0].1.update(vcx, |view, cx| view.select_all(cx));
+    let all = selected(vcx);
+    assert!(!all.is_empty());
+    vcx.simulate_keystrokes("end");
+    rest(vcx);
+    assert_eq!(selected(vcx), all);
+    let _ = std::fs::remove_dir_all(&base);
 }
 
 #[gpui::test]
@@ -5497,7 +5577,7 @@ fn a_codex_plan_changes_nothing_until_its_button_sends_it_once(cx: &mut TestAppC
 }
 
 #[gpui::test]
-fn the_refused_edits_sentence_shows_only_in_the_mode_it_is_about(cx: &mut TestAppContext) {
+fn a_note_about_an_agent_shows_only_while_it_is_true_for_the_selected_one(cx: &mut TestAppContext) {
     use sage_acp_protocol::intent::session_event::{SessionNotice, SessionNoticeLevel};
 
     let said = ItemContent::UserPrompt {
@@ -5505,18 +5585,15 @@ fn the_refused_edits_sentence_shows_only_in_the_mode_it_is_about(cx: &mut TestAp
     };
     let (base, rt, mut page) = one_turn_page(TurnState::Completed, vec![said]);
     let chat = page.chat_id.as_str().to_owned();
-    page.session_notices = vec![SessionNotice {
+    let notice = |text: &str| SessionNotice {
         identity: None,
         level: SessionNoticeLevel::Warning,
         diagnostic: false,
-        text: sage_acp_protocol::contract::RequiredText::new(
-            "notice",
-            sage_acp_core::CODEX_REFUSES_EDITS_START,
-        )
-        .unwrap(),
+        text: sage_acp_protocol::contract::RequiredText::new("notice", text).unwrap(),
         source: None,
         usage_limit: None,
-    }];
+    };
+    page.session_notices = vec![notice(sage_acp_core::CODEX_REFUSES_EDITS_START)];
     let (state, vcx) = show_chat(cx, rt, page, false);
     let mut show = |mode, edits: &str, plan| {
         let modes = [
@@ -5554,6 +5631,20 @@ fn the_refused_edits_sentence_shows_only_in_the_mode_it_is_about(cx: &mut TestAp
     );
     assert!(!show(M::WorkspaceWrite, "", false), "a sandbox was set up");
     assert!(show(M::WorkspaceWrite, refuses, false));
+
+    for (agent, shown) in [("Codex", true), ("Claude Code", false)] {
+        let note = notice(&format!(
+            "{agent} started a new conversation in this chat and does not remember the messages before it."
+        ));
+        state.update(vcx, |s, cx| {
+            let loaded = s.chat_pages.get_mut(&chat).unwrap();
+            loaded.page.session_notices = vec![note];
+            cx.notify();
+        });
+        settle(vcx);
+        let strip = vcx.debug_bounds("session-notices-strip");
+        assert_eq!(strip.is_some(), shown, "{agent}");
+    }
     let _ = std::fs::remove_dir_all(&base);
 }
 

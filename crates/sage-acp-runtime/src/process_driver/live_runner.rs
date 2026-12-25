@@ -1,15 +1,15 @@
 use std::{any::Any, sync::Arc, time::Instant};
 
 use crate::{
-    ActivationProcessDriver, ActivationTransport, BlockingStdout, CoordinatorActivationJournal,
-    HostError, ProjectIntentAuthority, RunnerControl, RunnerProcessControl,
+    ActivationProcessDriver, BlockingStdout, HostError, ProjectIntentAuthority,
+    RunnerProcessControl,
 };
-use sage_acp_core::{HarnessAdapter, ResourceMapper, TreeExit};
+use sage_acp_core::TreeExit;
 
 use super::{
-    ActivationDriverError, BlockingStdoutReader, ControlMessage, CoordinatorZeroToken,
-    DriverMailbox, DriverStep, FirstTurnWorkerContext, FirstTurnWorkerRecovery,
-    FirstTurnWorkerState, ProcessExitWatcher, StdinTransport, WorkerEnvelope,
+    ActivationDriverError, BlockingStdoutReader, ControlMessage, DriverMailbox, DriverStep,
+    FirstTurnWorkerContext, FirstTurnWorkerRecovery, FirstTurnWorkerState, HarnessProcess,
+    ProcessExitWatcher, WorkerEnvelope,
 };
 use crate::BoundedThread;
 
@@ -31,7 +31,7 @@ pub use handle::{ActivationStartFailure, LiveRunnerExit, LiveRunnerHandle, Runne
 use shutdown::{cleanup_budget, finish};
 use terminal::{acknowledge as acknowledge_terminal, cursor as terminal_cursor};
 
-type WorkerState<A, R, T, C = RunnerControl> = FirstTurnWorkerState<A, R, T, C>;
+type WorkerState<H> = FirstTurnWorkerState<H>;
 type RetainedRunnerRecovery = Box<dyn Any + Send>;
 
 struct RunOutcome {
@@ -48,44 +48,26 @@ impl RunOutcome {
     }
 }
 
-enum RunnerAction<A, R, T, C = RunnerControl>
-where
-    A: HarnessAdapter,
-    R: ResourceMapper,
-    T: StdinTransport,
-    C: crate::ProcessTreeControl,
-    C::ZeroProof: CoordinatorZeroToken,
-{
-    Continue(WorkerState<A, R, T, C>),
-    Failure(WorkerState<A, R, T, C>),
-    Shutdown(Box<WorkerState<A, R, T, C>>, WorkerEnvelope),
+enum RunnerAction<H: HarnessProcess> {
+    Continue(WorkerState<H>),
+    Failure(WorkerState<H>),
+    Shutdown(Box<WorkerState<H>>, WorkerEnvelope),
 }
 
-pub(super) struct RunnerExit<A, R, T, C = RunnerControl>
-where
-    A: HarnessAdapter,
-    R: ResourceMapper,
-    T: StdinTransport,
-    C: crate::ProcessTreeControl,
-    C::ZeroProof: CoordinatorZeroToken,
-{
-    state: WorkerState<A, R, T, C>,
+pub(super) struct RunnerExit<H: HarnessProcess> {
+    state: WorkerState<H>,
     shutdown: Option<WorkerEnvelope>,
     pub(super) reason: TreeExit,
 }
 
-fn run<A, R, T, Auth, C, Out>(
-    activation: ActivationProcessDriver<A, CoordinatorActivationJournal, R, T, C>,
-    input: RunInput<A, R, T, Auth, Out, C>,
-) -> RunOutcome
-where
-    A: HarnessAdapter + Send + 'static,
-    R: ResourceMapper + Send + 'static,
-    T: StdinTransport + ActivationTransport + Send + 'static,
+fn run<
+    H: HarnessProcess<Tree: RunnerProcessControl>,
     Auth: ProjectIntentAuthority + 'static,
-    C: RunnerProcessControl + Clone + Send + 'static,
     Out: BlockingStdout + Send + 'static,
-{
+>(
+    activation: ActivationProcessDriver<H>,
+    input: RunInput<H, Auth, Out>,
+) -> RunOutcome {
     let control = activation.clone_control();
     let RunInput {
         context,
@@ -202,20 +184,14 @@ where
     }
 }
 
-fn recover_activation_startup<A, R, T, C>(
-    driver: ActivationProcessDriver<A, CoordinatorActivationJournal, R, T, C>,
+fn recover_activation_startup<H: HarnessProcess<Tree: RunnerProcessControl>>(
+    driver: ActivationProcessDriver<H>,
     substep: RunnerStartSubstep,
     mailbox: &DriverMailbox,
     reader: Option<&mut BoundedThread>,
     watcher: Option<&mut BoundedThread>,
     deadline: Instant,
-) -> handle::ActivationStartFailure<A, R, T, C>
-where
-    A: HarnessAdapter,
-    R: ResourceMapper,
-    T: StdinTransport + ActivationTransport,
-    C: RunnerProcessControl,
-{
+) -> handle::ActivationStartFailure<H> {
     mailbox.close();
     let failure = match driver.take_projection_recovery_before(deadline) {
         Ok(handoff) => handle::ActivationStartFailure::Projection { handoff, substep },
@@ -260,14 +236,7 @@ where
     failure
 }
 
-fn closing<A, R, T, C>(state: &WorkerState<A, R, T, C>) -> bool
-where
-    A: HarnessAdapter,
-    R: ResourceMapper,
-    T: StdinTransport,
-    C: crate::ProcessTreeControl,
-    C::ZeroProof: CoordinatorZeroToken,
-{
+fn closing<H: HarnessProcess>(state: &WorkerState<H>) -> bool {
     match state {
         FirstTurnWorkerState::ReusableDraining(_)
         | FirstTurnWorkerState::ReusableZero(_)
@@ -301,14 +270,7 @@ fn process_tail(message: &ControlMessage) -> bool {
     )
 }
 
-fn failed<A, R, T, C>(state: WorkerState<A, R, T, C>) -> RunnerExit<A, R, T, C>
-where
-    A: HarnessAdapter,
-    R: ResourceMapper,
-    T: StdinTransport,
-    C: crate::ProcessTreeControl,
-    C::ZeroProof: CoordinatorZeroToken,
-{
+fn failed<H: HarnessProcess>(state: WorkerState<H>) -> RunnerExit<H> {
     let reason = match &state {
         FirstTurnWorkerState::Active(active) => active
             .turn
@@ -324,18 +286,11 @@ where
     }
 }
 
-fn failed_with_exit<A, R, T, C>(
-    state: WorkerState<A, R, T, C>,
+fn failed_with_exit<H: HarnessProcess>(
+    state: WorkerState<H>,
     reason: TreeExit,
     pending_config: &mut Option<configuration::PendingConfig>,
-) -> RunnerExit<A, R, T, C>
-where
-    A: HarnessAdapter,
-    R: ResourceMapper,
-    T: StdinTransport,
-    C: crate::ProcessTreeControl,
-    C::ZeroProof: CoordinatorZeroToken,
-{
+) -> RunnerExit<H> {
     configuration::fail_pending_config(pending_config, HostError::RecoveryRequired);
     RunnerExit {
         state,
@@ -344,17 +299,10 @@ where
     }
 }
 
-pub(super) fn requested_shutdown<A, R, T, C>(
-    state: WorkerState<A, R, T, C>,
+pub(super) fn requested_shutdown<H: HarnessProcess>(
+    state: WorkerState<H>,
     envelope: WorkerEnvelope,
-) -> RunnerExit<A, R, T, C>
-where
-    A: HarnessAdapter,
-    R: ResourceMapper,
-    T: StdinTransport,
-    C: crate::ProcessTreeControl,
-    C::ZeroProof: CoordinatorZeroToken,
-{
+) -> RunnerExit<H> {
     let reason = if matches!(state, FirstTurnWorkerState::Closed)
         || state.has_durable_completed_cursor()
         || state.has_durable_cancelled_cursor()

@@ -1,50 +1,35 @@
+use crate::process_driver::reuse::CompletedPump;
 use crate::{
-    ActiveDispatch, CompletedPumpParts, CoordinatorActivationJournal, CoordinatorShutdownHandoff,
-    PrepareRecovery, SessionTreeLease, SqliteAdapterBatchJournal,
+    ActiveDispatch, CoordinatorShutdownHandoff, PrepareRecovery, SessionTreeLease, StdinTransport,
 };
-use sage_acp_core::{HarnessAdapter, ResourceMapper};
 
 use super::super::{
-    CompletedActivationDriverParts, CompletedDriverParts, PrepareActivationTurnFailure,
-    PrepareDriverTurnFailure, PreparedActivationTurn, ProcessTreeControl, StdinTransport,
+    CompletedActivationDriverParts, CompletedDriverParts, HarnessProcess,
+    PrepareActivationTurnFailure, PrepareDriverTurnFailure, PreparedActivationTurn,
 };
 
-struct RetainedParts<A, R, T, C> {
-    transport: T,
-    control: C,
+struct RetainedParts<H: HarnessProcess> {
+    transport: H::Input,
+    control: H::Tree,
     lease: Option<SessionTreeLease>,
     turn: Option<PrepareRecovery>,
-    adapter: Option<(A, R)>,
-    completed: Option<Box<CompletedPumpParts<A, SqliteAdapterBatchJournal, R>>>,
+    adapter: Option<(H::Adapter, H::Resources)>,
+    completed: Option<Box<CompletedPump<H>>>,
 }
 
-pub(crate) struct RetainedRecoveryGuard<A, R, T, C>
-where
-    A: HarnessAdapter,
-    R: ResourceMapper,
-    T: StdinTransport,
-    C: ProcessTreeControl,
-{
+pub(crate) struct RetainedRecoveryGuard<H: HarnessProcess> {
     phase: &'static str,
-    inner: Option<RetainedParts<A, R, T, C>>,
+    inner: Option<RetainedParts<H>>,
 }
 
-impl<A, R, T, C> RetainedRecoveryGuard<A, R, T, C>
-where
-    A: HarnessAdapter,
-    R: ResourceMapper,
-    T: StdinTransport,
-    C: ProcessTreeControl,
-{
+impl<H: HarnessProcess> RetainedRecoveryGuard<H> {
     pub(crate) fn phase(&self) -> &'static str {
         self.phase
     }
 
     pub(crate) fn from_activation_prepare(
         phase: &'static str,
-        failure: PrepareActivationTurnFailure<
-            CompletedActivationDriverParts<A, CoordinatorActivationJournal, R, T, C>,
-        >,
+        failure: PrepareActivationTurnFailure<CompletedActivationDriverParts<H>>,
     ) -> Self {
         let (adapter, resources, lease, transport, control) =
             unpack_activation_parts(failure.parts);
@@ -63,9 +48,7 @@ where
 
     pub(crate) fn from_driver_prepare(
         phase: &'static str,
-        failure: PrepareDriverTurnFailure<
-            CompletedDriverParts<A, SqliteAdapterBatchJournal, R, T, C, SessionTreeLease>,
-        >,
+        failure: PrepareDriverTurnFailure<CompletedDriverParts<H>>,
     ) -> Self {
         let CompletedDriverParts {
             completed,
@@ -89,7 +72,7 @@ where
 
     pub(crate) fn from_prepared_turn(
         phase: &'static str,
-        prepared: PreparedActivationTurn<A, R, T, C>,
+        prepared: PreparedActivationTurn<H>,
     ) -> Self {
         let (adapter, resources, lease, transport, control) =
             unpack_activation_parts(prepared.parts);
@@ -108,11 +91,11 @@ where
 
     pub(crate) fn from_bind_recovery(
         phase: &'static str,
-        adapter: A,
-        resources: R,
+        adapter: H::Adapter,
+        resources: H::Resources,
         lease: SessionTreeLease,
-        transport: T,
-        control: C,
+        transport: H::Input,
+        control: H::Tree,
         dispatch: ActiveDispatch,
     ) -> Self {
         Self {
@@ -129,13 +112,7 @@ where
     }
 }
 
-impl<A, R, T, C> Drop for RetainedRecoveryGuard<A, R, T, C>
-where
-    A: HarnessAdapter,
-    R: ResourceMapper,
-    T: StdinTransport,
-    C: ProcessTreeControl,
-{
+impl<H: HarnessProcess> Drop for RetainedRecoveryGuard<H> {
     fn drop(&mut self) {
         let Some(mut parts) = self.inner.take() else {
             return;
@@ -151,9 +128,15 @@ where
     }
 }
 
-fn unpack_activation_parts<A, R, T, C>(
-    parts: CompletedActivationDriverParts<A, CoordinatorActivationJournal, R, T, C>,
-) -> (A, R, SessionTreeLease, T, C) {
+fn unpack_activation_parts<H: HarnessProcess>(
+    parts: CompletedActivationDriverParts<H>,
+) -> (
+    H::Adapter,
+    H::Resources,
+    SessionTreeLease,
+    H::Input,
+    H::Tree,
+) {
     let CompletedActivationDriverParts {
         parts,
         transport,

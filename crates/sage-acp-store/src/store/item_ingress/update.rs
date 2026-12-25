@@ -79,7 +79,11 @@ pub(super) fn update_existing(
             command.now_millis,
             terminal
         ])?;
-    super::super::item_usage::update(transaction, command, 0, delta)?;
+    super::super::usage::record(
+        transaction,
+        command.session_id.as_str(),
+        super::super::usage::Growth::items(0, delta),
+    )?;
     let item_id =
         SageItemId::parse(existing.item_id).map_err(|_| StoreError::Corrupt("item id"))?;
     // Skip redundant `session_facts` rows on intermediate streaming text/thought

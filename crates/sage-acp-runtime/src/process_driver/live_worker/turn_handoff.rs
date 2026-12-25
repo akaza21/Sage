@@ -1,29 +1,21 @@
-use crate::{HostError, SqliteAdapterBatchJournal};
-use sage_acp_core::{HarnessAdapter, ResourceMapper};
+use crate::HostError;
 
 use super::super::{
-    CoordinatorZeroToken, DriverError, PreparedProcessWrite, PreparedWriteError,
-    ProcessTreeControl, StdinTransport, WorkerEnvelope, WorkerReply,
+    DriverError, HarnessProcess, PreparedProcessWrite, PreparedWriteError, WorkerEnvelope,
+    WorkerReply,
 };
 use super::write_recovery::map_write;
 use super::{FirstTurnWorkerContext, FirstTurnWorkerRecovery, FirstTurnWorkerState};
 
 const HANDOFF_STDOUT_READS: usize = 4;
 
-pub(super) async fn accept_terminal_once<A, R, T, C, Auth>(
-    active: PreparedProcessWrite<A, SqliteAdapterBatchJournal, R, T, C>,
+pub(super) async fn accept_terminal_once<H: HarnessProcess, Auth>(
+    active: PreparedProcessWrite<H>,
     owner: sage_acp_protocol::scheduler::RuntimeOwner,
     cursor: sage_acp_store::AdapterTurnCursor,
     context: &FirstTurnWorkerContext<Auth>,
     envelope: WorkerEnvelope,
-) -> FirstTurnWorkerState<A, R, T, C>
-where
-    A: HarnessAdapter,
-    R: ResourceMapper,
-    T: StdinTransport,
-    C: ProcessTreeControl,
-    C::ZeroProof: CoordinatorZeroToken,
-{
+) -> FirstTurnWorkerState<H> {
     let mut active = match active.accept_terminal(&cursor) {
         Ok(active) => active,
         Err(failure)
@@ -84,23 +76,14 @@ where
     }
 }
 
-type PreparedTurnWriteFailure<A, R, T, C> = Box<
-    super::super::PreparedWriteFailure<PreparedProcessWrite<A, SqliteAdapterBatchJournal, R, T, C>>,
->;
+type PreparedTurnWriteFailure<H> = Box<super::super::PreparedWriteFailure<PreparedProcessWrite<H>>>;
 
-fn terminal_recovery<A, R, T, C>(
-    failure: PreparedTurnWriteFailure<A, R, T, C>,
+fn terminal_recovery<H: HarnessProcess>(
+    failure: PreparedTurnWriteFailure<H>,
     owner: sage_acp_protocol::scheduler::RuntimeOwner,
     cursor: sage_acp_store::AdapterTurnCursor,
     envelope: WorkerEnvelope,
-) -> FirstTurnWorkerState<A, R, T, C>
-where
-    A: HarnessAdapter,
-    R: ResourceMapper,
-    T: StdinTransport,
-    C: ProcessTreeControl,
-    C::ZeroProof: CoordinatorZeroToken,
-{
+) -> FirstTurnWorkerState<H> {
     envelope.respond(Err(map_write(&failure.error)));
     FirstTurnWorkerState::Recovery(Box::new(FirstTurnWorkerRecovery::Terminal {
         failure,

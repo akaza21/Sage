@@ -1,15 +1,9 @@
 use super::{
-    CompletedActivationDriverParts, HarnessAdapter, ResourceMapper, StdinTransport,
-    idle_diagnostic::log_idle_frame_rejection,
+    CompletedActivationDriverParts, HarnessProcess, idle_diagnostic::log_idle_frame_rejection,
 };
 use crate::AdapterPumpError;
 
-impl<A, J, R, T, C> CompletedActivationDriverParts<A, J, R, T, C>
-where
-    A: HarnessAdapter,
-    R: ResourceMapper,
-    T: StdinTransport,
-{
+impl<H: HarnessProcess, J> CompletedActivationDriverParts<H, J> {
     pub(crate) fn ready_to_bind(&self) -> bool {
         self.idle_decoder.is_frame_aligned() || self.parts.native_rpc_pending()
     }

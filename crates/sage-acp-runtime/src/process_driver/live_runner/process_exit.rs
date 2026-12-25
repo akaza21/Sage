@@ -1,30 +1,20 @@
 use crate::{
     CoordinatorError, HostError, JournalError, PreparedWriteError, ProjectIntentAuthority,
-    SqliteAdapterBatchJournal,
 };
-use sage_acp_core::{HarnessAdapter, ResourceMapper};
 use sage_acp_store::{SendObservation, StoreError};
 
 use super::{
-    FirstTurnWorkerContext, FirstTurnWorkerState, RunnerExit, StdinTransport,
+    FirstTurnWorkerContext, FirstTurnWorkerState, HarnessProcess, RunnerExit,
     configuration::{PendingConfig, fail_pending_config},
     failed,
 };
 use crate::PreparedProcessWrite;
 
-pub(super) async fn reconcile<A, R, T, Auth, C>(
-    mut active: PreparedProcessWrite<A, SqliteAdapterBatchJournal, R, T, C>,
+pub(super) async fn reconcile<H: HarnessProcess, Auth: ProjectIntentAuthority>(
+    mut active: PreparedProcessWrite<H>,
     context: &FirstTurnWorkerContext<Auth>,
     pending_config: &mut Option<PendingConfig>,
-) -> RunnerExit<A, R, T, C>
-where
-    A: HarnessAdapter,
-    R: ResourceMapper,
-    T: StdinTransport,
-    Auth: ProjectIntentAuthority,
-    C: crate::ProcessTreeControl,
-    C::ZeroProof: crate::process_driver::CoordinatorZeroToken,
-{
+) -> RunnerExit<H> {
     if active.steer_pending() {
         active.reject_steer(HostError::SteerOutcomeUnknown);
     }
@@ -60,21 +50,10 @@ where
     fail(active, pending_config)
 }
 
-async fn reconcile_unknown<A, R, T, Auth, C>(
-    active: PreparedProcessWrite<A, SqliteAdapterBatchJournal, R, T, C>,
+async fn reconcile_unknown<H: HarnessProcess, Auth: ProjectIntentAuthority>(
+    active: PreparedProcessWrite<H>,
     context: &FirstTurnWorkerContext<Auth>,
-) -> Result<
-    PreparedProcessWrite<A, SqliteAdapterBatchJournal, R, T, C>,
-    PreparedProcessWrite<A, SqliteAdapterBatchJournal, R, T, C>,
->
-where
-    A: HarnessAdapter,
-    R: ResourceMapper,
-    T: StdinTransport,
-    Auth: ProjectIntentAuthority,
-    C: crate::ProcessTreeControl,
-    C::ZeroProof: crate::process_driver::CoordinatorZeroToken,
-{
+) -> Result<PreparedProcessWrite<H>, PreparedProcessWrite<H>> {
     if !active.durable_mutation_unknown() {
         return Ok(active);
     }
@@ -85,17 +64,10 @@ where
         .map_err(|failure| failure.state)
 }
 
-fn fail<A, R, T, C>(
-    active: PreparedProcessWrite<A, SqliteAdapterBatchJournal, R, T, C>,
+fn fail<H: HarnessProcess>(
+    active: PreparedProcessWrite<H>,
     pending_config: &mut Option<PendingConfig>,
-) -> RunnerExit<A, R, T, C>
-where
-    A: HarnessAdapter,
-    R: ResourceMapper,
-    T: StdinTransport,
-    C: crate::ProcessTreeControl,
-    C::ZeroProof: crate::process_driver::CoordinatorZeroToken,
-{
+) -> RunnerExit<H> {
     fail_pending_config(pending_config, HostError::RecoveryRequired);
     failed(FirstTurnWorkerState::Active(Box::new(active)))
 }

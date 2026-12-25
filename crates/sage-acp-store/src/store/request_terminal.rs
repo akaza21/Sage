@@ -2,9 +2,11 @@ use rusqlite::{OptionalExtension, Transaction, params};
 
 use super::{
     EntityMutation, RequestStateCommand, StoreError,
-    facts::{entity_revision_from_i64, next_projection_revision, publish_projection},
+    facts::{
+        commit, ensure_one, entity_revision_from_i64, next_projection_revision, publish_projection,
+    },
     state::{parse_request_state, request_state_text},
-    terminal::{append_entity_fact, applied, duplicate, ensure_one},
+    terminal::{append_entity_fact, applied, duplicate},
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -19,9 +21,7 @@ pub fn apply_request_state(
 ) -> Result<EntityMutation, StoreError> {
     let transaction = connection.transaction()?;
     let mutation = apply_request_state_in(&transaction, &command, ResolutionAuthority::Local)?;
-    transaction
-        .commit()
-        .map_err(|_| StoreError::CommitUnknown)?;
+    commit(transaction)?;
     Ok(mutation)
 }
 

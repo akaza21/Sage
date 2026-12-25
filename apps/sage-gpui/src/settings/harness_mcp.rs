@@ -4,10 +4,12 @@ use gpui::{
     AnyElement, Context, Entity, IntoElement, ParentElement, Render, Styled, Task, Window, div,
     prelude::FluentBuilder, px,
 };
-use gpui_component::{IconName, StyledExt as _, h_flex, v_flex};
+use gpui_component::{IconName, h_flex, v_flex};
 use sage_acp_core::{McpActions, McpAuth, McpConnection, McpInventory, McpServer, NativeRpcReply};
 use sage_acp_protocol::{contract::RequiredText, session_control::SessionControl};
 
+use super::harness_drawer::drawer_title;
+use super::rows::muted_text;
 use super::ui::{action_button, divider};
 use crate::state::WorkbenchState;
 use crate::theme::SagePalette;
@@ -185,28 +187,19 @@ impl Render for McpServers {
                 h_flex()
                     .items_center()
                     .justify_between()
-                    .child(
-                        div()
-                            .text_size(px(12.5))
-                            .font_medium()
-                            .text_color(palette.text_primary)
-                            .child("MCP Servers"),
-                    )
+                    .child(drawer_title("MCP Servers", palette))
                     .child(refresh),
             )
             .children(rows.iter().map(|server| self.row(server, palette, cx)))
             .when(self.listed.truncated, |col| {
-                col.child(note("More servers than Sage can list.", palette))
+                col.child(muted_text(
+                    px(12.0),
+                    "More servers than Sage can list.",
+                    palette,
+                ))
             })
             .when_some(self.note.clone(), |col, text| {
-                col.child(note(text, palette))
+                col.child(muted_text(px(12.0), text, palette))
             })
     }
-}
-
-fn note(text: impl Into<gpui::SharedString>, palette: SagePalette) -> gpui::Div {
-    div()
-        .text_size(px(12.0))
-        .text_color(palette.text_muted)
-        .child(text.into())
 }

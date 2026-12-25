@@ -1,6 +1,6 @@
 use crate::chat::lifecycle::create::ChatCreateStore;
 use crate::project_registry::create::ProjectCreateStore;
-use crate::session_events::SessionEventStore;
+use crate::test_support::{seed_turn, stored_texts};
 use crate::workbench::persistence::store::WorkbenchStore;
 use std::fs;
 
@@ -107,9 +107,7 @@ fn archive_and_restore_preserve_history_across_restart() {
             selected_resource: initial.selected_resource,
         })
         .unwrap();
-    database
-        .append_simulator_turn(&first_chat_id, "remember me", "preserved")
-        .unwrap();
+    seed_turn(&database, &first_chat_id, "remember me", "preserved");
 
     let attached = database.bootstrap_snapshot().unwrap();
     let mut select_first = request(&project.id, &first_chat_id, &attached).current_layout;
@@ -117,11 +115,6 @@ fn archive_and_restore_preserve_history_across_restart() {
     database.persist_project_layout(&select_first).unwrap();
     let attached = database.bootstrap_snapshot().unwrap();
     let expected_session_id = attached.session_id.clone();
-    let expected_messages = attached
-        .messages
-        .iter()
-        .map(|message| (message.sequence, message.role.clone(), message.text.clone()))
-        .collect::<Vec<_>>();
     let expected_title = attached
         .tabs
         .iter()
@@ -164,12 +157,8 @@ fn archive_and_restore_preserve_history_across_restart() {
     );
     assert_eq!(snapshot.session_id, expected_session_id);
     assert_eq!(
-        snapshot
-            .messages
-            .iter()
-            .map(|message| (message.sequence, message.role.clone(), message.text.clone()))
-            .collect::<Vec<_>>(),
-        expected_messages
+        stored_texts(&restored, &first_chat_id),
+        ["remember me", "preserved"]
     );
     assert_eq!(
         snapshot
