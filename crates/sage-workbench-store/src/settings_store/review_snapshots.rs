@@ -3,9 +3,10 @@
 use std::collections::HashMap;
 use std::path::Path;
 
-use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
+use rusqlite::{Connection, Transaction, TransactionBehavior, params};
 use sage_core::error::{AppError, AppResult};
 use sage_db::error::SqliteResultExt;
+use sage_db::query::Query;
 use sage_domain::resource::ResourceRef;
 
 use super::SettingsStore;
@@ -18,9 +19,8 @@ pub use super::review_authorship::{
 use super::review_authorship::{bound_excerpt, validate_hash, validate_id, validate_relative_path};
 
 fn ensure_schema(connection: &Connection) -> AppResult<()> {
-    connection
-        .execute_batch(
-            "CREATE TABLE IF NOT EXISTS review_checkpoints (
+    connection.script(
+        "CREATE TABLE IF NOT EXISTS review_checkpoints (
                project_id TEXT NOT NULL,
                chat_id TEXT NOT NULL,
                checkpoint_seq INTEGER NOT NULL CHECK (checkpoint_seq >= 1),
@@ -43,18 +43,16 @@ fn ensure_schema(connection: &Connection) -> AppResult<()> {
              ) STRICT;
              CREATE INDEX IF NOT EXISTS idx_review_checkpoints_marked_at
                ON review_checkpoints (marked_at_ms, project_id, chat_id);",
-        )
-        .db()
+    )
 }
 
 fn checkpoints_table_exists(connection: &Connection) -> AppResult<bool> {
-    connection
-        .query_row(
-            "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'review_checkpoints')",
-            [],
-            |row| row.get(0),
-        )
-        .db()
+    connection.one(
+        "SELECT EXISTS(SELECT 1 FROM sqlite_master
+                WHERE type = 'table' AND name = 'review_checkpoints')",
+        [],
+        |row| row.get(0),
+    )
 }
 
 impl SettingsStore {
@@ -88,12 +86,11 @@ impl SettingsStore {
             // evicted ahead of stale chats, without bumping `checkpoint_seq` or rewriting files.
             let touched_ms = prev.marked_at_ms.max(marked_at_ms);
             if touched_ms != prev.marked_at_ms {
-                tx.execute(
+                tx.run(
                     "UPDATE review_checkpoints SET marked_at_ms = ?1
                      WHERE project_id = ?2 AND chat_id = ?3",
                     params![touched_ms, project_id, chat_id],
-                )
-                .db()?;
+                )?;
             }
             tx.commit().db()?;
             let mut checkpoint = prev.clone();
@@ -108,7 +105,7 @@ impl SettingsStore {
         if existing.is_none() {
             evict_excess_checkpoints(&tx)?;
         }
-        tx.execute(
+        tx.run(
             "INSERT INTO review_checkpoints
                (project_id, chat_id, checkpoint_seq, last_turn_id, marked_at_ms, files_truncated)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6)
@@ -125,15 +122,13 @@ impl SettingsStore {
                 marked_at_ms,
                 i64::from(files_truncated),
             ],
-        )
-        .db()?;
-        tx.execute(
+        )?;
+        tx.run(
             "DELETE FROM review_checkpoint_files WHERE project_id = ?1 AND chat_id = ?2",
             params![project_id, chat_id],
-        )
-        .db()?;
+        )?;
         for (idx, file) in normalized.iter().enumerate() {
-            tx.execute(
+            tx.run(
                 "INSERT INTO review_checkpoint_files
                    (project_id, chat_id, root_id, relative_path, content_sha256, excerpt, deleted, excerpt_truncated, sort_order)
                  VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
@@ -148,8 +143,7 @@ impl SettingsStore {
                     i64::from(file.excerpt_truncated),
                     idx as i64,
                 ],
-            )
-            .db()?;
+            )?;
         }
         tx.commit().db()?;
         Ok(MarkReviewedResult {
@@ -191,17 +185,14 @@ impl SettingsStore {
             tx.commit().db()?;
             return Ok(false);
         }
-        tx.execute(
+        tx.run(
             "DELETE FROM review_checkpoint_files WHERE project_id = ?1 AND chat_id = ?2",
             params![project_id, chat_id],
-        )
-        .db()?;
-        let removed = tx
-            .execute(
-                "DELETE FROM review_checkpoints WHERE project_id = ?1 AND chat_id = ?2",
-                params![project_id, chat_id],
-            )
-            .db()?;
+        )?;
+        let removed = tx.run(
+            "DELETE FROM review_checkpoints WHERE project_id = ?1 AND chat_id = ?2",
+            params![project_id, chat_id],
+        )?;
         tx.commit().db()?;
         Ok(removed > 0)
     }
@@ -216,7 +207,7 @@ impl SettingsStore {
             ));
         }
         let conn = self.0.lock().expect("settings lock");
-        conn.execute("VACUUM INTO ?1", [target]).db()?;
+        conn.run("VACUUM INTO ?1", [target])?;
         Ok(())
     }
 }
@@ -226,53 +217,42 @@ fn load_checkpoint_in_conn(
     project_id: &str,
     chat_id: &str,
 ) -> AppResult<Option<ReviewCheckpoint>> {
-    let header = conn
-        .query_row(
-            "SELECT checkpoint_seq, last_turn_id, marked_at_ms, files_truncated
+    let header = conn.maybe(
+        "SELECT checkpoint_seq, last_turn_id, marked_at_ms, files_truncated
              FROM review_checkpoints WHERE project_id = ?1 AND chat_id = ?2",
-            params![project_id, chat_id],
-            |row| {
-                Ok((
-                    row.get::<_, i64>(0)?,
-                    row.get::<_, Option<String>>(1)?,
-                    row.get::<_, i64>(2)?,
-                    row.get::<_, i64>(3)? != 0,
-                ))
-            },
-        )
-        .optional()
-        .db()?;
+        params![project_id, chat_id],
+        |row| {
+            Ok((
+                row.get::<_, i64>(0)?,
+                row.get::<_, Option<String>>(1)?,
+                row.get::<_, i64>(2)?,
+                row.get::<_, i64>(3)? != 0,
+            ))
+        },
+    )?;
     let Some((seq, last_turn_id, marked_at_ms, files_truncated)) = header else {
         return Ok(None);
     };
-    let mut stmt = conn
-        .prepare(
-            "SELECT root_id, relative_path, content_sha256, excerpt, deleted, excerpt_truncated
+    let files = conn.rows(
+        "SELECT root_id, relative_path, content_sha256, excerpt, deleted, excerpt_truncated
              FROM review_checkpoint_files
              WHERE project_id = ?1 AND chat_id = ?2
              ORDER BY sort_order ASC, root_id ASC, relative_path ASC
              LIMIT ?3",
-        )
-        .db()?;
-    let files = stmt
-        .query_map(
-            params![project_id, chat_id, MAX_REVIEW_SNAPSHOT_FILES as i64],
-            |row| {
-                Ok(ReviewSnapshotFile {
-                    resource: ResourceRef {
-                        root_id: row.get(0)?,
-                        relative_path: row.get(1)?,
-                    },
-                    content_sha256: row.get(2)?,
-                    excerpt: row.get(3)?,
-                    deleted: row.get::<_, i64>(4)? != 0,
-                    excerpt_truncated: row.get::<_, i64>(5)? != 0,
-                })
-            },
-        )
-        .db()?
-        .collect::<Result<Vec<_>, _>>()
-        .db()?;
+        params![project_id, chat_id, MAX_REVIEW_SNAPSHOT_FILES as i64],
+        |row| {
+            Ok(ReviewSnapshotFile {
+                resource: ResourceRef {
+                    root_id: row.get(0)?,
+                    relative_path: row.get(1)?,
+                },
+                content_sha256: row.get(2)?,
+                excerpt: row.get(3)?,
+                deleted: row.get::<_, i64>(4)? != 0,
+                excerpt_truncated: row.get::<_, i64>(5)? != 0,
+            })
+        },
+    )?;
     Ok(Some(ReviewCheckpoint {
         project_id: project_id.to_owned(),
         chat_id: chat_id.to_owned(),
@@ -285,42 +265,30 @@ fn load_checkpoint_in_conn(
 }
 
 fn evict_excess_checkpoints(tx: &Transaction<'_>) -> AppResult<()> {
-    let count: i64 = tx
-        .query_row("SELECT COUNT(*) FROM review_checkpoints", [], |row| {
-            row.get(0)
-        })
-        .db()?;
+    let count: i64 = tx.one("SELECT COUNT(*) FROM review_checkpoints", [], |row| {
+        row.get(0)
+    })?;
     let limit = MAX_REVIEW_CHECKPOINTS as i64;
     if count < limit {
         return Ok(());
     }
     let to_drop = (count - limit + 1).max(1);
-    let mut stmt = tx
-        .prepare(
-            "SELECT project_id, chat_id FROM review_checkpoints
+    let victims = tx.rows(
+        "SELECT project_id, chat_id FROM review_checkpoints
              ORDER BY marked_at_ms ASC, project_id ASC, chat_id ASC
              LIMIT ?1",
-        )
-        .db()?;
-    let victims = stmt
-        .query_map([to_drop], |row| {
-            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
-        })
-        .db()?
-        .collect::<Result<Vec<_>, _>>()
-        .db()?;
-    drop(stmt);
+        [to_drop],
+        |row| <(String, String)>::try_from(row),
+    )?;
     for (pid, cid) in victims {
-        tx.execute(
+        tx.run(
             "DELETE FROM review_checkpoint_files WHERE project_id = ?1 AND chat_id = ?2",
             params![pid, cid],
-        )
-        .db()?;
-        tx.execute(
+        )?;
+        tx.run(
             "DELETE FROM review_checkpoints WHERE project_id = ?1 AND chat_id = ?2",
             params![pid, cid],
-        )
-        .db()?;
+        )?;
     }
     Ok(())
 }

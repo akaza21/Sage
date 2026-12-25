@@ -4,10 +4,10 @@
 //! (`sage_acp_core::detect_local_device_name`), can be renamed in Settings,
 //! and stores an extensible list of remote execution hosts.
 
-use rusqlite::{Connection, OptionalExtension, params};
+use rusqlite::{Connection, params};
 use sage_acp_core::{detect_local_device_name, sanitize_device_name};
 use sage_core::error::{AppError, AppResult};
-use sage_db::error::SqliteResultExt;
+use sage_db::query::Query;
 use serde::{Deserialize, Serialize};
 
 use super::SettingsStore;
@@ -61,17 +61,14 @@ impl DevicePreferences {
 }
 
 pub(super) fn migrate(connection: &Connection) -> AppResult<()> {
-    connection
-        .execute_batch(
-            "CREATE TABLE IF NOT EXISTS device_preferences (
+    connection.script(
+        "CREATE TABLE IF NOT EXISTS device_preferences (
                singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
                local_device_name TEXT NOT NULL,
                custom_local_name INTEGER NOT NULL DEFAULT 0 CHECK (custom_local_name IN (0, 1)),
                remote_devices_json TEXT NOT NULL DEFAULT '[]'
              ) STRICT;",
-        )
-        .db()?;
-    Ok(())
+    )
 }
 
 impl SettingsStore {
@@ -80,15 +77,12 @@ impl SettingsStore {
     pub fn device_preferences(&self) -> AppResult<DevicePreferences> {
         let detected = detect_local_device_name();
         let connection = self.lock();
-        let row: Option<(String, i64, String)> = connection
-            .query_row(
-                "SELECT local_device_name, custom_local_name, remote_devices_json
+        let row: Option<(String, i64, String)> = connection.maybe(
+            "SELECT local_device_name, custom_local_name, remote_devices_json
                  FROM device_preferences WHERE singleton = 1",
-                [],
-                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
-            )
-            .optional()
-            .db()?;
+            [],
+            |r| r.try_into(),
+        )?;
         let Some((stored_name, custom_flag, remote_json)) = row else {
             let _ = connection.execute(
                 "INSERT OR IGNORE INTO device_preferences(
@@ -109,7 +103,8 @@ impl SettingsStore {
         } else {
             if stored_name != detected {
                 let _ = connection.execute(
-                    "UPDATE device_preferences SET local_device_name = ?1 WHERE singleton = 1 AND custom_local_name = 0",
+                    "UPDATE device_preferences SET local_device_name = ?1
+                        WHERE singleton = 1 AND custom_local_name = 0",
                     params![detected],
                 );
             }
@@ -146,18 +141,16 @@ impl SettingsStore {
         let remote_json = serde_json::to_string(&existing.remote_devices)
             .map_err(|err| AppError::InvalidRequest(err.to_string()))?;
         let connection = self.lock();
-        connection
-            .execute(
-                "INSERT INTO device_preferences(
+        connection.run(
+            "INSERT INTO device_preferences(
                    singleton, local_device_name, custom_local_name, remote_devices_json
                  ) VALUES (1, ?1, ?2, ?3)
                  ON CONFLICT(singleton) DO UPDATE SET
                    local_device_name = excluded.local_device_name,
                    custom_local_name = excluded.custom_local_name,
                    remote_devices_json = excluded.remote_devices_json",
-                params![final_name, i64::from(custom_local_name), remote_json],
-            )
-            .db()?;
+            params![final_name, i64::from(custom_local_name), remote_json],
+        )?;
         Ok(DevicePreferences {
             local_device_name: final_name,
             custom_local_name,
@@ -184,20 +177,18 @@ impl SettingsStore {
         let remote_json = serde_json::to_string(&clean)
             .map_err(|err| AppError::InvalidRequest(err.to_string()))?;
         let connection = self.lock();
-        connection
-            .execute(
-                "INSERT INTO device_preferences(
+        connection.run(
+            "INSERT INTO device_preferences(
                    singleton, local_device_name, custom_local_name, remote_devices_json
                  ) VALUES (1, ?1, ?2, ?3)
                  ON CONFLICT(singleton) DO UPDATE SET
                    remote_devices_json = excluded.remote_devices_json",
-                params![
-                    existing.local_device_name,
-                    i64::from(existing.custom_local_name),
-                    remote_json
-                ],
-            )
-            .db()?;
+            params![
+                existing.local_device_name,
+                i64::from(existing.custom_local_name),
+                remote_json
+            ],
+        )?;
         Ok(DevicePreferences {
             remote_devices: clean,
             ..existing

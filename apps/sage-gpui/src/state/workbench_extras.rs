@@ -2,8 +2,9 @@
 //! projectless New chat, linked PR cache, Image Lightbox, and Subagent transcript view.
 
 use gpui::{Context, Window};
+use sage_core::error::AppResult;
 use sage_domain::repository::RootRepositoryStatus;
-use sage_workbench_store::{SidebarEnrichment, SurfacePreferences, UiTheme};
+use sage_workbench_store::{SidebarEnrichment, SurfacePreferences, ThreadOrder, UiTheme};
 
 use crate::theme::{DarkThemePreset, SagePalette, apply_sage_theme_preset};
 
@@ -82,21 +83,17 @@ impl WorkbenchState {
 
     pub fn set_show_branches(&mut self, show: bool, cx: &mut Context<Self>) {
         self.sidebar_show_branches = show;
-        self.save_inbox_prefs(None, Some(show), cx);
+        let saved = self.runtime.settings().set_show_branches(show);
+        self.report_unsaved_setting(saved, cx);
     }
 
-    pub(crate) fn save_thread_order(&mut self, order: &str, cx: &mut Context<Self>) {
-        self.save_inbox_prefs(Some(order), None, cx);
+    pub(crate) fn save_thread_order(&mut self, order: ThreadOrder, cx: &mut Context<Self>) {
+        let saved = self.runtime.settings().set_thread_order(order);
+        self.report_unsaved_setting(saved, cx);
     }
 
-    fn save_inbox_prefs(
-        &mut self,
-        order: Option<&str>,
-        branches: Option<bool>,
-        cx: &mut Context<Self>,
-    ) {
-        let settings = self.runtime.settings();
-        if let Err(error) = settings.update_sidebar_inbox_prefs(None, order, None, branches) {
+    fn report_unsaved_setting(&mut self, saved: AppResult<()>, cx: &mut Context<Self>) {
+        if let Err(error) = saved {
             self.push_toast(format!("Couldn't save this setting: {error}"), true);
         }
         cx.notify();

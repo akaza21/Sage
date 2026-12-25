@@ -13,6 +13,7 @@ use super::board::Grouping;
 use super::filter::{ProjectFilter, ThreadFilter};
 use super::layout::Layout;
 use super::menus::{GROUPING, MARK_ALL_DONE, ORDER, PROJECTS};
+use super::order::order_label;
 use crate::popover::bounds_tracker;
 use crate::shell::{MarkAllDone, OpenChatSearch, keys_of};
 use crate::theme::SagePalette;
@@ -200,7 +201,7 @@ impl ThreadsPage {
                 )
             })
             .child({
-                let order = self.order.label();
+                let order = order_label(self.order);
                 let (name, label) = if self.has_pull_request {
                     let label = format!("Has pull request, sorted by {}", order.to_lowercase());
                     ("Has pull request", label)

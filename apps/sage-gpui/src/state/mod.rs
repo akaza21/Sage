@@ -261,9 +261,7 @@ impl WorkbenchState {
         let planning = settings.planning_chat_ids().unwrap_or_default();
         let composer_plan_modes = planning.into_iter().map(|chat| (chat, true)).collect();
         let layout = Self::load_initial_layout(&runtime);
-        let (.., sidebar_show_branches) = settings
-            .sidebar_inbox_prefs()
-            .unwrap_or(SidebarEnrichment::DEFAULT_INBOX_PREFS);
+        let sidebar_show_branches = settings.show_branches().unwrap_or(true);
         let rail_view = settings.agent_rail_view().unwrap_or_default();
         let keep_in_tray = runtime.keep_in_tray();
         let (starred_models, harness_models_cache) = Self::load_persisted_models(&runtime);

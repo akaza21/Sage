@@ -1,7 +1,7 @@
 use rusqlite::{Connection, params};
 use sage_core::error::{AppError, AppResult};
-use sage_db::columns::has_column;
-use sage_db::error::SqliteResultExt;
+use sage_db::columns::add_column;
+use sage_db::query::Query;
 
 use super::SettingsStore;
 
@@ -20,9 +20,8 @@ pub struct SavedThreadView {
 }
 
 pub(super) fn migrate(connection: &Connection) -> AppResult<()> {
-    connection
-        .execute_batch(
-            "CREATE TABLE IF NOT EXISTS saved_thread_views (
+    connection.script(
+        "CREATE TABLE IF NOT EXISTS saved_thread_views (
            name TEXT PRIMARY KEY,
            status TEXT NOT NULL,
            project TEXT,
@@ -30,19 +29,12 @@ pub(super) fn migrate(connection: &Connection) -> AppResult<()> {
            layout TEXT NOT NULL DEFAULT 'List',
            has_pull_request INTEGER NOT NULL DEFAULT 0
          ) STRICT;",
-        )
-        .db()?;
+    )?;
     for (column, definition) in [
         ("layout", "TEXT NOT NULL DEFAULT 'List'"),
         ("has_pull_request", "INTEGER NOT NULL DEFAULT 0"),
     ] {
-        if !has_column(connection, "saved_thread_views", column)? {
-            connection
-                .execute_batch(&format!(
-                    "ALTER TABLE saved_thread_views ADD COLUMN {column} {definition};"
-                ))
-                .db()?;
-        }
+        add_column(connection, "saved_thread_views", column, definition)?;
     }
     Ok(())
 }
@@ -60,14 +52,11 @@ fn valid_name(name: &str) -> AppResult<&str> {
 impl SettingsStore {
     pub fn saved_thread_views(&self) -> AppResult<Vec<SavedThreadView>> {
         let connection = self.lock();
-        let mut statement = connection
-            .prepare(
-                "SELECT name, status, project, query, layout, has_pull_request FROM saved_thread_views
+        connection.rows(
+            "SELECT name, status, project, query, layout, has_pull_request FROM saved_thread_views
                  ORDER BY rowid LIMIT ?1",
-            )
-            .db()?;
-        let views = statement
-            .query_map([MAX_SAVED_VIEWS], |row| {
+            [MAX_SAVED_VIEWS],
+            |row| {
                 Ok(SavedThreadView {
                     name: row.get(0)?,
                     status: row.get(1)?,
@@ -76,9 +65,8 @@ impl SettingsStore {
                     layout: row.get(4)?,
                     has_pull_request: row.get(5)?,
                 })
-            })
-            .db()?;
-        views.collect::<Result<_, _>>().db()
+            },
+        )
     }
 
     pub fn save_thread_view(&self, view: &SavedThreadView) -> AppResult<()> {
@@ -89,25 +77,23 @@ impl SettingsStore {
             ));
         }
         let connection = self.lock();
-        let saved = connection
-            .execute(
-                "INSERT INTO saved_thread_views(name, status, project, query, layout, has_pull_request)
+        let saved = connection.run(
+            "INSERT INTO saved_thread_views(name, status, project, query, layout, has_pull_request)
                  SELECT ?1, ?2, ?3, ?4, ?6, ?7
                  WHERE (SELECT COUNT(*) FROM saved_thread_views WHERE name <> ?1) < ?5
                  ON CONFLICT(name) DO UPDATE SET
                    status = excluded.status, project = excluded.project, query = excluded.query,
                    layout = excluded.layout, has_pull_request = excluded.has_pull_request",
-                params![
-                    name,
-                    view.status,
-                    view.project,
-                    view.query,
-                    MAX_SAVED_VIEWS,
-                    view.layout,
-                    view.has_pull_request
-                ],
-            )
-            .db()?;
+            params![
+                name,
+                view.status,
+                view.project,
+                view.query,
+                MAX_SAVED_VIEWS,
+                view.layout,
+                view.has_pull_request
+            ],
+        )?;
         if saved == 0 {
             return Err(AppError::InvalidRequest(format!(
                 "There are already {MAX_SAVED_VIEWS} saved views. Delete one first."
@@ -118,13 +104,10 @@ impl SettingsStore {
 
     pub fn rename_saved_thread_view(&self, name: &str, to: &str) -> AppResult<()> {
         let to = valid_name(to)?;
-        let renamed = self
-            .lock()
-            .execute(
-                "UPDATE OR IGNORE saved_thread_views SET name = ?2 WHERE name = ?1",
-                [name, to],
-            )
-            .db()?;
+        let renamed = self.lock().run(
+            "UPDATE OR IGNORE saved_thread_views SET name = ?2 WHERE name = ?1",
+            [name, to],
+        )?;
         if renamed == 0 {
             return Err(AppError::InvalidRequest(format!(
                 "There is already a view named “{to}”."
@@ -135,8 +118,7 @@ impl SettingsStore {
 
     pub fn delete_saved_thread_view(&self, name: &str) -> AppResult<()> {
         self.lock()
-            .execute("DELETE FROM saved_thread_views WHERE name = ?1", [name])
-            .db()?;
+            .run("DELETE FROM saved_thread_views WHERE name = ?1", [name])?;
         Ok(())
     }
 }

@@ -1,7 +1,7 @@
-use rusqlite::{Connection, OptionalExtension, params};
+use rusqlite::{Connection, params};
 use sage_acp_protocol::access_mode::SessionAccessMode;
 use sage_core::error::AppResult;
-use sage_db::error::SqliteResultExt;
+use sage_db::query::Query;
 
 use super::SettingsStore;
 use super::chat_access::{mode_text, read_mode};
@@ -9,14 +9,12 @@ use super::chat_access::{mode_text, read_mode};
 const MAX_TURN_ACCESS: i64 = 4096;
 
 pub(super) fn migrate(connection: &Connection) -> AppResult<()> {
-    connection
-        .execute_batch(
-            "CREATE TABLE IF NOT EXISTS turn_access (
+    connection.script(
+        "CREATE TABLE IF NOT EXISTS turn_access (
                client_intent_id TEXT PRIMARY KEY CHECK (length(client_intent_id) BETWEEN 1 AND 256),
                mode TEXT NOT NULL
              ) STRICT;",
-        )
-        .db()
+    )
 }
 
 impl SettingsStore {
@@ -26,32 +24,24 @@ impl SettingsStore {
         mode: SessionAccessMode,
     ) -> AppResult<()> {
         let connection = self.lock();
-        connection
-            .execute(
-                "INSERT OR REPLACE INTO turn_access(client_intent_id,mode) VALUES (?1,?2)",
-                params![client_intent_id, mode_text(mode)],
-            )
-            .db()?;
-        connection
-            .execute(
-                "DELETE FROM turn_access WHERE rowid <=
+        connection.run(
+            "INSERT OR REPLACE INTO turn_access(client_intent_id,mode) VALUES (?1,?2)",
+            params![client_intent_id, mode_text(mode)],
+        )?;
+        connection.run(
+            "DELETE FROM turn_access WHERE rowid <=
                    (SELECT MAX(rowid) FROM turn_access) - ?1",
-                [MAX_TURN_ACCESS],
-            )
-            .db()?;
+            [MAX_TURN_ACCESS],
+        )?;
         Ok(())
     }
 
     pub fn turn_access(&self, client_intent_id: &str) -> AppResult<Option<SessionAccessMode>> {
-        let text: Option<String> = self
-            .lock()
-            .query_row(
-                "SELECT mode FROM turn_access WHERE client_intent_id=?1",
-                [client_intent_id],
-                |row| row.get(0),
-            )
-            .optional()
-            .db()?;
+        let text: Option<String> = self.lock().maybe(
+            "SELECT mode FROM turn_access WHERE client_intent_id=?1",
+            [client_intent_id],
+            |row| row.get(0),
+        )?;
         Ok(text
             .map(|text| read_mode(client_intent_id, &text).unwrap_or(SessionAccessMode::ReadOnly)))
     }
