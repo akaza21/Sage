@@ -29,37 +29,25 @@ pub fn classify_popup_target(
     known_targets: &HashSet<String>,
     creating_tab: bool,
 ) -> PopupTargetAction {
-    let method = msg["method"].as_str().unwrap_or("");
-    if !matches!(method, "Target.targetCreated" | "Target.targetInfoChanged") {
-        return PopupTargetAction::Ignore;
-    }
-    let Some(info) = msg.pointer("/params/targetInfo") else {
-        return PopupTargetAction::Ignore;
-    };
-    if info["type"].as_str() != Some("page") {
-        return PopupTargetAction::Ignore;
-    }
-    let Some(tid) = info["targetId"].as_str().filter(|s| !s.is_empty()) else {
+    let info = &msg["params"]["targetInfo"];
+    let text = |key: &str| info[key].as_str().filter(|s| !s.is_empty());
+    let announced = matches!(
+        msg["method"].as_str(),
+        Some("Target.targetCreated" | "Target.targetInfoChanged")
+    );
+    let Some(target_id) = text("targetId")
+        .filter(|id| announced && text("type") == Some("page") && !known_targets.contains(*id))
+    else {
         return PopupTargetAction::Ignore;
     };
-    if known_targets.contains(tid) {
-        return PopupTargetAction::Ignore;
-    }
-    let url = info["url"].as_str().unwrap_or("");
-    if let Some(opener_id) = info["openerId"].as_str().filter(|s| !s.is_empty()) {
-        if known_targets.contains(opener_id) {
-            return PopupTargetAction::Adopt {
-                opener_id: opener_id.to_owned(),
-                target_id: tid.to_owned(),
-                url: url.to_owned(),
-            };
-        }
-        return PopupTargetAction::Close(tid.to_owned());
-    }
-    let is_orphan_noopener = !creating_tab && !url.is_empty() && url != "about:blank";
-    if is_orphan_noopener {
-        PopupTargetAction::Close(tid.to_owned())
-    } else {
-        PopupTargetAction::Ignore
+    let url = text("url").unwrap_or_default();
+    match text("openerId") {
+        Some(opener_id) if known_targets.contains(opener_id) => PopupTargetAction::Adopt {
+            opener_id: opener_id.to_owned(),
+            target_id: target_id.to_owned(),
+            url: url.to_owned(),
+        },
+        None if creating_tab || matches!(url, "" | "about:blank") => PopupTargetAction::Ignore,
+        _ => PopupTargetAction::Close(target_id.to_owned()),
     }
 }

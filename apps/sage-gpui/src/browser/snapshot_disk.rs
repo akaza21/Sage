@@ -16,6 +16,7 @@ use url::Url;
 
 use super::fetch::validate_and_normalize_url;
 use super::omnibox_rules::origin_of_url;
+use super::profile::create_private_dir;
 
 pub const MAX_SNAPSHOT_JPEG_BYTES: usize = 256 * 1024;
 pub const MAX_RAM_ENTRIES: usize = 8;
@@ -77,11 +78,11 @@ pub(super) fn retain_snapshot_jpeg(
     is_error_page: bool,
     bytes: &[u8],
 ) -> Option<Arc<[u8]>> {
-    (!is_error_page
-        && !bytes.is_empty()
-        && bytes.len() <= MAX_SNAPSHOT_JPEG_BYTES
-        && is_cacheable_snapshot_url(url))
-    .then(|| Arc::from(bytes))
+    (!is_error_page && is_cacheable_snapshot(url, bytes)).then(|| Arc::from(bytes))
+}
+
+pub(super) fn is_cacheable_snapshot(url: &str, jpeg: &[u8]) -> bool {
+    !jpeg.is_empty() && jpeg.len() <= MAX_SNAPSHOT_JPEG_BYTES && is_cacheable_snapshot_url(url)
 }
 
 pub fn decode_snapshot_record(
@@ -144,26 +145,14 @@ fn is_symlink_or_reparse(path: &Path) -> bool {
     }
 }
 
+fn remove_unless_link(path: &Path) {
+    if !is_symlink_or_reparse(path) {
+        let _ = fs::remove_file(path);
+    }
+}
+
 fn ensure_safe_dir(dir: &Path) -> bool {
-    if is_symlink_or_reparse(dir) {
-        return false;
-    }
-    if dir.is_dir() {
-        return true;
-    }
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::DirBuilderExt as _;
-        fs::DirBuilder::new()
-            .recursive(true)
-            .mode(0o700)
-            .create(dir)
-            .is_ok()
-    }
-    #[cfg(not(unix))]
-    {
-        fs::create_dir_all(dir).is_ok()
-    }
+    !is_symlink_or_reparse(dir) && (dir.is_dir() || create_private_dir(dir).is_ok())
 }
 
 fn write_file_restricted(dir: &Path, name: &str, data: &[u8]) -> bool {
@@ -218,14 +207,8 @@ fn read_disk_index(dir: &Path) -> Vec<DiskEntry> {
     let Ok(raw) = fs::read_to_string(&path) else {
         return Vec::new();
     };
-    let items = serde_json::from_str::<Value>(&raw)
-        .ok()
-        .and_then(|v| match v {
-            Value::Array(a) => Some(a),
-            _ => None,
-        })
-        .unwrap_or_default();
-    items
+    serde_json::from_str::<Vec<Value>>(&raw)
+        .unwrap_or_default()
         .into_iter()
         .filter_map(|v| {
             let f = |a: &[Value], i: usize, d: f64| a[i].as_f64().unwrap_or(d) as f32;
@@ -278,10 +261,7 @@ pub fn write_pinned_to_disk_checked(
     rec: &SnapshotRecord,
     expected_gen: Option<u64>,
 ) -> bool {
-    if rec.jpeg.is_empty()
-        || rec.jpeg.len() > MAX_SNAPSHOT_JPEG_BYTES
-        || !is_cacheable_snapshot_url(&rec.url)
-    {
+    if !is_cacheable_snapshot(&rec.url, &rec.jpeg) {
         return false;
     }
     let _g = lock(&DISK_LOCK);
@@ -293,10 +273,7 @@ pub fn write_pinned_to_disk_checked(
         return false;
     }
     if expected_gen.is_some_and(|g| CLEAR_GEN.load(Ordering::Acquire) != g) {
-        let p = dir.join(&file);
-        if !is_symlink_or_reparse(&p) {
-            let _ = fs::remove_file(p);
-        }
+        remove_unless_link(&dir.join(&file));
         return false;
     }
     let mut entries = read_disk_index(dir);
@@ -320,10 +297,7 @@ pub fn write_pinned_to_disk_checked(
     while entries.len() > MAX_DISK_FILES || total > MAX_DISK_BYTES {
         let old = entries.remove(0);
         total = total.saturating_sub(old.bytes);
-        let p = dir.join(&old.file);
-        if !is_symlink_or_reparse(&p) {
-            let _ = fs::remove_file(p);
-        }
+        remove_unless_link(&dir.join(&old.file));
     }
     write_disk_index(dir, &entries)
 }
@@ -377,21 +351,11 @@ fn remove_disk_entries(dir: &Path, pred: impl Fn(&DiskEntry) -> bool, direct: Op
         return;
     }
     let mut entries = read_disk_index(dir);
-    let before = entries.len();
-    for removed in entries.iter().filter(|e| pred(e)) {
-        let p = dir.join(&removed.file);
-        if !is_symlink_or_reparse(&p) {
-            let _ = fs::remove_file(p);
-        }
+    let removed: Vec<_> = entries.extract_if(.., |e| pred(e)).collect();
+    for name in removed.iter().map(|e| &e.file).chain(&direct) {
+        remove_unless_link(&dir.join(name));
     }
-    if let Some(name) = direct {
-        let p = dir.join(name);
-        if !is_symlink_or_reparse(&p) {
-            let _ = fs::remove_file(p);
-        }
-    }
-    entries.retain(|e| !pred(e));
-    if entries.len() != before {
+    if !removed.is_empty() {
         let _ = write_disk_index(dir, &entries);
     }
 }
@@ -412,8 +376,8 @@ pub(super) fn clear_disk_dir(dir: &Path) {
     if let Ok(read) = fs::read_dir(dir) {
         for entry in read.flatten().take(64) {
             let p = entry.path();
-            if !is_symlink_or_reparse(&p) && p.is_file() {
-                let _ = fs::remove_file(p);
+            if p.is_file() {
+                remove_unless_link(&p);
             }
         }
     }

@@ -19,6 +19,10 @@ pub fn origin_of_url(raw: &str) -> Option<String> {
     (!origin.is_empty() && origin != "null").then_some(origin)
 }
 
+pub(super) fn host_of_url(raw: &str) -> Option<String> {
+    Some(Url::parse(raw).ok()?.host_str()?.to_owned())
+}
+
 /// Result of resolving user input submitted in the browser address bar or NTP search box (`BP-2`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum OmniboxDecision {
@@ -195,60 +199,42 @@ fn is_refused_local_or_unsafe(trimmed: &str) -> bool {
     if bytes.len() >= 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':' {
         return true;
     }
-    if let Some((scheme, _)) = lower.split_once(':')
-        && !scheme.is_empty()
-        && scheme
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'+' | b'-' | b'.'))
-        && !matches!(scheme, "http" | "https" | "localhost")
-        && (lower.contains("://")
-            || matches!(
-                scheme,
-                "file"
-                    | "javascript"
-                    | "data"
-                    | "about"
-                    | "chrome"
-                    | "edge"
-                    | "view-source"
-                    | "blob"
-                    | "ftp"
-                    | "mailto"
-                    | "ws"
-                    | "wss"
-            ))
-    {
-        return true;
-    }
-    false
+    lower.split_once(':').is_some_and(|(scheme, _)| {
+        !scheme.is_empty()
+            && scheme
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'+' | b'-' | b'.'))
+            && !matches!(scheme, "http" | "https" | "localhost")
+            && (lower.contains("://")
+                || matches!(
+                    scheme,
+                    "file"
+                        | "javascript"
+                        | "data"
+                        | "about"
+                        | "chrome"
+                        | "edge"
+                        | "view-source"
+                        | "blob"
+                        | "ftp"
+                        | "mailto"
+                        | "ws"
+                        | "wss"
+                ))
+    })
 }
 
 fn has_windows_env_var_segment(trimmed: &str) -> bool {
-    let bytes = trimmed.as_bytes();
-    let mut idx = 0;
-    while idx < bytes.len() {
-        if bytes[idx] == b'%' {
-            let start = idx + 1;
-            if let Some(rel_end) = bytes[start..].iter().position(|&b| b == b'%') {
-                let inner = &bytes[start..start + rel_end];
-                let is_hex_escape = inner.len() == 2 && inner.iter().all(u8::is_ascii_hexdigit);
-                if !inner.is_empty()
-                    && !is_hex_escape
-                    && (inner[0].is_ascii_alphabetic() || inner[0] == b'_')
-                    && inner
-                        .iter()
-                        .all(|b| b.is_ascii_alphanumeric() || *b == b'_')
-                {
-                    return true;
-                }
-                idx = start + rel_end + 1;
-                continue;
-            }
-            break;
-        }
-        idx += 1;
-    }
-    false
+    let parts: Vec<&str> = trimmed.split('%').collect();
+    let between_signs = parts[..parts.len() - 1].iter().skip(1).step_by(2);
+    between_signs.map(|part| part.as_bytes()).any(|name| {
+        let is_hex_escape = name.len() == 2 && name.iter().all(u8::is_ascii_hexdigit);
+        !is_hex_escape
+            && name
+                .first()
+                .is_some_and(|b| b.is_ascii_alphabetic() || *b == b'_')
+            && name.iter().all(|b| b.is_ascii_alphanumeric() || *b == b'_')
+    })
 }
 
 fn has_url_userinfo_prefix(trimmed: &str) -> bool {
@@ -275,6 +261,13 @@ pub fn sanitize_history_url(raw: &str) -> Option<String> {
     Some(parsed.to_string())
 }
 
+fn navigate_or_refuse(url: &str) -> OmniboxDecision {
+    match validate_and_normalize_url(url) {
+        Ok(url) => OmniboxDecision::Navigate(url.to_string()),
+        Err(err) => OmniboxDecision::Refused(err),
+    }
+}
+
 /// Strict BP-2 omnibox decision order:
 /// 1. Selected history suggestion (validated http/https)
 /// 2. Refuse local / UNC / dangerous schemes (never falls through to search)
@@ -286,10 +279,7 @@ pub fn resolve_omnibox_input(
     engine: SearchEngine,
 ) -> OmniboxDecision {
     if let Some(sel) = selected_suggestion.map(str::trim).filter(|s| !s.is_empty()) {
-        return match validate_and_normalize_url(sel) {
-            Ok(url) => OmniboxDecision::Navigate(url.to_string()),
-            Err(err) => OmniboxDecision::Refused(err),
-        };
+        return navigate_or_refuse(sel);
     }
     let trimmed = raw.trim();
     if trimmed.is_empty() {
@@ -302,10 +292,7 @@ pub fn resolve_omnibox_input(
         );
     }
     if looks_like_url(trimmed) {
-        return match validate_and_normalize_url(trimmed) {
-            Ok(url) => OmniboxDecision::Navigate(url.to_string()),
-            Err(err) => OmniboxDecision::Refused(err),
-        };
+        return navigate_or_refuse(trimmed);
     }
     OmniboxDecision::Navigate(search_url(engine, trimmed))
 }
@@ -318,19 +305,16 @@ pub fn query_history_suggestions(history: &BrowsingHistory, query: &str) -> Vec<
         return Vec::new();
     };
     let mut seen = std::collections::HashSet::new();
-    let mut out = Vec::with_capacity(MAX_OMNIBOX_SUGGESTIONS);
-    for v in page.visits {
-        if !seen.insert(v.url.clone()) {
-            continue;
-        }
-        let title = v
-            .title
-            .filter(|t| !t.trim().is_empty())
-            .unwrap_or_else(|| format_display_url(&v.url, false));
-        out.push(OmniboxSuggestion { url: v.url, title });
-        if out.len() >= MAX_OMNIBOX_SUGGESTIONS {
-            break;
-        }
-    }
-    out
+    page.visits
+        .into_iter()
+        .filter(|v| seen.insert(v.url.clone()))
+        .take(MAX_OMNIBOX_SUGGESTIONS)
+        .map(|v| {
+            let title = v
+                .title
+                .filter(|t| !t.trim().is_empty())
+                .unwrap_or_else(|| format_display_url(&v.url, false));
+            OmniboxSuggestion { url: v.url, title }
+        })
+        .collect()
 }
