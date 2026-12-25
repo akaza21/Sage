@@ -146,6 +146,7 @@ impl SettingsView {
             harness_update_check: settings.harness_update_check().unwrap_or(true),
             models_seq: 0,
             harness_overrides: runtime.harness_overrides(),
+            unusable_harness_paths: Vec::new(),
             expanded_harness_id: None,
             harness_mcp: None,
             harness_draft_for: None,

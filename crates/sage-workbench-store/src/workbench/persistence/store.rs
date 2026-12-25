@@ -1,10 +1,11 @@
-use rusqlite::{OptionalExtension, params};
+use rusqlite::params;
 use sage_core::{
     error::{AppError, AppResult},
     time::now_millis,
 };
 use sage_db::database::Database;
 use sage_db::error::SqliteResultExt;
+use sage_db::query::Query;
 use sage_domain::{
     chat::ProjectLayoutRequest,
     harness::HarnessDefinition,
@@ -13,12 +14,12 @@ use sage_domain::{
 use sage_project::{MAX_PROJECTS, RootRecord};
 
 use super::bootstrap::{
-    OpenSession, active_project_in, empty_snapshot, load_chat_id, load_session, restore_harnesses,
+    OpenSession, empty_snapshot, load_chat_id, load_session, restore_harnesses,
 };
 use super::harness_catalog::HarnessCatalogRestore;
 use super::persist_layout_in;
 use crate::chat_rows::archived_chats_in;
-use crate::project_registry::ProjectRegistryStore;
+use crate::project_registry::{ProjectRegistryStore, is_active_project, project_exists};
 use crate::workbench::restore::{RestoredLayout, restore_layout};
 
 #[cfg(any(test, feature = "test-support"))]
@@ -146,43 +147,36 @@ impl WorkbenchStore for Database {
     fn persist_project_layout(&self, request: &ProjectLayoutRequest) -> AppResult<()> {
         let mut connection = self.write_connection()?;
         let transaction = connection.transaction().db()?;
-        let active = active_project_in(&transaction)?;
-        if active.as_deref() != Some(request.project_id.as_str()) {
+        if !is_active_project(&transaction, &request.project_id)? {
             return Err(AppError::InvalidRequest(
                 "layout does not belong to the active project".into(),
             ));
         }
         persist_layout_in(&transaction, request)?;
-        transaction.commit().db()?;
-        Ok(())
+        transaction.commit().db()
     }
 
     fn set_active_tab_id(&self, project_id: &str, tab_id: &str) -> AppResult<()> {
         let mut connection = self.write_connection()?;
         let transaction = connection.transaction().db()?;
-        let exists: bool = transaction
-            .query_row(
-                "SELECT EXISTS(SELECT 1 FROM workbench_tabs WHERE project_id=?1 AND id=?2)",
-                params![project_id, tab_id],
-                |row| row.get(0),
-            )
-            .db()?;
+        let exists: bool = transaction.one(
+            "SELECT EXISTS(SELECT 1 FROM workbench_tabs WHERE project_id=?1 AND id=?2)",
+            params![project_id, tab_id],
+            |row| row.get(0),
+        )?;
         if !exists {
             return Ok(());
         }
         let now = now_millis();
-        transaction
-            .execute(
-                "INSERT INTO project_layouts (project_id, active_tab_id, updated_at)
+        transaction.run(
+            "INSERT INTO project_layouts (project_id, active_tab_id, updated_at)
                  VALUES (?1, ?2, ?3)
                  ON CONFLICT(project_id) DO UPDATE SET
                    active_tab_id = excluded.active_tab_id,
                    updated_at = excluded.updated_at",
-                params![project_id, tab_id, now],
-            )
-            .db()?;
-        transaction.commit().db()?;
-        Ok(())
+            params![project_id, tab_id, now],
+        )?;
+        transaction.commit().db()
     }
 
     fn switch_project(&self, request: &ProjectSwitchRequest) -> AppResult<()> {
@@ -191,8 +185,7 @@ impl WorkbenchStore for Database {
         let mut connection = self.write_connection()?;
         let transaction = connection.transaction().db()?;
         switch_project_in(&transaction, request)?;
-        transaction.commit().db()?;
-        Ok(())
+        transaction.commit().db()
     }
 }
 
@@ -212,42 +205,31 @@ pub(crate) fn switch_project_in(
     request: &ProjectSwitchRequest,
 ) -> AppResult<()> {
     if let Some(layout) = &request.current_layout {
-        if active_project_in(transaction)?.as_deref() != Some(layout.project_id.as_str()) {
+        if !is_active_project(transaction, &layout.project_id)? {
             return Err(AppError::InvalidRequest(
                 "project changed before the requested transition".into(),
             ));
         }
         persist_layout_in(transaction, layout)?;
     }
-    let target_exists: bool = transaction
-        .query_row(
-            "SELECT EXISTS(SELECT 1 FROM projects WHERE id = ?1)",
-            [&request.target_project_id],
-            |row| row.get(0),
-        )
-        .db()?;
-    if !target_exists {
+    if !project_exists(transaction, &request.target_project_id)? {
         return Err(AppError::InvalidRequest(
             "target project does not exist".into(),
         ));
     }
     let now = now_millis();
-    transaction
-        .execute(
-            "UPDATE app_state
+    transaction.run(
+        "UPDATE app_state
              SET active_project_id = ?1, updated_at = ?2
              WHERE singleton = 1",
-            params![request.target_project_id, now],
-        )
-        .db()?;
-    transaction
-        .execute(
-            "UPDATE projects
+        params![request.target_project_id, now],
+    )?;
+    transaction.run(
+        "UPDATE projects
              SET last_opened_at = ?2, updated_at = ?2
              WHERE id = ?1",
-            params![request.target_project_id, now],
-        )
-        .db()?;
+        params![request.target_project_id, now],
+    )?;
     Ok(())
 }
 
@@ -256,14 +238,11 @@ fn last_used_harness<C: HarnessCatalogRestore>(
     harnesses: &C,
     definitions: &[HarnessDefinition],
 ) -> AppResult<Option<(String, Option<String>)>> {
-    let latest = connection
-        .query_row(
-            "SELECT binding_id, model_id FROM agent_sessions ORDER BY rowid DESC LIMIT 1",
-            [],
-            |row| Ok((row.get::<_, String>(0)?, row.get::<_, Option<String>>(1)?)),
-        )
-        .optional()
-        .db()?;
+    let latest = connection.maybe(
+        "SELECT binding_id, model_id FROM agent_sessions ORDER BY rowid DESC LIMIT 1",
+        [],
+        |row| <(String, Option<String>)>::try_from(row),
+    )?;
     Ok(latest.and_then(|(binding_id, model_id)| {
         let harness_id = harnesses.harness_serving_binding(&binding_id)?;
         definitions

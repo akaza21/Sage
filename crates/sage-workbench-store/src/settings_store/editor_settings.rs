@@ -3,9 +3,10 @@ use std::{
     sync::{Mutex, OnceLock},
 };
 
-use rusqlite::{Connection, OptionalExtension, Params, params};
+use rusqlite::{Connection, Params, params};
 use sage_core::error::{AppError, AppResult};
 use sage_db::error::SqliteResultExt;
+use sage_db::query::Query;
 use serde::Serialize;
 use serde_json::Value;
 
@@ -155,45 +156,38 @@ fn note_once(problem: &'static str, key: &str) {
 }
 
 pub(super) fn migrate(connection: &Connection) -> AppResult<()> {
-    connection
-        .execute_batch(
-            "CREATE TABLE IF NOT EXISTS editor_settings (
+    connection.script(
+        "CREATE TABLE IF NOT EXISTS editor_settings (
            key TEXT PRIMARY KEY CHECK (length(key) BETWEEN 1 AND 128),
            value TEXT NOT NULL CHECK (json_valid(value)),
            version INTEGER NOT NULL CHECK (version >= 1)
          ) STRICT;",
-        )
-        .db()?;
-    let empty: bool = connection
-        .query_row(
-            "SELECT NOT EXISTS (SELECT 1 FROM editor_settings)",
-            [],
-            |row| row.get(0),
-        )
-        .db()?;
+    )?;
+    let empty: bool = connection.one(
+        "SELECT NOT EXISTS (SELECT 1 FROM editor_settings)",
+        [],
+        |row| row.get(0),
+    )?;
     if !empty {
         return Ok(());
     }
-    let legacy = connection
-        .query_row(
-            "SELECT font_size, tab_size, word_wrap, line_numbers, show_whitespace
+    let legacy = connection.maybe(
+        "SELECT font_size, tab_size, word_wrap, line_numbers, show_whitespace
              FROM editor_appearance WHERE singleton = 1",
-            [],
-            |row| {
-                Ok([
-                    ("editor.fontSize", Value::from(row.get::<_, i64>(0)?)),
-                    ("editor.tabSize", Value::from(row.get::<_, i64>(1)?)),
-                    ("editor.wordWrap", Value::from(row.get::<_, bool>(2)?)),
-                    ("editor.lineNumbers", Value::from(row.get::<_, bool>(3)?)),
-                    (
-                        "editor.renderWhitespace",
-                        Value::from(row.get::<_, bool>(4)?),
-                    ),
-                ])
-            },
-        )
-        .optional()
-        .db()?;
+        [],
+        |row| {
+            Ok([
+                ("editor.fontSize", Value::from(row.get::<_, i64>(0)?)),
+                ("editor.tabSize", Value::from(row.get::<_, i64>(1)?)),
+                ("editor.wordWrap", Value::from(row.get::<_, bool>(2)?)),
+                ("editor.lineNumbers", Value::from(row.get::<_, bool>(3)?)),
+                (
+                    "editor.renderWhitespace",
+                    Value::from(row.get::<_, bool>(4)?),
+                ),
+            ])
+        },
+    )?;
     for (key, value) in legacy.into_iter().flatten() {
         upsert(connection, key, &value)?;
     }
@@ -210,13 +204,11 @@ pub(super) fn json(value: &EditorValue) -> Value {
 }
 
 fn upsert(connection: &Connection, key: &str, value: &Value) -> AppResult<()> {
-    connection
-        .execute(
-            "INSERT INTO editor_settings(key, value, version) VALUES (?1, ?2, ?3)
+    connection.run(
+        "INSERT INTO editor_settings(key, value, version) VALUES (?1, ?2, ?3)
          ON CONFLICT(key) DO UPDATE SET value = excluded.value, version = excluded.version",
-            params![key, value.to_string(), ROW_VERSION],
-        )
-        .db()?;
+        params![key, value.to_string(), ROW_VERSION],
+    )?;
     Ok(())
 }
 
@@ -235,9 +227,7 @@ pub(super) fn read_rows(
 ) -> AppResult<()> {
     let mut statement = connection.prepare(query).db()?;
     let rows = statement
-        .query_map(params, |row| {
-            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
-        })
+        .query_map(params, |row| <(String, String)>::try_from(row))
         .db()?;
     for row in rows {
         let (key, raw) = row.db()?;

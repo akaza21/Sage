@@ -6,10 +6,11 @@ use sage_core::{
     time::now_millis,
 };
 use sage_db::error::SqliteResultExt;
+use sage_db::query::Query;
 use uuid::Uuid;
 
-use super::seed::{active_project_in, insert_root, seed_empty_project};
-use super::{canonical_folder, folder_name, project_summary_in};
+use super::{active_project_id, canonical_folder, folder_name, project_summary_in};
+use sage_acp_store::{insert_root, seed_empty_project};
 use sage_db::database::Database;
 use sage_domain::project::ProjectSummary;
 use sage_project::{MAX_PROJECTS, MAX_ROOTS_PER_PROJECT, conservative_overlap_key};
@@ -112,19 +113,17 @@ fn create_project_with_intent(
     let mut connection = database.write_connection()?;
     let transaction = connection.transaction().db()?;
     if let Some(expected) = expected_active_project_id
-        && active_project_in(&transaction)?.as_deref() != expected
+        && active_project_id(&transaction)?.as_deref() != expected
     {
         return Err(AppError::InvalidRequest(
             "project changed while the project was being created".into(),
         ));
     }
-    let count: i64 = transaction
-        .query_row(
-            "SELECT COUNT(*) FROM projects WHERE kind='user'",
-            [],
-            |row| row.get(0),
-        )
-        .db()?;
+    let count: i64 = transaction.one(
+        "SELECT COUNT(*) FROM projects WHERE kind='user'",
+        [],
+        |row| row.get(0),
+    )?;
     if count >= MAX_PROJECTS {
         return Err(AppError::ResourceLimit(format!(
             "project registry reached its {MAX_PROJECTS}-project limit"

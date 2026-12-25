@@ -254,7 +254,7 @@ impl Render for AgentView {
                 .border_1()
                 .border_color(palette.hairline)
                 .overflow_hidden()
-                .child(chat.clone())
+                .child(ChatPane::render_cached(chat, window, cx))
         };
 
         let mut root = h_flex()

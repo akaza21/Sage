@@ -1,6 +1,7 @@
 use rusqlite::{OptionalExtension, params};
 use sage_core::error::{AppError, AppResult};
 use sage_db::error::SqliteResultExt;
+use sage_db::query::Query;
 
 use super::harness_catalog::HarnessCatalogRestore;
 use sage_acp_protocol::intent::CapabilitySnapshotV1;
@@ -56,20 +57,6 @@ pub(super) fn empty_snapshot(projects: Vec<ProjectListItem>) -> BootstrapSnapsho
     }
 }
 
-pub(super) fn active_project_in(
-    transaction: &rusqlite::Transaction<'_>,
-) -> AppResult<Option<String>> {
-    Ok(transaction
-        .query_row(
-            "SELECT active_project_id FROM app_state WHERE singleton = 1",
-            [],
-            |row| row.get(0),
-        )
-        .optional()
-        .db()?
-        .flatten())
-}
-
 pub(super) type OpenSession = (String, String, Option<String>);
 
 pub(super) fn load_session(
@@ -80,9 +67,8 @@ pub(super) fn load_session(
     let Some(chat_id) = chat_id else {
         return Ok(None);
     };
-    let row = connection
-        .query_row(
-            "SELECT s.id,s.binding_id,s.model_id,s.state,s.legacy,s.external_session_id,
+    let row = connection.maybe(
+        "SELECT s.id,s.binding_id,s.model_id,s.state,s.legacy,s.external_session_id,
                     s.capabilities_json,s.projection_revision,c.projection_revision,
                     h.installed_revision
              FROM chat_session_heads h
@@ -90,24 +76,22 @@ pub(super) fn load_session(
                ON s.project_id=h.project_id AND s.chat_id=h.chat_id AND s.id=h.session_id
              JOIN chats c ON c.project_id=h.project_id AND c.id=h.chat_id
              WHERE h.project_id=?1 AND h.chat_id=?2",
-            params![project_id, chat_id],
-            |row| {
-                Ok((
-                    row.get::<_, String>(0)?,
-                    row.get::<_, String>(1)?,
-                    row.get::<_, Option<String>>(2)?,
-                    row.get::<_, String>(3)?,
-                    row.get::<_, i64>(4)?,
-                    row.get::<_, Option<String>>(5)?,
-                    row.get::<_, String>(6)?,
-                    row.get::<_, i64>(7)?,
-                    row.get::<_, i64>(8)?,
-                    row.get::<_, i64>(9)?,
-                ))
-            },
-        )
-        .optional()
-        .db()?;
+        params![project_id, chat_id],
+        |row| {
+            <(
+                String,
+                String,
+                Option<String>,
+                String,
+                i64,
+                Option<String>,
+                String,
+                i64,
+                i64,
+                i64,
+            )>::try_from(row)
+        },
+    )?;
     let Some((
         id,
         binding,
@@ -149,9 +133,8 @@ pub(super) fn load_chat_id(
     project_id: &str,
     active_tab_id: Option<&str>,
 ) -> AppResult<Option<String>> {
-    connection
-        .query_row(
-            "SELECT c.chat_id
+    connection.maybe(
+        "SELECT c.chat_id
              FROM chat_tabs c
              JOIN workbench_tabs t ON t.project_id=c.project_id AND t.id=c.tab_id
              JOIN chats h ON h.project_id=c.project_id AND h.id=c.chat_id
@@ -159,9 +142,7 @@ pub(super) fn load_chat_id(
              ORDER BY CASE WHEN c.tab_id=?2 THEN 0 ELSE 1 END,
                       h.ordinal DESC,h.id DESC
              LIMIT 1",
-            params![project_id, active_tab_id],
-            |row| row.get(0),
-        )
-        .optional()
-        .db()
+        params![project_id, active_tab_id],
+        |row| row.get(0),
+    )
 }

@@ -18,6 +18,7 @@ pub mod profile_dir;
 pub mod rt;
 pub mod sync;
 pub mod text;
+pub mod text_enum;
 pub mod time;
 pub mod widget_spec;
 pub mod win32_path;

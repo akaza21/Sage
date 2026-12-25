@@ -3,7 +3,7 @@ use sage_test_support::TestTempDir;
 use sage_workbench_store::{
     BrowserPreferences, DeviceEntry, DeviceKind, HistoryDb, HistoryWrite, HistoryWriter,
     MAX_PERSISTED_DOWNLOADS, PersistedBrowserTab, SearchEngine, SettingsStore, SidebarEnrichment,
-    UnsentWorkRow,
+    ThreadOrder, UnsentWorkRow,
 };
 
 #[test]
@@ -56,22 +56,10 @@ fn sidebar_choices_and_done_chats_survive_a_restart() {
         show_hover_overview: false,
     };
     store.set_sidebar_enrichment(shown).unwrap();
-    let defaults = store.sidebar_inbox_prefs().unwrap();
-    assert_eq!(
-        store
-            .update_sidebar_inbox_prefs(Some("invalid"), Some("invalid"), Some("invalid"), None)
-            .unwrap(),
-        defaults
-    );
-    let chosen = (
-        SidebarEnrichment::GROUP_PROJECT,
-        SidebarEnrichment::SORT_CREATED,
-        SidebarEnrichment::FILTER_HAS_PR,
-        false,
-    );
-    store
-        .update_sidebar_inbox_prefs(Some(chosen.0), Some(chosen.1), Some(chosen.2), Some(false))
-        .unwrap();
+    assert_eq!(store.thread_order().unwrap(), ThreadOrder::LastActivity);
+    assert!(store.show_branches().unwrap());
+    store.set_thread_order(ThreadOrder::Created).unwrap();
+    store.set_show_branches(false).unwrap();
     store.set_chat_done("done", true).unwrap();
     store.set_chat_done("reopened", true).unwrap();
     store.set_chat_done("reopened", false).unwrap();
@@ -79,7 +67,8 @@ fn sidebar_choices_and_done_chats_survive_a_restart() {
 
     let store = SettingsStore::open(&path).unwrap();
     assert_eq!(store.sidebar_enrichment().unwrap(), shown);
-    assert_eq!(store.sidebar_inbox_prefs().unwrap(), chosen);
+    assert_eq!(store.thread_order().unwrap(), ThreadOrder::Created);
+    assert!(!store.show_branches().unwrap());
     let done = store.done_chat_ids().unwrap();
     assert!(done.contains("done") && !done.contains("reopened"));
 }
@@ -109,6 +98,7 @@ fn legacy_browser_tabs_are_kept_and_saving_a_tab_never_moves_the_active_mark() {
         let tab = PersistedBrowserTab {
             id,
             project_id: Some(project.into()),
+            chat_id: None,
             url: Some(format!("https://a.example/{id}")),
             title: Some(title.into()),
             position: 1,
@@ -118,7 +108,9 @@ fn legacy_browser_tabs_are_kept_and_saving_a_tab_never_moves_the_active_mark() {
         assert!(store.upsert_browser_tab(&tab).unwrap(), "tab {id}");
     };
     save(2, "kept", "Active");
-    store.set_active_browser_tab(Some("kept"), Some(2)).unwrap();
+    store
+        .set_active_browser_tab(Some("kept"), None, Some(2))
+        .unwrap();
     save(2, "kept", "Updated");
     save(3, "gone", "Gone");
     let pruned = store.prune_browser_tabs_for_missing_projects(&["kept".into()]);

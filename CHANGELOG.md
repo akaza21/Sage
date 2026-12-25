@@ -109,6 +109,14 @@ and Sage uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ### Fixed
 
 - Text you select on a web page, and the title of a page, reach the agent as quoted, untrusted page data, like marked page elements. Before, the agent could take them for your own words.
+- Default Thinking Effort in Settings > Chats shows the saved choice. Before, "Default" could show the level of the open chat, for example after a restart.
+- Clear Terminal keeps the prompt and what is typed there, and leaves a full-screen program alone. Before, the terminal stayed empty until `Enter`.
+- A waiting message that is edited and sent again keeps its place in the queue.
+- A site opened or pinned in one chat no longer shows as a tab in every other chat of the project. Every tab beside a chat stays with that chat, also after a restart, when two chats are side by side, and when the chat moves to another project. Opening a pinned site from Apps opens it in the open chat and leaves other chats' tabs alone. Site tabs from an older version go to one chat of their project, the open one if there is one.
+- A page in the browser no longer freezes while the next page is loading. It keeps drawing, reacts to clicks and scrolling, and fills the pane when the pane changes width, so the scrollbar stays at the edge.
+- The last change on a page in the browser is always drawn after the pane changes width. Before, an old picture could stay until the page changed again.
+- An update of an agent no longer leaves Sage without it when the program you chose in Settings is gone. Sage uses the copy it finds, and Settings says so. A link you choose stays a link, so it follows updates.
+- Claude Code is found in every folder where the Claude desktop app for Windows keeps it. The folders of WinGet, Yarn, and pnpm 11 are searched on Windows, also when they are not on the search path.
 - When Codex is not signed in, a message no longer fails with "The chat session changed before sending". Sage says that Codex needs signing in, with a Sign in button beside it. Settings and the setup wizard show it too, and it goes away once you signed in and return to Sage.
 - Scrolling down through a long chat no longer jumps when newer messages load again.
 - A browser tab that was in the background no longer stays paused on its old page when an address is opened in it.

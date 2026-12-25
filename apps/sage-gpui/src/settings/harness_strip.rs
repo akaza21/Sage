@@ -17,7 +17,7 @@ pub(super) struct InlineStripProps {
     pub display_path: Option<String>,
     pub is_custom_bin: bool,
     pub has_custom_cfg: bool,
-    pub inline_issue: Option<&'static str>,
+    pub inline_issue: Option<String>,
     pub inline_signin_cmd: Option<String>,
     pub inline_install_cmd: Option<String>,
 }

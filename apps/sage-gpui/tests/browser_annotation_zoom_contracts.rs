@@ -423,3 +423,93 @@ fn resizing_never_stretches_the_page_and_clicks_still_hit(cx: &mut TestAppContex
     let menu = bounds(vcx, "browser-page-context-menu").origin;
     assert!((menu.x - cursor.x).abs() <= px(12.), "{menu:?} {cursor:?}");
 }
+
+#[gpui::test]
+fn a_page_waiting_for_the_next_one_keeps_drawing_and_follows_the_pane_width(
+    cx: &mut TestAppContext,
+) {
+    let _chromium = claim_shared_chromium(cx);
+    let port = serve(|path, _| match path {
+        "/next" => {
+            std::thread::sleep(Duration::from_secs(8));
+            html("<title>Next</title>")
+        }
+        _ => html(
+            "<!doctype html><title>Accounts</title><body style='margin:0'><p id='c'></p><script>\
+             let n=0;setInterval(()=>{c.textContent=n++},100);\
+             onclick=()=>{document.title='Waiting';\
+             location='http://localhost:'+location.port+'/next'}</script></body>",
+        ),
+    });
+    let folder = TestTempDir::new("sage-slow-next");
+    let state =
+        cx.new(|_| WorkbenchState::new(BackendRuntime::open_in(folder.to_owned()).unwrap()));
+    let (pane, mut vcx) = open_pane(cx, &state, 1);
+    let vcx = &mut vcx;
+    vcx.simulate_resize(size(px(574.), px(800.)));
+    draw(vcx);
+    load(vcx, &pane, &format!("http://127.0.0.1:{port}/accounts"));
+    wait_for_title(vcx, &pane, "Accounts");
+    wait_for(vcx, "the page is drawn", |vcx| {
+        shown(vcx, "browser-live-img")
+    });
+    click(vcx, "browser-live-img");
+    wait_for_title(vcx, &pane, "Waiting");
+
+    vcx.simulate_resize(size(px(834.), px(800.)));
+    wait_for(vcx, "a page as wide as the pane", |vcx| {
+        width(vcx, "browser-live-img") > 800.
+    });
+    let mut last = Arc::as_ptr(&frame(vcx, &pane));
+    for _ in 0..3 {
+        wait_for(vcx, "a new picture", |vcx| {
+            let new = Arc::as_ptr(&frame(vcx, &pane));
+            std::mem::replace(&mut last, new) != new
+        });
+    }
+    assert_eq!(title(vcx, &pane), "Waiting", "drawn while the next loads");
+}
+
+#[gpui::test]
+fn the_last_change_after_a_resize_is_always_drawn(cx: &mut TestAppContext) {
+    let _chromium = claim_shared_chromium(cx);
+    let port = serve(|_, _| {
+        html(
+            "<!doctype html><title>Resize</title><body style='background:#fff'><script>\
+             let wait=70;onresize=()=>{document.body.style.background='#fff';\
+             setTimeout(()=>{document.body.style.background='#00c800'},wait);\
+             wait=wait<190?wait+10:70}</script></body>",
+        )
+    });
+    let folder = TestTempDir::new("sage-last-change");
+    let state =
+        cx.new(|_| WorkbenchState::new(BackendRuntime::open_in(folder.to_owned()).unwrap()));
+    let (pane, mut vcx) = open_pane(cx, &state, 1);
+    let vcx = &mut vcx;
+    vcx.simulate_scale_factor_change(1.);
+    vcx.simulate_resize(size(px(700.), px(600.)));
+    draw(vcx);
+    load(vcx, &pane, &format!("http://127.0.0.1:{port}/"));
+    wait_for_title(vcx, &pane, "Resize");
+    for zoom in [100, 150] {
+        if zoom == 150 {
+            click(vcx, "browser-menu-trigger");
+            click(vcx, "browser-zoom-in");
+            click(vcx, "browser-zoom-in");
+            vcx.simulate_keystrokes("escape");
+        }
+        for step in 0..13 {
+            let wide = if step % 2 == 0 { 840. } else { 700. };
+            vcx.simulate_resize(size(px(wide), px(600.)));
+            draw(vcx);
+            vcx.executor().advance_clock(Duration::from_millis(150));
+            std::thread::sleep(Duration::from_millis(500));
+            wait_for(vcx, &format!("zoom {zoom}, step {step}"), |vcx| {
+                let picture = frame(vcx, &pane);
+                let area = picture.size(0);
+                let (w, h) = (usize::from(area.width), usize::from(area.height));
+                picture.as_bytes(0).unwrap()[(h / 2 * w + w / 2) * 4 + 2] < 60
+            });
+        }
+    }
+}

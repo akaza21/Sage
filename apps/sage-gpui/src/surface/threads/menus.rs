@@ -11,7 +11,7 @@ use super::super::thread_menu::{MENU_W, thread_menu};
 use super::ThreadsPage;
 use super::board::Grouping;
 use super::filter::ProjectFilter;
-use super::order::ThreadOrder;
+use super::order::{EACH_ORDER, order_label};
 use crate::popover::{anchor_from_button_bounds, popover_surface};
 use crate::theme::SagePalette;
 use crate::ui::{MenuRow, menu_separator};
@@ -95,7 +95,8 @@ impl ThreadsPage {
             let label = grouping.label();
             let row = MenuRow::new(format!("threads-grouping-{label}"), label)
                 .checked(grouping == self.board.grouping);
-            menu_item(row, index, palette, cx, move |this, cx| {
+            menu_item(row, index, palette, cx, move |this: &mut Self, cx| {
+                this.close_menu(cx);
                 this.set_grouping(grouping, cx);
             })
         });
@@ -103,9 +104,9 @@ impl ThreadsPage {
     }
 
     fn render_order_rows(&self, palette: &SagePalette, cx: &Context<Self>) -> AnyElement {
-        let orders = ThreadOrder::EACH.into_iter().enumerate();
+        let orders = EACH_ORDER.into_iter().enumerate();
         let orders = orders.map(|(index, order)| {
-            let row = MenuRow::new(format!("threads-order-{}", order.key()), order.label())
+            let row = MenuRow::new(format!("threads-order-{order:?}"), order_label(order))
                 .checked(order == self.order);
             menu_item(row, index, palette, cx, move |this: &mut Self, cx| {
                 this.close_menu(cx);
@@ -120,7 +121,7 @@ impl ThreadsPage {
             .child(menu_separator(palette))
             .child(menu_item(
                 linked,
-                ThreadOrder::EACH.len(),
+                EACH_ORDER.len(),
                 palette,
                 cx,
                 move |this: &mut Self, cx| {

@@ -1,6 +1,6 @@
-use rusqlite::{OptionalExtension, params};
+use rusqlite::params;
 use sage_core::error::AppResult;
-use sage_db::{database::Database, error::SqliteResultExt};
+use sage_db::{database::Database, query::Query};
 
 macro_rules! chat_latest_turn {
     ($column:literal) => {
@@ -28,16 +28,7 @@ pub(crate) const CHAT_LAST_BINDING_ID: &str = "(SELECT s.binding_id FROM agent_s
      ORDER BY s.ordinal DESC, s.id DESC LIMIT 1)";
 
 pub fn chat_tab_exists(database: &Database, project_id: &str, chat_id: &str) -> AppResult<bool> {
-    Ok(database
-        .connection()
-        .query_row(
-            "SELECT 1 FROM chat_tabs WHERE project_id=?1 AND chat_id=?2 LIMIT 1",
-            [project_id, chat_id],
-            |row| row.get::<_, i64>(0),
-        )
-        .optional()
-        .db()?
-        .is_some())
+    crate::chat_rows::chat_is_attached(&database.connection(), project_id, chat_id)
 }
 
 pub fn chat_is_live_in_active_project(
@@ -64,18 +55,13 @@ pub fn chat_is_live_in_active_project(
 /// (including inactive projects and private chats), bounded to 128 entries.
 pub fn active_turn_chat_ids(database: &Database) -> AppResult<Vec<String>> {
     let connection = database.read_connection();
-    let mut statement = connection
-        .prepare(
-            "SELECT DISTINCT chat_id
+    connection.rows(
+        "SELECT DISTINCT chat_id
                FROM turns
               WHERE terminal_at IS NULL
                 AND state NOT IN ('completed','cancelled','failed','interrupted','deliveryUnknown')
               LIMIT 128",
-        )
-        .db()?;
-    statement
-        .query_map([], |row| row.get::<_, String>(0))
-        .db()?
-        .collect::<Result<Vec<_>, _>>()
-        .db()
+        [],
+        |row| row.get::<_, String>(0),
+    )
 }

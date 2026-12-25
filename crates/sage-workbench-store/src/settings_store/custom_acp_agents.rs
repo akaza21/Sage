@@ -1,8 +1,9 @@
 use std::path::Path;
 
-use rusqlite::{Connection, OptionalExtension, params};
+use rusqlite::{Connection, params};
 use sage_core::error::{AppError, AppResult};
 use sage_db::error::SqliteResultExt;
+use sage_db::query::Query;
 use serde::Deserialize;
 
 use sage_acp_core::{CustomAcpAgent, MAX_CUSTOM_ACP_AGENTS, custom_acp_id, custom_acp_number};
@@ -39,7 +40,8 @@ pub(super) fn migrate(connection: &Connection) -> rusqlite::Result<()> {
          INSERT OR IGNORE INTO custom_acp_agent_ids(singleton, last) VALUES (1, 0);",
     )?;
     let legacy: bool = connection.query_row(
-        "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='custom_acp_agents')",
+        "SELECT EXISTS(SELECT 1 FROM sqlite_master
+            WHERE type='table' AND name='custom_acp_agents')",
         [],
         |row| row.get(0),
     )?;
@@ -48,7 +50,8 @@ pub(super) fn migrate(connection: &Connection) -> rusqlite::Result<()> {
             "INSERT OR IGNORE INTO custom_acp_agent_entries(number, name, executable, args_json, env_json)
                SELECT slot, name, executable, args_json, env_json FROM custom_acp_agents;
              UPDATE custom_acp_agent_ids
-               SET last = max(last, (SELECT coalesce(max(number), 0) FROM custom_acp_agent_entries));
+               SET last = max(last, (SELECT coalesce(max(number), 0)
+               FROM custom_acp_agent_entries));
              DROP TABLE custom_acp_agents;",
         )?;
     }
@@ -98,13 +101,7 @@ impl SettingsStore {
             .db()?;
         let rows = statement
             .query_map([], |row| {
-                Ok((
-                    row.get::<_, u32>(0)?,
-                    row.get::<_, String>(1)?,
-                    row.get::<_, String>(2)?,
-                    row.get::<_, String>(3)?,
-                    row.get::<_, String>(4)?,
-                ))
+                <(u32, String, String, String, String)>::try_from(row)
             })
             .db()?;
         let mut agents = Vec::with_capacity(MAX_CUSTOM_ACP_AGENTS);
@@ -139,71 +136,60 @@ impl SettingsStore {
         match draft.id.as_deref() {
             Some(id) => {
                 let number = custom_acp_number(id).ok_or_else(|| invalid("id is unknown"))?;
-                let updated = transaction
-                    .execute(
-                        "UPDATE custom_acp_agent_entries
+                let updated = transaction.run(
+                    "UPDATE custom_acp_agent_entries
                      SET name=?2, executable=?3, args_json=?4 WHERE number=?1",
-                        params![number, name, executable, args_json],
-                    )
-                    .db()?;
+                    params![number, name, executable, args_json],
+                )?;
                 if updated == 0 {
                     return Err(invalid("id is unknown"));
                 }
             }
             None => {
                 let number = next_number(&transaction)?;
-                transaction.execute(
+                transaction.run(
                     "INSERT INTO custom_acp_agent_entries(number, name, executable, args_json, env_json)
                      VALUES (?1, ?2, ?3, ?4, '[]')",
                     params![number, name, executable, args_json],
-                ).db()?;
+                )?;
             }
         }
-        transaction.commit().db()?;
-        Ok(())
+        transaction.commit().db()
     }
 
     pub fn remove_custom_acp_agent(&self, id: &str) -> AppResult<()> {
         let number = custom_acp_number(id).ok_or_else(|| invalid("id is unknown"))?;
-        self.lock()
-            .execute(
-                "DELETE FROM custom_acp_agent_entries WHERE number=?1",
-                [number],
-            )
-            .db()?;
+        self.lock().run(
+            "DELETE FROM custom_acp_agent_entries WHERE number=?1",
+            [number],
+        )?;
         Ok(())
     }
 }
 
 fn next_number(connection: &Connection) -> AppResult<u32> {
-    let live: i64 = connection
-        .query_row("SELECT count(*) FROM custom_acp_agent_entries", [], |row| {
-            row.get(0)
-        })
-        .db()?;
+    let live: i64 = connection.one("SELECT count(*) FROM custom_acp_agent_entries", [], |row| {
+        row.get(0)
+    })?;
     if live >= MAX_CUSTOM_ACP_AGENTS as i64 {
         return Err(invalid(
             "limit reached: remove an agent before adding another",
         ));
     }
     let last: u32 = connection
-        .query_row(
+        .maybe(
             "SELECT last FROM custom_acp_agent_ids WHERE singleton=1",
             [],
             |row| row.get(0),
-        )
-        .optional()
-        .db()?
+        )?
         .unwrap_or(0);
     let number = last
         .checked_add(1)
         .ok_or_else(|| invalid("ids are exhausted"))?;
-    connection
-        .execute(
-            "INSERT INTO custom_acp_agent_ids(singleton, last) VALUES (1, ?1)
+    connection.run(
+        "INSERT INTO custom_acp_agent_ids(singleton, last) VALUES (1, ?1)
          ON CONFLICT(singleton) DO UPDATE SET last=excluded.last",
-            [number],
-        )
-        .db()?;
+        [number],
+    )?;
     Ok(number)
 }

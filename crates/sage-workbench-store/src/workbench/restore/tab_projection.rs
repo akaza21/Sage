@@ -4,41 +4,20 @@ use sage_core::error::{AppError, AppResult};
 use sage_domain::chat::WorkbenchTab;
 
 use super::{MAX_RESOURCE_TABS, MAX_RESTORED_TAB_BYTES};
+use crate::chat_rows::validate_chat_identifier;
 use sage_acp_store::MAX_RESTORED_TABS;
 
 const MAX_PERSISTED_BROWSER_URL_BYTES: usize = 2048;
 
-pub(super) fn restored_browser_url(
-    kind: &str,
-    metadata: &serde_json::Map<String, serde_json::Value>,
-) -> Option<String> {
-    if kind != "browser" {
-        return None;
-    }
-    metadata
-        .get("browserUrl")
-        .and_then(|value| value.as_str())
-        .filter(|url| {
-            url.len() <= MAX_PERSISTED_BROWSER_URL_BYTES
-                && sage_core::browser_url::admit_url(url).is_ok()
-        })
-        .map(str::to_owned)
+pub(crate) fn admitted_browser_url(url: &str) -> Option<&str> {
+    (url.len() <= MAX_PERSISTED_BROWSER_URL_BYTES && sage_core::browser_url::admit_url(url).is_ok())
+        .then_some(url)
 }
 
-pub(super) fn restored_owner_chat_id(
-    kind: &str,
-    metadata: &serde_json::Map<String, serde_json::Value>,
-) -> Option<String> {
-    if kind != "browser" {
-        return None;
-    }
-    metadata
-        .get("ownerChatId")
-        .and_then(|value| value.as_str())
-        .filter(|id| {
-            crate::chat_rows::validate_chat_identifier("Browser owner Chat ID", id).is_ok()
-        })
-        .map(str::to_owned)
+pub(crate) fn admitted_owner_chat(id: &str) -> Option<&str> {
+    validate_chat_identifier("Browser owner Chat ID", id)
+        .is_ok()
+        .then_some(id)
 }
 
 pub fn validate_tab_projection(tabs: &[WorkbenchTab]) -> AppResult<()> {

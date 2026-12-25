@@ -49,6 +49,7 @@ pub(super) struct UnsentWork {
     warned: HashSet<String>,
     writer: Writer,
     save_scheduled: bool,
+    pub(super) edited_places: HashMap<String, u64>,
 }
 
 struct Sending {
@@ -230,6 +231,15 @@ impl WorkbenchState {
         let removals = removals.map(|(key, _)| Change { key, body: None });
         lock(&unsent.writer.waiting).extend(removals);
         self.write_waiting()
+    }
+
+    pub(super) fn save_queued_again(&mut self, chat_id: &str, queue_id: u64) {
+        let edited = queued_part(queue_id);
+        for ((chat, part), signature) in &mut self.async_refresh.unsent.saved {
+            if chat == chat_id && is_part_of(part, &edited) {
+                *signature = UNKNOWN;
+            }
+        }
     }
 
     fn forget_ended_sends(&mut self) {

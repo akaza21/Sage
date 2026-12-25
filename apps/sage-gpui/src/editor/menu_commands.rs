@@ -78,8 +78,22 @@ impl EditorCommand {
             Self::CloseSavedTabs => tabs.iter().any(|tab| !tab.is_unsaved()),
             Self::CloseAllTabs => active.is_some(),
             Self::ToggleOriginalRequest => state.editor_chat().is_some(),
+            Self::LargerCode => next_code_size(state, true).is_some(),
+            Self::SmallerCode => next_code_size(state, false).is_some(),
             _ => true,
         }
+    }
+}
+
+fn next_code_size(state: &WorkbenchState, is_larger: bool) -> Option<i64> {
+    let Some(EditorValue::Int(now)) = state.editor_settings.get(FONT_SIZE) else {
+        return None;
+    };
+    let mut sizes = CODE_SIZES.iter().map(|(size, _)| *size);
+    if is_larger {
+        sizes.find(|size| size > now)
+    } else {
+        sizes.rfind(|size| size < now)
     }
 }
 
@@ -275,17 +289,7 @@ impl EditorView {
     }
 
     fn change_font_size(&self, is_larger: bool, cx: &mut Context<Self>) {
-        let settings = &self.state.read(cx).editor_settings;
-        let Some(EditorValue::Int(now)) = settings.get(FONT_SIZE) else {
-            return;
-        };
-        let mut sizes = CODE_SIZES.iter().map(|(size, _)| *size);
-        let next = if is_larger {
-            sizes.find(|size| size > now)
-        } else {
-            sizes.rfind(|size| size < now)
-        };
-        if let Some(next) = next {
+        if let Some(next) = next_code_size(self.state.read(cx), is_larger) {
             self.set_setting(FONT_SIZE, next, cx);
         }
     }

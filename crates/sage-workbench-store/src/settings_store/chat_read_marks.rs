@@ -1,6 +1,7 @@
 use rusqlite::{Connection, params};
 use sage_core::error::AppResult;
 use sage_db::error::SqliteResultExt;
+use sage_db::query::Query;
 use serde::{Deserialize, Serialize};
 
 use super::SettingsStore;
@@ -35,38 +36,30 @@ pub struct ChatReadMarks {
 }
 
 pub(super) fn migrate(connection: &Connection) -> AppResult<()> {
-    connection
-        .execute_batch(
-            "CREATE TABLE IF NOT EXISTS chat_read_marks (
+    connection.script(
+        "CREATE TABLE IF NOT EXISTS chat_read_marks (
            chat_id TEXT PRIMARY KEY,
            read_through INTEGER NOT NULL CHECK (read_through >= 0),
            -- Read order: the most recently read marks are kept.
            sequence INTEGER NOT NULL
          ) STRICT;",
-        )
-        .db()?;
-    Ok(())
+    )
 }
 
 impl SettingsStore {
     pub fn chat_read_marks(&self) -> AppResult<ChatReadMarks> {
         let connection = self.lock();
-        let mut statement = connection
-            .prepare(
-                "SELECT chat_id, read_through FROM chat_read_marks
+        let marks = connection.rows(
+            "SELECT chat_id, read_through FROM chat_read_marks
              ORDER BY sequence DESC LIMIT ?1",
-            )
-            .db()?;
-        let marks = statement
-            .query_map([MAX_CHAT_READ_MARKS as i64], |row| {
+            [MAX_CHAT_READ_MARKS as i64],
+            |row| {
                 Ok(ChatReadMark {
                     chat_id: row.get(0)?,
                     read_through: row.get(1)?,
                 })
-            })
-            .db()?
-            .collect::<Result<Vec<_>, _>>()
-            .db()?;
+            },
+        )?;
         Ok(ChatReadMarks {
             marks,
             capacity: MAX_CHAT_READ_MARKS,
@@ -86,45 +79,34 @@ impl SettingsStore {
         }
         let mut connection = self.lock();
         let transaction = connection.transaction().db()?;
-        transaction
-            .execute(
-                "INSERT INTO chat_read_marks(chat_id, read_through, sequence)
+        transaction.run(
+            "INSERT INTO chat_read_marks(chat_id, read_through, sequence)
              VALUES (?1, ?2, (SELECT COALESCE(MAX(sequence), 0) + 1 FROM chat_read_marks))
              ON CONFLICT(chat_id) DO UPDATE SET
                read_through = MAX(read_through, excluded.read_through),
                sequence = excluded.sequence",
-                params![mark.chat_id, mark.read_through],
-            )
-            .db()?;
-        let evicted = transaction
-            .prepare(
-                "DELETE FROM chat_read_marks WHERE chat_id IN (
+            params![mark.chat_id, mark.read_through],
+        )?;
+        let evicted = transaction.rows(
+            "DELETE FROM chat_read_marks WHERE chat_id IN (
                    SELECT chat_id FROM chat_read_marks
                    WHERE chat_id <> ?2
                    ORDER BY chat_id IN (SELECT value FROM json_each(?3)), sequence
                    LIMIT MAX(0, (SELECT COUNT(*) FROM chat_read_marks) - ?1)
                  )
                  RETURNING chat_id",
-            )
-            .db()?
-            .query_map(
-                params![
-                    MAX_CHAT_READ_MARKS as i64,
-                    mark.chat_id,
-                    serde_json::Value::from(retained).to_string()
-                ],
-                |row| row.get(0),
-            )
-            .db()?
-            .collect::<Result<Vec<String>, _>>()
-            .db()?;
-        let (read_through, sequence) = transaction
-            .query_row(
-                "SELECT read_through, sequence FROM chat_read_marks WHERE chat_id = ?1",
-                [&mark.chat_id],
-                |row| Ok((row.get(0)?, row.get(1)?)),
-            )
-            .db()?;
+            params![
+                MAX_CHAT_READ_MARKS as i64,
+                mark.chat_id,
+                serde_json::Value::from(retained).to_string()
+            ],
+            |row| row.get(0),
+        )?;
+        let (read_through, sequence) = transaction.one(
+            "SELECT read_through, sequence FROM chat_read_marks WHERE chat_id = ?1",
+            [&mark.chat_id],
+            |row| row.try_into(),
+        )?;
         transaction.commit().db()?;
         Ok(ChatReadMarkWrite {
             mark: ChatReadMark {
@@ -140,8 +122,7 @@ impl SettingsStore {
     pub fn mark_chat_unread(&self, chat_id: &str) -> AppResult<()> {
         validate_chat_identifier("Chat ID", chat_id)?;
         self.lock()
-            .execute("DELETE FROM chat_read_marks WHERE chat_id = ?1", [chat_id])
-            .db()?;
+            .run("DELETE FROM chat_read_marks WHERE chat_id = ?1", [chat_id])?;
         Ok(())
     }
 }

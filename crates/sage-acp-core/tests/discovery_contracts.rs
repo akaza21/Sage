@@ -168,10 +168,12 @@ fn multi_candidate_path_fallback_and_cache_retention_contract() {
     unsafe { std::env::set_var("PATH", &joined_path) };
 
     sage_acp_core::look_for_installed_harnesses();
-    let present = discover_installed_harness_presence_with_overrides(&HashMap::new());
+    let gone = HashMap::from([("pi".to_owned(), root.join("removed").join(name))]);
+    let present = discover_installed_harness_presence_with_overrides(&gone);
     let pi_present: Vec<(InstalledHarness, DiscoverySource)> =
         present.into_iter().filter(|(h, _)| h.id == "pi").collect();
     assert_eq!(pi_present.len(), 1);
+    assert_eq!(pi_present[0].1, DiscoverySource::Path);
     assert_eq!(
         pi_present[0].0.executable.canonicalize().unwrap(),
         broken_shim.canonicalize().unwrap()

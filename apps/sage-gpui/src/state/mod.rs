@@ -176,7 +176,7 @@ pub struct WorkbenchState {
     pub right_pane_follow_latest: bool,
     pub right_pane_lens: RightPaneLens,
     pub right_pane_tabs: Vec<RightPaneLens>,
-    pub(super) right_pane_tabs_by_chat: Vec<(String, Vec<RightPaneLens>, Option<RightPaneLens>)>,
+    pub(super) chat_right_pane_tabs: browser_tabs::ChatRightPaneTabs,
     pub browser_tabs: Vec<BrowserTabMeta>,
     pub next_browser_tab_id: u64,
     pub editor_pending_line: Option<(ResourceRef, Option<usize>)>,
@@ -261,9 +261,7 @@ impl WorkbenchState {
         let planning = settings.planning_chat_ids().unwrap_or_default();
         let composer_plan_modes = planning.into_iter().map(|chat| (chat, true)).collect();
         let layout = Self::load_initial_layout(&runtime);
-        let (.., sidebar_show_branches) = settings
-            .sidebar_inbox_prefs()
-            .unwrap_or(SidebarEnrichment::DEFAULT_INBOX_PREFS);
+        let sidebar_show_branches = settings.show_branches().unwrap_or(true);
         let rail_view = settings.agent_rail_view().unwrap_or_default();
         let keep_in_tray = runtime.keep_in_tray();
         let (starred_models, harness_models_cache) = Self::load_persisted_models(&runtime);
@@ -345,7 +343,7 @@ impl WorkbenchState {
             right_pane_follow_latest: true,
             right_pane_lens: RightPaneLens::NewTab,
             right_pane_tabs: Vec::new(),
-            right_pane_tabs_by_chat: Vec::new(),
+            chat_right_pane_tabs: Default::default(),
             browser_tabs: Vec::new(),
             next_browser_tab_id: 1,
             editor_pending_line: None,

@@ -2,9 +2,8 @@ use sage_core::sync::lock;
 use sage_core::time::now_millis;
 use sage_db::database::Database;
 use sage_workbench_store::{
-    SubthreadState, TransitionRequest, WaitReason, WakeMode, chat_turn_snapshot,
-    flush_last_progress_at, get_delegated_subthread, list_delegated_subthreads,
-    transition_subthread_state,
+    SubthreadState, SubthreadTransition, WaitReason, WakeMode, chat_turn_snapshot,
+    flush_last_progress_at, get_delegated_subthread, list_delegated_subthreads, move_subthread,
 };
 use tokio::time::Instant;
 
@@ -115,23 +114,17 @@ pub(super) fn apply_child_turn_notice(
                 SubthreadState::Waiting,
             ]
         };
-    let outcome = transition_subthread_state(
+    let outcome = move_subthread(
         database,
-        TransitionRequest {
-            project_id,
-            child_chat_id,
-            allowed_from,
-            to_state: target_state,
-            state_reason,
-            wait_reason,
-            increment_settle_generation: inc_gen,
-            progress_at_ms: Some(now_ms),
-        },
+        project_id,
+        child_chat_id,
+        SubthreadTransition::new(allowed_from, target_state)
+            .because(state_reason)
+            .waiting_for(wait_reason)
+            .settling(inc_gen),
     )
     .ok()?;
-    if !outcome.applied {
-        return None;
-    }
+    outcome?;
     let (settled, notify_waiters) = match target_state {
         SubthreadState::Running => {
             watchdog.track_running(project_id, child_chat_id, waiting_tool, now_instant);

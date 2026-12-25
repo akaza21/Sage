@@ -1,9 +1,10 @@
 use std::collections::BTreeMap;
 
-use rusqlite::{Connection, OptionalExtension, params};
+use rusqlite::{Connection, params};
 use sage_core::error::AppResult;
 
 use crate::error::SqliteResultExt;
+use crate::query::Query;
 
 use super::types::{
     DAY_MS, HarnessQuotaSummary, MAX_BACKFILL_ROWS, MAX_PROVIDER_SUMMARIES, MAX_QUOTA_HARNESSES,
@@ -13,7 +14,7 @@ use super::types::{
 };
 
 pub(super) fn prune_quota_harnesses(tx: &Connection) -> AppResult<()> {
-    tx.execute(
+    tx.run(
         "DELETE FROM harness_quota_snapshots
          WHERE harness_id NOT IN (
            SELECT harness_id FROM harness_quota_snapshots
@@ -21,18 +22,16 @@ pub(super) fn prune_quota_harnesses(tx: &Connection) -> AppResult<()> {
            LIMIT ?1
          )",
         params![MAX_QUOTA_HARNESSES as i64],
-    )
-    .db()?;
+    )?;
     Ok(())
 }
 
 pub(super) fn prune_spend_rows(tx: &Connection, now_ms: i64) -> AppResult<()> {
     let min_keep_ms = now_ms.saturating_sub(SPEND_RETENTION_MS);
-    tx.execute(
+    tx.run(
         "DELETE FROM provider_turn_spend WHERE recorded_at_ms < ?1",
         params![min_keep_ms],
-    )
-    .db()?;
+    )?;
     Ok(())
 }
 
@@ -50,32 +49,26 @@ pub(super) fn collect_backfill_inputs(
     sage_conn: &Connection,
     now_ms: i64,
 ) -> AppResult<Vec<TurnSpendInput>> {
-    let has_tables: Option<i64> = sage_conn
-        .query_row(
-            "SELECT 1 FROM sqlite_schema
+    let has_tables: Option<i64> = sage_conn.maybe(
+        "SELECT 1 FROM sqlite_schema
              WHERE type = 'table' AND name = 'acp_turn_usage_snapshots'",
-            [],
-            |row| row.get(0),
-        )
-        .optional()
-        .db()?;
+        [],
+        |row| row.get(0),
+    )?;
     if has_tables.is_none() {
         return Ok(Vec::new());
     }
     let cutoff = now_ms.saturating_sub(WEEK_MS);
-    let mut stmt = sage_conn
-        .prepare(
-            "SELECT u.session_id, u.runtime_epoch, u.turn_id, s.binding_id, s.model_id,
+    sage_conn.rows(
+        "SELECT u.session_id, u.runtime_epoch, u.turn_id, s.binding_id, s.model_id,
                     u.input_tokens, u.output_tokens, u.updated_at
              FROM acp_turn_usage_snapshots u
              JOIN agent_sessions s ON s.id = u.session_id
              WHERE u.updated_at >= ?1
              ORDER BY u.updated_at DESC
              LIMIT ?2",
-        )
-        .db()?;
-    let rows = stmt
-        .query_map(params![cutoff, MAX_BACKFILL_ROWS as i64], |row| {
+        params![cutoff, MAX_BACKFILL_ROWS as i64],
+        |row| {
             Ok(TurnSpendInput {
                 session_id: row.get(0)?,
                 runtime_epoch: row.get(1)?,
@@ -90,13 +83,8 @@ pub(super) fn collect_backfill_inputs(
                 cost_usd: 0.0,
                 recorded_at_ms: row.get(7)?,
             })
-        })
-        .db()?;
-    let mut collected = Vec::new();
-    for item in rows {
-        collected.push(item.db()?);
-    }
-    Ok(collected)
+        },
+    )
 }
 
 fn load_quotas(conn: &Connection) -> AppResult<Vec<HarnessQuotaSummary>> {
@@ -198,11 +186,7 @@ fn load_provider_spend(conn: &Connection, now_ms: i64) -> AppResult<Vec<Provider
         .db()?;
     let budget_rows = budget_stmt
         .query_map(params![MAX_SPEND_BUDGETS as i64], |row| {
-            Ok((
-                row.get::<_, String>(0)?,
-                row.get::<_, Option<f64>>(1)?,
-                row.get::<_, Option<f64>>(2)?,
-            ))
+            <(String, Option<f64>, Option<f64>)>::try_from(row)
         })
         .db()?;
     for item in budget_rows {
@@ -221,7 +205,7 @@ fn load_provider_spend(conn: &Connection, now_ms: i64) -> AppResult<Vec<Provider
         .db()?;
     let harness_rows = harness_stmt
         .query_map(params![week_cutoff], |row| {
-            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+            <(String, String)>::try_from(row)
         })
         .db()?;
     for item in harness_rows {

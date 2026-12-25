@@ -127,8 +127,7 @@ pub(super) fn render_page_context_menu(
                 move |t, _, cx| {
                     let opener = t.browser_tab_id;
                     t.state.update(cx, |s, cx| {
-                        let pid = s.active_project.as_ref().map(|p| p.id.clone());
-                        s.open_browser_tab_background_after(opener, pid, Some(h1.clone()), cx);
+                        s.open_browser_tab_background_after(opener, Some(h1.clone()), cx);
                     });
                 },
             ),

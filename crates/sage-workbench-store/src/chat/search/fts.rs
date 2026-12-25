@@ -3,12 +3,13 @@ use std::{
     time::{Duration, Instant},
 };
 
-use rusqlite::{OptionalExtension, params};
+use rusqlite::params;
 use sage_core::error::AppResult;
 use sage_db::{
     chat_search_index::{ChatSearchIndex, IndexedChatItem},
     database::Database,
     error::SqliteResultExt,
+    query::Query,
 };
 
 use super::{ChatRow, decode_primary_text, ensure_deadline, map_deadline, snippet};
@@ -184,17 +185,15 @@ pub(super) fn load_fts_matches(
             continue;
         }
         if !visible_turns.contains(&turn_key) {
-            let is_visible: bool = connection
-                .query_row(
-                    concat!(
-                        "SELECT EXISTS(SELECT 1 FROM turns t WHERE t.session_id=?1 AND t.id=?2 AND ",
-                        sage_acp_store::visible_turn!("t.session_id", "t.id"),
-                        ")"
-                    ),
-                    params![&hit.session_id, &hit.turn_id],
-                    |row| row.get(0),
-                )
-                .db()?;
+            let is_visible: bool = connection.one(
+                concat!(
+                    "SELECT EXISTS(SELECT 1 FROM turns t WHERE t.session_id=?1 AND t.id=?2 AND ",
+                    sage_acp_store::visible_turn!("t.session_id", "t.id"),
+                    ")"
+                ),
+                params![&hit.session_id, &hit.turn_id],
+                |row| row.get(0),
+            )?;
             if is_visible {
                 visible_turns.insert(turn_key);
             } else {
@@ -207,19 +206,17 @@ pub(super) fn load_fts_matches(
             chats[index].snippet = Some(match_snippet);
             continue;
         }
-        let chat_meta: Option<(String, bool, i64, i64)> = connection
-            .query_row(
-                "SELECT c.title,EXISTS(
+        let chat_meta: Option<(String, bool, i64, i64)> = connection.maybe(
+            "SELECT c.title,EXISTS(
                    SELECT 1 FROM chat_tabs a WHERE a.project_id=c.project_id AND a.chat_id=c.id
                  ),c.updated_at,c.ordinal
                  FROM chats c
                  WHERE c.project_id=?1 AND c.id=?2
-                   AND c.id NOT IN (SELECT id FROM workbench_tabs WHERE json_extract(metadata_json,'$.ephemeral')=1)",
-                params![project_id, &hit.chat_id],
-                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
-            )
-            .optional()
-            .db()?;
+                   AND c.id NOT IN (SELECT id FROM workbench_tabs
+                           WHERE json_extract(metadata_json,'$.ephemeral')=1)",
+            params![project_id, &hit.chat_id],
+            |row| row.try_into(),
+        )?;
         if let Some((title, attached, updated_at, ordinal)) = chat_meta {
             let index = chats.len();
             by_id.insert(hit.chat_id.clone(), index);

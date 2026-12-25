@@ -9,11 +9,10 @@ use std::sync::{
 
 use sage_acp_protocol::access_mode::SessionAccessMode;
 use sage_core::sync::lock;
-use sage_core::time::now_millis;
 use sage_db::database::Database;
 use sage_workbench_store::{
-    DelegationStoreError, SubthreadState, TransitionRequest, WaitReason, WorkspaceMode,
-    get_delegated_subthread, transition_subthread_state,
+    DelegationStoreError, SubthreadState, SubthreadTransition, WaitReason, WorkspaceMode,
+    get_delegated_subthread, move_subthread,
 };
 use serde_json::json;
 
@@ -116,21 +115,14 @@ pub(super) fn approve_spawn_in_store(
     if allow_for_chat {
         policy.allow_for_chat(project_id, parent_chat_id);
     }
-    let out = transition_subthread_state(
+    let moved = move_subthread(
         database,
-        TransitionRequest {
-            project_id,
-            child_chat_id,
-            allowed_from: &[SubthreadState::Queued],
-            to_state: SubthreadState::Queued,
-            state_reason: None,
-            wait_reason: None,
-            increment_settle_generation: false,
-            progress_at_ms: Some(now_millis()),
-        },
+        project_id,
+        child_chat_id,
+        SubthreadTransition::new(&[SubthreadState::Queued], SubthreadState::Queued),
     )
     .map_err(|_| DelegationError::new(DelegationErrorCode::Internal, "Store write failed"))?;
-    Ok(out.applied)
+    Ok(moved.is_some())
 }
 
 pub(super) fn map_store_error(err: DelegationStoreError) -> DelegationError {

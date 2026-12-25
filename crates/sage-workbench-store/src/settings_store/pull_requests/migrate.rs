@@ -5,7 +5,7 @@ use std::path::Path;
 
 use rusqlite::Connection;
 use sage_core::error::AppResult;
-use sage_db::error::SqliteResultExt;
+use sage_db::query::Query;
 
 use super::super::backup::{backup_once, table_sql};
 
@@ -24,9 +24,8 @@ pub(in super::super) fn backup_before_migrate(
 }
 
 pub(in super::super) fn migrate(connection: &Connection, legacy_backed_up: bool) -> AppResult<()> {
-    connection
-        .execute_batch(
-            "CREATE TABLE IF NOT EXISTS pull_requests (
+    connection.script(
+        "CREATE TABLE IF NOT EXISTS pull_requests (
                host TEXT NOT NULL,
                repo TEXT NOT NULL,
                number INTEGER NOT NULL CHECK (number > 0),
@@ -59,12 +58,11 @@ pub(in super::super) fn migrate(connection: &Connection, legacy_backed_up: bool)
              ) STRICT;
              CREATE INDEX IF NOT EXISTS idx_chat_pull_request_links_pr
                ON chat_pull_request_links(host, repo, number);",
-        )
-        .db()?;
+    )?;
     if legacy_backed_up && table_sql(connection, LEGACY_TABLE)?.is_some() {
         // Keep one row per pull request: a known state beats `unknown`, then the newest.
         connection
-            .execute_batch(
+            .script(
                 "INSERT OR IGNORE INTO pull_requests (
                    host, repo, number, url, title, state, head_ref, base_ref, author,
                    body_preview, fetched_at_ms
@@ -85,8 +83,7 @@ pub(in super::super) fn migrate(connection: &Connection, legacy_backed_up: bool)
                    SELECT chat_id, 'github.com', repo, number, updated_at_ms
                    FROM chat_pull_requests WHERE number > 0;
                  DROP TABLE chat_pull_requests;",
-            )
-            .db()?;
+            )?;
     }
     Ok(())
 }

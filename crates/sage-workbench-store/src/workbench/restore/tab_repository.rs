@@ -1,6 +1,6 @@
 use rusqlite::params;
 use sage_core::error::{AppError, AppResult};
-use sage_db::error::SqliteResultExt;
+use sage_db::query::Query;
 
 use sage_domain::{repository::RepositoryRef, resource::ResourceRef};
 
@@ -21,10 +21,8 @@ pub(crate) fn validate_layout_tab_repository(
             validate_resource_for_project(
                 connection,
                 project_id,
-                &ResourceRef {
-                    root_id: repository.root_id.clone(),
-                    relative_path: repository.relative_path.clone(),
-                },
+                &repository.root_id,
+                &repository.relative_path,
             )?;
         }
     }
@@ -62,15 +60,13 @@ pub(crate) fn validate_root_membership(
     project_id: &str,
     root_id: &str,
 ) -> AppResult<()> {
-    let matches: bool = connection
-        .query_row(
-            "SELECT EXISTS(
+    let matches: bool = connection.one(
+        "SELECT EXISTS(
            SELECT 1 FROM project_roots WHERE id = ?1 AND project_id = ?2
          )",
-            params![root_id, project_id],
-            |row| row.get(0),
-        )
-        .db()?;
+        params![root_id, project_id],
+        |row| row.get(0),
+    )?;
     if !matches {
         return Err(AppError::InvalidRequest(
             "layout resource root does not belong to its project".into(),
