@@ -145,6 +145,9 @@ fn spawn_batches(
             });
         }
     }
+    if let Some(branch_idx) = requests.iter().position(|req| req.branch.is_some()) {
+        requests[..=branch_idx].rotate_right(1);
+    }
     let (now_batch, deferred) = requests.split_at(requests.len().min(max_batches));
     for request in deferred {
         release(inner, request);

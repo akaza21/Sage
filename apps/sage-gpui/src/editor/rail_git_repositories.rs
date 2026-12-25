@@ -183,8 +183,10 @@ impl GitRailState {
                 let key = (root_id.clone(), part);
                 if !rail.git.open_parts.remove(&key) {
                     rail.git.open_parts.insert(key);
-                    if part == RepositoryPart::Worktrees {
-                        rail.load_worktrees(cx);
+                    match part {
+                        RepositoryPart::Stashes => rail.sync_git_rail_sections(cx),
+                        RepositoryPart::Worktrees => rail.load_worktrees(cx),
+                        RepositoryPart::Branches => {}
                     }
                 }
                 cx.notify();

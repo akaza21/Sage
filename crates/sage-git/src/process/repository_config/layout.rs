@@ -32,6 +32,7 @@ use crate::process::parallel_limits::ParallelLimits;
 pub(in crate::process) struct AdmittedRepository {
     pub(super) git_dir: PathBuf,
     pub(super) work_tree: PathBuf,
+    pub(in crate::process) canonical_root: PathBuf,
     /// The effective values of the settings that start parallel children,
     /// once admission has read them. Until then (and for the admission
     /// probes themselves) nothing is pinned, so the probes read the
@@ -40,6 +41,8 @@ pub(in crate::process) struct AdmittedRepository {
     pub(in crate::process) transport_refusal: Option<String>,
     /// Line ending settings of the person that this repository leaves open.
     pub(super) line_endings: Vec<String>,
+    /// Whether boolean `core.fsmonitor=true` is admitted for this repository.
+    pub(in crate::process) allow_fsmonitor: bool,
 }
 
 impl AdmittedRepository {
@@ -49,6 +52,10 @@ impl AdmittedRepository {
 
     pub(in crate::process) fn work_tree(&self) -> &Path {
         &self.work_tree
+    }
+
+    pub(in crate::process) fn canonical_root(&self) -> &Path {
+        &self.canonical_root
     }
 
     pub(in crate::process) fn config_overrides(&self) -> impl Iterator<Item = String> {
@@ -93,9 +100,11 @@ pub(super) fn resolve(
             repository: AdmittedRepository {
                 git_dir: PathBuf::from(GIT_DIR_NAME),
                 work_tree: PathBuf::from(Component::CurDir.as_os_str()),
+                canonical_root: root,
                 parallel: None,
                 transport_refusal: None,
                 line_endings: Vec::new(),
+                allow_fsmonitor: false,
             },
             watched,
             config_files,

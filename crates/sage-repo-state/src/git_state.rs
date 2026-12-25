@@ -6,7 +6,8 @@
 
 use sage_core::sync::lock;
 use std::{
-    collections::HashMap,
+    collections::{HashMap, hash_map::DefaultHasher},
+    hash::{Hash, Hasher},
     sync::{
         Arc, Mutex,
         atomic::{AtomicU64, Ordering},
@@ -15,7 +16,7 @@ use std::{
 };
 
 use sage_domain::repository::ProjectRepositoryStatus;
-use sage_git::change_stamp::change_stamp;
+use sage_git::change_stamp::{change_stamp, repo_stamps};
 use sage_workspace::Workspace;
 use tokio::{sync::watch, time::Instant};
 
@@ -38,6 +39,8 @@ pub struct ProjectRepoSnapshot {
     pub status: ProjectRepositoryStatus,
     /// `change_stamp` of each root, taken just before the status run.
     stamps: Vec<(String, u64)>,
+    ref_stamp: u64,
+    stash_stamp: u64,
 }
 
 /// Why a refresh was asked for.
@@ -149,6 +152,16 @@ impl RepoStateService {
     /// The last snapshot of `project_id`. Never blocks and never starts Git.
     pub fn snapshot(&self, project_id: &str) -> Option<Arc<ProjectRepoSnapshot>> {
         self.inner().git.snapshot(project_id)
+    }
+
+    /// Combined ref-only stamp of `project_id`'s latest snapshot (excludes index and `refs/stash`).
+    pub fn ref_stamp(&self, project_id: &str) -> Option<u64> {
+        self.snapshot(project_id).map(|snap| snap.ref_stamp)
+    }
+
+    /// Combined `refs/stash` stamp of `project_id`'s latest snapshot.
+    pub fn stash_stamp(&self, project_id: &str) -> Option<u64> {
+        self.snapshot(project_id).map(|snap| snap.stash_stamp)
     }
 
     /// True while a status run for `project_id` is queued or running.
@@ -304,13 +317,15 @@ async fn run(inner: Arc<Inner>, project_id: String) {
         let Some(entry) = entries.get_mut(&project_id) else {
             return;
         };
-        let generation = computed.map(|(status, stamps)| {
+        let generation = computed.map(|(status, stamps, ref_stamp, stash_stamp)| {
             let generation = inner.git.generation.fetch_add(1, Ordering::AcqRel) + 1;
             entry.snapshot = Some(Arc::new(ProjectRepoSnapshot {
                 project_id: project_id.clone(),
                 generation,
                 status,
                 stamps,
+                ref_stamp,
+                stash_stamp,
             }));
             generation
         });
@@ -338,26 +353,39 @@ type RootPairs = Vec<(String, Result<Workspace, String>)>;
 async fn compute(
     inner: &Arc<Inner>,
     project_id: &str,
-) -> Option<(ProjectRepositoryStatus, Vec<(String, u64)>)> {
+) -> Option<(ProjectRepositoryStatus, Vec<(String, u64)>, u64, u64)> {
     let resolver = Arc::clone(&inner.roots);
     let id = project_id.to_owned();
-    let (pairs, stamps): (RootPairs, Vec<(String, u64)>) = tokio::task::spawn_blocking(move || {
-        let roots = resolver(&id).ok()?;
-        let stamps = roots
-            .iter()
-            .map(|root| (root.root_id.clone(), change_stamp(&root.path)))
-            .collect();
-        let pairs = roots
-            .into_iter()
-            .map(|root| {
-                let workspace = Workspace::open(&id, &root.root_id, &root.path)
-                    .map_err(|error| error.to_string());
-                (root.root_id, workspace)
-            })
-            .collect();
-        Some((pairs, stamps))
-    })
-    .await
-    .ok()??;
-    Some((sage_git::project_status(pairs).await, stamps))
+    let (pairs, stamps, ref_stamp, stash_stamp): (RootPairs, Vec<(String, u64)>, u64, u64) =
+        tokio::task::spawn_blocking(move || {
+            let roots = resolver(&id).ok()?;
+            let mut ref_hasher = DefaultHasher::new();
+            let mut stash_hasher = DefaultHasher::new();
+            let mut stamps = Vec::with_capacity(roots.len());
+            for root in &roots {
+                let s = repo_stamps(&root.path);
+                stamps.push((root.root_id.clone(), s.change));
+                root.root_id.hash(&mut ref_hasher);
+                s.refs.hash(&mut ref_hasher);
+                root.root_id.hash(&mut stash_hasher);
+                s.stash.hash(&mut stash_hasher);
+            }
+            let pairs = roots
+                .into_iter()
+                .map(|root| {
+                    let workspace = Workspace::open(&id, &root.root_id, &root.path)
+                        .map_err(|error| error.to_string());
+                    (root.root_id, workspace)
+                })
+                .collect();
+            Some((pairs, stamps, ref_hasher.finish(), stash_hasher.finish()))
+        })
+        .await
+        .ok()??;
+    Some((
+        sage_git::project_status(pairs).await,
+        stamps,
+        ref_stamp,
+        stash_stamp,
+    ))
 }

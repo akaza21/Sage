@@ -1,10 +1,112 @@
+use std::io::Read as _;
+
 use sage_core::error::{AppError, AppResult};
 use sage_domain::{
     editor::{DiffHunk, DiffLine, DiffWindow, FileDiff},
+    repository::FileChange,
     resource::ResourceRef,
 };
+use sage_workspace::{Workspace, open_workspace_text_file};
+
+use crate::parse::NumstatByPath;
 
 pub const MAX_DIFF_LINES: usize = 16_000;
+pub(crate) const MAX_DIFF_BYTES: usize = 10 * 1024 * 1024;
+const MAX_COUNTED_NEW_FILES: usize = 200;
+const BINARY_SNIFF_BYTES: usize = 8_192;
+
+pub(crate) fn read_untracked_diff_prefix(
+    workspace: &Workspace,
+    resource: &ResourceRef,
+) -> AppResult<(String, bool, bool)> {
+    let file = open_workspace_text_file(
+        workspace.root(),
+        workspace.root_identity(),
+        &resource.relative_path,
+        None,
+    )?;
+    let mut bytes = Vec::new();
+    file.take(MAX_DIFF_BYTES as u64 + 1)
+        .read_to_end(&mut bytes)?;
+    let truncated = bytes.len() > MAX_DIFF_BYTES;
+    if truncated {
+        bytes.truncate(MAX_DIFF_BYTES);
+    }
+    if bytes.iter().take(BINARY_SNIFF_BYTES).any(|&b| b == 0) {
+        return Ok((String::new(), true, truncated));
+    }
+    let content = if truncated {
+        let mut end = bytes.len();
+        while end > 0 && std::str::from_utf8(&bytes[..end]).is_err() && bytes.len() - end < 4 {
+            end -= 1;
+        }
+        String::from_utf8_lossy(&bytes[..end]).into_owned()
+    } else {
+        String::from_utf8_lossy(&bytes).into_owned()
+    };
+    Ok((content, false, truncated))
+}
+
+pub(crate) async fn untracked_line_counts(
+    workspace: Workspace,
+    changes: Vec<FileChange>,
+) -> NumstatByPath {
+    let count = move || {
+        let mut bytes_left = MAX_DIFF_BYTES as u64;
+        let untracked = changes.iter().filter(|c| c.worktree_status == "untracked");
+        let lines_of = |change: &FileChange| {
+            let path = &change.resource.relative_path;
+            let size = std::fs::metadata(workspace.root().join(path)).ok()?.len();
+            bytes_left = bytes_left.checked_sub(size)?;
+            let (content, is_binary, _) =
+                read_untracked_diff_prefix(&workspace, &change.resource).ok()?;
+            let lines = content.lines().count() as u64;
+            (!is_binary).then(|| (path.clone(), (Some(lines), Some(0))))
+        };
+        untracked
+            .take(MAX_COUNTED_NEW_FILES)
+            .filter_map(lines_of)
+            .collect()
+    };
+    tokio::task::spawn_blocking(count).await.unwrap_or_default()
+}
+
+pub(crate) async fn exceeds_whole_diff_budget(
+    workspace: &Workspace,
+    resource: &ResourceRef,
+) -> bool {
+    let path = workspace.root().join(&resource.relative_path);
+    tokio::task::spawn_blocking(move || {
+        let Ok(meta) = std::fs::symlink_metadata(&path) else {
+            return false;
+        };
+        if !meta.is_file() {
+            return false;
+        }
+        if meta.len() > MAX_DIFF_BYTES as u64 {
+            return true;
+        }
+        let Ok(mut file) = std::fs::File::open(&path) else {
+            return false;
+        };
+        let mut buf = [0_u8; 16 * 1024];
+        let mut lines = 0_usize;
+        loop {
+            match file.read(&mut buf) {
+                Ok(0) => return false,
+                Ok(n) => {
+                    lines += buf[..n].iter().filter(|&&b| b == b'\n').count();
+                    if lines > MAX_DIFF_LINES {
+                        return true;
+                    }
+                }
+                Err(_) => return false,
+            }
+        }
+    })
+    .await
+    .unwrap_or(false)
+}
 
 pub(crate) fn parse_unified_diff(
     resource: &ResourceRef,

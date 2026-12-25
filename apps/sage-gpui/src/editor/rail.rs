@@ -48,7 +48,7 @@ pub(super) struct EditorRail {
     pub(super) timeline: Entity<Timeline>,
     live_width: Option<f32>,
     last_mode: WorkbenchWindowMode,
-    shows_pull_request: bool,
+    shows_branch_pr: bool,
     pull_request_files: Entity<PullRequestFiles>,
     last_git_rev: u64,
     last_settings_rev: u64,
@@ -105,9 +105,14 @@ impl EditorRail {
         let outline_sub = cx.subscribe(&outline, |_, _, JumpToLine(line), cx| {
             cx.emit(EditorRailEvent::JumpToLine(*line));
         });
-        let (initial_mode, initial_git_rev, initial_settings_rev) = {
+        let (initial_mode, initial_git_rev, initial_settings_rev, initial_branch_pr) = {
             let st = state.read(cx);
-            (st.window_mode, st.git_revision, st.editor_settings_revision)
+            (
+                st.window_mode,
+                st.git_revision,
+                st.editor_settings_revision,
+                st.shows_branch_pull_requests(),
+            )
         };
         let mut this = Self {
             state,
@@ -119,7 +124,7 @@ impl EditorRail {
             timeline,
             live_width: None,
             last_mode: initial_mode,
-            shows_pull_request: false,
+            shows_branch_pr: initial_branch_pr,
             pull_request_files,
             last_git_rev: initial_git_rev,
             last_settings_rev: initial_settings_rev,
@@ -202,16 +207,16 @@ impl EditorRail {
     }
 
     fn sync_project(&mut self, cx: &mut Context<Self>) {
-        let shows_pull_request = self.state.read(cx).shows_pull_request_view();
-        if std::mem::replace(&mut self.shows_pull_request, shows_pull_request) != shows_pull_request
-        {
-            self.state.read(cx).sync_branch_pull_requests();
-        }
-        if shows_pull_request {
-            self.pull_request_files
-                .update(cx, |files, cx| files.follow_branch(cx));
-        }
-        let (pid, mode, git_rev, settings_rev, active) = {
+        let (
+            pid,
+            mode,
+            git_rev,
+            settings_rev,
+            active,
+            shows_branch_pr,
+            shows_pull_request,
+            git_rail_visible,
+        ) = {
             let st = self.state.read(cx);
             (
                 st.active_project.as_ref().map(|p| p.id.clone()),
@@ -219,8 +224,20 @@ impl EditorRail {
                 st.git_revision,
                 st.editor_settings_revision,
                 active_tab_resource(st),
+                st.shows_branch_pull_requests(),
+                st.shows_pull_request_view(),
+                st.window_mode == WorkbenchWindowMode::Editor
+                    && !st.sidebar_collapsed
+                    && st.editor_rail_tab == EditorRailTab::Git,
             )
         };
+        if std::mem::replace(&mut self.shows_branch_pr, shows_branch_pr) != shows_branch_pr {
+            self.state.read(cx).sync_branch_pull_requests();
+        }
+        if shows_pull_request {
+            self.pull_request_files
+                .update(cx, |files, cx| files.follow_branch(cx));
+        }
         let in_editor = mode == WorkbenchWindowMode::Editor;
         let entered_editor = in_editor && self.last_mode != WorkbenchWindowMode::Editor;
         let repo_changed = git_rev != self.last_git_rev;
@@ -248,16 +265,13 @@ impl EditorRail {
         if pid.as_deref() != self.explorer.tree.project_id() {
             self.search.clear();
             self.git.reset_ephemeral();
-            self.explorer.reset_for_project(&self.state, pid, cx);
+            self.explorer
+                .reset_for_project(&self.state, pid.clone(), cx);
         } else if in_editor && (entered_editor || repo_changed || settings_changed) && !reveal {
+            // T3+T4 hook: also refresh when `pid.as_deref().is_some_and(|p| self.state.read(cx).runtime.repo_state().has_dirty_explorer_dirs(p))`.
             self.explorer.refresh(&self.state, cx);
         }
-        if in_editor && (entered_editor || repo_changed) {
-            self.load_stashes(cx);
-            self.git.agent_marks.load(&self.state, cx);
-            self.load_worktrees(cx);
-            self.follow_merges(cx);
-        }
+        self.sync_git_rail(pid.as_deref(), git_rail_visible, repo_changed, cx);
         if reveal && let Some(res) = self.revealed_resource.clone() {
             self.explorer.reveal(&self.state, &res, cx);
         }

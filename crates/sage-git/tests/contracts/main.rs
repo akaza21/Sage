@@ -4,5 +4,6 @@ mod file_history;
 mod filters;
 mod graph_and_worktrees;
 mod nested_repositories;
+mod perf_contracts;
 mod stash;
 mod support;

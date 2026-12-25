@@ -1,6 +1,8 @@
 use std::path::Path;
 
-use sage_core::error::{AppError, AppResult, RepositoryLayout};
+#[cfg(any(test, feature = "test-support"))]
+use sage_core::error::RepositoryLayout;
+use sage_core::error::{AppError, AppResult};
 
 use crate::{budget, process};
 
@@ -23,15 +25,24 @@ pub enum RepositoryBoundary {
 }
 
 pub async fn repository_boundary(root: &Path) -> AppResult<RepositoryBoundary> {
-    let output = match run_git(root, &["rev-parse", "--show-toplevel"], 32 * 1024).await {
-        Err(AppError::RepositoryOutsideRoot(RepositoryLayout::NestedRoot)) => {
-            return Ok(RepositoryBoundary::Nested);
+    match process::exact_repository_boundary(root).await? {
+        process::AdmittedBoundary::Exact => Ok(RepositoryBoundary::Exact),
+        process::AdmittedBoundary::Nested => Ok(RepositoryBoundary::Nested),
+        process::AdmittedBoundary::NotRepository => Ok(RepositoryBoundary::NotRepository),
+        #[cfg(any(test, feature = "test-support"))]
+        process::AdmittedBoundary::Fallback => {
+            let output = match run_git(root, &["rev-parse", "--show-toplevel"], 32 * 1024).await {
+                Err(AppError::RepositoryOutsideRoot(RepositoryLayout::NestedRoot)) => {
+                    return Ok(RepositoryBoundary::Nested);
+                }
+                output => output?,
+            };
+            repository_boundary_from_output(root, &output)
         }
-        output => output?,
-    };
-    repository_boundary_from_output(root, &output)
+    }
 }
 
+#[cfg(any(test, feature = "test-support"))]
 pub(crate) fn repository_boundary_from_output(
     root: &Path,
     output: &GitOutput,
