@@ -30,6 +30,7 @@ pub(super) const CODE_BLOCK_MONO_FONT: &str = "JetBrains Mono";
 pub const CODE_BLOCK_HEADER_CLEARANCE_PX: f32 = 28.0;
 pub const CODE_BLOCK_BOTTOM_PADDING_PX: f32 = 10.0;
 pub const CODE_BLOCK_HORIZONTAL_PADDING_PX: f32 = 12.0;
+const TABLE_SCROLLBAR_CLEARANCE_PX: f32 = 8.0;
 
 pub(super) fn code_block_font_fallbacks() -> FontFallbacks {
     #[cfg(windows)]
@@ -84,7 +85,7 @@ pub fn chat_text_view_style() -> TextViewStyle {
         .font_family(CODE_BLOCK_MONO_FONT);
     code_block.text.font_fallbacks = Some(code_block_font_fallbacks());
 
-    let mut table = StyleRefinement::default();
+    let mut table = StyleRefinement::default().pb(px(TABLE_SCROLLBAR_CLEARANCE_PX));
     table.overflow.x = Some(Overflow::Scroll);
 
     TextViewStyle::default().code_block(code_block).table(table)
