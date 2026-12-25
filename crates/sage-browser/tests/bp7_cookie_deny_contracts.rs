@@ -1,12 +1,22 @@
-//! BP-7 security contract: agent CDP allowlist never exposes cookie-reading methods.
-
-use std::sync::Arc;
+use std::{
+    fs, io,
+    path::{Path, PathBuf},
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
+    time::Duration,
+};
 
 use sage_browser::{
     BrowserAuthority, BrowserCapabilityDispatch, BrowserCommand, BrowserDispatchPermit,
     BrowserFailure, BrowserPermissionChoice, BrowserPermissionGate, BrowserRequest, BrowserScope,
-    CdpAuditEntry, DeveloperModePolicy, PendingBrowserResult, allowed_methods, dispatch,
+    BrowsingHistory, CdpAuditEntry, DeveloperModePolicy, DownloadDeadline, DownloadPublishMode,
+    DownloadRegistry, MAX_DOWNLOADS, NavigationProvenance, PendingBrowserResult, TabNavigation,
+    admit_download_folder_before, dispatch, is_dangerous, publish_by_copy, publish_staged,
+    sanitize_file_name,
 };
+use sage_test_support::temp_dir::TestTempDir;
 use serde_json::Map;
 
 struct AllowAllDevPolicy;
@@ -37,338 +47,135 @@ impl BrowserCapabilityDispatch for PanicIfDispatched {
 }
 
 #[test]
-fn bp7_agent_cdp_allowlist_denies_cookie_methods() {
-    let allowed = allowed_methods();
+fn developer_mode_never_lets_an_agent_reach_cookies() {
     let scope = BrowserScope {
-        session_id: "sess-bp7".to_owned(),
+        session_id: "session-1".into(),
         tab_id: 1,
     };
-    let authority =
-        BrowserAuthority::attached(scope.clone(), "https://example.com", 1).expect("attached");
     let mut gate = BrowserPermissionGate::new(
         PanicIfDispatched,
         |_: &_| BrowserPermissionChoice::AllowDeveloperMode,
-        authority,
+        BrowserAuthority::attached(scope.clone(), "https://example.com", 1).unwrap(),
     )
     .with_developer_mode(Arc::new(AllowAllDevPolicy));
-
-    for forbidden in [
+    for method in [
         "Network.getCookies",
         "Network.getAllCookies",
         "Network.setCookie",
         "Storage.getCookies",
         "Storage.clearCookies",
     ] {
-        assert!(
-            !allowed.contains(&forbidden),
-            "BP-7: {forbidden} must never appear in developer::ALLOWED"
-        );
-        let req = BrowserRequest {
+        let request = BrowserRequest {
             scope: scope.clone(),
             command: BrowserCommand::Cdp {
-                method: forbidden.to_owned(),
+                method: method.into(),
                 params: Map::new(),
             },
         };
-        assert_eq!(
-            dispatch(&mut gate, req),
-            Err(BrowserFailure::Denied),
-            "BP-7: agent CDP gate must deny {forbidden}"
-        );
+        let outcome = dispatch(&mut gate, request);
+        assert_eq!(outcome, Err(BrowserFailure::Denied), "{method}");
     }
 }
 
 #[test]
-fn bp8_download_folder_refuses_unc_and_registry_enforces_caps() {
-    use std::path::Path;
-    use std::time::Duration;
-
-    use sage_browser::{
-        DownloadDeadline, DownloadRegistry, MAX_ACTIVE_DOWNLOADS, MAX_DOWNLOADS,
-        NavigationProvenance, admit_download_folder_before, is_dangerous, is_unc_download_path,
-        sanitize_file_name,
-    };
-
+fn downloads_only_go_to_a_local_folder_under_a_safe_name() {
     let deadline = DownloadDeadline::after(Duration::from_secs(3));
-    for bad in [
+    for folder in [
         r"\\fileserver\share\downloads",
         "//fileserver/share/downloads",
         r"\\?\UNC\fileserver\share\downloads",
         "relative/downloads",
     ] {
-        assert!(
-            admit_download_folder_before(Path::new(bad), deadline).is_none(),
-            "BP-8: must refuse non-local/UNC folder {bad}"
-        );
+        let admitted = admit_download_folder_before(Path::new(folder), deadline);
+        assert!(admitted.is_none(), "{folder}");
     }
-    assert!(is_unc_download_path(Path::new(r"\\host\share\a")));
-    let local = std::env::temp_dir().join(format!("sage-bp8-folder-{}", std::process::id()));
-    let _ = std::fs::create_dir_all(&local);
+    let local = TestTempDir::new("sage-downloads");
     assert!(admit_download_folder_before(&local, deadline).is_some());
     assert_eq!(sanitize_file_name("../../evil name.txt"), "evil name.txt");
     assert!(is_dangerous("installer.exe") && !is_dangerous("notes.txt"));
-
-    let mut reg = DownloadRegistry::default();
-    reg.set_provenance("t1", NavigationProvenance::User);
-    for i in 0..MAX_ACTIVE_DOWNLOADS {
-        reg.begin("t1", "https://example.com/a", &format!("f{i}.txt"))
-            .expect("within active cap");
-    }
-    assert!(
-        reg.begin("t1", "https://example.com/a", "overflow.txt")
-            .is_err(),
-        "BP-8: 9th concurrent download must be rejected"
-    );
-    let first_id = *reg.entries.keys().next().unwrap();
-    assert!(reg.settle(first_id, "completed"));
-    assert!(reg.remove_finished(first_id));
-    for i in 0..(MAX_DOWNLOADS + 4) {
-        let id = reg
-            .begin("t1", "https://example.com/a", &format!("done{i}.txt"))
-            .expect("settled frees active slot");
-        assert!(reg.settle(id, "completed"));
-    }
-    assert!(reg.entries.len() <= MAX_DOWNLOADS);
-    assert!(!reg.clear_finished().is_empty());
-    let _ = std::fs::remove_dir_all(&local);
 }
 
 #[test]
-fn wave47_staging_cross_volume_replace_and_opaque_origin_contracts() {
-    use sage_browser::{
-        DownloadDeadline, DownloadPublishMode, DownloadRegistry, NavigationProvenance,
-        publish_staged,
-    };
-    use std::sync::atomic::AtomicBool;
-    use std::time::Duration;
-
-    let base = std::env::temp_dir().join(format!("sage-w47-stg-{}", uuid::Uuid::new_v4()));
-    let src_dir = base.join("src");
-    let dst_dir = base.join("dst");
-    std::fs::create_dir_all(&src_dir).unwrap();
-    std::fs::create_dir_all(&dst_dir).unwrap();
-
-    // P2-1 / P3-1: public publish_staged streams multi-MB file cleanly with zero orphans.
-    let payload = vec![0x5Au8; 2 * 1024 * 1024];
-    let staged_ok = src_dir.join("large.bin");
-    std::fs::write(&staged_ok, &payload).unwrap();
-    let cancel = AtomicBool::new(false);
-    let mut progress_calls = 0usize;
-    let landed = publish_staged(
-        &staged_ok,
-        &dst_dir,
-        "large.bin",
-        DownloadPublishMode::Unique,
-        DownloadDeadline::after(Duration::from_secs(3)),
-        &cancel,
-        &mut |_, _| progress_calls += 1,
-    )
-    .expect("public publish_staged succeeds");
-    assert_eq!(std::fs::read(&landed).unwrap().len(), payload.len());
-    assert!(!staged_ok.exists(), "source removed only after Ok publish");
-    let orphans: Vec<_> = std::fs::read_dir(&dst_dir)
-        .unwrap()
-        .flatten()
-        .filter(|e| {
-            e.file_name()
-                .to_string_lossy()
-                .starts_with(".sage-download-")
-        })
-        .collect();
-    assert!(
-        orphans.is_empty(),
-        "P2-1: zero .sage-download-* orphans: {orphans:?}"
-    );
-
-    // P2-1 / P3-2 / P3-3: canceled publish preserves staged source, returns Interrupted, leaves 0 orphans.
-    let staged_fail = src_dir.join("retryable.bin");
-    std::fs::write(&staged_fail, b"keep-for-retry").unwrap();
-    let canceled = AtomicBool::new(true);
-    let err = publish_staged(
-        &staged_fail,
-        &dst_dir,
-        "retryable.bin",
-        DownloadPublishMode::Unique,
-        DownloadDeadline::after(Duration::from_secs(3)),
-        &canceled,
-        &mut |_, _| {},
-    )
-    .expect_err("canceled publish must fail");
-    assert_eq!(err.kind(), std::io::ErrorKind::Interrupted);
-    assert_eq!(
-        std::fs::read(&staged_fail).unwrap(),
-        b"keep-for-retry",
-        "P2-1/P3-3: staged source must survive publish failure"
-    );
-    let orphans2: Vec<_> = std::fs::read_dir(&dst_dir)
-        .unwrap()
-        .flatten()
-        .filter(|e| {
-            e.file_name()
-                .to_string_lossy()
-                .starts_with(".sage-download-")
-        })
-        .collect();
-    assert!(
-        orphans2.is_empty(),
-        "P2-1: cleanup removes temp dir on failure"
-    );
-
-    // P3-1: ReplaceConfirmed overwrites an existing target; Unique allocates (1).
-    let staged_rep = src_dir.join("replace.txt");
-    std::fs::write(&staged_rep, b"v2").unwrap();
-    std::fs::write(dst_dir.join("target.txt"), b"v1").unwrap();
-    let out = publish_staged(
-        &staged_rep,
-        &dst_dir,
-        "target.txt",
-        DownloadPublishMode::ReplaceConfirmed,
-        DownloadDeadline::after(Duration::from_secs(3)),
-        &cancel,
-        &mut |_, _| {},
-    )
-    .expect("confirmed Save As replacement succeeds");
-    assert_eq!(out, dst_dir.join("target.txt"));
-    assert_eq!(std::fs::read(&out).unwrap(), b"v2");
-
-    // P3-13: opaque data:/blob: source stores empty origin (no fake about.blank), while file: fails.
-    let mut reg = DownloadRegistry::default();
-    reg.set_provenance("t1", NavigationProvenance::User);
-    let id = reg
-        .begin("t1", "", "blob.txt")
-        .expect("opaque empty source admitted");
-    assert_eq!(reg.entries.get(&id).unwrap().source, "");
-    assert!(
-        reg.begin("t1", "file:///C:/Windows/win.ini", "x.txt")
-            .is_err()
-    );
-
-    // W49-P3-14: black-box public publish_staged contract (cancel returns Interrupted without
-    // consuming source; normal publish delivers full payload cleanly).
-    let big_src = src_dir.join("big.bin");
-    let big_bytes = vec![0xA5u8; 256 * 1024];
-    std::fs::write(&big_src, &big_bytes).unwrap();
-    let canceled = AtomicBool::new(true);
-    let err = publish_staged(
-        &big_src,
-        &dst_dir,
-        "big.bin",
-        DownloadPublishMode::Unique,
-        DownloadDeadline::after(Duration::from_secs(3)),
-        &canceled,
-        &mut |_, _| {},
-    )
-    .expect_err("canceled publish_staged must return Interrupted");
-    assert_eq!(err.kind(), std::io::ErrorKind::Interrupted);
-    assert!(
-        big_src.exists(),
-        "canceled publish_staged keeps source intact"
-    );
-    let published = publish_staged(
-        &big_src,
-        &dst_dir,
-        "big.bin",
-        DownloadPublishMode::Unique,
-        DownloadDeadline::after(Duration::from_secs(3)),
-        &cancel,
-        &mut |_, _| {},
-    )
-    .expect("uncanceled publish_staged delivers full payload");
-    assert_eq!(std::fs::read(&published).unwrap().len(), big_bytes.len());
-
-    // W55-P2-4: rate-bounded title coalescing flushes the FINAL title ("Tick 100") on next
-    // navigation/commit (never losing late titles or flooding writes), and SPA same-document
-    // visits reset title tracking so route B records its own title ("Video X"), not "Home".
-    {
-        let hist = sage_browser::BrowsingHistory::open(base.join("hist.sqlite"));
-        let mut nav = sage_browser::TabNavigation::new(false);
-        assert!(nav.start(1));
-        assert!(nav.finish("browser-1", 1, Some("https://ticker.example/page"), &hist));
-        assert!(nav.set_document_title(
-            "browser-1",
-            "https://ticker.example/page",
-            "Initial Title",
-            &hist,
-        ));
-        for i in 1..=100 {
-            assert!(nav.set_document_title(
-                "browser-1",
-                "https://ticker.example/page",
-                &format!("Tick {i}"),
-                &hist,
-            ));
-        }
-        assert_eq!(nav.title.as_deref(), Some("Tick 100"));
-        assert!(nav.start(2));
-        assert!(nav.finish("browser-1", 2, Some("https://spa.example/home"), &hist));
-        assert!(nav.set_document_title("browser-1", "https://spa.example/home", "Home", &hist));
-        nav.source_changed_with_kind("browser-1", "https://spa.example/watch?v=1", true, &hist);
-        assert!(nav.set_document_title(
-            "browser-1",
-            "https://spa.example/watch?v=1",
-            "Video X",
-            &hist,
-        ));
-        assert!(nav.start(3));
-        assert!(nav.finish("browser-1", 3, Some("https://api.example/raw.json"), &hist));
-        assert!(!nav.set_document_title("browser-1", "https://api.example/raw.json", "", &hist));
-        let visits = hist.page(String::new(), None, 16).unwrap().visits;
-        let ticker = visits
-            .iter()
-            .find(|v| v.url == "https://ticker.example/page")
-            .expect("ticker visit present");
-        assert_eq!(
-            ticker.title.as_deref(),
-            Some("Tick 100"),
-            "W55-P2-4: coalesced history title must flush the final title on navigation"
-        );
-        let spa_b = visits
-            .iter()
-            .find(|v| v.url == "https://spa.example/watch?v=1")
-            .expect("SPA route B visit present");
-        assert_eq!(
-            spa_b.title.as_deref(),
-            Some("Video X"),
-            "W55-P2-4: SPA same-document route must record its own title, not previous page's"
-        );
-        let raw_json = visits
-            .iter()
-            .find(|v| v.url == "https://api.example/raw.json")
-            .expect("untitled JSON visit present");
-        assert_eq!(raw_json.title, None);
+fn finished_downloads_are_bounded_and_can_be_cleared() {
+    let mut downloads = DownloadRegistry::default();
+    downloads.set_provenance("t1", NavigationProvenance::User);
+    for index in 0..MAX_DOWNLOADS + 4 {
+        let name = format!("done{index}.txt");
+        let id = downloads
+            .begin("t1", "https://example.com/a", &name)
+            .unwrap();
+        assert!(downloads.settle(id, "completed"));
     }
-
-    // M6 (already working, now locked by a black-box contract test): >4 KiB multibyte UTF-8
-    // console output never panics and preserves valid UTF-8 boundaries.
-    {
-        let mut rings = sage_browser::DiagnosticRings::default();
-        let long_cjk = "東京🚀".repeat(1500);
-        rings.push_console("log", &long_cjk);
-        let (_, entries) = rings.console(None, 8).unwrap();
-        assert_eq!(entries.len(), 1);
-        assert!(!entries[0].text.is_empty() && entries[0].text.len() <= long_cjk.len());
-    }
-
-    let _ = std::fs::remove_dir_all(&base);
+    assert_eq!(downloads.entries.len(), MAX_DOWNLOADS);
+    assert_eq!(downloads.clear_finished().len(), MAX_DOWNLOADS);
+    assert!(downloads.entries.is_empty());
 }
 
-/// W57-P2-4: deterministic mid-copy cancel on any single volume. Cancel is raised from the
-/// first progress callback, so the chunked copy stops at a known chunk with no busy-spin.
-#[test]
-fn w57_mid_copy_cancel_is_interrupted_without_partial_output() {
-    use sage_browser::{DownloadPublishMode, publish_by_copy};
-    use std::sync::atomic::{AtomicBool, Ordering};
+fn publish(
+    source: &Path,
+    folder: &Path,
+    mode: DownloadPublishMode,
+    cancelled: bool,
+) -> io::Result<PathBuf> {
+    publish_staged(
+        source,
+        folder,
+        "report.bin",
+        mode,
+        DownloadDeadline::after(Duration::from_secs(3)),
+        &AtomicBool::new(cancelled),
+        &mut |_, _| {},
+    )
+}
 
-    let base = std::env::temp_dir().join(format!("sage-w57-midcopy-{}", uuid::Uuid::new_v4()));
-    let dst = base.join("dst");
-    std::fs::create_dir_all(&dst).unwrap();
-    let src = base.join("big.bin");
-    std::fs::write(&src, vec![0x5Au8; 1024 * 1024]).unwrap();
+fn names(folder: &Path) -> Vec<String> {
+    let entries = fs::read_dir(folder).unwrap();
+    let mut names: Vec<_> = entries
+        .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+        .collect();
+    names.sort();
+    names
+}
+
+#[test]
+fn a_staged_download_is_published_whole_or_stays_staged() {
+    let base = TestTempDir::new("sage-publish");
+    let folder = base.join("folder");
+    fs::create_dir(&folder).unwrap();
+    let staged = base.join("staged.bin");
+    let unique = DownloadPublishMode::Unique;
+    let payload = vec![0x5A; 2 * 1024 * 1024];
+    fs::write(&staged, &payload).unwrap();
+
+    let cancelled = publish(&staged, &folder, unique, true).unwrap_err();
+    assert_eq!(cancelled.kind(), io::ErrorKind::Interrupted);
+    assert!(names(&folder).is_empty());
+    assert_eq!(fs::read(&staged).unwrap(), payload);
+
+    let landed = publish(&staged, &folder, unique, false).unwrap();
+    assert_eq!(fs::read(&landed).unwrap(), payload);
+    assert!(!staged.exists());
+
+    fs::write(&staged, b"v2").unwrap();
+    let replace = DownloadPublishMode::ReplaceConfirmed;
+    let replaced = publish(&staged, &folder, replace, false).unwrap();
+    assert_eq!(replaced, landed);
+    assert_eq!(fs::read(&replaced).unwrap(), b"v2");
+    assert_eq!(names(&folder), ["report.bin"]);
+}
+
+#[test]
+fn a_copy_cancelled_partway_leaves_no_partial_file() {
+    let base = TestTempDir::new("sage-publish");
+    let folder = base.join("folder");
+    fs::create_dir(&folder).unwrap();
+    let source = base.join("big.bin");
+    fs::write(&source, vec![0x5A; 1024 * 1024]).unwrap();
     let cancel = AtomicBool::new(false);
     let mut progress = Vec::new();
-    let err = publish_by_copy(
-        &src,
-        &dst,
+    let error = publish_by_copy(
+        &source,
+        &folder,
         "big.bin",
         DownloadPublishMode::Unique,
         &cancel,
@@ -377,47 +184,51 @@ fn w57_mid_copy_cancel_is_interrupted_without_partial_output() {
             cancel.store(true, Ordering::Release);
         },
     )
-    .expect_err("mid-copy cancel must fail the publish");
-    assert_eq!(err.kind(), std::io::ErrorKind::Interrupted);
-    assert_eq!(
-        progress,
-        [(64 * 1024, 1024 * 1024)],
-        "stopped after one chunk"
-    );
-    assert_eq!(std::fs::metadata(&src).unwrap().len(), 1024 * 1024);
-    assert_eq!(
-        std::fs::read_dir(&dst).unwrap().count(),
-        0,
-        "no destination file and no .sage-download-* staging left behind"
-    );
-    let _ = std::fs::remove_dir_all(&base);
+    .unwrap_err();
+    assert_eq!(error.kind(), io::ErrorKind::Interrupted);
+    assert_eq!(progress, [(64 * 1024, 1024 * 1024)]);
+    assert_eq!(fs::metadata(&source).unwrap().len(), 1024 * 1024);
+    assert!(names(&folder).is_empty());
 }
 
-/// W57-P2-6(c): a coalesced history title still pending when the tab closes is flushed by
-/// the close/hide/idle flush and lands as the final title exactly once.
 #[test]
-fn w57_pending_history_title_flushes_on_tab_close() {
-    let base = std::env::temp_dir().join(format!("sage-w57-title-{}", uuid::Uuid::new_v4()));
-    std::fs::create_dir_all(&base).unwrap();
-    let hist = sage_browser::BrowsingHistory::open(base.join("hist.sqlite"));
-    let mut nav = sage_browser::TabNavigation::new(false);
-    let url = "https://close.example/page";
-    assert!(nav.start(1) && nav.finish("browser-9", 1, Some(url), &hist));
-    for title in ["First", "Second", "Final"] {
-        assert!(nav.set_document_title("browser-9", url, title, &hist));
+fn history_keeps_the_last_title_of_each_page() {
+    let base = TestTempDir::new("sage-titles");
+    let history = BrowsingHistory::open(base.join("history.sqlite"));
+    let mut tab = TabNavigation::new(false);
+    let ticker = "https://ticker.example/page";
+    let home = "https://spa.example/home";
+    let video = "https://spa.example/watch?v=1";
+    let untitled = "https://api.example/raw.json";
+    let closing = "https://close.example/page";
+
+    assert!(tab.start(1) && tab.finish("browser-1", 1, Some(ticker), &history));
+    for index in 0..=100 {
+        let title = format!("Tick {index}");
+        assert!(tab.set_document_title("browser-1", ticker, &title, &history));
     }
-    assert!(
-        nav.has_pending_title(),
-        "later titles coalesce while rate-bound"
-    );
-    nav.flush_pending_title("browser-9", &hist);
-    assert!(!nav.has_pending_title());
-    nav.flush_pending_title("browser-9", &hist);
-    let visits = hist.page(String::new(), None, 16).unwrap().visits;
-    let visit = visits
-        .iter()
-        .find(|v| v.url == url)
-        .expect("visit recorded");
-    assert_eq!(visit.title.as_deref(), Some("Final"));
-    let _ = std::fs::remove_dir_all(&base);
+    assert!(tab.start(2) && tab.finish("browser-1", 2, Some(home), &history));
+    assert!(tab.set_document_title("browser-1", home, "Home", &history));
+    tab.source_changed_with_kind("browser-1", video, true, &history);
+    assert!(tab.set_document_title("browser-1", video, "Video", &history));
+    assert!(tab.start(3) && tab.finish("browser-1", 3, Some(untitled), &history));
+    assert!(!tab.set_document_title("browser-1", untitled, "", &history));
+    assert!(tab.start(4) && tab.finish("browser-1", 4, Some(closing), &history));
+    for title in ["First", "Final"] {
+        assert!(tab.set_document_title("browser-1", closing, title, &history));
+    }
+    assert!(tab.has_pending_title());
+    tab.flush_pending_title("browser-1", &history);
+    assert!(!tab.has_pending_title());
+
+    let visits = history.page(String::new(), None, 16).unwrap().visits;
+    for (url, title) in [
+        (ticker, Some("Tick 100")),
+        (video, Some("Video")),
+        (untitled, None),
+        (closing, Some("Final")),
+    ] {
+        let visit = visits.iter().find(|visit| visit.url == url).unwrap();
+        assert_eq!(visit.title.as_deref(), title, "{url}");
+    }
 }

@@ -1,5 +1,6 @@
 use rusqlite::{Connection, params};
 use sage_core::error::AppResult;
+use sage_core::text::clip_utf8;
 use sage_db::error::SqliteResultExt;
 use serde::{Deserialize, Serialize};
 
@@ -9,17 +10,6 @@ const MAX_PERSISTED_BROWSER_TABS: usize = 512;
 const MAX_PERSISTED_URL_BYTES: usize = 8192;
 const MAX_PERSISTED_TITLE_BYTES: usize = 512;
 const MAX_PERSISTED_PINNED_ID_BYTES: usize = 128;
-
-fn cap_utf8_bytes(raw: &str, max_bytes: usize) -> String {
-    if raw.len() <= max_bytes {
-        return raw.to_owned();
-    }
-    let mut end = max_bytes;
-    while end > 0 && !raw.is_char_boundary(end) {
-        end -= 1;
-    }
-    raw[..end].to_owned()
-}
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -99,12 +89,12 @@ impl SettingsStore {
                 Ok(PersistedBrowserTab {
                     id: u64::try_from(id_raw).unwrap_or(1).max(1),
                     project_id: (!project_raw.is_empty()).then_some(project_raw),
-                    url: url.map(|u| cap_utf8_bytes(&u, MAX_PERSISTED_URL_BYTES)),
-                    title: title.map(|t| cap_utf8_bytes(&t, MAX_PERSISTED_TITLE_BYTES)),
+                    url: url.map(|u| clip_utf8(&u, MAX_PERSISTED_URL_BYTES).to_owned()),
+                    title: title.map(|t| clip_utf8(&t, MAX_PERSISTED_TITLE_BYTES).to_owned()),
                     position: usize::try_from(pos_raw).unwrap_or(0),
                     is_active: active_raw != 0,
                     pinned_app_id: pinned_app_id
-                        .map(|p| cap_utf8_bytes(&p, MAX_PERSISTED_PINNED_ID_BYTES))
+                        .map(|p| clip_utf8(&p, MAX_PERSISTED_PINNED_ID_BYTES).to_owned())
                         .filter(|p| !p.is_empty()),
                 })
             })
@@ -129,16 +119,16 @@ impl SettingsStore {
         let url = tab
             .url
             .as_deref()
-            .map(|u| cap_utf8_bytes(u, MAX_PERSISTED_URL_BYTES));
+            .map(|u| clip_utf8(u, MAX_PERSISTED_URL_BYTES).to_owned());
         let title = tab
             .title
             .as_deref()
-            .map(|t| cap_utf8_bytes(t, MAX_PERSISTED_TITLE_BYTES));
+            .map(|t| clip_utf8(t, MAX_PERSISTED_TITLE_BYTES).to_owned());
         let pinned_app_id = tab
             .pinned_app_id
             .as_deref()
             .filter(|p| !p.is_empty())
-            .map(|p| cap_utf8_bytes(p, MAX_PERSISTED_PINNED_ID_BYTES));
+            .map(|p| clip_utf8(p, MAX_PERSISTED_PINNED_ID_BYTES).to_owned());
         let position = i64::try_from(tab.position).unwrap_or(0);
         let exists: bool = connection
             .query_row(

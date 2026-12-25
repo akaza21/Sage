@@ -6509,6 +6509,7 @@ dependencies = [
  "sage-repo-state",
  "sage-resource-monitor",
  "sage-terminal",
+ "sage-test-support",
  "sage-ui-model",
  "sage-voice",
  "sage-workbench-store",
@@ -6727,7 +6728,6 @@ dependencies = [
  "serde_json",
  "time",
  "tokio",
- "uuid",
  "windows-sys 0.61.2",
 ]
 

@@ -103,6 +103,11 @@ impl CodexBindingRegistration {
         &self.authority.models
     }
 
+    pub fn signed_out(&self) -> bool {
+        self.admitted()
+            .is_some_and(|binding| self.authority.models.signed_out(binding.binding_digest()))
+    }
+
     pub fn launch_models(&self, probe: bool) -> Option<Vec<ModelOption>> {
         let binding = self.admitted()?;
         if probe {

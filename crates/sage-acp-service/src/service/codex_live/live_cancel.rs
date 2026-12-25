@@ -3,7 +3,7 @@ use sage_acp_protocol::scheduler::RuntimeOwner;
 
 use super::{
     helpers::{map_slot_error, recovery_required},
-    types::{LiveHostRecovery, LiveHostRecoveryPhase, PendingCodexRecovery},
+    types::{LiveHostRecoveryPhase, PendingCodexRecovery},
 };
 
 impl Lane<'_> {
@@ -58,11 +58,11 @@ impl Lane<'_> {
         {
             return Ok(true);
         }
-        self.retain_codex_recovery(PendingCodexRecovery::LiveHost(LiveHostRecovery {
-            owner,
-            host,
-            phase: LiveHostRecoveryPhase::ReplacementPark,
-        }));
+        self.retain_codex_recovery(PendingCodexRecovery::live_host(
+            &owner,
+            &host,
+            LiveHostRecoveryPhase::ReplacementPark,
+        ));
         Err(recovery_required("an idle runtime could not be parked"))
     }
 
@@ -132,39 +132,16 @@ impl Lane<'_> {
     }
 
     pub(crate) fn forget_stale_owner_recovery(&self, owner: &RuntimeOwner) {
-        let mut retained = self
-            .codex_recovery
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        match retained.take() {
-            Some(PendingCodexRecovery::Runner {
-                owner: current,
-                runner,
-            }) if &current != owner => {
-                *retained = Some(PendingCodexRecovery::Runner {
-                    owner: current,
-                    runner,
-                });
+        let mut retained = self.recovery_slot();
+        let stale = match retained.as_ref() {
+            Some(PendingCodexRecovery::Runner { owner: current, .. }) => current == owner,
+            Some(PendingCodexRecovery::LiveHost(recovery)) => {
+                &recovery.owner == owner && !recovery.phase.keeps_host()
             }
-            Some(PendingCodexRecovery::LiveHost(recovery))
-                if &recovery.owner != owner
-                    || matches!(
-                        recovery.phase,
-                        LiveHostRecoveryPhase::ReplacementPark
-                            | LiveHostRecoveryPhase::NativeEnd
-                            | LiveHostRecoveryPhase::NativeEndInFlight
-                    ) =>
-            {
-                *retained = Some(PendingCodexRecovery::LiveHost(recovery));
-            }
-            Some(
-                recovery
-                @ (PendingCodexRecovery::Runner { .. } | PendingCodexRecovery::LiveHost(_)),
-            ) => {
-                drop(recovery);
-            }
-            Some(other) => *retained = Some(other),
-            None => {}
+            _ => false,
+        };
+        if stale {
+            retained.take();
         }
     }
 

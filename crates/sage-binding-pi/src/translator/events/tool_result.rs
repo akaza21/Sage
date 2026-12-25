@@ -1,6 +1,7 @@
 use serde_json::Value;
 
 use sage_acp_core::{ToolInsertOutcome, ToolLookup};
+use sage_core::text::clip_utf8;
 
 use crate::{
     decode::{bounded_string, external_id},
@@ -178,11 +179,7 @@ pub(super) fn tool_text(result: Option<&Value>) -> Result<Option<String>, Adapte
         if part.len() <= remaining {
             text.push_str(part);
         } else {
-            let mut end = remaining;
-            while end > 0 && !part.is_char_boundary(end) {
-                end -= 1;
-            }
-            text.push_str(&part[..end]);
+            text.push_str(clip_utf8(part, remaining));
             break;
         }
     }
@@ -280,19 +277,7 @@ pub(super) fn tool_detail(name: &str, args: Option<&Value>) -> Option<String> {
         }
         _ => None,
     }?;
-    let trimmed = raw.trim();
-    if trimmed.is_empty() {
-        return None;
-    }
-    let mut end = trimmed.len().min(512);
-    while end > 0 && !trimmed.is_char_boundary(end) {
-        end -= 1;
-    }
-    Some(if end < trimmed.len() {
-        format!("{}…", &trimmed[..end])
-    } else {
-        trimmed.to_owned()
-    })
+    sage_acp_core::compact_text(&raw)
 }
 
 pub(super) fn tool_exit_code(result: Option<&Value>) -> Option<i32> {

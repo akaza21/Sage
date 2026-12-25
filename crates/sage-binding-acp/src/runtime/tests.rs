@@ -1,7 +1,8 @@
 use serde_json::{Value, json};
 
 use sage_acp_core::{
-    AdapterCommand, AdapterEgress, AdapterEvent, AdapterRuntimeError, HarnessAdapter,
+    AdapterBatch, AdapterCommand, AdapterEgress, AdapterEvent, AdapterRuntimeError, HarnessAdapter,
+    StructuralError,
 };
 use sage_acp_protocol::{
     access_mode::SessionAccessMode, contract::SageServerRequestId, intent::NormalizedPayload,
@@ -28,13 +29,10 @@ fn start_turn(fixture: &mut Fixture) -> u64 {
 }
 
 fn elicit(fixture: &mut Fixture, params: Value) -> (SageServerRequestId, NormalizedPayload) {
-    let batch = fixture
-        .runtime
-        .ingest(
-            &frame(json!({"jsonrpc": "2.0", "id": 90, "method": "elicitation/create", "params": params})),
-            &Mapper,
-        )
-        .expect("elicitation");
+    let batch = ingest(
+        &mut fixture.runtime,
+        json!({"jsonrpc": "2.0", "id": 90, "method": "elicitation/create", "params": params}),
+    );
     let [
         AdapterEvent::PermissionRequest {
             external_request_id,
@@ -52,12 +50,41 @@ fn elicit(fixture: &mut Fixture, params: Value) -> (SageServerRequestId, Normali
     )
 }
 
+fn answer(
+    fixture: &mut Fixture,
+    request_id: SageServerRequestId,
+    decision: PermissionDecision,
+) -> Result<AdapterEgress, AdapterRuntimeError> {
+    fixture.runtime.command(AdapterCommand::ResolvePermission {
+        request_id,
+        decision,
+    })
+}
+
 fn form_params() -> Value {
     json!({"sessionId": SESSION, "mode": "form", "message": "Which branch?",
         "requestedSchema": {"type": "object", "properties": {
             "branch": {"type": "string", "title": "Branch",
                 "oneOf": [{"const": "main", "title": "main"}, {"const": "dev", "title": "dev"}]}
         }, "required": ["branch"]}})
+}
+
+fn auth_required() -> Value {
+    json!({"jsonrpc": "2.0", "id": 2,
+        "error": {"code": -32000, "message": "Authentication required"}})
+}
+
+fn tool_call(id: &str, kind: &str, status: &str) -> Value {
+    json!({"sessionUpdate": "tool_call", "toolCallId": id, "title": "Run tool",
+        "kind": kind, "status": status})
+}
+
+fn assert_refused_reply(batch: &AdapterBatch, id: u64) {
+    assert_eq!(batch.egress().len(), 1);
+    assert!(batch.egress()[0].token().is_reply());
+    let reply = wire(&batch.egress()[0]);
+    assert_eq!(reply["id"], id);
+    assert_eq!(reply["error"]["code"], -32000);
 }
 
 #[test]
@@ -95,27 +122,21 @@ fn initialize_advertises_what_sage_implements_and_reads_the_agent() {
 fn a_plain_turn_runs_without_any_mode_switch() {
     let mut fixture = running("plain");
     let prompt = start_turn(&mut fixture);
-    let batch = fixture
-        .runtime
-        .ingest(
-            &frame(json!({"jsonrpc": "2.0", "method": "session/update", "params": {"sessionId": SESSION,
-                "update": {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": "Hi there"}}}})),
-            &Mapper,
-        )
-        .expect("chunk");
+    let batch = session_update(
+        &mut fixture.runtime,
+        json!({"sessionUpdate": "agent_message_chunk",
+            "content": {"type": "text", "text": "Hi there"}}),
+    );
     assert!(
         batch
             .events()
             .iter()
             .any(|event| matches!(event, AdapterEvent::Item { .. }))
     );
-    let batch = fixture
-        .runtime
-        .ingest(
-            &frame(json!({"jsonrpc": "2.0", "id": prompt, "result": {"stopReason": "end_turn"}})),
-            &Mapper,
-        )
-        .expect("terminal");
+    let batch = ingest(
+        &mut fixture.runtime,
+        json!({"jsonrpc": "2.0", "id": prompt, "result": {"stopReason": "end_turn"}}),
+    );
     let AdapterEvent::Turn { id, state } = batch.events().last().expect("turn") else {
         panic!("terminal turn event");
     };
@@ -137,26 +158,19 @@ fn a_form_elicitation_is_answered_with_the_typed_content() {
     assert_eq!(user_input.expect("form").questions.as_slice().len(), 1);
     let answers =
         serde_json::from_value(json!([{"questionId": "branch", "selectedOption": "dev"}])).unwrap();
-    let reply = fixture
-        .runtime
-        .command(AdapterCommand::ResolvePermission {
-            request_id: request.clone(),
-            decision: PermissionDecision::Answer(answers),
-        })
-        .expect("answer");
+    let reply = answer(
+        &mut fixture,
+        request.clone(),
+        PermissionDecision::Answer(answers),
+    )
+    .expect("answer");
     assert!(reply.token().allow_request().is_some());
     assert_eq!(
         written(&mut fixture.runtime, reply),
         json!({"jsonrpc": "2.0", "id": 90, "result": {"action": "accept", "content": {"branch": "dev"}}})
     );
     assert!(
-        fixture
-            .runtime
-            .command(AdapterCommand::ResolvePermission {
-                request_id: request,
-                decision: PermissionDecision::DENY,
-            })
-            .is_err(),
+        answer(&mut fixture, request, PermissionDecision::DENY).is_err(),
         "an answered question cannot be answered again"
     );
 }
@@ -171,13 +185,7 @@ fn a_url_elicitation_is_accepted_without_content_and_a_deny_declines() {
             "message": "Sign in to the docs server", "url": "https://auth.example.com/authorize"}),
     );
     let none = serde_json::from_value(json!([])).unwrap();
-    let reply = fixture
-        .runtime
-        .command(AdapterCommand::ResolvePermission {
-            request_id: request,
-            decision: PermissionDecision::Answer(none),
-        })
-        .expect("accept");
+    let reply = answer(&mut fixture, request, PermissionDecision::Answer(none)).expect("answer");
     assert_eq!(
         written(&mut fixture.runtime, reply)["result"],
         json!({"action": "accept"})
@@ -186,13 +194,7 @@ fn a_url_elicitation_is_accepted_without_content_and_a_deny_declines() {
     let mut declined = running("decline");
     start_turn(&mut declined);
     let (request, _) = elicit(&mut declined, form_params());
-    let reply = declined
-        .runtime
-        .command(AdapterCommand::ResolvePermission {
-            request_id: request,
-            decision: PermissionDecision::DENY,
-        })
-        .expect("deny");
+    let reply = answer(&mut declined, request, PermissionDecision::DENY).expect("answer");
     assert!(reply.token().deny_request().is_some());
     declined
         .runtime
@@ -228,34 +230,20 @@ fn a_cancelled_turn_cancels_its_pending_elicitation() {
 #[test]
 fn an_elicitation_outside_a_turn_or_for_another_session_is_cancelled_at_once() {
     let mut fixture = running("idle");
-    let batch = fixture
-        .runtime
-        .ingest(
-            &frame(json!({"jsonrpc": "2.0", "id": 91, "method": "elicitation/create", "params": form_params()})),
-            &Mapper,
-        )
-        .expect("idle elicitation");
-    assert!(batch.events().is_empty());
-    assert_eq!(
-        wire(&batch.egress()[0])["result"],
-        json!({"action": "cancel"})
-    );
-
-    start_turn(&mut fixture);
     let mut foreign = form_params();
     foreign["sessionId"] = json!("another-session");
-    let batch = fixture
-        .runtime
-        .ingest(
-            &frame(json!({"jsonrpc": "2.0", "id": 92, "method": "elicitation/create", "params": foreign})),
-            &Mapper,
-        )
-        .expect("foreign elicitation");
-    assert!(batch.events().is_empty());
-    assert_eq!(
-        wire(&batch.egress()[0])["result"],
-        json!({"action": "cancel"})
-    );
+    for (case, params) in [("idle", form_params()), ("foreign", foreign)] {
+        let batch = ingest(
+            &mut fixture.runtime,
+            json!({"jsonrpc": "2.0", "id": 91, "method": "elicitation/create", "params": params}),
+        );
+        assert!(batch.events().is_empty(), "{case}");
+        let reply = wire(&batch.egress()[0]);
+        assert_eq!(reply["result"], json!({"action": "cancel"}), "{case}");
+        if case == "idle" {
+            start_turn(&mut fixture);
+        }
+    }
 }
 
 #[test]
@@ -267,13 +255,7 @@ fn sign_in_without_input_authenticates_and_opens_the_session_again() {
         json!([{"id": "browser", "name": "Browser sign-in"}]),
     );
     open_session(&mut fixture);
-    let batch = fixture
-        .runtime
-        .ingest(
-            &frame(json!({"jsonrpc": "2.0", "id": 2, "error": {"code": -32000, "message": "Authentication required"}})),
-            &Mapper,
-        )
-        .expect("refusal leads to authenticate");
+    let batch = ingest(&mut fixture.runtime, auth_required());
     let Ok([authenticate]) = <[AdapterEgress; 1]>::try_from(batch.into_parts().1) else {
         panic!("one authenticate request");
     };
@@ -281,13 +263,10 @@ fn sign_in_without_input_authenticates_and_opens_the_session_again() {
         written(&mut fixture.runtime, authenticate),
         json!({"jsonrpc": "2.0", "id": 3, "method": "authenticate", "params": {"methodId": "browser"}})
     );
-    let batch = fixture
-        .runtime
-        .ingest(
-            &frame(json!({"jsonrpc": "2.0", "id": 3, "result": {}})),
-            &Mapper,
-        )
-        .expect("authenticated");
+    let batch = ingest(
+        &mut fixture.runtime,
+        json!({"jsonrpc": "2.0", "id": 3, "result": {}}),
+    );
     let Ok([reopen]) = <[AdapterEgress; 1]>::try_from(batch.into_parts().1) else {
         panic!("session/new again");
     };
@@ -310,10 +289,7 @@ fn multiple_agent_auth_methods_refuse_without_guessing_and_record_offered_method
         ]),
     );
     open_session(&mut fixture);
-    let refused = fixture.runtime.ingest(
-        &frame(json!({"jsonrpc": "2.0", "id": 2, "error": {"code": -32000, "message": "Authentication required"}})),
-        &Mapper,
-    );
+    let refused = fixture.runtime.ingest(&frame(auth_required()), &Mapper);
     assert!(matches!(refused, Err(AdapterRuntimeError::SignInRequired)));
     let detail = fixture.runtime.refusal_detail().expect("refusal detail");
     assert_eq!(detail.offered_auth_methods().len(), 3);
@@ -331,71 +307,36 @@ fn multiple_agent_auth_methods_refuse_without_guessing_and_record_offered_method
 
 #[test]
 fn dense_acp_tool_update_recovers_while_dense_permission_request_fails_closed() {
-    use sage_acp_core::StructuralError;
+    let mut fixture = running("dense-tool");
+    start_turn(&mut fixture);
+    session_update(
+        &mut fixture.runtime,
+        tool_call("tool-1", "read", "in_progress"),
+    );
 
-    let mut fixture = custom_runtime("dense-tool");
-    initialize(&mut fixture, json!({}), json!([]));
-    let req = open_session(&mut fixture);
-    ready(&mut fixture, req["id"].as_u64().unwrap());
-    let _turn = start_turn(&mut fixture);
-
-    let start_tool = frame(json!({
-        "jsonrpc": "2.0",
-        "method": "session/update",
-        "params": {
-            "sessionId": SESSION,
-            "update": {
-                "sessionUpdate": "tool_call",
-                "toolCallId": "tool-1",
-                "title": "Read file",
-                "kind": "read",
-                "status": "in_progress"
-            }
-        }
-    }));
-    fixture
-        .runtime
-        .ingest(&start_tool, &Mapper)
-        .expect("start tool");
-
-    let dense_tool = frame(json!({
-        "jsonrpc": "2.0",
-        "method": "session/update",
-        "params": {
-            "sessionId": SESSION,
-            "update": {
-                "sessionUpdate": "tool_call_update",
-                "toolCallId": "tool-1",
-                "title": "Read file",
-                "kind": "read",
-                "status": "completed",
-                "rawOutput": { "tree": vec![json!({"path": "f.rs"}); 700] }
-            }
-        }
-    }));
+    let mut dense = tool_call("tool-1", "read", "completed");
+    dense["sessionUpdate"] = json!("tool_call_update");
+    dense["rawOutput"] = json!({"tree": vec![json!({"path": "f.rs"}); 700]});
+    let dense = frame(json!({"jsonrpc": "2.0", "method": "session/update",
+        "params": {"sessionId": SESSION, "update": dense}}));
     assert_eq!(
-        fixture.runtime.validate_ingress(&dense_tool),
+        fixture.runtime.validate_ingress(&dense),
         Err(StructuralError::ArrayTooLarge)
     );
     let recovered = fixture
         .runtime
-        .recover_structural_frame(&dense_tool, StructuralError::ArrayTooLarge, &Mapper)
+        .recover_structural_frame(&dense, StructuralError::ArrayTooLarge, &Mapper)
         .expect("dense ACP tool update recovers cleanly");
     assert!(matches!(recovered.events(), [AdapterEvent::Item { .. }]));
 
     let dense_perm = frame(json!({
-        "jsonrpc": "2.0",
-        "id": 99,
-        "method": "session/request_permission",
-        "params": { "sessionId": SESSION, "options": vec![json!({"optionId":"allow","kind":"allow_once"}); 700] }
+        "jsonrpc": "2.0", "id": 99, "method": "session/request_permission",
+        "params": {"sessionId": SESSION,
+            "options": vec![json!({"optionId": "allow", "kind": "allow_once"}); 700]}
     }));
     let refused = fixture
         .runtime
         .recover_structural_frame(&dense_perm, StructuralError::ArrayTooLarge, &Mapper)
         .expect("unadmittable dense permission refuses cleanly instead of tearing down");
-    assert_eq!(refused.egress().len(), 1);
-    assert!(refused.egress()[0].token().is_reply());
-    let wire: Value = serde_json::from_slice(refused.egress()[0].frame().payload()).unwrap();
-    assert_eq!(wire["id"], 99);
-    assert_eq!(wire["error"]["code"], -32000);
+    assert_refused_reply(&refused, 99);
 }

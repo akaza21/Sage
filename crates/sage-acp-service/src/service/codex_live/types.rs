@@ -109,6 +109,17 @@ pub(in crate::service) enum LiveHostRecoveryPhase {
     },
 }
 
+impl LiveHostRecoveryPhase {
+    pub(super) fn ends_natively(&self) -> bool {
+        matches!(self, Self::NativeEnd | Self::NativeEndInFlight)
+    }
+
+    /// Stopping and closing the session leave these phases alone.
+    pub(super) fn keeps_host(&self) -> bool {
+        matches!(self, Self::ReplacementPark) || self.ends_natively()
+    }
+}
+
 pub(in crate::service) enum ClosedShutdownAuthority {
     Host,
     Token(sage_acp_core::ZeroProcessToken),
@@ -199,6 +210,31 @@ pub(crate) enum PendingCodexRecovery {
 }
 
 impl PendingCodexRecovery {
+    pub(super) fn live_host(
+        owner: &RuntimeOwner,
+        host: &Arc<RuntimeHost>,
+        phase: LiveHostRecoveryPhase,
+    ) -> Self {
+        Self::LiveHost(LiveHostRecovery {
+            owner: owner.clone(),
+            host: Arc::clone(host),
+            phase,
+        })
+    }
+
+    pub(super) fn startup_host(&self) -> Option<&Arc<RuntimeHost>> {
+        match self {
+            Self::Journal {
+                host: Some((host, _)),
+                ..
+            }
+            | Self::StartupHost { host, .. }
+            | Self::Projection { host, .. }
+            | Self::ProjectionToken { host, .. } => Some(host),
+            _ => None,
+        }
+    }
+
     pub(in crate::service) fn owner(&self) -> Option<RuntimeOwner> {
         match self {
             Self::Activation { recovery } => Some(recovery.owner().clone()),

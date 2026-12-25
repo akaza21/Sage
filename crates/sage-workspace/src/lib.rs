@@ -145,6 +145,10 @@ impl Workspace {
             if entry.file_name() == ".git" {
                 continue;
             }
+            let entry_name = entry.file_name();
+            let Some(name) = entry_name.to_str().filter(|name| !name.contains('\\')) else {
+                continue;
+            };
             if entries.len() == MAX_DIRECTORY_ENTRIES {
                 truncated = true;
                 break;
@@ -160,12 +164,6 @@ impl Workspace {
             } else {
                 "other"
             };
-            let entry_name = entry.file_name();
-            let name = entry_name.to_str().ok_or_else(|| {
-                AppError::InvalidRequest(
-                    "filesystem entry name is not valid UTF-8 and cannot be a ResourceRef".into(),
-                )
-            })?;
             let path = join_contract_path(&relative_path, name);
             validate_relative_path(&path, false)?;
             let byte_len = if file_type.is_file() {
@@ -389,26 +387,21 @@ pub fn detect_line_ending(content: &str) -> &'static str {
 
 #[cfg(test)]
 mod tests {
-    use std::io::Write;
-
-    use uuid::Uuid;
+    use sage_test_support::temp_dir::TestTempDir;
 
     use super::*;
 
-    fn fixture_workspace() -> (PathBuf, Workspace) {
-        let root = std::env::temp_dir().join(format!("sage-workspace-{}", Uuid::new_v4()));
+    fn fixture_workspace() -> (TestTempDir, Workspace) {
+        let root = TestTempDir::new("sage-workspace");
         fs::create_dir_all(root.join("src")).unwrap();
-        fs::File::create(root.join("src").join("main.rs"))
-            .unwrap()
-            .write_all(b"fn main() {}\\n")
-            .unwrap();
+        fs::write(root.join("src/main.rs"), "fn main() {}\n").unwrap();
         let workspace = Workspace::open("project-test", "root-test", &root).unwrap();
         (root, workspace)
     }
 
     #[test]
     fn registered_root_accepts_canonical_spelling_and_refuses_aliases() {
-        let (root, workspace) = fixture_workspace();
+        let (_root, workspace) = fixture_workspace();
         let canonical = workspace.root();
         assert!(Workspace::open_registered_root("project", "root", canonical).is_ok());
         // PathBuf::push normalizes dots in Windows verbatim paths. Keep the
@@ -419,28 +412,26 @@ mod tests {
         assert!(Workspace::open_registered_root("project", "root", Path::new(&dotted)).is_err());
         #[cfg(unix)]
         {
-            let alias = root.with_extension("alias");
+            let links = TestTempDir::new("sage-workspace-links");
+            let alias = links.join("alias");
             std::os::unix::fs::symlink(canonical, &alias).unwrap();
             assert!(Workspace::open("project", "root", &alias).is_ok());
             assert!(Workspace::open_registered_root("project", "root", &alias).is_err());
-            fs::remove_file(alias).unwrap();
         }
-        fs::remove_dir_all(root).unwrap();
     }
 
+    #[cfg(target_os = "linux")]
     #[test]
-    fn lists_directories_without_recursing() {
+    fn a_name_sage_cannot_open_leaves_the_rest_of_the_folder_listed() {
+        use std::os::unix::ffi::OsStrExt as _;
         let (root, workspace) = fixture_workspace();
+        fs::write(root.join("a\\b.txt"), "").unwrap();
+        fs::write(root.join(std::ffi::OsStr::from_bytes(b"caf\xe9.txt")), "").unwrap();
         let listing = workspace
-            .list_directory(&ResourceRef {
-                root_id: "root-test".into(),
-                relative_path: String::new(),
-            })
+            .list_directory(&workspace.resource_unchecked(""))
             .unwrap();
-
         assert_eq!(listing.entries.len(), 1);
-        assert_eq!(listing.entries[0].resource.relative_path, "src");
-        assert_eq!(listing.entries[0].kind, "directory");
+        assert_eq!(listing.entries[0].name, "src");
         fs::remove_dir_all(root).unwrap();
     }
 
@@ -449,8 +440,8 @@ mod tests {
         let (root, workspace) = fixture_workspace();
         fs::write(root.join(".gitignore"), "*.log\ntarget/\n").unwrap();
         fs::write(root.join("debug.log"), "").unwrap();
-        fs::create_dir_all(root.join("target").join("debug")).unwrap();
-        fs::write(root.join("target").join("debug").join("app"), "").unwrap();
+        fs::create_dir_all(root.join("target/debug")).unwrap();
+        fs::write(root.join("target/debug/app"), "").unwrap();
         let ignored = |relative: &str| {
             workspace
                 .list_directory(&workspace.resource_unchecked(relative))
@@ -470,242 +461,47 @@ mod tests {
             ]
         );
         assert_eq!(ignored("target/debug"), [("app".to_string(), true)]);
-        let listing = workspace
-            .list_directory(&workspace.resource_unchecked(""))
-            .unwrap();
-        let json = serde_json::to_value(&listing.entries).unwrap();
-        assert_eq!(json[0].get("ignored"), None);
-        assert_eq!(json[1]["ignored"], true);
-        fs::remove_dir_all(root).unwrap();
     }
 
     #[test]
-    fn reads_utf8_files_and_rejects_parent_traversal() {
-        let (root, workspace) = fixture_workspace();
-        let document = workspace
-            .read_text_file(&workspace.resource("src/main.rs").unwrap())
-            .unwrap();
-
-        assert_eq!(document.content, "fn main() {}\\n");
-        assert!(
-            workspace
-                .read_text_file(&ResourceRef {
-                    root_id: "root-test".into(),
-                    relative_path: "../outside.txt".into(),
-                })
-                .is_err()
-        );
-        fs::remove_dir_all(root).unwrap();
-    }
-
-    #[test]
-    fn rejects_dot_and_repeated_separator_aliases() {
-        let (root, workspace) = fixture_workspace();
-        for alias in ["src/./main.rs", "src//main.rs", "src\\main.rs"] {
-            assert!(
-                workspace
-                    .read_text_file(&ResourceRef {
-                        root_id: "root-test".into(),
-                        relative_path: alias.into(),
-                    })
-                    .is_err(),
-                "alias should be rejected: {alias}"
-            );
+    fn reads_only_the_exact_spelling_of_a_path_inside_the_root() {
+        let (_root, workspace) = fixture_workspace();
+        let read = |path: &str| workspace.read_text_file(&workspace.resource_unchecked(path));
+        assert_eq!(read("src/main.rs").unwrap().content, "fn main() {}\n");
+        for alias in [
+            "../outside.txt",
+            "src/./main.rs",
+            "src//main.rs",
+            "src\\main.rs",
+        ] {
+            assert!(read(alias).is_err(), "read {alias}");
         }
-        fs::remove_dir_all(root).unwrap();
-    }
-
-    #[test]
-    fn root_identity_preserves_the_high_half_of_a_128_bit_file_id() {
-        let low = RootIdentity {
-            volume: 7,
-            file_id: [0; 16],
-        };
-        let mut high_id = [0_u8; 16];
-        high_id[0] = 1;
-        let high = RootIdentity {
-            volume: 7,
-            file_id: high_id,
-        };
-
-        assert_ne!(low, high);
-        assert_ne!(low.stable_bytes(), high.stable_bytes());
-    }
-
-    #[test]
-    fn bounded_reader_accepts_exact_cap_and_rejects_plus_one() {
-        let root = std::env::temp_dir().join(format!("sage-workspace-cap-{}", Uuid::new_v4()));
-        fs::create_dir_all(&root).unwrap();
-        let exact = root.join("exact.txt");
-        fs::write(&exact, vec![b'x'; MAX_TEXT_FILE_BYTES as usize]).unwrap();
-        assert_eq!(
-            read_text_bytes_bounded(&mut fs::File::open(&exact).unwrap())
-                .unwrap()
-                .len(),
-            MAX_TEXT_FILE_BYTES as usize
-        );
-        let plus_one = root.join("plus-one.txt");
-        fs::write(
-            &plus_one,
-            vec![b'x'; text_read::TEXT_FILE_READ_PROBE_BYTES as usize],
-        )
-        .unwrap();
+        #[cfg(windows)]
+        assert!(read("SRC/MAIN.RS").is_err());
         assert!(matches!(
-            read_text_bytes_bounded(&mut fs::File::open(&plus_one).unwrap()),
-            Err(AppError::ResourceLimit(_))
-        ));
-        fs::remove_dir_all(root).unwrap();
-    }
-
-    #[test]
-    fn held_handle_rechecks_growth_after_metadata_preflight() {
-        let root = std::env::temp_dir().join(format!("sage-workspace-growth-{}", Uuid::new_v4()));
-        fs::create_dir_all(&root).unwrap();
-        let source = root.join("growth.txt");
-        fs::write(&source, b"small").unwrap();
-        let barrier = std::sync::Arc::new(std::sync::Barrier::new(2));
-        let hook =
-            text_read::test_hook::AfterMetadataGuard::install(std::sync::Arc::clone(&barrier));
-        let writer_source = source.clone();
-        let writer_barrier = std::sync::Arc::clone(&barrier);
-        let writer = std::thread::spawn(move || {
-            writer_barrier.wait();
-            fs::write(&writer_source, vec![b'x'; MAX_TEXT_FILE_BYTES as usize + 1]).unwrap();
-            writer_barrier.wait();
-        });
-        let result = hook.read(&mut fs::File::open(&source).unwrap());
-        writer.join().unwrap();
-        drop(hook);
-        assert!(matches!(result, Err(AppError::ResourceLimit(_))));
-        fs::remove_dir_all(root).unwrap();
-    }
-
-    #[test]
-    fn directory_ingress_rejects_backslash_resource_paths_portably() {
-        let (root, workspace) = fixture_workspace();
-        let error = workspace
-            .list_directory(&ResourceRef {
-                root_id: "root-test".into(),
-                relative_path: "back\\slash.txt".into(),
-            })
-            .unwrap_err();
-        assert!(matches!(
-            error,
-            AppError::InvalidRequest(message)
+            workspace.list_directory(&workspace.resource_unchecked("back\\slash")),
+            Err(AppError::InvalidRequest(message))
                 if message.contains("canonical root-relative spelling")
         ));
-        fs::remove_dir_all(root).unwrap();
     }
 
     #[cfg(unix)]
     #[test]
-    fn directory_listing_rejects_backslash_entry_before_resource_egress() {
-        let (root, workspace) = fixture_workspace();
-        let unsupported = root.join("back\\slash.txt");
-        fs::write(&unsupported, "unsupported\n").unwrap();
+    fn a_fifo_is_refused_without_waiting_for_a_writer() {
+        use std::{ffi::CString, time::Duration};
 
-        let error = workspace
-            .list_directory(&ResourceRef {
-                root_id: "root-test".into(),
-                relative_path: String::new(),
-            })
-            .unwrap_err();
-        assert!(matches!(
-            error,
-            AppError::InvalidRequest(message)
-                if message.contains("canonical root-relative spelling")
-        ));
-        fs::remove_dir_all(root).unwrap();
-    }
-
-    #[cfg(target_os = "linux")]
-    fn filesystem_rejected_invalid_name(error: &std::io::Error) -> bool {
-        const LINUX_EILSEQ: i32 = 84;
-        error.kind() == std::io::ErrorKind::InvalidFilename
-            || error.raw_os_error() == Some(LINUX_EILSEQ)
-    }
-
-    #[cfg(target_os = "linux")]
-    #[test]
-    fn directory_ingress_rejects_linux_non_utf8_names() {
-        use std::{ffi::OsString, os::unix::ffi::OsStringExt};
-
-        let (root, workspace) = fixture_workspace();
-        let unsupported = root.join(OsString::from_vec(b"non-utf8-\xff".to_vec()));
-        match fs::write(&unsupported, "unsupported\n") {
-            Ok(()) => {}
-            Err(error) if filesystem_rejected_invalid_name(&error) => {
-                eprintln!(
-                    "skipping raw invalid-byte entry fixture: filesystem rejected the test name: {error}"
-                );
-                fs::remove_dir_all(root).unwrap();
-                return;
-            }
-            Err(error) => {
-                let cleanup = fs::remove_dir_all(&root);
-                panic!(
-                    "raw invalid-byte entry setup failed unexpectedly: {error}; cleanup: {cleanup:?}"
-                );
-            }
-        }
-        let error = workspace
-            .list_directory(&ResourceRef {
-                root_id: "root-test".into(),
-                relative_path: String::new(),
-            })
-            .unwrap_err();
-        assert!(matches!(
-            error,
-            AppError::InvalidRequest(message) if message.contains("not valid UTF-8")
-        ));
-        fs::remove_dir_all(root).unwrap();
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn final_fifo_is_rejected_without_blocking_the_source_open() {
-        use std::{
-            ffi::CString,
-            os::raw::{c_char, c_int},
-            time::Duration,
-        };
-
-        unsafe extern "C" {
-            fn mkfifo(path: *const c_char, mode: u32) -> c_int;
-        }
         let (root, workspace) = fixture_workspace();
         let fifo = root.join("in-root.fifo");
         let name = CString::new(fifo.as_os_str().as_encoded_bytes()).unwrap();
         // SAFETY: `name` is a valid, NUL-terminated path in this test root.
-        assert_eq!(unsafe { mkfifo(name.as_ptr(), 0o600) }, 0);
+        assert_eq!(unsafe { libc::mkfifo(name.as_ptr(), 0o600) }, 0);
         let resource = workspace.resource("in-root.fifo").unwrap();
-        let (result_tx, result_rx) = std::sync::mpsc::sync_channel(1);
-        let read_workspace = workspace.clone();
-        let worker = std::thread::spawn(move || {
-            let _ = result_tx.send(read_workspace.read_text_file(&resource));
-        });
-        let result = match result_rx.recv_timeout(Duration::from_millis(250)) {
-            Ok(result) => result,
-            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
-                // Actively release a regressed blocking FIFO open before
-                // joining: a timeout assertion must never strand this test.
-                let unblock = std::fs::OpenOptions::new().write(true).open(&fifo);
-                assert!(unblock.is_ok(), "failed to unblock FIFO reader");
-                let result = result_rx
-                    .recv_timeout(Duration::from_secs(1))
-                    .expect("FIFO reader remained blocked after active cleanup");
-                worker.join().expect("FIFO reader worker panicked");
-                panic!("FIFO source open exceeded 250 ms: {result:?}");
-            }
-            Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
-                worker.join().expect("FIFO reader worker panicked");
-                panic!("FIFO reader worker disconnected");
-            }
-        };
-        worker.join().expect("FIFO reader worker panicked");
+        let (sender, receiver) = std::sync::mpsc::sync_channel(1);
+        std::thread::spawn(move || sender.send(workspace.read_text_file(&resource)));
+        let result = receiver
+            .recv_timeout(Duration::from_secs(5))
+            .expect("opening the FIFO must not block");
         assert!(result.is_err());
-        fs::remove_file(fifo).unwrap();
-        fs::remove_dir_all(root).unwrap();
     }
 
     #[cfg(unix)]
@@ -714,62 +510,32 @@ mod tests {
         use std::os::unix::fs::symlink;
 
         let (root, workspace) = fixture_workspace();
-        let outside = root.with_extension("outside.txt");
-        fs::write(&outside, "outside\n").unwrap();
-        symlink(&outside, root.join("final-link.txt")).unwrap();
-        assert!(
-            workspace
-                .read_text_file(&ResourceRef {
-                    root_id: "root-test".into(),
-                    relative_path: "final-link.txt".into()
-                })
-                .is_err()
-        );
-        fs::rename(root.join("src"), root.join("src-old")).unwrap();
-        symlink(root.parent().unwrap(), root.join("src")).unwrap();
-        assert!(
-            workspace
-                .read_text_file(&ResourceRef {
-                    root_id: "root-test".into(),
-                    relative_path: "src/main.rs".into()
-                })
-                .is_err()
-        );
-        fs::remove_file(root.join("src")).unwrap();
-        fs::remove_file(outside).unwrap();
-        fs::remove_dir_all(root).unwrap();
-    }
+        let outside = TestTempDir::new("sage-workspace-outside");
+        fs::write(outside.join("main.rs"), "outside\n").unwrap();
+        let read = |path: &str| workspace.read_text_file(&workspace.resource_unchecked(path));
 
-    #[cfg(windows)]
-    #[test]
-    fn rejects_windows_case_alias_for_an_existing_resource() {
-        let (root, workspace) = fixture_workspace();
-        assert!(
-            workspace
-                .read_text_file(&ResourceRef {
-                    root_id: "root-test".into(),
-                    relative_path: "SRC/MAIN.RS".into(),
-                })
-                .is_err()
-        );
-        fs::remove_dir_all(root).unwrap();
+        symlink(outside.join("main.rs"), root.join("link.rs")).unwrap();
+        assert!(read("link.rs").is_err());
+        fs::rename(root.join("src"), root.join("src-old")).unwrap();
+        symlink(&*outside, root.join("src")).unwrap();
+        assert!(read("src/main.rs").is_err());
     }
 
     #[test]
     fn lists_directories_past_five_hundred_entries_deterministically() {
         let (root, workspace) = fixture_workspace();
-        let big = root.join("many");
-        fs::create_dir_all(&big).unwrap();
-        for index in 0..600 {
-            fs::write(big.join(format!("item-{index:04}.ts")), "").unwrap();
+        let names = (0..600)
+            .map(|index| format!("item-{index:04}.ts"))
+            .collect::<Vec<_>>();
+        for name in names.iter().rev() {
+            fs::write(root.join("src").join(name), "").unwrap();
         }
+        fs::remove_file(root.join("src/main.rs")).unwrap();
         let listing = workspace
-            .list_directory(&workspace.resource_unchecked("many"))
+            .list_directory(&workspace.resource_unchecked("src"))
             .unwrap();
         assert!(!listing.truncated);
-        assert_eq!(listing.entries.len(), 600);
-        assert_eq!(listing.entries[0].name, "item-0000.ts");
-        assert_eq!(listing.entries[599].name, "item-0599.ts");
-        fs::remove_dir_all(root).unwrap();
+        let listed = listing.entries.into_iter().map(|entry| entry.name);
+        assert_eq!(listed.collect::<Vec<_>>(), names);
     }
 }

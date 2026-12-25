@@ -228,6 +228,20 @@ impl DelegationHandle {
         }
     }
 
+    pub(super) async fn ask<T>(
+        &self,
+        command: impl FnOnce(oneshot::Sender<Result<T, DelegationError>>) -> SupervisorCmd,
+    ) -> Result<T, DelegationError> {
+        let lost = |message| DelegationError::new(DelegationErrorCode::Internal, message);
+        let (tx, rx) = oneshot::channel();
+        self.tx
+            .send(command(tx))
+            .await
+            .map_err(|_| lost("Delegation supervisor unavailable"))?;
+        rx.await
+            .map_err(|_| lost("Delegation supervisor dropped reply"))?
+    }
+
     pub async fn send_message(
         &self,
         project_id: String,
@@ -236,29 +250,15 @@ impl DelegationHandle {
         prompt: String,
         delivery: String,
     ) -> Result<DispatchReceipt, DelegationError> {
-        let (tx, rx) = oneshot::channel();
-        self.tx
-            .send(SupervisorCmd::SendMessage {
-                project_id,
-                parent_chat_id,
-                child_chat_id,
-                prompt,
-                delivery,
-                reply: tx,
-            })
-            .await
-            .map_err(|_| {
-                DelegationError::new(
-                    DelegationErrorCode::Internal,
-                    "Delegation supervisor unavailable",
-                )
-            })?;
-        rx.await.map_err(|_| {
-            DelegationError::new(
-                DelegationErrorCode::Internal,
-                "Delegation supervisor dropped reply",
-            )
-        })?
+        self.ask(|reply| SupervisorCmd::SendMessage {
+            project_id,
+            parent_chat_id,
+            child_chat_id,
+            prompt,
+            delivery,
+            reply,
+        })
+        .await
     }
 
     pub async fn cancel_subthread(
@@ -270,30 +270,16 @@ impl DelegationHandle {
         reason: String,
         notify_parent: bool,
     ) -> Result<(bool, Vec<String>), DelegationError> {
-        let (tx, rx) = oneshot::channel();
-        self.tx
-            .send(SupervisorCmd::CancelSubthread {
-                project_id,
-                parent_chat_id,
-                child_chat_id,
-                cascade,
-                reason,
-                notify_parent,
-                reply: tx,
-            })
-            .await
-            .map_err(|_| {
-                DelegationError::new(
-                    DelegationErrorCode::Internal,
-                    "Delegation supervisor unavailable",
-                )
-            })?;
-        rx.await.map_err(|_| {
-            DelegationError::new(
-                DelegationErrorCode::Internal,
-                "Delegation supervisor dropped reply",
-            )
-        })?
+        self.ask(|reply| SupervisorCmd::CancelSubthread {
+            project_id,
+            parent_chat_id,
+            child_chat_id,
+            cascade,
+            reason,
+            notify_parent,
+            reply,
+        })
+        .await
     }
 
     pub async fn cancel_descendants(

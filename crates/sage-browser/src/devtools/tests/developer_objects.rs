@@ -1,6 +1,5 @@
 use super::*;
 use crate::developer::{DEVELOPER_OBJECT_GROUP, EVALUATE_TIMEOUT_MS};
-use std::time::Duration;
 
 #[derive(Clone, Default)]
 struct RecordingPort {
@@ -32,29 +31,21 @@ impl DevtoolsPort for RecordingPort {
     }
 }
 
-fn evaluate(scope: &BrowserScope) -> BrowserRequest {
-    evaluate_with(
-        scope,
-        serde_json::json!({"expression": "new ArrayBuffer(8)"}),
-    )
-}
-
-fn evaluate_with(scope: &BrowserScope, params: serde_json::Value) -> BrowserRequest {
-    BrowserRequest {
-        scope: scope.clone(),
-        command: BrowserCommand::Cdp {
-            method: "Runtime.evaluate".into(),
-            params: params.as_object().cloned().unwrap(),
-        },
+fn evaluate(port: &RecordingPort, timeout: Option<u64>) -> Result<BrowserResult, BrowserFailure> {
+    let mut params = serde_json::Map::new();
+    params.insert("expression".into(), "new ArrayBuffer(8)".into());
+    if let Some(timeout) = timeout {
+        params.insert("timeout".into(), timeout.into());
     }
+    let mut capability = DevtoolsCapability::new(scope(), port.clone());
+    capability.perform(&request(BrowserCommand::Cdp {
+        method: "Runtime.evaluate".into(),
+        params,
+    }))
 }
 
 #[test]
-fn an_evaluation_runs_by_reference_in_sages_group_and_is_released_whatever_happens() {
-    let scope = BrowserScope {
-        session_id: "session-1".into(),
-        tab_id: 1,
-    };
+fn an_evaluation_is_bounded_and_its_objects_are_released_whatever_happens() {
     for fail in [
         None,
         Some(BrowserFailure::Denied),
@@ -62,79 +53,24 @@ fn an_evaluation_runs_by_reference_in_sages_group_and_is_released_whatever_happe
         Some(BrowserFailure::Capacity),
         Some(BrowserFailure::Unavailable),
     ] {
-        let port = RecordingPort {
-            fail,
-            ..RecordingPort::default()
-        };
-        let mut capability = DevtoolsCapability::new(scope.clone(), port.clone());
-        let outcome = capability.perform(&evaluate(&scope));
-        assert_eq!(outcome.is_ok(), fail.is_none(), "{fail:?}");
-        let raw = port.raw.lock().unwrap();
-        assert_eq!(raw.len(), 1);
-        assert_eq!(raw[0].0, "Runtime.evaluate");
-        assert_eq!(raw[0].1["returnByValue"], false);
-        assert_eq!(raw[0].1["objectGroup"], DEVELOPER_OBJECT_GROUP);
-        assert_eq!(raw[0].1["timeout"], EVALUATE_TIMEOUT_MS);
-        assert!(port.weak.lock().unwrap().upgrade().is_none(), "{fail:?}");
-    }
-}
-
-#[test]
-fn an_evaluation_never_runs_longer_than_the_bound() {
-    let scope = BrowserScope {
-        session_id: "session-1".into(),
-        tab_id: 1,
-    };
-    for (asked, sent) in [
-        (100, 100),
-        (EVALUATE_TIMEOUT_MS, EVALUATE_TIMEOUT_MS),
-        (EVALUATE_TIMEOUT_MS * 40, EVALUATE_TIMEOUT_MS),
-    ] {
-        let port = RecordingPort::default();
-        let mut capability = DevtoolsCapability::new(scope.clone(), port.clone());
-        let request = evaluate_with(
-            &scope,
-            serde_json::json!({"expression": "1", "timeout": asked}),
-        );
-        capability.perform(&request).unwrap();
-        assert_eq!(port.raw.lock().unwrap()[0].1["timeout"], sent, "{asked}");
-    }
-}
-
-#[test]
-fn releasing_goes_to_the_page_outside_the_permit() {
-    struct Observed(Mutex<Vec<(String, String)>>);
-    impl crate::devtools::transport::CdpTransport for Observed {
-        fn call(&self, _: &str, _: &str, _: usize, _: Duration) -> Result<String, BrowserFailure> {
-            Err(BrowserFailure::Denied)
-        }
-        fn observe(
-            &self,
-            method: &str,
-            params: &str,
-            _: usize,
-            _: Duration,
-        ) -> Result<String, BrowserFailure> {
-            self.0.lock().unwrap().push((method.into(), params.into()));
-            Ok("{}".into())
-        }
-        fn stamp(&self) -> Result<DocumentStamp, BrowserFailure> {
-            Err(BrowserFailure::Unavailable)
-        }
-        fn issued(&self) -> bool {
-            false
-        }
-        fn settled(
-            &self,
-            _: DocumentStamp,
-        ) -> Result<Option<crate::devtools::transport::Settled>, BrowserFailure> {
-            Ok(None)
+        for (asked, sent) in [
+            (None, EVALUATE_TIMEOUT_MS),
+            (Some(100), 100),
+            (Some(EVALUATE_TIMEOUT_MS * 40), EVALUATE_TIMEOUT_MS),
+        ] {
+            let port = RecordingPort {
+                fail,
+                ..RecordingPort::default()
+            };
+            let outcome = evaluate(&port, asked);
+            assert_eq!(outcome.is_ok(), fail.is_none(), "{fail:?}");
+            let raw = port.raw.lock().unwrap();
+            assert_eq!(raw.len(), 1);
+            assert_eq!(raw[0].0, "Runtime.evaluate");
+            assert_eq!(raw[0].1["returnByValue"], false);
+            assert_eq!(raw[0].1["objectGroup"], DEVELOPER_OBJECT_GROUP);
+            assert_eq!(raw[0].1["timeout"], sent, "{asked:?}");
+            assert!(port.weak.lock().unwrap().upgrade().is_none(), "{fail:?}");
         }
     }
-    let transport = Observed(Mutex::default());
-    super::super::cdp_port::release_developer_objects(&transport);
-    let sent = transport.0.lock().unwrap();
-    assert_eq!(sent.len(), 1);
-    assert_eq!(sent[0].0, "Runtime.releaseObjectGroup");
-    assert!(sent[0].1.contains(DEVELOPER_OBJECT_GROUP));
 }

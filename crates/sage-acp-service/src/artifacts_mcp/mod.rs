@@ -7,9 +7,8 @@ mod widget_schema;
 use std::sync::Arc;
 
 pub use mcp::{
-    ArtifactsMcpPort, ArtifactsMcpServer, ArtifactsPortError, CreateArtifactArgs,
-    CreateArtifactResult, PatchArtifactArgs, ReadArtifactArgs, UpdateArtifactArgs,
-    UpdateArtifactResult, artifacts_mcp_tools,
+    ArtifactsMcpPort, ArtifactsMcpServer, CreateArtifactArgs, PatchArtifactArgs, ReadArtifactArgs,
+    SavedArtifact, UpdateArtifactArgs, artifacts_mcp_tools,
 };
 pub use sanitize::validate_artifact_payload;
 pub use store_port::StoreArtifactsPort;

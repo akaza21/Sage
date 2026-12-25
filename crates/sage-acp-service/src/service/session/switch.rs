@@ -1,5 +1,5 @@
 use sage_acp_core::ProjectionChangedV1;
-use sage_acp_protocol::contract::{ProjectionRevision, SafeText};
+use sage_acp_protocol::contract::ProjectionRevision;
 
 use crate::service::{AcpService, ChatRuntimeRelease, CodexSessionError, explicit_close_deadline};
 use sage_acp_store::{
@@ -16,19 +16,7 @@ impl AcpService {
         mut command: StartSessionCommand,
         carry_context: bool,
     ) -> Result<SessionMutation, CodexSessionError> {
-        let identity = admitted.identity();
-        if command.binding_id.as_str() != admitted.binding_id() {
-            return Err(CodexSessionError::Intent);
-        }
-        project_root
-            .revalidate()
-            .map_err(|_| CodexSessionError::Intent)?;
-        self.admit_session_model(&admitted, project_root, &command)?;
-        command.binding_digest = identity.binding_digest_hex.to_owned();
-        command.harness_version = (!identity.harness_version.is_empty())
-            .then(|| SafeText::new("harnessVersion", identity.harness_version))
-            .transpose()
-            .map_err(|_| CodexSessionError::Intent)?;
+        self.admit_session_start(&admitted, project_root, &mut command)?;
 
         if let Err(release) = self.release_chat_runtime(
             &command.project_id,

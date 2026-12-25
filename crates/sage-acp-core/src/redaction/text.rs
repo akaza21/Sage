@@ -4,6 +4,7 @@ use regex::Regex;
 use unicode_segmentation::UnicodeSegmentation;
 
 use sage_acp_protocol::contract::ContractError;
+use sage_core::text::clip_utf8;
 
 #[path = "command.rs"]
 pub(crate) mod command;
@@ -241,10 +242,7 @@ struct Key {
 
 impl Key {
     fn ahead(text: &str) -> Self {
-        let mut scan = text.len().min(KEY_SCAN_BYTES);
-        while !text.is_char_boundary(scan) {
-            scan -= 1;
-        }
+        let scan = clip_utf8(text, KEY_SCAN_BYTES).len();
         let window = &text[..scan];
         let end = window
             .find(|character: char| character.is_whitespace() || TOKEN_JOINERS.contains(&character))
@@ -320,11 +318,10 @@ pub fn clip_display(value: &str, max: usize) -> String {
     if value.len() <= max {
         return value.to_owned();
     }
-    let mut end = max.saturating_sub(CLIPPED.len());
-    while !value.is_char_boundary(end) {
-        end -= 1;
-    }
-    format!("{}{CLIPPED}", &value[..end])
+    format!(
+        "{}{CLIPPED}",
+        clip_utf8(value, max.saturating_sub(CLIPPED.len()))
+    )
 }
 
 /// Replaces control characters (other than tab and line breaks) with a

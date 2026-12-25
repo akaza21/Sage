@@ -1,4 +1,5 @@
 use sage_core::error::AppError;
+use sage_core::text::clip_utf8;
 
 use crate::process::credential_helpers::is_auth_failure;
 
@@ -167,12 +168,5 @@ const REVERT: OperationMessages = OperationMessages {
 };
 
 fn bounded(message: &str) -> String {
-    if message.len() <= MAX_PUBLIC_REPOSITORY_ERROR_BYTES {
-        return message.into();
-    }
-    let mut boundary = MAX_PUBLIC_REPOSITORY_ERROR_BYTES;
-    while !message.is_char_boundary(boundary) {
-        boundary -= 1;
-    }
-    message[..boundary].into()
+    clip_utf8(message, MAX_PUBLIC_REPOSITORY_ERROR_BYTES).into()
 }

@@ -637,7 +637,7 @@ mod tests {
             lease.complete_activation(complete()).await.unwrap();
             h.mailbox.take();
             lease
-                .park_after_zero_process(park(), ZeroProcessProof::confirmed(owner("one", 1)))
+                .park_after_shutdown(ZeroProcessProof::confirmed(owner("one", 1)))
                 .await
                 .unwrap();
             assert!(h.scheduler.active().is_none());
@@ -1008,17 +1008,6 @@ mod tests {
             binding_digest: "a".repeat(64),
             artifact_digest: "b".repeat(64),
             category: ActivationAbortCategory::AssemblyFailure,
-            now_millis: 4,
-        }
-    }
-
-    fn park() -> ParkSessionCommand {
-        ParkSessionCommand {
-            project_id: project("one"),
-            chat_id: chat("one"),
-            session_id: session_id("one"),
-            runtime_epoch: RuntimeEpoch::new(1).unwrap(),
-            exit_kind: RequiredText::new("exit", "idle").unwrap(),
             now_millis: 4,
         }
     }

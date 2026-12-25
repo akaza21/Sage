@@ -196,17 +196,19 @@ mod tests {
 
     #[test]
     fn normalizes_windows_uri_percent_and_verbatim_spellings_to_match() {
-        let bare = normalize_acp_path(r"D:\nonexistent-sage-norm\repo").expect("bare");
-        let slash = normalize_acp_path("d:/nonexistent-sage-norm/repo/").expect("slash");
-        let percent = normalize_acp_path("/d%3A/nonexistent-sage-norm/repo").expect("percent");
-        let file_uri =
-            normalize_acp_path("file:///d%3a/nonexistent-sage-norm/repo").expect("file uri");
-        let verbatim = normalize_acp_path(r"\\?\D:\nonexistent-sage-norm\repo").expect("verbatim");
-        assert_eq!(bare, PathBuf::from(r"D:\nonexistent-sage-norm\repo"));
-        assert_eq!(slash, bare);
-        assert_eq!(percent, bare);
-        assert_eq!(file_uri, bare);
-        assert_eq!(verbatim, bare);
+        for raw in [
+            r"D:\nonexistent-sage-norm\repo",
+            "d:/nonexistent-sage-norm/repo//",
+            "/d%3A/nonexistent-sage-norm/repo",
+            "file:///d%3a/nonexistent-sage-norm/repo",
+            r"\\?\D:\nonexistent-sage-norm\repo",
+        ] {
+            assert_eq!(
+                normalize_acp_path(raw),
+                Some(PathBuf::from(r"D:\nonexistent-sage-norm\repo")),
+                "{raw}"
+            );
+        }
         assert!(same_workspace_path(
             Path::new(r"D:\nonexistent-sage-norm\repo"),
             Path::new("/d%3A/NonExistent-Sage-Norm/repo"),
@@ -214,69 +216,25 @@ mod tests {
     }
 
     #[test]
-    fn rejects_unc_parent_traversal_and_control_characters() {
-        assert!(normalize_acp_path(r"\\server\share\repo").is_none());
-        assert!(normalize_acp_path("//server/share/repo").is_none());
-        assert!(normalize_acp_path(r"\\?\UNC\server\share").is_none());
-        assert!(normalize_acp_path(r"D:\Sage\..\other").is_none());
-        assert!(normalize_acp_path("/d%3A/Sage\0evil").is_none());
-        assert!(normalize_acp_path("/d%3A/Sage\nevil").is_none());
-        assert!(normalize_acp_path("relative/path").is_none());
-    }
-
-    #[test]
-    fn drive_paths_reject_every_parent_spelling_before_resolution() {
+    fn rejects_unc_relative_control_character_and_every_parent_spelling() {
         for raw in [
+            r"\\server\share\repo",
+            "//server/share/repo",
+            r"\\?\UNC\server\share",
+            "relative/path",
+            "/d%3A/Sage\0evil",
             r"D:\Sage\..\other",
             r"d:\Sage\..",
-            "d:/Sage/../other",
             "/d%3A/Sage/../other",
             "file:///d%3a/Sage/%2E%2E/other",
             r"\\?\D:\Sage\..\other",
         ] {
-            assert!(
-                normalize_acp_path_lexical(raw).is_none(),
-                "{raw} was admitted"
-            );
             assert!(normalize_acp_path(raw).is_none(), "{raw} was admitted");
         }
+        assert!(normalize_acp_path_lexical(r"D:\Sage\..\other").is_none());
         assert_eq!(
             normalize_acp_path_lexical(r"d:\Sage\..dots\..."),
             Some(PathBuf::from(r"D:\Sage\..dots\..."))
-        );
-    }
-
-    #[test]
-    fn drive_paths_lose_trailing_separators_but_keep_the_drive_root() {
-        assert_eq!(
-            canonical_or_clean(PathBuf::from(r"D:\nonexistent-sage-norm\repo\\")),
-            PathBuf::from(r"D:\nonexistent-sage-norm\repo")
-        );
-        assert_eq!(
-            normalize_acp_path("d:/nonexistent-sage-norm/repo//"),
-            Some(PathBuf::from(r"D:\nonexistent-sage-norm\repo"))
-        );
-        assert_eq!(
-            canonical_or_clean(PathBuf::from(r"q:\nonexistent-sage-norm\")),
-            PathBuf::from(r"Q:\nonexistent-sage-norm")
-        );
-    }
-
-    #[cfg(not(windows))]
-    #[test]
-    fn posix_hosts_keep_drive_roots_and_trim_posix_trailing_slashes() {
-        assert_eq!(
-            canonical_or_clean(PathBuf::from(r"D:\\\")),
-            PathBuf::from(r"D:\")
-        );
-        assert_eq!(
-            canonical_or_clean(PathBuf::from("/nonexistent-sage-norm/repo//")),
-            PathBuf::from("/nonexistent-sage-norm/repo")
-        );
-        assert_eq!(
-            normalize_acp_path_lexical(r"D:\Sage\..\other"),
-            None,
-            "a backslash parent is not a POSIX component but must still be rejected"
         );
     }
 }

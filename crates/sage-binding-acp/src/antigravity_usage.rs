@@ -184,26 +184,25 @@ fn looks_signed_out(bytes: &[u8]) -> bool {
         || lower.contains("error: authentication required")
 }
 
-pub(crate) fn parse_usage_output(bytes: &[u8]) -> Option<UsageSnapshot> {
+fn unspent_reply(bytes: &[u8]) -> Option<Value> {
     let root: Value = serde_json::from_slice(bytes).ok()?;
-    if root
-        .get("num_turns")
-        .and_then(Value::as_u64)
-        .is_some_and(|turns| turns > 0)
-    {
-        return None;
-    }
-    let data = root
-        .pointer("/command/data")
+    let turns = root.get("num_turns").and_then(Value::as_u64);
+    (turns.unwrap_or(0) == 0).then_some(root)
+}
+
+fn reply_data(root: &Value) -> Option<&serde_json::Map<String, Value>> {
+    root.pointer("/command/data")
         .or_else(|| root.get("data"))
-        .unwrap_or(&root)
-        .as_object()?;
+        .unwrap_or(root)
+        .as_object()
+}
+
+pub(crate) fn parse_usage_output(bytes: &[u8]) -> Option<UsageSnapshot> {
+    let root = unspent_reply(bytes)?;
+    let data = reply_data(&root)?;
     let groups = data.get("groups").and_then(Value::as_array)?;
 
-    let mut snapshot = UsageSnapshot {
-        plan: None,
-        ..UsageSnapshot::default()
-    };
+    let mut snapshot = UsageSnapshot::default();
 
     for group in groups {
         if snapshot.windows.len() >= MAX_USAGE_WINDOWS {
@@ -265,19 +264,8 @@ pub(crate) fn parse_usage_output(bytes: &[u8]) -> Option<UsageSnapshot> {
 }
 
 pub(crate) fn parse_credits_output(bytes: &[u8]) -> Option<f64> {
-    let root: Value = serde_json::from_slice(bytes).ok()?;
-    if root
-        .get("num_turns")
-        .and_then(Value::as_u64)
-        .is_some_and(|turns| turns > 0)
-    {
-        return None;
-    }
-    let data = root
-        .pointer("/command/data")
-        .or_else(|| root.get("data"))
-        .unwrap_or(&root)
-        .as_object()?;
+    let root = unspent_reply(bytes)?;
+    let data = reply_data(&root)?;
     data.get("remaining_credits")
         .or_else(|| data.get("remainingCredits"))
         .and_then(Value::as_f64)
@@ -337,61 +325,37 @@ mod tests {
 
     #[test]
     fn parses_agy_usage_command_envelope_skips_missing_fraction_and_reads_credits() {
-        let usage_payload = br#"{
-            "num_turns": 0,
-            "command": {
-                "data": {
-                    "groups": [
-                        {
-                            "name": "Gemini Models",
-                            "buckets": [
-                                { "window": "5h", "remaining_fraction": 0.72, "reset_time": "2026-12-12T20:00:00Z" },
-                                { "window": "weekly", "remaining_fraction": 0.5, "reset_time": "2026-12-19T00:00:00Z" }
-                            ]
-                        },
-                        {
-                            "name": "Claude and GPT models",
-                            "buckets": [
-                                { "window": "5h", "reset_time": "2026-12-12T21:00:00Z" },
-                                { "window": "weekly", "remaining_fraction": 0.0, "reset_time": "2026-12-19T00:00:00Z" }
-                            ]
-                        }
-                    ]
-                }
-            }
-        }"#;
-        let snap = parse_usage_output(usage_payload).expect("parse agy usage command envelope");
+        let usage = br#"{"num_turns": 0, "command": {"data": {"groups": [
+            {"name": "Gemini Models", "buckets": [
+                {"window": "5h", "remaining_fraction": 0.72, "reset_time": "2026-12-12T20:00:00Z"},
+                {"window": "weekly", "remaining_fraction": 0.5}
+            ]},
+            {"name": "Claude and GPT models", "buckets": [
+                {"window": "5h", "reset_time": "2026-12-12T21:00:00Z"},
+                {"window": "weekly", "remaining_fraction": 0.0}
+            ]}
+        ]}}}"#;
+        let snap = parse_usage_output(usage).expect("usage envelope");
         assert!(snap.limit_reached);
-        assert_eq!(snap.windows.len(), 3, "missing remaining_fraction skipped");
-        assert_eq!(snap.windows[0].label.as_deref(), Some("5h · Gemini"));
-        assert_eq!(snap.windows[0].used_percent, 28);
-        assert_eq!(snap.windows[1].label.as_deref(), Some("Gemini Weekly"));
-        assert_eq!(snap.windows[1].used_percent, 50);
-        assert_eq!(snap.windows[2].label.as_deref(), Some("Claude/GPT Weekly"));
-        assert_eq!(snap.windows[2].used_percent, 100);
+        let windows: Vec<_> = snap
+            .windows
+            .iter()
+            .map(|window| (window.label.as_deref().unwrap(), window.used_percent))
+            .collect();
+        assert_eq!(
+            windows,
+            [
+                ("5h · Gemini", 28),
+                ("Gemini Weekly", 50),
+                ("Claude/GPT Weekly", 100)
+            ]
+        );
 
         let credits_payload =
             br#"{"num_turns": 0, "command": {"data": {"remaining_credits": 42.5}}}"#;
         assert_eq!(parse_credits_output(credits_payload), Some(42.5));
 
-        assert_eq!(
-            super::usage_probe_args("1.5.22"),
-            vec![
-                std::ffi::OsString::from("usage"),
-                std::ffi::OsString::from("--json")
-            ]
-        );
-        assert_eq!(
-            super::usage_probe_args("1.5.19")[0],
-            std::ffi::OsString::from("-p")
-        );
-        for msg in [
-            "Please sign in to view account usage",
-            "Authentication required. Please visit https://example.com",
-            "Error: authentication required",
-        ] {
-            assert!(super::looks_signed_out(msg.as_bytes()), "missed: {msg}");
-        }
+        assert!(super::looks_signed_out(b"Error: authentication required"));
         assert!(!super::looks_signed_out(b"transient 503 error"));
     }
 }

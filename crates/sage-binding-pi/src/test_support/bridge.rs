@@ -1,4 +1,6 @@
 use super::*;
+use crate::bridge::Refusal;
+use sage_test_support::temp_dir::TestTempDir;
 
 pub fn announcement() -> Value {
     json!({"type":"extension_ui_request","method":"setStatus","statusKey":"sage.pi.ready.v1",
@@ -7,65 +9,38 @@ pub fn announcement() -> Value {
 
 pub struct Journey {
     pub runtime: PiRuntime,
-    pub root: std::path::PathBuf,
-    _guard: Option<Box<dyn std::any::Any + Send + Sync>>,
+    pub root: TestTempDir,
 }
 pub struct FileMapper(pub std::path::PathBuf);
 impl ResourceMapper for FileMapper {
-    fn map_existing(
-        &self,
-        path: &str,
-    ) -> Result<SafeResourceRef, sage_acp_protocol::intent::UnavailableResourceReason> {
+    fn map_existing(&self, path: &str) -> Result<SafeResourceRef, UnavailableResourceReason> {
         let path = std::path::Path::new(path)
             .strip_prefix(&self.0)
-            .map_err(|_| sage_acp_protocol::intent::UnavailableResourceReason::Unsupported)?;
+            .map_err(|_| UnavailableResourceReason::Unsupported)?;
         SafeResourceRef::new(
             SageRootId::parse("root-pi").unwrap(),
             path.to_str().unwrap(),
         )
-        .map_err(|_| sage_acp_protocol::intent::UnavailableResourceReason::Unsupported)
+        .map_err(|_| UnavailableResourceReason::Unsupported)
     }
 }
 impl Journey {
-    #[cfg(test)]
     pub fn new(mode: SessionAccessMode) -> Self {
         Self::with_bridge(mode, true)
     }
-    #[cfg(test)]
     pub fn with_bridge(mode: SessionAccessMode, bridge: bool) -> Self {
-        let root = sage_test_support::temp_dir::TestTempDir::new("sage-pi-journey");
-        Self::with_bridge_in(root.path(), mode, bridge).with_guard(Box::new(root))
-    }
-    pub fn new_in(root: &std::path::Path, mode: SessionAccessMode) -> Self {
-        Self::with_bridge_in(root, mode, true)
-    }
-    pub fn with_bridge_in(root: &std::path::Path, mode: SessionAccessMode, bridge: bool) -> Self {
+        let root = TestTempDir::new("sage-pi-journey");
         let mut runtime = fixture_runtime(99);
         if bridge {
             runtime.enable_bridge(
-                sage_workspace::Workspace::open("project", "root-pi", root).unwrap(),
+                sage_workspace::Workspace::open("project", "root-pi", root.path()).unwrap(),
             );
             runtime.ingest(&frame(announcement()), &Mapper).unwrap();
         }
         ready(&mut runtime);
-        let mut journey = Self {
-            runtime,
-            root: root.to_path_buf(),
-            _guard: None,
-        };
+        let mut journey = Self { runtime, root };
         journey.turn("bridge-turn", mode);
         journey
-    }
-    pub fn from_parts(runtime: PiRuntime, root: std::path::PathBuf) -> Self {
-        Self {
-            runtime,
-            root,
-            _guard: None,
-        }
-    }
-    pub fn with_guard(mut self, guard: Box<dyn std::any::Any + Send + Sync>) -> Self {
-        self._guard = Some(guard);
-        self
     }
     pub fn turn(&mut self, client: &str, mode: SessionAccessMode) {
         let egress = self
@@ -108,16 +83,59 @@ impl Journey {
         )
     }
     pub fn dialog(&mut self, id: &str, title: &str, placeholder: &str) -> AdapterBatch {
-        self.runtime.ingest(&frame(json!({"type":"extension_ui_request", "method":"input","id":id,"title":title,"placeholder":placeholder})), &FileMapper(self.root.to_path_buf())).unwrap()
+        self.runtime.ingest(&frame(json!({"type":"extension_ui_request", "method":"input","id":id,"title":title,"placeholder":placeholder})), &FileMapper(self.root.path().to_path_buf())).unwrap()
     }
-    pub fn allow(&mut self) {
+    pub fn commit(&mut self) -> AdapterBatch {
+        self.dialog("commit-1", "sage.pi.commit.v1", "tool-1")
+    }
+    pub fn answer(&mut self, id: &str, decision: PermissionDecision) -> Value {
         let egress = self
             .runtime
             .command(AdapterCommand::ResolvePermission {
-                request_id: SageServerRequestId::parse("prepare-1").unwrap(),
-                decision: PermissionDecision::AllowOnce,
+                request_id: SageServerRequestId::parse(id).unwrap(),
+                decision,
             })
             .unwrap();
-        assert_eq!(deliver(&mut self.runtime, egress)["value"], "approved");
+        if egress.token().is_mandatory() {
+            self.runtime
+                .commit_mandatory_egress(egress.token())
+                .unwrap();
+        }
+        deliver(&mut self.runtime, egress)["value"].clone()
     }
+    pub fn allow(&mut self) {
+        assert_eq!(
+            self.answer("prepare-1", PermissionDecision::AllowOnce),
+            "approved"
+        );
+    }
+    pub fn file(&self, name: &str) -> Option<String> {
+        std::fs::read_to_string(self.root.join(name)).ok()
+    }
+    pub fn assert_nothing_pending(&self) {
+        assert!(self.runtime.bridge.as_ref().unwrap().pending.is_none());
+    }
+}
+
+pub fn asks(batch: &AdapterBatch) -> bool {
+    matches!(
+        batch.events(),
+        [
+            AdapterEvent::Item {
+                tool_state: Some(ToolState::WaitingForApproval),
+                ..
+            },
+            AdapterEvent::PermissionRequest { .. }
+        ]
+    )
+}
+
+pub fn reply(batch: &AdapterBatch) -> Value {
+    request(&batch.egress()[0])["value"].clone()
+}
+
+#[track_caller]
+pub fn assert_refused(batch: &AdapterBatch, refusal: Refusal) {
+    assert!(batch.events().is_empty(), "{:?}", batch.events());
+    assert_eq!(reply(batch), refusal.message());
 }

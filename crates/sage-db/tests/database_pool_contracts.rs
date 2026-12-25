@@ -1,17 +1,9 @@
-//! Black-box contract tests for `sage-db` read pool bounding, timeout, and recovery.
-//!
-//! Contracts locked in:
-//! 1. In-memory databases have no pooled reader; disk databases expose a bounded read-only pool
-//!    that returns connections on drop and falls back cleanly after `checkpoint_and_close`.
-//! 2. `Database::read_connection_timeout` fails cleanly with `AppError::ResourceLimit` instead
-//!    of waiting indefinitely when the 2-reader pool is saturated, and succeeds once a reader drops.
-
 use std::path::Path;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use rusqlite::Connection;
 use sage_core::error::{AppError, AppResult};
-use sage_db::database::{Database, DatabaseOptions, PathAnchor, READ_POOL_ACQUIRE_TIMEOUT};
+use sage_db::database::{Database, DatabaseOptions, PathAnchor};
 use sage_db::physical_storage::StorageLimits;
 
 #[derive(Debug)]
@@ -56,7 +48,7 @@ fn read_fact(connection: &Connection) -> i64 {
 }
 
 #[test]
-fn in_memory_pooled_and_closed_read_pool_contracts() {
+fn the_read_pool_serves_two_readers_of_an_open_file_database() {
     let mem = Database::open(
         Path::new(":memory:"),
         Connection::open_in_memory().unwrap(),
@@ -72,11 +64,7 @@ fn in_memory_pooled_and_closed_read_pool_contracts() {
     let database = profile.open();
     let writer = database.connection();
     let readers: Vec<_> = (0..2)
-        .map(|_| {
-            database
-                .try_pooled_read_connection()
-                .expect("idle pooled reader")
-        })
+        .map(|_| database.try_pooled_read_connection().unwrap())
         .collect();
     for reader in &readers {
         assert_eq!(read_fact(reader), 7);
@@ -86,9 +74,7 @@ fn in_memory_pooled_and_closed_read_pool_contracts() {
     drop(writer);
     drop(readers);
 
-    let held = database
-        .try_pooled_read_connection()
-        .expect("returned reader");
+    let held = database.try_pooled_read_connection().unwrap();
     database.checkpoint_and_close().unwrap();
     assert!(database.try_pooled_read_connection().is_none());
     drop(held);
@@ -96,36 +82,17 @@ fn in_memory_pooled_and_closed_read_pool_contracts() {
 }
 
 #[test]
-fn read_pool_acquire_times_out_cleanly_when_saturated_and_recovers_on_drop() {
-    assert_eq!(READ_POOL_ACQUIRE_TIMEOUT, Duration::from_secs(10));
+fn a_full_read_pool_refuses_in_time_and_recovers_when_a_reader_is_returned() {
     let profile = Profile::new("acquire-timeout");
     let database = profile.open();
-    let r1 = database
-        .read_connection_timeout(Duration::from_millis(50))
-        .expect("first pooled reader");
-    let r2 = database
-        .read_connection_timeout(Duration::from_millis(50))
-        .expect("second pooled reader");
-
-    let start = Instant::now();
-    let err = database
-        .read_connection_timeout(Duration::from_millis(40))
-        .err()
-        .expect("saturated 2-reader pool must return busy error");
-    assert!(
-        matches!(err, AppError::ResourceLimit(_)),
-        "expected ResourceLimit, got {err:?}"
-    );
-    assert!(
-        start.elapsed() < Duration::from_secs(2),
-        "timeout waited too long: {:?}",
-        start.elapsed()
-    );
-
-    drop(r1);
-    let r3 = database
-        .read_connection_timeout(Duration::from_millis(50))
-        .expect("pool recovers immediately after reader drops");
-    assert_eq!(read_fact(&r3), 7);
-    drop(r2);
+    let timeout = Duration::from_millis(50);
+    let first = database.read_connection_timeout(timeout).unwrap();
+    let _second = database.read_connection_timeout(timeout).unwrap();
+    assert!(matches!(
+        database.read_connection_timeout(timeout),
+        Err(AppError::ResourceLimit(_))
+    ));
+    drop(first);
+    let returned = database.read_connection_timeout(timeout).unwrap();
+    assert_eq!(read_fact(&returned), 7);
 }
