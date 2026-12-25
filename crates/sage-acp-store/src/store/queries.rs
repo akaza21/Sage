@@ -10,7 +10,7 @@ use sage_acp_protocol::{
 use sage_db::database::Database;
 use serde::Serialize;
 
-use super::{StoreError, parse_turn_state, session_surface, terminal_reason};
+use super::{StoreError, StoredName, session_surface, terminal_reason};
 
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -307,7 +307,7 @@ pub fn load_chat_status(
     let latest_turn = row
         .1
         .map(|state| {
-            let state = parse_turn_state(&state)?;
+            let state = TurnState::stored(&state)?;
             let turn = row.5.as_deref().unwrap_or_default();
             let session = row.6.as_deref().unwrap_or_default();
             let runtime_epoch = row.7.unwrap_or_default();

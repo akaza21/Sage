@@ -1,12 +1,12 @@
 use rusqlite::{OptionalExtension, Transaction, params};
 
-use sage_acp_protocol::contract::SageAgentSessionId;
+use sage_acp_protocol::{contract::SageAgentSessionId, lifecycle::SessionState};
 
 use super::{
     StoreError,
     chat_change::SessionMutation,
     sessions::{ActivateSessionCommand, StartSessionCommand},
-    state::parse_session_state,
+    state::StoredName,
 };
 
 pub(super) fn start_duplicate(
@@ -50,7 +50,7 @@ pub(super) fn start_duplicate(
     }
     let session =
         SageAgentSessionId::parse(session).map_err(|_| StoreError::Corrupt("session id"))?;
-    let state = parse_session_state(&state)?;
+    let state = SessionState::stored(&state)?;
     SessionMutation::duplicate(session, None, state, revision, projection).map(Some)
 }
 
@@ -103,7 +103,7 @@ pub(super) fn activation_duplicate(
     SessionMutation::duplicate(
         command.session_id.clone(),
         Some(command.runtime_epoch),
-        parse_session_state(&state)?,
+        SessionState::stored(&state)?,
         revision,
         projection,
     )

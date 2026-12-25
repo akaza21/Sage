@@ -12,9 +12,8 @@ use sage_acp_protocol::{
 use sage_core::limits::LIMITS;
 
 use super::{
-    EntityMutation, MutationDisposition, StoreError,
+    EntityMutation, MutationDisposition, StoreError, StoredName,
     facts::{commit, entity_revision_from_i64, next_projection_revision, publish_projection},
-    state::{item_lifecycle_text, tool_state_text},
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -186,9 +185,9 @@ fn apply_ingress_in(
                 "primary"
             },
             command.activity_id.as_ref().map(|value| value.as_str()),
-            kind_text(command.payload.kind()),
-            item_lifecycle_text(command.lifecycle),
-            command.tool_state.map(tool_state_text),
+            command.payload.kind().as_str(),
+            command.lifecycle.as_str(),
+            command.tool_state.map(ToolState::as_str),
             command.external_item_id.as_str(),
             payload,
             bytes,
@@ -246,7 +245,7 @@ fn existing_item(
         params![
             command.session_id.as_str(),
             command.runtime_epoch.get() as i64,
-            kind_text(command.payload.kind()),
+            command.payload.kind().as_str(),
             command.external_item_id.as_str()
         ],
         |r| {
@@ -349,7 +348,4 @@ fn duplicate(
             disposition: MutationDisposition::Duplicate,
         },
     })
-}
-fn kind_text(value: sage_acp_protocol::lifecycle::ItemKind) -> &'static str {
-    value.as_str()
 }

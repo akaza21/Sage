@@ -5,7 +5,8 @@ use sage_acp_protocol::lifecycle::{
 };
 
 use super::{
-    MutationDisposition, SendObservation, StoreError, TurnMutation, TurnMutationCommand,
+    MutationDisposition, SendObservation, StoreError, StoredName, TurnMutation,
+    TurnMutationCommand,
     facts::{
         append_fact, commit, entity_revision_from_i64, next_projection_revision,
         projection_from_i64, publish_projection,
@@ -214,8 +215,8 @@ pub(super) fn transition_turn_in(
         )
         .optional()?
         .ok_or(StoreError::Conflict { resource: "turn" })?;
-    let current_state = parse_turn_state(&state_text)?;
-    let current_delivery = parse_delivery_state(&delivery_text)?;
+    let current_state = TurnState::stored(&state_text)?;
+    let current_delivery = DeliveryState::stored(&delivery_text)?;
     if current_state.is_terminal() {
         if current_state == next_state && current_delivery == next_delivery {
             let projection: i64 = transaction.query_row(
@@ -269,8 +270,8 @@ pub(super) fn transition_turn_in(
          terminal_at=?6 WHERE id=?1",
             params![
                 command.turn_id.as_str(),
-                turn_state_text(next_state),
-                delivery_state_text(next_delivery),
+                next_state.as_str(),
+                next_delivery.as_str(),
                 next_revision.get() as i64,
                 command.now_millis,
                 terminal_at
@@ -282,7 +283,7 @@ pub(super) fn transition_turn_in(
         transaction,
         &command,
         fact_kind,
-        turn_state_text(next_state),
+        next_state.as_str(),
         command.turn_id.as_str(),
         projection,
     )?;
@@ -312,7 +313,7 @@ fn current_turn(
         params![command.project_id.as_str(), command.chat_id.as_str(), command.session_id.as_str(), command.runtime_epoch.get() as i64, command.turn_id.as_str()],
         |row| Ok((row.get(0)?, row.get(1)?)),
     ).optional()?.ok_or(StoreError::Conflict { resource: "turn" })?;
-    Ok((parse_turn_state(&row.0)?, parse_delivery_state(&row.1)?))
+    Ok((TurnState::stored(&row.0)?, DeliveryState::stored(&row.1)?))
 }
 
 fn delivery_can_transition(old: DeliveryState, new: DeliveryState) -> bool {
@@ -335,64 +336,4 @@ fn delivery_can_transition(old: DeliveryState, new: DeliveryState) -> bool {
                     DeliveryState::Correlated
                 )
         )
-}
-
-pub fn parse_turn_state(value: &str) -> Result<TurnState, StoreError> {
-    match value {
-        "queued" => Ok(TurnState::Queued),
-        "sending" => Ok(TurnState::Sending),
-        "running" => Ok(TurnState::Running),
-        "waitingModel" => Ok(TurnState::WaitingModel),
-        "waitingTool" => Ok(TurnState::WaitingTool),
-        "waitingApproval" => Ok(TurnState::WaitingApproval),
-        "waitingUser" => Ok(TurnState::WaitingUser),
-        "cancelling" => Ok(TurnState::Cancelling),
-        "completed" => Ok(TurnState::Completed),
-        "interrupted" => Ok(TurnState::Interrupted),
-        "cancelled" => Ok(TurnState::Cancelled),
-        "failed" => Ok(TurnState::Failed),
-        "deliveryUnknown" => Ok(TurnState::DeliveryUnknown),
-        _ => Err(StoreError::Corrupt("turn state")),
-    }
-}
-
-pub(crate) fn turn_state_text(value: TurnState) -> &'static str {
-    match value {
-        TurnState::Queued => "queued",
-        TurnState::Sending => "sending",
-        TurnState::Running => "running",
-        TurnState::WaitingModel => "waitingModel",
-        TurnState::WaitingTool => "waitingTool",
-        TurnState::WaitingApproval => "waitingApproval",
-        TurnState::WaitingUser => "waitingUser",
-        TurnState::Cancelling => "cancelling",
-        TurnState::Completed => "completed",
-        TurnState::Interrupted => "interrupted",
-        TurnState::Cancelled => "cancelled",
-        TurnState::Failed => "failed",
-        TurnState::DeliveryUnknown => "deliveryUnknown",
-    }
-}
-
-pub(crate) fn parse_delivery_state(value: &str) -> Result<DeliveryState, StoreError> {
-    match value {
-        "notWritten" => Ok(DeliveryState::NotWritten),
-        "writing" => Ok(DeliveryState::Writing),
-        "zeroBytes" => Ok(DeliveryState::ZeroBytes),
-        "possibleBytes" => Ok(DeliveryState::PossibleBytes),
-        "completeBytes" => Ok(DeliveryState::CompleteBytes),
-        "correlated" => Ok(DeliveryState::Correlated),
-        _ => Err(StoreError::Corrupt("delivery state")),
-    }
-}
-
-fn delivery_state_text(value: DeliveryState) -> &'static str {
-    match value {
-        DeliveryState::NotWritten => "notWritten",
-        DeliveryState::Writing => "writing",
-        DeliveryState::ZeroBytes => "zeroBytes",
-        DeliveryState::PossibleBytes => "possibleBytes",
-        DeliveryState::CompleteBytes => "completeBytes",
-        DeliveryState::Correlated => "correlated",
-    }
 }

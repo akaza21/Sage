@@ -1,12 +1,15 @@
 use rusqlite::{OptionalExtension, Transaction, params};
 
-use sage_acp_protocol::contract::{EntityRevision, SageItemId, SageTurnId};
+use sage_acp_protocol::{
+    contract::{EntityRevision, SageItemId, SageTurnId},
+    lifecycle::{DeliveryState, TurnState},
+};
 use sage_core::limits::LIMITS;
 #[cfg(any(test, feature = "test-support"))]
 use sage_db::database::Database;
 
 use super::{
-    MutationDisposition, PrepareTurnCommand, PreparedTurn, StoreError, TurnMutation,
+    MutationDisposition, PrepareTurnCommand, PreparedTurn, StoreError, StoredName, TurnMutation,
     TurnMutationCommand,
     facts::{
         append_fact_payload, entity_revision_from_i64, hex_digest, next_projection_revision,
@@ -69,8 +72,8 @@ pub(crate) fn lookup_active_turn(
         .optional()?;
     row.map(|(state, delivery, revision, projection)| {
         Ok(TurnMutation {
-            state: super::send::parse_turn_state(&state)?,
-            delivery_state: super::send::parse_delivery_state(&delivery)?,
+            state: TurnState::stored(&state)?,
+            delivery_state: DeliveryState::stored(&delivery)?,
             revision: entity_revision_from_i64(revision)?,
             projection_revision: projection_from_i64(projection)?,
             disposition: MutationDisposition::Duplicate,

@@ -9,11 +9,11 @@ use sage_acp_protocol::{
         SageTurnId,
     },
     intent::NormalizedPayload,
-    lifecycle::ServerRequestState,
+    lifecycle::{ItemLifecycle, ServerRequestState, ToolState},
 };
 use sage_core::text::clip_utf8;
 
-use super::StoreError;
+use super::{StoreError, StoredName};
 
 mod payload_integrity;
 pub(crate) mod resource_locations;
@@ -62,7 +62,7 @@ pub(super) fn decode_item(
     payload_integrity::admit_payload(&row)?;
     let (mut normalized, legacy_role) = decode_payload(&row.payload_json)
         .map_err(|_| StoreError::Corrupt("normalized item payload"))?;
-    if kind_text(normalized.kind()) != row.kind {
+    if normalized.kind().as_str() != row.kind {
         return Err(StoreError::Corrupt("item kind mismatch"));
     }
     resource_locations::validate_membership(&normalized, project_roots)?;
@@ -82,11 +82,11 @@ pub(super) fn decode_item(
     {
         return Err(StoreError::Corrupt("collaboration activity"));
     }
-    let lifecycle = super::state::parse_item_lifecycle(&row.lifecycle)?;
+    let lifecycle = ItemLifecycle::stored(&row.lifecycle)?;
     let tool_state = row
         .tool_state
         .as_deref()
-        .map(super::state::parse_tool_state)
+        .map(ToolState::stored)
         .transpose()?;
     retain_live_progress(&mut normalized, lifecycle, tool_state);
     let content = content(normalized, legacy_role, activity_id.as_ref(), permission)?;
@@ -359,9 +359,6 @@ fn bounded_text<const N: usize>(
     value: &str,
 ) -> Result<SafeText<N>, StoreError> {
     SafeText::new(field, clip_utf8(value, N)).map_err(contract)
-}
-fn kind_text(value: sage_acp_protocol::lifecycle::ItemKind) -> &'static str {
-    value.as_str()
 }
 fn revision(value: i64) -> Result<EntityRevision, StoreError> {
     EntityRevision::new(value as u64).map_err(|_| StoreError::Corrupt("entity revision"))

@@ -1,9 +1,11 @@
 use rusqlite::{OptionalExtension, Transaction, params};
 
+use sage_acp_protocol::lifecycle::ServerRequestState;
+
 use super::{
     EntityMutation, RequestStateCommand, StoreError,
     facts::{commit, entity_revision_from_i64, next_projection_revision, publish_projection},
-    state::{parse_request_state, request_state_text},
+    state::StoredName,
     store_error::ensure_one,
     terminal::{append_entity_fact, applied, duplicate},
 };
@@ -60,7 +62,7 @@ fn apply_request_state_in(
         .ok_or(StoreError::Conflict {
             resource: "request",
         })?;
-    let current = parse_request_state(&row.0)?;
+    let current = ServerRequestState::stored(&row.0)?;
     if current == command.state {
         if current.is_terminal() {
             verify_terminal_item(transaction, command, &row.2, &row.3)?;
@@ -94,7 +96,7 @@ fn apply_request_state_in(
              WHERE id=?1",
             params![
                 command.request_id.as_str(),
-                request_state_text(command.state),
+                command.state.as_str(),
                 revision.get() as i64,
                 command.now_millis,
                 command.state.is_terminal().then_some(command.now_millis)
@@ -113,7 +115,7 @@ fn apply_request_state_in(
         Some(&command.turn_id),
         "requestState",
         command.request_id.as_str(),
-        request_state_text(command.state),
+        command.state.as_str(),
         projection,
         command.now_millis,
     )?;
@@ -190,14 +192,11 @@ fn verify_terminal_item(
     }
 }
 
-fn settled_tool_state(
-    state: sage_acp_protocol::lifecycle::ServerRequestState,
-) -> Result<&'static str, StoreError> {
-    use sage_acp_protocol::lifecycle::ServerRequestState as State;
+fn settled_tool_state(state: ServerRequestState) -> Result<&'static str, StoreError> {
     match state {
-        State::ResolvedAllowed => Ok("completed"),
-        State::ResolvedDeclined => Ok("declined"),
-        State::Cancelled => Ok("cancelled"),
+        ServerRequestState::ResolvedAllowed => Ok("completed"),
+        ServerRequestState::ResolvedDeclined => Ok("declined"),
+        ServerRequestState::Cancelled => Ok("cancelled"),
         _ => Err(StoreError::InvalidTransition {
             resource: "request",
         }),

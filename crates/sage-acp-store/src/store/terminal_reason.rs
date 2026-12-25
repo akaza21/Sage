@@ -60,35 +60,6 @@ impl<'a> From<&'a AdapterStoreOwner> for TerminalReasonOwner<'a> {
     }
 }
 
-fn reason_text(reason: TurnTerminalReason) -> &'static str {
-    match reason {
-        TurnTerminalReason::AuthRequired => "authRequired",
-        TurnTerminalReason::HarnessExited => "harnessExited",
-        TurnTerminalReason::ProtocolError => "protocolError",
-        TurnTerminalReason::CancelledByUser => "cancelledByUser",
-        TurnTerminalReason::AppClosed => "appClosed",
-        TurnTerminalReason::RefusedVersion => "refusedVersion",
-        TurnTerminalReason::Timeout => "timeout",
-        TurnTerminalReason::UsageLimit => "usageLimit",
-        TurnTerminalReason::Other => "other",
-    }
-}
-
-fn parse_reason(value: &str) -> Result<TurnTerminalReason, StoreError> {
-    match value {
-        "authRequired" => Ok(TurnTerminalReason::AuthRequired),
-        "harnessExited" => Ok(TurnTerminalReason::HarnessExited),
-        "protocolError" => Ok(TurnTerminalReason::ProtocolError),
-        "cancelledByUser" => Ok(TurnTerminalReason::CancelledByUser),
-        "appClosed" => Ok(TurnTerminalReason::AppClosed),
-        "refusedVersion" => Ok(TurnTerminalReason::RefusedVersion),
-        "timeout" => Ok(TurnTerminalReason::Timeout),
-        "usageLimit" => Ok(TurnTerminalReason::UsageLimit),
-        "other" => Ok(TurnTerminalReason::Other),
-        _ => Err(StoreError::Corrupt("turn terminal reason")),
-    }
-}
-
 pub(super) fn record_in_with_reset(
     transaction: &Transaction<'_>,
     owner: TerminalReasonOwner<'_>,
@@ -111,7 +82,7 @@ pub(super) fn record_in_with_reset(
             owner.session_id,
             owner.turn_id,
             owner.runtime_epoch,
-            reason_text(reason),
+            reason.as_str(),
             message,
             remediation,
             resets_at_ms,
@@ -235,7 +206,8 @@ pub(super) fn load(
         .optional()?;
     row.map(|row| {
         Ok(TurnTerminalReasonProjection {
-            kind: parse_reason(&row.kind).unwrap_or(TurnTerminalReason::CancelledByUser),
+            kind: TurnTerminalReason::parse(&row.kind)
+                .unwrap_or(TurnTerminalReason::CancelledByUser),
             message: row.message,
             remediation: row.remediation,
             resets_at_ms: row.resets_at_ms,
@@ -260,5 +232,5 @@ pub(super) fn latest_kind(
         .optional()?;
     Ok(raw
         .as_deref()
-        .map(|k| parse_reason(k).unwrap_or(TurnTerminalReason::CancelledByUser)))
+        .map(|k| TurnTerminalReason::parse(k).unwrap_or(TurnTerminalReason::CancelledByUser)))
 }

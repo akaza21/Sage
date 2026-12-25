@@ -119,7 +119,6 @@ pub(crate) use requests::receive_permission_request;
 pub(crate) use residency::ParkSessionCommand;
 #[cfg(test)]
 pub(crate) use residency::park_session_after_zero_process_in as park_session_after_zero_process;
-pub(crate) use send::parse_turn_state;
 #[cfg(test)]
 pub(crate) use send::{begin_send, record_send_observation};
 pub(crate) use session_close::{
@@ -130,6 +129,7 @@ pub(crate) use sessions::{
     ActivateSessionCommand, CloseSessionCommand, StartSessionCommand, activate_session,
     start_session,
 };
+pub(crate) use state::StoredName;
 pub(crate) use store_error::StoreError;
 pub(crate) use terminal::apply_turn_terminal;
 pub(crate) use terminal_reason::recordable as recordable_terminal_reason;

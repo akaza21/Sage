@@ -17,11 +17,11 @@ pub(super) fn update_existing(
             resource: "itemIdentity",
         });
     }
-    let current = super::super::state::parse_item_lifecycle(&existing.lifecycle)?;
+    let current = ItemLifecycle::stored(&existing.lifecycle)?;
     let current_tool = existing
         .tool_state
         .as_deref()
-        .map(super::super::state::parse_tool_state)
+        .map(ToolState::stored)
         .transpose()?;
     if current == command.lifecycle
         && current_tool == command.tool_state
@@ -70,8 +70,8 @@ pub(super) fn update_existing(
         )?
         .execute(params![
             existing.item_id,
-            item_lifecycle_text(command.lifecycle),
-            command.tool_state.map(tool_state_text),
+            command.lifecycle.as_str(),
+            command.tool_state.map(ToolState::as_str),
             payload,
             bytes,
             command.payload_digest,

@@ -38,33 +38,15 @@ pub(crate) mod recovery;
 
 const TURN_UNDONE: &str = "turnUndone";
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum UndoneThread {
-    /// The harness already dropped the Turn from its own thread.
-    Reverted,
-    /// The next launch resumes the thread at the reply before the Turn.
-    Cut,
-    /// The thread holds nothing before the Turn: the next send starts a
-    /// fresh native session.
-    Restart,
-}
-
-impl UndoneThread {
-    fn as_str(self) -> &'static str {
-        match self {
-            Self::Reverted => "reverted",
-            Self::Cut => "cut",
-            Self::Restart => "restart",
-        }
-    }
-
-    fn parse(value: &str) -> Result<Self, StoreError> {
-        match value {
-            "reverted" => Ok(Self::Reverted),
-            "cut" => Ok(Self::Cut),
-            "restart" => Ok(Self::Restart),
-            _ => Err(StoreError::Corrupt("turn undone thread")),
-        }
+sage_core::text_enum! {
+    pub enum UndoneThread {
+        /// The harness already dropped the Turn from its own thread.
+        Reverted => "reverted",
+        /// The next launch resumes the thread at the reply before the Turn.
+        Cut => "cut",
+        /// The thread holds nothing before the Turn: the next send starts a
+        /// fresh native session.
+        Restart => "restart",
     }
 }
 
@@ -144,7 +126,8 @@ pub(super) fn record_turn_undone_in(
         .optional()?;
     if let Some(recorded) = recorded {
         return Ok(RecordedUndo {
-            thread: UndoneThread::parse(&recorded)?,
+            thread: UndoneThread::parse(&recorded)
+                .ok_or(StoreError::Corrupt("turn undone thread"))?,
             published: None,
         });
     }
@@ -294,7 +277,7 @@ pub fn pending_thread_rewind(
     let Some((turn, thread, epoch, cut_at)) = row else {
         return Ok(None);
     };
-    let thread = UndoneThread::parse(&thread)?;
+    let thread = UndoneThread::parse(&thread).ok_or(StoreError::Corrupt("turn undone thread"))?;
     // Without the runtime that undid the Turn, no runtime can be shown not
     // to hold it: the read fails, and with it every prepare in the session.
     let epoch = epoch.ok_or(StoreError::Corrupt("undo epoch"))?;

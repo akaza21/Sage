@@ -26,10 +26,11 @@ use sage_acp_protocol::{
             SESSION_ACTIVITY_PROGRESS_BYTES, SessionActivity, SessionActivityState,
         },
     },
+    lifecycle::TurnState,
 };
 use sage_core::limits::LIMITS;
 
-use super::{AdapterStoreOwner, StoreError, facts, history::TurnRow};
+use super::{AdapterStoreOwner, StoreError, StoredName, facts, history::TurnRow};
 
 const KIND: &str = "sessionActivity";
 const ROWS_PER_TURN: usize = SESSION_ACTIVITIES_MAX;
@@ -181,7 +182,7 @@ fn owning_turn(
         params![owner.session_id.as_str(), current],
         |row| Ok((row.get(0)?, row.get(1)?)),
     )?;
-    if super::send::parse_turn_state(&state)?.is_terminal() {
+    if TurnState::stored(&state)?.is_terminal() {
         return Ok(current.to_owned());
     }
     let earlier = transaction

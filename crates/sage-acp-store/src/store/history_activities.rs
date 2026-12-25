@@ -8,10 +8,11 @@ use crate::projection::ActivityProjection;
 use sage_acp_protocol::{
     contract::{EntityRevision, SageActivityId, SageItemId, SageTurnId},
     intent::ActivityProvenanceV1,
+    lifecycle::ActivityLifecycle,
 };
 use sage_core::limits::LIMITS;
 
-use super::{StoreError, history::TurnRow};
+use super::{StoreError, StoredName, history::TurnRow};
 
 pub(super) fn retain_bounded_turn_prefix(
     connection: &rusqlite::Connection,
@@ -109,8 +110,8 @@ pub(super) fn load_activities(
                     .map_err(|_| StoreError::Corrupt("parent activity"))?,
                 parent_item_id: SageItemId::parse(row.3)
                     .map_err(|_| StoreError::Corrupt("parent item"))?,
-                role: parse_role(&row.4)?,
-                lifecycle: super::state::parse_activity_lifecycle(&row.5)?,
+                role: ActivityRole::stored(&row.4)?,
+                lifecycle: ActivityLifecycle::stored(&row.5)?,
                 depth: u8::try_from(row.6).map_err(|_| StoreError::Corrupt("activity depth"))?,
                 provenance,
                 revision: EntityRevision::new(row.8 as u64)
@@ -118,14 +119,4 @@ pub(super) fn load_activities(
             });
     }
     Ok(grouped)
-}
-
-fn parse_role(value: &str) -> Result<ActivityRole, StoreError> {
-    match value {
-        "root" => Ok(ActivityRole::Root),
-        "fork" => Ok(ActivityRole::Fork),
-        "child" => Ok(ActivityRole::Child),
-        "unknown" => Ok(ActivityRole::Unknown),
-        _ => Err(StoreError::Corrupt("activity role")),
-    }
 }

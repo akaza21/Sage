@@ -7,7 +7,6 @@ use sage_acp_protocol::contract::{ProjectionRevision, SageItemId};
 use super::{
     ItemIngressCommand, StoreError,
     facts::append_fact_payload,
-    state::item_lifecycle_text,
     store_error::check_add,
     usage::{self, Growth},
 };
@@ -61,7 +60,7 @@ pub(super) fn append_fact(
     let payload = serde_json::to_string(&serde_json::json!({
         "kind": "itemIngress",
         "entityId": item.as_str(),
-        "state": item_lifecycle_text(command.lifecycle)
+        "state": command.lifecycle.as_str()
     }))
     .map_err(|_| StoreError::Corrupt("item fact"))?;
     append_fact_payload(

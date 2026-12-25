@@ -7,7 +7,7 @@ use super::{
     chat_change::{ChatChange, SessionMutation},
     facts::commit,
     sessions::CloseSessionCommand,
-    state::parse_session_state,
+    state::StoredName,
     store_error::ensure_one,
     terminalize::terminalize_epoch,
 };
@@ -44,7 +44,7 @@ impl ClosingRow {
                 resource: "session",
             })?;
         Ok(Self {
-            state: parse_session_state(&state)?,
+            state: SessionState::stored(&state)?,
             revision,
             projection_revision,
         })

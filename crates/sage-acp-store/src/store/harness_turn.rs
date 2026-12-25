@@ -6,7 +6,7 @@ use sage_acp_protocol::{
 };
 
 use super::{
-    MutationDisposition, StoreError, TurnMutation, TurnMutationCommand,
+    MutationDisposition, StoreError, StoredName, TurnMutation, TurnMutationCommand,
     facts::{
         append_fact, commit, entity_revision_from_i64, next_projection_revision,
         projection_from_i64, publish_projection,
@@ -154,8 +154,8 @@ fn existing_turn(
         return Err(StoreError::Conflict { resource: "turn" });
     }
     Ok(Some(TurnMutation {
-        state: super::send::parse_turn_state(&state)?,
-        delivery_state: super::send::parse_delivery_state(&delivery)?,
+        state: TurnState::stored(&state)?,
+        delivery_state: DeliveryState::stored(&delivery)?,
         revision: entity_revision_from_i64(revision)?,
         projection_revision: projection_from_i64(projection)?,
         disposition: MutationDisposition::Duplicate,

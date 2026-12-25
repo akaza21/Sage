@@ -4,8 +4,7 @@ use sage_acp_protocol::{
 };
 
 use super::{
-    ChatChange, SessionMutation, StoreError, activation_row, commit, session_state_text,
-    valid_digest, verify_digests,
+    ChatChange, SessionMutation, StoreError, activation_row, commit, valid_digest, verify_digests,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -99,12 +98,7 @@ pub fn abort_activation(
         "runtimeEpoch": epoch.get(),
         "category": command.category.as_str()
     });
-    change.record(
-        session,
-        "activationAborted",
-        session_state_text(restored),
-        payload,
-    )?;
+    change.record(session, "activationAborted", restored.as_str(), payload)?;
     change.publish_quietly()?;
     let aborted = change.applied(session, Some(epoch), restored, revision);
     commit(transaction)?;

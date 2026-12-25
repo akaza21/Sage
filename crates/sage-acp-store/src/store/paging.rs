@@ -53,24 +53,10 @@ pub(crate) fn load_recovery_candidates(
             chat_id: SageChatId::parse(row.1).map_err(|_| StoreError::Corrupt("chat id"))?,
             session_id: SageAgentSessionId::parse(row.2)
                 .map_err(|_| StoreError::Corrupt("session id"))?,
-            session_state: parse_session_state(&row.3)?,
+            session_state: SessionState::parse(&row.3)
+                .ok_or(StoreError::Corrupt("session state"))?,
             runtime_epoch,
         });
     }
     Ok(candidates)
-}
-
-fn parse_session_state(value: &str) -> Result<SessionState, StoreError> {
-    match value {
-        "created" => Ok(SessionState::Created),
-        "starting" => Ok(SessionState::Starting),
-        "ready" => Ok(SessionState::Ready),
-        "active" => Ok(SessionState::Active),
-        "recovering" => Ok(SessionState::Recovering),
-        "closing" => Ok(SessionState::Closing),
-        "closed" => Ok(SessionState::Closed),
-        "failed" => Ok(SessionState::Failed),
-        "incompatible" => Ok(SessionState::Incompatible),
-        _ => Err(StoreError::Corrupt("session state")),
-    }
 }

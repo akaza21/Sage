@@ -3,13 +3,14 @@ use sage_db::database::Database;
 
 use sage_acp_protocol::{
     contract::{EntityRevision, SageAgentSessionId, SageChatId, SageProjectId, SageTurnId},
-    lifecycle::TurnState,
+    lifecycle::{DeliveryState, TurnState},
 };
 
 use super::{
     BeginCancelCommand, MutationDisposition, StoreError, TurnMutation,
     facts::{append_fact_payload, commit, entity_revision_from_i64, projection_from_i64},
-    send::{parse_delivery_state, parse_turn_state, transition_turn_in},
+    send::transition_turn_in,
+    state::StoredName,
 };
 
 pub fn begin_cancel(
@@ -46,7 +47,7 @@ pub fn turn_is_terminal(
         .optional()?;
     Ok(state
         .as_deref()
-        .map(parse_turn_state)
+        .map(TurnState::stored)
         .transpose()?
         .is_some_and(TurnState::is_terminal))
 }
@@ -71,8 +72,8 @@ pub(super) fn begin_cancel_in(
         )
         .optional()?
         .ok_or(StoreError::Conflict { resource: "turn" })?;
-    let state = parse_turn_state(&state_text)?;
-    let delivery = parse_delivery_state(&delivery_text)?;
+    let state = TurnState::stored(&state_text)?;
+    let delivery = DeliveryState::stored(&delivery_text)?;
     let revision = entity_revision_from_i64(revision)?;
     if state == TurnState::Cancelling {
         let (original_revision, resulting_revision) =

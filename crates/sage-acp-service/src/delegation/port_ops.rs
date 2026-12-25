@@ -73,7 +73,7 @@ pub(super) fn spawn_subthread_impl(
     };
     let requested_access = match args.access_mode.as_deref() {
         None => None,
-        Some(raw) => Some(super::parse_access_mode(raw).ok_or_else(|| {
+        Some(raw) => Some(SessionAccessMode::parse(raw).ok_or_else(|| {
             DelegationError::invalid_arguments(format!("Invalid accessMode '{raw}'"))
         })?),
     };
@@ -103,7 +103,7 @@ pub(super) fn spawn_subthread_impl(
     if !sage_acp_core::child_can_use(&target_harness_id, clamped_access) {
         return Err(DelegationError::invalid_arguments(format!(
             "A Codex child agent can't use accessMode '{}'. Use 'readOnly', 'ask' or 'workspaceWrite'.",
-            super::access_mode_wire(clamped_access)
+            clamped_access.as_str()
         )));
     }
     let target_model_id = args
@@ -133,7 +133,7 @@ pub(super) fn spawn_subthread_impl(
 
     let digest = args_sha256(&args);
     let client_req = args.client_request_id.as_deref().map(|id| (id, digest));
-    let access_wire = super::access_mode_wire(clamped_access);
+    let access_wire = clamped_access.as_str();
     let wait_reason = super::spawn_approval::spawn_wait_reason(
         &ctx.supervisor.spawn_approval,
         ctx.project_id,

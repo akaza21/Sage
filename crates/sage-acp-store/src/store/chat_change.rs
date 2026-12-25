@@ -14,7 +14,6 @@ use super::{
         append_fact_payload, entity_revision_from_i64, next_projection_revision,
         projection_from_i64,
     },
-    state::session_state_text,
     store_error::ensure_one,
 };
 
@@ -100,11 +99,8 @@ impl<'a> ChatChange<'a> {
                  projection_revision=?5,updated_at=?6,terminal_at=?7 WHERE id=?1",
                 params![
                     session.as_str(),
-                    session_state_text(state),
-                    match residency {
-                        Residency::Hot => "hot",
-                        Residency::Cold => "cold",
-                    },
+                    state.as_str(),
+                    residency.as_str(),
                     revision.get() as i64,
                     self.projection.get() as i64,
                     self.now_millis,

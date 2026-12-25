@@ -9,7 +9,8 @@ use super::super::{
     AdapterStoreOwner, AdapterTurnCursor, MutationDisposition, StoreError, TurnMutation,
     TurnMutationCommand,
     facts::{entity_revision_from_i64, projection_from_i64},
-    send::{parse_delivery_state, parse_turn_state, transition_turn_in},
+    send::transition_turn_in,
+    state::StoredName,
     terminalize::terminalize_turn_descendants,
 };
 
@@ -165,8 +166,8 @@ fn current(
         .optional()?
         .ok_or(StoreError::Conflict { resource: "turn" })?;
     Ok((
-        parse_turn_state(&row.0)?,
-        parse_delivery_state(&row.1)?,
+        TurnState::stored(&row.0)?,
+        DeliveryState::stored(&row.1)?,
         row.2,
     ))
 }

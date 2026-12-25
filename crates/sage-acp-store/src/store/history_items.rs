@@ -10,10 +10,11 @@ use sage_acp_protocol::{
         SageRootId, SageServerRequestId, SageTurnId,
     },
     intent::PageCursor,
+    lifecycle::{ServerRequestState, TurnState},
 };
 
 use super::{
-    StoreError,
+    StoreError, StoredName,
     history::TurnRow,
     history_cursor,
     projection_decode::{ItemRow, decode_item},
@@ -270,7 +271,7 @@ pub(super) fn permission(
         {
             Ok(Some((
                 SageServerRequestId::parse(id).map_err(|_| StoreError::Corrupt("request id"))?,
-                super::state::parse_request_state(&state)?,
+                ServerRequestState::stored(&state)?,
                 match kind.as_str() {
                     "permission" => crate::projection::PermissionRequestSource::Harness,
                     "browserPermission" => crate::projection::PermissionRequestSource::Browser,
@@ -309,7 +310,7 @@ fn project_turn(
         )
         .map_err(|_| StoreError::Corrupt("runtime epoch"))?,
         ordinal: u64::try_from(row.ordinal).map_err(|_| StoreError::Corrupt("turn ordinal"))?,
-        state: super::send::parse_turn_state(&row.state)?,
+        state: TurnState::stored(&row.state)?,
         revision: EntityRevision::new(
             u64::try_from(row.revision).map_err(|_| StoreError::Corrupt("turn revision"))?,
         )
@@ -334,7 +335,7 @@ fn load_terminal_reason(
     connection: &rusqlite::Connection,
     turn: &TurnRow,
 ) -> Result<Option<crate::projection::TurnTerminalReasonProjection>, StoreError> {
-    if !super::send::parse_turn_state(&turn.state)?.is_terminal() {
+    if !TurnState::stored(&turn.state)?.is_terminal() {
         return Ok(None);
     }
     super::terminal_reason::load(connection, turn)

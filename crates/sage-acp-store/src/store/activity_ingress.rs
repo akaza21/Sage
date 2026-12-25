@@ -17,7 +17,7 @@ use super::{
         append_fact_payload, commit, entity_revision_from_i64, hex_digest,
         next_projection_revision, publish_projection,
     },
-    state::activity_lifecycle_text,
+    state::StoredName,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -134,8 +134,8 @@ pub(super) fn apply_activity_ingress_in(
                 .as_ref()
                 .map(|value| value.as_str()),
             command.parent_item_id.as_str(),
-            role_text(command.role),
-            activity_lifecycle_text(command.lifecycle),
+            command.role.as_str(),
+            command.lifecycle.as_str(),
             command.depth as i64,
             observed_sequence,
             provenance,
@@ -230,7 +230,7 @@ fn update_existing(
         || existing.parent_activity.as_deref()
             != command.parent_activity_id.as_ref().map(|v| v.as_str())
         || existing.parent_item != command.parent_item_id.as_str()
-        || existing.role != role_text(command.role)
+        || existing.role != command.role.as_str()
         || existing.depth != command.depth as i64
         || existing.sequence != command.observed_sequence as i64
         || existing.provenance != provenance
@@ -239,7 +239,7 @@ fn update_existing(
             resource: "activityIdentity",
         });
     }
-    let current = super::state::parse_activity_lifecycle(&existing.lifecycle)?;
+    let current = ActivityLifecycle::stored(&existing.lifecycle)?;
     if current == command.lifecycle {
         return duplicate(transaction, &command, existing);
     }
@@ -270,7 +270,7 @@ fn update_existing(
          WHERE id=?1",
         params![
             existing.id,
-            activity_lifecycle_text(command.lifecycle),
+            command.lifecycle.as_str(),
             next.get() as i64,
             command.now_millis,
             terminal
@@ -372,7 +372,7 @@ fn append_activity_fact(
     let payload = serde_json::to_string(&serde_json::json!({
         "kind": "activityIngress",
         "entityId": activity.as_str(),
-        "state": activity_lifecycle_text(command.lifecycle)
+        "state": command.lifecycle.as_str()
     }))
     .map_err(|_| StoreError::Corrupt("activity fact"))?;
     append_fact_payload(
@@ -407,12 +407,4 @@ fn duplicate(
             disposition: MutationDisposition::Duplicate,
         },
     })
-}
-fn role_text(role: ActivityRole) -> &'static str {
-    match role {
-        ActivityRole::Root => "root",
-        ActivityRole::Fork => "fork",
-        ActivityRole::Child => "child",
-        ActivityRole::Unknown => "unknown",
-    }
 }

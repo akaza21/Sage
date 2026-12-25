@@ -13,7 +13,7 @@ use super::{
     facts::{commit, entity_revision_from_i64},
     session_head::PENDING_CAPABILITIES_JSON,
     sessions::valid_digest,
-    state::{parse_session_state, session_state_text},
+    state::StoredName,
     store_error::ensure_one,
 };
 
@@ -68,7 +68,7 @@ impl ActivationRow {
         SessionMutation::duplicate(
             session,
             Some(epoch),
-            parse_session_state(&self.session_state)?,
+            SessionState::stored(&self.session_state)?,
             self.session_revision,
             self.projection_revision,
         )
@@ -186,7 +186,8 @@ pub(crate) fn fail_activation(
         command.runtime_epoch,
     )?;
     verify_digests(&row, &command.binding_digest, &command.artifact_digest)?;
-    if row.epoch_state == "failed" && parse_session_state(&row.session_state)? == command.terminal {
+    if row.epoch_state == "failed" && SessionState::stored(&row.session_state)? == command.terminal
+    {
         if row.exit_kind.as_deref() == Some(command.exit_kind.as_str()) {
             return row.duplicate(command.session_id, command.runtime_epoch);
         }

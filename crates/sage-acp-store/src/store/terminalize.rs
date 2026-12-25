@@ -11,7 +11,7 @@ use sage_acp_protocol::{
 use sage_core::limits::LIMITS;
 
 use super::{
-    StoreError,
+    StoreError, StoredName,
     facts::append_fact_payload,
     terminal_reason::{self, TerminalReasonOwner},
 };
@@ -70,12 +70,7 @@ pub(crate) fn terminalize_epoch(
     {
         return Err(StoreError::Corrupt("epoch terminalization limit+1"));
     }
-    let turn_state = match turn_terminal {
-        TurnState::Cancelled => "cancelled",
-        TurnState::Interrupted => "interrupted",
-        TurnState::Failed => "failed",
-        _ => unreachable!(),
-    };
+    let turn_state = turn_terminal.as_str();
     transaction.execute("UPDATE turns SET state=?3,delivery_state=CASE WHEN delivery_state='writing' THEN 'possibleBytes' ELSE delivery_state END,revision=revision+1,updated_at=?4,terminal_at=?4 WHERE session_id=?1 AND runtime_epoch=?2 AND state IN ('queued','sending','running','waitingModel','waitingTool','waitingApproval','waitingUser','cancelling')",params![session.as_str(),epoch.get() as i64,turn_state,now])?;
     super::workspace_settle::settle_terminal(transaction, session.as_str())?;
     terminalize_descendants(transaction, session, epoch, now)?;
@@ -146,12 +141,7 @@ pub(crate) fn terminalize_recovery_epoch(
         transaction.execute(
             "UPDATE turns SET state=?2,delivery_state=?3,revision=revision+1,
              updated_at=?4,terminal_at=?4 WHERE id=?1",
-            params![
-                turn_id.as_str(),
-                turn_state(*state),
-                delivery_state(*delivery),
-                now
-            ],
+            params![turn_id.as_str(), state.as_str(), delivery.as_str(), now],
         )?;
         let reason = match (*live_state, reason.reason) {
             ("queued", _) => Cow::Owned(terminal_reason::unsent()),
@@ -337,15 +327,7 @@ pub(crate) fn recovery_turn_state(
 ) -> Result<(TurnState, DeliveryState), StoreError> {
     use DeliveryState::*;
     use TurnState::*;
-    let delivery = match delivery {
-        "notWritten" => NotWritten,
-        "writing" => Writing,
-        "zeroBytes" => ZeroBytes,
-        "possibleBytes" => PossibleBytes,
-        "completeBytes" => CompleteBytes,
-        "correlated" => Correlated,
-        _ => return Err(StoreError::Corrupt("delivery state")),
-    };
+    let delivery = DeliveryState::stored(delivery)?;
     match (state, delivery) {
         ("queued", NotWritten) => Ok((Cancelled, NotWritten)),
         ("sending", NotWritten | ZeroBytes) => Ok((Failed, delivery)),
@@ -357,26 +339,6 @@ pub(crate) fn recovery_turn_state(
             value,
         ) => Ok((Failed, value)),
         _ => Err(StoreError::Corrupt("invalid recovery turn state")),
-    }
-}
-
-fn turn_state(value: TurnState) -> &'static str {
-    match value {
-        TurnState::Cancelled => "cancelled",
-        TurnState::Failed => "failed",
-        TurnState::Interrupted => "interrupted",
-        TurnState::DeliveryUnknown => "deliveryUnknown",
-        _ => "invalid",
-    }
-}
-fn delivery_state(value: DeliveryState) -> &'static str {
-    match value {
-        DeliveryState::NotWritten => "notWritten",
-        DeliveryState::Writing => "writing",
-        DeliveryState::ZeroBytes => "zeroBytes",
-        DeliveryState::PossibleBytes => "possibleBytes",
-        DeliveryState::CompleteBytes => "completeBytes",
-        DeliveryState::Correlated => "correlated",
     }
 }
 

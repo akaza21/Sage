@@ -57,28 +57,3 @@ pub fn clamp_access_mode(
         parent_ceiling
     }
 }
-
-pub fn parse_access_mode(raw: &str) -> Option<SessionAccessMode> {
-    match raw {
-        "readOnly" => Some(SessionAccessMode::ReadOnly),
-        "plan" => Some(SessionAccessMode::Plan),
-        "ask" => Some(SessionAccessMode::Ask),
-        "acceptEdits" => Some(SessionAccessMode::AcceptEdits),
-        "workspaceWrite" => Some(SessionAccessMode::WorkspaceWrite),
-        "auto" => Some(SessionAccessMode::Auto),
-        "fullAccess" => Some(SessionAccessMode::FullAccess),
-        _ => None,
-    }
-}
-
-pub fn access_mode_wire(mode: SessionAccessMode) -> &'static str {
-    match mode {
-        SessionAccessMode::ReadOnly => "readOnly",
-        SessionAccessMode::Plan => "plan",
-        SessionAccessMode::Ask => "ask",
-        SessionAccessMode::AcceptEdits => "acceptEdits",
-        SessionAccessMode::WorkspaceWrite => "workspaceWrite",
-        SessionAccessMode::Auto => "auto",
-        SessionAccessMode::FullAccess => "fullAccess",
-    }
-}
