@@ -10,7 +10,9 @@ use sage_domain::chat::WorkbenchWindowMode;
 use sage_gpui::platform::label;
 use sage_gpui::runtime::{BackendEvent, BackendRuntime};
 use sage_gpui::shell::{WorkbenchView, display_chat_title};
-use sage_gpui::state::{EditorOriginChat, SettingsSection, SurfacePage, WorkbenchState};
+use sage_gpui::state::{
+    EditorOriginChat, RightPaneLens, SettingsSection, SurfacePage, WorkbenchState,
+};
 use sage_test_support::TestTempDir;
 use sage_ui_model::EditorChatPopoverMode;
 use sage_workbench_store::{
@@ -1229,4 +1231,80 @@ fn settings_scroll_to_the_control_the_keyboard_reaches(cx: &mut TestAppContext) 
         last_switch_shows(&mut bench)
     });
     assert!(reached);
+}
+
+#[gpui::test]
+fn typing_works_right_after_a_start_on_now(cx: &mut TestAppContext) {
+    let mut bench = open_bench(cx);
+    let project = bench.project_id.clone();
+    bench.seed_chats(&project, "t", 2);
+    let rt = bench.rt.clone();
+    bench.vcx.update(|window, cx| {
+        let state = cx.new(|cx| {
+            let mut state = WorkbenchState::new(rt);
+            state.set_window_mode(WorkbenchWindowMode::Surface, cx);
+            state
+        });
+        bench.state = state.clone();
+        window.replace_root(cx, |window, cx| WorkbenchView::new(state, window, cx));
+    });
+    bench.settle();
+    bench.vcx.simulate_input("a");
+    bench.settle();
+    let draft = bench.read(|s| s.composer_drafts.get("__new_thread__").cloned());
+    assert_eq!(draft.as_deref(), Some("a"));
+}
+
+#[gpui::test]
+fn the_right_pane_keeps_the_keyboard_until_its_last_tab_closes(cx: &mut TestAppContext) {
+    let mut bench = open_bench(cx);
+    let chat = bench.chat_a.clone();
+    for (steps, tool) in [(2, RightPaneLens::Files), (3, RightPaneLens::Changes)] {
+        bench.state.update(bench.vcx, |state, cx| {
+            state.open_right_pane_lens(RightPaneLens::NewTab, cx);
+        });
+        bench.settle();
+        bench.click("rp-nt-search-box");
+        bench.tab_and_press_enter(steps);
+        assert_eq!(bench.read(|s| s.right_pane_lens), tool);
+    }
+    bench.tab_and_press_enter(1);
+    assert_eq!(bench.read(|s| s.right_pane_lens), RightPaneLens::Files);
+    bench.tab_and_press_enter(1);
+    assert!(!bench.read(|s| s.right_pane_open));
+    bench.vcx.simulate_input("a");
+    bench.settle();
+    let draft = bench.read(|s| s.composer_drafts.get(&chat).cloned());
+    assert_eq!(draft.as_deref(), Some("a"), "the message box is next");
+}
+
+#[gpui::test]
+fn typing_goes_on_after_every_change_of_level(cx: &mut TestAppContext) {
+    let mut bench = open_bench(cx);
+    let chat = bench.chat_a.clone();
+    let [surface, agent, editor] = [
+        ("cmd-1", "ctrl-1"),
+        ("cmd-2", "ctrl-2"),
+        ("cmd-3", "ctrl-3"),
+    ]
+    .map(|(mac, other)| label(mac, other));
+    let typed = |bench: &mut Bench<'_>, box_of: &str| {
+        bench.vcx.simulate_input("a");
+        bench.settle();
+        bench.read(|s| s.composer_drafts.get(box_of).cloned().unwrap_or_default())
+    };
+    assert_eq!(typed(&mut bench, &chat), "a", "right after the start");
+    for (round, from) in [(1, editor), (2, surface)] {
+        bench.press(from);
+        bench.press(agent);
+        assert_eq!(typed(&mut bench, &chat), "a".repeat(round + 1));
+        bench.press(editor);
+        bench.press(surface);
+        assert_eq!(typed(&mut bench, "__new_thread__"), "a".repeat(round));
+    }
+    bench.press(agent);
+    bench.vcx.update(|window, cx| window.focus_next(cx));
+    bench.press(editor);
+    bench.press(agent);
+    assert_eq!(typed(&mut bench, &chat), "aaaa", "left on a button");
 }

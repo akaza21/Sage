@@ -1,3 +1,5 @@
+use serde_json::Value;
+
 use super::super::{
     AdmittedClaudeSdkBinding,
     runtime_translate::{
@@ -7,9 +9,11 @@ use super::super::{
 };
 use super::{
     ActiveSdkSession, ClaudeSdkRuntime, DeliveryUnknown, InflightOutcome, MAX_OPEN_DELIVERIES,
-    Sent, oversize::NoResources,
+    SdkBridge, Sent, oversize::NoResources, sdk_frame,
 };
-use sage_acp_core::{AdapterRuntimeError, EgressResolution, EgressToken, OrAdapterError};
+use sage_acp_core::{
+    AdapterRuntimeError, EgressResolution, EgressToken, OrAdapterError, OutboundFrame,
+};
 use sage_acp_protocol::{
     contract::{RuntimeEpoch, SageAgentSessionId},
     lifecycle::ToolState,
@@ -35,6 +39,20 @@ pub(super) fn turn_ids_of<'a>(
 }
 
 impl ClaudeSdkRuntime {
+    pub(super) fn framed(
+        &mut self,
+        sdk: &Value,
+    ) -> Result<(Sent, OutboundFrame), AdapterRuntimeError> {
+        let sent = SdkBridge::sent(sdk).or_frame()?;
+        match sdk_frame(sdk) {
+            Ok(frame) => Ok((sent, frame)),
+            Err(error) => {
+                self.bridge()?.undo(&sent);
+                Err(error)
+            }
+        }
+    }
+
     pub(super) fn push_inflight(
         &mut self,
         token: EgressToken,
@@ -56,10 +74,7 @@ impl ClaudeSdkRuntime {
         let Some(index) = self.sent.iter().position(|open| open.token == *token) else {
             return;
         };
-        let reject = matches!(
-            resolution,
-            EgressResolution::QueueRejected | EgressResolution::WriteZeroBytes
-        );
+        let reject = resolution.is_unsent();
         if reject || resolution == EgressResolution::Written {
             let entry = self.sent.swap_remove(index);
             if reject {
@@ -233,12 +248,7 @@ impl ClaudeSdkRuntime {
             return Ok(());
         }
         if let Some(request_id) = token.cancelled_permission_request() {
-            if matches!(
-                resolution,
-                EgressResolution::QueueRejected
-                    | EgressResolution::WriteZeroBytes
-                    | EgressResolution::DeliveryUnknown
-            ) {
+            if resolution.is_undelivered() {
                 return Err(AdapterRuntimeError::MandatoryDenyTeardown);
             }
             let record = self
@@ -261,12 +271,7 @@ impl ClaudeSdkRuntime {
         let Some((request_id, replay)) = token.deny_request() else {
             return Err(AdapterRuntimeError::EgressIntent);
         };
-        if matches!(
-            resolution,
-            EgressResolution::QueueRejected
-                | EgressResolution::WriteZeroBytes
-                | EgressResolution::DeliveryUnknown
-        ) {
+        if resolution.is_undelivered() {
             return Err(AdapterRuntimeError::MandatoryDenyTeardown);
         }
         if replay {

@@ -15,8 +15,7 @@ use super::selectable_md::{ChatScopeSlot, SelectableMarkdown, SelectionScope};
 use super::turn_actions::{TurnMessageActions, retry_turn_button};
 use crate::state::{SentPrompt, WorkbenchState};
 use crate::theme::SagePalette;
-use crate::ui::copy_and_toast;
-use crate::ui::ghost_icon_button;
+use crate::ui::{KeyboardStop as _, copy_and_toast, ghost_icon_button};
 
 #[derive(Debug, Clone, Copy, Default)]
 pub(super) struct FindHighlight<'a> {
@@ -99,6 +98,8 @@ pub(super) fn render_assistant_footer(
         &st,
     );
     h_flex()
+        .id("answer-actions")
+        .show_when_reached()
         .gap(px(6.0))
         .items_center()
         .child(copy)

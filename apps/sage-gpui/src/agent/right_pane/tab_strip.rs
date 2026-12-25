@@ -277,7 +277,8 @@ fn render_tab_pill(
         tab_close_button(&tag, active, p, close)
     });
     let tip = subagent.map(|view| view.identity.tooltip_for_state(view.ui_state));
-    tab_pill_shell(&tag, active, p)
+    let focus = active.then_some(&pane.active_tab_focus);
+    tab_pill_shell(&tag, &label, focus, p)
         .when_some(tip, |pill, tip| pill.labeled(tip))
         .relative()
         .when_some(browser, |pill, meta| {

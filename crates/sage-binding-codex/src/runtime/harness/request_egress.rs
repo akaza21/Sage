@@ -22,10 +22,7 @@ impl CodexRuntime {
                 _ => {}
             }
         }
-        if matches!(
-            resolution,
-            EgressResolution::QueueRejected | EgressResolution::WriteZeroBytes
-        ) {
+        if resolution.is_unsent() {
             let kind = self.inner.pending_kind(request_id);
             if kind == Some(RequestKind::McpListRefresh) {
                 self.inner.abandon_mcp_refresh(request_id);

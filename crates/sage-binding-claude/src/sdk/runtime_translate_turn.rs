@@ -49,7 +49,7 @@ impl SdkTranslator {
         } = start;
         self.ensure_running(identity, out)?;
         self.close_thought(identity, out)?;
-        self.flush_open_streams_before_tool(identity, out)?;
+        out.extend(identity.replies(self.replies.held_back())?);
         match self.tools.lookup(&id) {
             sage_acp_core::ToolLookup::Present(_) => {
                 if !self.can_enrich_tracked_tool(&id, &input) {
@@ -245,7 +245,7 @@ impl SdkTranslator {
         }
         self.ensure_running(identity, out)?;
         let succeeded = matches!(outcome, TurnOutcome::Completed);
-        self.close_open_items(succeeded, identity, out)?;
+        out.extend(identity.replies(self.replies.close_all(succeeded))?);
         self.diffs
             .drain_remaining(succeeded, resources, &|k| identity.item_id(k), out)?;
         let (detail, advice) = match outcome {

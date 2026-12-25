@@ -154,15 +154,14 @@ impl SdkTranslator {
         self.ensure_running(identity, out)?;
         self.close_thought(identity, out)?;
         let key = turn_scoped_key("plan", self.turn_scope.as_deref())?;
-        if !self.open_items.contains_key(key.as_str())
+        if !self.replies.is_open(key.as_str())
             && self.tracked_item_count() >= sage_core::limits::LIMITS.wire.items_per_turn as usize
         {
             return Err(AdapterRuntimeError::BatchCount);
         }
         let entries = BoundedVec::new("planEntries", entries).or_frame()?;
         let payload = NormalizedPayload::PlanEntries { entries };
-        self.open_items
-            .insert(key.as_str().to_owned(), (key.clone(), payload.clone()));
+        self.replies.remember(&key, &payload);
         out.push(AdapterEvent::Item {
             id: identity.item_id(&key)?,
             lifecycle: ItemLifecycle::Streaming,

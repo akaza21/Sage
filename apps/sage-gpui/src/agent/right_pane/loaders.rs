@@ -272,7 +272,7 @@ impl AgentRightPane {
 
     fn show_opened_tab(&mut self, tab: Option<u64>, window: &mut Window, cx: &mut Context<Self>) {
         if tab.is_some() {
-            self.sync_browser_tabs_lifecycle(window, cx);
+            self.show_opened_site(window, cx);
         }
         cx.notify();
     }

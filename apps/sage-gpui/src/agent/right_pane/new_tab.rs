@@ -6,14 +6,14 @@ use gpui::{
     ParentElement, SharedString, StatefulInteractiveElement, Styled, Window, div, prelude::*, px,
 };
 use gpui_component::input::Input;
-use gpui_component::scroll::ScrollableElement as _;
+use gpui_component::scroll::Scrollbar;
 use gpui_component::{IconName, Sizable as _, h_flex, v_flex};
 
 use crate::browser::keys::{BROWSER_TAB_KEY_CONTEXT, BrowserNewTab};
 use crate::browser::{COMMON_DEV_PORTS, cached_local_dev_servers};
 use crate::state::{AgentRightPaneMode, RightPaneLens, WorkbenchState};
 use crate::theme::SagePalette;
-use crate::ui::{tinted_icon, words};
+use crate::ui::{KeyboardStop as _, follow_keyboard, tinted_icon, words};
 
 use super::AgentRightPane;
 use super::loaders::search_pill;
@@ -73,6 +73,7 @@ pub(super) fn render_new_tab(
             .border_color(p.hairline)
             .cursor_pointer()
             .hover(|h| h.bg(p.row_hover))
+            .button_stop(label, p)
             .on_click(cx.listener(move |pane, _, _, cx| pane.open_tile(lens, cx)))
             .child(tinted_icon(icon, 16.0, p.text_secondary))
             .child(
@@ -120,6 +121,7 @@ pub(super) fn render_new_tab(
             .border_color(p.hairline)
             .cursor_pointer()
             .hover(|h| h.bg(p.row_hover))
+            .button_stop(address.clone(), p)
             .on_click(cx.listener(move |pane, _, window, cx| {
                 pane.open_browser_url(url.clone(), window, cx);
             }))
@@ -157,20 +159,27 @@ pub(super) fn render_new_tab(
                 .border_color(p.hairline_strong),
         )
         .children(render_new_tab_suggestions_overlay(pane, p, cx));
-    v_flex()
-        .id("rp-newtab-scroll")
-        .key_context(BROWSER_TAB_KEY_CONTEXT)
-        .on_action(cx.listener(|pane, _: &BrowserNewTab, _, cx| pane.open_tile(None, cx)))
-        .flex_1()
-        .min_h_0()
+    let content = v_flex()
         .px(px(NEW_TAB_PAD_X))
         .py(px(28.0))
         .gap(px(22.0))
-        .overflow_y_scrollbar()
         .child(search)
         .child(section("Open", 10.0, tiles, p))
         .children(has_servers.then(|| section("Running local servers", 6.0, servers, p)))
-        .children(has_pinned.then(|| section("Pinned Apps", 6.0, pinned, p)))
+        .children(has_pinned.then(|| section("Pinned Apps", 6.0, pinned, p)));
+    let scroll = &pane.new_tab_search.scroll;
+    div()
+        .key_context(BROWSER_TAB_KEY_CONTEXT)
+        .on_action(cx.listener(|pane, _: &BrowserNewTab, _, cx| pane.open_tile(None, cx)))
+        .relative()
+        .flex_1()
+        .min_h_0()
+        .child(follow_keyboard(
+            v_flex().size_full().child(content),
+            "rp-newtab-scroll",
+            scroll,
+        ))
+        .child(Scrollbar::vertical(scroll))
         .into_any_element()
 }
 

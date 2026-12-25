@@ -3104,3 +3104,31 @@ fn code_wraps_in_its_box_while_drawings_and_tables_scroll_sideways(cx: &mut Test
     let shown = drag(last_cell, last_cell - point(px(60.0), px(0.0)));
     assert!(!shown.is_empty() && "last".starts_with(&shown), "{shown}");
 }
+
+#[gpui::test]
+fn the_chat_scrolls_to_the_message_button_the_keyboard_reaches(cx: &mut TestAppContext) {
+    let (_folder, rt, mut page) = empty_chat();
+    let prompt = ItemContent::UserPrompt {
+        text: words("count"),
+    };
+    let answer = says(TextRole::Assistant, &"A line.\n\n".repeat(200));
+    let items = vec![(None, prompt), (None, answer)];
+    let turns = vec![turn(&page, 1, TurnState::Completed, items)];
+    page.turns = BoundedVec::new("turns", turns).unwrap();
+    let (_state, vcx) = show_chat(cx, rt, page);
+    let prompt_is_shown = |vcx: &mut gpui::VisualTestContext| {
+        let prompt = vcx
+            .debug_bounds("user-prompt-primary-item-1-0")
+            .expect("prompt");
+        prompt.top() > px(40.0)
+    };
+    assert!(!prompt_is_shown(vcx), "the chat opens at its end");
+    let reached = (0..60).any(|_| {
+        vcx.update(|window, cx| window.focus_next(cx));
+        let keystroke = gpui::Keystroke::parse("tab").unwrap();
+        vcx.simulate_event(gpui::KeyUpEvent { keystroke });
+        settle(vcx);
+        prompt_is_shown(vcx)
+    });
+    assert!(reached);
+}

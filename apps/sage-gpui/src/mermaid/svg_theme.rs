@@ -1,14 +1,13 @@
-//! Mermaid SVG theme tokens (respecting active dark preset and user accent),
-//! root-level edge-label hoisting above nodes, and CSS injection.
+use std::fmt::Write as _;
 
 use gpui::{Hsla, hsla};
+use sage_workbench_store::UiTheme;
 
+use super::svg_safe::{extract_attr, without_attrs};
 use crate::theme::{ACCENT_SWATCHES, SagePalette, active_dark_preset, format_rgb_hex};
 
-pub const DIAGRAM_CANVAS_BG: &str = "transparent";
-pub const BOLD_SMALL_TEXT_SCALE_THRESHOLD: f32 = 0.75;
+pub(super) const DIAGRAM_CANVAS_BG: &str = "transparent";
 
-/// Diagram SVG hex colors derived directly from `SagePalette` theme tokens and active accent.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DiagramThemeHex {
     pub node_fill: String,
@@ -24,64 +23,38 @@ pub struct DiagramThemeHex {
 
 fn hsla_to_hex(color: Hsla) -> String {
     let rgb = color.to_rgb();
-    let r = (rgb.r.clamp(0.0, 1.0) * 255.0).round() as u32;
-    let g = (rgb.g.clamp(0.0, 1.0) * 255.0).round() as u32;
-    let b = (rgb.b.clamp(0.0, 1.0) * 255.0).round() as u32;
-    format_rgb_hex((r << 16) | (g << 8) | b)
-}
-
-fn swatch_hex(idx: usize, dark: bool, fallback: Hsla) -> String {
-    ACCENT_SWATCHES
-        .get(idx)
-        .map(|s| if dark { s.dark_hex } else { s.light_hex }.to_owned())
-        .unwrap_or_else(|| hsla_to_hex(fallback))
+    let channel = |value: f32| (value.clamp(0.0, 1.0) * 255.0).round() as u32;
+    format_rgb_hex(channel(rgb.r) << 16 | channel(rgb.g) << 8 | channel(rgb.b))
 }
 
 fn distinct_pie_palette(p: &SagePalette, dark: bool) -> [String; 12] {
-    let accent = hsla_to_hex(p.accent);
     let (sat, lit) = if dark { (0.62, 0.62) } else { (0.65, 0.44) };
-    let candidates = [
-        swatch_hex(0, dark, p.accent),                   // indigo
-        swatch_hex(2, dark, p.success),                  // emerald
-        swatch_hex(4, dark, p.warning),                  // amber
-        swatch_hex(5, dark, p.danger),                   // rose
-        swatch_hex(3, dark, p.brand_antigravity),        // violet
-        swatch_hex(1, dark, p.accent_text),              // blue
-        hsla_to_hex(hsla(192.0 / 360.0, sat, lit, 1.0)), // cyan
-        hsla_to_hex(hsla(24.0 / 360.0, sat, lit, 1.0)),  // orange
-        hsla_to_hex(hsla(155.0 / 360.0, sat, lit, 1.0)), // teal
-        hsla_to_hex(hsla(318.0 / 360.0, sat, lit, 1.0)), // magenta
-        hsla_to_hex(hsla(84.0 / 360.0, sat, lit, 1.0)),  // lime
-        hsla_to_hex(hsla(210.0 / 360.0, sat, lit, 1.0)), // sky
-        hsla_to_hex(hsla(350.0 / 360.0, sat, lit, 1.0)), // coral
-    ];
-    let mut picked: Vec<String> = Vec::with_capacity(12);
-    picked.push(accent);
-    for c in candidates {
-        if picked.len() == 12 {
-            break;
+    let swatches = [0, 2, 4, 5, 3, 1].into_iter().map(|swatch| {
+        let swatch = &ACCENT_SWATCHES[swatch];
+        if dark {
+            swatch.dark_hex
+        } else {
+            swatch.light_hex
         }
+        .to_owned()
+    });
+    let hues = [192.0, 24.0, 155.0, 318.0, 84.0, 210.0, 350.0].into_iter();
+    let hues = hues.map(|hue| hsla_to_hex(hsla(hue / 360.0, sat, lit, 1.0)));
+    let mut picked = vec![hsla_to_hex(p.accent)];
+    for color in swatches.chain(hues) {
         if !picked
             .iter()
-            .any(|existing| existing.eq_ignore_ascii_case(&c))
+            .any(|taken| taken.eq_ignore_ascii_case(&color))
         {
-            picked.push(c);
+            picked.push(color);
         }
     }
     std::array::from_fn(|i| picked[i].clone())
 }
 
-/// Derives quiet, high-contrast Mermaid diagram colors from `SagePalette` tokens and the user's
-/// active accent color (falling back to the default preset accent when unset).
 pub fn diagram_theme_hex(dark: bool) -> DiagramThemeHex {
-    let p = SagePalette::for_theme_and_preset(
-        if dark {
-            sage_workbench_store::UiTheme::Dark
-        } else {
-            sage_workbench_store::UiTheme::Light
-        },
-        active_dark_preset(),
-    );
+    let theme = if dark { UiTheme::Dark } else { UiTheme::Light };
+    let p = SagePalette::for_theme_and_preset(theme, active_dark_preset());
     DiagramThemeHex {
         node_fill: hsla_to_hex(p.subcard),
         node_border: hsla_to_hex(p.hairline_strong),
@@ -95,326 +68,186 @@ pub fn diagram_theme_hex(dark: bool) -> DiagramThemeHex {
     }
 }
 
-fn merge_svg_class(elem: &str, extra_class: &str) -> String {
-    if let Some(pos) = elem.find("class=\"") {
-        let insert_at = pos + "class=\"".len();
-        let mut out = String::with_capacity(elem.len() + extra_class.len() + 1);
-        out.push_str(&elem[..insert_at]);
-        out.push_str(extra_class);
-        out.push(' ');
-        out.push_str(&elem[insert_at..]);
-        out
+fn as_label_background(rect: &str) -> String {
+    let bare = ["stroke", "stroke-opacity", "stroke-width", "fill-opacity"];
+    let rect = without_attrs(rect, &bare);
+    let rect = if rect.contains("class=\"") {
+        rect.replacen("class=\"", "class=\"edgeLabelBg ", 1)
     } else {
-        elem.replacen("<rect ", &format!("<rect class=\"{extra_class}\" "), 1)
-    }
+        rect.replacen("<rect ", "<rect class=\"edgeLabelBg\" ", 1)
+    };
+    rect.replacen("/>", " fill-opacity=\"0.98\" stroke=\"none\"/>", 1)
 }
 
-fn strip_svg_attr(tag: &str, attr: &str) -> String {
-    let pat = format!(" {attr}=\"");
-    let Some(start) = tag.find(&pat) else {
-        return tag.to_owned();
-    };
-    let val_start = start + pat.len();
-    let Some(end_rel) = tag[val_start..].find('"') else {
-        return tag.to_owned();
-    };
-    let mut out = String::with_capacity(tag.len());
-    out.push_str(&tag[..start]);
-    out.push_str(&tag[val_start + end_rel + 1..]);
+fn is_node_rect(rect: &str, theme: &DiagramThemeHex) -> bool {
+    !rect.contains("class=")
+        && [
+            ("rx", "3"),
+            ("ry", "3"),
+            ("fill", &theme.node_fill),
+            ("stroke", &theme.node_border),
+        ]
+        .iter()
+        .all(|(name, value)| rect.contains(&format!("{name}=\"{value}\"")))
+}
+
+fn with_text_weight(svg: &str) -> String {
+    let mut parts = svg.split("<text ");
+    let mut out = parts.next().unwrap_or_default().to_owned();
+    for part in parts {
+        out.push_str("<text ");
+        let mut rest = part;
+        if let Some((attrs, _)) = part.split_once('>')
+            && !attrs.contains("font-weight=")
+        {
+            let attrs = attrs.strip_suffix('/').unwrap_or(attrs);
+            out.push_str(attrs);
+            out.push_str(" font-weight=\"500\"");
+            rest = &part[attrs.len()..];
+        }
+        out.push_str(rest);
+    }
     out
 }
 
-fn upgrade_label_rect(elem: &str) -> String {
-    let no_stroke = strip_svg_attr(
-        &strip_svg_attr(&strip_svg_attr(elem, "stroke"), "stroke-opacity"),
-        "stroke-width",
-    );
-    let no_fill_op = strip_svg_attr(&no_stroke, "fill-opacity");
-    merge_svg_class(&no_fill_op, "edgeLabelBg").replacen(
-        "/>",
-        " fill-opacity=\"0.98\" stroke=\"none\"/>",
-        1,
-    )
+fn opens_group(rest: &str) -> bool {
+    rest.strip_prefix("<g")
+        .is_some_and(|after| after.starts_with([' ', '>', '/']))
 }
 
-fn is_rounded_node_or_actor_rect(elem: &str, node_theme: Option<(&str, &str)>) -> bool {
-    let Some((node_fill, node_border)) = node_theme else {
-        return false;
-    };
-    elem.contains("rx=\"3\"")
-        && elem.contains("ry=\"3\"")
-        && !elem.contains("class=")
-        && elem.contains(&format!("fill=\"{node_fill}\""))
-        && elem.contains(&format!("stroke=\"{node_border}\""))
+fn group_len(svg: &str) -> Option<usize> {
+    let mut depth = 0usize;
+    svg.match_indices('<').find_map(|(at, _)| {
+        if opens_group(&svg[at..]) {
+            depth += 1;
+        } else if svg[at..].starts_with("</g>") {
+            depth -= 1;
+            return (depth == 0).then_some(at + "</g>".len());
+        }
+        None
+    })
 }
 
-fn style_node_rect_radius(elem: &str) -> String {
-    let mut out = elem.replacen("rx=\"3\"", "rx=\"8\"", 1);
-    out = out.replacen("ry=\"3\"", "ry=\"8\"", 1);
-    out
-}
-
-fn insert_text_font_weight_tag(tag: &str, out: &mut String) -> bool {
-    if tag.contains("font-weight=") {
-        out.push_str(tag);
-        return false;
-    }
-    let gt = tag.len().saturating_sub(1);
-    let insert_at = if tag.ends_with("/>") {
-        gt.saturating_sub(1)
-    } else {
-        gt
-    };
-    out.push_str(&tag[..insert_at]);
-    out.push_str(" font-weight=\"500\"");
-    out.push_str(&tag[insert_at..]);
-    true
-}
-
-fn ensure_text_font_weight(slice: &str) -> (String, bool) {
-    if !slice.contains("<text ") {
-        return (slice.to_owned(), false);
-    }
-    let mut out = String::with_capacity(slice.len() + 64);
-    let mut rest = slice;
-    let mut changed = false;
-    while let Some(pos) = rest.find("<text ") {
-        out.push_str(&rest[..pos]);
-        let after = &rest[pos..];
-        let Some(gt) = after.find('>') else {
-            out.push_str(after);
-            return (out, changed);
-        };
-        changed |= insert_text_font_weight_tag(&after[..=gt], &mut out);
-        rest = &after[gt + 1..];
-    }
-    out.push_str(rest);
-    (out, changed)
-}
-
-/// Moves root-level edge-label background pills (`<rect ... data-label-kind=...>`) and
-/// `<g class="edgeLabel">` groups to the end of the root `<svg>` so edge labels always paint on
-/// top of both edges and nodes with a unified borderless page-background knock-out (`D1`).
-/// Labels inside a `<g transform=...>` are upgraded in place and preserved even when no root label
-/// is hoisted.
-fn hoist_edge_labels_with_node_theme(svg: &str, node_theme: Option<(&str, &str)>) -> String {
-    let Some(close_svg) = svg.rfind("</svg>") else {
+fn hoist_edge_labels(svg: &str, theme: &DiagramThemeHex) -> String {
+    let Some(close) = svg.rfind("</svg>") else {
         return svg.to_owned();
     };
-    let head = &svg[..close_svg];
-    let tail = &svg[close_svg..];
+    let (mut rest, tail) = svg.split_at(close);
     let mut kept = String::with_capacity(svg.len());
     let mut hoisted = String::new();
-    let mut modified = false;
-    let mut group_has_transform: Vec<bool> = Vec::new();
-    let mut transform_depth = 0usize;
-    let mut i = 0usize;
-    let bytes = head.as_bytes();
-    while i < bytes.len() {
-        if head[i..].starts_with("<g")
-            && bytes
-                .get(i + 2)
-                .is_some_and(|b| matches!(b, b' ' | b'>' | b'/'))
-        {
-            if transform_depth == 0
-                && head[i..].starts_with("<g class=\"edgeLabel\"")
-                && let Some(close_rel) = find_matching_group_close(&head[i..])
+    let mut moved_groups = Vec::new();
+    while let Some(at) = rest.find('<') {
+        kept.push_str(&rest[..at]);
+        rest = &rest[at..];
+        let is_moved = moved_groups.contains(&true);
+        let mut len = rest.find('>').map_or(rest.len(), |end| end + 1);
+        let tag = &rest[..len];
+        if opens_group(rest) {
+            if !is_moved
+                && rest.starts_with("<g class=\"edgeLabel\"")
+                && let Some(group) = group_len(rest)
             {
-                let (styled_grp, grp_changed) = ensure_text_font_weight(&head[i..i + close_rel]);
-                hoisted.push_str(&styled_grp);
-                modified |= grp_changed;
-                i += close_rel;
+                hoisted.push_str(&rest[..group]);
+                rest = &rest[group..];
                 continue;
             }
-            if let Some(gt_rel) = head[i..].find('>') {
-                let tag = &head[i..i + gt_rel + 1];
-                let self_closing = tag.ends_with("/>");
-                if !self_closing {
-                    let has_tf = tag.contains("transform=");
-                    group_has_transform.push(has_tf);
-                    if has_tf {
-                        transform_depth += 1;
-                    }
-                }
-                kept.push_str(tag);
-                i += gt_rel + 1;
-                continue;
+            if !tag.ends_with("/>") {
+                moved_groups.push(tag.contains("transform="));
             }
-        } else if head[i..].starts_with("</g>") {
-            if group_has_transform.pop() == Some(true) {
-                transform_depth = transform_depth.saturating_sub(1);
-            }
-            kept.push_str("</g>");
-            i += 4;
-            continue;
-        }
-        if head[i..].starts_with("<rect ")
-            && let Some(end_rel) = head[i..].find("/>")
+            kept.push_str(tag);
+        } else if rest.starts_with("</g>") {
+            moved_groups.pop();
+            kept.push_str(tag);
+        } else if rest.starts_with("<rect ")
+            && let Some(end) = rest.find("/>")
         {
-            let elem = &head[i..i + end_rel + 2];
-            if elem.contains("data-label-kind=") {
-                let upgraded = upgrade_label_rect(elem);
-                modified = true;
-                if transform_depth == 0 {
-                    hoisted.push_str(&upgraded);
-                } else {
-                    kept.push_str(&upgraded);
-                }
-                i += end_rel + 2;
-                continue;
-            }
-            if is_rounded_node_or_actor_rect(elem, node_theme) {
-                kept.push_str(&style_node_rect_radius(elem));
-                modified = true;
-                i += end_rel + 2;
-                continue;
-            }
-        }
-        if head[i..].starts_with("<text ")
-            && let Some(gt_rel) = head[i..].find('>')
-        {
-            modified |= insert_text_font_weight_tag(&head[i..=i + gt_rel], &mut kept);
-            i += gt_rel + 1;
-            continue;
-        }
-        let ch = head[i..].chars().next().unwrap_or('\0');
-        kept.push(ch);
-        i += ch.len_utf8();
-    }
-    if !modified && hoisted.is_empty() {
-        return svg.to_owned();
-    }
-    kept.push_str(&hoisted);
-    kept.push_str(tail);
-    kept
-}
-
-fn find_matching_group_close(slice: &str) -> Option<usize> {
-    let mut depth = 0usize;
-    let mut i = 0usize;
-    while i < slice.len() {
-        if slice[i..].starts_with("<g")
-            && slice
-                .as_bytes()
-                .get(i + 2)
-                .is_some_and(|b| matches!(b, b' ' | b'>' | b'/'))
-        {
-            depth += 1;
-            i += 2;
-        } else if slice[i..].starts_with("</g>") {
-            depth = depth.saturating_sub(1);
-            i += 4;
-            if depth == 0 {
-                return Some(i);
+            len = end + "/>".len();
+            let rect = &rest[..len];
+            if rect.contains("data-label-kind=") {
+                let target = if is_moved { &mut kept } else { &mut hoisted };
+                target.push_str(&as_label_background(rect));
+            } else if is_node_rect(rect, theme) {
+                let rect = rect.replacen("rx=\"3\"", "rx=\"8\"", 1);
+                kept.push_str(&rect.replacen("ry=\"3\"", "ry=\"8\"", 1));
+            } else {
+                kept.push_str(rect);
             }
         } else {
-            let ch = slice[i..].chars().next()?;
-            i += ch.len_utf8();
+            kept.push_str(tag);
         }
+        rest = &rest[len..];
     }
-    None
+    kept.extend([rest, &hoisted, tail]);
+    with_text_weight(&kept)
 }
 
-fn svg_attr_f32(tag: &str, name: &str) -> Option<f32> {
-    let pat = format!("{name}=\"");
-    let start = tag.find(&pat)? + pat.len();
-    let end = tag[start..].find('"')? + start;
-    tag[start..end].trim().parse::<f32>().ok()
-}
-
-fn replace_mermaid_image_tags(svg: &str, fg_hex: &str) -> String {
-    if !svg.contains("<image") {
-        return svg.to_owned();
-    }
-    let mut out = String::with_capacity(svg.len() + 128);
+fn draw_people(svg: &str, color: &str) -> String {
+    let mut out = String::with_capacity(svg.len());
     let mut rest = svg;
-    while let Some(pos) = rest.find("<image") {
-        out.push_str(&rest[..pos]);
-        let after = &rest[pos..];
-        let (tag, next) = if let Some(end) = after.find("/>") {
-            (&after[..end + 2], &after[end + 2..])
-        } else if let Some(end) = after.find("</image>") {
-            (
-                &after[..end + "</image>".len()],
-                &after[end + "</image>".len()..],
-            )
-        } else {
+    while let Some(at) = rest.find("<image") {
+        let image = &rest[at..];
+        let ends = ["/>", "</image>"];
+        let ends = ends.map(|end| image.find(end).map(|at| at + end.len()));
+        let Some(len) = ends[0].or(ends[1]) else {
             break;
         };
-        if let (Some(x), Some(y), Some(w), Some(h)) = (
-            svg_attr_f32(tag, "x"),
-            svg_attr_f32(tag, "y"),
-            svg_attr_f32(tag, "width"),
-            svg_attr_f32(tag, "height"),
-        ) && w > 4.0
+        out.push_str(&rest[..at]);
+        rest = &image[len..];
+        let sides = ["x", "y", "width", "height"];
+        let sides = sides.map(|side| {
+            extract_attr(&image[..len], side)?
+                .trim()
+                .parse::<f32>()
+                .ok()
+        });
+        if let [Some(x), Some(y), Some(w), Some(h)] = sides
+            && w > 4.0
             && h > 4.0
         {
-            let cx = x + w * 0.5;
-            let head_r = (w.min(h) * 0.22).max(2.5);
-            let head_cy = y + h * 0.30;
-            let sh_top = y + h * 0.56;
-            let sh_bot = y + h * 0.92;
-            let sh_w = w * 0.38;
-            out.push_str(&format!(
-                "<g class=\"c4-person-icon\"><circle cx=\"{cx:.1}\" cy=\"{head_cy:.1}\" r=\"{head_r:.1}\" fill=\"{fg_hex}\"/><path d=\"M{:.1},{sh_bot:.1} C{:.1},{sh_top:.1} {:.1},{sh_top:.1} {:.1},{sh_bot:.1} Z\" fill=\"{fg_hex}\"/></g>",
-                cx - sh_w,
-                cx - sh_w,
-                cx + sh_w,
-                cx + sh_w,
-            ));
+            let (center, head) = (x + w * 0.5, (w.min(h) * 0.22).max(2.5));
+            let (left, right) = (center - w * 0.38, center + w * 0.38);
+            let (neck, top, bottom) = (y + h * 0.30, y + h * 0.56, y + h * 0.92);
+            _ = write!(
+                out,
+                "<g class=\"c4-person-icon\"><circle cx=\"{center:.1}\" cy=\"{neck:.1}\" r=\"{head:.1}\" fill=\"{color}\"/><path d=\"M{left:.1},{bottom:.1} C{left:.1},{top:.1} {right:.1},{top:.1} {right:.1},{bottom:.1} Z\" fill=\"{color}\"/></g>",
+            );
         }
-        rest = next;
     }
     out.push_str(rest);
     out
 }
 
-/// Injects high-contrast theme-aware CSS rules into rendered Mermaid SVGs (strictly compliant
-/// with `svg_safe::validate_diagram_svg` — no `opacity` or layer properties), replaces C4
-/// `<image>` tags with safe inline vector person icons (`P3-3`), and hoists edge labels above
-/// nodes so labels never get clipped beneath adjacent node boxes.
-pub fn inject_mermaid_theme_css(svg: &str, dark: bool) -> String {
+pub(super) fn inject_mermaid_theme_css(svg: &str, dark: bool) -> String {
     let t = diagram_theme_hex(dark);
-    let css = format!(
-        "<style>.node rect{{fill:{};stroke:{};}}marker path,marker polygon{{fill:{};stroke:{};}}.edgeLabel text{{fill:{};font-weight:500;}}.edgeLabel rect,.edgeLabelBg{{fill:{};stroke:none;stroke-width:0;}}</style>",
-        t.node_fill, t.node_border, t.edge, t.edge, t.text, t.edge_label_bg,
-    );
-    let Some(gt) = svg.find('>') else {
+    let Some((tag, body)) = svg.split_once('>') else {
         return svg.to_owned();
     };
-    let mut out = String::with_capacity(svg.len() + css.len());
-    out.push_str(&svg[..=gt]);
-    out.push_str(&css);
-    out.push_str(&svg[gt + 1..]);
-    let cleaned = replace_mermaid_image_tags(&out, &t.text);
-    hoist_edge_labels_with_node_theme(&cleaned, Some((&t.node_fill, &t.node_border)))
+    let themed = format!(
+        "{tag}><style>.node rect{{fill:{};stroke:{};}}marker path,marker polygon{{fill:{edge};stroke:{edge};}}.edgeLabel text{{fill:{};font-weight:500;}}.edgeLabel rect,.edgeLabelBg{{fill:{};stroke:none;stroke-width:0;}}</style>{body}",
+        t.node_fill,
+        t.node_border,
+        t.text,
+        t.edge_label_bg,
+        edge = t.edge,
+    );
+    hoist_edge_labels(&draw_people(&themed, &t.text), &t)
 }
 
-/// Switches injected Mermaid text weight between `500` and `600` (Semibold, native
-/// `Segoe UI Semibold` on Windows when `shown_scale < 0.75`) without re-running Mermaid layout.
-pub(super) fn apply_mermaid_text_weight(svg: &[u8], bold_small_text: bool) -> Vec<u8> {
-    let Ok(text) = std::str::from_utf8(svg) else {
-        return svg.to_vec();
-    };
-    let (from_a, to_a, from_c, to_c) = if bold_small_text {
-        (
-            "font-weight=\"500\"",
-            "font-weight=\"600\"",
-            "font-weight:500;",
-            "font-weight:600;",
-        )
+pub(super) fn with_mermaid_text_weight(svg: &[u8], bold_small_text: bool) -> Option<Vec<u8>> {
+    let (from, to) = if bold_small_text {
+        ("500", "600")
     } else {
-        (
-            "font-weight=\"600\"",
-            "font-weight=\"500\"",
-            "font-weight:600;",
-            "font-weight:500;",
-        )
+        ("600", "500")
     };
-    if !text.contains(from_a) && !text.contains(from_c) {
-        return svg.to_vec();
-    }
-    text.replace(from_a, to_a)
-        .replace(from_c, to_c)
-        .into_bytes()
+    let text = std::str::from_utf8(svg).ok()?;
+    let weighted = text
+        .replace(
+            &format!("font-weight=\"{from}\""),
+            &format!("font-weight=\"{to}\""),
+        )
+        .replace(
+            &format!("font-weight:{from};"),
+            &format!("font-weight:{to};"),
+        );
+    (weighted != text).then(|| weighted.into_bytes())
 }

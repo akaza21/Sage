@@ -276,11 +276,7 @@ impl CodexAdapter {
         declarations: &DeclaredTestCommands,
         terminal: bool,
     ) -> Result<MaterializedCommandItem, IngressError> {
-        if !self
-            .active_turn_id
-            .as_ref()
-            .is_some_and(|active| active.as_str() == turn)
-        {
+        if !self.is_active_turn(turn) {
             return Err(IngressError::Identity);
         }
         self.command_item_snapshots
@@ -293,11 +289,7 @@ impl CodexAdapter {
         item_id: &str,
         materialized: MaterializedCommandItem,
     ) -> Result<(), IngressError> {
-        if !self
-            .active_turn_id
-            .as_ref()
-            .is_some_and(|active| active.as_str() == turn)
-        {
+        if !self.is_active_turn(turn) {
             return Err(IngressError::Identity);
         }
         self.command_item_snapshots.commit(item_id, materialized)
@@ -309,11 +301,7 @@ impl CodexAdapter {
         item_id: &str,
         delta: &str,
     ) -> Result<MaterializedCommandItem, IngressError> {
-        if !self
-            .active_turn_id
-            .as_ref()
-            .is_some_and(|active| active.as_str() == turn)
-        {
+        if !self.is_active_turn(turn) {
             return Err(IngressError::Identity);
         }
         self.command_item_snapshots.append_delta(item_id, delta)

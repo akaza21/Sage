@@ -45,13 +45,14 @@ pub(super) fn render_terminal_tab_pill(
             }))
             .child(input)
     } else {
-        words(12.0, fg, label).flex_1().min_w_0().truncate()
+        words(12.0, fg, label.clone()).flex_1().min_w_0().truncate()
     };
     let close = cx.listener(move |pane, _, _, cx| {
         pane.terminal_dock
             .update(cx, |dock, cx| dock.close_tab_by_id(tab_id, cx));
     });
-    tab_pill_shell(&tag, active, p)
+    let focus = active.then_some(&pane.active_tab_focus);
+    tab_pill_shell(&tag, &label, focus, p)
         .on_drag(DraggedTerminal(tab_id), |_, _, _, cx| cx.new(|_| Empty))
         .on_drop(cx.listener(move |pane, dragged: &DraggedTerminal, _, cx| {
             pane.terminal_dock

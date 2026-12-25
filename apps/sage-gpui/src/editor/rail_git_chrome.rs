@@ -111,7 +111,7 @@ pub(super) fn render_more_button(
             button.children(render_more_menu(git, root, palette, window, cx))
         })
         .when(shows_commits, |button| {
-            button.child(render_recent_commits(root, palette, cx))
+            button.child(render_recent_commits(&git.commits_focus, root, palette, cx))
         })
 }
 

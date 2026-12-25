@@ -16,7 +16,7 @@ use super::clear_data::{clear_site_data_for_origin, origin_of_url};
 use super::context_menu::PAGE_MENU_ID;
 use super::omnibox::UrlSecurityKind;
 use super::toolbar::{current_security_kind, render_security_icon};
-use crate::ui::{MenuRow, toast, words};
+use crate::ui::{KeyboardStop as _, MenuRow, toast, with_menu_keys, words};
 
 pub(super) fn render_site_info_popover(
     pane: &BrowserPane,
@@ -95,6 +95,7 @@ pub(super) fn render_site_info_popover(
                             .cursor_pointer()
                             .hover(move |s| s.bg(hover_bg))
                             .font_medium()
+                            .button_stop("Clear cookies and site data", &p)
                             .on_click(cx.listener(move |this, _, window, cx| {
                                 this.clear_current_site_data(clear_origin.clone(), window, cx);
                             })),
@@ -108,7 +109,7 @@ pub(super) fn render_site_info_popover(
                 "Browser data & history settings…",
             )
             .icon(IconName::Settings2)
-            .build(&p)
+            .build_focusable(0, &p)
             .on_click(cx.listener(|this, _, _, cx| {
                 this.omnibox.site_info_open = false;
                 this.state.update(cx, |s, cx| {
@@ -119,7 +120,10 @@ pub(super) fn render_site_info_popover(
         );
     super::context_menu::dismiss_menu_popover(
         "browser-site-info",
-        div().absolute().top(px(44.0)).left(px(110.0)),
+        with_menu_keys(
+            div().absolute().top(px(44.0)).left(px(110.0)),
+            &pane.menu_focus,
+        ),
         card,
         |this| std::mem::take(&mut this.omnibox.site_info_open),
         cx,
@@ -200,11 +204,7 @@ impl BrowserPane {
         if !ev.keystroke.key.eq_ignore_ascii_case("escape") {
             return;
         }
-        let menu_was_open = self.menu_open;
         if self.dismiss_pane_popovers(cx) {
-            if menu_was_open {
-                window.focus(&self.menu_trigger_focus, cx);
-            }
         } else if self.comment_mode {
             self.pause_comment_mode(cx);
         } else if self.find_open {

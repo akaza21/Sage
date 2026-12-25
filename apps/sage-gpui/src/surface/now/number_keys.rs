@@ -29,7 +29,13 @@ impl NowPage {
 
     pub(super) fn take_focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.sig.as_ref().is_some_and(|sig| !sig.covered) {
-            window.focus(&self.focus, cx);
+            let nothing_waits = self.model.ready && self.front_card().is_none();
+            let place = if nothing_waits {
+                self.composer_focus(cx)
+            } else {
+                self.focus.clone()
+            };
+            window.focus(&place, cx);
         }
     }
 

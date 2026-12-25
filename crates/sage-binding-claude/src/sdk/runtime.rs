@@ -336,7 +336,7 @@ impl HarnessAdapter for ClaudeSdkRuntime {
             external_session_id: &active.external_id,
             turn: Some((&turn.external_turn_id, &turn.client_message_id)),
         };
-        self.translator.unfinished_replies(&ids)
+        ids.replies(self.translator.replies.close_all(false))
     }
 
     fn adopt_turn(

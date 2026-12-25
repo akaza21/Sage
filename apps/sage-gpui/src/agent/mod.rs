@@ -156,6 +156,10 @@ pub struct AgentView {
 }
 
 impl AgentView {
+    pub(crate) const fn right_pane(&self) -> &Entity<AgentRightPane> {
+        &self.right_pane
+    }
+
     pub fn new(
         state: Entity<WorkbenchState>,
         terminal_dock: Entity<TerminalDock>,

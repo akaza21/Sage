@@ -19,8 +19,9 @@ use super::lightbox_thumbs::{
 };
 use super::overview_parts::count_pill;
 use crate::mermaid::zoom_stage::{ZoomStageState, render_stage_zoom_controls};
+use crate::mermaid::{DiagramId, ViewportKey, zoom_pan::ZoomPanState};
 use crate::popover::{PopoverDismissRegistry, bounds_tracker};
-use crate::state::{ImageLightboxState, LightboxImageItem, WorkbenchState};
+use crate::state::{ImageLightboxState, LightboxHiResDiagram, LightboxImageItem, WorkbenchState};
 use crate::theme::SagePalette;
 use crate::ui::{ghost_icon_button, picks, tinted_icon, words};
 
@@ -103,22 +104,13 @@ impl RenderOnce for LightboxView {
                 t.hi_res_requested = None;
                 t.menu_open = false;
             });
-            st_vp.update(cx, |s, _| {
-                s.interaction.just_focused_from_fit = false;
-                s.interaction.clear_hover();
-                if let Some((nw, nh)) = open_natural
-                    && current.diagram_source.is_some()
-                {
-                    let open = crate::mermaid::compute_lightbox_open_view(nw, nh, stage_w, stage_h);
-                    s.viewport.fit_mode = open.fit_mode;
-                    s.viewport.zoom = open.zoom;
-                    s.viewport.pan_x = open.pan_x;
-                    s.viewport.pan_y = open.pan_y;
-                    s.viewport.end_drag();
-                } else {
-                    s.viewport.reset_fit();
+            let opens = match open_natural {
+                Some((w, h)) if current.diagram_source.is_some() => {
+                    crate::mermaid::zoom_pan::compute_lightbox_open_view(w, h, stage_w, stage_h)
                 }
-            });
+                _ => ZoomPanState::default(),
+            };
+            st_vp.update(cx, |stage, _| stage.open_at(opens));
         }
 
         let mut effective = current.clone();
@@ -126,54 +118,31 @@ impl RenderOnce for LightboxView {
         let mut raster_crop: Option<(f32, f32, f32, f32)> = None;
         let mut exact_plan: Option<crate::mermaid::ViewportRasterPlan> = None;
         if let Some((src, is_raw_svg)) = current.diagram_source.as_ref() {
-            let (vp, stage_discrete_gen) = {
-                let st = st_vp.read(cx);
-                (st.viewport, st.discrete_zoom_gen)
-            };
-            let theme_fp = if *is_raw_svg {
-                0
-            } else {
-                crate::theme::active_diagram_theme_fingerprint(p.is_dark)
-            };
-            let cached_same_diagram = self.lb.hi_res_diagram.as_ref().filter(|d| {
-                d.key.0 == cur && d.key.1 == *src && d.key.2 == p.is_dark && d.key.3 == theme_fp
-            });
-            if let Some(cached) = cached_same_diagram {
-                effective.render_image = Some(cached.image.clone());
-                effective.text_overlay = cached.text_overlay.clone();
-                effective.hit_index = cached.hit_index.clone();
-                diagram_intrinsic = Some((cached.width, cached.height));
-                raster_crop = cached.crop;
+            let stage = st_vp.read(cx);
+            let (vp, discrete_click) = (stage.viewport, stage.take_step());
+            let id = DiagramId::of(src, *is_raw_svg, p.is_dark);
+            let cached = self.lb.hi_res_diagram.as_ref();
+            let cached = cached.filter(|d| (d.key.0, d.key.1) == (cur, id));
+            if let Some(LightboxHiResDiagram { diagram, .. }) = cached {
+                effective.render_image = Some(diagram.render_image.clone());
+                effective.text_overlay = diagram.text_overlay.clone();
+                effective.hit_index = diagram.hit_index.clone();
+                diagram_intrinsic = Some((diagram.width, diagram.height));
+                raster_crop = diagram.crop;
             }
             let nat = diagram_intrinsic
                 .or_else(|| track.read(cx).natural_size)
                 .unwrap_or((1056.0, 680.0));
-            let spec = crate::mermaid::ViewportRasterSpec {
-                stage_w,
-                stage_h,
-                fit_mode: vp.fit_mode,
-                zoom: vp.zoom,
-                pan_x: vp.pan_x,
-                pan_y: vp.pan_y,
-                scale_factor: scale,
-            };
+            let spec = vp.raster_spec((stage_w, stage_h), scale);
             let plan = crate::mermaid::compute_viewport_raster_plan(nat.0, nat.1, spec);
             exact_plan = Some(plan);
-            let want =
-                crate::mermaid::make_lightbox_hi_res_key(cur, src, p.is_dark, theme_fp, spec, plan);
-            let exact_match = cached_same_diagram.is_some_and(|d| d.key == want);
-            let discrete_click = track.read(cx).last_discrete_gen != stage_discrete_gen;
-            if discrete_click {
-                track.update(cx, |t, _| t.last_discrete_gen = stage_discrete_gen);
-            }
-            if !exact_match && track.read(cx).hi_res_requested.as_ref() != Some(&want) {
-                let debounce_ms = crate::mermaid::viewport_raster_debounce_ms(
-                    cached_same_diagram.is_some(),
-                    discrete_click,
-                );
-                track.update(cx, |t, _| t.hi_res_requested = Some(want.clone()));
+            let want = (cur, id, ViewportKey::of(spec, plan));
+            let exact_match = cached.is_some_and(|d| d.key == want);
+            if !exact_match && track.read(cx).hi_res_requested != Some(want) {
+                let waits = cached.is_some() && !discrete_click;
+                track.update(cx, |t, _| t.hi_res_requested = Some(want));
                 self.state.update(cx, |s, cx| {
-                    s.request_lightbox_hi_res(want, *is_raw_svg, spec, debounce_ms, cx);
+                    s.request_lightbox_hi_res(want, spec, waits, cx);
                 });
             }
         }
@@ -190,8 +159,7 @@ impl RenderOnce for LightboxView {
         let mut layout = crate::mermaid::compute_diagram_display_layout(
             base_w,
             base_h,
-            avail_w,
-            avail_h,
+            (stage_w, stage_h),
             vp_now.fit_mode,
             vp_now.zoom,
         );
@@ -206,7 +174,7 @@ impl RenderOnce for LightboxView {
                 index_and_len: (cur, len),
                 track: &track,
                 stage_state: &st_vp,
-                effective_scale: Some(layout.effective_scale),
+                effective_scale: layout.effective_scale,
                 state: &self.state,
                 palette: p,
             },
@@ -223,6 +191,7 @@ impl RenderOnce for LightboxView {
                 default_viewport: (stage_w, stage_h),
                 palette: p,
             },
+            window,
             cx,
         );
         let thumbs = (len > 1)
@@ -289,7 +258,7 @@ struct LightboxHeaderCtx<'a> {
     index_and_len: (usize, usize),
     track: &'a Entity<LightboxKeyTrack>,
     stage_state: &'a Entity<ZoomStageState>,
-    effective_scale: Option<f32>,
+    effective_scale: f32,
     state: &'a Entity<WorkbenchState>,
     palette: SagePalette,
 }

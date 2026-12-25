@@ -107,12 +107,7 @@ impl PiRuntime {
                     return Ok(());
                 }
             }
-            if matches!(
-                resolution,
-                EgressResolution::QueueRejected
-                    | EgressResolution::WriteZeroBytes
-                    | EgressResolution::DeliveryUnknown
-            ) {
+            if resolution.is_undelivered() {
                 bridge.pending = None;
             }
         }

@@ -117,14 +117,14 @@ fn a_revision_request_carries_the_edit_and_the_comments() {
         body: format!("comment {id}"),
     };
     let comments = [
-        comment(1, CommentSide::New, 0, "Layers"),
+        comment(1, CommentSide::New, 2, "new"),
         comment(2, CommentSide::Old, 2, "old line"),
     ];
     let prompt = compose_revision_prompt("Doc", "Doc", "a\nold line\n", "a\nnew\n", &comments);
     let prompt = prompt.unwrap();
     for part in [
         "```diff",
-        "[Selection] `Layers` — comment 1",
+        "[L2] `new` — comment 1",
         "[Removed L2] `old line` — comment 2",
     ] {
         assert!(prompt.contains(part), "{part} in {prompt}");
