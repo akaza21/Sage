@@ -55,6 +55,12 @@ pub enum SelectionScope {
     ArtifactPane,
 }
 
+impl SelectionScope {
+    pub fn chat(slot_tag: &str) -> Self {
+        Self::ChatPane(ChatScopeSlot::from_tag(slot_tag))
+    }
+}
+
 /// Captured non-empty text highlight emitted when the user finishes selecting text.
 ///
 /// Consumed by the Artifact Preview / Chat Transcript floating Highlight-to-Annotate popover.
