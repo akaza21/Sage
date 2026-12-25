@@ -1,10 +1,8 @@
-//! Scroll pagination controls and async page loading for `ChatPane` (`S-61`, `S-104`).
-
 use std::time::Instant;
 
 use gpui::{
-    AnyElement, AppContext as _, Context, Div, Entity, Hsla, InteractiveElement as _,
-    IntoElement as _, ParentElement as _, SharedString, Stateful, StatefulInteractiveElement as _,
+    AppContext as _, Context, Div, Entity, InteractiveElement as _, IntoElement as _,
+    ParentElement as _, Pixels, SharedString, Stateful, StatefulInteractiveElement as _,
     Styled as _, Task, prelude::FluentBuilder as _, px,
 };
 use gpui_component::{Icon, IconName, h_flex};
@@ -13,177 +11,151 @@ use sage_acp_store::AcpChatPage;
 use sage_ui_model::ChatViewModel;
 
 use super::ChatPane;
-use super::earlier_turns::{
-    MAX_EARLIER_WINDOW_PAGES, PendingScrollRestore, SCROLL_BOTTOM_RELOAD_THRESHOLD_PX,
-    SCROLL_TOP_LOAD_THRESHOLD_PX,
-};
+use super::earlier_turns::{PageLoad, WindowChange};
 use super::message_marks::load_page;
 use crate::agent::widgets::conversation_column;
 use crate::theme::SagePalette;
 
 pub(super) const LOAD_EARLIER_ROW_PX: f32 = 28.0;
 pub(super) const TURN_GAP_PX: f32 = 20.0;
-
-pub(super) struct LoadEarlierRowProps<'a> {
-    pub slot_tag: &'a str,
-    pub loading: bool,
-    pub load_error: Option<&'a str>,
-    pub can_load: bool,
-}
-
-pub(super) fn render_load_earlier_turns_row(
-    props: LoadEarlierRowProps<'_>,
-    pane: &Entity<ChatPane>,
-    palette: &SagePalette,
-) -> AnyElement {
-    let LoadEarlierRowProps {
-        slot_tag,
-        loading,
-        load_error,
-        can_load,
-    } = props;
-    let click_pane = pane.clone();
-    let hover = palette.row_hover;
-    let label = if loading {
-        "Loading earlier turns…".to_owned()
-    } else if let Some(err) = load_error {
-        format!("{err} · Retry")
-    } else {
-        "Load earlier turns".to_owned()
-    };
-    let mark = if loading {
-        PillMark::Loading
-    } else if load_error.is_some() {
-        PillMark::Icon(IconName::CircleAlert, palette.warning)
-    } else {
-        PillMark::Icon(IconName::ChevronUp, palette.text_muted)
-    };
-    let pill = history_pill(format!("load-earlier-{slot_tag}"), mark, label, palette);
-    conversation_column()
-        .flex_shrink_0()
-        .flex()
-        .justify_center()
-        .child(pill.when(!loading && can_load, |pill| {
-            pill.cursor_pointer()
-                .hover(move |s| s.bg(hover))
-                .on_click(move |_, _, cx| {
-                    click_pane.update(cx, |this, cx| this.load_earlier_turns(cx));
-                })
-        }))
-        .into_any_element()
-}
+const LOAD_DISTANCE: Pixels = px(160.0);
 
 enum PillMark {
     Loading,
-    Icon(IconName, Hsla),
+    Failed,
+    Icon(IconName),
 }
 
-fn history_pill(id: String, mark: PillMark, label: String, palette: &SagePalette) -> Stateful<Div> {
-    let mark = match mark {
-        PillMark::Loading => crate::loading::render_spinner(
-            SharedString::from(format!("{id}-spinner")),
-            crate::loading::SpinnerSize::Xs,
-            palette.text_muted,
-            true,
-        ),
-        PillMark::Icon(icon, color) => Icon::new(icon)
-            .size(px(12.5))
-            .text_color(color)
-            .into_any_element(),
-    };
-    let selector = id.clone();
-    h_flex()
-        .id(SharedString::from(id))
-        .debug_selector(move || selector.clone())
-        .h(px(LOAD_EARLIER_ROW_PX))
-        .px(px(12.0))
-        .gap(px(6.0))
-        .items_center()
-        .rounded_full()
-        .bg(palette.subcard)
-        .border_1()
-        .border_color(palette.hairline_strong)
-        .text_size(px(12.0))
-        .text_color(palette.text_secondary)
-        .child(mark)
-        .child(label)
+struct HistoryPill {
+    id: String,
+    mark: PillMark,
+    label: SharedString,
+    on_click: Option<fn(&mut ChatPane, &mut Context<ChatPane>)>,
 }
 
-pub(super) fn render_jump_to_latest_row(
-    slot_tag: &str,
-    loading_newer: bool,
-    load_newer_error: Option<&str>,
-    pane: &Entity<ChatPane>,
-    palette: &SagePalette,
-) -> AnyElement {
-    let click_pane = pane.clone();
-    let retry_pane = pane.clone();
-    let hover = palette.row_hover;
-    let retry = load_newer_error.filter(|_| !loading_newer).map(|error| {
-        let mark = PillMark::Icon(IconName::CircleAlert, palette.warning);
-        let label = format!("{error} · Retry");
-        history_pill(format!("retry-newer-{slot_tag}"), mark, label, palette)
-            .cursor_pointer()
-            .hover(move |s| s.bg(hover))
-            .on_click(move |_, _, cx| {
-                retry_pane.update(cx, |this, cx| {
-                    this.earlier_turns.clear_load_newer_error();
-                    this.load_newer_turns(cx);
-                });
+impl HistoryPill {
+    fn render(self, pane: &Entity<ChatPane>, palette: &SagePalette) -> Stateful<Div> {
+        let icon = |icon, color| Icon::new(icon).size(px(12.5)).text_color(color);
+        let mark = match self.mark {
+            PillMark::Loading => crate::loading::render_spinner(
+                SharedString::from(format!("{}-spinner", self.id)),
+                crate::loading::SpinnerSize::Xs,
+                palette.text_muted,
+                true,
+            ),
+            PillMark::Failed => icon(IconName::CircleAlert, palette.warning).into_any_element(),
+            PillMark::Icon(name) => icon(name, palette.text_muted).into_any_element(),
+        };
+        let (selector, hover) = (self.id.clone(), palette.row_hover);
+        h_flex()
+            .id(SharedString::from(self.id))
+            .debug_selector(move || selector)
+            .h(px(LOAD_EARLIER_ROW_PX))
+            .px(px(12.0))
+            .gap(px(6.0))
+            .rounded_full()
+            .bg(palette.subcard)
+            .border_1()
+            .border_color(palette.hairline_strong)
+            .text_size(px(12.0))
+            .text_color(palette.text_secondary)
+            .child(mark)
+            .child(self.label)
+            .when_some(self.on_click, |pill, on_click| {
+                let pane = pane.clone();
+                pill.cursor_pointer()
+                    .hover(move |pill| pill.bg(hover))
+                    .on_click(move |_, _, cx| pane.update(cx, on_click))
             })
-    });
-    let (mark, label) = if loading_newer {
-        (PillMark::Loading, "Loading newer turns…")
-    } else {
-        let down = PillMark::Icon(IconName::ChevronDown, palette.text_muted);
-        (down, "Jump to latest messages")
-    };
-    let jump = history_pill(
-        format!("jump-latest-{slot_tag}"),
-        mark,
-        label.into(),
-        palette,
-    )
-    .map(|pill| {
-        if loading_newer {
-            return pill.text_color(palette.text_muted);
-        }
-        pill.cursor_pointer()
-            .hover(move |s| s.bg(hover))
-            .on_click(move |_, _, cx| {
-                click_pane.update(cx, |this, cx| this.jump_to_latest_turns(cx));
-            })
-    });
+    }
+}
+
+fn history_row() -> Div {
     conversation_column()
         .flex()
         .flex_shrink_0()
         .gap(px(8.0))
         .justify_center()
         .items_center()
-        .children(retry)
+}
+
+pub(super) fn render_load_earlier_turns_row(
+    slot_tag: &str,
+    load: &PageLoad,
+    can_load: bool,
+    pane: &Entity<ChatPane>,
+    palette: &SagePalette,
+) -> Div {
+    let (mark, label) = match load.error {
+        _ if load.is_running => (PillMark::Loading, "Loading earlier turns…".into()),
+        Some((error, _)) => (PillMark::Failed, format!("{error} · Retry").into()),
+        None => (
+            PillMark::Icon(IconName::ChevronUp),
+            "Load earlier turns".into(),
+        ),
+    };
+    let pill = HistoryPill {
+        id: format!("load-earlier-{slot_tag}"),
+        mark,
+        label,
+        on_click: (can_load && !load.is_running).then_some(|pane, cx| {
+            pane.load_earlier_turns(cx);
+        }),
+    };
+    history_row().child(pill.render(pane, palette))
+}
+
+pub(super) fn render_jump_to_latest_row(
+    slot_tag: &str,
+    load: &PageLoad,
+    pane: &Entity<ChatPane>,
+    palette: &SagePalette,
+) -> Div {
+    let error = load.error.filter(|_| !load.is_running);
+    let retry = error.map(|(error, _)| HistoryPill {
+        id: format!("retry-newer-{slot_tag}"),
+        mark: PillMark::Failed,
+        label: format!("{error} · Retry").into(),
+        on_click: Some(ChatPane::load_newer_turns),
+    });
+    let id = format!("jump-latest-{slot_tag}");
+    let jump = if load.is_running {
+        let pill = HistoryPill {
+            id,
+            mark: PillMark::Loading,
+            label: "Loading newer turns…".into(),
+            on_click: None,
+        };
+        pill.render(pane, palette).text_color(palette.text_muted)
+    } else {
+        let pill = HistoryPill {
+            id,
+            mark: PillMark::Icon(IconName::ChevronDown),
+            label: "Jump to latest messages".into(),
+            on_click: Some(ChatPane::jump_to_latest_turns),
+        };
+        pill.render(pane, palette)
+    };
+    history_row()
+        .children(retry.map(|retry| retry.render(pane, palette)))
         .child(jump)
-        .into_any_element()
 }
 
 impl ChatPane {
     pub(super) fn maybe_load_on_scroll(&mut self, cx: &mut Context<Self>) {
-        let max_y = f32::from(self.scroll_handle.max_offset().y).abs();
-        if max_y <= 1.0 {
+        let bottom = self.scroll_handle.max_offset().y;
+        if bottom <= px(1.0) {
             return;
         }
-        let cur_y = (-f32::from(self.scroll_handle.offset().y)).max(0.0);
-        let now = Instant::now();
-        if cur_y <= SCROLL_TOP_LOAD_THRESHOLD_PX
-            && self.earlier_turns.can_auto_load_older(now)
+        let (y, now) = (-self.scroll_handle.offset().y, Instant::now());
+        if y <= LOAD_DISTANCE
+            && self.earlier_turns.older.may_start(now)
             && !self.follow_bottom.is_following()
             && self.load_earlier_turns(cx)
         {
             return;
         }
-        if (max_y - cur_y) <= SCROLL_BOTTOM_RELOAD_THRESHOLD_PX
-            && self.earlier_turns.has_newer_unloaded()
-            && self.earlier_turns.can_auto_load_newer(now)
-        {
+        if bottom - y <= LOAD_DISTANCE && self.earlier_turns.newer.may_start(now) {
             self.load_newer_turns(cx);
         }
     }
@@ -222,93 +194,52 @@ impl ChatPane {
         let Some(cursor) = cursor else {
             return false;
         };
-        if self.earlier_turns.loading {
+        let older = &mut self.earlier_turns.older;
+        if older.is_running {
             return true;
         }
-        self.earlier_turns.loading = true;
-        self.earlier_turns.clear_load_older_error();
-        self.earlier_turns.older_load =
+        (older.is_running, older.error) = (true, None);
+        self.earlier_turns.older.task =
             self.fetch_page(cursor.clone(), cx, move |pane, fetched| {
-                pane.earlier_turns.loading = false;
-                let Some((page, vm)) = fetched else {
-                    let error = "Couldn't load earlier turns".to_owned();
-                    pane.earlier_turns
-                        .record_load_older_error(error, Instant::now());
-                    return;
+                pane.earlier_turns.older.is_running = false;
+                let Some((page, view)) = fetched else {
+                    let error = "Couldn't load earlier turns";
+                    return pane.earlier_turns.older.fail(error, Instant::now());
                 };
-                let prev_max_y = f32::from(pane.scroll_handle.max_offset().y).abs();
-                let prev_offset_y = f32::from(pane.scroll_handle.offset().y);
-                let had_turns = !page.turns.as_slice().is_empty();
-                pane.earlier_turns.push_older_page(cursor, page, vm, false);
-                if had_turns {
+                if !page.turns.as_slice().is_empty() {
                     pane.follow_bottom.pause();
-                    let trim_bottom = pane.earlier_turns.pages.len() > MAX_EARLIER_WINDOW_PAGES;
-                    pane.earlier_turns.pending_scroll_restore =
-                        Some(PendingScrollRestore::AfterTopPrepend {
-                            prev_max_y,
-                            prev_offset_y,
-                            trim_bottom,
-                        });
+                    pane.earlier_turns.change = Some(WindowChange::AddedAbove {
+                        max_y: pane.scroll_handle.max_offset().y,
+                        offset_y: pane.scroll_handle.offset().y,
+                    });
                 }
+                (pane.earlier_turns).push_older_page(cursor, page, view, false);
             });
         true
     }
 
     pub(super) fn load_newer_turns(&mut self, cx: &mut Context<Self>) {
-        if self.earlier_turns.loading_newer
-            || !self.earlier_turns.has_newer_unloaded()
-            || self.earlier_turns.newer_history_truncated
-        {
+        let turns = &mut self.earlier_turns;
+        if turns.newer.is_running || !turns.has_newer_unloaded() || turns.newer_history_truncated {
             return;
         }
-        let Some(cursor) = self.earlier_turns.unloaded_newer_cursors.pop() else {
-            self.earlier_turns.reattach_live_newest(false);
+        let Some(cursor) = turns.unloaded_newer_cursors.pop() else {
+            turns.reattach_live_newest();
+            turns.change = Some(WindowChange::AddedBelow);
             self.follow_bottom.pause();
-            if self.earlier_turns.pages.len() >= MAX_EARLIER_WINDOW_PAGES {
-                self.earlier_turns.pending_scroll_restore =
-                    Some(PendingScrollRestore::AfterBottomAppendTrimTop {
-                        keep_live_slot: true,
-                    });
-            }
-            cx.notify();
-            return;
+            return cx.notify();
         };
-        self.earlier_turns.loading_newer = true;
-        self.earlier_turns.clear_load_newer_error();
-        self.earlier_turns.newer_load =
+        (turns.newer.is_running, turns.newer.error) = (true, None);
+        self.earlier_turns.newer.task =
             self.fetch_page(cursor.clone(), cx, move |pane, fetched| {
-                pane.earlier_turns.loading_newer = false;
-                let Some((page, vm)) = fetched else {
-                    pane.earlier_turns.unloaded_newer_cursors.push(cursor);
-                    let error = "Couldn't load newer turns".to_owned();
-                    pane.earlier_turns
-                        .record_load_newer_error(error, Instant::now());
-                    return;
+                let turns = &mut pane.earlier_turns;
+                turns.newer.is_running = false;
+                let Some((page, view)) = fetched else {
+                    turns.unloaded_newer_cursors.push(cursor);
+                    return (turns.newer).fail("Couldn't load newer turns", Instant::now());
                 };
-                pane.earlier_turns
-                    .push_reloaded_newer_page(cursor, page, vm, false);
-                if pane.earlier_turns.pages.len() > MAX_EARLIER_WINDOW_PAGES {
-                    pane.earlier_turns.pending_scroll_restore =
-                        Some(PendingScrollRestore::AfterBottomAppendTrimTop {
-                            keep_live_slot: false,
-                        });
-                }
+                turns.push_reloaded_newer_page(cursor, page, view);
+                turns.change = Some(WindowChange::AddedBelow);
             });
-    }
-
-    pub(super) fn jump_to_latest_turns(&mut self, cx: &mut Context<Self>) {
-        self.drop_jump(cx);
-        self.earlier_turns.clear();
-        self.follow_bottom.reset();
-        let scope = super::selectable_md::SelectionScope::ChatPane(
-            super::selectable_md::ChatScopeSlot::from_tag(self.slot.tag()),
-        );
-        super::scroll_owner::TranscriptScrollOwner::apply_scroll_to_bottom(
-            scope,
-            &self.scroll_handle,
-            super::scroll_owner::ScrollWriteKind::ExplicitJump,
-            cx,
-        );
-        cx.notify();
     }
 }

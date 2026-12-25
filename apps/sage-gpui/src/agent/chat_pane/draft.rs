@@ -214,7 +214,7 @@ impl ChatPane {
         cx: &mut gpui::Context<Self>,
     ) {
         let scope = SelectionScope::ChatPane(ChatScopeSlot::from_tag(self.slot.tag()));
-        if super::scroll_owner::TranscriptScrollOwner::handle_transcript_scroll_key(self, ev, cx) {
+        if self.scroll_on_key(ev, cx) {
             return;
         }
         let Some(text) = printable_type_to_focus_text(ev) else {

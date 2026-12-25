@@ -6,7 +6,7 @@ use super::approval_card::render_request_card;
 use super::approval_ui::pending_permission_count;
 use super::earlier_turns::should_reattach_live_for_activity;
 use super::earlier_turns_ui::{
-    LoadEarlierRowProps, TURN_GAP_PX, render_jump_to_latest_row, render_load_earlier_turns_row,
+    TURN_GAP_PX, render_jump_to_latest_row, render_load_earlier_turns_row,
 };
 use super::finished_work::{centered_turn_slot, render_finished_work, render_session_notices};
 use super::image_cache::resolve_chronological_turn_media;
@@ -15,13 +15,12 @@ use super::pane_ops::slot_width;
 use super::pending_turn::{chat_has_live_work, render_pending_send_turn};
 pub(super) use super::retry_folding::LoadedChatBodyProps;
 use super::retry_folding::{ChronologicalTurnsRenderArgs, render_chronological_turn_rows};
-use super::scroll_owner::{ScrollWriteKind, TranscriptScrollOwner, scrolls_by_key};
-use super::selectable_md::{ChatScopeSlot, SelectionScope};
+use super::scroll_owner::scrolls_by_key;
 use super::selection_overlay::wrap_chat_scroll_with_selection_scope;
 use super::thread_links::render_thread_links;
 use super::turn_window::render_turn_row;
 use crate::back_button::BackButton;
-use crate::state::{ChatScrollMemory, DRAFT_CHAT_KEY, WorkbenchState};
+use crate::state::{DRAFT_CHAT_KEY, WorkbenchState};
 use crate::theme::SagePalette;
 use crate::ui::{cached_unless_screen_reader, ghost_icon_button, on_reached};
 use gpui::{
@@ -36,7 +35,6 @@ const SHRINKS_BEFORE_THE_REQUEST: f32 = 1_000_000.0;
 
 pub(super) struct RenderLifecycleSync<'a> {
     pub(super) chat_id: Option<&'a str>,
-    pub(super) slot_tag: &'a str,
     pub(super) revision: u64,
     pub(super) show_find: bool,
     pub(super) find_query: &'a str,
@@ -45,7 +43,6 @@ pub(super) struct RenderLifecycleSync<'a> {
 pub(super) fn sync_render_lifecycle(
     pane_ref: &mut ChatPane,
     sync: &RenderLifecycleSync<'_>,
-    pane: &Entity<ChatPane>,
     window: &mut gpui::Window,
     cx: &mut Context<ChatPane>,
 ) {
@@ -61,24 +58,16 @@ pub(super) fn sync_render_lifecycle(
             .approval_input
             .update(cx, |inp, cx| inp.set_value("", window, cx));
     }
-    pane_ref
-        .earlier_turns
-        .flush_scroll_restore(&pane_ref.scroll_handle, pane, window);
-    pane_ref.resize_anchor.sync_on_render(
-        &pane_ref.scroll_handle,
-        sync.slot_tag,
-        pane_ref.follow_bottom.is_following(),
-        pane,
-        window,
-        cx,
-    );
+    pane_ref.follow_window_change(window, cx);
+    pane_ref.sync_width(window, cx);
     pane_ref
         .subagent_ctx
         .refresh(pane_ref.state.read(cx), sync.chat_id, sync.revision);
     let viewport_width = f32::from(window.viewport_size().width);
     let pane_width = pane_ref
         .resize_anchor
-        .measured_width_px()
+        .measured_width()
+        .map(f32::from)
         .unwrap_or_else(|| slot_width(pane_ref.state.read(cx), pane_ref.slot, viewport_width).1);
     pane_ref.subagent_ctx.is_narrow = pane_width < 560.0;
     pane_ref.dismiss_composer_if_scrolled_out(cx);
@@ -103,7 +92,7 @@ pub(super) fn render_transcript(
     let (chat_id, active_pid) = (props.chat_id.as_deref(), props.active_pid.as_deref());
     let (pane, palette) = (&cx.entity(), &pane_ref.state.read(cx).palette());
     let slot_tag = pane_ref.slot.tag();
-    let scope = SelectionScope::ChatPane(ChatScopeSlot::from_tag(slot_tag));
+    let scope = pane_ref.scope();
     let chat_key = chat_id.unwrap_or(DRAFT_CHAT_KEY);
     let newest_turn_id = {
         let state_snap = pane_ref.state.read(cx);
@@ -128,39 +117,21 @@ pub(super) fn render_transcript(
         pane_ref.had_pending_send = has_pending;
         pane_ref.last_live_turn_id = cur_live_id;
         if should_reattach {
-            pane_ref.drop_jump(cx);
-            pane_ref.earlier_turns.clear();
-            pane_ref.follow_bottom.reset();
-            TranscriptScrollOwner::apply_scroll_to_bottom(
-                scope,
-                &pane_ref.scroll_handle,
-                ScrollWriteKind::ExplicitJump,
-                cx,
-            );
+            pane_ref.jump_to_bottom(cx);
         }
         newest
     };
     let media = resolve_chronological_turn_media(pane_ref, chat_id, active_pid, cx);
     pane_ref.sync_artifact_card_cache(chat_id, active_pid, cx);
     pane_ref.sync_message_marks(chat_id, cx);
-    let restored_scroll = TranscriptScrollOwner::sync_chat_scroll_memory(
-        scope,
-        chat_id,
-        &pane_ref.scroll_handle,
-        &mut pane_ref.follow_bottom,
-        pane,
-        window,
-        cx,
-    );
-    let jumped_to_turn = TranscriptScrollOwner::consume_pending_scroll_to_turn(
-        pane_ref, chat_id, scope, pane, window, cx,
-    );
+    let restored_scroll = pane_ref.sync_chat_scroll_memory(chat_id, window, cx);
+    let jumped_to_turn = pane_ref.show_requested_message(chat_id, window, cx);
     if !restored_scroll && !jumped_to_turn && !pane_ref.earlier_turns.has_newer_unloaded() {
         pane_ref.follow_bottom.sync_with_auto_follow(
             scope,
             &pane_ref.scroll_handle,
             newest_turn_id.as_deref(),
-            !pane_ref.resize_anchor.is_restore_pending(),
+            !pane_ref.resize_anchor.is_restoring(),
             cx,
         );
     }
@@ -177,26 +148,7 @@ pub(super) fn render_transcript(
         .size_full()
         .overflow_y_scroll()
         .track_scroll(&pane_ref.scroll_handle)
-        .on_scroll(cx.listener(|this, ev: &gpui::ScrollEvent, window, cx| {
-            let scope = SelectionScope::ChatPane(ChatScopeSlot::from_tag(this.slot.tag()));
-            TranscriptScrollOwner::note_user_scroll(scope, ev, cx);
-            this.resize_anchor.cancel_pending_restore(scope, cx);
-            if let Some(cid) = this.last_chat_id.as_deref() {
-                ChatScrollMemory::record(
-                    cid,
-                    f32::from(this.scroll_handle.offset().y),
-                    this.follow_bottom.is_following(),
-                    cx,
-                );
-            }
-            let pane_ent = cx.entity();
-            this.resize_anchor
-                .schedule_capture_after_scroll(&pane_ent, window);
-            this.maybe_load_on_scroll(cx);
-            if this.selection.composer.is_some() {
-                cx.notify();
-            }
-        }))
+        .on_scroll(cx.listener(|pane, ev, window, cx| pane.on_user_scroll(ev, window, cx)))
         .py(px(20.0))
         .gap(px(TURN_GAP_PX));
     scroll = on_reached(scroll, &pane_ref.scroll_handle, scrolls_by_key(pane));
@@ -208,12 +160,9 @@ pub(super) fn render_transcript(
             scroll_child_count += 1;
             let next_cursor = pane_ref.earlier_turns.effective_next_cursor(&chat.page);
             scroll = scroll.child(render_load_earlier_turns_row(
-                LoadEarlierRowProps {
-                    slot_tag,
-                    loading: pane_ref.earlier_turns.loading,
-                    load_error: pane_ref.earlier_turns.load_error.as_deref(),
-                    can_load: next_cursor.is_some(),
-                },
+                slot_tag,
+                &pane_ref.earlier_turns.older,
+                next_cursor.is_some(),
                 pane,
                 palette,
             ));
@@ -252,8 +201,7 @@ pub(super) fn render_transcript(
             scroll_child_count += 1;
             scroll = scroll.child(render_jump_to_latest_row(
                 slot_tag,
-                pane_ref.earlier_turns.loading_newer,
-                pane_ref.earlier_turns.load_newer_error.as_deref(),
+                &pane_ref.earlier_turns.newer,
                 pane,
                 palette,
             ));
@@ -285,7 +233,7 @@ pub(super) fn render_transcript(
         scroll_child_count += 1;
         scroll = scroll.child(centered_turn_slot(links));
     }
-    pane_ref.resize_anchor.set_child_count(scroll_child_count);
+    pane_ref.resize_anchor.rows = scroll_child_count;
     let scroll_area = div()
         .relative()
         .size_full()

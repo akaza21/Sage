@@ -14,6 +14,7 @@ use super::header_breadcrumb::{
     HeaderBreadcrumbProps, OverflowToggleHandler, render_header_breadcrumb,
 };
 use super::pinned_request::render_pin_button;
+use super::scroll_owner::{ScrollWriteKind, TranscriptScrollOwner};
 use crate::agent::widgets::open_chat_in_editor_button;
 use crate::shell::{FindInChat, with_keys};
 use crate::state::{SubagentTranscriptView, WorkbenchState};
@@ -372,12 +373,8 @@ impl FollowBottomState {
         let max_y = f32::from(scroll_handle.max_offset().y).abs();
         let cur_y = (-f32::from(scroll_handle.offset().y)).max(0.0);
         if self.step_with_auto_follow(cur_y, max_y, newest_turn_id, allow_auto_follow) {
-            super::scroll_owner::TranscriptScrollOwner::apply_scroll_to_bottom(
-                scope,
-                scroll_handle,
-                super::scroll_owner::ScrollWriteKind::FollowBottom,
-                cx,
-            );
+            let kind = ScrollWriteKind::FollowBottom;
+            TranscriptScrollOwner::apply_scroll_to_bottom(scope, scroll_handle, kind, cx);
         }
     }
 }
@@ -420,10 +417,7 @@ pub(super) fn sync_find_bar_visibility(
             }
         });
     } else if !open && pane.was_find_open {
-        let scope = super::selectable_md::SelectionScope::ChatPane(
-            super::selectable_md::ChatScopeSlot::from_tag(pane.slot.tag()),
-        );
-        super::scroll_owner::TranscriptScrollOwner::disarm_find_reveal(scope, cx);
+        TranscriptScrollOwner::disarm_find_reveal(pane.scope(), cx);
         pane.find_debounce_task = None;
         pane.find_temp_expanded_turn = None;
         pane.find_has_jumped = false;

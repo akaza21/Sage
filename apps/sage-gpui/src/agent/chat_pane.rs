@@ -41,7 +41,6 @@ mod request_answers;
 mod request_frame;
 mod resize_anchor;
 mod resize_reveal;
-mod resize_target;
 mod retry_folding;
 mod return_banner;
 mod rollup;
@@ -79,7 +78,7 @@ use std::sync::Arc;
 use gpui::{
     AnyElement, Context, Entity, FocusHandle, Image, InteractiveElement, IntoElement,
     ParentElement, Render, ScrollHandle, SharedString, StatefulInteractiveElement, Styled,
-    Subscription, Task, Window, prelude::*,
+    Subscription, Task, Window, prelude::*, px,
 };
 use gpui_component::input::{InputEvent, InputState};
 use gpui_component::v_flex;
@@ -91,8 +90,7 @@ pub(crate) use self::draft::STARTER_PROMPTS;
 use self::draft::{ChatPaneRenderSnapshot, SnapshotCaptureArgs, make_overflow_toggle};
 pub use self::earlier_turns::{
     EarlierPageEntry, EarlierTurnsState, LOAD_ERROR_BACKOFF_SECS, MAX_EARLIER_WINDOW_PAGES,
-    MAX_UNLOADED_NEWER_CURSORS, PendingScrollRestore, compute_scroll_offset_after_top_change,
-    should_reattach_live_for_activity,
+    MAX_UNLOADED_NEWER_CURSORS, PageLoad, should_reattach_live_for_activity,
 };
 use self::find_cache::register_chat_find_invalidator;
 pub use self::find_cache::{MAX_FIND_PARSE_CACHE, UnmountedFindParseCache};
@@ -308,12 +306,10 @@ impl Render for ChatPane {
             self,
             &RenderLifecycleSync {
                 chat_id: chat_id.as_deref(),
-                slot_tag,
                 revision,
                 show_find,
                 find_query: &find_query,
             },
-            &pane,
             window,
             cx,
         );
@@ -331,7 +327,7 @@ impl Render for ChatPane {
                 slot_tag,
                 chat_id: chat_id.as_deref(),
                 is_split,
-                narrow: self.resize_anchor.measured_width_px().unwrap_or(pane_w) <= 460.0,
+                narrow: (self.resize_anchor.measured_width()).unwrap_or(px(pane_w)) <= px(460.0),
                 overflow_open: self.crumb_overflow_open,
                 on_toggle_overflow: make_overflow_toggle(pane.clone()),
             },
@@ -397,10 +393,7 @@ impl Render for ChatPane {
                     .min_h_0()
                     .relative()
                     .overflow_hidden()
-                    .child(
-                        self.resize_anchor
-                            .render_width_probe(pane, self.scroll_handle.clone()),
-                    )
+                    .child(self.render_width_probe(cx))
                     .child(body),
             )
             .into_any_element()
