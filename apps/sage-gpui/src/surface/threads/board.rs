@@ -236,7 +236,7 @@ impl ThreadsPage {
             let known = before.iter().position(|lane| lane.key == key);
             let (cards, width) = if let Some(known) = known {
                 let lane = before.swap_remove(known);
-                lane.show(&ids, self.selected.as_ref());
+                lane.show(&ids, self.list.selected.as_ref());
                 (lane.cards, lane.width)
             } else {
                 let cards = ListState::new(ids.len(), ListAlignment::Top, px(USUAL_CARD_PX));
@@ -273,7 +273,7 @@ impl ThreadsPage {
     }
 
     fn selected_card(&self) -> Option<(usize, usize)> {
-        let index = self.selected_index()?;
+        let index = self.list.selected_index()?;
         self.board.position(self.table.items[index].thread())
     }
 
@@ -292,7 +292,7 @@ impl ThreadsPage {
             .find(|thread| thread.row.thread.thread_id == thread_id);
         let lane = thread.and_then(|thread| self.board.destination(thread));
         if lane.is_some_and(|lane| self.board.lanes[lane].key == *to) {
-            self.selected = Some(thread_id.to_owned());
+            self.list.selected = Some(thread_id.to_owned());
             self.board.follow_selected = true;
             self.toggle_done(thread_id, cx);
         }

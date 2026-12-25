@@ -1,6 +1,6 @@
 use gpui::{
     App, Div, Entity, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _,
-    SharedString, Styled as _, div, px,
+    SharedString, Stateful, Styled as _, div, prelude::FluentBuilder as _, px, transparent_black,
 };
 use gpui_component::input::{Input, InputState};
 use gpui_component::{Icon, IconName, Sizable as _, h_flex, v_flex};
@@ -8,6 +8,7 @@ use gpui_component::{Icon, IconName, Sizable as _, h_flex, v_flex};
 use crate::loading::render_load_error_box;
 use crate::state::WorkbenchState;
 use crate::theme::SagePalette;
+use crate::ui::icon_button;
 
 pub(super) const PAGE_MAX_PX: f32 = 780.0;
 pub(super) const PAGE_INSET_PX: f32 = 24.0;
@@ -144,4 +145,57 @@ pub(super) fn threads_error(
     Some(page_error(id, message, palette, move |cx| {
         state.update(cx, |state, cx| state.ensure_thread_list(cx));
     }))
+}
+
+pub(super) fn selectable_row(
+    id: impl Into<SharedString>,
+    height: f32,
+    selected: bool,
+    focused: bool,
+    palette: SagePalette,
+) -> Stateful<Div> {
+    let id = id.into();
+    let selector = id.clone();
+    h_flex()
+        .id(id.clone())
+        .debug_selector(move || selector.to_string())
+        .group(id)
+        .relative()
+        .w_full()
+        .h(px(height))
+        .items_center()
+        .cursor_pointer()
+        .hover(move |style| style.bg(palette.row_hover).rounded(px(8.0)))
+        .when(selected, |row| {
+            row.bg(palette.row_selected).rounded(px(8.0))
+        })
+        .when(focused, |row| {
+            row.child(
+                div()
+                    .absolute()
+                    .inset_0()
+                    .rounded(px(8.0))
+                    .border_1()
+                    .border_color(palette.accent),
+            )
+        })
+}
+
+pub(super) fn row_action(
+    id: String,
+    icon: impl Into<Icon>,
+    label: &'static str,
+    tab_stop: bool,
+    palette: SagePalette,
+) -> Stateful<Div> {
+    let id = SharedString::from(id);
+    let selector = id.clone();
+    icon_button(id, icon.into().size(px(15.0)), label)
+        .text_color(palette.text_secondary)
+        .debug_selector(move || selector.to_string())
+        .border_1()
+        .border_color(transparent_black())
+        .hover(move |style| style.bg(palette.fill_soft))
+        .when(tab_stop, |button| button.tab_index(0))
+        .focus_visible(move |style| style.border_color(palette.accent))
 }

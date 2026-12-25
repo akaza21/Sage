@@ -3,9 +3,7 @@ use std::ops::Range;
 use std::rc::Rc;
 use std::sync::Arc;
 
-use gpui::{
-    Div, FontWeight, ParentElement as _, Pixels, SharedString, Size, Styled as _, div, px, size,
-};
+use gpui::{Div, FontWeight, ParentElement as _, SharedString, Styled as _, div, px};
 use gpui_component::h_flex;
 use sage_ui_model::HarnessMark;
 
@@ -27,7 +25,6 @@ pub(super) const SUBAGENT_ROW_PX: f32 = 45.0;
 pub(super) struct ThreadTable {
     pub(super) threads: Vec<TableThread>,
     pub(super) items: Vec<Item>,
-    pub(super) sizes: Rc<Vec<Size<Pixels>>>,
     pub(super) counts: [usize; ThreadFilter::EACH.len()],
     pub(super) projects: Vec<(ProjectFilter, SharedString)>,
 }
@@ -147,7 +144,7 @@ impl Item {
         }
     }
 
-    const fn height(&self) -> f32 {
+    pub(super) const fn height(&self) -> f32 {
         match self {
             Self::Thread(_) => THREAD_ROW_PX,
             Self::Subagent { .. } => SUBAGENT_ROW_PX,
@@ -220,13 +217,6 @@ impl ThreadTable {
             }
             table.threads.push(TableThread::new(state, row));
         }
-        table.sizes = Rc::new(
-            table
-                .items
-                .iter()
-                .map(|item| size(px(0.0), px(item.height())))
-                .collect(),
-        );
         table
     }
 
@@ -246,27 +236,6 @@ impl ThreadTable {
             Item::Thread(thread) => &self.threads[*thread].row.thread.thread_id,
             Item::Subagent { details, line, .. } => &details.subagents[*line].id,
         }
-    }
-
-    pub(super) fn index_of(&self, key: &str) -> Option<usize> {
-        (0..self.items.len()).find(|&index| self.key(index) == key)
-    }
-
-    pub(super) fn top_of(&self, index: usize) -> f32 {
-        self.items[..index].iter().map(Item::height).sum()
-    }
-
-    pub(super) fn anchor(&self, scrolled: f32) -> Option<(String, f32)> {
-        if scrolled <= 0.0 {
-            return None;
-        }
-        let mut top = 0.0;
-        let index = self.items.iter().position(|item| {
-            top += item.height();
-            top > scrolled
-        })?;
-        let offset = scrolled - (top - self.items[index].height());
-        Some((self.key(index).to_owned(), offset))
     }
 
     pub(super) fn threads_in(&self, items: Range<usize>) -> Vec<Arc<ThreadRow>> {
