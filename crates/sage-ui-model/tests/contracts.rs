@@ -16,9 +16,8 @@ use sage_acp_protocol::{
     contract::{
         BoundedVec, EntityRevision, ProjectionRevision, RequiredText, RuntimeEpoch, SafeText,
         SageActivityId, SageAgentSessionId, SageChatId, SageItemId, SageProjectId, SageTurnId,
-        SchemaVersionV1,
     },
-    intent::{CapabilitySnapshotV1, RewindCapability},
+    intent::CapabilitySnapshotV1,
     lifecycle::{ItemLifecycle as L, Residency, SessionState, ToolState as TS, TurnState as T},
 };
 use sage_acp_store::{
@@ -95,32 +94,11 @@ fn asst(id: &str, ord: u64, lc: L, s: &str) -> ItemProjection {
 
 fn page(state: T, items: Vec<ItemProjection>) -> AcpChatPage {
     let caps = CapabilitySnapshotV1 {
-        schema_version: SchemaVersionV1,
-        protocol_version: RequiredText::new("v", "1").unwrap(),
-        new_session: true,
-        resume_session: false,
-        load_session: false,
         close_session: true,
-        prompt: true,
-        prompt_resources: false,
-        prompt_images: false,
-        cancel: true,
-        rewind: RewindCapability::default(),
         native_session_compact: true,
-        native_session_import: false,
         native_review: true,
-        native_background_terminals: false,
-        background_task_output_read: false,
-        goal: Default::default(),
         active_turn_steer: true,
-        child_conversation_projection: false,
-        child_transcript_read: false,
-        permission_reject_reason: false,
-        model_change_during_turn: false,
-        collaboration_event_projection: false,
-        multi_root_extension_schema_id: None,
-        model_count: 0,
-        config_count: 0,
+        ..CapabilitySnapshotV1::new(RequiredText::new("v", "1").unwrap())
     };
     let sid = SageAgentSessionId::parse("s1").unwrap();
     let sess = SessionProjection {

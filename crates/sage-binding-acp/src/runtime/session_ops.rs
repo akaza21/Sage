@@ -83,37 +83,23 @@ pub(super) fn negotiate_initialize_capabilities(
         .is_some_and(Value::is_object);
 
     let capabilities = CapabilitySnapshotV1 {
-        schema_version: sage_acp_protocol::contract::SchemaVersionV1,
-        protocol_version: RequiredText::new("protocolVersion", "1")
-            .map_err(|_| AdapterRuntimeError::Frame)?,
-        new_session: true,
         resume_session,
         load_session,
         close_session,
-        prompt: true,
-        cancel: true,
         rewind: sage_acp_protocol::intent::RewindCapability::latest_fork(false),
-        native_session_compact: false,
         native_session_import,
-        native_review: false,
-        native_background_terminals: false,
-        background_task_output_read: false,
-        goal: Default::default(),
         active_turn_steer: ceiling.active_turn_steer,
-        child_conversation_projection: false,
         child_transcript_read: ceiling.collaboration_event_projection,
-        permission_reject_reason: false,
-        model_change_during_turn: false,
         collaboration_event_projection: ceiling.collaboration_event_projection,
-        multi_root_extension_schema_id: None,
-        model_count: 0,
         prompt_resources: sage_acp_protocol::intent::offers_prompt_capability(
             value,
             "embeddedContext",
         ),
         prompt_images: ceiling.prompt_images
             && sage_acp_protocol::intent::offers_prompt_capability(value, "image"),
-        config_count: 0,
+        ..CapabilitySnapshotV1::new(
+            RequiredText::new("protocolVersion", "1").map_err(|_| AdapterRuntimeError::Frame)?,
+        )
     };
     Ok((capabilities, supports_additional_directories))
 }
