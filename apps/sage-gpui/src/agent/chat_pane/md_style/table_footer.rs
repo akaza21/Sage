@@ -10,11 +10,12 @@ use gpui_component::{ActiveTheme as _, Icon, IconName, h_flex};
 
 use super::super::md_links::table_needs_horizontal_scroll;
 
-/// Draws a scrollbar over the bottom edge of a table that does not fit, and a Copy button below a
-/// wide one. `TextView` keeps the table's scroll handle under the table's place in the source, in
-/// the same element scope that calls this.
+/// Draws a scrollbar over the bottom edge of a table that `scrolls` and does not fit, and a Copy
+/// button below a wide one. `TextView` keeps the table's scroll handle under the table's place in
+/// the source, in the same element scope that calls this.
 pub(super) fn render_table_footer(
     table: &TableData,
+    scrolls: bool,
     window: &mut Window,
     cx: &mut App,
 ) -> AnyElement {
@@ -26,7 +27,7 @@ pub(super) fn render_table_footer(
     let copy = table_needs_horizontal_scroll(table).then(|| render_table_copy(table, cx));
     div()
         .w_full()
-        .child(Scrollbar::horizontal(&scroll).mode(ScrollbarMode::Always))
+        .children(scrolls.then(|| Scrollbar::horizontal(&scroll).mode(ScrollbarMode::Always)))
         .children(copy)
         .into_any_element()
 }

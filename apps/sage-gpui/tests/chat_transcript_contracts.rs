@@ -2981,7 +2981,8 @@ fn your_own_messages_are_readable_in_every_palette() {
 #[gpui::test]
 fn code_wraps_in_its_box_while_drawings_and_tables_scroll_sideways(cx: &mut TestAppContext) {
     use gpui::{
-        InteractiveElement as _, IntoElement, MouseButton, ParentElement as _, Styled as _, div,
+        InteractiveElement as _, IntoElement, MouseButton, ParentElement as _,
+        StatefulInteractiveElement as _, Styled as _, div,
     };
     use sage_gpui::agent::selectable_md::{
         ActiveSelectionScope, ChatScopeSlot, SelectableMarkdown, SelectionScope,
@@ -2993,7 +2994,7 @@ fn code_wraps_in_its_box_while_drawings_and_tables_scroll_sideways(cx: &mut Test
         vcx.run_until_parked();
         vcx.update(|window, cx| window.draw(cx).clear(cx));
     };
-    struct Boxes(Vec<(&'static str, String, bool)>);
+    struct Boxes(Vec<(&'static str, String, bool)>, gpui::ScrollHandle);
     impl gpui::Render for Boxes {
         fn render(
             &mut self,
@@ -3001,10 +3002,17 @@ fn code_wraps_in_its_box_while_drawings_and_tables_scroll_sideways(cx: &mut Test
             _: &mut gpui::Context<Self>,
         ) -> impl IntoElement {
             div()
+                .id("pane")
+                .track_scroll(&self.1)
                 .w(px(360.0))
                 .children(self.0.iter().map(|(name, text, keep)| {
                     let view =
                         SelectableMarkdown::new(*name, text.clone(), SCOPE).keep_lines(*keep);
+                    let view = if *name == "narrow" {
+                        view.reveal_in(self.1.clone())
+                    } else {
+                        view
+                    };
                     div().debug_selector(|| (*name).to_owned()).child(view)
                 }))
         }
@@ -3033,15 +3041,24 @@ fn code_wraps_in_its_box_while_drawings_and_tables_scroll_sideways(cx: &mut Test
         ("long", format!("```text\n{path}\n```\n"), false),
         ("drawing", drawing, true),
         ("table", table, false),
-        ("fitted", fitted, false),
+        ("fitted", fitted.clone(), false),
+        ("narrow", fitted, false),
     ];
     let (_, vcx) = cx.add_window_view(|window, cx| {
-        gpui_component::Root::new(cx.new(|_| Boxes(boxes)), window, cx)
+        gpui_component::Root::new(
+            cx.new(|_| Boxes(boxes, gpui::ScrollHandle::new())),
+            window,
+            cx,
+        )
     });
     draw(vcx);
-    let bounds =
-        ["short", "long", "drawing", "table", "fitted"].map(|name| vcx.debug_bounds(name).unwrap());
-    let [short, long, drawing, table, fitted] = bounds;
+    let bounds = ["short", "long", "drawing", "table", "fitted", "narrow"]
+        .map(|name| vcx.debug_bounds(name).unwrap());
+    let [short, long, drawing, table, fitted, narrow] = bounds;
+    assert!(
+        narrow.size.height < fitted.size.height - px(40.0),
+        "{narrow:?} {fitted:?}"
+    );
     assert!(
         fitted.size.height > long.size.height + px(40.0),
         "{fitted:?} {long:?}"
