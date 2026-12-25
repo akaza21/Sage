@@ -8,7 +8,7 @@ use sage_domain::chat::WorkbenchWindowMode;
 use crate::popover::{popover_surface, render_anchored_popover};
 use crate::state::{MessageAction, ToastMessage, WorkbenchState};
 use crate::theme::SagePalette;
-use crate::ui::ghost_icon_button;
+use crate::ui::{ghost_icon_button, picks};
 
 pub(crate) const MESSAGE_LIST_ID: &str = "message-list";
 
@@ -67,7 +67,6 @@ pub(super) fn message_card(
             MessageAction::OpenChat { .. } => ("Open", None),
         };
         let is_main = other.is_some();
-        let (running, other_state) = (state.clone(), state.clone());
         h_flex()
             .justify_end()
             .mt(px(6.0))
@@ -77,12 +76,10 @@ pub(super) fn message_card(
                     .debug_selector(move || format!("{part}-other-{id}"))
                     .small()
                     .label(label)
-                    .on_click(move |_, _, cx| {
-                        other_state.update(cx, |state, cx| match &other {
-                            Some(action) => state.run_message_action(id, action, cx),
-                            None => state.forget_message(id, cx),
-                        });
-                    })
+                    .on_click(picks(state, move |state, _, cx| match &other {
+                        Some(action) => state.run_message_action(id, action, cx),
+                        None => state.forget_message(id, cx),
+                    }))
             }))
             .child(
                 Button::new((part, id * 2 + 1))
@@ -90,13 +87,12 @@ pub(super) fn message_card(
                     .small()
                     .when(is_main, Button::primary)
                     .label(run)
-                    .on_click(move |_, _, cx| {
-                        running.update(cx, |state, cx| state.run_message_action(id, &action, cx));
-                    }),
+                    .on_click(picks(state, move |state, _, cx| {
+                        state.run_message_action(id, &action, cx);
+                    })),
             )
     });
     let is_listed_progress = message.in_progress && part == LISTED;
-    let state = state.clone();
     h_flex()
         .id((part, id))
         .debug_selector(move || format!("{part}-card-{id}"))
@@ -134,9 +130,9 @@ pub(super) fn message_card(
                             IconName::Close,
                             "Clear message",
                         )
-                        .on_click(move |_, _, cx| {
-                            state.update(cx, |state, cx| state.forget_message(id, cx));
-                        }),
+                        .on_click(picks(state, move |state, _, cx| {
+                            state.forget_message(id, cx)
+                        })),
                     ),
             )
         })
@@ -164,7 +160,7 @@ pub(super) fn render_message_list(
         })
         .collect();
     let corner = message_corner(snapshot.window_mode);
-    let [clearing, hiding, dismissing] = [(); 3].map(|()| state.clone());
+    let dismissing = state.clone();
     let card = popover_surface(&palette)
         .w_full()
         .rounded(px(8.0))
@@ -189,16 +185,12 @@ pub(super) fn render_message_list(
                             AssetIcon::ListX,
                             "Clear all messages",
                         )
-                        .on_click(move |_, _, cx| {
-                            clearing.update(cx, |state, cx| state.forget_all_messages(cx));
-                        }),
+                        .on_click(picks(state, |state, _, cx| state.forget_all_messages(cx))),
                     )
                 })
                 .child(
                     ghost_icon_button("message-list-hide", IconName::ChevronDown, "Hide messages")
-                        .on_click(move |_, _, cx| {
-                            hiding.update(cx, |state, cx| state.show_messages(false, cx));
-                        }),
+                        .on_click(picks(state, |state, _, cx| state.show_messages(false, cx))),
                 ),
         )
         .child(

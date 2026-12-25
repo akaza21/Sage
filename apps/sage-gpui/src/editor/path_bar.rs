@@ -81,8 +81,7 @@ impl PathBar {
             .hover(move |style| style.text_color(palette.text_primary))
             .on_click(cx.listener(|this, _, _, cx| {
                 this.state.update(cx, |state, cx| {
-                    state.overlay = Some(ActiveOverlay::GoToSymbol);
-                    cx.notify();
+                    state.show_overlay(ActiveOverlay::GoToSymbol, cx);
                 });
             }))
             .children(symbol.as_ref().map(|symbol| {

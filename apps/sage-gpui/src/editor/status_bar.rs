@@ -144,8 +144,7 @@ pub(super) fn render_status_bar(
             })
             .on_click(cx.listener(move |this, _, _, cx| {
                 this.state.update(cx, |st, cx| {
-                    st.overlay = Some(ActiveOverlay::FileOption(option));
-                    cx.notify();
+                    st.show_overlay(ActiveOverlay::FileOption(option), cx);
                 });
             }))
     };
@@ -229,8 +228,7 @@ pub(super) fn render_status_bar(
                             .labeled("Go to Line")
                             .on_click(cx.listener(|this, _, _, cx| {
                                 this.state.update(cx, |st, cx| {
-                                    st.overlay = Some(ActiveOverlay::GoToLine);
-                                    cx.notify();
+                                    st.show_overlay(ActiveOverlay::GoToLine, cx);
                                 });
                             }))
                             .child(format!("Ln {}, Col {}", line_col.0, line_col.1)),

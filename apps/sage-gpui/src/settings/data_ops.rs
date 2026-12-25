@@ -1,6 +1,6 @@
 //! Archived chats card and off-UI-thread restore/delete actions for `settings/data_page.rs`.
 
-use gpui::{ClickEvent, Context, Div, ParentElement, px};
+use gpui::{ClickEvent, Context, Div, ParentElement, Styled as _, px};
 use gpui_component::{IconName, h_flex};
 use sage_core::error::AppResult;
 use sage_domain::chat::ArchivedChatSummary;
@@ -170,7 +170,11 @@ fn render_archived_row(
         },
     );
     item_row(
-        title_and_detail(title, muted_text(px(12.0), place, palette), palette),
+        title_and_detail(
+            title,
+            muted_text(px(12.0), place, palette).truncate(),
+            palette,
+        ),
         h_flex().child(restore).child(delete),
     )
 }

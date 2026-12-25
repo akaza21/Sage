@@ -15,9 +15,8 @@ impl QuickOpen {
         let name = name.trim().to_owned();
         let state = self.state.read(cx);
         let runtime = state.runtime.clone();
-        let containers = state.all_chat_containers().cloned().collect();
-        self.chats
-            .begin_refresh(runtime.clone(), containers, name.clone());
+        let projects: Vec<_> = state.all_chat_containers().cloned().collect();
+        self.chats.begin(&projects, name.clone());
         let project = state.active_project.as_ref().map(|it| it.id.clone());
         let recent = state.recent_editor_files();
         let limit = if name.is_empty() {

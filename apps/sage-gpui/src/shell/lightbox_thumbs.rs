@@ -20,6 +20,7 @@ use crate::mermaid::{
 use crate::popover::{BoundsCell, closing};
 use crate::state::{LightboxImageItem, WorkbenchState};
 use crate::theme::SagePalette;
+use crate::ui::picks;
 
 pub(super) struct LightboxKeyTrack {
     pub active_key: (usize, String),
@@ -159,7 +160,7 @@ pub(super) fn render_lightbox_thumbs(
         .pt(px(2.0))
         .overflow_x_scroll();
     for (i, item) in images.iter().enumerate() {
-        let (on, st) = (i == cur, state.clone());
+        let on = i == cur;
         let mini: AnyElement = if let Some(ri) = item.render_image.as_ref() {
             img(ImageSource::Render(ri.clone()))
                 .size_full()
@@ -168,7 +169,7 @@ pub(super) fn render_lightbox_thumbs(
         } else if let Some(im) = item
             .decoded
             .as_ref()
-            .or_else(|| (i == cur).then_some(current_decoded).flatten())
+            .or_else(|| on.then_some(current_decoded).flatten())
         {
             img(ImageSource::Image(im.clone()))
                 .size_full()
@@ -191,14 +192,12 @@ pub(super) fn render_lightbox_thumbs(
             .hover(|d| d.opacity(1.0));
         thumbs = thumbs.child(
             thumb
-                .on_click(move |_, _, cx| {
-                    st.update(cx, |s, cx| {
-                        if let Some(a) = s.lightbox.as_mut() {
-                            a.active_index = i;
-                            cx.notify();
-                        }
-                    });
-                })
+                .on_click(picks(state, move |s, _, cx| {
+                    if let Some(shown) = s.lightbox.as_mut() {
+                        shown.active_index = i;
+                        cx.notify();
+                    }
+                }))
                 .child(mini),
         );
     }

@@ -166,7 +166,7 @@ pub(super) fn title_and_detail(
         .min_w_0()
         .gap(px(2.0))
         .child(row_title(title, palette).truncate())
-        .child(detail.truncate())
+        .child(detail)
 }
 
 pub(super) fn item_row(text: Div, buttons: Div) -> Div {
