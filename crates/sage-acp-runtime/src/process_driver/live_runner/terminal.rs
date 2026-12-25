@@ -1,30 +1,22 @@
 use std::sync::Weak;
 
 use crate::{HostError, RuntimeHost, TerminalNotification};
-use sage_acp_core::{HarnessAdapter, ResourceMapper};
 use sage_acp_store::AdapterTurnCursor;
 
 use super::WorkerState;
-use crate::process_driver::{FirstTurnWorkerState, StdinTransport, WorkerCommand, WorkerEnvelope};
+use crate::process_driver::{FirstTurnWorkerState, HarnessProcess, WorkerCommand, WorkerEnvelope};
 
 pub(super) struct PendingTerminal {
     cursor: AdapterTurnCursor,
     notification: TerminalNotification,
 }
 
-pub(super) fn queue<A, R, T, C>(
-    state: &WorkerState<A, R, T, C>,
+pub(super) fn queue<H: HarnessProcess>(
+    state: &WorkerState<H>,
     host: &Weak<RuntimeHost>,
     notified: &Option<AdapterTurnCursor>,
     pending: &mut Option<PendingTerminal>,
-) -> Result<(), HostError>
-where
-    A: HarnessAdapter,
-    R: ResourceMapper,
-    T: StdinTransport,
-    C: crate::ProcessTreeControl,
-    C::ZeroProof: crate::process_driver::CoordinatorZeroToken,
-{
+) -> Result<(), HostError> {
     if pending.is_some() {
         return Ok(());
     }

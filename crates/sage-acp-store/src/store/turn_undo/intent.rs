@@ -1,3 +1,4 @@
+use super::super::usage::{self, Growth};
 use super::*;
 use rusqlite::{Connection, OptionalExtension, Transaction, params};
 use sage_db::database::Database;
@@ -176,11 +177,12 @@ pub fn start(database: &Database, command: &TurnUndoneCommand) -> Result<(), Sto
         } else {
             0
         };
-        super::super::facts::ensure_fact_capacity(&tx, session, bytes)?;
-        adjust_reservation(&tx, command, 1, bytes)?;
+        let growth = Growth::facts(1, bytes);
+        usage::ensure_capacity(&tx, session, growth)?;
+        usage::record(&tx, session, growth)?;
     }
     publish_send_neutral_projection(&tx, project, chat, session, revision, command.now_millis)?;
-    tx.commit().map_err(|_| StoreError::CommitUnknown)
+    crate::store::facts::commit(tx)
 }
 
 pub fn rollback(database: &Database, command: &TurnUndoneCommand) -> Result<(), StoreError> {
@@ -189,7 +191,7 @@ pub fn rollback(database: &Database, command: &TurnUndoneCommand) -> Result<(), 
         .map_err(|_| StoreError::Corrupt("turn undo storage"))?;
     let tx = connection.transaction()?;
     rollback_in(&tx, command)?;
-    tx.commit().map_err(|_| StoreError::CommitUnknown)
+    crate::store::facts::commit(tx)
 }
 
 pub(super) fn rollback_in(
@@ -225,36 +227,11 @@ pub(super) fn release_reservation(
     tx: &Transaction<'_>,
     command: &TurnUndoneCommand,
 ) -> Result<(), StoreError> {
-    adjust_reservation(
+    usage::record(
         tx,
-        command,
-        -settlement_facts(command),
-        -reservation_bytes(command),
+        command.session_id.as_str(),
+        Growth::facts(-settlement_facts(command), -reservation_bytes(command)),
     )
-}
-
-fn adjust_reservation(
-    tx: &Transaction<'_>,
-    command: &TurnUndoneCommand,
-    count: i64,
-    bytes: i64,
-) -> Result<(), StoreError> {
-    tx.execute(
-        "UPDATE acp_session_usage SET fact_count=fact_count+?2,fact_bytes=fact_bytes+?3,
-        payload_bytes=payload_bytes+?3,revision=revision+1 WHERE session_id=?1",
-        params![command.session_id.as_str(), count, bytes],
-    )?;
-    tx.execute(
-        "UPDATE acp_project_usage SET fact_count=fact_count+?2,payload_bytes=payload_bytes+?3,
-        revision=revision+1 WHERE project_id=?1",
-        params![command.project_id.as_str(), count, bytes],
-    )?;
-    tx.execute(
-        "UPDATE acp_store_usage SET fact_count=fact_count+?1,fact_bytes=fact_bytes+?2,
-        shared_payload_bytes=shared_payload_bytes+?2,revision=revision+1 WHERE singleton=1",
-        params![count, bytes],
-    )?;
-    Ok(())
 }
 
 pub(super) fn append_settled(

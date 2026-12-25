@@ -14,9 +14,8 @@ use sage_acp_protocol::{
 
 use super::{
     StoreError,
-    facts::{append_fact_payload, next_projection_revision},
-    session_head::{HeadSession, install_head_session},
-    sessions::{ensure_session_capacity, update_chat},
+    chat_change::ChatChange,
+    session_head::{HeadSession, NativeThread},
 };
 
 const ADMITS_IMPORT: &str = "json_extract(s.capabilities_json,'$.nativeSessionImport')=1";
@@ -101,55 +100,30 @@ pub fn install_import(
         .ok_or(StoreError::Conflict {
             resource: "importLister",
         })?;
-    ensure_session_capacity(transaction, &lister.project_id, chat)?;
-    let projection = next_projection_revision(transaction, project, chat.as_str())?;
-    let session_id = install_head_session(
-        transaction,
-        HeadSession {
-            project,
-            chat: chat.as_str(),
-            ordinal: 0,
-            binding_id: &binding_id,
-            binding_digest: &binding_digest,
-            harness_version: harness_version.as_deref(),
-            // The resumed thread keeps the model it was last run with.
-            model_id: None,
-            external_session_id: Some(thread.as_str()),
-            resumes_session_id: None,
+    let change = ChatChange::begin(transaction, &lister.project_id, chat, now_millis)?;
+    let session_id = change.install_head(HeadSession {
+        binding_id: &binding_id,
+        binding_digest: &binding_digest,
+        harness_version: harness_version.as_deref(),
+        // The resumed thread keeps the model it was last run with.
+        model_id: None,
+        native: Some(NativeThread {
+            external_session_id: thread.as_str(),
             capabilities_json: &capabilities,
-            state: "ready",
-        },
-        projection,
-        now_millis,
-    )?;
+        }),
+        resumes_session_id: None,
+    })?;
     transaction.execute(
         "INSERT INTO acp_imported_histories(session_id,history_json,created_at) VALUES(?1,?2,?3)",
         params![session_id.as_str(), history_json, now_millis],
     )?;
-    let payload = serde_json::json!({
-        "kind": "sessionImported",
-        "entityId": session_id.as_str(),
-        "state": "committed",
-    })
-    .to_string();
-    append_fact_payload(
-        transaction,
-        project,
-        chat.as_str(),
-        session_id.as_str(),
-        None,
+    change.record(
+        &session_id,
         "sessionImported",
-        &payload,
-        projection,
-        now_millis,
+        "committed",
+        serde_json::json!({}),
     )?;
-    update_chat(
-        transaction,
-        &lister.project_id,
-        chat,
-        projection,
-        now_millis,
-    )?;
+    change.publish()?;
     Ok(session_id)
 }
 

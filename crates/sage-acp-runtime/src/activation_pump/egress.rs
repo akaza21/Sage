@@ -1,7 +1,8 @@
 use super::*;
+use sage_acp_core::EgressTransport;
 
 impl<A: HarnessAdapter, J: ActivationJournal, R: ResourceMapper> ActivationPump<A, J, R> {
-    pub fn flush_one<T: ActivationTransport>(
+    pub fn flush_one<T: EgressTransport>(
         &mut self,
         transport: &mut T,
     ) -> Result<ActivationFlush, ActivationPumpError> {

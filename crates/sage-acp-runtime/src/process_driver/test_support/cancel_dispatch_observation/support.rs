@@ -60,6 +60,7 @@ impl StdinTransport for CancelTransport {
     fn close(&mut self) {}
 }
 
+#[derive(Clone)]
 pub(crate) struct NoChildProcessControl {
     pub(crate) zero_checks: Arc<AtomicUsize>,
 }

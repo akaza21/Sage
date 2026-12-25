@@ -133,7 +133,11 @@ pub(super) fn apply_pair_in(
         // Reserve shared bytes before fact insertion so facts see the full
         // charge. Reservation, item, blob and publication share one transaction.
         if pair_bytes > 0 {
-            super::item_usage::update(transaction, &command, 0, pair_bytes)?;
+            super::usage::record(
+                transaction,
+                command.session_id.as_str(),
+                super::usage::Growth::items(0, pair_bytes),
+            )?;
         }
         let mutation = super::item_ingress::apply_file_change_ingress_in(transaction, &command)?;
         if mutation.entity.disposition != MutationDisposition::Applied {

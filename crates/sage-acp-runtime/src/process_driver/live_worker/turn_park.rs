@@ -1,24 +1,16 @@
-use crate::{HostError, SessionTreeLease, SqliteAdapterBatchJournal};
-use sage_acp_core::{HarnessAdapter, ResourceMapper};
+use crate::ProcessTreeControl;
+use crate::{CoordinatorZeroToken, HostError};
 
 use super::super::{
-    CompletedDriverParts, CoordinatorZeroToken, PreparedProcessWrite, ProcessTreeControl,
-    ReusableCloseBeginState, StdinTransport, WorkerCommand, WorkerEnvelope, WorkerReply,
-    WorkerZeroProof, worker_command::WorkerResponder,
+    CompletedDriverParts, HarnessProcess, PreparedProcessWrite, ReusableCloseBeginState,
+    WorkerCommand, WorkerEnvelope, WorkerReply, WorkerZeroProof, worker_command::WorkerResponder,
 };
 use super::{FirstTurnWorkerContext, FirstTurnWorkerRecovery, FirstTurnWorkerState};
 
-pub(super) async fn begin_reusable<A, R, T, C>(
-    parts: Box<CompletedDriverParts<A, SqliteAdapterBatchJournal, R, T, C, SessionTreeLease>>,
+pub(super) async fn begin_reusable<H: HarnessProcess>(
+    parts: Box<CompletedDriverParts<H>>,
     responder: WorkerResponder,
-) -> FirstTurnWorkerState<A, R, T, C>
-where
-    A: HarnessAdapter,
-    R: ResourceMapper,
-    T: StdinTransport,
-    C: ProcessTreeControl,
-    C::ZeroProof: CoordinatorZeroToken,
-{
+) -> FirstTurnWorkerState<H> {
     if !matches!(
         parts.terminal_cursor().state(),
         sage_acp_protocol::lifecycle::TurnState::Completed
@@ -40,18 +32,11 @@ where
     }
 }
 
-pub(super) async fn accept_latest_completed<A, R, T, C, Auth>(
-    active: PreparedProcessWrite<A, SqliteAdapterBatchJournal, R, T, C>,
+pub(super) async fn accept_latest_completed<H: HarnessProcess, Auth>(
+    active: PreparedProcessWrite<H>,
     context: &FirstTurnWorkerContext<Auth>,
     envelope: WorkerEnvelope,
-) -> FirstTurnWorkerState<A, R, T, C>
-where
-    A: HarnessAdapter,
-    R: ResourceMapper,
-    T: StdinTransport,
-    C: ProcessTreeControl,
-    C::ZeroProof: CoordinatorZeroToken,
-{
+) -> FirstTurnWorkerState<H> {
     let Some(cursor) = active
         .turn
         .driver
@@ -66,18 +51,11 @@ where
     super::turn_handoff::accept_terminal_once(active, owner, cursor, context, envelope).await
 }
 
-pub(super) async fn wait_zero_active<A, R, T, C, Auth>(
-    mut active: PreparedProcessWrite<A, SqliteAdapterBatchJournal, R, T, C>,
+pub(super) async fn wait_zero_active<H: HarnessProcess, Auth>(
+    mut active: PreparedProcessWrite<H>,
     context: &FirstTurnWorkerContext<Auth>,
     envelope: WorkerEnvelope,
-) -> FirstTurnWorkerState<A, R, T, C>
-where
-    A: HarnessAdapter,
-    R: ResourceMapper,
-    T: StdinTransport,
-    C: ProcessTreeControl,
-    C::ZeroProof: CoordinatorZeroToken,
-{
+) -> FirstTurnWorkerState<H> {
     let WorkerCommand::WaitZero { owner } = &envelope.command else {
         envelope.reject(HostError::Intent);
         return FirstTurnWorkerState::Active(Box::new(active));
@@ -155,18 +133,11 @@ where
     }
 }
 
-pub(super) fn park_after_zero_active<A, R, T, C, Auth>(
-    mut active: PreparedProcessWrite<A, SqliteAdapterBatchJournal, R, T, C>,
+pub(super) fn park_after_zero_active<H: HarnessProcess, Auth>(
+    mut active: PreparedProcessWrite<H>,
     context: &FirstTurnWorkerContext<Auth>,
     envelope: WorkerEnvelope,
-) -> FirstTurnWorkerState<A, R, T, C>
-where
-    A: HarnessAdapter,
-    R: ResourceMapper,
-    T: StdinTransport,
-    C: ProcessTreeControl,
-    C::ZeroProof: CoordinatorZeroToken,
-{
+) -> FirstTurnWorkerState<H> {
     let WorkerCommand::ParkAfterZero { owner } = &envelope.command else {
         envelope.reject(HostError::Intent);
         return FirstTurnWorkerState::Active(Box::new(active));

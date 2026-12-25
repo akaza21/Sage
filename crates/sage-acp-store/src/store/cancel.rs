@@ -8,7 +8,7 @@ use sage_acp_protocol::{
 
 use super::{
     BeginCancelCommand, MutationDisposition, StoreError, TurnMutation,
-    facts::{append_fact_payload, entity_revision_from_i64, projection_from_i64},
+    facts::{append_fact_payload, commit, entity_revision_from_i64, projection_from_i64},
     send::{parse_delivery_state, parse_turn_state, transition_turn_in},
 };
 
@@ -18,9 +18,7 @@ pub fn begin_cancel(
 ) -> Result<TurnMutation, StoreError> {
     let transaction = connection.transaction()?;
     let mutation = begin_cancel_in(&transaction, command)?;
-    transaction
-        .commit()
-        .map_err(|_| StoreError::CommitUnknown)?;
+    commit(transaction)?;
     Ok(mutation)
 }
 

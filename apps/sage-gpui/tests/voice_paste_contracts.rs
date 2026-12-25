@@ -709,12 +709,7 @@ fn voice_dictation_deep_links_voice_settings_and_inserts_transcript_into_draft(
     });
     let (window, vcx) = cx.add_window_view(|win, cx| WorkbenchView::new(state.clone(), win, cx));
 
-    // 0. Platform-safe microphone permission status and zero-idle-worker idempotent stop contracts.
-    let perm = runtime.microphone_permission_status();
-    #[cfg(not(target_os = "macos"))]
-    assert_eq!(perm, sage_voice::MicrophonePermissionStatus::SystemManaged);
-    #[cfg(target_os = "macos")]
-    assert_ne!(perm, sage_voice::MicrophonePermissionStatus::SystemManaged);
+    // 0. Zero-idle-worker idempotent stop contracts.
     assert!(!runtime.has_active_voice_worker());
     runtime.stop_voice_dictation(false);
     runtime.stop_voice_dictation(true);

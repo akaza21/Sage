@@ -1,68 +1,42 @@
-use crate::{AdapterBatchJournal, SessionTreeLease, ZeroProcessProof};
-use sage_acp_core::{HarnessAdapter, ResourceMapper, TreeExit};
+use super::close::RetainedProof;
+use crate::SqliteAdapterBatchJournal;
+use crate::{AdapterBatchJournal, ProcessTreeControl, StdinTransport};
+use sage_acp_core::TreeExit;
 use sage_acp_store::{CloseSessionCommand, FinalizeCloseCommand};
 
 use super::{
-    CloseError, CloseFailure, CompletedDriverParts, CoordinatorZeroToken, DriverError,
-    ProcessTreeControl, StdinTransport, WorkerZeroProof,
+    CloseError, CloseFailure, CompletedDriverParts, DriverError, HarnessProcess, WorkerZeroProof,
+    ZeroProofOf,
 };
 
-pub(crate) struct ReusableCloseBeginState<A, J, R, T, C>
-where
-    A: HarnessAdapter,
-    J: AdapterBatchJournal,
-    R: ResourceMapper,
-    T: StdinTransport,
-    C: ProcessTreeControl,
-{
-    parts: CompletedDriverParts<A, J, R, T, C, SessionTreeLease>,
+pub(crate) struct ReusableCloseBeginState<
+    H: HarnessProcess,
+    J: AdapterBatchJournal = SqliteAdapterBatchJournal,
+> {
+    parts: CompletedDriverParts<H, J>,
     command: CloseSessionCommand,
     close_committed: bool,
     stdin_closed: bool,
 }
 
-pub(crate) struct ReusableClosingState<A, J, R, T, C>
-where
-    A: HarnessAdapter,
-    J: AdapterBatchJournal,
-    R: ResourceMapper,
-    T: StdinTransport,
-    C: ProcessTreeControl,
-{
-    candidate: ReusableCloseBeginState<A, J, R, T, C>,
+pub(crate) struct ReusableClosingState<
+    H: HarnessProcess,
+    J: AdapterBatchJournal = SqliteAdapterBatchJournal,
+> {
+    candidate: ReusableCloseBeginState<H, J>,
 }
 
-pub(crate) struct ReusableZeroState<A, J, R, T, C>
-where
-    A: HarnessAdapter,
-    J: AdapterBatchJournal,
-    R: ResourceMapper,
-    T: StdinTransport,
-    C: ProcessTreeControl,
-    C::ZeroProof: CoordinatorZeroToken,
-{
-    candidate: ReusableCloseBeginState<A, J, R, T, C>,
-    proof: Option<ReusableProof<C::ZeroProof>>,
+pub(crate) struct ReusableZeroState<
+    H: HarnessProcess,
+    J: AdapterBatchJournal = SqliteAdapterBatchJournal,
+> {
+    candidate: ReusableCloseBeginState<H, J>,
+    proof: Option<RetainedProof<ZeroProofOf<H>>>,
     receipt: WorkerZeroProof,
 }
 
-enum ReusableProof<P> {
-    Native(P),
-    Validated(ZeroProcessProof),
-}
-
-impl<A, J, R, T, C> ReusableCloseBeginState<A, J, R, T, C>
-where
-    A: HarnessAdapter,
-    J: AdapterBatchJournal,
-    R: ResourceMapper,
-    T: StdinTransport,
-    C: ProcessTreeControl,
-{
-    pub(crate) fn new(
-        parts: CompletedDriverParts<A, J, R, T, C, SessionTreeLease>,
-        command: CloseSessionCommand,
-    ) -> Self {
+impl<H: HarnessProcess, J: AdapterBatchJournal> ReusableCloseBeginState<H, J> {
+    pub(crate) fn new(parts: CompletedDriverParts<H, J>, command: CloseSessionCommand) -> Self {
         Self {
             parts,
             command,
@@ -79,16 +53,13 @@ where
         self.parts.terminal_cursor()
     }
 
-    pub(crate) async fn park_after_zero(&mut self, token: sage_acp_core::ZeroProcessToken)
-    where
-        C::ZeroProof: CoordinatorZeroToken,
-    {
+    pub(crate) async fn park_after_zero(&mut self, token: sage_acp_core::ZeroProcessToken) {
         self.parts.park_after_zero(token).await;
     }
 
     pub(crate) async fn begin_park(
-        parts: CompletedDriverParts<A, J, R, T, C, SessionTreeLease>,
-    ) -> Result<ReusableClosingState<A, J, R, T, C>, Box<CloseFailure<Self>>> {
+        parts: CompletedDriverParts<H, J>,
+    ) -> Result<ReusableClosingState<H, J>, Box<CloseFailure<Self>>> {
         let command = CloseSessionCommand {
             project_id: parts.owner.project_id.clone(),
             chat_id: parts.owner.chat_id.clone(),
@@ -110,7 +81,7 @@ where
 
     pub(crate) async fn begin(
         mut self,
-    ) -> Result<ReusableClosingState<A, J, R, T, C>, Box<CloseFailure<Self>>> {
+    ) -> Result<ReusableClosingState<H, J>, Box<CloseFailure<Self>>> {
         if self.parts.owner.project_id != self.command.project_id
             || self.parts.owner.chat_id != self.command.chat_id
             || self.parts.owner.session_id != self.command.session_id
@@ -145,15 +116,7 @@ where
     }
 }
 
-impl<A, J, R, T, C> ReusableClosingState<A, J, R, T, C>
-where
-    A: HarnessAdapter,
-    J: AdapterBatchJournal,
-    R: ResourceMapper,
-    T: StdinTransport,
-    C: ProcessTreeControl,
-    C::ZeroProof: CoordinatorZeroToken,
-{
+impl<H: HarnessProcess, J: AdapterBatchJournal> ReusableClosingState<H, J> {
     pub(crate) fn owner(&self) -> &sage_acp_protocol::scheduler::RuntimeOwner {
         &self.candidate.parts.owner
     }
@@ -166,14 +129,10 @@ where
         self.candidate.parts.park_after_zero(token).await;
     }
 
-    #[expect(
-        clippy::type_complexity,
-        reason = "spells out the generic driver types used only at this site"
-    )]
     pub(crate) fn converge_zero(
         self,
         token: u64,
-    ) -> Result<ReusableZeroState<A, J, R, T, C>, Box<CloseFailure<Self>>> {
+    ) -> Result<ReusableZeroState<H, J>, Box<CloseFailure<Self>>> {
         let receipt = match WorkerZeroProof::new(self.owner().clone(), token) {
             Ok(receipt) => receipt,
             Err(error) => return Err(failure(self, error)),
@@ -184,21 +143,13 @@ where
         };
         Ok(ReusableZeroState {
             candidate: self.candidate,
-            proof: Some(ReusableProof::Native(proof)),
+            proof: Some(RetainedProof::Native(proof)),
             receipt,
         })
     }
 }
 
-impl<A, J, R, T, C> ReusableZeroState<A, J, R, T, C>
-where
-    A: HarnessAdapter,
-    J: AdapterBatchJournal,
-    R: ResourceMapper,
-    T: StdinTransport,
-    C: ProcessTreeControl,
-    C::ZeroProof: CoordinatorZeroToken,
-{
+impl<H: HarnessProcess, J: AdapterBatchJournal> ReusableZeroState<H, J> {
     pub(crate) fn receipt(&self) -> &WorkerZeroProof {
         &self.receipt
     }
@@ -228,25 +179,21 @@ where
             return Err(failure(self, CloseError::Intent));
         }
         let owner = self.candidate.parts.owner.clone();
-        let proof = match retained {
-            ReusableProof::Validated(proof) => proof,
-            ReusableProof::Native(native) => match native.try_into_coordinator_proof(owner.clone())
-            {
-                Ok(proof) => proof,
-                Err((native, error)) => {
-                    self.proof = Some(ReusableProof::Native(native));
-                    return Err(failure(self, CloseError::Driver(error)));
-                }
-            },
+        let proof = match retained.validate(&self.candidate.parts.owner) {
+            Ok(proof) => proof,
+            Err((retained, error)) => {
+                self.proof = Some(retained);
+                return Err(failure(self, CloseError::Driver(error)));
+            }
         };
         let Some(lease) = self.candidate.parts.lease.as_mut() else {
-            self.proof = Some(ReusableProof::Validated(proof));
+            self.proof = Some(RetainedProof::Validated(proof));
             return Err(failure(self, CloseError::Driver(DriverError::Tree)));
         };
         let Ok(exit_kind) =
             sage_acp_protocol::contract::RequiredText::new("exitKind", "hostShutdown")
         else {
-            self.proof = Some(ReusableProof::Validated(proof));
+            self.proof = Some(RetainedProof::Validated(proof));
             return Err(failure(self, CloseError::Proof));
         };
         match lease
@@ -265,7 +212,7 @@ where
         {
             Ok(_) => Ok(()),
             Err((error, proof)) => {
-                self.proof = Some(ReusableProof::Validated(proof));
+                self.proof = Some(RetainedProof::Validated(proof));
                 Err(failure(self, error.into()))
             }
         }
@@ -283,19 +230,15 @@ where
             Some(proof) => proof,
             None => return Err(failure(self, CloseError::Proof)),
         };
-        let owner = self.candidate.parts.owner.clone();
-        let proof = match retained {
-            ReusableProof::Validated(proof) => proof,
-            ReusableProof::Native(native) => match native.try_into_coordinator_proof(owner) {
-                Ok(proof) => proof,
-                Err((native, error)) => {
-                    self.proof = Some(ReusableProof::Native(native));
-                    return Err(failure(self, CloseError::Driver(error)));
-                }
-            },
+        let proof = match retained.validate(&self.candidate.parts.owner) {
+            Ok(proof) => proof,
+            Err((retained, error)) => {
+                self.proof = Some(retained);
+                return Err(failure(self, CloseError::Driver(error)));
+            }
         };
         let Some(lease) = self.candidate.parts.lease.as_mut() else {
-            self.proof = Some(ReusableProof::Validated(proof));
+            self.proof = Some(RetainedProof::Validated(proof));
             return Err(failure(self, CloseError::Driver(DriverError::Tree)));
         };
         match lease
@@ -309,7 +252,7 @@ where
         {
             Ok(_) => Ok(()),
             Err((error, proof)) => {
-                self.proof = Some(ReusableProof::Validated(proof));
+                self.proof = Some(RetainedProof::Validated(proof));
                 Err(failure(self, error.into()))
             }
         }

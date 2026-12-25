@@ -1,25 +1,15 @@
-use crate::{HostError, HostSteerIntent, SqliteAdapterBatchJournal, SteerCompletionSink};
-use sage_acp_core::{HarnessAdapter, ResourceMapper};
+use crate::{HostError, HostSteerIntent, SteerCompletionSink};
 
 use super::super::worker_command::WorkerResponder;
-use super::super::{
-    CoordinatorZeroToken, DriverError, PreparedProcessWrite, ProcessTreeControl, StdinTransport,
-    WorkerReply,
-};
+use super::super::{DriverError, HarnessProcess, PreparedProcessWrite, WorkerReply};
 
-pub(super) fn dispatch<A, R, T, C>(
-    active: &mut PreparedProcessWrite<A, SqliteAdapterBatchJournal, R, T, C>,
+pub(super) fn dispatch<H: HarnessProcess>(
+    active: &mut PreparedProcessWrite<H>,
     intent: HostSteerIntent,
     deadline: std::time::Instant,
     completion: SteerCompletionSink,
     responder: WorkerResponder,
-) where
-    A: HarnessAdapter,
-    R: ResourceMapper,
-    T: StdinTransport,
-    C: ProcessTreeControl,
-    C::ZeroProof: CoordinatorZeroToken,
-{
+) {
     if intent.owner != *active.turn.driver.runtime_owner()
         || intent.turn_id != *active.turn.dispatch.turn_id()
         || active.ready_for_write()

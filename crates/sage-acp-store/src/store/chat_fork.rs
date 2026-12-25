@@ -13,9 +13,9 @@ use sage_acp_protocol::{
 
 use super::{
     StoreError,
-    facts::{append_fact_payload, next_projection_revision},
-    session_head::{HeadSession, install_head_session},
-    sessions::{ensure_one, ensure_session_capacity, update_chat},
+    chat_change::ChatChange,
+    facts::ensure_one,
+    session_head::{HeadSession, NativeThread},
 };
 
 /// A validated loaded-history target of the Chat's live head session.
@@ -234,59 +234,29 @@ pub fn install_fork(
             ))
         },
     )?;
-    ensure_session_capacity(transaction, &source.project_id, child_chat_id)?;
-    let project = source.project_id.as_str();
-    let child = child_chat_id.as_str();
-    let projection = next_projection_revision(transaction, project, child)?;
-    let session_id = install_head_session(
-        transaction,
-        HeadSession {
-            project,
-            chat: child,
-            ordinal: 0,
-            binding_id: &binding_id,
-            binding_digest: &binding_digest,
-            harness_version: harness_version.as_deref(),
-            model_id: model_id.as_deref(),
-            external_session_id: Some(external_session_id.as_str()),
-            resumes_session_id: None,
+    let change = ChatChange::begin(transaction, &source.project_id, child_chat_id, now_millis)?;
+    let session_id = change.install_head(HeadSession {
+        binding_id: &binding_id,
+        binding_digest: &binding_digest,
+        harness_version: harness_version.as_deref(),
+        model_id: model_id.as_deref(),
+        native: Some(NativeThread {
+            external_session_id: external_session_id.as_str(),
             capabilities_json: &capabilities,
-            state: "ready",
-        },
-        projection,
-        now_millis,
-    )?;
+        }),
+        resumes_session_id: None,
+    })?;
     // The fork continues the parent's session, so it keeps the parent's
     // confirmed config choices.
     crate::session_config::choices::copy(transaction, &source.session_id, &session_id)?;
     let payload = serde_json::json!({
-        "kind": "sessionForked",
-        "entityId": session_id.as_str(),
-        "state": "committed",
         "parentChatId": source.chat_id.as_str(),
         "sourceTurnId": source.turn_id.as_str(),
         "beforePrompt": false,
         "sourceSequence": transaction.query_row("SELECT COALESCE(MAX(sequence),0) FROM session_facts WHERE session_id=?1",[source.session_id.as_str()],|r|r.get::<_,i64>(0))?,
-    })
-    .to_string();
-    append_fact_payload(
-        transaction,
-        project,
-        child,
-        session_id.as_str(),
-        None,
-        "sessionForked",
-        &payload,
-        projection,
-        now_millis,
-    )?;
-    update_chat(
-        transaction,
-        &source.project_id,
-        child_chat_id,
-        projection,
-        now_millis,
-    )?;
+    });
+    change.record(&session_id, "sessionForked", "committed", payload)?;
+    change.publish()?;
     ensure_one(
         transaction.execute(
             "INSERT INTO chat_lineage(child_project_id,child_chat_id,parent_project_id,
@@ -294,8 +264,8 @@ pub fn install_fork(
                external_operation_id,created_at)
              VALUES(?1,?2,?1,?3,?4,?5,'nativeFork',NULL,?6)",
             params![
-                project,
-                child,
+                source.project_id.as_str(),
+                child_chat_id.as_str(),
                 source.chat_id.as_str(),
                 source.session_id.as_str(),
                 source.turn_id.as_str(),

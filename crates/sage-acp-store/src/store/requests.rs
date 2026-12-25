@@ -10,7 +10,7 @@ use sage_acp_protocol::{contract::SageItemId, permissions::PermissionIntent};
 
 use super::{
     EntityMutation, MutationDisposition, StoreError,
-    facts::{append_fact_payload, next_projection_revision, publish_projection},
+    facts::{append_fact_payload, commit, next_projection_revision, publish_projection},
 };
 #[cfg(any(test, feature = "test-support"))]
 use super::{RequestStateCommand, apply_request_state};
@@ -38,9 +38,7 @@ pub(crate) fn receive_permission_request(
 ) -> Result<EntityMutation, StoreError> {
     let transaction = connection.transaction()?;
     let result = receive_permission_request_in(&transaction, intent, now_millis)?;
-    transaction
-        .commit()
-        .map_err(|_| StoreError::CommitUnknown)?;
+    commit(transaction)?;
     Ok(result)
 }
 
@@ -65,7 +63,8 @@ pub(super) fn receive_permission_request_in(
     let payload_bytes = i64::try_from(intent.normalized_payload_json.len())
         .map_err(|_| StoreError::PayloadTooLarge)?;
     super::permission_item::ensure_request_capacity(transaction, intent, payload_bytes)?;
-    super::permission_item::ensure_capacity(transaction, intent, payload_bytes)?;
+    let growth = super::usage::Growth::items(1, payload_bytes);
+    super::usage::ensure_capacity(transaction, intent.session_id.as_str(), growth)?;
     super::permission_item::ensure_absent(transaction, intent)?;
     let projection = next_projection_revision(
         transaction,
@@ -102,7 +101,7 @@ pub(super) fn receive_permission_request_in(
             now_millis
         ],
     )?;
-    super::permission_item::update_usage(transaction, intent, payload_bytes)?;
+    super::usage::record(transaction, intent.session_id.as_str(), growth)?;
     transaction.execute(
         "INSERT INTO server_requests(
            id,project_id,chat_id,session_id,turn_id,runtime_epoch,binding_digest,
@@ -185,9 +184,7 @@ fn commit_decline(
 ) -> Result<DeclineCommit, StoreError> {
     let transaction = connection.transaction()?;
     let result = commit_decline_in(&transaction, intent, now)?;
-    transaction
-        .commit()
-        .map_err(|_| StoreError::CommitUnknown)?;
+    commit(transaction)?;
     Ok(result)
 }
 
@@ -218,7 +215,7 @@ fn commit_decline_in(
         });
     }
     if matches!(existing.state.as_str(), "received" | "asked") {
-        ensure_one(
+        super::facts::ensure_one(
             transaction.execute(
                 "UPDATE server_requests SET state='declinePending',revision=revision+1,
                  updated_at=?2 WHERE id=?1",
@@ -227,7 +224,7 @@ fn commit_decline_in(
             "request",
         )?;
     }
-    ensure_one(
+    super::facts::ensure_one(
         transaction.execute(
             "UPDATE server_requests SET state='declineCommitted',revision=revision+1,
              updated_at=?2 WHERE id=?1",
@@ -325,12 +322,4 @@ fn duplicate(
         .map_err(|_| StoreError::Corrupt("projection revision"))?,
         disposition: MutationDisposition::Duplicate,
     })
-}
-#[cfg(any(test, feature = "test-support"))]
-fn ensure_one(changed: usize, resource: &'static str) -> Result<(), StoreError> {
-    if changed == 1 {
-        Ok(())
-    } else {
-        Err(StoreError::Corrupt(resource))
-    }
 }
