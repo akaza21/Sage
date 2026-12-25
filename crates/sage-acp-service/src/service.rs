@@ -221,7 +221,7 @@ impl AcpService {
         Arc::clone(&self.codex_discovery)
     }
 
-    #[cfg(any(test, feature = "test-support"))]
+    #[cfg(all(any(test, feature = "test-support"), windows))]
     pub(super) fn refresh_codex_binding(
         &self,
     ) -> Result<AdmittedBindingRecord<'_>, CodexAdmissionRefusal> {

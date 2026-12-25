@@ -1,7 +1,7 @@
 //! Empty-state readiness actions and effort/manage footer bars for the cascading model menu.
 
 use gpui::{
-    AnyElement, Div, Entity, FontWeight, Hsla, InteractiveElement as _, IntoElement, MouseButton,
+    AnyElement, Div, Entity, FontWeight, Hsla, InteractiveElement as _, IntoElement,
     ParentElement as _, SharedString, Stateful, StatefulInteractiveElement as _, Styled as _, div,
     prelude::FluentBuilder as _, px,
 };
