@@ -13,7 +13,7 @@ use crate::theme::SagePalette;
 
 use super::BrowserPane;
 use super::comment_cdp::CommentDrag;
-use crate::ui::Labeled as _;
+use crate::ui::{KeyboardStop as _, Labeled as _};
 
 const OUTLINE_BLUE: u32 = 0x3b82f6;
 const SEND_BLUE: u32 = 0x2563eb;
@@ -47,6 +47,7 @@ pub(super) fn render_ask_harness_pill(
                 .hover(|h| h.bg(p.row_hover))
         })
         .labeled(ask_tip)
+        .keyboard_stop(&p)
         .on_click(cx.listener(|this, _, window, cx| {
             this.toggle_comment_mode(window, cx);
         }))

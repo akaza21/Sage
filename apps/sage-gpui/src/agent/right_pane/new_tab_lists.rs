@@ -1,8 +1,8 @@
 //! Real Pinned Apps and floating Home suggestions overlay (web history + workspace files) (`GG1`).
 
 use gpui::{
-    AnyElement, Context, Div, InteractiveElement, IntoElement, ParentElement, SharedString,
-    StatefulInteractiveElement, Styled, Task, Window, div, prelude::*, px,
+    AnyElement, Context, Div, InteractiveElement, IntoElement, ParentElement, ScrollHandle,
+    SharedString, StatefulInteractiveElement, Styled, Task, Window, div, prelude::*, px,
 };
 use gpui_component::input::InputEvent;
 use gpui_component::v_flex;
@@ -17,10 +17,11 @@ use crate::popover::{popover_menu_row_shell, popover_surface};
 use crate::theme::SagePalette;
 
 use super::{AgentRightPane, split_path};
-use crate::ui::toast;
+use crate::ui::{KeyboardStop as _, toast};
 
 #[derive(Default)]
 pub(super) struct NewTabSearchState {
+    pub scroll: ScrollHandle,
     pub focused: bool,
     pub selected: Option<usize>,
     pub web_suggestions: Vec<OmniboxSuggestion>,
@@ -316,16 +317,6 @@ pub(super) fn render_pinned_apps(
     cx: &Context<AgentRightPane>,
 ) -> Div {
     let mut section = v_flex().gap(px(4.0));
-    if pinned_apps.is_empty() {
-        return section.child(
-            div()
-                .px(px(10.0))
-                .py(px(8.0))
-                .text_size(px(12.0))
-                .text_color(p.text_muted)
-                .child("No pinned URLs yet — enter a URL above."),
-        );
-    }
     for (idx, app) in pinned_apps.iter().take(8).enumerate() {
         let (app_id, url) = (app.id.clone(), app.url.clone());
         let ent = cx.entity();
@@ -335,6 +326,7 @@ pub(super) fn render_pinned_apps(
                 .px(px(10.0))
                 .gap(px(10.0))
                 .rounded(px(8.0))
+                .button_stop(app.title.clone(), p)
                 .on_click(move |_, window, cx| {
                     let (aid, target) = (app_id.clone(), url.clone());
                     ent.update(cx, |pane, cx| pane.open_pinned_app(aid, target, window, cx));

@@ -1,7 +1,8 @@
 //! More Actions of a repository: pull, fetch, push, stage, discard, and the recent commits.
 
 use gpui::{
-    AnyElement, App, Context, Entity, FontWeight, SharedString, Window, div, point, prelude::*, px,
+    AnyElement, App, Context, Entity, FocusHandle, FontWeight, SharedString, Window, div, point,
+    prelude::*, px,
 };
 use gpui_component::button::{Button, ButtonVariants as _};
 use gpui_component::{Sizable as _, h_flex};
@@ -19,7 +20,7 @@ use super::git_rules::{
 use super::rail::EditorRail;
 use super::rail_git::GitRailState;
 use super::rail_git_questions::Question;
-use crate::ui::{ContextMenu, ContextMenuItem, copy_and_toast};
+use crate::ui::{ContextMenu, ContextMenuItem, KeyboardStop as _, copy_and_toast, with_menu_keys};
 
 pub(super) const MORE_MENU: &str = "scm-more-menu";
 const MORE_MENU_WIDTH: f32 = 240.0;
@@ -146,8 +147,10 @@ pub(super) fn render_more_menu(
             "scm-m-commits",
             format!("Recent Commits ({})", root.recent_commits.len()),
             true,
-            move |rail, _, cx| {
+            move |rail, window, cx| {
                 rail.git.recent_commits_root = Some(commits_root.clone());
+                rail.git.focus_before_commits = window.focused(cx);
+                window.focus(&rail.git.commits_focus, cx);
                 cx.notify();
             },
         ),
@@ -178,6 +181,7 @@ fn item(
 }
 
 pub(super) fn render_recent_commits(
+    focus: &FocusHandle,
     root: &RootRepositoryStatus,
     p: SagePalette,
     cx: &mut Context<EditorRail>,
@@ -232,6 +236,7 @@ pub(super) fn render_recent_commits(
                     .rounded(px(5.0))
                     .cursor_pointer()
                     .hover(move |s| s.bg(p.row_hover))
+                    .menu_stop(c.subject.clone(), &p)
                     .on_click(cx.listener(move |this, _, _, cx| {
                         copy_and_toast(&this.state, full_sha.clone(), "Copied commit SHA.", cx);
                     }))
@@ -257,7 +262,7 @@ pub(super) fn render_recent_commits(
     render_anchored_popover(
         MORE_MENU,
         div().absolute().top_full().right_0().mt(px(4.0)),
-        panel.into_any_element(),
+        with_menu_keys(panel, focus).into_any_element(),
         closing(&cx.entity(), |rail| {
             rail.git.recent_commits_root.take().is_some()
         }),

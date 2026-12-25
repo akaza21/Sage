@@ -65,10 +65,13 @@ impl ChatPane {
         }
     }
 
-    pub(crate) fn keyboard_place(&mut self, cx: &App) -> Option<FocusHandle> {
-        let composer = self.composer.read(cx);
-        if !composer.textarea.read(cx).value().is_empty() {
-            return Some(composer.textarea_focus_handle(cx));
+    pub(crate) fn composer_focus(&self, cx: &App) -> FocusHandle {
+        self.composer.read(cx).textarea_focus_handle(cx)
+    }
+
+    pub(crate) fn request_focus(&mut self, cx: &App) -> Option<FocusHandle> {
+        if !self.composer.read(cx).textarea.read(cx).value().is_empty() {
+            return None;
         }
         self.drawn_request(cx)?;
         self.approval_shown_at = cx.background_executor().now();
@@ -76,7 +79,7 @@ impl ChatPane {
     }
 
     pub(crate) fn has_keyboard(&self, window: &Window, cx: &App) -> bool {
-        let composer = self.composer.read(cx).textarea_focus_handle(cx);
+        let composer = self.composer_focus(cx);
         let inputs = std::iter::once(&self.approval_input).chain(self.question_inputs.values());
         inputs
             .map(|input| input.focus_handle(cx))

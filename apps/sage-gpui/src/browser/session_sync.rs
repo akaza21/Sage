@@ -182,14 +182,12 @@ impl BrowserPane {
                 }
             }
             EngineSurface::Error(err) => Some(err.heading.clone()),
-            EngineSurface::BlankPage
-            | EngineSurface::Snapshot(_)
-            | EngineSurface::FrozenEvicted => self
+            EngineSurface::BlankPage => self
                 .current_url
                 .as_deref()
                 .map(|u| super::omnibox::format_display_url(u, false))
                 .filter(|h| !h.is_empty()),
-            EngineSurface::Idle => None,
+            EngineSurface::Idle | EngineSurface::Snapshot(_) | EngineSurface::FrozenEvicted => None,
         }
     }
 

@@ -273,8 +273,7 @@ impl WorkbenchView {
     }
 
     pub(super) fn shown_composer(&self, cx: &App) -> Option<FocusHandle> {
-        let chat = self.shown_chat(cx)?.read(cx);
-        Some(chat.composer.read(cx).textarea_focus_handle(cx))
+        Some(self.shown_chat(cx)?.read(cx).composer_focus(cx))
     }
 
     pub(super) fn restore_focus_after_popover(&self, window: &mut Window, cx: &mut Context<Self>) {
@@ -382,19 +381,16 @@ impl WorkbenchView {
                     .map(|handle| (self.last_mode, handle));
                 None
             } else {
-                if self.last_mode == WorkbenchWindowMode::Editor {
+                if mode_changed {
                     let keyboard = before.or_else(|| window.focused(cx));
-                    self.remember_editor_place(keyboard, cx);
+                    self.remember_place(self.last_mode, keyboard, cx);
                 }
                 self.focus_before_settings
                     .take()
                     .and_then(|(level, handle)| (level == mode).then_some(handle))
-                    .or_else(|| {
-                        (mode == WorkbenchWindowMode::Editor)
-                            .then(|| self.take_editor_place(cx))
-                            .flatten()
-                    })
-                    .or_else(|| self.chat_to_focus(cx))
+                    .or_else(|| self.request_to_focus(cx))
+                    .or_else(|| self.left_place(mode, cx))
+                    .or_else(|| self.usual_place(cx))
             };
             if overlay.is_none() {
                 self.focus_saved_or_root(restored, terminal_open, window, cx);

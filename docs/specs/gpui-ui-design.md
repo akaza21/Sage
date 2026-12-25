@@ -52,8 +52,9 @@ Extracted verbatim from `sage-ui-refresh/4-building-blocks/*.dc.html` (Dark) and
 | `CanDisable`, `read_as_disabled` | A button or menu row that can be greyed out. Screen readers hear that it is unavailable, which GPUI cannot say by itself. `action_button`, `icon_action_button` and `MenuRow` return it; a button made by hand ends its chain with `read_as_disabled`. |
 | `MenuRow`, `context_menu_surface`, `context_menu_separator`, `menu_separator`, `menu_caption` | Menus with one-line rows. `build` gives the `30px` row for menus that open from a button, `build_compact` the `24px` row for right-click menus. The attach and access menus keep their own rows and captions, and the model menu shares `model_menu_row`. |
 | `KeyboardStop` | Makes a control that Sage draws itself reachable with `Tab` and pressed with `Enter` or `Space`, with the accent ring on keyboard focus only. A mouse click leaves the keyboard where it was. `button_stop`, `choice_stop` and `menu_stop` also give the screen reader name. |
-| `follow_keyboard` | A scrolling area that moves until the control the keyboard reached is in view. Settings, Overview and `MenuScroll` use it. A control with its own Tab stop joins in with `show_when_reached`; text fields do by themselves. |
+| `follow_keyboard` | A scrolling area that moves until the control the keyboard reached is in view. Settings, Overview, `New tab` and `MenuScroll` use it. A control with its own Tab stop joins in with `show_when_reached`; text fields do by themselves. The chat scrolls through its own code, so it uses `on_reached`. |
 | `MenuScroll` | The scrolling rows of a menu, on `follow_keyboard`. |
+| `with_menu_keys` | `Up`, `Down`, `Home` and `End` in an open menu, from its first or last row. |
 | `section_heading` | `15px` SemiBold heading above a list or a group of cards. |
 | `GROW_HEIGHT`, `GROW_WIDTH`, `SHRINK_WIDTH`, `SETTLE` | The springs for `with_spring`. `SETTLE` is for shrinking heights and anything that slides into place. |
 

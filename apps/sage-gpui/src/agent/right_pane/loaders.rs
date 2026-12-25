@@ -250,7 +250,7 @@ impl AgentRightPane {
             .update(cx, |s, cx| s.open_or_focus_browser_url(url, cx))
             .is_some()
         {
-            self.sync_browser_tabs_lifecycle(window, cx);
+            self.show_opened_site(window, cx);
         }
         cx.notify();
     }
@@ -267,7 +267,7 @@ impl AgentRightPane {
             .update(cx, |s, cx| s.open_or_focus_pinned_app(app_id, url, cx))
             .is_some()
         {
-            self.sync_browser_tabs_lifecycle(window, cx);
+            self.show_opened_site(window, cx);
         }
         cx.notify();
     }

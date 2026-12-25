@@ -11,12 +11,12 @@ use sage_domain::project::ProjectListItem;
 
 use super::branch_menu::branch_input_box;
 use super::popovers::{empty_hint, name_and_detail, picker_row};
-use super::queued::{composer_popover_id, with_menu_keys};
+use super::queued::composer_popover_id;
 use super::{ComposerPopover, ComposerView};
 use crate::popover::{popover_surface, render_anchored_popover};
 use crate::state::{WorkbenchState, prompt_open_project_folder};
 use crate::theme::SagePalette;
-use crate::ui::{KeyboardStop as _, MenuRow, MenuScroll, picks, project_mark};
+use crate::ui::{KeyboardStop as _, MenuRow, MenuScroll, picks, project_mark, with_menu_keys};
 
 pub(super) struct ProjectPopoverProps<'a> {
     pub projects: &'a [ProjectListItem],

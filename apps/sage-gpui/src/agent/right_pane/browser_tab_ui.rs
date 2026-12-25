@@ -11,8 +11,7 @@ use gpui_kit_assets::IconName as AssetIcon;
 use crate::theme::SagePalette;
 
 use super::AgentRightPane;
-use crate::ui::Labeled as _;
-use crate::ui::ghost_icon_button;
+use crate::ui::{KeyboardStop as _, Labeled as _, ghost_icon_button};
 
 fn tab_mini_icon_btn(
     id: impl Into<SharedString>,
@@ -37,6 +36,7 @@ fn tab_mini_icon_btn(
         })
         .hover(|h| h.bg(p.fill_soft))
         .labeled(tip)
+        .keyboard_stop(p)
         .on_click(move |_, _, cx| {
             cx.stop_propagation();
             on_click(cx);
@@ -173,8 +173,9 @@ pub(super) fn render_terminal_tab_pill(
     let fg = if active { p.text_primary } else { p.text_muted };
     let tag = format!("rp-tab-term-{tab_id}");
     let group_name = SharedString::from(format!("grp-{tag}"));
+    let focus = active.then_some(&pane.active_tab_focus);
 
-    super::tab_strip::tab_pill_shell(&tag, group_name.clone(), active, p)
+    super::tab_strip::tab_pill_shell(&tag, &label, group_name.clone(), focus, p)
         .on_drag(RightPaneTermDrag(tab_id), |_, _, _, cx| {
             gpui::AppContext::new(cx, |_| gpui::Empty)
         })

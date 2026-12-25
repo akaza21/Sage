@@ -29,6 +29,7 @@ mod file_list;
 mod file_tree;
 mod file_tree_view;
 mod header_model;
+mod keyboard;
 mod loaders;
 mod new_tab;
 mod new_tab_lists;
@@ -40,8 +41,8 @@ use std::collections::HashMap;
 use std::rc::Rc;
 
 use gpui::{
-    Context, Entity, IntoElement, ParentElement, Render, Styled, Subscription, Task, Window, div,
-    prelude::*, px,
+    Context, Entity, FocusHandle, IntoElement, ParentElement, Render, Styled, Subscription, Task,
+    Window, div, prelude::*, px,
 };
 use gpui_component::input::{InputEvent, InputState};
 use gpui_component::v_flex;
@@ -68,6 +69,8 @@ pub(super) type CacheKey = (String, String, String, u64, u8, Option<loaders::Cha
 pub struct AgentRightPane {
     pub(super) state: Entity<WorkbenchState>,
     pub(super) terminal_dock: Entity<TerminalDock>,
+    focus: FocusHandle,
+    active_tab_focus: FocusHandle,
     pub(super) tab_strip_scroll: gpui::ScrollHandle,
     pub(super) last_scrolled_lens: Option<(RightPaneLens, usize)>,
     pub(super) browsers: HashMap<u64, Entity<BrowserPane>>,
@@ -235,6 +238,8 @@ impl AgentRightPane {
         let mut pane = Self {
             state,
             terminal_dock,
+            focus: cx.focus_handle(),
+            active_tab_focus: cx.focus_handle().tab_stop(true),
             tab_strip_scroll: gpui::ScrollHandle::new(),
             last_scrolled_lens: None,
             browsers: HashMap::new(),
@@ -304,18 +309,10 @@ impl Render for AgentRightPane {
             let st = self.state.clone();
             self.file_tree.sync_and_reveal(rid, rel, &st, window, cx);
         }
-        let (lens, expanded, palette, tabs_len, active_tab_ix) = {
-            let s = self.state.read(cx);
-            let mut tabs = s.right_pane_tabs.iter();
-            let ix = tabs.position(|l| *l == s.right_pane_lens);
-            (
-                s.right_pane_lens,
-                s.right_pane_expanded,
-                s.palette(),
-                s.right_pane_tabs.len(),
-                ix,
-            )
-        };
+        let s = self.state.read(cx);
+        let (lens, expanded, palette) = (s.right_pane_lens, s.right_pane_expanded, s.palette());
+        let tabs_len = s.right_pane_tabs.len();
+        let active_tab_ix = s.right_pane_tabs.iter().position(|tab| *tab == lens);
         if self.last_scrolled_lens != Some((lens, tabs_len)) {
             self.last_scrolled_lens = Some((lens, tabs_len));
             if let Some(ix) = active_tab_ix
@@ -391,6 +388,7 @@ impl Render for AgentRightPane {
         v_flex()
             .size_full()
             .relative()
+            .track_focus(&self.focus)
             .text_color(palette.text_primary)
             .capture_any_mouse_down(
                 cx.listener(|this, _, _, cx| this.dismiss_browser_tab_hover(cx)),
