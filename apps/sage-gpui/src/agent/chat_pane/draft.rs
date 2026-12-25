@@ -12,7 +12,7 @@ use super::ChatPane;
 use super::header::{HeaderRenderProps, render_header, slot_owns_chat_controls};
 use super::pane_ops;
 use super::pinned_request::render_pinned_request;
-use super::selectable_md::{ActiveSelectionScope, ChatScopeSlot, SelectionCapture, SelectionScope};
+use super::selectable_md::{ActiveSelectionScope, ChatScopeSlot, SelectionScope};
 use super::selection_scope::printable_type_to_focus_text;
 use crate::shell::{OpenCommandPalette, SwitchToEditorMode, keys_of};
 use crate::state::{ReferencedThreadReturn, SubagentTranscriptView, WorkbenchState};
@@ -187,23 +187,6 @@ pub(super) fn register_chat_selection_listener(slot_tag: &str, cx: &mut gpui::Co
     );
     cx.on_release(move |_, cx| ActiveSelectionScope::clear_listener(scope, cx))
         .detach();
-}
-
-pub(super) fn local_selection_anchor(
-    capture: &SelectionCapture,
-    bounds: gpui::Bounds<gpui::Pixels>,
-) -> (f32, f32, f32, f32) {
-    let (bw, bh) = (f32::from(bounds.size.width), f32::from(bounds.size.height));
-    if bw > 20.0 && bh > 20.0 {
-        (
-            f32::from(capture.anchor_position.x - bounds.origin.x),
-            f32::from(capture.anchor_position.y - bounds.origin.y),
-            bw,
-            bh,
-        )
-    } else {
-        (260.0, 80.0, 640.0, 480.0)
-    }
 }
 
 impl ChatPane {

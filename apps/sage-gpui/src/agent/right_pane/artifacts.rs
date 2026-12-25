@@ -1,11 +1,10 @@
 use gpui::{AppContext as _, Context};
 use sage_acp_protocol::lifecycle::{ItemLifecycle, TurnState};
 use sage_acp_store::{ItemContent, TextRole, TurnProjection};
-use sage_core::time::now_millis;
 use sage_repo_state::RefreshReason;
 
 use crate::agent::chat_pane::annotations::{
-    AnnotationItem, compose_annotations_feedback, stage_annotations_feedback_in_composer,
+    compose_annotations_feedback, stage_annotations_feedback_in_composer,
 };
 use crate::agent::chat_pane::plan_card::plan_markdown;
 use crate::mermaid::{MarkdownSegment, is_supported_mermaid_header, split_mermaid_blocks};
@@ -161,22 +160,15 @@ impl AgentRightPane {
             return;
         };
         let key = (chat_id.clone(), art.id.clone());
-        let open_anns: Vec<AnnotationItem> = self
-            .artifact_annotations
-            .store
-            .open_items_for(&art.id)
-            .into_iter()
-            .cloned()
-            .collect();
-        let ann_feedback = compose_annotations_feedback(&art.title, &open_anns);
+        let open_notes = self.artifact_annotations.store.open_notes_for(&art.id);
+        let note_feedback = compose_annotations_feedback(&art.title, &open_notes);
         let draft_feedback = self.artifact_editor.drafts.get(&key).and_then(|d| {
             compose_revision_prompt(&art.title, art.kind, &d.original, &d.edited, &d.comments)
         });
-        let prompt = match (draft_feedback, !ann_feedback.is_empty()) {
-            (Some(rev), true) => format!("{rev}\n\n{ann_feedback}"),
-            (Some(rev), false) => rev,
-            (None, true) => ann_feedback,
-            (None, false) => {
+        let prompt = match (draft_feedback, note_feedback) {
+            (Some(rev), Some(notes)) => format!("{rev}\n\n{notes}"),
+            (Some(feedback), None) | (None, Some(feedback)) => feedback,
+            (None, None) => {
                 let msg = "Make an edit or add a comment before sending.";
                 toast(&self.state, msg, false, cx);
                 return;
@@ -203,8 +195,8 @@ impl AgentRightPane {
                 &self.state,
                 &art.id,
                 &art.title,
-                open_anns.len(),
-                prompt,
+                open_notes.len(),
+                &prompt,
                 cx,
             );
             let msg = if staged {
@@ -217,15 +209,13 @@ impl AgentRightPane {
             cx.notify();
             return;
         }
-        if !open_anns.is_empty() && self.can_enqueue_annotation_db_op(art.from_db, cx) {
-            let now_ms = now_millis();
+        if !open_notes.is_empty() && self.can_enqueue_annotation_db_op(art.from_db, cx) {
             let store = &mut self.artifact_annotations.store;
-            let mut resolved = Vec::with_capacity(open_anns.len());
-            for ann in open_anns {
-                if store.resolve(&ann.id, now_ms) {
-                    resolved.push((ann.id, true));
-                }
-            }
+            let resolved: Vec<_> = open_notes
+                .into_iter()
+                .filter_map(|note| Some((store.toggle_resolved(&note.id)?, note.id)))
+                .map(|(resolved, id)| (id, resolved))
+                .collect();
             if art.from_db && !resolved.is_empty() {
                 self.enqueue_annotation_db_op(art.id, AnnotationDbOp::Resolve(resolved), cx);
             }

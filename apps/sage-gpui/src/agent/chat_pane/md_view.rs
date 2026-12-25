@@ -3,7 +3,6 @@
 //! annotation marks (`annotations::marks`).
 
 use std::rc::Rc;
-use std::sync::Arc;
 
 use gpui::{
     AnyElement, App, ElementId, Entity, IntoElement, ParentElement as _, RenderOnce, ScrollHandle,
@@ -12,9 +11,8 @@ use gpui::{
 use gpui_component::text::TextView;
 
 use super::annotations::marks::{
-    AnnotationMark, AnnotationMarks, clear_annotation_mark_highlights_if_set,
-    link_annotation_marks_with_spans, mark_index_from_url, mark_tooltip,
-    occurrence_index_for_range, sync_annotation_mark_highlights, transcript_block_key,
+    AnnotationMarks, LinkedSpans, PaintedMarks, link_annotation_marks, mark_index_from_url,
+    mark_tooltip, occurrence_index_for_range, paint_marks, transcript_block_key,
 };
 use super::find_registry::RenderedFindRegistry;
 use super::md_links::{MarkdownLinkTarget, handle_markdown_link_click, resolve_cached_link};
@@ -122,14 +120,13 @@ impl RenderOnce for SelectableMarkdown {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let _ = ActiveSelectionScope::ensure(cx);
         let has_find_query = self.find_query.is_some();
-        let (text, linked_spans): (SharedString, Vec<Option<std::ops::Range<usize>>>) =
-            match &self.marks {
-                Some(m) if !m.marks.is_empty() => {
-                    let (linked, spans) = link_annotation_marks_with_spans(&self.text, &m.marks);
-                    (linked.into(), spans)
-                }
-                _ => (self.text, Vec::new()),
-            };
+        let (text, linked_spans): (SharedString, LinkedSpans) = match &self.marks {
+            Some(m) if !m.marks.is_empty() => {
+                let (linked, spans) = link_annotation_marks(&self.text, &m.marks);
+                (linked.into(), spans)
+            }
+            _ => (self.text, Vec::new()),
+        };
         let on_selection = self.on_selection_change.map(|cb| {
             let src = text.clone();
             Rc::new(
@@ -184,29 +181,8 @@ impl RenderOnce for SelectableMarkdown {
                 cx,
             );
         }
-        let live_marks = self.marks.as_ref().map(|m| {
-            let slot = window.use_keyed_state(
-                SharedString::from(format!("smd-mark-live/{}", self.id)),
-                cx,
-                |_, _| Arc::<Vec<AnnotationMark>>::default(),
-            );
-            if *slot.read(cx) != m.marks {
-                slot.update(cx, |cur, _| *cur = Arc::clone(&m.marks));
-            }
-            slot
-        });
-        if let Some(m) = &self.marks {
-            sync_annotation_mark_highlights(
-                &self.id,
-                &tv_state,
-                &m.marks,
-                &linked_spans,
-                window,
-                cx,
-            );
-        } else {
-            clear_annotation_mark_highlights_if_set(&self.id, &tv_state, window, cx);
-        }
+        let marks = self.marks.as_ref();
+        let painted = paint_marks(&self.id, &tv_state, marks, &linked_spans, window, cx);
         ActiveSelectionScope::register_view_with_source(
             self.scope,
             tv_state.downgrade(),
@@ -226,8 +202,7 @@ impl RenderOnce for SelectableMarkdown {
             self.scope,
             self.reveal_scroll,
             self.state,
-            self.marks,
-            live_marks,
+            self.marks.map(|marks| (marks, painted)),
         );
         let content = if self.keeps_lines {
             render_text_drawing(&self.id.to_string(), &scope_src, text_view, cx)
@@ -248,10 +223,10 @@ fn connect_text_view(
     scope: SelectionScope,
     reveal_scroll: Option<ScrollHandle>,
     state: Option<Entity<WorkbenchState>>,
-    marks: Option<AnnotationMarks>,
-    live_marks: Option<Entity<Arc<Vec<AnnotationMark>>>>,
+    marks: Option<(AnnotationMarks, Entity<Option<PaintedMarks>>)>,
 ) -> AnyElement {
     let link_state = state.clone();
+    let (marks, painted) = marks.unzip();
     let routes_clicks = state.is_some() || marks.is_some();
     text_view
         .when_some(link_state, |tv, st| {
@@ -274,8 +249,8 @@ fn connect_text_view(
                 }
             })
         })
-        .when_some(live_marks, |tv, marks| {
-            tv.link_tooltip(move |url, window, cx| mark_tooltip(url, &marks, window, cx))
+        .when_some(painted, |tv, painted| {
+            tv.link_tooltip(move |url, window, cx| mark_tooltip(url, &painted, window, cx))
         })
         .when_some(reveal_scroll, |tv, handle| {
             tv.on_reveal(move |line_bounds, window, cx| {
