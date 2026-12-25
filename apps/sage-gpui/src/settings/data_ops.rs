@@ -1,14 +1,14 @@
 //! Archived chats card and off-UI-thread restore/delete actions for `settings/data_page.rs`.
 
-use gpui::{ClickEvent, Context, Div, ParentElement, Styled, px};
+use gpui::{ClickEvent, Context, Div, ParentElement, px};
 use gpui_component::{IconName, h_flex};
 use sage_core::error::AppResult;
 use sage_domain::chat::ArchivedChatSummary;
 
 use super::SettingsView;
 use super::rows::{
-    choice_pills, count_badge, delete_button, item_row, muted_text, note_row, rows_card,
-    section_with_right, title_and_detail,
+    buttons, choice_pills, count_badge, delete_button, item_row, muted_text, note_row, rows_card,
+    section_with_right, split_row, title_and_detail, wrapped_pills,
 };
 use super::ui::{action_button, card_row};
 use crate::agent::{archived_place, confirm_delete_label, deleted_message};
@@ -72,20 +72,18 @@ pub(super) fn render_archived_chats_card(
     if scopes.len() > 1 {
         let choices = (scopes.into_iter().enumerate())
             .map(|(idx, (id, label))| (format!("arch-scope-{idx}"), label, id));
-        rows.push(
-            card_row().child(h_flex().flex_wrap().gap(px(4.0)).children(choice_pills(
-                choices,
-                chosen,
-                palette,
-                cx,
-                |this, scope, _, cx| {
-                    this.archived_scope = scope;
-                    this.archived_page = 0;
-                    this.confirm_delete = None;
-                    cx.notify();
-                },
-            ))),
-        );
+        rows.push(card_row().child(wrapped_pills(choice_pills(
+            choices,
+            chosen,
+            palette,
+            cx,
+            |this, scope, _, cx| {
+                this.archived_scope = scope;
+                this.archived_page = 0;
+                this.confirm_delete = None;
+                cx.notify();
+            },
+        ))));
     }
     if total == 0 {
         rows.push(note_row("No archived chats in this scope.", palette));
@@ -104,32 +102,24 @@ pub(super) fn render_archived_chats_card(
             action_button(id, label, icon, disabled, palette, on_click)
         };
         let shown = format!("Page {} of {total_pages}", page + 1);
-        rows.push(
-            card_row().child(
-                h_flex()
-                    .items_center()
-                    .justify_between()
-                    .child(muted_text(px(12.0), shown, palette))
-                    .child(
-                        h_flex()
-                            .gap(px(6.0))
-                            .child(turn(
-                                "arch-prev",
-                                "Previous",
-                                IconName::ChevronLeft,
-                                page == 0,
-                                page.saturating_sub(1),
-                            ))
-                            .child(turn(
-                                "arch-next",
-                                "Next",
-                                IconName::ChevronRight,
-                                page + 1 >= total_pages,
-                                page + 1,
-                            )),
-                    ),
+        let turns = [
+            turn(
+                "arch-prev",
+                "Previous",
+                IconName::ChevronLeft,
+                page == 0,
+                page.saturating_sub(1),
             ),
-        );
+            turn(
+                "arch-next",
+                "Next",
+                IconName::ChevronRight,
+                page + 1 >= total_pages,
+                page + 1,
+            ),
+        ];
+        let shown = muted_text(px(12.0), shown, palette);
+        rows.push(card_row().child(split_row(shown, buttons(turns))));
     }
 
     section_with_right(

@@ -13,12 +13,12 @@ use super::browser_downloads::render_browser_downloads_section;
 use super::browser_history::render_browser_history_section;
 use super::browser_ops::{render_pinned_app_editor, two_line_skeleton_row};
 use super::rows::{
-    choice_chips, count_badge, delete_button, muted_text, note_row, rows_card, section_with_right,
-    switch_row, title_and_detail,
+    choice_chips, count_badge, delete_button, muted_text, note_row, rows_card, rows_section,
+    section_with_right, switch_row, title_and_detail,
 };
 use super::ui::{
-    action_button, card_row, card_section, icon_action_button, page_header_with_actions,
-    setting_row, status_badge,
+    action_button, card_row, icon_action_button, page_header_with_actions, setting_row,
+    status_badge,
 };
 use crate::theme::SagePalette;
 
@@ -115,10 +115,10 @@ pub(super) fn render_browser(
                 }),
             ),
         ))
-        .child(card_section(
+        .child(rows_section(
             "Address Bar & Search",
-            Some("Control URL display and default search engine in browser tabs."),
-            rows_card(prefs_rows, palette),
+            "Control URL display and default search engine in browser tabs.",
+            prefs_rows,
             palette,
         ))
         .child(render_browser_downloads_section(view, palette, &mono, cx))

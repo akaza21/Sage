@@ -74,7 +74,6 @@ pub(super) fn render_permission_row(
         _ => None,
     };
     let controls = h_flex()
-        .items_center()
         .flex_wrap()
         .gap(px(8.0))
         .child(status_badge(perm.badge_label(), bg, fg))

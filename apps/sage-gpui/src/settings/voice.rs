@@ -4,16 +4,18 @@
 #[path = "voice_permission.rs"]
 mod permission;
 
-use gpui::{App, Context, Div, Entity, ParentElement, Styled, div, prelude::FluentBuilder, px};
-use gpui_component::{ActiveTheme as _, IconName, h_flex, v_flex};
+use gpui::{App, Context, Div, Entity, ParentElement, Styled, px};
+use gpui_component::{ActiveTheme as _, IconName, v_flex};
 use sage_workbench_store::VoicePreferences;
 
 pub(super) use self::permission::VoiceRuntimeStatus;
 use super::SettingsView;
-use super::rows::{choice_row, error_text, muted_text, page, rows_card, section_with_right};
+use super::rows::{
+    buttons, choice_row, error_text, muted_text, page, rows_card, rows_section, section_with_right,
+    split_row,
+};
 use super::ui::{
-    action_button, card_row, card_section, divider, format_mb, icon_action_button, linear_card,
-    meta_kv, status_badge, utilization_bar,
+    action_button, card_row, format_mb, icon_action_button, meta_kv, status_badge, utilization_bar,
 };
 use crate::state::{VoiceUiState, WorkbenchState};
 use crate::theme::SagePalette;
@@ -82,94 +84,70 @@ pub(super) fn render_voice(
         v_flex()
             .gap(px(6.0))
             .child(
-                div()
-                    .text_size(px(12.0))
+                muted_text(px(12.0), label, palette)
                     .font_family(mono.clone())
                     .text_color(palette.text_secondary)
-                    .truncate()
-                    .child(label),
+                    .truncate(),
             )
             .child(utilization_bar(ratio, palette.text_muted, palette))
     });
 
-    let worker_card = linear_card(palette)
-        .child(
-            card_row()
-                .gap(px(8.0))
-                .child(meta_kv(
-                    "Model",
-                    "Offline speech model (multilingual)",
-                    palette,
-                    &mono,
-                ))
-                .child(meta_kv("Speech Engine", ort_text, palette, &mono))
-                .child(meta_kv("Local Cache", files_text, palette, &mono))
-                .children(progress_block)
-                .children(voice_ui.error.map(|err| error_text(err, palette))),
-        )
-        .child(divider(palette))
-        .child(
-            card_row().gap(px(8.0)).child(
-                h_flex()
-                    .items_center()
-                    .justify_between()
-                    .flex_wrap()
-                    .gap_2()
-                    .child(
-                        muted_text(
-                            px(12.0),
-                            "Verified offline downloads. Uses no memory until you start dictation.",
-                            palette,
-                        )
-                        .flex_1()
-                        .min_w(px(200.0)),
-                    )
-                    .child(
-                        h_flex()
-                            .items_center()
-                            .gap(px(6.0))
-                            .flex_shrink_0()
-                            .when(!ready && !voice_ui.downloading && supported, |row| {
-                                row.child(action_button(
-                                    "voice-download",
-                                    format!("Download ({expected_size})"),
-                                    IconName::ArrowDown,
-                                    view.voice_loading,
-                                    palette,
-                                    cx.listener(|this, _, _, cx| start_download(&this.state, cx)),
-                                ))
-                            })
-                            .when(voice_ui.downloading, |row| {
-                                row.child(action_button(
-                                    "voice-cancel-download",
-                                    "Cancel",
-                                    IconName::Close,
-                                    false,
-                                    palette,
-                                    cx.listener(|this, _, _, cx| cancel_download(&this.state, cx)),
-                                ))
-                            })
-                            .when(ready && !voice_ui.downloading, |row| {
-                                row.child(action_button(
-                                    "voice-delete-models",
-                                    "Delete models",
-                                    IconName::Delete,
-                                    false,
-                                    palette,
-                                    cx.listener(|this, _, _, cx| this.delete_voice_models(cx)),
-                                ))
-                            })
-                            .child(icon_action_button(
-                                "voice-refresh",
-                                IconName::RefreshCw,
-                                "Refresh voice models",
-                                view.voice_loading,
-                                palette,
-                                cx.listener(|this, _, _, cx| this.refresh_voice_status(cx)),
-                            )),
-                    ),
-            ),
-        );
+    let status_row = card_row()
+        .gap(px(8.0))
+        .child(meta_kv(
+            "Model",
+            "Offline speech model (multilingual)",
+            palette,
+            &mono,
+        ))
+        .child(meta_kv("Speech Engine", ort_text, palette, &mono))
+        .child(meta_kv("Local Cache", files_text, palette, &mono))
+        .children(progress_block)
+        .children(voice_ui.error.map(|err| error_text(err, palette)));
+    let main_button = if voice_ui.downloading {
+        Some(action_button(
+            "voice-cancel-download",
+            "Cancel",
+            IconName::Close,
+            false,
+            palette,
+            cx.listener(|this, _, _, cx| cancel_download(&this.state, cx)),
+        ))
+    } else if ready {
+        Some(action_button(
+            "voice-delete-models",
+            "Delete models",
+            IconName::Delete,
+            false,
+            palette,
+            cx.listener(|this, _, _, cx| this.delete_voice_models(cx)),
+        ))
+    } else {
+        supported.then(|| {
+            action_button(
+                "voice-download",
+                format!("Download ({expected_size})"),
+                IconName::ArrowDown,
+                view.voice_loading,
+                palette,
+                cx.listener(|this, _, _, cx| start_download(&this.state, cx)),
+            )
+        })
+    };
+    let refresh = icon_action_button(
+        "voice-refresh",
+        IconName::RefreshCw,
+        "Refresh voice models",
+        view.voice_loading,
+        palette,
+        cx.listener(|this, _, _, cx| this.refresh_voice_status(cx)),
+    );
+    let note = "Verified offline downloads. Uses no memory until you start dictation.";
+    let note = muted_text(px(12.0), note, palette)
+        .flex_1()
+        .min_w(px(200.0));
+    let actions = buttons(main_button.into_iter().chain([refresh]));
+    let worker_rows = [status_row, card_row().child(split_row(note, actions))];
 
     let default_device = (
         "voice-dev-default".to_owned(),
@@ -221,13 +199,13 @@ pub(super) fn render_voice(
         "Speech Engine",
         "Local speech engine status and downloaded voice models.",
         status_badge(badge_label, badge_bg, badge_fg),
-        worker_card,
+        rows_card(worker_rows, palette),
         palette,
     ))
-    .child(card_section(
+    .child(rows_section(
         "Dictation Preferences",
-        Some("Choose your input microphone and idle memory release policy."),
-        rows_card(preference_rows, palette),
+        "Choose your input microphone and idle memory release policy.",
+        preference_rows,
         palette,
     ))
 }

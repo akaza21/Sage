@@ -1,11 +1,11 @@
-use gpui::{AppContext as _, Context, Div, IntoElement as _, ParentElement as _, Styled as _, px};
+use gpui::{AppContext as _, Context, Div, ParentElement as _, Styled as _, px};
 use gpui_component::input::Input;
 use gpui_component::{IconName, h_flex, v_flex};
 use gpui_kit_assets::IconName as AssetIcon;
 
-use super::{OnboardingView, icon_title, title_and_buttons};
+use super::{OnboardingView, icon_title};
 use crate::settings::appearance_actions::reset_device_name;
-use crate::settings::rows::{input_well, muted_text};
+use crate::settings::rows::{buttons, input_well, muted_text, split_row};
 use crate::settings::ui::{action_button, card_row, linear_card, status_badge, utilization_bar};
 use crate::settings::voice::{
     VoiceRuntimeStatus, cancel_download, download_label, download_progress, expected_size,
@@ -57,15 +57,14 @@ impl OnboardingView {
         let button = if voice.downloading {
             let cancel = cx.listener(|this, _, _, cx| cancel_download(&this.state, cx));
             let icon = IconName::Close;
-            let button = action_button(
+            Some(action_button(
                 "onboard-voice-cancel",
                 "Cancel",
                 icon,
                 false,
                 palette,
                 cancel,
-            );
-            Some(button.into_any_element())
+            ))
         } else {
             (supported && !ready).then(|| {
                 action_button(
@@ -76,7 +75,6 @@ impl OnboardingView {
                     palette,
                     cx.listener(|this, _, _, cx| start_download(&this.state, cx)),
                 )
-                .into_any_element()
             })
         };
         let title = icon_title(IconName::Mic, "Offline Voice Dictation", palette)
@@ -87,7 +85,7 @@ impl OnboardingView {
         linear_card(palette).child(
             card_row()
                 .gap(px(8.0))
-                .child(title_and_buttons(title, button))
+                .child(split_row(title, buttons(button)))
                 .child(muted_text(px(12.0), detail, palette))
                 .children(bar),
         )
@@ -142,9 +140,9 @@ impl OnboardingView {
         linear_card(palette).child(
             card_row()
                 .gap(px(8.0))
-                .child(title_and_buttons(
+                .child(split_row(
                     icon_title(IconName::FolderOpen, title, palette),
-                    [open.into_any_element()],
+                    open,
                 ))
                 .child(muted_text(px(12.0), detail, palette)),
         )

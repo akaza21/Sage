@@ -6,8 +6,9 @@ use gpui_component::{IconName, Sizable as _, StyledExt as _, h_flex, input::Inpu
 
 use super::SettingsView;
 use super::ui::{
-    SegmentSize, action_button, card_row, divider, linear_card, section_header, segment_pill,
-    segmented_bar, setting_row, status_badge, subsection_header_with_right, switch_control,
+    SegmentSize, action_button, card_row, card_section, divider, linear_card, section_header,
+    segment_pill, segmented_bar, setting_row, status_badge, subsection_header_with_right,
+    switch_control,
 };
 use crate::popover::filter_chip;
 use crate::theme::SagePalette;
@@ -45,6 +46,32 @@ pub(super) fn rows_card(rows: impl IntoIterator<Item: IntoElement>, palette: Sag
         card.when(idx > 0, |card| card.child(divider(palette)))
             .child(row)
     })
+}
+
+pub(super) fn rows_section(
+    title: impl Into<SharedString>,
+    subtitle: impl Into<Option<&'static str>>,
+    rows: impl IntoIterator<Item: IntoElement>,
+    palette: SagePalette,
+) -> Div {
+    card_section(title, subtitle.into(), rows_card(rows, palette), palette)
+}
+
+pub(super) fn split_row(left: impl IntoElement, right: impl IntoElement) -> Div {
+    h_flex()
+        .flex_wrap()
+        .justify_between()
+        .gap_2()
+        .child(left)
+        .child(right)
+}
+
+pub(super) fn buttons(buttons: impl IntoIterator<Item: IntoElement>) -> Div {
+    h_flex()
+        .flex_wrap()
+        .flex_shrink_0()
+        .gap(px(6.0))
+        .children(buttons)
 }
 
 pub(super) fn switch_row(
@@ -86,6 +113,10 @@ pub(super) fn choice_pills<T: Clone + PartialEq + 'static>(
             )
         })
         .collect()
+}
+
+pub(super) fn wrapped_pills(pills: Vec<Stateful<Div>>) -> Div {
+    h_flex().flex_wrap().gap(px(4.0)).children(pills)
 }
 
 pub(super) fn choice_row<T: Clone + PartialEq + 'static>(
@@ -215,7 +246,6 @@ pub(super) fn input_well(input: Input, bg: Hsla, palette: SagePalette) -> Div {
     h_flex()
         .h(px(30.0))
         .px(px(9.0))
-        .items_center()
         .rounded(px(7.0))
         .bg(bg)
         .border_1()

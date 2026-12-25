@@ -31,7 +31,6 @@ pub(super) fn render_browser_history_section(
     let mut rows = vec![
         card_row().child(
             h_flex()
-                .items_center()
                 .gap(px(8.0))
                 .child(
                     div()

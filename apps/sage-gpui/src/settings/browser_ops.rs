@@ -58,7 +58,6 @@ pub(super) fn render_pinned_app_editor(
         .chain(target_project.is_some().then_some(project));
     let editor_row = |label: &'static str, control: AnyElement| {
         h_flex()
-            .items_center()
             .justify_between()
             .flex_wrap()
             .gap_2()

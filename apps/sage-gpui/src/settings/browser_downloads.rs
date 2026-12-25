@@ -11,8 +11,8 @@ use sage_browser::{
 };
 
 use super::SettingsView;
-use super::rows::{rows_card, switch_row};
-use super::ui::{action_button, card_section, setting_row};
+use super::rows::{rows_section, switch_row};
+use super::ui::{action_button, setting_row};
 use crate::native_dialog::ask_for_path;
 use crate::theme::SagePalette;
 use crate::ui::toast;
@@ -37,7 +37,6 @@ pub(super) fn render_browser_downloads_section(
             "Folder where browser downloads are saved. Network and UNC paths are blocked.",
             palette,
             h_flex()
-                .items_center()
                 .gap(px(6.0))
                 .child(
                     div()
@@ -81,10 +80,10 @@ pub(super) fn render_browser_downloads_section(
         ),
     ];
 
-    card_section(
+    rows_section(
         "Downloads",
-        Some("Choose where files downloaded in the in-app browser are stored."),
-        rows_card(rows, palette),
+        "Choose where files downloaded in the in-app browser are stored.",
+        rows,
         palette,
     )
 }
