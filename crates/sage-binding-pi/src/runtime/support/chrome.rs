@@ -1,4 +1,4 @@
-use sage_acp_core::{AdapterBatch, AdapterEvent, AdapterRuntimeError};
+use sage_acp_core::{AdapterBatch, AdapterEvent, AdapterRuntimeError, OrAdapterError};
 use sage_acp_protocol::{
     contract::RequiredText,
     intent::session_event::{SessionNotice, SessionNoticeLevel, SessionScopedEvent},
@@ -108,5 +108,5 @@ fn text<const MAX: usize>(
     field: &'static str,
     value: &str,
 ) -> Result<RequiredText<MAX>, AdapterRuntimeError> {
-    RequiredText::new(field, value).map_err(|_| AdapterRuntimeError::Frame)
+    RequiredText::new(field, value).or_frame()
 }

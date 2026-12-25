@@ -2,7 +2,8 @@ use super::*;
 use sage_acp_core::{
     AdapterBatch, AdapterCommand, AdapterEgress, AdapterEvent, AdapterOptionalEgress,
     AdapterRuntimeError, EgressResolution, EgressToken, Frame, GoalAction, GoalState,
-    HarnessAdapter, HarnessTurnAuthority, NativeRead, NativeRpcReply, ResourceMapper,
+    HarnessAdapter, HarnessTurnAuthority, NativeRead, NativeRpcReply, OrAdapterError,
+    ResourceMapper,
 };
 use sage_acp_protocol::{
     contract::RequiredText, intent::ExternalId, lifecycle::ServerRequestState,
@@ -368,7 +369,7 @@ impl HarnessAdapter for CodexRuntime {
             return self
                 .inner
                 .advance_permission(request_id, ServerRequestState::Cancelled)
-                .map_err(|_| AdapterRuntimeError::MandatoryDenyTeardown);
+                .or_teardown();
         }
         let Some((request_id, replay)) = token.deny_request() else {
             return Err(AdapterRuntimeError::EgressIntent);
@@ -378,7 +379,7 @@ impl HarnessAdapter for CodexRuntime {
         }
         self.inner
             .advance_permission(request_id, ServerRequestState::DeclineCommitted)
-            .map_err(|_| AdapterRuntimeError::MandatoryDenyTeardown)
+            .or_teardown()
     }
 
     fn resolve_egress(

@@ -23,7 +23,7 @@ use super::permission_text::{
 };
 use super::{SdkTranslator, TrackedTool, TurnIds, map_locations, turn_scoped_key};
 use crate::option_admitted;
-use sage_acp_core::{AdapterEvent, AdapterRuntimeError, ResourceMapper};
+use sage_acp_core::{AdapterEvent, AdapterRuntimeError, OrAdapterError, ResourceMapper};
 use sage_acp_core::{collapse_windows_path_backslashes, normalized_label_text};
 
 #[derive(Serialize)]
@@ -46,8 +46,7 @@ impl SdkTranslator {
         resources: &dyn ResourceMapper,
         out: &mut Vec<AdapterEvent>,
     ) -> Result<(), AdapterRuntimeError> {
-        let external_req_id = ExternalId::new("permissionRequest", &ask.wire_id)
-            .map_err(|_| AdapterRuntimeError::Frame)?;
+        let external_req_id = ExternalId::new("permissionRequest", &ask.wire_id).or_frame()?;
         let digest = Sha256::digest(
             serde_json::to_vec(&DigestEnvelope {
                 tool_name: &ask.tool_name,
@@ -57,7 +56,7 @@ impl SdkTranslator {
                 blocked_path: &ask.blocked_path,
                 decision_reason: &ask.decision_reason,
             })
-            .map_err(|_| AdapterRuntimeError::Frame)?,
+            .or_frame()?,
         )
         .into();
 
@@ -204,7 +203,7 @@ impl SdkTranslator {
                             "permissionOptionKinds",
                             vec![PermissionOptionKind::RejectOnce],
                         )
-                        .map_err(|_| AdapterRuntimeError::Frame)?,
+                        .or_frame()?,
                     ),
                     AlwaysAllowScopes::default(),
                     true,
@@ -219,10 +218,7 @@ impl SdkTranslator {
                 }
                 kinds.push(PermissionOptionKind::RejectOnce);
                 (
-                    Some(
-                        BoundedVec::new("permissionOptionKinds", kinds)
-                            .map_err(|_| AdapterRuntimeError::Frame)?,
-                    ),
+                    Some(BoundedVec::new("permissionOptionKinds", kinds).or_frame()?),
                     always_allow_scopes_of(&always),
                     true,
                 )
@@ -271,8 +267,7 @@ impl SdkTranslator {
             return Ok(vec![AdapterEvent::IgnoredDuplicate]);
         }
         tool.state = state;
-        tool.output_summary =
-            Some(SafeText::new("toolOutput", summary_msg).map_err(|_| AdapterRuntimeError::Frame)?);
+        tool.output_summary = Some(SafeText::new("toolOutput", summary_msg).or_frame()?);
         let mut events = Vec::new();
         self.push_tool_event(tool_id, ItemLifecycle::Completed, identity, &mut events)?;
         self.diffs.settle_tool_diffs(
@@ -312,7 +307,7 @@ impl SdkTranslator {
         identity: &TurnIds<'_>,
         out: &mut Vec<AdapterEvent>,
     ) -> Result<(), AdapterRuntimeError> {
-        let tool = self.tools.get(tool_id).ok_or(AdapterRuntimeError::Frame)?;
+        let tool = self.tools.get(tool_id).or_frame()?;
         out.push(AdapterEvent::Item {
             id: identity.item_id(&tool.row)?,
             lifecycle,
@@ -358,8 +353,7 @@ impl SdkTranslator {
                 resources,
             )?);
         }
-        let request_id = ExternalId::new("permissionRequest", &withdrawal.wire_id)
-            .map_err(|_| AdapterRuntimeError::Frame)?;
+        let request_id = ExternalId::new("permissionRequest", &withdrawal.wire_id).or_frame()?;
         out.push(AdapterEvent::PermissionResolved {
             turn_id: identity.turn_id()?,
             external_request_id: request_id,

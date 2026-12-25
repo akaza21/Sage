@@ -1,6 +1,6 @@
 use super::super::CodexRuntime;
 use crate::state::CodexAdapter;
-use sage_acp_core::{AdapterEgress, AdapterRuntimeError};
+use sage_acp_core::{AdapterEgress, AdapterRuntimeError, MessageFields, OrAdapterError};
 use sage_acp_protocol::intent::ExternalId;
 
 impl CodexRuntime {
@@ -37,10 +37,7 @@ impl CodexRuntime {
         )
             -> Result<crate::request::OutgoingRequest, crate::state::AdapterError>,
     ) -> Result<AdapterEgress, AdapterRuntimeError> {
-        let config = self
-            .mcp
-            .codex_config()
-            .map_err(|_| AdapterRuntimeError::LaunchUnavailable)?;
+        let config = self.mcp.codex_config().or_launch_unavailable()?;
         let mut map = match config {
             Some(serde_json::Value::Object(map)) => map,
             _ => serde_json::Map::new(),
@@ -50,8 +47,7 @@ impl CodexRuntime {
         map.entry("tools.update_plan.enabled".to_owned())
             .or_insert_with(|| serde_json::json!(true));
         if map
-            .get("mcp_servers")
-            .and_then(serde_json::Value::as_object)
+            .object("mcp_servers")
             .is_some_and(|servers| servers.contains_key("sage-browser"))
         {
             map.insert(

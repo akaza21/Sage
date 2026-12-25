@@ -1,3 +1,4 @@
+use sage_acp_core::MessageFields;
 use serde_json::{Map, Value};
 
 use sage_acp_protocol::intent::session_event::SessionNoticeLevel;
@@ -46,10 +47,7 @@ pub(super) fn notification<M: ResourceMapper + ?Sized>(
 ) -> Result<IngressDisposition, IngressError> {
     match method {
         "thread/started" => {
-            let thread = params
-                .get("thread")
-                .and_then(Value::as_object)
-                .ok_or(IngressError::Malformed)?;
+            let thread = params.object("thread").ok_or(IngressError::Malformed)?;
             adapter
                 .accept_thread_started(text(thread, "id", 512)?)
                 .map_err(identity)?;
@@ -80,23 +78,20 @@ pub(super) fn notification<M: ResourceMapper + ?Sized>(
             None => IngressDisposition::IgnoredLate,
         }),
         "thread/status/changed" => {
-            let Some(status) = params.get("status").and_then(Value::as_object) else {
+            let Some(status) = params.object("status") else {
                 record_unprojected("thread/status/changed");
                 return Ok(IngressDisposition::IgnoredLate);
             };
             match text(status, "type", 32).ok() {
                 Some("idle" | "notLoaded") => Ok(IngressDisposition::IgnoredLate),
                 Some("active") => {
-                    let valid_flags = status
-                        .get("activeFlags")
-                        .and_then(Value::as_array)
-                        .is_some_and(|flags| {
-                            flags.len() <= 32
-                                && flags.iter().all(|flag| {
-                                    flag.as_str()
-                                        .is_some_and(|value| !value.is_empty() && value.len() <= 64)
-                                })
-                        });
+                    let valid_flags = status.list("activeFlags").is_some_and(|flags| {
+                        flags.len() <= 32
+                            && flags.iter().all(|flag| {
+                                flag.as_str()
+                                    .is_some_and(|value| !value.is_empty() && value.len() <= 64)
+                            })
+                    });
                     if !valid_flags {
                         record_unprojected("thread/status/changed");
                     }
@@ -148,7 +143,7 @@ pub(super) fn notification<M: ResourceMapper + ?Sized>(
                 Some("starting" | "ready" | "cancelled") => {}
                 Some("failed")
                     if name != "sage-browser"
-                        || params.get("failureReason").and_then(Value::as_str)
+                        || params.text("failureReason")
                             == Some(notices::REAUTHENTICATION_REQUIRED) =>
                 {
                     return notices::mcp_startup_failed(adapter, params, name, thread);
@@ -180,10 +175,7 @@ pub(super) fn notification<M: ResourceMapper + ?Sized>(
             if let Err(error) = adapter.expect_thread(thread) {
                 return Err(turn_started_rejection(adapter, error));
             }
-            let turn = params
-                .get("turn")
-                .and_then(Value::as_object)
-                .ok_or(IngressError::Malformed)?;
+            let turn = params.object("turn").ok_or(IngressError::Malformed)?;
             let turn_id = started_turn_id(turn, |root| adapter.root_names_turn(root))?;
             match adapter.announce_native_turn(turn_id) {
                 Ok(Some(session)) => return Ok(IngressDisposition::HarnessTurnStarted(session)),
@@ -286,14 +278,8 @@ pub(super) fn notification<M: ResourceMapper + ?Sized>(
         }
         "error" => {
             let turn = expect_thread_and_turn(adapter, params)?;
-            let will_retry = params
-                .get("willRetry")
-                .and_then(Value::as_bool)
-                .ok_or(IngressError::Malformed)?;
-            let error = params
-                .get("error")
-                .and_then(Value::as_object)
-                .ok_or(IngressError::Malformed)?;
+            let will_retry = params.flag("willRetry").ok_or(IngressError::Malformed)?;
+            let error = params.object("error").ok_or(IngressError::Malformed)?;
             let message = text(
                 error,
                 "message",

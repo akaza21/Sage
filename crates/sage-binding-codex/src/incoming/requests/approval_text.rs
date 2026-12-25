@@ -3,7 +3,7 @@ use std::{borrow::Cow, path::Path};
 use serde_json::{Map, Value};
 
 use sage_acp_core::{
-    CommandSummaryError, command_with_note, push_pending_change, push_pending_patch,
+    CommandSummaryError, MessageFields, command_with_note, push_pending_change, push_pending_patch,
     sanitize_permission_command_with_roots, sanitize_permission_cwd,
 };
 use sage_acp_protocol::contract::SafeText;
@@ -134,7 +134,7 @@ pub(in crate::incoming) fn files(
         }
         shown_changes.push_str(&name);
         names.push(name);
-        let diff = change.get("diff").and_then(Value::as_str).unwrap_or("");
+        let diff = change.text("diff").unwrap_or("");
         let raw_path = raw_path.as_str()?;
         match kind {
             "add" => push_pending_change(&mut shown_changes, raw_path, "", diff),
@@ -185,7 +185,7 @@ pub(super) fn tool_call(params: &Map<String, Value>) -> Option<SafeText<SUMMARY_
         return None;
     }
     let mut lines = vec![params.get("message")?.as_str()?.to_owned()];
-    match meta.get("tool_params").and_then(Value::as_object) {
+    match meta.object("tool_params") {
         Some(values) if !values.is_empty() => lines.extend(
             values
                 .iter()
@@ -205,7 +205,7 @@ fn placeholder(error: CommandSummaryError) -> SafeText<SUMMARY_BYTES> {
 }
 
 pub(super) fn reason(params: &Map<String, Value>, from_helper: bool) -> Option<SafeText<2048>> {
-    let given = params.get("reason").and_then(Value::as_str).map(str::trim);
+    let given = params.text("reason").map(str::trim);
     let reason = match given.filter(|given| !given.is_empty()) {
         Some(given) if from_helper => sanitize(&format!("A helper agent asks: {given}")),
         Some(given) => sanitize(given),

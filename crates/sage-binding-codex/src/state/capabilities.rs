@@ -1,6 +1,6 @@
 use serde_json::{Map, Value};
 
-use sage_acp_core::valid_numeric_version;
+use sage_acp_core::{MessageFields, valid_numeric_version};
 use sage_acp_protocol::intent::CapabilitySnapshotV1;
 
 use super::{AdapterError, CodexAdapter, NegotiatedMethods};
@@ -76,7 +76,7 @@ pub(crate) fn valid_initialize_result(
     codex_home: &str,
     identity: InitializeIdentity,
 ) -> bool {
-    let text = |name: &str| result.get(name).and_then(Value::as_str);
+    let text = |name: &str| result.text(name);
     let (Some(user_agent), Some(observed_home)) = (text("userAgent"), text("codexHome")) else {
         return false;
     };

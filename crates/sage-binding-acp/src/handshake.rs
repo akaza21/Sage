@@ -1,7 +1,7 @@
 use serde_json::{Value, json};
 
 use super::profile::StandardAcpProfile;
-use sage_acp_core::McpAdmission;
+use sage_acp_core::{McpAdmission, MessageFields};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Stage {
@@ -72,7 +72,7 @@ impl StandardAcpHandshake {
 
     pub fn accept_initialize(&mut self, response: &Value) -> Result<(), StandardAcpHandshakeError> {
         if self.stage != Stage::Initializing
-            || response.get("id").and_then(Value::as_u64) != Some(1)
+            || response.number("id") != Some(1)
             || response
                 .get("result")
                 .and_then(|result| result.get("protocolVersion"))
@@ -177,7 +177,7 @@ impl StandardAcpHandshake {
         expected_id: Option<&str>,
     ) -> Result<String, StandardAcpHandshakeError> {
         if self.stage != Stage::OpeningSession
-            || response.get("id").and_then(Value::as_u64) != Some(self.session_request_id)
+            || response.number("id") != Some(self.session_request_id)
         {
             return Err(StandardAcpHandshakeError::Frame);
         }
@@ -194,8 +194,7 @@ impl StandardAcpHandshake {
             .filter(|value| value.is_object())
             .ok_or(StandardAcpHandshakeError::Frame)?;
         let session_id = match result
-            .get("sessionId")
-            .and_then(Value::as_str)
+            .text("sessionId")
             .filter(|value| !value.is_empty() && value.len() <= 512)
         {
             Some(id) => id.to_owned(),
@@ -239,7 +238,7 @@ fn session_not_found(response: &Value) -> bool {
         return false;
     };
     let code = error.get("code").and_then(Value::as_i64);
-    let Some(message) = error.get("message").and_then(Value::as_str) else {
+    let Some(message) = error.text("message") else {
         return false;
     };
     if message.len() > 512 || !matches!(code, Some(-32600 | -32002 | -32602)) {

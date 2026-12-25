@@ -1,3 +1,4 @@
+use sage_acp_core::MessageFields;
 use serde_json::Value;
 
 use super::{BridgeEvent, Inbound, SdkBridge};
@@ -27,13 +28,13 @@ fn window(kind: &str) -> (Option<&'static str>, Option<u32>, &'static str) {
 impl SdkBridge {
     pub(super) fn rate_limit(sdk: &Value, inbound: &mut Inbound) {
         let info = &sdk["rate_limit_info"];
-        let raw_level = match info.get("status").and_then(Value::as_str) {
+        let raw_level = match info.text("status") {
             Some("allowed") => SessionNoticeLevel::Info,
             Some("allowed_warning") => SessionNoticeLevel::Warning,
             Some("rejected") => SessionNoticeLevel::Error,
             _ => return,
         };
-        let kind = info.get("rateLimitType").and_then(Value::as_str);
+        let kind = info.text("rateLimitType");
         if raw_level == SessionNoticeLevel::Info && kind.is_none() {
             return;
         }

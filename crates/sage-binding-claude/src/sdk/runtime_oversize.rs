@@ -7,8 +7,8 @@ use crate::sdk::bridge::BridgeEvent;
 pub(super) use sage_acp_core::NoResources;
 use sage_acp_core::{
     AdapterBatch, AdapterEgress, AdapterEvent, AdapterRuntimeError, DenseSchema, EgressToken,
-    Frame, HarnessReplyKind, ResourceMapper, ScannedEnvelope, StructuralError, compact_dense_frame,
-    decode_frame,
+    Frame, HarnessReplyKind, MessageFields, OrAdapterError, ResourceMapper, ScannedEnvelope,
+    StructuralError, compact_dense_frame, decode_frame,
 };
 
 impl ClaudeSdkRuntime {
@@ -85,17 +85,10 @@ impl ClaudeSdkRuntime {
         error: StructuralError,
         resources: &dyn ResourceMapper,
     ) -> Result<AdapterBatch, AdapterRuntimeError> {
-        let (mut sdk, report) = compact_dense_frame(frame, error, &DenseSchema::CLAUDE)
-            .ok_or(AdapterRuntimeError::Frame)?;
-        let sdk_type = sdk
-            .get("type")
-            .and_then(Value::as_str)
-            .unwrap_or("unknown")
-            .to_owned();
-        let subtype = sdk
-            .get("subtype")
-            .and_then(Value::as_str)
-            .map(str::to_owned);
+        let (mut sdk, report) =
+            compact_dense_frame(frame, error, &DenseSchema::CLAUDE).or_frame()?;
+        let sdk_type = sdk.text("type").unwrap_or("unknown").to_owned();
+        let subtype = sdk.text("subtype").map(str::to_owned);
         tracing::warn!(
             claude_sdk_type = %sdk_type,
             claude_sdk_subtype = ?subtype,
@@ -154,7 +147,7 @@ fn normalize_compacted_sdk_content(sdk: &mut Value) {
         let Some(block_obj) = block.as_object_mut() else {
             continue;
         };
-        if block_obj.get("type").and_then(Value::as_str) == Some("tool_use")
+        if block_obj.text("type") == Some("tool_use")
             && block_obj.get("input").is_some_and(|val| !val.is_object())
         {
             block_obj.insert("input".to_owned(), Value::Object(Map::new()));

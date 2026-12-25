@@ -10,7 +10,7 @@ use serde_json::Value;
 use std::time::{Duration, Instant};
 
 use super::decode::redact_structured_text;
-use sage_acp_core::{clip_display, neutralized};
+use sage_acp_core::{MessageFields, clip_display, neutralized};
 
 type Key = RequiredText<CHROME_KEY_BYTES>;
 
@@ -84,7 +84,7 @@ pub(crate) fn parse(method: &str, value: &Value) -> Option<ChromeUpdate> {
             let Some(key) = key(value.get("widgetKey")) else {
                 return Some(Refused(ChromeNote::BadKey));
             };
-            let placement = match value.get("widgetPlacement").and_then(Value::as_str) {
+            let placement = match value.text("widgetPlacement") {
                 Some("belowEditor") => ChromePlacement::Below,
                 _ => ChromePlacement::Above,
             };

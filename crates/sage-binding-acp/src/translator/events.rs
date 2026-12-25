@@ -1,3 +1,4 @@
+use sage_acp_core::MessageFields;
 use serde_json::{Map, Value};
 
 use sage_acp_protocol::{
@@ -33,14 +34,13 @@ fn unwrap_task_result_xml(text: &str) -> &str {
 
 pub(super) fn extract_collaboration_output(update: &Map<String, Value>) -> Option<String> {
     if let Some(t) = update
-        .get("rawOutput")
-        .and_then(Value::as_str)
+        .text("rawOutput")
         .map(unwrap_task_result_xml)
         .filter(|t| !t.is_empty())
     {
         return Some(t.to_owned());
     }
-    if let Some(obj) = update.get("rawOutput").and_then(Value::as_object)
+    if let Some(obj) = update.object("rawOutput")
         && let Some(t) = ["result", "output", "report", "summary", "text", "message"]
             .iter()
             .find_map(|k| {
@@ -53,8 +53,7 @@ pub(super) fn extract_collaboration_output(update: &Map<String, Value>) -> Optio
         return Some(t.to_owned());
     }
     let joined: Vec<&str> = update
-        .get("content")
-        .and_then(Value::as_array)?
+        .list("content")?
         .iter()
         .filter_map(|e| {
             e.get("text")

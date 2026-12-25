@@ -1,3 +1,4 @@
+use sage_acp_core::MessageFields;
 use std::collections::BTreeMap;
 
 use serde_json::{Map, Value};
@@ -172,7 +173,7 @@ impl CommandItemSnapshots {
         if item.contains_key("exitCode") {
             next.exit_code = command_exit_code(item);
         }
-        if let Some(pid) = item.get("processId").and_then(Value::as_str)
+        if let Some(pid) = item.text("processId")
             && !pid.is_empty()
         {
             next.process_id = Some(pid.to_owned());
@@ -344,13 +345,12 @@ impl CodexAdapter {
 }
 
 fn raw_command(item: &Map<String, Value>) -> Option<&str> {
-    item.get("command")
-        .and_then(Value::as_str)
+    item.text("command")
         .filter(|value| !value.is_empty() && !value.contains('\0'))
 }
 
 fn parse_status(item: &Map<String, Value>, terminal: bool) -> CommandStatus {
-    let Some(raw) = item.get("status").and_then(Value::as_str) else {
+    let Some(raw) = item.text("status") else {
         return CommandStatus::InProgress;
     };
     match raw {

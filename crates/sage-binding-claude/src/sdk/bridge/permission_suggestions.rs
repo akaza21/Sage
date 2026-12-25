@@ -1,7 +1,7 @@
 use serde_json::{Value, json};
 
 use super::PermissionChoice;
-use sage_acp_core::sanitize_permission_command_with_roots;
+use sage_acp_core::{MessageFields, sanitize_permission_command_with_roots};
 use sage_acp_protocol::intent::PermissionOptionKind;
 use sage_core::text::clip_utf8;
 
@@ -44,8 +44,7 @@ pub(super) const KEEP_PLANNING: &str =
 
 pub(super) fn opt_text(request: &Value, key: &str) -> Option<String> {
     request
-        .get(key)
-        .and_then(Value::as_str)
+        .text(key)
         .map(str::trim)
         .filter(|text| !text.is_empty())
         .map(str::to_owned)

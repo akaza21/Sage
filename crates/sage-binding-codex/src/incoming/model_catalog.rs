@@ -2,6 +2,7 @@ use super::{
     IngressError, ModelDescriptor, ReasoningEffort,
     support::{content, text},
 };
+use sage_acp_core::MessageFields;
 use sage_acp_protocol::contract::RequiredText;
 use sage_core::limits::LIMITS;
 use serde_json::{Map, Value};
@@ -9,10 +10,7 @@ use serde_json::{Map, Value};
 pub(super) fn parse_models(
     result: &Map<String, Value>,
 ) -> Result<(Vec<ModelDescriptor>, Option<RequiredText<512>>), IngressError> {
-    let data = result
-        .get("data")
-        .and_then(Value::as_array)
-        .ok_or(IngressError::Malformed)?;
+    let data = result.list("data").ok_or(IngressError::Malformed)?;
     let max_entries = LIMITS.wire.models_or_config_entries as usize;
     let mut total = 0_usize;
     let mut models = Vec::with_capacity(data.len().min(max_entries));
@@ -35,12 +33,9 @@ pub(super) fn parse_models(
         let Ok(name) = text(model, "displayName", 512) else {
             continue;
         };
-        let default_effort = model
-            .get("defaultReasoningEffort")
-            .and_then(Value::as_str)
-            .and_then(|value| {
-                RequiredText::<512>::new("defaultReasoningEffort", value.to_owned()).ok()
-            });
+        let default_effort = model.text("defaultReasoningEffort").and_then(|value| {
+            RequiredText::<512>::new("defaultReasoningEffort", value.to_owned()).ok()
+        });
         let supported_efforts = model
             .get("supportedReasoningEfforts")
             .map(parse_reasoning_efforts)
@@ -66,17 +61,13 @@ pub(super) fn parse_models(
         models.push(ModelDescriptor {
             id: RequiredText::new("modelId", id.to_owned()).map_err(content)?,
             name: RequiredText::new("modelName", name.to_owned()).map_err(content)?,
-            is_default: model
-                .get("isDefault")
-                .and_then(Value::as_bool)
-                .unwrap_or(false),
+            is_default: model.flag("isDefault").unwrap_or(false),
             supported_efforts,
             default_effort,
         });
     }
     let next_cursor = result
-        .get("nextCursor")
-        .and_then(Value::as_str)
+        .text("nextCursor")
         .map(|cursor| {
             if cursor.is_empty() || cursor.len() > LIMITS.wire.page_cursor_bytes as usize {
                 return Err(IngressError::CollectionLimit);

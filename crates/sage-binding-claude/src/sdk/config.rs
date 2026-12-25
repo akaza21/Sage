@@ -1,6 +1,6 @@
 use serde_json::{Value, json};
 
-use sage_acp_core::CLAUDE_SDK_ACCESS_MODES as MODES;
+use sage_acp_core::{CLAUDE_SDK_ACCESS_MODES as MODES, MessageFields};
 use sage_acp_protocol::{
     contract::{BoundedVec, SafeText},
     session_config::{
@@ -25,20 +25,16 @@ pub(super) struct SessionSettings {
 
 impl SessionSettings {
     pub(super) fn from_initialize(reply: &Value, launch_model: Option<&str>) -> Option<Self> {
-        let mut models = reply
-            .get("models")
-            .and_then(Value::as_array)
-            .cloned()
-            .unwrap_or_default();
+        let mut models = reply.list("models").cloned().unwrap_or_default();
         models.retain(|entry| {
-            let value = entry.get("value").and_then(Value::as_str);
-            let name = entry.get("displayName").and_then(Value::as_str);
+            let value = entry.text("value");
+            let name = entry.text("displayName");
             value != Some(DEFAULT)
                 && !name.is_some_and(|n| n.eq_ignore_ascii_case("Default (recommended)"))
         });
         let first_concrete = models
             .iter()
-            .find_map(|entry| entry.get("value").and_then(Value::as_str))
+            .find_map(|entry| entry.text("value"))
             .filter(|value| !value.is_empty())
             .map(str::to_owned);
         let model = launch_model
@@ -48,14 +44,11 @@ impl SessionSettings {
             .unwrap_or_else(|| DEFAULT.to_owned());
         if !models
             .iter()
-            .any(|entry| entry.get("value").and_then(Value::as_str) == Some(model.as_str()))
+            .any(|entry| entry.text("value") == Some(model.as_str()))
         {
             models.push(json!({"value": &model, "displayName": capitalized(&model)}));
         }
-        let mode = reply
-            .get("current_permission_mode")
-            .and_then(Value::as_str)
-            .unwrap_or(DEFAULT);
+        let mode = reply.text("current_permission_mode").unwrap_or(DEFAULT);
         let startup_allowed =
             mode != "bypassPermissions" && MODES.iter().any(|native| native.session_mode == mode);
         let effort = DEFAULT.to_owned();
@@ -141,14 +134,8 @@ impl SessionSettings {
             .iter()
             .filter_map(|model| {
                 let value = model.get("value")?.as_str()?;
-                let name = model
-                    .get("displayName")
-                    .and_then(Value::as_str)
-                    .or_else(|| model.get("value").and_then(Value::as_str))?;
-                let description = model
-                    .get("description")
-                    .and_then(Value::as_str)
-                    .unwrap_or_default();
+                let name = model.text("displayName").or_else(|| model.text("value"))?;
+                let description = model.text("description").unwrap_or_default();
                 Some(choice(value, name, Some(description)))
             })
             .collect::<Result<Vec<_>, String>>()?;
@@ -179,12 +166,12 @@ impl SessionSettings {
     fn model_entry(&self, model: &str) -> Option<&Value> {
         self.models
             .iter()
-            .find(|entry| entry.get("value").and_then(Value::as_str) == Some(model))
+            .find(|entry| entry.text("value") == Some(model))
     }
 
     pub(super) fn effort_levels(&self) -> impl Iterator<Item = &str> {
         self.model_entry(&self.model)
-            .filter(|entry| entry.get("supportsEffort").and_then(Value::as_bool) == Some(true))
+            .filter(|entry| entry.flag("supportsEffort") == Some(true))
             .and_then(|entry| entry.get("supportedEffortLevels"))
             .and_then(Value::as_array)
             .into_iter()

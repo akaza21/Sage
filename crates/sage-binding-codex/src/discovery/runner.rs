@@ -2,7 +2,7 @@ use std::time::{Duration, Instant};
 
 use serde_json::Value;
 
-use sage_acp_core::{Frame, FrameWriteOutcome, OutboundFrame, ZeroProcessToken};
+use sage_acp_core::{Frame, FrameWriteOutcome, MessageFields, OutboundFrame, ZeroProcessToken};
 
 use super::{CodexDiscoveryContent, CodexDiscoveryError, CodexDiscoveryProtocol, ProtocolProgress};
 
@@ -310,7 +310,7 @@ pub(super) fn execute(
 fn response_id(frame: &Frame) -> Result<u64, CodexDiscoveryRunError> {
     let response_id = serde_json::from_slice::<Value>(frame.as_bytes())
         .ok()
-        .and_then(|value| value.get("id").and_then(Value::as_u64))
+        .and_then(|value| value.number("id"))
         .ok_or(CodexDiscoveryRunError::Protocol)?;
     tracing::info!(
         json_rpc_response_id = response_id,
@@ -346,7 +346,7 @@ pub(super) fn is_interleaved_notification(frame: &Frame) -> bool {
     let Some(object) = value.as_object() else {
         return false;
     };
-    let Some(method) = object.get("method").and_then(Value::as_str) else {
+    let Some(method) = object.text("method") else {
         return false;
     };
     let notification = object.keys().all(|key| {

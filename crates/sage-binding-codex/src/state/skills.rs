@@ -5,8 +5,8 @@ use serde_json::{Map, Value};
 use super::{AdapterError, CodexAdapter, RequestKind};
 use crate::request::OutgoingRequest;
 use sage_acp_core::{
-    AvailableCommand, CommandDispatch, CommandPanel, CommandSource, CommandState, NativeControl,
-    place_commands,
+    AvailableCommand, CommandDispatch, CommandPanel, CommandSource, CommandState, MessageFields,
+    NativeControl, place_commands,
 };
 use sage_acp_core::{Prompt, panel};
 use sage_acp_protocol::intent::CapabilitySnapshotV1;
@@ -59,12 +59,12 @@ fn text(value: Option<&Value>) -> Option<&str> {
 }
 
 fn parse(result: &Map<String, Value>) -> Option<Vec<AvailableCommand>> {
-    let entries = result.get("data").and_then(Value::as_array)?;
+    let entries = result.list("data")?;
     let skills = entries
         .iter()
         .filter_map(|entry| entry.get("skills")?.as_array())
         .flatten()
-        .filter(|skill| skill.get("enabled").and_then(Value::as_bool) == Some(true))
+        .filter(|skill| skill.flag("enabled") == Some(true))
         .filter_map(|skill| {
             let name = text(skill.get("name"))?;
             let path = text(skill.get("path")).filter(|path| path.len() <= PATH_BYTES)?;

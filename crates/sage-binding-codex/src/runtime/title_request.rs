@@ -1,5 +1,5 @@
 use super::CodexRuntime;
-use sage_acp_core::{AdapterEgress, AdapterRuntimeError, EgressToken};
+use sage_acp_core::{AdapterEgress, AdapterRuntimeError, EgressToken, OrAdapterError};
 use serde_json::{Value, json};
 use std::time::{Duration, Instant};
 
@@ -83,10 +83,7 @@ impl CodexRuntime {
             settings_present = self.title_settings.is_some(),
             "Codex isolated title admission"
         );
-        let mut settings = self
-            .title_settings
-            .clone()
-            .ok_or(AdapterRuntimeError::Operation)?;
+        let mut settings = self.title_settings.clone().or_operation()?;
         let model = self
             .title_model_override
             .as_deref()
@@ -98,7 +95,7 @@ impl CodexRuntime {
             })
             .or_else(|| self.selected_model_id.as_ref().map(|m| m.as_str()))
             .or_else(|| settings["model"].as_str())
-            .ok_or(AdapterRuntimeError::Operation)?;
+            .or_operation()?;
         let effort = self.model_catalog.find(model).and_then(|model| {
             model
                 .supported_efforts

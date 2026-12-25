@@ -1,7 +1,9 @@
 use serde_json::Value;
 
 use crate::{NativeCommand, NativeRequest, Operation};
-use sage_acp_core::{AdapterEgress, AdapterEvent, AdapterRuntimeError, NativeRpcReply};
+use sage_acp_core::{
+    AdapterEgress, AdapterEvent, AdapterRuntimeError, MessageFields, NativeRpcReply, OrAdapterError,
+};
 use sage_acp_protocol::{
     session_control::SessionControl,
     usage::{SessionSpend, UsageSnapshot},
@@ -33,7 +35,7 @@ impl PiRuntime {
             .request_id()
             .and_then(|id| self.reservations.get(&id))
             .map(|reservation| reservation.command_id.clone())
-            .ok_or(AdapterRuntimeError::Operation)
+            .or_operation()
     }
 
     pub(in crate::runtime) fn begin_control(
@@ -114,7 +116,7 @@ impl PiRuntime {
 
 fn session_spend(data: &Value) -> Option<SessionSpend> {
     let tokens = data.get("tokens")?;
-    let count = |field: &str| tokens.get(field).and_then(Value::as_u64);
+    let count = |field: &str| tokens.number(field);
     Some(
         SessionSpend {
             input_tokens: count("input")?,

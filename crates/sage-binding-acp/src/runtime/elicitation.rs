@@ -2,7 +2,7 @@ use serde_json::{Value, json};
 
 use sage_acp_core::{
     AdapterBatch, AdapterEgress, AdapterEvent, AdapterRuntimeError, EgressResolution, EgressToken,
-    HarnessReplyKind,
+    HarnessReplyKind, MessageFields, OrAdapterError,
 };
 use sage_acp_protocol::{
     intent::{ExternalId, user_input::UserInputRequest},
@@ -51,8 +51,7 @@ impl ElicitationIntent {
 
 impl StandardAcpRuntime {
     pub(super) fn is_elicitation(&self, value: &Value) -> bool {
-        self.profile.elicitation
-            && value.get("method").and_then(Value::as_str) == Some(ELICITATION_CREATE)
+        self.profile.elicitation && value.text("method") == Some(ELICITATION_CREATE)
     }
 
     pub(super) fn ingest_elicitation(
@@ -121,8 +120,7 @@ impl StandardAcpRuntime {
             .map_or(0, |turn| turn.request_id);
         events.push(event);
         let tool_id = params
-            .get("toolCallId")
-            .and_then(Value::as_str)
+            .text("toolCallId")
             .filter(|id| !id.is_empty() && id.len() <= 512)
             .map(str::to_owned);
         self.elicitations.insert(
@@ -206,8 +204,7 @@ fn egress(
     reply: Reply,
     result: Value,
 ) -> Result<AdapterEgress, AdapterRuntimeError> {
-    let external = ExternalId::new("permissionRequest", request_id)
-        .map_err(|_| AdapterRuntimeError::LaterPermissionMiss)?;
+    let external = ExternalId::new("permissionRequest", request_id).or_later_permission_miss()?;
     let token = match reply {
         Reply::Accepted => EgressToken::permission_allow(external),
         Reply::Declined => EgressToken::mandatory_deny(external, false),

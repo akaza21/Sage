@@ -1,7 +1,7 @@
 use serde_json::{Map, Value, json};
 
 use sage_acp_core::refused;
-use sage_acp_core::{form_request, question_payload, url_request};
+use sage_acp_core::{MessageFields, form_request, question_payload, url_request};
 use sage_acp_protocol::{
     access_mode::SessionAccessMode,
     contract::BoundedVec,
@@ -31,7 +31,7 @@ pub(super) fn request(
         record_unprojected(ELICITATION_METHOD);
         return answer_now(id, refused(true));
     };
-    let asking_turn = (params.get("turnId").and_then(Value::as_str))
+    let asking_turn = (params.text("turnId"))
         .filter(|_| adapter.has_active_turn())
         .and_then(|turn| adapter.turn_that_asks(thread, turn).ok().flatten());
     let Some(turn) = asking_turn else {
@@ -72,21 +72,17 @@ pub(super) fn request(
             },
         );
     }
-    let request = match params.get("mode").and_then(Value::as_str) {
+    let request = match params.text("mode") {
         Some("form") => params.get("requestedSchema").and_then(|schema| {
             let mut schema = schema.clone();
             strip_nulls(&mut schema);
             form_request(&schema)
         }),
-        Some("url") => params
-            .get("url")
-            .and_then(Value::as_str)
-            .and_then(url_request),
+        Some("url") => params.text("url").and_then(url_request),
         _ => None,
     };
     let message = params
-        .get("message")
-        .and_then(Value::as_str)
+        .text("message")
         .map(|message| format!("{server}: {message}"));
     let asked = request.and_then(|request| {
         let summary = if request.url.is_some() {

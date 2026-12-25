@@ -1,3 +1,4 @@
+use sage_acp_core::MessageFields;
 use std::{collections::BTreeMap, io::ErrorKind, path::Path};
 
 use serde_json::{Value, json};
@@ -57,10 +58,10 @@ pub(super) fn attach_completed_created_file(
     };
     let tool_id = match update.pointer("/params/update") {
         Some(payload)
-            if payload.get("sessionUpdate").and_then(Value::as_str) == Some("tool_call_update")
-                && payload.get("status").and_then(Value::as_str) == Some("completed") =>
+            if payload.text("sessionUpdate") == Some("tool_call_update")
+                && payload.text("status") == Some("completed") =>
         {
-            payload.get("toolCallId").and_then(Value::as_str)
+            payload.text("toolCallId")
         }
         _ => None,
     };
@@ -103,7 +104,7 @@ pub(super) fn attach_completed_created_file(
     };
     if entries
         .iter()
-        .any(|entry| entry.get("type").and_then(Value::as_str) == Some("diff"))
+        .any(|entry| entry.text("type") == Some("diff"))
     {
         return;
     }

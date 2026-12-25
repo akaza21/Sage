@@ -3,6 +3,7 @@ use super::{
     RequiredText, SessionNoticeLevel, SessionScopedEvent, clean, human, identity, notice,
     record_unprojected, single,
 };
+use sage_acp_core::MessageFields;
 use serde_json::{Map, Value};
 use sha2::{Digest, Sha256};
 
@@ -11,14 +12,13 @@ pub(in super::super) fn mcp_oauth_completed(
     params: &Map<String, Value>,
 ) -> Result<IngressDisposition, IngressError> {
     let Some(_name) = params
-        .get("name")
-        .and_then(Value::as_str)
+        .text("name")
         .filter(|name| !name.is_empty() && name.len() <= ID_BYTES)
     else {
         record_unprojected("mcpServer/oauthLogin/completed");
         return Ok(IngressDisposition::IgnoredLate);
     };
-    if params.get("success").and_then(Value::as_bool).is_none() {
+    if params.flag("success").is_none() {
         record_unprojected("mcpServer/oauthLogin/completed");
         return Ok(IngressDisposition::IgnoredLate);
     }
@@ -50,9 +50,7 @@ pub(in super::super) fn mcp_startup_failed(
 ) -> Result<IngressDisposition, IngressError> {
     let problem_identity = format!("mcp-start:{:x}", Sha256::digest(server.as_bytes()));
     let server = clean(server, ID_BYTES);
-    let message = if params.get("failureReason").and_then(Value::as_str)
-        == Some(REAUTHENTICATION_REQUIRED)
-    {
+    let message = if params.text("failureReason") == Some(REAUTHENTICATION_REQUIRED) {
         format!(
             "The MCP server {server} needs you to sign in again; its tools are unavailable until then."
         )

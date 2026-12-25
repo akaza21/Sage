@@ -1,6 +1,6 @@
 use sage_acp_core::{
     AdapterBatch, AdapterBatchBuilder, AdapterEgress, AdapterEvent, AdapterRuntimeError,
-    EgressToken, HeldOutput, OutboundFrame,
+    EgressToken, HeldOutput, OrAdapterError, OutboundFrame,
 };
 use sage_acp_protocol::declared_test::DeclaredTestCommands;
 
@@ -98,8 +98,7 @@ impl CodexRuntime {
                         None
                     };
                     if let IncomingEvent::HostToolReply { bytes } = event {
-                        let frame =
-                            OutboundFrame::new(bytes).map_err(|_| AdapterRuntimeError::Frame)?;
+                        let frame = OutboundFrame::new(bytes).or_frame()?;
                         self.held
                             .push_egress(
                                 &mut batch,
@@ -180,7 +179,7 @@ impl CodexRuntime {
                 denial: Some(bytes),
             } => Self::duplicate_server_request_batch(bytes),
             IngressDisposition::AutoDeclineServerRequest { bytes } => {
-                let frame = OutboundFrame::new(bytes).map_err(|_| AdapterRuntimeError::Frame)?;
+                let frame = OutboundFrame::new(bytes).or_frame()?;
                 AdapterBatch::new(
                     vec![AdapterEvent::IgnoredLate],
                     vec![AdapterEgress::new(

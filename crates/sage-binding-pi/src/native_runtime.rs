@@ -1,6 +1,8 @@
 use std::sync::Arc;
 
-use sage_acp_core::{AdapterRuntimeError, LaunchSpec, NativeRuntime, RuntimeFactory};
+use sage_acp_core::{
+    AdapterRuntimeError, LaunchSpec, NativeRuntime, OrAdapterError, RuntimeFactory,
+};
 use sage_acp_protocol::contract::{RuntimeEpoch, SageAgentSessionId};
 
 use super::{PiLaunch, PiRuntime, native_admission::AdmittedPiBinding};
@@ -17,16 +19,14 @@ impl RuntimeFactory for PiNativeRuntimeFactory {
         runtime_epoch: RuntimeEpoch,
         session_id: SageAgentSessionId,
     ) -> Result<NativeRuntime, AdapterRuntimeError> {
-        self.binding
-            .revalidate()
-            .map_err(|_| AdapterRuntimeError::LaunchUnavailable)?;
+        self.binding.revalidate().or_launch_unavailable()?;
         let mut adapter = PiRuntime::from_native_binding(
             self.binding.binding_digest(),
             runtime_epoch,
             session_id,
         );
         super::bridge::install::installed(self.binding.harness_version())
-            .map_err(|_| AdapterRuntimeError::LaunchUnavailable)?;
+            .or_launch_unavailable()?;
         adapter.enable_bridge_for_root(&self.root)?;
         let artifact_tools = if let Some(capability) = self.mcp.artifact_capability() {
             adapter.set_artifact_capability(Arc::clone(capability));
@@ -71,15 +71,10 @@ impl PiLaunch for InstalledPi {
         self.launch_thinking = thinking.map(str::to_owned);
     }
     fn revalidate_title(&self) -> Result<(), AdapterRuntimeError> {
-        self.binding
-            .revalidate()
-            .map_err(|_| AdapterRuntimeError::LaunchUnavailable)
+        self.binding.revalidate().or_launch_unavailable()
     }
     fn launch_spec(&mut self, epoch: RuntimeEpoch) -> Result<LaunchSpec, AdapterRuntimeError> {
-        let root = self
-            .root
-            .take()
-            .ok_or(AdapterRuntimeError::LaunchUnavailable)?;
+        let root = self.root.take().or_launch_unavailable()?;
         self.binding.launch_spec_for_model(
             epoch.get(),
             root,

@@ -13,7 +13,7 @@ use crate::{
     decode::{external_id, redact_structured_text},
     protocol::{AdapterError, AdapterOutput, TerminalOutcome},
 };
-use sage_acp_core::{clip_display, neutralized};
+use sage_acp_core::{MessageFields, clip_display, neutralized};
 use sage_acp_protocol::intent::session_event::{
     SESSION_NOTICE_TEXT_BYTES, SESSION_TITLE_BYTES, SessionNoticeLevel,
 };
@@ -102,7 +102,7 @@ impl PiTranslator {
             }
             "compaction_end" => {
                 let turn = self.session_turn()?;
-                let aborted = value.get("aborted").and_then(Value::as_bool) == Some(true);
+                let aborted = value.flag("aborted") == Some(true);
                 let failed = value.get("errorMessage").is_some()
                     || !value.get("result").is_some_and(Value::is_object);
                 let mut output = Vec::new();

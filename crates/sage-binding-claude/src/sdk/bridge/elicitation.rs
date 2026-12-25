@@ -5,7 +5,7 @@ use super::{
     BridgeEvent, Inbound, MAX_TRACKED_TOOLS, OPEN_APPROVALS, Permission, PermissionAsk,
     PermissionChoice, SdkBridge,
 };
-use sage_acp_core::{accepted, refused};
+use sage_acp_core::{MessageFields, accepted, refused};
 use sage_acp_core::{form_request, url_request};
 use sage_acp_protocol::intent::{
     PermissionOptionKind,
@@ -25,7 +25,7 @@ impl SdkBridge {
             inbound.replies.push(decision(request_id, refused(false)));
             return;
         }
-        let text = |key: &str| request.get(key).and_then(Value::as_str);
+        let text = |key: &str| request.text(key);
         let form = match text("mode").unwrap_or("form") {
             "form" => request.get("requested_schema").and_then(form_request),
             "url" => text("url").and_then(url_request),

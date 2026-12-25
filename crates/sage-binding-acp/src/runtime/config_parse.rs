@@ -10,7 +10,7 @@ use sage_acp_protocol::{
     },
 };
 
-use sage_acp_core::normalized_label_text;
+use sage_acp_core::{MessageFields, normalized_label_text};
 
 pub(super) const MAX_STANDARD_ACP_CONFIG_OPTIONS: usize = 16;
 pub(super) const MAX_STANDARD_ACP_CHOICES: usize = 96;
@@ -116,9 +116,7 @@ pub(super) fn derive_confirmed_model(
             .ok()
             .map(|id| ConfirmedModel { id, name });
     }
-    let current = models_value?
-        .get("currentModelId")
-        .and_then(Value::as_str)?;
+    let current = models_value?.text("currentModelId")?;
     RequiredText::new("confirmedModelId", current)
         .ok()
         .map(|id| ConfirmedModel { id, name: None })
@@ -228,17 +226,12 @@ fn parse_config_option(entry: &Value) -> Option<ConfigOption> {
     let obj = entry.as_object()?;
     let id_str = obj.get("id")?.as_str()?;
     let id = ConfigId::new("configId", id_str).ok()?;
-    let name = bounded_label(
-        "configName",
-        obj.get("name").and_then(Value::as_str).unwrap_or(id_str),
-    )
-    .ok()?;
+    let name = bounded_label("configName", obj.text("name").unwrap_or(id_str)).ok()?;
     let description = parse_description(obj.get("description"), "configDescription");
     let category = obj
-        .get("category")
-        .and_then(Value::as_str)
+        .text("category")
         .and_then(|c| ConfigId::new("configCategory", c).ok());
-    let kind = match obj.get("type").and_then(Value::as_str) {
+    let kind = match obj.text("type") {
         Some("select") => {
             let current_value =
                 ConfigId::new("currentValue", obj.get("currentValue")?.as_str()?).ok()?;
@@ -285,7 +278,7 @@ fn parse_choices(value: &Value, preferred: Option<&ConfigId>) -> Option<Choices>
             else {
                 continue;
             };
-            let Some(raw_opts) = entry.get("options").and_then(Value::as_array) else {
+            let Some(raw_opts) = entry.list("options") else {
                 continue;
             };
             let mut choices = Vec::new();
@@ -401,7 +394,7 @@ fn parse_triple(
         return None;
     }
     let id = ConfigId::new(field, id_str).ok()?;
-    let raw_name = entry.get("name").and_then(Value::as_str).unwrap_or(id_str);
+    let raw_name = entry.text("name").unwrap_or(id_str);
     let name = bounded_label(field, raw_name).ok()?;
     let description = parse_description(entry.get("description"), field);
     Some((id, name, description))

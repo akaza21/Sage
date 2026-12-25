@@ -1,6 +1,8 @@
 use super::{super::PiRuntime, bridge::reply};
 use crate::bridge::{Refusal, files};
-use sage_acp_core::{AdapterEgress, AdapterRuntimeError, EgressResolution, EgressToken};
+use sage_acp_core::{
+    AdapterEgress, AdapterRuntimeError, EgressResolution, EgressToken, OrAdapterError,
+};
 use sage_acp_protocol::{
     contract::{SafeText, SageServerRequestId},
     intent::AlwaysAllowScope,
@@ -17,13 +19,12 @@ pub(super) fn session_scope(
         _ => "this same request",
     };
     Ok(AlwaysAllowScope {
-        id: SafeText::new("alwaysScopeId", SESSION_SCOPE)
-            .map_err(|_| AdapterRuntimeError::Frame)?,
+        id: SafeText::new("alwaysScopeId", SESSION_SCOPE).or_frame()?,
         label: SafeText::new(
             "alwaysScopeLabel",
             format!("Yes, and don't ask again for {what} this session"),
         )
-        .map_err(|_| AdapterRuntimeError::Frame)?,
+        .or_frame()?,
     })
 }
 
@@ -84,7 +85,7 @@ impl PiRuntime {
             EgressToken::protocol_notification(),
         )?;
         sage_acp_core::resolve_later_permission(request_id, decision, Some(response))
-            .map_err(|_| AdapterRuntimeError::LaterPermissionMiss)
+            .or_later_permission_miss()
     }
 
     pub(in crate::runtime) fn resolve_bridge_egress(

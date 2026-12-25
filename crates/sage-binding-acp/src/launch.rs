@@ -2,7 +2,7 @@ use std::{ffi::OsString, path::PathBuf};
 
 use sage_acp_core::{
     AdapterRuntimeError, ArtifactExpectation, BoundedEnvironment, BoundedOsArgs, LaunchSpec,
-    contained_launch_spec, digest_identity,
+    OrAdapterError, contained_launch_spec, digest_identity,
 };
 use sage_project::ProjectRootAuthority;
 
@@ -35,9 +35,7 @@ impl AcpLaunchAuthority {
         environment: BoundedEnvironment,
         profile_args: Vec<String>,
     ) -> Result<Self, AdapterRuntimeError> {
-        binding
-            .revalidate()
-            .map_err(|_| AdapterRuntimeError::LaunchUnavailable)?;
+        binding.revalidate().or_launch_unavailable()?;
         let candidate = binding.candidate();
         let mut extra_args = profile_args;
         extra_args.extend(binding.extension().args.iter().cloned());
@@ -57,18 +55,15 @@ impl AcpLaunchAuthority {
         self,
         project_root: ProjectRootAuthority,
     ) -> Result<LaunchSpec, AdapterRuntimeError> {
-        let fixed_args = BoundedOsArgs::new(self.fixed_args())
-            .map_err(|_| AdapterRuntimeError::LaunchUnavailable)?;
+        let fixed_args = BoundedOsArgs::new(self.fixed_args()).or_launch_unavailable()?;
         let artifact = ArtifactExpectation::new(
             digest_identity(self.runtime_sha256),
             self.runtime_path,
             self.runtime_sha256,
             self.runtime_byte_len,
         )
-        .map_err(|_| AdapterRuntimeError::LaunchUnavailable)?;
-        project_root
-            .revalidate()
-            .map_err(|_| AdapterRuntimeError::LaunchUnavailable)?;
+        .or_launch_unavailable()?;
+        project_root.revalidate().or_launch_unavailable()?;
         Ok(contained_launch_spec(
             digest_identity(self.binding_digest),
             self.runtime_epoch,

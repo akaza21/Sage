@@ -1,3 +1,4 @@
+use sage_acp_core::MessageFields;
 use sage_acp_protocol::access_mode::SessionAccessMode;
 use sage_domain::harness::HarnessCharacterisation;
 use serde_json::{Map, Value, json};
@@ -169,8 +170,7 @@ pub(super) fn turn_policy(
 
 pub(super) fn modes_forbidden_by(requirements: &Map<String, Value>) -> Vec<SessionAccessMode> {
     let allows = |list: &str, wanted: Value| {
-        (requirements.get(list).and_then(Value::as_array))
-            .is_none_or(|allowed| allowed.contains(&wanted))
+        (requirements.list(list)).is_none_or(|allowed| allowed.contains(&wanted))
     };
     [
         SessionAccessMode::ReadOnly,

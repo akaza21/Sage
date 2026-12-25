@@ -4,7 +4,7 @@ use super::super::{
 };
 use sage_acp_core::{
     AdapterBatch, AdapterEgress, AdapterEvent, AdapterIdentity, AdapterModel, AdapterRuntimeError,
-    EgressToken, OutboundFrame,
+    EgressToken, OrAdapterError, OutboundFrame,
 };
 use sage_acp_protocol::intent::ExternalId;
 use sage_core::limits::LIMITS;
@@ -15,7 +15,7 @@ impl super::CodexRuntime {
             .next_request_id
             .checked_add(1)
             .filter(|id| *id <= i64::MAX as u64)
-            .ok_or(AdapterRuntimeError::Operation)?;
+            .or_operation()?;
         Ok(self.next_request_id)
     }
 
@@ -58,7 +58,7 @@ impl super::CodexRuntime {
         bytes: Vec<u8>,
     ) -> Result<AdapterBatch, AdapterRuntimeError> {
         let request_id = denial_request_id(&bytes)?;
-        let frame = OutboundFrame::new(bytes).map_err(|_| AdapterRuntimeError::Frame)?;
+        let frame = OutboundFrame::new(bytes).or_frame()?;
         AdapterBatch::new(
             vec![AdapterEvent::IgnoredDuplicate],
             vec![AdapterEgress::new(
@@ -66,15 +66,15 @@ impl super::CodexRuntime {
                 EgressToken::mandatory_deny(request_id, true),
             )],
         )
-        .map_err(|_| AdapterRuntimeError::MandatoryDenyTeardown)
+        .or_teardown()
     }
 
     pub(super) fn initialized_event(
         &mut self,
         capabilities: sage_acp_protocol::intent::CapabilitySnapshotV1,
     ) -> Result<(AdapterEvent, Option<AdapterEgress>), AdapterRuntimeError> {
-        let frame = OutboundFrame::new(self.inner.initialized().map_err(map_adapter)?)
-            .map_err(|_| AdapterRuntimeError::Frame)?;
+        let frame =
+            OutboundFrame::new(self.inner.initialized().map_err(map_adapter)?).or_frame()?;
         Ok((
             AdapterEvent::Initialized { capabilities },
             Some(AdapterEgress::new(
@@ -97,9 +97,8 @@ pub(super) fn browser_unavailable_notice(
     Ok(AdapterEvent::Error(
         sage_acp_protocol::intent::NormalizedPayload::Error {
             kind: Some(sage_acp_protocol::intent::ErrorKind::Notice),
-            code: SafeText::new("code", "browserMcpUnavailable")
-                .map_err(|_| AdapterRuntimeError::Frame)?,
-            message: SafeText::new("message", message).map_err(|_| AdapterRuntimeError::Frame)?,
+            code: SafeText::new("code", "browserMcpUnavailable").or_frame()?,
+            message: SafeText::new("message", message).or_frame()?,
             retryable: false,
             reason: None,
         },
@@ -128,14 +127,13 @@ pub(super) fn identity(value: ScopedExternalId) -> AdapterIdentity {
 }
 
 pub(super) fn denial_request_id(bytes: &[u8]) -> Result<ExternalId, AdapterRuntimeError> {
-    let value: serde_json::Value =
-        serde_json::from_slice(bytes).map_err(|_| AdapterRuntimeError::Frame)?;
+    let value: serde_json::Value = serde_json::from_slice(bytes).or_frame()?;
     let id = match value.get("id") {
         Some(serde_json::Value::String(id)) => id.clone(),
         Some(serde_json::Value::Number(id)) => id.to_string(),
         _ => return Err(AdapterRuntimeError::Frame),
     };
-    ExternalId::new("externalRequestId", id).map_err(|_| AdapterRuntimeError::Frame)
+    ExternalId::new("externalRequestId", id).or_frame()
 }
 
 pub(super) fn one(event: AdapterEvent) -> Result<AdapterBatch, AdapterRuntimeError> {
@@ -155,14 +153,12 @@ pub(super) fn model_values(
                 .checked_add(model.id.as_str().len())?
                 .checked_add(model.name.as_str().len())
         })
-        .ok_or(AdapterRuntimeError::BatchBytes)?;
+        .or_batch_bytes()?;
     if bytes > LIMITS.wire.models_or_config_bytes as usize {
         return Err(AdapterRuntimeError::BatchBytes);
     }
     let mut output = Vec::new();
-    output
-        .try_reserve_exact(models.len())
-        .map_err(|_| AdapterRuntimeError::BatchBytes)?;
+    output.try_reserve_exact(models.len()).or_batch_bytes()?;
     output.extend(models.iter().map(|model| AdapterModel {
         id: model.id.clone(),
         name: model.name.clone(),

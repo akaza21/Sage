@@ -1,3 +1,4 @@
+use sage_acp_core::MessageFields;
 use serde_json::{Map, Value};
 
 use sage_acp_protocol::{
@@ -20,7 +21,7 @@ pub(crate) fn command_cwd<M: ResourceMapper + ?Sized>(
     item: &Map<String, Value>,
     mapper: &M,
 ) -> Option<SafeResourceLocation> {
-    let path = item.get("cwd").and_then(Value::as_str).filter(|path| {
+    let path = item.text("cwd").filter(|path| {
         !path.is_empty()
             && path.len() <= LIMITS.wire.absolute_path_bytes_native_only as usize
             && !path.contains('\0')
@@ -51,29 +52,20 @@ pub(super) fn expect_thread_and_turn<'a>(
 
 pub(super) fn turn_of(params: &Map<String, Value>) -> Option<&str> {
     params
-        .get("turnId")
-        .and_then(Value::as_str)
+        .text("turnId")
         .or_else(|| params.get("turn")?.get("id")?.as_str())
 }
 
 pub(super) fn parse_usage(params: &Map<String, Value>) -> Result<NormalizedPayload, IngressError> {
     let last = params
-        .get("tokenUsage")
-        .and_then(Value::as_object)
+        .object("tokenUsage")
         .and_then(|usage| usage.get("last"))
         .and_then(Value::as_object)
         .ok_or(IngressError::Malformed)?;
-    let input_tokens = last
-        .get("inputTokens")
-        .and_then(Value::as_u64)
-        .ok_or(IngressError::Malformed)?;
-    let output_tokens = last
-        .get("outputTokens")
-        .and_then(Value::as_u64)
-        .ok_or(IngressError::Malformed)?;
+    let input_tokens = last.number("inputTokens").ok_or(IngressError::Malformed)?;
+    let output_tokens = last.number("outputTokens").ok_or(IngressError::Malformed)?;
     let context_window = params
-        .get("tokenUsage")
-        .and_then(Value::as_object)
+        .object("tokenUsage")
         .and_then(|usage| usage.get("modelContextWindow"))
         .and_then(Value::as_u64)
         .and_then(|value| u32::try_from(value).ok())
@@ -91,43 +83,31 @@ pub(super) fn parse_turn_spend(
     params: &Map<String, Value>,
 ) -> Option<sage_acp_protocol::usage::TurnSpendReport> {
     let usage = params.get("tokenUsage")?.as_object()?;
-    let (delta_input, delta_cached, delta_output) =
-        if let Some(total) = usage.get("total").and_then(Value::as_object) {
-            let tot_in = total
-                .get("inputTokens")
-                .and_then(Value::as_u64)
-                .unwrap_or(0);
-            let tot_cached = total
-                .get("cachedInputTokens")
-                .and_then(Value::as_u64)
-                .unwrap_or(0);
-            let tot_out = total
-                .get("outputTokens")
-                .and_then(Value::as_u64)
-                .unwrap_or(0);
-            let prev = adapter.usage_high_water;
-            let delta = if tot_in >= prev.0 && tot_cached >= prev.1 && tot_out >= prev.2 {
-                (tot_in - prev.0, tot_cached - prev.1, tot_out - prev.2)
-            } else {
-                (tot_in, tot_cached, tot_out)
-            };
-            adapter.usage_high_water = (tot_in, tot_cached, tot_out);
-            delta
+    let (delta_input, delta_cached, delta_output) = if let Some(total) = usage.object("total") {
+        let tot_in = total.number("inputTokens").unwrap_or(0);
+        let tot_cached = total.number("cachedInputTokens").unwrap_or(0);
+        let tot_out = total.number("outputTokens").unwrap_or(0);
+        let prev = adapter.usage_high_water;
+        let delta = if tot_in >= prev.0 && tot_cached >= prev.1 && tot_out >= prev.2 {
+            (tot_in - prev.0, tot_cached - prev.1, tot_out - prev.2)
         } else {
-            let last = usage.get("last")?.as_object()?;
-            let cached = last.get("cachedInputTokens").and_then(Value::as_u64);
-            let reasoning = last.get("reasoningOutputTokens").and_then(Value::as_u64);
-            if cached.is_none() && reasoning.is_none() {
-                return None;
-            }
-            (
-                last.get("inputTokens").and_then(Value::as_u64).unwrap_or(0),
-                cached.unwrap_or(0),
-                last.get("outputTokens")
-                    .and_then(Value::as_u64)
-                    .unwrap_or(0),
-            )
+            (tot_in, tot_cached, tot_out)
         };
+        adapter.usage_high_water = (tot_in, tot_cached, tot_out);
+        delta
+    } else {
+        let last = usage.get("last")?.as_object()?;
+        let cached = last.number("cachedInputTokens");
+        let reasoning = last.number("reasoningOutputTokens");
+        if cached.is_none() && reasoning.is_none() {
+            return None;
+        }
+        (
+            last.number("inputTokens").unwrap_or(0),
+            cached.unwrap_or(0),
+            last.number("outputTokens").unwrap_or(0),
+        )
+    };
     let uncached_input = delta_input.saturating_sub(delta_cached);
     let (acc_in, acc_out, acc_cached) = match &mut adapter.turn_spend_accum {
         Some((tid, acc_in, acc_out, acc_cached)) if tid == turn_id => {
@@ -207,10 +187,7 @@ pub(super) fn text<'a>(
     key: &str,
     max: usize,
 ) -> Result<&'a str, IngressError> {
-    let value = object
-        .get(key)
-        .and_then(Value::as_str)
-        .ok_or(IngressError::Malformed)?;
+    let value = object.text(key).ok_or(IngressError::Malformed)?;
     if value.is_empty() || value.len() > max || value.contains('\0') {
         Err(IngressError::Malformed)
     } else {

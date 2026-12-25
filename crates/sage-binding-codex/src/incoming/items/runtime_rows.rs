@@ -1,3 +1,4 @@
+use sage_acp_core::MessageFields;
 use serde_json::{Map, Value};
 
 use sage_acp_protocol::{
@@ -38,9 +39,7 @@ fn row(
 }
 
 fn review_text(item: &Map<String, Value>) -> Option<String> {
-    item.get("review")
-        .and_then(Value::as_str)
-        .and_then(bounded_summary)
+    item.text("review").and_then(bounded_summary)
 }
 
 pub(super) fn entered_review(
@@ -60,11 +59,7 @@ pub(super) fn entered_review(
 pub(super) fn exited_review(
     item: &Map<String, Value>,
 ) -> Result<Option<ItemNormalization>, IngressError> {
-    if item
-        .get("review")
-        .and_then(Value::as_str)
-        .is_none_or(str::is_empty)
-    {
+    if item.text("review").is_none_or(str::is_empty) {
         return Ok(None);
     }
     let text = safe_text(
@@ -88,7 +83,7 @@ pub(super) fn sleep(
     } else {
         "Waiting"
     };
-    let label = match item.get("durationMs").and_then(Value::as_u64) {
+    let label = match item.number("durationMs") {
         Some(duration) => format!("{verb} {}", duration_label(duration)),
         None => verb.to_owned(),
     };
@@ -111,10 +106,9 @@ pub(super) fn function_call_output(
     item: &Map<String, Value>,
     lifecycle: ItemLifecycle,
 ) -> Result<ItemNormalization, IngressError> {
-    let name = item.get("name").and_then(Value::as_str).map(sanitize);
+    let name = item.text("name").map(sanitize);
     let namespace = item
-        .get("namespace")
-        .and_then(Value::as_str)
+        .text("namespace")
         .map(sanitize)
         .filter(|ns| !ns.is_empty());
     let display = match (namespace, name) {
@@ -127,8 +121,8 @@ pub(super) fn function_call_output(
             parts
                 .iter()
                 .take(JOINED_PARTS_MAX)
-                .filter_map(|part| match part.get("type").and_then(Value::as_str)? {
-                    "input_text" => part.get("text").and_then(Value::as_str),
+                .filter_map(|part| match part.text("type")? {
+                    "input_text" => part.text("text"),
                     "input_image" => Some("[image]"),
                     "input_audio" => Some("[audio]"),
                     _ => None,
@@ -153,12 +147,11 @@ pub(super) fn hook_prompt(
     lifecycle: ItemLifecycle,
 ) -> Result<ItemNormalization, IngressError> {
     let text = item
-        .get("fragments")
-        .and_then(Value::as_array)
+        .list("fragments")
         .into_iter()
         .flatten()
         .take(JOINED_PARTS_MAX)
-        .filter_map(|fragment| fragment.get("text").and_then(Value::as_str))
+        .filter_map(|fragment| fragment.text("text"))
         .collect::<Vec<_>>()
         .join("\n\n");
     row(

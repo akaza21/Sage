@@ -1,6 +1,6 @@
 use serde_json::{Map, Value};
 
-use sage_acp_core::normalized_label_text;
+use sage_acp_core::{MessageFields, normalized_label_text};
 use sage_acp_protocol::{
     contract::{BoundedVec, SafeText},
     intent::{ExternalId, FileChangeOperation, SafeResourceLocation, ToolCategory, ToolDetail},
@@ -143,8 +143,7 @@ impl StandardAcpTranslator {
             return Ok(label);
         }
         if let Some(title) = update
-            .get("title")
-            .and_then(Value::as_str)
+            .text("title")
             .filter(|title| !title.trim().is_empty())
             .filter(|title| {
                 !(category == ToolCategory::Mcp
@@ -251,7 +250,7 @@ fn build_read_detail(
         .get("rawOutput")
         .and_then(|v| v.pointer("/metadata/display"))
         .and_then(Value::as_object);
-    let input = update.get("rawInput").and_then(Value::as_object);
+    let input = update.object("rawInput");
     let pick_u32 = |map: Option<&Map<String, Value>>, keys: &[&str]| -> Option<u32> {
         keys.iter()
             .find_map(|k| map?.get(*k).and_then(Value::as_u64))
@@ -283,7 +282,7 @@ fn build_search_detail(
         }) => Some((query, *match_count, *truncated)),
         _ => None,
     };
-    let input = update.get("rawInput").and_then(Value::as_object);
+    let input = update.object("rawInput");
     let query = input
         .and_then(|m| {
             ["pattern", "Pattern", "query", "Query"]
@@ -317,7 +316,7 @@ fn move_original_resources(
     update: &Map<String, Value>,
     resources: &impl ResourceMapper,
 ) -> BoundedVec<SafeResourceLocation, COMMAND_RESOURCE_LIMIT> {
-    let Some(input) = update.get("rawInput").and_then(Value::as_object) else {
+    let Some(input) = update.object("rawInput") else {
         return BoundedVec::default();
     };
     let mut originals = Vec::new();
@@ -331,12 +330,7 @@ fn move_original_resources(
         "from",
         "src",
     ] {
-        if let Some(raw) = input
-            .get(key)
-            .and_then(Value::as_str)
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-        {
+        if let Some(raw) = input.text(key).map(str::trim).filter(|s| !s.is_empty()) {
             originals.push(map_location(raw, resources));
             break;
         }

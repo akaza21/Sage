@@ -1,3 +1,4 @@
+use sage_acp_core::MessageFields;
 use serde_json::{Map, Value};
 
 use sage_acp_protocol::intent::ToolCategory;
@@ -61,7 +62,7 @@ pub(super) fn classify_builtin_sage_mcp_permission(
     if looks_like_shell_tool(tool_call) {
         return None;
     }
-    let meta = tool_call.get("_meta").and_then(Value::as_object);
+    let meta = tool_call.object("_meta");
     let explicit_server = explicit_mcp_server(tool_call, meta)?;
     if has_artifacts_mcp
         && is_local_artifacts_permission(translator, tool_id, tool_call, meta, explicit_server)
@@ -75,28 +76,21 @@ pub(super) fn classify_builtin_sage_mcp_permission(
 }
 
 fn looks_like_shell_tool(tool_call: &Map<String, Value>) -> bool {
-    if tool_call
-        .get("title")
-        .and_then(Value::as_str)
-        .is_some_and(|title| {
-            let trimmed = title.trim();
-            trimmed.eq_ignore_ascii_case("PowerShell")
-                || trimmed.eq_ignore_ascii_case("bash")
-                || trimmed.eq_ignore_ascii_case("sh")
-                || trimmed.eq_ignore_ascii_case("cmd")
-        })
-    {
+    if tool_call.text("title").is_some_and(|title| {
+        let trimmed = title.trim();
+        trimmed.eq_ignore_ascii_case("PowerShell")
+            || trimmed.eq_ignore_ascii_case("bash")
+            || trimmed.eq_ignore_ascii_case("sh")
+            || trimmed.eq_ignore_ascii_case("cmd")
+    }) {
         return true;
     }
-    tool_call
-        .get("rawInput")
-        .and_then(Value::as_object)
-        .is_some_and(|input| {
-            input.contains_key("command")
-                || input.contains_key("cmd")
-                || input.contains_key("CommandLine")
-                || input.contains_key("script")
-        })
+    tool_call.object("rawInput").is_some_and(|input| {
+        input.contains_key("command")
+            || input.contains_key("cmd")
+            || input.contains_key("CommandLine")
+            || input.contains_key("script")
+    })
 }
 
 /// Returns `Some(None)` if no explicit server hint is present, `Some(Some(server))` if all
@@ -105,7 +99,7 @@ fn explicit_mcp_server<'a>(
     tool_call: &'a Map<String, Value>,
     meta: Option<&'a Map<String, Value>>,
 ) -> Option<Option<&'a str>> {
-    let input = tool_call.get("rawInput").and_then(Value::as_object);
+    let input = tool_call.object("rawInput");
     let mut found: Option<&'a str> = None;
     for raw in [
         meta.and_then(|m| m.get("mcpServer")),
@@ -135,7 +129,7 @@ fn tool_name_candidates<'a>(
     tool_call: &'a Map<String, Value>,
     meta: Option<&'a Map<String, Value>>,
 ) -> Vec<&'a str> {
-    let input = tool_call.get("rawInput").and_then(Value::as_object);
+    let input = tool_call.object("rawInput");
     [
         tool_call.get("name"),
         meta.and_then(|m| m.get("toolName")),
@@ -165,16 +159,12 @@ fn is_local_artifacts_permission(
     if explicit_server.is_some_and(|server| server != sage_acp_core::ARTIFACTS_MCP_SERVER_NAME) {
         return false;
     }
-    if tool_call
-        .get("kind")
-        .and_then(Value::as_str)
-        .is_some_and(|kind| {
-            !matches!(
-                ToolCategory::from_wire(kind),
-                ToolCategory::Mcp | ToolCategory::Other | ToolCategory::Execute
-            )
-        })
-    {
+    if tool_call.text("kind").is_some_and(|kind| {
+        !matches!(
+            ToolCategory::from_wire(kind),
+            ToolCategory::Mcp | ToolCategory::Other | ToolCategory::Execute
+        )
+    }) {
         return false;
     }
     let tracked_match = translator
@@ -202,8 +192,7 @@ fn is_local_artifacts_permission(
         candidate_match = true;
     }
     let title_match = tool_call
-        .get("title")
-        .and_then(Value::as_str)
+        .text("title")
         .map(str::trim)
         .and_then(|title| title.strip_prefix("MCP Tool "))
         .is_some_and(sage_acp_core::is_artifact_tool);
@@ -226,16 +215,12 @@ fn is_browser_or_agents_permission(
     if explicit_server.is_some_and(|server| server != tracked_server) {
         return false;
     }
-    if tool_call
-        .get("kind")
-        .and_then(Value::as_str)
-        .is_some_and(|kind| {
-            !matches!(
-                ToolCategory::from_wire(kind),
-                ToolCategory::Mcp | ToolCategory::Other
-            )
-        })
-    {
+    if tool_call.text("kind").is_some_and(|kind| {
+        !matches!(
+            ToolCategory::from_wire(kind),
+            ToolCategory::Mcp | ToolCategory::Other
+        )
+    }) {
         return false;
     }
     for candidate in tool_name_candidates(tool_call, meta) {
