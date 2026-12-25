@@ -3,15 +3,14 @@
 
 use gpui::{
     AnyElement, FontWeight, InteractiveElement as _, IntoElement as _, ParentElement as _,
-    SharedString, Styled as _, div, px,
+    Styled as _, div, px,
 };
-use gpui_component::text::TextView;
 use gpui_component::{Icon, IconName, h_flex, v_flex};
 use sage_acp_protocol::lifecycle::{ServerRequestState, ToolState};
 use sage_acp_store::{ItemContent, ItemProjection, ToolPresentation};
 
 use super::approval::is_plan_approval_card;
-use super::md_style::chat_text_view_style;
+use super::text_drawing::CardMarkdown;
 use crate::theme::SagePalette;
 
 pub(super) fn proposed_plan(item: &ItemProjection) -> Option<&str> {
@@ -155,10 +154,7 @@ pub(super) fn render_switch_mode_row(
                     .text_size(px(12.5))
                     .line_height(px(19.0))
                     .text_color(palette.text_body)
-                    .child(
-                        TextView::markdown(SharedString::from(md_id), md.to_owned())
-                            .style(chat_text_view_style()),
-                    ),
+                    .child(CardMarkdown::new(md_id, md)),
             )
             .children(action.map(|action| {
                 h_flex()

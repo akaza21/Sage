@@ -6,14 +6,14 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use gpui::{
-    AnyElement, App, HighlightStyle, Hsla, InteractiveElement as _, IntoElement,
+    AnyElement, App, Axis, HighlightStyle, Hsla, InteractiveElement as _, IntoElement,
     ParentElement as _, RenderOnce, ScrollDelta, ScrollEvent, ScrollHandle, SharedString,
     StatefulInteractiveElement as _, Styled as _, StyledText, ViewElement, Window, div, point,
     prelude::FluentBuilder as _, px, uniform_list,
 };
 use gpui_component::highlighter::{HighlightTheme, SyntaxHighlighter};
-use gpui_component::scroll::Scrollbar;
 pub use gpui_component::scroll::ScrollbarMode;
+use gpui_component::scroll::{ScrollableMask, Scrollbar};
 use gpui_component::{Rope, h_flex};
 
 use crate::theme::{MONO_FONT_FAMILY, SagePalette};
@@ -138,6 +138,7 @@ struct AxisLockedHScroll {
     bg: Option<Hsla>,
     py_px: f32,
     scrollbar_mode: Option<ScrollbarMode>,
+    fits_content: bool,
     content: AnyElement,
 }
 
@@ -149,6 +150,7 @@ impl RenderOnce for AxisLockedHScroll {
             });
         let sh = handle.read(cx).clone();
         let sh_shift = sh.clone();
+        let mask_id = self.id.clone();
         let fill_inner = !matches!(self.height, HScrollHeight::Auto);
         let always_sel = (self.scrollbar_mode == Some(ScrollbarMode::Always))
             .then(|| format!("{}-always-scrollbar", self.id));
@@ -200,8 +202,16 @@ impl RenderOnce for AxisLockedHScroll {
                             cx.stop_propagation();
                         }
                     })
-                    .child(self.content),
+                    .map(|area| {
+                        if self.fits_content {
+                            let content = div().flex_shrink_0().min_w_full();
+                            area.flex().child(content.child(self.content))
+                        } else {
+                            area.child(self.content)
+                        }
+                    }),
             )
+            .child(ScrollableMask::new(Axis::Horizontal, &sh).id(mask_id))
             .child(sb)
     }
 }
@@ -224,7 +234,23 @@ pub fn axis_locked_hscroll_box(
         bg,
         py_px,
         scrollbar_mode,
+        fits_content: false,
         content,
+    })
+    .into_any_element()
+}
+
+/// Sideways scroll area as wide as the unwrapped `lines` need, with a scrollbar that stays visible
+/// while they do not fit.
+pub fn unwrapped_lines(id: SharedString, lines: AnyElement) -> AnyElement {
+    ViewElement::new(AxisLockedHScroll {
+        id,
+        height: HScrollHeight::Auto,
+        bg: None,
+        py_px: 0.0,
+        scrollbar_mode: Some(ScrollbarMode::Always),
+        fits_content: true,
+        content: lines,
     })
     .into_any_element()
 }
