@@ -107,7 +107,7 @@ and Sage uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
-- A browser tab that was in the background no longer stays paused on its old page when an address is opened in it.
+- When Codex is not signed in, a message no longer fails with "The chat session changed before sending". Sage says that Codex needs signing in, with a Sign in button beside it. Settings and the setup wizard show it too, and it goes away once you signed in and return to Sage.
 - Gemini CLI, Cursor Agent and Oh My Pi are listed as not supported yet, because Sage can't start chats with them. Before, they said "Needs setup" once installed, and offered to install and sign in.
 - Files that an agent changes through a terminal command now show in the chat, in Overview and in Changes, with their lines, like files it changes with its edit tool. This needs a Git repository. They are marked “by command”, Restore files leaves them as they are, and edits you make between two commands stay yours.
 - Sage does not switch the branch under an agent that is working in the same folder, and says why. Other worktrees are free.
@@ -228,6 +228,7 @@ and Sage uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - A subagent that is open while its agent restarts keeps its messages. When there is no copy of them, the tab says so in plain words.
 - Settings, Chats highlights the agent whose models the title model list shows.
 - Branches, commits, and fetches made in a terminal show up in Sage right away, also in a worktree. Before, Linux and macOS, and worktrees on Windows, waited for a file change or for Sage to get the focus.
+- A browser tab that was in the background no longer stays paused on its old page when an address is opened in it.
 
 ## [0.1.0] - Initial Architecture Milestone
 

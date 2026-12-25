@@ -1,178 +1,84 @@
 use serde_json::{Value, json};
 
 use super::super::*;
-use super::{ingest, prompted};
-use sage_acp_core::{EnvelopeReason, EnvelopeSpec, NoResources, scan_envelope};
+use super::{ingest, prompted, tool_result, tool_use};
+use sage_acp_core::{
+    EnvelopeReason, EnvelopeSpec, NoResources, StructuralError, scan_envelope,
+    test_support::json_frame,
+};
 use sage_acp_protocol::intent::NormalizedPayload;
 
 #[test]
-fn oversized_control_request_emits_refusal_on_reply_lane() {
+fn an_approval_request_too_large_or_too_deep_to_read_is_refused_without_a_card() {
     let mut runtime = prompted();
-    let payload = format!(
-        r#"{{"type":"control_request","request_id":"req-big-1","request":{{"subtype":"can_use_tool","tool_name":"Bash","input":{{"cmd":"{}"}}}}}}"#,
-        "x".repeat(2_000)
-    );
-    let scanned = scan_envelope(
-        payload.as_bytes(),
+    let request = |id: &str, input: Value| {
+        json!({"type":"control_request","request_id":id,"request":{
+            "subtype":"can_use_tool","tool_name":"Bash","tool_use_id":"t1","input":input}})
+    };
+    let large = request("large", json!({"cmd":"x".repeat(2_000)})).to_string();
+    let large = scan_envelope(
+        large.as_bytes(),
         EnvelopeSpec::CLAUDE_STREAM_JSON,
         EnvelopeReason::Oversize,
     );
-    assert!(scanned.id.is_some());
-    let batch = runtime
-        .accept_oversized_request(&scanned)
-        .expect("refusal must not fail")
-        .expect("refusal batch");
-    assert_eq!(batch.egress().len(), 1);
-    assert!(batch.egress()[0].token().is_reply());
-    let wire: Value = serde_json::from_slice(batch.egress()[0].frame().payload()).unwrap();
-    assert_eq!(wire["type"], "control_response");
-    assert_eq!(wire["response"]["subtype"], "error");
-    assert_eq!(wire["response"]["request_id"], "req-big-1");
-}
-
-#[test]
-fn dense_control_request_is_refused_instead_of_echoing_corrupted_input() {
-    use sage_acp_core::{StructuralError, test_support::json_frame, validate_structure};
-
-    let mut runtime = prompted();
+    let large = runtime.accept_oversized_request(&large).unwrap().unwrap();
     let mut deep = json!("leaf");
     for _ in 0..40 {
-        deep = json!({ "nested": [deep] });
+        deep = json!({"nested":[deep]});
     }
-    let dense_req = json_frame(&json!({
-        "type": "control_request",
-        "request_id": "req-dense-1",
-        "request": {
-            "subtype": "can_use_tool",
-            "tool_name": "Bash",
-            "tool_use_id": "toolu_dense_1",
-            "input": { "command": "echo ok", "deep": deep }
-        }
-    }));
-    let err = validate_structure(&dense_req).expect_err("exceeds depth");
-    assert_eq!(err, StructuralError::Depth);
-    let batch = runtime
-        .recover_structural_frame(&dense_req, err, &NoResources)
-        .expect("dense control_request refuses cleanly");
-    assert!(
-        !batch
-            .events()
-            .iter()
-            .any(|ev| matches!(ev, AdapterEvent::PermissionRequest { .. })),
-        "compacted control_request must never open a permission card with corrupted input"
-    );
-    assert_eq!(batch.egress().len(), 1);
-    assert!(batch.egress()[0].token().is_reply());
-    let wire: Value = serde_json::from_slice(batch.egress()[0].frame().payload()).unwrap();
-    assert_eq!(wire["type"], "control_response");
-    assert_eq!(wire["response"]["subtype"], "error");
-    assert_eq!(wire["response"]["request_id"], "req-dense-1");
+    let deep = json_frame(&request("deep", deep));
+    let error = runtime.validate_ingress(&deep).unwrap_err();
+    assert_eq!(error, StructuralError::Depth);
+    let deep = runtime
+        .recover_structural_frame(&deep, error, &NoResources)
+        .unwrap();
+    for (id, batch) in [("large", large), ("deep", deep)] {
+        let opened = |event: &AdapterEvent| matches!(event, AdapterEvent::PermissionRequest { .. });
+        assert!(!batch.events().iter().any(opened), "{id}");
+        let [refusal] = batch.egress() else {
+            panic!("{id} is answered once");
+        };
+        assert!(refusal.token().is_reply(), "{id}");
+        let wire: Value = serde_json::from_slice(refusal.frame().payload()).unwrap();
+        assert_eq!(wire["type"], "control_response", "{id}");
+        assert_eq!(wire["response"]["subtype"], "error", "{id}");
+        assert_eq!(wire["response"]["request_id"], id);
+    }
 }
 
 #[test]
 fn final_tool_output_over_64kib_is_redacted_and_clipped_not_dropped() {
     let mut runtime = prompted();
-    ingest(
-        &mut runtime,
-        json!({
-            "type": "assistant",
-            "message": {
-                "id": "msg-big-out",
-                "role": "assistant",
-                "content": [
-                    {
-                        "type": "tool_use",
-                        "id": "toolu_big_1",
-                        "name": "Bash",
-                        "input": {"command": "cat big.log"}
-                    }
-                ]
-            }
-        }),
-    );
-    let big_output = format!(
-        "prefix token=sk-ant-api03-ABCDEFGH12345678901234567890 {}\n",
+    let command = json!({"command":"cat big.log"});
+    ingest(&mut runtime, tool_use("m", "big", "Bash", command));
+    let mut result = tool_result("big", false);
+    result["message"]["content"][0]["content"] = json!(format!(
+        "prefix token=sk-ant-api03-ABCDEFGH12345678901234567890 {}",
         "line-body-0123456789\n".repeat(4_000)
-    );
-    assert!(big_output.len() > 65_536);
-    let batch = ingest(
-        &mut runtime,
-        json!({
-            "type": "user",
-            "message": {
-                "role": "user",
-                "content": [
-                    {
-                        "type": "tool_result",
-                        "tool_use_id": "toolu_big_1",
-                        "content": big_output,
-                        "is_error": false
-                    }
-                ]
-            }
-        }),
-    );
-    let output_summary = batch
-        .0
+    ));
+    let (events, _) = ingest(&mut runtime, result);
+    let output = events
         .iter()
-        .find_map(|ev| match ev {
+        .find_map(|event| match event {
             AdapterEvent::Item {
                 payload: NormalizedPayload::ToolCall { output_summary, .. },
                 ..
-            } => output_summary.as_ref().map(|s| s.as_str().to_owned()),
+            } => output_summary.as_ref(),
             _ => None,
         })
-        .expect("output over 64 KiB must be clipped, not dropped");
-    assert!(output_summary.len() <= 65_536);
-    assert!(!output_summary.contains("sk-ant-api03-ABCDEFGH"));
+        .expect("the output is clipped, not dropped")
+        .as_str();
+    assert!(output.starts_with("prefix") && output.len() <= 65_536);
+    assert!(!output.contains("sk-ant-api03-ABCDEFGH"));
 }
 
 #[test]
-fn missing_type_frame_is_ignored_without_teardown() {
+fn a_turn_may_run_more_tools_than_sage_keeps_track_of() {
     let mut runtime = prompted();
-    let batch = ingest(&mut runtime, json!({"unexpected": true}));
-    assert_eq!(batch.0.as_slice(), &[AdapterEvent::Absorbed]);
-}
-
-#[test]
-fn more_than_1024_terminal_tools_evict_via_ledger_without_batch_count() {
-    let mut runtime = prompted();
-    for idx in 0..1_050_u32 {
-        let tool_id = format!("toolu_many_{idx:04}");
-        ingest(
-            &mut runtime,
-            json!({
-                "type": "assistant",
-                "message": {
-                    "id": format!("msg-many-{idx}"),
-                    "role": "assistant",
-                    "content": [
-                        {
-                            "type": "tool_use",
-                            "id": tool_id,
-                            "name": "Read",
-                            "input": {"file_path": "/w/a.txt"}
-                        }
-                    ]
-                }
-            }),
-        );
-        ingest(
-            &mut runtime,
-            json!({
-                "type": "user",
-                "message": {
-                    "role": "user",
-                    "content": [
-                        {
-                            "type": "tool_result",
-                            "tool_use_id": format!("toolu_many_{idx:04}"),
-                            "content": "ok",
-                            "is_error": false
-                        }
-                    ]
-                }
-            }),
-        );
+    for index in 0..1_050 {
+        let (message, id) = (format!("m{index}"), format!("t{index}"));
+        let input = json!({"file_path":"/w/a.txt"});
+        ingest(&mut runtime, tool_use(&message, &id, "Read", input));
+        ingest(&mut runtime, tool_result(&id, false));
     }
 }

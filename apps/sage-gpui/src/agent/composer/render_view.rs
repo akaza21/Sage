@@ -331,7 +331,9 @@ impl Render for ComposerView {
             (popover_el, None)
         };
         let outdated_prompt = cur_h.as_ref().and_then(outdated_harness_prompt_for);
-        let send_error = s.last_send_errors.get(&chat_key).cloned();
+        let harness = cur_h.as_ref();
+        let send_error =
+            render_send_error_banner(s, harness, &chat_key, slot_tag, &self.state, &palette);
         let access_notice = self
             .access_change_notice
             .clone()
@@ -360,15 +362,7 @@ impl Render for ComposerView {
                     &palette,
                 ))
             })
-            .when_some(send_error, |col, err| {
-                col.child(render_send_error_banner(
-                    err,
-                    chat_key.clone(),
-                    slot_tag,
-                    &self.state,
-                    &palette,
-                ))
-            })
+            .children(send_error)
             .children(notices.into_iter().map(|message| {
                 render_notice(message, &palette).debug_selector(|| "composer-notice".to_owned())
             }))

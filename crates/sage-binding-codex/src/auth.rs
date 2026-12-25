@@ -94,11 +94,6 @@ impl CodexAuthRequest {
         self.id
     }
 
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn payload(&self) -> &[u8] {
-        self.frame.payload()
-    }
-
     pub fn into_frame(self) -> OutboundFrame {
         self.frame
     }
@@ -116,16 +111,6 @@ pub struct CodexAuthProtocol {
 }
 
 impl CodexAuthProtocol {
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn for_test(binding_digest: [u8; 32], runtime_epoch: RuntimeEpoch) -> Self {
-        Self::with_adapter(CodexAdapter::for_test(
-            binding_digest,
-            runtime_epoch,
-            SageAgentSessionId::parse(format!("session-codex-auth-{}", runtime_epoch.get()))
-                .expect("bounded auth identity"),
-        ))
-    }
-
     pub fn from_admitted_binding(
         binding: &crate::AdmittedCodexBinding,
         runtime_epoch: RuntimeEpoch,

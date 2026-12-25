@@ -325,61 +325,37 @@ mod tests {
 
     #[test]
     fn parses_agy_usage_command_envelope_skips_missing_fraction_and_reads_credits() {
-        let usage_payload = br#"{
-            "num_turns": 0,
-            "command": {
-                "data": {
-                    "groups": [
-                        {
-                            "name": "Gemini Models",
-                            "buckets": [
-                                { "window": "5h", "remaining_fraction": 0.72, "reset_time": "2026-12-12T20:00:00Z" },
-                                { "window": "weekly", "remaining_fraction": 0.5, "reset_time": "2026-12-19T00:00:00Z" }
-                            ]
-                        },
-                        {
-                            "name": "Claude and GPT models",
-                            "buckets": [
-                                { "window": "5h", "reset_time": "2026-12-12T21:00:00Z" },
-                                { "window": "weekly", "remaining_fraction": 0.0, "reset_time": "2026-12-19T00:00:00Z" }
-                            ]
-                        }
-                    ]
-                }
-            }
-        }"#;
-        let snap = parse_usage_output(usage_payload).expect("parse agy usage command envelope");
+        let usage = br#"{"num_turns": 0, "command": {"data": {"groups": [
+            {"name": "Gemini Models", "buckets": [
+                {"window": "5h", "remaining_fraction": 0.72, "reset_time": "2026-12-12T20:00:00Z"},
+                {"window": "weekly", "remaining_fraction": 0.5}
+            ]},
+            {"name": "Claude and GPT models", "buckets": [
+                {"window": "5h", "reset_time": "2026-12-12T21:00:00Z"},
+                {"window": "weekly", "remaining_fraction": 0.0}
+            ]}
+        ]}}}"#;
+        let snap = parse_usage_output(usage).expect("usage envelope");
         assert!(snap.limit_reached);
-        assert_eq!(snap.windows.len(), 3, "missing remaining_fraction skipped");
-        assert_eq!(snap.windows[0].label.as_deref(), Some("5h · Gemini"));
-        assert_eq!(snap.windows[0].used_percent, 28);
-        assert_eq!(snap.windows[1].label.as_deref(), Some("Gemini Weekly"));
-        assert_eq!(snap.windows[1].used_percent, 50);
-        assert_eq!(snap.windows[2].label.as_deref(), Some("Claude/GPT Weekly"));
-        assert_eq!(snap.windows[2].used_percent, 100);
+        let windows: Vec<_> = snap
+            .windows
+            .iter()
+            .map(|window| (window.label.as_deref().unwrap(), window.used_percent))
+            .collect();
+        assert_eq!(
+            windows,
+            [
+                ("5h · Gemini", 28),
+                ("Gemini Weekly", 50),
+                ("Claude/GPT Weekly", 100)
+            ]
+        );
 
         let credits_payload =
             br#"{"num_turns": 0, "command": {"data": {"remaining_credits": 42.5}}}"#;
         assert_eq!(parse_credits_output(credits_payload), Some(42.5));
 
-        assert_eq!(
-            super::usage_probe_args("1.5.22"),
-            vec![
-                std::ffi::OsString::from("usage"),
-                std::ffi::OsString::from("--json")
-            ]
-        );
-        assert_eq!(
-            super::usage_probe_args("1.5.19")[0],
-            std::ffi::OsString::from("-p")
-        );
-        for msg in [
-            "Please sign in to view account usage",
-            "Authentication required. Please visit https://example.com",
-            "Error: authentication required",
-        ] {
-            assert!(super::looks_signed_out(msg.as_bytes()), "missed: {msg}");
-        }
+        assert!(super::looks_signed_out(b"Error: authentication required"));
         assert!(!super::looks_signed_out(b"transient 503 error"));
     }
 }

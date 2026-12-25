@@ -9,36 +9,9 @@ use sage_acp_protocol::contract::{
 use sage_project::ProjectRootAuthority;
 use serde_json::Value;
 
-use super::{Mapper, frame};
+use super::ingest;
 pub use crate::opencode::OPENCODE_OBSERVED_VERSION;
 use crate::{OpenCodeBindingRegistration, StandardAcpRuntimeFactory};
-
-pub fn egress_value(egress: &sage_acp_core::AdapterEgress) -> Value {
-    serde_json::from_slice(egress.frame().payload()).expect("egress json")
-}
-
-pub fn ready_runtime(root: &Path, epoch: u64, label: &str, version: &str) -> NativeRuntime {
-    ready_runtime_with_mode(root, epoch, label, version, true, "build")
-}
-
-pub fn ready_runtime_with_mode(
-    root: &Path,
-    epoch: u64,
-    label: &str,
-    version: &str,
-    advertise_build: bool,
-    current_mode: &str,
-) -> NativeRuntime {
-    configured_runtime(
-        root,
-        epoch,
-        label,
-        version,
-        advertise_build,
-        current_mode,
-        false,
-    )
-}
 
 pub fn constructed_runtime(root: &Path, epoch: u64, label: &str, version: &str) -> NativeRuntime {
     let project_root = ProjectRootAuthority::for_test(
@@ -54,18 +27,6 @@ pub fn constructed_runtime(root: &Path, epoch: u64, label: &str, version: &str) 
             SageAgentSessionId::parse(format!("session-{label}")).expect("session"),
         )
         .expect("construct runtime")
-}
-
-pub fn policy_config(runtime: &mut NativeRuntime) -> Value {
-    let spec = runtime.launch_spec().expect("launch spec");
-    let config = spec
-        .environment
-        .as_slice()
-        .iter()
-        .find(|(key, _)| key == "OPENCODE_CONFIG_CONTENT")
-        .map(|(_, value)| value.to_str().expect("UTF-8 config"))
-        .expect("Sage policy config");
-    serde_json::from_str(config).expect("policy JSON")
 }
 
 pub fn initialize_runtime(runtime: &mut NativeRuntime) {
@@ -89,62 +50,19 @@ pub fn open_session_command(runtime: &mut NativeRuntime, native_root: &str) {
         .expect("session written");
 }
 
-pub fn mode_session_response(mut response: Value, current_mode: &str, options: &[&str]) -> Value {
-    let options: Vec<Value> = options
-        .iter()
-        .map(|value| {
-            let name = if *value == "plan" { "Plan" } else { "Build" };
-            serde_json::json!({"value": value, "name": name})
-        })
-        .collect();
-    response["result"]["configOptions"] = serde_json::json!([{
-        "id": "mode", "name": "Session Mode", "category": "mode", "type": "select",
-        "currentValue": current_mode,
-        "options": options
-    }]);
-    response
-}
-
-pub fn configured_runtime(
-    root: &Path,
-    epoch: u64,
-    label: &str,
-    version: &str,
-    advertise_build: bool,
-    current_mode: &str,
-    resources: bool,
-) -> NativeRuntime {
+pub fn ready_runtime(root: &Path, epoch: u64, label: &str, version: &str) -> NativeRuntime {
     let mut runtime = constructed_runtime(root, epoch, label, version);
-    let config = policy_config(&mut runtime);
-    assert_eq!(config["permission"]["*"], "ask");
-    assert_eq!(config["permission"]["read"], "allow");
     let mut inbound = inbound_smoke_frames().into_iter();
     initialize_runtime(&mut runtime);
-    let mut initialize_response = inbound.next().expect("initialize response");
-    if resources {
-        initialize_response["result"]["agentCapabilities"]["promptCapabilities"] =
-            serde_json::json!({"embeddedContext":true});
-    }
-    runtime
-        .ingest(&frame(initialize_response), &Mapper)
-        .expect("initialize response");
+    ingest(&mut runtime, inbound.next().expect("initialize response"));
     open_session_command(&mut runtime, r"C:\fixture-workspace\opencode\smoke");
-    let options: &[&str] = if advertise_build {
-        &["plan", "build"]
-    } else {
-        &["plan"]
-    };
-    let session_response = inbound.next().expect("session response");
-    runtime
-        .ingest(
-            &frame(mode_session_response(
-                session_response,
-                current_mode,
-                options,
-            )),
-            &Mapper,
-        )
-        .expect("session response");
+    let mut session = inbound.next().expect("session response");
+    session["result"]["configOptions"] = serde_json::json!([{
+        "id": "mode", "name": "Session Mode", "category": "mode", "type": "select",
+        "currentValue": "build",
+        "options": [{"value": "plan", "name": "Plan"}, {"value": "build", "name": "Build"}]
+    }]);
+    ingest(&mut runtime, session);
     runtime
 }
 

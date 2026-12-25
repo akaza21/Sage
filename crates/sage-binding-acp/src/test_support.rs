@@ -5,11 +5,13 @@ pub use agy::*;
 pub use opencode::*;
 pub use sage_acp_core::test_support::UnsupportedResources as Mapper;
 use sage_acp_core::{
-    AdapterCommand, AdapterEgress, AdapterEvent, CustomAcpAgent, EgressResolution, Frame,
-    HarnessAdapter, IncrementalFrameDecoder, NativeRuntime, RuntimeFactory,
+    AdapterBatch, AdapterCommand, AdapterEgress, AdapterEvent, CustomAcpAgent, EgressResolution,
+    Frame, HarnessAdapter, IncrementalFrameDecoder, NativeRuntime, RuntimeFactory,
 };
-use sage_acp_protocol::contract::{
-    ProjectGeneration, RuntimeEpoch, SageAgentSessionId, SageProjectId, SageRootId,
+use sage_acp_protocol::{
+    contract::{ProjectGeneration, RuntimeEpoch, SageAgentSessionId, SageProjectId, SageRootId},
+    intent::NormalizedPayload,
+    lifecycle::{ToolState, TurnState},
 };
 use sage_project::ProjectRootAuthority;
 use serde_json::{Value, json};
@@ -53,6 +55,49 @@ pub fn written(runtime: &mut NativeRuntime, egress: AdapterEgress) -> Value {
         .resolve_egress(egress.into_token(), EgressResolution::Written)
         .expect("written");
     value
+}
+
+pub fn ingest(runtime: &mut NativeRuntime, value: Value) -> AdapterBatch {
+    runtime.ingest(&frame(value), &Mapper).expect("ingest")
+}
+
+pub fn session_update(runtime: &mut NativeRuntime, update: Value) -> AdapterBatch {
+    ingest(
+        runtime,
+        json!({"jsonrpc": "2.0", "method": "session/update",
+            "params": {"sessionId": SESSION, "update": update}}),
+    )
+}
+
+pub fn permission_request(id: u64, tool_call: Value, options: Value) -> Value {
+    json!({"jsonrpc": "2.0", "id": id, "method": "session/request_permission",
+        "params": {"sessionId": SESSION, "toolCall": tool_call, "options": options}})
+}
+
+pub fn has_card(batch: &AdapterBatch) -> bool {
+    batch
+        .events()
+        .iter()
+        .any(|event| matches!(event, AdapterEvent::PermissionRequest { .. }))
+}
+
+pub fn has_turn(events: &[AdapterEvent], expected: TurnState) -> bool {
+    events
+        .iter()
+        .any(|event| matches!(event, AdapterEvent::Turn { state, .. } if *state == expected))
+}
+
+pub fn has_tool_state(events: &[AdapterEvent], expected: ToolState) -> bool {
+    events.iter().any(|event| {
+        matches!(event, AdapterEvent::Item { tool_state: Some(state), .. } if *state == expected)
+    })
+}
+
+pub fn has_error(events: &[AdapterEvent], expected: Option<&str>) -> bool {
+    events.iter().any(|event| {
+        matches!(event, AdapterEvent::Error(NormalizedPayload::Error { code, .. })
+            if expected.is_none_or(|expected| code.as_str() == expected))
+    })
 }
 
 pub fn custom_runtime_in(label: &str, root: &Path) -> Fixture {
@@ -108,17 +153,14 @@ pub fn initialize(fixture: &mut Fixture, agent_capabilities: Value, auth_methods
         .command(AdapterCommand::Initialize)
         .expect("initialize");
     let request = written(&mut fixture.runtime, request);
-    let batch = fixture
-        .runtime
-        .ingest(
-            &frame(json!({"jsonrpc": "2.0", "id": 1, "result": {
-                "protocolVersion": 1,
-                "agentCapabilities": agent_capabilities,
-                "authMethods": auth_methods
-            }})),
-            &Mapper,
-        )
-        .expect("initialize response");
+    let batch = ingest(
+        &mut fixture.runtime,
+        json!({"jsonrpc": "2.0", "id": 1, "result": {
+            "protocolVersion": 1,
+            "agentCapabilities": agent_capabilities,
+            "authMethods": auth_methods
+        }}),
+    );
     assert!(matches!(batch.events(), [AdapterEvent::Initialized { .. }]));
     request
 }
@@ -135,13 +177,10 @@ pub fn open_session(fixture: &mut Fixture) -> Value {
 }
 
 pub fn ready(fixture: &mut Fixture, id: u64) {
-    let batch = fixture
-        .runtime
-        .ingest(
-            &frame(json!({"jsonrpc": "2.0", "id": id, "result": {"sessionId": SESSION}})),
-            &Mapper,
-        )
-        .expect("session");
+    let batch = ingest(
+        &mut fixture.runtime,
+        json!({"jsonrpc": "2.0", "id": id, "result": {"sessionId": SESSION}}),
+    );
     assert!(matches!(
         batch.events(),
         [AdapterEvent::SessionReady { loaded: false, .. }]

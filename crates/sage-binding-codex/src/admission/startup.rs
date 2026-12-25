@@ -54,7 +54,6 @@ mod tests {
     use std::fs;
 
     use super::*;
-    use crate::test_identity::version_line;
     use sage_acp_protocol::codex_protocol::PINNED_CODEX_VERSION;
     use sage_test_support::TestTempDir;
 
@@ -94,7 +93,7 @@ mod tests {
     #[test]
     fn a_runnable_codex_is_admitted_until_it_is_gone() {
         let directory = TestTempDir::new("sage-discovered-codex");
-        let found = install(&directory, &version_line("codex-cli"));
+        let found = install(&directory, &format!("codex-cli {PINNED_CODEX_VERSION}"));
         let registration = CodexBindingRegistration::unavailable_for_test();
         assert!(discover(&registration, &found));
         assert_eq!(
