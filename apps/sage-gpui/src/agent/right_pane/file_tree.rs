@@ -4,7 +4,7 @@
 //! `MAX_EXPLORER_ENTRIES` cap, `.git` / `node_modules` / root `target` skips) and adds the
 //! Agent-only flat filter index.
 
-use gpui::{Context, Entity, Task, Window, prelude::*};
+use gpui::{App, Context, Entity, Task, Window, prelude::*};
 use gpui_component::input::{InputEvent, InputState};
 use sage_domain::project::WorkspaceEntry;
 
@@ -27,7 +27,16 @@ fn pane_tree(pane: &mut AgentRightPane) -> &mut DirTreeCache {
     &mut pane.file_tree.tree
 }
 
+pub(super) fn browsable_project(state: &WorkbenchState) -> Option<String> {
+    let project = state.active_project.as_ref()?;
+    (!state.is_active_project_private()).then(|| project.id.clone())
+}
+
 impl RightPaneFileTree {
+    pub(super) fn query(&self, cx: &App) -> String {
+        self.filter_input.read(cx).value().trim().to_lowercase()
+    }
+
     pub(super) fn new(window: &mut Window, cx: &mut Context<AgentRightPane>) -> Self {
         let filter_input = cx.new(|cx| InputState::new(window, cx).placeholder("Filter files…"));
         Self {
@@ -48,14 +57,7 @@ impl RightPaneFileTree {
     ) -> gpui::Subscription {
         cx.subscribe_in(input, window, |this, _, event: &InputEvent, _, cx| {
             if matches!(event, InputEvent::Change) {
-                let query = this
-                    .file_tree
-                    .filter_input
-                    .read(cx)
-                    .value()
-                    .trim()
-                    .to_owned();
-                if !query.is_empty() {
+                if !this.file_tree.query(cx).is_empty() {
                     this.file_tree.ensure_flat_index(&this.state, cx);
                 }
                 cx.notify();
@@ -68,12 +70,7 @@ impl RightPaneFileTree {
         state: &Entity<WorkbenchState>,
         cx: &mut Context<AgentRightPane>,
     ) {
-        let next_pid = {
-            let s = state.read(cx);
-            (!s.is_active_project_private())
-                .then(|| s.active_project.as_ref().map(|p| p.id.clone()))
-                .flatten()
-        };
+        let next_pid = browsable_project(state.read(cx));
         if self.tree.project_id() == next_pid.as_deref() {
             return;
         }
@@ -110,8 +107,7 @@ impl RightPaneFileTree {
         self.flat_index.clear();
         self.flat_index_project = None;
         self.tree.load_roots(state, &[], pane_tree, cx);
-        let has_query = !self.filter_input.read(cx).value().trim().is_empty();
-        if has_query {
+        if !self.query(cx).is_empty() {
             self.ensure_flat_index(state, cx);
         }
         cx.notify();
@@ -122,16 +118,10 @@ impl RightPaneFileTree {
         state: &Entity<WorkbenchState>,
         cx: &mut Context<AgentRightPane>,
     ) {
-        let (pid, runtime) = {
-            let s = state.read(cx);
-            let pid = (!s.is_active_project_private())
-                .then(|| s.active_project.as_ref().map(|p| p.id.clone()))
-                .flatten();
-            (pid, s.runtime.clone())
-        };
-        let Some(pid) = pid else {
+        let Some(pid) = browsable_project(state.read(cx)) else {
             return;
         };
+        let runtime = state.read(cx).runtime.clone();
         if self.flat_index_project.as_deref() == Some(pid.as_str()) || self.index_loading {
             return;
         }
@@ -139,25 +129,25 @@ impl RightPaneFileTree {
         self.index_error = None;
         let expected_pid = pid.clone();
         self.index_task = Some(cx.spawn(async move |this, cx| {
-            let result = cx
-                .background_executor()
-                .spawn(async move { runtime.list_workspace_files_bounded(&pid) })
-                .await;
+            let result =
+                cx.background_spawn(async move { runtime.list_workspace_files_bounded(&pid) });
+            let result = result.await;
             let _ = this.update(cx, |pane, cx| {
-                if pane.file_tree.tree.project_id() != Some(expected_pid.as_str()) {
+                let files = &mut pane.file_tree;
+                if files.tree.project_id() != Some(expected_pid.as_str()) {
                     return;
                 }
-                pane.file_tree.index_loading = false;
-                pane.file_tree.index_task = None;
+                files.index_loading = false;
+                files.index_task = None;
                 match result {
                     Ok(Some((entries, _))) => {
-                        pane.file_tree.flat_index_project = Some(expected_pid);
-                        pane.file_tree.flat_index = entries;
-                        pane.file_tree.index_error = None;
+                        files.flat_index_project = Some(expected_pid);
+                        files.flat_index = entries;
+                        files.index_error = None;
                     }
                     failed => {
-                        pane.file_tree.flat_index_project = None;
-                        pane.file_tree.index_error = Some(failed.err().map_or_else(
+                        files.flat_index_project = None;
+                        files.index_error = Some(failed.err().map_or_else(
                             || "Listing the files was interrupted. Try again.".into(),
                             |err| err.to_string(),
                         ));
@@ -186,12 +176,9 @@ impl RightPaneFileTree {
         rel_path: String,
         cx: &mut Context<AgentRightPane>,
     ) {
-        let target = {
-            let s = state.read(cx);
-            s.active_project
-                .as_ref()
-                .map(|p| (p.id.clone(), s.runtime.clone()))
-        };
+        let s = state.read(cx);
+        let project = s.active_project.as_ref();
+        let target = project.map(|project| (project.id.clone(), s.runtime.clone()));
         self.tree
             .toggle_dir((root_id, rel_path), target, pane_tree, cx);
         cx.notify();

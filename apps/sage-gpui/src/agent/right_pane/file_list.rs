@@ -12,6 +12,7 @@ use crate::agent::widgets::file_badges;
 use crate::file_icons::render_file_icon;
 use crate::state::{WorkbenchState, git_status_badge};
 use crate::theme::SagePalette;
+use crate::ui::words;
 
 use super::{AgentRightPane, split_path};
 
@@ -61,13 +62,7 @@ pub(super) fn file_row(
         .flatten();
     let (badge, tone) = git_status_badge(&change.worktree_status, &change.index_status);
     let count = |sign: &str, lines: Option<u64>, color| {
-        lines.map(|lines| {
-            div()
-                .flex_shrink_0()
-                .text_size(px(11.0))
-                .text_color(color)
-                .child(format!("{sign}{lines}"))
-        })
+        lines.map(|lines| words(11.0, color, format!("{sign}{lines}")).flex_shrink_0())
     };
     h_flex()
         .id(("rp-chg", index))
@@ -78,7 +73,7 @@ pub(super) fn file_row(
         .children(chevron)
         .child(render_file_icon(path, 13.0, p))
         .child(
-            div()
+            words(10.0, tone.color(p), badge)
                 .size(px(16.0))
                 .flex_shrink_0()
                 .rounded(px(4.0))
@@ -86,10 +81,7 @@ pub(super) fn file_row(
                 .flex()
                 .items_center()
                 .justify_center()
-                .text_size(px(10.0))
-                .font_weight(FontWeight::BOLD)
-                .text_color(tone.color(p))
-                .child(badge),
+                .font_weight(FontWeight::BOLD),
         )
         .children(file_badges(root.map(str::to_owned), change.by_command, p))
         .child(

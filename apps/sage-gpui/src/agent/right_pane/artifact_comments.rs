@@ -23,7 +23,7 @@ use crate::agent::chat_pane::selectable_md::{
 };
 use crate::browser::SandboxAnnotationMark;
 use crate::theme::SagePalette;
-use crate::ui::toast;
+use crate::ui::{toast, words};
 
 use super::AgentRightPane;
 use super::artifact_annotations::{ArtifactAnnotationsState, on_pane, on_pane_id};
@@ -312,16 +312,13 @@ pub(super) fn render_comment_box(
         .border_color(p.accent)
         .when_some(quote, |d, q| {
             d.child(
-                div()
+                words(11.0, p.text_muted, q.to_owned())
                     .mx(px(10.0))
                     .mt(px(8.0))
                     .pl(px(8.0))
                     .border_l_2()
                     .border_color(p.accent)
-                    .text_size(px(11.0))
-                    .text_color(p.text_muted)
-                    .truncate()
-                    .child(q.to_owned()),
+                    .truncate(),
             )
         })
         .child(
@@ -338,12 +335,7 @@ pub(super) fn render_comment_box(
                 .gap(px(6.0))
                 .px(px(10.0))
                 .pb(px(6.0))
-                .child(
-                    div()
-                        .text_size(px(11.0))
-                        .text_color(p.text_muted)
-                        .child(badge),
-                )
+                .child(words(11.0, p.text_muted, badge))
                 .child(actions),
         )
         .into_any_element()
