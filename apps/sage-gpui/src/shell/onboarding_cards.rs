@@ -141,9 +141,10 @@ pub(super) fn render_harness_row(
                         .child(
                             div()
                                 .text_size(px(11.5))
-                                .font_family(mono.clone())
                                 .text_color(palette.text_muted)
-                                .truncate()
+                                .when(!is_not_supported, |el| {
+                                    el.font_family(mono.clone()).truncate()
+                                })
                                 .child(subtitle),
                         ),
                 ),
