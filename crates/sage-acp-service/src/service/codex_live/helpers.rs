@@ -37,10 +37,6 @@ pub(super) fn after_launch(
     (operation + late, cleanup + late)
 }
 
-#[expect(
-    clippy::too_many_arguments,
-    reason = "the exit observer owns every handle the finished runner releases"
-)]
 pub(super) fn observe_runner(
     slot: &Arc<RuntimeSlot>,
     owner: &RuntimeOwner,
