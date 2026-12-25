@@ -351,32 +351,37 @@ fn a_folder_without_chats_does_not_take_over_the_access_of_another_chat(cx: &mut
     let project = runtime.create_project(&first).unwrap().project.unwrap().id;
     let chat = runtime.create_chat(&project).unwrap();
     let state = cx.new(|_| WorkbenchState::new(runtime.clone()));
+    let open = |s: &mut WorkbenchState, folder| {
+        runtime.create_project(folder).unwrap();
+        s.active_chat_id = None;
+        s.reload_bootstrap();
+    };
     state.update(cx, |s, cx| {
         let full = Some(SessionAccessMode::FullAccess);
         s.select_access_mode_for_chat(&chat, full, cx);
         assert_eq!(s.selected_access_mode, full);
 
-        runtime.create_project(&second).unwrap();
-        s.active_chat_id = None;
-        s.reload_bootstrap();
+        open(s, &second);
         let key = s.active_chat_key();
         assert_eq!(s.selection_for_chat(&key).access_mode, None);
 
         s.select_access_mode_for_chat(&key, full, cx);
         s.composer_drafts.insert(key.clone(), "unsent".into());
-        runtime.create_project(&third).unwrap();
-        s.reload_bootstrap();
+        open(s, &third);
         let read_only = Some(SessionAccessMode::ReadOnly);
         assert_eq!(s.selection_for_chat(&key).access_mode, read_only);
         assert_eq!(s.composer_drafts[&key], "unsent");
 
         s.select_access_mode_for_chat(&key, full, cx);
-        s.create_chat_in_project(&project, cx).unwrap();
+        s.attach_active_chat_to_project(&project, cx);
         assert_eq!(s.selected_access_mode, full, "chosen for this new chat");
 
-        runtime.create_project(&third).unwrap();
-        s.active_chat_id = None;
-        s.reload_bootstrap();
+        open(s, &third);
+        s.select_access_mode_for_chat(&key, full, cx);
+        s.create_chat_in_project(&project, cx).unwrap();
+        assert_eq!(s.selected_access_mode, read_only, "another project");
+
+        open(s, &third);
         s.select_access_mode_for_chat(&key, read_only, cx);
         s.create_new_chat(cx);
         let made = s.active_chat_id.clone().unwrap();
