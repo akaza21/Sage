@@ -271,7 +271,7 @@ pub(super) fn apply_gpui_theme_tokens(global: &mut Theme, palette: &SagePalette)
     } else {
         palette.hairline_strong
     };
-    c.ring = palette.hairline_strong;
+    c.ring = palette.accent;
     c.caret = palette.text_primary;
     // EE3/P3-17: neutral OS-style blue-slate text selection token from SagePalette.
     c.selection = palette.selection_bg;

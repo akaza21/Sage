@@ -1,8 +1,8 @@
 //! Composer text helpers, popover anchor placement, and Full Access confirmation card.
 
 use gpui::{
-    AnyElement, App, Div, Entity, FocusHandle, FontWeight, InteractiveElement, IntoElement,
-    ParentElement, SharedString, StatefulInteractiveElement, Styled, div, hsla, prelude::*, px,
+    AnyElement, App, Div, Entity, FontWeight, InteractiveElement, IntoElement, ParentElement,
+    SharedString, StatefulInteractiveElement, Styled, div, hsla, prelude::*, px,
 };
 use gpui_component::{Icon, h_flex};
 use gpui_kit_assets::IconName as AssetIcon;
@@ -14,7 +14,7 @@ use crate::agent::ChatSlot;
 use crate::popover::{popover_surface, render_anchored_popover};
 use crate::state::{WorkbenchState, composer::file_mention};
 use crate::theme::SagePalette;
-use crate::ui::{KeyboardStop as _, picks, step_menu_focus};
+use crate::ui::{KeyboardStop as _, picks};
 
 const ROOM_FOR_PROJECTS_BELOW: gpui::Pixels = px(810.0);
 
@@ -112,14 +112,6 @@ pub(super) fn footer_menu_edge(
     } else {
         above_message(4.0)
     }
-}
-
-pub(super) fn with_menu_keys(anchor: Div, focus: &FocusHandle) -> Div {
-    let menu = focus.clone();
-    anchor
-        .track_focus(focus)
-        .tab_group()
-        .on_key_down(move |event, window, cx| step_menu_focus(&menu, event, window, cx))
 }
 
 pub(super) fn render_popover_anchor(

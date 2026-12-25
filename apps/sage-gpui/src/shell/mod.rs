@@ -102,7 +102,7 @@ pub struct WorkbenchView {
     pub(super) saved_focus: Option<FocusHandle>,
     pub(super) focus_before_settings: Option<(WorkbenchWindowMode, FocusHandle)>,
     pub(super) focus_before_terminal: Option<FocusHandle>,
-    left_editor_at: Option<keyboard_place::EditorPlace>,
+    left_at: Vec<keyboard_place::LeftPlace>,
     last_focus: FocusTransition,
     last_overview_chat_id: Option<String>,
     last_overview_proj_rev: u64,
@@ -184,7 +184,7 @@ impl WorkbenchView {
             }
         });
         let keys_sub = note_typed_keys(&state, window, cx);
-        let focus_sub = cx.on_focus_lost(window, Self::keep_keyboard);
+        let focus_sub = cx.on_focus_lost(window, Self::replace_lost_place);
         let terminal_dock = cx.new(|cx| TerminalDock::new(state.clone(), window, cx));
         let agent_view =
             cx.new(|cx| AgentView::new(state.clone(), terminal_dock.clone(), window, cx));
@@ -205,7 +205,7 @@ impl WorkbenchView {
             )
         });
         let focus_handle = cx.focus_handle();
-        window.focus(&focus_handle, cx);
+        Self::give_first_keyboard(&focus_handle, window, cx);
         let root_focus_sub = cx.on_focus(&focus_handle, window, Self::give_keyboard_to_editor);
         state.update(cx, |s, cx| {
             s.root_focus_handle = Some(focus_handle.clone());
@@ -235,7 +235,7 @@ impl WorkbenchView {
             saved_focus: None,
             focus_before_settings: None,
             focus_before_terminal: None,
-            left_editor_at: None,
+            left_at: Vec::new(),
             last_focus,
             last_overview_chat_id: None,
             last_overview_proj_rev: 0,

@@ -16,7 +16,7 @@ use super::format::{format_work_duration, turn_work_bounds};
 use super::subagent_row::{SubagentRowProps, is_follow_up, render_subagent_row};
 use super::turn_items::TurnRenderCtx;
 use crate::theme::SagePalette;
-use crate::ui::fold_icon;
+use crate::ui::{KeyboardStop as _, fold_icon};
 
 pub(super) fn is_grouped_subagent_item(item: &ItemProjection) -> bool {
     match &item.content {
@@ -146,6 +146,7 @@ pub(super) fn render_turn_subagents(
         .border_color(transparent_black())
         .cursor_pointer()
         .tab_index(0)
+        .show_when_reached()
         .hover(move |header| header.bg(hover))
         .focus_visible(move |header| header.border_color(focus))
         .role(Role::Button)

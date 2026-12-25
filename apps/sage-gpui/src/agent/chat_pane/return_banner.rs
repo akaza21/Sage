@@ -15,7 +15,7 @@ use super::pane_ops::slot_width;
 use super::pending_turn::{chat_has_live_work, render_pending_send_turn};
 pub(super) use super::retry_folding::LoadedChatBodyProps;
 use super::retry_folding::{ChronologicalTurnsRenderArgs, render_chronological_turn_rows};
-use super::scroll_owner::{ScrollWriteKind, TranscriptScrollOwner};
+use super::scroll_owner::{ScrollWriteKind, TranscriptScrollOwner, scrolls_by_key};
 use super::selectable_md::{ChatScopeSlot, SelectionScope};
 use super::selection_overlay::wrap_chat_scroll_with_selection_scope;
 use super::thread_links::render_thread_links;
@@ -23,7 +23,7 @@ use super::turn_window::render_turn_row;
 use crate::back_button::BackButton;
 use crate::state::{ChatScrollMemory, DRAFT_CHAT_KEY, WorkbenchState};
 use crate::theme::SagePalette;
-use crate::ui::{cached_unless_screen_reader, ghost_icon_button};
+use crate::ui::{cached_unless_screen_reader, ghost_icon_button, on_reached};
 use gpui::{
     AnyElement, Context, Entity, InteractiveElement as _, IntoElement, MouseButton,
     ParentElement as _, SharedString, StatefulInteractiveElement as _, StyleRefinement,
@@ -199,6 +199,7 @@ pub(super) fn render_transcript(
         }))
         .py(px(20.0))
         .gap(px(TURN_GAP_PX));
+    scroll = on_reached(scroll, &pane_ref.scroll_handle, scrolls_by_key(pane));
     let mut scroll_child_count = 0usize;
     let mut drawn_frame = None;
     if let Some(chat) = chat {

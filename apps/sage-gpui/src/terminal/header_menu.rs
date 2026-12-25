@@ -6,7 +6,7 @@ use crate::popover::{PopoverDismissRegistry, anchor_from_button_bounds, closing}
 use crate::settings::TERMINAL_SHELLS;
 use crate::state::SettingsSection;
 use crate::theme::SagePalette;
-use crate::ui::{ContextMenu, ContextMenuItem, step_menu_focus};
+use crate::ui::{ContextMenu, ContextMenuItem, with_menu_keys};
 
 use super::TerminalDock;
 
@@ -58,10 +58,8 @@ impl TerminalDock {
     }
 
     pub(super) fn with_menu_keys(&self, card: Div) -> AnyElement {
-        let menu = self.menu_focus.clone();
-        card.track_focus(&self.menu_focus)
-            .on_key_down(move |event, window, cx| {
-                step_menu_focus(&menu, event, window, cx);
+        with_menu_keys(card, &self.menu_focus)
+            .on_key_down(|event, _, cx| {
                 if event.keystroke.key != "escape" {
                     cx.stop_propagation();
                 }

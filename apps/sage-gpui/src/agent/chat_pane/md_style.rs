@@ -63,7 +63,7 @@ pub fn code_block_corner_colors(theme: &Theme) -> CodeBlockCornerColors {
     bg.a = 1.0;
     CodeBlockCornerColors {
         bg,
-        border: theme.ring,
+        border: theme.list_active_border,
         hover_bg: theme.secondary_hover,
         fg: theme.muted_foreground,
         fg_hover: theme.foreground,

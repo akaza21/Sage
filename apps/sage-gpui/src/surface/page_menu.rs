@@ -1,12 +1,12 @@
 use gpui::{
-    AnyElement, App, Bounds, Context, Div, FocusHandle, InteractiveElement as _, IntoElement as _,
-    KeyDownEvent, Pixels, StatefulInteractiveElement as _, Window,
+    AnyElement, App, Bounds, Context, Div, FocusHandle, IntoElement as _, KeyDownEvent, Pixels,
+    StatefulInteractiveElement as _, Window,
 };
 use gpui_component::VirtualListScrollHandle;
 
 use crate::popover::{PopoverAnchor, render_popover_at};
 use crate::theme::SagePalette;
-use crate::ui::{CanDisable, MenuRow, step_menu_focus};
+use crate::ui::{CanDisable, MenuRow, with_menu_keys};
 
 pub(super) struct RowMenu {
     pub(super) key: String,
@@ -51,18 +51,12 @@ pub(crate) struct PageMenu<'a, V> {
 
 impl<V: 'static> PageMenu<'_, V> {
     pub(crate) fn render(self, content: Div, window: &Window, cx: &mut Context<V>) -> AnyElement {
-        let (view, close, menu) = (cx.weak_entity(), self.close, self.focus.clone());
+        let (view, close) = (cx.weak_entity(), self.close);
         render_popover_at(
             self.id,
             self.anchor,
             (self.width, 4.0),
-            content
-                .track_focus(self.focus)
-                .tab_group()
-                .on_key_down(move |event, window, cx| {
-                    step_menu_focus(&menu, event, window, cx);
-                })
-                .into_any_element(),
+            with_menu_keys(content, self.focus).into_any_element(),
             move |cx: &mut App| view.update(cx, close).unwrap_or(false),
             window,
             cx,

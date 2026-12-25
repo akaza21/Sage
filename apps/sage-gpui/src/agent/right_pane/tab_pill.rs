@@ -1,15 +1,21 @@
 //! The frame and the small buttons that every tab of the Agent right pane shares.
 
 use gpui::{
-    App, ClickEvent, Div, InteractiveElement as _, ParentElement as _, SharedString, Stateful,
-    StatefulInteractiveElement as _, Styled as _, Window, div, prelude::*, px,
+    App, ClickEvent, Div, FocusHandle, InteractiveElement as _, ParentElement as _, Role,
+    SharedString, Stateful, StatefulInteractiveElement as _, Styled as _, Window, div, prelude::*,
+    px,
 };
 use gpui_component::{Icon, IconName, h_flex};
 
 use crate::theme::SagePalette;
-use crate::ui::{Labeled as _, tinted_icon};
+use crate::ui::{KeyboardStop as _, Labeled as _, tinted_icon};
 
-pub(super) fn tab_pill_shell(tag: &str, active: bool, p: &SagePalette) -> Stateful<Div> {
+pub(super) fn tab_pill_shell(
+    tag: &str,
+    label: &str,
+    active: Option<&FocusHandle>,
+    p: &SagePalette,
+) -> Stateful<Div> {
     let selector = tag.to_owned();
     h_flex()
         .id(SharedString::from(tag.to_owned()))
@@ -24,8 +30,14 @@ pub(super) fn tab_pill_shell(tag: &str, active: bool, p: &SagePalette) -> Statef
         .px(px(7.0))
         .gap(px(5.0))
         .cursor_pointer()
-        .when(active, |d| d.bg(p.row_selected))
-        .when(!active, |d| d.hover(|h| h.bg(p.row_hover)))
+        .role(Role::Tab)
+        .aria_label(label.to_owned())
+        .aria_selected(active.is_some())
+        .keyboard_stop(p)
+        .map(|tab| match active {
+            Some(focus) => tab.track_focus(focus).bg(p.row_selected),
+            None => tab.hover(|h| h.bg(p.row_hover)),
+        })
 }
 
 fn group_of(tag: &str) -> SharedString {
@@ -58,6 +70,7 @@ pub(super) fn tab_button(
         })
         .hover(|h| h.bg(p.fill_soft))
         .labeled(tip)
+        .keyboard_stop(p)
         .on_click(move |event, window, cx| {
             cx.stop_propagation();
             on_click(event, window, cx);
