@@ -1,6 +1,10 @@
 use std::fs;
 
-use gpui::{AppContext as _, KeyUpEvent, Keystroke, TestAppContext, VisualTestContext};
+use gpui::{
+    AppContext as _, KeyUpEvent, Keystroke, Modifiers, MouseButton, TestAppContext,
+    VisualTestContext, point, px,
+};
+use gpui_component::input::{Copy, SelectAll};
 use sage_domain::chat::WorkbenchWindowMode::{Agent, Editor};
 use sage_gpui::runtime::BackendRuntime;
 use sage_gpui::state::{PendingTerminalCommand, RightPaneLens, WorkbenchState};
@@ -76,13 +80,37 @@ fn editor_dock_sleeps_idle_shells_and_keeps_used_and_agent_shells(cx: &mut TestA
         cx.notify();
     });
     settle(vcx);
+    let release_enter = |vcx: &mut VisualTestContext| {
+        let keystroke = Keystroke::parse("enter").unwrap();
+        vcx.simulate_event(KeyUpEvent { keystroke });
+        settle(vcx);
+    };
     click(vcx, "term-other-projects-btn");
     vcx.simulate_keystrokes("down enter");
-    vcx.simulate_event(KeyUpEvent {
-        keystroke: Keystroke::parse("enter").unwrap(),
-    });
-    settle(vcx);
+    release_enter(vcx);
     step(vcx, None, 2, "the menu's first key press closes one shell");
+
+    let terminal = point(px(300.), px(300.));
+    vcx.simulate_click(terminal, Modifiers::default());
+    let shown = |vcx: &mut VisualTestContext| {
+        vcx.dispatch_action(SelectAll);
+        vcx.dispatch_action(Copy);
+        let copied = vcx.read_from_clipboard().and_then(|copied| copied.text());
+        copied.unwrap_or_default()
+    };
+    vcx.simulate_input("echo old");
+    vcx.simulate_keystrokes("enter");
+    wait_until(vcx, "a prompt after the output", |vcx| {
+        let text = shown(vcx);
+        let after = text.trim().rsplit_once("\nold");
+        after.is_some_and(|(_, prompt)| !prompt.is_empty())
+    });
+    vcx.simulate_mouse_down(terminal, MouseButton::Right, Modifiers::default());
+    settle(vcx);
+    vcx.simulate_keystrokes("up enter");
+    release_enter(vcx);
+    let left = shown(vcx);
+    assert!(!left.trim().is_empty() && !left.contains("old"), "{left:?}");
     let _ = rt.terminals().shutdown();
 }
 

@@ -107,6 +107,7 @@ pub(super) struct KeyInputSpec {
     pub modifiers: u8,
 }
 
+const STREAM_QUIET: Duration = Duration::from_millis(150);
 const MAX_SCROLL_DELTA: f64 = 20_000.0;
 
 #[derive(Default)]
@@ -273,6 +274,16 @@ pub(super) fn insert_text(
     finish_input(session, 16)
 }
 
+pub(super) fn frame_scroll(frame: &Value) -> Option<(f64, f64)> {
+    let metadata = &frame["params"]["metadata"];
+    let offset = |key| Some(metadata[key].as_f64()?.max(0.0));
+    Some((offset("scrollOffsetX")?, offset("scrollOffsetY")?))
+}
+
+pub(super) fn scrolled(from: (f64, f64), to: (f64, f64)) -> bool {
+    (from.0 - to.0).abs() > 0.5 || (from.1 - to.1).abs() > 0.5
+}
+
 fn cmd_err(msg: &str) -> CdpError {
     CdpError::Command(msg.to_owned())
 }
@@ -372,15 +383,17 @@ impl ChromiumSession {
         wait: Duration,
     ) -> Result<Option<FrameSnapshot>, CdpError> {
         let deadline = Instant::now() + wait;
-        let mut latest = self.audio.pending_screencast.take();
-        if latest.as_ref().is_some_and(|m| self.is_settle_echo(m)) {
-            latest = None;
+        if let Some(waiting) = self.audio.pending_screencast.take()
+            && !self.is_settle_echo(&waiting)
+        {
+            self.audio.pending_screencast = Some(waiting);
         }
         for _ in 0..16 {
-            let rem = latest.as_ref().map_or_else(
-                || deadline.saturating_duration_since(Instant::now()),
-                |_| Duration::ZERO,
-            );
+            let rem = if self.audio.pending_screencast.is_some() {
+                Duration::ZERO
+            } else {
+                deadline.saturating_duration_since(Instant::now())
+            };
             let Some(msg) = self
                 .bus
                 .try_recv_session_event(&self.session_id, rem)
@@ -390,26 +403,32 @@ impl ChromiumSession {
             };
             if msg["method"].as_str() != Some("Page.screencastFrame") {
                 self.handle_session_event(&msg);
-                if latest.is_none() && Instant::now() >= deadline {
+                if self.audio.pending_screencast.is_none() && Instant::now() >= deadline {
                     break;
                 }
                 continue;
             }
             super::media_guard::ack_screencast_frame(&self.bus, &self.session_id, &msg)?;
             if !self.is_settle_echo(&msg) {
-                latest = Some(msg);
+                self.audio.replace_screencast(msg);
             }
         }
-        let Some(msg) = latest else { return Ok(None) };
-        let scroll = msg.pointer("/params/metadata").and_then(|m| {
-            Some((
-                m["scrollOffsetX"].as_f64()?.max(0.0),
-                m["scrollOffsetY"].as_f64()?.max(0.0),
-            ))
-        });
+        let Some(msg) = self.audio.pending_screencast.take() else {
+            if self
+                .audio
+                .stream_behind_since
+                .is_some_and(|t| t.elapsed() > STREAM_QUIET)
+            {
+                self.restart_screencast_if_active();
+            }
+            return Ok(None);
+        };
+        if let Some(since) = &mut self.audio.stream_behind_since {
+            *since = Instant::now();
+        }
+        let scroll = frame_scroll(&msg);
         if let Some(s) = scroll {
-            let prev = self.audio.last_scroll;
-            self.audio.title_dirty |= (s.0 - prev.0).abs() > 0.5 || (s.1 - prev.1).abs() > 0.5;
+            self.audio.title_dirty |= scrolled(self.audio.last_scroll, s);
             self.audio.last_scroll = s;
         }
         let Some(b64) = msg.pointer("/params/data").and_then(Value::as_str) else {

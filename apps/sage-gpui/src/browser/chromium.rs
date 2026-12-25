@@ -7,6 +7,7 @@ use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 
+use super::cdp_input::{frame_scroll, scrolled};
 pub(super) use super::cdp_pipe::CdpError;
 use super::cdp_pipe::CdpPipeBus;
 use super::chromium_launch::detect_chromium_binary;
@@ -284,17 +285,19 @@ impl ChromiumSession {
         let shot = self
             .bus
             .send_command_timeout(sid, "Page.captureScreenshot", params, rem()?)?;
-        if let Some(m) = lm {
-            self.audio.last_scroll = (m.page_x, m.page_y);
-        }
-        let scroll = Some(self.audio.last_scroll);
+        let captured = lm.map_or(self.audio.last_scroll, |m| (m.page_x, m.page_y));
+        let before = std::mem::replace(&mut self.audio.last_scroll, captured);
+        let scroll = Some(captured);
         self.drain_and_process_events();
-        if self.zoom > 1.0
-            && let Some(msg) = self.audio.pending_screencast.take()
-            && self.settle_echo.is_some()
-            && !self.is_settle_echo(&msg)
-        {
-            self.audio.pending_screencast = Some(msg);
+        let waiting = self.audio.pending_screencast.take();
+        let changed = waiting.as_ref().is_some_and(|msg| {
+            frame_scroll(msg).is_some_and(|at| scrolled(at, captured))
+                || self.zoom > 1.0 && self.settle_echo.is_some() && !self.is_settle_echo(msg)
+        });
+        if changed || scrolled(before, captured) {
+            self.audio.stream_behind_since = Some(Instant::now());
+        } else if self.zoom <= 1.0 {
+            self.audio.pending_screencast = waiting;
         }
         let b64 = shot["data"].as_str().ok_or_else(|| {
             CdpError::Command("CDP screenshot response missing image data".into())
@@ -321,6 +324,7 @@ impl ChromiumSession {
             super::cdp_pipe::INPUT_TIMEOUT,
         )?;
         self.screencast_active = true;
+        self.audio.stream_behind_since = None;
         if self
             .settle_capture_at
             .take()

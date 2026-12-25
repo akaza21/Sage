@@ -5,7 +5,9 @@ use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 use chat_turns::{loaded, turn};
-use gpui::{AppContext as _, Entity, Modifiers, TestAppContext, VisualTestContext, point, px};
+use gpui::{
+    AppContext as _, Entity, Hsla, Modifiers, TestAppContext, VisualTestContext, point, px,
+};
 use gpui_component::text::TextViewState;
 use project_with_chat::ProjectWithChat;
 use sage_acp_protocol::access_mode::{AccessModeCapability, SessionAccessMode as M};
@@ -43,6 +45,7 @@ use sage_gpui::agent::{
 use sage_gpui::runtime::{BackendEvent, BackendRuntime, SendPromptRequest};
 use sage_gpui::shell::WorkbenchView;
 use sage_gpui::state::{PermissionTarget, SentPrompt, WorkbenchState};
+use sage_gpui::theme::SagePalette;
 use sage_test_support::TestTempDir;
 
 #[test]
@@ -2832,4 +2835,27 @@ fn stopping_an_open_question_leaves_no_retry_under_its_submit_button(cx: &mut Te
     update_turns(&state, vcx, stopped.turns.as_slice().to_vec());
     let retry = vcx.debug_bounds(retry).expect(retry);
     assert!(retry.right() < submit.left(), "{retry:?} under {submit:?}");
+}
+
+#[test]
+fn your_own_messages_are_readable_in_every_palette() {
+    let luminance = |color: Hsla| {
+        let color = color.to_rgb();
+        let linear = |c: f32| match c {
+            c if c <= 0.04045 => c / 12.92,
+            c => ((c + 0.055) / 1.055).powf(2.4),
+        };
+        0.2126 * linear(color.r) + 0.7152 * linear(color.g) + 0.0722 * linear(color.b)
+    };
+    for palette in [
+        SagePalette::linear_charcoal(),
+        SagePalette::original_dark(),
+        SagePalette::light(),
+    ] {
+        let message = luminance(palette.card.blend(palette.accent_surface)) + 0.05;
+        for text in [palette.text_primary, palette.text_secondary] {
+            let text = luminance(text) + 0.05;
+            assert!(text.max(message) / text.min(message) >= 4.5);
+        }
+    }
 }

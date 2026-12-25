@@ -1,5 +1,7 @@
 //! Per-session CDP navigation, screencast, and OOPIF target event handling for `AudioGuard`.
 
+use std::time::Instant;
+
 use serde_json::{Value, json};
 
 use super::super::cdp_pipe::{CdpError, CdpPipeBus};
@@ -147,6 +149,14 @@ impl AudioGuard {
         }
     }
 
+    pub(in super::super) fn replace_screencast(&mut self, msg: Value) {
+        let differs = |old: &Value| old["params"]["data"] != msg["params"]["data"];
+        if self.pending_screencast.as_ref().is_some_and(differs) {
+            self.stream_behind_since = Some(Instant::now());
+        }
+        self.pending_screencast = Some(msg);
+    }
+
     pub(in super::super) fn drain_events(
         &mut self,
         bus: &CdpPipeBus,
@@ -171,7 +181,7 @@ impl AudioGuard {
                 if msg["method"].as_str() == Some("Page.screencastFrame") {
                     let _ = ack_screencast_frame(bus, &sid, &msg);
                     if sid == session_id {
-                        self.pending_screencast = Some(msg);
+                        self.replace_screencast(msg);
                     }
                     continue;
                 }

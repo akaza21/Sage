@@ -162,7 +162,8 @@ fn a_zoomed_page_is_sharp_and_its_moving_pictures_need_no_captures(cx: &mut Test
     let _chromium = claim_shared_chromium(cx);
     let port = serve(|path, _| match path {
         "/moving" => html(
-            "<title>Moving</title><div id='n'></div><script>let n=0;setInterval(()=>{document.getElementById('n').textContent=n++},80)</script>",
+            "<title>Moving</title><div id='n'></div><script>let n=0;const t=setInterval(()=>{document.getElementById('n').textContent=n++},16);\
+             addEventListener('click',()=>{clearInterval(t);document.documentElement.style.background='#0c0'})</script>",
         ),
         _ => html(
             "<title>1</title><script>addEventListener('resize',()=>{document.title=devicePixelRatio/devicePixelRatio0});const devicePixelRatio0=devicePixelRatio</script>",
@@ -191,17 +192,28 @@ fn a_zoomed_page_is_sharp_and_its_moving_pictures_need_no_captures(cx: &mut Test
 
     load(vcx, &pane, &format!("http://127.0.0.1:{port}/moving"));
     wait_for_title(vcx, &pane, "Moving");
+    let wait_for_pictures = |vcx: &mut VisualTestContext, wanted: i32| {
+        let mut last = Arc::as_ptr(&frame(vcx, &pane));
+        let mut pictures = 0;
+        wait_for(vcx, "new pictures", |vcx| {
+            let new = frame(vcx, &pane);
+            assert!(frame_width(vcx, &pane) >= 0.95 * drawn / 1.5 * scale);
+            pictures += i32::from(last != Arc::as_ptr(&new));
+            last = Arc::as_ptr(&new);
+            pictures >= wanted
+        });
+    };
+    wait_for_pictures(vcx, 2);
     let captured = captures(vcx, &pane);
-    let mut last = Arc::as_ptr(&frame(vcx, &pane));
-    let mut pictures = 0;
-    wait_for(vcx, "five new pictures", |vcx| {
-        let new = frame(vcx, &pane);
-        assert!(frame_width(vcx, &pane) >= 0.95 * drawn / 1.5 * scale);
-        pictures += i32::from(last != Arc::as_ptr(&new));
-        last = Arc::as_ptr(&new);
-        pictures >= 5
-    });
+    wait_for_pictures(vcx, 5);
     assert_eq!(captures(vcx, &pane), captured);
+    let middle = bounds(vcx, "browser-live-frame").center();
+    click_at(vcx, middle);
+    wait_for(vcx, "the last change", |vcx| {
+        let picture = frame(vcx, &pane);
+        let last_pixel = picture.as_bytes(0).unwrap().last_chunk::<4>().unwrap();
+        last_pixel[1] > 150 && last_pixel[0] < 100
+    });
 }
 
 #[gpui::test]
