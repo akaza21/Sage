@@ -19,6 +19,9 @@ use super::earlier_turns::{
 use crate::agent::widgets::conversation_column;
 use crate::theme::SagePalette;
 
+pub(super) const LOAD_EARLIER_ROW_PX: f32 = 28.0;
+pub(super) const TURN_GAP_PX: f32 = 20.0;
+
 pub(super) struct LoadEarlierRowProps<'a> {
     pub slot_tag: &'a str,
     pub loading: bool,
@@ -75,7 +78,7 @@ pub(super) fn render_load_earlier_turns_row(
         .child(
             h_flex()
                 .id(SharedString::from(format!("load-earlier-{slot_tag}")))
-                .h(px(28.0))
+                .h(px(LOAD_EARLIER_ROW_PX))
                 .px(px(12.0))
                 .gap(px(6.0))
                 .items_center()
@@ -312,6 +315,7 @@ impl ChatPane {
         }
         let Some(cursor) = self.earlier_turns.unloaded_newer_cursors.pop() else {
             self.earlier_turns.reattach_live_newest(false);
+            self.follow_bottom.pause();
             if self.earlier_turns.pages.len() >= MAX_EARLIER_WINDOW_PAGES {
                 self.earlier_turns.pending_scroll_restore =
                     Some(PendingScrollRestore::AfterBottomAppendTrimTop {

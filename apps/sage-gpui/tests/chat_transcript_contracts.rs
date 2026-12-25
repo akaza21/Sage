@@ -392,11 +392,17 @@ fn scrolling_through_a_long_history_never_jumps(cx: &mut TestAppContext) {
         }
     }
     assert!(newest_is_unloaded(vcx));
-    let mut shown = None;
+    let mut shown: Option<(usize, f32)> = None;
     for _ in 0..40 {
         wheel(vcx, -800.0);
         draw(vcx);
-        let visible = (127..=150).rev().find_map(|turn| {
+        if let Some((turn, before)) = shown
+            && let Some(after) = top_of(vcx, turn)
+        {
+            let moved = before - after;
+            assert!((-1.0..=801.0).contains(&moved), "jumped by {moved}");
+        }
+        let visible = (91..=150).rev().find_map(|turn| {
             let top = top_of(vcx, turn)?;
             (80.0..=440.0).contains(&top).then_some((turn, top))
         });

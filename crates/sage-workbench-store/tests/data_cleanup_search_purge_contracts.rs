@@ -10,7 +10,8 @@ use sage_acp_protocol::{
 use sage_acp_store::{StartSessionCommand, hex_digest, load_chat_page, start_session};
 use sage_db::chat_search_index::IndexedChatItem;
 use sage_workbench_store::{
-    CleanupScope, DataCleanupStore, create_private_chat, set_private_chat_project,
+    CleanupScope, DataCleanupStore, ProjectChatSearchRequest, create_private_chat,
+    search_project_chats, set_private_chat_project,
 };
 
 #[test]
@@ -48,7 +49,19 @@ fn cleaning_up_archived_chats_also_removes_their_text_from_search() {
         .unwrap();
     assert_eq!(outcome.deleted, [archived]);
     assert!(outcome.refusal.is_none());
-    assert_eq!(found(), [live]);
+    assert_eq!(found(), [live.clone()]);
+
+    let short = store.db.chat_search_index().query(&store.project, "NE", 10);
+    assert_eq!(short.unwrap().len(), 1);
+    execute(&store, "UPDATE chats SET title='Übersicht Walk 995'", []);
+    let request = ProjectChatSearchRequest {
+        project_id: store.project.clone(),
+        project_generation: 0,
+        expected_transition_epoch: 0,
+        query: "übersicht walk".into(),
+    };
+    let found = search_project_chats(&store.db, &request).unwrap().results;
+    assert!(found.iter().any(|hit| hit.chat_id == live));
 }
 
 fn add_private_chat(store: &TestStore) -> (String, String) {
