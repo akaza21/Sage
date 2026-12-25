@@ -974,7 +974,7 @@ fn now_opens_the_fork_whose_answer_or_request_it_shows(cx: &mut TestAppContext) 
     seed_item(&rt, &fork, &ids, "completed", RESULT, 31);
     for asks in [false, true] {
         if asks {
-            seed_request(&rt, &project, &fork, PERMISSION, 40);
+            seed_request_in(&rt, &project, &fork, &ids, PERMISSION, 40);
         }
         now.state.update(now.cx, |s, cx| {
             s.select_chat(main.clone(), cx);

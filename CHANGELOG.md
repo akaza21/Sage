@@ -116,6 +116,9 @@ and Sage uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Usage: an older session no longer replaces newer numbers and rows of Claude's usage. When an agent works but sent no usage, its card says so and no longer claims that you must sign in. The note about a usage limit goes away within a minute after the limit has reset.
 - A page in the browser stays sharp above 100% zoom. Before, its text turned slightly blurry a moment after the page loaded.
 - A chat opens as soon as its messages are read, also while news about it keeps coming. Before, each piece of news started the loading again, so the chat could stay empty for seconds after a start.
+- `Open in Agent` on Now and in Peek opens the fork or side thread whose answer or question is shown. Before, it opened the main chat of the thread.
+- In Projects and Threads, `Shift+F10` opens the menu of the first row when none is chosen yet. Before, it did nothing until an arrow key chose a row.
+- After a click on Refresh in Files, `Tab` goes on from there. Before, it could start at the top left of the window.
 - Clear Terminal in PowerShell leaves no empty lines at the top when you type right after it.
 - A file under Artifacts in Overview opens in Editor, as it does in the Artifacts tab. Before, the click did nothing you could see. With more than five artifacts, `Browse all` in the last row opens the list of all of them, with its search.
 - The notice that pinned apps could not be loaded shows once. Before, every browser tab showed it again.
