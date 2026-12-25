@@ -214,7 +214,7 @@ pub(super) fn load_project_roots(
     Ok(roots)
 }
 
-fn load_turn_rows(
+pub(super) fn load_turn_rows(
     connection: &rusqlite::Connection,
     project: &SageProjectId,
     chat: &SageChatId,

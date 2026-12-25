@@ -979,13 +979,20 @@ async fn files_a_codex_command_changes_are_reported_and_other_edits_are_not() {
         let line = format!("{frame}\n");
         pump.push_stdout_chunk(line.as_bytes(), now).await.unwrap();
     };
+    let tasks = tokio::runtime::Handle::current().metrics();
+    let tasks_before = tasks.num_alive_tasks();
+    let folder_is_read = async || {
+        while tasks.num_alive_tasks() > tasks_before {
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+    };
     push(frame("turn/started", Value::Null)).await;
-    tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+    folder_is_read().await;
     for (id, change) in by_command {
         push(frame("item/started", command(id, "inProgress"))).await;
         change();
         push(frame("item/completed", command(id, "completed"))).await;
-        tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+        folder_is_read().await;
         if id == "one" {
             push(frame("item/started", patch("inProgress"))).await;
             write("readme.txt", "patched\n");

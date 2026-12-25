@@ -14,6 +14,7 @@ mod composer_chips;
 mod deleted_chats;
 mod dispatch;
 mod draft_ops;
+mod earlier_edits;
 pub(crate) mod editor_chat;
 mod editor_folders;
 mod editor_options;
@@ -68,12 +69,11 @@ use crate::runtime::BackendRuntime;
 use crate::theme::DarkThemePreset;
 
 pub(crate) use self::editor_resource_ops::{committed_tab_id, editor_tab_id, short_oid};
-pub(crate) use changes::is_edit_made;
 pub use changes::{
-    ChatEditedFile, ChatTurnFilter, GitStatusTone, chat_edited_files, chat_edited_files_for_filter,
-    chat_edited_files_with_turns, git_status_badge, git_status_badge_for_field,
+    ChatTurnFilter, GitStatusTone, chat_edited_files, git_status_badge, git_status_badge_for_field,
     git_status_is_staged, git_status_is_unstaged,
 };
+pub(crate) use changes::{chat_edited_files_for_filter, is_edit_made};
 pub use citation_format::{LINE_COMMENT_LABEL, compose_prompt, format_citation_payload};
 pub use clipboard::{ClipboardPastePayload, classify_clipboard_paste};
 pub use composer::{
