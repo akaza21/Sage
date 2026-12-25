@@ -1,4 +1,5 @@
 use super::*;
+use sage_core::sync::lock;
 
 pub(in crate::service) struct CancelOnDrop {
     gate: Arc<CodexOperationGate>,
@@ -8,11 +9,7 @@ pub(in crate::service) struct CancelOnDrop {
 impl Drop for CancelOnDrop {
     fn drop(&mut self) {
         let cancellation = {
-            let mut active = self
-                .gate
-                .active
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            let mut active = lock(&self.gate.active);
             self.cancelled.store(true, Ordering::Release);
             active
                 .running
@@ -24,8 +21,7 @@ impl Drop for CancelOnDrop {
                 })
         };
         if let Some(cancellation) = cancellation {
-            let _ = cancellation
-                .request_parent_shutdown_until(Instant::now() + Duration::from_millis(1));
+            let _ = stop_until(&cancellation, Instant::now() + Duration::from_millis(1));
         }
     }
 }
@@ -59,7 +55,7 @@ impl CodexOperationGate {
 
     fn request_ephemeral_cancel(
         active: &mut ActiveState,
-    ) -> (Vec<Settlement>, Option<Arc<dyn CodexOperationCancellation>>) {
+    ) -> (Vec<Settlement>, Option<RunnerControl>) {
         match active
             .running
             .iter_mut()
@@ -80,9 +76,7 @@ impl CodexOperationGate {
             Err(_) => return (Vec::new(), Err(CodexDiscoveryRunError::Cleanup)),
         };
         let deadline = Instant::now() + Duration::from_millis(1);
-        let result = cancellation.map_or(Ok(()), |value| {
-            value.request_parent_shutdown_until(deadline)
-        });
+        let result = cancellation.map_or(Ok(()), |value| stop_until(&value, deadline));
         (settlements, result)
     }
 
@@ -112,7 +106,7 @@ impl CodexOperationGate {
         let result = cancellations
             .into_iter()
             .flatten()
-            .map(|cancellation| cancellation.request_parent_shutdown_until(deadline))
+            .map(|cancellation| stop_until(&cancellation, deadline))
             .fold(Ok(()), Result::and);
         (settlements, result)
     }
@@ -151,15 +145,9 @@ impl CodexOperationGate {
     }
 
     pub(super) fn finish_active(&self, id: u64, settlement: Result<(), CodexDiscoveryRunError>) {
-        let mut active = self
-            .active
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut active = lock(&self.active);
         if let Some(slot) = active.slot_mut(id) {
-            *slot
-                .settlement
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(settlement);
+            *lock(&slot.settlement) = Some(settlement);
         }
         active.running.retain(|slot| slot.id != id);
         self.active_changed.notify_all();

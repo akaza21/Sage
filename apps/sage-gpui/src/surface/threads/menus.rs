@@ -1,145 +1,71 @@
 use gpui::{
-    AnyElement, ClickEvent, Context, InteractiveElement as _, IntoElement as _, ParentElement as _,
+    AnyElement, Context, InteractiveElement as _, IntoElement as _, ParentElement as _,
     SharedString, Styled as _, Window, px,
 };
 use gpui_component::{scroll::ScrollableElement as _, v_flex};
 use gpui_kit_assets::IconName as AssetIcon;
 
-use super::super::page_menu::{PageMenu, menu_item};
-use super::super::thread_menu::{MENU_EDGE, MENU_ROW_H, MENU_W, THREAD_MENU_SIZE, thread_menu};
+use super::super::page_menu::{PageMenu, menu_id, menu_item};
+use super::super::row_list::ListPage as _;
+use super::super::thread_menu::{MENU_W, thread_menu};
 use super::ThreadsPage;
 use super::board::Grouping;
 use super::filter::ProjectFilter;
 use super::order::ThreadOrder;
-use crate::popover::{
-    BoundsCell, PopoverAnchor, PopoverDismissRegistry, anchor_from_button_bounds, popover_surface,
-};
+use crate::popover::{anchor_from_button_bounds, popover_surface};
 use crate::theme::SagePalette;
 use crate::ui::{MenuRow, menu_separator};
 
 const MAX_PROJECTS_H: f32 = 300.0;
 pub(super) const MARK_ALL_DONE: &str = "Mark all as done";
 
-#[derive(Clone, PartialEq)]
-pub(super) enum OpenMenu {
-    SavedViews,
-    Grouping,
-    Order,
-    Projects,
-    Thread {
-        thread_id: String,
-        anchor: PopoverAnchor,
-    },
-}
-
-impl OpenMenu {
-    pub(super) fn popover_id(&self) -> String {
-        match self {
-            Self::SavedViews => "threads-pop-saved-views".to_owned(),
-            Self::Grouping => "threads-pop-grouping".to_owned(),
-            Self::Order => "threads-pop-order".to_owned(),
-            Self::Projects => "threads-pop-projects".to_owned(),
-            Self::Thread { thread_id, .. } => format!("threads-pop-{thread_id}"),
-        }
-    }
-}
+pub(super) const SAVED_VIEWS: &str = "saved-views";
+pub(super) const GROUPING: &str = "grouping";
+pub(super) const ORDER: &str = "order";
+pub(super) const PROJECTS: &str = "projects";
 
 impl ThreadsPage {
-    pub(super) fn toggle_menu(
-        &mut self,
-        menu: OpenMenu,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let id = menu.popover_id();
-        let was_open = self
-            .menu
-            .as_ref()
-            .is_some_and(|open| open.popover_id() == id);
-        if PopoverDismissRegistry::should_open_on_toggle(&id, was_open, window, cx) {
-            if let OpenMenu::Thread { thread_id, .. } = &menu {
-                self.selected = Some(thread_id.clone());
-            }
-            self.menu = Some(menu);
-            self.focus_list = false;
-            window.prevent_default();
-            window.focus(&self.menu_focus, cx);
-            cx.notify();
-        } else {
-            self.close_menu(cx);
-        }
-    }
-
-    pub(super) fn toggle_thread_menu(
-        &mut self,
-        thread_id: &str,
-        event: &ClickEvent,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let menu = OpenMenu::Thread {
-            thread_id: thread_id.to_owned(),
-            anchor: anchor_from_button_bounds(&BoundsCell::default(), event.position()),
-        };
-        self.toggle_menu(menu, window, cx);
-    }
-
-    pub(super) fn close_menu(&mut self, cx: &mut Context<Self>) -> bool {
-        let Some(menu) = self.menu.take() else {
-            return false;
-        };
-        PopoverDismissRegistry::unregister(&menu.popover_id(), cx);
-        self.focus_list = true;
-        cx.notify();
-        true
-    }
-
-    pub(super) fn render_menu(
+    pub(super) fn render_open_menu(
         &self,
         palette: &SagePalette,
         window: &Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
-        let menu = self.menu.as_ref()?;
-        let (content, height, anchor) = match menu {
-            OpenMenu::SavedViews => {
+        let menu = self.list.menu.as_ref()?;
+        let (rows, button) = match menu.key.as_str() {
+            SAVED_VIEWS => {
                 return Some(self.render_saved_views(self.bounds.get()?.size, palette, window, cx));
             }
-            OpenMenu::Grouping => {
-                let bounds = self.grouping_button.get()?;
-                (
-                    popover_surface(palette)
-                        .w(px(MENU_W))
-                        .child(self.render_grouping_rows(palette, cx)),
-                    Grouping::EACH.len() as f32 * MENU_ROW_H + MENU_EDGE,
-                    anchor_from_button_bounds(&self.grouping_button, bounds.center()),
-                )
-            }
-            OpenMenu::Order => {
-                let bounds = self.order_button.get()?;
-                (
-                    popover_surface(palette)
-                        .w(px(MENU_W))
-                        .child(self.render_order_rows(palette, cx)),
-                    (ThreadOrder::EACH.len() + 1) as f32 * MENU_ROW_H + MENU_EDGE,
-                    anchor_from_button_bounds(&self.order_button, bounds.center()),
-                )
-            }
-            OpenMenu::Projects => {
-                let rows = self.table.projects.len() + 1;
-                let bounds = self.project_button.get()?;
-                (
-                    popover_surface(palette)
-                        .w(px(MENU_W))
-                        .child(self.render_project_rows(palette, cx)),
-                    (rows as f32 * MENU_ROW_H).min(MAX_PROJECTS_H) + MENU_EDGE,
-                    anchor_from_button_bounds(&self.project_button, bounds.center()),
-                )
-            }
-            OpenMenu::Thread { thread_id, anchor } => {
-                let index = self.table.index_of(thread_id)?;
+            GROUPING => (
+                self.render_grouping_rows(palette, cx),
+                &self.grouping_button,
+            ),
+            ORDER => (self.render_order_rows(palette, cx), &self.order_button),
+            PROJECTS => (self.render_project_rows(palette, cx), &self.project_button),
+            _ => return self.render_thread_menu(palette, window, cx),
+        };
+        let menu = PageMenu {
+            id: menu_id(&menu.key),
+            anchor: anchor_from_button_bounds(button, button.get()?.center()),
+            width: MENU_W,
+            focus: &self.list.menu_focus,
+            close: Self::close_menu,
+        };
+        let content = popover_surface(palette).w(px(MENU_W)).child(rows);
+        Some(menu.render(content, window, cx))
+    }
+
+    fn render_thread_menu(
+        &self,
+        palette: &SagePalette,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        self.render_menu(
+            MENU_W,
+            |thread_id, _, cx| {
+                let index = self.list.index_of(thread_id)?;
                 let thread = &self.table.threads[self.table.items[index].thread()];
-                let thread = &thread.row.thread;
                 let mark_all = self.finished_threads(self.state.read(cx)).next().map(|_| {
                     let row = MenuRow::new("threads-menu-all-done", MARK_ALL_DONE)
                         .icon(AssetIcon::CircleCheck);
@@ -148,32 +74,19 @@ impl ThreadsPage {
                         this.mark_all_done(cx);
                     })
                 });
-                let height = THREAD_MENU_SIZE.1 + mark_all.iter().len() as f32 * MENU_ROW_H;
-                (
-                    thread_menu(
-                        thread,
-                        &self.state,
-                        &self.menu_focus,
-                        Self::close_menu,
-                        mark_all,
-                        palette,
-                        cx,
-                    ),
-                    height,
-                    *anchor,
-                )
-            }
-        };
-        PageMenu {
-            id: menu.popover_id(),
-            anchor,
-            width: MENU_W,
-            height,
-            page: &self.bounds,
-            focus: &self.menu_focus,
-            close: Self::close_menu,
-        }
-        .render(content, window, cx)
+                Some(thread_menu(
+                    &thread.row.thread,
+                    &self.state,
+                    &self.list.menu_focus,
+                    Self::close_menu,
+                    mark_all,
+                    palette,
+                    cx,
+                ))
+            },
+            window,
+            cx,
+        )
     }
 
     fn render_grouping_rows(&self, palette: &SagePalette, cx: &Context<Self>) -> AnyElement {

@@ -1,40 +1,23 @@
 use std::sync::Arc;
 
-use crate::{
-    CoordinatorActivationJournal, HostError, ProjectIntentAuthority, SqliteAdapterBatchJournal,
-};
-use sage_acp_core::{HarnessAdapter, ResourceMapper};
+use crate::{HostError, ProjectIntentAuthority};
 
 use super::super::{
-    ActiveCloseBeginState, CompletedActivationDriverParts, CompletedDriverParts,
-    CoordinatorZeroToken, DriverError, IdleCloseBeginState, PreparedActivationTurn,
-    PreparedProcessWrite, ProcessTreeControl, ReusableCloseBeginState, StdinTransport,
-    WorkerCommand, WorkerEnvelope, WorkerReply,
+    ActiveCloseBeginState, CompletedActivationDriverParts, CompletedDriverParts, DriverError,
+    HarnessProcess, IdleCloseBeginState, PreparedActivationTurn, PreparedProcessWrite,
+    ReusableCloseBeginState, WorkerCommand, WorkerEnvelope, WorkerReply,
 };
-use super::write_recovery::{
-    classify_begin_send_failure, classify_observe_failure, durable_commit_unknown, map_write,
-    retain_active_after_write_error,
-};
-use super::{FirstTurnWorkerContext, FirstTurnWorkerRecovery, FirstTurnWorkerState};
+use super::turn_write::{TurnAttempt, TurnStep, keep_active};
+use super::{ClosingStage, FirstTurnWorkerContext, FirstTurnWorkerState, closing};
 
 #[path = "turn/prepare_error.rs"]
 mod prepare_error;
 
-pub(super) async fn handle_reusable<A, R, T, C, Auth>(
-    parts: Box<
-        CompletedDriverParts<A, SqliteAdapterBatchJournal, R, T, C, crate::SessionTreeLease>,
-    >,
+pub(super) async fn handle_reusable<H: HarnessProcess, Auth: ProjectIntentAuthority>(
+    parts: Box<CompletedDriverParts<H>>,
     context: &FirstTurnWorkerContext<Auth>,
     envelope: WorkerEnvelope,
-) -> FirstTurnWorkerState<A, R, T, C>
-where
-    A: HarnessAdapter,
-    R: ResourceMapper,
-    T: StdinTransport,
-    C: ProcessTreeControl,
-    C::ZeroProof: CoordinatorZeroToken,
-    Auth: ProjectIntentAuthority,
-{
+) -> FirstTurnWorkerState<H> {
     let (command, responder) = envelope.into_parts();
     match command {
         WorkerCommand::PreparePrompt(intent) => {
@@ -74,9 +57,12 @@ where
             responder.respond(Ok(WorkerReply::Unit));
             FirstTurnWorkerState::Reusable(parts)
         }
-        WorkerCommand::BeginClose(command) => {
-            super::reusable::begin(ReusableCloseBeginState::new(*parts, command), responder).await
-        }
+        WorkerCommand::BeginClose(command) => closing::begun(
+            ReusableCloseBeginState::new(*parts, command).begin().await,
+            responder,
+            ClosingStage::ReusableDraining,
+            ClosingStage::ReusableBegin,
+        ),
         WorkerCommand::BeginPark => super::turn_park::begin_reusable(parts, responder).await,
         _ => {
             responder.respond(Err(HostError::State));
@@ -84,19 +70,11 @@ where
         }
     }
 }
-pub(super) async fn handle_idle<A, R, T, C, Auth>(
-    parts: Box<CompletedActivationDriverParts<A, CoordinatorActivationJournal, R, T, C>>,
+pub(super) async fn handle_idle<H: HarnessProcess, Auth: ProjectIntentAuthority>(
+    parts: Box<CompletedActivationDriverParts<H>>,
     context: &FirstTurnWorkerContext<Auth>,
     envelope: WorkerEnvelope,
-) -> FirstTurnWorkerState<A, R, T, C>
-where
-    A: HarnessAdapter,
-    R: ResourceMapper,
-    T: StdinTransport,
-    C: ProcessTreeControl,
-    C::ZeroProof: CoordinatorZeroToken,
-    Auth: ProjectIntentAuthority,
-{
+) -> FirstTurnWorkerState<H> {
     let (command, responder) = envelope.into_parts();
     match command {
         WorkerCommand::PreparePrompt(intent) => {
@@ -133,7 +111,7 @@ where
             }
         }
         WorkerCommand::BeginClose(command) => {
-            super::idle::begin(IdleCloseBeginState::activation(*parts), command, responder).await
+            closing::begin_idle(IdleCloseBeginState::activation(*parts), command, responder).await
         }
         _ => {
             responder.respond(Err(HostError::State));
@@ -142,31 +120,19 @@ where
     }
 }
 
-pub(super) async fn handle_prepared<A, R, T, C, Auth>(
-    turn: Box<PreparedActivationTurn<A, R, T, C>>,
+pub(super) async fn handle_prepared<H: HarnessProcess, Auth>(
+    turn: Box<PreparedActivationTurn<H>>,
     prompt: sage_acp_core::Prompt,
     access_mode: sage_acp_protocol::access_mode::SessionAccessMode,
     context: &FirstTurnWorkerContext<Auth>,
     envelope: WorkerEnvelope,
-) -> FirstTurnWorkerState<A, R, T, C>
-where
-    A: HarnessAdapter,
-    R: ResourceMapper,
-    T: StdinTransport,
-    C: ProcessTreeControl,
-    C::ZeroProof: CoordinatorZeroToken,
-{
+) -> FirstTurnWorkerState<H> {
     match &envelope.command {
         WorkerCommand::DispatchPrompt { owner, turn_id }
             if owner == &context.owner && turn_id == turn.dispatch.turn_id() => {}
-        WorkerCommand::BeginClose(command)
-            if command.project_id == context.owner.project_id
-                && command.chat_id == context.owner.chat_id
-                && command.session_id == context.owner.session_id
-                && command.runtime_epoch == context.owner.runtime_epoch =>
-        {
+        WorkerCommand::BeginClose(command) if command.is_for(&context.owner) => {
             drop(prompt);
-            return super::idle::begin(
+            return closing::begin_idle(
                 IdleCloseBeginState::prepared(*turn),
                 command.clone(),
                 envelope.into_parts().1,
@@ -186,26 +152,38 @@ where
         Ok(running) => running,
         Err(failure) => return prepare_error::settle_bind(*failure, envelope.into_parts().1),
     };
-    write_once(
-        PreparedProcessWrite::new(running, prompt, access_mode),
-        context,
-        envelope,
-    )
+    TurnAttempt {
+        active: PreparedProcessWrite::new(running, prompt, access_mode),
+        step: TurnStep::Send,
+        committed: false,
+    }
+    .run(context, envelope)
     .await
 }
 
-pub(super) async fn handle_active<A, R, T, C, Auth>(
-    mut active: Box<PreparedProcessWrite<A, SqliteAdapterBatchJournal, R, T, C>>,
+pub(super) async fn handle_active<H: HarnessProcess, Auth>(
+    mut active: Box<PreparedProcessWrite<H>>,
     context: &FirstTurnWorkerContext<Auth>,
     envelope: WorkerEnvelope,
-) -> FirstTurnWorkerState<A, R, T, C>
-where
-    A: HarnessAdapter,
-    R: ResourceMapper,
-    T: StdinTransport,
-    C: ProcessTreeControl,
-    C::ZeroProof: CoordinatorZeroToken,
-{
+) -> FirstTurnWorkerState<H> {
+    let asked = TurnStep::asked_by(
+        &envelope.command,
+        &context.owner,
+        active.turn.dispatch.turn_id(),
+    );
+    if let Some(step) = asked
+        && (step != TurnStep::Send || active.ready_for_write())
+    {
+        if matches!(step, TurnStep::Cancel(_)) {
+            active.reject_steer(HostError::Intent);
+        }
+        let turn = TurnAttempt {
+            active: *active,
+            step,
+            committed: false,
+        };
+        return super::boxed(|| turn.run(context, envelope)).await;
+    }
     match &envelope.command {
         WorkerCommand::ResolvePermission {
             owner,
@@ -233,69 +211,6 @@ where
                 }
             }
         }
-        WorkerCommand::DispatchPrompt { owner, turn_id }
-            if owner == &context.owner
-                && turn_id == active.turn.dispatch.turn_id()
-                && active.ready_for_write() =>
-        {
-            write_once(*active, context, envelope).await
-        }
-        WorkerCommand::ObserveSend {
-            owner,
-            turn_id,
-            observation,
-        } if owner == &context.owner && turn_id == active.turn.dispatch.turn_id() => {
-            let owner = owner.clone();
-            let turn_id = turn_id.clone();
-            let observation = *observation;
-            match active
-                .observe(observation, context.clock.now_millis())
-                .await
-            {
-                Ok(active) => {
-                    envelope.respond(Ok(WorkerReply::Unit));
-                    FirstTurnWorkerState::Active(Box::new(active))
-                }
-                Err(failure) if failure.state.projection_retry_pending() => {
-                    envelope.respond(Err(map_write(&failure.error)));
-                    FirstTurnWorkerState::Recovery(Box::new(FirstTurnWorkerRecovery::Observe {
-                        failure,
-                        owner,
-                        turn_id,
-                        observation,
-                    }))
-                }
-                Err(failure) => {
-                    classify_observe_failure(failure, owner, turn_id, observation, envelope)
-                }
-            }
-        }
-        WorkerCommand::BeginCancel(intent)
-            if intent.owner == context.owner
-                && intent.turn_id == *active.turn.dispatch.turn_id() =>
-        {
-            active.reject_steer(HostError::Intent);
-            let intent = intent.clone();
-            match active.begin_cancel(&intent).await {
-                Ok(active) => {
-                    envelope.respond(Ok(WorkerReply::Unit));
-                    FirstTurnWorkerState::Active(Box::new(active))
-                }
-                Err(failure) if durable_commit_unknown(&failure.error) => {
-                    envelope.respond(Err(map_write(&failure.error)));
-                    FirstTurnWorkerState::Active(Box::new(
-                        failure.state.mark_durable_mutation_unknown(),
-                    ))
-                }
-                Err(failure) => {
-                    envelope.respond(Err(map_write(&failure.error)));
-                    FirstTurnWorkerState::Recovery(Box::new(FirstTurnWorkerRecovery::BeginCancel {
-                        failure,
-                        intent,
-                    }))
-                }
-            }
-        }
         WorkerCommand::DispatchCancel(intent)
             if intent.owner == context.owner
                 && intent.turn_id == *active.turn.dispatch.turn_id() =>
@@ -305,7 +220,7 @@ where
                     envelope.respond(Ok(WorkerReply::Unit));
                     FirstTurnWorkerState::Active(Box::new(active))
                 }
-                Err(failure) => retain_active_after_write_error(failure, envelope),
+                Err(failure) => keep_active(*failure, envelope),
             }
         }
         WorkerCommand::Steer { .. } => {
@@ -317,36 +232,21 @@ where
             super::turn_steer::dispatch(&mut active, intent, deadline, completion, responder);
             FirstTurnWorkerState::Active(active)
         }
-        WorkerCommand::AcceptTerminal { owner, cursor }
-            if owner == &context.owner && cursor.turn_id() == active.turn.dispatch.turn_id() =>
-        {
-            let owner = owner.clone();
-            let cursor = cursor.clone();
-            super::boxed(|| {
-                super::turn_handoff::accept_terminal_once(*active, owner, cursor, context, envelope)
-            })
-            .await
-        }
         WorkerCommand::AcceptLatestCompleted => {
             super::boxed(|| super::turn_park::accept_latest_completed(*active, context, envelope))
                 .await
         }
         WorkerCommand::WaitZero { .. } => {
-            super::turn_park::wait_zero_active(*active, context, envelope).await
+            super::turn_park::wait_zero_active(active, context, envelope).await
         }
         WorkerCommand::ParkAfterZero { .. } => {
             super::turn_park::park_after_zero_active(*active, context, envelope)
         }
-        WorkerCommand::BeginClose(command)
-            if command.project_id == context.owner.project_id
-                && command.chat_id == context.owner.chat_id
-                && command.session_id == context.owner.session_id
-                && command.runtime_epoch == context.owner.runtime_epoch =>
-        {
+        WorkerCommand::BeginClose(command) if command.is_for(&context.owner) => {
             active.reject_steer(HostError::Closed);
-            super::active_close::begin(
+            closing::begin_active(
                 ActiveCloseBeginState::new(*active, command.clone()),
-                envelope,
+                envelope.into_parts().1,
             )
             .await
         }
@@ -354,28 +254,5 @@ where
             envelope.reject(HostError::Intent);
             FirstTurnWorkerState::Active(active)
         }
-    }
-}
-
-async fn write_once<A, R, T, C, Auth>(
-    active: PreparedProcessWrite<A, SqliteAdapterBatchJournal, R, T, C>,
-    context: &FirstTurnWorkerContext<Auth>,
-    envelope: WorkerEnvelope,
-) -> FirstTurnWorkerState<A, R, T, C>
-where
-    A: HarnessAdapter,
-    R: ResourceMapper,
-    T: StdinTransport,
-    C: ProcessTreeControl,
-    C::ZeroProof: CoordinatorZeroToken,
-{
-    let owner = context.owner.clone();
-    let turn_id = active.turn.dispatch.turn_id().clone();
-    match active.dispatch_once(context.clock.now_millis()).await {
-        Ok((active, write)) => {
-            envelope.respond(Ok(WorkerReply::Write(write)));
-            FirstTurnWorkerState::Active(Box::new(active))
-        }
-        Err(failure) => classify_begin_send_failure(failure, owner, turn_id, envelope),
     }
 }

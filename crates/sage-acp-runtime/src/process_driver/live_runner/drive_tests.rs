@@ -8,25 +8,19 @@ use std::{
 
 use sage_acp_core::{
     AdapterBatch, AdapterEgress, AdapterEvent, AdapterRuntimeError, EgressToken,
-    IncrementalFrameDecoder, NativeRpcIntent, NativeRpcReply, NativeRpcRequest, OutboundFrame,
-    Prompt,
-    test_support::{ScriptedAdapter, idle_intent_snapshot},
+    IncrementalFrameDecoder, NativeRpcIntent, NativeRpcReply, NativeRpcRequest, NoResources,
+    OutboundFrame, test_support::ScriptedAdapter,
 };
-use sage_acp_protocol::{
-    access_mode::SessionAccessMode,
-    contract::{ClientIntentId, ProjectGeneration},
-    session_config::{ConfigId, ConfigIntent, ConfigMutation, ConfigRevision},
-};
-use sage_acp_store::{DatabaseAcpStore, PrepareTurnCommand};
+use sage_acp_protocol::session_config::{ConfigId, ConfigIntent, ConfigMutation, ConfigRevision};
 
 use super::*;
 use crate::{
-    ActivatedSession, CompletedActivationDriverParts, DriverMailbox, HostOutcome, HostPromptIntent,
-    IdleActivationParts, LiveRuntimeEngine, ProcessLivePort, SendCoordinator, SystemDriverClock,
+    CompletedActivationDriverParts, DriverMailbox, HostOutcome, IdleActivationParts,
+    LiveRuntimeEngine, ProcessLivePort, ProcessOf, SystemDriverClock,
     process_driver::{
         WorkerReply,
         test_support::cancel_dispatch_observation::support::{
-            Authority, CancelTransport, Mapper, NoChildProcessControl, seed_activated_session,
+            CancelTransport, NoChildProcessControl, seed_activated_session,
         },
     },
 };
@@ -54,19 +48,9 @@ fn first_message_survives(
 ) {
     let root = sage_test_support::temp_dir::TestTempDir::new("sage-first-message-during-read");
     let executor = tokio::runtime::Runtime::new().unwrap();
-    let seeded = executor.block_on(seed_activated_session(
-        root.path(),
-        "chat-first-message",
-        "First message",
-        "first-message-journal",
-        "binding-test",
-        "11",
-        "22",
-        "intent-start",
-        "intent-activate",
-        "external-session",
-        |database| DatabaseAcpStore::new(database.clone()),
-    ));
+    let seeded = executor.block_on(seed_activated_session(root.path()));
+    let activated = seeded.activated();
+    let prompt = seeded.first_prompt();
     let owner = seeded.owner.clone();
     let writes = Arc::new(AtomicUsize::new(0));
     let reading = Arc::new(AtomicBool::new(false));
@@ -114,44 +98,16 @@ fn first_message_survives(
         });
     let clock: Arc<dyn crate::DriverClock> = Arc::new(SystemDriverClock);
     let mailbox = Arc::new(DriverMailbox::new().unwrap());
-    let idle = CompletedActivationDriverParts {
-        parts: IdleActivationParts::new(
-            adapter,
-            seeded.activation_journal,
-            Mapper,
-            ActivatedSession::for_test(
-                owner.clone(),
-                [0x11; 32],
-                seeded.external_session,
-                seeded.capabilities,
-            ),
-        ),
+    let context = seeded.worker_context(Arc::clone(&clock), Arc::clone(&mailbox), None);
+    let idle = CompletedActivationDriverParts::<ProcessOf<_, _, _, _>> {
+        parts: IdleActivationParts::new(adapter, seeded.activation_journal, NoResources, activated),
         idle_decoder: IncrementalFrameDecoder::new(),
         transport: CancelTransport {
             writes: Arc::clone(&writes),
         },
-        control: NoChildProcessControl {
-            zero_checks: Arc::default(),
-        },
+        control: NoChildProcessControl,
         owner: owner.clone(),
-        clock: Arc::clone(&clock),
-    };
-    let context = FirstTurnWorkerContext {
-        owner: owner.clone(),
-        coordinator: SendCoordinator::new(
-            Arc::new(Authority(idle_intent_snapshot(
-                &owner,
-                seeded.ready_projection_revision,
-            ))),
-            seeded.journal.clone(),
-            seeded.publisher.clone(),
-        ),
-        journal: seeded.journal.clone(),
-        publisher: seeded.publisher,
         clock,
-        mailbox: Arc::clone(&mailbox),
-        session_recovery: None,
-        zero_sequence: std::sync::atomic::AtomicU64::new(0),
     };
     let runner = std::thread::Builder::new()
         .stack_size(8 * 1024 * 1024)
@@ -208,22 +164,7 @@ fn first_message_survives(
     };
 
     deliver(before_prepare);
-    let turn = host
-        .prepare_prompt(HostPromptIntent {
-            command: PrepareTurnCommand {
-                project_id: owner.project_id.clone(),
-                project_generation: ProjectGeneration::ZERO,
-                chat_id: owner.chat_id.clone(),
-                session_id: owner.session_id.clone(),
-                runtime_epoch: owner.runtime_epoch,
-                expected_projection_revision: seeded.ready_projection_revision,
-                client_intent_id: ClientIntentId::new(),
-                prompt: Prompt::new("prompt", "first message").unwrap(),
-                now_millis: seeded.now_millis + 3,
-            },
-            access_mode: SessionAccessMode::ReadOnly,
-        })
-        .unwrap();
+    let turn = host.prepare_prompt(prompt).unwrap();
     deliver(before_dispatch);
     let sent = host.dispatch_prepared(owner, turn);
     deliver(after_dispatch);

@@ -26,16 +26,56 @@ impl CodexRuntime {
     ) -> Self {
         assert_eq!(platform, super::super::manifest::Platform::WindowsX86_64);
         let runtime_epoch = RuntimeEpoch::new(1).expect("fixture epoch");
+        Self::idle(super::super::state::CodexAdapter::for_test(
+            binding_digest,
+            runtime_epoch,
+            session_id,
+        ))
+    }
+
+    pub fn from_admitted_binding(
+        binding: Arc<AdmittedCodexBinding>,
+        project_root: CodexProjectRootAuthority,
+        runtime_epoch: RuntimeEpoch,
+        session_id: SageAgentSessionId,
+    ) -> Result<Self, AdapterRuntimeError> {
+        Self::from_admitted_binding_with_mcp(
+            binding,
+            project_root,
+            runtime_epoch,
+            session_id,
+            Default::default(),
+        )
+    }
+
+    pub fn from_admitted_binding_with_mcp(
+        binding: Arc<AdmittedCodexBinding>,
+        project_root: CodexProjectRootAuthority,
+        runtime_epoch: RuntimeEpoch,
+        session_id: SageAgentSessionId,
+        mcp: sage_acp_core::McpAdmission,
+    ) -> Result<Self, AdapterRuntimeError> {
+        let declared_test_commands = declared_test_commands_for_project(project_root.as_path());
+        let adapter = super::super::state::CodexAdapter::from_admitted_binding(
+            &binding,
+            runtime_epoch,
+            session_id,
+        );
+        Ok(Self {
+            launch_authority: RuntimeLaunchAuthority::admitted(binding, project_root)?,
+            mcp,
+            declared_test_commands,
+            ..Self::idle(adapter)
+        })
+    }
+
+    fn idle(inner: super::super::state::CodexAdapter) -> Self {
         Self {
             launch_authority: RuntimeLaunchAuthority::metadata_only(),
             mcp: Default::default(),
             artifact_stream: Default::default(),
             declared_test_commands: Default::default(),
-            inner: super::super::state::CodexAdapter::for_test(
-                binding_digest,
-                runtime_epoch,
-                session_id,
-            ),
+            inner,
             next_request_id: 0,
             snapshots: ItemSnapshots::new(),
             held: HeldOutput::default(),
@@ -64,70 +104,5 @@ impl CodexRuntime {
             session_config: None,
             last_rejection_note: None,
         }
-    }
-
-    pub fn from_admitted_binding(
-        binding: Arc<AdmittedCodexBinding>,
-        project_root: CodexProjectRootAuthority,
-        runtime_epoch: RuntimeEpoch,
-        session_id: SageAgentSessionId,
-    ) -> Result<Self, AdapterRuntimeError> {
-        Self::from_admitted_binding_with_mcp(
-            binding,
-            project_root,
-            runtime_epoch,
-            session_id,
-            Default::default(),
-        )
-    }
-
-    pub fn from_admitted_binding_with_mcp(
-        binding: Arc<AdmittedCodexBinding>,
-        project_root: CodexProjectRootAuthority,
-        runtime_epoch: RuntimeEpoch,
-        session_id: SageAgentSessionId,
-        mcp: sage_acp_core::McpAdmission,
-    ) -> Result<Self, AdapterRuntimeError> {
-        let declared_test_commands = declared_test_commands_for_project(project_root.as_path());
-        let mut runtime = Self {
-            launch_authority: RuntimeLaunchAuthority::metadata_only(),
-            mcp,
-            artifact_stream: Default::default(),
-            declared_test_commands,
-            inner: super::super::state::CodexAdapter::from_admitted_binding(
-                &binding,
-                runtime_epoch,
-                session_id,
-            ),
-            next_request_id: 0,
-            snapshots: ItemSnapshots::new(),
-            held: HeldOutput::default(),
-            poisoned: false,
-            pending_browser_failure_details: Vec::new(),
-            browser_failure_warning_logged: false,
-            native_rpc_reply: None,
-            usage: std::sync::Arc::default(),
-            rate_limits: Default::default(),
-            title: None,
-            title_settings: None,
-            title_model_override: None,
-            refusal_detail: None,
-            selected_model_id: None,
-            reported_model_id: None,
-            selected_model: None,
-            selected_effort: None,
-            launch_effort: Default::default(),
-            model_catalog: Default::default(),
-            model_list_requested: false,
-            model_catalog_idle_only: false,
-            model_catalog_entries: 0,
-            model_catalog_bytes: 0,
-            next_model_cursor: None,
-            model_pages_seen: 0,
-            session_config: None,
-            last_rejection_note: None,
-        };
-        runtime.launch_authority = RuntimeLaunchAuthority::admitted(binding, project_root)?;
-        Ok(runtime)
     }
 }

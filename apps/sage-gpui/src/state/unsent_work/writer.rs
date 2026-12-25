@@ -1,4 +1,5 @@
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use sage_core::sync::lock;
+use std::sync::{Arc, Mutex};
 
 use sage_workbench_store::{SettingsStore, UnsentWorkRow};
 
@@ -20,10 +21,6 @@ pub(super) struct Writer {
     pub(super) waiting: Arc<Mutex<Vec<Change>>>,
     writing: Arc<Mutex<()>>,
     pub(super) not_kept: Arc<Mutex<NotKept>>,
-}
-
-pub(super) fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
-    mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 impl Writer {

@@ -50,13 +50,6 @@ impl TreeControl {
     }
 
     #[cfg(test)]
-    pub fn terminate(&self, reason: TreeExit) -> Result<TreeExit, LaunchError> {
-        let deadline = Instant::now() + self.0.terminate_deadline;
-        self.request_termination(reason)?;
-        self.wait_until(deadline)
-    }
-
-    #[cfg(test)]
     pub(crate) fn root_has_exited(&self) -> bool {
         try_observe_exit(self.0.process.raw()).unwrap_or(false)
     }

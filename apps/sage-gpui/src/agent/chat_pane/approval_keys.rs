@@ -44,6 +44,7 @@ impl ChatPane {
             self.approval_focus = cx.focus_handle();
             self.answering.selected = None;
             self.answering.summary = Default::default();
+            self.answering.scroll = Default::default();
             self.question_choices.clear();
             self.approval_input
                 .update(cx, |inp, cx| inp.set_value("", window, cx));

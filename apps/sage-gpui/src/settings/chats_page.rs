@@ -2,10 +2,9 @@
 //! Transcript Display, Chat Titles, Notifications & Artifacts, and thread list preferences.
 
 use gpui::{
-    AnyElement, Context, IntoElement, ParentElement, SharedString, Styled, div,
-    prelude::FluentBuilder, px,
+    Context, Div, IntoElement, ParentElement, SharedString, Styled, prelude::FluentBuilder, px,
 };
-use gpui_component::{ActiveTheme as _, StyledExt as _, h_flex, v_flex};
+use gpui_component::{ActiveTheme as _, h_flex};
 use sage_domain::harness::{HarnessDefinition, ModelOption};
 
 use super::SettingsView;
@@ -13,13 +12,12 @@ use super::chats_titles::{
     render_default_model_row, render_notifications_and_artifacts_card, render_title_settings_card,
 };
 use super::chats_transcript::{render_threads_card, render_transcript_display_card};
-use super::harness_readiness::{default_selector_harnesses, resolve_displayed_default_harness_id};
-use super::harnesses::render_harness_pill;
-use super::ui::{
-    SegmentSize, card_row, card_section, divider, linear_card, section_header, segment_pill,
-    segmented_bar, setting_row, switch_row,
-};
+use super::harness_card::harness_pill;
+use super::harness_readiness::default_selector_harnesses;
+use super::rows::{choice_row, muted_text, page, row_title, rows_card, switch_row};
+use super::ui::{card_row, card_section};
 use crate::loading::{SpinnerSize, render_spinner};
+use crate::state::WorkbenchState;
 use crate::theme::SagePalette;
 use crate::ui::MenuScroll;
 
@@ -29,25 +27,16 @@ pub(super) fn render_chats(
     view: &SettingsView,
     palette: SagePalette,
     cx: &mut Context<SettingsView>,
-) -> AnyElement {
-    let (
-        harnesses,
-        selected_harness_id,
-        show_timestamps,
-        show_badges,
-        auto_pin,
-        cached_title_models,
-    ) = {
+) -> Div {
+    let (harnesses, show_timestamps, show_badges, auto_pin, cached_title_models) = {
         let s = view.state.read(cx);
-        let title_hid =
-            resolve_title_harness_id(view, &s.harnesses, s.selected_harness_id.as_deref());
+        let title_hid = resolve_title_harness_id(view, &s.harnesses);
         let cached = title_hid
             .as_deref()
             .map(|hid| s.cached_models_for_harness(hid).to_vec())
             .unwrap_or_default();
         (
             s.harnesses.clone(),
-            s.selected_harness_id.clone(),
             s.sidebar_show_timestamps,
             s.sidebar_show_badges,
             s.sidebar_auto_pin,
@@ -56,7 +45,7 @@ pub(super) fn render_chats(
     };
     let mono = cx.theme().mono_font_family.clone();
     let titles_on = view.title_prefs.enabled;
-    let title_hid = resolve_title_harness_id(view, &harnesses, selected_harness_id.as_deref());
+    let title_hid = resolve_title_harness_id(view, &harnesses);
     let title_models: Vec<ModelOption> =
         if title_hid == view.harness_models_for && !view.harness_models.is_empty() {
             view.harness_models.clone()
@@ -64,29 +53,32 @@ pub(super) fn render_chats(
             cached_title_models
         };
 
-    type SidebarToggleRow = (
-        &'static str,
-        &'static str,
-        &'static str,
-        bool,
-        fn(&mut crate::state::WorkbenchState),
-    );
-    let sidebar_rows: [SidebarToggleRow; 3] = [
-        (
+    let sidebar_switch = |id, title, detail, on, toggle: fn(&mut WorkbenchState)| {
+        let state = view.state.clone();
+        switch_row(id, title, detail, on, palette, move |_, _, cx| {
+            state.update(cx, |s, cx| {
+                toggle(s);
+                s.persist_agent_rail_view();
+                cx.notify();
+            });
+        })
+    };
+    let sidebar_rows = [
+        sidebar_switch(
             "chats-sidebar-timestamps",
             "Timestamps",
             "Show when each thread was last updated in Threads and Recents.",
             show_timestamps,
             |s| s.sidebar_show_timestamps = !s.sidebar_show_timestamps,
         ),
-        (
+        sidebar_switch(
             "chats-sidebar-badges",
             "Status Badges",
             "Show the status and the unread mark in Threads, Recents, and Peek. Failed, interrupted, and done always show.",
             show_badges,
             |s| s.sidebar_show_badges = !s.sidebar_show_badges,
         ),
-        (
+        sidebar_switch(
             "chats-sidebar-auto-pin",
             "Auto-Pin Active Chats",
             "Automatically pin chats to the top of Recents when you send a message.",
@@ -94,100 +86,57 @@ pub(super) fn render_chats(
             |s| s.sidebar_auto_pin = !s.sidebar_auto_pin,
         ),
     ];
-    let mut sidebar_card = linear_card(palette);
-    for (idx, (id, title, desc, on, toggle)) in sidebar_rows.into_iter().enumerate() {
-        if idx > 0 {
-            sidebar_card = sidebar_card.child(divider(palette));
-        }
-        sidebar_card = sidebar_card.child(switch_row(
-            id,
-            title,
-            desc,
-            on,
-            palette,
-            cx.listener(move |this, _, _, cx| {
-                this.state.update(cx, |s, cx| {
-                    toggle(s);
-                    s.persist_agent_rail_view();
-                    cx.notify();
-                });
-            }),
-        ));
-    }
 
-    v_flex()
-        .gap(px(24.0))
-        .child(section_header(
-            "Chats",
-            "New chat defaults, transcript display, automatic titles, notifications, and thread lists.",
-            palette,
+    page(
+        "Chats",
+        "New chat defaults, transcript display, automatic titles, notifications, and thread lists.",
+        palette,
+    )
+    .when(!harnesses.is_empty(), |el| {
+        el.child(render_new_chat_defaults_card(
+            view, &harnesses, palette, &mono, cx,
         ))
-        .when(!harnesses.is_empty(), |el| {
-            el.child(render_new_chat_defaults_card(
-                view,
-                &harnesses,
-                selected_harness_id.as_deref(),
-                palette,
-                &mono,
-                cx,
-            ))
-        })
-        .child(render_transcript_display_card(view, palette, cx))
-        .child(render_threads_card(view, palette, cx))
-        .child(render_title_settings_card(
-            view,
-            &harnesses,
-            title_hid.as_deref(),
-            &title_models,
-            titles_on,
-            palette,
-            cx,
-        ))
-        .child(render_notifications_and_artifacts_card(view, palette, cx))
-        .child(card_section(
-            "Thread Lists",
-            Some("Choose what thread rows show, and pin threads automatically."),
-            sidebar_card,
-            palette,
-        ))
-        .into_any_element()
+    })
+    .child(render_transcript_display_card(view, palette, cx))
+    .child(render_threads_card(view, palette, cx))
+    .child(render_title_settings_card(
+        view,
+        &harnesses,
+        title_hid.as_deref(),
+        &title_models,
+        titles_on,
+        palette,
+        cx,
+    ))
+    .child(render_notifications_and_artifacts_card(view, palette, cx))
+    .child(card_section(
+        "Thread Lists",
+        Some("Choose what thread rows show, and pin threads automatically."),
+        rows_card(sidebar_rows, palette),
+        palette,
+    ))
 }
 
 fn resolve_title_harness_id(
     view: &SettingsView,
     harnesses: &[HarnessDefinition],
-    selected_harness_id: Option<&str>,
 ) -> Option<String> {
     view.title_model_harness_id
         .clone()
         .filter(|id| harnesses.iter().any(|h| h.id == *id))
-        .or_else(|| {
-            resolve_displayed_default_harness_id(
-                harnesses,
-                &view.ui_appearance.disabled_harnesses,
-                view.configured_default_harness_id.as_deref(),
-                selected_harness_id,
-            )
-            .map(str::to_owned)
-        })
+        .or_else(|| view.default_harness_id(harnesses).map(str::to_owned))
         .or_else(|| harnesses.first().map(|h| h.id.clone()))
 }
 
 fn render_new_chat_defaults_card(
     view: &SettingsView,
     harnesses: &[HarnessDefinition],
-    selected_harness_id: Option<&str>,
     palette: SagePalette,
     mono: &SharedString,
     cx: &mut Context<SettingsView>,
-) -> AnyElement {
+) -> Div {
     let usable = default_selector_harnesses(harnesses, &view.ui_appearance.disabled_harnesses);
-    let effective_default_id = resolve_displayed_default_harness_id(
-        harnesses,
-        &view.ui_appearance.disabled_harnesses,
-        view.configured_default_harness_id.as_deref(),
-        selected_harness_id,
-    );
+    let effective_default_id = view.default_harness_id(harnesses);
     let selected_name = effective_default_id
         .and_then(|id| harnesses.iter().find(|h| h.id == id))
         .map(|h| h.name.clone())
@@ -206,113 +155,95 @@ fn render_new_chat_defaults_card(
         .and_then(|m| m.effort_levels.as_ref())
         .filter(|v| !v.is_empty());
 
-    let card = linear_card(palette)
-        .child(
-            card_row()
-                .gap(px(8.0))
-                .child(
-                    div()
-                        .text_size(px(13.0))
-                        .font_medium()
-                        .text_color(palette.text_primary)
-                        .child("Default Harness"),
-                )
-                .child(
-                    h_flex()
-                        .flex_wrap()
-                        .gap(px(6.0))
-                        .children(usable.iter().map(|harness| {
-                            let active = effective_default_id == Some(harness.id.as_str());
-                            render_harness_pill(harness, active, palette, cx)
-                        })),
-                ),
-        )
-        .child(divider(palette))
-        .child(
-            card_row()
-                .gap(px(8.0))
-                .child(
-                    div()
-                        .text_size(px(13.0))
-                        .font_medium()
-                        .text_color(palette.text_primary)
-                        .child(format!(
-                            "Default Model · {selected_name} ({})",
-                            models.len().min(MAX_DISPLAYED_MODELS)
-                        )),
-                )
-                .child(if view.harness_models_loading && models.is_empty() {
-                    h_flex()
-                        .items_center()
-                        .gap(px(6.0))
-                        .child(render_spinner(
-                            "chats-models-spinner",
-                            SpinnerSize::Xs,
-                            palette.text_muted,
-                            true,
-                        ))
-                        .child(
-                            div()
-                                .text_size(px(12.0))
-                                .text_color(palette.text_muted)
-                                .child(format!("Loading models for {selected_name}…")),
-                        )
-                        .into_any_element()
-                } else if models.is_empty() {
-                    div()
-                        .text_size(px(12.0))
-                        .text_color(palette.text_muted)
-                        .child("This harness chooses its own default model when a session starts.")
-                        .into_any_element()
-                } else {
-                    MenuScroll::new("chats-default-models-scroll", px(210.0))
-                        .children(models.iter().take(MAX_DISPLAYED_MODELS).map(|model| {
-                            let active = active_model_id == Some(model.id.as_str());
-                            render_default_model_row(model, active, palette, mono, cx)
-                        }))
-                        .into_any_element()
-                }),
-        )
-        .when_some(efforts, |card, levels| {
-            card.child(divider(palette)).child(setting_row(
-                "Default Thinking Effort",
-                "Initial reasoning effort for new chats using this model.",
-                palette,
-                segmented_bar(palette)
-                    .child(segment_pill(
-                        "chats-effort-default",
-                        "Default",
-                        None,
-                        configured_effort.is_none(),
-                        SegmentSize::Regular,
-                        palette,
-                        cx.listener(|this, _, _, cx| {
-                            this.select_default_effort(None, cx);
-                        }),
-                    ))
-                    .children(levels.iter().map(|lvl| {
-                        let value = lvl.clone();
-                        let active = configured_effort == Some(lvl.as_str());
-                        segment_pill(
-                            format!("chats-effort-{lvl}"),
-                            lvl.clone(),
-                            None,
+    let mut rows = vec![
+        card_row()
+            .gap(px(8.0))
+            .child(row_title("Default Harness", palette))
+            .child(
+                h_flex()
+                    .flex_wrap()
+                    .gap(px(6.0))
+                    .children(usable.iter().map(|harness| {
+                        let active = effective_default_id == Some(harness.id.as_str());
+                        harness_pill(
+                            "chats-def-harness",
+                            harness,
                             active,
-                            SegmentSize::Regular,
+                            palette.hairline,
                             palette,
-                            cx.listener(move |this, _, _, cx| {
-                                this.select_default_effort(Some(value.clone()), cx);
-                            }),
+                            cx,
                         )
                     })),
+            ),
+        card_row()
+            .gap(px(8.0))
+            .child(row_title(
+                format!(
+                    "Default Model · {selected_name} ({})",
+                    models.len().min(MAX_DISPLAYED_MODELS)
+                ),
+                palette,
             ))
+            .child(if view.harness_models_loading && models.is_empty() {
+                h_flex()
+                    .items_center()
+                    .gap(px(6.0))
+                    .child(render_spinner(
+                        "chats-models-spinner",
+                        SpinnerSize::Xs,
+                        palette.text_muted,
+                        true,
+                    ))
+                    .child(muted_text(
+                        px(12.0),
+                        format!("Loading models for {selected_name}…"),
+                        palette,
+                    ))
+                    .into_any_element()
+            } else if models.is_empty() {
+                muted_text(
+                    px(12.0),
+                    "This harness chooses its own default model when a session starts.",
+                    palette,
+                )
+                .into_any_element()
+            } else {
+                MenuScroll::new("chats-default-models-scroll", px(210.0))
+                    .children(models.iter().take(MAX_DISPLAYED_MODELS).map(|model| {
+                        let active = active_model_id == Some(model.id.as_str());
+                        render_default_model_row(model, active, palette, mono, cx)
+                    }))
+                    .into_any_element()
+            }),
+    ];
+    if let Some(levels) = efforts {
+        let default = (
+            "chats-effort-default".to_owned(),
+            "Default".to_owned(),
+            None,
+        );
+        let levels = (levels.iter()).map(|level| {
+            (
+                format!("chats-effort-{level}"),
+                level.clone(),
+                Some(level.clone()),
+            )
         });
+        rows.push(choice_row(
+            "Default Thinking Effort",
+            "Initial reasoning effort for new chats using this model.",
+            [default].into_iter().chain(levels),
+            &configured_effort.map(str::to_owned),
+            palette,
+            cx,
+            |this, effort, _, cx| this.select_default_effort(effort, cx),
+        ));
+    }
 
     card_section(
         "New Chat Defaults",
         Some("Choose the harness, model, and reasoning effort used for new conversations."),
-        card,
+        rows_card(rows, palette),
         palette,
     )
-    .into_any_element()
 }

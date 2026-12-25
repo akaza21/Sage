@@ -1,6 +1,7 @@
 //! Bounded in-RAM LRU snapshot cache and profile-scoped shared cache / scrub registry (`T1.2`).
 //! Strictly one-way dependency on `snapshot_disk` (zero cycles); RAM lock is never held across disk I/O.
 
+use sage_core::sync::lock;
 use std::collections::{HashMap, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock};
@@ -144,22 +145,6 @@ impl BrowserSnapshotCache {
             .is_some_and(|dir| write_pinned_to_disk_checked(dir, app_id, record, None))
     }
 
-    pub fn remove_key(&mut self, key: &SnapshotKey) {
-        bump_clear_generation();
-        self.remove_ram_key(key);
-        if let (SnapshotKey::PinnedApp(app_id), Some(dir)) = (key, self.disk_dir.as_deref()) {
-            remove_pinned_disk_entry(dir, app_id);
-        }
-    }
-
-    pub fn remove_origin(&mut self, origin: &str) {
-        bump_clear_generation();
-        self.remove_ram_origin(origin);
-        if let Some(dir) = self.disk_dir.as_deref() {
-            remove_origin_disk_entries(dir, origin);
-        }
-    }
-
     fn remove_ram_origin(&mut self, origin: &str) {
         let mut kept = VecDeque::with_capacity(self.entries.len());
         let mut bytes = 0usize;
@@ -203,7 +188,7 @@ fn profile_root(profile_or_browser_dir: &Path) -> &Path {
 pub(crate) fn shared_snapshot_cache(profile_dir: &Path) -> Arc<Mutex<BrowserSnapshotCache>> {
     let root = profile_root(profile_dir);
     let map = SNAPSHOT_CACHES.get_or_init(|| Mutex::new(HashMap::new()));
-    let mut g = map.lock().unwrap_or_else(|e| e.into_inner());
+    let mut g = lock(map);
     if let Some(existing) = g.get(root) {
         return Arc::clone(existing);
     }
@@ -226,11 +211,7 @@ pub(crate) fn lookup_shared_snapshot(
     dark_mode: bool,
 ) -> Option<SnapshotRecord> {
     let cache = shared_snapshot_cache(profile_dir);
-    if let Some(rec) = cache
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .lookup_ram_only(key, expected_url_or_origin, dark_mode)
-    {
+    if let Some(rec) = lock(&cache).lookup_ram_only(key, expected_url_or_origin, dark_mode) {
         return Some(rec);
     }
     let SnapshotKey::PinnedApp(app_id) = key else {
@@ -240,10 +221,7 @@ pub(crate) fn lookup_shared_snapshot(
     let dir = profile_root(profile_dir).join("browser-snapshots");
     let rec = load_pinned_from_disk_in(&dir, app_id, expected_url_or_origin, dark_mode)?;
     if snapshot_clear_generation() == gen0 {
-        let _ = cache
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .put(key.clone(), rec.clone());
+        let _ = lock(&cache).put(key.clone(), rec.clone());
     }
     Some(rec)
 }
@@ -253,16 +231,9 @@ pub(crate) fn evict_tab_ram_snapshot(profile_dir: &Path, tab_id: u64) {
         return;
     };
     let root = profile_root(profile_dir);
-    let cache = map
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .get(root)
-        .cloned();
+    let cache = lock(map).get(root).cloned();
     if let Some(cache) = cache {
-        cache
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .remove_ram_key(&SnapshotKey::Tab(tab_id));
+        lock(&cache).remove_ram_key(&SnapshotKey::Tab(tab_id));
     }
 }
 
@@ -270,16 +241,9 @@ pub(crate) fn scrub_pinned_app_snapshot(profile_dir: &Path, app_id: &str) {
     bump_clear_generation();
     let root = profile_root(profile_dir);
     if let Some(map) = SNAPSHOT_CACHES.get()
-        && let Some(cache) = map
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .get(root)
-            .cloned()
+        && let Some(cache) = lock(map).get(root).cloned()
     {
-        cache
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .remove_ram_key(&SnapshotKey::PinnedApp(app_id.to_owned()));
+        lock(&cache).remove_ram_key(&SnapshotKey::PinnedApp(app_id.to_owned()));
     }
     remove_pinned_disk_entry(&root.join("browser-snapshots"), app_id);
 }
@@ -289,14 +253,9 @@ pub(crate) fn scrub_pinned_app_snapshot(profile_dir: &Path, app_id: &str) {
 pub fn scrub_origin_snapshots(origin: &str, profile_or_browser_dir: Option<&Path>) {
     bump_clear_generation();
     if let Some(map) = SNAPSHOT_CACHES.get() {
-        let caches: Vec<_> = map
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .values()
-            .cloned()
-            .collect();
+        let caches: Vec<_> = lock(map).values().cloned().collect();
         for cache in caches {
-            let mut g = cache.lock().unwrap_or_else(|e| e.into_inner());
+            let mut g = lock(&cache);
             g.remove_ram_origin(origin);
             if let Some(dir) = g.disk_dir.as_deref() {
                 remove_origin_disk_entries(dir, origin);
@@ -316,13 +275,9 @@ pub(crate) fn scrub_profile_snapshots(browser_profile_dir: &Path) {
     bump_clear_generation();
     let root = profile_root(browser_profile_dir);
     if let Some(map) = SNAPSHOT_CACHES.get()
-        && let Some(cache) = map
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .get(root)
-            .cloned()
+        && let Some(cache) = lock(map).get(root).cloned()
     {
-        let mut g = cache.lock().unwrap_or_else(|e| e.into_inner());
+        let mut g = lock(&cache);
         g.entries.clear();
         g.ram_bytes = 0;
     }

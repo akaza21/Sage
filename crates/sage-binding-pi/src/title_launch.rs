@@ -7,14 +7,6 @@ pub(super) struct TitleLaunch {
 }
 
 impl TitleLaunch {
-    #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn fixture(command: Command) -> Self {
-        Self {
-            command,
-            configuration: Vec::new(),
-        }
-    }
-
     pub(super) fn capture(spec: &LaunchSpec) -> Option<Self> {
         let environment = spec.environment.as_slice();
         let directory = |name: &str| {

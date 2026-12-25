@@ -10,43 +10,11 @@ pub const PROMPT_IMAGE_COUNT: usize = 4;
 pub const IMAGE_UPLOAD_BYTES: usize = 10 * 1024 * 1024;
 pub const IMAGE_UPLOAD_EDGE_PX: u32 = 8192;
 pub const IMAGE_UPLOAD_PIXELS: u64 = 16_777_216;
-/// Each of an upload's owner ids, its project and its chat.
-pub const IMAGE_OWNER_ID_BYTES: usize = 512;
 pub const IMAGE_LABEL_BYTES: usize = 80;
-/// Native bytes a pixel while a progressive JPEG decodes (jpeg-decoder 0.3):
-/// 2-byte coefficients for three components (6), the three component planes
-/// (3) and the RGB output (3), all live at once. This is the worst decode;
-/// a PNG decodes straight into its 4-byte RGBA raster.
-pub const IMAGE_DECODE_BYTES_PER_PIXEL: u64 = 6 + 3 + 3;
 /// Headroom the PNG decoder may take beside its raster for row buffers.
 pub const PNG_DECODER_ROW_BYTES: usize = 1024 * 1024;
-/// An upper bound on native memory while normalising one image (about 202
-/// MiB at the pixel bound). The encoded file stays alive throughout (its
-/// base64 is freed first); on top of it the larger of:
-/// - the decode above;
-/// - widening the decoded pixels to RGBA (3 + 4 bytes a pixel while it moves);
-/// - the full raster beside its downscale, its upright copy and their
-///   encodings, each at most the stored edge.
-pub const IMAGE_NORMALIZE_PEAK_BYTES: u64 = IMAGE_UPLOAD_BYTES as u64
-    + max(
-        IMAGE_UPLOAD_PIXELS * IMAGE_DECODE_BYTES_PER_PIXEL,
-        IMAGE_UPLOAD_PIXELS * 4 + STORED_IMAGE_PIXELS * 4 * 4,
-    );
-/// Native memory all image normalisation may hold at once, uploads and
-/// prompt sends together.
-pub const IMAGE_WORK_MEMORY_BYTES: u64 = 256 * 1024 * 1024;
-pub const IMAGE_WORK_PERMITS: usize =
-    (IMAGE_WORK_MEMORY_BYTES / IMAGE_NORMALIZE_PEAK_BYTES) as usize;
-
-const fn max(left: u64, right: u64) -> u64 {
-    if left > right { left } else { right }
-}
-
-/// What the image store keeps for any harness. An upload past these bounds
-/// is normalised down to them; one within them is kept byte for byte.
+/// The largest image the store keeps.
 pub const STORED_IMAGE_BYTES: usize = 4 * 1024 * 1024;
-pub const STORED_IMAGE_EDGE_PX: u32 = 2048;
-pub const STORED_IMAGE_PIXELS: u64 = STORED_IMAGE_EDGE_PX as u64 * STORED_IMAGE_EDGE_PX as u64;
 
 /// The long edge an image is normalised to for an ACP image prompt. Claude's
 /// vision input resizes anything longer than about 1568 px, so more pixels
@@ -67,9 +35,6 @@ pub const ECHOED_PROMPT_IMAGE_TOTAL_BYTES: usize = 600 * 1024;
 /// The long edge of the transcript copy of a sent image too large to keep
 /// whole: legible in the transcript, a quarter of the prompt's pixels.
 pub const IMAGE_PREVIEW_EDGE_PX: u32 = 768;
-/// The side of the store's square thumbnail of an attached image: twice the
-/// 24 px composer chip tile, so it stays sharp on high-DPI screens.
-pub const STORED_THUMBNAIL_EDGE_PX: u32 = 48;
 /// JSON escapes a byte to at most six (a control character as `\u001b`).
 pub const JSON_ESCAPE_MAX_BYTES: usize = 6;
 
@@ -121,13 +86,9 @@ const _: () = assert!(
         && base64_len(ECHOED_PROMPT_IMAGE_TOTAL_BYTES) + DISPATCH_BYTES + PROMPT_FRAME_ENVELOPE_BYTES
             <= LIMITS.wire.frame_bytes as usize
         && PROMPT_IMAGE_TOTAL_BYTES <= STORED_IMAGE_BYTES
-        && PROMPT_IMAGE_EDGE_PX <= STORED_IMAGE_EDGE_PX
         && STORED_IMAGE_BYTES <= IMAGE_UPLOAD_BYTES
-        && STORED_IMAGE_PIXELS <= IMAGE_UPLOAD_PIXELS
         && IMAGE_PREVIEW_EDGE_PX <= PROMPT_IMAGE_EDGE_PX
         && PROMPT_FILE_BYTES <= DISPATCH_BYTES
-        && IMAGE_WORK_PERMITS >= 1
-        && IMAGE_WORK_PERMITS as u64 * IMAGE_NORMALIZE_PEAK_BYTES <= IMAGE_WORK_MEMORY_BYTES
         && PROMPT_INTENT_BYTES < LIMITS.queues.driver_data_bytes as usize
         && base64_len(IMAGE_PREVIEW_BYTES) + NORMALIZED_IMAGE_ENVELOPE_BYTES
             <= LIMITS.wire.normalized_item_bytes as usize

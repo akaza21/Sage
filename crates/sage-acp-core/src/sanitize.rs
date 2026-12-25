@@ -9,6 +9,7 @@ mod hardening_tests;
 use crate::redaction::text::{Mode, clip_display, neutralized, redact, redact_reply};
 use sage_acp_protocol::contract::{ContractError, SafeText};
 use sage_core::limits::{COMMAND_OUTPUT_REDACTION_BYTES, LIMITS};
+use sage_core::text::{clip_utf8, truncate_utf8};
 
 pub fn normalized_text<const MAX: usize>(
     field: &'static str,
@@ -35,26 +36,36 @@ pub fn normalized_label_text<const MAX: usize>(
     SafeText::new(field, clip_display(&redacted, MAX))
 }
 
-/// This deliberately has a wider intermediate bound than `SafeText<65536>`: a valid oversized
-/// command output must be truncated, not rejected before redaction.
-pub fn sanitized_command_output(input: &str) -> Result<String, ContractError> {
-    let maximum_input = LIMITS.wire.frame_bytes as usize;
-    let maximum_output = maximum_input.saturating_mul(COMMAND_OUTPUT_REDACTION_BYTES);
+const MAX_REDACTED_OUTPUT: usize =
+    (LIMITS.wire.frame_bytes as usize).saturating_mul(COMMAND_OUTPUT_REDACTION_BYTES);
+
+fn checked_output(input: &str) -> Result<std::borrow::Cow<'_, str>, ContractError> {
+    let maximum = LIMITS.wire.frame_bytes as usize;
     if input.contains('\0') {
         return Err(ContractError::ForbiddenContent {
             field: "toolOutput",
         });
     }
-    if input.len() > maximum_input {
+    if input.len() > maximum {
         return Err(ContractError::InvalidLength {
             field: "toolOutput",
             minimum: 0,
-            maximum: maximum_input,
+            maximum,
         });
     }
+    Ok(neutralized(input, false))
+}
 
-    let input = neutralized(input, false);
-    redact("toolOutput", &input, maximum_output, Mode::CommandOutput)
+/// This deliberately has a wider intermediate bound than `SafeText<65536>`: a valid oversized
+/// command output must be truncated, not rejected before redaction.
+pub fn sanitized_command_output(input: &str) -> Result<String, ContractError> {
+    let input = checked_output(input)?;
+    redact(
+        "toolOutput",
+        &input,
+        MAX_REDACTED_OUTPUT,
+        Mode::CommandOutput,
+    )
 }
 
 /// Redacts secrets and neutralizes control characters *before* clipping to `cap`
@@ -69,11 +80,7 @@ pub fn bounded_redacted_output(input: &str, cap: usize) -> String {
     let raw_slice = if input.len() <= max_raw {
         input
     } else {
-        let mut end = max_raw;
-        while end > 0 && !input.is_char_boundary(end) {
-            end -= 1;
-        }
-        &input[..end]
+        clip_utf8(input, max_raw)
     };
     let no_nul = if raw_slice.contains('\0') {
         std::borrow::Cow::Owned(raw_slice.replace('\0', " "))
@@ -89,11 +96,7 @@ pub fn bounded_redacted_output(input: &str, cap: usize) -> String {
         .unwrap_or_else(|_| "[redacted]".to_owned());
     let mut clipped = clip_display(&redacted, cap);
     if clipped.len() > cap {
-        let mut end = cap;
-        while end > 0 && !clipped.is_char_boundary(end) {
-            end -= 1;
-        }
-        clipped.truncate(end);
+        truncate_utf8(&mut clipped, cap);
     }
     clipped
 }
@@ -105,6 +108,22 @@ pub fn bounded_redacted_safe_text<const MAX: usize>(
     input: &str,
 ) -> Result<SafeText<MAX>, ContractError> {
     SafeText::new(field, bounded_redacted_output(input, MAX))
+}
+
+/// Short one-field view of a tool's input, or nothing when it is empty.
+pub fn compact_json(value: &serde_json::Value) -> Option<String> {
+    match value {
+        serde_json::Value::String(text) => compact_text(text),
+        other => compact_text(&other.to_string()),
+    }
+    .filter(|text| text != "{}")
+}
+
+pub fn compact_text(text: &str) -> Option<String> {
+    let text = text.trim();
+    let shown = clip_utf8(text, 512);
+    let mark = if shown.len() < text.len() { "…" } else { "" };
+    (!text.is_empty()).then(|| format!("{shown}{mark}"))
 }
 
 #[cfg(test)]

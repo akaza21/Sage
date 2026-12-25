@@ -1,13 +1,10 @@
+use sage_core::text::clip_utf8;
 use std::borrow::Cow;
 
 pub(crate) const QUOTE_SCAN_LIMIT: usize = 1024;
 
 pub(crate) fn scan_window(value: &str) -> &str {
-    let mut end = value.len().min(QUOTE_SCAN_LIMIT);
-    while !value.is_char_boundary(end) {
-        end -= 1;
-    }
-    &value[..end]
+    clip_utf8(value, QUOTE_SCAN_LIMIT)
 }
 
 pub(crate) fn redact_pem(value: &str) -> Cow<'_, str> {

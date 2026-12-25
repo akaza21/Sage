@@ -11,7 +11,7 @@ use gpui_kit_assets::IconName as AssetIcon;
 use sage_acp_store::{PlanEntry, PlanEntryState};
 
 use crate::shell::{ToggleTerminal, keys_of};
-use crate::ui::Labeled as _;
+use crate::ui::{KeyboardStop as _, Labeled as _};
 
 use super::overview_model::PlanProceed;
 use crate::state::{RightPaneLens, WorkbenchState};
@@ -235,6 +235,10 @@ fn render_proceed_button(
         .id("ov-plan-proceed")
         .debug_selector(|| "ov-plan-proceed".into())
         .labeled("Proceed with remaining plan steps")
+        .keyboard_stop(&SagePalette {
+            accent: palette.text_inverse,
+            ..palette
+        })
         .mt(px(6.0))
         .h(px(26.0))
         .w_full()
@@ -275,6 +279,7 @@ pub(super) fn render_surfaces(
         .child(
             h_flex()
                 .id("ov-surf-changes")
+                .button_stop(format!("Changes: {changed_count}"), &palette)
                 .h(px(29.0))
                 .px(px(8.0))
                 .gap(px(8.0))
@@ -303,6 +308,7 @@ pub(super) fn render_surfaces(
                 .when(command_count > 0, |r| {
                     r.child(
                         div()
+                            .truncate()
                             .text_size(px(11.0))
                             .text_color(palette.text_muted)
                             .child(format!("{command_count} by command")),
@@ -344,6 +350,7 @@ pub(super) fn render_surfaces(
         .child(
             h_flex()
                 .id("ov-surf-files")
+                .button_stop("Files", &palette)
                 .h(px(27.0))
                 .px(px(8.0))
                 .gap(px(8.0))
@@ -379,6 +386,7 @@ pub(super) fn render_surfaces(
         .child(
             h_flex()
                 .id("ov-surf-terminal")
+                .button_stop("Terminal", &palette)
                 .h(px(27.0))
                 .px(px(8.0))
                 .gap(px(8.0))

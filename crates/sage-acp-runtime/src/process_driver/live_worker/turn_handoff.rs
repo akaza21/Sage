@@ -1,29 +1,20 @@
-use crate::{HostError, SqliteAdapterBatchJournal};
-use sage_acp_core::{HarnessAdapter, ResourceMapper};
+use crate::HostError;
 
 use super::super::{
-    CoordinatorZeroToken, DriverError, PreparedProcessWrite, PreparedWriteError,
-    ProcessTreeControl, StdinTransport, WorkerEnvelope, WorkerReply,
+    DriverError, HarnessProcess, PreparedProcessWrite, PreparedWriteError, PreparedWriteFailure,
+    WorkerEnvelope, WorkerReply,
 };
-use super::write_recovery::map_write;
-use super::{FirstTurnWorkerContext, FirstTurnWorkerRecovery, FirstTurnWorkerState};
+use super::turn_write::{TurnAttempt, TurnStep, map_write};
+use super::{FirstTurnWorkerContext, FirstTurnWorkerState};
 
 const HANDOFF_STDOUT_READS: usize = 4;
 
-pub(super) async fn accept_terminal_once<A, R, T, C, Auth>(
-    active: PreparedProcessWrite<A, SqliteAdapterBatchJournal, R, T, C>,
-    owner: sage_acp_protocol::scheduler::RuntimeOwner,
+pub(super) async fn accept_terminal_once<H: HarnessProcess, Auth>(
+    active: PreparedProcessWrite<H>,
     cursor: sage_acp_store::AdapterTurnCursor,
     context: &FirstTurnWorkerContext<Auth>,
     envelope: WorkerEnvelope,
-) -> FirstTurnWorkerState<A, R, T, C>
-where
-    A: HarnessAdapter,
-    R: ResourceMapper,
-    T: StdinTransport,
-    C: ProcessTreeControl,
-    C::ZeroProof: CoordinatorZeroToken,
-{
+) -> FirstTurnWorkerState<H> {
     let mut active = match active.accept_terminal(&cursor) {
         Ok(active) => active,
         Err(failure)
@@ -39,14 +30,7 @@ where
             envelope.respond(Err(HostError::Intent));
             return FirstTurnWorkerState::Active(Box::new(failure.state));
         }
-        Err(failure) => {
-            envelope.respond(Err(map_write(&failure.error)));
-            return FirstTurnWorkerState::Recovery(Box::new(FirstTurnWorkerRecovery::Terminal {
-                failure,
-                owner,
-                cursor,
-            }));
-        }
+        Err(failure) => return terminal_recovery(*failure, cursor, envelope),
     };
     active.settle_steer();
     let mut reads = 0;
@@ -72,39 +56,28 @@ where
                     .await
                 {
                     Ok(true) => active = failure.state,
-                    Ok(false) => return terminal_recovery(failure, owner, cursor, envelope),
+                    Ok(false) => return terminal_recovery(*failure, cursor, envelope),
                     Err(error) => {
                         failure.error = PreparedWriteError::Driver(error);
-                        return terminal_recovery(failure, owner, cursor, envelope);
+                        return terminal_recovery(*failure, cursor, envelope);
                     }
                 }
             }
-            Err(failure) => return terminal_recovery(failure, owner, cursor, envelope),
+            Err(failure) => return terminal_recovery(*failure, cursor, envelope),
         }
     }
 }
 
-type PreparedTurnWriteFailure<A, R, T, C> = Box<
-    super::super::PreparedWriteFailure<PreparedProcessWrite<A, SqliteAdapterBatchJournal, R, T, C>>,
->;
-
-fn terminal_recovery<A, R, T, C>(
-    failure: PreparedTurnWriteFailure<A, R, T, C>,
-    owner: sage_acp_protocol::scheduler::RuntimeOwner,
+fn terminal_recovery<H: HarnessProcess>(
+    failure: PreparedWriteFailure<PreparedProcessWrite<H>>,
     cursor: sage_acp_store::AdapterTurnCursor,
     envelope: WorkerEnvelope,
-) -> FirstTurnWorkerState<A, R, T, C>
-where
-    A: HarnessAdapter,
-    R: ResourceMapper,
-    T: StdinTransport,
-    C: ProcessTreeControl,
-    C::ZeroProof: CoordinatorZeroToken,
-{
+) -> FirstTurnWorkerState<H> {
     envelope.respond(Err(map_write(&failure.error)));
-    FirstTurnWorkerState::Recovery(Box::new(FirstTurnWorkerRecovery::Terminal {
-        failure,
-        owner,
-        cursor,
-    }))
+    TurnAttempt {
+        active: failure.state,
+        step: TurnStep::Terminal(cursor),
+        committed: false,
+    }
+    .into_state()
 }

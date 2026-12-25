@@ -1,6 +1,7 @@
 use gpui::{Context, KeyDownEvent, ListOffset, ScrollStrategy, Window, px};
 
 use super::super::ThreadsPage;
+use crate::surface::row_list::ListPage as _;
 
 impl ThreadsPage {
     pub(in super::super) fn on_board_key(
@@ -47,9 +48,9 @@ impl ThreadsPage {
                 let previous = (0..lane).rev().find(has_cards);
                 self.select_card(previous.unwrap_or(lane), card, window, cx);
             }
-            "enter" if self.list_focus.is_focused(window) => {
+            "enter" if self.list.focus.is_focused(window) => {
                 let id = self.board.lanes[lane].ids[card].clone();
-                self.open_item(&id, cx);
+                self.activate(&id, cx);
             }
             _ => return false,
         }
@@ -67,7 +68,7 @@ impl ThreadsPage {
         let Some(last) = ids.len().checked_sub(1) else {
             return;
         };
-        if let Some(index) = self.table.index_of(&ids[card.min(last)]) {
+        if let Some(index) = self.list.index_of(&ids[card.min(last)]) {
             self.select(index, window, cx);
         }
     }

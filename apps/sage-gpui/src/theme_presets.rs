@@ -299,13 +299,14 @@ pub(super) fn apply_gpui_theme_tokens(global: &mut Theme, palette: &SagePalette)
     c.foreground = palette.text_primary;
     c.muted = palette.surface_elevated;
     c.muted_foreground = palette.text_muted;
+    c.table_head_foreground = palette.text_secondary;
     c.border = palette.hairline;
     c.input = if palette.is_dark {
         rgb(0x222225).into()
     } else {
         palette.hairline_strong
     };
-    c.ring = palette.hairline_strong;
+    c.ring = palette.accent;
     c.caret = palette.text_primary;
     // EE3/P3-17: neutral OS-style blue-slate text selection token from SagePalette.
     c.selection = palette.selection_bg;

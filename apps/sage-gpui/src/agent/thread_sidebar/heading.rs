@@ -9,7 +9,7 @@ use super::ThreadSidebar;
 use crate::popover::{
     BoundsCell, PopoverAnchor, PopoverDismissRegistry, anchor_from_button_bounds,
 };
-use crate::surface::{PageMenu, THREAD_MENU_SIZE, thread_menu};
+use crate::surface::{MENU_W, PageMenu, thread_menu};
 use crate::theme::{SagePalette, harness_mark};
 use crate::ui::{quiet_button, status_label, unread_dot};
 
@@ -72,16 +72,14 @@ impl ThreadSidebar {
             palette,
             cx,
         );
-        PageMenu {
+        let menu = PageMenu {
             id: menu_id(&self.menu_chat_id),
             anchor,
-            width: THREAD_MENU_SIZE.0,
-            height: THREAD_MENU_SIZE.1,
-            page: &self.bounds,
+            width: MENU_W,
             focus: &self.menu_focus,
             close,
-        }
-        .render(content, window, cx)
+        };
+        Some(menu.render(content, window, cx))
     }
 
     pub(super) fn open_menu_on_right_click<E: InteractiveElement>(

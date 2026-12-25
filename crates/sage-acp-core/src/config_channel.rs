@@ -6,6 +6,7 @@ use sage_acp_protocol::{
         SessionConfigError, SessionConfigOverlay,
     },
 };
+use sage_core::sync::lock;
 use std::sync::{Arc, Mutex};
 use thiserror::Error;
 
@@ -53,29 +54,16 @@ pub struct ConfigChannel {
 }
 impl ConfigChannel {
     pub fn set_sink(&self, sink: NoticeSink) {
-        *self
-            .sink
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(sink);
+        *lock(&self.sink) = Some(sink);
     }
     pub fn set_recorder(&self, recorder: ChoiceRecorder) {
-        *self
-            .recorder
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(recorder);
+        *lock(&self.recorder) = Some(recorder);
     }
     pub fn set_snapshot_recorder(&self, recorder: SnapshotRecorder) {
-        *self
-            .snapshot
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(recorder);
+        *lock(&self.snapshot) = Some(recorder);
     }
     fn keep_snapshot(&self, owner: &RuntimeOwner, config: Option<SessionConfig>) {
-        let recorder = self
-            .snapshot
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .clone();
+        let recorder = lock(&self.snapshot).clone();
         if let Some((recorder, config)) = recorder.zip(config) {
             recorder(owner, &config);
         }
@@ -168,11 +156,7 @@ impl ConfigChannel {
         if choices.is_empty() {
             return;
         }
-        let recorder = self
-            .recorder
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .clone();
+        let recorder = lock(&self.recorder).clone();
         if let Some(recorder) = recorder {
             recorder(owner, choices);
         }
@@ -269,10 +253,6 @@ impl ConfigChannel {
         *self.lock() = State::default();
         self.changed.notify_all();
     }
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn take_notice(&self) -> Option<SessionConfigChangedV1> {
-        self.lock().pending.take()
-    }
     fn queue_notice(state: &mut State) {
         if let Some(entry) = &state.entry
             && entry.live
@@ -289,11 +269,7 @@ impl ConfigChannel {
         }
     }
     fn flush_notice(&self) {
-        let sink = self
-            .sink
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .clone();
+        let sink = lock(&self.sink).clone();
         let Some(sink) = sink else {
             return;
         };
@@ -309,9 +285,7 @@ impl ConfigChannel {
             loop {
                 tokio::time::sleep(std::time::Duration::from_millis(50)).await;
                 let notice = {
-                    let mut state = state
-                        .lock()
-                        .unwrap_or_else(std::sync::PoisonError::into_inner);
+                    let mut state = lock(&state);
                     match state.pending.take() {
                         Some(notice) => notice,
                         None => {
@@ -325,8 +299,6 @@ impl ConfigChannel {
         });
     }
     fn lock(&self) -> std::sync::MutexGuard<'_, State> {
-        self.state
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
+        lock(&self.state)
     }
 }

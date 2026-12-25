@@ -1,6 +1,7 @@
 use gpui::{
-    App, Div, FocusHandle, Hsla, InteractiveElement as _, KeyDownEvent, ParentElement as _, Role,
-    SharedString, Stateful, StatefulInteractiveElement as _, Styled as _, Toggled, Window, div,
+    App, ClickEvent, Context, Div, Entity, FocusHandle, Hsla, InteractiveElement as _,
+    KeyDownEvent, ParentElement as _, Role, SharedString, Stateful,
+    StatefulInteractiveElement as _, Styled as _, Toggled, Window, div,
     prelude::FluentBuilder as _, px, transparent_black,
 };
 use gpui_component::{Icon, IconName, h_flex};
@@ -8,6 +9,9 @@ use gpui_component::{Icon, IconName, h_flex};
 use crate::popover::{popover_menu_row_shell, popover_surface};
 use crate::theme::SagePalette;
 
+use super::can_disable::{CanDisable, ReadAsDisabled as _};
+
+#[derive(Clone)]
 pub struct MenuRow {
     id: SharedString,
     label: SharedString,
@@ -65,7 +69,16 @@ impl MenuRow {
         self
     }
 
-    pub fn build(self, palette: &SagePalette) -> Stateful<Div> {
+    pub(super) const fn is_disabled(&self) -> bool {
+        self.disabled
+    }
+
+    pub(super) fn text_length(&self) -> usize {
+        let keys = self.shortcut.as_ref().map_or(0, |it| it.chars().count());
+        self.label.chars().count() + keys
+    }
+
+    pub fn build(self, palette: &SagePalette) -> CanDisable {
         let base = if self.disabled {
             h_flex()
                 .id(self.id.clone())
@@ -114,9 +127,19 @@ impl MenuRow {
                         .text_color(palette.text_muted),
                 )
             })
+            .read_as_disabled(self.disabled)
     }
 
-    pub fn build_focusable(self, order: usize, palette: &SagePalette) -> Stateful<Div> {
+    pub fn on_pick<V: 'static>(
+        self,
+        palette: &SagePalette,
+        view: &Entity<V>,
+        run: impl Fn(&mut V, &mut Window, &mut Context<V>) + 'static,
+    ) -> CanDisable {
+        self.build(palette).on_click(picks(view, run))
+    }
+
+    pub fn build_focusable(self, order: usize, palette: &SagePalette) -> CanDisable {
         let accent = palette.accent;
         self.build(palette)
             .tab_index(order as isize)
@@ -125,7 +148,7 @@ impl MenuRow {
             .focus_visible(move |style| style.border_color(accent))
     }
 
-    pub fn build_compact(self, palette: &SagePalette) -> Stateful<Div> {
+    pub fn build_compact(self, palette: &SagePalette) -> CanDisable {
         let label_color = self.label_color(palette);
         let icon_color = self.icon_color(palette);
         let hover = palette.row_pressed;
@@ -181,6 +204,7 @@ impl MenuRow {
                         .text_color(label_color),
                 )
             })
+            .read_as_disabled(self.disabled)
     }
 
     fn label_color(&self, palette: &SagePalette) -> Hsla {
@@ -213,6 +237,14 @@ impl MenuRow {
             })
             .when_some(self.checked, |row, on| row.aria_toggled(Toggled::from(on)))
     }
+}
+
+pub fn picks<V: 'static>(
+    view: &Entity<V>,
+    run: impl Fn(&mut V, &mut Window, &mut Context<V>) + 'static,
+) -> impl Fn(&ClickEvent, &mut Window, &mut App) + 'static {
+    let view = view.clone();
+    move |_, window, cx| view.update(cx, |view, cx| run(view, window, cx))
 }
 
 pub fn context_menu_surface(palette: &SagePalette) -> Div {
@@ -250,9 +282,13 @@ pub fn menu_caption(text: impl Into<SharedString>, palette: &SagePalette) -> Div
 
 fn step_menu_focus(menu: &FocusHandle, event: &KeyDownEvent, window: &mut Window, cx: &mut App) {
     let before = window.focused(cx);
-    match event.keystroke.key.as_str() {
-        "down" => window.focus_next(cx),
-        "up" if menu.is_focused(window) => focus_last_row(menu, window, cx),
+    let key = event.keystroke.key.as_str();
+    if matches!(key, "home" | "end") {
+        window.focus(menu, cx);
+    }
+    match key {
+        "down" | "home" => window.focus_next(cx),
+        "up" | "end" if menu.is_focused(window) => focus_last_row(menu, window, cx),
         "up" => window.focus_prev(cx),
         _ => return,
     }

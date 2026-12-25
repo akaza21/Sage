@@ -51,9 +51,7 @@ pub fn record_session_notice(
             now_millis: command.now_millis,
         },
     )?;
-    transaction
-        .commit()
-        .map_err(|_| StoreError::CommitUnknown)?;
+    super::facts::commit(transaction)?;
     Ok(published.unwrap_or(ProjectionRevision::ZERO))
 }
 

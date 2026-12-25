@@ -92,9 +92,9 @@ impl ThreadsPage {
         let lane = ((width - gaps) / count as f32).floor().max(MIN_LANE_PX);
         let sizes = Rc::new(vec![size(px(lane), px(0.0)); count]);
         selectable_list(
-            &self.list_focus,
+            &self.list.focus,
             "Threads",
-            self.selected_index().is_none(),
+            self.list.selected_index().is_none(),
             palette,
         )
         .debug_selector(|| "threads-board".to_owned())

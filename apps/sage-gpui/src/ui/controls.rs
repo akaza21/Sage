@@ -8,6 +8,7 @@ use gpui::{
 use gpui_component::button::{Button, ButtonVariants as _};
 use gpui_component::{Icon, IconName, Sizable as _, StyledExt as _, h_flex, v_flex};
 
+use super::can_disable::{CanDisable, ReadAsDisabled as _};
 use super::keyboard_stop::KeyboardStop as _;
 use super::motion::SETTLE;
 use crate::theme::SagePalette;
@@ -39,9 +40,10 @@ pub fn switch_control(
 
 pub fn switch_track(id: impl Into<SharedString>, on: bool, palette: SagePalette) -> Stateful<Div> {
     let id = id.into();
-    let knob_selector = format!("{id}-knob");
+    let (selector, knob_selector) = (id.to_string(), format!("{id}-knob"));
     div()
         .id(id)
+        .debug_selector(move || selector)
         .w(px(32.0))
         .h(px(18.0))
         .flex_shrink_0()
@@ -102,11 +104,7 @@ pub fn segmented_bar(palette: SagePalette) -> Div {
         .gap(px(2.0))
         .p(px(2.0))
         .rounded(px(7.0))
-        .bg(if palette.is_dark {
-            palette.card
-        } else {
-            palette.window
-        })
+        .bg(palette.well())
         .border_1()
         .border_color(palette.hairline)
 }
@@ -174,7 +172,7 @@ pub fn action_button(
     disabled: bool,
     palette: SagePalette,
     on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
-) -> Stateful<Div> {
+) -> CanDisable {
     let label = label.into();
     let fg = if disabled {
         palette.text_disabled
@@ -213,6 +211,7 @@ pub fn action_button(
             palette.text_secondary
         }))
         .child(label)
+        .read_as_disabled(disabled)
 }
 
 /// Compact rounded status chip.

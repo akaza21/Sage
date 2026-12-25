@@ -1,4 +1,4 @@
-//! `Subagents` section renderer for the floating `Overview` popover (`PR-16b` R5 + F1).
+//! `Subagents` section renderer for `Overview` (`PR-16b` R5 + F1).
 
 use gpui::{
     AnyElement, Entity, FontWeight, Hsla, InteractiveElement as _, IntoElement, MouseButton,
@@ -14,11 +14,12 @@ use super::OverviewSubagent;
 use crate::agent::chat_pane::subagent_tooltip;
 use crate::state::WorkbenchState;
 use crate::theme::SagePalette;
-use crate::ui::{Status, status_mark, subagent_status_text};
+use crate::ui::{KeyboardStop as _, Status, status_mark, subagent_status_text};
 
 fn ov_sub_action_btn(
     id: String,
-    label: &'static str,
+    (label, subagent): (&'static str, &str),
+    palette: &SagePalette,
     fg: Hsla,
     bg: Hsla,
     hover: Hsla,
@@ -26,6 +27,7 @@ fn ov_sub_action_btn(
 ) -> AnyElement {
     div()
         .id(SharedString::from(id))
+        .button_stop(format!("{label}, {subagent}"), palette)
         .px(px(5.0))
         .h(px(18.0))
         .rounded(px(5.0))
@@ -168,6 +170,7 @@ pub(in super::super) fn render_subagents_section(
             .when(clickable, |r| {
                 r.cursor_pointer()
                     .role(Role::Button)
+                    .keyboard_stop(&palette)
                     .hover(move |s| s.bg(hover))
                     .on_click(move |_, _, cx| {
                         if let (Some(p), Some(c)) = (pid.clone(), cid.clone()) {
@@ -192,7 +195,8 @@ pub(in super::super) fn render_subagents_section(
             .when(can_cancel, |r| {
                 r.child(ov_sub_action_btn(
                     format!("ov-sub-stop-{idx}"),
-                    "Stop",
+                    ("Stop", &sub.role_label),
+                    &palette,
                     palette.danger,
                     palette.fill_soft,
                     hover,
@@ -229,7 +233,8 @@ pub(in super::super) fn render_subagents_section(
                             .flex_wrap()
                             .child(ov_sub_action_btn(
                                 format!("ov-sub-allow-{idx}"),
-                                "Allow",
+                                ("Allow", &sub.role_label),
+                                &palette,
                                 palette.accent_text,
                                 palette.accent.opacity(0.16),
                                 hover,
@@ -244,7 +249,8 @@ pub(in super::super) fn render_subagents_section(
                             .when(!is_shared_write, |bar| {
                                 bar.child(ov_sub_action_btn(
                                     format!("ov-sub-allow-chat-{idx}"),
-                                    "Allow for this chat",
+                                    ("Allow for this chat", &sub.role_label),
+                                    &palette,
                                     palette.accent_text,
                                     palette.accent.opacity(0.16),
                                     hover,
@@ -261,7 +267,8 @@ pub(in super::super) fn render_subagents_section(
                             })
                             .child(ov_sub_action_btn(
                                 format!("ov-sub-dec-{idx}"),
-                                "Decline",
+                                ("Decline", &sub.role_label),
+                                &palette,
                                 palette.danger,
                                 palette.fill_soft,
                                 hover,

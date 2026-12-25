@@ -1,7 +1,8 @@
 //! More Actions of a repository: pull, fetch, push, stage, discard, and the recent commits.
 
 use gpui::{
-    AnyElement, App, Context, Entity, FontWeight, SharedString, Window, div, point, prelude::*, px,
+    AnyElement, App, Context, Entity, FocusHandle, FontWeight, SharedString, Window, div, point,
+    prelude::*, px,
 };
 use gpui_component::button::{Button, ButtonVariants as _};
 use gpui_component::{Sizable as _, h_flex};
@@ -9,7 +10,7 @@ use sage_domain::file_operations::GitFileMutationAction;
 use sage_domain::repository::RootRepositoryStatus;
 use sage_domain::resource::ResourceRef;
 
-use crate::popover::{popover_surface, render_anchored_popover};
+use crate::popover::{closing, popover_surface, render_anchored_popover};
 use crate::theme::SagePalette;
 
 use super::git_rules::{
@@ -19,7 +20,7 @@ use super::git_rules::{
 use super::rail::EditorRail;
 use super::rail_git::GitRailState;
 use super::rail_git_questions::Question;
-use crate::ui::{ContextMenu, ContextMenuItem, copy_and_toast};
+use crate::ui::{ContextMenu, ContextMenuItem, KeyboardStop as _, copy_and_toast, with_menu_keys};
 
 pub(super) const MORE_MENU: &str = "scm-more-menu";
 const MORE_MENU_WIDTH: f32 = 240.0;
@@ -31,8 +32,8 @@ pub(super) fn render_more_menu(
     window: &mut Window,
     cx: &mut Context<EditorRail>,
 ) -> Option<AnyElement> {
-    let host_bounds = &git.commit_boxes.get(&root.root_id)?.more_button_bounds;
-    let bounds = host_bounds.get()?;
+    let commit_box = git.commit_boxes.get(&root.root_id)?;
+    let bounds = commit_box.more_button_bounds.get()?;
     let is_free = !git.busy;
     let can_remote = is_free && !root.truncated && !has_conflicts(root);
     let can_push = can_remote && current_local_branch(root.branch.as_deref()).is_some();
@@ -146,27 +147,22 @@ pub(super) fn render_more_menu(
             "scm-m-commits",
             format!("Recent Commits ({})", root.recent_commits.len()),
             true,
-            move |rail, _, cx| {
+            move |rail, window, cx| {
                 rail.git.recent_commits_root = Some(commits_root.clone());
+                rail.git.focus_before_commits = window.focused(cx);
+                window.focus(&rail.git.commits_focus, cx);
                 cx.notify();
             },
         ),
     ];
 
-    let menu = ContextMenu {
-        id: MORE_MENU,
-        width: MORE_MENU_WIDTH,
-        groups: vec![remote_work, changes, stashes, commits],
-        at: point(bounds.right() - px(MORE_MENU_WIDTH), bounds.bottom()).into(),
-        host_bounds,
-    };
-    let close = move |cx: &mut App| {
-        rail.update(cx, |rail, cx| {
-            if rail.git.more_menu_root.take().is_some() {
-                cx.notify();
-            }
-        });
-    };
+    let menu = ContextMenu::new(
+        MORE_MENU,
+        point(bounds.right() - px(MORE_MENU_WIDTH), bounds.bottom()).into(),
+        vec![remote_work, changes, stashes, commits],
+    )
+    .width(MORE_MENU_WIDTH);
+    let close = closing(&rail, |rail| rail.git.more_menu_root.take().is_some());
     Some(menu.render(p, window, close, cx))
 }
 
@@ -185,6 +181,7 @@ fn item(
 }
 
 pub(super) fn render_recent_commits(
+    focus: &FocusHandle,
     root: &RootRepositoryStatus,
     p: SagePalette,
     cx: &mut Context<EditorRail>,
@@ -207,6 +204,7 @@ pub(super) fn render_recent_commits(
                 )
                 .child(
                     Button::new("scm-commits-back")
+                        .debug_selector(|| "scm-commits-back".into())
                         .xsmall()
                         .ghost()
                         .label("Back")
@@ -231,12 +229,14 @@ pub(super) fn render_recent_commits(
             panel = panel.child(
                 h_flex()
                     .id(SharedString::from(format!("scm-rc-{idx}")))
+                    .debug_selector(move || format!("scm-rc-{idx}"))
                     .px_1p5()
                     .py_0p5()
                     .gap_1p5()
                     .rounded(px(5.0))
                     .cursor_pointer()
                     .hover(move |s| s.bg(p.row_hover))
+                    .menu_stop(c.subject.clone(), &p)
                     .on_click(cx.listener(move |this, _, _, cx| {
                         copy_and_toast(&this.state, full_sha.clone(), "Copied commit SHA.", cx);
                     }))
@@ -259,20 +259,13 @@ pub(super) fn render_recent_commits(
             );
         }
     }
-    let rail = cx.entity();
     render_anchored_popover(
         MORE_MENU,
         div().absolute().top_full().right_0().mt(px(4.0)),
-        panel.into_any_element(),
-        move |cx| {
-            rail.update(cx, |rail, cx| {
-                let open = rail.git.recent_commits_root.take().is_some();
-                if open {
-                    cx.notify();
-                }
-                open
-            })
-        },
+        with_menu_keys(panel, focus).into_any_element(),
+        closing(&cx.entity(), |rail| {
+            rail.git.recent_commits_root.take().is_some()
+        }),
         cx,
     )
 }

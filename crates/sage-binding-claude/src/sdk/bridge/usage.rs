@@ -332,9 +332,7 @@ mod tests {
     use super::{parse_usage_probe_outcome, parse_usage_snapshot};
 
     #[test]
-    fn parses_claude_2_1_346_limits_array_model_scoped_and_unavailable_cases() {
-        // Real 2.1.346 reply shape: Fable appears in both `model_scoped` and `limits[]`,
-        // legacy `five_hour` matches `session` — must deduplicate cleanly to 3 windows.
+    fn a_limit_reported_twice_shows_once_and_missing_limits_are_told_apart() {
         let reply = json!({
             "rate_limits_available": true,
             "subscription_type": "max",
@@ -358,28 +356,30 @@ mod tests {
         });
         let snap = parse_usage_snapshot(&reply).expect("parse claude limits");
         assert_eq!(snap.plan.as_deref(), Some("Max"));
-        assert_eq!(snap.windows.len(), 3);
-        assert_eq!(snap.windows[0].used_percent, 14);
-        assert_eq!(snap.windows[1].used_percent, 41);
-        assert_eq!(snap.windows[2].label.as_deref(), Some("Fable"));
-        assert_eq!(snap.windows[2].used_percent, 65);
+        let windows: Vec<_> = snap
+            .windows
+            .iter()
+            .map(|window| (window.label.as_deref(), window.used_percent))
+            .collect();
+        assert_eq!(windows.len(), 3);
+        assert_eq!((windows[0].1, windows[1].1), (14, 41));
+        assert_eq!(windows[2], (Some("Fable"), 65));
 
-        assert_eq!(
-            parse_usage_probe_outcome(&json!({ "rate_limits_available": false })),
-            UsageProbeOutcome::Unavailable
-        );
-        assert_eq!(
-            parse_usage_probe_outcome(
-                &json!({ "rate_limits_available": true, "rate_limits": null })
+        for (reply, expected) in [
+            (
+                json!({ "rate_limits_available": false }),
+                UsageProbeOutcome::Unavailable,
             ),
-            UsageProbeOutcome::TransientFailure
-        );
-        assert_eq!(
-            parse_usage_probe_outcome(&json!({
-                "rate_limits_available": true,
-                "rate_limits": { "five_hour": null, "seven_day": null }
-            })),
-            UsageProbeOutcome::TransientFailure
-        );
+            (
+                json!({ "rate_limits_available": true, "rate_limits": null }),
+                UsageProbeOutcome::TransientFailure,
+            ),
+            (
+                json!({ "rate_limits_available": true, "rate_limits": { "five_hour": null } }),
+                UsageProbeOutcome::TransientFailure,
+            ),
+        ] {
+            assert_eq!(parse_usage_probe_outcome(&reply), expected, "{reply}");
+        }
     }
 }

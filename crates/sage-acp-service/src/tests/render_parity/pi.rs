@@ -146,9 +146,10 @@ fn tool(turn: &mut Turn, name: &str, args: Value, result: Option<(&str, bool)>) 
 
 pub(super) fn run(scenario: Scenario) -> Option<Vec<Fact>> {
     let read = json!({ "path": FILE });
+    let without_workspace = || Turn::new(Mapper::repo(), None);
     Some(match scenario {
         Scenario::ThinkingThenLinkedText => {
-            let mut turn = Turn::new(Mapper::repo(), None);
+            let mut turn = without_workspace();
             message(
                 &mut turn,
                 &[
@@ -160,19 +161,19 @@ pub(super) fn run(scenario: Scenario) -> Option<Vec<Fact>> {
             turn.settle("stop")
         }
         Scenario::ToolCompletes => {
-            let mut turn = Turn::new(Mapper::repo(), None);
+            let mut turn = without_workspace();
             tool(&mut turn, "read", read, Some((OLD_TEXT, false)));
             turn.settle("stop")
         }
         Scenario::ToolFailsMidTurn => {
-            let mut turn = Turn::new(Mapper::repo(), None);
+            let mut turn = without_workspace();
             tool(&mut turn, "read", read, Some(("Permission denied", true)));
             message(&mut turn, &[("text_delta", "The read failed.")]);
             turn.settle("stop")
         }
         Scenario::FileEditWithDiff => return Some(edit()),
         Scenario::CancelledWithRunningTool => {
-            let mut turn = Turn::new(Mapper::repo(), None);
+            let mut turn = without_workspace();
             tool(&mut turn, "read", read, None);
             let abort = turn.runtime.command(AdapterCommand::Cancel).unwrap();
             turn.facts.push(Fact::UserCancel);
@@ -180,7 +181,7 @@ pub(super) fn run(scenario: Scenario) -> Option<Vec<Fact>> {
             turn.settle("aborted")
         }
         Scenario::SteeredMessage => {
-            let mut turn = Turn::new(Mapper::repo(), None);
+            let mut turn = without_workspace();
             message(&mut turn, &[("text_delta", "Starting on lib.rs.")]);
             let steer = turn
                 .runtime
@@ -201,7 +202,8 @@ pub(super) fn run(scenario: Scenario) -> Option<Vec<Fact>> {
 }
 
 fn edit() -> Vec<Fact> {
-    let root = std::env::temp_dir().join(format!("sage-render-parity-{}", uuid::Uuid::new_v4()));
+    let temp = sage_test_support::temp_dir::TestTempDir::new("sage-render-parity");
+    let root = temp.path();
     std::fs::create_dir_all(root.join("src")).unwrap();
     std::fs::write(root.join("src/lib.rs"), OLD_TEXT).unwrap();
     let root = root.canonicalize().unwrap();
@@ -232,7 +234,5 @@ fn edit() -> Vec<Fact> {
         json!({"type":"tool_execution_end","toolCallId":"tool-1","toolName":"edit",
         "result":{"content":[{"type":"text","text":"Edited src/lib.rs"}]},"isError":false}),
     );
-    let facts = turn.settle("stop");
-    std::fs::remove_dir_all(root).unwrap();
-    facts
+    turn.settle("stop")
 }

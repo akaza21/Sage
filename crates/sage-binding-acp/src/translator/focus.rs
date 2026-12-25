@@ -15,6 +15,7 @@ use sage_acp_protocol::{
     },
     lifecycle::{ToolState, TurnState},
 };
+use sage_core::text::clip_utf8;
 
 use super::{AdapterEvent, StandardAcpTranslator, TranslationError};
 use crate::surface::SessionUpdateKind;
@@ -104,11 +105,7 @@ fn clipped_clean<const N: usize>(raw: &str) -> Option<String> {
     if trimmed.is_empty() {
         return None;
     }
-    let mut end = trimmed.len().min(N);
-    while end > 0 && !trimmed.is_char_boundary(end) {
-        end -= 1;
-    }
-    Some(trimmed[..end].to_owned())
+    Some(clip_utf8(trimmed, N).to_owned())
 }
 
 pub(super) fn clipped_required<const N: usize>(

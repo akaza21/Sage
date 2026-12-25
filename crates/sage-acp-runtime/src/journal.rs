@@ -6,6 +6,7 @@ use std::{
 
 use sage_acp_store::{AcpStore, StoreError, StoreMutation};
 use sage_core::limits::LIMITS;
+use sage_core::sync::lock;
 
 use super::journal_support::{
     control_byte_limit, control_count_limit, data_byte_limit, data_count_limit, lane_name,
@@ -150,7 +151,7 @@ impl JournalHandle {
 
     pub fn shutdown(&self) {
         let (data, control) = {
-            let mut state = lock(&self.queue);
+            let mut state = lock(&self.queue.state);
             state.closed = true;
             state.aborted = true;
             for capture in &state.workspace_inflight {
@@ -164,7 +165,7 @@ impl JournalHandle {
         self.queue.ready.notify_all();
         for envelope in data.iter().chain(&control) {
             workspace_capture::discard(envelope);
-            workspace_capture::resume(&mut lock(&self.queue), envelope);
+            workspace_capture::resume(&mut lock(&self.queue.state), envelope);
         }
         drop(data);
         drop(control);
@@ -172,7 +173,7 @@ impl JournalHandle {
     }
 
     pub fn close_when_drained(&self) {
-        let mut state = lock(&self.queue);
+        let mut state = lock(&self.queue.state);
         state.closed = true;
         drop(state);
         self.queue.ready.notify_all();
@@ -180,7 +181,7 @@ impl JournalHandle {
 
     pub(crate) fn release_unknown_reservations(&self) {
         let reservations = {
-            let mut state = lock(&self.queue);
+            let mut state = lock(&self.queue.state);
             std::mem::take(&mut state.unknown_reservations)
         };
         drop(reservations);
@@ -188,13 +189,8 @@ impl JournalHandle {
 
     #[cfg(test)]
     pub(super) fn retained_counts(&self) -> (usize, usize) {
-        let state = lock(&self.queue);
+        let state = lock(&self.queue.state);
         (state.data_count, state.control_count)
-    }
-
-    #[cfg(feature = "fixture")]
-    pub fn fixture_mutation_retained_bytes(mutation: &StoreMutation) -> usize {
-        mutation_retained_bytes(mutation)
     }
 }
 
@@ -236,7 +232,7 @@ impl JournalBatchBuilder {
         let priority_deadline_millis = monotonic_deadline_millis(Duration::from_millis(
             deadline_millis.saturating_sub(now_millis),
         ));
-        let mut state = lock(&self.queue);
+        let mut state = lock(&self.queue.state);
         if state.closed {
             drop(state);
             drop(reservation);
@@ -309,7 +305,7 @@ fn monotonic_deadline_millis(after: Duration) -> u64 {
 
 impl Reservation {
     fn acquire(queue: Arc<Queue>, lane: JournalLane) -> Result<Self, JournalError> {
-        let mut state = lock(&queue);
+        let mut state = lock(&queue.state);
         if state.closed {
             return Err(JournalError::Closed);
         }
@@ -336,7 +332,7 @@ impl Reservation {
     }
 
     fn reserve_bytes(&mut self, added: usize) -> Result<(), JournalError> {
-        let mut state = lock(&self.queue);
+        let mut state = lock(&self.queue.state);
         let (retained, limit) = match self.lane {
             JournalLane::Data => (state.data_bytes, data_byte_limit()),
             JournalLane::Control => (state.control_bytes, control_byte_limit()),
@@ -360,7 +356,7 @@ impl Drop for Reservation {
         if self.released {
             return;
         }
-        let mut state = lock(&self.queue);
+        let mut state = lock(&self.queue.state);
         match self.lane {
             JournalLane::Data => {
                 state.data_count = state.data_count.saturating_sub(1);
@@ -376,7 +372,7 @@ impl Drop for Reservation {
 }
 
 fn next_envelopes(queue: &Queue) -> Vec<Envelope> {
-    let mut state = lock(queue);
+    let mut state = lock(&queue.state);
     loop {
         if let Some(index) = state
             .control
@@ -419,11 +415,4 @@ fn next_envelopes(queue: &Queue) -> Vec<Envelope> {
             .wait(state)
             .unwrap_or_else(std::sync::PoisonError::into_inner);
     }
-}
-
-fn lock(queue: &Queue) -> std::sync::MutexGuard<'_, QueueState> {
-    queue
-        .state
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
 }

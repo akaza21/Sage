@@ -1,5 +1,7 @@
 use rusqlite::{Connection, params};
 use sage_core::error::AppResult;
+use sage_core::text::clip_utf8;
+use sage_db::columns::has_column;
 use sage_db::error::SqliteResultExt;
 use serde::{Deserialize, Serialize};
 
@@ -9,17 +11,6 @@ const MAX_PERSISTED_BROWSER_TABS: usize = 512;
 const MAX_PERSISTED_URL_BYTES: usize = 8192;
 const MAX_PERSISTED_TITLE_BYTES: usize = 512;
 const MAX_PERSISTED_PINNED_ID_BYTES: usize = 128;
-
-fn cap_utf8_bytes(raw: &str, max_bytes: usize) -> String {
-    if raw.len() <= max_bytes {
-        return raw.to_owned();
-    }
-    let mut end = max_bytes;
-    while end > 0 && !raw.is_char_boundary(end) {
-        end -= 1;
-    }
-    raw[..end].to_owned()
-}
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -54,13 +45,7 @@ pub(super) fn migrate(connection: &Connection) -> AppResult<()> {
            ON browser_tabs(project_id, position, id);",
         )
         .db()?;
-    let mut stmt = connection.prepare("PRAGMA table_info(browser_tabs)").db()?;
-    let cols: Vec<String> = stmt
-        .query_map([], |row| row.get::<_, String>(1))
-        .db()?
-        .collect::<Result<Vec<_>, _>>()
-        .db()?;
-    if !cols.iter().any(|c| c == "is_active") {
+    if !has_column(connection, "browser_tabs", "is_active")? {
         connection
             .execute(
                 "ALTER TABLE browser_tabs ADD COLUMN is_active INTEGER NOT NULL DEFAULT 0 CHECK (is_active IN (0, 1))",
@@ -69,7 +54,7 @@ pub(super) fn migrate(connection: &Connection) -> AppResult<()> {
             .db()?;
     }
     for column in ["pinned_app_id", "chat_id"] {
-        if !cols.iter().any(|c| c == column) {
+        if !has_column(connection, "browser_tabs", column)? {
             connection
                 .execute(
                     &format!("ALTER TABLE browser_tabs ADD COLUMN {column} TEXT"),
@@ -83,10 +68,7 @@ pub(super) fn migrate(connection: &Connection) -> AppResult<()> {
 
 impl SettingsStore {
     pub fn load_browser_tabs(&self) -> AppResult<Vec<PersistedBrowserTab>> {
-        let connection = self
-            .0
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let connection = self.lock();
         let mut stmt = connection
             .prepare(
                 "SELECT id, project_id, url, title, position, is_active, pinned_app_id, chat_id
@@ -108,12 +90,12 @@ impl SettingsStore {
                     id: u64::try_from(id_raw).unwrap_or(1).max(1),
                     project_id: (!project_raw.is_empty()).then_some(project_raw),
                     chat_id: row.get(7)?,
-                    url: url.map(|u| cap_utf8_bytes(&u, MAX_PERSISTED_URL_BYTES)),
-                    title: title.map(|t| cap_utf8_bytes(&t, MAX_PERSISTED_TITLE_BYTES)),
+                    url: url.map(|u| clip_utf8(&u, MAX_PERSISTED_URL_BYTES).to_owned()),
+                    title: title.map(|t| clip_utf8(&t, MAX_PERSISTED_TITLE_BYTES).to_owned()),
                     position: usize::try_from(pos_raw).unwrap_or(0),
                     is_active: active_raw != 0,
                     pinned_app_id: pinned_app_id
-                        .map(|p| cap_utf8_bytes(&p, MAX_PERSISTED_PINNED_ID_BYTES))
+                        .map(|p| clip_utf8(&p, MAX_PERSISTED_PINNED_ID_BYTES).to_owned())
                         .filter(|p| !p.is_empty()),
                 })
             })
@@ -129,25 +111,22 @@ impl SettingsStore {
     /// `set_active_browser_tab` is the sole atomic writer of the active marker.
     /// Returns `false` if the global 512-tab persisted cap prevented inserting a new tab.
     pub fn upsert_browser_tab(&self, tab: &PersistedBrowserTab) -> AppResult<bool> {
-        let connection = self
-            .0
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let connection = self.lock();
         let id = tab.id.max(1) as i64;
         let project_id = tab.project_id.as_deref().unwrap_or("");
         let url = tab
             .url
             .as_deref()
-            .map(|u| cap_utf8_bytes(u, MAX_PERSISTED_URL_BYTES));
+            .map(|u| clip_utf8(u, MAX_PERSISTED_URL_BYTES).to_owned());
         let title = tab
             .title
             .as_deref()
-            .map(|t| cap_utf8_bytes(t, MAX_PERSISTED_TITLE_BYTES));
+            .map(|t| clip_utf8(t, MAX_PERSISTED_TITLE_BYTES).to_owned());
         let pinned_app_id = tab
             .pinned_app_id
             .as_deref()
             .filter(|p| !p.is_empty())
-            .map(|p| cap_utf8_bytes(p, MAX_PERSISTED_PINNED_ID_BYTES));
+            .map(|p| clip_utf8(p, MAX_PERSISTED_PINNED_ID_BYTES).to_owned());
         let position = i64::try_from(tab.position).unwrap_or(0);
         let exists: bool = connection
             .query_row(
@@ -191,10 +170,7 @@ impl SettingsStore {
     }
 
     pub fn delete_browser_tab(&self, id: u64) -> AppResult<()> {
-        let connection = self
-            .0
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let connection = self.lock();
         connection
             .execute("DELETE FROM browser_tabs WHERE id = ?1", params![id as i64])
             .db()?;
@@ -207,10 +183,7 @@ impl SettingsStore {
         chat_id: Option<&str>,
         active_tab_id: Option<u64>,
     ) -> AppResult<()> {
-        let mut connection = self
-            .0
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut connection = self.lock();
         let pid = project_id.unwrap_or("");
         let tx = connection.transaction().db()?;
         tx.execute(
@@ -236,10 +209,7 @@ impl SettingsStore {
         &self,
         valid_project_ids: &[String],
     ) -> AppResult<usize> {
-        let mut connection = self
-            .0
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut connection = self.lock();
         let tx = connection.transaction().db()?;
         let stored: Vec<(i64, String)> = {
             let mut stmt = tx

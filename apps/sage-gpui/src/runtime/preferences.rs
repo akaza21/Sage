@@ -37,6 +37,7 @@ pub fn default_os_sage_profile_dir() -> Option<PathBuf> {
 
 use sage_acp_service::{ProviderUsageSummaryDto, QuotaProbeTrigger};
 use sage_core::error::{AppError, AppResult};
+use sage_core::sync::lock;
 use sage_workbench_store::{
     DevicePreferences, PinnedAppIconKind, PinnedAppRecord, PinnedAppScope, PinnedAppStore,
     SidebarEnrichment, canonical_app_origin, default_access_for_url, sanitize_pinned_app_title,
@@ -144,11 +145,7 @@ impl BackendRuntime {
             return;
         }
         let initial = {
-            let mut q = self
-                .inner
-                .quota_probe_queue
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            let mut q = lock(&self.inner.quota_probe_queue);
             q.enqueue(trigger)
         };
         let Some(initial) = initial else {
@@ -161,11 +158,7 @@ impl BackendRuntime {
         impl Drop for QueueGuard {
             fn drop(&mut self) {
                 if !self.disarmed {
-                    self.inner
-                        .quota_probe_queue
-                        .lock()
-                        .unwrap_or_else(std::sync::PoisonError::into_inner)
-                        .reset();
+                    lock(&self.inner.quota_probe_queue).reset();
                 }
             }
         }
@@ -186,12 +179,7 @@ impl BackendRuntime {
                     }
                     let is_manual = matches!(current, QuotaProbeTrigger::ManualRefresh);
                     let probe_res = rt.inner.acp.probe_provider_quotas_with_trigger(&current);
-                    let next = rt
-                        .inner
-                        .quota_probe_queue
-                        .lock()
-                        .unwrap_or_else(std::sync::PoisonError::into_inner)
-                        .finish_and_take_next();
+                    let next = lock(&rt.inner.quota_probe_queue).finish_and_take_next();
                     // P3-20: if a repeat `/usage` queued another manual run, keep the progress
                     // toast live until that newer manual run finishes instead of settling early.
                     let another_manual_follows =

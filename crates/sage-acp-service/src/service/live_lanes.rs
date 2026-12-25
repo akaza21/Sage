@@ -10,6 +10,7 @@ use std::{
 use sage_acp_protocol::scheduler::{RuntimeOwner, Scheduler};
 use sage_acp_runtime::{JournalHandle, ProjectionPublisher, RuntimeHost, SessionCoordinator};
 use sage_core::limits::LIMITS;
+use sage_core::sync::lock;
 
 use super::{
     AcpService, CodexSessionError, RuntimeSlot, codex_live::PendingCodexRecovery,
@@ -53,18 +54,13 @@ impl LiveLane {
     }
 
     fn recovery_owner(&self) -> Option<RuntimeOwner> {
-        self.codex_recovery
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
+        lock(&self.codex_recovery)
             .as_ref()
             .and_then(PendingCodexRecovery::owner)
     }
 
     fn has_recovery(&self) -> bool {
-        self.codex_recovery
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .is_some()
+        lock(&self.codex_recovery).is_some()
     }
 
     pub(super) fn holds(&self, owner: &RuntimeOwner) -> bool {
@@ -177,6 +173,17 @@ impl AcpService {
             .for_owner(owner)
     }
 
+    pub(super) fn latest_live_owner(
+        &self,
+        serves: impl Fn(&RuntimeOwner) -> bool,
+    ) -> Option<RuntimeOwner> {
+        self.lanes
+            .iter()
+            .filter_map(|lane| Some((lane, lane.runtime.owner().filter(|owner| serves(owner))?)))
+            .max_by_key(|(lane, _)| lane.last_activation.load(Ordering::Relaxed))
+            .map(|(_, owner)| owner)
+    }
+
     pub(super) fn live_runtime_count(&self) -> usize {
         self.lanes
             .iter()
@@ -217,10 +224,7 @@ impl AcpService {
                 let Some(park) = host.claim_idle_park() else {
                     continue;
                 };
-                *view
-                    .eviction
-                    .lock()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(park);
+                *lock(&view.eviction) = Some(park);
             }
             lane.last_activation.store(
                 sage_core::time::now_millis().max(0) as u64,
@@ -256,8 +260,6 @@ impl AcpService {
                 .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
                 .is_err()
             {
-                #[cfg(any(test, feature = "test-support"))]
-                self.observe_lane_busy_for_test(lane);
                 return Err(ChatRuntimeRelease::LaneBusy);
             }
             let _claim = ActivationClaim { lane };
@@ -286,8 +288,6 @@ impl AcpService {
                         .is_ok_and(|host| host.has_shutdown_recovery())
                 })
             {
-                #[cfg(any(test, feature = "test-support"))]
-                self.observe_control_running_for_test();
                 return Err(ChatRuntimeRelease::ControlRunning);
             }
             if held.is_some() || lane.recovery_owner().as_ref().is_some_and(same) {

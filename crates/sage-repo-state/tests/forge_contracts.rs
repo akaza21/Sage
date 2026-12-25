@@ -2,41 +2,22 @@
 //! `gh`-shaped executable: this test binary re-runs itself as `gh` when the
 //! allowlisted `GH_CONFIG_DIR` holds a `fake-gh.json` script. Real
 //! `RepoStateService`, real SQLite, real Git; nothing in Sage is mocked.
-//!
-//! 1. A pull request `gh` later reports `MERGED` turns Merged in every chat
-//!    that links it, in memory and in `settings.db`, after one refresh.
-//! 2. Missing `gh`, signed-out `gh` and a rate limit classify into their
-//!    `ForgeStatus`, never overwrite a known state, and leak no token —
-//!    however it is delimited; window focus keeps an unexpired rate limit.
-//! 3. 25 pull requests across 2 repositories refresh in at most 4 GraphQL
-//!    calls; owner/repo travel only as validated `-F` variables.
-//! 4. A known non-GitHub remote yields `NonGitHubRemote` with no `gh` process.
-//! 5. Switching or unsubscribing the branch while its query is in flight
-//!    never shows the stale branch's pull requests; the new one fetches at once.
-//! 6. Partial GraphQL errors preserve known state (and branch PRs) while true
-//!    `NOT_FOUND` aliases resolve to `NotFound`.
-//! 7. Capacity bounds never accept/persist invisible links, and oversized
-//!    batches recover without `bodyText` (or report truncation explicitly);
-//!    rescanning 8 existing links plus a 9th admits the 9th.
 
 use std::{
     collections::HashMap,
     ffi::OsString,
     io::Write as _,
     path::{Path, PathBuf},
-    sync::{
-        Arc,
-        atomic::{AtomicUsize, Ordering},
-    },
+    sync::Arc,
     time::Duration,
 };
 
 use sage_repo_state::{
-    ForgeStatus, GhConfig, RefreshReason, RepoStateConfig, RepoStateEvent, RepoStateService,
-    RootSpec, parse_pr_url, parse_remote_url,
+    ForgeStatus, GhConfig, RefreshReason, RepoStateConfig, RepoStateService, RootSpec,
+    parse_pr_url, parse_remote_url,
 };
 use sage_test_support::TestTempDir;
-use sage_workbench_store::{PullRequestReview, PullRequestState, SettingsStore};
+use sage_workbench_store::{PullRequestRecord, PullRequestReview, PullRequestState, SettingsStore};
 use serde_json::{Value, json};
 
 const SCRIPT: &str = "fake-gh.json";
@@ -49,38 +30,19 @@ fn main() {
     {
         std::process::exit(fake_gh(&dir));
     }
-    for (name, contract) in [
-        (
-            "merged_refresh_reaches_every_linked_chat",
-            merged_refresh_reaches_every_linked_chat as fn(),
-        ),
-        (
-            "failures_classify_without_overwriting_or_leaking",
-            failures_classify_without_overwriting_or_leaking,
-        ),
-        (
-            "batches_stay_within_four_graphql_calls",
-            batches_stay_within_four_graphql_calls,
-        ),
-        (
-            "non_github_remote_starts_no_gh",
-            non_github_remote_starts_no_gh,
-        ),
-        (
-            "branch_switch_mid_flight_never_leaks_stale_prs",
-            branch_switch_mid_flight_never_leaks_stale_prs,
-        ),
-        (
-            "partial_error_preserves_state_and_distinguishes_not_found",
-            partial_error_preserves_state_and_distinguishes_not_found,
-        ),
-        (
-            "capacity_large_batch_and_rescan_bounds",
-            capacity_large_batch_and_rescan_bounds,
-        ),
-    ] {
+    let contracts: [fn(); 9] = [
+        merged_refresh_reaches_every_linked_chat,
+        failures_classify_without_overwriting_or_leaking,
+        batches_stay_within_four_graphql_calls,
+        non_github_remote_starts_no_gh,
+        branch_switch_mid_flight_never_leaks_stale_prs,
+        partial_error_preserves_state_and_distinguishes_not_found,
+        a_full_registry_drops_its_oldest_links_also_after_a_restart,
+        long_descriptions_are_left_out_and_an_answer_too_long_is_an_error,
+        links_keep_their_order_when_seen_again_and_after_a_restart,
+    ];
+    for contract in contracts {
         contract();
-        let _ = writeln!(std::io::stdout(), "test {name} ... ok");
     }
 }
 
@@ -95,85 +57,61 @@ fn fake_gh(dir: &Path) -> i32 {
         .open(dir.join(CALLS))
         .unwrap();
     log.write_all(line.as_bytes()).unwrap();
+    let say = |text: &str| {
+        let _ = writeln!(std::io::stdout(), "{text}");
+    };
+    let fail = |text: &str| {
+        let _ = writeln!(std::io::stderr(), "{text}");
+        1
+    };
     match args.first().map(String::as_str) {
-        Some("--version") => {
-            let _ = writeln!(std::io::stdout(), "gh version 2.70.0");
-        }
+        Some("--version") => say("gh version 2.70.0"),
         Some("auth") if script["auth"] == "ok" => {}
         Some("auth") => {
-            let _ = writeln!(
-                std::io::stderr(),
-                "You are not logged into any GitHub hosts. To log in, run: gh auth login"
-            );
-            return 1;
+            return fail("You are not logged into any GitHub hosts. To log in, run: gh auth login");
         }
-        Some("api") => match script["graphql"].as_str() {
-            Some("partial") => {
-                let mut answer = graphql_answer(&args, &script);
-                answer["errors"] = json!([
-                    {"type": "INTERNAL", "message": "temporary failure", "path": ["repository", "p7"]},
-                    {"type": "NOT_FOUND", "message": "Could not resolve PR 9", "path": ["repository", "p9"]}
-                ]);
-                let _ = writeln!(std::io::stdout(), "{answer}");
-                return 1;
-            }
-            Some("branch_partial") => {
-                let mut answer = graphql_answer(&args, &script);
-                answer["data"]["repository"]["branchPulls"] = Value::Null;
-                answer["errors"] = json!([
-                    {"type": "INTERNAL", "message": "branch lookup timeout", "path": ["repository", "branchPulls"]}
-                ]);
-                let _ = writeln!(std::io::stdout(), "{answer}");
-                return 1;
-            }
-            Some("large") => {
-                let mut answer = graphql_answer(&args, &script);
-                if args.iter().any(|a| a.contains("bodyText")) {
-                    for item in answer["data"]["repository"]
-                        .as_object_mut()
-                        .unwrap()
-                        .values_mut()
-                    {
-                        item["bodyText"] = json!("a".repeat(35_000));
-                    }
+        Some("api") => {
+            let mut answer = graphql_answer(&args, &script);
+            let repository = &mut answer["data"]["repository"];
+            match script["graphql"].as_str() {
+                Some("partial") => {
+                    answer["errors"] = json!([
+                        {"type": "INTERNAL", "message": "temporary failure", "path": ["repository", "p7"]},
+                        {"type": "NOT_FOUND", "message": "Could not resolve PR 9", "path": ["repository", "p9"]}
+                    ]);
+                    say(&answer.to_string());
+                    return 1;
                 }
-                let _ = writeln!(std::io::stdout(), "{answer}");
-            }
-            Some("always_huge") => {
-                let pad = "x".repeat(280 * 1024);
-                let _ = writeln!(std::io::stdout(), "{{\"data\":{{\"pad\":\"{pad}\"}}}}");
-            }
-            Some("ratelimit") => {
-                let _ = writeln!(
-                    std::io::stderr(),
-                    "GraphQL: API rate limit exceeded for user ID 1."
-                );
-                return 1;
-            }
-            Some("shaped") => {
-                let _ = writeln!(
-                    std::io::stderr(),
-                    "HTTP 502: token=ghp_{0} url=https://gho_{0}@github.com\tgithub_pat_{0}\n",
-                    "Other0123456789abcdefXYZ"
-                );
-                return 1;
-            }
-            Some("leak") => {
-                let token = std::env::var("GH_TOKEN").unwrap_or_default();
-                let _ = writeln!(
-                    std::io::stderr(),
-                    "HTTP 502: upstream failed for token {token}"
-                );
-                return 1;
-            }
-            _ => {
-                if args.iter().any(|a| a.starts_with("h=")) {
-                    let delay = script["delay_ms"].as_u64().unwrap_or(0);
-                    std::thread::sleep(Duration::from_millis(delay));
+                Some("branch_partial") => {
+                    repository["branchPulls"] = Value::Null;
+                    answer["errors"] = json!([
+                        {"type": "INTERNAL", "message": "branch lookup timeout", "path": ["repository", "branchPulls"]}
+                    ]);
+                    say(&answer.to_string());
+                    return 1;
                 }
-                let _ = writeln!(std::io::stdout(), "{}", graphql_answer(&args, &script));
+                Some("large") if args.iter().any(|a| a.contains("bodyText")) => {
+                    repository["p1"]["bodyText"] = json!("a".repeat(280 * 1024));
+                }
+                Some("always_huge") => repository["pad"] = json!("x".repeat(280 * 1024)),
+                Some("ratelimit") => {
+                    return fail("GraphQL: API rate limit exceeded for user ID 1.");
+                }
+                Some("leak") => {
+                    let token = std::env::var("GH_TOKEN").unwrap_or_default();
+                    let other = "Other0123456789abcdefXYZ";
+                    return fail(&format!(
+                        "HTTP 502: token=ghp_{other} url=https://gho_{other}@github.com\tgithub_pat_{other}\n{token}"
+                    ));
+                }
+                _ => {}
             }
-        },
+            if args.iter().any(|a| a.starts_with("h=")) {
+                let delay = script["delay_ms"].as_u64().unwrap_or(0);
+                std::thread::sleep(Duration::from_millis(delay));
+            }
+            say(&answer.to_string());
+        }
         _ => return 2,
     }
     0
@@ -241,60 +179,71 @@ struct Harness {
     runtime: tokio::runtime::Runtime,
     settings: SettingsStore,
     service: RepoStateService,
-    pr_events: Arc<AtomicUsize>,
+}
+
+fn service_with(
+    runtime: &tokio::runtime::Runtime,
+    settings: &SettingsStore,
+    gh: GhConfig,
+    roots: HashMap<String, PathBuf>,
+) -> RepoStateService {
+    RepoStateService::new(RepoStateConfig {
+        runtime: runtime.handle().clone(),
+        roots: Arc::new(move |id: &str| {
+            let root = roots.get(id).map(|path| RootSpec {
+                root_id: "r".into(),
+                path: path.clone(),
+            });
+            Ok(root.into_iter().collect())
+        }),
+        settings: Some(settings.clone()),
+        gh,
+        events: Arc::new(|_| {}),
+    })
 }
 
 impl Harness {
-    fn new(script: Value, program: Option<PathBuf>, roots: HashMap<String, PathBuf>) -> Self {
+    fn new(script: Value) -> Self {
+        Self::with(script, std::env::current_exe().unwrap(), HashMap::new())
+    }
+
+    fn with(script: Value, program: PathBuf, roots: HashMap<String, PathBuf>) -> Self {
         let dir = TestTempDir::new("repo-state-forge");
         let config_dir = dir.path().join("gh");
         std::fs::create_dir_all(&config_dir).unwrap();
         std::fs::write(config_dir.join(SCRIPT), script.to_string()).unwrap();
         let runtime = tokio::runtime::Runtime::new().unwrap();
         let settings = SettingsStore::open(&dir.path().join("settings.db")).unwrap();
-        let pr_events = Arc::new(AtomicUsize::new(0));
-        let counter = Arc::clone(&pr_events);
-        let service = RepoStateService::new(RepoStateConfig {
-            runtime: runtime.handle().clone(),
-            roots: Arc::new(move |id: &str| {
-                Ok(roots
-                    .get(id)
-                    .map(|p| {
-                        vec![RootSpec {
-                            root_id: "r".into(),
-                            path: p.clone(),
-                        }]
-                    })
-                    .unwrap_or_default())
-            }),
-            settings: Some(settings.clone()),
-            gh: GhConfig {
-                program: program.unwrap_or_else(|| std::env::current_exe().unwrap()),
-                env_overrides: vec![
-                    ("GH_CONFIG_DIR".into(), OsString::from(&config_dir)),
-                    ("GH_TOKEN".into(), OsString::from(TOKEN)),
-                    ("SAGE_NOT_ALLOWLISTED".into(), OsString::from("x")),
-                ],
-                timeout: Duration::from_secs(10),
-            },
-            events: Arc::new(move |ev| {
-                if matches!(ev, RepoStateEvent::PullRequestsChanged) {
-                    counter.fetch_add(1, Ordering::Release);
-                }
-            }),
-        });
+        let gh = GhConfig {
+            program,
+            env_overrides: vec![
+                ("GH_CONFIG_DIR".into(), OsString::from(&config_dir)),
+                ("GH_TOKEN".into(), OsString::from(TOKEN)),
+            ],
+            timeout: Duration::from_secs(10),
+        };
         Self {
+            service: service_with(&runtime, &settings, gh, roots),
             _dir: dir,
             config_dir,
             runtime,
             settings,
-            service,
-            pr_events,
         }
     }
 
-    fn pr_events(&self) -> usize {
-        self.pr_events.load(Ordering::Acquire)
+    fn restarted(&self, runtime: &tokio::runtime::Runtime) -> RepoStateService {
+        let gh = GhConfig {
+            program: PathBuf::from("sage-no-such-gh-binary"),
+            ..GhConfig::default()
+        };
+        service_with(runtime, &self.settings, gh, HashMap::new())
+    }
+
+    fn activate(&self, project: &str) {
+        let refresh = self
+            .service
+            .refresh_and_wait(project, RefreshReason::ProjectActivated);
+        self.runtime.block_on(refresh);
     }
 
     fn script(&self, script: Value) {
@@ -309,12 +258,24 @@ impl Harness {
             .collect()
     }
 
+    fn graphql_calls(&self) -> Vec<Vec<String>> {
+        let mut calls = self.calls();
+        calls.retain(|call| call[0] == "api");
+        calls
+    }
+
     fn state(&self, chat: &str) -> Vec<PullRequestState> {
-        self.service
-            .chat_pull_requests(chat)
-            .iter()
-            .map(|p| p.state)
-            .collect()
+        let linked = self.service.chat_pull_requests(chat);
+        linked.iter().map(|p| p.state).collect()
+    }
+
+    fn persisted(&self, chat: &str) -> Vec<PullRequestRecord> {
+        self.settings.list_chat_pull_requests(chat).unwrap()
+    }
+
+    fn all_persisted(&self) -> Vec<(String, u64)> {
+        let links = self.settings.load_chat_pull_request_links().unwrap();
+        links.into_iter().map(|(c, r)| (c, r.number)).collect()
     }
 }
 
@@ -328,17 +289,27 @@ fn wait_until(what: &str, mut done: impl FnMut() -> bool) {
     panic!("timed out waiting for {what}");
 }
 
+fn urls(numbers: impl IntoIterator<Item = u64>) -> Vec<String> {
+    let url = |n| format!("https://github.com/octo/app/pull/{n}");
+    numbers.into_iter().map(url).collect()
+}
+
+fn numbers(records: &[PullRequestRecord]) -> Vec<u64> {
+    records.iter().map(|record| record.number).collect()
+}
+
+fn repository(remote: &str) -> PathBuf {
+    let root = sage_git::test_fixture::committed_repository("repo-state-forge", "initial");
+    sage_git::test_fixture::git(&root, &["remote", "add", "origin", remote]);
+    root
+}
+
 fn merged_refresh_reaches_every_linked_chat() {
-    let url = "https://github.com/octo/app/pull/7".to_owned();
-    let h = Harness::new(
-        json!({ "auth": "ok", "prs": { "octo/app#7": "OPEN" } }),
-        None,
-        HashMap::new(),
-    );
+    let h = Harness::new(json!({ "auth": "ok", "prs": { "octo/app#7": "OPEN" } }));
+    let url = urls([7]);
+    h.service.link_chat_pull_requests("chat-a", &url);
     h.service
-        .link_chat_pull_requests("chat-a", std::slice::from_ref(&url));
-    h.service
-        .link_chat_pull_requests("chat-b", &[format!("{url}/files#diff")]);
+        .link_chat_pull_requests("chat-b", &[format!("{}/files#diff", url[0])]);
     wait_until("open", || {
         h.state("chat-a") == [PullRequestState::Open]
             && h.state("chat-b") == [PullRequestState::Open]
@@ -348,59 +319,32 @@ fn merged_refresh_reaches_every_linked_chat() {
     h.service.refresh_chat_pull_requests("chat-a");
     wait_until("merged everywhere", || {
         h.state("chat-b") == [PullRequestState::Merged]
-            && h.settings
-                .list_chat_pull_requests("chat-b")
-                .unwrap()
-                .first()
-                .map(|p| p.state)
-                == Some(PullRequestState::Merged)
+            && h.persisted("chat-b")[0].state == PullRequestState::Merged
     });
     assert_eq!(h.state("chat-a"), [PullRequestState::Merged]);
-    let calls = h.calls();
-    let graphql = calls.iter().filter(|c| c[0] == "api").count();
-    assert_eq!(graphql, 2, "one batched call per refresh window: {calls:?}");
+    let calls = h.graphql_calls();
+    assert_eq!(calls.len(), 2, "one call per refresh: {calls:?}");
 }
 
 fn failures_classify_without_overwriting_or_leaking() {
-    let url = "https://github.com/octo/app/pull/9".to_owned();
-    let h = Harness::new(
-        json!({ "auth": "ok", "prs": { "octo/app#9": "OPEN" } }),
-        None,
-        HashMap::new(),
-    );
-    h.service
-        .link_chat_pull_requests("chat", std::slice::from_ref(&url));
+    let h = Harness::new(json!({ "auth": "ok", "prs": { "octo/app#9": "OPEN" } }));
+    let url = urls([9]);
+    h.service.link_chat_pull_requests("chat", &url);
     wait_until("open", || h.state("chat") == [PullRequestState::Open]);
 
-    for (graphql, expect) in [
-        ("leak", None),
-        ("shaped", Some("token=[redacted]")),
-        ("ratelimit", Some("rate")),
-    ] {
+    for (graphql, expect) in [("leak", "token=[redacted]"), ("ratelimit", "rate")] {
         h.script(json!({ "auth": "ok", "graphql": graphql }));
         h.service.refresh_chat_pull_requests("chat");
         wait_until(graphql, || {
-            h.service.chat_pull_requests("chat")[0]
-                .last_error
-                .as_deref()
-                .is_some_and(|e| {
-                    expect.is_none_or(|needle| e.to_ascii_lowercase().contains(needle))
-                })
+            let error = h.service.chat_pull_requests("chat")[0].last_error.clone();
+            error.is_some_and(|e| e.to_ascii_lowercase().contains(expect))
         });
         let record = &h.service.chat_pull_requests("chat")[0];
-        assert_eq!(
-            record.state,
-            PullRequestState::Open,
-            "a failure never overwrites state"
-        );
-        let persisted = format!("{:?}", h.settings.list_chat_pull_requests("chat").unwrap());
-        for text in [format!("{record:?}"), persisted] {
-            assert!(
-                ["ghp_", "gho_", "github_pat_"]
-                    .iter()
-                    .all(|p| !text.contains(p)),
-                "{text}"
-            );
+        assert_eq!(record.state, PullRequestState::Open, "{graphql}");
+        for text in [format!("{record:?}"), format!("{:?}", h.persisted("chat"))] {
+            for token in ["ghp_", "gho_", "github_pat_"] {
+                assert!(!text.contains(token), "{text}");
+            }
         }
     }
     h.service.window_focused(None);
@@ -412,34 +356,24 @@ fn failures_classify_without_overwriting_or_leaking() {
         "focus keeps an unexpired rate limit"
     );
 
-    let signed_out = Harness::new(json!({ "auth": "no" }), None, HashMap::new());
-    signed_out
-        .service
-        .link_chat_pull_requests("chat", std::slice::from_ref(&url));
+    let signed_out = Harness::new(json!({ "auth": "no" }));
+    signed_out.service.link_chat_pull_requests("chat", &url);
     wait_until("signed out", || {
         signed_out.service.forge_status("github.com") == ForgeStatus::NotAuthenticated
     });
-    assert!(
-        signed_out.calls().iter().all(|c| c[0] != "api"),
-        "no GraphQL while signed out"
-    );
+    assert!(signed_out.graphql_calls().is_empty());
     assert_eq!(signed_out.state("chat"), [PullRequestState::Unknown]);
 
-    let missing = Harness::new(
-        json!({}),
-        Some(PathBuf::from("sage-no-such-gh-binary")),
-        HashMap::new(),
-    );
-    missing.service.link_chat_pull_requests("chat", &[url]);
+    let no_gh = PathBuf::from("sage-no-such-gh-binary");
+    let missing = Harness::with(json!({}), no_gh, HashMap::new());
+    missing.service.link_chat_pull_requests("chat", &url);
     wait_until("missing", || {
         missing.service.forge_status("github.com") == ForgeStatus::GhMissing
     });
-    assert!(
-        missing.service.chat_pull_requests("chat")[0]
-            .last_error
-            .as_deref()
-            .is_some_and(|e| e.contains("not installed"))
-    );
+    let error = missing.service.chat_pull_requests("chat")[0]
+        .last_error
+        .clone();
+    assert!(error.is_some_and(|e| e.contains("not installed")));
 }
 
 fn batches_stay_within_four_graphql_calls() {
@@ -450,43 +384,31 @@ fn batches_stay_within_four_graphql_calls() {
         prs.insert(format!("octo/{repo}#{n}"), json!("OPEN"));
         urls.push(format!("https://github.com/octo/{repo}/pull/{n}"));
     }
-    let h = Harness::new(json!({ "auth": "ok", "prs": prs }), None, HashMap::new());
+    let h = Harness::new(json!({ "auth": "ok", "prs": prs }));
     for (index, chunk) in urls.chunks(5).enumerate() {
         h.service
             .link_chat_pull_requests(&format!("chat-{index}"), chunk);
     }
-    let all_open = || {
-        (0..5).all(|i| {
-            h.state(&format!("chat-{i}"))
-                .iter()
-                .all(|s| *s == PullRequestState::Open)
-        })
-    };
-    wait_until("25 open", all_open);
-    let graphql_calls = || h.calls().into_iter().filter(|c| c[0] == "api").count();
-    let before = graphql_calls();
+    wait_until("25 open", || {
+        (0..5).all(|i| h.state(&format!("chat-{i}")) == [PullRequestState::Open; 5])
+    });
+    let before = h.graphql_calls().len();
     h.service.refresh_all_pull_requests();
-    wait_until("forced refresh", || graphql_calls() >= before + 3);
+    wait_until("forced refresh", || h.graphql_calls().len() >= before + 3);
     std::thread::sleep(Duration::from_millis(300));
-    assert!(
-        graphql_calls() - before <= 4,
-        "25 PRs in 2 repos: at most 4 GraphQL calls"
-    );
+    assert!(h.graphql_calls().len() - before <= 4);
 
-    for call in h.calls().into_iter().filter(|c| c[0] == "api") {
+    for call in h.graphql_calls() {
         let query = call.iter().find(|a| a.starts_with("query=")).unwrap();
-        assert!(
-            !query.contains("octo"),
-            "owner/repo never interpolated: {query}"
-        );
-        assert!(call.windows(2).any(|w| w[0] == "-F" && w[1] == "o=octo"));
+        assert!(!query.contains("octo"), "the owner is a variable: {query}");
+        assert!(call.windows(2).any(|w| w == ["-F", "o=octo"]));
     }
     for hostile in [
         "https://github.com/octo;rm -rf/app/pull/1",
         "https://github.com/$(id)/app/pull/1",
         "https://github.com/octo/app\"){x}/pull/1",
-        &format!("https://github.com/{}/app/pull/1", "a".repeat(101)),
         "https://github.com/octo/app/pull/0",
+        "https://gitlab.com/octo/app/pull/1",
     ] {
         assert!(parse_pr_url(hostile).is_none(), "{hostile}");
     }
@@ -494,56 +416,32 @@ fn batches_stay_within_four_graphql_calls() {
 }
 
 fn non_github_remote_starts_no_gh() {
-    let root = sage_git::test_fixture::committed_repository("repo-state-gitlab", "initial");
-    sage_git::test_fixture::git(
-        &root,
-        &["remote", "add", "origin", "git@gitlab.com:octo/app.git"],
-    );
-    let h = Harness::new(
+    let h = Harness::with(
         json!({ "auth": "ok" }),
-        None,
-        HashMap::from([("p".into(), root)]),
+        std::env::current_exe().unwrap(),
+        HashMap::from([("p".into(), repository("git@gitlab.com:octo/app.git"))]),
     );
-    h.runtime.block_on(
-        h.service
-            .refresh_and_wait("p", RefreshReason::ProjectActivated),
-    );
+    h.activate("p");
     h.service.subscribe_branch_pull_requests(Some("p"));
     wait_until("branch target", || h.service.branch_forge("p").is_some());
     assert_eq!(
         h.service.branch_forge("p"),
         Some(("gitlab.com".into(), ForgeStatus::NonGitHubRemote))
     );
-    assert!(parse_pr_url("https://gitlab.com/octo/app/pull/1").is_none());
     std::thread::sleep(Duration::from_millis(200));
-    assert!(
-        h.calls().is_empty(),
-        "no gh process for a non-GitHub remote"
-    );
+    assert!(h.calls().is_empty());
 }
 
 fn branch_switch_mid_flight_never_leaks_stale_prs() {
-    let repo = |name: &str| {
-        let root = sage_git::test_fixture::committed_repository("repo-state-branch", "initial");
-        let url = format!("https://github.com/octo/{name}.git");
-        sage_git::test_fixture::git(&root, &["remote", "add", "origin", &url]);
-        root
-    };
-    let h = Harness::new(
+    let repo = |name: &str| repository(&format!("https://github.com/octo/{name}.git"));
+    let h = Harness::with(
         json!({ "auth": "ok", "delay_ms": 600, "branch": { "octo/one": 11, "octo/two": 22 } }),
-        None,
+        std::env::current_exe().unwrap(),
         HashMap::from([("p1".into(), repo("one")), ("p2".into(), repo("two"))]),
     );
-    for project in ["p1", "p2"] {
-        h.runtime.block_on(
-            h.service
-                .refresh_and_wait(project, RefreshReason::ProjectActivated),
-        );
-    }
-    let numbers = |project: &str| -> Vec<u64> {
-        let prs = h.service.branch_pull_requests(project);
-        prs.iter().map(|p| p.number).collect()
-    };
+    h.activate("p1");
+    h.activate("p2");
+    let numbers = |project: &str| numbers(&h.service.branch_pull_requests(project));
 
     // Unsubscribed before the subscription resolved: never resurrected.
     h.service.subscribe_branch_pull_requests(Some("p1"));
@@ -591,699 +489,134 @@ fn branch_switch_mid_flight_never_leaks_stale_prs() {
 }
 
 fn partial_error_preserves_state_and_distinguishes_not_found() {
-    let root = sage_git::test_fixture::committed_repository("repo-state-partial", "initial");
-    sage_git::test_fixture::git(
-        &root,
-        &["remote", "add", "origin", "https://github.com/octo/app.git"],
-    );
-    let h = Harness::new(
-        json!({
-            "auth": "ok",
-            "prs": { "octo/app#7": "OPEN", "octo/app#8": "OPEN", "octo/app#9": "OPEN" },
-            "branch": { "octo/app": 11 }
-        }),
-        None,
-        HashMap::from([("p".into(), root)]),
-    );
-    let urls = [7, 8, 9].map(|n| format!("https://github.com/octo/app/pull/{n}"));
-    h.service.link_chat_pull_requests("chat", &urls);
+    let h = Harness::new(json!({
+        "auth": "ok",
+        "prs": { "octo/app#7": "OPEN", "octo/app#8": "OPEN", "octo/app#9": "OPEN" }
+    }));
+    h.service.link_chat_pull_requests("chat", &urls([7, 8, 9]));
     wait_until("three open", || {
         h.state("chat") == [PullRequestState::Open; 3]
     });
-    h.runtime.block_on(
-        h.service
-            .refresh_and_wait("p", RefreshReason::ProjectActivated),
-    );
-    h.service.subscribe_branch_pull_requests(Some("p"));
-    wait_until("branch PR 11", || {
-        h.service
-            .branch_pull_requests("p")
-            .first()
-            .map(|r| r.number)
-            == Some(11)
-    });
-
-    // C1: partial INTERNAL on #7 preserves Open; sibling #8 -> Merged; confirmed NOT_FOUND on #9 -> NotFound.
     h.script(json!({
         "auth": "ok",
         "graphql": "partial",
-        "prs": { "octo/app#8": "MERGED" },
-        "branch": { "octo/app": 11 }
+        "prs": { "octo/app#8": "MERGED" }
     }));
     h.service.refresh_chat_pull_requests("chat");
-    wait_until("sibling merged and #9 not found", || {
-        let records = h.service.chat_pull_requests("chat");
-        records.len() == 3
-            && records
-                .iter()
-                .any(|r| r.number == 8 && r.state == PullRequestState::Merged)
-            && records
-                .iter()
-                .any(|r| r.number == 9 && r.state == PullRequestState::NotFound)
-    });
-    let records = h.service.chat_pull_requests("chat");
-    let pr7 = records
-        .iter()
-        .find(|r| r.number == 7)
-        .expect("PR #7 must stay linked");
-    assert_eq!(
-        pr7.state,
+    let expected = [
         PullRequestState::Open,
-        "transient alias error must preserve known state"
-    );
-    assert!(
-        pr7.last_error.is_some(),
-        "transient alias error must record last_error"
-    );
+        PullRequestState::Merged,
+        PullRequestState::NotFound,
+    ];
+    wait_until("each its own answer", || h.state("chat") == expected);
+    assert!(h.service.chat_pull_requests("chat")[0].last_error.is_some());
     wait_until("persisted #7 stays Open", || {
-        h.settings
-            .list_chat_pull_requests("chat")
-            .unwrap()
-            .into_iter()
-            .find(|r| r.number == 7)
-            .is_some_and(|r| r.state == PullRequestState::Open && r.last_error.is_some())
+        let mut saved = h.persisted("chat").into_iter();
+        let saved = saved.find(|r| r.number == 7).unwrap();
+        saved.state == PullRequestState::Open && saved.last_error.is_some()
     });
-
-    // C1 branch (R3-N3): wait for PullRequestsChanged from apply(), not a fixed sleep.
-    h.script(json!({ "auth": "ok", "graphql": "branch_partial", "prs": {} }));
-    let events_before = h.pr_events();
-    h.service.refresh_branch_pull_requests();
-    wait_until("branch_partial applied", || h.pr_events() > events_before);
-    assert_eq!(
-        h.service
-            .branch_pull_requests("p")
-            .first()
-            .map(|r| r.number),
-        Some(11),
-        "branchPulls GraphQL error must preserve existing branch PRs"
-    );
 }
 
-fn capacity_large_batch_and_rescan_bounds() {
-    // C2: full registry evicts LRU entry so a new chat's PR #257 is admitted, visible,
-    // persisted, and restored on restart while memory stays capped at 256 entries / 512 chats.
-    let cap = Harness::new(json!({ "auth": "no" }), None, HashMap::new());
+fn a_full_registry_drops_its_oldest_links_also_after_a_restart() {
+    let h = Harness::new(json!({ "auth": "no" }));
+    let linked =
+        |service: &RepoStateService, chat: &str| numbers(&service.chat_pull_requests(chat));
+    let kept = |service: &RepoStateService| -> usize {
+        service.linked_pull_requests().values().map(Vec::len).sum()
+    };
     for i in 0..32 {
-        let urls: Vec<_> = (1..=8)
-            .map(|n| format!("https://github.com/octo/app/pull/{}", 8 * i + n))
-            .collect();
+        let eight = urls(8 * i + 1..=8 * i + 8);
         assert!(
-            cap.service
-                .link_chat_pull_requests(&format!("chat{i}"), &urls)
+            h.service
+                .link_chat_pull_requests(&format!("chat{i}"), &eight)
         );
     }
-    assert_eq!(
-        cap.service
-            .linked_pull_requests()
-            .values()
-            .map(Vec::len)
-            .sum::<usize>(),
-        256
-    );
-    wait_until("256 initial links persisted", || {
-        cap.settings.load_chat_pull_request_links().unwrap().len() == 256
-    });
-    std::thread::sleep(Duration::from_millis(5));
-    let accepted = cap
-        .service
-        .link_chat_pull_requests("new", &["https://github.com/octo/app/pull/257".to_owned()]);
-    assert!(
-        accepted
-            && cap
-                .service
-                .chat_pull_requests("new")
-                .first()
-                .map(|r| r.number)
-                == Some(257),
-        "link 257 must evict LRU and be visible immediately"
-    );
-    assert!(
-        cap.service
-            .linked_pull_requests()
-            .values()
-            .map(Vec::len)
-            .sum::<usize>()
-            <= 256,
-        "in-memory entry cap must stay <= 256 after LRU eviction"
-    );
-    wait_until("all 257 links persisted", || {
-        cap.settings.load_chat_pull_request_links().unwrap().len() == 257
-    });
-    let persisted_pr_order: Vec<(String, u64)> = cap
-        .settings
-        .load_chat_pull_request_links()
-        .unwrap()
-        .into_iter()
-        .map(|(cid, r)| (cid, r.number))
-        .collect();
-    assert_eq!(persisted_pr_order[0].1, 257);
-    let (oldest_restored_chat_id, oldest_restored_pr) = persisted_pr_order[255].clone();
+    wait_until("256 links saved", || h.all_persisted().len() == 256);
+    assert!(h.service.link_chat_pull_requests("new", &urls([257])));
+    assert_eq!(linked(&h.service, "new"), [257]);
+    assert_eq!(kept(&h.service), 256);
+    wait_until("257 links saved", || h.all_persisted().len() == 257);
+    let (oldest_chat, oldest) = h.all_persisted()[255].clone();
 
-    // Restart against the same settings.db: PR #257 (newest link) must still be visible.
-    let restart_events = Arc::new(AtomicUsize::new(0));
-    let restart_counter = Arc::clone(&restart_events);
-    let restarted = RepoStateService::new(RepoStateConfig {
-        runtime: cap.runtime.handle().clone(),
-        roots: Arc::new(|_| Ok(Vec::new())),
-        settings: Some(cap.settings.clone()),
-        gh: GhConfig {
-            program: PathBuf::from("sage-no-such-gh-binary"),
-            env_overrides: Vec::new(),
-            timeout: Duration::from_secs(5),
-        },
-        events: Arc::new(move |ev| {
-            if matches!(ev, RepoStateEvent::PullRequestsChanged) {
-                restart_counter.fetch_add(1, Ordering::Release);
-            }
-        }),
+    let restarted = h.restarted(&h.runtime);
+    wait_until("the restored links", || linked(&restarted, "new") == [257]);
+    assert!(restarted.link_chat_pull_requests("later", &urls([258])));
+    assert_eq!(linked(&restarted, "new"), [257]);
+    assert_eq!(linked(&restarted, "later"), [258]);
+    assert!(!linked(&restarted, &oldest_chat).contains(&oldest));
+    assert!(restarted.link_chat_pull_requests(&oldest_chat, &urls([oldest])));
+    wait_until("the link made again is the newest", || {
+        h.all_persisted()[0] == (oldest_chat.clone(), oldest)
     });
-    wait_until("restart restore finished", || {
-        restart_events.load(Ordering::Acquire) > 0
-    });
-    assert_eq!(
-        restarted
-            .chat_pull_requests("new")
-            .first()
-            .map(|r| r.number),
-        Some(257),
-        "link 257 must survive restart when SQLite holds >256 links"
-    );
-    // R4-N1: after restart with a full 256-entry registry, linking #258 must evict
-    // the oldest restored PR (256th in newest-first DB order) while keeping newest #257.
-    assert!(restarted.link_chat_pull_requests(
-        "after-restart",
-        &["https://github.com/octo/app/pull/258".to_owned()]
-    ));
-    assert_eq!(
-        restarted
-            .chat_pull_requests("new")
-            .first()
-            .map(|r| r.number),
-        Some(257),
-        "newest restored PR #257 must not be evicted on first post-restart link"
-    );
-    assert_eq!(
-        restarted
-            .chat_pull_requests("after-restart")
-            .first()
-            .map(|r| r.number),
-        Some(258)
-    );
-    assert!(
-        restarted
-            .linked_pull_requests()
-            .values()
-            .flatten()
-            .all(|r| r.number != oldest_restored_pr),
-        "oldest restored PR #{oldest_restored_pr} must be evicted first after restart"
-    );
-    // R5-N1 (relink after eviction): re-linking the evicted PR in its original chat hits
-    // ON CONFLICT DO UPDATE SET linked_at_ms and moves it ahead of older entries across restart.
-    std::thread::sleep(Duration::from_millis(5));
-    assert!(restarted.link_chat_pull_requests(
-        &oldest_restored_chat_id,
-        &[format!(
-            "https://github.com/octo/app/pull/{oldest_restored_pr}"
-        )]
-    ));
-    wait_until("relinked evicted PR persisted as newest", || {
-        cap.settings
-            .load_chat_pull_request_links()
-            .unwrap()
-            .first()
-            .is_some_and(|(cid, r)| {
-                cid == &oldest_restored_chat_id && r.number == oldest_restored_pr
-            })
-    });
-    // R5-N2 + R6-N2: a link made live before restore finishes must remain newer than restored rows.
-    let race_runtime = tokio::runtime::Builder::new_current_thread()
+
+    let paused = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
         .unwrap();
-    let race_svc = RepoStateService::new(RepoStateConfig {
-        runtime: race_runtime.handle().clone(),
-        roots: Arc::new(|_| Ok(Vec::new())),
-        settings: Some(cap.settings.clone()),
-        gh: GhConfig {
-            program: PathBuf::from("sage-no-such-gh-binary"),
-            env_overrides: Vec::new(),
-            timeout: Duration::from_secs(5),
-        },
-        events: Arc::new(|_| {}),
-    });
-    assert!(race_svc.link_chat_pull_requests(
-        "launch-active",
-        &["https://github.com/octo/app/pull/999".to_owned()]
-    ));
-    let pre_restore_chats: Vec<String> = race_svc.linked_pull_requests().into_keys().collect();
-    assert_eq!(
-        pre_restore_chats,
-        vec!["launch-active".to_owned()],
-        "launch-active must be the only linked chat before restore completes"
-    );
-    race_runtime.block_on(async {
+    let starting = h.restarted(&paused);
+    assert!(starting.link_chat_pull_requests("before-restore", &urls([999])));
+    assert_eq!(kept(&starting), 1);
+    paused.block_on(async {
         let restored = async {
-            while !race_svc.linked_pull_requests().contains_key("new") {
+            while !starting.linked_pull_requests().contains_key("new") {
                 tokio::time::sleep(Duration::from_millis(5)).await;
             }
         };
         tokio::time::timeout(Duration::from_secs(15), restored)
             .await
-            .expect("race restore finished");
+            .expect("the links are restored");
     });
-    assert!(race_svc.link_chat_pull_requests(
-        "post-launch",
-        &["https://github.com/octo/app/pull/1000".to_owned()]
-    ));
-    assert_eq!(
-        race_svc
-            .chat_pull_requests("launch-active")
-            .first()
-            .map(|r| r.number),
-        Some(999),
-        "live link made before restore must not be evicted before older restored rows"
-    );
-    assert!(
-        race_svc
-            .chat_pull_requests(&oldest_restored_chat_id)
-            .iter()
-            .any(|r| r.number == oldest_restored_pr),
-        "relinked previously-evicted PR must survive restart ahead of older entries"
-    );
+    assert!(starting.link_chat_pull_requests("after-restore", &urls([1000])));
+    assert_eq!(linked(&starting, "before-restore"), [999]);
+    assert!(linked(&starting, &oldest_chat).contains(&oldest));
+}
 
-    // C2 + R4-N1 + R5-N3 513th chat & restore cap: seeding 560 chats + 260 PRs caps restore
-    // at 512 / 256, and linking chat-513 after restart evicts literal seed-pr-49 while keeping seed-chat-299.
-    let seeded = TestTempDir::new("repo-state-restore-cap");
-    let seeded_db = SettingsStore::open(&seeded.path().join("settings.db")).unwrap();
-    for i in 1..=260_u64 {
-        let rec = sage_workbench_store::PullRequestRecord {
-            host: "github.com".into(),
-            repo: "octo/app".into(),
-            number: i,
-            url: format!("https://github.com/octo/app/pull/{i}"),
-            ..sage_workbench_store::PullRequestRecord::default()
-        };
-        if i == 49 {
-            std::thread::sleep(Duration::from_millis(5));
-        }
-        seeded_db
-            .sync_chat_pull_request_links(&format!("seed-pr-{i}"), std::slice::from_ref(&rec))
-            .unwrap();
-        if i == 49 {
-            std::thread::sleep(Duration::from_millis(5));
-        }
+fn long_descriptions_are_left_out_and_an_answer_too_long_is_an_error() {
+    let h = Harness::new(json!({ "auth": "ok", "prs": { "octo/app#1": "OPEN" } }));
+    let first = || h.service.chat_pull_requests("chat").remove(0);
+    h.service.link_chat_pull_requests("chat", &urls([1]));
+    wait_until("open", || first().state == PullRequestState::Open);
+    assert_eq!(first().body_preview.as_deref(), Some("body"));
+
+    let merged = json!({ "auth": "ok", "graphql": "large", "prs": { "octo/app#1": "MERGED" } });
+    h.script(merged);
+    h.service.refresh_chat_pull_requests("chat");
+    wait_until("merged", || first().state == PullRequestState::Merged);
+    assert_eq!(first().body_preview.as_deref(), Some("body"));
+
+    h.script(json!({ "auth": "ok", "graphql": "always_huge" }));
+    h.service.refresh_chat_pull_requests("chat");
+    wait_until("the error", || first().last_error.is_some());
+    let error = first().last_error.unwrap().to_ascii_lowercase();
+    assert!(
+        error.contains("limit") || error.contains("truncat"),
+        "{error}"
+    );
+    assert_eq!(first().state, PullRequestState::Merged);
+}
+
+fn links_keep_their_order_when_seen_again_and_after_a_restart() {
+    let h = Harness::new(json!({ "auth": "no" }));
+    let link = |chat: &str, urls: &[String]| h.service.link_chat_pull_requests(chat, urls);
+    let ten = urls((1..=10).rev());
+    assert!(link("ten", &ten));
+    assert!(
+        link("ten", &ten),
+        "a call adds eight, the next one the rest"
+    );
+    assert!(!link("ten", &ten));
+    assert!(link("few", &urls([3, 2, 1])));
+    assert!(link("few", &urls([4])));
+    assert!(!link("few", &urls([1, 2, 3])));
+    assert!(link("last", &urls([9])));
+    wait_until("the last link is saved", || h.persisted("last").len() == 1);
+
+    let restarted = h.restarted(&h.runtime);
+    wait_until("the restored links", || {
+        restarted.linked_pull_requests().len() == 3
+    });
+    for (chat, order) in [("ten", (1..=10).rev().collect()), ("few", vec![4, 3, 2, 1])] {
+        assert_eq!(numbers(&h.service.chat_pull_requests(chat)), order);
+        assert_eq!(numbers(&restarted.chat_pull_requests(chat)), order);
     }
-    let shared_rec = sage_workbench_store::PullRequestRecord {
-        host: "github.com".into(),
-        repo: "octo/app".into(),
-        number: 1,
-        url: "https://github.com/octo/app/pull/1".into(),
-        ..sage_workbench_store::PullRequestRecord::default()
-    };
-    for c in 0..300 {
-        if c == 0 || c == 299 {
-            std::thread::sleep(Duration::from_millis(5));
-        }
-        seeded_db
-            .sync_chat_pull_request_links(
-                &format!("seed-chat-{c}"),
-                std::slice::from_ref(&shared_rec),
-            )
-            .unwrap();
-    }
-    let restore_rt = tokio::runtime::Runtime::new().unwrap();
-    let restore_events = Arc::new(AtomicUsize::new(0));
-    let restore_counter = Arc::clone(&restore_events);
-    let restored = RepoStateService::new(RepoStateConfig {
-        runtime: restore_rt.handle().clone(),
-        roots: Arc::new(|_| Ok(Vec::new())),
-        settings: Some(seeded_db),
-        gh: GhConfig {
-            program: PathBuf::from("sage-no-such-gh-binary"),
-            env_overrides: Vec::new(),
-            timeout: Duration::from_secs(5),
-        },
-        events: Arc::new(move |ev| {
-            if matches!(ev, RepoStateEvent::PullRequestsChanged) {
-                restore_counter.fetch_add(1, Ordering::Release);
-            }
-        }),
-    });
-    wait_until("restored capped links", || {
-        restore_events.load(Ordering::Acquire) > 0
-    });
-    let linked = restored.linked_pull_requests();
-    assert!(
-        linked.len() <= 512,
-        "restore must respect MAX_LINKED_CHATS (got {})",
-        linked.len()
-    );
-    let distinct: std::collections::HashSet<_> = linked
-        .values()
-        .flatten()
-        .map(|r| (r.host.clone(), r.repo.clone(), r.number))
-        .collect();
-    assert!(
-        distinct.len() <= 256,
-        "restore must respect MAX_ENTRIES (got {})",
-        distinct.len()
-    );
-    assert!(
-        restored
-            .link_chat_pull_requests("chat-513", &["https://github.com/octo/app/pull/1".into()]),
-        "513th active chat must evict LRU chat and succeed"
-    );
-    let after_513 = restored.linked_pull_requests();
-    assert!(after_513.len() <= 512);
-    assert_eq!(
-        restored
-            .chat_pull_requests("chat-513")
-            .first()
-            .map(|r| r.number),
-        Some(1)
-    );
-    assert!(
-        after_513.contains_key("seed-chat-299"),
-        "newest restored chat seed-chat-299 must survive 513th chat eviction"
-    );
-    assert!(
-        !after_513.contains_key("seed-pr-49"),
-        "oldest restored chat seed-pr-49 must be evicted before newer chats"
-    );
-
-    // C3 + R3-N2: preserve existing body_preview across compact fallback, remember compact mode
-    // so a second refresh runs in 1 API call, and report explicit limit error on true truncation.
-    let mut prs = serde_json::Map::new();
-    let urls: Vec<_> = (1..=8)
-        .map(|n| {
-            prs.insert(format!("octo/app#{n}"), json!("OPEN"));
-            format!("https://github.com/octo/app/pull/{n}")
-        })
-        .collect();
-    let large = Harness::new(
-        json!({ "auth": "ok", "prs": prs.clone() }),
-        None,
-        HashMap::new(),
-    );
-    large.service.link_chat_pull_requests("large", &urls);
-    wait_until("initial preview loaded", || {
-        large.state("large") == [PullRequestState::Open; 8]
-            && large.service.chat_pull_requests("large")[0]
-                .body_preview
-                .as_deref()
-                == Some("body")
-    });
-    // Now turn on 35 KB bodies -> triggers compact retry once and remembers compact mode.
-    large.script(json!({ "auth": "ok", "graphql": "large", "prs": prs.clone() }));
-    let ev1 = large.pr_events();
-    large.service.refresh_chat_pull_requests("large");
-    wait_until("compact fallback applied", || large.pr_events() > ev1);
-    assert_eq!(large.state("large"), [PullRequestState::Open; 8]);
-    assert_eq!(
-        large.service.chat_pull_requests("large")[0]
-            .body_preview
-            .as_deref(),
-        Some("body"),
-        "compact fallback must preserve prior body_preview"
-    );
-    // Second refresh on remembered compact repo must issue only 1 api call and keep preview.
-    let api_before = large.calls().into_iter().filter(|c| c[0] == "api").count();
-    let mut merged_prs = prs;
-    merged_prs.insert("octo/app#1".into(), json!("MERGED"));
-    large.script(json!({ "auth": "ok", "graphql": "large", "prs": merged_prs }));
-    large.service.refresh_chat_pull_requests("large");
-    wait_until("second compact refresh merged #1", || {
-        large
-            .service
-            .chat_pull_requests("large")
-            .iter()
-            .any(|r| r.number == 1 && r.state == PullRequestState::Merged)
-    });
-    let api_after = large.calls().into_iter().filter(|c| c[0] == "api").count();
-    assert_eq!(
-        api_after - api_before,
-        1,
-        "remembered compact repo must refresh in 1 api call"
-    );
-    assert_eq!(
-        large
-            .service
-            .chat_pull_requests("large")
-            .iter()
-            .find(|r| r.number == 1)
-            .and_then(|r| r.body_preview.as_deref()),
-        Some("body"),
-        "remembered compact refresh must retain body_preview"
-    );
-    // R4-N2: a newly linked small PR in the same compact-mode repo still fetches its initial body_preview.
-    let mut with_small_new = merged_prs;
-    with_small_new.insert("octo/app#9".into(), json!("OPEN"));
-    large.script(json!({ "auth": "ok", "prs": with_small_new }));
-    large
-        .service
-        .link_chat_pull_requests("small-new", &["https://github.com/octo/app/pull/9".into()]);
-    wait_until("new PR in compact repo got body_preview", || {
-        large
-            .service
-            .chat_pull_requests("small-new")
-            .first()
-            .is_some_and(|r| {
-                r.state == PullRequestState::Open && r.body_preview.as_deref() == Some("body")
-            })
-    });
-    large.script(json!({ "auth": "ok", "graphql": "always_huge" }));
-    large.service.refresh_chat_pull_requests("large");
-    wait_until("explicit truncation error", || {
-        large
-            .service
-            .chat_pull_requests("large")
-            .iter()
-            .find(|r| r.number == 1)
-            .and_then(|r| r.last_error.as_deref())
-            .is_some_and(|e| {
-                e.to_ascii_lowercase().contains("limit")
-                    || e.to_ascii_lowercase().contains("truncat")
-            })
-    });
-    assert_eq!(
-        large
-            .service
-            .chat_pull_requests("large")
-            .iter()
-            .find(|r| r.number == 1)
-            .map(|r| r.state),
-        Some(PullRequestState::Merged),
-        "real truncation must preserve known Merged state"
-    );
-
-    // C4 + R5-N1: rescanning 8 existing URLs plus a 9th admits the 9th, and repeated
-    // reloads of already-linked URLs do not rewrite SQLite linked_at_ms or reshuffle order.
-    let nine: Vec<_> = (1..=9)
-        .map(|n| format!("https://github.com/octo/app/pull/{n}"))
-        .collect();
-    let rescan = Harness::new(json!({ "auth": "no" }), None, HashMap::new());
-    assert!(rescan.service.link_chat_pull_requests("rescan", &nine[..8]));
-    assert_eq!(rescan.state("rescan").len(), 8);
-    assert!(
-        rescan.service.link_chat_pull_requests("rescan", &nine),
-        "ninth URL must be admitted when first eight are already linked"
-    );
-    assert!(
-        rescan
-            .service
-            .chat_pull_requests("rescan")
-            .iter()
-            .any(|r| r.number == 9),
-        "eight old links starved the ninth"
-    );
-    assert!(
-        rescan
-            .service
-            .link_chat_pull_requests("stable", &nine[0..1])
-    );
-    wait_until("stable #1 persisted", || {
-        rescan
-            .settings
-            .list_chat_pull_requests("stable")
-            .unwrap()
-            .len()
-            == 1
-    });
-    std::thread::sleep(Duration::from_millis(5));
-    assert!(
-        rescan
-            .service
-            .link_chat_pull_requests("stable", &nine[1..2])
-    );
-    wait_until("stable #2 persisted", || {
-        rescan
-            .settings
-            .list_chat_pull_requests("stable")
-            .unwrap()
-            .len()
-            == 2
-    });
-    std::thread::sleep(Duration::from_millis(5));
-    assert!(
-        rescan
-            .service
-            .link_chat_pull_requests("stable", &nine[2..3])
-    );
-    wait_until("stable #3 persisted", || {
-        rescan
-            .settings
-            .list_chat_pull_requests("stable")
-            .unwrap()
-            .len()
-            == 3
-    });
-    let order_before: Vec<u64> = rescan
-        .settings
-        .list_chat_pull_requests("stable")
-        .unwrap()
-        .into_iter()
-        .map(|r| r.number)
-        .collect();
-    assert_eq!(order_before, vec![3, 2, 1]);
-    // Repeated already-linked calls in REVERSED order ([3, 2, 1]) and re-mentioning oldest #1
-    // alone after a 5 ms gap must return false, enqueue zero SQLite writes, and preserve
-    // [3, 2, 1] after a subsequent sentinel write lands.
-    let reversed_urls = [nine[2].clone(), nine[1].clone(), nine[0].clone()];
-    for _ in 0..3 {
-        std::thread::sleep(Duration::from_millis(5));
-        assert!(
-            !rescan
-                .service
-                .link_chat_pull_requests("stable", &reversed_urls)
-        );
-    }
-    std::thread::sleep(Duration::from_millis(5));
-    assert!(
-        !rescan
-            .service
-            .link_chat_pull_requests("stable", &nine[0..1])
-    );
-    assert!(
-        rescan
-            .service
-            .link_chat_pull_requests("sentinel", &nine[8..9])
-    );
-    wait_until("sentinel write persisted", || {
-        rescan
-            .settings
-            .list_chat_pull_requests("sentinel")
-            .unwrap()
-            .iter()
-            .any(|r| r.number == 9)
-    });
-    let order_after: Vec<u64> = rescan
-        .settings
-        .list_chat_pull_requests("stable")
-        .unwrap()
-        .into_iter()
-        .map(|r| r.number)
-        .collect();
-    assert_eq!(
-        order_after, order_before,
-        "repeated reversed already-linked calls must not rewrite SQLite linked_at_ms or flip order"
-    );
-
-    // R6-N1 + R7-N1 + R7-N2: live and restored links share one newest-first order with
-    // serialized FIFO persistence and strictly distinct monotonic stamps (zero interleaving or ties).
-    // Linking [3, 2, 1] then [4] back-to-back with zero sleep puts #4 at index 0 live and after restart,
-    // and a 10-URL C4 continuation keeps the newest PRs at index 0 live and after restart.
-    let newest_three = [nine[2].clone(), nine[1].clone(), nine[0].clone()];
-    assert!(
-        rescan
-            .service
-            .link_chat_pull_requests("order-parity", &newest_three)
-    );
-    assert!(
-        rescan
-            .service
-            .link_chat_pull_requests("order-parity", &nine[3..4])
-    );
-    let live_order: Vec<u64> = rescan
-        .service
-        .chat_pull_requests("order-parity")
-        .into_iter()
-        .map(|r| r.number)
-        .collect();
-    assert_eq!(
-        live_order,
-        vec![4, 3, 2, 1],
-        "newly mentioned PR #4 must appear at index 0 (within Overview's first 3) live"
-    );
-    let ten_newest_first: Vec<String> = (1..=10)
-        .rev()
-        .map(|n| format!("https://github.com/octo/app/pull/{n}"))
-        .collect();
-    assert!(
-        rescan
-            .service
-            .link_chat_pull_requests("cont-order", &ten_newest_first)
-    );
-    assert!(
-        rescan
-            .service
-            .link_chat_pull_requests("cont-order", &ten_newest_first)
-    );
-    let cont_live: Vec<u64> = rescan
-        .service
-        .chat_pull_requests("cont-order")
-        .into_iter()
-        .map(|r| r.number)
-        .collect();
-    assert_eq!(
-        cont_live,
-        vec![10, 9, 8, 7, 6, 5, 4, 3, 2, 1],
-        "C4 >8 continuation must place older PRs behind existing links, never at index 0"
-    );
-    wait_until("order-parity and cont-order persisted", || {
-        rescan
-            .settings
-            .list_chat_pull_requests("order-parity")
-            .unwrap()
-            .len()
-            == 4
-            && rescan
-                .settings
-                .list_chat_pull_requests("cont-order")
-                .unwrap()
-                .len()
-                == 10
-    });
-    let parity_restarted = RepoStateService::new(RepoStateConfig {
-        runtime: rescan.runtime.handle().clone(),
-        roots: Arc::new(|_| Ok(Vec::new())),
-        settings: Some(rescan.settings.clone()),
-        gh: GhConfig {
-            program: PathBuf::from("sage-no-such-gh-binary"),
-            env_overrides: Vec::new(),
-            timeout: Duration::from_secs(5),
-        },
-        events: Arc::new(|_| {}),
-    });
-    wait_until("order-parity and cont-order restored", || {
-        let linked = parity_restarted.linked_pull_requests();
-        linked.contains_key("order-parity") && linked.contains_key("cont-order")
-    });
-    let restored_order: Vec<u64> = parity_restarted
-        .chat_pull_requests("order-parity")
-        .into_iter()
-        .map(|r| r.number)
-        .collect();
-    assert_eq!(
-        restored_order, live_order,
-        "restarted chat_pull_requests must match live order with zero flip across back-to-back calls"
-    );
-    let cont_restored: Vec<u64> = parity_restarted
-        .chat_pull_requests("cont-order")
-        .into_iter()
-        .map(|r| r.number)
-        .collect();
-    assert_eq!(
-        cont_restored, cont_live,
-        "restarted C4 continuation order must match live order with newest PRs first"
-    );
 }

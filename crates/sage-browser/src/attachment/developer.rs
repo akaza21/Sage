@@ -1,3 +1,4 @@
+use sage_core::sync::lock;
 use std::collections::HashMap;
 use std::sync::{
     Arc, Mutex,
@@ -35,10 +36,7 @@ pub(super) struct DeveloperAccess {
 impl DeveloperAccess {
     pub(super) fn new(events: Arc<DeveloperRegistry>, label: &str) -> Self {
         let tab = {
-            let mut tabs = events
-                .tabs
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            let mut tabs = lock(&events.tabs);
             tabs.retain(|_, tab| tab.strong_count() != 0);
             match tabs.get(label).and_then(std::sync::Weak::upgrade) {
                 Some(tab) => tab,
@@ -119,28 +117,6 @@ fn origin_of(url: &str) -> Option<String> {
 }
 
 impl AttachmentLease {
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn grant_developer_mode(&self, session: &str, origin: &str) -> bool {
-        self.grant_developer_mode_at(session, origin, developer::switch_generation())
-    }
-
-    #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn grant_developer_mode_at(
-        &self,
-        session: &str,
-        origin: &str,
-        generation: u64,
-    ) -> bool {
-        self.grant_developer_mode_audited_at(
-            session,
-            origin,
-            generation,
-            self.resource_generation(),
-            self.grant_generation(),
-            Arc::new(|_| true),
-        )
-    }
-
     pub fn grant_developer_mode_audited_at(
         &self,
         session: &str,
@@ -188,18 +164,6 @@ impl AttachmentLease {
         drop(slot);
         drop(previous);
         true
-    }
-
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn developer_granted(&self, _session: &str, origin: &str) -> bool {
-        self.is_live()
-            && !self.user_controls()
-            && self.developer.tab.lock().is_ok_and(|grant| {
-                grant
-                    .grants
-                    .get(&self.developer.key())
-                    .is_some_and(|grant| grant.origin == origin)
-            })
     }
 
     pub fn developer_mode_active(&self) -> bool {

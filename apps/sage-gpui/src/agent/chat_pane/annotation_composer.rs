@@ -161,10 +161,6 @@ impl AnnotationComposerView {
         self.save_error.as_deref()
     }
 
-    pub fn voice_target_id(&self) -> &str {
-        &self.voice_target_id
-    }
-
     pub fn draft_text(&self, cx: &App) -> String {
         self.input.read(cx).value().to_string()
     }

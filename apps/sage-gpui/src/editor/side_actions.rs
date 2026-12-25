@@ -1,16 +1,15 @@
-use gpui::{Action, AnyElement, ClickEvent, Context, SharedString, Window, div, prelude::*, px};
-use gpui_component::{Selectable as _, Sizable as _, h_flex, v_flex};
+use gpui::{
+    Action, AnyElement, App, ClickEvent, Context, SharedString, Window, div, prelude::*, px,
+};
+use gpui_component::{Selectable as _, Sizable as _, h_flex};
 use gpui_kit_assets::IconName as AssetIcon;
 
 use crate::editor::{FindInFile, GoToLine, RunSideCommand, SaveFile};
-use crate::popover::{
-    PopoverDismissRegistry, PopoverPlacement, anchor_from_button_bounds, bounds_tracker,
-    clamp_popover_rect, render_anchored_popover,
-};
+use crate::popover::{PopoverDismissRegistry, anchor_from_button_bounds, bounds_tracker};
 use crate::shell::{keys_of, side_commands, with_keys};
 use crate::state::{ActiveOverlay, EditorTab, EditorTabKind, ShownEditorSide, SideCommand};
 use crate::theme::SagePalette;
-use crate::ui::{MenuRow, context_menu_separator, context_menu_surface, ghost_icon_button};
+use crate::ui::{ContextMenu, ContextMenuItem, ghost_icon_button};
 
 use super::code_tab::CodeTabView;
 use super::diff_inline::{diff_commands, render_diff_buttons};
@@ -20,7 +19,6 @@ use super::{EditorCommand, EditorView};
 
 const MENU_ID: &str = "editor-side-menu";
 const MENU_WIDTH: f32 = 330.0;
-const MENU_HEIGHT: f32 = 330.0;
 
 type FileCommand = fn(&mut CodeTabView, &mut Window, &mut Context<CodeTabView>);
 
@@ -176,7 +174,7 @@ impl EditorView {
         was_open
     }
 
-    fn review_rows(&self, palette: SagePalette, cx: &mut Context<Self>) -> Vec<AnyElement> {
+    fn review_rows(&self, cx: &App) -> Vec<ContextMenuItem> {
         let state = self.state.read(cx);
         let session = state.editor_review.session.clone();
         let is_shown = state.active_editor_tab_id.as_deref() == Some(EditorTab::REVIEW_ID);
@@ -190,14 +188,12 @@ impl EditorView {
         scopes
             .chain(places)
             .map(|(label, choice)| {
-                MenuRow::new(format!("side-menu-{label}"), label)
-                    .checked(choice.is_chosen(self.state.read(cx), &session))
-                    .build_compact(&palette)
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.close_side_menu(cx);
-                        choice.choose(&this.state, cx);
-                    }))
-                    .into_any_element()
+                let state = self.state.clone();
+                let is_chosen = choice.is_chosen(state.read(cx), &session);
+                ContextMenuItem::new(format!("side-menu-{label}"), label, move |_, cx| {
+                    choice.choose(&state, cx);
+                })
+                .checked(is_chosen)
             })
             .collect()
     }
@@ -205,27 +201,12 @@ impl EditorView {
     pub(super) fn render_side_menu(
         &self,
         palette: SagePalette,
-        window: &Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         if !self.side_menu_open {
             return None;
         }
-        let root = self.root_bounds.get().unwrap_or_default();
-        let viewport = window.viewport_size();
-        let position = clamp_popover_rect(PopoverPlacement {
-            anchor: anchor_from_button_bounds(&self.side_menu_button, root.origin),
-            width: MENU_WIDTH,
-            height: MENU_HEIGHT,
-            viewport_w: f32::from(viewport.width),
-            viewport_h: f32::from(viewport.height),
-            container_origin: (f32::from(root.origin.x), f32::from(root.origin.y)),
-            min_left: 8.0,
-            prefer_below: true,
-            center_horizontally: false,
-            gap_above: 2.0,
-            gap_below: 2.0,
-        });
         let code = self.active_code_view(cx);
         let can_save = code
             .as_ref()
@@ -250,90 +231,49 @@ impl EditorView {
                     .update(cx, |document, cx| document.ask_to_revert(true, cx));
             }),
         ];
-        let file_rows: Vec<AnyElement> = code
-            .into_iter()
-            .flat_map(|view| {
-                file_commands.map(|(label, action, enabled, run)| {
-                    (view.clone(), label, action, enabled, run)
+        let file_rows = code.into_iter().flat_map(|view| {
+            file_commands.map(|(label, action, enabled, run)| {
+                let view = view.clone();
+                ContextMenuItem::new(format!("side-menu-{label}"), label, move |window, cx| {
+                    view.update(cx, |view, cx| run(view, window, cx));
                 })
+                .keys(action.map_or_else(String::new, |it| keys_of(it, cx)))
+                .only_if(enabled)
             })
-            .map(|(view, label, action, enabled, run)| {
-                MenuRow::new(format!("side-menu-{label}"), label)
-                    .shortcut(action.map_or_else(String::new, |it| keys_of(it, cx)))
-                    .disabled(!enabled)
-                    .build_compact(&palette)
-                    .when(enabled, |row| {
-                        row.on_click(cx.listener(move |this, _, window, cx| {
-                            this.close_side_menu(cx);
-                            view.update(cx, |view, cx| run(view, window, cx));
-                        }))
-                    })
-                    .into_any_element()
-            })
-            .collect();
-        let diff = self.active_diff_view(cx);
-        let diff_rows = diff.into_iter().flat_map(|view| {
-            diff_commands(view.read(cx))
-                .into_iter()
-                .map(move |command| (view.clone(), command))
         });
-        let diff_rows: Vec<AnyElement> = diff_rows
-            .collect::<Vec<_>>()
-            .into_iter()
-            .map(|(view, command)| {
-                MenuRow::new(format!("side-menu-{}", command.label), command.label)
-                    .shortcut(command.keys(cx))
-                    .disabled(!command.is_enabled)
-                    .build_compact(&palette)
-                    .when(command.is_enabled, |row| {
-                        row.on_click(cx.listener(move |this, _, window, cx| {
-                            this.close_side_menu(cx);
-                            view.update(cx, |view, cx| command.run(view, window, cx));
-                        }))
-                    })
-                    .into_any_element()
+        let diff = self.active_diff_view(cx);
+        let commands = diff.map(|view| (diff_commands(view.read(cx)), view));
+        let diff_rows = commands.into_iter().flat_map(|(commands, view)| {
+            let cx: &App = cx;
+            commands.into_iter().map(move |command| {
+                let (view, label) = (view.clone(), command.label);
+                let (keys, enabled) = (command.keys(cx), command.is_enabled);
+                ContextMenuItem::new(format!("side-menu-{label}"), label, move |window, cx| {
+                    view.update(cx, |view, cx| command.run(view, window, cx));
+                })
+                .keys(keys)
+                .only_if(enabled)
             })
-            .collect();
-        let file_rows: Vec<AnyElement> = file_rows.into_iter().chain(diff_rows).collect();
-        let review_rows = self.review_rows(palette, cx);
+        });
         let state = self.state.read(cx);
         let side_rows = side_commands()
             .filter(|(command, _)| state.can_run_side_command(*command))
             .map(|(command, label)| {
-                MenuRow::new(format!("side-menu-{command:?}"), label)
-                    .shortcut(keys_of(&RunSideCommand(command), cx))
-                    .build_compact(&palette)
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.close_side_menu(cx);
-                        this.state
-                            .update(cx, |st, cx| st.run_side_command(command, cx));
-                    }))
+                let state = self.state.clone();
+                ContextMenuItem::new(format!("side-menu-{command:?}"), label, move |_, cx| {
+                    state.update(cx, |st, cx| st.run_side_command(command, cx));
+                })
+                .keys(keys_of(&RunSideCommand(command), cx))
             });
-        let card = context_menu_surface(&palette)
-            .w(px(MENU_WIDTH))
-            .child(
-                v_flex()
-                    .when(!file_rows.is_empty(), |this| {
-                        this.children(file_rows)
-                            .child(context_menu_separator(&palette))
-                    })
-                    .when(!review_rows.is_empty(), |this| {
-                        this.children(review_rows)
-                            .child(context_menu_separator(&palette))
-                    })
-                    .children(side_rows),
-            )
-            .into_any_element();
-        let this = cx.weak_entity();
-        Some(render_anchored_popover(
-            MENU_ID,
-            div()
-                .absolute()
-                .left(px(position.left))
-                .top(px(position.top)),
-            card,
-            move |cx| this.update(cx, Self::close_side_menu).unwrap_or(false),
-            cx,
-        ))
+        let groups = vec![
+            file_rows.chain(diff_rows).collect(),
+            self.review_rows(cx),
+            side_rows.collect(),
+        ];
+        let at = anchor_from_button_bounds(&self.side_menu_button, window.mouse_position());
+        let view = cx.weak_entity();
+        let close = move |cx: &mut App| view.update(cx, Self::close_side_menu).unwrap_or(false);
+        let menu = ContextMenu::new(MENU_ID, at, groups).width(MENU_WIDTH);
+        Some(menu.render(palette, window, close, cx))
     }
 }

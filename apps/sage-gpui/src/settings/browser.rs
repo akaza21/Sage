@@ -2,8 +2,8 @@
 //! and pinned web apps list with inline Edit controls in Linear card grammar.
 
 use gpui::{
-    AnyElement, Context, InteractiveElement as _, IntoElement, ParentElement, SharedString, Styled,
-    div, prelude::FluentBuilder, px,
+    Context, Div, InteractiveElement as _, ParentElement, SharedString, Styled, div,
+    prelude::FluentBuilder, px,
 };
 use gpui_component::{ActiveTheme as _, IconName, StyledExt as _, h_flex, v_flex};
 use sage_workbench_store::{
@@ -15,18 +15,20 @@ use super::browser_data::render_browser_privacy_section;
 use super::browser_downloads::render_browser_downloads_section;
 use super::browser_history::render_browser_history_section;
 use super::browser_ops::{render_delete_controls, render_pinned_app_editor, two_line_skeleton_row};
+use super::rows::{
+    count_badge, muted_text, note_row, row_title, rows_card, section_with_right, switch_row,
+};
 use super::ui::{
-    action_button, card_row, card_section, divider, icon_action_button, linear_card,
-    page_header_with_actions, setting_row, status_badge, subsection_header_with_right, switch_row,
+    action_button, card_row, card_section, icon_action_button, page_header_with_actions,
+    setting_row, status_badge,
 };
 use crate::theme::SagePalette;
-use crate::ui::toast;
 
 pub(super) fn render_browser(
     view: &SettingsView,
     palette: SagePalette,
     cx: &mut Context<SettingsView>,
-) -> AnyElement {
+) -> Div {
     let mono = cx.theme().mono_font_family.clone();
     let (active_project_id, project_name) = {
         let s = view.state.read(cx);
@@ -61,8 +63,8 @@ pub(super) fn render_browser(
         );
     }
 
-    let prefs_card = linear_card(palette)
-        .child(switch_row(
+    let prefs_rows = [
+        switch_row(
             "browser-show-full-url",
             "Show Full URL",
             "Display scheme and full path instead of shortened hostname in Browser.",
@@ -71,63 +73,44 @@ pub(super) fn render_browser(
             cx.listener(move |this, _, _, cx| {
                 this.update_browser_prefs(|p| p.show_full_url = !show_full_url, cx);
             }),
-        ))
-        .child(divider(palette))
-        .child(setting_row(
+        ),
+        setting_row(
             "Search Engine",
             "Engine used when typing search terms into the browser address bar.",
             palette,
             engine_chips,
-        ));
+        ),
+    ];
 
     let pinned_show_skeleton = view.pinned_apps_loading
         && view.pinned_apps.is_empty()
         && view.browser_data.pinned_delay.phase() != crate::loading::DelayedPhase::Hidden;
-    let mut pinned_card = linear_card(palette).when(pinned_show_skeleton, |el| {
-        el.child(two_line_skeleton_row(
+    let mut pinned_rows = Vec::new();
+    if pinned_show_skeleton {
+        pinned_rows.push(two_line_skeleton_row(
             "settings-pinned-sk",
             220.0,
             170.0,
             &palette,
             view.was_visible,
-        ))
-    });
-    pinned_card = pinned_card.when(
-        !view.pinned_apps_loading && view.pinned_apps.is_empty(),
-        |el| {
-            el.child(
-                card_row().child(
-                    div()
-                        .text_size(px(12.5))
-                        .text_color(palette.text_muted)
-                        .child(
-                            "No pinned web apps saved for this project yet. Pin a URL from \
-                                 the Browser menu in Agent mode.",
-                        ),
-                ),
-            )
-        },
-    );
-
-    for (idx, app) in view.pinned_apps.iter().enumerate() {
-        if idx > 0 {
-            pinned_card = pinned_card.child(divider(palette));
-        }
-        let confirming = view.confirm_delete_pinned.as_deref() == Some(app.id.as_str());
-        let editing = view.editing_pinned_app_id.as_deref() == Some(app.id.as_str());
-        pinned_card = pinned_card.child(render_pinned_app_row(
-            app,
-            PinnedRowFlags {
-                idx,
-                confirming,
-                editing,
-                active_project_id: active_project_id.as_deref(),
-                loading: view.pinned_apps_loading,
-            },
-            palette,
-            &mono,
-            cx,
         ));
+    }
+    if !view.pinned_apps_loading && view.pinned_apps.is_empty() {
+        pinned_rows.push(note_row(
+            "No pinned web apps saved for this project yet. Pin a URL from \
+             the Browser menu in Agent mode.",
+            palette,
+        ));
+    }
+    for (idx, app) in view.pinned_apps.iter().enumerate() {
+        let flags = PinnedRowFlags {
+            idx,
+            confirming: view.confirm_delete_pinned.as_deref() == Some(app.id.as_str()),
+            editing: view.editing_pinned_app_id.as_deref() == Some(app.id.as_str()),
+            active_project_id: active_project_id.as_deref(),
+            loading: view.pinned_apps_loading,
+        };
+        pinned_rows.push(render_pinned_app_row(app, flags, palette, &mono, cx));
     }
 
     v_flex()
@@ -150,30 +133,19 @@ pub(super) fn render_browser(
         .child(card_section(
             "Address Bar & Search",
             Some("Control URL display and default search engine in browser tabs."),
-            prefs_card,
+            rows_card(prefs_rows, palette),
             palette,
         ))
         .child(render_browser_downloads_section(view, palette, &mono, cx))
         .child(render_browser_privacy_section(view, palette, cx))
         .child(render_browser_history_section(view, palette, &mono, cx))
-        .child(
-            v_flex()
-                .w_full()
-                .min_w_0()
-                .gap(px(10.0))
-                .child(subsection_header_with_right(
-                    "Pinned Web Apps",
-                    Some(scope_note.into()),
-                    status_badge(
-                        format!("{} saved", view.pinned_apps.len()),
-                        palette.row_selected,
-                        palette.text_secondary,
-                    ),
-                    palette,
-                ))
-                .child(pinned_card),
-        )
-        .into_any_element()
+        .child(section_with_right(
+            "Pinned Web Apps",
+            scope_note,
+            count_badge(format!("{} saved", view.pinned_apps.len()), palette),
+            rows_card(pinned_rows, palette),
+            palette,
+        ))
 }
 
 struct PinnedRowFlags<'a> {
@@ -190,7 +162,7 @@ fn render_pinned_app_row(
     palette: SagePalette,
     mono: &SharedString,
     cx: &mut Context<SettingsView>,
-) -> AnyElement {
+) -> Div {
     let PinnedRowFlags {
         idx,
         confirming,
@@ -256,21 +228,11 @@ fn render_pinned_app_row(
                                 .flex_1()
                                 .min_w_0()
                                 .gap(px(1.5))
+                                .child(row_title(app.title.clone(), palette).truncate())
                                 .child(
-                                    div()
-                                        .text_size(px(13.0))
-                                        .font_medium()
-                                        .text_color(palette.text_primary)
-                                        .truncate()
-                                        .child(app.title.clone()),
-                                )
-                                .child(
-                                    div()
-                                        .text_size(px(11.5))
+                                    muted_text(px(11.5), app.url.clone(), palette)
                                         .font_family(mono.clone())
-                                        .text_color(palette.text_muted)
-                                        .truncate()
-                                        .child(app.url.clone()),
+                                        .truncate(),
                                 ),
                         ),
                 )
@@ -280,11 +242,7 @@ fn render_pinned_app_row(
                         .flex_wrap()
                         .gap(px(6.0))
                         .flex_shrink_0()
-                        .child(status_badge(
-                            scope_label,
-                            palette.row_selected,
-                            palette.text_secondary,
-                        ))
+                        .child(count_badge(scope_label, palette))
                         .child(status_badge(access_label, palette.card, palette.text_muted))
                         .when(app.keep_alive, |row| {
                             row.child(status_badge(
@@ -322,7 +280,6 @@ fn render_pinned_app_row(
                 cx,
             ))
         })
-        .into_any_element()
 }
 
 impl SettingsView {
@@ -333,21 +290,14 @@ impl SettingsView {
     ) {
         let mut next = self.browser_prefs.clone();
         f(&mut next);
-        let rt = self.state.read(cx).runtime.clone();
-        match rt.settings().set_browser_preferences(next) {
-            Ok(saved) => {
-                crate::browser::sync_download_preferences(&saved);
-                self.browser_prefs = saved.clone();
-                self.state.update(cx, |s, cx| {
-                    s.browser_prefs = saved;
-                    cx.notify();
-                });
+        let saved = self.settings(cx).set_browser_preferences(next);
+        self.keep_saved("browser setting", saved, cx, |this, saved, cx| {
+            crate::browser::sync_download_preferences(&saved);
+            this.browser_prefs = saved.clone();
+            this.state.update(cx, |s, cx| {
+                s.browser_prefs = saved;
                 cx.notify();
-            }
-            Err(err) => {
-                let msg = format!("Failed to save browser setting: {err}");
-                toast(&self.state, msg, true, cx)
-            }
-        }
+            });
+        });
     }
 }

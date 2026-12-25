@@ -19,6 +19,8 @@ use super::turn_actions::{
     rewind_turn_control,
 };
 use super::user_bubble_body::render_user_bubble_body;
+use crate::mermaid::JumpAnchorSlot;
+use crate::popover::bounds_tracker;
 use crate::state::{LightboxImageItem, SentPrompt, WorkbenchState};
 use crate::theme::SagePalette;
 use crate::ui::KeyboardStop as _;
@@ -43,6 +45,7 @@ pub(super) struct UserBubbleProps<'a> {
     pub rewind_menu_open: bool,
     pub has_unloaded_newer: bool,
     pub hl: FindHighlight<'a>,
+    pub jump_anchor: Option<JumpAnchorSlot>,
     pub attached_images: &'a [UserImageChip],
 }
 
@@ -155,6 +158,7 @@ pub(super) fn render_user_bubble(
             palette.accent_surface
         })
         .when(props.hl.is_active, |d| d.border_2())
+        .children(props.jump_anchor.clone().map(bounds_tracker))
         .child(body_el)
         .when(
             !props.attached_images.is_empty() || !files.is_empty(),
@@ -189,11 +193,11 @@ pub(super) fn render_user_bubble(
                             }),
                     );
                 }
-                d.child(row.children(files.into_iter().map(|label| {
+                d.child(row.children(files.into_iter().map(|file| {
                     let icon = Icon::new(AssetIcon::FileText)
                         .size(px(13.0))
                         .text_color(palette.accent_text);
-                    attached_chip(icon.into_any_element(), label, palette)
+                    attached_chip(icon.into_any_element(), file.label.to_owned(), palette)
                 })))
             },
         )

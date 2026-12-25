@@ -7,6 +7,7 @@ mod chat_queue;
 mod delegation;
 mod error;
 mod ipc;
+mod mcp_rpc;
 mod mcp_tcp;
 mod prompt_mentions;
 mod service;
@@ -17,10 +18,9 @@ mod turn_undo;
 
 pub use artifacts_mcp::{
     ARTIFACTS_MCP_BRIDGE_ARG, ARTIFACTS_MCP_SERVER_NAME, ArtifactsChangedNotice, ArtifactsMcpPort,
-    ArtifactsMcpServer, ArtifactsMcpTcpHost, ArtifactsNoticeSink, ArtifactsPortError,
-    CreateArtifactArgs, CreateArtifactResult, PatchArtifactArgs, ReadArtifactArgs,
-    StoreArtifactsPort, UpdateArtifactArgs, UpdateArtifactResult, artifacts_mcp_tools,
-    run_artifacts_mcp_bridge_if_requested, validate_artifact_payload,
+    ArtifactsMcpServer, ArtifactsMcpTcpHost, ArtifactsNoticeSink, CreateArtifactArgs,
+    PatchArtifactArgs, ReadArtifactArgs, SavedArtifact, StoreArtifactsPort, UpdateArtifactArgs,
+    artifacts_mcp_tools, run_artifacts_mcp_bridge_if_requested, validate_artifact_payload,
 };
 pub use attached_context::{
     AttachedContext, AttachedContextError, AttachedContexts, BrowserElementRefusal,
@@ -68,12 +68,8 @@ pub use delegation::{
 };
 pub use error::{BrowserAttachmentError, BrowserTabQueryError};
 pub use ipc::{
-    AcpCapacityResource, AcpConflictResource, AcpIpcError, AcpUnavailableReason,
-    ActivateAcpSessionRequest, CancelAcpTurnRequest, CloseAcpSessionRequest, CodexAuthPhase,
-    CodexAuthResponse, CodexAuthScope, CodexDiscoveryAccount, CodexDiscoveryResponse,
-    GetAcpChatPageRequest, GetCodexDiscoveryRequest, SendAcpTurnFailure, SendAcpTurnRequest,
-    StagedSelection, StartAcpSessionRequest, SteerAcpTurnRequest, validate_cancel_intent,
-    validate_session_intent, validate_steer_intent,
+    CodexAuthPhase, CodexAuthResponse, CodexAuthScope, CodexDiscoveryAccount,
+    CodexDiscoveryResponse, GetCodexDiscoveryRequest,
 };
 pub use prompt_mentions::{MentionRoot, mention_tokens, resolve as resolve_mentions};
 pub use sage_binding_acp::configure_antigravity_models_cache_path;
@@ -100,17 +96,16 @@ pub use service::registry::access::{
 };
 pub use service::registry::{
     AdmittedBindingRecord, AuthProvider, BindingIdentity, BindingProjectRoot,
-    BindingProjectRootError, BindingRecord, BindingRegistry, BoundBuild, CodexRootAuthorityStore,
-    LaunchEffortChoice, ModelProvider, RegistryUnavailable, StandardAcpProjectRoots,
-    canonical_access_binding_key, check_custom_acp_executable, known_commands,
-    observe_codex_host_present, pi_bridge_checkout_root, prepare_prompt_images,
-    prompt_image_bounds, requires_prompt_image_echo_fit, transcode_clipboard_bmp_to_png,
-    use_pi_bridge_profile_copy,
+    BindingProjectRootError, BindingRecord, BindingRegistry, BoundBuild, LaunchEffortChoice,
+    ModelProvider, RegistryUnavailable, StandardAcpProjectRoots, canonical_access_binding_key,
+    check_custom_acp_executable, known_commands, observe_codex_host_present,
+    pi_bridge_checkout_root, prepare_prompt_images, prompt_image_bounds,
+    requires_prompt_image_echo_fit, transcode_clipboard_bmp_to_png, use_pi_bridge_profile_copy,
 };
 #[cfg(all(any(test, feature = "test-support"), windows))]
 pub use service::registry::{
-    TEST_BINDING_ID, take_test_cancel_dispatch_for_test, take_test_close_dispatch_for_test,
-    take_test_factory_construction_for_test, take_test_turn_dispatch_for_test,
+    TEST_BINDING_ID, take_test_cancel_dispatch_for_test, take_test_factory_construction_for_test,
+    take_test_turn_dispatch_for_test,
 };
 #[cfg(any(test, feature = "test-support"))]
 pub use service::standard_auth::terminal_args_for_test as standard_auth_terminal_args_for_test;
@@ -132,14 +127,7 @@ pub use service::{
     PreparedCodexDiscovery, QueueError, ServiceHostConfig, SessionDispatchError,
     UndoneRelaunchError, explicit_close_deadline,
 };
-#[cfg(all(windows, feature = "fixture"))]
-pub use service::{
-    CHARACTERIZATION_BINDING_DIGEST, CHARACTERIZATION_BINDING_ID, CharacterizationArtifact,
-    CharacterizationBinding, CharacterizationCase, CharacterizationError,
-};
-pub use transcript_quote::{
-    QuoteKind, QuoteSourceMismatch, TranscriptQuoteContext, validate_quote_sources,
-};
+pub use transcript_quote::{QuoteKind, TranscriptQuoteContext};
 
 #[cfg(test)]
 mod tests {

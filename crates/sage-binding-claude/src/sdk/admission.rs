@@ -1,3 +1,4 @@
+use sage_core::sync::lock;
 use std::{
     ffi::OsString,
     path::PathBuf,
@@ -17,11 +18,7 @@ use sage_domain::harness::{HarnessCharacterisation, HarnessUnavailableReason};
 use super::launch::SessionLaunch;
 
 pub const CLAUDE_SDK_BINDING_ID: &str = "claude-code-sdk";
-#[cfg(any(
-    test,
-    feature = "test-support",
-    all(windows, feature = "fixture", debug_assertions)
-))]
+#[cfg(any(test, feature = "test-support"))]
 pub(crate) const CLAUDE_CODE_VERSION: &str = "2.1.319";
 const BINDING_DIGEST_DOMAIN: &[u8] = b"sage:claude-code-sdk:v1:";
 
@@ -69,10 +66,6 @@ impl From<ClaudeSdkAdmissionUnavailable> for HarnessUnavailableReason {
     }
 }
 
-#[cfg(all(windows, feature = "fixture", debug_assertions))]
-#[path = "fixture_admission.rs"]
-mod fixture;
-
 #[derive(Debug)]
 pub struct AdmittedClaudeSdkBinding {
     launcher: PathBuf,
@@ -84,8 +77,6 @@ pub struct AdmittedClaudeSdkBinding {
     binding_digest: [u8; 32],
     binding_digest_hex: String,
     config_dir: Option<String>,
-    #[cfg(all(windows, feature = "fixture", debug_assertions))]
-    fixture: Option<sage_acp_core::FixtureSelection>,
 }
 
 fn version_characterisation(version: &str) -> HarnessCharacterisation {
@@ -156,8 +147,6 @@ impl AdmittedClaudeSdkBinding {
             binding_digest_hex: hex(&binding_digest),
             binding_digest,
             config_dir,
-            #[cfg(all(windows, feature = "fixture", debug_assertions))]
-            fixture: None,
         })
     }
 
@@ -173,8 +162,6 @@ impl AdmittedClaudeSdkBinding {
             binding_digest: [7; 32],
             binding_digest_hex: hex(&[7; 32]),
             config_dir: None,
-            #[cfg(all(windows, feature = "fixture", debug_assertions))]
-            fixture: None,
         }
     }
 
@@ -188,10 +175,6 @@ impl AdmittedClaudeSdkBinding {
         &self.sha256_hex
     }
     pub(super) fn probe_executable(&self) -> Option<&std::path::Path> {
-        #[cfg(all(windows, feature = "fixture", debug_assertions))]
-        if self.fixture.is_some() {
-            return None;
-        }
         Some(&self.executable)
     }
     pub fn harness_version(&self) -> &str {
@@ -222,11 +205,6 @@ impl AdmittedClaudeSdkBinding {
             AdapterRuntimeError::LaunchUnavailable
         }
         self.revalidate().map_err(unavailable)?;
-        #[cfg(all(windows, feature = "fixture", debug_assertions))]
-        if let Some(selection) = &self.fixture {
-            let session = session.session_args(Some(&selection.durable_dir))?;
-            return self.fixture_launch(selection, epoch, root, session);
-        }
         root.revalidate().map_err(unavailable)?;
         let identity = digest_identity(self.binding_digest);
         let artifact = ArtifactExpectation::new(
@@ -277,10 +255,6 @@ impl AdmittedClaudeSdkBinding {
     }
 
     pub fn config_directory(&self) -> Option<PathBuf> {
-        #[cfg(all(windows, feature = "fixture", debug_assertions))]
-        if let Some(selection) = &self.fixture {
-            return Some(selection.durable_dir.clone());
-        }
         super::fork::config_directory(&self.effective_launch_environment())
     }
 }
@@ -319,17 +293,11 @@ impl ClaudeSdkBindingRegistration {
     }
 
     pub fn set_config_dir(&self, dir: Option<String>) {
-        *self
-            .config_dir
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner) = dir;
+        *lock(&self.config_dir) = dir;
     }
 
     fn current_config_dir(&self) -> Option<String> {
-        self.config_dir
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .clone()
+        lock(&self.config_dir).clone()
     }
 
     pub fn apply_discovery(&self, installed: Option<&InstalledHarness>) {
@@ -409,9 +377,7 @@ impl ClaudeSdkBindingRegistration {
     }
 
     fn lock_state(&self) -> std::sync::MutexGuard<'_, RegistrationState> {
-        self.state
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
+        lock(&self.state)
     }
 }
 
@@ -420,79 +386,53 @@ mod tests {
     use super::*;
 
     #[test]
-    fn admits_every_release_from_the_supported_minimum() {
-        for (version, admitted) in [
-            ("2.1.319", true),
-            ("2.1.300", true),
-            ("2.1.400", true),
-            ("2.2.0", true),
-            ("3.0.0", true),
-            ("2.1.320-beta.1", true),
-            ("2.1.299", false),
-            ("2.1.300-rc.1", false),
-            ("2.1", false),
-        ] {
-            assert_eq!(
-                version_characterisation(version).runs_tested_features(),
-                admitted,
-                "{version}"
-            );
-        }
-    }
-
-    #[test]
-    fn the_2_1_line_is_tested_and_later_lines_are_newer_than_tested() {
+    fn every_release_from_the_supported_minimum_runs_and_only_the_2_1_line_is_tested() {
         use HarnessCharacterisation::{Characterised, NewerThanTested, Uncharacterised};
         for (version, expected) in [
             ("2.1.300", Characterised),
-            ("2.1.319", Characterised),
             ("2.1.1000", Characterised),
             ("2.1.320-beta.1", NewerThanTested),
             ("2.2.0", NewerThanTested),
             ("3.0.0", NewerThanTested),
             ("2.1.299", Uncharacterised),
+            ("2.1.300-rc.1", Uncharacterised),
+            ("2.1", Uncharacterised),
         ] {
-            assert_eq!(version_characterisation(version), expected, "{version}");
+            let found = version_characterisation(version);
+            assert_eq!(found, expected, "{version}");
+            let runs = expected != Uncharacterised;
+            assert_eq!(found.runs_tested_features(), runs, "{version}");
         }
     }
 
     #[test]
     fn a_missing_or_unsupported_cli_is_reported_not_admitted() {
+        use ClaudeSdkAdmissionUnavailable::{
+            Absent, DiscoveryPending, VersionUnreadable, VersionUnsupported,
+        };
         let registration = ClaudeSdkBindingRegistration::startup();
-        assert_eq!(
-            registration.unavailable(),
-            Some(ClaudeSdkAdmissionUnavailable::DiscoveryPending)
-        );
+        assert_eq!(registration.unavailable(), Some(DiscoveryPending));
         registration.apply_discovery(None);
-        assert_eq!(
-            registration.unavailable(),
-            Some(ClaudeSdkAdmissionUnavailable::Absent)
-        );
-        registration.apply_discovery(Some(&InstalledHarness {
-            id: "claude-code",
-            executable: PathBuf::from("/nonexistent/claude"),
-            version: Some("2.0.1".into()),
-        }));
-        assert_eq!(
-            registration.unavailable(),
-            Some(ClaudeSdkAdmissionUnavailable::VersionUnsupported)
-        );
-        assert_eq!(
-            HarnessUnavailableReason::from(ClaudeSdkAdmissionUnavailable::VersionUnsupported),
-            HarnessUnavailableReason::VersionTooOld
-        );
-        registration.apply_discovery(Some(&InstalledHarness {
-            id: "claude-code",
-            executable: PathBuf::from("/nonexistent/claude"),
-            version: Some("2.1".into()),
-        }));
-        assert_eq!(
-            registration.unavailable(),
-            Some(ClaudeSdkAdmissionUnavailable::VersionUnreadable)
-        );
-        assert_eq!(
-            HarnessUnavailableReason::from(ClaudeSdkAdmissionUnavailable::VersionUnreadable),
-            HarnessUnavailableReason::CandidateInvalid
-        );
+        assert_eq!(registration.unavailable(), Some(Absent));
+        for (version, unavailable, shown) in [
+            (
+                "2.0.1",
+                VersionUnsupported,
+                HarnessUnavailableReason::VersionTooOld,
+            ),
+            (
+                "2.1",
+                VersionUnreadable,
+                HarnessUnavailableReason::CandidateInvalid,
+            ),
+        ] {
+            registration.apply_discovery(Some(&InstalledHarness {
+                id: "claude-code",
+                executable: PathBuf::from("/nonexistent/claude"),
+                version: Some(version.into()),
+            }));
+            assert_eq!(registration.unavailable(), Some(unavailable), "{version}");
+            assert_eq!(HarnessUnavailableReason::from(unavailable), shown);
+        }
     }
 }

@@ -5,12 +5,11 @@ use gpui::{
     StatefulInteractiveElement as _, Styled as _, Window, div, point, prelude::FluentBuilder as _,
     px,
 };
-use gpui_component::scroll::Scrollbar;
-use gpui_component::{IconName, h_flex, v_flex, v_virtual_list};
+use gpui_component::{IconName, h_flex, v_flex};
 
 use super::super::peek::width_beside_page;
 use super::super::row_details::RowDetails;
-use super::super::row_parts::selectable_list;
+use super::super::row_list::ListPage as _;
 use super::super::{FRAME_PAD_PX, rail_width};
 use super::ThreadsPage;
 use super::filter::ProjectFilter;
@@ -20,18 +19,22 @@ use super::table::{Item, THREAD_ROW_PX};
 use crate::loading::{render_delayed_loading_box, render_load_error_box};
 use crate::popover::bounds_tracker;
 use crate::shell::MarkAllDone;
-use crate::state::ActiveOverlay;
 use crate::theme::SagePalette;
 use crate::ui::action_button;
 
 impl ThreadsPage {
-    fn render_row(
+    fn page_width(&self, window: &Window, cx: &Context<Self>) -> f32 {
+        let labels = self.state.read(cx).surface_prefs.show_labels;
+        f32::from(window.viewport_size().width) - rail_width(labels)
+    }
+
+    pub(super) fn render_item(
         &self,
         index: usize,
-        layout: Layout,
         window: &Window,
         cx: &Context<Self>,
     ) -> AnyElement {
+        let layout = Layout::of_width(self.page_width(window, cx));
         let look = self.row_look(self.table.key(index), layout, window, cx);
         match &self.table.items[index] {
             Item::Thread(thread) => self.render_thread(&self.table.threads[*thread], &look, cx),
@@ -43,25 +46,11 @@ impl ThreadsPage {
     }
 
     pub(super) fn scroll_page(&mut self, direction: f32, cx: &mut Context<Self>) {
-        let step = f32::from(self.scroll.bounds().size.height) - THREAD_ROW_PX;
-        let last = f32::from(self.scroll.max_offset().y);
-        let top = (-f32::from(self.scroll.offset().y) + direction * step).clamp(0.0, last);
-        self.scroll.set_offset(point(px(0.0), px(-top)));
+        let step = f32::from(self.list.scroll.bounds().size.height) - THREAD_ROW_PX;
+        let last = f32::from(self.list.scroll.max_offset().y);
+        let top = (-f32::from(self.list.scroll.offset().y) + direction * step).clamp(0.0, last);
+        self.list.scroll.set_offset(point(px(0.0), px(-top)));
         cx.notify();
-    }
-
-    fn take_focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if !std::mem::take(&mut self.focus_list) {
-            return;
-        }
-        cx.defer_in(window, |this, window, cx| {
-            let overlay: Option<ActiveOverlay> = this.state.read(cx).overlay;
-            let typing =
-                this.search_focused(window, cx) || this.peek.read(cx).is_typing(window, cx);
-            if overlay.is_none() && !typing {
-                window.focus(&this.list_focus, cx);
-            }
-        });
     }
 
     fn render_table(
@@ -79,41 +68,13 @@ impl ThreadsPage {
                 RowDetails::new(self.state.read(cx)),
                 palette,
             ))
-            .child(
-                selectable_list(
-                    &self.list_focus,
-                    "Threads",
-                    self.selected_index().is_none(),
-                    palette,
-                )
-                .relative()
-                .flex_1()
-                .min_h_0()
-                .debug_selector(|| "threads-list".to_owned())
-                .child(
-                    v_virtual_list(
-                        cx.entity(),
-                        "threads-list",
-                        self.table.sizes.clone(),
-                        move |this, range, window, cx| {
-                            let rows = range
-                                .clone()
-                                .map(|index| this.render_row(index, layout, window, cx))
-                                .collect();
-                            this.set_visible(range, cx);
-                            rows
-                        },
-                    )
-                    .track_scroll(&self.scroll),
-                )
-                .child(Scrollbar::vertical(&self.scroll)),
-            )
+            .child(self.render_list("threads-list", "Threads", None, cx))
     }
 
     fn render_nothing(&self, palette: SagePalette, cx: &Context<Self>) -> AnyElement {
         let list = self.state.read(cx).thread_list();
         let empty = v_flex()
-            .track_focus(&self.list_focus)
+            .track_focus(&self.list.focus)
             .mt(px(40.0))
             .flex_1()
             .items_start()
@@ -190,10 +151,8 @@ impl ThreadsPage {
 impl Render for ThreadsPage {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.take_focus(window, cx);
-        let state = self.state.read(cx);
-        let palette = state.palette();
-        let width =
-            f32::from(window.viewport_size().width) - rail_width(state.surface_prefs.show_labels);
+        let palette = self.state.read(cx).palette();
+        let width = self.page_width(window, cx);
         let layout = Layout::of_width(width);
         let bounds = Rc::clone(&self.bounds);
         v_flex()
@@ -201,7 +160,7 @@ impl Render for ThreadsPage {
             .debug_selector(|| "surface-page-threads".to_owned())
             .relative()
             .size_full()
-            .on_key_down(cx.listener(Self::on_key_down))
+            .on_key_down(cx.listener(Self::on_page_key))
             .on_action(cx.listener(|this, _: &MarkAllDone, _, cx| this.mark_all_done(cx)))
             .on_click(cx.listener(|this, _, window, cx| this.close_peek(window, cx)))
             .child(bounds_tracker(bounds))
@@ -228,7 +187,7 @@ impl Render for ThreadsPage {
                     }),
             )
             .child(self.peek.clone())
-            .children(self.render_menu(&palette, window, cx))
+            .children(self.render_open_menu(&palette, window, cx))
     }
 }
 

@@ -1,22 +1,19 @@
-//! Initial settings snapshot loader for `SettingsView::new`.
+//! How Settings starts, and which page it shows.
 
 use gpui::{
     AnyElement, AppContext as _, Context, Entity, IntoElement, ParentElement, Styled, Subscription,
     Window, div,
 };
 use gpui_component::input::{InputEvent, InputState, TextareaState};
-use sage_acp_core::{CustomAcpAgent, TitlePreferences};
-use sage_workbench_store::{
-    ArtifactPreferences, BrowserPreferences, HarnessOverride, NotificationPreference,
-    TranscriptDisplayPrefs, UiAppearance,
-};
+use sage_workbench_store::VoicePreferences;
 
-use super::nav::{ALL_SECTIONS, SettingsSection, section_matches_query};
+use super::browser_data::BrowserDataState;
+use super::nav::SettingsSection;
+use super::shortcuts::ShortcutsPage;
 use super::{
-    SettingsView, browser, chats_page, data_page, harnesses, passwords, resources, sections,
-    surface_page, voice,
+    EditorOptions, SettingsView, browser, chats_page, data_page, harnesses, passwords, resources,
+    sections, surface_page, voice,
 };
-use crate::runtime::ExternalVaultProvider;
 use crate::state::WorkbenchState;
 use crate::theme::SagePalette;
 
@@ -26,12 +23,12 @@ pub(super) fn render_section_body(
     palette: SagePalette,
     cx: &mut Context<SettingsView>,
 ) -> AnyElement {
-    match display_section {
+    let page = match display_section {
         Some(SettingsSection::Appearance) => sections::render_appearance(view, palette, cx),
         Some(SettingsSection::Surface) => surface_page::render_surface(view, palette, cx),
-        Some(SettingsSection::Editor) => view.editor_options.clone().into_any_element(),
-        Some(SettingsSection::Shortcuts) => view.shortcuts.clone().into_any_element(),
-        Some(SettingsSection::Harnesses) => harnesses::render_harnesses(view, palette, cx),
+        Some(SettingsSection::Editor) => return view.editor_options.clone().into_any_element(),
+        Some(SettingsSection::Shortcuts) => return view.shortcuts.clone().into_any_element(),
+        Some(SettingsSection::Harnesses) => return harnesses::render_harnesses(view, palette, cx),
         Some(SettingsSection::Chats) => chats_page::render_chats(view, palette, cx),
         Some(SettingsSection::Voice) => voice::render_voice(view, palette, cx),
         Some(SettingsSection::Browser) => browser::render_browser(view, palette, cx),
@@ -42,196 +39,206 @@ pub(super) fn render_section_body(
             .p_4()
             .text_sm()
             .text_color(palette.text_muted)
-            .child("No settings match your filter.")
-            .into_any_element(),
-    }
+            .child("No settings match your filter."),
+    };
+    page.into_any_element()
 }
 
-pub(super) struct SettingsInputs {
-    pub search_input: Entity<InputState>,
-    pub device_name_input: Entity<InputState>,
-    pub password_search_input: Entity<InputState>,
-    pub harness_bin_input: Entity<InputState>,
-    pub harness_cfg_input: Entity<InputState>,
-    pub custom_acp_name_input: Entity<InputState>,
-    pub custom_acp_exe_input: Entity<InputState>,
-    pub custom_acp_args_input: Entity<TextareaState>,
-}
+impl SettingsView {
+    pub fn new(state: Entity<WorkbenchState>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let now = state.read(cx);
+        let (theme, preset) = (now.theme, now.dark_preset);
+        let device_name = now.local_device_name().to_owned();
+        let ui_appearance = now.runtime.settings().ui_appearance().unwrap_or_default();
+        crate::theme::sync_appearance_tokens(&ui_appearance);
+        crate::ui::apply_reduced_motion(ui_appearance.reduced_motion, cx);
+        crate::theme::apply_sage_theme_preset(theme, preset, Some(window), cx);
 
-impl SettingsInputs {
-    pub(super) fn new(
-        device_name: &str,
-        window: &mut Window,
-        cx: &mut Context<SettingsView>,
-    ) -> Self {
-        let dev_val = device_name.to_owned();
-        Self {
-            search_input: cx.new(|cx| InputState::new(window, cx).placeholder("Search settings…")),
-            device_name_input: cx.new(|cx| {
-                let mut st = InputState::new(window, cx).placeholder("Local device name");
-                st.set_value(dev_val, window, cx);
-                st
-            }),
-            password_search_input: cx
-                .new(|cx| InputState::new(window, cx).placeholder("Filter by site or username…")),
-            harness_bin_input: cx.new(|cx| {
-                InputState::new(window, cx)
-                    .placeholder("Auto-detected (paste absolute path to .exe, .cmd, or .bat)")
-            }),
-            harness_cfg_input: cx
-                .new(|cx| InputState::new(window, cx).placeholder("Default config directory")),
-            custom_acp_name_input: cx
-                .new(|cx| InputState::new(window, cx).placeholder("e.g. My Local Agent")),
-            custom_acp_exe_input: cx
-                .new(|cx| InputState::new(window, cx).placeholder(r"C:\path\to\agent.exe")),
-            custom_acp_args_input: cx.new(|cx| {
-                TextareaState::new(window, cx)
-                    .auto_grow(2, 5)
-                    .placeholder("--acp\n--stdio")
-            }),
-        }
-    }
-}
+        let mut input = |placeholder: &'static str| {
+            cx.new(|cx| InputState::new(window, cx).placeholder(placeholder))
+        };
+        let search_input = input("Search settings…");
+        let device_name_input = input("Local device name");
+        let password_search_input = input("Filter by site or username…");
+        let harness_bin_input = input("Auto-detected (paste absolute path to .exe, .cmd, or .bat)");
+        let harness_cfg_input = input("Default config directory");
+        let custom_acp_name_input = input("e.g. My Local Agent");
+        let custom_acp_exe_input = input(r"C:\path\to\agent.exe");
+        device_name_input.update(cx, |input, cx| input.set_value(device_name, window, cx));
+        let custom_acp_args_input = cx.new(|cx| {
+            TextareaState::new(window, cx)
+                .auto_grow(2, 5)
+                .placeholder("--acp\n--stdio")
+        });
+        let browser_data = BrowserDataState::new(window, cx);
+        let editor_options = cx.new(|cx| EditorOptions::new(state.clone(), window, cx));
+        let shortcuts = cx.new(|cx| ShortcutsPage::new(state.clone(), window, cx));
 
-pub(super) fn build_settings_subscriptions(
-    state: &Entity<WorkbenchState>,
-    inputs: &SettingsInputs,
-    window: &mut Window,
-    cx: &mut Context<SettingsView>,
-) -> Vec<Subscription> {
-    vec![
-        cx.subscribe_in(
-            &inputs.device_name_input,
-            window,
-            |_, _, ev: &InputEvent, _, cx| {
-                if matches!(ev, InputEvent::Change) {
-                    cx.notify();
+        let _subscriptions = vec![
+            on_change(&device_name_input, cx, |_, cx| cx.notify()),
+            on_change(&harness_cfg_input, cx, |_, cx| cx.notify()),
+            on_change(&search_input, cx, |this, cx| {
+                match this.shown_section(&this.listed_sections(cx)) {
+                    Some(first) if first != this.active_section => this.select_section(first, cx),
+                    _ => cx.notify(),
                 }
-            },
-        ),
-        cx.subscribe_in(
-            &inputs.search_input,
-            window,
-            |this, _, ev: &InputEvent, _, cx| {
-                if matches!(ev, InputEvent::Change) {
-                    let query = this.search_input.read(cx).value().to_string();
-                    if !section_matches_query(this.active_section, &query)
-                        && let Some(first) = ALL_SECTIONS
-                            .into_iter()
-                            .find(|sec| section_matches_query(*sec, &query))
-                    {
-                        this.select_section(first, cx);
-                        return;
-                    }
-                    cx.notify();
-                }
-            },
-        ),
-        cx.subscribe_in(
-            &inputs.password_search_input,
-            window,
-            |this, _, ev: &InputEvent, _, cx| {
-                if matches!(ev, InputEvent::Change)
-                    && this.active_section == SettingsSection::Passwords
-                {
+            }),
+            on_change(&password_search_input, cx, |this, cx| {
+                if this.active_section == SettingsSection::Passwords {
                     this.refresh_passwords_overview(cx);
                 }
-            },
-        ),
-        cx.subscribe_in(
-            &inputs.harness_bin_input,
-            window,
-            |this, _, ev: &InputEvent, _, cx| {
-                if matches!(ev, InputEvent::Change) {
-                    if this.harness_verify_result.is_some() || this.harness_verifying {
-                        this.verify_seq = this.verify_seq.wrapping_add(1);
-                        this.harness_verifying = false;
-                        this.harness_verify_result = None;
-                        this.verify_task = None;
-                    }
-                    cx.notify();
+            }),
+            on_change(&browser_data.history_search_input, cx, |this, cx| {
+                if this.active_section == SettingsSection::Browser {
+                    this.refresh_browser_history(cx);
                 }
-            },
-        ),
-        cx.subscribe_in(
-            &inputs.harness_cfg_input,
-            window,
-            |_, _, ev: &InputEvent, _, cx| {
-                if matches!(ev, InputEvent::Change) {
-                    cx.notify();
+            }),
+            on_change(&harness_bin_input, cx, |this, cx| {
+                if this.harness_verify_result.is_some() || this.harness_verifying {
+                    this.verify_seq = this.verify_seq.wrapping_add(1);
+                    this.harness_verifying = false;
+                    this.harness_verify_result = None;
+                    this.verify_task = None;
                 }
-            },
-        ),
-        cx.observe_window_activation(window, |_, window, cx| {
-            if window.is_window_active() {
-                gpui_base::apply_system_reduce_motion(cx);
-            }
-        }),
-        cx.observe_in(state, window, |this, _, window, cx| {
-            this.sync_for_state_change(window, cx)
-        }),
-        cx.on_app_quit(|this, cx| {
-            this.state
-                .read(cx)
-                .runtime
-                .passwords()
-                .clear_clipboard_on_exit();
-            async {}
-        }),
-    ]
-}
+                cx.notify();
+            }),
+            cx.observe_window_activation(window, |_, window, cx| {
+                if window.is_window_active() {
+                    gpui_base::apply_system_reduce_motion(cx);
+                }
+            }),
+            cx.observe_in(&state, window, |this, _, window, cx| {
+                this.sync_for_state_change(window, cx)
+            }),
+            cx.on_app_quit(|this, cx| {
+                let runtime = &this.state.read(cx).runtime;
+                runtime.passwords().clear_clipboard_on_exit();
+                async {}
+            }),
+        ];
 
-pub(super) struct InitialSettingsSnapshot {
-    pub profile_dir: String,
-    pub vault_provider: ExternalVaultProvider,
-    pub harness_overrides: Vec<HarnessOverride>,
-    pub custom_acp_agents: Vec<CustomAcpAgent>,
-    pub configured_default_harness_id: Option<String>,
-    pub configured_default_model_id: Option<String>,
-    pub configured_default_effort: Option<String>,
-    pub harness_update_check: bool,
-    pub ui_appearance: UiAppearance,
-    pub title_prefs: TitlePreferences,
-    pub notification_pref: NotificationPreference,
-    pub artifact_prefs: ArtifactPreferences,
-    pub transcript_display: TranscriptDisplayPrefs,
-    pub browser_prefs: BrowserPreferences,
-    pub device_name: String,
-    pub section: SettingsSection,
-    pub section_rev: u64,
-    pub pinned_rev: u64,
-    pub voice_rev: u64,
-    pub visible: bool,
-}
-
-impl InitialSettingsSnapshot {
-    pub(super) fn load(state: &WorkbenchState) -> Self {
-        let rt = &state.runtime;
-        let st = rt.settings();
-        let defaults = st.new_chat_defaults().ok();
-        Self {
-            profile_dir: rt.profile_dir().display().to_string(),
-            vault_provider: rt.vault_provider(),
-            harness_overrides: rt.harness_overrides(),
-            custom_acp_agents: rt.custom_acp_agents(),
-            configured_default_harness_id: defaults.as_ref().and_then(|d| d.harness_id.clone()),
-            configured_default_model_id: defaults.as_ref().and_then(|d| d.model_id.clone()),
-            configured_default_effort: defaults.and_then(|d| d.effort),
-            harness_update_check: st.harness_update_check().unwrap_or(true),
-            ui_appearance: st.ui_appearance().unwrap_or_default(),
-            title_prefs: st.title_preferences().unwrap_or_default(),
-            notification_pref: st.notification_preference().unwrap_or_default(),
-            artifact_prefs: st.artifact_preferences().unwrap_or_default(),
-            transcript_display: state.transcript_display,
-            browser_prefs: st.browser_preferences().unwrap_or_default(),
-            device_name: state.local_device_name().to_owned(),
-            section: state
+        let now = state.read(cx);
+        let runtime = &now.runtime;
+        let settings = runtime.settings();
+        let defaults = settings.new_chat_defaults().unwrap_or_default();
+        let mut view = Self {
+            state: state.clone(),
+            active_section: now
                 .requested_settings_section
                 .unwrap_or(SettingsSection::Appearance),
-            section_rev: state.settings_section_rev,
-            pinned_rev: state.pinned_apps_rev,
-            voice_rev: state.voice_state.status_rev,
-            visible: state.settings_page_open(),
+            was_visible: now.settings_page_open(),
+            last_settings_section_rev: now.settings_section_rev,
+            last_pinned_apps_rev: now.pinned_apps_rev,
+            last_voice_status_rev: now.voice_state.status_rev,
+            search_input,
+            device_name_input,
+            profile_dir: runtime.profile_dir().display().to_string(),
+            harness_models: Vec::new(),
+            harness_models_for: None,
+            harness_signature: Vec::new(),
+            harness_models_loaded: false,
+            harness_models_loading: false,
+            rediscovering_harnesses: false,
+            configured_default_harness_id: defaults.harness_id,
+            configured_default_model_id: defaults.model_id,
+            configured_default_effort: defaults.effort,
+            section_scroll: gpui::ScrollHandle::new(),
+            harness_update_check: settings.harness_update_check().unwrap_or(true),
+            models_seq: 0,
+            harness_overrides: runtime.harness_overrides(),
+            unusable_harness_paths: Vec::new(),
+            expanded_harness_id: None,
+            harness_mcp: None,
+            harness_draft_for: None,
+            harness_bin_input,
+            harness_cfg_input,
+            harness_verifying: false,
+            harness_verify_result: None,
+            harness_cfg_error: None,
+            verify_seq: 0,
+            verify_task: None,
+            custom_acp_agents: runtime.custom_acp_agents(),
+            custom_acp_form_open: false,
+            custom_acp_draft_kept: false,
+            editing_custom_acp_id: None,
+            custom_acp_busy: false,
+            custom_acp_task: None,
+            custom_acp_name_input,
+            custom_acp_exe_input,
+            custom_acp_args_input,
+            ui_appearance,
+            theme_grid_cols: 3,
+            editor_options,
+            shortcuts,
+            title_prefs: settings.title_preferences().unwrap_or_default(),
+            title_model_harness_id: None,
+            notification_pref: settings.notification_preference().unwrap_or_default(),
+            artifact_prefs: settings.artifact_preferences().unwrap_or_default(),
+            transcript_display: now.transcript_display,
+            resource_snapshot: None,
+            active_terminals: 0,
+            resources_loading: false,
+            resource_poll_gen: 0,
+            browser_prefs: settings.browser_preferences().unwrap_or_default(),
+            browser_data,
+            pinned_apps: Vec::new(),
+            pinned_project_id: None,
+            pinned_apps_loaded: false,
+            pinned_apps_loading: false,
+            confirm_delete_pinned: None,
+            editing_pinned_app_id: None,
+            stale_cutoff_days: 90,
+            stale_preview_count: None,
+            stale_busy: false,
+            stale_task: None,
+            archived_scope: None,
+            archived_page: 0,
+            confirm_delete_archived: None,
+            archived_busy: false,
+            archived_task: None,
+            voice_prefs: VoicePreferences::default(),
+            voice_probe: None,
+            voice_devices: Vec::new(),
+            voice_loading: false,
+            password_search_input,
+            vault_provider: runtime.vault_provider(),
+            cli_statuses: Vec::new(),
+            passwords_overview: None,
+            passwords_loading: false,
+            passwords_importing: false,
+            passwords_op_busy: false,
+            passwords_error: None,
+            passwords_can_delete_csv: false,
+            confirm_delete_credential: None,
+            confirm_delete_all_passwords: false,
+            passwords_seq: 0,
+            models_task: None,
+            resource_task: None,
+            resource_poll_task: None,
+            pinned_apps_task: None,
+            voice_task: None,
+            passwords_load_task: None,
+            passwords_import_task: None,
+            passwords_op_task: None,
+            _subscriptions,
+        };
+        if view.was_visible && view.active_section != SettingsSection::Appearance {
+            view.select_section(view.active_section, cx);
+        } else {
+            view.sync_resources_auto_poll(cx);
         }
+        view
     }
+}
+
+fn on_change(
+    input: &Entity<InputState>,
+    cx: &mut Context<SettingsView>,
+    changed: impl Fn(&mut SettingsView, &mut Context<SettingsView>) + 'static,
+) -> Subscription {
+    cx.subscribe(input, move |this, _, event, cx| {
+        if matches!(event, InputEvent::Change) {
+            changed(this, cx);
+        }
+    })
 }

@@ -215,10 +215,7 @@ impl RenderOnce for LightboxView {
             layout.display_width = plan.display_w;
             layout.display_height = plan.display_h;
         }
-        let (menu_open, modal_bounds) = {
-            let t = track.read(cx);
-            (t.menu_open, t.modal_bounds.clone())
-        };
+        let menu_open = track.read(cx).menu_open;
         let header = render_header(
             LightboxHeaderCtx {
                 current: &effective,
@@ -276,7 +273,6 @@ impl RenderOnce for LightboxView {
             .shadow_lg()
             .occlude()
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-            .child(bounds_tracker(modal_bounds))
             .child(header)
             .child(stage)
             .when_some(thumbs, |m, t| m.child(t))

@@ -1,8 +1,7 @@
-use crate::{AdapterBatchJournal, AdapterPumpError};
-use sage_acp_core::{HarnessAdapter, ResourceMapper};
+use crate::{AdapterBatchJournal, AdapterPumpError, ProcessTreeControl, StdinTransport};
 
 use super::super::{
-    DriverError, ProcessTreeControl, StdinTransport, TeardownCause, TeardownDetail, TreeLeaseOwner,
+    DriverError, HarnessProcess, TeardownCause, TeardownDetail, TreeLeaseOwner,
     types::{StructuredTeardown, tree_exit},
 };
 use super::{DriverState, ProcessAdapterDriver};
@@ -129,15 +128,7 @@ fn structured_pump_error(error: &AdapterPumpError) -> StructuredTeardown {
     }
 }
 
-impl<A, J, R, T, C, L> ProcessAdapterDriver<A, J, R, T, C, L>
-where
-    A: HarnessAdapter,
-    J: AdapterBatchJournal,
-    R: ResourceMapper,
-    T: StdinTransport,
-    C: ProcessTreeControl,
-    L: TreeLeaseOwner,
-{
+impl<H: HarnessProcess, J: AdapterBatchJournal, L: TreeLeaseOwner> ProcessAdapterDriver<H, J, L> {
     pub fn request_host_termination(&mut self) -> Result<(), DriverError> {
         self.end_by_host(false)
     }

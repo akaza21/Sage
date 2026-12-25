@@ -76,10 +76,6 @@ impl<T> ToolLedger<T> {
         self.entries.is_empty()
     }
 
-    pub fn tombstone_len(&self) -> usize {
-        self.tombstones_order.len()
-    }
-
     pub fn clear(&mut self) {
         self.entries.clear();
         self.next_seq = 0;
@@ -125,10 +121,6 @@ impl<T> ToolLedger<T> {
 
     pub fn values(&self) -> impl Iterator<Item = &T> {
         self.entries.values().map(|entry| &entry.value)
-    }
-
-    pub fn values_mut(&mut self) -> impl Iterator<Item = &mut T> {
-        self.entries.values_mut().map(|entry| &mut entry.value)
     }
 
     pub fn iter(&self) -> impl Iterator<Item = (&str, &T)> {
@@ -189,14 +181,6 @@ impl<T> ToolLedger<T> {
         };
         entry.pinned = pinned;
         true
-    }
-
-    pub fn is_terminal(&self, id: &str) -> bool {
-        self.entries.get(id).is_some_and(|entry| entry.terminal)
-    }
-
-    pub fn is_pinned(&self, id: &str) -> bool {
-        self.entries.get(id).is_some_and(|entry| entry.pinned)
     }
 
     /// Evicts the oldest terminal, unpinned tool by insertion sequence and

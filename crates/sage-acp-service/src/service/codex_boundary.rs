@@ -107,10 +107,6 @@ impl CodexDiscoveryWindow {
         Self(CodexDiscoveryDeadline::for_test(operation, cleanup))
     }
 
-    pub fn operation_end(self) -> Instant {
-        self.0.operation_end()
-    }
-
     pub fn cleanup_end(self) -> Instant {
         self.0.cleanup_end()
     }
@@ -128,14 +124,6 @@ impl CodexAuthWindow {
         CodexAuthDeadline::new()
             .map(Self)
             .map_err(CodexRunError::from)
-    }
-
-    pub fn operation_end(self) -> Instant {
-        self.0.operation_end()
-    }
-
-    pub fn cleanup_end(self) -> Instant {
-        self.0.cleanup_end()
     }
 
     pub(crate) fn binding(self) -> CodexAuthDeadline {

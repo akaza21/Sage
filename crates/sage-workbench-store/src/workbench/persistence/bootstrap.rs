@@ -4,14 +4,11 @@ use sage_db::error::SqliteResultExt;
 
 use super::harness_catalog::HarnessCatalogRestore;
 use sage_acp_protocol::intent::CapabilitySnapshotV1;
-use sage_acp_store::MAX_RESTORED_TABS;
-use sage_db::database::Database;
 use sage_domain::{
     chat::WorkbenchTab,
     harness::HarnessDefinition,
     project::{BootstrapSnapshot, ProjectListItem},
 };
-use sage_project::MAX_PROJECTS;
 
 pub(super) fn restore_harnesses<C: HarnessCatalogRestore>(
     connection: &rusqlite::Connection,
@@ -43,51 +40,8 @@ pub(super) fn restore_harnesses<C: HarnessCatalogRestore>(
     Ok(definitions)
 }
 
-pub trait BrowserTabNumberStore {
-    fn next_browser_tab_number(&self) -> AppResult<u64>;
-}
-
-impl BrowserTabNumberStore for Database {
-    fn next_browser_tab_number(&self) -> AppResult<u64> {
-        let limit = MAX_PROJECTS * MAX_RESTORED_TABS as i64;
-        let connection = self.connection();
-        let mut statement = connection
-            .prepare(
-                "SELECT CASE WHEN length(CAST(id AS BLOB)) > 28 THEN '' ELSE id END
-             FROM workbench_tabs WHERE kind='browser' LIMIT ?1",
-            )
-            .db()?;
-        let mut rows = statement.query([limit + 1]).db()?;
-        let mut count = 0_i64;
-        let mut maximum = 0_u64;
-        while let Some(row) = rows.next().db()? {
-            count += 1;
-            if count > limit {
-                return Err(AppError::ResourceLimit(
-                    "persisted browser tab count exceeds its limit".into(),
-                ));
-            }
-            let id: String = row.get(0).db()?;
-            let number = id
-                .strip_prefix("browser-")
-                .and_then(|value| value.parse::<u64>().ok())
-                .filter(|value| *value > 0 && format!("browser-{value}") == id)
-                .ok_or_else(|| {
-                    AppError::InvalidRequest(
-                        "persisted browser tab has a malformed identity".into(),
-                    )
-                })?;
-            maximum = maximum.max(number);
-        }
-        maximum
-            .checked_add(1)
-            .ok_or_else(|| AppError::ResourceLimit("browser tab labels exhausted".into()))
-    }
-}
-
 pub(super) fn empty_snapshot(projects: Vec<ProjectListItem>) -> BootstrapSnapshot {
     BootstrapSnapshot {
-        transition_epoch: 0,
         projects,
         unscoped_chats: Vec::new(),
         project: None,
@@ -96,14 +50,9 @@ pub(super) fn empty_snapshot(projects: Vec<ProjectListItem>) -> BootstrapSnapsho
         active_tab_id: None,
         selected_root_id: None,
         selected_resource: None,
-        harnesses: Vec::new(),
         session_id: None,
         selected_harness_id: None,
         selected_model_id: None,
-        messages: Vec::new(),
-        turn_changes: Vec::new(),
-        recovered_buffers: Vec::new(),
-        recovery_notice: None,
     }
 }
 
@@ -121,11 +70,13 @@ pub(super) fn active_project_in(
         .flatten())
 }
 
+pub(super) type OpenSession = (String, String, Option<String>);
+
 pub(super) fn load_session(
     connection: &rusqlite::Connection,
     project_id: &str,
     chat_id: Option<&str>,
-) -> AppResult<Option<(String, String, Option<String>)>> {
+) -> AppResult<Option<OpenSession>> {
     let Some(chat_id) = chat_id else {
         return Ok(None);
     };

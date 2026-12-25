@@ -69,7 +69,7 @@ impl WorkbenchView {
         }
     }
 
-    pub(super) fn shown_chat(&self, cx: &App) -> Option<Entity<ChatPane>> {
+    pub(super) fn visible_agent_chat(&self, cx: &App) -> Option<Entity<ChatPane>> {
         let state = self.state.read(cx);
         let shows_chat = state.window_mode == WorkbenchWindowMode::Agent
             && state.subagent_stack.is_empty()
@@ -78,7 +78,7 @@ impl WorkbenchView {
     }
 
     pub(super) fn request_to_focus(&self, cx: &mut Context<Self>) -> Option<FocusHandle> {
-        let pane = self.shown_chat(cx)?;
+        let pane = self.visible_agent_chat(cx)?;
         pane.update(cx, |pane, cx| pane.request_focus(cx))
     }
 

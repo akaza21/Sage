@@ -2,7 +2,8 @@
 //! discovery results, the rediscovery lock, Claude CLI auth paths, and the
 //! published-release check.
 
-use std::{ffi::OsString, path::PathBuf, sync::Arc};
+use sage_core::sync::lock;
+use std::{path::PathBuf, sync::Arc};
 
 use crate::{DiscoveryState, HarnessCatalog, PublishedRelease, PublishedReleases};
 use sage_acp_core::{DiscoverySource, InstalledHarness};
@@ -17,31 +18,7 @@ impl HarnessCatalog {
             rediscovery: Arc::default(),
             #[cfg(any(test, feature = "test-support"))]
             presence_override: None,
-            #[cfg(all(windows, feature = "fixture"))]
-            characterization_available: false,
         }
-    }
-
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn with_registry_and_codex_present(
-        registry: Arc<BindingRegistry>,
-        codex_present: bool,
-    ) -> Self {
-        Self {
-            registry,
-            discovered: DiscoveryState::default(),
-            published: PublishedReleases::default(),
-            rediscovery: Arc::default(),
-            presence_override: Some(codex_present),
-            #[cfg(all(windows, feature = "fixture"))]
-            characterization_available: false,
-        }
-    }
-
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn settled_for_test(self) -> Self {
-        self.discovered.replace(Vec::new());
-        self
     }
 
     pub fn refresh_codex_registration(&self) -> Result<(), CodexAdmissionRefusal> {
@@ -86,9 +63,7 @@ impl HarnessCatalog {
     /// Held while one discovery runs, so a refresh and the startup discovery
     /// never interleave and an earlier result never overwrites a later one.
     pub fn lock_rediscovery(&self) -> std::sync::MutexGuard<'_, ()> {
-        self.rediscovery
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
+        lock(&self.rediscovery)
     }
 
     /// `None` while a recent check covers them; otherwise the check's epoch.
@@ -120,32 +95,7 @@ impl HarnessCatalog {
     }
 
     pub fn claude_cli_path(&self) -> Option<PathBuf> {
-        let discovered = self.discovered("claude-code")?;
-        #[cfg(unix)]
-        {
-            sage_acp_core::claude_sdk_executable(&discovered.executable)
-        }
-        #[cfg(not(unix))]
-        {
-            crate::claude_auth::native_claude_executable(&discovered.executable)
-        }
-    }
-
-    pub fn claude_auth_environment(&self) -> Option<Vec<(OsString, OsString)>> {
-        self.registry.claude_auth_environment()
-    }
-
-    #[cfg(all(windows, feature = "fixture"))]
-    pub fn with_registry_and_characterization(registry: Arc<BindingRegistry>) -> Self {
-        Self {
-            registry,
-            discovered: DiscoveryState::default(),
-            published: PublishedReleases::default(),
-            rediscovery: Arc::default(),
-            #[cfg(any(test, feature = "test-support"))]
-            presence_override: None,
-            characterization_available: true,
-        }
+        sage_acp_core::claude_sdk_executable(&self.discovered("claude-code")?.executable)
     }
 
     pub(crate) fn observed_codex_present(&self) -> bool {

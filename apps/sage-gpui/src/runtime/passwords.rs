@@ -1,6 +1,7 @@
 //! Password vault runtime seam: local DPAPI/AES-256-GCM vault facade, provider
 //! persistence, exact-origin credential lookup, and clipboard expiry scheduling.
 
+use sage_core::sync::lock;
 use std::path::Path;
 
 use sage_browser::{
@@ -49,19 +50,11 @@ pub(super) fn load_vault_provider(profile_dir: &Path) -> ExternalVaultProvider {
 
 impl BackendRuntime {
     pub fn vault_provider(&self) -> ExternalVaultProvider {
-        *self
-            .inner
-            .vault_provider
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
+        *lock(&self.inner.vault_provider)
     }
 
     pub fn set_vault_provider(&self, provider: ExternalVaultProvider) -> Result<(), String> {
-        *self
-            .inner
-            .vault_provider
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner) = provider;
+        *lock(&self.inner.vault_provider) = provider;
         std::fs::write(
             self.inner.profile_dir.join(VAULT_PROVIDER_FILE),
             provider.id(),

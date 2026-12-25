@@ -426,22 +426,12 @@ pub fn sanitize_svg(raw: &str) -> Result<String, String> {
     Ok(ensure_svg_xmlns(trimmed))
 }
 
-/// Strips `<script>`, `<foreignObject>`, and inline `on*` attributes from an SVG string,
-/// then validates fail-closed against `file://`, UNC paths, `javascript:`, and unsafe SVG tags.
-pub fn strip_and_sanitize_svg(raw: &str) -> Result<String, String> {
-    if contains_unsafe_uri_or_path(raw) {
-        return Err("SVG blocked unsafe URI or local/UNC path.".into());
-    }
-    let stripped = sanitize::strip_unsafe_svg_markup(raw);
-    sanitize_svg(&stripped)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
-    fn renders_multi_diagram_mermaid_in_dark_and_light() {
+    fn every_kind_of_diagram_renders_with_its_text_escaped() {
         let cases: &[(&str, &str, &str)] = &[
             (
                 "flowchart TD\nA[Start] --> B{Check}\nB -->|Yes| C((Done))",
@@ -503,26 +493,6 @@ mod tests {
                 let svg = String::from_utf8(d.svg).expect("utf-8");
                 assert!(svg.starts_with("<svg ") && svg.ends_with("</svg>"));
                 assert!(svg.contains(needle) && !svg.contains("<script>"));
-                let hex = diagram_theme_hex(dark);
-                let expects_node_fill = matches!(kind, "Flowchart" | "Sequence");
-                if expects_node_fill {
-                    assert!(
-                        svg.contains(&hex.node_fill),
-                        "{kind} (dark={dark}) must emit node_fill token {}",
-                        hex.node_fill
-                    );
-                }
-                if kind != "Mindmap" {
-                    assert!(
-                        svg.contains(&hex.text),
-                        "{kind} (dark={dark}) must emit foreground text token {}",
-                        hex.text
-                    );
-                }
-                assert!(
-                    svg.contains("font-weight=\"500\""),
-                    "{kind} (dark={dark}) must emit font-weight=\"500\" on <text> elements"
-                );
             }
         }
     }

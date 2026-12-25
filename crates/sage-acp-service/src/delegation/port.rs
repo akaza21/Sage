@@ -1,3 +1,4 @@
+use sage_core::sync::lock;
 use std::sync::{Arc, Mutex};
 
 use super::mcp::AgentsOrchestrationPort;
@@ -185,11 +186,10 @@ impl AgentsOrchestrationPort for ServiceAgentsPort {
 
     fn message_subthread(&self, args: MessageArgs) -> Result<MessageResult, DelegationError> {
         self.ensure_caller_active()?;
-        let _guard = args.client_request_id.as_ref().map(|_| {
-            self.idempotency_lock
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-        });
+        let _guard = args
+            .client_request_id
+            .as_ref()
+            .map(|_| lock(&self.idempotency_lock));
         message_subthread_impl(self.context(), args)
     }
 
@@ -293,11 +293,10 @@ impl AgentsOrchestrationPort for ServiceAgentsPort {
 
     fn cancel_subthread(&self, args: CancelArgs) -> Result<CancelResult, DelegationError> {
         self.ensure_caller_active()?;
-        let _guard = args.client_request_id.as_ref().map(|_| {
-            self.idempotency_lock
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-        });
+        let _guard = args
+            .client_request_id
+            .as_ref()
+            .map(|_| lock(&self.idempotency_lock));
         cancel_subthread_impl(self.context(), args)
     }
 }

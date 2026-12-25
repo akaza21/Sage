@@ -1,14 +1,8 @@
 use super::*;
+use crate::HarnessProcess;
 use sage_acp_protocol::lifecycle::TurnTerminalOutcome;
 
-impl<A, R, T, C> FirstTurnWorkerState<A, R, T, C>
-where
-    A: HarnessAdapter,
-    R: ResourceMapper,
-    T: StdinTransport,
-    C: ProcessTreeControl,
-    C::ZeroProof: CoordinatorZeroToken,
-{
+impl<H: HarnessProcess> FirstTurnWorkerState<H> {
     pub(crate) fn has_durable_completed_cursor(&self) -> bool {
         self.durable_cursor_is(TurnState::Completed)
     }
@@ -50,8 +44,6 @@ where
     fn durable_cursor(&self) -> Option<TurnState> {
         match self {
             Self::Reusable(parts) => Some(parts.terminal_cursor().state()),
-            Self::ReusableDraining(closing) => Some(closing.terminal_cursor().state()),
-            Self::ReusableZero(zero) => Some(zero.terminal_cursor().state()),
             Self::Active(active) => Some(
                 active
                     .turn
@@ -66,17 +58,11 @@ where
                     })
                     .map_or_else(|| active.durable_turn_state(), |cursor| cursor.state()),
             ),
-            Self::Recovery(recovery) => match recovery.as_ref() {
-                FirstTurnWorkerRecovery::Terminal { cursor, .. } => Some(cursor.state()),
-                FirstTurnWorkerRecovery::ReusableBegin(failure) => {
-                    Some(failure.state.terminal_cursor().state())
-                }
-                FirstTurnWorkerRecovery::ReusableConverge(failure) => {
-                    Some(failure.state.terminal_cursor().state())
-                }
-                FirstTurnWorkerRecovery::ReusableFinalize(failure) => {
-                    Some(failure.state.terminal_cursor().state())
-                }
+            Self::Closing(stage) | Self::Recovery(FirstTurnWorkerRecovery::Closing(stage)) => {
+                stage.terminal_state()
+            }
+            Self::Recovery(FirstTurnWorkerRecovery::Turn(turn)) => match &turn.step {
+                turn_write::TurnStep::Terminal(cursor) => Some(cursor.state()),
                 _ => None,
             },
             _ => None,

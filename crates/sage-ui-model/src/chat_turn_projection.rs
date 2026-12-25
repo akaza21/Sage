@@ -107,7 +107,7 @@ fn is_text_role(item: &ItemProjection, expected: TextRole) -> bool {
     matches!(item.content, ItemContent::Text { role, .. } if role == expected)
 }
 
-fn is_user_prompt(item: &ItemProjection) -> bool {
+pub fn is_user_prompt(item: &ItemProjection) -> bool {
     is_text_role(item, TextRole::User) || matches!(item.content, ItemContent::UserPrompt { .. })
 }
 

@@ -9,6 +9,7 @@ use sage_acp_protocol::{
     intent::{SafeResourceLocation, ToolCategory, ToolDetail, ToolExecution, WebSource},
     lifecycle::{ItemLifecycle, ToolState},
 };
+use sage_core::text::clip_utf8;
 
 use super::super::{
     IngressError,
@@ -43,7 +44,7 @@ pub(super) fn mcp_tool(
             .as_deref()
             .and_then(clipped_output),
     };
-    let input_summary = compact_json_summary(item.get("arguments"));
+    let input_summary = arguments_summary(item);
     let mcp_server = server
         .filter(|_| tool.is_some())
         .map(|server| SafeText::new("mcpServer", server))
@@ -127,7 +128,7 @@ pub(super) fn dynamic_tool(
         None => raw_tool.to_owned(),
     };
     let label = bounded_label(Some(&sanitize(&display)), "Tool");
-    let input_summary = compact_json_summary(item.get("arguments"));
+    let input_summary = arguments_summary(item);
     let output_summary = dynamic_tool_output(item.get("contentItems"))
         .as_deref()
         .and_then(clipped_output);
@@ -358,37 +359,15 @@ fn clipped_output(text: &str) -> Option<String> {
         if text.len() <= limit {
             return bounded_output_summary(text);
         }
-        let mut end = limit;
-        while !text.is_char_boundary(end) {
-            end -= 1;
-        }
-        bounded_output_summary(&format!("{}{TRUNCATED}", &text[..end]))
+        bounded_output_summary(&format!("{}{TRUNCATED}", clip_utf8(text, limit)))
     })
 }
 
-fn compact_json_summary(value: Option<&Value>) -> Option<String> {
-    let value = value.filter(|v| !v.is_null())?;
-    if value.as_object().is_some_and(Map::is_empty) {
-        return None;
-    }
-    let raw = match value {
-        Value::String(s) => s.clone(),
-        other => serde_json::to_string(other).ok()?,
-    };
-    let trimmed = raw.trim();
-    if trimmed.is_empty() || trimmed == "{}" {
-        return None;
-    }
-    let mut end = trimmed.len().min(512);
-    while end > 0 && !trimmed.is_char_boundary(end) {
-        end -= 1;
-    }
-    let clipped = if end < trimmed.len() {
-        format!("{}…", &trimmed[..end])
-    } else {
-        trimmed.to_owned()
-    };
-    bounded_summary(&clipped)
+fn arguments_summary(item: &Map<String, Value>) -> Option<String> {
+    item.get("arguments")
+        .filter(|value| !value.is_null())
+        .and_then(sage_acp_core::compact_json)
+        .and_then(|text| bounded_summary(&text))
 }
 
 fn dynamic_tool_output(items: Option<&Value>) -> Option<String> {

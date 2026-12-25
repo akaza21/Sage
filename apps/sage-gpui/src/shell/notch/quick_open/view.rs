@@ -1,7 +1,7 @@
 use gpui::{
-    AnyElement, ClickEvent, Context, Div, InteractiveElement as _, IntoElement, ParentElement as _,
-    Render, Role, Stateful, StatefulInteractiveElement as _, Styled as _, Window, div,
-    prelude::FluentBuilder as _, px,
+    AnyElement, ClickEvent, Context, Div, ElementId, InteractiveElement as _, IntoElement,
+    ParentElement as _, Render, Role, SharedString, Stateful, StatefulInteractiveElement as _,
+    Styled as _, Window, div, prelude::FluentBuilder as _, px,
 };
 use gpui_component::input::{Input, MoveDown, MoveUp};
 use gpui_component::scroll::Scrollbar;
@@ -18,30 +18,21 @@ use crate::state::ActiveOverlay;
 use crate::theme::{SagePalette, harness_mark};
 use crate::ui::{first_click, key_caps};
 
-const LIST_HEIGHT: f32 = 330.0;
-const ROOM_BELOW: f32 = 90.0;
-
 impl QuickOpen {
     fn title(&self) -> Option<&'static str> {
         (self.overlay == ActiveOverlay::CustomizeLayout).then_some("Customize Layout")
     }
 
     fn render_field(&self, palette: &SagePalette, cx: &mut Context<Self>) -> Div {
+        let threads = self.searches_threads();
         h_flex()
-            .h(px(30.0))
-            .pl(px(10.0))
-            .pr(px(4.0))
             .gap(px(8.0))
-            .rounded(px(6.0))
-            .border_1()
-            .border_color(palette.accent)
-            .bg(palette.input_bg)
             .capture_action(cx.listener(|this, _: &MoveUp, _, cx| this.move_pick(false, cx)))
             .capture_action(cx.listener(|this, _: &MoveDown, _, cx| this.move_pick(true, cx)))
             .when(self.title().is_none(), |field| {
                 field.child(
                     Icon::new(IconName::Search)
-                        .size(px(14.0))
+                        .size(px(if threads { 15.0 } else { 14.0 }))
                         .text_color(palette.text_secondary),
                 )
             })
@@ -50,8 +41,62 @@ impl QuickOpen {
                     .small()
                     .appearance(false)
                     .p_0()
-                    .text_size(px(13.0)),
+                    .when(!threads, |input| input.text_size(px(13.0))),
             )
+    }
+
+    pub(super) fn row_shell(
+        &self,
+        index: usize,
+        palette: &SagePalette,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
+        let hover = palette.fill_soft;
+        let thread = self.entries[index].thread();
+        let id = thread.map_or_else(
+            || ("quick-open", index).into(),
+            |(_, chat)| ElementId::from(SharedString::from(chat.to_owned())),
+        );
+        h_flex()
+            .id(id)
+            .debug_selector(move || format!("quick-open-{index}"))
+            .w_full()
+            .cursor_pointer()
+            .hover(move |row| row.bg(hover))
+            .when(index == self.picked, |row| row.bg(palette.row_selected))
+            .role(Role::Button)
+            .on_click(first_click(cx.listener(
+                move |this, event: &ClickEvent, window, cx| {
+                    this.run(index, event.modifiers().secondary(cx), window, cx);
+                },
+            )))
+    }
+
+    pub(super) fn render_icon(
+        &self,
+        entry: &Entry,
+        palette: &SagePalette,
+        cx: &Context<Self>,
+    ) -> Option<AnyElement> {
+        let glyph = |icon: AssetIcon| {
+            Icon::new(icon)
+                .size(px(14.0))
+                .flex_shrink_0()
+                .text_color(palette.text_secondary)
+                .into_any_element()
+        };
+        entry.icon.as_ref().map(|icon| match icon {
+            EntryIcon::File => render_file_icon(&entry.label, 14.0, palette),
+            EntryIcon::Status(status) => div()
+                .flex_shrink_0()
+                .size(px(14.0))
+                .children(status.map(|status| status.icon(palette)))
+                .into_any_element(),
+            EntryIcon::Glyph(icon) => glyph(*icon),
+            EntryIcon::Layout(part) => glyph(part.icon(part.is_on(self.state.read(cx)))),
+            EntryIcon::Symbol { is_type: true } => glyph(AssetIcon::Box),
+            EntryIcon::Symbol { is_type: false } => glyph(AssetIcon::Braces),
+        })
     }
 
     fn render_entry(
@@ -69,35 +114,12 @@ impl QuickOpen {
                 .text_color(palette.text_muted)
                 .child(text)
         };
-        let glyph = |icon: AssetIcon| {
-            Icon::new(icon)
-                .size(px(14.0))
-                .flex_shrink_0()
-                .text_color(palette.text_secondary)
-                .into_any_element()
-        };
         let is_on = match &entry.icon {
             Some(EntryIcon::Layout(part)) => Some(part.is_on(self.state.read(cx))),
             _ => None,
         };
-        let icon = entry.icon.as_ref().map(|icon| match icon {
-            EntryIcon::File => render_file_icon(&entry.label, 14.0, palette),
-            EntryIcon::Status(status) => div()
-                .flex_shrink_0()
-                .size(px(14.0))
-                .children(status.map(|status| status.icon(palette)))
-                .into_any_element(),
-            EntryIcon::Glyph(icon) => glyph(*icon),
-            EntryIcon::Layout(part) => glyph(part.icon(is_on == Some(true))),
-            EntryIcon::Symbol { is_type: true } => glyph(AssetIcon::Box),
-            EntryIcon::Symbol { is_type: false } => glyph(AssetIcon::Braces),
-        });
         let mark = entry.mark.as_ref();
-        let hover = palette.fill_soft;
-        h_flex()
-            .id(("quick-open", index))
-            .debug_selector(move || format!("quick-open-{index}"))
-            .w_full()
+        self.row_shell(index, palette, cx)
             .h(px(24.0))
             .pl(px(8.0 + 14.0 * entry.indent as f32))
             .pr(px(8.0))
@@ -105,18 +127,9 @@ impl QuickOpen {
             .rounded(px(4.0))
             .text_size(px(13.0))
             .text_color(palette.text_primary)
-            .cursor_pointer()
-            .hover(move |row| row.bg(hover))
-            .when(index == self.picked, |row| row.bg(palette.row_selected))
-            .role(Role::Button)
             .aria_label(format!("{} {}", entry.label, entry.detail))
             .when_some(is_on, |row, is_on| row.aria_toggled(is_on.into()))
-            .on_click(first_click(cx.listener(
-                move |this, event: &ClickEvent, window, cx| {
-                    this.run(index, event.modifiers().secondary(cx), window, cx);
-                },
-            )))
-            .children(icon)
+            .children(self.render_icon(entry, palette, cx))
             .child(div().min_w_0().truncate().child(highlighted_text(
                 &entry.label,
                 &entry.matches,
@@ -164,23 +177,46 @@ impl QuickOpen {
 impl Render for QuickOpen {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let palette = self.state.read(cx).palette();
-        let height = f32::from(window.viewport_size().height) - ROOM_BELOW;
+        let threads = self.searches_threads();
+        let (most, room_below): (f32, f32) = if threads {
+            (216.0, 160.0)
+        } else {
+            (330.0, 90.0)
+        };
+        let height = f32::from(window.viewport_size().height) - room_below;
         let field = self.render_field(&palette, cx);
         let rows = self.entries.iter().enumerate().map(|(index, entry)| {
             let line = (index > 0 && entry.group.is_some())
                 .then(|| div().h(px(1.0)).my(px(4.0)).bg(palette.hairline_strong));
-            v_flex()
-                .flex_shrink_0()
-                .children(line)
-                .child(self.render_entry(index, entry, &palette, cx))
+            let row = if threads {
+                self.render_thread(index, entry, &palette, cx)
+            } else {
+                self.render_entry(index, entry, &palette, cx)
+            };
+            v_flex().flex_shrink_0().children(line).child(row)
         });
         let list = v_flex()
             .id("quick-open-list")
-            .max_h(px(LIST_HEIGHT.min(height.max(72.0))))
+            .max_h(px(most.min(height.max(72.0))))
             .overflow_y_scroll()
             .track_scroll(&self.scroll)
             .children(rows);
         let scrollbar = Scrollbar::vertical(&self.scroll).id("quick-open-scrollbar");
+        let list = div()
+            .relative()
+            .child(list)
+            .child(div().absolute().inset_0().child(scrollbar));
+        if threads {
+            return self.render_threads(field, list, &palette);
+        }
+        let field = field
+            .h(px(30.0))
+            .pl(px(10.0))
+            .pr(px(4.0))
+            .rounded(px(6.0))
+            .border_1()
+            .border_color(palette.accent)
+            .bg(palette.input_bg);
         v_flex()
             .pt(px(6.0))
             .px(px(7.0))
@@ -195,10 +231,7 @@ impl Render for QuickOpen {
                     .child(title)
             }))
             .child(field)
-            .when(!self.entries.is_empty(), |panel| {
-                let scrollbar = div().absolute().inset_0().child(scrollbar);
-                panel.child(div().relative().child(list).child(scrollbar))
-            })
+            .when(!self.entries.is_empty(), |panel| panel.child(list))
             .children(self.render_note(&palette))
     }
 }

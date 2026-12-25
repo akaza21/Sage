@@ -1,3 +1,4 @@
+use sage_core::sync::lock;
 use std::sync::{Arc, Mutex};
 
 use sage_acp_protocol::scheduler::RuntimeOwner;
@@ -46,6 +47,15 @@ pub(super) enum State {
     Stopped,
 }
 
+impl State {
+    fn refusal(&self) -> RuntimeSlotError {
+        match self {
+            Self::Stopping { .. } | Self::Stopped => RuntimeSlotError::Stopping,
+            _ => RuntimeSlotError::Foreign,
+        }
+    }
+}
+
 pub(super) struct RuntimeSlot {
     state: Mutex<State>,
     pub config: Arc<sage_acp_core::ConfigChannel>,
@@ -86,12 +96,8 @@ impl RuntimeSlot {
                 *state = State::Claimed { owner, host };
                 Ok(())
             }
-            State::Starting { .. }
-            | State::StartingRecovery { .. }
-            | State::Primed { .. }
-            | State::Claimed { .. }
-            | State::Recovery { .. } => Err(RuntimeSlotError::Occupied),
             State::Stopping { .. } | State::Stopped => Err(RuntimeSlotError::Stopping),
+            _ => Err(RuntimeSlotError::Occupied),
         }
     }
 
@@ -105,12 +111,8 @@ impl RuntimeSlot {
                 *state = State::Starting { owner };
                 Ok(())
             }
-            State::Starting { .. }
-            | State::StartingRecovery { .. }
-            | State::Primed { .. }
-            | State::Claimed { .. }
-            | State::Recovery { .. } => Err(RuntimeSlotError::Occupied),
             State::Stopping { .. } | State::Stopped => Err(RuntimeSlotError::Stopping),
+            _ => Err(RuntimeSlotError::Occupied),
         }
     }
 
@@ -131,13 +133,7 @@ impl RuntimeSlot {
             State::StartingRecovery { owner: current } if current == owner => {
                 Err(RuntimeSlotError::Recovery)
             }
-            State::Stopping { .. } | State::Stopped => Err(RuntimeSlotError::Stopping),
-            State::Empty
-            | State::Starting { .. }
-            | State::StartingRecovery { .. }
-            | State::Primed { .. }
-            | State::Claimed { .. }
-            | State::Recovery { .. } => Err(RuntimeSlotError::Foreign),
+            other => Err(other.refusal()),
         }
     }
 
@@ -163,13 +159,7 @@ impl RuntimeSlot {
             {
                 Err(RuntimeSlotError::Recovery)
             }
-            State::Stopping { .. } | State::Stopped => Err(RuntimeSlotError::Stopping),
-            State::Empty
-            | State::Starting { .. }
-            | State::StartingRecovery { .. }
-            | State::Primed { .. }
-            | State::Claimed { .. }
-            | State::Recovery { .. } => Err(RuntimeSlotError::Foreign),
+            other => Err(other.refusal()),
         }
     }
 
@@ -184,13 +174,7 @@ impl RuntimeSlot {
             State::StartingRecovery { owner: current } if current == owner => {
                 Err(RuntimeSlotError::Recovery)
             }
-            State::Stopping { .. } | State::Stopped => Err(RuntimeSlotError::Stopping),
-            State::Empty
-            | State::Starting { .. }
-            | State::StartingRecovery { .. }
-            | State::Primed { .. }
-            | State::Claimed { .. }
-            | State::Recovery { .. } => Err(RuntimeSlotError::Foreign),
+            other => Err(other.refusal()),
         }
     }
 
@@ -204,13 +188,7 @@ impl RuntimeSlot {
                 *state = State::Empty;
                 Ok(())
             }
-            State::Stopping { .. } | State::Stopped => Err(RuntimeSlotError::Stopping),
-            State::Empty
-            | State::Starting { .. }
-            | State::StartingRecovery { .. }
-            | State::Primed { .. }
-            | State::Claimed { .. }
-            | State::Recovery { .. } => Err(RuntimeSlotError::Foreign),
+            other => Err(other.refusal()),
         }
     }
 
@@ -237,13 +215,7 @@ impl RuntimeSlot {
                 *state = State::Empty;
                 Ok(())
             }
-            State::Stopping { .. } | State::Stopped => Err(RuntimeSlotError::Stopping),
-            State::Empty
-            | State::Starting { .. }
-            | State::StartingRecovery { .. }
-            | State::Primed { .. }
-            | State::Claimed { .. }
-            | State::Recovery { .. } => Err(RuntimeSlotError::Foreign),
+            other => Err(other.refusal()),
         }
     }
 
@@ -262,13 +234,7 @@ impl RuntimeSlot {
             State::StartingRecovery { owner: current } if current == owner => {
                 Err(RuntimeSlotError::Recovery)
             }
-            State::Starting { .. }
-            | State::StartingRecovery { .. }
-            | State::Primed { .. }
-            | State::Claimed { .. }
-            | State::Recovery { .. }
-            | State::Empty => Err(RuntimeSlotError::Foreign),
-            State::Stopping { .. } | State::Stopped => Err(RuntimeSlotError::Stopping),
+            other => Err(other.refusal()),
         }
     }
 
@@ -314,13 +280,7 @@ impl RuntimeSlot {
                     .remove(owner)
                     .map_err(|_| RuntimeSlotError::Recovery)
             }
-            State::Stopping { .. } | State::Stopped => Err(RuntimeSlotError::Stopping),
-            State::Empty
-            | State::Starting { .. }
-            | State::StartingRecovery { .. }
-            | State::Primed { .. }
-            | State::Claimed { .. }
-            | State::Recovery { .. } => Err(RuntimeSlotError::Foreign),
+            other => Err(other.refusal()),
         }
     }
 
@@ -342,13 +302,7 @@ impl RuntimeSlot {
             State::Recovery { owner: current, .. } if current == owner => {
                 Err(RuntimeSlotError::Recovery)
             }
-            State::Stopping { .. } | State::Stopped => Err(RuntimeSlotError::Stopping),
-            State::Empty
-            | State::Starting { .. }
-            | State::StartingRecovery { .. }
-            | State::Primed { .. }
-            | State::Claimed { .. }
-            | State::Recovery { .. } => Err(RuntimeSlotError::Foreign),
+            other => Err(other.refusal()),
         }
     }
 
@@ -367,19 +321,11 @@ impl RuntimeSlot {
                 *state = State::Empty;
                 Ok(())
             }
-            State::Stopping { .. } | State::Stopped => Err(RuntimeSlotError::Stopping),
-            State::Empty
-            | State::Starting { .. }
-            | State::StartingRecovery { .. }
-            | State::Primed { .. }
-            | State::Claimed { .. }
-            | State::Recovery { .. } => Err(RuntimeSlotError::Foreign),
+            other => Err(other.refusal()),
         }
     }
 
     pub(super) fn lock(&self) -> std::sync::MutexGuard<'_, State> {
-        self.state
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
+        lock(&self.state)
     }
 }

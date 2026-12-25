@@ -3,7 +3,11 @@ use sage_acp_protocol::contract::{EntityRevision, ProjectionRevision};
 use sage_core::limits::LIMITS;
 use sha2::{Digest, Sha256};
 
-use super::{FactPayload, StoreError, TurnMutationCommand};
+use super::{
+    FactPayload, StoreError, TurnMutationCommand,
+    store_error::ensure_one,
+    usage::{self, Growth},
+};
 
 pub(crate) fn append_fact(
     transaction: &Transaction<'_>,
@@ -48,7 +52,8 @@ pub fn append_fact_payload(
     if payload_bytes > LIMITS.durable.fact_bytes_each as i64 {
         return Err(StoreError::PayloadTooLarge);
     }
-    ensure_fact_capacity(transaction, session_id, payload_bytes)?;
+    let growth = Growth::facts(1, payload_bytes);
+    usage::ensure_capacity(transaction, session_id, growth)?;
     let sequence: i64 = transaction.query_row(
         "SELECT COALESCE(MAX(sequence),0)+1 FROM session_facts WHERE session_id=?1",
         [session_id],
@@ -75,31 +80,7 @@ pub fn append_fact_payload(
             now_millis
         ],
     )?;
-    ensure_one(
-        transaction.execute(
-            "UPDATE acp_session_usage SET fact_count=fact_count+1,fact_bytes=fact_bytes+?2,
-         payload_bytes=payload_bytes+?2,revision=revision+1 WHERE session_id=?1",
-            params![session_id, payload_bytes],
-        )?,
-        "session usage",
-    )?;
-    ensure_one(
-        transaction.execute(
-            "UPDATE acp_project_usage SET fact_count=fact_count+1,payload_bytes=payload_bytes+?2,
-         revision=revision+1 WHERE project_id=?1",
-            params![project_id, payload_bytes],
-        )?,
-        "project usage",
-    )?;
-    ensure_one(
-        transaction.execute(
-            "UPDATE acp_store_usage SET fact_count=fact_count+1,fact_bytes=fact_bytes+?1,
-         shared_payload_bytes=shared_payload_bytes+?1,revision=revision+1 WHERE singleton=1",
-            [payload_bytes],
-        )?,
-        "global usage",
-    )?;
-    Ok(())
+    usage::record(transaction, session_id, growth)
 }
 
 pub(crate) fn next_projection_revision(
@@ -176,74 +157,6 @@ pub(crate) fn publish_send_neutral_projection(
     )
 }
 
-pub(crate) fn ensure_fact_capacity(
-    transaction: &Transaction<'_>,
-    session_id: &str,
-    bytes: i64,
-) -> Result<(), StoreError> {
-    let session: (i64, i64, i64) = transaction
-        .query_row(
-            "SELECT fact_count,fact_bytes,payload_bytes FROM acp_session_usage WHERE session_id=?1",
-            [session_id],
-            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
-        )
-        .optional()?
-        .ok_or(StoreError::Corrupt("missing session usage"))?;
-    let global:(i64,i64,i64)=transaction.query_row(
-        "SELECT fact_count,fact_bytes,shared_payload_bytes FROM acp_store_usage WHERE singleton=1",
-        [],|row|Ok((row.get(0)?,row.get(1)?,row.get(2)?)),
-    ).optional()?.ok_or(StoreError::Corrupt("missing global usage"))?;
-    check_add(
-        session.0,
-        1,
-        LIMITS.durable.facts_per_session,
-        "sessionFacts",
-    )?;
-    check_add(
-        session.1,
-        bytes,
-        LIMITS.durable.fact_bytes_global,
-        "sessionFactBytes",
-    )?;
-    check_add(
-        session.2,
-        bytes,
-        LIMITS.durable.shared_payload_bytes_global,
-        "sessionPayload",
-    )?;
-    check_add(global.0, 1, LIMITS.durable.facts_global, "globalFacts")?;
-    check_add(
-        global.1,
-        bytes,
-        LIMITS.durable.fact_bytes_global,
-        "globalFactBytes",
-    )?;
-    check_add(
-        global.2,
-        bytes,
-        LIMITS.durable.shared_payload_bytes_global,
-        "globalPayload",
-    )
-}
-
-pub(crate) fn check_add(
-    current: i64,
-    added: i64,
-    limit: u64,
-    resource: &'static str,
-) -> Result<(), StoreError> {
-    if current < 0
-        || added < 0
-        || current
-            .checked_add(added)
-            .is_none_or(|next| next > limit as i64)
-    {
-        Err(StoreError::Capacity { resource, limit })
-    } else {
-        Ok(())
-    }
-}
-
 pub(crate) fn entity_revision_from_i64(value: i64) -> Result<EntityRevision, StoreError> {
     EntityRevision::new(u64::try_from(value).map_err(|_| StoreError::Corrupt("entity revision"))?)
         .map_err(|_| StoreError::Corrupt("entity revision"))
@@ -263,10 +176,6 @@ pub fn hex_digest(bytes: &[u8]) -> String {
         .collect()
 }
 
-pub(super) fn ensure_one(changed: usize, resource: &'static str) -> Result<(), StoreError> {
-    if changed == 1 {
-        Ok(())
-    } else {
-        Err(StoreError::Corrupt(resource))
-    }
+pub(crate) fn commit(transaction: Transaction<'_>) -> Result<(), StoreError> {
+    transaction.commit().map_err(|_| StoreError::CommitUnknown)
 }

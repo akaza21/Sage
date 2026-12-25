@@ -8,6 +8,7 @@
 
 pub mod artifacts;
 pub mod chat_search_index;
+pub mod columns;
 pub mod database;
 #[cfg(any(test, feature = "store-sql", feature = "test-support"))]
 mod database_guards;
@@ -24,5 +25,5 @@ pub mod physical_storage;
 pub mod provider_usage;
 mod read_pool;
 
-#[cfg(any(test, feature = "test-support", feature = "fixture"))]
+#[cfg(any(test, feature = "test-support"))]
 pub use rusqlite;

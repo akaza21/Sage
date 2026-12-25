@@ -2,13 +2,12 @@ use std::sync::Arc;
 
 use crate::{
     bindings::runtime::NativeRuntime,
-    ipc::IntentSnapshot,
     service::{HarnessTurnAccess, load_intent_snapshot, session::PreparedActivation},
 };
-use sage_acp_core::NativeResourceMapper;
+use sage_acp_core::{IntentSnapshot, NativeResourceMapper};
 use sage_acp_protocol::scheduler::RuntimeOwner;
 use sage_acp_runtime::{
-    ActivationProcessDriver, CoordinatorActivationJournal, LiveRunnerHandle,
+    ActivationProcessDriver, CoordinatorActivationJournal, LiveRunnerHandle, ProcessOf,
     ProjectIntentAuthority, RunnerControl, RuntimeHost, SessionTreeLease, ZeroProcessProof,
 };
 use sage_acp_store::{AbortActivationCommand, ActivationAbortCategory, PrepareTurnCommand};
@@ -83,13 +82,9 @@ impl ActivationAbortIntent {
     }
 }
 
-pub(super) type CodexActivationDriver = ActivationProcessDriver<
-    NativeRuntime,
-    CoordinatorActivationJournal,
-    NativeResourceMapper,
-    CodexStdin,
-    RunnerControl,
->;
+pub(super) type CodexProcess =
+    ProcessOf<NativeRuntime, NativeResourceMapper, CodexStdin, RunnerControl>;
+pub(super) type CodexActivationDriver = ActivationProcessDriver<CodexProcess>;
 
 pub(in crate::service) struct LiveHostRecovery {
     pub(in crate::service) owner: RuntimeOwner,
@@ -112,6 +107,17 @@ pub(in crate::service) enum LiveHostRecoveryPhase {
         outcome: sage_acp_runtime::HostOutcome,
         authority: ClosedShutdownAuthority,
     },
+}
+
+impl LiveHostRecoveryPhase {
+    pub(super) fn ends_natively(&self) -> bool {
+        matches!(self, Self::NativeEnd | Self::NativeEndInFlight)
+    }
+
+    /// Stopping and closing the session leave these phases alone.
+    pub(super) fn keeps_host(&self) -> bool {
+        matches!(self, Self::ReplacementPark) || self.ends_natively()
+    }
 }
 
 pub(in crate::service) enum ClosedShutdownAuthority {
@@ -204,6 +210,31 @@ pub(crate) enum PendingCodexRecovery {
 }
 
 impl PendingCodexRecovery {
+    pub(super) fn live_host(
+        owner: &RuntimeOwner,
+        host: &Arc<RuntimeHost>,
+        phase: LiveHostRecoveryPhase,
+    ) -> Self {
+        Self::LiveHost(LiveHostRecovery {
+            owner: owner.clone(),
+            host: Arc::clone(host),
+            phase,
+        })
+    }
+
+    pub(super) fn startup_host(&self) -> Option<&Arc<RuntimeHost>> {
+        match self {
+            Self::Journal {
+                host: Some((host, _)),
+                ..
+            }
+            | Self::StartupHost { host, .. }
+            | Self::Projection { host, .. }
+            | Self::ProjectionToken { host, .. } => Some(host),
+            _ => None,
+        }
+    }
+
     pub(in crate::service) fn owner(&self) -> Option<RuntimeOwner> {
         match self {
             Self::Activation { recovery } => Some(recovery.owner().clone()),

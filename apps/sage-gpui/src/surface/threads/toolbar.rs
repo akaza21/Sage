@@ -7,15 +7,16 @@ use gpui_component::{Icon, IconName, h_flex};
 use gpui_kit_assets::IconName as AssetIcon;
 
 use super::super::page::search_field;
+use super::super::row_list::ListPage as _;
 use super::ThreadsPage;
 use super::board::Grouping;
 use super::filter::{ProjectFilter, ThreadFilter};
 use super::layout::Layout;
-use super::menus::{MARK_ALL_DONE, OpenMenu};
+use super::menus::{GROUPING, MARK_ALL_DONE, ORDER, PROJECTS};
 use crate::popover::bounds_tracker;
 use crate::shell::{MarkAllDone, OpenChatSearch, keys_of};
 use crate::theme::SagePalette;
-use crate::ui::{Labeled as _, action_button, icon_button, segmented_bar};
+use crate::ui::{Labeled as _, ReadAsDisabled as _, action_button, icon_button, segmented_bar};
 
 impl ThreadsPage {
     pub(super) fn render_header(
@@ -180,10 +181,12 @@ impl ThreadsPage {
                 if layout == Layout::Narrow {
                     render_icon_button(id, IconName::Check, name, palette.text_secondary, palette)
                         .on_click(run)
+                        .into_any_element()
                 } else {
                     action_button(id, MARK_ALL_DONE, IconName::Check, false, palette, run)
                         .tab_index(0)
                         .labeled(name)
+                        .into_any_element()
                 }
             }))
             .when(self.board.shown, |filters| {
@@ -193,7 +196,7 @@ impl ThreadsPage {
                     render_menu_button("threads-grouping", icon, name.into(), layout, palette)
                         .aria_label(format!("Columns: {name}"))
                         .on_click(cx.listener(|this, _, window, cx| {
-                            this.toggle_menu(OpenMenu::Grouping, window, cx);
+                            this.toggle_menu(GROUPING, None, window, cx);
                         }))
                         .child(bounds_tracker(self.grouping_button.clone())),
                 )
@@ -213,7 +216,7 @@ impl ThreadsPage {
                     })
                     .aria_label(label)
                     .on_click(cx.listener(|this, _, window, cx| {
-                        this.toggle_menu(OpenMenu::Order, window, cx);
+                        this.toggle_menu(ORDER, None, window, cx);
                     }))
                     .child(bounds_tracker(self.order_button.clone()))
             })
@@ -226,7 +229,7 @@ impl ThreadsPage {
                     })
                     .aria_label(label)
                     .on_click(cx.listener(|this, _, window, cx| {
-                        this.toggle_menu(OpenMenu::Projects, window, cx);
+                        this.toggle_menu(PROJECTS, None, window, cx);
                     }))
                     .child(bounds_tracker(self.project_button.clone()))
             })
@@ -252,7 +255,10 @@ impl ThreadsPage {
         cx: &Context<Self>,
     ) -> impl IntoElement + use<> {
         let total = self.table.threads.len();
-        let (top, bottom) = (-self.scroll.offset().y, self.scroll.max_offset().y);
+        let (top, bottom) = (
+            -self.list.scroll.offset().y,
+            self.list.scroll.max_offset().y,
+        );
         let more_below = top + px(1.0) < bottom;
         let overdrawn = usize::from(more_below && self.visible.len() > 1);
         let last = self.table.items.len().min(self.visible.end) - overdrawn;
@@ -343,6 +349,7 @@ impl ThreadsPage {
                 .hover(move |style| style.bg(palette.row_hover))
                 .on_click(cx.listener(move |this, _, _, cx| this.scroll_page(direction, cx)))
         })
+        .read_as_disabled(!enabled)
     }
 }
 

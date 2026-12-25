@@ -7,11 +7,7 @@ use sage_acp_protocol::{
 };
 use sage_db::database::Database;
 
-use super::{
-    StoreError,
-    facts::next_projection_revision,
-    sessions::{ensure_one, update_chat},
-};
+use super::{StoreError, chat_change::ChatChange, store_error::ensure_one};
 
 /// Durable parent lineage recorded when a Chat was forked (`P2-1`, `P2-3`).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -171,7 +167,7 @@ pub fn rebind_fork_external_session(
             resource: "forkRebind",
         });
     }
-    let projection = next_projection_revision(&tx, project_id.as_str(), chat_id.as_str())?;
+    let change = ChatChange::begin(&tx, project_id, chat_id, now_millis)?;
     ensure_one(
         tx.execute(
             "UPDATE agent_sessions SET external_session_id=?2,revision=revision+1,
@@ -179,13 +175,13 @@ pub fn rebind_fork_external_session(
             params![
                 session_id.as_str(),
                 external_session_id.as_str(),
-                projection.get() as i64,
+                change.projection.get() as i64,
                 now_millis
             ],
         )?,
         "rebind unstarted cold fork head in place",
     )?;
-    update_chat(&tx, project_id, chat_id, projection, now_millis)?;
+    change.publish()?;
     tx.commit()?;
     Ok(session_id.clone())
 }

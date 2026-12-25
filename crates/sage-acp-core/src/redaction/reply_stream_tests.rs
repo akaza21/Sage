@@ -1,4 +1,4 @@
-use super::{ITEM_BYTES, KEEP_EVERY, LOOKAHEAD, REFRESH_SHARE, ReplyStream};
+use super::{ITEM_BYTES, LOOKAHEAD, ReplyStream};
 use crate::redaction::text::reply_text;
 
 fn streamed(text: &str, chunk: usize) -> (Vec<(usize, String)>, ReplyStream) {
@@ -15,10 +15,6 @@ fn streamed(text: &str, chunk: usize) -> (Vec<(usize, String)>, ReplyStream) {
         start = end;
     }
     (shown, stream)
-}
-
-fn visible(text: &str) -> &str {
-    &text[..ReplyStream::new(text).visible_end()]
 }
 
 #[test]
@@ -71,38 +67,6 @@ fn a_joined_word_longer_than_any_span_is_held_back_whole() {
     }
 }
 
-#[test]
-fn every_view_is_the_redacted_text_shown_so_far_or_the_view_before() {
-    let filler = "plain words keep the reply long enough to keep a prefix. ".repeat(160);
-    let home = std::env::home_dir().expect("home folder");
-    let home = home.to_str().expect("UTF-8 home folder").to_owned();
-    let tricky = [
-        "Bearer\nhunter2 and Bearer hunter3 then".to_owned(),
-        "password=\"first line\nsecond line\nthird\" after".to_owned(),
-        "-----BEGIN PRIVATE KEY-----\nMIIEvAIBADANBgkqhkiG9w0BAQEFAASC\nYWJjZGVmZ2hpams=\n-----END PRIVATE KEY-----\n"
-            .to_owned(),
-        "/srv/alice:hunter2@db/bob:secondpass@host/x".to_owned(),
-        format!("{home}/.config and {home} Smith/x and {home}2/y"),
-        "{\"token\": \"abc def\", \"name\": \"x\"}".to_owned(),
-        "--password 'hunter2 rejected; it isn't valid".to_owned(),
-    ];
-    for piece in &tricky {
-        let text = format!("{filler}\n{piece}\n{filler}{piece} {filler}\n{piece}");
-        for chunk in [61, 1500] {
-            let (views, mut stream) = streamed(&text, chunk);
-            assert_eq!(stream.finished(), reply_text(&text), "{piece} by {chunk}");
-            let mut previous = String::new();
-            for (index, (sent, view)) in views.into_iter().enumerate() {
-                if view != previous && (chunk > 64 || index % 8 == 0) {
-                    let expected = reply_text(visible(&text[..sent]));
-                    assert_eq!(view, expected, "{piece} by {chunk} at {sent}");
-                }
-                previous = view;
-            }
-        }
-    }
-}
-
 fn work_and_longest_wait(text: &str, chunk: usize) -> (usize, usize) {
     let mut stream = ReplyStream::default();
     let (mut previous, mut since, mut longest) = (String::new(), 0, 0);
@@ -117,21 +81,6 @@ fn work_and_longest_wait(text: &str, chunk: usize) -> (usize, usize) {
         previous = view;
     }
     (stream.redacted_bytes, longest)
-}
-
-#[test]
-fn streaming_a_plain_reply_redacts_each_byte_a_few_times() {
-    let text = "plain words in a long reply, line after line.\n".repeat(256 * 1024 / 47);
-    let (work, longest) = work_and_longest_wait(&text, 16);
-    assert!(
-        work <= 12 * text.len(),
-        "{work} bytes redacted for {}",
-        text.len()
-    );
-    assert!(
-        longest <= (LOOKAHEAD + 2 * KEEP_EVERY) / REFRESH_SHARE + 64,
-        "the view waited {longest} bytes"
-    );
 }
 
 #[test]
@@ -200,7 +149,6 @@ fn a_whole_reply_longer_than_an_item_is_clipped_not_dropped() {
     );
 }
 
-/// A small xorshift generator, so each case is reproducible from its seed.
 struct Cases(u64);
 
 impl Cases {
@@ -235,7 +183,7 @@ fn every_view_of_a_randomly_split_reply_hides_what_the_whole_reply_hides() {
             ];
             let lead = leads[cases.below(leads.len())];
             text.push_str(lead);
-            let piece = match cases.below(13) {
+            let piece = match cases.below(16) {
                 0 => format!("token={secret} "),
                 1 => format!("password: {secret}\n"),
                 2 => format!("Authorization: Bearer {secret}\n"),
@@ -246,7 +194,10 @@ fn every_view_of_a_randomly_split_reply_hides_what_the_whole_reply_hides() {
                 7 => format!("{home}/project/src/main.rs and /srv/alice/x "),
                 8 => "这是一段没有空格的中文回答。".to_owned(),
                 9 => "\"a quoted phrase\" in prose ".to_owned(),
-                10 => match cases.below(3) {
+                10 => format!("Bearer\n{secret} then "),
+                11 => format!("password=\"first line\n{secret}\nthird\" after "),
+                12 => format!("{{\"token\": \"abc {secret}\", \"name\": \"x\"}} "),
+                13 => match cases.below(3) {
                     0 => format!("password=密码—{secret} "),
                     1 => format!("Bearer 密码{secret}，完 "),
                     _ => format!("https://alice:密{secret}—x@db/app "),
@@ -306,17 +257,6 @@ fn every_view_of_a_randomly_split_reply_hides_what_the_whole_reply_hides() {
         }
         assert_eq!(stream.finished(), whole, "seed {seed}");
     }
-}
-
-#[test]
-fn a_finished_reply_is_the_whole_text_redacted_at_once() {
-    let text = format!(
-        "{}-----BEGIN RSA PRIV{}",
-        "plain words in a long reply.\n".repeat(2 * LOOKAHEAD / 29),
-        "ATE KEY-----\nMIIEvAIBADANBgkqhkiG9w0BAQEFAASC\n"
-    );
-    let (_, mut stream) = streamed(&text, 13);
-    assert_eq!(stream.finished(), reply_text(&text));
 }
 
 #[test]

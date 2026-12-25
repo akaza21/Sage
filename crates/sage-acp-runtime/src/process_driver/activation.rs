@@ -1,3 +1,4 @@
+use crate::CoordinatorActivationJournal;
 use std::sync::Arc;
 
 mod diagnostic;
@@ -6,16 +7,15 @@ mod handoff;
 
 use crate::{
     ActivationFlush, ActivationJournal, ActivationPump, ActivationPumpError, ActivationStartupStep,
+    ProcessTreeControl, StdinTransport,
 };
 use diagnostic::safe_frame_diagnostic;
-use sage_acp_core::{HarnessAdapter, ResourceMapper};
 use sage_acp_protocol::scheduler::RuntimeOwner;
 
 use super::types::tree_exit;
 use super::{
     ControlMessage, DispatchSource, DriverClock, DriverMailbox, DriverProgress,
-    FirstDeliveryUnknown, PendingExit, ProcessTreeControl, ReaderTerminal, StdinTransport,
-    TeardownCause,
+    FirstDeliveryUnknown, HarnessProcess, PendingExit, ReaderTerminal, TeardownCause,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -41,17 +41,13 @@ pub enum ActivationDriverError {
     Tree,
 }
 
-pub struct ActivationProcessDriver<A, J, R, T, C>
-where
-    A: HarnessAdapter,
-    J: ActivationJournal,
-    R: ResourceMapper,
-    T: StdinTransport + crate::ActivationTransport,
-    C: ProcessTreeControl,
-{
-    pump: ActivationPump<A, J, R>,
-    transport: T,
-    control: C,
+pub struct ActivationProcessDriver<
+    H: HarnessProcess,
+    J: ActivationJournal = CoordinatorActivationJournal,
+> {
+    pump: ActivationPump<H::Adapter, J, H::Resources>,
+    transport: H::Input,
+    control: H::Tree,
     owner: RuntimeOwner,
     clock: Arc<dyn DriverClock>,
     state: State,
@@ -59,44 +55,26 @@ where
     pending_exit: Option<PendingExit>,
 }
 
-pub(super) type RetainedActivationDriverConstruction<A, J, R, T, C> = Result<
-    ActivationProcessDriver<A, J, R, T, C>,
+pub(super) type RetainedActivationDriverConstruction<H, J> = Result<
+    ActivationProcessDriver<H, J>,
     Box<(
-        ActivationPump<A, J, R>,
-        T,
-        C,
+        ActivationPump<<H as HarnessProcess>::Adapter, J, <H as HarnessProcess>::Resources>,
+        <H as HarnessProcess>::Input,
+        <H as HarnessProcess>::Tree,
         RuntimeOwner,
         Arc<dyn DriverClock>,
         ActivationDriverError,
     )>,
 >;
 
-impl<A, J, R, T, C> ActivationProcessDriver<A, J, R, T, C>
-where
-    A: HarnessAdapter,
-    J: ActivationJournal,
-    R: ResourceMapper,
-    T: StdinTransport + crate::ActivationTransport,
-    C: ProcessTreeControl,
-{
-    #[cfg(any(test, all(windows, feature = "fixture")))]
-    pub fn new(
-        pump: ActivationPump<A, J, R>,
-        transport: T,
-        control: C,
-        owner: RuntimeOwner,
-        clock: Arc<dyn DriverClock>,
-    ) -> Result<Self, ActivationDriverError> {
-        Self::new_retained(pump, transport, control, owner, clock).map_err(|failure| failure.5)
-    }
-
+impl<H: HarnessProcess, J: ActivationJournal> ActivationProcessDriver<H, J> {
     pub fn new_retained(
-        pump: ActivationPump<A, J, R>,
-        transport: T,
-        control: C,
+        pump: ActivationPump<H::Adapter, J, H::Resources>,
+        transport: H::Input,
+        control: H::Tree,
         owner: RuntimeOwner,
         clock: Arc<dyn DriverClock>,
-    ) -> RetainedActivationDriverConstruction<A, J, R, T, C> {
+    ) -> RetainedActivationDriverConstruction<H, J> {
         if pump.runtime_owner() != owner
             || owner.runtime_epoch == sage_acp_protocol::contract::RuntimeEpoch::ZERO
         {
@@ -182,22 +160,6 @@ where
         match message {
             ControlMessage::StdoutChunk(chunk) => {
                 self.accept_chunk(&chunk, mailbox, now_millis).await
-            }
-            #[cfg(any(test, feature = "test-support"))]
-            ControlMessage::Prompt(intent) => {
-                intent.reject(super::DriverError::RejectedIntent);
-                Ok(DriverProgress {
-                    rejected_controls: 1,
-                    ..DriverProgress::default()
-                })
-            }
-            #[cfg(test)]
-            ControlMessage::Cancel(_) => {
-                let progress = DriverProgress {
-                    rejected_controls: 1,
-                    ..DriverProgress::default()
-                };
-                Ok(progress)
             }
             ControlMessage::Worker(envelope) => {
                 envelope.reject(crate::HostError::State);
@@ -297,18 +259,11 @@ where
     ) -> Result<(), ActivationDriverError> {
         while let Some(control) = mailbox.try_pop_control() {
             match control {
-                #[cfg(test)]
-                ControlMessage::Cancel(_) => progress.rejected_controls += 1,
                 ControlMessage::ProcessExit(exit) => {
                     self.record_exit(exit, self.clock.now_millis());
                 }
                 ControlMessage::ReaderTerminal(_) | ControlMessage::StdoutChunk(_) => {
                     return Err(self.latch(TeardownCause::ProtocolFailure));
-                }
-                #[cfg(any(test, feature = "test-support"))]
-                ControlMessage::Prompt(intent) => {
-                    intent.reject(super::DriverError::RejectedIntent);
-                    progress.rejected_controls += 1;
                 }
                 ControlMessage::Worker(envelope) => {
                     envelope.reject(crate::HostError::State);

@@ -88,11 +88,7 @@ impl SystemTray {
     pub fn notify(&self, notice: &str) {
         #[cfg(windows)]
         {
-            let mut shown = self
-                .inner
-                .notice
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            let mut shown = sage_core::sync::lock(&self.inner.notice);
             notice.clone_into(&mut shown);
             self.inner.post(win_impl::WM_SAGE_NOTIFY, 0);
         }
@@ -271,11 +267,7 @@ impl WindowsTrayInner {
     fn shutdown_inner(&self) {
         self.post(win_impl::WM_SAGE_SHUTDOWN, 0);
         self.tray_hwnd.store(0, Ordering::Release);
-        let handle = self
-            .thread
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .take();
+        let handle = sage_core::sync::lock(&self.thread).take();
         if let Some(join) = handle
             && join.thread().id() != std::thread::current().id()
         {

@@ -7,13 +7,13 @@ use sage_acp_core::{CustomAcpAgent, MAX_CUSTOM_ACP_AGENTS, custom_acp_number};
 use sage_domain::harness::HarnessUnavailableReason;
 
 use super::{
-    AdmittedStandardAcpBinding, StandardAcpArtifact, StandardAcpArtifactProvenance,
-    StandardAcpBindingSource, StandardAcpCandidate,
+    AdmittedStandardAcpBinding, StandardAcpArtifact, StandardAcpBindingSource,
+    StandardAcpCandidate,
     admission::{StandardAcpLaunchExtension, admit_extended},
     custom_executable::check_custom_executable,
     profile::{
-        StandardAcpCapabilityCeiling, StandardAcpClientCapabilities, StandardAcpLaunchPolicy,
-        StandardAcpProfile, StandardAcpVersionShape,
+        StandardAcpCapabilityCeiling, StandardAcpClientCapabilities, StandardAcpProfile,
+        StandardAcpVersionShape,
     },
 };
 
@@ -24,35 +24,20 @@ const fn custom_profile(id: &'static str) -> StandardAcpProfile {
     StandardAcpProfile {
         harness_id: id,
         binding_id: id,
-        fixed_args: &[],
         version_probe_args: &[],
         version_shape: StandardAcpVersionShape::Unprobed,
         client_capabilities: StandardAcpClientCapabilities {
             read_text_file: false,
             write_text_file: true,
         },
-        package_manifest: None,
-        other_tool_label: "Agent tool",
-        task_tool_lifecycle: false,
-        vendor_updates: &[],
-        launch_env: &[],
         remediation: "Complete the agent's sign-in outside Sage, then try again.",
         agent_label: "The agent",
         refusal_label: "the harness",
-        session_mode: None,
-        launch_policy: StandardAcpLaunchPolicy::Inherit,
         elicitation: true,
         authenticate_on_auth_required: true,
         close_characterised: false,
-        http_mcp_arg: None,
-        sandbox_arg: None,
-        add_dir_arg: None,
-        full_access_arg: None,
-        always_allow_warning_key: None,
-        mode_governed_access: false,
-        own_files_dir: None,
-        accept_session_info_title: true,
         capability_ceiling: StandardAcpCapabilityCeiling::CUSTOM,
+        ..StandardAcpProfile::PLAIN
     }
 }
 
@@ -142,11 +127,8 @@ impl CustomAcpRegistration {
     }
 
     fn clear_sign_in(&self) {
-        *self.sign_in.lock().unwrap_or_else(|e| e.into_inner()) = None;
-        self.sign_in_methods
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .clear();
+        *sage_core::sync::lock(&self.sign_in) = None;
+        sage_core::sync::lock(&self.sign_in_methods).clear();
     }
 
     pub fn display_name(&self) -> Option<String> {
@@ -189,17 +171,11 @@ impl CustomAcpRegistration {
     }
 
     pub fn sign_in_notice(&self) -> Option<String> {
-        self.sign_in
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .clone()
+        sage_core::sync::lock(&self.sign_in).clone()
     }
 
     pub fn offered_auth_methods(&self) -> Vec<sage_domain::harness::OfferedAuthMethod> {
-        self.sign_in_methods
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .clone()
+        sage_core::sync::lock(&self.sign_in_methods).clone()
     }
 
     fn unavailable_of(&self, state: &State) -> CustomAcpUnavailable {
@@ -225,14 +201,11 @@ impl StandardAcpBindingSource for CustomAcpRegistration {
 
     fn record_sign_in(&self, notice: &str) {
         let notice: String = notice.chars().take(NOTICE_CHARS).collect();
-        *self.sign_in.lock().unwrap_or_else(|e| e.into_inner()) = Some(notice);
+        *sage_core::sync::lock(&self.sign_in) = Some(notice);
     }
 
     fn record_sign_in_methods(&self, methods: Vec<sage_domain::harness::OfferedAuthMethod>) {
-        *self
-            .sign_in_methods
-            .lock()
-            .unwrap_or_else(|e| e.into_inner()) = methods;
+        *sage_core::sync::lock(&self.sign_in_methods) = methods;
     }
 
     fn session_ready(&self) {
@@ -264,9 +237,7 @@ fn admit_agent(
                 .ok_or(CustomAcpUnavailable::ExecutableInvalid)?,
             byte_len: metadata.len(),
             path,
-            provenance: StandardAcpArtifactProvenance::Direct,
         },
-        package_manifest: None,
         reported_version: String::new(),
     };
     let extension = StandardAcpLaunchExtension {

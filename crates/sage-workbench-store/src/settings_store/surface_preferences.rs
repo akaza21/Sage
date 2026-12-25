@@ -45,10 +45,7 @@ pub(super) fn migrate(connection: &Connection) -> AppResult<()> {
 
 impl SettingsStore {
     pub fn surface_preferences(&self) -> AppResult<SurfacePreferences> {
-        let connection = self
-            .0
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let connection = self.lock();
         Ok(connection
             .query_row(
                 "SELECT show_labels, usage_rings, recent_results, since_you_left,
@@ -72,10 +69,7 @@ impl SettingsStore {
     }
 
     pub fn set_surface_preferences(&self, value: SurfacePreferences) -> AppResult<()> {
-        let connection = self
-            .0
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let connection = self.lock();
         connection
             .execute(
                 "INSERT INTO surface_preferences(singleton, show_labels, usage_rings,

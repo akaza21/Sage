@@ -19,10 +19,7 @@ pub(super) fn migrate(connection: &Connection) -> AppResult<()> {
 
 impl SettingsStore {
     pub fn keyboard_shortcuts(&self) -> AppResult<BTreeMap<String, String>> {
-        let connection = self
-            .0
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let connection = self.lock();
         let mut statement = connection
             .prepare("SELECT command_id, keys FROM keyboard_shortcuts")
             .db()?;
@@ -33,10 +30,7 @@ impl SettingsStore {
     }
 
     pub fn set_keyboard_shortcuts(&self, shortcuts: &BTreeMap<String, String>) -> AppResult<()> {
-        let mut connection = self
-            .0
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut connection = self.lock();
         let transaction = connection.transaction().db()?;
         transaction
             .execute("DELETE FROM keyboard_shortcuts", [])

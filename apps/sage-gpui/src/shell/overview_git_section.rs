@@ -16,7 +16,7 @@ use super::overview_git_model::{
 use super::overview_tasks::count_pill;
 use crate::state::WorkbenchState;
 use crate::theme::SagePalette;
-use crate::ui::Labeled as _;
+use crate::ui::{KeyboardStop as _, Labeled as _};
 
 fn note(text: impl Into<SharedString>, palette: SagePalette) -> impl IntoElement {
     div()
@@ -140,6 +140,7 @@ pub(super) fn render_git_section(
                 .id(SharedString::from(format!("ov-pr-{idx}")))
                 .debug_selector(move || format!("ov-pr-{idx}"))
                 .labeled(tip)
+                .keyboard_stop(&palette)
                 .h(px(24.0))
                 .px(px(4.0))
                 .gap(px(6.0))

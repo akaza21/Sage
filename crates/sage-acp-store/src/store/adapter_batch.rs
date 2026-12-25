@@ -190,20 +190,6 @@ impl AdapterBatchMutation {
     pub fn into_turn_cursor(self) -> AdapterTurnCursor {
         self.turn_cursor
     }
-
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn test_only(
-        projection_revision: ProjectionRevision,
-        disposition: MutationDisposition,
-        turn_cursor: AdapterTurnCursor,
-    ) -> Self {
-        Self {
-            projection_revision,
-            disposition,
-            turn_cursor,
-            child_projection_epoch: None,
-        }
-    }
 }
 
 impl AdapterInboundBatchCommand {
@@ -258,9 +244,7 @@ pub(super) fn apply_adapter_inbound_batch_ref(
     let transaction =
         connection.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
     let result = apply_adapter_inbound_batch_in(&transaction, command)?;
-    transaction
-        .commit()
-        .map_err(|_| StoreError::CommitUnknown)?;
+    super::facts::commit(transaction)?;
     Ok(result)
 }
 

@@ -30,7 +30,7 @@ pub use self::worktrees::{AGENT_IS_WORKING, ProjectWorktree, WorktreeUsers};
 mod external_vault;
 mod git;
 mod model_discovery;
-mod new_session;
+pub(crate) mod new_session;
 mod open_requests;
 mod passwords;
 mod preferences;
@@ -47,7 +47,6 @@ mod workspace;
 mod worktrees;
 
 pub use self::attachment_names::{AttachmentNameStore, MAX_REMEMBERED_IMAGE_NAMES};
-pub(crate) use self::new_session::FORGETS_EARLIER_MESSAGES;
 pub use self::preferences::default_os_sage_profile_dir;
 pub use self::quota_and_activity::ChildTranscriptRequest;
 pub use self::sent_pictures::Picture;
@@ -56,6 +55,7 @@ pub use self::voice::VoiceProgressDto;
 #[cfg(windows)]
 pub(crate) use self::voice::shutdown_limit;
 
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
@@ -63,6 +63,7 @@ use sage_acp_core::DisplayVersionCache;
 use sage_acp_service::{AcpService, BindingRegistry, ServiceHostConfig};
 use sage_acp_store::open_migrated_database;
 use sage_core::error::{AppError, AppResult};
+use sage_core::sync::lock;
 use sage_db::database::{Database, DatabaseOptions};
 use sage_db::physical_storage::StorageLimits;
 use sage_domain::harness::{HarnessDefinition, ModelOption};
@@ -187,6 +188,7 @@ pub(super) struct RuntimeInner {
     pub acp: AcpService,
     pub harnesses: HarnessCatalog,
     pub harness_version_cache: DisplayVersionCache,
+    pub installed_programs: Mutex<Option<HashSet<sage_acp_core::BinaryFileIdentity>>>,
     pub harness_refresh_in_flight: std::sync::atomic::AtomicBool,
     pub startup_reconcile_done: std::sync::atomic::AtomicBool,
     pub startup_reconcile_ready: tokio::sync::watch::Receiver<bool>,
@@ -220,9 +222,8 @@ impl BackendRuntime {
             .build()
             .map_err(|err| AppError::InvalidRequest(format!("tokio runtime init failed: {err}")))?;
 
-        let db_path = profile_dir.join("sage.db");
         let database = open_migrated_database(
-            &db_path,
+            &profile_dir.join("sage.db"),
             DatabaseOptions {
                 reader_busy_timeout: sage_workbench_store::READER_BUSY_TIMEOUT,
                 storage_limits: StorageLimits::production(),
@@ -301,6 +302,7 @@ impl BackendRuntime {
             acp,
             harnesses,
             harness_version_cache,
+            installed_programs: Default::default(),
             harness_refresh_in_flight: std::sync::atomic::AtomicBool::new(false),
             startup_reconcile_done: std::sync::atomic::AtomicBool::new(false),
             startup_reconcile_ready: reconcile_ready_rx,
@@ -403,11 +405,10 @@ impl BackendRuntime {
     }
 
     pub fn bootstrap(&self) -> AppResult<BootstrapSnapshot> {
-        let harnesses = &self.inner.harnesses;
         let mut snapshot = self
             .inner
             .database
-            .bootstrap_snapshot_with_catalog(harnesses)?;
+            .bootstrap_snapshot_with_catalog(&self.inner.harnesses)?;
         self.list_archived_threads(&mut snapshot)?;
         Ok(snapshot)
     }
@@ -417,11 +418,7 @@ impl BackendRuntime {
     }
 
     pub fn sample_resources(&self) -> ResourceSnapshot {
-        let monitor = self
-            .inner
-            .resource_monitor
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let monitor = lock(&self.inner.resource_monitor);
         monitor.sample()
     }
 

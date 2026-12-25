@@ -1,21 +1,22 @@
 //! Pure leaf harness readiness rows for the 3-step Setup Wizard inside a unified Linear card.
 
 use gpui::{
-    AnyElement, App, ClickEvent, Entity, Hsla, InteractiveElement as _, IntoElement,
-    ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled as _, Window, div,
+    AnyElement, App, ClickEvent, Entity, InteractiveElement as _, IntoElement, ParentElement as _,
+    SharedString, StatefulInteractiveElement as _, Styled as _, Window, div,
     prelude::FluentBuilder as _, px,
 };
-use gpui_component::{IconName, StyledExt as _, h_flex, v_flex};
-use sage_domain::harness::{HarnessBrand, HarnessDefinition, HarnessUnavailableReason};
+use gpui_component::{IconName, h_flex, v_flex};
+use sage_domain::harness::{HarnessDefinition, HarnessUnavailableReason};
 use sage_workbench_store::NewChatDefaults;
 
 pub(super) use crate::settings::onboarding_ui::{
-    OnboardingVoiceProbe, onboarding_pill_btn as pill_btn, render_capability_grid,
-    render_voice_launch_card, render_welcome_hero,
+    OnboardingVoiceProbe, linear_card, muted_text, onboarding_pill_btn as pill_btn,
+    render_capability_grid, render_voice_launch_card, render_welcome_hero, row_title,
 };
+use crate::settings::{HarnessCardState, card_status_summary};
 use crate::state::{SettingsSection, WorkbenchState};
-use crate::theme::{SagePalette, harness_mark_tinted};
-use crate::ui::copy_and_toast;
+use crate::theme::{SagePalette, harness_icon};
+use crate::ui::{copy_and_toast, status_badge};
 
 pub(super) fn render_harness_row(
     harness: &HarnessDefinition,
@@ -26,11 +27,12 @@ pub(super) fn render_harness_row(
     state: &Entity<WorkbenchState>,
     on_toggle_enable: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> AnyElement {
-    let dot = brand_color(harness.brand, palette);
     let hid = harness.id.clone();
     let is_ready = harness.install_state == "available";
     let is_detecting = harness.install_state == "detecting" || harness.version_checking;
-    let is_not_installed = harness.install_state == "notInstalled";
+    let is_not_supported =
+        harness.unavailable_reason == Some(HarnessUnavailableReason::ObservationOnly);
+    let is_not_installed = !is_not_supported && harness.install_state == "notInstalled";
     let needs_sign_in = is_ready
         && harness.sign_in.as_ref().is_some_and(|si| {
             si.offered_methods
@@ -41,7 +43,13 @@ pub(super) fn render_harness_row(
         harness.unavailable_reason,
         Some(HarnessUnavailableReason::VersionTooOld)
     );
-    let (badge, bg, fg) = if is_detecting {
+    let (badge, bg, fg) = if is_not_supported {
+        (
+            "Not supported yet",
+            palette.row_selected,
+            palette.text_muted,
+        )
+    } else if is_detecting {
         ("Checking…", palette.row_selected, palette.text_muted)
     } else if needs_sign_in {
         ("Needs sign-in", palette.row_selected, palette.warning)
@@ -54,11 +62,15 @@ pub(super) fn render_harness_row(
     } else {
         ("Needs setup", palette.danger_surface, palette.danger)
     };
-    let subtitle = harness
-        .resolved_path
-        .clone()
-        .or_else(|| harness.install_command.clone())
-        .unwrap_or_else(|| harness.description.clone());
+    let subtitle = if is_not_supported {
+        card_status_summary(harness, HarnessCardState::NotSupported)
+    } else {
+        harness
+            .resolved_path
+            .clone()
+            .or_else(|| harness.install_command.clone())
+            .unwrap_or_else(|| harness.description.clone())
+    };
 
     h_flex()
         .w_full()
@@ -77,16 +89,7 @@ pub(super) fn render_harness_row(
                 .gap(px(10.0))
                 .flex_1()
                 .min_w(px(220.0))
-                .child(harness_mark_tinted(
-                    &sage_ui_model::HarnessMark::from_harness(
-                        harness.brand,
-                        &harness.name,
-                        harness.binding_id.as_deref().or(Some(harness.id.as_str())),
-                    ),
-                    18.0,
-                    dot,
-                    &palette,
-                ))
+                .child(harness_icon(harness, 18.0, &palette))
                 .child(
                     v_flex()
                         .flex_1()
@@ -97,41 +100,19 @@ pub(super) fn render_harness_row(
                                 .items_center()
                                 .flex_wrap()
                                 .gap(px(6.0))
-                                .child(
-                                    div()
-                                        .text_size(px(13.0))
-                                        .font_medium()
-                                        .text_color(palette.text_primary)
-                                        .child(harness.name.clone()),
-                                )
+                                .child(row_title(harness.name.clone(), palette))
                                 .when_some(harness.version.clone(), |el, ver| {
                                     el.child(
-                                        div()
-                                            .text_size(px(11.5))
-                                            .font_family(mono.clone())
-                                            .text_color(palette.text_muted)
-                                            .child(format!("v{ver}")),
+                                        muted_text(px(11.5), format!("v{ver}"), palette)
+                                            .font_family(mono.clone()),
                                     )
                                 })
-                                .child(
-                                    div()
-                                        .px(px(7.0))
-                                        .py(px(1.5))
-                                        .rounded_full()
-                                        .bg(bg)
-                                        .text_size(px(11.0))
-                                        .font_medium()
-                                        .text_color(fg)
-                                        .child(badge),
-                                ),
+                                .child(status_badge(badge, bg, fg).py(px(1.5))),
                         )
                         .child(
-                            div()
-                                .text_size(px(11.5))
-                                .font_family(mono.clone())
-                                .text_color(palette.text_muted)
-                                .truncate()
-                                .child(subtitle),
+                            muted_text(px(11.5), subtitle, palette).when(!is_not_supported, |el| {
+                                el.font_family(mono.clone()).truncate()
+                            }),
                         ),
                 ),
         )
@@ -240,41 +221,32 @@ pub(super) fn render_harness_row(
                         },
                     ))
                 })
-                .child(
-                    div()
-                        .id(SharedString::from(format!("onboard-enable-{hid}")))
-                        .w(px(30.0))
-                        .h(px(17.0))
-                        .flex_shrink_0()
-                        .rounded_full()
-                        .p(px(2.5))
-                        .bg(if enabled {
-                            palette.accent
-                        } else {
-                            palette.hairline_strong
-                        })
-                        .flex()
-                        .items_center()
-                        .when(enabled, |el| el.justify_end())
-                        .cursor_pointer()
-                        .on_click(on_toggle_enable)
-                        .child(div().size(px(12.0)).rounded_full().bg(if enabled {
-                            palette.text_inverse
-                        } else {
-                            palette.text_secondary
-                        })),
-                ),
+                .when(!is_not_supported, |row| {
+                    row.child(
+                        div()
+                            .id(SharedString::from(format!("onboard-enable-{hid}")))
+                            .w(px(30.0))
+                            .h(px(17.0))
+                            .flex_shrink_0()
+                            .rounded_full()
+                            .p(px(2.5))
+                            .bg(if enabled {
+                                palette.accent
+                            } else {
+                                palette.hairline_strong
+                            })
+                            .flex()
+                            .items_center()
+                            .when(enabled, |el| el.justify_end())
+                            .cursor_pointer()
+                            .on_click(on_toggle_enable)
+                            .child(div().size(px(12.0)).rounded_full().bg(if enabled {
+                                palette.text_inverse
+                            } else {
+                                palette.text_secondary
+                            })),
+                    )
+                }),
         )
         .into_any_element()
-}
-
-fn brand_color(brand: Option<HarnessBrand>, palette: SagePalette) -> Hsla {
-    match brand {
-        Some(HarnessBrand::Claude) => palette.brand_claude,
-        Some(HarnessBrand::Codex) => palette.brand_codex,
-        Some(HarnessBrand::Antigravity) => palette.brand_antigravity,
-        Some(HarnessBrand::Pi) => palette.brand_pi,
-        Some(HarnessBrand::OpenCode) => palette.accent,
-        None => palette.text_muted,
-    }
 }

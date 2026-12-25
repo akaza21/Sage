@@ -1,3 +1,4 @@
+use sage_core::sync::lock;
 use std::sync::{
     Arc, Mutex,
     atomic::{AtomicBool, AtomicU64, Ordering},
@@ -41,16 +42,11 @@ struct AuthState {
     revision: u64,
 }
 
-struct ActiveCancel {
-    scope: CodexAuthScope,
-    flag: Arc<AtomicBool>,
-}
-
 pub struct CodexAuthManager {
     registration: CodexBindingRegistration,
     gate: Arc<CodexOperationGate>,
     state: Mutex<AuthState>,
-    cancel: Mutex<Option<ActiveCancel>>,
+    cancel: Mutex<Option<Arc<AtomicBool>>>,
     next_revision: AtomicU64,
 }
 
@@ -72,10 +68,7 @@ impl CodexAuthManager {
     }
 
     pub fn snapshot(&self, scope: CodexAuthScope) -> CodexAuthResponse {
-        let state = *self
-            .state
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let state = *lock(&self.state);
         response(scope, state)
     }
 
@@ -150,7 +143,7 @@ impl CodexAuthManager {
         let runtime_epoch = self.gate.allocate_runtime_epoch()?;
         let cancel = Arc::new(AtomicBool::new(false));
         if matches!(prepared.action, CodexAuthAction::Login) {
-            self.install_cancel(prepared.scope.clone(), Arc::clone(&cancel))?;
+            self.install_cancel(Arc::clone(&cancel))?;
             self.publish(CodexAuthPhase::Waiting);
         }
         let mut protocol = CodexAuthProtocol::from_admitted_binding(&binding, runtime_epoch);
@@ -160,7 +153,7 @@ impl CodexAuthManager {
             runtime_epoch,
             prepared.deadline,
             cancel,
-            |control| active.register_control(control),
+            |control| active.register_control(control.into()),
         )?;
         let outcome = match prepared.action {
             CodexAuthAction::Observe => run_account_protocol(
@@ -205,22 +198,7 @@ impl CodexAuthManager {
         Ok(response(prepared.scope, state))
     }
 
-    pub fn cancel(&self, scope: CodexAuthScope) -> Result<CodexAuthResponse, CodexRunError> {
-        let slot = self.cancel.lock().map_err(|_| CodexRunError::Cleanup)?;
-        let active = slot.as_ref().ok_or(CodexRunError::InvalidScope)?;
-        if active.scope != scope {
-            return Err(CodexRunError::InvalidScope);
-        }
-        active.flag.store(true, Ordering::Release);
-        drop(slot);
-        Ok(self.snapshot(scope))
-    }
-
-    fn install_cancel(
-        &self,
-        scope: CodexAuthScope,
-        cancel: Arc<AtomicBool>,
-    ) -> Result<(), CodexDiscoveryRunError> {
+    fn install_cancel(&self, cancel: Arc<AtomicBool>) -> Result<(), CodexDiscoveryRunError> {
         let mut slot = self
             .cancel
             .lock()
@@ -228,18 +206,12 @@ impl CodexAuthManager {
         if slot.is_some() {
             return Err(CodexDiscoveryRunError::Busy);
         }
-        *slot = Some(ActiveCancel {
-            scope,
-            flag: cancel,
-        });
+        *slot = Some(cancel);
         Ok(())
     }
 
     fn clear_cancel(&self) {
-        *self
-            .cancel
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner) = None;
+        *lock(&self.cancel) = None;
     }
 
     fn publish(&self, phase: CodexAuthPhase) -> AuthState {
@@ -247,21 +219,13 @@ impl CodexAuthManager {
             phase,
             revision: self.next_revision.fetch_add(1, Ordering::AcqRel),
         };
-        *self
-            .state
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner) = state;
+        *lock(&self.state) = state;
         state
     }
 
     pub fn invalidate(&self) {
-        if let Some(active) = self
-            .cancel
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .as_ref()
-        {
-            active.flag.store(true, Ordering::Release);
+        if let Some(active) = lock(&self.cancel).as_ref() {
+            active.store(true, Ordering::Release);
         }
         self.clear_cancel();
         self.publish(CodexAuthPhase::SignedOut);

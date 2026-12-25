@@ -13,7 +13,6 @@ const NPM_PACKAGES: &[(&str, &str)] = &[
     ("codex", "@openai/codex"),
     ("claude-code", "@anthropic-ai/claude-code"),
     ("pi", sage_acp_core::PI_PACKAGE),
-    ("gemini-cli", "@google/gemini-cli"),
     ("opencode", "opencode-ai"),
 ];
 
@@ -47,9 +46,11 @@ impl UpdateSource {
     }
 }
 
-pub fn update_sources(installed: &[InstalledHarness]) -> Vec<UpdateSource> {
+pub fn update_sources<'a>(
+    installed: impl IntoIterator<Item = &'a InstalledHarness>,
+) -> Vec<UpdateSource> {
     installed
-        .iter()
+        .into_iter()
         .filter_map(|harness| {
             let package = npm_package(harness.id)?;
             Some(UpdateSource {
@@ -112,12 +113,15 @@ fn update_command(harness_id: &str, package: &str, executable: &Path) -> Option<
     }
 }
 
+/// npm keeps its `.cmd` launcher beside the `node_modules` that holds the agent; pnpm and yarn do not.
 fn npm_owned(executable: &Path, package: &str) -> bool {
-    executable.parent().is_some_and(|bin| {
-        authentic_descendant_file(
-            bin,
-            Path::new("node_modules").join(package).join("package.json"),
-        )
+    let Some(name) = executable.file_stem() else {
+        return false;
+    };
+    let launcher = Path::new(name).with_extension("cmd");
+    let manifest = Path::new("node_modules").join(package).join("package.json");
+    executable.ancestors().skip(1).any(|root| {
+        authentic_descendant_file(root, &launcher) && authentic_descendant_file(root, &manifest)
     })
 }
 

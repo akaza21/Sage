@@ -25,28 +25,6 @@ pub async fn commit_staged(workspace: &Workspace, message: &str) -> AppResult<()
     .await
 }
 
-#[cfg(test)]
-pub(crate) async fn commit_staged_with_timeout(
-    workspace: &Workspace,
-    message: &str,
-    mutation_timeout: std::time::Duration,
-) -> AppResult<()> {
-    // A zero test deadline must fail before any preflight can consume a fresh
-    // mutation budget. This keeps the containment regression deterministic
-    // under a loaded serial suite and never weakens production timeouts.
-    if mutation_timeout.is_zero() {
-        return Err(AppError::GitEffectUnknown(
-            "mutation deadline elapsed before admission".into(),
-        ));
-    }
-    commit_staged_with_policy(
-        workspace,
-        message,
-        crate::GitProcessPolicy::mutation(mutation_timeout),
-    )
-    .await
-}
-
 pub async fn commit_staged_with_policy(
     workspace: &Workspace,
     message: &str,

@@ -2,13 +2,15 @@
 //! offline voice quick-download card, and calm pill buttons).
 
 use gpui::{
-    AnyElement, App, ClickEvent, InteractiveElement as _, IntoElement, ParentElement as _,
+    AnyElement, App, ClickEvent, Div, InteractiveElement as _, IntoElement, ParentElement as _,
     SharedString, StatefulInteractiveElement as _, Styled as _, Window, div,
-    prelude::FluentBuilder as _, px, relative,
+    prelude::FluentBuilder as _, px,
 };
-use gpui_component::{Icon, IconName, Sizable as _, StyledExt as _, h_flex, v_flex};
+use gpui_component::{Icon, IconName, IconNamed, Sizable as _, StyledExt as _, h_flex, v_flex};
 
-use super::ui::{card_row, card_surface, linear_card};
+pub(crate) use super::rows::{muted_text, row_title};
+use super::ui::{card_row, card_surface, status_badge, utilization_bar};
+pub(crate) use super::ui_metrics::linear_card;
 use crate::state::VoiceUiState;
 use crate::theme::{SagePalette, sage_mark_icon};
 
@@ -42,6 +44,19 @@ const CAPABILITIES: &[(&str, &str, IconName)] = &[
     ),
 ];
 
+pub(super) fn headline(size: f32, text: &'static str, palette: SagePalette) -> Div {
+    row_title(text, palette).text_size(px(size)).font_semibold()
+}
+
+pub(super) fn icon_title(icon: impl IconNamed, text: &'static str, palette: SagePalette) -> Div {
+    let icon = Icon::new(icon).size(px(15.0));
+    h_flex()
+        .items_center()
+        .gap(px(8.0))
+        .child(icon.text_color(palette.text_muted))
+        .child(row_title(text, palette))
+}
+
 pub(crate) fn render_welcome_hero(palette: SagePalette) -> AnyElement {
     h_flex()
         .items_center()
@@ -64,19 +79,10 @@ pub(crate) fn render_welcome_hero(palette: SagePalette) -> AnyElement {
                 .flex_1()
                 .min_w_0()
                 .gap(px(3.0))
+                .child(headline(18.0, "Your local-first AI coding workbench", palette))
                 .child(
-                    div()
-                        .text_size(px(18.0))
-                        .font_semibold()
-                        .text_color(palette.text_primary)
-                        .child("Your local-first AI coding workbench"),
-                )
-                .child(
-                    div()
-                        .text_size(px(12.5))
-                        .line_height(px(18.0))
-                        .text_color(palette.text_muted)
-                        .child("Run coding agents side by side, inspect diffs, edit code, and keep every session stored locally."),
+                    muted_text(px(12.5), "Run coding agents side by side, inspect diffs, edit code, and keep every session stored locally.", palette)
+                        .line_height(px(18.0)),
                 ),
         )
         .into_any_element()
@@ -97,30 +103,8 @@ pub(crate) fn render_capability_grid(palette: SagePalette) -> AnyElement {
                 .bg(card_surface(palette))
                 .border_1()
                 .border_color(palette.hairline)
-                .child(
-                    h_flex()
-                        .items_center()
-                        .gap(px(8.0))
-                        .child(
-                            Icon::new(icon.clone())
-                                .size(px(15.0))
-                                .text_color(palette.text_muted),
-                        )
-                        .child(
-                            div()
-                                .text_size(px(13.0))
-                                .font_medium()
-                                .text_color(palette.text_primary)
-                                .child(*title),
-                        ),
-                )
-                .child(
-                    div()
-                        .text_size(px(12.0))
-                        .line_height(px(17.0))
-                        .text_color(palette.text_muted)
-                        .child(*body),
-                )
+                .child(icon_title(icon.clone(), title, palette))
+                .child(muted_text(px(12.0), *body, palette).line_height(px(17.0)))
         }))
         .into_any_element()
 }
@@ -158,13 +142,12 @@ pub(crate) fn render_voice_launch_card(
     } else {
         ("Optional", palette.row_selected, palette.text_secondary)
     };
-    let ratio = voice_ui.progress.as_ref().map(|p| {
-        if p.total_bytes > 0 {
+    let ratio = match &voice_ui.progress {
+        Some(p) if p.total_bytes > 0 => {
             (p.bytes_downloaded as f64 / p.total_bytes as f64).clamp(0.02, 1.0) as f32
-        } else {
-            0.05
         }
-    });
+        _ => 0.05,
+    };
 
     linear_card(palette)
         .child(
@@ -177,32 +160,8 @@ pub(crate) fn render_voice_launch_card(
                         .justify_between()
                         .gap_2()
                         .child(
-                            h_flex()
-                                .items_center()
-                                .gap(px(8.0))
-                                .child(
-                                    Icon::new(IconName::Mic)
-                                        .size(px(15.0))
-                                        .text_color(palette.text_muted),
-                                )
-                                .child(
-                                    div()
-                                        .text_size(px(13.0))
-                                        .font_medium()
-                                        .text_color(palette.text_primary)
-                                        .child("Offline Voice Dictation"),
-                                )
-                                .child(
-                                    div()
-                                        .px(px(7.0))
-                                        .py(px(1.5))
-                                        .rounded_full()
-                                        .bg(badge_bg)
-                                        .text_size(px(11.0))
-                                        .font_medium()
-                                        .text_color(badge_fg)
-                                        .child(badge_text),
-                                ),
+                            icon_title(IconName::Mic, "Offline Voice Dictation", palette)
+                                .child(status_badge(badge_text, badge_bg, badge_fg).py(px(1.5))),
                         )
                         .child(
                             h_flex()
@@ -230,31 +189,16 @@ pub(crate) fn render_voice_launch_card(
                                 }),
                         ),
                 )
-                .child(div().text_size(px(12.0)).text_color(palette.text_muted).child(
+                .child(muted_text(
+                    px(12.0),
                     format!(
                         "Offline speech model ({size_mb}). Dictate directly into the composer with zero cloud audio; you can download later in Settings, Voice."
                     ),
+                    palette,
                 ))
-                .when_some(
-                    voice_ui.downloading.then_some(ratio.unwrap_or(0.05)),
-                    |col, r| {
-                        col.child(
-                            div()
-                                .h(px(4.0))
-                                .w_full()
-                                .rounded_full()
-                                .bg(palette.row_selected)
-                                .overflow_hidden()
-                                .child(
-                                    div()
-                                        .h_full()
-                                        .rounded_full()
-                                        .bg(palette.text_muted)
-                                        .w(relative(r)),
-                                ),
-                        )
-                    },
-                ),
+                .when(voice_ui.downloading, |col| {
+                    col.child(utilization_bar(ratio, palette.text_muted, palette))
+                }),
         )
         .into_any_element()
 }

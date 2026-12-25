@@ -182,9 +182,7 @@ impl NoticeSink {
     }
 
     fn lock(&self) -> MutexGuard<'_, NoticeBatch> {
-        self.batch
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
+        sage_core::sync::lock(&self.batch)
     }
 
     /// A window opens with its first notice and lasts as long as `window` blocks.
@@ -265,19 +263,28 @@ mod tests {
         notice(root, OVERFLOW_RELATIVE_PATH, RESYNC_KIND)
     }
 
-    #[test]
-    fn repeated_paths_coalesce_to_their_latest_kind() {
+    fn batch_of(notices: &[WorkspaceNotifyNotice]) -> NoticeBatch {
         let mut batch = NoticeBatch::default();
-        batch.push(notice("root-a", "src/main.rs", "created"));
-        batch.push(notice("root-a", "src/lib.rs", "changed"));
-        batch.push(notice("root-a", "src/main.rs", "changed"));
-        batch.push(notice("root-b", "src/main.rs", "deleted"));
-        batch.push(notice("root-a", "target", "created"));
-        batch.push(notice("root-a", "target", IGNORED_KIND));
-        batch.push(notice("root-a", "target", IGNORED_KIND));
+        for notice in notices {
+            batch.push(notice.clone());
+        }
+        batch
+    }
+
+    #[test]
+    fn repeated_paths_coalesce_to_their_latest_kind_or_to_their_roots_resync() {
+        let mut batch = batch_of(&[
+            notice("root-a", "src/main.rs", "created"),
+            notice("root-a", "src/lib.rs", "changed"),
+            notice("root-a", "src/main.rs", "changed"),
+            notice("root-b", "src/main.rs", "deleted"),
+            notice("root-a", "target", "created"),
+            notice("root-a", "target", IGNORED_KIND),
+            notice("root-a", "target", IGNORED_KIND),
+        ]);
         assert_eq!(
             batch.take().notices,
-            vec![
+            [
                 notice("root-a", "src/main.rs", "changed"),
                 notice("root-a", "src/lib.rs", "changed"),
                 notice("root-b", "src/main.rs", "deleted"),
@@ -286,57 +293,33 @@ mod tests {
             ]
         );
         assert!(batch.is_empty());
+
+        let mut lost_queue = batch_of(&[
+            notice("root-a", "src/main.rs", "changed"),
+            resync("root-a"),
+            notice("root-a", "src/lib.rs", "changed"),
+            resync("root-a"),
+        ]);
+        assert_eq!(lost_queue.take().notices, [resync("root-a")]);
     }
 
     #[test]
-    fn a_burst_past_the_bound_becomes_one_resync_for_that_root() {
-        let mut batch = NoticeBatch::default();
-        batch.push(notice("root-b", "README.md", "changed"));
-        for index in 0..10_000 {
-            batch.push(notice("root-a", &format!("gen/file-{index}.rs"), "created"));
+    fn a_burst_past_the_bound_becomes_one_resync_for_each_full_root() {
+        let mut batch = batch_of(&[notice("root-c", "c", "changed"), resync("root-d")]);
+        for index in 0..MAX_BATCH_NOTICES * 2 {
+            batch.push(notice("root-a", &format!("a-{index}"), "changed"));
+            batch.push(notice("root-b", &format!("b-{index}"), "changed"));
+            assert!(batch.len() <= MAX_BATCH_NOTICES);
         }
         assert_eq!(
             batch.take().notices,
-            vec![notice("root-b", "README.md", "changed"), resync("root-a")]
+            [
+                notice("root-c", "c", "changed"),
+                resync("root-d"),
+                resync("root-a"),
+                resync("root-b"),
+            ]
         );
-    }
-
-    #[test]
-    fn two_roots_at_the_bound_stay_within_it() {
-        let mut batch = NoticeBatch::default();
-        let half = MAX_BATCH_NOTICES / 2;
-        for index in 0..half {
-            batch.push(notice("root-a", &format!("a-{index}"), "changed"));
-            batch.push(notice("root-b", &format!("b-{index}"), "changed"));
-        }
-        batch.push(notice("root-c", "c-0", "changed"));
-        batch.push(resync("root-d"));
-        for index in 0..MAX_BATCH_NOTICES {
-            batch.push(notice("root-b", &format!("b-more-{index}"), "changed"));
-        }
-        let sent = batch.take().notices;
-        assert!(sent.len() <= MAX_BATCH_NOTICES, "{} notices", sent.len());
-        let resyncs = sent
-            .iter()
-            .filter(|sent| sent.kind == RESYNC_KIND)
-            .map(|sent| sent.root_id.as_str())
-            .collect::<Vec<_>>();
-        assert_eq!(resyncs, ["root-a", "root-d", "root-b"]);
-        assert!(sent.contains(&notice("root-c", "c-0", "changed")));
-        assert!(
-            sent.iter()
-                .all(|sent| sent.kind == RESYNC_KIND || sent.root_id == "root-c")
-        );
-    }
-
-    #[test]
-    fn a_lost_queue_replaces_the_roots_paths_with_one_resync() {
-        let mut batch = NoticeBatch::default();
-        batch.push(notice("root-a", "src/main.rs", "changed"));
-        batch.push(resync("root-a"));
-        batch.push(notice("root-a", "src/lib.rs", "changed"));
-        batch.push(resync("root-a"));
-        assert_eq!(batch.take().notices, vec![resync("root-a")]);
     }
 
     #[test]
@@ -346,10 +329,10 @@ mod tests {
         let (window_open, window_opened) = mpsc::channel();
         let (close_window, window_closes) = mpsc::channel::<()>();
         let (sent, received) = mpsc::channel();
-        let emitter = {
+        let emitter = std::thread::spawn({
             let sink = Arc::clone(&sink);
             let cancelled = Arc::clone(&cancelled);
-            std::thread::spawn(move || {
+            move || {
                 sink.run_emitter(
                     &cancelled,
                     || {
@@ -358,36 +341,23 @@ mod tests {
                     },
                     |batch, _| sent.send(batch).unwrap(),
                 )
-            })
-        };
+            }
+        });
 
         sink.push(notice("root-a", "src/file-0.rs", "changed"));
-        window_opened
-            .recv()
-            .expect("the first notice opens a window");
+        window_opened.recv().unwrap();
         for index in 0..1_000 {
-            sink.push(notice(
-                "root-a",
-                &format!("src/file-{}.rs", index % 50),
-                "changed",
-            ));
+            let path = format!("src/file-{}.rs", index % 50);
+            sink.push(notice("root-a", &path, "changed"));
         }
         close_window.send(()).unwrap();
-        let first = received.recv().expect("one event for the window");
-        assert_eq!(first.notices.len(), 50);
+        assert_eq!(received.recv().unwrap().notices.len(), 50);
 
-        sink.push(notice("root-a", "src/late.rs", "changed"));
-        window_opened
-            .recv()
-            .expect("a later notice opens a new window");
+        let late = notice("root-a", "src/late.rs", "changed");
+        sink.push(late.clone());
+        window_opened.recv().unwrap();
         close_window.send(()).unwrap();
-        assert_eq!(
-            received
-                .recv()
-                .expect("one event for the next window")
-                .notices,
-            vec![notice("root-a", "src/late.rs", "changed")]
-        );
+        assert_eq!(received.recv().unwrap().notices, [late]);
 
         cancelled.store(true, Ordering::Release);
         emitter.join().expect("the emitter stops once cancelled");

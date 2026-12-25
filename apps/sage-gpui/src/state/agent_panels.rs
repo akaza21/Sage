@@ -21,52 +21,27 @@ impl WorkbenchState {
         }
     }
 
-    /// Shows or hides the floating Overview popover of a narrow (collapsed) chat pane.
-    pub fn set_overview_popover_open(&mut self, open: bool, cx: &mut Context<Self>) {
-        if self.overview_dock.popover_open != open {
-            self.overview_dock.popover_open = open;
-            self.sync_branch_pull_requests();
+    /// Whether Overview is open in the Agent sidebar and that sidebar is on screen.
+    pub fn overview_visible(&self) -> bool {
+        self.window_mode == WorkbenchWindowMode::Agent
+            && self.overview_open
+            && !self.sidebar_collapsed
+    }
+
+    pub fn show_overview(&mut self, cx: &mut Context<Self>) {
+        if std::mem::take(&mut self.sidebar_collapsed) {
             cx.notify();
         }
+        self.set_overview_open(true, cx);
     }
 
-    /// Whether Overview is currently on screen: the floating popover while the owning chat is
-    /// too narrow to dock it, otherwise the persistent docked panel.
-    pub fn overview_visible(&self) -> bool {
-        if self.window_mode != WorkbenchWindowMode::Agent {
-            false
-        } else if self.overview_dock.collapsed {
-            self.overview_dock.popover_open
-        } else {
-            self.overview_open
-        }
-    }
-
-    /// Titlebar / `Ctrl+Alt+O` toggle: closes from any mode, opens only in Agent mode. While
-    /// the owning chat is collapsed it toggles the floating popover instead of the docked panel.
+    /// Closes from any mode, opens only in Agent mode.
     pub fn toggle_overview(&mut self, cx: &mut Context<Self>) {
-        let open_if_collapsed = !self.overview_dock.popover_open;
-        self.toggle_overview_with(open_if_collapsed, cx);
-    }
-
-    /// Unified Overview toggle shared by `Ctrl+Alt+O` and the titlebar click (which supplies
-    /// `PopoverDismissRegistry::should_open_on_toggle` so clicking the button closes an open
-    /// floating popover cleanly instead of re-opening it on mouse-up).
-    pub fn toggle_overview_with(
-        &mut self,
-        open_popover_if_collapsed: bool,
-        cx: &mut Context<Self>,
-    ) {
-        if self.window_mode == WorkbenchWindowMode::Surface {
-            return;
+        match self.window_mode {
+            WorkbenchWindowMode::Surface => {}
+            WorkbenchWindowMode::Agent if !self.overview_visible() => self.show_overview(cx),
+            _ => self.set_overview_open(false, cx),
         }
-        let in_agent = self.window_mode == WorkbenchWindowMode::Agent;
-        if in_agent && self.overview_dock.collapsed {
-            self.set_overview_popover_open(open_popover_if_collapsed, cx);
-            return;
-        }
-        self.set_overview_popover_open(false, cx);
-        self.set_overview_open(!self.overview_open && in_agent, cx);
     }
 
     pub fn set_agent_panel_prefs(&mut self, prefs: AgentPanelPreferences, cx: &mut Context<Self>) {

@@ -5,7 +5,7 @@ use gpui::{
     Styled as _, Window, div, prelude::FluentBuilder as _, px,
 };
 
-use super::context_popover::compute_context_usage;
+use super::context_popover::chat_context_usage;
 use super::dispatch::{can_dispatch_composer, compose_prompt, format_model_parts};
 use super::footer::{FooterProps, render_composer_footer};
 use super::model_menu::most_model_rows;
@@ -14,7 +14,8 @@ use super::outdated_banner::{
     render_outdated_harness_banner, render_send_error_banner,
 };
 use super::pill::{PillProps, render_composer_pill};
-use super::popover_router::{ActivePopoverCtx, render_active_popover};
+use super::popover_router::render_active_popover;
+use super::popovers::ActivePopoverCtx;
 use super::queued::{above_message, footer_menu_edge, opens_from_footer, render_popover_anchor};
 use super::target::{slot_project, slot_repositories};
 use super::voice_bar::sync_voice_meter_timer;
@@ -160,10 +161,7 @@ impl Render for ComposerView {
             .as_deref()
             .and_then(|cid| s.chat_pull_requests.get(cid))
             .map_or(&[][..], Vec::as_slice);
-        let model_window =
-            sage_domain::harness::ModelOption::launched(models, sel_model.as_deref())
-                .and_then(|m| m.context_window);
-        let usage = compute_context_usage(loaded, &attachments, &chips, model_window);
+        let usage = chat_context_usage(s, &chat_key);
         let has_images = attachments.iter().any(|a| a.image_bytes.is_some());
         let composed = compose_prompt(draft.trim(), &attachments, &chips);
         let (vm, send_ok) = can_dispatch_composer(s, &chat_key, loaded, &composed, has_images);

@@ -24,10 +24,6 @@ pub struct SqliteAdapterBatchJournal {
     handle: JournalHandle,
     intent: PumpIntent,
     clock: Arc<dyn DriverClock>,
-    #[cfg(feature = "fixture")]
-    characterization_observation: Option<sage_acp_core::CharacterizationObservation>,
-    #[cfg(feature = "fixture")]
-    first_normalized_item_observed: bool,
 }
 
 impl SqliteAdapterBatchJournal {
@@ -36,20 +32,7 @@ impl SqliteAdapterBatchJournal {
             handle,
             intent,
             clock: Arc::new(SystemDriverClock),
-            #[cfg(feature = "fixture")]
-            characterization_observation: None,
-            #[cfg(feature = "fixture")]
-            first_normalized_item_observed: false,
         }
-    }
-
-    #[cfg(feature = "fixture")]
-    pub(crate) fn with_characterization_observation(
-        mut self,
-        observation: sage_acp_core::CharacterizationObservation,
-    ) -> Self {
-        self.characterization_observation = Some(observation);
-        self
     }
 
     fn next_deadline(&self) -> u64 {
@@ -65,17 +48,6 @@ impl AdapterBatchJournal for SqliteAdapterBatchJournal {
         events: Vec<DurableAdapterEvent>,
         actual_bytes: usize,
     ) -> Result<JournalReceipt, PumpJournalError> {
-        #[cfg(feature = "fixture")]
-        let has_cancelled_turn = events.iter().any(|event| {
-            matches!(
-                event,
-                DurableAdapterEvent::Turn {
-                    state: sage_acp_protocol::lifecycle::TurnState::Cancelled
-                        | sage_acp_protocol::lifecycle::TurnState::Interrupted,
-                    ..
-                }
-            )
-        });
         let rejection_context = JournalRejectionContext::from_events(&events);
         let command = build_command(&self.intent, events, actual_bytes).inspect_err(|error| {
             let kinds: Vec<&'static str> = rejection_context.items.iter().map(|i| i.kind).collect();
@@ -119,35 +91,9 @@ impl AdapterBatchJournal for SqliteAdapterBatchJournal {
         let applied = result.disposition == sage_acp_store::MutationDisposition::Applied;
         let child_projection_epoch = result.child_projection_epoch;
         let cursor = result.into_turn_cursor();
-        #[cfg(feature = "fixture")]
-        if has_cancelled_turn
-            && applied
-            && matches!(
-                cursor.state(),
-                sage_acp_protocol::lifecycle::TurnState::Cancelled
-                    | sage_acp_protocol::lifecycle::TurnState::Interrupted
-            )
-            && let Some(observation) = &self.characterization_observation
-        {
-            observation
-                .record(sage_acp_core::CharacterizationObservationEvent::CancelTerminalCommitted);
-        }
         Ok(JournalReceipt::committed(projection_revision, cursor)
             .with_child_projection_epoch(child_projection_epoch)
             .with_applied(applied))
-    }
-
-    #[cfg(feature = "fixture")]
-    fn first_normalized_item_accepted(&mut self) {
-        if self.first_normalized_item_observed {
-            return;
-        }
-        self.first_normalized_item_observed = true;
-        if let Some(observation) = &self.characterization_observation {
-            observation.record(
-                sage_acp_core::CharacterizationObservationEvent::FirstNormalizedItemAccepted,
-            );
-        }
     }
 
     async fn transition_permission(

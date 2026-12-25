@@ -33,17 +33,6 @@ impl WorkbenchState {
         self.right_pane_subagents.delegated.get(parent_chat_id)
     }
 
-    /// Finds a cached Sage-run subthread by `(parent_chat_id, child_chat_id)`.
-    pub fn find_delegated_subthread(
-        &self,
-        parent_chat_id: &str,
-        child_chat_id: &str,
-    ) -> Option<&SubthreadView> {
-        self.right_pane_subagents
-            .delegated
-            .find_child(parent_chat_id, child_chat_id)
-    }
-
     /// Returns `true` when `chat_id` is a transient delegated child opened via "Open as chat".
     pub fn is_transient_delegated_child(&self, chat_id: &str) -> bool {
         self.return_thread

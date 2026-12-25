@@ -1,5 +1,4 @@
 pub(crate) mod create;
-mod local;
 mod rail;
 pub(crate) use rail::{MAX_RAIL_CHATS, rail_chat_ids};
 use sage_db::error::SqliteResultExt;
@@ -15,10 +14,7 @@ use sage_core::{
     win32_path::authority_path_key,
 };
 use sage_db::database::Database;
-use sage_domain::{
-    project::{ProjectListItem, ProjectRootSummary, ProjectSummary},
-    resource::ResourceRef,
-};
+use sage_domain::project::{ProjectListItem, ProjectRootSummary, ProjectSummary};
 use sage_project::{
     MAX_ROOTS_PER_PROJECT, ProjectRootAcquisitionError, ProjectRootAuthority, RootRecord,
     conservative_overlap_key, persisted_path_text,
@@ -91,11 +87,7 @@ pub trait ProjectRegistryStore {
 
     fn root_records(&self, project_id: &str) -> AppResult<Vec<RootRecord>>;
 
-    fn resolve_active_resource(&self, resource: &ResourceRef) -> AppResult<Workspace>;
-
     fn root_record(&self, root_id: &str) -> AppResult<RootRecord>;
-
-    fn ensure_local_project(&self) -> AppResult<ProjectSummary>;
 
     fn add_project_root(&self, project_id: &str, root: &Path) -> AppResult<ProjectSummary>;
 }
@@ -211,19 +203,6 @@ impl ProjectRegistryStore for Database {
         root_records(&self.connection(), project_id)
     }
 
-    fn resolve_active_resource(&self, resource: &ResourceRef) -> AppResult<Workspace> {
-        let active = self
-            .active_project_id()?
-            .ok_or_else(|| AppError::InvalidRequest("no project is active".into()))?;
-        let root = self.root_record(&resource.root_id)?;
-        if root.project_id != active {
-            return Err(AppError::InvalidRequest(
-                "resource root does not belong to the active project".into(),
-            ));
-        }
-        Workspace::open_registered_root(&root.project_id, &root.id, &root.absolute_path)
-    }
-
     fn root_record(&self, root_id: &str) -> AppResult<RootRecord> {
         self.connection()
             .query_row(
@@ -244,10 +223,6 @@ impl ProjectRegistryStore for Database {
             .optional()
             .db()?
             .ok_or_else(|| AppError::InvalidRequest("unknown project root".into()))
-    }
-
-    fn ensure_local_project(&self) -> AppResult<ProjectSummary> {
-        local::ensure_local_project(self)
     }
 
     fn add_project_root(&self, project_id: &str, root: &Path) -> AppResult<ProjectSummary> {

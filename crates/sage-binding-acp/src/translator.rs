@@ -9,6 +9,7 @@ use sage_acp_protocol::{
 };
 use sage_core::limits::COMMAND_RESOURCE_LIMIT;
 use sage_core::limits::LIMITS;
+use sage_core::text::clip_utf8;
 
 use sage_acp_core::{ReplyStream, ToolLedger};
 
@@ -16,8 +17,6 @@ use super::{
     profile::StandardAcpProfile,
     surface::{SessionUpdateKind, UNKNOWN_NOTIFICATION_REASON, UnmappedUpdate, unmapped_update},
 };
-#[cfg(any(test, feature = "test-support"))]
-use sage_acp_core::decode_frame;
 
 mod async_activity;
 mod coalesce;
@@ -166,16 +165,6 @@ impl StandardAcpTranslator {
         self.clear_turn_items();
         self.pending_prompt = Some(request_id.as_str().to_owned());
         Ok(())
-    }
-
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn translate_notification(
-        &mut self,
-        raw: &[u8],
-        resources: &impl ResourceMapper,
-    ) -> Result<Vec<AdapterEvent>, TranslationError> {
-        let frame = decode_frame(raw)?;
-        self.translate_notification_value(frame, resources)
     }
 
     pub fn translate_notification_value(
@@ -347,11 +336,7 @@ impl StandardAcpTranslator {
         let max_add = (LIMITS.wire.normalized_item_bytes as usize)
             .saturating_sub(current)
             .min((LIMITS.wire.item_bytes_per_turn as usize).saturating_sub(self.text_bytes));
-        let mut end = chunk.len().min(max_add);
-        while end > 0 && !chunk.is_char_boundary(end) {
-            end -= 1;
-        }
-        let clipped_chunk = &chunk[..end];
+        let clipped_chunk = clip_utf8(chunk, max_add);
         let aggregate = self.text_bytes.saturating_add(clipped_chunk.len());
         let snapshot = self.text_snapshots.entry(key).or_default();
         if !clipped_chunk.is_empty() {

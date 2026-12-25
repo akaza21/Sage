@@ -1,29 +1,17 @@
 use crate::{AdapterBatchJournal, LiveWrite, NonfatalRefusal};
-use sage_acp_core::{HarnessAdapter, ResourceMapper};
 use sage_acp_protocol::contract::RequiredText;
 
 use super::{
-    DriverError, PreparedProcessWrite, PreparedWriteError, PreparedWriteFailure,
-    ProcessTreeControl, StdinTransport,
+    DriverError, HarnessProcess, PreparedProcessWrite, PreparedWriteError, PreparedWriteFailure,
 };
 
-impl<A, J, R, T, C> PreparedProcessWrite<A, J, R, T, C>
-where
-    A: HarnessAdapter,
-    J: AdapterBatchJournal,
-    R: ResourceMapper,
-    T: StdinTransport,
-    C: ProcessTreeControl,
-{
+impl<H: HarnessProcess, J: AdapterBatchJournal> PreparedProcessWrite<H, J> {
     pub async fn dispatch_once(
         mut self,
         now_millis: i64,
     ) -> Result<(Self, LiveWrite), Box<PreparedWriteFailure<Self>>> {
         if let Err(error) = self.turn.dispatch.begin_send(now_millis).await {
-            return Err(Box::new(PreparedWriteFailure {
-                state: self,
-                error: error.into(),
-            }));
+            return Err(self.fail(error));
         }
         self.write_prompt(now_millis).await
     }
@@ -33,10 +21,7 @@ where
         now_millis: i64,
     ) -> Result<(Self, LiveWrite), Box<PreparedWriteFailure<Self>>> {
         if let Err(error) = self.turn.dispatch.retry_projection() {
-            return Err(Box::new(PreparedWriteFailure {
-                state: self,
-                error: error.into(),
-            }));
+            return Err(self.fail(error));
         }
         self.write_prompt(now_millis).await
     }
@@ -49,20 +34,14 @@ where
         let (prompt, access_mode) = match self.delivery.begin_write(&turn_id) {
             Ok(write) => write,
             Err(error) => {
-                return Err(Box::new(PreparedWriteFailure {
-                    state: self,
-                    error: error.into(),
-                }));
+                return Err(self.fail(error));
             }
         };
         let client_message_id =
             match RequiredText::new("clientMessageId", turn_id.as_str().to_owned()) {
                 Ok(value) => value,
                 Err(_) => {
-                    return Err(Box::new(PreparedWriteFailure {
-                        state: self,
-                        error: PreparedWriteError::Intent,
-                    }));
+                    return Err(self.fail(PreparedWriteError::Intent));
                 }
             };
         let result = self.turn.driver.dispatch_prompt_with_access_mode(
@@ -83,10 +62,7 @@ where
                 LiveWrite::PossibleBytes
             }
             Ok(_) => {
-                return Err(Box::new(PreparedWriteFailure {
-                    state: self,
-                    error: PreparedWriteError::Intent,
-                }));
+                return Err(self.fail(PreparedWriteError::Intent));
             }
             Err(refused @ DriverError::Refused(NonfatalRefusal::SignIn)) => {
                 let error = self
@@ -96,16 +72,10 @@ where
                     .await
                     .err()
                     .unwrap_or(refused);
-                return Err(Box::new(PreparedWriteFailure {
-                    state: self,
-                    error: PreparedWriteError::Driver(error),
-                }));
+                return Err(self.fail(PreparedWriteError::Driver(error)));
             }
             Err(error) => {
-                return Err(Box::new(PreparedWriteFailure {
-                    state: self,
-                    error: PreparedWriteError::Driver(error),
-                }));
+                return Err(self.fail(PreparedWriteError::Driver(error)));
             }
         };
         Ok((self, write))

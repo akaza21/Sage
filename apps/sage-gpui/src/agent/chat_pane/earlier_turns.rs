@@ -6,7 +6,7 @@
 use std::collections::{HashSet, VecDeque};
 use std::time::{Duration, Instant};
 
-use gpui::{Entity, Window};
+use gpui::{Entity, Task, Window};
 use sage_acp_protocol::intent::PageCursor;
 use sage_acp_store::{AcpChatPage, TurnProjection};
 use sage_ui_model::{ChatViewModel, TurnViewModel};
@@ -82,10 +82,6 @@ pub enum PendingScrollRestore {
     AfterBottomAppendTrimTop {
         keep_live_slot: bool,
     },
-    AfterTopEvict {
-        prev_max_y: f32,
-        prev_offset_y: f32,
-    },
 }
 
 /// One loaded earlier transcript page together with the cursor that fetched it.
@@ -103,7 +99,6 @@ pub struct EarlierTurnsState {
     pub pages: VecDeque<EarlierPageEntry>,
     pub next_cursor: Option<PageCursor>,
     pub unloaded_newer_cursors: Vec<PageCursor>,
-    pub jump_autoload_attempts: u8,
     pub newest_unloaded: bool,
     pub newer_history_truncated: bool,
     pub has_loaded_any: bool,
@@ -115,24 +110,17 @@ pub struct EarlierTurnsState {
     pub load_newer_retry_at: Option<Instant>,
     pub revision: u64,
     pub pending_scroll_restore: Option<PendingScrollRestore>,
+    pub(super) older_load: Option<Task<()>>,
+    pub(super) newer_load: Option<Task<()>>,
+    pub(super) jump_load: Option<(String, Task<()>)>,
 }
 
 impl EarlierTurnsState {
     pub fn clear(&mut self) {
-        self.pages.clear();
-        self.next_cursor = None;
-        self.unloaded_newer_cursors.clear();
-        self.newest_unloaded = false;
-        self.newer_history_truncated = false;
-        self.has_loaded_any = false;
-        self.loading = false;
-        self.loading_newer = false;
-        self.load_error = None;
-        self.load_error_retry_at = None;
-        self.load_newer_error = None;
-        self.load_newer_retry_at = None;
-        self.revision = self.revision.wrapping_add(1);
-        self.pending_scroll_restore = None;
+        *self = Self {
+            revision: self.revision.wrapping_add(1),
+            ..Self::default()
+        };
     }
 
     pub fn effective_next_cursor(&self, newest_page: &AcpChatPage) -> Option<PageCursor> {
@@ -390,32 +378,12 @@ impl EarlierTurnsState {
                     }
                 }
                 PendingScrollRestore::AfterBottomAppendTrimTop { keep_live_slot } => {
-                    let prev_max_y = f32::from(handle.max_offset().y).abs();
-                    let prev_offset_y = f32::from(handle.offset().y);
                     trim_pane.update(cx, |this, cx| {
-                        if this.earlier_turns.trim_older_to_window_cap(keep_live_slot) {
-                            this.earlier_turns.pending_scroll_restore =
-                                Some(PendingScrollRestore::AfterTopEvict {
-                                    prev_max_y,
-                                    prev_offset_y,
-                                });
-                            cx.notify();
+                        if !this.earlier_turns.trim_older_to_window_cap(keep_live_slot) {
+                            return;
                         }
-                    });
-                }
-                PendingScrollRestore::AfterTopEvict {
-                    prev_max_y,
-                    prev_offset_y,
-                } => {
-                    let new_max_y = f32::from(handle.max_offset().y).abs();
-                    if (new_max_y - prev_max_y).abs() > 0.5 {
-                        let cur_y = f32::from(handle.offset().y);
-                        let next_y = compensated_top_change_offset(
-                            prev_max_y,
-                            new_max_y,
-                            prev_offset_y,
-                            cur_y,
-                        );
+                        let gone = this.height_above_oldest_turn(cx).unwrap_or_default();
+                        let next_y = f32::from(handle.offset().y + gone);
                         super::scroll_owner::TranscriptScrollOwner::apply_offset(
                             scope,
                             &handle,
@@ -423,7 +391,8 @@ impl EarlierTurnsState {
                             next_y,
                             cx,
                         );
-                    }
+                        cx.notify();
+                    });
                 }
             }
         });

@@ -11,10 +11,6 @@ mod supervisor;
 mod unix;
 #[cfg(windows)]
 mod windows;
-#[cfg(all(windows, feature = "test-support"))]
-pub use windows::batch_launch_plan_for_test;
-#[cfg(windows)]
-pub use windows::monotonic_tick;
 #[cfg(windows)]
 pub use windows::{PreviewLaunchFailure, PreviewLaunchRecovery, PreviewWindowsProcess};
 #[cfg(windows)]
@@ -27,14 +23,8 @@ pub use windows::{
 pub use unix::{launch_exiting_for_test, launch_fixture_for_test, launch_shell_for_test};
 
 pub use capacity::{TreeCapacityLease, TreeCapacityPool};
-#[cfg(any(
-    debug_assertions,
-    feature = "diagnostics",
-    all(windows, feature = "fixture")
-))]
+#[cfg(any(debug_assertions, feature = "diagnostics"))]
 pub use identity::ProcessIdentityReceipt;
-#[cfg(windows)]
-pub use identity::SpawnTimingReceipt;
 pub use manifest::{ManifestExpectation, ManifestGuard};
 pub use platform::{
     LaunchFailure, LaunchRecovery, PlatformSupervisor, RunningTree, StdinEndpoint, StdoutEndpoint,
@@ -267,9 +257,6 @@ fn fixture_launch_failure_outcome<T>(failure: LaunchFailure) -> FixtureCandidate
         },
     }
 }
-
-#[cfg(all(any(test, feature = "test-support"), windows))]
-pub use windows::retained_preview_recovery_with_retry_fault_for_test;
 
 #[cfg(test)]
 mod tests;

@@ -20,7 +20,6 @@ const HELPER_MODE_ARGS: &[&str] = &[
     "--voice-worker",
     "--artifacts-mcp-bridge",
     "--agents-mcp-bridge",
-    "--sage-workspace-search-helper-v1",
     "--sage-browser-mcp-stdio",
 ];
 

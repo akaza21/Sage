@@ -1,3 +1,4 @@
+use sage_core::sync::lock;
 use std::{
     sync::{Arc, Condvar, Mutex},
     time::{Duration, Instant},
@@ -185,9 +186,7 @@ impl Acknowledgement {
     }
 
     fn lock(&self) -> std::sync::MutexGuard<'_, State> {
-        self.state
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
+        lock(&self.state)
     }
 }
 

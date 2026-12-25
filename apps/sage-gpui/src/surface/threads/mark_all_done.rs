@@ -2,6 +2,7 @@ use gpui::Context;
 
 use super::{ThreadsPage, filter::ThreadFilter};
 use crate::state::{ThreadRow, WorkbenchState};
+use crate::surface::row_list::ListPage as _;
 use crate::ui::Status;
 
 impl ThreadsPage {
@@ -27,7 +28,9 @@ impl ThreadsPage {
             .finished_threads(self.state.read(cx))
             .map(|row| (row.thread.thread_id.clone(), row.settled_at))
             .collect();
-        self.focus_list |= !finished.is_empty();
+        if !finished.is_empty() {
+            self.take_keyboard(cx);
+        }
         self.state
             .update(cx, |state, cx| state.mark_all_done(finished, cx));
     }

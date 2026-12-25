@@ -7,6 +7,7 @@ use gpui::{
     canvas, div, img, px,
 };
 use gpui_component::v_flex;
+use sage_core::sync::lock;
 use sage_core::time::now_millis;
 
 use crate::theme::SagePalette;
@@ -192,10 +193,8 @@ impl BrowserPane {
         let cache = shared_snapshot_cache(&profile_dir);
         let stashed = if let Some(app_id) = pinned_app_id {
             let write_gen = snapshot_clear_generation();
-            let inserted = cache
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .put_for_freeze(SnapshotKey::PinnedApp(app_id.clone()), rec.clone());
+            let inserted =
+                lock(&cache).put_for_freeze(SnapshotKey::PinnedApp(app_id.clone()), rec.clone());
             if inserted {
                 let disk_dir = profile_dir.join("browser-snapshots");
                 cx.background_executor()
@@ -207,10 +206,7 @@ impl BrowserPane {
             }
             inserted
         } else if let Some(tid) = self.browser_tab_id {
-            cache
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .put_for_freeze(SnapshotKey::Tab(tid), rec)
+            lock(&cache).put_for_freeze(SnapshotKey::Tab(tid), rec)
         } else {
             false
         };

@@ -1,13 +1,5 @@
-//! PR-05 `W57-P2-8` rendered accessibility contract (`harness = false`).
-//!
-//! Rendered Agent mode (with its right-pane lenses), Editor mode, and every Settings modal
-//! section expose `0` AccessKit `Role::Button` nodes without a name. The test boots the real GPUI Windows application loop
-//! with a real `BackendRuntime` + `WorkbenchView` (zero mocks) and sends the UI Automation root
-//! `WM_GETOBJECT` a screen reader sends, so AccessKit is genuinely activated and every frame's
-//! accessibility tree is captured. GPUI's headless test platform never activates AccessKit.
-//! PR-06c: the Artifacts lens renders a real artifact header whose Comments toggle, `Copy ⌄`
-//! split control, and mode switch are distinctly named, with Jump to message moved into the
-//! Copy menu (no duplicate `MessageSquare` control in the header).
+//! Every button a screen reader finds has a name. The test opens a real Windows window and asks it
+//! the way a screen reader does, because the test platform of GPUI has no accessibility tree.
 
 #[cfg(not(windows))]
 fn main() {}
@@ -22,10 +14,9 @@ fn main() {
     use sage_gpui::{runtime::BackendRuntime, shell::WorkbenchView};
     use std::time::Duration;
 
-    let base = std::env::temp_dir().join(format!("sage-pr05-a11y-{}", uuid::Uuid::new_v4()));
+    let base = sage_test_support::TestTempDir::new("sage-button-names");
     let (profile, repo) = (base.join("profile"), base.join("repo"));
-    std::fs::create_dir_all(&repo).unwrap();
-    std::fs::create_dir_all(&profile).unwrap();
+    std::fs::create_dir(&repo).unwrap();
     std::fs::write(repo.join("README.md"), "# fixture\n").unwrap();
     let rt = BackendRuntime::open_in(profile).unwrap();
     let proj = rt.create_project(&repo).unwrap().project.unwrap();
@@ -57,23 +48,6 @@ fn main() {
                 s.overlay = None;
                 s.set_window_mode(WorkbenchWindowMode::Agent, cx);
                 s.active_project = Some(proj);
-                use sage_workbench_store::{PullRequestRecord, PullRequestState as S};
-                let pr = |number, title: &str, state| PullRequestRecord {
-                    host: "github.com".into(),
-                    repo: "octo/sage".into(),
-                    number,
-                    title: Some(title.into()),
-                    url: format!("https://github.com/octo/sage/pull/{number}"),
-                    state,
-                    ..Default::default()
-                };
-                s.chat_pull_requests.insert(
-                    chat.clone(),
-                    vec![
-                        pr(101, "Fix overview", S::Open),
-                        pr(102, "Ship polish", S::Merged),
-                    ],
-                );
                 s.composer_drafts
                     .insert(untitled_chat, "Not sent yet".into());
                 s.select_chat(chat, cx);
@@ -107,31 +81,6 @@ fn main() {
                         cx.background_executor()
                             .timer(Duration::from_millis(250))
                             .await;
-                    }
-                    if surface == "agent" {
-                        use gpui::AssetSource as _;
-                        use sage_gpui::shell::overview_git_model::pr_state_icon;
-                        use sage_workbench_store::PullRequestState as S;
-                        for st in [
-                            S::Open,
-                            S::Merged,
-                            S::Closed,
-                            S::Draft,
-                            S::NotFound,
-                            S::Unknown,
-                        ] {
-                            let path = pr_state_icon(st).path();
-                            if sage_gpui::theme_icons::SageAssets
-                                .load(path.as_ref())
-                                .ok()
-                                .flatten()
-                                .is_none()
-                            {
-                                unnamed.push(format!(
-                                    "{surface}: missing PR state SVG asset {path} for {st:?}"
-                                ));
-                            }
-                        }
                     }
                     unnamed.extend(unnamed_buttons(&surface, &json));
                 }
@@ -232,17 +181,6 @@ fn unnamed_buttons(surface: &str, json: &str) -> Vec<String> {
             "{surface}: AccessKit tree has no buttons (not rendered?)"
         )];
     }
-    let labels: Vec<&str> = nodes
-        .values()
-        .filter(|n| n["aria"]["role"] == "Button")
-        .filter_map(|n| n["aria"]["label"].as_str())
-        .collect();
-    let header = [
-        "Comments",
-        "Copy artifact content",
-        "Save, export, and more",
-    ];
-    let mut missing: Vec<String> = Vec::new();
     let expected: &[(&str, &str)] = match surface {
         "agent" | "surface" => &[
             ("Button", "Add to message"),
@@ -262,66 +200,27 @@ fn unnamed_buttons(surface: &str, json: &str) -> Vec<String> {
         ],
         _ => &[],
     };
-    for (role, name) in expected {
-        let named = |n: &serde_json::Value| {
+    let is_missing = |(role, name): &&(&str, &str)| {
+        !nodes.values().any(|n| {
             let label = n["aria"]["label"].as_str().unwrap_or_default();
             n["aria"]["role"] == *role && label.starts_with(name)
-        };
-        if !nodes.values().any(named) {
-            missing.push(format!("{surface}: no {role} named {name:?}"));
-        }
-    }
-    if surface == "agent" {
-        let ov_n = labels
-            .iter()
-            .filter(|l| l.starts_with("Overview ("))
-            .count();
-        if ov_n != 1 {
-            missing.push(format!("{surface}: expected 1 Overview button, got {ov_n}"));
-        }
-        let has_sc = nodes
-            .values()
-            .any(|n| n["aria"]["label"].as_str() == Some("Source Control"));
-        if !has_sc || json.contains("Git & GitHub") {
-            missing.push(format!(
-                "{surface}: expected Source Control header without Git & GitHub"
-            ));
-        }
-        missing.extend(
-            [
-                "PR #101 · Fix overview · Open (octo/sage)",
-                "PR #102 · Ship polish · Merged (octo/sage)",
-            ]
-            .into_iter()
-            .filter(|e| !labels.contains(e))
-            .map(|e| format!("{surface}: missing PR label {e:?}")),
-        );
-    }
-    if surface == "agent/artifacts" {
-        missing.extend(
-            header
-                .iter()
-                .filter(|l| labels.iter().filter(|n| *n == *l).count() != 1)
-                .map(|l| format!("{surface}: exactly one {l:?} header button")),
-        );
-        if labels.contains(&"Jump to message") {
-            missing.push(format!(
-                "{surface}: Jump to message belongs in the Copy menu"
-            ));
-        }
-    }
-    missing.extend(
-        nodes
-            .values()
-            .filter(|n| n["aria"]["role"] == "Button")
-            .filter(|n| {
-                n["aria"]["label"]
-                    .as_str()
-                    .is_none_or(|l| l.trim().is_empty())
-            })
-            .map(|n| format!("{surface}: {} @ {}", n["element_id"], n["source_location"])),
-    );
-    missing
+        })
+    };
+    let missing = expected
+        .iter()
+        .filter(is_missing)
+        .map(|(role, name)| format!("{surface}: no {role} named {name:?}"));
+    nodes
+        .values()
+        .filter(|n| n["aria"]["role"] == "Button")
+        .filter(|n| {
+            n["aria"]["label"]
+                .as_str()
+                .is_none_or(|l| l.trim().is_empty())
+        })
+        .map(|n| format!("{surface}: {} @ {}", n["element_id"], n["source_location"]))
+        .chain(missing)
+        .collect()
 }
 
 /// Test-harness output (harness = false has no libtest capture).

@@ -2,16 +2,16 @@
 //! Step 3 (Local device name + optional workspace folder), kept focused under `settings/`.
 
 use gpui::{
-    AnyElement, App, ClickEvent, Entity, IntoElement, ParentElement as _, Styled as _, Window, div,
-    px,
+    AnyElement, App, ClickEvent, Entity, IntoElement, ParentElement as _, Styled as _, Window, px,
 };
 use gpui_component::input::{Input, InputState};
-use gpui_component::{Icon, IconName, Sizable as _, StyledExt as _, h_flex, v_flex};
+use gpui_component::{IconName, h_flex, v_flex};
 use gpui_kit_assets::IconName as AssetIcon;
 use sage_workbench_store::UiTheme;
 
 use super::curated_themes::{CuratedTheme, active_curated_theme_id, render_curated_theme_grid};
-use super::onboarding_ui::onboarding_pill_btn;
+use super::onboarding_ui::{headline, icon_title, onboarding_pill_btn};
+use super::rows::{input_well, muted_text};
 use super::ui::{card_row, card_section, linear_card};
 use crate::theme::{DarkThemePreset, SagePalette};
 
@@ -48,63 +48,27 @@ pub(crate) fn render_device_card(
     palette: SagePalette,
     on_reset: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> AnyElement {
-    let field_bg = if palette.is_dark {
-        palette.card
-    } else {
-        palette.window
-    };
     linear_card(palette)
         .child(
             card_row()
                 .gap(px(10.0))
-                .child(
-                    h_flex()
-                        .items_center()
-                        .gap(px(8.0))
-                        .child(
-                            Icon::new(AssetIcon::Laptop)
-                                .size(px(15.0))
-                                .text_color(palette.text_muted),
-                        )
-                        .child(
-                            div()
-                                .text_size(px(13.0))
-                                .font_medium()
-                                .text_color(palette.text_primary)
-                                .child("Local device name"),
-                        ),
-                )
-                .child(
-                    div()
-                        .text_size(px(12.0))
-                        .text_color(palette.text_muted)
-                        .child(format!(
-                            "Shown in the composer footer and thread lists. Auto-detected: {detected_os}."
-                        )),
-                )
+                .child(icon_title(AssetIcon::Laptop, "Local device name", palette))
+                .child(muted_text(
+                    px(12.0),
+                    format!(
+                        "Shown in the composer footer and thread lists. Auto-detected: {detected_os}."
+                    ),
+                    palette,
+                ))
                 .child(
                     h_flex()
                         .gap(px(8.0))
                         .items_center()
                         .child(
-                            h_flex()
+                            input_well(Input::new(device_input), palette.well(), palette)
                                 .flex_1()
                                 .min_w_0()
-                                .h(px(30.0))
-                                .px(px(10.0))
-                                .items_center()
-                                .rounded(px(7.0))
-                                .bg(field_bg)
-                                .border_1()
-                                .border_color(palette.hairline_strong)
-                                .child(
-                                    div().flex_1().min_w_0().text_size(px(12.5)).child(
-                                        Input::new(device_input)
-                                            .small()
-                                            .appearance(false)
-                                            .bordered(false),
-                                    ),
-                                ),
+                                .px(px(10.0)),
                         )
                         .child(onboarding_pill_btn(
                             "onboard-reset-device",
@@ -155,17 +119,13 @@ pub(crate) fn render_harnesses_step_header(
                 .flex_1()
                 .min_w(px(220.0))
                 .gap(px(2.0))
-                .child(
-                    div()
-                        .text_size(px(15.0))
-                        .font_semibold()
-                        .text_color(palette.text_primary)
-                        .child("Connect your local agents"),
-                )
-                .child(div().text_size(px(12.0)).text_color(palette.text_muted).child(
+                .child(headline(15.0, "Connect your local agents", palette))
+                .child(muted_text(
+                    px(12.0),
                     format!(
                         "{ready_count} ready locally. Toggle availability, sign in, or pick your default."
                     ),
+                    palette,
                 )),
         )
         .child(
@@ -207,23 +167,11 @@ pub(crate) fn render_workspace_card(
                         .items_center()
                         .justify_between()
                         .gap_2()
-                        .child(
-                            h_flex()
-                                .items_center()
-                                .gap(px(8.0))
-                                .child(
-                                    Icon::new(IconName::FolderOpen)
-                                        .size(px(15.0))
-                                        .text_color(palette.text_muted),
-                                )
-                                .child(
-                                    div()
-                                        .text_size(px(13.0))
-                                        .font_medium()
-                                        .text_color(palette.text_primary)
-                                        .child("Add your first workspace folder (optional)"),
-                                ),
-                        )
+                        .child(icon_title(
+                            IconName::FolderOpen,
+                            "Add your first workspace folder (optional)",
+                            palette,
+                        ))
                         .child(onboarding_pill_btn(
                             "onboard-open-folder",
                             "Open folder…",
@@ -233,7 +181,8 @@ pub(crate) fn render_workspace_card(
                             on_open_folder,
                         )),
                 )
-                .child(div().text_size(px(12.0)).text_color(palette.text_muted).child(
+                .child(muted_text(
+                    px(12.0),
                     if projects_count > 0 {
                         format!(
                             "{projects_count} workspace folder ready. You can switch or add more anytime."
@@ -242,6 +191,7 @@ pub(crate) fn render_workspace_card(
                         "Or start projectless right away — you can attach a folder to any chat later."
                             .to_owned()
                     },
+                    palette,
                 )),
         )
         .into_any_element()

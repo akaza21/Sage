@@ -382,9 +382,9 @@ impl FollowBottomState {
     }
 }
 
-/// Returns whether `slot` owns chat-level transient controls (Find bar, Overview) for `cid`.
+/// Returns whether `slot` owns chat-level transient controls (the Find bar) for `cid`.
 /// When a split is active (even while temporarily collapsed), the pane bound to `active_chat_id`
-/// owns them so collapsing/restoring a split never drops Find or Overview on the secondary pane.
+/// owns them so collapsing/restoring a split never drops Find on the secondary pane.
 pub(super) fn slot_owns_chat_controls(
     s: &WorkbenchState,
     slot: ChatSlot,

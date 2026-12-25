@@ -1,3 +1,4 @@
+use sage_core::sync::lock;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -135,7 +136,7 @@ impl CodexDiscoveryManager {
     ) -> Result<CodexDiscoveryResponse, CodexRunError> {
         self.discover_with(prepared, |binding, root, epoch, deadline, active| {
             discover_admitted(binding, root, epoch, deadline, |control| {
-                active.register_control(control)
+                active.register_control(control.into())
             })
         })
         .map_err(CodexRunError::from)
@@ -347,10 +348,7 @@ impl CodexDiscoveryManager {
     }
 
     fn clear_flight(&self, completed: &Arc<DiscoveryFlight>) {
-        let mut flight = self
-            .flight
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut flight = lock(&self.flight);
         if flight
             .as_ref()
             .is_some_and(|active| Arc::ptr_eq(active, completed))

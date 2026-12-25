@@ -2,21 +2,22 @@
 //! and SettingsStore persistence actions for `settings/chats_page.rs`.
 
 use gpui::{
-    AnyElement, Context, InteractiveElement, IntoElement, ParentElement, SharedString,
+    AnyElement, Context, Div, InteractiveElement, IntoElement, ParentElement, SharedString,
     StatefulInteractiveElement, Styled, div, prelude::FluentBuilder, px,
 };
-use gpui_component::{Icon, IconName, Sizable as _, StyledExt as _, h_flex};
+use gpui_component::{Icon, IconName, Sizable as _, h_flex};
+use sage_acp_core::TitlePreferences;
 use sage_domain::harness::{HarnessDefinition, ModelOption};
 use sage_workbench_store::{ArtifactPreferences, NotificationPreference};
 
 use super::SettingsView;
 use super::harness_readiness::default_selector_harnesses;
-use super::ui::{
-    SegmentSize, card_row, card_section, divider, linear_card, segment_pill, segmented_bar,
-    setting_row, status_badge, switch_row,
+use super::rows::{
+    choice_pills, choice_row, count_badge, muted_text, row_title, rows_card, switch_row,
 };
+use super::ui::{card_row, card_section};
 use crate::theme::SagePalette;
-use crate::ui::{KeyboardStop as _, toast};
+use crate::ui::KeyboardStop as _;
 
 pub(super) fn render_default_model_row(
     model: &ModelOption,
@@ -72,20 +73,10 @@ pub(super) fn render_default_model_row(
                 .gap(px(6.0))
                 .flex_shrink_0()
                 .when(model.is_default == Some(true), |el| {
-                    el.child(status_badge(
-                        "default",
-                        palette.row_selected,
-                        palette.text_secondary,
-                    ))
+                    el.child(count_badge("default", palette))
                 })
                 .when_some(ctx_badge, |el, label| {
-                    el.child(
-                        div()
-                            .text_size(px(11.5))
-                            .font_family(mono.clone())
-                            .text_color(palette.text_muted)
-                            .child(label),
-                    )
+                    el.child(muted_text(px(11.5), label, palette).font_family(mono.clone()))
                 }),
         )
         .into_any_element()
@@ -99,7 +90,7 @@ pub(super) fn render_title_settings_card(
     titles_on: bool,
     palette: SagePalette,
     cx: &mut Context<SettingsView>,
-) -> AnyElement {
+) -> Div {
     let title_harnesses =
         default_selector_harnesses(harnesses, &view.ui_appearance.disabled_harnesses);
     let saved_override = active_title_hid
@@ -110,177 +101,127 @@ pub(super) fn render_title_settings_card(
         .filter(|id| !models.iter().any(|m| m.id == **id))
         .cloned();
 
-    let card = linear_card(palette)
-        .child(switch_row(
-            "chats-auto-titles",
-            "Auto-Generate Chat Titles",
-            "Summarize new conversations into concise sidebar titles automatically.",
-            titles_on,
-            palette,
-            cx.listener(move |this, _, _, cx| {
-                this.set_title_enabled(!titles_on, cx);
-            }),
-        ))
-        .when(titles_on && !title_harnesses.is_empty(), |card| {
-            let hid_for_auto = active_title_hid.unwrap_or("").to_owned();
-            card.child(divider(palette)).child(
-                card_row()
-                    .gap(px(10.0))
-                    .child(
-                        div()
-                            .text_size(px(13.0))
-                            .font_medium()
-                            .text_color(palette.text_primary)
-                            .child("Title Generation Model (Per Harness)"),
-                    )
-                    .child(
-                        h_flex()
-                            .flex_wrap()
-                            .gap(px(4.0))
-                            .children(title_harnesses.iter().map(|h| {
-                                let selected = active_title_hid == Some(h.id.as_str());
-                                let target_hid = h.id.clone();
-                                segment_pill(
-                                    format!("title-harness-{}", h.id),
-                                    h.name.clone(),
-                                    None,
-                                    selected,
-                                    SegmentSize::Regular,
-                                    palette,
-                                    cx.listener(move |this, _, _, cx| {
-                                        this.select_title_model_harness(target_hid.clone(), cx);
-                                    }),
-                                )
-                            })),
-                    )
-                    .child(
-                        h_flex()
-                            .flex_wrap()
-                            .gap(px(4.0))
-                            .child(segment_pill(
-                                "title-model-auto",
-                                "Auto (fast model)",
-                                None,
-                                saved_override.is_none(),
-                                SegmentSize::Regular,
-                                palette,
-                                cx.listener(move |this, _, _, cx| {
-                                    this.set_title_model_override(hid_for_auto.clone(), None, cx);
-                                }),
-                            ))
-                            .when_some(unknown_saved, |row, custom_id| {
-                                let hid_c = active_title_hid.unwrap_or("").to_owned();
-                                let cid = custom_id.clone();
-                                row.child(segment_pill(
-                                    format!("title-model-saved-{custom_id}"),
-                                    format!("{custom_id} (saved)"),
-                                    None,
-                                    true,
-                                    SegmentSize::Regular,
-                                    palette,
-                                    cx.listener(move |this, _, _, cx| {
-                                        this.set_title_model_override(
-                                            hid_c.clone(),
-                                            Some(cid.clone()),
-                                            cx,
-                                        );
-                                    }),
-                                ))
-                            })
-                            .children(models.iter().take(24).map(|m| {
-                                let active = saved_override.as_deref() == Some(m.id.as_str());
-                                let hid_m = active_title_hid.unwrap_or("").to_owned();
-                                let mid = m.id.clone();
-                                segment_pill(
-                                    format!("title-model-{}", m.id),
-                                    m.name.clone(),
-                                    None,
-                                    active,
-                                    SegmentSize::Regular,
-                                    palette,
-                                    cx.listener(move |this, _, _, cx| {
-                                        this.set_title_model_override(
-                                            hid_m.clone(),
-                                            Some(mid.clone()),
-                                            cx,
-                                        );
-                                    }),
-                                )
-                            })),
-                    ),
+    let mut rows = vec![switch_row(
+        "chats-auto-titles",
+        "Auto-Generate Chat Titles",
+        "Summarize new conversations into concise sidebar titles automatically.",
+        titles_on,
+        palette,
+        cx.listener(move |this, _, _, cx| {
+            this.change_title_prefs("title setting", |p| p.enabled = !titles_on, cx);
+        }),
+    )];
+    if titles_on && !title_harnesses.is_empty() {
+        let harness_id = active_title_hid.unwrap_or_default().to_owned();
+        let harness_choices = title_harnesses.iter().map(|h| {
+            (
+                format!("title-harness-{}", h.id),
+                h.name.clone(),
+                h.id.clone(),
             )
         });
+        let auto = (
+            "title-model-auto".to_owned(),
+            "Auto (fast model)".to_owned(),
+            None,
+        );
+        let unknown = unknown_saved.map(|id| {
+            (
+                format!("title-model-saved-{id}"),
+                format!("{id} (saved)"),
+                Some(id),
+            )
+        });
+        let known = models.iter().take(24).map(|m| {
+            (
+                format!("title-model-{}", m.id),
+                m.name.clone(),
+                Some(m.id.clone()),
+            )
+        });
+        rows.push(
+            card_row()
+                .gap(px(10.0))
+                .child(row_title("Title Generation Model (Per Harness)", palette))
+                .child(h_flex().flex_wrap().gap(px(4.0)).children(choice_pills(
+                    harness_choices,
+                    &harness_id,
+                    palette,
+                    cx,
+                    |this, id, _, cx| this.select_title_model_harness(id, cx),
+                )))
+                .child(h_flex().flex_wrap().gap(px(4.0)).children(choice_pills(
+                    [auto].into_iter().chain(unknown).chain(known),
+                    &saved_override,
+                    palette,
+                    cx,
+                    move |this, model, _, cx| {
+                        this.set_title_model_override(harness_id.clone(), model, cx);
+                    },
+                ))),
+        );
+    }
 
     card_section(
         "Chat Titles",
         Some("Automatic naming for new conversations and optional per-harness model overrides."),
-        card,
+        rows_card(rows, palette),
         palette,
     )
-    .into_any_element()
 }
 
 pub(super) fn render_notifications_and_artifacts_card(
     view: &SettingsView,
     palette: SagePalette,
     cx: &mut Context<SettingsView>,
-) -> AnyElement {
-    let notif = view.notification_pref;
+) -> Div {
     let auto_open = view.artifact_prefs.auto_open_artifacts;
-
-    let card = linear_card(palette)
-        .child(setting_row(
+    let rows = [
+        choice_row(
             "Turn Notifications",
             "Notify when an agent finishes a turn in a background chat.",
-            palette,
-            segmented_bar(palette)
-                .child(segment_pill(
+            [
+                (
                     "notif-bg-turns",
                     "Background turns",
-                    None,
-                    notif == NotificationPreference::BackgroundTurns,
-                    SegmentSize::Regular,
-                    palette,
-                    cx.listener(|this, _, _, cx| {
-                        this.set_notification_pref(NotificationPreference::BackgroundTurns, cx);
-                    }),
-                ))
-                .child(segment_pill(
-                    "notif-off",
-                    "Off",
-                    None,
-                    notif == NotificationPreference::Off,
-                    SegmentSize::Regular,
-                    palette,
-                    cx.listener(|this, _, _, cx| {
-                        this.set_notification_pref(NotificationPreference::Off, cx);
-                    }),
-                )),
-        ))
-        .child(divider(palette))
-        .child(switch_row(
+                    NotificationPreference::BackgroundTurns,
+                ),
+                ("notif-off", "Off", NotificationPreference::Off),
+            ],
+            &view.notification_pref,
+            palette,
+            cx,
+            |this, pref, _, cx| {
+                let saved = this.settings(cx).set_notification_preference(pref);
+                this.keep_saved("notification setting", saved, cx, |this, saved, _| {
+                    this.notification_pref = saved;
+                });
+            },
+        ),
+        switch_row(
             "chats-auto-open-artifacts",
             "Auto-Open Artifacts",
             "Automatically reveal new diagrams and documents in the Agent right pane.",
             auto_open,
             palette,
             cx.listener(move |this, _, _, cx| {
-                this.set_artifact_prefs(
-                    ArtifactPreferences {
-                        auto_open_artifacts: !auto_open,
-                    },
-                    cx,
-                );
+                let next = ArtifactPreferences {
+                    auto_open_artifacts: !auto_open,
+                };
+                let saved = this.settings(cx).set_artifact_preferences(next);
+                this.keep_saved("artifact setting", saved, cx, |this, saved, _| {
+                    this.artifact_prefs = saved;
+                });
             }),
-        ));
+        ),
+    ];
 
     card_section(
         "Notifications & Artifacts",
         Some("Configure turn completion alerts and right-pane artifact presentation."),
-        card,
+        rows_card(rows, palette),
         palette,
     )
-    .into_any_element()
 }
 
 impl SettingsView {
@@ -307,61 +248,29 @@ impl SettingsView {
         if harness_id.is_empty() {
             return;
         }
+        self.change_title_prefs(
+            "title model",
+            |prefs| match model_id.filter(|id| !id.trim().is_empty()) {
+                Some(id) => {
+                    prefs.model_overrides.insert(harness_id, id);
+                }
+                None => {
+                    prefs.model_overrides.remove(&harness_id);
+                }
+            },
+            cx,
+        );
+    }
+
+    fn change_title_prefs(
+        &mut self,
+        what: &str,
+        change: impl FnOnce(&mut TitlePreferences),
+        cx: &mut Context<Self>,
+    ) {
         let mut next = self.title_prefs.clone();
-        match model_id {
-            Some(mid) if !mid.trim().is_empty() => {
-                next.model_overrides.insert(harness_id, mid);
-            }
-            _ => {
-                next.model_overrides.remove(&harness_id);
-            }
-        }
-        let runtime = self.state.read(cx).runtime.clone();
-        match runtime.settings().set_title_preferences(next) {
-            Ok(saved) => {
-                self.title_prefs = saved;
-                cx.notify();
-            }
-            Err(err) => {
-                let msg = format!("Failed to save title model: {err}");
-                toast(&self.state, msg, true, cx);
-            }
-        }
-    }
-
-    pub(super) fn set_notification_pref(
-        &mut self,
-        pref: NotificationPreference,
-        cx: &mut Context<Self>,
-    ) {
-        let runtime = self.state.read(cx).runtime.clone();
-        match runtime.settings().set_notification_preference(pref) {
-            Ok(saved) => {
-                self.notification_pref = saved;
-                cx.notify();
-            }
-            Err(err) => {
-                let msg = format!("Failed to save notification setting: {err}");
-                toast(&self.state, msg, true, cx);
-            }
-        }
-    }
-
-    pub(super) fn set_artifact_prefs(
-        &mut self,
-        prefs: ArtifactPreferences,
-        cx: &mut Context<Self>,
-    ) {
-        let runtime = self.state.read(cx).runtime.clone();
-        match runtime.settings().set_artifact_preferences(prefs) {
-            Ok(saved) => {
-                self.artifact_prefs = saved;
-                cx.notify();
-            }
-            Err(err) => {
-                let msg = format!("Failed to save artifact setting: {err}");
-                toast(&self.state, msg, true, cx);
-            }
-        }
+        change(&mut next);
+        let saved = self.settings(cx).set_title_preferences(next);
+        self.keep_saved(what, saved, cx, |this, saved, _| this.title_prefs = saved);
     }
 }

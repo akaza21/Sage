@@ -7,8 +7,6 @@ use sha2::{Digest, Sha256};
 pub(crate) mod expected;
 pub(crate) mod preflight;
 pub(crate) mod version;
-#[cfg(any(test, feature = "test-support"))]
-pub(crate) use expected::historical_object_sql;
 use expected::{expected_legacy_v10_session_events_fingerprint, expected_schema_fingerprint};
 use version::{class_for_version, reject_newer_history};
 
@@ -111,12 +109,6 @@ pub(super) enum SchemaClass {
 }
 
 pub(super) const CURRENT_SCHEMA_CLASS: SchemaClass = SchemaClass::CurrentDelegationDelivery;
-
-#[cfg(any(test, feature = "test-support"))]
-pub(super) const CURRENT_SCHEMA: SchemaClass = CURRENT_SCHEMA_CLASS;
-
-#[cfg(any(test, feature = "test-support"))]
-pub const CURRENT_SCHEMA_VERSION: u32 = super::delegation_delivery::VERSION;
 
 impl SchemaClass {
     /// Every schema from v18 on, which opens and verifies in place: the

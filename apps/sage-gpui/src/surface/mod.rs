@@ -34,11 +34,16 @@ use self::archive::ArchivePage;
 use self::now::NowPage;
 pub(crate) use self::page_menu::PageMenu;
 use self::projects::{ProjectsPage, ShowThreads};
+pub(crate) use self::quota_ring::{
+    QUOTA_RING_BRANDS, provider_quota, render_quota_ring, render_usage_card, toggle_usage_card,
+    usage_card_id,
+};
 use self::recents::RecentsPage;
 use self::row_list::ListPage;
-pub(crate) use self::thread_menu::{THREAD_MENU_SIZE, thread_menu};
+pub(crate) use self::thread_menu::{MENU_W, thread_menu};
 use self::threads::ThreadsPage;
 use self::threads::filter::ProjectFilter;
+pub(crate) use self::usage_popover::{ProviderQuotaView, USAGE_CARD_W};
 use crate::settings::SettingsView;
 use crate::shell::display_chat_title;
 use crate::state::{SurfacePage, WorkbenchState};
@@ -47,7 +52,7 @@ use crate::ui::Status;
 
 const FRAME_PAD_PX: f32 = 8.0;
 const MAX_RAIL_PINS: usize = 6;
-const AGES_CHANGE_AFTER: Duration = Duration::from_secs(60);
+pub(crate) const AGES_CHANGE_AFTER: Duration = Duration::from_secs(60);
 const RAIL_CLOSED_PX: f32 = 56.0;
 const RAIL_OPEN_PX: f32 = 228.0;
 

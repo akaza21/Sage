@@ -55,19 +55,7 @@ impl StdoutEndpoint {
     }
 
     pub fn read_frame(&mut self) -> Result<Option<Frame>, FrameError> {
-        let mut chunk = [0_u8; 8 * 1024];
-        loop {
-            if let Some(frame) = self.decoder.drain_pending()? {
-                return Ok(Some(frame));
-            }
-            let read = self.stdout.read(&mut chunk).map_err(|_| FrameError::Io)?;
-            if read == 0 {
-                return self.decoder.finish();
-            }
-            if let Some(frame) = self.decoder.push_chunk(&chunk[..read])? {
-                return Ok(Some(frame));
-            }
-        }
+        self.decoder.read_frame(&mut self.stdout)
     }
 }
 
@@ -107,23 +95,20 @@ pub fn launch_exiting_for_test(runtime_epoch: u64, code: u8) -> RunningTree {
 
 #[cfg(any(test, feature = "test-support"))]
 pub fn launch_shell_for_test(runtime_epoch: u64, script: &str) -> RunningTree {
-    use std::{ffi::OsString, fs::File, io::Read};
+    let spec = shell_spec_for_test(runtime_epoch, script);
+    let pool = super::TreeCapacityPool::live();
+    launch(&spec, pool.try_acquire(spec.limits.descendants).unwrap()).unwrap()
+}
+
+#[cfg(any(test, feature = "test-support"))]
+fn shell_spec_for_test(runtime_epoch: u64, script: &str) -> super::LaunchSpec {
+    use std::ffi::OsString;
 
     use sha2::{Digest, Sha256};
     use uuid::Uuid;
 
     let executable = std::fs::canonicalize("/bin/sh").unwrap();
-    let mut file = File::open(&executable).unwrap();
-    let byte_len = file.metadata().unwrap().len();
-    let mut digest = Sha256::new();
-    let mut chunk = [0_u8; 64 * 1024];
-    loop {
-        let read = file.read(&mut chunk).unwrap();
-        if read == 0 {
-            break;
-        }
-        digest.update(&chunk[..read]);
-    }
+    let contents = std::fs::read(&executable).unwrap();
     let project_root = sage_project::ProjectRootAuthority::for_test(
         sage_acp_protocol::contract::SageProjectId::parse("project-process-fixture").unwrap(),
         sage_acp_protocol::contract::ProjectGeneration::ZERO,
@@ -131,23 +116,21 @@ pub fn launch_shell_for_test(runtime_epoch: u64, script: &str) -> RunningTree {
         &std::env::current_dir().unwrap(),
     )
     .unwrap();
-    let spec = super::LaunchSpec::new(
+    super::LaunchSpec::new(
         Uuid::nil(),
         runtime_epoch,
         super::ArtifactExpectation::new(
             Uuid::nil(),
             executable,
-            digest.finalize().into(),
-            byte_len,
+            Sha256::digest(&contents).into(),
+            contents.len() as u64,
         )
         .unwrap(),
         super::BoundedOsArgs::new(vec![OsString::from("-c"), OsString::from(script)]).unwrap(),
         super::BoundedEnvironment::new(Vec::new()).unwrap(),
         project_root,
         super::RequiredContainment::TrustedCooperativeTree,
-    );
-    let pool = super::TreeCapacityPool::live();
-    launch(&spec, pool.try_acquire(spec.limits.descendants).unwrap()).unwrap()
+    )
 }
 
 #[cfg(test)]

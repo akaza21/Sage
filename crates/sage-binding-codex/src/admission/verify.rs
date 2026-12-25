@@ -6,18 +6,11 @@ use super::{AdmittedCodexBinding, CodexAdmissionUnavailable, EntrypointIdentity}
 
 impl AdmittedCodexBinding {
     pub fn revalidate(&self) -> Result<(), CodexAdmissionUnavailable> {
-        #[cfg(all(windows, feature = "fixture", debug_assertions))]
-        if let Some(fixture) = &self.desktop_fixture {
-            return fixture
-                .selection
-                .revalidate()
-                .map_err(|_| CodexAdmissionUnavailable::Drift);
-        }
         if self.is_observed() {
             #[cfg(windows)]
             let _manifest_guard = self
-                .package_manifest()
-                .map(|manifest| manifest.open_guard())
+                .npm_launch()
+                .map(|npm| npm.manifest.open_guard())
                 .transpose()
                 .map_err(|_| CodexAdmissionUnavailable::Drift)?;
             let current = observed_entrypoint_identity(&self.entrypoint.path)?;

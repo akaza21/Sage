@@ -1,3 +1,4 @@
+use sage_core::sync::lock;
 use sage_core::time::now_millis;
 use sage_db::database::Database;
 use sage_workbench_store::{
@@ -250,10 +251,7 @@ pub(super) fn apply_watchdog_action(
 }
 
 pub(super) fn set_stalled(handle: &DelegationHandle, child_chat_id: &str, stalled: bool) {
-    let mut guard = handle
-        .stalled
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let mut guard = lock(&handle.stalled);
     if stalled {
         guard.insert(child_chat_id.to_owned());
     } else {
@@ -262,13 +260,7 @@ pub(super) fn set_stalled(handle: &DelegationHandle, child_chat_id: &str, stalle
 }
 
 pub(super) fn notify_waiters(handle: &DelegationHandle, parent_chat_id: &str) {
-    if let Some(notify) = handle
-        .waiters
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
-        .get(parent_chat_id)
-        .cloned()
-    {
+    if let Some(notify) = lock(&handle.waiters).get(parent_chat_id).cloned() {
         notify.notify_waiters();
     }
 }
@@ -282,21 +274,12 @@ pub(super) fn prune_waiter_if_idle(
         list_delegated_subthreads(&handle.database, project_id, Some(parent_chat_id), true)
         && active.is_empty()
     {
-        handle
-            .waiters
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .remove(parent_chat_id);
+        lock(&handle.waiters).remove(parent_chat_id);
     }
 }
 
 pub(super) fn notify_parent_ui(handle: &DelegationHandle, project_id: &str, parent_chat_id: &str) {
-    if let Some(sink) = handle
-        .notice_sink
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
-        .clone()
-    {
+    if let Some(sink) = lock(&handle.notice_sink).clone() {
         sink(DelegationNotice {
             project_id: project_id.to_owned(),
             parent_chat_id: parent_chat_id.to_owned(),

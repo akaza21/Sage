@@ -257,10 +257,6 @@ impl McpAdmission {
         self.servers.push(descriptor);
         Ok(())
     }
-    #[cfg(all(windows, feature = "fixture", debug_assertions))]
-    pub fn is_empty(&self) -> bool {
-        self.servers.is_empty()
-    }
 
     pub fn browser_failure_detail(&self, error: &str) -> String {
         let Some(token) = self.servers.iter().find_map(|server| match server {

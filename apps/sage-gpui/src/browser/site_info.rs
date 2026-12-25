@@ -3,11 +3,11 @@
 
 use gpui::{
     AnyElement, Context, InteractiveElement, IntoElement, ParentElement,
-    StatefulInteractiveElement, Styled, div, prelude::FluentBuilder as _, px,
+    StatefulInteractiveElement, Styled, Window, div, prelude::FluentBuilder as _, px,
 };
 use gpui_component::{IconName, StyledExt as _, h_flex, v_flex};
 
-use crate::popover::{bounds_tracker, popover_surface};
+use crate::popover::popover_surface;
 use crate::state::SettingsSection;
 use crate::theme::SagePalette;
 
@@ -15,7 +15,7 @@ use super::BrowserPane;
 use super::clear_data::{clear_site_data_for_origin, origin_of_url};
 use super::omnibox::UrlSecurityKind;
 use super::toolbar::{current_security_kind, render_security_icon};
-use crate::ui::{MenuRow, toast};
+use crate::ui::{KeyboardStop as _, MenuRow, toast, with_menu_keys};
 
 pub(super) fn render_site_info_popover(
     pane: &BrowserPane,
@@ -106,6 +106,7 @@ pub(super) fn render_site_info_popover(
                             .text_size(px(11.5))
                             .font_medium()
                             .text_color(p.danger)
+                            .button_stop("Clear cookies and site data", &p)
                             .on_click(cx.listener(move |this, _, window, cx| {
                                 this.clear_current_site_data(clear_origin.clone(), window, cx);
                             }))
@@ -120,7 +121,7 @@ pub(super) fn render_site_info_popover(
                 "Browser data & history settings…",
             )
             .icon(IconName::Settings2)
-            .build(&p)
+            .build_focusable(0, &p)
             .on_click(cx.listener(|this, _, _, cx| {
                 this.omnibox.site_info_open = false;
                 this.state.update(cx, |s, cx| {
@@ -133,7 +134,10 @@ pub(super) fn render_site_info_popover(
 
     super::context_menu::dismiss_menu_popover(
         "browser-site-info",
-        div().absolute().top(px(44.0)).left(px(110.0)),
+        with_menu_keys(
+            div().absolute().top(px(44.0)).left(px(110.0)),
+            &pane.menu_focus,
+        ),
         card,
         |this| std::mem::take(&mut this.omnibox.site_info_open),
         cx,
@@ -143,6 +147,7 @@ pub(super) fn render_site_info_popover(
 pub(super) fn render_pane_popovers(
     pane: &BrowserPane,
     p: SagePalette,
+    window: &mut Window,
     cx: &mut Context<BrowserPane>,
 ) -> Vec<AnyElement> {
     let mut out = Vec::new();
@@ -168,9 +173,8 @@ pub(super) fn render_pane_popovers(
         out.push(super::context_menu::render_nav_history_popover(menu, p, cx));
     }
     if let Some(menu) = &pane.page_context_menu {
-        out.push(bounds_tracker(menu.container_bounds.clone()));
         out.push(super::context_menu::render_page_context_menu(
-            pane, menu, p, cx,
+            pane, menu, p, window, cx,
         ));
     }
     out
@@ -196,7 +200,7 @@ impl BrowserPane {
                 self.nav_history_menu.take().is_some(),
             ),
             (
-                "browser-page-context",
+                super::context_menu::PAGE_MENU_ID,
                 self.page_context_menu.take().is_some(),
             ),
         ];

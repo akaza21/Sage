@@ -1,5 +1,4 @@
 use std::{
-    ffi::OsString,
     path::{Path, PathBuf},
     sync::Arc,
 };
@@ -113,12 +112,6 @@ impl BindingRegistry {
             .refresh()
             .map(drop)
             .map_err(CodexAdmissionRefusal::from)
-    }
-
-    pub fn claude_auth_environment(&self) -> Option<Vec<(OsString, OsString)>> {
-        self.claude_sdk_admission()
-            .admitted()
-            .map(|binding| binding.effective_launch_environment())
     }
 
     pub fn admit_discovered_codex(&self, discovered: Option<&InstalledHarness>) {

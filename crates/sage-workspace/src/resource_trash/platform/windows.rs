@@ -15,15 +15,18 @@ use windows_sys::Win32::Storage::FileSystem::{
     FILE_SHARE_READ, FILE_SHARE_WRITE, GetFileInformationByHandle,
 };
 
-use crate::{root_identity_file, root_identity_path};
-use sage_domain::{file_operations::TrashResourceKind, project::DirectoryListing};
+use crate::root_identity_file;
+use sage_domain::file_operations::TrashResourceKind;
 
-use super::{
-    ParentAuthority, ResourceTrashAuthority, ResourceTrashIdentity, TrashIdentityProof,
-    TrashObservation,
-};
+use super::{ParentAuthority, TrashIdentityProof, parent_path};
 
 mod progress_sink;
+
+#[derive(Debug)]
+pub(in crate::resource_trash) struct ResourceTrashAuthority {
+    pub(super) proof: TrashIdentityProof,
+    source_path: PathBuf,
+}
 
 fn open_directory(path: &Path, allow_delete: bool) -> AppResult<File> {
     let share =
@@ -102,15 +105,7 @@ fn open_source(path: &Path, kind: TrashResourceKind) -> AppResult<File> {
     Ok(source)
 }
 
-fn parent_path(root: &Path, parent_relative: &str) -> PathBuf {
-    if parent_relative.is_empty() {
-        root.to_path_buf()
-    } else {
-        root.join(parent_relative)
-    }
-}
-
-fn open_authority(
+pub(super) fn open_authority(
     parent_authority: ParentAuthority<'_>,
     source_name: &str,
     kind: TrashResourceKind,
@@ -138,31 +133,7 @@ fn open_authority(
     Ok(authority)
 }
 
-pub(in crate::resource_trash) fn observe_identity(
-    parent_authority: ParentAuthority<'_>,
-    source_name: &str,
-    kind: TrashResourceKind,
-) -> AppResult<ResourceTrashIdentity> {
-    Ok(open_authority(parent_authority, source_name, kind)?.identity())
-}
-
-pub(super) fn verify_visible_authority(
-    authority: &ResourceTrashAuthority,
-    root: &Path,
-    parent_relative: &str,
-) -> AppResult<()> {
-    let parent = parent_path(root, parent_relative);
-    if root_identity_path(root)? != authority.proof.root
-        || root_identity_path(&parent)? != authority.proof.parent
-    {
-        return Err(AppError::InvalidRequest(
-            "Recycle Bin path authority changed during reconciliation".into(),
-        ));
-    }
-    Ok(())
-}
-
-pub(super) fn verify_visible_source(authority: &ResourceTrashAuthority) -> AppResult<()> {
+fn verify_visible_source(authority: &ResourceTrashAuthority) -> AppResult<()> {
     let visible = open_source(&authority.source_path, authority.proof.kind)?;
     if root_identity_file(&visible)? != authority.proof.source {
         return Err(AppError::InvalidRequest(
@@ -172,98 +143,32 @@ pub(super) fn verify_visible_source(authority: &ResourceTrashAuthority) -> AppRe
     Ok(())
 }
 
-fn observe_listing<L>(
-    authority: &ResourceTrashAuthority,
-    root: &Path,
-    parent_relative: &str,
-    list_after: L,
-) -> AppResult<DirectoryListing>
-where
-    L: FnOnce() -> AppResult<DirectoryListing>,
-{
-    verify_visible_authority(authority, root, parent_relative)?;
-    let listing = list_after()?;
-    verify_visible_authority(authority, root, parent_relative)?;
-    Ok(listing)
-}
-
-fn source_absent(authority: &ResourceTrashAuthority) -> bool {
+pub(super) fn source_absent(authority: &ResourceTrashAuthority) -> bool {
     matches!(
         open_source(&authority.source_path, authority.proof.kind),
         Err(AppError::Io(error)) if error.kind() == std::io::ErrorKind::NotFound
     )
 }
 
-pub(in crate::resource_trash) fn recycle_one<C, P, L>(
-    parent_authority: ParentAuthority<'_>,
-    source_name: &str,
-    kind: TrashResourceKind,
-    expected_identity: ResourceTrashIdentity,
+pub(super) fn recycle<C>(
+    authority: &Arc<ResourceTrashAuthority>,
     mutation_started: C,
-    preflight: P,
-    list_after: L,
-) -> AppResult<TrashObservation>
+) -> AppResult<Option<String>>
 where
     C: FnOnce(Arc<ResourceTrashAuthority>) + Send + 'static,
-    P: FnOnce() -> AppResult<()>,
-    L: FnOnce() -> AppResult<DirectoryListing>,
 {
-    let root = parent_authority.root;
-    let expected_root = parent_authority.expected_root;
-    let parent_relative = parent_authority.relative_path;
-    preflight()?;
-    let authority = open_authority(
-        ParentAuthority {
-            root,
-            expected_root,
-            relative_path: parent_relative,
-        },
-        source_name,
-        kind,
-    )?;
-    if authority.identity() != expected_identity {
-        return Err(AppError::InvalidRequest(
-            "Recycle Bin source identity changed after durable intent admission".into(),
-        ));
-    }
-    verify_visible_source(&authority)?;
-    progress_sink::recycle_on_sta(Arc::clone(&authority), mutation_started)?;
-    let listing = observe_listing(&authority, root, parent_relative, list_after);
-    Ok(TrashObservation {
-        warning: None,
-        listing,
-        source_absent_confirmed: source_absent(&authority),
-    })
-}
-
-pub(in crate::resource_trash) fn observe_recovery<L>(
-    authority: Arc<ResourceTrashAuthority>,
-    root: &Path,
-    parent_relative: &str,
-    list_after: L,
-) -> AppResult<TrashObservation>
-where
-    L: FnOnce() -> AppResult<DirectoryListing>,
-{
-    verify_visible_authority(&authority, root, parent_relative)?;
-    let source_absent_confirmed = source_absent(&authority);
-    let listing = observe_listing(&authority, root, parent_relative, list_after);
-    Ok(TrashObservation {
-        warning: None,
-        listing,
-        source_absent_confirmed,
-    })
+    verify_visible_source(authority)?;
+    progress_sink::recycle_on_sta(Arc::clone(authority), mutation_started)?;
+    Ok(None)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use uuid::Uuid;
 
     #[test]
     fn hard_link_alias_is_rejected_before_shell_mutation() {
-        let root = std::env::temp_dir().join(format!("sage-trash-hardlink-{}", Uuid::new_v4()));
-        std::fs::create_dir(&root).unwrap();
+        let root = sage_test_support::temp_dir::TestTempDir::new("sage-trash-hardlink");
         let source = root.join("source.txt");
         std::fs::write(&source, "preserve\n").unwrap();
         std::fs::hard_link(&source, root.join("alias.txt")).unwrap();
@@ -272,6 +177,5 @@ mod tests {
 
         assert!(error.to_string().contains("hard-link aliases"));
         assert_eq!(std::fs::read_to_string(&source).unwrap(), "preserve\n");
-        std::fs::remove_dir_all(root).unwrap();
     }
 }

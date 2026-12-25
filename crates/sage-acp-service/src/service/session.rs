@@ -35,12 +35,24 @@ struct DurableSession {
 }
 
 impl AcpService {
-    fn admit_session_model(
+    fn admit_session_start(
         &self,
         admitted: &crate::service::registry::AdmittedBindingRecord<'_>,
         project_root: &crate::service::registry::BindingProjectRoot,
-        command: &StartSessionCommand,
+        command: &mut StartSessionCommand,
     ) -> Result<(), CodexSessionError> {
+        let identity = admitted.identity();
+        if command.binding_id.as_str() != admitted.binding_id() {
+            return Err(CodexSessionError::Intent);
+        }
+        project_root
+            .revalidate()
+            .map_err(|_| CodexSessionError::Intent)?;
+        command.binding_digest = identity.binding_digest_hex.to_owned();
+        command.harness_version = (!identity.harness_version.is_empty())
+            .then(|| SafeText::new("harnessVersion", identity.harness_version))
+            .transpose()
+            .map_err(|_| CodexSessionError::Intent)?;
         let model = command.model_id.as_ref();
         if !admitted
             .has_model_discovery()
@@ -65,19 +77,7 @@ impl AcpService {
         project_root: &crate::service::registry::BindingProjectRoot,
         mut command: StartSessionCommand,
     ) -> Result<SessionMutation, CodexSessionError> {
-        let identity = admitted.identity();
-        if command.binding_id.as_str() != admitted.binding_id() {
-            return Err(CodexSessionError::Intent);
-        }
-        project_root
-            .revalidate()
-            .map_err(|_| CodexSessionError::Intent)?;
-        self.admit_session_model(&admitted, project_root, &command)?;
-        command.binding_digest = identity.binding_digest_hex.to_owned();
-        command.harness_version = (!identity.harness_version.is_empty())
-            .then(|| SafeText::new("harnessVersion", identity.harness_version))
-            .transpose()
-            .map_err(|_| CodexSessionError::Intent)?;
+        self.admit_session_start(&admitted, project_root, &mut command)?;
         self.session_starts
             .start_session(command)
             .await
@@ -284,6 +284,20 @@ impl AcpService {
     }
 }
 
+pub(super) fn binding_of(
+    database: &sage_db::database::Database,
+    owner: &RuntimeOwner,
+) -> Option<String> {
+    load_durable_session(
+        database,
+        &owner.project_id,
+        &owner.chat_id,
+        &owner.session_id,
+    )
+    .ok()
+    .map(|session| session.binding_id)
+}
+
 fn load_durable_session(
     database: &sage_db::database::Database,
     project_id: &sage_acp_protocol::contract::SageProjectId,
@@ -381,4 +395,4 @@ mod access_recycle;
 pub(in crate::service) use access_recycle::run_async_in_place;
 mod head_continuation;
 mod switch;
-pub(super) use head_continuation::{next_runtime_epoch, store_error};
+pub(super) use head_continuation::next_runtime_epoch;

@@ -11,18 +11,17 @@ use std::time::{Duration, Instant};
 
 use super::cdp_input::ScrollPending;
 use super::cdp_pipe::{CdpError, CdpPipeBus};
-use super::cdp_wire::lock;
 use super::chromium::ChromiumSession;
 use super::preview_fallback::{BrowserNavError, LaunchError};
 pub(super) use super::warm_start::{
     StartMode, ViewportSpec, WorkerBatch, WorkerCommand, WorkerLaunch, WorkerOutbox,
 };
 use super::worker_dispatch::{WorkerCtx, enqueue_worker_command};
+use sage_core::sync::lock;
 
 type LiveBusSlot = Arc<Mutex<Option<(Arc<CdpPipeBus>, String)>>>;
 
 const SCREENCAST_POLL_MS: u64 = 500;
-const CAPTURE_SWALLOWS_SCROLL: Duration = Duration::from_millis(50);
 const STARTED_NAV_POLL: Duration = Duration::from_millis(50);
 
 #[derive(Default)]
@@ -314,9 +313,6 @@ fn run_worker(
             }
         } else if session.input_frame_due.take().is_some() && !ctx.frozen {
             let frame = session.capture_frame_with_timeout(super::cdp_pipe::INPUT_TIMEOUT);
-            if ctx.screencast_enabled {
-                thread::sleep(CAPTURE_SWALLOWS_SCROLL);
-            }
             ctx.frame(0, frame, false)
         } else if ctx.screencast_enabled {
             ctx.ensure_screencast(&mut session);
@@ -394,6 +390,7 @@ fn run_worker(
             }
             if last_audio_poll.elapsed() >= Duration::from_secs(1) {
                 last_audio_poll = Instant::now();
+                session.audio.title_dirty = true;
                 if let Ok(audible) =
                     session
                         .audio

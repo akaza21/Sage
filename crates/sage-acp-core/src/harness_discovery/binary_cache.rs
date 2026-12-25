@@ -28,9 +28,10 @@ pub fn now_epoch_ms() -> u64 {
         .map_or(0, |d| d.as_millis().min(u128::from(u64::MAX)) as u64)
 }
 
-/// Computes the canonical file identity (`path + size + mtime`) for an installed binary.
+/// Computes the canonical file identity (`path + size + mtime`) for an installed binary. A package
+/// manager's `.cmd` launcher stays the same through an update, so what it starts counts instead.
 pub fn read_binary_identity(path: &Path) -> Option<BinaryFileIdentity> {
-    let canonical = path.canonicalize().ok()?;
+    let canonical = super::shim_target(path).or_else(|| path.canonicalize().ok())?;
     let metadata = fs::metadata(&canonical).ok()?;
     let modified_ms = metadata
         .modified()

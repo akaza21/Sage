@@ -36,10 +36,7 @@ pub(super) fn migrate(connection: &Connection) -> AppResult<()> {
 
 impl SettingsStore {
     pub fn harness_overrides(&self) -> AppResult<Vec<HarnessOverride>> {
-        let connection = self
-            .0
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let connection = self.lock();
         read_overrides(&connection)
     }
 
@@ -53,10 +50,7 @@ impl SettingsStore {
         let binary_path = normalize_optional_path(binary_path, "binaryPath")?;
         let config_dir = normalize_optional_path(config_dir, "configDir")?;
 
-        let connection = self
-            .0
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let connection = self.lock();
         if binary_path.is_none() && config_dir.is_none() {
             connection
                 .execute(

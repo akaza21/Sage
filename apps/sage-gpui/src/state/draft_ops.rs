@@ -273,7 +273,11 @@ impl WorkbenchState {
         }
 
         let Some(cid) = self.active_chat_id.clone() else {
-            if self.create_chat_in_project(target_project_id, cx).is_some() {
+            let chosen = (self.chat_selections.get(DRAFT_CHAT_KEY)).and_then(|sel| sel.access_mode);
+            if let Some(chat_id) = self.create_chat_in_project(target_project_id, cx) {
+                if chosen.is_some() {
+                    self.select_access_mode_for_chat(&chat_id, chosen, cx);
+                }
                 self.refresh_repo_state(&target, RefreshReason::ProjectActivated);
             }
             return;

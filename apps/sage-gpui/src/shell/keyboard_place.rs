@@ -29,8 +29,14 @@ impl WorkbenchView {
     pub(super) fn replace_lost_place(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let left = self.left_place(self.last_mode, cx);
         let returned = left.is_some() && left == window.focused(cx);
+        let lost_in = window.focus_lost_restore_target(cx);
+        let right_pane = self.agent_view.read(cx).right_pane().clone();
         self.keep_keyboard(window, cx);
-        if returned && let Some(place) = self.usual_place(cx) {
+        if let Some(place) = lost_in.filter(|it| right_pane.read(cx).holds(it, window)) {
+            cx.defer_in(window, move |_, window, cx| {
+                right_pane.update(cx, |pane, cx| pane.take_keyboard(&place, window, cx));
+            });
+        } else if returned && let Some(place) = self.usual_place(cx) {
             cx.defer_in(window, move |_, window, cx| window.focus(&place, cx));
         }
     }
@@ -56,7 +62,7 @@ impl WorkbenchView {
             return None;
         }
         let in_surface = || self.surface_view.read(cx).composer_focus(cx);
-        self.shown_chat(cx)
+        self.visible_agent_chat(cx)
             .map(|pane| pane.read(cx).composer_focus(cx))
             .or_else(in_surface)
     }

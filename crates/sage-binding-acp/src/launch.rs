@@ -2,23 +2,11 @@ use std::{ffi::OsString, path::PathBuf};
 
 use sage_acp_core::{
     AdapterRuntimeError, ArtifactExpectation, BoundedEnvironment, BoundedOsArgs, LaunchSpec,
-    ManifestExpectation, contained_launch_spec, digest_identity,
+    contained_launch_spec, digest_identity,
 };
 use sage_project::ProjectRootAuthority;
 
 use super::{AdmittedStandardAcpBinding, StandardAcpProfile};
-
-struct LaunchParts {
-    binding_digest: [u8; 32],
-    runtime_epoch: u64,
-    runtime_path: PathBuf,
-    runtime_sha256: [u8; 32],
-    runtime_byte_len: u64,
-    manifest: Option<ManifestExpectation>,
-    environment: BoundedEnvironment,
-    artifact_identity: [u8; 32],
-    extra_args: Vec<String>,
-}
 
 pub(crate) struct AcpLaunchAuthority {
     profile: &'static StandardAcpProfile,
@@ -26,46 +14,12 @@ pub(crate) struct AcpLaunchAuthority {
     runtime_epoch: u64,
     runtime_path: PathBuf,
     runtime_sha256: [u8; 32],
-    artifact_identity: [u8; 32],
     runtime_byte_len: u64,
-    manifest: Option<ManifestExpectation>,
     environment: BoundedEnvironment,
     extra_args: Vec<String>,
 }
 
 impl AcpLaunchAuthority {
-    fn build(
-        profile: &'static StandardAcpProfile,
-        parts: LaunchParts,
-    ) -> Result<Self, AdapterRuntimeError> {
-        let LaunchParts {
-            binding_digest,
-            runtime_epoch,
-            runtime_path,
-            runtime_sha256,
-            runtime_byte_len,
-            manifest,
-            environment,
-            artifact_identity,
-            extra_args,
-        } = parts;
-        if profile.package_manifest.is_some() != manifest.is_some() {
-            return Err(AdapterRuntimeError::LaunchUnavailable);
-        }
-        Ok(Self {
-            profile,
-            binding_digest,
-            runtime_epoch,
-            runtime_path,
-            runtime_sha256,
-            artifact_identity,
-            runtime_byte_len,
-            manifest,
-            environment,
-            extra_args,
-        })
-    }
-
     #[cfg(test)]
     pub(crate) fn from_admitted_binding(
         binding: &AdmittedStandardAcpBinding,
@@ -85,33 +39,18 @@ impl AcpLaunchAuthority {
             .revalidate()
             .map_err(|_| AdapterRuntimeError::LaunchUnavailable)?;
         let candidate = binding.candidate();
-        let manifest = match candidate.package_manifest.as_ref() {
-            Some(artifact) => Some(
-                ManifestExpectation::new(
-                    artifact.path.clone(),
-                    parse_digest(&artifact.sha256)?,
-                    artifact.byte_len,
-                )
-                .map_err(|_| AdapterRuntimeError::LaunchUnavailable)?,
-            ),
-            None => None,
-        };
         let mut extra_args = profile_args;
         extra_args.extend(binding.extension().args.iter().cloned());
-        Self::build(
-            binding.profile(),
-            LaunchParts {
-                binding_digest: binding.binding_digest(),
-                runtime_epoch,
-                runtime_path: candidate.runtime.path.clone(),
-                runtime_sha256: parse_digest(&candidate.runtime.sha256)?,
-                runtime_byte_len: candidate.runtime.byte_len,
-                manifest,
-                environment,
-                artifact_identity: parse_digest(&candidate.runtime.sha256)?,
-                extra_args,
-            },
-        )
+        Ok(Self {
+            profile: binding.profile(),
+            binding_digest: binding.binding_digest(),
+            runtime_epoch,
+            runtime_path: candidate.runtime.path.clone(),
+            runtime_sha256: parse_digest(&candidate.runtime.sha256)?,
+            runtime_byte_len: candidate.runtime.byte_len,
+            environment,
+            extra_args,
+        })
     }
 
     pub(crate) fn into_launch_spec(
@@ -121,13 +60,12 @@ impl AcpLaunchAuthority {
         let fixed_args = BoundedOsArgs::new(self.fixed_args())
             .map_err(|_| AdapterRuntimeError::LaunchUnavailable)?;
         let artifact = ArtifactExpectation::new(
-            digest_identity(self.artifact_identity),
+            digest_identity(self.runtime_sha256),
             self.runtime_path,
             self.runtime_sha256,
             self.runtime_byte_len,
         )
-        .map_err(|_| AdapterRuntimeError::LaunchUnavailable)?
-        .with_manifest(self.manifest);
+        .map_err(|_| AdapterRuntimeError::LaunchUnavailable)?;
         project_root
             .revalidate()
             .map_err(|_| AdapterRuntimeError::LaunchUnavailable)?;

@@ -93,10 +93,6 @@ impl IncrementalFrameDecoder {
         self.spec = spec;
     }
 
-    pub fn envelope_spec(&self) -> EnvelopeSpec {
-        self.spec
-    }
-
     pub fn take_rejected_method(&mut self) -> Option<super::BoundedMethodTag> {
         self.rejected_method.take().map(|tag| *tag)
     }
@@ -128,6 +124,27 @@ impl IncrementalFrameDecoder {
         }
         self.pending.extend_from_slice(chunk);
         self.drain_pending()
+    }
+
+    /// Reads exactly one bounded frame and keeps any further frames of the
+    /// same chunk for the next call.
+    pub(crate) fn read_frame(
+        &mut self,
+        input: &mut impl std::io::Read,
+    ) -> Result<Option<Frame>, FrameError> {
+        let mut chunk = [0_u8; 8 * 1024];
+        loop {
+            if let Some(frame) = self.drain_pending()? {
+                return Ok(Some(frame));
+            }
+            let read = input.read(&mut chunk).map_err(|_| FrameError::Io)?;
+            if read == 0 {
+                return self.finish();
+            }
+            if let Some(frame) = self.push_chunk(&chunk[..read])? {
+                return Ok(Some(frame));
+            }
+        }
     }
 
     pub fn drain_pending(&mut self) -> Result<Option<Frame>, FrameError> {
@@ -380,11 +397,6 @@ impl<R: AsyncRead + Unpin> FrameReader<R> {
                 return Ok(Some(frame));
             }
         }
-    }
-
-    #[cfg(test)]
-    pub(super) fn assembly_capacity(&self) -> usize {
-        self.decoder.capacities().0
     }
 }
 

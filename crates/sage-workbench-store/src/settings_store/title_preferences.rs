@@ -70,10 +70,7 @@ pub(super) fn migrate(connection: &Connection) -> AppResult<()> {
 
 impl SettingsStore {
     pub fn title_preferences(&self) -> AppResult<TitlePreferences> {
-        let connection = self
-            .0
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let connection = self.lock();
         let stored = connection
             .query_row(
                 "SELECT enabled, model_overrides_json FROM title_preferences WHERE singleton = 1",
@@ -104,10 +101,7 @@ impl SettingsStore {
         let preferences = admit(preferences)?;
         let json = serde_json::to_string(&preferences.model_overrides)
             .map_err(|error| AppError::InvalidRequest(error.to_string()))?;
-        let connection = self
-            .0
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let connection = self.lock();
         connection
             .execute(
                 "INSERT INTO title_preferences (singleton, enabled, model_overrides_json)

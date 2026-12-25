@@ -170,7 +170,6 @@ pub struct BrowserPane {
     pub(super) downloads_open: bool,
     nav_history_menu: Option<context_menu::NavHistoryMenu>,
     page_context_menu: Option<context_menu::PageContextMenuState>,
-    pub(super) page_context_seq: u64,
     pub(super) last_downloads_rev: u64,
     pub(super) downloads_watch_task: Option<Task<()>>,
     pub(super) find_open: bool,
@@ -225,7 +224,9 @@ pub struct BrowserPane {
     pub(super) pane_focus: FocusHandle,
     pub(super) preview_focus: FocusHandle,
     pub(super) menu_trigger_focus: FocusHandle,
+    pub(super) site_info_focus: FocusHandle,
     pub(super) menu_focus: FocusHandle,
+    pub(super) menu_opener: FocusHandle,
     pub(super) pending_preview_focus: bool,
     pub(super) pointer_selecting: bool,
     pub(super) pointer_presses: u64,
@@ -291,8 +292,9 @@ impl Render for BrowserPane {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.display_scale = f64::from(window.scale_factor()).clamp(1.0, 4.0);
         self.sync_render_inputs(window, cx);
-        if !self.menu_open && self.menu_focus.contains_focused(window, cx) {
-            window.focus(&self.menu_trigger_focus, cx);
+        let menu_is_open = self.menu_open || self.omnibox.site_info_open;
+        if !menu_is_open && self.menu_focus.contains_focused(window, cx) {
+            window.focus(&self.menu_opener, cx);
         }
         self.sync_color_scheme(cx);
         self.sync_desktop_viewport_if_needed(cx);
@@ -372,7 +374,7 @@ impl Render for BrowserPane {
                 el.child(console_drawer::render_console_drawer(self, palette, cx))
             })
             .when(!sandbox, |el| {
-                el.children(site_info::render_pane_popovers(self, palette, cx))
+                el.children(site_info::render_pane_popovers(self, palette, window, cx))
             })
     }
 }

@@ -85,7 +85,7 @@ pub fn settle_terminal(transaction: &Transaction<'_>, session: &str) -> Result<(
     Ok(())
 }
 
-pub(crate) fn charge(connection: &Connection, session: &str, delta: i64) -> Result<(), StoreError> {
+fn charge(connection: &Connection, session: &str, delta: i64) -> Result<(), StoreError> {
     if delta > 0 {
         let current: i64 = connection.query_row(
             "SELECT shared_payload_bytes FROM acp_store_usage WHERE singleton=1",
@@ -102,10 +102,14 @@ pub(crate) fn charge(connection: &Connection, session: &str, delta: i64) -> Resu
             });
         }
     }
-    connection.execute("UPDATE acp_session_usage SET payload_bytes=payload_bytes+?2,revision=revision+1 WHERE session_id=?1", params![session,delta])?;
-    connection.execute("UPDATE acp_project_usage SET payload_bytes=payload_bytes+?2,revision=revision+1 WHERE project_id=(SELECT project_id FROM agent_sessions WHERE id=?1)", params![session,delta])?;
-    connection.execute("UPDATE acp_store_usage SET shared_payload_bytes=shared_payload_bytes+?1,revision=revision+1 WHERE singleton=1", [delta])?;
-    Ok(())
+    super::usage::record(
+        connection,
+        session,
+        super::usage::Growth {
+            workspace_bytes: delta,
+            ..Default::default()
+        },
+    )
 }
 
 pub fn invalidate_active(connection: &Connection) -> Result<(), StoreError> {

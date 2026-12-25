@@ -1,5 +1,6 @@
 //! Per-project terminal authority validating each terminal against its owning project generation.
 
+use sage_core::sync::lock;
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
 
@@ -49,10 +50,7 @@ impl TerminalProjectAuthority {
     }
 
     pub fn active_project_key(&self) -> String {
-        let guard = self
-            .inner
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let guard = lock(&self.inner);
         guard.active_project.clone()
     }
 
@@ -63,10 +61,7 @@ impl TerminalProjectAuthority {
         next_project_id: Option<&str>,
     ) -> Option<(SageProjectId, ProjectGeneration)> {
         let target = normalize_project_key(next_project_id);
-        let mut guard = self
-            .inner
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut guard = lock(&self.inner);
         if guard.active_project == target {
             return None;
         }
@@ -85,10 +80,7 @@ impl TerminalProjectAuthority {
     }
 
     pub fn current_scope(&self) -> Result<TerminalScope, TerminalError> {
-        let guard = self
-            .inner
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let guard = lock(&self.inner);
         let gen_num = *guard
             .live_projects
             .get(&guard.active_project)
@@ -109,10 +101,7 @@ impl TerminalProjectAuthority {
         project: &SageProjectId,
         generation: ProjectGeneration,
     ) -> Result<(), TerminalError> {
-        let guard = self
-            .inner
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let guard = lock(&self.inner);
         let &live_gen = guard
             .live_projects
             .get(project.as_str())
@@ -131,10 +120,7 @@ impl TerminalProjectAuthority {
         if project_id == HOME_TERMINAL_PROJECT_ID {
             return None;
         }
-        let mut guard = self
-            .inner
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut guard = lock(&self.inner);
         guard.live_projects.remove(project_id)?;
         if guard.active_project == project_id {
             guard.active_project = HOME_TERMINAL_PROJECT_ID.to_owned();
@@ -151,10 +137,7 @@ impl TerminalProjectAuthority {
 
     /// Bumps a reloaded project's generation so its prior terminals fail authorization.
     pub fn reload_project(&self, project_id: &str) -> Option<(SageProjectId, ProjectGeneration)> {
-        let mut guard = self
-            .inner
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut guard = lock(&self.inner);
         let next = guard.next_generation;
         guard.next_generation = guard.next_generation.saturating_add(1);
         guard.live_projects.insert(project_id.to_owned(), next);
@@ -167,10 +150,7 @@ impl TerminalProjectAuthority {
     /// (always keeping `HOME_TERMINAL_PROJECT_ID` and the current active project).
     pub fn reconcile_live_projects(&self, live_ids: &[String]) -> Vec<SageProjectId> {
         let live_set: HashSet<&str> = live_ids.iter().map(String::as_str).collect();
-        let mut guard = self
-            .inner
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut guard = lock(&self.inner);
         let stale_keys: Vec<String> = guard
             .live_projects
             .keys()

@@ -1,5 +1,6 @@
 use rusqlite::{Connection, OptionalExtension, params};
 use sage_core::error::{AppError, AppResult};
+use sage_core::sync::lock;
 use sage_db::error::SqliteResultExt;
 
 use super::SettingsStore;
@@ -163,26 +164,6 @@ impl SettingsStore {
         Ok(token)
     }
 
-    pub fn chat_access_pending(
-        &self,
-        session_id: &str,
-        mode: SessionAccessMode,
-        token: &str,
-        now: i64,
-    ) -> AppResult<bool> {
-        validate_session(session_id)?;
-        Ok(self
-            .lock()
-            .query_row(
-                "SELECT EXISTS(SELECT 1 FROM chat_access_confirmations
-             WHERE session_id=?1 AND mode=?2 AND token=?3 AND expires_at > ?4)",
-                params![session_id, mode_text(mode), token, now],
-                |row| row.get::<_, bool>(0),
-            )
-            .db()?
-            && mode.needs_confirmation())
-    }
-
     pub fn grant_chat_access(
         &self,
         session_id: &str,
@@ -333,9 +314,7 @@ impl SettingsStore {
     }
 
     pub(super) fn lock(&self) -> std::sync::MutexGuard<'_, Connection> {
-        self.0
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
+        lock(&self.0)
     }
 }
 
@@ -343,43 +322,23 @@ pub fn forget_removed_chat_access(
     database: &sage_db::database::Database,
     settings: &SettingsStore,
 ) {
-    let result = settings.retain_chat_access(|session| {
+    let exists = |table: &str, id: &str| {
         database
             .connection()
             .query_row(
-                "SELECT EXISTS(SELECT 1 FROM agent_sessions WHERE id=?1)",
-                [session],
+                &format!("SELECT EXISTS(SELECT 1 FROM {table} WHERE id=?1)"),
+                [id],
                 |row| row.get::<_, bool>(0),
             )
             .db()
-    });
-    if let Err(error) = result {
+    };
+    if let Err(error) = settings.retain_chat_access(|session| exists("agent_sessions", session)) {
         tracing::warn!(?error, "Chat access cleanup will retry later");
     }
-    let draft_result = settings.retain_chat_draft_access(|chat_id| {
-        database
-            .connection()
-            .query_row(
-                "SELECT EXISTS(SELECT 1 FROM chats WHERE id=?1)",
-                [chat_id],
-                |row| row.get::<_, bool>(0),
-            )
-            .db()
-    });
-    if let Err(error) = draft_result {
+    if let Err(error) = settings.retain_chat_draft_access(|chat| exists("chats", chat)) {
         tracing::warn!(?error, "Chat draft access cleanup will retry later");
     }
-    let overview_result = settings.retain_overview_chats(|chat_id| {
-        database
-            .connection()
-            .query_row(
-                "SELECT EXISTS(SELECT 1 FROM chats WHERE id=?1)",
-                [chat_id],
-                |row| row.get::<_, bool>(0),
-            )
-            .db()
-    });
-    if let Err(error) = overview_result {
+    if let Err(error) = settings.retain_overview_chats(|chat| exists("chats", chat)) {
         tracing::warn!(?error, "Overview chat cleanup will retry later");
     }
 }

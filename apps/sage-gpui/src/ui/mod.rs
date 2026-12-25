@@ -4,6 +4,7 @@
 //! uses.
 
 mod cached_view;
+mod can_disable;
 mod context_menu;
 mod controls;
 mod dialog;
@@ -19,6 +20,7 @@ mod status;
 mod toast;
 
 pub use cached_view::cached_unless_screen_reader;
+pub use can_disable::{CanDisable, ReadAsDisabled};
 pub use context_menu::{ContextMenu, ContextMenuItem};
 pub use controls::{
     SegmentSize, action_button, check_mark, confirm_buttons, divider, first_click, inline_pill,
@@ -31,7 +33,7 @@ pub use key_caps::key_caps;
 pub use keyboard_stop::{KeyboardStop, follow_keyboard, keyboard_ring, on_reached};
 pub(crate) use menu::with_menu_keys;
 pub use menu::{
-    MenuRow, context_menu_separator, context_menu_surface, menu_caption, menu_separator,
+    MenuRow, context_menu_separator, context_menu_surface, menu_caption, menu_separator, picks,
 };
 pub use menu_scroll::MenuScroll;
 pub use motion::{GROW_HEIGHT, GROW_WIDTH, SETTLE, SHRINK_WIDTH, apply_reduced_motion};

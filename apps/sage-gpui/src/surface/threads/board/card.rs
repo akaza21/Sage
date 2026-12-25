@@ -1,7 +1,7 @@
 use gpui::{
     AnyElement, AppContext as _, Context, FontWeight, InteractiveElement as _, IntoElement as _,
-    MouseButton, ParentElement as _, Role, SharedString, StatefulInteractiveElement as _,
-    Styled as _, Window, div, prelude::FluentBuilder as _, px, relative, transparent_black,
+    ParentElement as _, Role, SharedString, StatefulInteractiveElement as _, Styled as _, Window,
+    div, prelude::FluentBuilder as _, px, relative, transparent_black,
 };
 use gpui_component::{Icon, IconName, h_flex, v_flex};
 use gpui_kit_assets::IconName as AssetIcon;
@@ -9,12 +9,11 @@ use gpui_kit_assets::IconName as AssetIcon;
 use super::super::ThreadsPage;
 use super::super::details::SubagentLine;
 use super::super::layout::Layout;
-use super::super::rows::{
-    RowLook, render_more_button, render_peek_button, row_group, thread_menu_at_pointer,
-};
+use super::super::rows::{RowLook, render_peek_button, row_group};
 use super::super::table::TableThread;
 use super::Grouping;
 use super::lanes::DraggedCard;
+use crate::surface::row_list::ListPage as _;
 use crate::theme::harness_mark;
 use crate::ui::{Status, inline_pill, project_mark, status_label, unread_dot};
 
@@ -83,7 +82,7 @@ impl ThreadsPage {
                         cx.stop_propagation();
                         this.click_item(&open_id, window, cx);
                     }))
-                    .on_mouse_down(MouseButton::Right, thread_menu_at_pointer(id, cx))
+                    .map(|row| Self::with_menu(row, id, cx))
                     .when_some(dragged, |card, dragged| {
                         card.on_drag(dragged, |dragged, _, _, cx| cx.new(|_| dragged.clone()))
                     })
@@ -189,7 +188,7 @@ impl ThreadsPage {
                     .age(thread.row.thread.updated_at, look.now_ms)
                     .map(|age| div().flex_shrink_0().text_size(px(11.5)).child(age)),
             )
-            .child(render_more_button(id, look, cx).size(px(24.0)))
+            .child(self.more_button(id, cx).size(px(24.0)))
             .into_any_element()
     }
 
@@ -249,7 +248,7 @@ impl ThreadsPage {
                         if asks {
                             this.show_in_peek(&open_id, window, cx);
                         } else {
-                            this.open_item(&open_id, cx);
+                            this.activate(&open_id, cx);
                         }
                     }))
                     .child(label)

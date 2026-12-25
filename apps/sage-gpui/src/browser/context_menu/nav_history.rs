@@ -1,17 +1,17 @@
 //! Browser right-click Back/Forward history dropdown (`T3`, `P3-2`, ref `21-back-history.png`).
 
 use gpui::{
-    AnyElement, Context, Div, Hsla, InteractiveElement, IntoElement, ParentElement, SharedString,
-    Stateful, StatefulInteractiveElement, Styled, div, prelude::FluentBuilder as _, px,
+    AnyElement, Context, Hsla, InteractiveElement, IntoElement, ParentElement, SharedString,
+    StatefulInteractiveElement, Styled, div, prelude::FluentBuilder as _, px,
 };
 use gpui_component::Icon;
 
-use crate::popover::{popover_menu_row_shell, popover_surface, render_anchored_popover};
+use crate::popover::{closing, popover_menu_row_shell, popover_surface, render_anchored_popover};
 use crate::theme::SagePalette;
 
 use super::super::BrowserPane;
 use super::super::worker::WorkerCommand;
-use crate::ui::{KeyboardStop as _, icon_button};
+use crate::ui::{CanDisable, KeyboardStop as _, ReadAsDisabled as _, icon_button};
 
 pub(in crate::browser) fn nav_icon_btn(
     id: &'static str,
@@ -19,7 +19,7 @@ pub(in crate::browser) fn nav_icon_btn(
     tip: &'static str,
     enabled: bool,
     p: SagePalette,
-) -> Stateful<Div> {
+) -> CanDisable {
     let fg: Hsla = if enabled {
         p.text_secondary
     } else {
@@ -30,6 +30,7 @@ pub(in crate::browser) fn nav_icon_btn(
         .when(!enabled, |d| d.cursor_default())
         .keyboard_stop(&p)
         .when(enabled, |d| d.hover(|h| h.bg(p.row_hover)))
+        .read_as_disabled(!enabled)
 }
 
 pub(in crate::browser) fn dismiss_menu_popover(
@@ -39,20 +40,7 @@ pub(in crate::browser) fn dismiss_menu_popover(
     clear: fn(&mut BrowserPane) -> bool,
     cx: &mut Context<BrowserPane>,
 ) -> AnyElement {
-    let ent = cx.entity();
-    render_anchored_popover(
-        key,
-        anchor,
-        body,
-        move |cx| {
-            ent.update(cx, |this, cx| {
-                let was = clear(this);
-                was.then(|| cx.notify());
-                was
-            })
-        },
-        cx,
-    )
+    render_anchored_popover(key, anchor, body, closing(&cx.entity(), clear), cx)
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

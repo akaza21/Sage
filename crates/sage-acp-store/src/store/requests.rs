@@ -1,35 +1,11 @@
 use rusqlite::{Transaction, params};
 
-#[cfg(any(test, feature = "test-support"))]
-use sage_acp_protocol::lifecycle::ServerRequestState;
-#[cfg(any(test, feature = "test-support"))]
-use sage_acp_protocol::permissions::DeclineCommit;
-#[cfg(any(test, feature = "test-support"))]
-use sage_acp_protocol::permissions::{PermissionError, PermissionJournal};
 use sage_acp_protocol::{contract::SageItemId, permissions::PermissionIntent};
 
 use super::{
     EntityMutation, MutationDisposition, StoreError,
-    facts::{append_fact_payload, next_projection_revision, publish_projection},
+    facts::{append_fact_payload, commit, next_projection_revision, publish_projection},
 };
-#[cfg(any(test, feature = "test-support"))]
-use super::{RequestStateCommand, apply_request_state};
-
-#[cfg(any(test, feature = "test-support"))]
-pub struct PermissionDecisionJournal<'a> {
-    connection: &'a mut rusqlite::Connection,
-    now_millis: i64,
-}
-
-#[cfg(any(test, feature = "test-support"))]
-impl<'a> PermissionDecisionJournal<'a> {
-    pub fn new(connection: &'a mut rusqlite::Connection, now_millis: i64) -> Self {
-        Self {
-            connection,
-            now_millis,
-        }
-    }
-}
 
 pub(crate) fn receive_permission_request(
     connection: &mut rusqlite::Connection,
@@ -38,9 +14,7 @@ pub(crate) fn receive_permission_request(
 ) -> Result<EntityMutation, StoreError> {
     let transaction = connection.transaction()?;
     let result = receive_permission_request_in(&transaction, intent, now_millis)?;
-    transaction
-        .commit()
-        .map_err(|_| StoreError::CommitUnknown)?;
+    commit(transaction)?;
     Ok(result)
 }
 
@@ -65,7 +39,8 @@ pub(super) fn receive_permission_request_in(
     let payload_bytes = i64::try_from(intent.normalized_payload_json.len())
         .map_err(|_| StoreError::PayloadTooLarge)?;
     super::permission_item::ensure_request_capacity(transaction, intent, payload_bytes)?;
-    super::permission_item::ensure_capacity(transaction, intent, payload_bytes)?;
+    let growth = super::usage::Growth::items(1, payload_bytes);
+    super::usage::ensure_capacity(transaction, intent.session_id.as_str(), growth)?;
     super::permission_item::ensure_absent(transaction, intent)?;
     let projection = next_projection_revision(
         transaction,
@@ -102,7 +77,7 @@ pub(super) fn receive_permission_request_in(
             now_millis
         ],
     )?;
-    super::permission_item::update_usage(transaction, intent, payload_bytes)?;
+    super::usage::record(transaction, intent.session_id.as_str(), growth)?;
     transaction.execute(
         "INSERT INTO server_requests(
            id,project_id,chat_id,session_id,turn_id,runtime_epoch,binding_digest,
@@ -139,145 +114,6 @@ pub(super) fn receive_permission_request_in(
         projection_revision: projection,
         disposition: MutationDisposition::Applied,
     })
-}
-
-#[cfg(any(test, feature = "test-support"))]
-impl PermissionJournal for PermissionDecisionJournal<'_> {
-    fn commit_decline(
-        &mut self,
-        intent: &PermissionIntent,
-    ) -> Result<DeclineCommit, PermissionError> {
-        commit_decline(self.connection, intent, self.now_millis)
-            .map_err(|_| PermissionError::Durable)
-    }
-
-    fn response_queued(&mut self, intent: &PermissionIntent) -> Result<(), PermissionError> {
-        advance(
-            self.connection,
-            intent,
-            ServerRequestState::ResponseQueued,
-            self.now_millis,
-        )
-        .map(|_| ())
-        .map_err(|_| PermissionError::Durable)
-    }
-
-    fn resolved_declined(&mut self, intent: &PermissionIntent) -> Result<(), PermissionError> {
-        advance(
-            self.connection,
-            intent,
-            ServerRequestState::ResolvedDeclined,
-            self.now_millis,
-        )
-        .map(|_| ())
-        .map_err(|_| PermissionError::Durable)
-    }
-}
-
-#[cfg(any(test, feature = "test-support"))]
-pub type DenyOnlyPermissionJournal<'a> = PermissionDecisionJournal<'a>;
-
-#[cfg(any(test, feature = "test-support"))]
-fn commit_decline(
-    connection: &mut rusqlite::Connection,
-    intent: &PermissionIntent,
-    now: i64,
-) -> Result<DeclineCommit, StoreError> {
-    let transaction = connection.transaction()?;
-    let result = commit_decline_in(&transaction, intent, now)?;
-    transaction
-        .commit()
-        .map_err(|_| StoreError::CommitUnknown)?;
-    Ok(result)
-}
-
-#[cfg(any(test, feature = "test-support"))]
-fn commit_decline_in(
-    transaction: &Transaction<'_>,
-    intent: &PermissionIntent,
-    now: i64,
-) -> Result<DeclineCommit, StoreError> {
-    super::request_identity::validate_payload(intent)?;
-    let existing =
-        super::request_identity::find(transaction, intent)?.ok_or(StoreError::Conflict {
-            resource: "request",
-        })?;
-    super::request_identity::verify(&existing, intent)?;
-    if matches!(
-        existing.state.as_str(),
-        "declineCommitted" | "responseQueued" | "resolvedDeclined"
-    ) {
-        return Ok(DeclineCommit::IdenticalDuplicate);
-    }
-    if !matches!(
-        existing.state.as_str(),
-        "received" | "asked" | "declinePending"
-    ) {
-        return Err(StoreError::InvalidTransition {
-            resource: "request",
-        });
-    }
-    if matches!(existing.state.as_str(), "received" | "asked") {
-        ensure_one(
-            transaction.execute(
-                "UPDATE server_requests SET state='declinePending',revision=revision+1,
-                 updated_at=?2 WHERE id=?1",
-                params![intent.request_id.as_str(), now],
-            )?,
-            "request",
-        )?;
-    }
-    ensure_one(
-        transaction.execute(
-            "UPDATE server_requests SET state='declineCommitted',revision=revision+1,
-             updated_at=?2 WHERE id=?1",
-            params![intent.request_id.as_str(), now],
-        )?,
-        "request",
-    )?;
-    let projection = next_projection_revision(
-        transaction,
-        intent.project_id.as_str(),
-        intent.chat_id.as_str(),
-    )?;
-    append_request_fact(transaction, intent, "declineCommitted", projection, now)?;
-    publish_projection(
-        transaction,
-        intent.project_id.as_str(),
-        intent.chat_id.as_str(),
-        intent.session_id.as_str(),
-        projection,
-        now,
-    )?;
-    Ok(DeclineCommit::Applied)
-}
-
-#[cfg(any(test, feature = "test-support"))]
-fn advance(
-    connection: &mut rusqlite::Connection,
-    intent: &PermissionIntent,
-    state: ServerRequestState,
-    now: i64,
-) -> Result<EntityMutation, StoreError> {
-    let row = super::request_identity::find(connection, intent)?.ok_or(StoreError::Conflict {
-        resource: "request",
-    })?;
-    super::request_identity::verify(&row, intent)?;
-    apply_request_state(
-        connection,
-        RequestStateCommand {
-            project_id: intent.project_id.clone(),
-            chat_id: intent.chat_id.clone(),
-            session_id: intent.session_id.clone(),
-            turn_id: intent.turn_id.clone(),
-            runtime_epoch: intent.runtime_epoch,
-            request_id: intent.request_id.clone(),
-            state,
-            kept_answers: None,
-            user_deny_note: None,
-            now_millis: now,
-        },
-    )
 }
 
 fn append_request_fact(
@@ -325,12 +161,4 @@ fn duplicate(
         .map_err(|_| StoreError::Corrupt("projection revision"))?,
         disposition: MutationDisposition::Duplicate,
     })
-}
-#[cfg(any(test, feature = "test-support"))]
-fn ensure_one(changed: usize, resource: &'static str) -> Result<(), StoreError> {
-    if changed == 1 {
-        Ok(())
-    } else {
-        Err(StoreError::Corrupt(resource))
-    }
 }

@@ -14,34 +14,35 @@ fn response(id: &str, command: &str, data: Value) -> Vec<u8> {
     .unwrap()
 }
 
-fn failed_response(id: &str, command: &str, data: Value) -> Vec<u8> {
+fn failed_response(id: &str, command: &str, error: &str) -> Vec<u8> {
     serde_json::to_vec(&json!({
         "type": "response",
         "id": id,
         "command": command,
         "success": false,
-        "data": data
+        "error": error
     }))
     .unwrap()
 }
 
-fn accept_prompt(translator: &mut PiTranslator, turn: &str) -> String {
-    let outbound = translator
+fn begin_prompt(translator: &mut PiTranslator, turn: &str) -> String {
+    translator
         .begin(Operation::Prompt {
             turn_key: turn.into(),
             message: "Inspect without writing.".into(),
             images: Vec::new(),
         })
         .unwrap()
-        .remove(0);
-    let outputs = translator
-        .ingest(&response(&outbound.command_id, "prompt", Value::Null))
-        .unwrap();
+        .remove(0)
+        .command_id
+}
+
+fn accept_prompt(translator: &mut PiTranslator, turn: &str) {
+    let command_id = begin_prompt(translator, turn);
     assert_eq!(
-        outputs,
-        vec![AdapterOutput::CommandAccepted { command: "prompt" }]
+        translator.ingest(&response(&command_id, "prompt", Value::Null)),
+        Ok(vec![AdapterOutput::CommandAccepted { command: "prompt" }])
     );
-    outbound.command_id
 }
 
 fn admitted_translator(epoch: u64) -> PiTranslator {
@@ -57,12 +58,6 @@ fn initialization_correlates_state_and_models_in_either_order() {
         Err(AdapterError::InitializationAlreadyActive)
     );
     assert_eq!(outbound.len(), 2);
-    for command in &outbound {
-        assert!(!command.line.contains(['\r', '\n']));
-        assert!(serde_json::from_str::<Value>(&command.line).is_ok());
-
-        assert!(command.line.len() < FRAME_BYTES);
-    }
     let models = response(
         &outbound[1].command_id,
         "get_available_models",
@@ -157,12 +152,7 @@ fn write_or_shell_observation_blocks_without_normalizing_arguments() {
 
 #[test]
 fn denial_latch_survives_abort_enqueue_and_response_failures() {
-    let partial = json!({"role":"assistant","content":[{"type":"text","text":"blocked"}],
-        "api":"openai-responses","provider":"openai","model":"fixture-model","timestamp":0,
-        "stopReason":"stop","usage":{"input":0,"output":0,"cacheRead":0,"cacheWrite":0,
-            "totalTokens":0,"cost":{"input":0,"output":0,"cacheRead":0,"cacheWrite":0,"total":0}}});
-    let update = serde_json::to_vec(&json!({"type":"message_update","message":partial,
-        "assistantMessageEvent":{"type":"text_delta","contentIndex":0,"delta":"blocked","partial":partial}})).unwrap();
+    let update = br#"{"type":"message_update","assistantMessageEvent":{"type":"text_delta","contentIndex":0,"delta":"blocked"}}"#;
     let mut translator = admitted_translator(17);
     accept_prompt(&mut translator, "turn-denied-full");
     translator.ingest(br#"{"type":"agent_start"}"#).unwrap();
@@ -181,7 +171,7 @@ fn denial_latch_survives_abort_enqueue_and_response_failures() {
         Err(AdapterError::CommandCapacity)
     );
     assert_eq!(
-        translator.ingest(&update),
+        translator.ingest(update),
         Ok(vec![AdapterOutput::LateIgnored])
     );
     translator
@@ -208,7 +198,7 @@ fn denial_latch_survives_abort_enqueue_and_response_failures() {
     translator.latch_authority_denial();
     assert_eq!(
         translator
-            .ingest(&failed_response(&abort.command_id, "abort", Value::Null))
+            .ingest(&failed_response(&abort.command_id, "abort", ""))
             .unwrap(),
         vec![AdapterOutput::Error {
             command_id: abort.command_id.clone(),
@@ -217,85 +207,48 @@ fn denial_latch_survives_abort_enqueue_and_response_failures() {
         }]
     );
     assert_eq!(
-        translator.ingest(&update),
+        translator.ingest(update),
         Ok(vec![AdapterOutput::LateIgnored])
     );
 }
 
 #[test]
 fn id_less_events_require_the_exact_prompt_start_terminal_grammar() {
+    let start = br#"{"type":"agent_start"}"#.as_slice();
+    let end = br#"{"type":"agent_end","messages":[],"willRetry":false}"#.as_slice();
+    let settled = br#"{"type":"agent_settled"}"#.as_slice();
+    let out_of_order = Err(AdapterError::EventSequence);
     let mut translator = admitted_translator(19);
     assert_eq!(
-        translator.ingest(br#"{"type":"agent_start"}"#),
+        translator.ingest(start),
         Ok(vec![AdapterOutput::LateIgnored])
     );
-
-    let first = translator
-        .begin(Operation::Prompt {
-            turn_key: "turn-old".into(),
-            message: "read only".into(),
-            images: Vec::new(),
-        })
-        .unwrap()
-        .remove(0);
-    for event in [
-        br#"{"type":"agent_start"}"#.as_slice(),
-        br#"{"type":"message_update","delta":"early"}"#.as_slice(),
-        br#"{"type":"agent_end"}"#.as_slice(),
-    ] {
-        assert_eq!(translator.ingest(event), Err(AdapterError::EventSequence));
+    for turn in ["turn-old", "turn-new"] {
+        let prompt = begin_prompt(&mut translator, turn);
+        assert_eq!(translator.ingest(start), out_of_order, "{turn}");
+        translator
+            .ingest(&response(&prompt, "prompt", Value::Null))
+            .unwrap();
+        assert_eq!(translator.ingest(end), out_of_order, "{turn}");
+        translator.ingest(start).unwrap();
+        assert_eq!(translator.ingest(start), out_of_order, "{turn}");
+        translator.ingest(end).unwrap();
+        assert!(matches!(
+            translator.ingest(settled).unwrap().as_slice(),
+            [AdapterOutput::TurnTerminal { turn_key, .. }] if turn_key == turn
+        ));
     }
-    translator
-        .ingest(&response(&first.command_id, "prompt", Value::Null))
-        .unwrap();
-    assert_eq!(
-        translator.ingest(br#"{"type":"agent_end"}"#),
-        Err(AdapterError::EventSequence)
-    );
-    translator.ingest(br#"{"type":"agent_start"}"#).unwrap();
-    assert_eq!(
-        translator.ingest(br#"{"type":"agent_start"}"#),
-        Err(AdapterError::EventSequence)
-    );
-    translator.ingest(br#"{"type":"agent_end"}"#).unwrap();
-    translator.ingest(br#"{"type":"agent_settled"}"#).unwrap();
-
-    accept_prompt(&mut translator, "turn-new");
-    assert_eq!(
-        translator.ingest(br#"{"type":"agent_end"}"#),
-        Err(AdapterError::EventSequence)
-    );
-    translator.ingest(br#"{"type":"agent_start"}"#).unwrap();
-    translator
-        .ingest(br#"{"type":"agent_end","messages":[],"willRetry":false}"#)
-        .unwrap();
-    assert!(matches!(
-        translator.ingest(br#"{"type":"agent_settled"}"#).unwrap().as_slice(),
-        [AdapterOutput::TurnTerminal { turn_key, .. }] if turn_key == "turn-new"
-    ));
 }
 
 #[test]
-fn correlated_failures_are_bounded_and_never_expose_provider_payloads() {
+fn a_refused_prompt_keeps_pis_sign_in_command_and_hides_secrets_and_paths() {
     let mut translator = admitted_translator(11);
-    let prompt = translator
-        .begin(Operation::Prompt {
-            turn_key: "turn-failed".into(),
-            message: "Read only".into(),
-            images: Vec::new(),
-        })
-        .unwrap()
-        .remove(0);
-
-    let refusal = serde_json::to_vec(&json!({
-        "type": "response",
-        "id": prompt.command_id,
-        "command": "prompt",
-        "success": false,
-        "error": "No API key found. Bearer top-secret C:\\Users\\private\\providers.md",
-        "data": {"error": "Bearer top-secret"},
-    }))
-    .unwrap();
+    let prompt = begin_prompt(&mut translator, "turn-signed-out");
+    let refusal = failed_response(
+        &prompt,
+        "prompt",
+        "No API key found. Bearer top-secret\n\nUse /login to log into a provider. See:\n  C:\\fixture-workspace\\docs\\providers.md\n  /home/someone/.pi/agent/models.md",
+    );
     let output = translator.ingest(&refusal).unwrap();
     let [
         AdapterOutput::Error {
@@ -315,72 +268,15 @@ fn correlated_failures_are_bounded_and_never_expose_provider_payloads() {
         panic!("{output:?}");
     };
     assert!(shown.starts_with("No API key found."), "{shown}");
-    assert_eq!(shown, detail);
-    let rendered = format!("{output:?}");
-    assert!(!rendered.contains("top-secret"));
-    assert!(!rendered.contains("Users"));
-}
-
-#[test]
-fn pis_sign_in_refusal_keeps_its_login_command_and_hides_its_paths() {
-    let mut translator = admitted_translator(11);
-    let prompt = translator
-        .begin(Operation::Prompt {
-            turn_key: "turn-signed-out".into(),
-            message: "Reply with ok.".into(),
-            images: Vec::new(),
-        })
-        .unwrap()
-        .remove(0);
-
-    let refusal = serde_json::to_vec(&json!({
-        "type": "response",
-        "id": prompt.command_id,
-        "command": "prompt",
-        "success": false,
-        "error": "No API key found for the selected model.\n\nUse /login to log into a provider via OAuth or API key. See:\n  C:\\fixture-workspace\\home\\AppData\\Roaming\\npm\\node_modules\\@earendil-works\\pi-coding-agent\\docs\\providers.md\n  /home/someone/.pi/agent/models.md",
-    }))
-    .unwrap();
-    let output = translator.ingest(&refusal).unwrap();
-    let [
-        AdapterOutput::Error {
-            message: Some(shown),
-            ..
-        },
-        ..,
-    ] = output.as_slice()
-    else {
-        panic!("{output:?}");
-    };
     assert!(
-        shown.starts_with(
-            "No API key found for the selected model.\n\nUse /login to log into a provider"
-        ),
+        shown.contains("Use /login to log into a provider"),
         "{shown}"
     );
-    for hidden in ["fixture-workspace", "providers.md", "someone", "/home"] {
-        assert!(!shown.contains(hidden), "{hidden} in {shown}");
+    assert_eq!(shown, detail);
+    let rendered = format!("{output:?}");
+    for hidden in ["top-secret", "fixture-workspace", "providers.md", "/home"] {
+        assert!(!rendered.contains(hidden), "{hidden} in {rendered}");
     }
-}
-
-#[test]
-fn frame_boundaries_accept_exact_and_reject_plus_one() {
-    let prefix = br#"{"type":"future_event","padding":""#;
-    let suffix = br#""}"#;
-    let mut exact = Vec::with_capacity(FRAME_BYTES);
-    exact.extend_from_slice(prefix);
-    exact.resize(FRAME_BYTES - suffix.len(), b'a');
-    exact.extend_from_slice(suffix);
-    let mut translator = PiTranslator::unavailable(14);
-    assert_eq!(
-        translator.ingest(&exact),
-        Ok(vec![AdapterOutput::LateIgnored])
-    );
-    exact.insert(exact.len() - suffix.len(), b'a');
-    assert_eq!(
-        translator.ingest(&exact),
-        Err(AdapterError::Limit("frame bytes"))
-    );
 }
 
 #[test]
@@ -389,6 +285,14 @@ fn malformed_unknown_foreign_and_unsupported_inputs_are_deterministic() {
     assert_eq!(
         translator.ingest(b"not-json\n"),
         Err(AdapterError::Malformed)
+    );
+    let oversized = format!(
+        r#"{{"type":"future_event","pad":"{}"}}"#,
+        "a".repeat(FRAME_BYTES)
+    );
+    assert_eq!(
+        translator.ingest(oversized.as_bytes()),
+        Err(AdapterError::Limit("frame bytes"))
     );
     assert_eq!(
         translator

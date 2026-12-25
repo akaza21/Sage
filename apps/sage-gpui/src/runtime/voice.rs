@@ -12,6 +12,7 @@ mod worker;
 #[path = "voice_worker_events.rs"]
 mod worker_events;
 
+use sage_core::sync::lock;
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::process::{Child, ChildStdout, Command, Stdio};
@@ -20,10 +21,10 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
 use sage_voice::{
-    MicrophonePermissionStatus, VOICE_WORKER_ARG, VoiceDownloadProgress, VoiceInputDevice,
-    VoicePaths, WorkerCommand, current_ort_runtime_spec, delete_all_artifacts,
-    download_all_artifacts, list_input_devices, preflight_microphone_permission,
-    query_microphone_permission, request_microphone_permission, write_frame,
+    VOICE_WORKER_ARG, VoiceDownloadProgress, VoiceInputDevice, VoicePaths, WorkerCommand,
+    current_ort_runtime_spec, delete_all_artifacts, download_all_artifacts, list_input_devices,
+    preflight_microphone_permission, query_microphone_permission, request_microphone_permission,
+    write_frame,
 };
 use tokio::sync::broadcast;
 
@@ -43,9 +44,7 @@ const FLUSH_LIMIT: Duration = Duration::from_millis(1_800);
 const CANCEL_LIMIT: Duration = Duration::from_millis(300);
 
 pub(super) fn lock_or_recover<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
-    mutex
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
+    lock(mutex)
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -325,10 +324,6 @@ impl super::BackendRuntime {
 
     pub fn voice_input_devices(&self) -> Vec<VoiceInputDevice> {
         list_input_devices().unwrap_or_default()
-    }
-
-    pub fn microphone_permission_status(&self) -> MicrophonePermissionStatus {
-        query_microphone_permission()
     }
 
     pub fn start_voice_download(&self) -> Result<(), String> {

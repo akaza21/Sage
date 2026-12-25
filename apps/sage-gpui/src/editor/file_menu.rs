@@ -5,6 +5,7 @@ use crate::editor::{
     CopyFile, CopyFilePath, CutFile, DeleteEntry, OpenToTheSide, PasteFile, RenameFile, RevealFile,
 };
 use crate::file_actions::{MenuTarget, copy_full_path, system_file_rows};
+use crate::popover::closing;
 use crate::shell::keys_of;
 use crate::state::{EditorRailTab, EditorSideAt, SideCommand, WorkbenchState};
 use crate::ui::{ContextMenu, ContextMenuItem, copy_and_toast};
@@ -65,22 +66,9 @@ impl EditorView {
             MenuTarget::ActivityBar => Some(activity_bar_menu(&self.state, cx)),
             MenuTarget::Worktree { root_id, path } => worktree_menu(&self.rail, root_id, path, cx),
         }?;
-        let view = cx.entity();
         let palette = self.state.read(cx).palette();
-        let menu = ContextMenu {
-            id: MENU_ID,
-            width: MENU_WIDTH,
-            groups,
-            at: menu.position.into(),
-            host_bounds: &self.root_bounds,
-        };
-        let close = move |cx: &mut App| {
-            view.update(cx, |this, cx| {
-                if this.file_menu.take().is_some() {
-                    cx.notify();
-                }
-            });
-        };
+        let menu = ContextMenu::new(MENU_ID, menu.position.into(), groups).width(MENU_WIDTH);
+        let close = closing(&cx.entity(), |view| view.file_menu.take().is_some());
         Some(menu.render(palette, window, close, cx))
     }
 

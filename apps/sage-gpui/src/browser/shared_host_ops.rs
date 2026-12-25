@@ -8,8 +8,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use serde_json::json;
 
 use super::cdp_pipe::CdpPipeBus;
-use super::cdp_wire::lock;
 use super::chromium_launch::ClientIdentity;
+use sage_core::sync::lock;
 
 pub(super) fn identity_trace(args: std::fmt::Arguments<'_>) {
     if std::env::var_os("SAGE_BROWSER_IDENTITY_TRACE").is_some() {

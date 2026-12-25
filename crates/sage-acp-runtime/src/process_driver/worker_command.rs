@@ -230,8 +230,6 @@ pub struct ProcessLivePort {
     mailbox: Arc<DriverMailbox>,
     deadline_abort: Arc<dyn WorkerDeadlineAbort>,
     pub(super) managed_runner: Option<Arc<super::LiveRunnerHandle>>,
-    #[cfg(any(test, all(feature = "test-support", feature = "fixture")))]
-    timeout_override_millis: Option<u64>,
     #[cfg(any(test, feature = "test-support"))]
     finish_park_failure: bool,
 }
@@ -240,17 +238,14 @@ pub(crate) trait WorkerDeadlineAbort: Send + Sync + 'static {
     fn request_termination(&self, reason: TreeExit);
 }
 
-impl<F> WorkerDeadlineAbort for F
-where
-    F: Fn(TreeExit) + Send + Sync + 'static,
-{
+impl<F: Fn(TreeExit) + Send + Sync + 'static> WorkerDeadlineAbort for F {
     fn request_termination(&self, reason: TreeExit) {
         self(reason);
     }
 }
 
 impl ProcessLivePort {
-    #[cfg(any(test, all(feature = "test-support", feature = "fixture")))]
+    #[cfg(test)]
     pub(crate) fn new(
         owner: RuntimeOwner,
         mailbox: Arc<DriverMailbox>,
@@ -261,8 +256,6 @@ impl ProcessLivePort {
             mailbox,
             deadline_abort,
             managed_runner: None,
-            #[cfg(any(test, all(feature = "test-support", feature = "fixture")))]
-            timeout_override_millis: None,
             #[cfg(any(test, feature = "test-support"))]
             finish_park_failure: false,
         }
@@ -276,8 +269,6 @@ impl ProcessLivePort {
             mailbox,
             deadline_abort,
             managed_runner: Some(runner),
-            #[cfg(any(test, all(feature = "test-support", feature = "fixture")))]
-            timeout_override_millis: None,
             #[cfg(any(test, feature = "test-support"))]
             finish_park_failure: false,
         }
@@ -288,28 +279,8 @@ impl ProcessLivePort {
         self.finish_park_failure = true;
     }
 
-    #[cfg(all(any(test, feature = "test-support"), feature = "fixture"))]
-    pub(super) fn new_with_timeout(
-        owner: RuntimeOwner,
-        mailbox: Arc<DriverMailbox>,
-        deadline_abort: Arc<dyn WorkerDeadlineAbort>,
-        timeout_millis: u64,
-    ) -> Self {
-        Self {
-            owner,
-            mailbox,
-            deadline_abort,
-            managed_runner: None,
-            timeout_override_millis: Some(timeout_millis),
-            #[cfg(any(test, feature = "test-support"))]
-            finish_park_failure: false,
-        }
-    }
-
     pub(super) fn call(&self, command: WorkerCommand) -> Result<WorkerReply, HostError> {
         let deadline_millis = command.deadline_millis();
-        #[cfg(any(test, all(feature = "test-support", feature = "fixture")))]
-        let deadline_millis = self.timeout_override_millis.unwrap_or(deadline_millis);
         let deadline = Instant::now() + Duration::from_millis(deadline_millis);
         self.call_until(command, deadline)
     }

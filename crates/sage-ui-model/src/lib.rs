@@ -1,4 +1,3 @@
-mod access_mode;
 mod chat_turn;
 mod chat_turn_projection;
 mod composer;
@@ -8,11 +7,11 @@ mod subagent_identity;
 mod transcript_subagents;
 mod workbench_split;
 
-pub use access_mode::{AccessModeViewModel, MAX_ACCESS_MODES, project_access_mode};
 pub use chat_turn::{
     ChatViewModel, ChatViewModelCache, DeltaMismatch, MAX_CHAT_VIEW_TURNS, MAX_TOOL_ROLLUP_ITEMS,
     ToolRollupFamily, ToolRollupView, TurnViewModel, project_chat_page,
 };
+pub use chat_turn_projection::is_user_prompt;
 pub use composer::{
     ComposerAvailabilityInput, ComposerHarnessDiscoveryPhase, ComposerViewModel,
     MAX_EFFECTIVE_PROMPT_BYTES, SESSION_PROMPT_REFUSAL, is_transient_wait_reason,

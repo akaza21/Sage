@@ -329,13 +329,8 @@ impl BrowserPane {
             self.nav_history_menu = Some(menu);
         }
         if let Some((local_pos, hit)) = batch.page_context_hit {
-            self.page_context_seq = self.page_context_seq.wrapping_add(1);
-            self.page_context_menu = Some(super::context_menu::PageContextMenuState {
-                local_pos,
-                hit,
-                seq: self.page_context_seq,
-                ..Default::default()
-            });
+            self.page_context_menu =
+                Some(super::context_menu::PageContextMenuState { local_pos, hit });
         }
         for (intent, text) in batch.sandbox_selections {
             self.apply_sandbox_selection(intent, text, cx);

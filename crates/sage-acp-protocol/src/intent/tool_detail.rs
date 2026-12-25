@@ -1,6 +1,7 @@
 use serde::{Deserialize, Serialize};
 
 use sage_core::limits::COMMAND_RESOURCE_LIMIT;
+use sage_core::text::clip_utf8;
 
 use super::{FileChangeOperation, SafeResourceLocation};
 use crate::contract::{BoundedVec, RequiredText, SafeText};
@@ -82,11 +83,8 @@ fn clip_clean_text(raw: &str, limit: usize) -> Option<String> {
     if clean.is_empty() {
         return None;
     }
-    let mut end = clean.len().min(limit);
-    while end > 0 && !clean.is_char_boundary(end) {
-        end -= 1;
-    }
-    (!clean[..end].is_empty()).then(|| clean[..end].to_owned())
+    let clean = clip_utf8(clean, limit);
+    (!clean.is_empty()).then(|| clean.to_owned())
 }
 
 /// Typed per-category tool call metadata populated by each binding at the adapter boundary

@@ -125,7 +125,6 @@ Two capabilities exist in `agy` CLI today that ACP v1 does **not** yet expose ov
      - `fixed_args: &["acp"]`, `version_probe_args: &["--version"]`, `version_shape: StandardAcpVersionShape::DottedNumeric`
      - `client_capabilities: StandardAcpClientCapabilities { read_text_file: false, write_text_file: false }`
        - **Critical rationale (`read_text_file: false, write_text_file: false`)**: In `accept-edits` and `auto` modes, `agy acp` performs workspace file reads and writes natively under its own `--sandbox` + `--add-dir` + mode engine without emitting `session/request_permission`. Leaving both flags `false` keeps `agy acp`'s native file reads, atomic writes, and inline diff streaming working seamlessly (matching Claude Code, Codex, and Pi) without routing large workspace files over JSON-RPC stdio; the hardened `client_fs_read.rs` handler remains available for read-enabled ACP profiles.
-     - `package_manifest: None` (standalone Go binary, not an npm shim)
      - `other_tool_label: "Tool"` (respects `harness-render-contract.md` ban on harness names as tool labels)
      - `task_tool_lifecycle: true`, `vendor_updates: &[]`
      - `remediation: "Run agy acp --login in a terminal, or configure GEMINI_API_KEY / Vertex AI ADC."`
@@ -136,7 +135,7 @@ Two capabilities exist in `agy` CLI today that ACP v1 does **not** yet expose ov
    - `pub(crate) const ANTIGRAVITY_BINDING_ID: &str = "antigravity-acp";`
    - `pub(crate) const ANTIGRAVITY_MIN_VERSION: &str = "1.5.1";` (minimum release where 3P models opened to all ACP clients; versions below fail with `AntigravityAdmissionUnavailable::VersionUnsupported` -> `HarnessUnavailableReason::VersionTooOld` with `refused_below: Some("1.5.1")`).
    - `pub(crate) const ANTIGRAVITY_TESTED_VERSION: &str = "1.5.19";` (characterised baseline in `characterisation.rs`; `1.5.1..1.5.19` -> `Uncharacterised`; `1.5.19` -> `Characterised`; `> 1.5.19` -> `NewerThanTested`).
-   - `AntigravityBindingRegistration` mirrors `OpenCodeBindingRegistration`: validates direct binary (`StandardAcpArtifactProvenance::Direct`, `authentic_harness_file`, SHA-256 + `byte_len` pinned at discovery and revalidated before every launch), implements `StandardAcpBindingSource`, and holds bounded caches for `launch_models` and `known_probed_usage` keyed by `binding_digest`.
+   - `AntigravityBindingRegistration` mirrors `OpenCodeBindingRegistration`: validates direct binary (`authentic_harness_file`, SHA-256 + `byte_len` pinned at discovery and revalidated before every launch), implements `StandardAcpBindingSource`, and holds bounded caches for `launch_models` and `known_probed_usage` keyed by `binding_digest`.
 4. **`src-tauri/src/acp/bindings/registry.rs`, `registry/record.rs`, `registry/record/admission.rs` (new), `registry/record_reason.rs`, `registry/record/models.rs`, `registry/standard_acp.rs`**:
    - Add `antigravity: BindingRecord` to `BindingRegistry` (and include it in `for_harness` and `route`).
    - Add `Admission::Antigravity(Arc<AntigravityBindingRegistration>)` and `RegistryAdmissionUnavailable::Antigravity(AntigravityAdmissionUnavailable)`.

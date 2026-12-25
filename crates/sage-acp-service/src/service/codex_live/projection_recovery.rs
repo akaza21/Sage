@@ -5,6 +5,7 @@ use sage_acp_runtime::{CoordinatorActivationJournal, RuntimeHost, ZeroProcessPro
 use sage_acp_store::ActivationAbortCategory;
 
 use super::{
+    cleanup::settle_cleanup_err,
     helpers::recovery_required,
     types::{ActivationAbortIntent, PendingCodexRecovery},
 };
@@ -17,10 +18,8 @@ impl Lane<'_> {
         token: sage_acp_core::ZeroProcessToken,
         host: Arc<RuntimeHost>,
         active: Option<ActiveCodexOperation>,
-    ) -> Result<(), CodexSessionError> {
-        if let Some(active) = active {
-            active.settle(Err(sage_binding_codex::CodexDiscoveryRunError::Cleanup));
-        }
+    ) -> CodexSessionError {
+        settle_cleanup_err(active);
         let _ = self.runtime.mark_recovery(&abort.owner);
         let lease = match journal.into_recovery_lease() {
             Ok(lease) => lease,
@@ -32,7 +31,7 @@ impl Lane<'_> {
                     proof: token,
                     host: Some((host, true)),
                 });
-                return Err(recovery_required("runner start kept the journal lease"));
+                return recovery_required("runner start kept the journal lease");
             }
         };
         let proof = match ZeroProcessProof::from_supervisor(abort.owner.clone(), &token) {
@@ -44,7 +43,7 @@ impl Lane<'_> {
                     token,
                     host,
                 });
-                return Err(recovery_required("runner start proof is foreign"));
+                return recovery_required("runner start proof is foreign");
             }
         };
         let _ = host.abandon_startup();
@@ -54,6 +53,6 @@ impl Lane<'_> {
             proof,
             host,
         });
-        Err(recovery_required("runner start left it unsettled"))
+        recovery_required("runner start left it unsettled")
     }
 }

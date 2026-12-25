@@ -12,6 +12,7 @@ use sage_acp_protocol::{
 const FIVE_HOURS: u32 = 5 * 60;
 const WEEK: u32 = 7 * 24 * 60;
 const LAST_SECOND: i64 = 253_402_300_799;
+const ROUNDING_ERROR: f64 = 1e-6;
 
 fn window(kind: &str) -> (Option<&'static str>, Option<u32>, &'static str) {
     match kind {
@@ -43,7 +44,7 @@ impl SdkBridge {
             .get("utilization")
             .and_then(Value::as_f64)
             .filter(|used| used.is_finite())
-            .map(|used| (used * 100.0).round().clamp(0.0, 100.0) as u8);
+            .map(|used| (used * 100.0 + ROUNDING_ERROR).floor().clamp(0.0, 100.0) as u8);
         let level = if raw_level == SessionNoticeLevel::Warning
             && used_percent.is_some_and(|pct| pct < 80)
         {

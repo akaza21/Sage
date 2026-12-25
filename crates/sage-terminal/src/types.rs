@@ -39,10 +39,6 @@ impl TerminalSessionId {
     pub(crate) fn from_uuid(id: uuid::Uuid) -> Self {
         Self(id)
     }
-
-    pub fn as_uuid(self) -> uuid::Uuid {
-        self.0
-    }
 }
 
 impl fmt::Display for TerminalSessionId {
@@ -57,10 +53,6 @@ pub struct TerminalRevision(u64);
 impl TerminalRevision {
     pub fn new(value: u64) -> Self {
         Self(value)
-    }
-
-    pub fn as_u64(self) -> u64 {
-        self.0
     }
 }
 

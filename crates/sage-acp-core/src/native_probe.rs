@@ -1,11 +1,12 @@
 //! Plumbing shared by the passive, pre-session model probes: one disposable
 //! CLI run from the profile folder over line-delimited stdio.
+use sage_core::sync::lock;
 use std::{
     ffi::OsString,
     io::{BufRead, BufReader, Read, Write},
     path::PathBuf,
     process::{Command, Stdio},
-    sync::{Mutex, MutexGuard, PoisonError, mpsc},
+    sync::{Mutex, mpsc},
     thread,
     time::Instant,
 };
@@ -16,10 +17,6 @@ use crate::process::graceful_exit;
 
 /// Startup output before the replies is small; this bounds a misbehaving CLI.
 const PROBE_BYTES: u64 = 4 * 1024 * 1024;
-
-pub fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
-    mutex.lock().unwrap_or_else(PoisonError::into_inner)
-}
 
 pub fn cache_entry<T>(
     cache: &Mutex<Vec<([u8; 32], T)>>,

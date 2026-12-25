@@ -3,7 +3,8 @@ use std::{
     sync::{Arc, Mutex},
 };
 
-use rusqlite::Connection;
+use rusqlite::{Connection, OptionalExtension};
+use sage_db::columns::has_column;
 use sage_db::error::SqliteResultExt;
 
 pub(crate) mod access;
@@ -37,7 +38,6 @@ pub(crate) mod pull_requests;
 pub(crate) mod review_authorship;
 pub(crate) mod review_snapshots;
 pub(crate) mod saved_thread_views;
-mod side_chat;
 pub(crate) mod sidebar_enrichment;
 mod starred_models;
 pub(crate) mod surface_preferences;
@@ -54,7 +54,7 @@ pub(crate) mod window_placement;
 pub(crate) mod workbench_layout;
 
 pub(crate) use chat_read_marks::{ChatReadMark, ChatReadMarkWrite};
-use sage_core::error::{AppError, AppResult};
+use sage_core::error::AppResult;
 
 #[derive(Debug, Clone)]
 pub struct SettingsStore(Arc<Mutex<Connection>>, Arc<Mutex<Connection>>);
@@ -91,7 +91,7 @@ impl SettingsStore {
             access::migrate(&migration)?;
             chat_access::migrate(&migration)?;
             turn_access::migrate(&migration)?;
-            if !table_has_column(&migration, "editor_appearance", "line_numbers")? {
+            if !has_column(&migration, "editor_appearance", "line_numbers")? {
                 migration
                     .execute_batch(
                         "ALTER TABLE editor_appearance
@@ -100,7 +100,7 @@ impl SettingsStore {
                     )
                     .db()?;
             }
-            if !table_has_column(&migration, "editor_appearance", "show_whitespace")? {
+            if !has_column(&migration, "editor_appearance", "show_whitespace")? {
                 migration
                     .execute_batch(
                         "ALTER TABLE editor_appearance
@@ -109,7 +109,7 @@ impl SettingsStore {
                     )
                     .db()?;
             }
-            ui_appearance::migrate(&migration, table_has_column)?;
+            ui_appearance::migrate(&migration)?;
             editor_settings::migrate(&migration)?;
             editor_open_tabs::migrate(&migration)?;
             project_editor_settings::migrate(&migration)?;
@@ -167,12 +167,6 @@ impl SettingsStore {
     pub fn in_memory() -> AppResult<Self> {
         Self::open(Path::new(":memory:"))
     }
-
-    pub fn shrink_memory(&self) {
-        if let Ok(conn) = self.0.try_lock() {
-            let _ = conn.execute_batch("PRAGMA shrink_memory;");
-        }
-    }
 }
 
 fn connect(path: &Path) -> AppResult<Connection> {
@@ -192,26 +186,28 @@ fn connect(path: &Path) -> AppResult<Connection> {
     Ok(connection)
 }
 
-fn table_has_column(connection: &Connection, table: &str, column: &str) -> AppResult<bool> {
-    let pragma = match table {
-        "editor_appearance" => "PRAGMA table_info(editor_appearance)",
-        "saved_thread_views" => "PRAGMA table_info(saved_thread_views)",
-        "ui_appearance" => "PRAGMA table_info(ui_appearance)",
-        "workbench_layout" => "PRAGMA table_info(workbench_layout)",
-        _ => {
-            return Err(AppError::InvalidRequest(
-                "unsupported settings table for migration check".into(),
-            ));
-        }
-    };
-    let mut statement = connection.prepare(pragma).db()?;
-    let names = statement
-        .query_map([], |row| row.get::<_, String>(1))
+/// A yes or no choice in a table of one row. A choice never made counts as yes.
+fn saved_choice(connection: &Connection, table: &str, column: &str) -> AppResult<bool> {
+    Ok(connection
+        .query_row(
+            &format!("SELECT {column} FROM {table} WHERE singleton = 1"),
+            [],
+            |row| row.get(0),
+        )
+        .optional()
+        .db()?
+        .unwrap_or(true))
+}
+
+fn save_choice(connection: &Connection, table: &str, column: &str, yes: bool) -> AppResult<()> {
+    connection
+        .execute(
+            &format!(
+                "INSERT INTO {table}(singleton, {column}) VALUES (1, ?1)
+                 ON CONFLICT(singleton) DO UPDATE SET {column} = excluded.{column}"
+            ),
+            [yes],
+        )
         .db()?;
-    for name in names {
-        if name.db()? == column {
-            return Ok(true);
-        }
-    }
-    Ok(false)
+    Ok(())
 }

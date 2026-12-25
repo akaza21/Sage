@@ -14,8 +14,6 @@ pub enum EntryPointKind {
     WindowsBatchLauncher,
 }
 
-pub(super) type BatchScriptResolver = fn(&Path, &serde_json::Value) -> Option<PathBuf>;
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RequiredContainment {
     EnforcedTree,
@@ -29,7 +27,7 @@ pub struct ArtifactExpectation {
     pub byte_len: u64,
     pub entrypoint_kind: EntryPointKind,
     pub manifest: Option<super::manifest::ManifestExpectation>,
-    pub batch_script: Option<BatchScriptResolver>,
+    pub batch_script: Option<PathBuf>,
 }
 
 impl ArtifactExpectation {
@@ -61,7 +59,7 @@ impl ArtifactExpectation {
         canonical_absolute_path: PathBuf,
         sha256: [u8; 32],
         byte_len: u64,
-        batch_script: BatchScriptResolver,
+        batch_script: PathBuf,
     ) -> Result<Self, LaunchError> {
         validate_absolute_normalized(&canonical_absolute_path)?;
         let extension = canonical_absolute_path
@@ -236,11 +234,6 @@ impl LaunchSpec {
             #[cfg(any(test, feature = "test-support"))]
             test_after_artifact_verified: None,
         }
-    }
-
-    pub fn with_absolute_cleanup_deadline(mut self, deadline: Option<Instant>) -> Self {
-        self.absolute_cleanup_deadline = deadline;
-        self
     }
 
     pub fn has_test_after_artifact_verified(&self) -> bool {

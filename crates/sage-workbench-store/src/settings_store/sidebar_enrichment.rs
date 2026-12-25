@@ -197,10 +197,7 @@ pub(super) fn migrate(connection: &Connection) -> AppResult<()> {
 
 impl SettingsStore {
     pub fn sidebar_enrichment(&self) -> AppResult<SidebarEnrichment> {
-        let connection = self
-            .0
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let connection = self.lock();
         let row = connection
             .query_row(
                 "SELECT show_project, show_device, show_pr, show_harness, show_diff_stats, show_hover_overview
@@ -223,10 +220,7 @@ impl SettingsStore {
     }
 
     pub fn set_sidebar_enrichment(&self, value: SidebarEnrichment) -> AppResult<SidebarEnrichment> {
-        let connection = self
-            .0
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let connection = self.lock();
         connection
             .execute(
                 "INSERT INTO sidebar_enrichment(
@@ -256,10 +250,7 @@ impl SettingsStore {
     pub fn sidebar_inbox_prefs(
         &self,
     ) -> AppResult<(&'static str, &'static str, &'static str, bool)> {
-        let connection = self
-            .0
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let connection = self.lock();
         let row = connection
             .query_row(
                 "SELECT inbox_group_by, inbox_sort_by, inbox_filter, show_branches
@@ -307,10 +298,7 @@ impl SettingsStore {
             .and_then(InboxFilter::from_key)
             .map_or(cur_f, InboxFilter::as_key);
         let next_br = show_branches.unwrap_or(cur_br);
-        let connection = self
-            .0
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let connection = self.lock();
         connection
             .execute(
                 "INSERT INTO sidebar_enrichment(
@@ -341,10 +329,7 @@ impl SettingsStore {
     }
 
     fn marked_chats(&self, table: &str) -> AppResult<HashSet<String>> {
-        let connection = self
-            .0
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let connection = self.lock();
         let mut stmt = connection
             .prepare(&format!(
                 "SELECT chat_id FROM {table} ORDER BY marked_at_ms DESC LIMIT ?1"
@@ -364,10 +349,7 @@ impl SettingsStore {
         &self,
         results: impl Iterator<Item = (&'a str, i64)>,
     ) -> AppResult<Vec<String>> {
-        let connection = self
-            .0
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let connection = self.lock();
         let mut reopen = connection
             .prepare("DELETE FROM done_chats WHERE chat_id = ?1 AND marked_at_ms < ?2")
             .db()?;
@@ -397,10 +379,7 @@ impl SettingsStore {
         table: &str,
         chats: impl IntoIterator<Item = (&'a str, Option<i64>)>,
     ) -> AppResult<()> {
-        let mut connection = self
-            .0
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut connection = self.lock();
         let transaction = connection.transaction().db()?;
         for (chat_id, done_at) in chats {
             let chat_id = chat_id.trim();

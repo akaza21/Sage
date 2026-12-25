@@ -1,3 +1,4 @@
+use sage_core::sync::lock;
 use std::collections::{HashMap, HashSet};
 #[cfg(any(test, debug_assertions, feature = "test-support"))]
 use std::sync::atomic::AtomicU64;
@@ -125,60 +126,36 @@ impl DelegationHandle {
         when
     }
     pub fn set_runner(&self, runner: Arc<dyn ChildRunner>) {
-        *self
-            .runner
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(runner);
+        *lock(&self.runner) = Some(runner);
     }
 
     pub fn set_notice_sink(&self, sink: DelegationNoticeSink) {
-        *self
-            .notice_sink
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(sink);
+        *lock(&self.notice_sink) = Some(sink);
     }
 
     pub fn runner(&self) -> Option<Arc<dyn ChildRunner>> {
-        self.runner
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .clone()
+        lock(&self.runner).clone()
     }
 
     pub fn is_stalled(&self, child_chat_id: &str) -> bool {
-        self.stalled
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .contains(child_chat_id)
+        lock(&self.stalled).contains(child_chat_id)
     }
 
     pub fn is_tracked_active_child(&self, child_chat_id: &str) -> bool {
-        self.active_children
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .contains(child_chat_id)
+        lock(&self.active_children).contains(child_chat_id)
     }
 
     pub(super) fn track_active_child(&self, child_chat_id: &str) {
-        self.active_children
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .insert(child_chat_id.to_owned());
+        lock(&self.active_children).insert(child_chat_id.to_owned());
     }
 
     pub(super) fn untrack_active_child(&self, child_chat_id: &str) {
-        self.active_children
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .remove(child_chat_id);
+        lock(&self.active_children).remove(child_chat_id);
     }
 
     #[cfg(any(test, debug_assertions, feature = "test-support"))]
     pub fn waiter_count(&self) -> usize {
-        self.waiters
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .len()
+        lock(&self.waiters).len()
     }
 
     pub fn notify_turn_notice(&self, project_id: String, chat_id: String) {
@@ -228,6 +205,20 @@ impl DelegationHandle {
         }
     }
 
+    pub(super) async fn ask<T>(
+        &self,
+        command: impl FnOnce(oneshot::Sender<Result<T, DelegationError>>) -> SupervisorCmd,
+    ) -> Result<T, DelegationError> {
+        let lost = |message| DelegationError::new(DelegationErrorCode::Internal, message);
+        let (tx, rx) = oneshot::channel();
+        self.tx
+            .send(command(tx))
+            .await
+            .map_err(|_| lost("Delegation supervisor unavailable"))?;
+        rx.await
+            .map_err(|_| lost("Delegation supervisor dropped reply"))?
+    }
+
     pub async fn send_message(
         &self,
         project_id: String,
@@ -236,29 +227,15 @@ impl DelegationHandle {
         prompt: String,
         delivery: String,
     ) -> Result<DispatchReceipt, DelegationError> {
-        let (tx, rx) = oneshot::channel();
-        self.tx
-            .send(SupervisorCmd::SendMessage {
-                project_id,
-                parent_chat_id,
-                child_chat_id,
-                prompt,
-                delivery,
-                reply: tx,
-            })
-            .await
-            .map_err(|_| {
-                DelegationError::new(
-                    DelegationErrorCode::Internal,
-                    "Delegation supervisor unavailable",
-                )
-            })?;
-        rx.await.map_err(|_| {
-            DelegationError::new(
-                DelegationErrorCode::Internal,
-                "Delegation supervisor dropped reply",
-            )
-        })?
+        self.ask(|reply| SupervisorCmd::SendMessage {
+            project_id,
+            parent_chat_id,
+            child_chat_id,
+            prompt,
+            delivery,
+            reply,
+        })
+        .await
     }
 
     pub async fn cancel_subthread(
@@ -270,30 +247,16 @@ impl DelegationHandle {
         reason: String,
         notify_parent: bool,
     ) -> Result<(bool, Vec<String>), DelegationError> {
-        let (tx, rx) = oneshot::channel();
-        self.tx
-            .send(SupervisorCmd::CancelSubthread {
-                project_id,
-                parent_chat_id,
-                child_chat_id,
-                cascade,
-                reason,
-                notify_parent,
-                reply: tx,
-            })
-            .await
-            .map_err(|_| {
-                DelegationError::new(
-                    DelegationErrorCode::Internal,
-                    "Delegation supervisor unavailable",
-                )
-            })?;
-        rx.await.map_err(|_| {
-            DelegationError::new(
-                DelegationErrorCode::Internal,
-                "Delegation supervisor dropped reply",
-            )
-        })?
+        self.ask(|reply| SupervisorCmd::CancelSubthread {
+            project_id,
+            parent_chat_id,
+            child_chat_id,
+            cascade,
+            reason,
+            notify_parent,
+            reply,
+        })
+        .await
     }
 
     pub async fn cancel_descendants(

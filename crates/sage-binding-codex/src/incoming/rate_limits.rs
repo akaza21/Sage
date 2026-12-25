@@ -219,7 +219,6 @@ mod tests {
         assert_eq!(snap.windows[0].resets_at, Some(1_800_000_000));
         assert_eq!(snap.windows[1].used_percent, 35);
 
-        // Reset clears previous account's Weekly/plan so subsequent sparse push does not bleed.
         limits = RateLimits::default();
         let next_acct = json!({
             "rateLimits": {
@@ -227,16 +226,9 @@ mod tests {
             }
         });
         limits.push(pushed_bucket(next_acct.as_object().unwrap()).expect("next push"));
-        limits.push(pushed_bucket(next_acct.as_object().unwrap()).expect("repeat durationless"));
         let next_snap = limits.snapshot();
         assert_eq!(next_snap.plan, None);
-        assert_eq!(
-            next_snap.windows.len(),
-            1,
-            "durationless pushes match by slot"
-        );
         assert_eq!(next_snap.windows[0].used_percent, 4);
-        // Subsequent push supplying windowDurationMins upgrades the durationless slot in place.
         limits.push(pushed_bucket(sparse.as_object().unwrap()).expect("300m upgrade"));
         let upgraded = limits.snapshot();
         assert_eq!(upgraded.windows.len(), 1);

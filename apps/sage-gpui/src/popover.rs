@@ -10,9 +10,10 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use gpui::{
-    AnyElement, AnyTooltip, App, AppContext as _, Bounds, Div, ElementId, EmptyView, Global,
-    InteractiveElement as _, IntoElement as _, KeyDownEvent, MouseButton, MouseDownEvent,
-    ParentElement as _, Pixels, Point, SharedString, Stateful, Styled as _, Window, deferred, px,
+    Anchor, AnyElement, AnyTooltip, App, AppContext as _, Bounds, Div, ElementId, EmptyView,
+    Entity, Global, InteractiveElement as _, IntoElement as _, KeyDownEvent, MouseButton,
+    MouseDownEvent, ParentElement as _, Pixels, Point, SharedString, Stateful, Styled as _, Window,
+    anchored, deferred, div, point, px,
 };
 use gpui_component::{h_flex, v_flex};
 use sage_domain::chat::WorkbenchWindowMode;
@@ -140,38 +141,13 @@ pub fn clamp_popover_rect(spec: PopoverPlacement) -> ClampedPopoverPos {
             let above_top = top - spec.height - spec.gap_above - origin_y;
             let below_top = bottom + spec.gap_below - origin_y;
 
-            if spec.prefer_below {
-                if below_top + spec.height + EDGE_MARGIN_PX <= container_h {
-                    ClampedPopoverPos {
-                        left: clamped_left,
-                        top: below_top.max(EDGE_MARGIN_PX),
-                        placed_below: true,
-                    }
-                } else if above_top >= EDGE_MARGIN_PX {
-                    ClampedPopoverPos {
-                        left: clamped_left,
-                        top: above_top.min(max_top),
-                        placed_below: false,
-                    }
-                } else {
-                    ClampedPopoverPos {
-                        left: clamped_left,
-                        top: below_top.clamp(EDGE_MARGIN_PX, max_top),
-                        placed_below: true,
-                    }
-                }
-            } else if above_top >= EDGE_MARGIN_PX {
-                ClampedPopoverPos {
-                    left: clamped_left,
-                    top: above_top.min(max_top),
-                    placed_below: false,
-                }
-            } else {
-                ClampedPopoverPos {
-                    left: clamped_left,
-                    top: below_top.clamp(EDGE_MARGIN_PX, max_top),
-                    placed_below: true,
-                }
+            let fits_below = below_top + spec.height + EDGE_MARGIN_PX <= container_h;
+            let placed_below = above_top < EDGE_MARGIN_PX || (spec.prefer_below && fits_below);
+            let top = if placed_below { below_top } else { above_top };
+            ClampedPopoverPos {
+                left: clamped_left,
+                top: top.clamp(EDGE_MARGIN_PX, max_top),
+                placed_below,
             }
         }
         PopoverAnchor::Cursor(ax, ay) => ClampedPopoverPos {
@@ -279,9 +255,7 @@ impl PopoverDismissRegistry {
             .collect();
         let mut any_closed = false;
         for cb in callbacks {
-            if cb(cx) {
-                any_closed = true;
-            }
+            any_closed |= cb(cx);
         }
         any_closed
     }
@@ -383,8 +357,8 @@ fn no_tooltips_from_below() -> AnyElement {
     .into_any_element()
 }
 
-/// Renders an anchored, deferred floating popover with unified outside-click (any mouse button),
-/// Escape, window-blur, and context-switch dismissal via `PopoverDismissRegistry`.
+/// Renders a deferred floating popover inside `anchor`, with unified outside-click (any mouse
+/// button), Escape, window-blur, and context-switch dismissal via `PopoverDismissRegistry`.
 pub fn render_anchored_popover(
     id: impl Into<SharedString>,
     anchor: Div,
@@ -392,7 +366,77 @@ pub fn render_anchored_popover(
     on_dismiss: impl Fn(&mut App) -> bool + 'static,
     cx: &mut App,
 ) -> AnyElement {
-    let id = id.into();
+    deferred(dismissible(id.into(), anchor, content, on_dismiss, cx))
+        .with_priority(3)
+        .into_any_element()
+}
+
+/// Like `render_anchored_popover`, placed by GPUI beside a button or at the cursor. It moves to
+/// the button's other side when that fits better and never leaves the window.
+pub fn render_popover_at(
+    id: impl Into<SharedString>,
+    at: PopoverAnchor,
+    (width, gap): (f32, f32),
+    content: AnyElement,
+    on_dismiss: impl Fn(&mut App) -> bool + 'static,
+    window: &Window,
+    cx: &mut App,
+) -> AnyElement {
+    let placed = match at {
+        PopoverAnchor::Button {
+            left,
+            top,
+            right,
+            bottom,
+        } => {
+            let button =
+                Bounds::from_corners(point(px(left), px(top)), point(px(right), px(bottom)));
+            let room = window.viewport_size().width - button.left();
+            let (corner, side) = if px(width + EDGE_MARGIN_PX) <= room {
+                (Anchor::BottomLeft, Anchor::TopLeft)
+            } else {
+                (Anchor::BottomRight, Anchor::TopRight)
+            };
+            anchored()
+                .attach(button, corner)
+                .anchor(side)
+                .offset(point(px(0.0), px(gap)))
+        }
+        PopoverAnchor::Cursor(x, y) => anchored().position(point(px(x + gap), px(y + gap))),
+    };
+    deferred(
+        placed
+            .snap_to_window_with_margin(px(EDGE_MARGIN_PX))
+            .child(dismissible(id.into(), div(), content, on_dismiss, cx)),
+    )
+    .with_priority(3)
+    .into_any_element()
+}
+
+pub fn closing<V: 'static>(
+    view: &Entity<V>,
+    close: impl Fn(&mut V) -> bool + Clone + 'static,
+) -> impl Fn(&mut App) -> bool + Clone + 'static {
+    let view = view.downgrade();
+    move |cx| {
+        let closed = view.update(cx, |view, cx| {
+            let was_open = close(view);
+            if was_open {
+                cx.notify();
+            }
+            was_open
+        });
+        closed.unwrap_or(false)
+    }
+}
+
+fn dismissible(
+    id: SharedString,
+    host: Div,
+    content: AnyElement,
+    on_dismiss: impl Fn(&mut App) -> bool + 'static,
+    cx: &mut App,
+) -> Stateful<Div> {
     let dismiss_rc: DismissCallback = Rc::new(on_dismiss);
     PopoverDismissRegistry::register(id.as_str(), dismiss_rc.clone(), cx);
 
@@ -402,27 +446,22 @@ pub fn render_anchored_popover(
     let esc_cb = dismiss_rc;
 
     let dbg_id = id.clone();
-    deferred(
-        anchor
-            .id(id)
-            .debug_selector(move || dbg_id.to_string())
-            .occlude()
-            .on_mouse_down_out(move |ev: &MouseDownEvent, _, cx| {
-                if !PopoverDismissRegistry::dismiss_outside(out_id.as_str(), ev.position, cx) {
-                    let _ = out_cb(cx);
+    host.id(id)
+        .debug_selector(move || dbg_id.to_string())
+        .occlude()
+        .on_mouse_down_out(move |ev: &MouseDownEvent, _, cx| {
+            if !PopoverDismissRegistry::dismiss_outside(out_id.as_str(), ev.position, cx) {
+                let _ = out_cb(cx);
+            }
+        })
+        .on_key_down(move |ev: &KeyDownEvent, _, cx| {
+            if ev.keystroke.key.eq_ignore_ascii_case("escape") {
+                PopoverDismissRegistry::unregister(esc_id.as_str(), cx);
+                if esc_cb(cx) {
+                    cx.stop_propagation();
                 }
-            })
-            .on_key_down(move |ev: &KeyDownEvent, _, cx| {
-                if ev.keystroke.key.eq_ignore_ascii_case("escape") {
-                    PopoverDismissRegistry::unregister(esc_id.as_str(), cx);
-                    if esc_cb(cx) {
-                        cx.stop_propagation();
-                    }
-                }
-            })
-            .child(no_tooltips_from_below())
-            .child(content),
-    )
-    .with_priority(3)
-    .into_any_element()
+            }
+        })
+        .child(no_tooltips_from_below())
+        .child(content)
 }

@@ -1,123 +1,64 @@
 use std::{fs, io::Write, time::Instant};
 
-use sage_git::status;
+use sage_git::{
+    branch_create::switch_to_new_branch, checkout::checkout_listed_local_branch,
+    delete_merged_branch, list_branches_by_last_commit, list_local_branches, status,
+};
 use sage_test_support::{
     factories::{init_fixture_git_repo, percentile_95, read_runtime_budget_ms, run_fixture_git},
     temp_dir::TestTempDir as TempDir,
 };
 use sage_workspace::Workspace;
+
 const PACKAGES: usize = 50;
-const SUBDIRS_PER_PACKAGE: usize = 5;
-const FILES_PER_SUBDIR: usize = 10;
-const MODIFIED_SUBDIRS_PER_PACKAGE: usize = 3;
-const STAGED_FILES: usize = 25;
-const UNTRACKED_FILES: usize = PACKAGES;
-const EXPECTED_COMMITTED_FILES: usize = PACKAGES * SUBDIRS_PER_PACKAGE * FILES_PER_SUBDIR;
-const EXPECTED_MODIFIED_FILES: usize = PACKAGES * MODIFIED_SUBDIRS_PER_PACKAGE;
-const EXPECTED_CHANGES: usize = EXPECTED_MODIFIED_FILES + UNTRACKED_FILES;
+const FOLDERS_PER_PACKAGE: usize = 5;
+const FILES_PER_FOLDER: usize = 10;
+const EXPECTED_CHANGES: usize = PACKAGES * 4;
 
 #[test]
 fn git_status_refresh_p95_stays_within_budget() {
     let budget_ms = read_runtime_budget_ms(env!("CARGO_MANIFEST_DIR"), "gitStatusP95Ms");
     let fixture = TempDir::new("sage-git-status-budget");
     let root = fixture.path();
-
     init_fixture_git_repo(root);
-
-    let mut committed_count = 0_usize;
-    for package_index in 0..PACKAGES {
-        for subdir_index in 0..SUBDIRS_PER_PACKAGE {
-            let dir = root
-                .join("packages")
-                .join(format!("pkg_{package_index:02}"))
-                .join(format!("mod_{subdir_index:02}"));
-            fs::create_dir_all(&dir).expect("create fixture dir");
-            for file_index in 0..FILES_PER_SUBDIR {
-                let content = format!(
-                    "pub fn entry_{package_index}_{subdir_index}_{file_index}(value: usize) -> usize {{\n    value + {file_index}\n}}\n"
-                );
-                fs::write(dir.join(format!("file_{file_index:02}.rs")), content)
-                    .expect("write fixture file");
-                committed_count += 1;
+    let write = |package: usize, file: &str, value: usize| {
+        let content = format!("pub fn entry() -> usize {{\n    {package} + {value}\n}}\n");
+        fs::write(root.join(format!("packages/{package}/{file}")), content).unwrap();
+    };
+    for package in 0..PACKAGES {
+        for folder in 0..FOLDERS_PER_PACKAGE {
+            fs::create_dir_all(root.join(format!("packages/{package}/{folder}"))).unwrap();
+            for file in 0..FILES_PER_FOLDER {
+                write(package, &format!("{folder}/{file}.rs"), file);
             }
         }
     }
-    assert_eq!(committed_count, EXPECTED_COMMITTED_FILES);
     run_fixture_git(root, &["add", "."]);
     run_fixture_git(root, &["commit", "-q", "-m", "initial large fixture"]);
-
-    let mut staged_paths = Vec::with_capacity(STAGED_FILES);
-    for package_index in 0..PACKAGES {
-        for subdir_index in 0..MODIFIED_SUBDIRS_PER_PACKAGE {
-            let relative =
-                format!("packages/pkg_{package_index:02}/mod_{subdir_index:02}/file_00.rs");
-            let path = root.join(&relative);
-            fs::write(
-                &path,
-                format!(
-                    "pub fn entry_{package_index}_{subdir_index}_0(value: usize) -> usize {{\n    value + 42\n}}\n"
-                ),
-            )
-            .expect("modify tracked file");
-            if staged_paths.len() < STAGED_FILES {
-                staged_paths.push(relative);
-            }
+    for package in 0..PACKAGES {
+        for folder in 0..3 {
+            write(package, &format!("{folder}/0.rs"), 42);
         }
     }
-    let mut stage_args = Vec::with_capacity(staged_paths.len() + 2);
-    stage_args.push("add");
-    stage_args.push("--");
-    for path in &staged_paths {
-        stage_args.push(path.as_str());
-    }
-    run_fixture_git(root, &stage_args);
-
-    for untracked in 0..UNTRACKED_FILES {
-        fs::write(
-            root.join("packages")
-                .join(format!("pkg_{untracked:02}"))
-                .join(format!("untracked_{untracked:02}.rs")),
-            "pub const UNTRACKED: bool = true;\n",
-        )
-        .expect("write untracked file");
+    run_fixture_git(root, &["add", "packages/1", "packages/2"]);
+    for package in 0..PACKAGES {
+        write(package, "untracked.rs", 0);
     }
 
-    let workspace = Workspace::open("project-budget", "root-budget", root).expect("open workspace");
-    let runtime = tokio::runtime::Runtime::new().expect("create tokio runtime");
-
-    let warmup = runtime.block_on(status(&workspace)).expect("warmup status");
-    assert_eq!(warmup.state, "repository");
-    assert_eq!(warmup.changes.len(), EXPECTED_CHANGES);
-    let new_files = warmup.changes.iter();
-    let one_line = new_files.filter(|change| change.worktree_status == "untracked");
-    assert!(
-        one_line
-            .map(|change| change.additions)
-            .all(|lines| lines == Some(1))
-    );
-
-    let iterations = 20;
-    let mut samples_ms = Vec::with_capacity(iterations);
-    for _ in 0..iterations {
+    let workspace = Workspace::open("project-budget", "root-budget", root).unwrap();
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let measured = || {
         let started = Instant::now();
-        let projected = runtime
-            .block_on(status(&workspace))
-            .expect("refresh status");
-        let elapsed_ms = started.elapsed().as_secs_f64() * 1000.0;
-        assert_eq!(projected.state, "repository");
+        let projected = runtime.block_on(status(&workspace)).unwrap();
         assert_eq!(projected.changes.len(), EXPECTED_CHANGES);
-        samples_ms.push(elapsed_ms);
-    }
-
+        started.elapsed().as_secs_f64() * 1000.0
+    };
+    measured();
+    let samples_ms = (0..20).map(|_| measured()).collect::<Vec<_>>();
     let p95_ms = percentile_95(&samples_ms);
-    let _ = writeln!(
-        std::io::stdout().lock(),
-        "git_status_budget committed={EXPECTED_COMMITTED_FILES} modified={EXPECTED_MODIFIED_FILES} untracked={UNTRACKED_FILES} p95_ms={p95_ms:.2} budget_ms={budget_ms:.2}"
-    );
-    assert!(
-        p95_ms <= budget_ms,
-        "gitStatusP95Ms budget exceeded: p95={p95_ms:.2}ms > budget={budget_ms:.2}ms (samples={samples_ms:?})"
-    );
+    let report = format!("git_status_budget p95_ms={p95_ms:.2} budget_ms={budget_ms:.2}");
+    let _ = writeln!(std::io::stdout().lock(), "{report}");
+    assert!(p95_ms <= budget_ms, "{report} samples={samples_ms:?}");
 }
 
 #[test]
@@ -125,123 +66,69 @@ fn local_branch_list_create_and_checkout_contract() {
     let fixture = TempDir::new("sage-git-branches");
     let root = fixture.path();
     init_fixture_git_repo(root);
-    fs::write(root.join("README.md"), "seed\n").expect("write seed");
-    run_fixture_git(root, &["add", "."]);
-    run_fixture_git(root, &["commit", "-q", "-m", "seed"]);
+    let git = |args: &[&str]| run_fixture_git(root, args);
+    fs::write(root.join("README.md"), "seed\n").unwrap();
+    git(&["add", "."]);
+    git(&["commit", "-q", "-m", "seed"]);
 
-    let workspace = Workspace::open("proj-br", "root-br", root).expect("open workspace");
-    let runtime = tokio::runtime::Runtime::new().expect("tokio runtime");
+    let workspace = Workspace::open("proj-br", "root-br", root).unwrap();
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let names = || {
+        let listed = runtime.block_on(list_local_branches(&workspace)).unwrap();
+        listed.names
+    };
+    let current = || runtime.block_on(status(&workspace)).unwrap().branch;
+    let create = |name, from| runtime.block_on(switch_to_new_branch(&workspace, name, from));
+    assert_eq!(names(), ["main"]);
+    create("feat/switcher", None).unwrap();
+    assert_eq!(current().as_deref(), Some("feat/switcher"));
+    assert_eq!(names(), ["feat/switcher", "main"]);
 
-    let initial = runtime
-        .block_on(sage_git::list_local_branches(&workspace))
-        .expect("list initial branches");
-    let default_branch = runtime
-        .block_on(status(&workspace))
-        .expect("initial status")
-        .branch
-        .expect("default current branch");
-    assert!(initial.names.contains(&default_branch));
-    assert!(!initial.truncated);
-
-    runtime
-        .block_on(sage_git::branch_create::switch_to_new_branch(
-            &workspace,
-            "feat/branch-switcher",
-            None,
-        ))
-        .expect("create feature branch");
-    let after = runtime
-        .block_on(sage_git::list_local_branches(&workspace))
-        .expect("list after checkout");
-    let after_status = runtime.block_on(status(&workspace)).expect("after status");
-    assert_eq!(after_status.branch.as_deref(), Some("feat/branch-switcher"));
-    assert!(after.names.iter().any(|n| n == &default_branch));
-    assert!(after.names.iter().any(|n| n == "feat/branch-switcher"));
-
-    run_fixture_git(root, &["commit", "-q", "--allow-empty", "-m", "ahead"]);
-    runtime
-        .block_on(sage_git::branch_create::switch_to_new_branch(
-            &workspace,
-            "from-default",
-            Some(&default_branch),
-        ))
-        .expect("create a branch from another one");
-    let details = runtime
-        .block_on(sage_git::list_branches_by_last_commit(&workspace))
-        .expect("list branches with details");
+    git(&["commit", "-q", "--allow-empty", "-m", "ahead"]);
+    create("from-main", Some("main")).unwrap();
+    let details = runtime.block_on(list_branches_by_last_commit(&workspace));
+    let details = details.unwrap();
     let named = |name: &str| details.iter().find(|branch| branch.name == name).unwrap();
-    assert!(named("from-default").is_current);
-    assert_eq!(
-        named("from-default").short_sha,
-        named(&default_branch).short_sha
-    );
+    assert!(named("from-main").is_current);
+    assert_eq!(named("from-main").short_sha, named("main").short_sha);
 
-    runtime
-        .block_on(sage_git::checkout::checkout_listed_local_branch(
-            &workspace,
-            &default_branch,
-        ))
-        .expect("checkout default branch");
-    let delete = |name| runtime.block_on(sage_git::delete_merged_branch(&workspace, name));
-    assert!(delete("feat/branch-switcher").is_err());
-    delete("from-default").expect("delete a merged branch");
-    let left = runtime
-        .block_on(sage_git::list_local_branches(&workspace))
-        .expect("list after delete");
-    assert_eq!(
-        left.names,
-        ["feat/branch-switcher", default_branch.as_str()]
-    );
+    let checkout = checkout_listed_local_branch(&workspace, "main");
+    runtime.block_on(checkout).unwrap();
+    let delete = |name| runtime.block_on(delete_merged_branch(&workspace, name));
+    assert!(delete("feat/switcher").is_err());
+    delete("from-main").unwrap();
+    assert_eq!(names(), ["feat/switcher", "main"]);
 
     let heads = root.join(".git/refs/heads");
     for index in 0..500 {
-        fs::copy(heads.join(&default_branch), heads.join(format!("b{index}"))).expect("branch");
+        fs::copy(heads.join("main"), heads.join(format!("b{index}"))).unwrap();
     }
-    runtime
-        .block_on(sage_git::branch_create::switch_to_new_branch(
-            &workspace,
-            "zz-beyond-the-list",
-            Some("feat/branch-switcher"),
-        ))
-        .expect("create a branch from one beyond the listed ones");
-
-    let current = || runtime.block_on(status(&workspace)).unwrap().branch;
+    create("zz-beyond-the-list", Some("feat/switcher")).unwrap();
     assert_eq!(current().as_deref(), Some("zz-beyond-the-list"));
 
-    let create = |name, from| {
-        let made = sage_git::branch_create::switch_to_new_branch(&workspace, name, from);
-        let error = runtime.block_on(made).unwrap_err();
+    git(&["switch", "-q", "feat/switcher"]);
+    fs::write(root.join("clash.txt"), "committed").unwrap();
+    git(&["add", "clash.txt"]);
+    git(&["commit", "-qm", "clash"]);
+    git(&["switch", "-q", "main"]);
+    fs::write(root.join("clash.txt"), "mine").unwrap();
+    let refused = |name, from| {
+        let error = create(name, from).unwrap_err();
         sage_git::public_error::create_branch(&error)
     };
-    run_fixture_git(root, &["switch", "-q", "feat/branch-switcher"]);
-    fs::write(root.join("clash.txt"), "committed").unwrap();
-    run_fixture_git(root, &["add", "clash.txt"]);
-    run_fixture_git(root, &["commit", "-qm", "clash"]);
-    run_fixture_git(root, &["switch", "-q", &default_branch]);
-    fs::write(root.join("clash.txt"), "mine").unwrap();
-    let refused = create("clashing", Some("feat/branch-switcher"));
+    let clashing = refused("clashing", Some("feat/switcher"));
     assert!(
-        refused.contains("don't fit on “feat/branch-switcher”"),
-        "{refused}"
+        clashing.contains("don't fit on “feat/switcher”"),
+        "{clashing}"
     );
     fs::write(root.join(".git/HEAD.lock"), "").unwrap();
-    let locked = create("locked", None);
+    let locked = refused("locked", None);
     assert!(
         locked.contains("is there, but Git could not open it"),
         "{locked}"
     );
     fs::remove_file(root.join(".git/HEAD.lock")).unwrap();
-    assert_eq!(current(), Some(default_branch));
+    assert!(create("bad..branch", None).is_err());
+    assert_eq!(current().as_deref(), Some("main"));
     assert!(!heads.join("clashing").exists());
-
-    // Invalid ref name must fail closed without mutating HEAD.
-    assert!(
-        runtime
-            .block_on(sage_git::branch_create::switch_to_new_branch(
-                &workspace,
-                "bad..branch",
-                None,
-            ))
-            .is_err()
-    );
 }

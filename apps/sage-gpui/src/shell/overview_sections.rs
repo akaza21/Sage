@@ -1,4 +1,4 @@
-//! `Subagents` and `Background Tasks` sections for the floating `Overview` popover,
+//! `Subagents` and `Background Tasks` sections for `Overview`,
 //! wired to real `session_surface.activities` (Claude/ACP) and `background_terminals` (Codex).
 
 #[path = "overview_subagents.rs"]
@@ -7,7 +7,7 @@ pub(super) use overview_subagents::render_subagents_section;
 
 use gpui::{
     Entity, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _, SharedString,
-    StatefulInteractiveElement as _, Styled as _, div, prelude::FluentBuilder as _, px,
+    StatefulInteractiveElement as _, Styled as _, div, prelude::FluentBuilder as _, px, relative,
 };
 use gpui_component::{Icon, h_flex, v_flex};
 use gpui_kit_assets::IconName as AssetIcon;
@@ -17,7 +17,9 @@ use super::overview_actions::{BgTaskStopAction, execute_stop_bg_task};
 use super::overview_tasks::count_pill;
 use crate::state::WorkbenchState;
 use crate::theme::{MONO_FONT_FAMILY, SagePalette};
+use crate::ui::KeyboardStop as _;
 
+#[derive(PartialEq)]
 pub(super) struct OverviewSubagent {
     pub item_id: String,
     pub child_thread_id: Option<String>,
@@ -30,11 +32,16 @@ pub(super) struct OverviewSubagent {
     pub is_shared_write: bool,
 }
 
+#[derive(PartialEq)]
 pub(super) struct OverviewBgTask {
     pub label: String,
     pub status: String,
     pub running: bool,
     pub stop_action: Option<BgTaskStopAction>,
+}
+
+fn on_one_line(command: &str) -> String {
+    command.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
 /// Collects Background Tasks strictly from real session background activities and live
@@ -81,16 +88,13 @@ pub(super) fn collect_bg_tasks(
                 break;
             }
             let running = matches!(act.state, S::Running);
-            let status = act
-                .progress
-                .as_ref()
-                .map(|p| p.as_str().to_owned())
-                .unwrap_or_else(|| match act.state {
-                    S::Running => "running".to_owned(),
-                    S::Completed => "done".to_owned(),
-                    S::Failed => "failed".to_owned(),
-                    S::Cancelled => "stopped".to_owned(),
-                });
+            let status = match act.state {
+                S::Running => act.progress.as_ref().map_or("running", |p| p.as_str()),
+                S::Completed => "done",
+                S::Failed => "failed",
+                S::Cancelled => "stopped",
+            }
+            .to_owned();
             let stop_action = act
                 .stoppable
                 .then(|| {
@@ -106,13 +110,13 @@ pub(super) fn collect_bg_tasks(
                 })
                 .flatten();
             bg_tasks.push(OverviewBgTask {
-                label: act
-                    .command_line
-                    .as_ref()
-                    .map(|c| c.as_str())
-                    .filter(|s| !s.trim().is_empty())
-                    .unwrap_or(act.label.as_str())
-                    .to_owned(),
+                label: on_one_line(
+                    act.command_line
+                        .as_ref()
+                        .map(|c| c.as_str())
+                        .filter(|s| !s.trim().is_empty())
+                        .unwrap_or(act.label.as_str()),
+                ),
                 status,
                 running,
                 stop_action,
@@ -134,7 +138,7 @@ pub(super) fn collect_bg_tasks(
                     handle: term.handle.clone(),
                 });
         bg_tasks.push(OverviewBgTask {
-            label: term.command.clone(),
+            label: on_one_line(&term.command),
             status: "running".to_owned(),
             running: true,
             stop_action,
@@ -198,7 +202,10 @@ pub(super) fn render_bg_tasks_section(
                 )
                 .child(
                     div()
+                        .debug_selector(move || format!("ov-bg-status-{idx}"))
                         .flex_shrink_0()
+                        .max_w(relative(0.4))
+                        .truncate()
                         .text_size(px(10.5))
                         .text_color(if task.running {
                             palette.accent_text
@@ -211,6 +218,7 @@ pub(super) fn render_bg_tasks_section(
                     row.child(
                         div()
                             .id(SharedString::from(format!("ov-bg-stop-{idx}")))
+                            .button_stop(format!("Stop {}", task.label), &palette)
                             .px(px(6.0))
                             .h(px(19.0))
                             .rounded(px(5.0))

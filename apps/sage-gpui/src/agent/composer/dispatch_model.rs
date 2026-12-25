@@ -3,7 +3,7 @@
 
 use sage_domain::harness::ModelOption;
 
-use super::super::model_flyouts::cap_effort;
+use super::super::model_menu_parts::cap_effort;
 pub use crate::state::{HarnessAccessSwitchOutcome, resolve_harness_switch_access_mode};
 
 pub(in super::super) fn format_model_parts(

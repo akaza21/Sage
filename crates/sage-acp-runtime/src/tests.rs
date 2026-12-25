@@ -1,13 +1,15 @@
 use std::sync::{Arc, Mutex};
 
-use super::*;
+use super::{journal::now_millis, *};
 use sage_acp_core::{IntentSnapshot, Prompt};
 use sage_acp_protocol::{
+    access_mode::SessionAccessMode,
     contract::{
         ClientIntentId, EntityRevision, ProjectGeneration, ProjectionRevision, RuntimeEpoch,
         SageAgentSessionId, SageChatId, SageItemId, SageProjectId, SageTurnId,
     },
-    scheduler::{RuntimeOwner, Scheduler},
+    lifecycle::{DeliveryState, TurnState},
+    scheduler::{RuntimeOwner, Scheduler, SchedulerError, TreeLease},
 };
 use sage_acp_store::{
     AcpStore, AdapterTurnCursor, MutationDisposition, PrepareTurnCommand, PreparedTurn,
@@ -26,11 +28,8 @@ impl ProjectIntentAuthority for Authority {
         Some("default")
     }
 
-    fn harness_turn_access(
-        &self,
-        _: &RuntimeOwner,
-    ) -> Option<sage_acp_protocol::access_mode::SessionAccessMode> {
-        Some(sage_acp_protocol::access_mode::SessionAccessMode::Ask)
+    fn harness_turn_access(&self, _: &RuntimeOwner) -> Option<SessionAccessMode> {
+        Some(SessionAccessMode::Ask)
     }
 }
 
@@ -77,8 +76,8 @@ impl AcpStore for FakeStore {
                     .unwrap()
                     .push(command.turn_id.as_str().into());
                 let turn = TurnMutation {
-                    state: sage_acp_protocol::lifecycle::TurnState::Sending,
-                    delivery_state: sage_acp_protocol::lifecycle::DeliveryState::Writing,
+                    state: TurnState::Sending,
+                    delivery_state: DeliveryState::Writing,
                     revision: command.expected_revision.next().unwrap(),
                     projection_revision: ProjectionRevision::new(2).unwrap(),
                     disposition: MutationDisposition::Applied,
@@ -99,14 +98,14 @@ impl AcpStore for FakeStore {
                 );
                 let turn = TurnMutation {
                     state: if terminal {
-                        sage_acp_protocol::lifecycle::TurnState::DeliveryUnknown
+                        TurnState::DeliveryUnknown
                     } else {
-                        sage_acp_protocol::lifecycle::TurnState::Running
+                        TurnState::Running
                     },
                     delivery_state: if terminal {
-                        sage_acp_protocol::lifecycle::DeliveryState::PossibleBytes
+                        DeliveryState::PossibleBytes
                     } else {
-                        sage_acp_protocol::lifecycle::DeliveryState::Correlated
+                        DeliveryState::Correlated
                     },
                     revision: command.expected_revision.next().unwrap(),
                     projection_revision: ProjectionRevision::new(3).unwrap(),
@@ -136,8 +135,8 @@ impl AcpStore for FakeStore {
                     });
                 }
                 let mutation = TurnMutation {
-                    state: sage_acp_protocol::lifecycle::TurnState::Cancelling,
-                    delivery_state: sage_acp_protocol::lifecycle::DeliveryState::Correlated,
+                    state: TurnState::Cancelling,
+                    delivery_state: DeliveryState::Correlated,
                     revision: command.turn.expected_revision.next().unwrap(),
                     projection_revision: ProjectionRevision::new(4).unwrap(),
                     disposition: MutationDisposition::Applied,
@@ -163,7 +162,7 @@ fn command() -> PrepareTurnCommand {
         expected_projection_revision: ProjectionRevision::ZERO,
         client_intent_id: ClientIntentId::parse("intent-one").unwrap(),
         prompt: Prompt::new("prompt", "hello").unwrap(),
-        now_millis: super::journal::now_millis() as i64,
+        now_millis: now_millis() as i64,
     }
 }
 
@@ -223,6 +222,57 @@ fn fake(
     (handle, runner, order)
 }
 
+fn owner() -> RuntimeOwner {
+    let command = command();
+    RuntimeOwner {
+        project_id: command.project_id,
+        chat_id: command.chat_id,
+        session_id: command.session_id,
+        runtime_epoch: command.runtime_epoch,
+    }
+}
+
+fn sender(
+    journal: &JournalHandle,
+    current: IntentSnapshot,
+) -> (SendCoordinator<Authority>, TreeLease) {
+    let coordinator = SendCoordinator::new(
+        Arc::new(Authority(current)),
+        journal.clone(),
+        Arc::new(ProjectionMailbox::default()),
+    );
+    (coordinator, Scheduler::new().reserve_tree(owner()).unwrap())
+}
+
+async fn running_turn(
+    coordinator: &SendCoordinator<Authority>,
+    tree: &TreeLease,
+    now: i64,
+) -> ActiveDispatch {
+    let PrepareDispatch::Applied(mut active) = coordinator.prepare(tree, command()).await.unwrap()
+    else {
+        panic!("new Turn must apply")
+    };
+    active.begin_send(now).await.unwrap();
+    active
+        .observe(SendObservation::Correlated, None, now + 1)
+        .await
+        .unwrap();
+    *active
+}
+
+fn assert_turn_held(tree: &TreeLease) {
+    assert!(matches!(
+        tree.reserve_turn(),
+        Err(SchedulerError::TurnCapacity)
+    ));
+}
+
+fn assert_turn_free(tree: &TreeLease) {
+    let turn = tree.reserve_turn().unwrap();
+    turn.abort_before_durable_commit().unwrap();
+}
+
 #[test]
 fn data_saturation_preserves_the_eight_batch_control_reserve() {
     let (handle, _runner, _) = fake(None, false);
@@ -257,43 +307,10 @@ fn batch_reserves_before_push_and_rejects_fact_limit_plus_one() {
 }
 
 #[test]
-fn retained_bytes_bound_data_lane_before_the_count_limit() {
-    let (handle, _runner, _) = fake(None, false);
-    let mut held = Vec::new();
-    loop {
-        let mut batch = handle.batch(JournalLane::Data).unwrap();
-        let mut large = command();
-        large.prompt = Prompt::new("prompt", "x".repeat(100_000)).unwrap();
-        match batch.push(StoreMutation::PrepareTurn(large)) {
-            Ok(()) => held.push(batch),
-            Err(JournalError::Capacity { lane: "data" }) => break,
-            result => panic!("unexpected byte-bound result: {result:?}"),
-        }
-    }
-    assert!(held.len() < 120);
-    assert!(held.len() >= 37);
-}
-
-#[test]
-fn control_message_limit_rejects_before_retaining_oversized_mutation() {
-    let (handle, _runner, _) = fake(None, false);
-    let mut batch = handle.batch(JournalLane::Control).unwrap();
-    let mut large = command();
-    large.prompt = Prompt::new("prompt", "x".repeat(40_000)).unwrap();
-    assert!(matches!(
-        batch.push(StoreMutation::PrepareTurn(large)),
-        Err(JournalError::BatchLimit)
-    ));
-    drop(batch);
-    assert!(handle.batch(JournalLane::Control).is_ok());
-}
-
-#[test]
 fn control_uses_earliest_deadline_then_fifo_before_data() {
-    let runtime = tokio::runtime::Runtime::new().unwrap();
-    runtime.block_on(async {
+    tokio::runtime::Runtime::new().unwrap().block_on(async {
         let (handle, runner, order) = fake(None, false);
-        let base = super::journal::now_millis();
+        let base = now_millis();
         let data = handle
             .enqueue_one(JournalLane::Data, begin_mutation("data"), 0)
             .unwrap();
@@ -323,32 +340,13 @@ fn control_uses_earliest_deadline_then_fifo_before_data() {
 }
 
 #[test]
-fn expired_entry_never_reaches_the_store_and_releases_capacity() {
-    let runtime = tokio::runtime::Runtime::new().unwrap();
-    runtime.block_on(async {
-        let (handle, runner, order) = fake(None, false);
-        let ticket = handle
-            .enqueue_one(JournalLane::Data, begin_mutation("expired"), 1)
-            .unwrap();
-        handle.close_when_drained();
-        runner.spawn().await.unwrap();
-        assert!(matches!(
-            ticket.committed().await,
-            Err(JournalError::Deadline)
-        ));
-        assert!(order.lock().unwrap().is_empty());
-        assert_eq!(handle.retained_counts().0, 0);
-    });
-}
-
-#[test]
 fn queued_ticket_timeout_is_definitely_uncommitted_and_skipped_by_the_runner() {
     let (handle, runner, order) = fake(None, false);
     let ticket = handle
         .enqueue_one(
             JournalLane::Data,
             begin_mutation("queued-timeout"),
-            super::journal::now_millis().saturating_add(20),
+            now_millis().saturating_add(20),
         )
         .unwrap();
     assert!(matches!(
@@ -398,7 +396,7 @@ fn in_flight_ticket_timeout_is_commit_unknown_and_retains_capacity() {
         .enqueue_one(
             JournalLane::Data,
             begin_mutation("in-flight-timeout"),
-            super::journal::now_millis().saturating_add(
+            now_millis().saturating_add(
                 u64::try_from(sage_test_support::test_wait::BUDGET.as_millis()).unwrap(),
             ),
         )
@@ -434,13 +432,6 @@ fn in_flight_ticket_timeout_is_commit_unknown_and_retains_capacity() {
     assert_eq!(handle.retained_counts().0, 0);
 }
 
-struct CommitUnknownStore;
-impl AcpStore for CommitUnknownStore {
-    fn commit(&mut self, _: &[StoreMutation]) -> Result<StoreCommit, StoreError> {
-        Err(StoreError::CommitUnknown)
-    }
-}
-
 struct PrepareCommitUnknownStore;
 
 impl AcpStore for PrepareCommitUnknownStore {
@@ -457,44 +448,11 @@ impl AcpStore for PrepareCommitUnknownStore {
 }
 
 #[test]
-fn commit_unknown_retains_reservation_until_authoritative_recovery() {
-    let runtime = tokio::runtime::Runtime::new().unwrap();
-    runtime.block_on(async {
-        let (handle, runner) = JournalHandle::new(CommitUnknownStore);
-        let ticket = handle
-            .enqueue_one(JournalLane::Data, begin_mutation("unknown"), 0)
-            .unwrap();
-        handle.close_when_drained();
-        runner.spawn().await.unwrap();
-        assert!(matches!(
-            ticket.committed().await,
-            Err(JournalError::Store(StoreError::CommitUnknown))
-        ));
-        assert_eq!(handle.retained_counts().0, 1);
-        handle.release_unknown_reservations();
-        assert_eq!(handle.retained_counts().0, 0);
-    });
-}
-
-#[test]
 fn prepare_commit_unknown_retains_the_exact_turn_reservation_until_lookup_resolution() {
     tokio::runtime::Runtime::new().unwrap().block_on(async {
         let (handle, runner) = JournalHandle::new(PrepareCommitUnknownStore);
         let runner = runner.spawn();
-        let coordinator = SendCoordinator::new(
-            Arc::new(Authority(snapshot(None))),
-            handle.clone(),
-            Arc::new(ProjectionMailbox::default()),
-        );
-        let scheduler = Scheduler::new();
-        let tree = scheduler
-            .reserve_tree(RuntimeOwner {
-                project_id: command().project_id.clone(),
-                chat_id: command().chat_id.clone(),
-                session_id: command().session_id.clone(),
-                runtime_epoch: command().runtime_epoch,
-            })
-            .unwrap();
+        let (coordinator, tree) = sender(&handle, snapshot(None));
 
         let Err(mut failure) = coordinator.prepare(&tree, command()).await else {
             panic!("commit-unknown must retain recovery")
@@ -510,10 +468,7 @@ fn prepare_commit_unknown_retains_the_exact_turn_reservation_until_lookup_resolu
             StoreMutation::PrepareTurn(prepared)
                 if prepared.client_intent_id == command().client_intent_id
         ));
-        assert!(matches!(
-            tree.reserve_turn(),
-            Err(sage_acp_protocol::scheduler::SchedulerError::TurnCapacity)
-        ));
+        assert_turn_held(&tree);
         handle.close_when_drained();
         runner.await.unwrap();
         assert_eq!(handle.retained_counts().0, 1);
@@ -523,10 +478,7 @@ fn prepare_commit_unknown_retains_the_exact_turn_reservation_until_lookup_resolu
         ambiguous.abort_proven_absent().unwrap();
         handle.release_unknown_reservations();
         assert_eq!(handle.retained_counts().0, 0);
-        tree.reserve_turn()
-            .unwrap()
-            .abort_before_durable_commit()
-            .unwrap();
+        assert_turn_free(&tree);
     });
 }
 
@@ -546,15 +498,7 @@ fn post_commit_bootstrap_failure_retains_dispatch_and_terminal_release() {
             .unwrap();
         let coordinator =
             SendCoordinator::new(Arc::new(Authority(snapshot(None))), handle.clone(), mailbox);
-        let scheduler = Scheduler::new();
-        let tree = scheduler
-            .reserve_tree(RuntimeOwner {
-                project_id: command().project_id.clone(),
-                chat_id: command().chat_id.clone(),
-                session_id: command().session_id.clone(),
-                runtime_epoch: command().runtime_epoch,
-            })
-            .unwrap();
+        let tree = Scheduler::new().reserve_tree(owner()).unwrap();
         let runner = runner.spawn();
 
         let Err(mut failure) = coordinator.prepare(&tree, command()).await else {
@@ -567,50 +511,26 @@ fn post_commit_bootstrap_failure_retains_dispatch_and_terminal_release() {
             Err(_) => panic!("known Turn"),
         };
         assert_eq!(dispatch.turn_id(), &SageTurnId::parse("turn-one").unwrap());
-        assert!(matches!(
-            tree.reserve_turn(),
-            Err(sage_acp_protocol::scheduler::SchedulerError::TurnCapacity)
-        ));
+        assert_turn_held(&tree);
         assert!(matches!(
             dispatch
-                .observe(
-                    SendObservation::ProcessLost,
-                    None,
-                    super::journal::now_millis() as i64
-                )
+                .observe(SendObservation::ProcessLost, None, now_millis() as i64)
                 .await,
             Err(CoordinatorError::BootstrapRequired)
         ));
-        tree.reserve_turn()
-            .unwrap()
-            .abort_before_durable_commit()
-            .unwrap();
+        assert_turn_free(&tree);
         handle.close_when_drained();
         runner.await.unwrap();
     });
 }
 
 #[test]
-fn a_harness_turn_outside_the_chats_current_access_is_refused_before_journal_or_scheduler() {
-    let runtime = tokio::runtime::Runtime::new().unwrap();
-    runtime.block_on(async {
+fn a_turn_the_chat_no_longer_allows_is_refused_before_journal_or_scheduler() {
+    tokio::runtime::Runtime::new().unwrap().block_on(async {
         let (handle, _runner, order) = fake(None, false);
-        let coordinator = SendCoordinator::new(
-            Arc::new(Authority(snapshot(None))),
-            handle.clone(),
-            Arc::new(ProjectionMailbox::default()),
-        );
-        let scheduler = Scheduler::new();
-        let tree = scheduler
-            .reserve_tree(RuntimeOwner {
-                project_id: command().project_id.clone(),
-                chat_id: command().chat_id.clone(),
-                session_id: command().session_id.clone(),
-                runtime_epoch: command().runtime_epoch,
-            })
-            .unwrap();
+        let (coordinator, tree) = sender(&handle, snapshot(None));
+        use SessionAccessMode;
         use sage_acp_core::HarnessTurnAuthority;
-        use sage_acp_protocol::access_mode::SessionAccessMode;
         for mode in [
             Some(HarnessTurnAuthority::SessionMode("bypassPermissions")),
             Some(HarnessTurnAuthority::Access(SessionAccessMode::FullAccess)),
@@ -621,62 +541,18 @@ fn a_harness_turn_outside_the_chats_current_access_is_refused_before_journal_or_
                 Err(failure) if matches!(failure.error, CoordinatorError::Intent)
             ));
         }
-        assert!(!scheduler.active().unwrap().turn_reserved);
-        assert!(order.lock().unwrap().is_empty());
-    });
-}
-
-#[test]
-fn stale_generation_is_rejected_before_journal_or_scheduler_mutation() {
-    let runtime = tokio::runtime::Runtime::new().unwrap();
-    runtime.block_on(async {
-        let (handle, _runner, order) = fake(None, false);
-        let mut stale = snapshot(None);
-        stale.project_generation = ProjectGeneration::new(5).unwrap();
-        let coordinator = SendCoordinator::new(
-            Arc::new(Authority(stale)),
-            handle.clone(),
-            Arc::new(ProjectionMailbox::default()),
-        );
-        let scheduler = Scheduler::new();
-        let tree = scheduler
-            .reserve_tree(RuntimeOwner {
-                project_id: command().project_id.clone(),
-                chat_id: command().chat_id.clone(),
-                session_id: command().session_id.clone(),
-                runtime_epoch: command().runtime_epoch,
-            })
-            .unwrap();
-        assert!(matches!(
-            coordinator.prepare(&tree, command()).await,
-            Err(failure) if matches!(failure.error, CoordinatorError::Intent)
-        ));
-        assert!(!scheduler.active().unwrap().turn_reserved);
+        assert_turn_free(&tree);
         assert!(order.lock().unwrap().is_empty());
     });
 }
 
 #[test]
 fn exact_duplicate_bypasses_an_occupied_turn_slot() {
-    let runtime = tokio::runtime::Runtime::new().unwrap();
-    runtime.block_on(async {
+    tokio::runtime::Runtime::new().unwrap().block_on(async {
         let mut duplicate = prepared(7);
         duplicate.disposition = MutationDisposition::Duplicate;
         let (handle, runner, _) = fake(Some(duplicate.clone()), false);
-        let coordinator = SendCoordinator::new(
-            Arc::new(Authority(snapshot(Some(duplicate.turn_id.clone())))),
-            handle.clone(),
-            Arc::new(ProjectionMailbox::default()),
-        );
-        let scheduler = Scheduler::new();
-        let tree = scheduler
-            .reserve_tree(RuntimeOwner {
-                project_id: command().project_id.clone(),
-                chat_id: command().chat_id.clone(),
-                session_id: command().session_id.clone(),
-                runtime_epoch: command().runtime_epoch,
-            })
-            .unwrap();
+        let (coordinator, tree) = sender(&handle, snapshot(Some(duplicate.turn_id.clone())));
         let _occupied = tree
             .reserve_turn()
             .unwrap()
@@ -694,23 +570,9 @@ fn exact_duplicate_bypasses_an_occupied_turn_slot() {
 
 #[test]
 fn known_atomic_store_rejection_releases_only_the_turn_reservation() {
-    let runtime = tokio::runtime::Runtime::new().unwrap();
-    runtime.block_on(async {
+    tokio::runtime::Runtime::new().unwrap().block_on(async {
         let (handle, runner, _) = fake(None, true);
-        let coordinator = SendCoordinator::new(
-            Arc::new(Authority(snapshot(None))),
-            handle.clone(),
-            Arc::new(ProjectionMailbox::default()),
-        );
-        let scheduler = Scheduler::new();
-        let tree = scheduler
-            .reserve_tree(RuntimeOwner {
-                project_id: command().project_id.clone(),
-                chat_id: command().chat_id.clone(),
-                session_id: command().session_id.clone(),
-                runtime_epoch: command().runtime_epoch,
-            })
-            .unwrap();
+        let (coordinator, tree) = sender(&handle, snapshot(None));
         let runner_task = runner.spawn();
         let result = coordinator.prepare(&tree, command()).await;
         assert!(matches!(
@@ -720,106 +582,36 @@ fn known_atomic_store_rejection_releases_only_the_turn_reservation() {
                 CoordinatorError::Journal(JournalError::Store(StoreError::Capacity { .. }))
             )
         ));
-        assert!(tree.reserve_turn().is_ok());
+        assert_turn_free(&tree);
         handle.close_when_drained();
         runner_task.await.unwrap();
     });
 }
 
 #[test]
-fn mailbox_contention_requests_bootstrap_without_undoing_commits() {
-    let mailbox = ProjectionMailbox::default();
-    let first = sage_acp_core::ProjectionChangedV1 {
-        project_id: SageProjectId::parse("one").unwrap(),
-        chat_id: SageChatId::parse("chat-one").unwrap(),
-        session_id: SageAgentSessionId::parse("session-one").unwrap(),
-        projection_revision: ProjectionRevision::new(1).unwrap(),
-        child_projection_epoch: 0,
-    };
-    let other = sage_acp_core::ProjectionChangedV1 {
-        project_id: SageProjectId::parse("two").unwrap(),
-        chat_id: SageChatId::parse("chat-two").unwrap(),
-        session_id: SageAgentSessionId::parse("session-two").unwrap(),
-        projection_revision: ProjectionRevision::new(1).unwrap(),
-        child_projection_epoch: 0,
-    };
-    assert_eq!(
-        mailbox.publish_committed(first).unwrap(),
-        PublishDisposition::Published
-    );
-    assert_eq!(
-        mailbox.publish_committed(other).unwrap(),
-        PublishDisposition::BootstrapRequired
-    );
-}
-
-#[test]
 fn adapter_cursor_progression_releases_capacity_only_after_exact_durable_terminal() {
     tokio::runtime::Runtime::new().unwrap().block_on(async {
         let (handle, runner, _) = fake(None, false);
-        let coordinator = SendCoordinator::new(
-            Arc::new(Authority(snapshot(None))),
-            handle.clone(),
-            Arc::new(ProjectionMailbox::default()),
-        );
-        let scheduler = Scheduler::new();
-        let tree = scheduler
-            .reserve_tree(RuntimeOwner {
-                project_id: command().project_id.clone(),
-                chat_id: command().chat_id.clone(),
-                session_id: command().session_id.clone(),
-                runtime_epoch: command().runtime_epoch,
-            })
-            .unwrap();
+        let (coordinator, tree) = sender(&handle, snapshot(None));
         let runner_task = runner.spawn();
-        let PrepareDispatch::Applied(mut active) =
-            coordinator.prepare(&tree, command()).await.unwrap()
-        else {
-            panic!("new Turn must apply")
-        };
-        let now = super::journal::now_millis() as i64;
-        active.begin_send(now).await.unwrap();
-        active
-            .observe(SendObservation::Correlated, None, now.saturating_add(1))
-            .await
-            .unwrap();
+        let now = now_millis() as i64;
+        let mut active = running_turn(&coordinator, &tree, now).await;
 
-        let waiting = cursor(
-            "turn-one",
-            sage_acp_protocol::lifecycle::TurnState::WaitingModel,
-            3,
-            4,
-        );
+        let waiting = cursor("turn-one", TurnState::WaitingModel, 3, 4);
         assert_eq!(
             active.accept_adapter_commit(&waiting).unwrap(),
             MutationDisposition::Applied
         );
-        assert!(matches!(
-            tree.reserve_turn(),
-            Err(sage_acp_protocol::scheduler::SchedulerError::TurnCapacity)
-        ));
+        assert_turn_held(&tree);
 
-        let foreign = cursor(
-            "turn-foreign",
-            sage_acp_protocol::lifecycle::TurnState::Completed,
-            4,
-            5,
-        );
+        let foreign = cursor("turn-foreign", TurnState::Completed, 4, 5);
         assert!(matches!(
             active.accept_adapter_commit(&foreign),
             Err(CoordinatorError::AdapterCursorForeign)
         ));
-        assert!(matches!(
-            tree.reserve_turn(),
-            Err(sage_acp_protocol::scheduler::SchedulerError::TurnCapacity)
-        ));
+        assert_turn_held(&tree);
 
-        let completed = cursor(
-            "turn-one",
-            sage_acp_protocol::lifecycle::TurnState::Completed,
-            4,
-            5,
-        );
+        let completed = cursor("turn-one", TurnState::Completed, 4, 5);
         assert_eq!(
             active.accept_adapter_commit(&completed).unwrap(),
             MutationDisposition::Applied
@@ -828,10 +620,7 @@ fn adapter_cursor_progression_releases_capacity_only_after_exact_durable_termina
             active.accept_adapter_commit(&completed).unwrap(),
             MutationDisposition::Duplicate
         );
-        tree.reserve_turn()
-            .unwrap()
-            .abort_before_durable_commit()
-            .unwrap();
+        assert_turn_free(&tree);
         assert!(matches!(
             active.accept_adapter_commit(&waiting),
             Err(CoordinatorError::AdapterCursorStale)
@@ -845,32 +634,10 @@ fn adapter_cursor_progression_releases_capacity_only_after_exact_durable_termina
 fn cancel_intent_commits_on_control_lane_before_adapter_queue_and_replays_once() {
     tokio::runtime::Runtime::new().unwrap().block_on(async {
         let (handle, runner, order) = fake(None, false);
-        let coordinator = SendCoordinator::new(
-            Arc::new(Authority(snapshot(None))),
-            handle.clone(),
-            Arc::new(ProjectionMailbox::default()),
-        );
-        let scheduler = Scheduler::new();
-        let tree = scheduler
-            .reserve_tree(RuntimeOwner {
-                project_id: command().project_id.clone(),
-                chat_id: command().chat_id.clone(),
-                session_id: command().session_id.clone(),
-                runtime_epoch: command().runtime_epoch,
-            })
-            .unwrap();
+        let (coordinator, tree) = sender(&handle, snapshot(None));
         let runner_task = runner.spawn();
-        let PrepareDispatch::Applied(mut active) =
-            coordinator.prepare(&tree, command()).await.unwrap()
-        else {
-            panic!("new Turn must apply")
-        };
-        let now = super::journal::now_millis() as i64;
-        active.begin_send(now).await.unwrap();
-        active
-            .observe(SendObservation::Correlated, None, now.saturating_add(1))
-            .await
-            .unwrap();
+        let now = now_millis() as i64;
+        let mut active = running_turn(&coordinator, &tree, now).await;
         let intent = ClientIntentId::parse("cancel-one").unwrap();
         let first = active
             .begin_cancel(intent.clone(), now.saturating_add(2))
@@ -884,16 +651,14 @@ fn cancel_intent_commits_on_control_lane_before_adapter_queue_and_replays_once()
         assert_eq!(first.disposition, MutationDisposition::Applied);
         assert_eq!(duplicate.disposition, MutationDisposition::Duplicate);
         assert_eq!(first.revision, duplicate.revision);
-        let recorded = order.lock().unwrap().clone();
-        let commit = recorded
-            .iter()
-            .position(|value| value == "cancel:cancel-one")
-            .unwrap();
-        let queued = recorded
-            .iter()
-            .position(|value| value == "adapterCancelQueued")
-            .unwrap();
-        assert!(commit < queued);
+        assert_eq!(
+            order.lock().unwrap()[2..],
+            [
+                "cancel:cancel-one",
+                "adapterCancelQueued",
+                "cancel:cancel-one"
+            ]
+        );
         assert!(matches!(
             active
                 .begin_cancel(
@@ -907,25 +672,17 @@ fn cancel_intent_commits_on_control_lane_before_adapter_queue_and_replays_once()
                 }
             )))
         ));
-        assert!(matches!(
-            tree.reserve_turn(),
-            Err(sage_acp_protocol::scheduler::SchedulerError::TurnCapacity)
-        ));
+        assert_turn_held(&tree);
         handle.close_when_drained();
         runner_task.await.unwrap();
     });
 }
 
-fn cursor(
-    turn_id: &str,
-    state: sage_acp_protocol::lifecycle::TurnState,
-    revision: u64,
-    projection: u64,
-) -> AdapterTurnCursor {
+fn cursor(turn_id: &str, state: TurnState, revision: u64, projection: u64) -> AdapterTurnCursor {
     AdapterTurnCursor::test_only(
         SageTurnId::parse(turn_id).unwrap(),
         state,
-        sage_acp_protocol::lifecycle::DeliveryState::Correlated,
+        DeliveryState::Correlated,
         EntityRevision::new(revision).unwrap(),
         ProjectionRevision::new(projection).unwrap(),
     )

@@ -92,16 +92,6 @@ pub trait ActivationJournal: Send {
     ) -> Pin<Box<dyn Future<Output = Result<ActivationReceipt, ActivationJournalError>> + Send + 'a>>;
 }
 
-pub trait ActivationTransport {
-    fn write(&mut self, frame: &sage_acp_core::OutboundFrame) -> FrameWriteOutcome;
-}
-
-impl ActivationTransport for sage_acp_core::StdinEndpoint {
-    fn write(&mut self, frame: &sage_acp_core::OutboundFrame) -> FrameWriteOutcome {
-        self.write_frame(frame)
-    }
-}
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ActivationFlush {
     Idle,
@@ -162,16 +152,6 @@ pub(super) type RetainedActivationConstruction<A, J, R> =
     Result<ActivationPump<A, J, R>, Box<(A, J, R, ActivationPumpError)>>;
 
 impl<A: HarnessAdapter, J: ActivationJournal, R: ResourceMapper> ActivationPump<A, J, R> {
-    #[cfg(any(test, all(windows, feature = "fixture")))]
-    pub fn new(
-        adapter: A,
-        journal: J,
-        resources: R,
-        intent: ActivationIntent,
-    ) -> Result<Self, ActivationPumpError> {
-        Self::new_retained(adapter, journal, resources, intent).map_err(|error| error.3)
-    }
-
     pub fn new_retained(
         adapter: A,
         journal: J,

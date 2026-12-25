@@ -7,6 +7,7 @@ use std::{
 
 use super::{
     DiscoverySource, KNOWN_INSTALL_ROOT_CAP, KnownHarnessSpec,
+    npm_package::installed_program,
     validation::{
         authentic_harness_file, expected_basenames, is_local_probe_root, resolve_local_dir,
         resolve_local_file, validate_override_file,
@@ -50,8 +51,11 @@ fn native_claude_candidate() -> Option<Candidate> {
     path.map(|path| candidate(path, DiscoverySource::KnownInstallRoot))
 }
 
-fn candidate(executable: PathBuf, source: DiscoverySource) -> Candidate {
-    Candidate { executable, source }
+fn candidate(launcher: PathBuf, source: DiscoverySource) -> Candidate {
+    Candidate {
+        executable: installed_program(launcher),
+        source,
+    }
 }
 
 pub(crate) fn production_present_candidates_with_overrides(
@@ -78,7 +82,7 @@ pub(crate) fn production_candidates_for_spec(spec: &KnownHarnessSpec) -> Vec<Can
 
 /// Every agent program in the `PATH` folders, then the known install folders, then the copy a
 /// native Claude install keeps.
-fn installed_candidates(specs: &[KnownHarnessSpec]) -> Vec<Candidate> {
+pub(crate) fn installed_candidates(specs: &[KnownHarnessSpec]) -> Vec<Candidate> {
     if !looks_for_installed_harnesses() {
         return Vec::new();
     }
@@ -97,9 +101,10 @@ fn installed_candidates(specs: &[KnownHarnessSpec]) -> Vec<Candidate> {
             specs
                 .iter()
                 .flat_map(|spec| expected_basenames(spec.executable))
-                .map(move |name| candidate(root.join(name), source))
+                .map(move |name| (source, root.join(name)))
         })
-        .filter(|found| found.executable.is_file())
+        .filter(|(_, launcher)| launcher.is_file())
+        .map(|(source, launcher)| candidate(launcher, source))
         .chain(native_claude_candidate())
         .collect()
 }

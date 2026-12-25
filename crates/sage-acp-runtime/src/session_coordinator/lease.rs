@@ -17,46 +17,11 @@ impl ZeroProcessProof {
     pub fn confirmed(owner: RuntimeOwner) -> Self {
         Self { owner }
     }
-
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn confirmed_for_test(owner: RuntimeOwner) -> Self {
-        Self { owner }
-    }
 }
 
 impl SessionTreeLease {
     pub fn owner(&self) -> &RuntimeOwner {
         &self.owner
-    }
-
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn reserve_turn_for_test(
-        &self,
-    ) -> Result<sage_acp_protocol::scheduler::TurnReservation, SessionCoordinatorError> {
-        self.tree
-            .as_ref()
-            .ok_or(SessionCoordinatorError::Converged)?
-            .reserve_turn()
-            .map_err(Into::into)
-    }
-
-    #[cfg(all(windows, feature = "fixture"))]
-    pub fn set_characterization_observation(
-        &mut self,
-        observation: sage_acp_core::CharacterizationObservation,
-    ) -> Result<(), SessionCoordinatorError> {
-        if self.tree.is_none() || self.characterization_observation.is_some() {
-            return Err(SessionCoordinatorError::Intent);
-        }
-        self.characterization_observation = Some(observation);
-        Ok(())
-    }
-
-    #[cfg(feature = "fixture")]
-    pub fn characterization_observation(
-        &self,
-    ) -> Option<sage_acp_core::CharacterizationObservation> {
-        self.characterization_observation.clone()
     }
 
     pub async fn prepare_turn<A: ProjectIntentAuthority>(
@@ -122,43 +87,9 @@ impl SessionTreeLease {
             )
             .await?;
         validate_mutation(&self.owner, &mutation)?;
-        #[cfg(feature = "fixture")]
-        if mutation.disposition == sage_acp_store::MutationDisposition::Applied
-            && let Some(observation) = &self.characterization_observation
-        {
-            observation.record(sage_acp_core::CharacterizationObservationEvent::ReadyCommitted);
-        }
         self.coordinator
             .publish(&self.owner.project_id, &self.owner.chat_id, &mutation)?;
         Ok(mutation)
-    }
-
-    #[cfg(any(test, all(windows, feature = "fixture")))]
-    pub async fn fail_activation_after_zero_process(
-        &mut self,
-        command: FailActivationCommand,
-        proof: ZeroProcessProof,
-    ) -> Result<SessionMutation, SessionCoordinatorError> {
-        self.validate_proof(&proof)?;
-        self.validate(
-            &command.project_id,
-            &command.chat_id,
-            &command.session_id,
-            command.runtime_epoch,
-        )?;
-        self.commit_terminal(StoreMutation::FailActivation(command), proof)
-            .await
-    }
-
-    #[cfg(any(test, feature = "test-support"))]
-    pub async fn abort_activation_after_zero_process(
-        &mut self,
-        command: sage_acp_store::AbortActivationCommand,
-        proof: ZeroProcessProof,
-    ) -> Result<SessionMutation, SessionCoordinatorError> {
-        self.abort_activation_after_zero_process_retained(command, proof)
-            .await
-            .map_err(|(error, _proof)| error)
     }
 
     pub async fn abort_activation_after_zero_process_retained(
@@ -166,10 +97,8 @@ impl SessionTreeLease {
         command: sage_acp_store::AbortActivationCommand,
         proof: ZeroProcessProof,
     ) -> Result<SessionMutation, (SessionCoordinatorError, ZeroProcessProof)> {
-        if let Err(error) = self.validate_proof(&proof) {
-            return Err((error, proof));
-        }
-        if let Err(error) = self.validate(
+        if let Err(error) = self.validate_zero(
+            &proof,
             &command.project_id,
             &command.chat_id,
             &command.session_id,
@@ -187,10 +116,8 @@ impl SessionTreeLease {
         command: sage_acp_store::AbortActivationCommand,
         proof: ZeroProcessProof,
     ) -> Result<SessionMutation, (SessionCoordinatorError, ZeroProcessProof)> {
-        if let Err(error) = self.validate_proof(&proof) {
-            return Err((error, proof));
-        }
-        if let Err(error) = self.validate(
+        if let Err(error) = self.validate_zero(
+            &proof,
             &command.project_id,
             &command.chat_id,
             &command.session_id,
@@ -198,45 +125,12 @@ impl SessionTreeLease {
         ) {
             return Err((error, proof));
         }
-        let committed = match self.coordinator.commit_blocking(
+        let committed = self.coordinator.commit_blocking(
             JournalLane::Control,
             StoreMutation::AbortActivation(command),
-        ) {
-            Ok(committed) => committed,
-            Err(error) => return Err((error, proof)),
-        };
-        if let Err(error) = validate_mutation(&self.owner, &committed) {
-            return Err((error, proof));
-        }
-        if let Err(error) =
-            self.coordinator
-                .publish(&self.owner.project_id, &self.owner.chat_id, &committed)
-        {
-            return Err((error, proof));
-        }
-        let Some(tree) = self.tree.take() else {
-            return Err((SessionCoordinatorError::Converged, proof));
-        };
-        match tree.zero_process_converged_retained() {
-            Ok(()) => Ok(committed),
-            Err((tree, error)) => {
-                self.tree = Some(tree);
-                Err((error.into(), proof))
-            }
-        }
-    }
-
-    #[cfg(any(test, all(windows, feature = "fixture")))]
-    pub(super) fn converge(
-        &mut self,
-        proof: ZeroProcessProof,
-    ) -> Result<(), SessionCoordinatorError> {
-        self.validate_proof(&proof)?;
-        self.tree
-            .take()
-            .ok_or(SessionCoordinatorError::Converged)?
-            .zero_process_converged()?;
-        Ok(())
+        );
+        self.converge_committed(committed)
+            .map_err(|error| (error, proof))
     }
 
     pub(super) fn validate_proof(
@@ -247,6 +141,18 @@ impl SessionTreeLease {
             return Err(SessionCoordinatorError::Intent);
         }
         Ok(())
+    }
+
+    pub(super) fn validate_zero(
+        &self,
+        proof: &ZeroProcessProof,
+        project: &SageProjectId,
+        chat: &SageChatId,
+        session: &SageAgentSessionId,
+        epoch: RuntimeEpoch,
+    ) -> Result<(), SessionCoordinatorError> {
+        self.validate_proof(proof)?;
+        self.validate(project, chat, session, epoch)
     }
 
     pub(super) fn validate(

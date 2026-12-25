@@ -13,7 +13,7 @@ use sage_core::limits::LIMITS;
 
 use super::{
     EntityMutation, MutationDisposition, StoreError,
-    facts::{entity_revision_from_i64, next_projection_revision, publish_projection},
+    facts::{commit, entity_revision_from_i64, next_projection_revision, publish_projection},
     state::{item_lifecycle_text, tool_state_text},
 };
 
@@ -40,20 +40,8 @@ pub struct EncodedItemPayload {
     digest: String,
 }
 
-#[cfg(test)]
-std::thread_local! {
-    static ENCODE_COUNT: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-}
-
-#[cfg(test)]
-pub(super) fn encode_count() -> usize {
-    ENCODE_COUNT.with(std::cell::Cell::get)
-}
-
 impl EncodedItemPayload {
     pub fn encode(payload: &NormalizedPayload) -> Result<Self, StoreError> {
-        #[cfg(test)]
-        ENCODE_COUNT.with(|count| count.set(count.get().saturating_add(1)));
         let mut writer = PayloadWriter::new(LIMITS.wire.normalized_item_bytes as usize, true);
         serde_json::to_writer(&mut writer, payload).map_err(|error| {
             if error.is_io() {
@@ -100,9 +88,7 @@ pub fn apply_item_ingress(
 ) -> Result<ItemIngressMutation, StoreError> {
     let transaction = connection.transaction()?;
     let result = apply_item_ingress_in(&transaction, &command)?;
-    transaction
-        .commit()
-        .map_err(|_| StoreError::CommitUnknown)?;
+    commit(transaction)?;
     Ok(result)
 }
 
@@ -158,24 +144,18 @@ fn apply_ingress_in(
     }
     let ordinal = super::item_usage::ensure_capacity(transaction, command, 1, bytes)?;
     if let Some(activity) = &command.activity_id {
-        let valid: bool = transaction.query_row(
-            "SELECT EXISTS(SELECT 1 FROM session_activities WHERE id=?1 AND project_id=?2
-             AND chat_id=?3 AND session_id=?4 AND turn_id=?5 AND runtime_epoch=?6)",
-            params![
-                activity.as_str(),
-                command.project_id.as_str(),
-                command.chat_id.as_str(),
-                command.session_id.as_str(),
-                command.turn_id.as_str(),
-                command.runtime_epoch.get() as i64
+        super::activity_ingress::require_activity(
+            transaction,
+            activity,
+            [
+                &command.project_id.as_str(),
+                &command.chat_id.as_str(),
+                &command.session_id.as_str(),
+                &command.turn_id.as_str(),
+                &(command.runtime_epoch.get() as i64),
             ],
-            |row| row.get(0),
+            "activity",
         )?;
-        if !valid {
-            return Err(StoreError::Conflict {
-                resource: "activity",
-            });
-        }
     }
     let projection = next_projection_revision(
         transaction,
@@ -217,7 +197,11 @@ fn apply_ingress_in(
             terminal
         ],
     )?;
-    super::item_usage::update(transaction, command, 1, bytes)?;
+    super::usage::record(
+        transaction,
+        command.session_id.as_str(),
+        super::usage::Growth::items(1, bytes),
+    )?;
     super::item_usage::append_fact(transaction, command, &item_id, projection)?;
     publish_projection(
         transaction,
@@ -292,8 +276,6 @@ fn existing_item(
     Ok(matches.pop())
 }
 
-#[cfg(test)]
-mod tests;
 pub(crate) mod update;
 use update::update_existing;
 

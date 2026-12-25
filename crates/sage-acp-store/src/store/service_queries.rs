@@ -1,7 +1,6 @@
 use rusqlite::{OptionalExtension, params};
 use sage_acp_protocol::{
-    contract::{ProjectionRevision, RuntimeEpoch, SageAgentSessionId, SageProjectId, SageRootId},
-    file_diff::{DiffRef, SnapshotData, SnapshotReadError},
+    contract::{RuntimeEpoch, SageAgentSessionId},
     scheduler::RuntimeOwner,
 };
 use sage_db::database::Database;
@@ -10,26 +9,6 @@ use super::StoreError;
 use crate::{ChildTranscriptScope, ChildTranscriptStoreError};
 
 pub(crate) mod session;
-
-pub fn visible_text_item_payload(
-    database: &Database,
-    project_id: &str,
-    turn_id: &str,
-    item_id: &str,
-) -> Result<Option<String>, StoreError> {
-    Ok(database
-        .connection()
-        .query_row(
-            concat!(
-                "SELECT i.payload_json FROM items i
-                 WHERE i.project_id=?1 AND i.turn_id=?2 AND i.id=?3 AND i.kind='text' AND ",
-                crate::store::turn_undo::visible_turn!("i.session_id", "i.turn_id")
-            ),
-            params![project_id, turn_id, item_id],
-            |row| row.get(0),
-        )
-        .optional()?)
-}
 
 pub fn browser_mcp_session_state_row(
     database: &Database,
@@ -157,53 +136,6 @@ pub fn probe_child_transcript(
     };
     let (capabilities_json, binding_id) = row.unzip();
     Ok((capabilities_json, binding_id, running))
-}
-
-pub fn read_file_snapshot(
-    database: &Database,
-    project_id: &SageProjectId,
-    expected_revision: ProjectionRevision,
-    diff_ref: &DiffRef,
-    roots: Option<&[SageRootId]>,
-) -> Result<SnapshotData, SnapshotReadError> {
-    let corrupt = |_| SnapshotReadError::Corrupt;
-    let connection = database.connection();
-    let current: bool = connection
-        .query_row(
-            "SELECT EXISTS(SELECT 1 FROM chats c JOIN chat_session_heads h
-             ON h.project_id=c.project_id AND h.chat_id=c.id
-             WHERE c.project_id=?1 AND c.id=?2 AND h.session_id=?3 AND c.projection_revision=?4)",
-            params![
-                diff_ref.project_id,
-                diff_ref.chat_id,
-                diff_ref.session_id,
-                expected_revision.get() as i64
-            ],
-            |row| row.get(0),
-        )
-        .map_err(corrupt)?;
-    if !current {
-        return Err(SnapshotReadError::Stale);
-    }
-    if let Some(roots) = roots {
-        return crate::read_snapshot(&connection, diff_ref, roots);
-    }
-    let mut statement = connection
-        .prepare("SELECT id FROM project_roots WHERE project_id=?1 ORDER BY ordinal,id LIMIT 9")
-        .map_err(corrupt)?;
-    let loaded = statement
-        .query_map([project_id.as_str()], |row| row.get::<_, String>(0))
-        .map_err(corrupt)?
-        .collect::<Result<Vec<_>, _>>()
-        .map_err(corrupt)?;
-    if loaded.is_empty() || loaded.len() > 8 {
-        return Err(SnapshotReadError::Corrupt);
-    }
-    let parsed = loaded
-        .into_iter()
-        .map(|root| SageRootId::parse(root).map_err(|_| SnapshotReadError::Corrupt))
-        .collect::<Result<Vec<_>, _>>()?;
-    crate::read_snapshot(&connection, diff_ref, &parsed)
 }
 
 pub fn load_texts_missed_by_agent(

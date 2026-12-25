@@ -98,7 +98,6 @@ impl AcpService {
             idle_release: Default::default(),
             publisher,
             notifier,
-            page_reads: super::PageReadAdmission::default(),
             registry: configuration.registry,
             title_admission: Arc::default(),
             title_settings: configuration.host_config.title_settings,
@@ -112,16 +111,8 @@ impl AcpService {
             codex_runtime_identity: Arc::new(super::CodexRuntimeIdentityLedger::new()),
             #[cfg(test)]
             codex_runtime_release_fail_once: std::sync::atomic::AtomicBool::new(false),
-            #[cfg(any(test, feature = "test-support"))]
-            lane_busy_refusals: Default::default(),
-            #[cfg(any(test, feature = "test-support"))]
-            control_running_refusals: Default::default(),
-            #[cfg(any(test, feature = "test-support"))]
-            yield_lane_on_busy: Default::default(),
             #[cfg(test)]
             codex_runtime_release_fail_always: std::sync::atomic::AtomicBool::new(false),
-            #[cfg(all(windows, feature = "fixture"))]
-            characterization: configuration.characterization,
             #[cfg(all(test, windows))]
             last_shutdown_stage: std::sync::Mutex::new("none"),
             #[cfg(all(test, windows))]

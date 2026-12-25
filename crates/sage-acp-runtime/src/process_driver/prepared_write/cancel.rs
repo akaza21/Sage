@@ -1,21 +1,13 @@
 use crate::{AdapterBatchJournal, HostCancelIntent};
-use sage_acp_core::{HarnessAdapter, ResourceMapper};
 use sage_acp_protocol::contract::RequiredText;
 
 use super::super::TeardownCause;
 use super::{
-    CancelIntent, CancelWireState, DriverError, PreparedProcessWrite, PreparedWriteError,
-    PreparedWriteFailure, ProcessTreeControl, StdinTransport,
+    CancelIntent, CancelWireState, DriverError, HarnessProcess, PreparedProcessWrite,
+    PreparedWriteError, PreparedWriteFailure,
 };
 
-impl<A, J, R, T, C> PreparedProcessWrite<A, J, R, T, C>
-where
-    A: HarnessAdapter,
-    J: AdapterBatchJournal,
-    R: ResourceMapper,
-    T: StdinTransport,
-    C: ProcessTreeControl,
-{
+impl<H: HarnessProcess, J: AdapterBatchJournal> PreparedProcessWrite<H, J> {
     pub(crate) async fn begin_cancel(
         mut self,
         intent: &HostCancelIntent,
@@ -23,27 +15,18 @@ where
         if intent.owner != *self.turn.driver.runtime_owner()
             || intent.turn_id != *self.turn.dispatch.turn_id()
         {
-            return Err(Box::new(PreparedWriteFailure {
-                state: self,
-                error: PreparedWriteError::Intent,
-            }));
+            return Err(self.fail(PreparedWriteError::Intent));
         }
         if let Some(committed) = &self.cancel_intent {
             if committed == intent {
                 return Ok(self);
             }
-            return Err(Box::new(PreparedWriteFailure {
-                state: self,
-                error: PreparedWriteError::Intent,
-            }));
+            return Err(self.fail(PreparedWriteError::Intent));
         }
         if let Some(cursor) = self.turn.driver.latest_durable_turn_cursor().cloned()
             && let Err(error) = self.turn.dispatch.accept_adapter_commit(&cursor)
         {
-            return Err(Box::new(PreparedWriteFailure {
-                state: self,
-                error: error.into(),
-            }));
+            return Err(self.fail(error));
         }
         if self.terminal_is_durable() {
             self.cancel_intent = Some(intent.clone());
@@ -55,10 +38,7 @@ where
             .begin_cancel(intent.client_intent_id.clone(), intent.now_millis)
             .await
         {
-            return Err(Box::new(PreparedWriteFailure {
-                state: self,
-                error: error.into(),
-            }));
+            return Err(self.fail(error));
         }
         self.cancel_intent = Some(intent.clone());
         Ok(self)
@@ -71,16 +51,10 @@ where
         if intent.owner != *self.turn.driver.runtime_owner()
             || intent.turn_id != *self.turn.dispatch.turn_id()
         {
-            return Err(Box::new(PreparedWriteFailure {
-                state: self,
-                error: PreparedWriteError::Intent,
-            }));
+            return Err(self.fail(PreparedWriteError::Intent));
         }
         if self.cancel_intent.as_ref() != Some(intent) {
-            return Err(Box::new(PreparedWriteFailure {
-                state: self,
-                error: PreparedWriteError::Intent,
-            }));
+            return Err(self.fail(PreparedWriteError::Intent));
         }
         if self.terminal_is_durable() {
             return Ok(self);
@@ -89,10 +63,7 @@ where
             return Ok(self);
         }
         let Some(cancel) = self.wire_cancel() else {
-            return Err(Box::new(PreparedWriteFailure {
-                state: self,
-                error: PreparedWriteError::Intent,
-            }));
+            return Err(self.fail(PreparedWriteError::Intent));
         };
         loop {
             self.cancel_attempts = self.cancel_attempts.saturating_add(1);
@@ -119,31 +90,21 @@ where
                         && progress.zero_byte_failures == 1 =>
                 {
                     let _ = self.turn.driver.request_host_termination();
-                    return Err(Box::new(PreparedWriteFailure {
-                        state: self,
-                        error: PreparedWriteError::Driver(DriverError::TeardownRequired(
-                            TeardownCause::HostTermination,
-                        )),
-                    }));
+                    return Err(self.fail(PreparedWriteError::Driver(
+                        DriverError::TeardownRequired(TeardownCause::HostTermination),
+                    )));
                 }
                 Err(DriverError::TeardownRequired(cause)) => {
                     self.cancel_wire = CancelWireState::Teardown;
-                    return Err(Box::new(PreparedWriteFailure {
-                        state: self,
-                        error: PreparedWriteError::Driver(DriverError::TeardownRequired(cause)),
-                    }));
+                    return Err(self.fail(PreparedWriteError::Driver(
+                        DriverError::TeardownRequired(cause),
+                    )));
                 }
                 Ok(_) => {
-                    return Err(Box::new(PreparedWriteFailure {
-                        state: self,
-                        error: PreparedWriteError::Intent,
-                    }));
+                    return Err(self.fail(PreparedWriteError::Intent));
                 }
                 Err(error) => {
-                    return Err(Box::new(PreparedWriteFailure {
-                        state: self,
-                        error: PreparedWriteError::Driver(error),
-                    }));
+                    return Err(self.fail(PreparedWriteError::Driver(error)));
                 }
             }
         }

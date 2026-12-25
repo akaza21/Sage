@@ -1,3 +1,4 @@
+use sage_core::text::clip_utf8;
 pub const MAX_QUOTA_HARNESSES: usize = 32;
 pub const MAX_QUOTA_WINDOWS_PER_HARNESS: usize = 8;
 pub const DAY_MS: i64 = 24 * 60 * 60 * 1_000;
@@ -305,12 +306,5 @@ pub(crate) fn sanitize_cap(value: Option<f64>) -> Option<f64> {
 
 pub(crate) fn truncate_utf8(input: &str, max_bytes: usize) -> String {
     let trimmed = input.trim();
-    if trimmed.len() <= max_bytes {
-        return trimmed.to_string();
-    }
-    let mut end = max_bytes;
-    while end > 0 && !trimmed.is_char_boundary(end) {
-        end -= 1;
-    }
-    trimmed[..end].to_string()
+    clip_utf8(trimmed, max_bytes).to_string()
 }

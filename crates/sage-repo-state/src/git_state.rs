@@ -4,6 +4,7 @@
 //! of one global, monotone generation, so a consumer can always drop an
 //! older snapshot.
 
+use sage_core::sync::lock;
 use std::{
     collections::HashMap,
     sync::{
@@ -134,9 +135,7 @@ impl Drop for RefreshHold {
 
 impl GitStates {
     fn lock(&self) -> std::sync::MutexGuard<'_, HashMap<String, Entry>> {
-        self.entries
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
+        lock(&self.entries)
     }
 
     pub(crate) fn snapshot(&self, project_id: &str) -> Option<Arc<ProjectRepoSnapshot>> {

@@ -1,7 +1,7 @@
 //! Message box, Commit button with its menu, and the bar of a merge or rebase.
 
 use gpui::{
-    AnyElement, App, Context, Focusable as _, FontWeight, Role, SharedString, Window, div, point,
+    AnyElement, Context, Focusable as _, FontWeight, Role, SharedString, Window, div, point,
     prelude::*, px,
 };
 use gpui_component::button::{Button, ButtonVariants as _};
@@ -10,7 +10,7 @@ use gpui_component::{Disableable as _, Icon, IconName, Sizable as _, h_flex, v_f
 use gpui_kit_assets::IconName as AssetIcon;
 use sage_domain::repository::RootRepositoryStatus;
 
-use crate::popover::bounds_tracker;
+use crate::popover::{bounds_tracker, closing};
 use crate::theme::SagePalette;
 use crate::ui::{ContextMenu, ContextMenuItem, Labeled as _, first_click};
 
@@ -243,8 +243,7 @@ fn render_commit_menu(
     window: &mut Window,
     cx: &mut Context<EditorRail>,
 ) -> Option<AnyElement> {
-    let host_bounds = &git.commit_boxes.get(&root.root_id)?.button_bounds;
-    let bounds = host_bounds.get()?;
+    let bounds = git.commit_boxes.get(&root.root_id)?.button_bounds.get()?;
     let commit = |id, label, then: Option<Transport>| {
         let (rail, root_id) = (cx.entity(), root.root_id.clone());
         ContextMenuItem::new(id, label, move |window, cx| {
@@ -280,20 +279,14 @@ fn render_commit_menu(
             commit("scm-c-sync", "Commit & Sync", Some(Transport::Sync)).only_if(can_send),
         ],
     ];
-    let menu = ContextMenu {
-        id: COMMIT_MENU,
-        width: COMMIT_MENU_WIDTH,
+    let menu = ContextMenu::new(
+        COMMIT_MENU,
+        point(bounds.right() - px(COMMIT_MENU_WIDTH), bounds.bottom()).into(),
         groups,
-        at: point(bounds.right() - px(COMMIT_MENU_WIDTH), bounds.bottom()).into(),
-        host_bounds,
-    };
-    let rail = cx.entity();
-    let close = move |cx: &mut App| {
-        rail.update(cx, |rail, cx| {
-            if rail.git.commit_menu_root.take().is_some() {
-                cx.notify();
-            }
-        });
-    };
+    )
+    .width(COMMIT_MENU_WIDTH);
+    let close = closing(&cx.entity(), |rail| {
+        rail.git.commit_menu_root.take().is_some()
+    });
     Some(menu.render(p, window, close, cx))
 }

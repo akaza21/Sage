@@ -64,6 +64,8 @@ pub(super) struct GitRailState {
     pub(super) more_menu_root: Option<String>,
     pub(super) commit_menu_root: Option<String>,
     pub(super) recent_commits_root: Option<String>,
+    pub(super) commits_focus: FocusHandle,
+    pub(super) focus_before_commits: Option<FocusHandle>,
     pub(super) collapsed_groups: HashSet<(String, &'static str)>,
     pub(super) confirm_discard: Option<String>,
     pub(super) pointed_actions: Option<String>,
@@ -125,6 +127,8 @@ impl GitRailState {
             more_menu_root: None,
             commit_menu_root: None,
             recent_commits_root: None,
+            commits_focus: cx.focus_handle(),
+            focus_before_commits: None,
             collapsed_groups: HashSet::new(),
             confirm_discard: None,
             pointed_actions: None,
@@ -211,6 +215,12 @@ impl GitRailState {
         }
         self.commit_boxes
             .retain(|id, _| roots.iter().any(|(root_id, _)| root_id == id));
+        if self.recent_commits_root.is_none()
+            && let Some(before) = self.focus_before_commits.take()
+            && self.commits_focus.contains_focused(window, cx)
+        {
+            window.focus(&before, cx);
+        }
         self.focus_new_question(window, cx);
         for root_id in self.refill_messages.drain(..) {
             if let Some(commit_box) = self.commit_boxes.get(&root_id) {

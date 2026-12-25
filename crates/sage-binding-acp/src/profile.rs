@@ -66,14 +66,6 @@ impl StandardAcpCapabilityCeiling {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct NpmPackageManifestRequirement {
-    pub package_dir: &'static str,
-    pub name: &'static str,
-    pub bin_name: &'static str,
-    pub bin_path: &'static str,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct StandardAcpProfile {
     pub harness_id: &'static str,
     pub binding_id: &'static str,
@@ -81,7 +73,6 @@ pub struct StandardAcpProfile {
     pub version_probe_args: &'static [&'static str],
     pub version_shape: StandardAcpVersionShape,
     pub client_capabilities: StandardAcpClientCapabilities,
-    pub package_manifest: Option<NpmPackageManifestRequirement>,
     pub other_tool_label: &'static str,
     pub task_tool_lifecycle: bool,
     pub vendor_updates: &'static [(&'static str, UnmappedUpdate)],
@@ -105,38 +96,27 @@ pub struct StandardAcpProfile {
     pub capability_ceiling: StandardAcpCapabilityCeiling,
 }
 
-const OPENCODE_VENDOR_UPDATES: &[(&str, UnmappedUpdate)] = &[];
-
-#[cfg_attr(
-    not(any(test, feature = "test-support")),
-    expect(unreachable_pub, reason = "re-exported for test support only")
-)]
-pub const PROFILES: &[StandardAcpProfile] = &[
-    StandardAcpProfile {
-        harness_id: "opencode",
-        binding_id: "opencode-acp",
-        fixed_args: &["acp"],
+impl StandardAcpProfile {
+    /// What an agent gets unless its own profile says otherwise.
+    pub(crate) const PLAIN: Self = Self {
+        harness_id: "",
+        binding_id: "",
+        fixed_args: &[],
         version_probe_args: &["--version"],
         version_shape: StandardAcpVersionShape::DottedNumeric,
         client_capabilities: StandardAcpClientCapabilities {
             read_text_file: false,
-            write_text_file: true,
+            write_text_file: false,
         },
-        package_manifest: Some(NpmPackageManifestRequirement {
-            package_dir: "opencode-ai",
-            name: "opencode-ai",
-            bin_name: "opencode",
-            bin_path: "./bin/opencode.exe",
-        }),
-        other_tool_label: "OpenCode tool",
+        other_tool_label: "Agent tool",
         task_tool_lifecycle: false,
-        vendor_updates: OPENCODE_VENDOR_UPDATES,
+        vendor_updates: &[],
         launch_env: &[],
-        remediation: "OpenCode ACP is unavailable in Sage until its live characterization is complete.",
-        agent_label: "OpenCode",
-        refusal_label: "OpenCode",
-        session_mode: Some("build"),
-        launch_policy: StandardAcpLaunchPolicy::OpenCodeAskConfig,
+        remediation: "",
+        agent_label: "",
+        refusal_label: "",
+        session_mode: None,
+        launch_policy: StandardAcpLaunchPolicy::Inherit,
         elicitation: false,
         authenticate_on_auth_required: false,
         close_characterised: true,
@@ -148,34 +128,47 @@ pub const PROFILES: &[StandardAcpProfile] = &[
         mode_governed_access: false,
         own_files_dir: None,
         accept_session_info_title: true,
+        capability_ceiling: StandardAcpCapabilityCeiling::FULL,
+    };
+}
+
+#[cfg_attr(
+    not(any(test, feature = "test-support")),
+    expect(unreachable_pub, reason = "re-exported for test support only")
+)]
+pub const PROFILES: &[StandardAcpProfile] = &[
+    StandardAcpProfile {
+        harness_id: "opencode",
+        binding_id: "opencode-acp",
+        fixed_args: &["acp"],
+        client_capabilities: StandardAcpClientCapabilities {
+            read_text_file: false,
+            write_text_file: true,
+        },
+        other_tool_label: "OpenCode tool",
+        remediation: "OpenCode ACP is unavailable in Sage until its live characterization is complete.",
+        agent_label: "OpenCode",
+        refusal_label: "OpenCode",
+        session_mode: Some("build"),
+        launch_policy: StandardAcpLaunchPolicy::OpenCodeAskConfig,
         capability_ceiling: StandardAcpCapabilityCeiling {
             collaboration_event_projection: true,
             ..StandardAcpCapabilityCeiling::CORE_ONLY
         },
+        ..StandardAcpProfile::PLAIN
     },
     StandardAcpProfile {
         harness_id: "antigravity",
         binding_id: "antigravity-acp",
         fixed_args: &["acp"],
-        version_probe_args: &["--version"],
-        version_shape: StandardAcpVersionShape::DottedNumeric,
-        client_capabilities: StandardAcpClientCapabilities {
-            read_text_file: false,
-            write_text_file: false,
-        },
-        package_manifest: None,
         other_tool_label: "Tool",
         task_tool_lifecycle: true,
-        vendor_updates: &[],
         launch_env: sage_acp_core::ANTIGRAVITY_LAUNCH_ENV,
         remediation: "Run agy login or agy acp --login in a terminal, or configure GEMINI_API_KEY / Vertex AI ADC.",
         agent_label: "Antigravity",
         refusal_label: "Antigravity",
-        session_mode: None,
-        launch_policy: StandardAcpLaunchPolicy::Inherit,
         elicitation: true,
         authenticate_on_auth_required: true,
-        close_characterised: true,
         http_mcp_arg: Some("--process-per-session"),
         sandbox_arg: Some("--sandbox"),
         add_dir_arg: Some("--add-dir"),
@@ -184,7 +177,7 @@ pub const PROFILES: &[StandardAcpProfile] = &[
         mode_governed_access: true,
         own_files_dir: Some(".gemini/antigravity-cli/brain"),
         accept_session_info_title: false,
-        capability_ceiling: StandardAcpCapabilityCeiling::FULL,
+        ..StandardAcpProfile::PLAIN
     },
 ];
 

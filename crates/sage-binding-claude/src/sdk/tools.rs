@@ -270,7 +270,9 @@ impl ToolSpec {
                 mcp_display_title = text("title")
                     .filter(|t| !t.trim().is_empty())
                     .map(str::to_owned);
-                input_detail = compact_args_summary(input);
+                input_detail = input
+                    .as_object()
+                    .and_then(|_| sage_acp_core::compact_json(input));
                 generic_label = label == name;
                 (ToolCategory::Mcp, label)
             }
@@ -344,26 +346,4 @@ pub(super) fn mcp_parts(name: &str) -> (Option<&str>, String) {
         Some((server, tool)) => (Some(server), tool.to_owned()),
         None => (None, name.to_owned()),
     }
-}
-
-pub(super) fn compact_args_summary(input: &Value) -> Option<String> {
-    let obj = input.as_object()?;
-    if obj.is_empty() {
-        return None;
-    }
-    let raw = serde_json::to_string(obj).ok()?;
-    let trimmed = raw.trim();
-    if trimmed.is_empty() || trimmed == "{}" {
-        return None;
-    }
-    let mut end = trimmed.len().min(512);
-    while end > 0 && !trimmed.is_char_boundary(end) {
-        end -= 1;
-    }
-    let clipped = if end < trimmed.len() {
-        format!("{}…", &trimmed[..end])
-    } else {
-        trimmed.to_owned()
-    };
-    Some(clipped)
 }

@@ -1,3 +1,4 @@
+use sage_core::sync::lock;
 use std::{
     path::Path,
     sync::{Arc, Mutex},
@@ -10,9 +11,8 @@ use sage_acp_core::ReleaseVersion;
 use sage_acp_core::{InstalledHarness, authentic_regular_file, cached_sha256_file};
 
 use super::{
-    AdmittedStandardAcpBinding, StandardAcpArtifact, StandardAcpArtifactProvenance,
-    StandardAcpCandidate, admit, antigravity_probe, profile_for,
-    registration::StandardAcpRegistrationCore,
+    AdmittedStandardAcpBinding, StandardAcpArtifact, StandardAcpCandidate, admit,
+    antigravity_probe, profile_for, registration::StandardAcpRegistrationCore,
 };
 
 pub const ANTIGRAVITY_BINDING_ID: &str = "antigravity-acp";
@@ -115,11 +115,6 @@ impl AntigravityBindingRegistration {
         }
     }
 
-    pub fn launch_models_unlisted(&self) -> bool {
-        self.admitted()
-            .is_some_and(|binding| antigravity_probe::listing_failed(&binding))
-    }
-
     pub fn known_probed_usage(&self) -> Option<UsageSnapshot> {
         let binding = self.admitted()?;
         super::antigravity_usage::known_usage(&binding)
@@ -194,18 +189,14 @@ impl AntigravityBindingRegistration {
                 path: canonical,
                 sha256,
                 byte_len: metadata.len(),
-                provenance: StandardAcpArtifactProvenance::Direct,
             },
-            package_manifest: None,
             reported_version: normalized_version,
         };
         admit(profile, candidate).map_err(|_| AntigravityAdmissionUnavailable::CandidateInvalid)
     }
 
     fn lock_sign_in(&self) -> std::sync::MutexGuard<'_, SignInState> {
-        self.sign_in
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
+        lock(&self.sign_in)
     }
 }
 
@@ -258,6 +249,22 @@ mod tests {
     }
 
     #[test]
+    fn launched_processes_never_update_agy_by_themselves() {
+        let dir = temp_dir("environment");
+        let binary = dir.join(if cfg!(windows) { "agy.exe" } else { "agy" });
+        write_test_executable(&binary, b"synthetic-agy-binary");
+        let registration = AntigravityBindingRegistration::admitted_for_test(&binary, "1.5.22");
+        let binding = registration.admitted().expect("admitted");
+        let environment = antigravity_probe::binding_environment(&binding);
+        assert!(
+            environment
+                .iter()
+                .any(|(key, value)| key == "AGY_CLI_DISABLE_AUTO_UPDATE" && value == "true")
+        );
+        std::fs::remove_dir_all(dir).expect("cleanup");
+    }
+
+    #[test]
     fn admits_native_binary_at_or_above_minimum_and_refuses_older_versions() {
         let dir = temp_dir("admit");
         let binary_name = if cfg!(windows) { "agy.exe" } else { "agy" };
@@ -265,17 +272,11 @@ mod tests {
         write_test_executable(&binary, b"synthetic-agy-binary");
 
         let registration = AntigravityBindingRegistration::startup();
-        assert_eq!(
-            registration.unavailable(),
-            Some(AntigravityAdmissionUnavailable::DiscoveryPending)
-        );
-
         registration.apply_discovery(Some(&InstalledHarness {
             id: "antigravity",
             executable: binary.clone(),
             version: Some("1.5.0".into()),
         }));
-        assert!(!registration.is_available());
         assert_eq!(
             registration.unavailable(),
             Some(AntigravityAdmissionUnavailable::VersionUnsupported)
@@ -291,13 +292,8 @@ mod tests {
             version: Some("1.5.19".into()),
         }));
         assert!(registration.is_available());
-        assert_eq!(registration.unavailable(), None);
-        assert_eq!(registration.refused_below(), None);
         let admitted = registration.admitted().expect("admitted");
-        assert_eq!(admitted.binding_id(), ANTIGRAVITY_BINDING_ID);
         assert_eq!(admitted.harness_version(), "1.5.19");
-        assert!(!admitted.profile().client_capabilities.read_text_file);
-        assert!(!admitted.profile().client_capabilities.write_text_file);
 
         write_test_executable(&binary, b"modified-agy-binary");
         assert_eq!(

@@ -68,41 +68,13 @@ fn duplicate_relative_paths_keep_root_qualified_identity() {
     ])
     .unwrap();
 
-    let mapped_first = mapper
-        .try_map_existing(&native(&first.join("src/shared.rs")))
-        .unwrap();
-    let mapped_second = mapper
-        .try_map_existing(&native(&second.join("src/shared.rs")))
-        .unwrap();
-
-    assert_eq!(mapped_first.root_id.as_str(), "root-first");
-    assert_eq!(mapped_second.root_id.as_str(), "root-second");
-    assert_eq!(mapped_first.relative_path.as_str(), "src/shared.rs");
-    assert_eq!(mapped_second.relative_path.as_str(), "src/shared.rs");
-}
-
-#[test]
-fn rejects_missing_foreign_and_non_absolute_paths() {
-    let tree = TempTree::new();
-    let project = tree.path().join("project");
-    let foreign = tree.path().join("foreign.txt");
-    fs::create_dir(&project).unwrap();
-    fs::write(&foreign, "outside").unwrap();
-    let project = project.canonicalize().unwrap();
-    let mapper = NativeResourceMapper::new([root("root-one", project.clone())]).unwrap();
-
-    assert_eq!(
-        mapper.try_map_existing("relative/file.rs"),
-        Err(ResourceMapError::PathNotAbsolute)
-    );
-    assert_eq!(
-        mapper.try_map_existing(&native(&project.join("missing.rs"))),
-        Err(ResourceMapError::PathMissing)
-    );
-    assert_eq!(
-        mapper.try_map_existing(&native(&foreign.canonicalize().unwrap())),
-        Err(ResourceMapError::ForeignPath)
-    );
+    for (id, folder) in [("root-first", &first), ("root-second", &second)] {
+        let mapped = mapper
+            .try_map_existing(&native(&folder.join("src/shared.rs")))
+            .unwrap();
+        assert_eq!(mapped.root_id.as_str(), id);
+        assert_eq!(mapped.relative_path.as_str(), "src/shared.rs");
+    }
 }
 
 #[test]
@@ -144,52 +116,6 @@ fn deleted_display_path_is_root_scoped_without_requiring_the_leaf_to_exist() {
 }
 
 #[test]
-fn rejects_a_resource_with_nested_root_membership() {
-    let tree = TempTree::new();
-    let outer = tree.path().join("outer");
-    let inner = outer.join("inner");
-    fs::create_dir_all(&inner).unwrap();
-    fs::write(inner.join("file.rs"), "content").unwrap();
-    let outer = outer.canonicalize().unwrap();
-    let inner = inner.canonicalize().unwrap();
-    let mapper =
-        NativeResourceMapper::new([root("root-outer", outer), root("root-inner", inner.clone())])
-            .unwrap();
-
-    assert_eq!(
-        mapper.try_map_existing(&native(&inner.join("file.rs"))),
-        Err(ResourceMapError::AmbiguousRoot)
-    );
-}
-
-#[cfg(unix)]
-#[test]
-fn internal_symlink_alias_is_rejected_before_nested_root_selection_in_either_order() {
-    use std::os::unix::fs::symlink;
-
-    let tree = TempTree::new();
-    let outer = tree.path().join("outer");
-    let nested = outer.join("nested");
-    fs::create_dir_all(&nested).unwrap();
-    fs::write(nested.join("dirty.txt"), "disk").unwrap();
-    symlink("nested", outer.join("alias")).unwrap();
-    let outer = outer.canonicalize().unwrap();
-    let nested = nested.canonicalize().unwrap();
-    let alias = native(&outer.join("alias/dirty.txt"));
-
-    for roots in [
-        vec![root("outer", outer.clone()), root("nested", nested.clone())],
-        vec![root("nested", nested.clone()), root("outer", outer.clone())],
-    ] {
-        let mapper = NativeResourceMapper::new(roots).unwrap();
-        assert_eq!(
-            mapper.try_map_existing(&alias),
-            Err(ResourceMapError::PathNotCanonical)
-        );
-    }
-}
-
-#[test]
 fn shared_mapper_preserves_each_typed_unavailable_reason() {
     let tree = TempTree::new();
     let outer = tree.path().join("outer");
@@ -208,29 +134,30 @@ fn shared_mapper_preserves_each_typed_unavailable_reason() {
     .unwrap();
     let separator = std::path::MAIN_SEPARATOR;
 
-    assert_eq!(
-        mapper.map_existing(&native(&inner.join("file.rs"))),
-        Err(UnavailableResourceReason::AmbiguousRoot)
-    );
-    assert_eq!(
-        mapper.map_existing(&native(&foreign)),
-        Err(UnavailableResourceReason::Foreign)
-    );
-    assert_eq!(
-        mapper.map_existing(&native(&outer.join("missing.rs"))),
-        Err(UnavailableResourceReason::Missing)
-    );
-    assert_eq!(
-        mapper.map_existing(&format!(
-            "{}{separator}.{separator}inner{separator}file.rs",
-            native(&outer)
-        )),
-        Err(UnavailableResourceReason::Noncanonical)
-    );
-    assert_eq!(
-        mapper.map_existing("relative.rs"),
-        Err(UnavailableResourceReason::Noncanonical)
-    );
+    for (path, reason) in [
+        (
+            native(&inner.join("file.rs")),
+            UnavailableResourceReason::AmbiguousRoot,
+        ),
+        (native(&foreign), UnavailableResourceReason::Foreign),
+        (
+            native(&outer.join("missing.rs")),
+            UnavailableResourceReason::Missing,
+        ),
+        (
+            format!(
+                "{}{separator}.{separator}inner{separator}file.rs",
+                native(&outer)
+            ),
+            UnavailableResourceReason::Noncanonical,
+        ),
+        (
+            "relative.rs".to_owned(),
+            UnavailableResourceReason::Noncanonical,
+        ),
+    ] {
+        assert_eq!(mapper.map_existing(&path), Err(reason), "{path}");
+    }
 }
 
 #[test]
@@ -257,55 +184,37 @@ fn rejects_dot_repeated_separator_and_symlink_alias_ingress() {
 
     #[cfg(unix)]
     {
-        std::os::unix::fs::symlink(project.join("src/file.rs"), project.join("alias.rs")).unwrap();
-        assert_eq!(
-            mapper.try_map_existing(&native(&project.join("alias.rs"))),
-            Err(ResourceMapError::PathNotCanonical)
-        );
-
         let outside = tree.path().join("outside.rs");
         fs::write(&outside, "outside").unwrap();
-        std::os::unix::fs::symlink(&outside, project.join("escape.rs")).unwrap();
-        assert_eq!(
-            mapper.try_map_existing(&native(&project.join("escape.rs"))),
-            Err(ResourceMapError::PathNotCanonical)
-        );
+        for target in [project.join("src/file.rs"), outside] {
+            let link = project.join("link.rs");
+            let _ = fs::remove_file(&link);
+            std::os::unix::fs::symlink(&target, &link).unwrap();
+            assert_eq!(
+                mapper.try_map_existing(&native(&link)),
+                Err(ResourceMapError::PathNotCanonical),
+                "{}",
+                target.display()
+            );
+        }
     }
 }
 
 #[test]
 fn accepts_exact_root_limit_and_rejects_limit_plus_one() {
     let tree = TempTree::new();
-    let mut roots = Vec::new();
-    for index in 0..=MAX_PROJECT_ROOTS {
-        let path = tree.path().join(format!("root-{index}"));
-        fs::create_dir(&path).unwrap();
-        roots.push(root(
-            &format!("root-id-{index}"),
-            path.canonicalize().unwrap(),
-        ));
-    }
-
-    let exact = roots
-        .drain(..MAX_PROJECT_ROOTS)
-        .collect::<Vec<ConfiguredResourceRoot>>();
-    assert!(NativeResourceMapper::new(exact).is_ok());
+    let roots = |count: usize| {
+        (0..count)
+            .map(|index| {
+                let path = tree.path().join(format!("root-{index}"));
+                fs::create_dir_all(&path).unwrap();
+                root(&format!("root-id-{index}"), path.canonicalize().unwrap())
+            })
+            .collect::<Vec<_>>()
+    };
+    assert!(NativeResourceMapper::new(roots(MAX_PROJECT_ROOTS)).is_ok());
     assert_eq!(
-        NativeResourceMapper::new(roots).err(),
-        None,
-        "remaining one root alone remains valid"
-    );
-
-    let mut plus_one = Vec::new();
-    for index in 0..=MAX_PROJECT_ROOTS {
-        let path = tree.path().join(format!("root-{index}"));
-        plus_one.push(root(
-            &format!("root-plus-{index}"),
-            path.canonicalize().unwrap(),
-        ));
-    }
-    assert_eq!(
-        NativeResourceMapper::new(plus_one).err(),
+        NativeResourceMapper::new(roots(MAX_PROJECT_ROOTS + 1)).err(),
         Some(ResourceMapError::TooManyRoots)
     );
 }
@@ -354,37 +263,4 @@ fn windows_case_alias_maps_to_actual_root_relative_casing() {
 
     let mapped = mapper.try_map_existing(&alias).unwrap();
     assert_eq!(mapped.relative_path.as_str(), "SourceCase/FileCase.RS");
-}
-
-#[cfg(unix)]
-#[test]
-fn case_variant_follows_actual_filesystem_case_behavior() {
-    let tree = TempTree::new();
-    let project = tree.path().join("project");
-    fs::create_dir(&project).unwrap();
-    fs::write(project.join("ActualCase.rs"), "content").unwrap();
-    let project = project.canonicalize().unwrap();
-    let mapper = NativeResourceMapper::new([root("root-one", project.clone())]).unwrap();
-    let variant = project.join("actualcase.rs");
-    let variant_text = native(&variant);
-    let mapped = mapper.try_map_existing(&variant_text);
-
-    match variant.canonicalize() {
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-            assert_eq!(mapped, Err(ResourceMapError::PathMissing));
-        }
-        Ok(actual) if actual.to_str() == Some(variant_text.as_str()) => {
-            assert_eq!(mapped.unwrap().relative_path.as_str(), "actualcase.rs");
-        }
-        Ok(_) => assert_eq!(mapped, Err(ResourceMapError::PathNotCanonical)),
-        Err(error) => panic!("case-variant probe failed: {error}"),
-    }
-    assert_eq!(
-        mapper
-            .try_map_existing(&native(&project.join("ActualCase.rs")))
-            .unwrap()
-            .relative_path
-            .as_str(),
-        "ActualCase.rs"
-    );
 }

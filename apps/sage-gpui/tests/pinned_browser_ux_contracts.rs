@@ -1,237 +1,328 @@
-//! Black-box contracts for `PINNED-BROWSER-UX-2` (`A1`–`A3`, `T1.1`, `T1.2`, `T1.5`, R2 `F1`–`F8`):
-//! 1. Rendered `AgentView`: no `hdr-new-chat`, SSO cross-origin
-//!    recovery (`F8`), `pinned_app_id` SQLite restart persistence (`F2`), Global reuse, unloaded Pin click.
-//! 2. `BrowserSnapshotCache` bounds, HiDPI BGRA->JPEG re-encode (`F1`), cold-session origin scrub
-//!    and clear-generation write guard (`F5`).
-//! 3. Live-frame freeze eviction & uncacheable non-eviction (`F1`), real rendered rail hover
-//!    pre-warm + `Editor`-mode cleanup (`T1.5`/`F6`), and failing pinned-app DB non-looping (`F3`/`F4`).
+mod browser_pane;
 
-use std::{fs, sync::Arc, time::*};
+use std::fs;
+use std::time::{Duration, Instant};
 
-use gpui::{AppContext as _, Modifiers, TestAppContext, VisualTestContext};
+use browser_pane::*;
+use gpui::{AppContext as _, Modifiers, TestAppContext, VisualTestContext, px, size};
 use gpui_component::Root;
 use sage_domain::chat::WorkbenchWindowMode;
 use sage_domain::project::ProjectSummary;
+use sage_gpui::agent::AgentView;
 use sage_gpui::browser::lifecycle::KeepAliveRule;
+use sage_gpui::browser::{
+    BrowserLifecyclePolicy, BrowserPane, BrowserSnapshotCache, BrowserTabLifecycle,
+    BrowserTabState, LifecycleAction, MAX_DISK_FILES, MAX_RAM_BYTES, MAX_RAM_ENTRIES,
+    MAX_SNAPSHOT_JPEG_BYTES, SnapshotKey, SnapshotRecord, match_pinned_app, origin_of_url,
+    scrub_origin_snapshots, shared_host_is_alive_or_launching, snapshot_clear_generation,
+    write_pinned_to_disk_checked,
+};
+use sage_gpui::runtime::BackendRuntime;
 use sage_gpui::shell::WorkbenchView;
-use sage_gpui::{agent::AgentView, browser::*, runtime::BackendRuntime, state::*, terminal::*};
+use sage_gpui::state::{BrowserTabMeta, BrowserTabMetaPatch, RightPaneLens, WorkbenchState};
+use sage_gpui::terminal::TerminalDock;
+use sage_test_support::TestTempDir;
 use sage_workbench_store::{
-    PINNED_APPS_FILE_NAME, PinnedAppScope, PinnedAppStore, UiTheme, encode_bgra_snapshot_jpeg,
+    PINNED_APPS_FILE_NAME, PinnedAppScope, UiTheme, encode_bgra_snapshot_jpeg,
 };
 
-static HOST_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
-
-#[rustfmt::skip]
-const TINY_JPEG: &[u8] = &[
-    0xFF,0xD8,0xFF,0xE0,0x00,0x10,0x4A,0x46,0x49,0x46,0x00,0x01,0x01,0x01,0x00,0x48,0x00,0x48,0x00,0x00,
-    0xFF,0xDB,0x00,0x43,0x00,0x03,0x02,0x02,0x02,0x02,0x02,0x03,0x02,0x02,0x02,0x03,0x03,0x03,0x03,0x04,
-    0x06,0x04,0x04,0x04,0x04,0x04,0x08,0x06,0x06,0x05,0x06,0x09,0x08,0x0A,0x0A,0x09,0x08,0x09,0x09,0x0A,
-    0x0C,0x0F,0x0C,0x0A,0x0B,0x0E,0x0B,0x09,0x09,0x0D,0x11,0x0D,0x0E,0x0F,0x10,0x10,0x11,0x10,0x0A,0x0C,
-    0x12,0x13,0x12,0x10,0x13,0x0F,0x10,0x10,0x10,0xFF,0xC0,0x00,0x0B,0x08,0x00,0x01,0x00,0x01,0x01,0x01,
-    0x11,0x00,0xFF,0xC4,0x00,0x14,0x00,0x01,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,
-    0x00,0x00,0x00,0x09,0xFF,0xC4,0x00,0x14,0x10,0x01,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,
-    0x00,0x00,0x00,0x00,0x00,0x00,0xFF,0xDA,0x00,0x08,0x01,0x01,0x00,0x00,0x3F,0x00,0xD2,0xCF,0x20,0xFF,0xD9,
-];
-
-fn proj(id: &str, name: &str) -> ProjectSummary {
+fn project(id: &str) -> ProjectSummary {
     ProjectSummary {
         id: id.into(),
-        name: name.into(),
+        name: id.into(),
         roots: Vec::new(),
         is_internal: false,
     }
 }
 
-fn rec(url: &str, dark_mode: bool, bytes: usize, ts: i64) -> SnapshotRecord {
-    let jpeg = if bytes == TINY_JPEG.len() {
-        TINY_JPEG.to_vec()
-    } else {
-        vec![0xAB; bytes]
-    };
+fn state_in_project(runtime: &BackendRuntime, id: &str) -> WorkbenchState {
+    let mut state = WorkbenchState::new(runtime.clone());
+    state.window_mode = WorkbenchWindowMode::Agent;
+    state.active_project = Some(project(id));
+    state
+}
+
+fn close_window(vcx: &mut VisualTestContext) {
+    vcx.update(|window, _| window.remove_window());
+    vcx.run_until_parked();
+}
+
+fn small_jpeg() -> Vec<u8> {
+    encode_bgra_snapshot_jpeg(&[0x77; 4], 1, 1, 1, MAX_SNAPSHOT_JPEG_BYTES).unwrap()
+}
+
+fn snapshot(url: &str, jpeg: Vec<u8>) -> SnapshotRecord {
     SnapshotRecord {
-        jpeg: Arc::from(jpeg),
+        jpeg: jpeg.into(),
         url: url.into(),
         origin: origin_of_url(url).unwrap_or_default(),
-        dark_mode,
+        dark_mode: true,
         viewport_width: 800,
         viewport_height: 600,
-        draw_width: 800.0,
-        draw_height: 600.0,
+        draw_width: 800.,
+        draw_height: 600.,
         edge_bg: None,
-        updated_at_ms: ts,
-    }
-}
-
-fn bounds_of(vcx: &mut VisualTestContext, sel: String) -> Option<gpui::Bounds<gpui::Pixels>> {
-    vcx.debug_bounds(Box::leak(sel.into_boxed_str()))
-}
-
-fn pump(vcx: &mut VisualTestContext) {
-    for _ in 0..2 {
-        vcx.run_until_parked();
-        vcx.update(|w, cx| w.draw(cx).clear(cx));
+        updated_at_ms: 1,
     }
 }
 
 #[gpui::test]
-fn a1_a2_a3_b1_f2_f8_pinned_ux_restart_and_sso_contracts(cx: &mut TestAppContext) {
-    let _g = HOST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    cx.update(gpui_component::init);
-    let root = std::env::temp_dir().join(format!("sage-ux2-{}", uuid::Uuid::new_v4()));
-    fs::create_dir_all(&root).unwrap();
-    let rt = BackendRuntime::open_in(root.clone()).unwrap();
-    let rev0 = PinnedAppStore::current_rev();
-    let app = rt
-        .add_pinned_app("Local App", "http://127.0.0.1:41234/", None)
-        .unwrap()
-        .1[0]
-        .clone();
-    assert!(PinnedAppStore::current_rev() > rev0 && app.scope == PinnedAppScope::Global);
-
-    let st = cx.new(|_| WorkbenchState::new(rt.clone()));
-    st.update(cx, |s, _| s.window_mode = WorkbenchWindowMode::Agent);
-    let win = cx.add_window(|w, cx| {
-        let t = cx.new(|cx| TerminalDock::new(st.clone(), w, cx));
-        Root::new(cx.new(|cx| AgentView::new(st.clone(), t, w, cx)), w, cx)
+fn a_broken_identity_cache_is_replaced_and_a_good_one_is_reused(cx: &mut TestAppContext) {
+    let _chromium = claim_shared_chromium(cx);
+    let port = serve(|path, _| match path {
+        "/app" => html(
+            "<title>Starting</title><script>history.replaceState(null,'','/app#start');addEventListener('DOMContentLoaded',()=>{document.title='Started'})</script>",
+        ),
+        _ => html("<title>Page</title>"),
     });
-    let mut vcx = VisualTestContext::from_window(win.into(), cx);
-    st.update(&mut vcx, |s, cx| {
-        s.sidebar_collapsed = true;
-        s.active_project = Some(proj("proj-a", "Project A"));
-        s.pinned_apps_rev = s.pinned_apps_rev.wrapping_add(1);
-        cx.notify();
-    });
-    pump(&mut vcx);
-    // A1: no hdr-new-chat.
-    assert!(vcx.debug_bounds("hdr-new-chat").is_none());
-    rt.delete_pinned_app(&app.id, None).unwrap();
+    let folder = TestTempDir::new("sage-browser-identity-cache");
+    let mut saved = String::new();
+    for (case, probes) in [("new", 1), ("reused", 0), ("broken", 1), ("a folder", 1)] {
+        let profile = folder.join(case);
+        let cache = profile.join("browser-profile/.sage-client-identity.json");
+        fs::create_dir_all(cache.parent().unwrap()).unwrap();
+        match case {
+            "reused" => fs::write(&cache, &saved).unwrap(),
+            "broken" => fs::write(&cache, "{broken").unwrap(),
+            "a folder" => fs::create_dir(&cache).unwrap(),
+            _ => {}
+        }
+        let runtime = BackendRuntime::open_in(profile).unwrap();
+        let state = cx.new(|_| WorkbenchState::new(runtime));
+        let (pane, mut vcx) = open_pane(cx, &state, 1);
+        let vcx = &mut vcx;
+        let before = BrowserPane::identity_live_probe_count();
+        load(vcx, &pane, &format!("http://127.0.0.1:{port}/"));
+        wait_for_title(vcx, &pane, "Page");
+        let probed = BrowserPane::identity_live_probe_count() - before;
+        assert_eq!(probed, probes, "{case}");
+        if case == "new" {
+            saved = fs::read_to_string(&cache).unwrap();
+        }
+        if case == "reused" {
+            load(vcx, &pane, &format!("http://127.0.0.1:{port}/app"));
+            wait_for_title(vcx, &pane, "Started");
+            pane.update(vcx, |pane, cx| {
+                pane.set_visible(false, cx);
+                pane.set_frozen(true, cx);
+            });
+            vcx.simulate_resize(size(px(540.), px(700.)));
+            draw(vcx);
+            std::thread::sleep(Duration::from_millis(80));
+            let streams = BrowserPane::screencast_start_count();
+            let captures = |vcx: &VisualTestContext| {
+                pane.read_with(vcx, |pane, _| pane.screenshot_capture_count())
+            };
+            let captured = captures(vcx);
+            pane.update(vcx, |pane, cx| {
+                pane.set_visible(true, cx);
+                pane.set_frozen(false, cx);
+            });
+            wait_for(vcx, "a picture after waking", |vcx| {
+                captures(vcx) > captured
+            });
+            std::thread::sleep(Duration::from_millis(150));
+            vcx.run_until_parked();
+            assert_eq!(captures(vcx), captured + 1);
+            assert_eq!(BrowserPane::screencast_start_count(), streams + 1);
+        }
+        drop(pane);
+        close_window(vcx);
+        cx.run_until_parked();
+        wait_until_chromium_is_gone();
+    }
+}
 
-    // A3 + T1.1 + F8 (SSO recovery) + F2 (restart persistence):
-    let apps2 = rt
+#[gpui::test]
+fn closing_the_last_browser_tab_ends_chromium_and_the_layout_is_kept(cx: &mut TestAppContext) {
+    let _chromium = claim_shared_chromium(cx);
+    let port = serve(|_, _| html("<title>Page</title>"));
+    let folder = TestTempDir::new("sage-last-browser-tab");
+    let runtime = BackendRuntime::open_in(folder.to_owned()).unwrap();
+    let state = cx.new(|_| WorkbenchState::new(runtime.clone()));
+    let window = cx.add_window(|window, cx| {
+        let terminal = cx.new(|cx| TerminalDock::new(state.clone(), window, cx));
+        let agent = cx.new(|cx| AgentView::new(state.clone(), terminal, window, cx));
+        Root::new(agent, window, cx)
+    });
+    let vcx = &mut VisualTestContext::from_window(window.into(), cx);
+    let url = format!("http://127.0.0.1:{port}/");
+    let tab = state.update(vcx, |s, cx| s.open_new_browser_tab(Some(url), cx).unwrap());
+    wait_for(vcx, "the page", |vcx| {
+        state.read_with(vcx, |s, _| {
+            let title = s.browser_tab_meta(tab).unwrap().title.as_deref();
+            title == Some("Page")
+        })
+    });
+    state.update(vcx, |s, cx| {
+        s.close_right_pane_tab(RightPaneLens::Browser(tab), cx);
+    });
+    wait_for(vcx, "Chromium is gone", |_| {
+        !shared_host_is_alive_or_launching()
+    });
+
+    state.update(vcx, |s, cx| {
+        s.set_right_pane(true, true, cx);
+        s.set_window_mode(WorkbenchWindowMode::Editor, cx);
+    });
+    let restarted = WorkbenchState::new(runtime);
+    assert_eq!(restarted.window_mode, WorkbenchWindowMode::Editor);
+    assert!(restarted.right_pane_open && restarted.right_pane_expanded);
+}
+
+fn keep_alive(app: &str, url: &str, project: Option<&str>) -> KeepAliveRule {
+    KeepAliveRule {
+        app_id: app.into(),
+        normalized_url: url.into(),
+        allowed_origin: origin_of_url(url).unwrap(),
+        project_id: project.map(str::to_owned),
+        bound_tab_id: None,
+    }
+}
+
+#[test]
+fn at_most_two_pinned_apps_stay_alive_in_their_own_tabs() {
+    let policy = BrowserLifecyclePolicy::default();
+    let mut tabs = BrowserTabLifecycle::new(policy);
+    let start = Instant::now();
+    for id in 1..=4 {
+        tabs.register(id, BrowserTabState::Unloaded);
+        tabs.set_visible_tab(Some(id), start);
+        tabs.mark_awake(id, start);
+    }
+    tabs.apply_keep_alive_rules(
+        1,
+        vec![
+            keep_alive("a", "https://a.test/home", Some("one")),
+            keep_alive("b", "https://b.test/", None),
+            keep_alive("c", "https://c.test/", None),
+        ],
+    );
+    let alive = |tabs: &BrowserTabLifecycle| [1, 2, 3, 4].map(|id| tabs.is_keep_alive(id));
+    let (a, b, c) = ("https://a.test", "https://b.test", "https://c.test");
+    tabs.resolve_keep_alive_tabs(&[
+        (1, Some("one"), Some("https://a.test/home"), Some(a)),
+        (2, Some("two"), Some("https://b.test/"), Some(b)),
+        (3, Some("one"), Some("https://a.test/other"), Some(a)),
+        (4, Some("two"), Some("https://c.test/"), Some(c)),
+    ]);
+    assert_eq!(alive(&tabs), [true, true, false, false]);
+    tabs.resolve_keep_alive_tabs(&[
+        (3, Some("one"), Some("https://a.test/other"), Some(a)),
+        (1, Some("one"), Some("https://a.test/issue/9"), Some(a)),
+        (2, Some("two"), Some("https://b.test/sub"), Some(b)),
+    ]);
+    assert_eq!(alive(&tabs), [true, true, false, false], "other pages");
+
+    tabs.set_visible_tab(None, start);
+    let hidden = start + Duration::from_secs(3);
+    tabs.tick(hidden, 0);
+    tabs.tick(hidden + policy.unload_after_frozen, 0);
+    assert_eq!(tabs.state(1), BrowserTabState::Frozen);
+    assert_eq!(tabs.state(2), BrowserTabState::Frozen);
+    let later = start + Duration::from_secs(5000);
+    let evicted = tabs.tick(later, policy.max_memory_bytes + 1);
+    assert_eq!(evicted, [LifecycleAction::Unload(1)], "memory wins");
+
+    let mut tabs = BrowserTabLifecycle::new(policy);
+    tabs.register(1, BrowserTabState::Unloaded);
+    tabs.register(2, BrowserTabState::Unloaded);
+    tabs.apply_keep_alive_rules(1, vec![keep_alive("a", "https://a.test/home", None)]);
+    let open = [
+        (1, None, Some("https://a.test/home"), Some(a)),
+        (2, None, Some("https://a.test/sub"), Some(a)),
+    ];
+    tabs.resolve_keep_alive_tabs_with_pinned(&open, &[(2, "a")]);
+    assert!(!tabs.is_keep_alive(1) && tabs.is_keep_alive(2));
+}
+
+#[gpui::test]
+fn a_pinned_app_keeps_one_tab_through_sign_in_and_a_restart(cx: &mut TestAppContext) {
+    let _chromium = claim_shared_chromium(cx);
+    let folder = TestTempDir::new("sage-pinned-app");
+    let runtime = BackendRuntime::open_in(folder.to_owned()).unwrap();
+    let apps = runtime
         .add_pinned_app("Docs", "http://127.0.0.1:41234/", None)
         .unwrap()
         .1;
-    let app2 = apps2[0].clone();
-    let st_ops = cx.new(|_| {
-        let mut s = WorkbenchState::new(rt.clone());
-        s.window_mode = WorkbenchWindowMode::Agent;
-        s.active_project = Some(proj("proj-a", "Project A"));
-        s
-    });
-    let tid = st_ops
-        .update(&mut vcx, |s, cx| {
-            s.open_or_focus_pinned_app(app2.id.clone(), app2.url.clone(), cx)
-        })
-        .unwrap();
-    st_ops.update(&mut vcx, |s, cx| {
-        let p = |u: &str| BrowserTabMetaPatch {
-            url: Some(u.into()),
-            ..Default::default()
+    let app = &apps[0];
+    assert_eq!(app.scope, PinnedAppScope::Global);
+    let is_pinned = |state: &WorkbenchState, tab| {
+        let tab = state.browser_tab_meta(tab).unwrap();
+        let url = tab.url.as_deref().unwrap();
+        match_pinned_app(&apps, tab.pinned_app_id.as_deref(), url).is_some()
+    };
+    let state = cx.new(|_| state_in_project(&runtime, "one"));
+    let tab = state.update(cx, |s, cx| {
+        let mut open = |s: &mut WorkbenchState| {
+            s.open_or_focus_pinned_app(app.id.clone(), app.url.clone(), cx)
+                .unwrap()
         };
-        s.apply_browser_tab_patch(tid, p("http://127.0.0.1:41234/dashboard#sec"), cx);
-        let m = s.browser_tab_meta(tid).unwrap();
-        assert_eq!(
-            match_pinned_app(
-                &apps2,
-                m.pinned_app_id.as_deref(),
-                m.url.as_deref().unwrap()
-            )
-            .map(|a| a.id.as_str()),
-            Some(app2.id.as_str())
-        );
-        // F8: SSO off-origin hop drops blue Pin while off-origin, then recovers on return.
-        s.apply_browser_tab_patch(tid, p("https://login.example.com/sso"), cx);
-        let m_sso = s.browser_tab_meta(tid).unwrap();
-        assert!(
-            match_pinned_app(
-                &apps2,
-                m_sso.pinned_app_id.as_deref(),
-                "https://login.example.com/sso"
-            )
-            .is_none()
-        );
-        s.apply_browser_tab_patch(tid, p("http://127.0.0.1:41234/home"), cx);
-        let m_back = s.browser_tab_meta(tid).unwrap();
-        assert_eq!(
-            match_pinned_app(
-                &apps2,
-                m_back.pinned_app_id.as_deref(),
-                m_back.url.as_deref().unwrap()
-            )
-            .map(|a| a.id.as_str()),
-            Some(app2.id.as_str())
-        );
-        assert_eq!(
-            s.open_or_focus_pinned_app(app2.id.clone(), app2.url.clone(), cx),
-            Some(tid)
-        );
+        let tab = open(s);
+        assert!(is_pinned(s, tab));
+        assert_eq!(open(s), tab);
+        for (url, pinned) in [
+            ("http://127.0.0.1:41234/dashboard#sec", true),
+            ("https://login.example.com/sso", false),
+            ("http://127.0.0.1:41234/home", true),
+        ] {
+            let patch = BrowserTabMetaPatch {
+                url: Some(url.into()),
+                ..BrowserTabMetaPatch::default()
+            };
+            s.apply_browser_tab_patch(tab, patch, cx);
+            assert_eq!(is_pinned(s, tab), pinned, "{url}");
+        }
         s.flush_browser_tab_persistence();
+        tab
     });
-    // F2: fresh WorkbenchState after restart preserves pinned_app_id, blue Pin, and no-duplicate click.
-    let st_reopen = cx.new(|_| {
-        let mut s = WorkbenchState::new(rt.clone());
-        s.window_mode = WorkbenchWindowMode::Agent;
-        s.active_project = Some(proj("proj-a", "Project A"));
-        s
-    });
-    st_reopen.update(&mut vcx, |s, cx| {
-        let m = s
-            .browser_tab_meta(tid)
-            .expect("tab persisted across restart");
-        assert_eq!(m.pinned_app_id.as_deref(), Some(app2.id.as_str()));
-        assert_eq!(
-            match_pinned_app(
-                &apps2,
-                m.pinned_app_id.as_deref(),
-                m.url.as_deref().unwrap()
-            )
-            .map(|a| a.id.as_str()),
-            Some(app2.id.as_str())
-        );
-        assert_eq!(
-            s.open_or_focus_pinned_app(app2.id.clone(), app2.url.clone(), cx),
-            Some(tid)
-        );
-        assert_eq!(s.browser_tabs.len(), 1);
-    });
-    // Rendered unloaded redirected tab Pin click unpins exact SQLite row without launching Chromium.
-    let ui_tid = 77u64;
-    st.update(&mut vcx, |s, cx| {
-        s.browser_tabs.push(BrowserTabMeta {
-            id: ui_tid,
-            project_id: Some("proj-a".into()),
-            url: Some("http://127.0.0.1:41234/dashboard#sec".into()),
-            pinned_app_id: Some(app2.id.clone()),
-            ..Default::default()
-        });
-        s.right_pane_tabs = vec![RightPaneLens::Changes, RightPaneLens::Browser(ui_tid)];
+
+    let restarted = cx.new(|_| state_in_project(&runtime, "one"));
+    restarted.update(cx, |s, cx| {
+        assert!(is_pinned(s, tab));
+        let opened = s.open_or_focus_pinned_app(app.id.clone(), app.url.clone(), cx);
+        assert_eq!(opened, Some(tab));
+        s.set_right_pane(true, false, cx);
+        s.sidebar_collapsed = true;
         s.right_pane_lens = RightPaneLens::Changes;
-        s.right_pane_open = true;
-        s.pinned_apps_rev = s.pinned_apps_rev.wrapping_add(1);
-        cx.notify();
     });
-    pump(&mut vcx);
+    let window = cx.add_window(|window, cx| {
+        let terminal = cx.new(|cx| TerminalDock::new(restarted.clone(), window, cx));
+        let agent = cx.new(|cx| AgentView::new(restarted.clone(), terminal, window, cx));
+        Root::new(agent, window, cx)
+    });
+    let vcx = &mut VisualTestContext::from_window(window.into(), cx);
+    draw(vcx);
+    draw(vcx);
+    click(vcx, format!("rp-tab-browser-{tab}-pin").leak());
     assert!(!shared_host_is_alive_or_launching());
-    let pin = bounds_of(&mut vcx, format!("rp-tab-browser-{ui_tid}-pin")).unwrap();
-    vcx.simulate_click(pin.center(), Modifiers::none());
-    pump(&mut vcx);
-    assert!(rt.pinned_apps(None).unwrap().1.is_empty());
-    assert_eq!(
-        st.read_with(&vcx, |s, _| s
-            .browser_tab_meta(ui_tid)
-            .unwrap()
-            .pinned_app_id
-            .clone()),
-        None
-    );
-    vcx.update(|w, _| w.remove_window());
-    vcx.run_until_parked();
-    let _ = fs::remove_dir_all(&root);
+    assert!(runtime.pinned_apps(None).unwrap().1.is_empty());
+    restarted.read_with(vcx, |s, _| {
+        assert_eq!(s.browser_tab_meta(tab).unwrap().pinned_app_id, None);
+    });
+}
+
+#[gpui::test]
+fn two_windows_pin_and_unpin_one_app_without_a_double(cx: &mut TestAppContext) {
+    let _chromium = claim_shared_chromium(cx);
+    let folder = TestTempDir::new("sage-pin-race");
+    let runtime = BackendRuntime::open_in(folder.to_owned()).unwrap();
+    let toggle = || runtime.toggle_pinned_app("Docs", "https://docs.rs/guide", Some("one"));
+    let count = || runtime.pinned_apps(Some("one")).unwrap().1.len();
+    std::thread::scope(|scope| {
+        let both = [scope.spawn(toggle), scope.spawn(toggle)];
+        for thread in both {
+            thread.join().unwrap().unwrap();
+        }
+    });
+    assert_eq!(count(), 0);
+    toggle().unwrap();
+    assert_eq!(count(), 1);
 }
 
 #[gpui::test]
 fn a_site_tab_shows_only_in_the_chat_it_was_opened_in(cx: &mut TestAppContext) {
-    let root = std::env::temp_dir().join(format!("sage-tab-owner-{}", uuid::Uuid::new_v4()));
+    let root = TestTempDir::new("sage-tab-owner");
     let (repo, other_repo) = (root.join("repo"), root.join("other"));
     fs::create_dir_all(&repo).unwrap();
     fs::create_dir_all(&other_repo).unwrap();
@@ -329,249 +420,157 @@ fn a_site_tab_shows_only_in_the_chat_it_was_opened_in(cx: &mut TestAppContext) {
     });
     let saved = rt.settings().load_browser_tabs().unwrap();
     assert_eq!(saved.iter().map(|t| t.id).collect::<Vec<_>>(), [in_b]);
-    let _ = fs::remove_dir_all(&root);
 }
 
 #[test]
-fn b2_f1_f5_snapshot_cache_hidpi_reencode_and_cold_scrub_contracts() {
-    let dir = std::env::temp_dir().join(format!("sage-snap-{}", uuid::Uuid::new_v4()));
-    let mut cache = BrowserSnapshotCache::new(Some(dir.clone()));
-    for (url, bytes, ok) in [
+fn page_pictures_are_bounded_and_never_kept_for_sign_in_pages() {
+    let folder = TestTempDir::new("sage-page-pictures");
+    let mut cache = BrowserSnapshotCache::new(Some(folder.to_owned()));
+    for (url, bytes, kept) in [
         ("https://accounts.google.com/signin", 1024, false),
         ("https://login.microsoftonline.com/oauth", 1024, false),
         ("https://corp.okta.com/app", 1024, false),
+        ("https://1password.com/vault", 1024, false),
         ("file:///etc/passwd", 1024, false),
         ("https://ok.test/app", 0, false),
         ("https://ok.test/app", MAX_SNAPSHOT_JPEG_BYTES + 1, false),
         ("https://ok.test/app", 1024, true),
     ] {
-        assert_eq!(
-            cache.put(SnapshotKey::Tab(1), rec(url, true, bytes, 1)),
-            ok,
-            "{url}"
-        );
+        let put = cache.put(SnapshotKey::Tab(1), snapshot(url, vec![0xAB; bytes]));
+        assert_eq!(put, kept, "{url} {bytes}");
     }
-    assert!(!is_cacheable_snapshot_url("https://1password.com/vault"));
-    assert_eq!(
-        normalize_pin_url("https://ok.test/a#frag"),
-        Some("https://ok.test/a".into())
-    );
-    cache.clear_all();
-    for i in 0..12u64 {
-        assert!(cache.put(
-            SnapshotKey::Tab(i),
-            rec(&format!("https://t{i}.test/"), true, 240 * 1024, i as i64)
-        ));
+    for id in 0..12 {
+        let picture = snapshot("https://many.test/", vec![0xAB; 240 * 1024]);
+        assert!(cache.put(SnapshotKey::Tab(id), picture));
         assert!(cache.ram_len() <= MAX_RAM_ENTRIES && cache.ram_bytes() <= MAX_RAM_BYTES);
     }
-    // F1: HiDPI 1800x1200 BGRA frame downscales/re-encodes strictly <= 256 KiB valid JPEG.
-    let bgra = vec![0x77u8; 1800 * 1200 * 4];
-    let fitted = encode_bgra_snapshot_jpeg(&bgra, 1800, 1200, 1024, MAX_SNAPSHOT_JPEG_BYTES)
-        .expect("HiDPI BGRA must fit <= 256 KiB JPEG");
-    assert!(fitted.len() <= MAX_SNAPSHOT_JPEG_BYTES && fitted.starts_with(&[0xFF, 0xD8]));
+    let pixels = vec![0x77; 1800 * 1200 * 4];
+    let jpeg = encode_bgra_snapshot_jpeg(&pixels, 1800, 1200, 1024, MAX_SNAPSHOT_JPEG_BYTES);
+    assert!(jpeg.unwrap().len() <= MAX_SNAPSHOT_JPEG_BYTES);
 
-    // Theme/origin invalidation + disk reload + 16-file cap.
     cache.clear_all();
-    let r = rec("https://docs.test/home", true, TINY_JPEG.len(), 10);
-    let pk = SnapshotKey::PinnedApp("p1".into());
-    assert!(cache.put(pk.clone(), r.clone()) && cache.write_pinned_to_disk("p1", &r));
-    assert!(cache.lookup(&pk, "https://docs.test/sub", true).is_some());
-    assert!(cache.lookup(&pk, "https://docs.test/sub", false).is_none());
-    assert!(cache.lookup(&pk, "https://evil.test/", true).is_none());
-    let mut fresh = BrowserSnapshotCache::new(Some(dir.clone()));
-    assert!(fresh.lookup(&pk, "https://docs.test/", true).is_some());
-    for i in 0..20usize {
-        assert!(fresh.write_pinned_to_disk(
-            &format!("app-{i}"),
-            &rec(&format!("https://d{i}.test/"), true, 16 * 1024, i as i64)
-        ));
+    let home = snapshot("https://docs.test/home", small_jpeg());
+    let key = SnapshotKey::PinnedApp("docs".into());
+    assert!(cache.put(key.clone(), home.clone()));
+    assert!(cache.write_pinned_to_disk("docs", &home));
+    let mut finds = |url, dark| cache.lookup(&key, url, dark).is_some();
+    assert!(finds("https://docs.test/sub", true));
+    assert!(!finds("https://docs.test/sub", false), "other theme");
+    assert!(!finds("https://evil.test/", true), "other site");
+    let mut restarted = BrowserSnapshotCache::new(Some(folder.to_owned()));
+    let found = restarted.lookup(&key, "https://docs.test/", true);
+    assert!(found.is_some());
+    for n in 0..20 {
+        assert!(restarted.write_pinned_to_disk(&format!("app-{n}"), &home));
     }
-    assert!(fresh.disk_stats().0 <= MAX_DISK_FILES);
-    fresh.clear_all();
-    assert_eq!((fresh.ram_len(), fresh.disk_stats().0), (0, 0));
+    assert!(restarted.disk_stats().0 <= MAX_DISK_FILES);
+    restarted.clear_all();
+    assert_eq!((restarted.ram_len(), restarted.disk_stats().0), (0, 0));
+}
 
-    // F5: cold-session origin scrub removes pre-existing disk files & blocks stale pre-clear writes.
-    let cold_root = std::env::temp_dir().join(format!("sage-cold-{}", uuid::Uuid::new_v4()));
-    let cold_snaps = cold_root.join("browser-snapshots");
-    let cold_rec = rec("https://cold.test/app", true, TINY_JPEG.len(), 50);
-    assert!(write_pinned_to_disk_checked(
-        &cold_snaps,
-        "cold-1",
-        &cold_rec,
-        None
-    ));
-    let pre_clear_gen = snapshot_clear_generation();
-    scrub_origin_snapshots(
-        "https://cold.test",
-        Some(&cold_root.join("browser-profile")),
-    );
-    assert_eq!(
-        BrowserSnapshotCache::new(Some(cold_snaps.clone()))
+#[test]
+fn clearing_a_site_removes_its_pictures_and_stops_a_late_one() {
+    let folder = TestTempDir::new("sage-cleared-pictures");
+    let pictures = folder.join("browser-snapshots");
+    let picture = snapshot("https://cold.test/app", small_jpeg());
+    let write = |generation| write_pinned_to_disk_checked(&pictures, "app", &picture, generation);
+    let stored = || {
+        BrowserSnapshotCache::new(Some(pictures.clone()))
             .disk_stats()
-            .0,
-        0
-    );
-    assert!(!write_pinned_to_disk_checked(
-        &cold_snaps,
-        "cold-1",
-        &cold_rec,
-        Some(pre_clear_gen)
-    ));
-    assert_eq!(
-        BrowserSnapshotCache::new(Some(cold_snaps)).disk_stats().0,
-        0
-    );
-    let _ = (fs::remove_dir_all(&dir), fs::remove_dir_all(&cold_root));
+            .0
+    };
+    assert!(write(None));
+    assert_eq!(stored(), 1);
+    let before = snapshot_clear_generation();
+    scrub_origin_snapshots("https://cold.test", Some(&folder.join("browser-profile")));
+    assert_eq!(stored(), 0);
+    assert!(!write(Some(before)));
+    assert_eq!(stored(), 0);
 }
 
 #[gpui::test]
-fn f1_f3_f4_f6_t15_live_eviction_hover_prewarm_and_retry_contracts(cx: &mut TestAppContext) {
-    let _g = HOST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    cx.update(gpui_component::init);
-    let root = std::env::temp_dir().join(format!("sage-f1f6-{}", uuid::Uuid::new_v4()));
-    fs::create_dir_all(&root).unwrap();
-    let rt = BackendRuntime::open_in(root.clone()).unwrap();
-    let app = rt
-        .add_pinned_app("App", "https://app.test/home", None)
-        .unwrap()
-        .1[0]
-        .clone();
-    let st = cx.new(|_| {
-        let mut s = WorkbenchState::new(rt.clone());
-        s.window_mode = WorkbenchWindowMode::Agent;
-        s.theme = UiTheme::Dark;
-        s.browser_tabs.push(BrowserTabMeta {
+fn a_frozen_page_shows_its_picture_and_hovering_a_pin_starts_no_browser(cx: &mut TestAppContext) {
+    let _chromium = claim_shared_chromium(cx);
+    let folder = TestTempDir::new("sage-frozen-pinned-app");
+    let runtime = BackendRuntime::open_in(folder.to_owned()).unwrap();
+    let home = "https://app.test/home";
+    let apps = runtime.add_pinned_app("App", home, None).unwrap().1;
+    let state = cx.new(|_| {
+        let mut state = state_in_project(&runtime, "one");
+        state.theme = UiTheme::Dark;
+        state.browser_tabs.push(BrowserTabMeta {
             id: 1,
-            url: Some("https://app.test/home".into()),
-            pinned_app_id: Some(app.id.clone()),
-            ..Default::default()
+            url: Some(home.into()),
+            pinned_app_id: Some(apps[0].id.clone()),
+            ..BrowserTabMeta::default()
         });
-        s
+        state
     });
-    let mut slot = None;
-    let win = cx.add_window(|w, cx| {
-        let bp = cx.new(|cx| BrowserPane::new_for_tab(st.clone(), 1, w, cx));
-        slot = Some(bp.clone());
-        Root::new(bp, w, cx)
+    let (pane, mut page) = open_pane(cx, &state, 1);
+    let vcx = &mut page;
+    pane.update(vcx, |pane, cx| {
+        pane.test_install_live_frame(home, Some(small_jpeg()), false, cx);
+        pane.set_frozen(true, cx);
     });
-    let mut vcx = VisualTestContext::from_window(win.into(), cx);
-    let bp = slot.unwrap();
-    // F1: Live cacheable frame -> Freeze evicts BGRA & stashes JPEG -> Wake paints Snapshot.
-    bp.update(&mut vcx, |b, cx| {
-        b.test_install_live_frame("https://app.test/home", Some(TINY_JPEG.to_vec()), false, cx);
-        b.set_frozen(true, cx);
-    });
-    pump(&mut vcx);
-    assert!(bp.read_with(&vcx, |b, _| b.is_surface_frozen_evicted()
-        && !b.has_last_live_frame()));
-    bp.update(&mut vcx, |b, cx| b.set_frozen(false, cx));
-    pump(&mut vcx);
-    assert!(bp.read_with(&vcx, |b, _| b.is_surface_snapshot()));
-    assert!(vcx.debug_bounds("browser-snapshot-loading").is_some());
-    // Theme switch Dark -> Light drops stale Snapshot.
-    st.update(&mut vcx, |s, cx| {
-        s.theme = UiTheme::Light;
+    draw(vcx);
+    assert!(!pane.read_with(vcx, |pane, _| pane.has_last_live_frame()));
+    pane.update(vcx, |pane, cx| pane.set_frozen(false, cx));
+    draw(vcx);
+    assert!(shown(vcx, "browser-snapshot-loading"));
+    let title = pane.read_with(vcx, |pane, _| pane.tab_title());
+    assert_eq!(
+        title, None,
+        "the tab keeps the title it had, not the address"
+    );
+    state.update(vcx, |state, cx| {
+        state.theme = UiTheme::Light;
         cx.notify();
     });
-    pump(&mut vcx);
-    assert!(!bp.read_with(&vcx, |b, _| b.is_surface_snapshot()));
-    // F1: Live uncacheable (sensitive) frame MUST NOT evict BGRA on freeze (zero blank flash).
-    bp.update(&mut vcx, |b, cx| {
-        b.test_install_live_frame("https://accounts.google.com/signin", None, false, cx);
-        b.set_frozen(true, cx);
+    draw(vcx);
+    draw(vcx);
+    let stale = pane.read_with(vcx, |pane, _| pane.is_surface_snapshot());
+    assert!(!stale, "a dark picture in the light theme");
+    pane.update(vcx, |pane, cx| {
+        let sign_in = "https://accounts.google.com/signin";
+        pane.test_install_live_frame(sign_in, None, false, cx);
+        pane.set_frozen(true, cx);
     });
-    pump(&mut vcx);
-    assert!(bp.read_with(&vcx, |b, _| !b.is_surface_frozen_evicted()
-        && b.has_last_live_frame()));
-    vcx.update(|w, _| w.remove_window());
-    vcx.run_until_parked();
+    draw(vcx);
+    assert!(pane.read_with(vcx, |pane, _| pane.has_last_live_frame()));
+    close_window(vcx);
 
-    // T1.5 + F6: hovering a pinned app in Surface never wakes Unloaded & cleans up on Editor switch.
-    let win2 = cx.add_window(|w, cx| WorkbenchView::new(st.clone(), w, cx));
-    let mut vcx2 = VisualTestContext::from_window(win2.into(), cx);
-    st.update(&mut vcx2, |s, cx| {
-        s.surface_prefs.show_labels = true;
-        s.set_window_mode(WorkbenchWindowMode::Surface, cx);
-        s.pinned_apps_rev = s.pinned_apps_rev.wrapping_add(1);
-        cx.notify();
+    let window = cx.add_window(|window, cx| WorkbenchView::new(state.clone(), window, cx));
+    let vcx = &mut VisualTestContext::from_window(window.into(), cx);
+    state.update(vcx, |state, cx| {
+        state.surface_prefs.show_labels = true;
+        state.set_window_mode(WorkbenchWindowMode::Surface, cx);
     });
-    pump(&mut vcx2);
-    let tile = bounds_of(&mut vcx2, format!("surface-rail-pin-{}", app.id)).unwrap();
-    vcx2.simulate_mouse_move(tile.center(), None, Modifiers::none());
-    vcx2.executor().advance_clock(Duration::from_millis(600));
-    pump(&mut vcx2);
-    assert_eq!(
-        st.read_with(&vcx2, |s, _| s
-            .hovered_rail_pinned_app
-            .as_ref()
-            .map(|h| h.app_id.clone())),
-        Some(app.id.clone())
-    );
-    assert_eq!(
-        st.read_with(&vcx2, |s, _| s.browser_tab_meta(1).unwrap().lifecycle_state),
-        BrowserTabState::Unloaded
-    );
+    draw(vcx);
+    draw(vcx);
+    let pin = vcx.debug_bounds(format!("surface-rail-pin-{}", apps[0].id).leak());
+    vcx.simulate_mouse_move(pin.unwrap().center(), None, Modifiers::none());
+    vcx.executor().advance_clock(Duration::from_millis(600));
+    draw(vcx);
+    state.read_with(vcx, |state, _| {
+        assert!(state.hovered_rail_pinned_app.is_some());
+        let tab = state.browser_tab_meta(1).unwrap();
+        assert_eq!(tab.lifecycle_state, BrowserTabState::Unloaded);
+    });
     assert!(!shared_host_is_alive_or_launching());
-    st.update(&mut vcx2, |s, cx| {
-        s.window_mode = WorkbenchWindowMode::Editor;
-        cx.notify();
-    });
-    pump(&mut vcx2);
-    assert_eq!(
-        st.read_with(&vcx2, |s, _| s.hovered_rail_pinned_app.clone()),
-        None
-    );
-    vcx2.update(|w, _| w.remove_window());
-    vcx2.run_until_parked();
+}
 
-    // F3 + F4: unopenable pinned-apps DB must not loop toasts or retries across renders.
-    let bad_root = std::env::temp_dir().join(format!("sage-badpin-{}", uuid::Uuid::new_v4()));
-    fs::create_dir_all(bad_root.join(PINNED_APPS_FILE_NAME)).unwrap();
-    let bad_rt = BackendRuntime::open_in(bad_root.clone()).unwrap();
-    let bad_st = cx.new(|_| WorkbenchState::new(bad_rt));
-    let win3 = cx.add_window(|w, cx| {
-        let bp = cx.new(|cx| BrowserPane::new_for_tab(bad_st.clone(), 1, w, cx));
-        Root::new(bp, w, cx)
-    });
-    let mut vcx3 = VisualTestContext::from_window(win3.into(), cx);
-    for _ in 0..4 {
-        pump(&mut vcx3);
+#[gpui::test]
+fn an_unreadable_pin_database_is_reported_once(cx: &mut TestAppContext) {
+    let _chromium = claim_shared_chromium(cx);
+    let folder = TestTempDir::new("sage-broken-pins");
+    fs::create_dir(folder.join(PINNED_APPS_FILE_NAME)).unwrap();
+    let state =
+        cx.new(|_| WorkbenchState::new(BackendRuntime::open_in(folder.to_owned()).unwrap()));
+    let (_pane, vcx) = &mut open_pane(cx, &state, 1);
+    let told = |vcx: &VisualTestContext| state.read_with(vcx, |state, _| state.toasts.len());
+    wait_for(vcx, "the notice", |vcx| told(vcx) > 0);
+    for _ in 0..8 {
+        draw(vcx);
     }
-    assert!(bad_st.read_with(&vcx3, |s, _| s.toasts.len() <= 1));
-    vcx3.update(|w, _| w.remove_window());
-    vcx3.run_until_parked();
-
-    // Keep-alive pinned_app_id priority check.
-    let mut lc = BrowserTabLifecycle::new(BrowserLifecyclePolicy::default());
-    lc.register(1, BrowserTabState::Unloaded);
-    lc.register(2, BrowserTabState::Unloaded);
-    lc.apply_keep_alive_rules(
-        1,
-        vec![KeepAliveRule {
-            app_id: "ka-1".into(),
-            normalized_url: "https://ka.test/home".into(),
-            allowed_origin: "https://ka.test".into(),
-            project_id: None,
-            bound_tab_id: None,
-        }],
-    );
-    lc.resolve_keep_alive_tabs_with_pinned(
-        &[
-            (
-                1,
-                None,
-                Some("https://ka.test/home"),
-                Some("https://ka.test"),
-            ),
-            (
-                2,
-                None,
-                Some("https://ka.test/sub"),
-                Some("https://ka.test"),
-            ),
-        ],
-        &[(2, "ka-1")],
-    );
-    assert_eq!((lc.is_keep_alive(1), lc.is_keep_alive(2)), (false, true));
-    let _ = (fs::remove_dir_all(&root), fs::remove_dir_all(&bad_root));
+    assert_eq!(told(vcx), 1);
 }

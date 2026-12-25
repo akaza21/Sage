@@ -17,7 +17,7 @@ use crate::mermaid::zoom_stage::{ZoomStageOptions, ZoomStageState, render_zoom_s
 use crate::mermaid::{
     BOLD_SMALL_TEXT_SCALE_THRESHOLD, ViewportImageCrop, render_image_with_optional_overlay,
 };
-use crate::popover::BoundsCell;
+use crate::popover::{BoundsCell, closing};
 use crate::state::{LightboxImageItem, WorkbenchState};
 use crate::theme::SagePalette;
 
@@ -27,7 +27,6 @@ pub(super) struct LightboxKeyTrack {
     pub hi_res_requested: Option<crate::state::LightboxHiResKey>,
     pub last_discrete_gen: u64,
     pub menu_open: bool,
-    pub modal_bounds: BoundsCell,
     pub more_btn_bounds: BoundsCell,
 }
 
@@ -39,7 +38,6 @@ impl Default for LightboxKeyTrack {
             hi_res_requested: None,
             last_discrete_gen: 0,
             menu_open: false,
-            modal_bounds: Rc::new(Cell::new(None)),
             more_btn_bounds: Rc::new(Cell::new(None)),
         }
     }
@@ -231,10 +229,7 @@ pub(super) fn render_lightbox_more_popover(
 
     let (current, decoded, track, state, p) =
         (ctx.current, ctx.decoded, ctx.track, ctx.state, ctx.palette);
-    let (container_bounds, button_bounds) = {
-        let t = track.read(cx);
-        (t.modal_bounds.clone(), t.more_btn_bounds.clone())
-    };
+    let button_bounds = track.read(cx).more_btn_bounds.clone();
     let is_diagram = current.diagram_source.is_some();
     let copy_payload = current
         .diagram_source
@@ -267,13 +262,10 @@ pub(super) fn render_lightbox_more_popover(
         DiagramDownloadKind::None
     };
 
-    let tr_close = track.clone();
-    let tr_dismiss = track.clone();
     render_diagram_actions_menu(
         DiagramActionsMenuSpec {
             menu_id: SharedString::from("lb-more-menu"),
             id_prefix: "lb-m".to_owned(),
-            container_bounds,
             button_bounds,
             copy_label,
             copy_payload,
@@ -286,22 +278,7 @@ pub(super) fn render_lightbox_more_popover(
                 .map(|(src, _)| (src.clone(), true)),
             wb: state.clone(),
             palette: p,
-            on_close: Rc::new(move |cx| {
-                tr_close.update(cx, |s, cx| {
-                    s.menu_open = false;
-                    cx.notify();
-                });
-            }),
-            on_dismiss: Box::new(move |cx| {
-                tr_dismiss.update(cx, |t, cx| {
-                    if std::mem::take(&mut t.menu_open) {
-                        cx.notify();
-                        true
-                    } else {
-                        false
-                    }
-                })
-            }),
+            close: Rc::new(closing(track, |shown| std::mem::take(&mut shown.menu_open))),
         },
         window,
         cx,

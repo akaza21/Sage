@@ -14,7 +14,6 @@ use std::time::{Duration, Instant};
 use serde_json::{Value, json};
 
 use super::cdp_pipe::{CdpError, CdpPipeBus};
-use super::cdp_wire::lock;
 use super::chromium_launch::{ClientIdentity, LaunchedTarget, spawn_headless_target};
 use super::popup_target::{PopupTargetAction, classify_popup_target};
 use super::profile::{prepare_browser_profile, prepare_ephemeral_profile};
@@ -22,6 +21,7 @@ pub(super) use super::shared_host_ops::apply_client_identity;
 use super::shared_host_ops::{
     PageSessions, close_target_async, detach_session_async, identity_trace,
 };
+use sage_core::sync::lock;
 
 const MAX_PENDING_POPUPS_PER_TAB: usize = 4;
 

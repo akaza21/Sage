@@ -11,6 +11,7 @@ use sage_acp_protocol::{
     intent::NormalizedPayload,
     lifecycle::ServerRequestState,
 };
+use sage_core::text::clip_utf8;
 
 use super::StoreError;
 
@@ -357,11 +358,7 @@ fn bounded_text<const N: usize>(
     field: &'static str,
     value: &str,
 ) -> Result<SafeText<N>, StoreError> {
-    let mut end = value.len().min(N);
-    while !value.is_char_boundary(end) {
-        end -= 1;
-    }
-    SafeText::new(field, &value[..end]).map_err(contract)
+    SafeText::new(field, clip_utf8(value, N)).map_err(contract)
 }
 fn kind_text(value: sage_acp_protocol::lifecycle::ItemKind) -> &'static str {
     value.as_str()

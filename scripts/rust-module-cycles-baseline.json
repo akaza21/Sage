@@ -1,5 +1,5 @@
 {
-  "total": 128,
+  "total": 115,
   "crates": {
     "sage-acp-core": {
       "count": 12,
@@ -45,13 +45,12 @@
       ]
     },
     "sage-acp-service": {
-      "count": 51,
+      "count": 42,
       "pairs": [
         "sage_acp_service::attached_context <-> sage_acp_service::attached_context_artifact",
         "sage_acp_service::attached_context <-> sage_acp_service::attached_context_render",
         "sage_acp_service::attached_context <-> sage_acp_service::transcript_quote",
         "sage_acp_service::service::background_terminals <-> sage_acp_service::service::file_rewind",
-        "sage_acp_service::service::background_terminals <-> sage_acp_service::service::file_snapshot",
         "sage_acp_service::service::background_terminals <-> sage_acp_service::service::goal",
         "sage_acp_service::service::background_terminals <-> sage_acp_service::service::session_config",
         "sage_acp_service::service::background_terminals <-> sage_acp_service::service::session_control",
@@ -59,7 +58,6 @@
         "sage_acp_service::service::background_terminals <-> sage_acp_service::service::shutdown",
         "sage_acp_service::service::background_terminals <-> sage_acp_service::service::slash_commands",
         "sage_acp_service::service::background_terminals <-> sage_acp_service::service::turn_undo",
-        "sage_acp_service::service::file_rewind <-> sage_acp_service::service::file_snapshot",
         "sage_acp_service::service::file_rewind <-> sage_acp_service::service::goal",
         "sage_acp_service::service::file_rewind <-> sage_acp_service::service::session_config",
         "sage_acp_service::service::file_rewind <-> sage_acp_service::service::session_control",
@@ -67,13 +65,6 @@
         "sage_acp_service::service::file_rewind <-> sage_acp_service::service::shutdown",
         "sage_acp_service::service::file_rewind <-> sage_acp_service::service::slash_commands",
         "sage_acp_service::service::file_rewind <-> sage_acp_service::service::turn_undo",
-        "sage_acp_service::service::file_snapshot <-> sage_acp_service::service::goal",
-        "sage_acp_service::service::file_snapshot <-> sage_acp_service::service::session_config",
-        "sage_acp_service::service::file_snapshot <-> sage_acp_service::service::session_control",
-        "sage_acp_service::service::file_snapshot <-> sage_acp_service::service::session_surface",
-        "sage_acp_service::service::file_snapshot <-> sage_acp_service::service::shutdown",
-        "sage_acp_service::service::file_snapshot <-> sage_acp_service::service::slash_commands",
-        "sage_acp_service::service::file_snapshot <-> sage_acp_service::service::turn_undo",
         "sage_acp_service::service::goal <-> sage_acp_service::service::session_config",
         "sage_acp_service::service::goal <-> sage_acp_service::service::session_control",
         "sage_acp_service::service::goal <-> sage_acp_service::service::session_surface",
@@ -129,12 +120,9 @@
       ]
     },
     "sage-binding-pi": {
-      "count": 4,
+      "count": 1,
       "pairs": [
-        "sage_binding_pi::bridge::extension <-> sage_binding_pi::bridge::files",
-        "sage_binding_pi::test_support::bridge <-> sage_binding_pi::test_support::fork",
-        "sage_binding_pi::test_support::bridge <-> sage_binding_pi::test_support::titles",
-        "sage_binding_pi::test_support::fork <-> sage_binding_pi::test_support::titles"
+        "sage_binding_pi::bridge::extension <-> sage_binding_pi::bridge::files"
       ]
     },
     "sage-browser": {
@@ -225,10 +213,6 @@
       "count": 0,
       "pairs": []
     },
-    "sage-test-fixtures": {
-      "count": 0,
-      "pairs": []
-    },
     "sage-test-support": {
       "count": 0,
       "pairs": []
@@ -248,9 +232,8 @@
       "pairs": []
     },
     "sage-workspace": {
-      "count": 2,
+      "count": 1,
       "pairs": [
-        "sage_workspace::search::engine <-> sage_workspace::search::engine_continue",
         "sage_workspace::search::engine <-> sage_workspace::search::file_scan"
       ]
     },

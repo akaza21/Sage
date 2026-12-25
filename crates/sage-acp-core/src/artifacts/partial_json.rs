@@ -1,3 +1,4 @@
+use sage_core::text::clip_utf8;
 const MAX_ACTIVE_EXCERPT_BYTES: usize = 240;
 
 pub fn canonical_artifact_tool_name(name: &str) -> Option<&'static str> {
@@ -20,25 +21,11 @@ pub fn canonical_artifact_tool_name(name: &str) -> Option<&'static str> {
     None
 }
 
-pub(crate) fn clip_utf8_bytes(text: &str, max_bytes: usize) -> String {
-    if text.len() <= max_bytes {
-        return text.to_owned();
-    }
-    let mut end = max_bytes;
-    while end > 0 && !text.is_char_boundary(end) {
-        end -= 1;
-    }
-    text[..end].to_owned()
-}
-
 pub(crate) fn extract_active_block_excerpt(content: &str, offset: usize) -> Option<String> {
     if content.is_empty() {
         return None;
     }
-    let mut safe_offset = offset.min(content.len());
-    while safe_offset > 0 && !content.is_char_boundary(safe_offset) {
-        safe_offset -= 1;
-    }
+    let safe_offset = clip_utf8(content, offset).len();
     let line_start = content[..safe_offset]
         .rfind('\n')
         .map_or(0, |index| index + 1);
@@ -61,23 +48,8 @@ pub(crate) fn extract_active_block_excerpt(content: &str, offset: usize) -> Opti
                     .find(|line| !line.is_empty())
             })?
     };
-    let clipped = clip_utf8_bytes(chosen, MAX_ACTIVE_EXCERPT_BYTES);
+    let clipped = clip_utf8(chosen, MAX_ACTIVE_EXCERPT_BYTES).to_owned();
     (!clipped.is_empty()).then_some(clipped)
-}
-
-pub(crate) fn compute_diff_focus(previous: &str, next: &str) -> (usize, Option<String>) {
-    let mut first_diff = 0;
-    for (prev_ch, next_ch) in previous.chars().zip(next.chars()) {
-        if prev_ch != next_ch {
-            break;
-        }
-        first_diff += next_ch.len_utf8();
-    }
-    if first_diff >= next.len() {
-        let tail = next.len().saturating_sub(1);
-        return (next.len(), extract_active_block_excerpt(next, tail));
-    }
-    (first_diff, extract_active_block_excerpt(next, first_diff))
 }
 
 fn decode_json_string_prefix(bytes: &[u8], start: usize) -> Option<(String, usize)> {

@@ -1,26 +1,23 @@
 //! Black-box contract tests for `sage-ui-model`.
 //!
 //! Contracts locked in:
-//! 1. `project_access_mode` truncates candidates to `MAX_ACCESS_MODES` and surfaces loud downgrades.
-//! 2. `reduce_agent_chat_split` enforces max-2 persistent pairs, clamps `30..=70`, mirrors swap, rejects stale close, and returns survivor.
-//! 3. `project_chat_rail_status` derives rail status, attention, live flag, and label.
-//! 4. `project_chat_page` + `ChatViewModelCache` enforce G10 `editing_fallback`, adjacent tool rollups (cap 64),
+//! 1. `reduce_agent_chat_split` enforces max-2 persistent pairs, clamps `30..=70`, mirrors swap, rejects stale close, and returns survivor.
+//! 2. `project_chat_rail_status` derives rail status, attention, live flag, and label.
+//! 3. `project_chat_page` + `ChatViewModelCache` enforce G10 `editing_fallback`, adjacent tool rollups (cap 64),
 //!    one row per `SwitchMode` (`H5`), and atomic `apply_delta` validation.
-//! 5. `project_composer_view` enforces disabled-reason priority, transient-wait flags, 100 KB byte cap, send/queue/steer gating, and harness status.
-//! 6. `reduce_editor_review` deduplicates and caps files at 300, tracks `active_resource` by full
+//! 4. `project_composer_view` enforces disabled-reason priority, transient-wait flags, 100 KB byte cap, send/queue/steer gating, and harness status.
+//! 5. `reduce_editor_review` deduplicates and caps files at 300, tracks `active_resource` by full
 //!    `(root_id, relative_path)` without cross-root collisions, syncs live files, and restores popover mode.
-//! 7. `ItemContent::UserPrompt` projects initial prompts into `prompt_item_ids`, mid-turn steers into `working_item_ids`, and never blocks `final_answer_id`.
-//! 8. `project_chat_page` and `ChatViewModelCache` treat `turns[0]` (newest-first) as latest, not `turns.last()`.
+//! 6. `ItemContent::UserPrompt` projects initial prompts into `prompt_item_ids`, mid-turn steers into `working_item_ids`, and never blocks `final_answer_id`.
+//! 7. `project_chat_page` and `ChatViewModelCache` treat `turns[0]` (newest-first) as latest, not `turns.last()`.
 
-use sage_acp_core::{AccessDowngradeReason, GoalState, Unavailable, admitted_modes};
+use sage_acp_core::GoalState;
 use sage_acp_protocol::{
-    access_mode::SessionAccessMode::{ReadOnly, WorkspaceWrite},
     contract::{
         BoundedVec, EntityRevision, ProjectionRevision, RequiredText, RuntimeEpoch, SafeText,
         SageActivityId, SageAgentSessionId, SageChatId, SageItemId, SageProjectId, SageTurnId,
-        SchemaVersionV1,
     },
-    intent::{CapabilitySnapshotV1, RewindCapability},
+    intent::CapabilitySnapshotV1,
     lifecycle::{ItemLifecycle as L, Residency, SessionState, ToolState as TS, TurnState as T},
 };
 use sage_acp_store::{
@@ -33,11 +30,11 @@ use sage_ui_model::{
     AgentChatSplitIntent as I, ChatViewModelCache, ComposerAvailabilityInput as CI,
     ComposerHarnessDiscoveryPhase as Phase, DeltaMismatch as DM, EditorChatPopoverMode as Pop,
     EditorReviewFile, EditorReviewIntent as RevI, EditorReviewScope as Scope, EditorReviewState,
-    EnterEditorReviewPayload, ExpandedPopoverMode, MAX_ACCESS_MODES, MAX_EDITOR_REVIEW_FILES,
+    EnterEditorReviewPayload, ExpandedPopoverMode, MAX_EDITOR_REVIEW_FILES,
     MAX_EFFECTIVE_PROMPT_BYTES, MAX_TOOL_ROLLUP_ITEMS, RailAttention as A, RailSessionStatus as S,
-    SESSION_PROMPT_REFUSAL, SubagentUiState, ToolRollupFamily, project_access_mode,
-    project_chat_page, project_chat_rail_status, project_composer_view, reduce_agent_chat_split,
-    reduce_editor_review, transcript_subagents,
+    SESSION_PROMPT_REFUSAL, SubagentUiState, ToolRollupFamily, project_chat_page,
+    project_chat_rail_status, project_composer_view, reduce_agent_chat_split, reduce_editor_review,
+    transcript_subagents,
 };
 
 fn rev(n: u64) -> EntityRevision {
@@ -97,32 +94,11 @@ fn asst(id: &str, ord: u64, lc: L, s: &str) -> ItemProjection {
 
 fn page(state: T, items: Vec<ItemProjection>) -> AcpChatPage {
     let caps = CapabilitySnapshotV1 {
-        schema_version: SchemaVersionV1,
-        protocol_version: RequiredText::new("v", "1").unwrap(),
-        new_session: true,
-        resume_session: false,
-        load_session: false,
         close_session: true,
-        prompt: true,
-        prompt_resources: false,
-        prompt_images: false,
-        cancel: true,
-        rewind: RewindCapability::default(),
         native_session_compact: true,
-        native_session_import: false,
         native_review: true,
-        native_background_terminals: false,
-        background_task_output_read: false,
-        goal: Default::default(),
         active_turn_steer: true,
-        child_conversation_projection: false,
-        child_transcript_read: false,
-        permission_reject_reason: false,
-        model_change_during_turn: false,
-        collaboration_event_projection: false,
-        multi_root_extension_schema_id: None,
-        model_count: 0,
-        config_count: 0,
+        ..CapabilitySnapshotV1::new(RequiredText::new("v", "1").unwrap())
     };
     let sid = SageAgentSessionId::parse("s1").unwrap();
     let sess = SessionProjection {
@@ -206,17 +182,7 @@ fn delta(offset: usize, txt: &str, r: u64) -> ProjectionDeltaV1 {
 }
 
 #[test]
-fn access_split_and_rail_status_contracts() {
-    let ro = admitted_modes("pi-rpc", false, Err(Unavailable::Missing));
-    let many: Vec<_> = std::iter::repeat_n(ro[0].clone(), MAX_ACCESS_MODES + 2).collect();
-    let vm = project_access_mode(&many, Some(WorkspaceWrite), Some(ReadOnly));
-    assert_eq!(vm.effective, Some(ReadOnly));
-    assert_eq!(vm.candidates.as_slice().len(), MAX_ACCESS_MODES);
-    assert_eq!(
-        vm.downgrade.unwrap().reason,
-        AccessDowngradeReason::NotAdmittedByHarness
-    );
-
+fn split_and_rail_status_contracts() {
     let run = |cur, i| reduce_agent_chat_split("p", cur, i);
     let side = |a: &str, b: &str| I::OpenToSide {
         focused_chat_id: a.into(),

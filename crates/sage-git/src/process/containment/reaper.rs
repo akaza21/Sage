@@ -108,10 +108,7 @@ impl Drop for ReaperOwner {
             return;
         };
         let registry = Arc::clone(&owner.exit_charge.registry);
-        let mut owners = registry
-            .quarantined
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let mut owners = sage_core::sync::lock(&registry.quarantined);
         if registry.abandoning.load(Ordering::Acquire) {
             owner.terminate();
             let _ = owner.child.try_wait();

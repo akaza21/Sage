@@ -3,16 +3,17 @@
 use std::time::Duration;
 
 use gpui::{
-    AnyElement, Context, InteractiveElement as _, IntoElement, ParentElement, PathPromptOptions,
-    SharedString, Styled, div, prelude::FluentBuilder as _, px,
+    Context, Div, ParentElement, PathPromptOptions, SharedString, Styled, div,
+    prelude::FluentBuilder as _, px,
 };
-use gpui_component::{IconName, h_flex, v_flex};
+use gpui_component::{IconName, h_flex};
 use sage_browser::{
     DownloadDeadline, admit_download_folder_before, default_downloads_dir, is_unc_download_path,
 };
 
 use super::SettingsView;
-use super::ui::{action_button, card_section, divider, linear_card, setting_row, switch_row};
+use super::rows::{rows_card, switch_row};
+use super::ui::{action_button, card_section, setting_row};
 use crate::native_dialog::acquire_native_dialog_guard;
 use crate::theme::SagePalette;
 use crate::ui::toast;
@@ -22,7 +23,7 @@ pub(super) fn render_browser_downloads_section(
     palette: SagePalette,
     mono: &SharedString,
     cx: &mut Context<SettingsView>,
-) -> AnyElement {
+) -> Div {
     let custom_dir = view.browser_prefs.download_dir.clone();
     let ask_download = view.browser_prefs.ask_download;
     let display_dir = custom_dir.clone().unwrap_or_else(|| {
@@ -31,8 +32,8 @@ pub(super) fn render_browser_downloads_section(
             .unwrap_or_else(|| "System Downloads".to_owned())
     });
 
-    let card = linear_card(palette)
-        .child(setting_row(
+    let rows = [
+        setting_row(
             "Location",
             "Folder where browser downloads are saved. Network and UNC paths are blocked.",
             palette,
@@ -48,37 +49,28 @@ pub(super) fn render_browser_downloads_section(
                         .text_color(palette.text_secondary)
                         .child(display_dir),
                 )
-                .child(
-                    div()
-                        .debug_selector(|| "browser-download-dir-change".into())
-                        .child(action_button(
-                            "browser-download-dir-change",
-                            "Change…",
-                            IconName::FolderOpen,
-                            false,
-                            palette,
-                            cx.listener(|this, _, _, cx| this.pick_browser_download_folder(cx)),
-                        )),
-                )
+                .child(action_button(
+                    "browser-download-dir-change",
+                    "Change…",
+                    IconName::FolderOpen,
+                    false,
+                    palette,
+                    cx.listener(|this, _, _, cx| this.pick_browser_download_folder(cx)),
+                ))
                 .when(custom_dir.is_some(), |d| {
-                    d.child(
-                        div()
-                            .debug_selector(|| "browser-download-dir-reset".into())
-                            .child(action_button(
-                                "browser-download-dir-reset",
-                                "Reset",
-                                IconName::RefreshCw,
-                                false,
-                                palette,
-                                cx.listener(|this, _, _, cx| {
-                                    this.update_browser_prefs(|p| p.download_dir = None, cx);
-                                }),
-                            )),
-                    )
+                    d.child(action_button(
+                        "browser-download-dir-reset",
+                        "Reset",
+                        IconName::RefreshCw,
+                        false,
+                        palette,
+                        cx.listener(|this, _, _, cx| {
+                            this.update_browser_prefs(|p| p.download_dir = None, cx);
+                        }),
+                    ))
                 }),
-        ))
-        .child(divider(palette))
-        .child(switch_row(
+        ),
+        switch_row(
             "browser-ask-download",
             "Ask where to save each file",
             "Open the system Save dialog before saving a downloaded file.",
@@ -87,17 +79,15 @@ pub(super) fn render_browser_downloads_section(
             cx.listener(move |this, _, _, cx| {
                 this.update_browser_prefs(|p| p.ask_download = !ask_download, cx);
             }),
-        ));
+        ),
+    ];
 
-    v_flex()
-        .w_full()
-        .child(card_section(
-            "Downloads",
-            Some("Choose where files downloaded in the in-app browser are stored."),
-            card,
-            palette,
-        ))
-        .into_any_element()
+    card_section(
+        "Downloads",
+        Some("Choose where files downloaded in the in-app browser are stored."),
+        rows_card(rows, palette),
+        palette,
+    )
 }
 
 impl SettingsView {

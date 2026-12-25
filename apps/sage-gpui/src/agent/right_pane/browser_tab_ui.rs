@@ -173,8 +173,9 @@ pub(super) fn render_terminal_tab_pill(
     let fg = if active { p.text_primary } else { p.text_muted };
     let tag = format!("rp-tab-term-{tab_id}");
     let group_name = SharedString::from(format!("grp-{tag}"));
+    let focus = active.then_some(&pane.active_tab_focus);
 
-    super::tab_strip::tab_pill_shell(&tag, &label, group_name.clone(), active, p)
+    super::tab_strip::tab_pill_shell(&tag, &label, group_name.clone(), focus, p)
         .on_drag(RightPaneTermDrag(tab_id), |_, _, _, cx| {
             gpui::AppContext::new(cx, |_| gpui::Empty)
         })

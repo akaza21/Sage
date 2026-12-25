@@ -206,9 +206,7 @@ static CACHED_CHROMIUM_BIN: Mutex<Option<PathBuf>> = Mutex::new(None);
 static STALE_SWEEP_RUNNING: AtomicBool = AtomicBool::new(false);
 
 pub(super) fn detect_chromium_binary() -> Option<PathBuf> {
-    let mut slot = CACHED_CHROMIUM_BIN
-        .lock()
-        .unwrap_or_else(|p| p.into_inner());
+    let mut slot = sage_core::sync::lock(&CACHED_CHROMIUM_BIN);
     if let Some(p) = slot.as_ref().filter(|p| p.is_file()) {
         return Some(p.clone());
     }

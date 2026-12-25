@@ -142,15 +142,20 @@ impl WorkbenchState {
         self.async_refresh
             .last_chat_page_refresh
             .insert(chat_id.to_owned(), Instant::now());
+        if from_projection || self.has_turn_since_send(chat_id) {
+            self.reconcile_pending_send_for_chat(chat_id);
+        }
         if from_projection {
             let now_running = self.chat_pages.get(chat_id).is_some_and(is_live);
-            self.reconcile_pending_send_for_chat(chat_id);
             if seen_ended_at.is_some_and(|seen| ended_at(self).flatten() > seen)
                 && self.chats_on_screen().iter().any(|shown| shown == chat_id)
             {
                 self.mark_chat_read(project_id, chat_id);
             }
             if was_running && !now_running {
+                if let Some(harness_id) = self.selection_for_chat(chat_id).harness_id {
+                    self.refresh_usage_of(&harness_id);
+                }
                 self.sync_editor_review_for_chat(chat_id, true);
                 self.refresh_repo_state(project_id, RefreshReason::TurnSettled);
                 self.runtime
@@ -168,6 +173,16 @@ impl WorkbenchState {
                 }
             }
         }
+    }
+
+    fn has_turn_since_send(&self, chat_id: &str) -> bool {
+        let latest = self
+            .chat_pages
+            .get(chat_id)
+            .and_then(|loaded| loaded.page.turns.as_slice().first());
+        latest
+            .zip(self.pending_send_turns.get(chat_id))
+            .is_some_and(|(turn, pending)| turn.created_at >= pending.created_at_ms)
     }
 
     fn reload_chat_page_inner(

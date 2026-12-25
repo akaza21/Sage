@@ -58,16 +58,6 @@ impl DevicePreferences {
             remote_devices: Vec::new(),
         }
     }
-
-    pub fn local_entry(&self) -> DeviceEntry {
-        DeviceEntry {
-            id: LOCAL_DEVICE_ID.to_owned(),
-            name: self.local_device_name.clone(),
-            kind: DeviceKind::Local,
-            address: None,
-            last_seen_ms: None,
-        }
-    }
 }
 
 pub(super) fn migrate(connection: &Connection) -> AppResult<()> {
@@ -89,10 +79,7 @@ impl SettingsStore {
     /// machine name on first run (or whenever no custom name has been saved).
     pub fn device_preferences(&self) -> AppResult<DevicePreferences> {
         let detected = detect_local_device_name();
-        let connection = self
-            .0
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let connection = self.lock();
         let row: Option<(String, i64, String)> = connection
             .query_row(
                 "SELECT local_device_name, custom_local_name, remote_devices_json
@@ -158,10 +145,7 @@ impl SettingsStore {
         let existing = self.device_preferences()?;
         let remote_json = serde_json::to_string(&existing.remote_devices)
             .map_err(|err| AppError::InvalidRequest(err.to_string()))?;
-        let connection = self
-            .0
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let connection = self.lock();
         connection
             .execute(
                 "INSERT INTO device_preferences(
@@ -199,10 +183,7 @@ impl SettingsStore {
         }
         let remote_json = serde_json::to_string(&clean)
             .map_err(|err| AppError::InvalidRequest(err.to_string()))?;
-        let connection = self
-            .0
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let connection = self.lock();
         connection
             .execute(
                 "INSERT INTO device_preferences(

@@ -3,7 +3,6 @@ use std::sync::Arc;
 mod builtin_commands;
 mod catalog_definition;
 mod catalog_lifecycle;
-mod claude_auth;
 mod curated_entries;
 mod custom_acp;
 mod discovery_state;
@@ -21,7 +20,6 @@ use published_releases::PublishedReleases;
 use sage_acp_service::BindingRegistry;
 use sage_domain::harness::HarnessInstallState;
 
-pub use claude_auth::native_claude_executable;
 pub use draft_commands::record_draft_commands;
 pub use updates::{PublishedRelease, UpdateSource, published_releases, update_sources};
 
@@ -46,8 +44,6 @@ pub struct HarnessCatalog {
     pub(crate) rediscovery: Arc<std::sync::Mutex<()>>,
     #[cfg(any(test, feature = "test-support"))]
     pub(crate) presence_override: Option<bool>,
-    #[cfg(all(windows, feature = "fixture"))]
-    pub(crate) characterization_available: bool,
 }
 
 impl Default for HarnessCatalog {

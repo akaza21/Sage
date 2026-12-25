@@ -7,13 +7,14 @@ use gpui::{
 use gpui_component::{Icon, h_flex};
 use gpui_kit_assets::IconName as AssetIcon;
 use sage_acp_protocol::access_mode::SessionAccessMode;
+use sage_core::text::clip_utf8;
 
 use super::{ComposerPopover, ComposerView};
 use crate::agent::ChatSlot;
 use crate::popover::{popover_surface, render_anchored_popover};
 use crate::state::{WorkbenchState, composer::file_mention};
 use crate::theme::SagePalette;
-use crate::ui::KeyboardStop as _;
+use crate::ui::{KeyboardStop as _, picks};
 
 const ROOM_FOR_PROJECTS_BELOW: gpui::Pixels = px(810.0);
 
@@ -34,10 +35,7 @@ pub(super) fn set_textarea_value_at_cursor(
     window: &mut gpui::Window,
     cx: &mut gpui::App,
 ) {
-    let mut pos = cursor_byte.min(text.len());
-    while pos > 0 && !text.is_char_boundary(pos) {
-        pos -= 1;
-    }
+    let pos = clip_utf8(&text, cursor_byte).len();
     ta.update(cx, |state, cx| {
         state.set_value(text, window, cx);
         state.set_selected_range(pos..pos, cx);
@@ -165,15 +163,9 @@ pub(super) fn render_full_access_confirm(
     chat_key: &str,
     slot_tag: &str,
     palette: &SagePalette,
-    state: &Entity<WorkbenchState>,
     composer: &Entity<ComposerView>,
 ) -> AnyElement {
-    let (cancel_c, ok_st, ok_c, ckey) = (
-        composer.clone(),
-        state.clone(),
-        composer.clone(),
-        chat_key.to_owned(),
-    );
+    let chat_key = chat_key.to_owned();
     let hover_bg = palette.row_hover;
     let hover_border = palette.hairline_strong;
     let hover_text = palette.text_primary;
@@ -243,12 +235,10 @@ pub(super) fn render_full_access_confirm(
                                 .border_color(hover_border)
                                 .text_color(hover_text)
                         })
-                        .on_click(move |_, _, cx| {
-                            cancel_c.update(cx, |c, cx| {
-                                c.confirm_full_access = false;
-                                cx.notify();
-                            });
-                        })
+                        .on_click(picks(composer, |c, _, cx| {
+                            c.confirm_full_access = false;
+                            cx.notify();
+                        }))
                         .child("Cancel"),
                 )
                 .child(
@@ -268,19 +258,14 @@ pub(super) fn render_full_access_confirm(
                         .font_weight(FontWeight::MEDIUM)
                         .text_color(palette.text_inverse)
                         .hover(move |s| s.bg(warn_hover))
-                        .on_click(move |_, win, cx| {
-                            ok_st.update(cx, |s, cx| {
-                                s.select_access_mode_for_chat(
-                                    &ckey,
-                                    Some(SessionAccessMode::FullAccess),
-                                    cx,
-                                );
-                            });
-                            ok_c.update(cx, |c, cx| {
-                                c.access_change_notice = None;
-                                c.close_popover(win, cx);
-                            });
-                        })
+                        .on_click(picks(composer, move |c, window, cx| {
+                            c.choose_access_mode(
+                                &chat_key,
+                                SessionAccessMode::FullAccess,
+                                window,
+                                cx,
+                            );
+                        }))
                         .child("Enable Full Access"),
                 ),
         )

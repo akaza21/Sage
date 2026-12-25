@@ -37,6 +37,4 @@ sage-acp-store.workspace = true
 sage-test-support.workspace = true
 
 [features]
-fixture = ["sage-acp-core/fixture", "sage-acp-protocol/fixture"]
 test-support = ["sage-acp-core/test-support"]
-e2e = []

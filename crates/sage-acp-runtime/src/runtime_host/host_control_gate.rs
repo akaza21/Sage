@@ -1,4 +1,5 @@
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use sage_core::sync::lock;
+use std::sync::{Arc, Mutex, MutexGuard};
 
 use super::super::types::HostError;
 use super::RuntimeHost;
@@ -16,7 +17,7 @@ struct GateState {
 
 impl ControlGate {
     fn lock(&self) -> MutexGuard<'_, GateState> {
-        self.state.lock().unwrap_or_else(PoisonError::into_inner)
+        lock(&self.state)
     }
 }
 

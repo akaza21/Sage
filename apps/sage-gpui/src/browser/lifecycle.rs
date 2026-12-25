@@ -155,15 +155,6 @@ impl BrowserTabLifecycle {
         self.tabs.remove(&id);
     }
 
-    /// Marks whether a tab is backed by a `keep_alive` pinned app (`T2.1`): it still freezes at
-    /// `freeze_after` (0% CPU) and still yields to `max_memory_bytes`, but skips `unload_after_frozen`
-    /// and LRU `max_frozen_tabs` eviction.
-    pub fn set_keep_alive(&mut self, id: u64, keep_alive: bool) {
-        if let Some(slot) = self.tabs.get_mut(&id) {
-            slot.keep_alive = keep_alive;
-        }
-    }
-
     pub fn is_keep_alive(&self, id: u64) -> bool {
         self.tabs.get(&id).is_some_and(|t| t.keep_alive)
     }

@@ -11,22 +11,16 @@ impl RuntimeSlot {
                 State::Recovery {
                     owner: current,
                     host,
-                } if current == owner => Some(Arc::clone(host)),
+                } if current == owner => Arc::clone(host),
                 State::StartingRecovery { owner: current } if current == owner => {
                     self.clear_channels(owner);
                     *state = State::Empty;
                     return Ok(());
                 }
                 State::Empty => return Ok(()),
-                State::Stopping { .. } | State::Stopped => return Err(RuntimeSlotError::Stopping),
-                State::Starting { .. }
-                | State::StartingRecovery { .. }
-                | State::Primed { .. }
-                | State::Claimed { .. }
-                | State::Recovery { .. } => return Err(RuntimeSlotError::Foreign),
+                other => return Err(other.refusal()),
             }
         };
-        let host = host.expect("recovery host retained");
         host.shutdown(sage_acp_runtime::RuntimeHost::close_deadline())
             .map_err(|_| RuntimeSlotError::Recovery)?;
         let mut state = self.lock();

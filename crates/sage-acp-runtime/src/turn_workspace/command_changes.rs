@@ -56,47 +56,100 @@ pub(crate) struct CommandFileChange {
     pub(crate) after: FileText,
 }
 
+pub(crate) enum FolderBeforeCommand {
+    Read(Box<TreeBeforeCommand>),
+    Failed(PathBuf),
+}
+
+impl FolderBeforeCommand {
+    pub(crate) async fn take(root: PathBuf) -> Option<Self> {
+        let taken = SystemTime::now();
+        let mark = match capture_uncached_baseline(&root).await {
+            BaselineCapture::Captured(mark) if !mark.truncated => mark,
+            BaselineCapture::Captured(_) | BaselineCapture::Unsupported => return None,
+            BaselineCapture::Failed => return Some(Self::failed(root)),
+        };
+        let folder = root.clone();
+        let tree = spawn_blocking(move || TreeBeforeCommand::read(folder, taken, *mark)).await;
+        Some(match tree {
+            Ok(Some(tree)) => Self::Read(Box::new(tree)),
+            _ => Self::failed(root),
+        })
+    }
+
+    fn failed(root: PathBuf) -> Self {
+        tracing::warn!("Files changed by a command are not listed: reading the folder failed");
+        Self::Failed(root)
+    }
+
+    pub(crate) fn is_read(&self) -> bool {
+        matches!(self, Self::Read(_))
+    }
+
+    pub(crate) fn root(&self) -> &Path {
+        match self {
+            Self::Read(tree) => &tree.root,
+            Self::Failed(root) => root,
+        }
+    }
+
+    pub(crate) fn note_reported_edit(&mut self, path: String, text: FileText) {
+        if let Self::Read(tree) = self {
+            tree.texts.remove(&path);
+            keep_text(&mut tree.texts, &path, text);
+        }
+    }
+
+    pub(crate) async fn changes_since(
+        self,
+        started: SystemTime,
+    ) -> Option<(Self, Vec<CommandFileChange>)> {
+        match self {
+            Self::Read(tree) => {
+                let root = tree.root.clone();
+                Some(match tree.changes_since(started).await {
+                    Some((tree, changes)) => (Self::Read(Box::new(tree)), changes),
+                    None => (Self::failed(root), Vec::new()),
+                })
+            }
+            Self::Failed(root) => {
+                let mut folder = Self::take(root).await?;
+                if let Self::Read(tree) = &mut folder {
+                    tree.reports_commands_from = SystemTime::now() + START_REPORT_DELAY;
+                }
+                Some((folder, Vec::new()))
+            }
+        }
+    }
+}
+
 pub(crate) struct TreeBeforeCommand {
-    pub(crate) root: PathBuf,
+    root: PathBuf,
     identity: RootIdentity,
     taken: SystemTime,
+    reports_commands_from: SystemTime,
     mark: WorkspaceMark,
     texts: HashMap<String, FileText>,
 }
 
 impl TreeBeforeCommand {
-    pub(crate) async fn take(root: PathBuf) -> Option<Self> {
-        let taken = SystemTime::now();
-        let BaselineCapture::Captured(mark) = capture_uncached_baseline(&root).await else {
-            return None;
+    fn read(root: PathBuf, taken: SystemTime, mark: WorkspaceMark) -> Option<Self> {
+        let mut tree = Self {
+            identity: root_identity_path(&root).ok()?,
+            root,
+            taken,
+            reports_commands_from: UNIX_EPOCH,
+            mark,
+            texts: HashMap::new(),
         };
-        if mark.truncated {
-            return None;
+        for path in tree.mark.entries.keys() {
+            let text = FileText::read(&tree.root, tree.identity, path);
+            keep_text(&mut tree.texts, path, text);
         }
-        spawn_blocking(move || {
-            let mut tree = Self {
-                identity: root_identity_path(&root).ok()?,
-                root,
-                taken,
-                mark: *mark,
-                texts: HashMap::new(),
-            };
-            for path in tree.mark.entries.keys() {
-                let text = FileText::read(&tree.root, tree.identity, path);
-                keep_text(&mut tree.texts, path, text);
-            }
-            Some(tree)
-        })
-        .await
-        .ok()?
+        Some(tree)
     }
 
-    pub(crate) fn note_reported_edit(&mut self, path: String, text: FileText) {
-        self.texts.remove(&path);
-        keep_text(&mut self.texts, &path, text);
-    }
-
-    pub(crate) async fn changes_since(
+    async fn changes_since(
         mut self,
         started: SystemTime,
     ) -> Option<(Self, Vec<CommandFileChange>)> {
@@ -167,7 +220,8 @@ impl TreeBeforeCommand {
         })
         .await;
         changes.retain(|change| {
-            change.before != change.after || change.before == FileText::Unreadable
+            started >= self.reports_commands_from
+                && (change.before != change.after || change.before == FileText::Unreadable)
         });
         let dirty: HashSet<_> = after.entries.keys().collect();
         self.texts.retain(|path, _| dirty.contains(path));

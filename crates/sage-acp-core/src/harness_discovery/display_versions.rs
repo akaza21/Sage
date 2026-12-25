@@ -1,3 +1,4 @@
+use sage_core::sync::lock;
 use std::{
     collections::{HashMap, HashSet},
     fs,
@@ -66,10 +67,7 @@ impl DisplayVersionCache {
     }
 
     pub fn clear(&self) {
-        let mut guard = self
-            .entries
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut guard = lock(&self.entries);
         if !guard.is_empty() {
             guard.clear();
             self.persist_snapshot(&guard);
@@ -102,10 +100,7 @@ impl DisplayVersionCache {
 
     fn lookup(&self, identity: &BinaryFileIdentity) -> Option<Option<String>> {
         let now = now_epoch_ms();
-        let guard = self
-            .entries
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let guard = lock(&self.entries);
         match guard.get(identity)? {
             CachedDisplayOutcome::Version(v) => Some(Some(v.clone())),
             CachedDisplayOutcome::FailedAt(at)
@@ -118,10 +113,7 @@ impl DisplayVersionCache {
     }
 
     fn insert_outcome(&self, identity: BinaryFileIdentity, outcome: CachedDisplayOutcome) {
-        let mut guard = self
-            .entries
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut guard = lock(&self.entries);
         let changed = guard.get(&identity) != Some(&outcome);
         if guard.len() >= MAX_PERSISTED_DISPLAY_VERSIONS
             && !guard.contains_key(&identity)
@@ -136,10 +128,7 @@ impl DisplayVersionCache {
     }
 
     fn retain(&self, identities: &HashSet<BinaryFileIdentity>) {
-        let mut guard = self
-            .entries
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut guard = lock(&self.entries);
         let before = guard.len();
         guard.retain(|identity, _| identities.contains(identity));
         if guard.len() != before {
@@ -166,31 +155,16 @@ pub fn discover_installed_harness_presence_with_overrides(
         .collect()
 }
 
-#[cfg(any(test, feature = "test-support"))]
-pub fn enrich_installed_harness_versions(
-    present: &[InstalledHarness],
-    cache: &DisplayVersionCache,
-) -> Vec<InstalledHarness> {
-    enrich_installed_harness_versions_each(present, cache, |_| {})
-}
-
-#[cfg(any(test, feature = "test-support"))]
-pub(crate) fn enrich_installed_harness_versions_each(
-    present: &[InstalledHarness],
-    cache: &DisplayVersionCache,
-    on_each: impl Fn(&InstalledHarness) + Sync,
-) -> Vec<InstalledHarness> {
-    let probed = each_probed(
-        present,
-        |harness| display_version(harness, cache, false),
-        on_each,
-    );
-    let mut identities = HashSet::new();
-    for harness in &probed {
-        collect_harness_identities(harness, false, &mut identities);
-    }
-    cache.retain(&identities);
-    probed
+/// Every agent program and Node on this computer. It differs once one was added, updated or
+/// removed, and only reads file metadata.
+pub fn installed_programs(overrides: &HashMap<String, PathBuf>) -> HashSet<BinaryFileIdentity> {
+    candidates::installed_candidates(KNOWN_HARNESS_SPECS)
+        .into_iter()
+        .map(|candidate| candidate.executable)
+        .chain(overrides.values().cloned())
+        .chain(crate::node_candidates())
+        .filter_map(|program| read_binary_identity(&program))
+        .collect()
 }
 
 pub fn enrich_installed_harness_versions_each_with_sources(
@@ -311,54 +285,6 @@ fn each_probed_with_sources(
                         break;
                     }
                     let probed = probe(&present[index]);
-                    on_each(&probed);
-                    *results[index]
-                        .lock()
-                        .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(probed);
-                }
-            });
-        }
-    });
-    results
-        .into_iter()
-        .filter_map(|slot| {
-            slot.into_inner()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-        })
-        .collect()
-}
-
-#[cfg(any(test, feature = "test-support"))]
-pub(crate) fn each_probed(
-    present: &[InstalledHarness],
-    probe: impl Fn(&InstalledHarness) -> Option<String> + Sync,
-    on_each: impl Fn(&InstalledHarness) + Sync,
-) -> Vec<InstalledHarness> {
-    use std::sync::atomic::{AtomicUsize, Ordering};
-
-    if present.is_empty() {
-        return Vec::new();
-    }
-    let (probe, on_each) = (&probe, &on_each);
-    let next = AtomicUsize::new(0);
-    let results: Vec<Mutex<Option<InstalledHarness>>> =
-        (0..present.len()).map(|_| Mutex::new(None)).collect();
-    let workers = present.len().min(MAX_CONCURRENT_VERSION_PROBES);
-    std::thread::scope(|scope| {
-        for _ in 0..workers {
-            let next = &next;
-            let results = &results;
-            scope.spawn(move || {
-                loop {
-                    let index = next.fetch_add(1, Ordering::Relaxed);
-                    if index >= present.len() {
-                        break;
-                    }
-                    let harness = &present[index];
-                    let probed = InstalledHarness {
-                        version: probe(harness),
-                        ..harness.clone()
-                    };
                     on_each(&probed);
                     *results[index]
                         .lock()

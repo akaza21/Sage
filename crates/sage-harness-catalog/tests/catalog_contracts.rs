@@ -77,6 +77,8 @@ fn catalog_order_wire_projection_redaction_and_onboarding_separation() {
     for d in &defs {
         assert_eq!(d.transport, HarnessTransport::Acp);
         d.validate_transport_contract().unwrap();
+        let shown_as_unsupported = d.unavailable_reason == Some(Reason::ObservationOnly);
+        assert_eq!(shown_as_unsupported, d.binding_id.is_none(), "{}", d.id);
     }
     let codex = serde_json::to_value(by_id(&defs, "codex")).unwrap();
     assert_eq!(codex["transport"], "acp");
@@ -323,6 +325,18 @@ fn update_sources_and_published_release_epoch_and_retry_semantics() {
     assert_eq!(found[0].harness_id, "codex");
     assert_eq!(found[0].package(), "@openai/codex");
     assert_eq!(found[0].command(), "npm install -g @openai/codex@latest");
+    let package = dir.join("npm/node_modules/@anthropic-ai/claude-code");
+    let native = package.join("bin/claude.exe");
+    write_file(&native, b"");
+    write_file(&package.join("package.json"), b"{}");
+    let claude =
+        |executable: &Path| update_sources(&[item("claude-code", executable.into(), None)]);
+    assert!(claude(&native).is_empty(), "pnpm keeps no launcher there");
+    write_file(&dir.join("npm/claude.cmd"), b"");
+    assert_eq!(
+        claude(&native)[0].command(),
+        "npm install -g @anthropic-ai/claude-code@latest"
+    );
     assert!(
         update_sources(&[
             item("codex", unowned, None),
@@ -363,13 +377,13 @@ fn native_claude_executable_resolution() {
     let (_, cat) = new_catalog();
     #[cfg(windows)]
     {
-        let native = dir.join("node_modules/@anthropic-ai/claude-code/bin/claude.exe");
+        let native = dir.join("claude.exe");
         let shim = dir.join("claude.cmd");
         write_file(&native, b"fixture");
         write_file(&shim, b"fixture");
+        cat.apply_presence(vec![item("claude-code", native.clone(), None)]);
+        assert_eq!(cat.claude_cli_path(), native.canonicalize().ok());
         cat.apply_presence(vec![item("claude-code", shim, None)]);
-        assert_eq!(cat.claude_cli_path(), Some(native.clone()));
-        fs::remove_file(&native).unwrap();
         assert_eq!(cat.claude_cli_path(), None);
     }
     #[cfg(unix)]
@@ -438,28 +452,8 @@ fn phase_one_presence_stays_detecting_and_version_cache_persists_valid_entries()
 }
 
 #[test]
-fn claude_npm_js_shim_and_opencode_native_binary_admission_contracts() {
+fn opencode_native_binary_admission_contract() {
     let dir = TestTempDir::new("sage-cat-shims");
-
-    #[cfg(windows)]
-    {
-        let pkg = dir.join("node_modules/@anthropic-ai/claude-code");
-        write_file(
-            &pkg.join("package.json"),
-            br#"{"name":"@anthropic-ai/claude-code","version":"2.1.320","bin":{"claude":"./cli.js"}}"#,
-        );
-        write_file(
-            &pkg.join("cli.js"),
-            b"console.log('2.1.320 (Claude Code)');",
-        );
-        let shim = dir.join("CLAUDE.CMD");
-        write_file(&shim, b"@echo off\r\n");
-        assert_eq!(
-            sage_harness_catalog::native_claude_executable(&shim),
-            Some(shim)
-        );
-    }
-
     let opencode_bin = dir.join(if cfg!(windows) {
         "opencode.exe"
     } else {
@@ -542,49 +536,5 @@ fn h3_unified_minimum_version_floors_and_below_floor_catalog_surface() {
             .update_command
             .as_deref()
             .is_some_and(|c| c.contains("@openai/codex"))
-    );
-}
-
-/// `H4`: the window-focus drift check reads only `path + size + mtime`, so it stays quiet
-/// (no version subprocess) while nothing changed, reports a changed binary once, and re-arms; the rediscovery it triggers re-seeds the identities it compares against.
-#[test]
-fn harness_binary_drift_check_is_metadata_only_and_reports_each_change_once() {
-    let dir = TestTempDir::new("sage-cat-drift");
-    let (agy, pi) = (dir.join("bin/agy.exe"), dir.join("bin/pi.cmd"));
-    write_file(&agy, b"agy 1.5.30");
-    write_file(&pi, b"pi");
-    let (_, cat) = new_catalog();
-    assert!(
-        cat.changed_harness_binaries().is_empty(),
-        "nothing before discovery"
-    );
-    let installed = |agy_version| {
-        vec![
-            item("antigravity", agy.clone(), Some(agy_version)),
-            item("pi", pi.clone(), Some("1.5.0")),
-        ]
-    };
-    discover(&cat, installed("1.5.30"));
-    assert!(cat.changed_harness_binaries().is_empty());
-    let installed_at = std::fs::metadata(&agy).unwrap().modified().unwrap();
-    write_file(&agy, b"other text");
-    let rewritten = std::fs::File::options().write(true).open(&agy).unwrap();
-    rewritten.set_modified(installed_at).unwrap();
-    drop(rewritten);
-    assert!(
-        cat.changed_harness_binaries().is_empty(),
-        "the content is never read"
-    );
-    write_file(&agy, b"agy 1.5.31, a self-updated and larger binary");
-    assert_eq!(cat.changed_harness_binaries(), ["antigravity"]);
-    assert!(
-        cat.changed_harness_binaries().is_empty(),
-        "each change reports once"
-    );
-    write_file(&pi, b"pi reinstalled by npm");
-    discover(&cat, installed("1.5.31"));
-    assert!(
-        cat.changed_harness_binaries().is_empty(),
-        "rediscovery re-seeds"
     );
 }

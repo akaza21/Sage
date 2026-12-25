@@ -338,7 +338,11 @@ impl ActiveOverlay {
     pub fn keeps_its_list(self) -> bool {
         matches!(
             self,
-            Self::Branches | Self::FileOption(_) | Self::CloneRepository | Self::CustomizeLayout
+            Self::Branches
+                | Self::FileOption(_)
+                | Self::CloneRepository
+                | Self::CustomizeLayout
+                | Self::ChatSearch
         )
     }
 
@@ -360,16 +364,6 @@ pub struct PendingChatJump {
     pub chat_id: String,
     pub turn_id: String,
     pub item_anchor_id: Option<String>,
-}
-
-/// Responsive Overview placement shared by the owning chat pane and the global toggles:
-/// `collapsed` is written by the owning chat pane each frame when its column is too narrow to
-/// dock Overview; `popover_open` is the transient floating popover shown under the chat
-/// header's Overview toggle while collapsed.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub struct OverviewDock {
-    pub collapsed: bool,
-    pub popover_open: bool,
 }
 
 /// Origin Agent chat recorded when opening a file or review in Editor mode (`F1`).

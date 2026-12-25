@@ -4,8 +4,9 @@ use std::sync::{
 };
 use std::time::{Duration, Instant};
 
-use sage_acp_core::{TreeControl, TreeExit};
+use sage_acp_core::TreeExit;
 use sage_acp_protocol::contract::RuntimeEpoch;
+use sage_acp_runtime::RunnerControl;
 use sage_binding_codex::CodexDiscoveryRunError;
 
 const LIVE_OPERATIONS: usize = super::LIVE_RUNTIME_LANES;
@@ -14,27 +15,13 @@ mod admission;
 mod invalidation;
 use admission::{AdmissionLease, AdmissionState};
 
-pub(super) trait CodexOperationCancellation: Send + Sync {
-    fn request_parent_shutdown_until(
-        &self,
-        deadline: Instant,
-    ) -> Result<(), CodexDiscoveryRunError>;
-}
-
-struct TreeCancellation(TreeControl);
-
-impl CodexOperationCancellation for TreeCancellation {
-    fn request_parent_shutdown_until(
-        &self,
-        deadline: Instant,
-    ) -> Result<(), CodexDiscoveryRunError> {
-        if Instant::now() >= deadline {
-            return Err(CodexDiscoveryRunError::Timeout);
-        }
-        self.0
-            .request_termination(TreeExit::ParentShutdown)
-            .map_err(|_| CodexDiscoveryRunError::Cleanup)
+fn stop_until(control: &RunnerControl, deadline: Instant) -> Result<(), CodexDiscoveryRunError> {
+    if Instant::now() >= deadline {
+        return Err(CodexDiscoveryRunError::Timeout);
     }
+    control
+        .request_termination(TreeExit::ParentShutdown)
+        .map_err(|_| CodexDiscoveryRunError::Cleanup)
 }
 
 pub(super) struct PreparedCodexOperation {
@@ -58,7 +45,7 @@ struct OperationSlot {
     settlement: Settlement,
     cancel_requested: bool,
     cancelled: Arc<AtomicBool>,
-    cancellation: Option<Arc<dyn CodexOperationCancellation>>,
+    cancellation: Option<RunnerControl>,
 }
 
 #[derive(Default)]
@@ -89,14 +76,7 @@ pub(super) struct ActiveCodexOperation {
 impl ActiveCodexOperation {
     pub(super) fn register_control(
         &self,
-        control: TreeControl,
-    ) -> Result<(), CodexDiscoveryRunError> {
-        self.register_cancellation(Arc::new(TreeCancellation(control)))
-    }
-
-    pub(super) fn register_cancellation(
-        &self,
-        cancellation: Arc<dyn CodexOperationCancellation>,
+        cancellation: RunnerControl,
     ) -> Result<(), CodexDiscoveryRunError> {
         let mut active = self
             .gate

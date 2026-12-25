@@ -132,7 +132,7 @@ fn render_viewport(
     embedded: bool,
     focused: bool,
     metrics: ViewportMetrics,
-    window: &Window,
+    window: &mut Window,
     cx: &mut Context<TerminalDock>,
 ) -> impl IntoElement {
     let ViewportMetrics {
@@ -214,7 +214,7 @@ fn render_viewport(
 
     let ctx_menu = dock
         .context_menu_pos
-        .map(|pos| render_context_menu(dock, pos, palette, cx));
+        .map(|pos| render_context_menu(dock, pos, palette, window, cx));
     let find_bar = dock.find_open.then(|| render_find_bar(dock, palette, cx));
 
     v_flex()

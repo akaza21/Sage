@@ -2,6 +2,7 @@
 //! commits, checkouts and edits made outside Sage invalidate its snapshot.
 //! At most one project is watched; switching projects stops the old watch.
 
+use sage_core::sync::lock;
 use std::{
     collections::BTreeSet,
     path::PathBuf,
@@ -37,9 +38,7 @@ pub(crate) struct WatchState {
 
 impl WatchState {
     fn lock(&self) -> std::sync::MutexGuard<'_, Slot> {
-        self.slot
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
+        lock(&self.slot)
     }
 
     pub(crate) fn stop(&self) {

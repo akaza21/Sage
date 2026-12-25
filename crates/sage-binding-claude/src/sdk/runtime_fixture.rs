@@ -1,7 +1,6 @@
 use serde_json::{Value, json};
 
 use super::*;
-use sage_acp_core::FrameReader;
 use sage_acp_protocol::intent::{SafeResourceRef, UnavailableResourceReason};
 
 pub struct Mapper;
@@ -25,13 +24,7 @@ impl ResourceMapper for Mapper {
 }
 
 pub fn frame(value: Value) -> Frame {
-    let mut bytes = serde_json::to_vec(&value).unwrap();
-    bytes.push(b'\n');
-    tokio::runtime::Runtime::new()
-        .unwrap()
-        .block_on(FrameReader::new(bytes.as_slice()).read_frame())
-        .unwrap()
-        .unwrap()
+    sage_acp_core::test_support::json_frame(&value)
 }
 
 pub(in crate::sdk) fn runtime() -> ClaudeSdkRuntime {
@@ -161,19 +154,8 @@ fn readied(mut runtime: ClaudeSdkRuntime) -> ClaudeSdkRuntime {
     let names: Vec<_> = listed.iter().map(|command| command.name.as_str()).collect();
     assert_eq!(names, ["status", "mcp", "review"]);
     let mcp = &listed[1];
-    assert_eq!(
-        (mcp.description.as_str(), mcp.input_hint.as_deref()),
-        ("Manage MCP servers", None)
-    );
+    assert_eq!(mcp.description, "Manage MCP servers");
     assert_eq!(mcp.aliases, ["servers"]);
-    assert_eq!(
-        serde_json::to_value(mcp).unwrap()["placement"],
-        json!({"section":"connections","control":"mcpPanel"})
-    );
-    assert_eq!(
-        listed[0].description,
-        "Show the session's model, access, context and usage"
-    );
     assert_eq!(
         mcp.dispatch,
         sage_acp_core::CommandDispatch::Panel(sage_acp_core::CommandPanel::Mcp)

@@ -7,14 +7,13 @@ use sage_acp_protocol::{
 
 use super::{
     MutationDisposition, StoreError, TurnMutation, TurnMutationCommand,
-    commands::ensure_one,
     facts::{
-        append_fact, entity_revision_from_i64, next_projection_revision, projection_from_i64,
-        publish_projection,
+        append_fact, commit, entity_revision_from_i64, next_projection_revision,
+        projection_from_i64, publish_projection,
     },
-    turn_admission::{
-        TurnFootprint, ensure_repository_unleased, ensure_turn_capacity, require_current_runtime,
-    },
+    store_error::ensure_one,
+    turn_admission::{ensure_repository_unleased, require_current_runtime},
+    usage::{self, Growth},
 };
 
 /// SQL predicate: the Turn whose session and id are the given columns
@@ -43,9 +42,7 @@ pub fn open_harness_turn(
 ) -> Result<TurnMutation, StoreError> {
     let transaction = connection.transaction()?;
     let mutation = open_harness_turn_in(&transaction, command)?;
-    transaction
-        .commit()
-        .map_err(|_| StoreError::CommitUnknown)?;
+    commit(transaction)?;
     Ok(mutation)
 }
 
@@ -71,23 +68,13 @@ fn open_harness_turn_in(
     // Recording the Turn cannot stop an out-of-process harness, but declining
     // it here makes the runner cancel it instead of adopting it mid-switch.
     ensure_repository_unleased(transaction, command.project_id.as_str())?;
-    ensure_turn_capacity(
-        transaction,
-        command.project_id.as_str(),
-        command.session_id.as_str(),
-        TurnFootprint {
-            items: 0,
-            item_bytes: 0,
-        },
-    )?;
-    let ordinal: i64 = transaction.query_row(
-        "SELECT COALESCE(MAX(ordinal), -1) + 1 FROM turns WHERE session_id=?1",
-        [command.session_id.as_str()],
-        |row| row.get(0),
-    )?;
-    if ordinal < 0 {
-        return Err(StoreError::CounterExhausted);
-    }
+    let growth = Growth {
+        turns: 1,
+        ..Growth::default()
+    };
+    usage::ensure_capacity(transaction, command.session_id.as_str(), growth)?;
+    let ordinal =
+        super::turn_admission::next_turn_ordinal(transaction, command.session_id.as_str())?;
     let projection = next_projection_revision(
         transaction,
         command.project_id.as_str(),
@@ -107,27 +94,7 @@ fn open_harness_turn_in(
             command.now_millis
         ],
     )?;
-    ensure_one(
-        transaction.execute(
-            "UPDATE acp_session_usage SET turn_count=turn_count+1,revision=revision+1 WHERE session_id=?1",
-            [command.session_id.as_str()],
-        )?,
-        "session usage",
-    )?;
-    ensure_one(
-        transaction.execute(
-            "UPDATE acp_project_usage SET turn_count=turn_count+1,revision=revision+1 WHERE project_id=?1",
-            [command.project_id.as_str()],
-        )?,
-        "project usage",
-    )?;
-    ensure_one(
-        transaction.execute(
-            "UPDATE acp_store_usage SET turn_count=turn_count+1,revision=revision+1 WHERE singleton=1",
-            [],
-        )?,
-        "global usage",
-    )?;
+    usage::record(transaction, command.session_id.as_str(), growth)?;
     append_fact(
         transaction,
         command,

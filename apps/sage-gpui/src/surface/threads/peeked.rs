@@ -3,6 +3,7 @@ use gpui::{Context, Entity, KeyDownEvent, Window};
 use super::ThreadsPage;
 use super::table::Item;
 use crate::surface::peek::{Peek, PeekEvent, PeekedThread};
+use crate::surface::row_list::ListPage as _;
 
 impl ThreadsPage {
     pub(super) fn peeked<'a>(&self, cx: &'a Context<Self>) -> Option<&'a PeekedThread> {
@@ -21,8 +22,7 @@ impl ThreadsPage {
             PeekEvent::Close => self.close_peek(window, cx),
             PeekEvent::Used => {}
         }
-        self.focus_list = true;
-        cx.notify();
+        self.take_keyboard(cx);
     }
 
     pub(super) fn on_peek_key(
@@ -44,14 +44,14 @@ impl ThreadsPage {
         if open && event.is_held && key == "enter" {
             return true;
         }
-        let in_list = self.list_focus.is_focused(window);
+        let in_list = self.list.focus.is_focused(window);
         match (key, selected_answer) {
             ("enter", Some(index)) => {
                 self.peek
                     .update(cx, |peek, cx| peek.choose(index, false, cx));
             }
             ("space", _) if in_list && !event.is_held => {
-                let index = self.selected_index();
+                let index = self.list.selected_index();
                 match index.map(|index| self.table.items[index].thread()) {
                     _ if open => self.close_peek(window, cx),
                     Some(thread) => self.peek_at(thread, window, cx),
@@ -76,12 +76,12 @@ impl ThreadsPage {
     }
 
     pub(super) fn click_item(&mut self, key: &str, window: &mut Window, cx: &mut Context<Self>) {
-        let index = self.table.index_of(key);
+        let index = self.list.index_of(key);
         match index.map(|index| &self.table.items[index]) {
             Some(Item::Thread(thread)) if self.peeked(cx).is_some() => {
                 self.peek_at(*thread, window, cx);
             }
-            _ => self.open_item(key, cx),
+            _ => self.activate(key, cx),
         }
     }
 
@@ -105,8 +105,8 @@ impl ThreadsPage {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.focus_list = true;
-        if let Some(index) = self.table.index_of(thread_id) {
+        self.take_keyboard(cx);
+        if let Some(index) = self.list.index_of(thread_id) {
             self.peek_at(self.table.items[index].thread(), window, cx);
         }
     }
@@ -117,10 +117,10 @@ impl ThreadsPage {
             project_id: row.project_id.clone(),
             thread_id: row.thread_id.clone(),
         };
-        let Some(index) = self.table.index_of(&next.thread_id) else {
+        let Some(index) = self.list.index_of(&next.thread_id) else {
             return;
         };
-        let forward = index >= self.selected_index().unwrap_or(self.last_index);
+        let forward = index >= self.list.selected_index().unwrap_or(self.list.last_index);
         self.peek
             .update(cx, |peek, cx| peek.show(next, forward, window, cx));
         self.show_selected(index, cx);
@@ -138,16 +138,8 @@ impl ThreadsPage {
             return;
         }
         self.peek.update(cx, |peek, cx| peek.close(window, cx));
-        self.select_neighbor();
-        self.focus_list = true;
-        cx.notify();
-    }
-
-    pub(super) fn select_neighbor(&mut self) {
-        if self.selected_index().is_none() {
-            let last = self.table.items.len().checked_sub(1);
-            self.selected = last.map(|last| self.table.key(self.last_index.min(last)).to_owned());
-        }
+        self.list.select_neighbor();
+        self.take_keyboard(cx);
     }
 
     pub(super) fn sync_peek_steps(&self, cx: &mut Context<Self>) {
@@ -158,12 +150,12 @@ impl ThreadsPage {
 
     fn thread_beside_peek(&self, forward: bool, cx: &Context<Self>) -> Option<usize> {
         let peeked = &self.peeked(cx)?.thread_id;
-        let at = self.table.index_of(peeked);
+        let at = self.list.index_of(peeked);
         if let (true, Some(at)) = (self.board.shown, at) {
             let thread = self.table.items[at].thread();
             return self.board.thread_beside(thread, forward);
         }
-        let item = self.table.items.get(at.unwrap_or(self.last_index));
+        let item = self.table.items.get(at.unwrap_or(self.list.last_index));
         let thread = item.map_or(self.table.threads.len(), Item::thread);
         let beside = match (forward, at) {
             (false, _) => thread.checked_sub(1)?,

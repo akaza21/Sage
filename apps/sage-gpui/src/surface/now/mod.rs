@@ -98,6 +98,10 @@ impl NowPage {
         self.composer.read(cx).textarea_focus_handle(cx)
     }
 
+    fn focus_composer(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        window.focus(&self.composer_focus(cx), cx);
+    }
+
     pub(super) fn new(
         state: Entity<WorkbenchState>,
         window: &mut Window,
@@ -114,10 +118,8 @@ impl NowPage {
         });
         let mut subscriptions = vec![
             cx.observe_in(&state, window, |page, _, window, cx| page.sync(window, cx)),
-            cx.on_focus_lost(window, |page, window, cx| {
-                if !page.focus.contains_focused(window, cx) {
-                    page.take_focus(window, cx);
-                }
+            cx.on_focus_lost(window, |_, window, cx| {
+                cx.defer_in(window, Self::take_idle_focus);
             }),
         ];
         subscriptions.extend(Self::watch_absence(window, cx));
@@ -190,8 +192,7 @@ impl NowPage {
         if uncovered {
             cx.defer_in(window, |page, window, cx| {
                 if page.state.update(cx, |s, _| s.take_new_thread_focus()) {
-                    let composer = page.composer.read(cx).textarea_focus_handle(cx);
-                    window.focus(&composer, cx);
+                    page.focus_composer(window, cx);
                 } else {
                     page.take_idle_focus(window, cx);
                 }
@@ -236,9 +237,11 @@ impl NowPage {
         }
         let before = std::mem::replace(&mut self.model, model);
         self.sync_deck(&before, window, cx);
+        if self.focus.is_focused(window) {
+            self.take_focus(window, cx);
+        }
         if self.is_welcome() && !was_welcome && self.state.read(cx).overlay.is_none() {
-            let composer = self.composer.read(cx).textarea_focus_handle(cx);
-            window.focus(&composer, cx);
+            self.focus_composer(window, cx);
         }
         cx.notify();
     }

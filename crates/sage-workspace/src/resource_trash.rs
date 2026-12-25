@@ -4,6 +4,7 @@ use std::sync::{
 };
 
 use sage_core::error::{AppError, AppResult};
+use sage_core::sync::lock;
 
 use sage_domain::{
     file_operations::TrashResourceKind, project::DirectoryListing, resource::ResourceRef,
@@ -32,22 +33,6 @@ pub struct ResourceTrashCommit {
     pub warning: Option<String>,
 }
 
-impl ResourceTrashCommit {
-    pub fn unconfirmed(
-        source: ResourceRef,
-        parent: ResourceRef,
-        warning: impl Into<String>,
-    ) -> Self {
-        Self {
-            source,
-            parent,
-            resource_confirmed: false,
-            parent_listing: None,
-            warning: Some(warning.into()),
-        }
-    }
-}
-
 #[derive(Default)]
 pub struct ResourceTrashMarker {
     mutation_started: AtomicBool,
@@ -56,10 +41,7 @@ pub struct ResourceTrashMarker {
 
 impl ResourceTrashMarker {
     fn retain(&self, authority: Arc<platform::ResourceTrashAuthority>) {
-        *self
-            .authority
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(authority);
+        *lock(&self.authority) = Some(authority);
     }
 
     pub(crate) fn record_mutation_started(&self) {
@@ -68,13 +50,6 @@ impl ResourceTrashMarker {
 
     pub fn mutation_started(&self) -> bool {
         self.mutation_started.load(Ordering::Acquire)
-    }
-
-    fn authority(&self) -> Option<Arc<platform::ResourceTrashAuthority>> {
-        self.authority
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .clone()
     }
 }
 
@@ -195,32 +170,6 @@ impl Workspace {
         )?;
         Ok(commit_from_observation(source, parent, observation))
     }
-
-    pub fn confirm_trashed_resource(
-        &self,
-        source: &ResourceRef,
-        marker: &ResourceTrashMarker,
-    ) -> AppResult<ResourceTrashCommit> {
-        let parent_path = source
-            .relative_path
-            .rsplit_once('/')
-            .map_or("", |(parent, _)| parent);
-        let parent = ResourceRef {
-            root_id: source.root_id.clone(),
-            relative_path: parent_path.into(),
-        };
-        let authority = marker.authority().ok_or_else(|| {
-            AppError::InvalidRequest(format!("{TRASH_NAME} recovery authority is unavailable"))
-        })?;
-        let observation = platform::observe_recovery(authority, self.root(), parent_path, || {
-            self.list_directory(&parent)
-        })?;
-        let mut commit = commit_from_observation(source, parent, observation);
-        commit.warning = Some(format!(
-            "{TRASH_NAME} outcome was interrupted; Explorer and the durable layout were reconciled from retained filesystem authority."
-        ));
-        Ok(commit)
-    }
 }
 
 fn commit_from_observation(
@@ -255,30 +204,6 @@ fn commit_from_observation(
 }
 
 mod platform;
-
-/// Test-only hooks for the app's Trash command tests.
-#[cfg(any(test, feature = "test-support"))]
-pub mod test_support {
-    use sage_core::error::AppResult;
-    use sage_domain::resource::ResourceRef;
-
-    use super::{ResourceTrashMarker, TrashResourceKind};
-    use crate::Workspace;
-
-    /// The checks a Trash move makes before moving `source`, returning its
-    /// parent.
-    pub fn preflight_resource_trash(
-        workspace: &Workspace,
-        source: &ResourceRef,
-        kind: TrashResourceKind,
-    ) -> AppResult<ResourceRef> {
-        workspace.preflight_resource_trash(source, kind)
-    }
-
-    pub fn record_mutation_started(marker: &ResourceTrashMarker) {
-        marker.record_mutation_started();
-    }
-}
 
 #[cfg(test)]
 mod tests;

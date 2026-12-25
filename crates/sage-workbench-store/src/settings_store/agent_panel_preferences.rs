@@ -46,10 +46,7 @@ pub(super) fn migrate(connection: &Connection) -> AppResult<()> {
 
 impl SettingsStore {
     pub fn agent_panel_preferences(&self) -> AppResult<AgentPanelPreferences> {
-        let connection = self
-            .0
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let connection = self.lock();
         let row = connection
             .query_row(
                 "SELECT overview_default_open, subagent_open_target
@@ -75,10 +72,7 @@ impl SettingsStore {
         &self,
         prefs: AgentPanelPreferences,
     ) -> AppResult<AgentPanelPreferences> {
-        let connection = self
-            .0
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let connection = self.lock();
         connection
             .execute(
                 "INSERT INTO agent_panel_preferences(

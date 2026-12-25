@@ -117,8 +117,8 @@ impl ChatPane {
         self.find_debounced_query.clear();
         self.last_live_turn_id = None;
         self.had_pending_send = false;
-        self.scroll_turn_offset = 0;
         self.resize_anchor.clear();
+        self.turn_window = Default::default();
         self.question_choices.clear();
         self.question_inputs.clear();
         self.question_input_subs.clear();
@@ -251,7 +251,7 @@ impl ChatPane {
                 super::scroll_owner::TranscriptScrollOwner::apply_scroll_to_item(
                     scope,
                     &self.scroll_handle,
-                    row + self.scroll_turn_offset,
+                    row + self.turn_window.first_row,
                     cx,
                 );
             } else {

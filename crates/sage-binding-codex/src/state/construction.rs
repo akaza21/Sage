@@ -11,22 +11,7 @@ impl CodexAdapter {
         self.refuses_edits = true;
     }
 
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn enable_observed_goal_for_test(&mut self) {
-        self.observe_build_for_test(
-            &format!(
-                "codex-cli {}",
-                sage_acp_protocol::codex_protocol::PINNED_CODEX_VERSION
-            ),
-            sage_domain::harness::HarnessCharacterisation::Characterised,
-        );
-        if let Some(methods) = self.negotiated.as_mut() {
-            methods.snapshot.active_turn_steer = true;
-            methods.snapshot.native_session_import = true;
-        }
-    }
-
-    #[cfg(any(test, feature = "test-support"))]
+    #[cfg(test)]
     pub(crate) fn observe_build_for_test(
         &mut self,
         version_line: &str,
@@ -66,10 +51,6 @@ impl CodexAdapter {
             runtime_version: sage_acp_protocol::codex_protocol::PINNED_CODEX_VERSION.into(),
             capability_ceiling: super::super::manifest::pinned_capability_ceiling(),
             observed_build_characterisation: None,
-            #[cfg(all(windows, feature = "fixture", debug_assertions))]
-            desktop_fixture: false,
-            #[cfg(all(windows, feature = "fixture", debug_assertions))]
-            desktop_fixture_lists_models: false,
             pending: Vec::new(),
             negotiated: None,
             external_thread_id: None,
@@ -136,20 +117,13 @@ impl CodexAdapter {
             session_id,
             String::new(),
         );
-        if binding.is_observed() || binding.is_desktop_fixture() {
+        if binding.is_observed() {
             adapter.runtime_version = binding.harness_version().to_owned();
             adapter.codex_home.clear();
             adapter.platform = observed_platform();
             adapter.observed_build_characterisation = Some(binding.characterisation());
         }
         adapter.refuses_edits = binding.refuses_edits();
-        #[cfg(all(windows, feature = "fixture", debug_assertions))]
-        {
-            adapter.desktop_fixture = binding.is_desktop_fixture();
-            adapter.desktop_fixture_lists_models = binding
-                .desktop_fixture_case()
-                .is_some_and(sage_acp_protocol::native_cases::native_case_lists_models);
-        }
         adapter
     }
 }

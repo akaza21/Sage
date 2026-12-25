@@ -3,6 +3,7 @@ use std::collections::BTreeMap;
 use sage_acp_core::{AdapterEvent, AdapterRuntimeError};
 use sage_acp_protocol::{contract::SafeText, intent::NormalizedPayload, lifecycle::ItemLifecycle};
 use sage_core::limits::LIMITS;
+use sage_core::text::clip_utf8;
 
 use super::super::{incoming::ItemUpdateMode, state::ScopedExternalId};
 use super::support::identity;
@@ -65,10 +66,7 @@ impl ItemSnapshots {
             (ItemUpdateMode::Append, Some(mut previous)) if previous.kind == kind => {
                 let room = limit.saturating_sub(previous_bytes);
                 if room > 0 {
-                    let mut end = incoming.len().min(room);
-                    while end > 0 && !incoming.is_char_boundary(end) {
-                        end -= 1;
-                    }
+                    let end = clip_utf8(incoming, room).len();
                     if end > 0 {
                         let _ = previous.stream.push(&incoming[..end]);
                     }

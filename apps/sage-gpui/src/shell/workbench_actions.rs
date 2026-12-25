@@ -5,6 +5,7 @@ use sage_domain::chat::WorkbenchWindowMode;
 
 use super::WorkbenchView;
 use super::keybindings::{DismissOverlay, FindInChat, NewChat, ToggleRightPane, ToggleSidebar};
+use crate::agent::ChatPane;
 use crate::state::{ActiveOverlay, RightPaneLens, WorkbenchState};
 
 /// Dismisses floating popovers on window deactivation and closes the image/diagram lightbox
@@ -20,8 +21,8 @@ pub fn handle_window_blur(state: &Entity<WorkbenchState>, cx: &mut App) {
 }
 
 /// On window focus, revalidates Git state spawn-free, runs the metadata-only harness binary
-/// check and quietly says which harness updated; running chats keep their session until
-/// restarted (`H4`).
+/// check in the background and quietly says which agent changed; running chats keep their session
+/// until restarted (`H4`).
 pub fn handle_window_focus(state: &Entity<WorkbenchState>, cx: &mut App) {
     state.update(cx, |state, cx| {
         state.repo_window_focus(true);
@@ -30,19 +31,20 @@ pub fn handle_window_focus(state: &Entity<WorkbenchState>, cx: &mut App) {
         }
         cx.notify();
     });
-    let updated = state.read(cx).runtime.recheck_harness_binaries();
-    if updated.is_empty() {
-        return;
-    }
-    state.update(cx, |s, cx| {
-        for name in updated {
-            s.push_toast(
-                format!("{name} updated · restart a chat's session to use it"),
-                false,
-            );
-        }
-        cx.notify();
-    });
+    let (runtime, state) = (state.read(cx).runtime.clone(), state.downgrade());
+    cx.spawn(async move |cx| {
+        let notices = cx
+            .background_executor()
+            .spawn(async move { runtime.recheck_harness_binaries() })
+            .await;
+        let _ = state.update(cx, |state, cx| {
+            for notice in notices {
+                state.push_toast(notice, false);
+                cx.notify();
+            }
+        });
+    })
+    .detach();
 }
 
 pub(super) fn note_typed_keys(
@@ -259,16 +261,19 @@ impl WorkbenchView {
         });
     }
 
-    pub(super) fn shown_composer(&self, cx: &App) -> Option<FocusHandle> {
+    pub(super) fn shown_chat(&self, cx: &App) -> Option<Entity<ChatPane>> {
         let s = self.state.read(cx);
         if s.shows_editor_chat() {
-            Some(self.editor_view.read(cx).chat_composer_focus(cx))
+            Some(self.editor_view.read(cx).chat_pane(cx))
         } else if s.window_mode == WorkbenchWindowMode::Agent {
-            let composer = self.agent_view.read(cx).active_composer_textarea(cx);
-            Some(composer.focus_handle(cx))
+            Some(self.agent_view.read(cx).active_pane(cx).clone())
         } else {
             None
         }
+    }
+
+    pub(super) fn shown_composer(&self, cx: &App) -> Option<FocusHandle> {
+        Some(self.shown_chat(cx)?.read(cx).composer_focus(cx))
     }
 
     pub(super) fn restore_focus_after_popover(&self, window: &mut Window, cx: &mut Context<Self>) {

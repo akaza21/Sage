@@ -3,29 +3,32 @@
 use std::time::Instant;
 
 use gpui::{
-    AnyElement, Context, Entity, InteractiveElement as _, IntoElement as _, ParentElement as _,
-    SharedString, StatefulInteractiveElement as _, Styled as _, prelude::FluentBuilder as _, px,
+    AnyElement, AppContext as _, Context, Entity, InteractiveElement as _, IntoElement as _,
+    ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled as _, Task,
+    prelude::FluentBuilder as _, px,
 };
 use gpui_component::{Icon, IconName, h_flex};
-use sage_acp_protocol::contract::{SageChatId, SageProjectId};
 use sage_acp_protocol::intent::PageCursor;
-use sage_ui_model::project_chat_page;
+use sage_acp_store::AcpChatPage;
+use sage_ui_model::ChatViewModel;
 
 use super::ChatPane;
 use super::earlier_turns::{
     MAX_EARLIER_WINDOW_PAGES, PendingScrollRestore, SCROLL_BOTTOM_RELOAD_THRESHOLD_PX,
     SCROLL_TOP_LOAD_THRESHOLD_PX,
 };
+use super::message_marks::load_page;
 use crate::agent::widgets::conversation_column;
 use crate::theme::SagePalette;
+
+pub(super) const LOAD_EARLIER_ROW_PX: f32 = 28.0;
+pub(super) const TURN_GAP_PX: f32 = 20.0;
 
 pub(super) struct LoadEarlierRowProps<'a> {
     pub slot_tag: &'a str,
     pub loading: bool,
     pub load_error: Option<&'a str>,
-    pub project_id: String,
-    pub chat_id: String,
-    pub cursor: Option<PageCursor>,
+    pub can_load: bool,
 }
 
 pub(super) fn render_load_earlier_turns_row(
@@ -37,9 +40,7 @@ pub(super) fn render_load_earlier_turns_row(
         slot_tag,
         loading,
         load_error,
-        project_id,
-        chat_id,
-        cursor,
+        can_load,
     } = props;
     let click_pane = pane.clone();
     let hover = palette.row_hover;
@@ -75,7 +76,7 @@ pub(super) fn render_load_earlier_turns_row(
         .child(
             h_flex()
                 .id(SharedString::from(format!("load-earlier-{slot_tag}")))
-                .h(px(28.0))
+                .h(px(LOAD_EARLIER_ROW_PX))
                 .px(px(12.0))
                 .gap(px(6.0))
                 .items_center()
@@ -85,17 +86,11 @@ pub(super) fn render_load_earlier_turns_row(
                 .border_color(palette.hairline_strong)
                 .text_size(px(12.0))
                 .text_color(palette.text_secondary)
-                .when(!loading && cursor.is_some(), |btn| {
+                .when(!loading && can_load, |btn| {
                     btn.cursor_pointer()
                         .hover(move |s| s.bg(hover))
                         .on_click(move |_, _, cx| {
-                            if let Some(cur) = cursor.clone() {
-                                let pid = project_id.clone();
-                                let cid = chat_id.clone();
-                                click_pane.update(cx, |this, cx| {
-                                    this.load_earlier_turns(pid, cid, cur, cx);
-                                });
-                            }
+                            click_pane.update(cx, |this, cx| this.load_earlier_turns(cx));
                         })
                 })
                 .child(leading)
@@ -209,29 +204,13 @@ impl ChatPane {
             return;
         }
         let cur_y = (-f32::from(self.scroll_handle.offset().y)).max(0.0);
-        let Some(cid) = self.last_chat_id.clone() else {
-            return;
-        };
         let now = Instant::now();
         if cur_y <= SCROLL_TOP_LOAD_THRESHOLD_PX
             && self.earlier_turns.can_auto_load_older(now)
             && !self.follow_bottom.is_following()
+            && self.load_earlier_turns(cx)
         {
-            let target = {
-                let s = self.state.read(cx);
-                s.chat_pages.get(&cid).and_then(|loaded| {
-                    let cursor = self.earlier_turns.effective_next_cursor(&loaded.page)?;
-                    Some((
-                        loaded.page.project_id.as_str().to_owned(),
-                        loaded.page.chat_id.as_str().to_owned(),
-                        cursor,
-                    ))
-                })
-            };
-            if let Some((pid, chat_id, cursor)) = target {
-                self.load_earlier_turns(pid, chat_id, cursor, cx);
-                return;
-            }
+            return;
         }
         if (max_y - cur_y) <= SCROLL_BOTTOM_RELOAD_THRESHOLD_PX
             && self.earlier_turns.has_newer_unloaded()
@@ -241,66 +220,70 @@ impl ChatPane {
         }
     }
 
-    pub(super) fn load_earlier_turns(
-        &mut self,
-        project_id: String,
-        chat_id: String,
+    /// Loads one page in the background and hands it over if this chat is still shown.
+    fn fetch_page(
+        &self,
         cursor: PageCursor,
         cx: &mut Context<Self>,
-    ) {
+        then: impl FnOnce(&mut Self, Option<(AcpChatPage, ChatViewModel)>) + 'static,
+    ) -> Option<Task<()>> {
+        let chat_id = self.last_chat_id.clone()?;
+        let state = self.state.read(cx);
+        let page = &state.chat_pages.get(&chat_id)?.page;
+        let (project, chat) = (page.project_id.clone(), page.chat_id.clone());
+        let runtime = state.runtime.clone();
+        let fetched =
+            cx.background_spawn(async move { load_page(&runtime, project, chat, cursor) });
+        cx.notify();
+        Some(cx.spawn(async move |pane, cx| {
+            let fetched = fetched.await;
+            let _ = pane.update(cx, |pane, cx| {
+                if pane.last_chat_id.as_ref() == Some(&chat_id) {
+                    then(pane, fetched);
+                    cx.notify();
+                }
+            });
+        }))
+    }
+
+    /// Whether there are earlier turns to load.
+    pub(super) fn load_earlier_turns(&mut self, cx: &mut Context<Self>) -> bool {
+        let chat_id = self.last_chat_id.as_ref();
+        let chat = chat_id.and_then(|id| self.state.read(cx).chat_pages.get(id));
+        let cursor = chat.and_then(|chat| self.earlier_turns.effective_next_cursor(&chat.page));
+        let Some(cursor) = cursor else {
+            return false;
+        };
         if self.earlier_turns.loading {
-            return;
+            return true;
         }
         self.earlier_turns.loading = true;
         self.earlier_turns.clear_load_older_error();
-        let runtime = self.state.read(cx).runtime.clone();
-        let expected_chat_id = chat_id.clone();
-        let req_cursor = cursor.clone();
-        cx.notify();
-
-        cx.spawn(async move |this, cx| {
-            let fetched = cx
-                .background_executor()
-                .spawn(async move {
-                    let pid = SageProjectId::parse(&project_id).ok()?;
-                    let cid = SageChatId::parse(&chat_id).ok()?;
-                    let page = runtime.acp().load_chat_page(pid, cid, Some(cursor)).ok()?;
-                    let vm = project_chat_page(&page);
-                    Some((page, vm))
-                })
-                .await;
-
-            let _ = this.update(cx, |pane, cx| {
-                if pane.last_chat_id.as_deref() != Some(expected_chat_id.as_str()) {
-                    return;
-                }
+        self.earlier_turns.older_load =
+            self.fetch_page(cursor.clone(), cx, move |pane, fetched| {
                 pane.earlier_turns.loading = false;
-                if let Some((page, vm)) = fetched {
-                    let prev_max_y = f32::from(pane.scroll_handle.max_offset().y).abs();
-                    let prev_offset_y = f32::from(pane.scroll_handle.offset().y);
-                    let had_turns = !page.turns.as_slice().is_empty();
+                let Some((page, vm)) = fetched else {
+                    let error = "Couldn't load earlier turns".to_owned();
                     pane.earlier_turns
-                        .push_older_page(req_cursor, page, vm, false);
-                    if had_turns {
-                        pane.follow_bottom.pause();
-                        let trim_bottom = pane.earlier_turns.pages.len() > MAX_EARLIER_WINDOW_PAGES;
-                        pane.earlier_turns.pending_scroll_restore =
-                            Some(PendingScrollRestore::AfterTopPrepend {
-                                prev_max_y,
-                                prev_offset_y,
-                                trim_bottom,
-                            });
-                    }
-                } else {
-                    pane.earlier_turns.record_load_older_error(
-                        "Couldn't load earlier turns".to_owned(),
-                        Instant::now(),
-                    );
+                        .record_load_older_error(error, Instant::now());
+                    return;
+                };
+                let prev_max_y = f32::from(pane.scroll_handle.max_offset().y).abs();
+                let prev_offset_y = f32::from(pane.scroll_handle.offset().y);
+                let had_turns = !page.turns.as_slice().is_empty();
+                pane.earlier_turns.push_older_page(cursor, page, vm, false);
+                if had_turns {
+                    pane.follow_bottom.pause();
+                    let trim_bottom = pane.earlier_turns.pages.len() > MAX_EARLIER_WINDOW_PAGES;
+                    pane.earlier_turns.pending_scroll_restore =
+                        Some(PendingScrollRestore::AfterTopPrepend {
+                            prev_max_y,
+                            prev_offset_y,
+                            trim_bottom,
+                        });
                 }
-                cx.notify();
             });
-        })
-        .detach();
+        true
     }
 
     pub(super) fn load_newer_turns(&mut self, cx: &mut Context<Self>) {
@@ -312,6 +295,7 @@ impl ChatPane {
         }
         let Some(cursor) = self.earlier_turns.unloaded_newer_cursors.pop() else {
             self.earlier_turns.reattach_live_newest(false);
+            self.follow_bottom.pause();
             if self.earlier_turns.pages.len() >= MAX_EARLIER_WINDOW_PAGES {
                 self.earlier_turns.pending_scroll_restore =
                     Some(PendingScrollRestore::AfterBottomAppendTrimTop {
@@ -321,67 +305,31 @@ impl ChatPane {
             cx.notify();
             return;
         };
-        let Some(cid) = self.last_chat_id.clone() else {
-            return;
-        };
-        let Some((project_id, chat_id, runtime)) = ({
-            let s = self.state.read(cx);
-            s.chat_pages.get(&cid).map(|loaded| {
-                (
-                    loaded.page.project_id.as_str().to_owned(),
-                    loaded.page.chat_id.as_str().to_owned(),
-                    s.runtime.clone(),
-                )
-            })
-        }) else {
-            return;
-        };
         self.earlier_turns.loading_newer = true;
         self.earlier_turns.clear_load_newer_error();
-        let expected_chat_id = chat_id.clone();
-        let req_cursor = cursor.clone();
-        cx.notify();
-
-        cx.spawn(async move |this, cx| {
-            let fetched = cx
-                .background_executor()
-                .spawn(async move {
-                    let pid = SageProjectId::parse(&project_id).ok()?;
-                    let cid = SageChatId::parse(&chat_id).ok()?;
-                    let page = runtime.acp().load_chat_page(pid, cid, Some(cursor)).ok()?;
-                    let vm = project_chat_page(&page);
-                    Some((page, vm))
-                })
-                .await;
-
-            let _ = this.update(cx, |pane, cx| {
-                if pane.last_chat_id.as_deref() != Some(expected_chat_id.as_str()) {
-                    return;
-                }
+        self.earlier_turns.newer_load =
+            self.fetch_page(cursor.clone(), cx, move |pane, fetched| {
                 pane.earlier_turns.loading_newer = false;
-                if let Some((page, vm)) = fetched {
+                let Some((page, vm)) = fetched else {
+                    pane.earlier_turns.unloaded_newer_cursors.push(cursor);
+                    let error = "Couldn't load newer turns".to_owned();
                     pane.earlier_turns
-                        .push_reloaded_newer_page(req_cursor, page, vm, false);
-                    if pane.earlier_turns.pages.len() > MAX_EARLIER_WINDOW_PAGES {
-                        pane.earlier_turns.pending_scroll_restore =
-                            Some(PendingScrollRestore::AfterBottomAppendTrimTop {
-                                keep_live_slot: false,
-                            });
-                    }
-                } else {
-                    pane.earlier_turns.unloaded_newer_cursors.push(req_cursor);
-                    pane.earlier_turns.record_load_newer_error(
-                        "Couldn't load newer turns".to_owned(),
-                        Instant::now(),
-                    );
+                        .record_load_newer_error(error, Instant::now());
+                    return;
+                };
+                pane.earlier_turns
+                    .push_reloaded_newer_page(cursor, page, vm, false);
+                if pane.earlier_turns.pages.len() > MAX_EARLIER_WINDOW_PAGES {
+                    pane.earlier_turns.pending_scroll_restore =
+                        Some(PendingScrollRestore::AfterBottomAppendTrimTop {
+                            keep_live_slot: false,
+                        });
                 }
-                cx.notify();
             });
-        })
-        .detach();
     }
 
     pub(super) fn jump_to_latest_turns(&mut self, cx: &mut Context<Self>) {
+        self.drop_jump(cx);
         self.earlier_turns.clear();
         self.follow_bottom.reset();
         let scope = super::selectable_md::SelectionScope::ChatPane(

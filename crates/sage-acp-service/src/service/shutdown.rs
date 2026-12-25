@@ -1,3 +1,4 @@
+use sage_core::sync::lock;
 use std::time::{Duration, Instant};
 
 use super::*;
@@ -113,10 +114,7 @@ impl AcpService {
     }
 
     fn wait_journal(&self, timeout: Duration) -> Result<(), sage_acp_runtime::HostError> {
-        let mut thread = self
-            .journal_thread
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut thread = lock(&self.journal_thread);
         let Some(worker) = thread.as_mut() else {
             return Ok(());
         };

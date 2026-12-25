@@ -5,6 +5,7 @@
 //! - Scratch UUID paths (`chat-workspaces/<uuid>`), non-existent paths, UNC paths, and dead
 //!   anchors return `MarkdownLinkTarget::Dead` so `TextView::link` renders them as plain text.
 
+use sage_core::sync::lock;
 use std::collections::HashMap;
 use std::path::{Component, Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
@@ -249,9 +250,7 @@ pub(super) fn resolve_cached_link(
     };
 
     {
-        let cache = link_cache()
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let cache = lock(link_cache());
         if cache.project_key == project_key
             && let Some(hit) = cache.entries.get(raw_url)
         {
@@ -259,9 +258,7 @@ pub(super) fn resolve_cached_link(
         }
     }
     let target = classify_markdown_link(raw_url, &roots, active_is_private);
-    let mut cache = link_cache()
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let mut cache = lock(link_cache());
     if cache.project_key != project_key {
         cache.project_key = project_key;
         cache.entries.clear();

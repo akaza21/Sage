@@ -25,19 +25,12 @@ pub use binary_cache::{
 };
 pub use candidates::{find_local_executable_in_path, look_for_installed_harnesses};
 pub use claude::cached_sha256_file;
-#[cfg(any(test, feature = "test-support"))]
-pub use display_versions::enrich_installed_harness_versions;
 pub use display_versions::{
     DisplayVersionCache, discover_installed_harness_presence_with_overrides,
-    enrich_installed_harness_versions_each_with_sources,
+    enrich_installed_harness_versions_each_with_sources, installed_programs,
 };
-#[cfg(any(test, feature = "test-support"))]
-pub use npm_package::npm_package_bin;
-#[cfg(any(windows, test, feature = "test-support"))]
-pub use npm_package::npm_package_bin_from_manifest;
+pub use npm_package::shim_target;
 use parsing::parse_harness_display_version;
-#[cfg(any(test, feature = "test-support"))]
-pub use pi::discover_pi_launch;
 pub use pi::{DiscoveredPiLaunch, PiLaunchDiscovery, discover_pi_launch_near};
 use sage_domain::harness::HarnessBrand;
 pub use search_path::{complete_search_path, search_path_with};
@@ -324,7 +317,11 @@ pub fn claude_sdk_executable(launcher: &Path) -> Option<PathBuf> {
     if let Some(target) = native_claude::target(launcher) {
         return Some(target);
     }
-    validation::authentic_regular_file(launcher)
+    let native = !cfg!(windows)
+        || launcher
+            .extension()
+            .is_some_and(|extension| extension.eq_ignore_ascii_case("exe"));
+    (native && validation::authentic_regular_file(launcher))
         .then(|| launcher.canonicalize().ok())
         .flatten()
 }
@@ -336,10 +333,6 @@ pub fn authentic_regular_file(path: &Path) -> bool {
 #[cfg(any(test, feature = "test-support"))]
 pub fn sha256_file(path: &Path) -> Option<String> {
     claude::sha256_file(path)
-}
-
-pub fn authentic_npm_global_descendant(root: &Path, relative: impl AsRef<Path>) -> bool {
-    validation::authentic_descendant_file(root, relative)
 }
 
 pub fn path_candidates_for_basename(expected_basename: &str) -> Vec<PathBuf> {

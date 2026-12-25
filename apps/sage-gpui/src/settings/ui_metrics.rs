@@ -16,7 +16,7 @@ pub(super) fn card_surface(palette: SagePalette) -> Hsla {
 }
 
 /// Unified zero-padding multi-row Linear card (`rounded(10)`, single hairline, elevated surface).
-pub(super) fn linear_card(palette: SagePalette) -> Div {
+pub(crate) fn linear_card(palette: SagePalette) -> Div {
     v_flex()
         .w_full()
         .min_w_0()

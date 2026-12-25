@@ -33,7 +33,6 @@ pub(super) struct ShellRenderSig {
     agent_projection_rev: u64,
     active_editor_tab_id: Option<String>,
     editor_tabs_len: usize,
-    overview_visible: bool,
     recording: bool,
 }
 
@@ -67,7 +66,6 @@ impl ShellRenderSig {
             },
             active_editor_tab_id: s.active_editor_tab_id.clone(),
             editor_tabs_len: s.editor_tabs.len(),
-            overview_visible: s.overview_visible(),
             recording: s.is_recording(),
         }
     }

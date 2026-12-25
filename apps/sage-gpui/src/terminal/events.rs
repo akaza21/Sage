@@ -2,6 +2,7 @@
 //! OSC color & text-area size requests), tracks live shell titles and bells, and guards OSC 52
 //! clipboard writes without exposing clipboard reads to untrusted terminal output.
 
+use sage_core::sync::lock;
 use std::collections::VecDeque;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU16, Ordering};
@@ -111,12 +112,6 @@ impl Osc7Scanner {
         }
         latest
     }
-}
-
-/// Extracts the most recent OSC 7 working directory (`ESC ] 7 ; file://host/path BEL|ST`) from a
-/// single PTY byte slice, rejecting UNC paths (`A6`).
-pub fn scan_osc7_cwd(bytes: &[u8]) -> Option<PathBuf> {
-    scan_osc7_buffer(bytes).0
 }
 
 fn scan_osc7_buffer(bytes: &[u8]) -> (Option<PathBuf>, Option<usize>) {
@@ -231,20 +226,12 @@ impl TerminalEventListener {
     }
 
     pub fn drain_events(&self) -> Vec<TerminalUiEvent> {
-        let mut guard = self
-            .inner
-            .events
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let mut guard = lock(&self.inner.events);
         guard.drain(..).collect()
     }
 
     fn push_event(&self, event: TerminalUiEvent) {
-        let mut guard = self
-            .inner
-            .events
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let mut guard = lock(&self.inner.events);
         if guard.len() >= MAX_PENDING_TERMINAL_EVENTS {
             guard.pop_front();
         }

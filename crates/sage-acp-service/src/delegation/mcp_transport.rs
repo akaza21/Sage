@@ -1,9 +1,10 @@
+use sage_core::sync::lock;
 use std::collections::VecDeque;
 use std::io::Write;
 use std::net::{Shutdown, TcpStream};
 use std::sync::{
     Arc, Mutex,
-    atomic::{AtomicBool, AtomicUsize, Ordering},
+    atomic::{AtomicBool, Ordering},
     mpsc::{self, RecvTimeoutError, TrySendError},
 };
 use std::time::Duration;
@@ -14,16 +15,15 @@ use serde_json::Value;
 mod mcp_bridge;
 pub use mcp_bridge::run_agents_mcp_bridge_if_requested;
 use mcp_bridge::{
-    is_cancel_notification, is_matching_cancel_notification, jsonrpc_error_frame, parse_request_id,
+    is_cancel_notification, is_matching_cancel_notification, parse_request_id,
     parse_wait_subthread_request_id,
 };
 
 use super::mcp::{AgentsMcpServer, AgentsOrchestrationPort};
 use super::supervisor_wait::WaitCancelToken;
 use super::{AGENTS_MCP_ADDR_ENV, AGENTS_MCP_TOKEN_ENV};
-use crate::mcp_tcp::{
-    ActiveConnectionGuard, LoopbackMcpListener, authenticate_connection, read_bounded_line,
-};
+use crate::mcp_rpc::rpc_error;
+use crate::mcp_tcp::{LoopbackMcpListener, authenticate_connection, read_bounded_line};
 
 pub(super) const MAX_LINE_BYTES: usize = 131_072 + 1024;
 const MAX_CONCURRENT_CONNECTIONS: usize = 8;
@@ -85,46 +85,24 @@ impl AgentsMcpTcpHost {
     ) {
         let stop = stop_handle.stop;
         let disconnect = stop_handle.disconnect;
-        let active = Arc::new(AtomicUsize::new(0));
-        while !stop.load(Ordering::Acquire) && is_alive() {
-            match self.listener.listener.accept() {
-                Ok((stream, _)) => {
-                    if stop.load(Ordering::Acquire) || !is_alive() {
-                        drop(stream);
-                        break;
-                    }
-                    let Some(guard) =
-                        ActiveConnectionGuard::try_acquire(&active, MAX_CONCURRENT_CONNECTIONS)
-                    else {
-                        drop(stream);
-                        continue;
-                    };
-                    let srv = Arc::clone(&server);
-                    let digest = self.listener.token_digest;
-                    let stop_conn = Arc::clone(&stop);
-                    let disconnect_conn = Arc::clone(&disconnect);
-                    if std::thread::Builder::new()
-                        .name("sage-agents-mcp-conn".into())
-                        .spawn(move || {
-                            let _guard = guard;
-                            handle_tcp_connection(stream, srv, digest, stop_conn, disconnect_conn);
-                        })
-                        .is_err()
-                    {
-                        break;
-                    }
-                }
-                Err(_) => break,
-            }
-        }
+        let digest = self.listener.token_digest;
+        self.listener.serve(
+            "sage-agents-mcp-conn",
+            MAX_CONCURRENT_CONNECTIONS,
+            || !stop.load(Ordering::Acquire) && is_alive(),
+            |stream| {
+                let server = Arc::clone(&server);
+                let stop = Arc::clone(&stop);
+                let disconnect = Arc::clone(&disconnect);
+                move || handle_tcp_connection(stream, server, digest, stop, disconnect)
+            },
+        );
         disconnect.cancel();
     }
 }
 
 fn write_reply(writer: &Arc<Mutex<TcpStream>>, reply: &[u8]) -> bool {
-    let mut g = writer
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let mut g = lock(writer);
     g.write_all(reply).is_ok() && g.write_all(b"\n").is_ok() && g.flush().is_ok()
 }
 
@@ -173,7 +151,7 @@ fn spawn_wait_worker<P: AgentsOrchestrationPort>(
             handle,
         }),
         Err(_) => {
-            let err = jsonrpc_error_frame(&req_id, -32000, "Wait worker unavailable");
+            let err = rpc_error(&req_id, -32000, "Wait worker unavailable");
             let _ = write_reply(writer, &err);
             None
         }
@@ -230,7 +208,7 @@ fn handle_tcp_connection<P: AgentsOrchestrationPort>(
                         break;
                     }
                     Ok(None) => {
-                        let err = jsonrpc_error_frame(&Value::Null, -32600, "Frame exceeds limit");
+                        let err = rpc_error(&Value::Null, -32600, "Frame exceeds limit");
                         let _ = write_reply(&reader_writer, &err);
                         let _ = reader_tx.send(ReaderEvent::Eof);
                         break;
@@ -244,11 +222,8 @@ fn handle_tcp_connection<P: AgentsOrchestrationPort>(
                             Ok(()) => {}
                             Err(TrySendError::Full(ReaderEvent::Frame(dropped))) => {
                                 if let Some(id) = parse_request_id(&dropped) {
-                                    let err = jsonrpc_error_frame(
-                                        &id,
-                                        -32000,
-                                        "Server busy: request queue full",
-                                    );
+                                    let err =
+                                        rpc_error(&id, -32000, "Server busy: request queue full");
                                     if !write_reply(&reader_writer, &err) {
                                         break;
                                     }
@@ -293,7 +268,7 @@ fn handle_tcp_connection<P: AgentsOrchestrationPort>(
         if let Some(req_id) = parse_wait_subthread_request_id(&frame) {
             if active_wait.is_some() {
                 if pending_waits.len() >= MAX_QUEUED_WAITS {
-                    let err = jsonrpc_error_frame(
+                    let err = rpc_error(
                         &req_id,
                         -32000,
                         "Too many concurrent sage_wait_subthread calls queued on this connection",
@@ -323,10 +298,7 @@ fn handle_tcp_connection<P: AgentsOrchestrationPort>(
         wait.token.cancel();
         let _ = wait.handle.join();
     }
-    let _ = writer
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
-        .shutdown(Shutdown::Both);
+    let _ = lock(&writer).shutdown(Shutdown::Both);
     drop(rx);
     let _ = reader_handle.join();
 }

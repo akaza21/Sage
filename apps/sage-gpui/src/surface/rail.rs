@@ -1,22 +1,19 @@
-use std::rc::Rc;
-
 use gpui::{
-    AnyElement, App, Context, Div, FontWeight, InteractiveElement as _, IntoElement,
-    ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled as _, Window, div,
-    prelude::FluentBuilder as _, px, transparent_black,
+    AnyElement, Context, Div, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _,
+    SharedString, StatefulInteractiveElement as _, Styled as _, Window, div,
+    prelude::FluentBuilder as _, px,
 };
 use gpui_component::button::{Button, ButtonVariants as _};
 use gpui_component::{Icon, IconName, v_flex};
 use gpui_kit_assets::IconName as AssetIcon;
-use sage_core::time::now_millis;
 use sage_domain::harness::HarnessBrand;
 
 use super::apps::{app_name, load_app_early, open_app_in_agent};
 use super::quota_ring::{
-    QUOTA_RING_BRANDS, probe_quota, quota_card_bottom, render_quota_card, render_quota_ring,
+    QUOTA_RING_BRANDS, provider_quota, quota_card_bottom, render_quota_ring, render_usage_card,
+    toggle_usage_card,
 };
 use super::{FRAME_PAD_PX, MAX_RAIL_PINS, SurfaceView, rail_width};
-use crate::popover::{PopoverDismissRegistry, render_anchored_popover};
 use crate::shell::{OpenSettings, with_keys};
 use crate::state::{SettingsSection, SurfacePage};
 use crate::theme::SagePalette;
@@ -142,10 +139,6 @@ fn pin_row(id: String, icon: Icon, title: &str, palette: SagePalette) -> Button 
         )
 }
 
-fn usage_popover_id(brand: HarnessBrand) -> String {
-    format!("surface-pop-usage-{brand:?}")
-}
-
 impl SurfaceView {
     pub(super) fn render_rail(&self, cx: &Context<Self>) -> impl IntoElement + use<> {
         let snap = self.state.read(cx);
@@ -155,39 +148,20 @@ impl SurfaceView {
             snap.surface_page,
         );
         let device_name = snap.local_device_name().to_owned();
-        let now_ms = now_millis();
         let shown_rings: &[HarnessBrand] = if snap.surface_prefs.usage_rings {
             &QUOTA_RING_BRANDS
         } else {
             &[]
         };
         let rings = shown_rings.iter().copied().map(|brand| {
-            render_quota_ring(
-                brand,
-                &snap.harnesses,
-                snap.provider_usage.as_ref(),
-                now_ms,
-                self.open_usage == Some(brand),
-                palette,
-            )
-            .ml(px(1.0))
-            .debug_selector(move || format!("surface-usage-{brand:?}"))
-            .labeled(format!("{brand:?} usage"))
-            .tab_index(0)
-            .border_1()
-            .border_color(transparent_black())
-            .focus_visible(move |s| s.border_color(palette.accent))
-            .on_click(cx.listener(move |this, _, window, cx| {
-                let id = usage_popover_id(brand);
-                let was_open = this.open_usage == Some(brand);
-                let opens =
-                    PopoverDismissRegistry::should_open_on_toggle(&id, was_open, window, cx);
-                this.open_usage = opens.then_some(brand);
-                if opens {
-                    probe_quota(brand, this.state.read(cx));
-                }
-                cx.notify();
-            }))
+            let open = self.open_usage == Some(brand);
+            render_quota_ring(&provider_quota(brand, snap), false, open, palette)
+                .ml(px(1.0))
+                .debug_selector(move || format!("surface-usage-{brand:?}"))
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    toggle_usage_card(&mut this.open_usage, brand, &this.state, window, cx);
+                    cx.notify();
+                }))
         });
         let in_inbox = self.last_sig.as_ref().map_or(0, |sig| sig.in_inbox);
         let items = page_items().map(|(page, id, icon, label)| {
@@ -333,27 +307,11 @@ impl SurfaceView {
             .absolute()
             .bottom(quota_card_bottom(brand, viewport_h) + px(FRAME_PAD_PX))
             .left(px(rail_px + 4.0));
-        let view = cx.weak_entity();
-        let close = move |cx: &mut App| {
-            view.update(cx, |this, cx| {
-                let was_open = this.open_usage.take().is_some();
-                if was_open {
-                    cx.notify();
-                }
-                was_open
-            })
-            .unwrap_or(false)
-        };
-        let close_card = close.clone();
-        let on_close = Rc::new(move |cx: &mut App| {
-            close_card(cx);
-        });
-        let card = render_quota_card(brand, &self.state, on_close, cx);
-        Some(render_anchored_popover(
-            usage_popover_id(brand),
+        Some(render_usage_card(
+            brand,
+            &self.state,
             anchor,
-            card,
-            close,
+            |this| &mut this.open_usage,
             cx,
         ))
     }

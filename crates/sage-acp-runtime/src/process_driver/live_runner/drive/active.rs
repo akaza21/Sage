@@ -1,13 +1,12 @@
 use crate::{
     DriverClock, DriverError, HostError, NonfatalRefusal, PreparedProcessWrite,
-    ProjectIntentAuthority, SqliteAdapterBatchJournal, TeardownCause,
+    ProjectIntentAuthority, TeardownCause,
 };
-use sage_acp_core::{HarnessAdapter, ResourceMapper};
 use sage_acp_store::AdapterTurnCursor;
 
 use super::super::{
-    ControlMessage, DriverStep, FirstTurnWorkerContext, FirstTurnWorkerState, RunnerAction,
-    RunnerExit, StdinTransport,
+    ControlMessage, DriverStep, FirstTurnWorkerContext, FirstTurnWorkerState, HarnessProcess,
+    RunnerAction, RunnerExit,
     classification::log_unexpected_mailbox,
     configuration::{PendingConfig, fail_pending_config, handle_worker},
     failed, process_tail,
@@ -15,20 +14,12 @@ use super::super::{
 use super::wait_deadline;
 use crate::process_driver::live_worker::boxed;
 
-pub(super) async fn step<A, R, T, Auth, C>(
-    mut active: Box<PreparedProcessWrite<A, SqliteAdapterBatchJournal, R, T, C>>,
+pub(super) async fn step<H: HarnessProcess, Auth: ProjectIntentAuthority>(
+    mut active: Box<PreparedProcessWrite<H>>,
     context: &FirstTurnWorkerContext<Auth>,
     pending_config: &mut Option<PendingConfig>,
     eof_deadline_millis: &mut Option<i64>,
-) -> Result<(RunnerAction<A, R, T, C>, Option<AdapterTurnCursor>), RunnerExit<A, R, T, C>>
-where
-    A: HarnessAdapter,
-    R: ResourceMapper,
-    T: StdinTransport,
-    Auth: ProjectIntentAuthority,
-    C: crate::ProcessTreeControl,
-    C::ZeroProof: crate::process_driver::CoordinatorZeroToken,
-{
+) -> Result<(RunnerAction<H>, Option<AdapterTurnCursor>), RunnerExit<H>> {
     let started = std::time::Instant::now();
     if active.turn.driver.title_poll_deadline_millis().is_some()
         && active.turn.driver.poll_title().is_err()
@@ -278,17 +269,11 @@ where
     }
 }
 
-async fn settle_due_exit<A, R, T, C>(
-    active: &mut PreparedProcessWrite<A, SqliteAdapterBatchJournal, R, T, C>,
+async fn settle_due_exit<H: HarnessProcess>(
+    active: &mut PreparedProcessWrite<H>,
     mailbox: &super::super::super::DriverMailbox,
     clock: &dyn DriverClock,
-) -> Option<Result<(), DriverError>>
-where
-    A: HarnessAdapter,
-    R: ResourceMapper,
-    T: StdinTransport,
-    C: crate::ProcessTreeControl,
-{
+) -> Option<Result<(), DriverError>> {
     let deadline = active.turn.driver.pending_exit_deadline_millis()?;
     if clock.now_millis() < deadline {
         return None;

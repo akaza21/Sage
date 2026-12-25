@@ -19,7 +19,7 @@ use crate::state::{SurfacePage, WorkbenchState, prompt_open_project_folder};
 use crate::ui::{action_button, project_mark};
 
 const ROW_PX: f32 = 77.0;
-const MENU_SIZE: (f32, f32) = (232.0, 150.0);
+const MENU_WIDTH: f32 = 232.0;
 const COUNTED: [ThreadFilter; 3] = [
     ThreadFilter::All,
     ThreadFilter::Inbox,
@@ -95,7 +95,7 @@ impl ProjectsPage {
 
     fn render_project_menu(&self, window: &Window, cx: &mut Context<Self>) -> Option<AnyElement> {
         self.render_menu(
-            MENU_SIZE,
+            MENU_WIDTH,
             |id, confirming, cx| {
                 let project = self.projects.iter().find(|project| project.id == id)?;
                 let (page, ask) = (cx.weak_entity(), cx.weak_entity());
@@ -204,8 +204,16 @@ impl Render for ProjectsPage {
         self.take_focus(window, cx);
         let state = self.state.read(cx);
         let (palette, loaded) = (state.palette(), state.bootstrap_loaded);
-        let error = state.bootstrap_error.clone();
         let (new_state, retry_state) = (self.state.clone(), self.state.clone());
+        let error = state.bootstrap_error.as_ref().map(|error| {
+            let message = format!("Couldn't load workspace: {error}");
+            page_error("surface-projects-error", message, palette, move |cx| {
+                retry_state.update(cx, |state, cx| {
+                    state.reload_bootstrap();
+                    cx.notify();
+                });
+            })
+        });
         let new_project = action_button(
             "surface-new-project",
             "New project",
@@ -216,33 +224,31 @@ impl Render for ProjectsPage {
         );
         let menu = self.render_project_menu(window, cx);
         let threads_error = threads_error("surface-projects-threads", &self.state, palette, cx);
-        page_frame("projects", "Projects", Some(new_project), palette).map(|page| {
-            if let Some(error) = error {
-                let message = format!("Couldn't load your projects: {error}");
-                page.child(page_column(page_error(
-                    "surface-projects-error",
-                    message,
-                    palette,
-                    move |cx| {
-                        retry_state.update(cx, |state, cx| {
-                            state.reload_bootstrap();
-                            cx.notify();
-                        });
-                    },
-                )))
-            } else if self.projects.is_empty() && loaded {
-                page.child(page_column(
-                    page_note(
-                        "No projects yet. Open a folder and it shows up here.",
-                        palette,
+        page_frame("projects", "Projects", Some(new_project), palette)
+            .on_key_down(cx.listener(Self::on_key_down))
+            .map(|page| {
+                if self.projects.is_empty() && loaded && error.is_none() {
+                    page.child(page_column(
+                        page_note(
+                            "No projects yet. Open a folder and it shows up here.",
+                            palette,
+                        )
+                        .track_focus(&self.list.focus),
+                    ))
+                } else {
+                    page.children(
+                        error
+                            .or(threads_error)
+                            .map(|error| page_column(error).flex_shrink_0()),
                     )
-                    .track_focus(&self.list.focus),
-                ))
-            } else {
-                page.children(threads_error.map(|error| page_column(error).flex_shrink_0()))
                     .child(div().h(px(26.0)).flex_shrink_0())
-                    .child(self.render_list("surface-projects", "Projects", menu, cx))
-            }
-        })
+                    .child(self.render_list(
+                        "surface-projects",
+                        "Projects",
+                        menu,
+                        cx,
+                    ))
+                }
+            })
     }
 }

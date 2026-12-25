@@ -1,3 +1,4 @@
+use crate::{ProcessTreeControl, SessionTreeLease, SqliteAdapterBatchJournal, StdinTransport};
 use std::sync::Arc;
 
 mod auto_resolution;
@@ -11,13 +12,12 @@ use crate::{
     AdapterBatchJournal, AdapterPump, AdapterPumpError, FlushDisposition, HostError,
     QueueDisposition,
 };
-use sage_acp_core::{HarnessAdapter, ResourceMapper};
 use sage_acp_protocol::{contract::RuntimeEpoch, scheduler::RuntimeOwner};
 
 use super::worker_command::{WorkerCommand, WorkerReply, WorkerResponder};
 use super::{
     CancelIntent, DispatchSource, DriverClock, DriverError, DriverProgress, FirstDeliveryUnknown,
-    PendingExit, ProcessTreeControl, StdinTransport, TeardownCause, TreeLeaseOwner, WorkerEnvelope,
+    HarnessProcess, PendingExit, TeardownCause, TreeLeaseOwner, WorkerEnvelope,
 };
 
 use super::TeardownDetail;
@@ -28,18 +28,14 @@ pub(super) enum DriverState {
     TeardownRequired(TeardownCause),
 }
 
-pub struct ProcessAdapterDriver<A, J, R, T, C, L>
-where
-    A: HarnessAdapter,
-    J: AdapterBatchJournal,
-    R: ResourceMapper,
-    T: StdinTransport,
-    C: ProcessTreeControl,
-    L: TreeLeaseOwner,
-{
-    pub(super) pump: AdapterPump<A, J, R>,
-    pub(super) transport: T,
-    pub(super) control: C,
+pub struct ProcessAdapterDriver<
+    H: HarnessProcess,
+    J: AdapterBatchJournal = SqliteAdapterBatchJournal,
+    L: TreeLeaseOwner = SessionTreeLease,
+> {
+    pub(super) pump: AdapterPump<H::Adapter, J, H::Resources>,
+    pub(super) transport: H::Input,
+    pub(super) control: H::Tree,
     pub(super) lease: Option<L>,
     pub(super) owner: RuntimeOwner,
     pub(super) clock: Arc<dyn DriverClock>,
@@ -94,27 +90,15 @@ impl WorkerResponder {
 )]
 pub(crate) enum DriverStep {
     Progress(#[cfg(any(test, feature = "test-support"))] DriverProgress),
-    YieldWorker {
-        #[cfg(test)]
-        progress: DriverProgress,
-        envelope: WorkerEnvelope,
-    },
+    YieldWorker { envelope: WorkerEnvelope },
 }
 
-impl<A, J, R, T, C, L> ProcessAdapterDriver<A, J, R, T, C, L>
-where
-    A: HarnessAdapter,
-    J: AdapterBatchJournal,
-    R: ResourceMapper,
-    T: StdinTransport,
-    C: ProcessTreeControl,
-    L: TreeLeaseOwner,
-{
+impl<H: HarnessProcess, J: AdapterBatchJournal, L: TreeLeaseOwner> ProcessAdapterDriver<H, J, L> {
     #[cfg(any(test, feature = "test-support"))]
     pub fn new(
-        pump: AdapterPump<A, J, R>,
-        transport: T,
-        control: C,
+        pump: AdapterPump<H::Adapter, J, H::Resources>,
+        transport: H::Input,
+        control: H::Tree,
         lease: L,
         owner: RuntimeOwner,
         clock: Arc<dyn DriverClock>,
@@ -133,9 +117,9 @@ where
     }
 
     pub(crate) fn from_admission(
-        pump: AdapterPump<A, J, R>,
-        transport: T,
-        control: C,
+        pump: AdapterPump<H::Adapter, J, H::Resources>,
+        transport: H::Input,
+        control: H::Tree,
         lease: L,
         owner: RuntimeOwner,
         clock: Arc<dyn DriverClock>,

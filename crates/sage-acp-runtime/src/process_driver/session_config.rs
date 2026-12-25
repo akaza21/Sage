@@ -1,17 +1,8 @@
-use super::{ProcessAdapterDriver, ProcessTreeControl, StdinTransport, TreeLeaseOwner};
+use super::{HarnessProcess, ProcessAdapterDriver, TreeLeaseOwner};
 use crate::{AdapterBatchJournal, HostError};
-use sage_acp_core::{HarnessAdapter, ResourceMapper};
 use sage_acp_protocol::session_config::ConfigIntent;
 
-impl<A, J, R, T, C, L> ProcessAdapterDriver<A, J, R, T, C, L>
-where
-    A: HarnessAdapter,
-    J: AdapterBatchJournal,
-    R: ResourceMapper,
-    T: StdinTransport,
-    C: ProcessTreeControl,
-    L: TreeLeaseOwner,
-{
+impl<H: HarnessProcess, J: AdapterBatchJournal, L: TreeLeaseOwner> ProcessAdapterDriver<H, J, L> {
     pub(crate) fn request_command_refresh(&self) {
         self.pump.request_command_refresh();
     }

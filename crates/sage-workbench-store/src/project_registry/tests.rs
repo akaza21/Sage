@@ -1,46 +1,25 @@
-use std::{
-    fs,
-    path::{Path, PathBuf},
-    time::Instant,
-};
-
-use uuid::Uuid;
-
 use super::create::MAX_PROJECT_NAME_CHARS;
 use super::*;
-use crate::chat::lifecycle::create::ChatCreateStore;
 use crate::project_registry::create::ProjectCreateStore;
+use crate::test_support::{TestProject, empty_database, find_tab};
 use crate::workbench::persistence::store::WorkbenchStore;
-use sage_db::database::Database;
-use sage_domain::{chat::ProjectLayoutRequest, project::ProjectSwitchRequest};
+use sage_acp_protocol::contract::{ProjectGeneration, SageProjectId, SageRootId};
+use sage_domain::project::ProjectSwitchRequest;
 use sage_project::MAX_PROJECTS;
+use std::fs;
 
 #[cfg(windows)]
 #[test]
-fn windows_root_identity_is_length_independent_and_preserves_special_components() {
-    let folders = Folders::new();
-    let drive_root = folders.root("root");
-    for root in [drive_root, PathBuf::from(r"\\server\share\root")] {
-        let ordinary = root.to_str().unwrap();
-        let verbatim = if let Some(unc) = ordinary.strip_prefix(r"\\") {
-            format!(r"\\?\UNC\{unc}")
-        } else {
-            format!(r"\\?\{ordinary}")
-        };
-        for suffix in [
-            String::new(),
-            format!(r"\{}", "component".repeat(8)).repeat(4),
-        ] {
-            let plain = format!("{ordinary}{suffix}");
-            let prefixed = format!("{verbatim}{suffix}");
-            let key = conservative_overlap_key(Path::new(&prefixed));
-            assert_eq!(conservative_overlap_key(Path::new(&plain)), key);
-            assert!(Path::new(&key).starts_with(conservative_overlap_key(&root)));
-            assert!(
-                !Path::new(&conservative_overlap_key(Path::new(&format!(
-                    "{plain}-sibling"
-                ))))
-                .starts_with(&key)
+fn windows_root_identity_ignores_prefix_and_case_but_not_special_names() {
+    for (ordinary, verbatim) in [
+        (r"C:\root", r"\\?\C:\root"),
+        (r"\\server\share\root", r"\\?\UNC\server\share\root"),
+    ] {
+        let long = format!(r"\{}", "component".repeat(8)).repeat(4);
+        for suffix in ["", long.as_str()] {
+            assert_eq!(
+                conservative_overlap_key(Path::new(&format!("{ordinary}{suffix}"))),
+                conservative_overlap_key(Path::new(&format!("{verbatim}{suffix}")))
             );
         }
         let literal =
@@ -48,597 +27,226 @@ fn windows_root_identity_is_length_independent_and_preserves_special_components(
         for special in ["name.", "name ", "NUL", r".\name", r"name\..\other"] {
             assert_ne!(literal(special), literal("name"), "{special}");
         }
-        assert_ne!(literal(r"name\..\other"), literal("other"));
         assert_eq!(literal("NAME"), literal("name"));
     }
 }
 
 #[cfg(windows)]
 #[test]
-fn ordinary_and_legacy_verbatim_roots_share_one_identity_and_cannot_be_added_twice() {
-    let folders = Folders::new();
-    let root = folders.root("root");
+fn a_root_saved_with_a_verbatim_path_cannot_be_added_twice() {
+    let store = TestProject::new();
+    let root = store.folders.root("root");
     let canonical = root.canonicalize().unwrap();
-    let database = crate::test_db::open_database(Path::new(":memory:")).unwrap();
-    let project = database.create_project_with_chat(&root).unwrap();
-    database
-        .connection()
-        .execute(
-            "UPDATE project_roots SET absolute_path=?1,canonical_key=?2 WHERE project_id=?3",
-            params![
-                canonical.to_str().unwrap(),
-                canonical.to_string_lossy().to_lowercase(),
-                project.id
-            ],
-        )
-        .unwrap();
-    assert_eq!(
-        conservative_overlap_key(&root),
-        conservative_overlap_key(&canonical)
+    store.execute(
+        "UPDATE project_roots SET absolute_path=?1,canonical_key=?2",
+        params![
+            canonical.to_str().unwrap(),
+            canonical.to_string_lossy().to_lowercase()
+        ],
     );
-    assert!(database.add_project_root(&project.id, &root).is_err());
-    assert_eq!(database.root_records(&project.id).unwrap().len(), 1);
-    database
-        .add_project_root(&project.id, &folders.root("second"))
+    assert!(store.database.add_project_root(&store.id, &root).is_err());
+    store
+        .database
+        .add_project_root(&store.id, &store.folders.root("second"))
         .unwrap();
-    assert_eq!(database.root_records(&project.id).unwrap().len(), 2);
-}
-
-struct Folders(sage_test_support::factories::TestFolders);
-
-impl Folders {
-    fn new() -> Self {
-        Self(sage_test_support::factories::TestFolders::new(
-            "sage-projects",
-        ))
-    }
-
-    fn root(&self, name: &str) -> PathBuf {
-        self.0.root(name)
-    }
-}
-
-fn layout(snapshot: &sage_domain::project::BootstrapSnapshot) -> ProjectLayoutRequest {
-    crate::test_support::layout_request_from_snapshot(snapshot)
+    assert_eq!(store.database.root_records(&store.id).unwrap().len(), 2);
 }
 
 #[test]
-fn duplicate_canonical_root_is_rejected_and_nested_root_is_allowed() {
-    let folders = Folders::new();
-    let outer = folders.root("outer");
-    let nested = outer.join("nested");
-    fs::create_dir_all(&nested).unwrap();
-    let database = crate::test_db::open_database(Path::new(":memory:")).unwrap();
-    let project = database.create_project_with_chat(&outer).unwrap();
-
-    assert!(database.add_project_root(&project.id, &outer).is_err());
-    let project = database.add_project_root(&project.id, &nested).unwrap();
-    assert_eq!(project.roots.len(), 2);
-    assert_ne!(project.roots[0].id, project.roots[1].id);
-}
-
-#[test]
-fn root_limit_is_rejected_without_losing_existing_roots() {
-    let folders = Folders::new();
-    let database = crate::test_db::open_database(Path::new(":memory:")).unwrap();
-    let project = database
-        .create_project_with_chat(&folders.root("root-0"))
-        .unwrap();
+fn roots_may_nest_but_not_repeat_or_exceed_the_limit() {
+    let store = TestProject::new();
+    let add = |name: &str| {
+        store
+            .database
+            .add_project_root(&store.id, &store.folders.root(name))
+    };
+    assert!(add("root").is_err());
     for index in 1..MAX_ROOTS_PER_PROJECT {
-        database
-            .add_project_root(&project.id, &folders.root(&format!("root-{index}")))
-            .unwrap();
+        add(&format!("root/nested-{index}")).unwrap();
     }
-    assert!(
-        database
-            .add_project_root(&project.id, &folders.root("overflow"))
-            .is_err()
-    );
+    assert!(add("overflow").is_err());
+    fs::remove_dir_all(store.folders.root("root/nested-1")).unwrap();
+
+    let roots = store.database.project_summary(&store.id).unwrap().roots;
+    assert_eq!(roots.len(), MAX_ROOTS_PER_PROJECT as usize);
+    assert_eq!(roots[0].availability, "available");
+    assert_eq!(roots[1].availability, "missing");
+}
+
+#[test]
+fn a_full_registry_refuses_another_project() {
+    let store = TestProject::new();
+    for index in 1..MAX_PROJECTS {
+        store.add_project(&format!("project-{index}"));
+    }
+    let overflow = store.folders.root("overflow");
+    assert!(store.database.create_project_with_chat(&overflow).is_err());
+    assert_eq!(store.database.project_count().unwrap(), MAX_PROJECTS);
+}
+
+#[test]
+fn a_missing_active_project_falls_back_to_an_existing_one() {
+    let store = TestProject::new();
+    store.execute("UPDATE app_state SET active_project_id='missing'", []);
+    assert_eq!(store.snapshot().project.unwrap().id, store.id);
     assert_eq!(
-        database.project_summary(&project.id).unwrap().roots.len(),
-        MAX_ROOTS_PER_PROJECT as usize
+        store.database.active_project_id().unwrap().as_ref(),
+        Some(&store.id)
     );
 }
 
 #[test]
-fn project_limit_is_rejected_without_losing_the_registry() {
-    let folders = Folders::new();
-    let database = crate::test_db::open_database(Path::new(":memory:")).unwrap();
-    for index in 0..MAX_PROJECTS {
-        database
-            .create_project_with_chat(&folders.root(&format!("project-{index}")))
-            .unwrap();
+fn stale_project_intents_are_refused_without_mutation() {
+    let store = TestProject::new();
+    let stale_layout = store.layout();
+    let open = store.add_project("open");
+    let before = store.snapshot_json();
+    let folder = store.folders.root("stale");
+
+    let created = store.database.create_named_project_if_active(
+        "Stale",
+        std::slice::from_ref(&folder),
+        Some(&store.id),
+    );
+    assert!(created.is_err());
+    assert!(store.database.add_project_root(&store.id, &folder).is_err());
+    let switched = store.database.switch_project(&ProjectSwitchRequest {
+        target_project_id: store.id.clone(),
+        current_layout: Some(stale_layout),
+    });
+    assert!(switched.is_err());
+    assert_eq!(store.snapshot_json(), before);
+    assert_eq!(store.snapshot().project.unwrap().id, open.id);
+}
+
+#[test]
+fn a_folder_stays_usable_by_its_own_project_only_after_another_opens() {
+    let store = TestProject::new();
+    let opened = store.add_project("opened");
+    let project = SageProjectId::parse(&store.id).unwrap();
+    let generation = ProjectGeneration::new(1).unwrap();
+    for (root, allowed) in [(&store.root_id, true), (&opened.roots[0].id, false)] {
+        let root = SageRootId::parse(root.clone()).unwrap();
+        let authority = store
+            .database
+            .project_root_authority_for(&project, generation, &root);
+        assert_eq!(authority.is_ok(), allowed);
     }
-    assert!(
-        database
-            .create_project_with_chat(&folders.root("project-overflow"))
-            .is_err()
-    );
-    assert_eq!(database.project_count().unwrap(), MAX_PROJECTS);
-}
-
-#[cfg(target_os = "linux")]
-fn filesystem_rejected_invalid_name(error: &std::io::Error) -> bool {
-    const LINUX_EILSEQ: i32 = 84;
-    error.kind() == std::io::ErrorKind::InvalidFilename
-        || error.raw_os_error() == Some(LINUX_EILSEQ)
-}
-
-#[cfg(target_os = "linux")]
-#[test]
-fn non_utf8_selected_root_is_rejected_before_sqlite_persistence() {
-    use std::{ffi::OsString, os::unix::ffi::OsStringExt};
-
-    let folders = Folders::new();
-    let root = folders
-        .0
-        .path()
-        .join(OsString::from_vec(b"invalid-\xff".to_vec()));
-    match fs::create_dir(&root) {
-        Ok(()) => {}
-        Err(error) if filesystem_rejected_invalid_name(&error) => {
-            eprintln!(
-                "skipping raw invalid-byte root fixture: filesystem rejected the test name: {error}"
-            );
-            return;
-        }
-        Err(error) => panic!("raw invalid-byte root setup failed unexpectedly: {error}"),
-    }
-    let database = crate::test_db::open_database(Path::new(":memory:")).unwrap();
-
-    assert!(matches!(
-        database.create_project_with_chat(&root),
-        Err(AppError::InvalidRequest(_))
-    ));
-    assert_eq!(database.project_count().unwrap(), 0);
-}
-
-#[cfg(unix)]
-#[test]
-fn non_utf8_selected_root_is_rejected_at_portable_persistence_boundary() {
-    use std::{ffi::OsString, os::unix::ffi::OsStringExt};
-
-    let root = PathBuf::from(OsString::from_vec(b"invalid-\xff".to_vec()));
-    assert!(matches!(
-        persisted_path_text(&root),
-        Err(AppError::InvalidRequest(message)) if message.contains("not valid UTF-8")
-    ));
 }
 
 #[test]
-fn missing_root_remains_typed_and_does_not_hide_available_roots() {
-    let folders = Folders::new();
-    let first = folders.root("available");
-    let missing = folders.root("missing");
-    let database = crate::test_db::open_database(Path::new(":memory:")).unwrap();
-    let project = database.create_project_with_chat(&first).unwrap();
-    database.add_project_root(&project.id, &missing).unwrap();
-    fs::remove_dir_all(&missing).unwrap();
-
-    let restored = database.project_summary(&project.id).unwrap();
-    assert_eq!(restored.roots[0].availability, "available");
-    assert_eq!(restored.roots[1].availability, "missing");
-}
-
-#[test]
-fn missing_active_project_reference_falls_back_deterministically() {
-    let folders = Folders::new();
-    let database = crate::test_db::open_database(Path::new(":memory:")).unwrap();
-    let project_a = database
-        .create_project_with_chat(&folders.root("fallback-a"))
-        .unwrap();
-    let project_b = database
-        .create_project_with_chat(&folders.root("fallback-b"))
-        .unwrap();
-    database
-        .connection()
-        .execute(
-            "UPDATE app_state SET active_project_id = 'missing' WHERE singleton = 1",
-            [],
-        )
-        .unwrap();
-
-    let restored = database.bootstrap_snapshot().unwrap();
-    let restored_id = restored.project.unwrap().id;
-    assert!(restored_id == project_a.id || restored_id == project_b.id);
-    assert_eq!(
-        database.active_project_id().unwrap().as_deref(),
-        Some(restored_id.as_str())
-    );
-}
-
-#[test]
-fn create_add_and_switch_reject_stale_project_intents_without_mutation() {
-    let folders = Folders::new();
-    let database = crate::test_db::open_database(Path::new(":memory:")).unwrap();
-    let project_a = database
-        .create_project_with_chat(&folders.root("intent-a"))
-        .unwrap();
-    let snapshot_a = database.bootstrap_snapshot().unwrap();
-    let project_b = database
-        .create_project_with_chat(&folders.root("intent-b"))
-        .unwrap();
-    let before_projects = database.project_count().unwrap();
-
-    assert!(
-        database
-            .create_named_project_if_active(
-                "Stale",
-                &[folders.root("stale-create")],
-                Some(&project_a.id),
-            )
-            .is_err()
-    );
-    assert_eq!(database.project_count().unwrap(), before_projects);
-    assert!(
-        database
-            .add_project_root(&project_a.id, &folders.root("stale-add"))
-            .is_err()
-    );
-    assert_eq!(
-        database.project_summary(&project_a.id).unwrap().roots.len(),
-        1
-    );
-    assert!(
-        database
-            .switch_project(&ProjectSwitchRequest {
-                target_project_id: project_a.id.clone(),
-                current_layout: Some(layout(&snapshot_a)),
-            })
-            .is_err()
-    );
-    assert_eq!(
-        database.active_project_id().unwrap().as_deref(),
-        Some(project_b.id.as_str())
-    );
-}
-
-#[test]
-#[ignore = "manual release-mode project-transition performance evidence"]
-fn benchmarks_twenty_project_switches_with_authoritative_projection() {
-    let folders = Folders::new();
-    let database = crate::test_db::open_database(Path::new(":memory:")).unwrap();
-    let project_a = database
-        .create_project_with_chat(&folders.root("switch-a"))
-        .unwrap();
-    let project_b = database
-        .create_project_with_chat(&folders.root("switch-b"))
-        .unwrap();
-    let mut current = database.bootstrap_snapshot().unwrap();
-    let mut samples_micros = Vec::with_capacity(20);
-
-    for index in 0..20 {
-        let target = if index % 2 == 0 {
-            &project_a.id
-        } else {
-            &project_b.id
-        };
-        let started = Instant::now();
-        database
-            .switch_project(&ProjectSwitchRequest {
-                target_project_id: target.clone(),
-                current_layout: Some(layout(&current)),
-            })
-            .unwrap();
-        current = database.bootstrap_snapshot().unwrap();
-        samples_micros.push(started.elapsed().as_micros() as u64);
-        assert_eq!(current.project.as_ref().unwrap().id, *target);
-    }
-
-    samples_micros.sort_unstable();
-    println!(
-        "ADE0005_PROJECT_SWITCH_MICROS samples=20 p50={} p95={} values={samples_micros:?}",
-        samples_micros[9], samples_micros[18]
-    );
-}
-
-#[test]
-fn ensure_local_project_creates_a_zero_root_chat_home() {
-    let database = crate::test_db::open_database(Path::new(":memory:")).unwrap();
-    let first = database.ensure_local_project().unwrap();
-    assert_eq!(first.name, "Local");
-    assert!(first.roots.is_empty());
-    let snapshot = database.bootstrap_snapshot().unwrap();
-    assert_eq!(snapshot.project.as_ref().unwrap().id, first.id);
-    assert!(snapshot.tabs.is_empty());
-    let again = database.ensure_local_project().unwrap();
-    assert_eq!(again.id, first.id);
-}
-
-fn snapshot_layout(snapshot: &sage_domain::project::BootstrapSnapshot) -> ProjectLayoutRequest {
-    crate::test_support::layout_request_from_snapshot(snapshot)
-}
-
-#[test]
-fn project_list_includes_bounded_chats_for_every_project() {
-    let base = std::env::temp_dir().join(format!("sage-rail-{}", Uuid::new_v4()));
-    let first_root = base.join("cross");
-    let second_root = base.join("sage");
-    fs::create_dir_all(&first_root).unwrap();
-    fs::create_dir_all(&second_root).unwrap();
-    let database = crate::test_db::open_database(Path::new(":memory:")).unwrap();
-    let cross = database.create_project_with_chat(&first_root).unwrap();
-    let cross_chat = database
-        .bootstrap_snapshot()
-        .unwrap()
-        .active_tab_id
-        .unwrap();
-    let sage = database.create_project_with_chat(&second_root).unwrap();
-    for _ in 0..8 {
-        database
-            .create_chat(&snapshot_layout(&database.bootstrap_snapshot().unwrap()))
-            .unwrap();
-    }
-    let latest: String = database.connection().query_row(
-        "SELECT id FROM workbench_tabs WHERE project_id=?1 AND kind='chat' ORDER BY position DESC LIMIT 1",
-        [&sage.id], |row| row.get(0),
-    ).unwrap();
-    database
-        .connection()
-        .execute(
-            "UPDATE chats SET updated_at=?3 WHERE project_id=?1 AND id=?2",
-            rusqlite::params![sage.id, latest, sage_core::time::now_millis() + 10_000],
-        )
-        .unwrap();
-    let projects = database.project_list().unwrap();
-    let cross_item = projects.iter().find(|item| item.id == cross.id).unwrap();
-    let sage_item = projects.iter().find(|item| item.id == sage.id).unwrap();
-    assert!(
-        cross_item
-            .rail_chats
-            .iter()
-            .any(|chat| chat.id == cross_chat)
-    );
-    assert_eq!(sage_item.rail_chats.len(), 9);
-    assert_eq!(sage_item.rail_chats[0].id, latest);
-    fs::remove_dir_all(base).unwrap();
-}
-
-#[test]
-fn inactive_project_lists_its_first_chats_by_update_and_by_manual_order() {
-    let folders = Folders::new();
-    let database = crate::test_db::open_database(Path::new(":memory:")).unwrap();
-    let project = database
-        .create_project_with_chat(&folders.root("many"))
-        .unwrap();
-    for _ in 0..19 {
-        database
-            .create_chat(&snapshot_layout(&database.bootstrap_snapshot().unwrap()))
-            .unwrap();
-    }
-    let first: String = database
-        .connection()
-        .query_row(
-            "SELECT id FROM workbench_tabs WHERE project_id=?1 AND kind='chat' ORDER BY position LIMIT 1",
-            [&project.id],
-            |row| row.get(0),
-        )
-        .unwrap();
-    database
-        .connection()
-        .execute("UPDATE chats SET updated_at=1 WHERE id=?1", [&first])
-        .unwrap();
-    database
-        .create_project_with_chat(&folders.root("active"))
-        .unwrap();
-    let projects = database.project_list().unwrap();
-    let item = projects.iter().find(|item| item.id == project.id).unwrap();
-    assert!(item.rail_chats.len() <= 16);
-    assert!(item.rail_chats.iter().any(|chat| chat.id == first));
-    let mut positions: Vec<i64> = item.rail_chats.iter().map(|chat| chat.position).collect();
-    positions.sort_unstable();
-    let mut all: Vec<i64> = database
-        .connection()
-        .prepare("SELECT position FROM workbench_tabs WHERE project_id=?1 AND kind='chat' ORDER BY position LIMIT 8")
-        .unwrap()
-        .query_map([&project.id], |row| row.get(0))
-        .unwrap()
-        .collect::<Result<_, _>>()
-        .unwrap();
-    all.sort_unstable();
-    assert_eq!(&positions[..8], &all[..]);
-}
-
-#[test]
-fn inactive_project_keeps_an_older_pin_ahead_of_eight_newer_chats() {
-    let folders = Folders::new();
-    let database = crate::test_db::open_database(Path::new(":memory:")).unwrap();
-    let project = database
-        .create_project_with_chat(&folders.root("pinned"))
-        .unwrap();
-    let pinned = database
-        .bootstrap_snapshot()
-        .unwrap()
-        .active_tab_id
-        .unwrap();
-    for _ in 0..8 {
-        database
-            .create_chat(&snapshot_layout(&database.bootstrap_snapshot().unwrap()))
-            .unwrap();
-    }
-    database
-        .connection()
-        .execute("UPDATE workbench_tabs SET pinned=1 WHERE id=?1", [&pinned])
-        .unwrap();
-    database
-        .connection()
-        .execute("UPDATE chats SET updated_at=1 WHERE id=?1", [&pinned])
-        .unwrap();
-    database
-        .create_project_with_chat(&folders.root("active"))
-        .unwrap();
-    let projects = database.project_list().unwrap();
-    let item = projects.iter().find(|item| item.id == project.id).unwrap();
-    assert_eq!(item.rail_chats.len(), 9);
-    assert_eq!(item.rail_chats[0].id, pinned);
-    assert!(item.rail_chats[0].pinned);
-}
-
-#[test]
-fn named_project_keeps_its_name_and_source_folders_in_order() {
-    let folders = Folders::new();
-    let database = crate::test_db::open_database(Path::new(":memory:")).unwrap();
-    let active = database
-        .create_project_with_chat(&folders.root("active"))
-        .unwrap();
-    let project = database
-        .create_named_project_if_active(
-            "  Client work  ",
-            &[folders.root("web"), folders.root("api")],
-            Some(&active.id),
-        )
-        .unwrap();
-    assert_eq!(project.name, "Client work");
-    let names: Vec<_> = project
-        .roots
-        .iter()
-        .map(|root| root.name.as_str())
-        .collect();
-    assert_eq!(names, ["web", "api"]);
-    assert_eq!(
-        database.bootstrap_snapshot().unwrap().project.unwrap().id,
-        project.id
-    );
-}
-
-#[test]
-fn named_project_may_start_without_source_folders() {
-    let database = crate::test_db::open_database(Path::new(":memory:")).unwrap();
-    let project = database
-        .create_named_project_if_active("Notes", &[], None)
-        .unwrap();
-    assert_eq!(project.name, "Notes");
-    assert!(project.roots.is_empty());
-}
-
-#[test]
-fn named_project_rejects_bad_names_and_duplicate_folders_without_mutation() {
-    let folders = Folders::new();
-    let database = crate::test_db::open_database(Path::new(":memory:")).unwrap();
-    let web = folders.root("dup-web");
+fn a_named_project_keeps_its_folders_in_order_and_bad_ones_are_refused() {
+    let database = empty_database();
+    let folders = sage_test_support::factories::TestFolders::new("sage-projects");
+    let web = folders.root("web");
     for (name, roots) in [
         ("   ", vec![]),
         ("tab\tname", vec![]),
         (&*"x".repeat(MAX_PROJECT_NAME_CHARS + 1), vec![]),
         ("Dup", vec![web.clone(), web.join(".")]),
     ] {
-        assert!(
-            database
-                .create_named_project_if_active(name, &roots, None)
-                .is_err(),
-            "{name:?} should be rejected"
-        );
+        let created = database.create_named_project_if_active(name, &roots, None);
+        assert!(created.is_err(), "{name:?} should be rejected");
     }
     assert_eq!(database.project_count().unwrap(), 0);
-    assert!(
-        database
-            .create_named_project_if_active(&"x".repeat(MAX_PROJECT_NAME_CHARS), &[], None)
-            .is_ok()
-    );
-}
 
-#[test]
-fn rail_chat_finish_time_ignores_runtime_bookkeeping() {
-    let folders = Folders::new();
-    let database = crate::test_db::open_database(Path::new(":memory:")).unwrap();
     let project = database
-        .create_project_with_chat(&folders.root("finished"))
+        .create_named_project_if_active("  Client work  ", &[web, folders.root("api")], None)
         .unwrap();
-    let chat = database
-        .bootstrap_snapshot()
-        .unwrap()
-        .active_tab_id
-        .unwrap();
-    {
-        let connection = database.connection();
-        connection.execute(
-            "INSERT INTO agent_sessions(id,project_id,chat_id,ordinal,binding_id,binding_digest,
-             capabilities_json,state,residency,legacy,revision,projection_revision,created_at,updated_at)
-             VALUES('finished-session',?1,?2,0,'codex-app-server',?3,'{}','ready','hot',0,0,0,1,1)",
-            rusqlite::params![project.id, chat, "a".repeat(64)],
-        ).unwrap();
-        connection.execute(
-            "INSERT INTO session_runtime_epochs(project_id,chat_id,session_id,runtime_epoch,state,started_at)
-             VALUES(?1,?2,'finished-session',1,'running',1)",
-            rusqlite::params![project.id, chat],
-        ).unwrap();
-        connection
-            .execute(
-                "INSERT INTO acp_session_usage(project_id,chat_id,session_id,turn_count,item_count,
-                 item_bytes,fact_count,fact_bytes,payload_bytes,revision)
-                 VALUES(?1,?2,'finished-session',2,0,0,0,0,0,0)",
-                rusqlite::params![project.id, chat],
-            )
-            .unwrap();
-        for (ordinal, terminal_at) in [(0, 2_000), (1, 5_000)] {
-            connection.execute(
-                "INSERT INTO turns(id,project_id,chat_id,session_id,runtime_epoch,ordinal,client_intent_id,
-                 state,delivery_state,revision,created_at,updated_at,terminal_at)
-                 VALUES(?3,?1,?2,'finished-session',1,?4,?3,'completed','correlated',0,1,?5,?5)",
-                rusqlite::params![project.id, chat, format!("turn-{ordinal}"), ordinal, terminal_at],
-            ).unwrap();
-        }
-        connection
-            .execute(
-                "UPDATE chats SET updated_at=9000 WHERE project_id=?1 AND id=?2",
-                rusqlite::params![project.id, chat],
-            )
-            .unwrap();
-    }
-    let restored = database.bootstrap_snapshot().unwrap();
-    let tab = restored.tabs.iter().find(|tab| tab.id == chat).unwrap();
-    assert_eq!((tab.updated_at, tab.finished_at), (Some(9000), Some(5_000)));
-    database
-        .create_project_with_chat(&folders.root("other"))
-        .unwrap();
-    let projects = database.project_list().unwrap();
-    let rail = projects.iter().find(|item| item.id == project.id).unwrap();
-    let rail_chat = rail.rail_chats.iter().find(|row| row.id == chat).unwrap();
+    assert_eq!(project.name, "Client work");
+    let names: Vec<_> = project.roots.iter().map(|root| &root.name).collect();
+    assert_eq!(names, ["web", "api"]);
     assert_eq!(
-        (rail_chat.updated_at, rail_chat.finished_at),
-        (Some(9000), Some(5_000))
+        database.active_project_id().unwrap().as_ref(),
+        Some(&project.id)
     );
 }
 
 #[test]
-fn project_list_keeps_its_order_when_another_project_opens() {
-    let folders = Folders::new();
-    let database = crate::test_db::open_database(Path::new(":memory:")).unwrap();
-    let names = ["first", "second", "third"];
-    for (created_at, name) in (1_i64..).zip(names) {
-        let project = database
-            .create_project_with_chat(&folders.root(name))
-            .unwrap();
-        database
-            .connection()
-            .execute(
-                "UPDATE projects SET created_at=?2 WHERE id=?1",
-                rusqlite::params![project.id, created_at],
-            )
-            .unwrap();
+fn a_background_project_lists_its_pin_then_its_newest_and_first_chats() {
+    let store = TestProject::new();
+    let mut chats = vec![store.chat_id.clone()];
+    for _ in 0..19 {
+        chats.push(store.add_chat());
     }
-    let listed_names = |database: &Database| -> Vec<String> {
-        database
-            .project_list()
-            .unwrap()
-            .into_iter()
-            .map(|item| item.name)
-            .collect()
+    for (updated_at, chat) in (1_i64..).zip(&chats) {
+        store.execute(
+            "UPDATE chats SET updated_at=?2 WHERE id=?1",
+            params![chat, updated_at],
+        );
+    }
+    store.execute(
+        "UPDATE workbench_tabs SET pinned=1 WHERE id=?1",
+        [&chats[9]],
+    );
+    assert_eq!(store.listed(&store.id).rail_chats[0].id, chats[9]);
+    store.add_project("open");
+
+    let listed = store.listed(&store.id).rail_chats;
+    let listed: Vec<_> = listed.into_iter().map(|chat| chat.id).collect();
+    let newest = chats[13..].iter().rev();
+    let expected: Vec<_> = std::iter::once(&chats[9])
+        .chain(newest)
+        .chain(&chats[..7])
+        .collect();
+    assert_eq!(listed.iter().collect::<Vec<_>>(), expected);
+}
+
+#[test]
+fn a_chat_finishes_with_its_last_turn_not_with_later_bookkeeping() {
+    let store = TestProject::new();
+    let owner = params![store.id, store.chat_id];
+    store.execute(
+        "INSERT INTO agent_sessions(id,project_id,chat_id,ordinal,binding_id,binding_digest,
+         capabilities_json,state,residency,legacy,revision,projection_revision,created_at,updated_at)
+         VALUES('session',?1,?2,0,'codex-app-server',printf('%064d',0),'{}','ready','hot',0,0,0,1,1)",
+        owner,
+    );
+    store.execute(
+        "INSERT INTO session_runtime_epochs(project_id,chat_id,session_id,runtime_epoch,state,started_at)
+         VALUES(?1,?2,'session',1,'running',1)",
+        owner,
+    );
+    store.execute(
+        "INSERT INTO acp_session_usage(project_id,chat_id,session_id,turn_count,item_count,
+         item_bytes,fact_count,fact_bytes,payload_bytes,revision)
+         VALUES(?1,?2,'session',2,0,0,0,0,0,0)",
+        owner,
+    );
+    for (ordinal, terminal_at) in [(0, 2_000), (1, 5_000)] {
+        store.execute(
+            "INSERT INTO turns(id,project_id,chat_id,session_id,runtime_epoch,ordinal,client_intent_id,
+             state,delivery_state,revision,created_at,updated_at,terminal_at)
+             VALUES('turn-'||?3,?1,?2,'session',1,?3,'turn-'||?3,'completed','correlated',0,1,?4,?4)",
+            params![store.id, store.chat_id, ordinal, terminal_at],
+        );
+    }
+    store.execute("UPDATE chats SET updated_at=9000", []);
+
+    let expected = (Some(9_000), Some(5_000));
+    let snapshot = store.snapshot();
+    let tab = find_tab(&snapshot.tabs, &store.chat_id);
+    assert_eq!((tab.updated_at, tab.finished_at), expected);
+    let row = &store.listed(&store.id).rail_chats[0];
+    assert_eq!((row.updated_at, row.finished_at), expected);
+}
+
+#[test]
+fn the_project_list_keeps_its_order_when_another_project_opens() {
+    let store = TestProject::new();
+    for (created_at, name) in [(2, "second"), (3, "third")] {
+        let project = store.add_project(name);
+        store.execute(
+            "UPDATE projects SET created_at=?2 WHERE id=?1",
+            params![project.id, created_at],
+        );
+    }
+    store.execute("UPDATE projects SET created_at=1 WHERE id=?1", [&store.id]);
+    let names = || -> Vec<String> {
+        let projects = store.database.project_list().unwrap();
+        projects.into_iter().map(|project| project.name).collect()
     };
-    assert_eq!(listed_names(&database), ["third", "second", "first"]);
-
-    let first = database
-        .project_list()
-        .unwrap()
-        .into_iter()
-        .find(|item| item.name == "first")
-        .unwrap();
-    database
-        .switch_project(&ProjectSwitchRequest {
-            target_project_id: first.id,
-            current_layout: Some(layout(&database.bootstrap_snapshot().unwrap())),
-        })
-        .unwrap();
-
-    assert_eq!(listed_names(&database), ["third", "second", "first"]);
+    assert_eq!(names(), ["third", "second", "root"]);
+    store.switch_to(&store.id);
+    assert_eq!(names(), ["third", "second", "root"]);
 }

@@ -12,6 +12,7 @@ use sage_acp_protocol::{
     session_control::{ConversationTarget, SessionControl},
 };
 use sage_acp_store::{AgentWrites, BetweenTurns, FileKey};
+use sage_core::text::clip_utf8;
 
 mod view;
 
@@ -292,11 +293,7 @@ fn file_name(path: &Path) -> String {
     let name = path
         .file_name()
         .map_or_else(|| "(unnamed)".into(), |name| name.to_string_lossy());
-    let mut end = name.len().min(NAME_BYTES);
-    while !name.is_char_boundary(end) {
-        end -= 1;
-    }
-    name[..end].to_owned()
+    clip_utf8(&name, NAME_BYTES).to_owned()
 }
 
 impl AcpService {
@@ -375,21 +372,6 @@ impl AcpService {
                 self.abandon_staged(owner, &staged, error),
             )),
         }
-    }
-
-    pub async fn preview_file_rewind(
-        &self,
-        owner: &RuntimeOwner,
-        before: &SageTurnId,
-    ) -> Result<Option<FileRewindPreview>, SessionControlError> {
-        if !offers_file_rewind(self.session_rewind(owner)?) {
-            return Ok(None);
-        }
-        let target = self.rewind_target(owner, before)?;
-        let files = plan(&target, &mut |control| {
-            self.session_control_reply(owner.clone(), control)
-        })?;
-        self.check_files(owner, before, files).await.map(Some)
     }
 
     pub(super) fn session_rewind(

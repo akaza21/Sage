@@ -97,8 +97,6 @@ mod tab_drag;
 mod tab_strip;
 mod unsaved_copy;
 mod view_tabs;
-#[cfg(test)]
-mod w8_editor_tests;
 mod welcome;
 
 use std::cell::RefCell;
@@ -154,6 +152,7 @@ pub struct EditorView {
     terminal_dock: Entity<TerminalDock>,
     review_popover: Entity<ReviewPopover>,
     code_tabs: HashMap<SideTab, (Entity<CodeTabView>, Subscription)>,
+    recent_code_tabs: Vec<SideTab>,
     image_tabs: HashMap<SideTab, Entity<ImageTabView>>,
     diff_tabs: HashMap<SideTab, Entity<DiffTabView>>,
     unfinished_reviews: Vec<(String, Entity<DiffTabView>)>,
@@ -172,7 +171,6 @@ pub struct EditorView {
     tab_in_view: [Rc<RefCell<TabInView>>; 2],
     focus_requests: u64,
     file_menu: Option<FileMenu>,
-    pub(super) root_bounds: crate::popover::BoundsCell,
     pending_jump: Option<SearchJumpTarget>,
     pending_diff_scope: Option<(String, Option<GitDiffScope>)>,
     focused_diff_tab: Option<SideTab>,
@@ -235,6 +233,7 @@ impl EditorView {
             terminal_dock,
             review_popover,
             code_tabs: HashMap::new(),
+            recent_code_tabs: Vec::new(),
             image_tabs: HashMap::new(),
             diff_tabs: HashMap::new(),
             unfinished_reviews: Vec::new(),
@@ -253,7 +252,6 @@ impl EditorView {
             tab_in_view: Default::default(),
             focus_requests: 0,
             file_menu: None,
-            root_bounds: Rc::new(std::cell::Cell::new(None)),
             pending_jump: None,
             pending_diff_scope: None,
             focused_diff_tab: None,

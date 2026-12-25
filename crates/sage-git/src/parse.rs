@@ -313,6 +313,27 @@ pub(crate) fn merge_numstat(
     Ok(output_truncated)
 }
 
+pub(crate) fn trim_trailing_newlines(bytes: &[u8]) -> &[u8] {
+    let mut end = bytes.len();
+    while end > 0 && matches!(bytes[end - 1], b'\n' | b'\r') {
+        end -= 1;
+    }
+    &bytes[..end]
+}
+
+pub(crate) fn require_nul_records<'a>(
+    bytes: &'a [u8],
+    output_truncated: bool,
+    list: &str,
+) -> AppResult<&'a [u8]> {
+    if !output_truncated && !bytes.is_empty() && !bytes.ends_with(&[0]) {
+        return Err(AppError::Git(format!(
+            "Git {list} list record is incomplete"
+        )));
+    }
+    Ok(complete_nul_records(bytes, output_truncated))
+}
+
 fn complete_nul_records(bytes: &[u8], output_truncated: bool) -> &[u8] {
     if !output_truncated {
         return bytes;

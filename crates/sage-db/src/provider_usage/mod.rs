@@ -11,6 +11,7 @@ use std::{
 
 use rusqlite::{Connection, params};
 use sage_core::error::{AppError, AppResult};
+use sage_core::sync::lock;
 
 use crate::error::SqliteResultExt;
 
@@ -59,12 +60,6 @@ impl ProviderUsageStore {
         Ok(Self {
             connection: Arc::new(Mutex::new(connection)),
         })
-    }
-
-    pub fn shrink_memory(&self) {
-        if let Ok(conn) = self.connection.try_lock() {
-            let _ = conn.execute_batch("PRAGMA shrink_memory;");
-        }
     }
 
     pub fn record_harness_quota(&self, record: &HarnessQuotaRecord) -> AppResult<()> {
@@ -395,8 +390,6 @@ impl ProviderUsageStore {
     }
 
     fn lock(&self) -> std::sync::MutexGuard<'_, Connection> {
-        self.connection
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
+        lock(&self.connection)
     }
 }
