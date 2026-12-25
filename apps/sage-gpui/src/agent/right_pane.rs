@@ -63,7 +63,7 @@ use super::chat_pane::ChatPane;
 pub(super) const MAX_DIFF_LINES: usize = 800;
 
 /// Cache key incorporating `(project_id, root_id, relative_path, revision, scope_tag)`.
-pub(super) type CacheKey = (String, String, String, u64, u8);
+pub(super) type CacheKey = (String, String, String, u64, u8, Option<loaders::ChatTurn>);
 
 pub struct AgentRightPane {
     pub(super) state: Entity<WorkbenchState>,

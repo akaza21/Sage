@@ -67,8 +67,9 @@ impl DiffCommand {
 /// What the strip and the More menu offer for an open Diff tab.
 pub(super) fn diff_commands(view: &DiffTabView) -> Vec<DiffCommand> {
     let (.., change_count) = change_totals(view);
-    let shows_unstaged = matches!(view.scope, None | Some(GitDiffScope::Unstaged));
-    let shows_staged = matches!(view.scope, None | Some(GitDiffScope::Staged));
+    let shows_git = !view.shows_saved_edits;
+    let shows_unstaged = shows_git && matches!(view.scope, None | Some(GitDiffScope::Unstaged));
+    let shows_staged = shows_git && matches!(view.scope, None | Some(GitDiffScope::Staged));
     let previous = DiffCommand {
         tag: "diff-previous-change",
         is_for_reading: true,

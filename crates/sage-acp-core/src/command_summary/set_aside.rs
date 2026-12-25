@@ -2,7 +2,7 @@ use std::{collections::HashMap, path::Path, sync::LazyLock};
 
 use regex::{Captures, Regex};
 
-use super::exact::{is_forbidden_path_word, is_sensitive_path_segment};
+use super::path_check::{is_forbidden_path_word, is_sensitive_path_segment};
 use super::{CommandSummaryError, MAX_COMMAND_BYTES};
 use crate::prompt_secrets::is_secret;
 use crate::redaction::text::{

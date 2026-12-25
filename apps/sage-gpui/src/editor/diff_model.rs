@@ -10,6 +10,8 @@ use gpui::SharedString;
 use sage_domain::editor::{DiffHunk, DiffLine, FileDiff};
 use similar::{ChangeTag, TextDiff};
 
+use crate::runtime::diff_line;
+
 use super::diff_runs::{
     build_split_pairs, build_unified_pairs, folded_part, is_changed, split_runs,
 };
@@ -130,17 +132,7 @@ impl PreparedDiff {
         let lines = TextDiff::from_lines(original, edited)
             .iter_all_changes()
             .take(max_lines.saturating_add(1))
-            .map(|change| DiffLine {
-                kind: match change.tag() {
-                    ChangeTag::Equal => "context",
-                    ChangeTag::Insert => "added",
-                    ChangeTag::Delete => "removed",
-                }
-                .to_owned(),
-                old_line: change.old_index().map(line_number),
-                new_line: change.new_index().map(line_number),
-                text: change.value().trim_end_matches(['\r', '\n']).to_owned(),
-            })
+            .map(|change| diff_line(change, true))
             .collect();
         let hunk = DiffHunk {
             header: String::new(),
@@ -375,10 +367,6 @@ impl PreparedDiffRow {
             _ => Vec::new(),
         }
     }
-}
-
-fn line_number(index: usize) -> u32 {
-    u32::try_from(index.saturating_add(1)).unwrap_or(u32::MAX)
 }
 
 fn count_hunk_stats(hunks: &[DiffHunk]) -> (usize, usize) {

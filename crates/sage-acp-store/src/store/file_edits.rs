@@ -11,6 +11,13 @@ pub struct FileEdit {
     pub edited_at: i64,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SavedEdit {
+    pub edited_at: i64,
+    pub old_text: String,
+    pub new_text: String,
+}
+
 macro_rules! completed_edits {
     () => {
         " FROM acp_file_change_snapshots f
@@ -66,13 +73,41 @@ pub fn file_edits(
         super::turn_undo::visible_turn!("f.session_id", "f.turn_id"),
         " GROUP BY c.id ORDER BY edited_at DESC, c.id LIMIT ?4"
     ))?;
-    let edits = statement.query_map(params![project, root, path, limit as i64], |row| {
-        Ok(FileEdit {
-            chat_id: row.get(0)?,
-            chat_title: row.get(1)?,
-            binding_id: row.get(2)?,
-            edited_at: row.get(3)?,
-        })
-    })?;
+    let edits = statement.query_map(params![project, root, path, limit as i64], read_edit)?;
     edits.collect::<Result<_, _>>().map_err(StoreError::from)
+}
+
+pub fn chat_file_edits(
+    database: &Database,
+    project: &str,
+    root: &str,
+    path: &str,
+    chat: &str,
+    turn: Option<&str>,
+) -> Result<Vec<SavedEdit>, StoreError> {
+    let connection = database.read_connection();
+    let mut statement = connection.prepare(concat!(
+        "SELECT i.updated_at, f.old_blob, f.new_blob, MAX(f.snapshot_revision)",
+        completed_edits!(),
+        "f.relative_path=?3 AND f.chat_id=?4 AND (?5 IS NULL OR f.turn_id=?5) AND ",
+        super::turn_undo::visible_turn!("f.session_id", "f.turn_id"),
+        " GROUP BY f.item_id ORDER BY i.created_at, i.ordinal"
+    ))?;
+    let mut rows = statement.query(params![project, root, path, chat, turn])?;
+    let mut edits: Vec<SavedEdit> = Vec::new();
+    while let Some(row) = rows.next()? {
+        let text = |column| -> rusqlite::Result<String> {
+            Ok(String::from_utf8_lossy(row.get_ref(column)?.as_bytes()?).into_owned())
+        };
+        let (old_text, new_text) = (text(1)?, text(2)?);
+        match edits.last_mut() {
+            Some(last) if last.new_text == old_text => last.new_text = new_text,
+            _ => edits.push(SavedEdit {
+                edited_at: row.get(0)?,
+                old_text,
+                new_text,
+            }),
+        }
+    }
+    Ok(edits)
 }

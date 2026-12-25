@@ -115,7 +115,9 @@ pub use store::edit_disposition::{
     AgentEditDisposition, AgentEditDispositionState, record_agent_edit_disposition_in,
 };
 pub use store::facts::{append_fact_payload, hex_digest};
-pub use store::file_edits::{FileEdit, file_edits, last_edit_of_each_file};
+pub use store::file_edits::{
+    FileEdit, SavedEdit, chat_file_edits, file_edits, last_edit_of_each_file,
+};
 pub use store::harness_turn::open_harness_turn;
 pub use store::history::{load_chat_page_reserving, load_fork_history};
 pub use store::history_sessions::permission_requests_supported;

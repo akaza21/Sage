@@ -10,6 +10,7 @@ use sage_ui_model::{
     MAX_EDITOR_REVIEW_FILES,
 };
 
+use crate::runtime::ChatTurn;
 use crate::state::WorkbenchState;
 use crate::theme::SagePalette;
 use crate::ui::ghost_icon_button;
@@ -118,6 +119,20 @@ pub(super) const REVIEW_CHAT_PLACES: [(&str, &str, ReviewChoice); 4] = [
         ReviewChoice::Chat(EditorChatPopoverMode::Closed),
     ),
 ];
+
+pub(super) type ReviewedChat = (String, Option<ChatTurn>);
+
+/// The chat of the open review, and which of its edits the review shows.
+pub(super) fn reviewed_chat(st: &WorkbenchState) -> Option<ReviewedChat> {
+    let session = st.editor_review.session.as_ref()?;
+    let chat = session.chat_id.clone();
+    let edits = match session.scope {
+        EditorReviewScope::ThisTurn => Some((chat.clone(), session.turn_id.clone())),
+        EditorReviewScope::ThisChat => Some((chat.clone(), None)),
+        EditorReviewScope::AllGit => None,
+    };
+    Some((chat, edits))
+}
 
 fn review_scope(state: &Entity<WorkbenchState>, scope: EditorReviewScope, cx: &mut App) {
     state.update(cx, |st, cx| {
