@@ -10,6 +10,7 @@ use gpui_kit_assets::IconName as AssetIcon;
 use super::overview_tasks::count_pill;
 use crate::state::{PendingArtifactFocus, WorkbenchState};
 use crate::theme::SagePalette;
+use crate::ui::KeyboardStop as _;
 
 /// One Overview `Artifacts` row pointing to a real artifact in the right pane.
 #[derive(PartialEq)]
@@ -58,6 +59,7 @@ pub(super) fn render_artifacts_section(
             h_flex()
                 .id(SharedString::from(format!("ov-art-{idx}")))
                 .debug_selector(move || format!("ov-art-{idx}"))
+                .button_stop(row.label.clone(), &palette)
                 .h(px(25.0))
                 .px(px(8.0))
                 .gap(px(8.0))
@@ -125,6 +127,7 @@ pub(super) fn render_referenced_threads_section(
         sec = sec.child(
             h_flex()
                 .id(SharedString::from(format!("ov-ref-{idx}")))
+                .button_stop(title.clone(), &palette)
                 .h(px(25.0))
                 .px(px(8.0))
                 .gap(px(7.0))
