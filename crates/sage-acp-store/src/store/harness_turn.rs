@@ -54,9 +54,7 @@ fn open_harness_turn_in(
         return Ok(existing);
     }
     if command.expected_revision != EntityRevision::ZERO {
-        return Err(StoreError::Conflict {
-            resource: "turnRevision",
-        });
+        return Err(StoreError::Conflict("turnRevision"));
     }
     require_current_runtime(
         transaction,
@@ -151,7 +149,7 @@ fn existing_turn(
         return Ok(None);
     };
     if session != command.session_id.as_str() {
-        return Err(StoreError::Conflict { resource: "turn" });
+        return Err(StoreError::Conflict("turn"));
     }
     Ok(Some(TurnMutation {
         state: TurnState::stored(&state)?,

@@ -46,9 +46,7 @@ pub(crate) fn terminalize_epoch(
         turn_terminal,
         TurnState::Cancelled | TurnState::Interrupted | TurnState::Failed
     ) {
-        return Err(StoreError::InvalidTransition {
-            resource: "epochTerminal",
-        });
+        return Err(StoreError::InvalidTransition("epochTerminal"));
     }
     let scope = DescendantScope {
         session,

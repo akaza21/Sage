@@ -95,7 +95,7 @@ pub(crate) fn next_projection_revision(
             |row| row.get(0),
         )
         .optional()?
-        .ok_or(StoreError::Conflict { resource: "chat" })?;
+        .ok_or(StoreError::Conflict("chat"))?;
     projection_from_i64(current)?
         .next()
         .map_err(|_| StoreError::CounterExhausted)

@@ -106,9 +106,7 @@ fn an_oversized_or_foreign_batch_is_refused() {
     fixture.owner.external_session_id = ExternalId::new("external", "foreign").unwrap();
     assert!(matches!(
         apply(&mut fixture, vec![turn(TurnState::Running)]),
-        Err(StoreError::Conflict {
-            resource: "adapterBatchOwner"
-        })
+        Err(StoreError::Conflict("adapterBatchOwner"))
     ));
 }
 
@@ -181,7 +179,7 @@ fn the_harness_turn_state_correlates_the_send_and_its_first_terminal_wins() {
     assert_eq!(replay.turn_cursor(), first.turn_cursor());
     assert!(matches!(
         apply(&mut fixture, vec![turn(TurnState::Failed)]),
-        Err(StoreError::TerminalConflict { resource: "turn" })
+        Err(StoreError::TerminalConflict("turn"))
     ));
     assert_eq!(stored(&fixture, "SELECT state FROM turns"), "completed");
 }

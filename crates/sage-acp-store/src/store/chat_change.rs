@@ -273,15 +273,13 @@ pub(super) fn validate_chat_revision(
             |row| Ok((row.get(0)?, row.get(1)?)),
         )
         .optional()?
-        .ok_or(StoreError::Conflict { resource: "chat" })?;
+        .ok_or(StoreError::Conflict("chat"))?;
     if !admits_projection(
         projection_from_i64(intent)?,
         projection_from_i64(current)?,
         expected,
     ) {
-        return Err(StoreError::Conflict {
-            resource: "projectionRevision",
-        });
+        return Err(StoreError::Conflict("projectionRevision"));
     }
     Ok(())
 }

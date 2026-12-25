@@ -98,27 +98,19 @@ pub fn complete_activation(
         {
             return row.duplicate(command.session_id, command.runtime_epoch);
         }
-        return Err(StoreError::Conflict {
-            resource: "activationResult",
-        });
+        return Err(StoreError::Conflict("activationResult"));
     }
     if row.epoch_state != "starting"
         || !matches!(row.session_state.as_str(), "starting" | "recovering")
     {
-        return Err(StoreError::InvalidTransition {
-            resource: "activationResult",
-        });
+        return Err(StoreError::InvalidTransition("activationResult"));
     }
     if row.session_state == "starting" {
         if row.external_session_id.is_some() || row.capabilities_json != PENDING_CAPABILITIES_JSON {
-            return Err(StoreError::Conflict {
-                resource: "activationFill",
-            });
+            return Err(StoreError::Conflict("activationFill"));
         }
     } else if row.external_session_id.as_deref() != Some(command.external_session_id.as_str()) {
-        return Err(StoreError::Conflict {
-            resource: "activationResume",
-        });
+        return Err(StoreError::Conflict("activationResume"));
     }
     let change = ChatChange::begin(
         &transaction,
@@ -173,9 +165,7 @@ pub(crate) fn fail_activation(
     ) || !valid_digest(&command.binding_digest)
         || !valid_digest(&command.artifact_digest)
     {
-        return Err(StoreError::InvalidTransition {
-            resource: "activationFailure",
-        });
+        return Err(StoreError::InvalidTransition("activationFailure"));
     }
     let transaction = connection.transaction()?;
     let row = activation_row(
@@ -191,16 +181,12 @@ pub(crate) fn fail_activation(
         if row.exit_kind.as_deref() == Some(command.exit_kind.as_str()) {
             return row.duplicate(command.session_id, command.runtime_epoch);
         }
-        return Err(StoreError::TerminalConflict {
-            resource: "activationFailure",
-        });
+        return Err(StoreError::TerminalConflict("activationFailure"));
     }
     if row.epoch_state != "starting"
         || !matches!(row.session_state.as_str(), "starting" | "recovering")
     {
-        return Err(StoreError::InvalidTransition {
-            resource: "activationFailure",
-        });
+        return Err(StoreError::InvalidTransition("activationFailure"));
     }
     let change = ChatChange::begin(
         &transaction,
@@ -278,15 +264,11 @@ fn activation_row(
             },
         )
         .optional()?
-        .ok_or(StoreError::Conflict {
-            resource: "activationOwner",
-        })
+        .ok_or(StoreError::Conflict("activationOwner"))
 }
 fn verify_digests(row: &ActivationRow, binding: &str, artifact: &str) -> Result<(), StoreError> {
     if row.binding_digest != binding || row.artifact_digest.as_deref() != Some(artifact) {
-        return Err(StoreError::Conflict {
-            resource: "activationDigest",
-        });
+        return Err(StoreError::Conflict("activationDigest"));
     }
     Ok(())
 }

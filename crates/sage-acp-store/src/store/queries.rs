@@ -135,7 +135,7 @@ pub fn undoable_turn_capabilities(
             |row| row.get(0),
         )
         .optional()?
-        .ok_or(StoreError::Conflict { resource: "session" })
+        .ok_or(StoreError::Conflict("session"))
         .map(Some)
 }
 
@@ -255,7 +255,7 @@ pub fn load_chat_statuses(
         let welcome = crate::legacy_welcome_turn_id(&connection, chat_id.as_str())?;
         match load_chat_status(&connection, project_id.clone(), chat_id, welcome.as_deref()) {
             Ok(status) => statuses.push(status),
-            Err(StoreError::Conflict { resource: "chat" }) => {}
+            Err(StoreError::Conflict("chat")) => {}
             Err(error) => return Err(error),
         }
     }
@@ -303,7 +303,7 @@ pub fn load_chat_status(
             },
         )
         .optional()?
-        .ok_or(StoreError::Conflict { resource: "chat" })?;
+        .ok_or(StoreError::Conflict("chat"))?;
     let latest_turn = row
         .1
         .map(|state| {

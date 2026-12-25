@@ -29,9 +29,7 @@ pub(super) fn require_current_runtime(
         Some((state, residency))
             if matches!(state.as_str(), "ready" | "active") && residency == "hot" => {}
         _ => {
-            return Err(StoreError::Conflict {
-                resource: "sessionEpoch",
-            });
+            return Err(StoreError::Conflict("sessionEpoch"));
         }
     }
     // A runtime still holding a Turn the user undid is as stale as an
@@ -40,9 +38,7 @@ pub(super) fn require_current_runtime(
     // order, so a Turn either opens before the undo is recorded (which then
     // refuses it) or is refused here.
     match super::turn_undo::pending_thread_rewind(transaction, session_id)? {
-        Some(rewind) if rewind.held_by(runtime_epoch) => Err(StoreError::Conflict {
-            resource: "sessionEpoch",
-        }),
+        Some(rewind) if rewind.held_by(runtime_epoch) => Err(StoreError::Conflict("sessionEpoch")),
         _ => Ok(()),
     }
 }

@@ -55,9 +55,7 @@ pub(crate) fn ensure_settled_in(
     chat: &str,
 ) -> Result<(), StoreError> {
     if pending(connection, project, chat)?.is_some() {
-        return Err(StoreError::Conflict {
-            resource: "unsettledUndo",
-        });
+        return Err(StoreError::Conflict("unsettledUndo"));
     }
     Ok(())
 }
@@ -151,9 +149,7 @@ pub fn start(database: &Database, command: &TurnUndoneCommand) -> Result<(), Sto
                 == command.rewind_turns
         })
     {
-        return Err(StoreError::Conflict {
-            resource: "undoIntent",
-        });
+        return Err(StoreError::Conflict("undoIntent"));
     }
     let revision = next_projection_revision(&tx, project, chat)?;
     let payload = serde_json::json!({"state":"started", "runtimeEpoch":command.runtime_epoch.get(),
@@ -204,9 +200,7 @@ pub(super) fn rollback_in(
     };
     intent.command.now_millis = command.now_millis;
     if intent.command != *command {
-        return Err(StoreError::Conflict {
-            resource: "undoIntent",
-        });
+        return Err(StoreError::Conflict("undoIntent"));
     }
     release_reservation(tx, command)?;
     let revision =

@@ -78,9 +78,7 @@ pub fn install_import(
         |row| row.get(0),
     )?;
     if held {
-        return Err(StoreError::Conflict {
-            resource: "importedSession",
-        });
+        return Err(StoreError::Conflict("importedSession"));
     }
     let (binding_id, binding_digest, harness_version, capabilities): (
         String,
@@ -97,9 +95,7 @@ pub fn install_import(
             |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
         )
         .optional()?
-        .ok_or(StoreError::Conflict {
-            resource: "importLister",
-        })?;
+        .ok_or(StoreError::Conflict("importLister"))?;
     let change = ChatChange::begin(transaction, &lister.project_id, chat, now_millis)?;
     let session_id = install_head(
         &change,

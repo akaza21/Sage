@@ -57,9 +57,7 @@ pub(super) fn apply_events(
             super::scope::verify_item_scope(owner, item)?;
             super::scope::verify_file_pair_scope(owner, pair)?;
             if item.external_item_id != pair.external_item_id {
-                return Err(StoreError::Conflict {
-                    resource: "filePairItem",
-                });
+                return Err(StoreError::Conflict("filePairItem"));
             }
             let approx_bytes = item_encoded_bytes(item)
                 .saturating_add(pair.old_text.len() as u64)
@@ -155,7 +153,7 @@ where
                 rolled_back?;
                 retention.record(resource, limit, approx_bytes, now_millis);
                 Ok(false)
-            } else if matches!(error, StoreError::Conflict { resource } if resource == OTHER_FILE) {
+            } else if matches!(error, StoreError::Conflict(resource) if resource == OTHER_FILE) {
                 rolled_back?;
                 tracing::warn!("kept the saved file change, its update names another file");
                 Ok(false)

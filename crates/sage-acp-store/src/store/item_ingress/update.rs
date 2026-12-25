@@ -13,9 +13,7 @@ pub(super) fn update_existing(
         || existing.turn_id != command.turn_id.as_str()
         || existing.activity_id.as_deref() != command.activity_id.as_ref().map(|v| v.as_str())
     {
-        return Err(StoreError::Conflict {
-            resource: "itemIdentity",
-        });
+        return Err(StoreError::Conflict("itemIdentity"));
     }
     let current = ItemLifecycle::stored(&existing.lifecycle)?;
     let current_tool = existing
@@ -34,16 +32,16 @@ pub(super) fn update_existing(
         if !matches!(command.payload, NormalizedPayload::PermissionRequest { .. }) {
             return duplicate(transaction, command, existing);
         }
-        return Err(StoreError::TerminalConflict { resource: "item" });
+        return Err(StoreError::TerminalConflict("item"));
     }
     if current != command.lifecycle && !current.can_transition_to(command.lifecycle) {
-        return Err(StoreError::InvalidTransition { resource: "item" });
+        return Err(StoreError::InvalidTransition("item"));
     }
     if let (Some(old), Some(next)) = (current_tool, command.tool_state)
         && old != next
         && !old.can_transition_to(next)
     {
-        return Err(StoreError::InvalidTransition { resource: "tool" });
+        return Err(StoreError::InvalidTransition("tool"));
     }
     let delta = bytes
         .checked_sub(existing.payload_bytes)

@@ -49,16 +49,12 @@ pub fn refresh_catalog_capabilities(
             |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
         )
         .optional()?
-        .ok_or(StoreError::Conflict {
-            resource: "catalogCapabilities",
-        })?;
+        .ok_or(StoreError::Conflict("catalogCapabilities"))?;
     match (state.as_str(), epoch.as_str()) {
         ("starting", "starting" | "running") => return Ok(CatalogRefresh::NotReady),
         ("ready" | "active", "running") => {}
         _ => {
-            return Err(StoreError::Conflict {
-                resource: "catalogCapabilities",
-            });
+            return Err(StoreError::Conflict("catalogCapabilities"));
         }
     }
     let mut snapshot = serde_json::from_str::<CapabilitySnapshotV1>(&stored)

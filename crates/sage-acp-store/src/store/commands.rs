@@ -257,9 +257,7 @@ fn duplicate_turn(
         || project != command.project_id.as_str()
         || chat != command.chat_id.as_str()
     {
-        return Err(StoreError::Conflict {
-            resource: "clientIntent",
-        });
+        return Err(StoreError::Conflict("clientIntent"));
     }
     let projection: i64 = connection.query_row(
         "SELECT projection_revision FROM agent_sessions WHERE id=?1",

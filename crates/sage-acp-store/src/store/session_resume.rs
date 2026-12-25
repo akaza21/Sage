@@ -49,9 +49,7 @@ pub fn link_resumed_session(
     let earlier = command.earlier_session_id.as_str();
     let mut connection = database
         .write_connection()
-        .map_err(|_| StoreError::Conflict {
-            resource: "session",
-        })?;
+        .map_err(|_| StoreError::Conflict("session"))?;
     let transaction = connection.transaction()?;
     if let Some(linked) = unstarted_continuation(&transaction, project, chat, earlier)? {
         return Ok(linked);
@@ -63,9 +61,7 @@ pub fn link_resumed_session(
         command.expected_projection_revision,
         command.now_millis,
     )?;
-    let conflict = StoreError::Conflict {
-        resource: "resumedSession",
-    };
+    let conflict = StoreError::Conflict("resumedSession");
     let parked = parked_head(&transaction, project, chat, earlier)?
         .filter(|parked| parked.has_native_thread)
         .ok_or(conflict)?;

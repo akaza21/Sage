@@ -156,9 +156,7 @@ fn durable_activation_admits_at_most_the_live_tree_limit() {
                 assert!(matches!(
                     failure.error,
                     sage_acp_runtime::SessionCoordinatorError::Journal(
-                        sage_acp_runtime::JournalError::Store(StoreError::Conflict {
-                            resource: "runtimeEpoch"
-                        })
+                        sage_acp_runtime::JournalError::Store(StoreError::Conflict("runtimeEpoch"))
                     )
                 ));
             }

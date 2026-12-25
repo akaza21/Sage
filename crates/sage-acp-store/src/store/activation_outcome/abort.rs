@@ -41,9 +41,7 @@ pub fn abort_activation(
     command: AbortActivationCommand,
 ) -> Result<SessionMutation, StoreError> {
     if !valid_digest(&command.binding_digest) || !valid_digest(&command.artifact_digest) {
-        return Err(StoreError::InvalidTransition {
-            resource: "activationAbort",
-        });
+        return Err(StoreError::InvalidTransition("activationAbort"));
     }
     let transaction = connection.transaction()?;
     let row = activation_row(
@@ -55,9 +53,7 @@ pub fn abort_activation(
     )?;
     verify_digests(&row, &command.binding_digest, &command.artifact_digest)?;
     if row.latest_epoch != command.runtime_epoch.get() as i64 {
-        return Err(StoreError::InvalidTransition {
-            resource: "activationAbort",
-        });
+        return Err(StoreError::InvalidTransition("activationAbort"));
     }
     let restored = match (
         row.session_state.as_str(),
@@ -67,22 +63,16 @@ pub fn abort_activation(
         ("recovering", Some(_)) => SessionState::Ready,
         ("created", None) | ("ready", Some(_)) if row.epoch_state == "aborted" => {
             if row.exit_kind.as_deref() != Some(command.category.as_str()) {
-                return Err(StoreError::TerminalConflict {
-                    resource: "activationAbort",
-                });
+                return Err(StoreError::TerminalConflict("activationAbort"));
             }
             return row.duplicate(command.session_id, command.runtime_epoch);
         }
         _ => {
-            return Err(StoreError::InvalidTransition {
-                resource: "activationAbort",
-            });
+            return Err(StoreError::InvalidTransition("activationAbort"));
         }
     };
     if row.epoch_state != "starting" {
-        return Err(StoreError::InvalidTransition {
-            resource: "activationAbort",
-        });
+        return Err(StoreError::InvalidTransition("activationAbort"));
     }
     let change = ChatChange::begin(
         &transaction,

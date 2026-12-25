@@ -122,9 +122,7 @@ pub fn rebind_fork_external_session(
         |r| r.get(0),
     )?;
     if own_turns > 0 {
-        return Err(StoreError::Conflict {
-            resource: "forkRebind",
-        });
+        return Err(StoreError::Conflict("forkRebind"));
     }
     let active_head: Option<String> = tx
         .query_row(
@@ -137,9 +135,7 @@ pub fn rebind_fork_external_session(
         .as_deref()
         .is_some_and(|head| head != session_id.as_str())
     {
-        return Err(StoreError::Conflict {
-            resource: "forkRebind",
-        });
+        return Err(StoreError::Conflict("forkRebind"));
     }
     let (old_state, existing_ext): (String, Option<String>) = tx
         .query_row(
@@ -149,9 +145,7 @@ pub fn rebind_fork_external_session(
             |r| Ok((r.get(0)?, r.get(1)?)),
         )
         .optional()?
-        .ok_or(StoreError::Conflict {
-            resource: "forkRebind",
-        })?;
+        .ok_or(StoreError::Conflict("forkRebind"))?;
     if existing_ext.as_deref() == Some(external_session_id.as_str())
         && !matches!(old_state.as_str(), "closed" | "failed" | "incompatible")
     {
@@ -163,9 +157,7 @@ pub fn rebind_fork_external_session(
         |r| r.get(0),
     )?;
     if old_state != "ready" || !has_lineage {
-        return Err(StoreError::Conflict {
-            resource: "forkRebind",
-        });
+        return Err(StoreError::Conflict("forkRebind"));
     }
     let change = ChatChange::begin(&tx, project_id, chat_id, now_millis)?;
     ensure_one(

@@ -85,9 +85,7 @@ pub fn start_session(
         |row| row.get(0),
     )?;
     if occupied {
-        return Err(StoreError::Conflict {
-            resource: "chatSessionHead",
-        });
+        return Err(StoreError::Conflict("chatSessionHead"));
     }
     let ended = super::session_head::ended_head(&transaction, project, chat)?;
     let resumed = super::session_head::resumable_conversation(
@@ -150,14 +148,12 @@ pub fn activate_session(
         command.expected_projection_revision,
         command.now_millis,
     )?;
-    let (state,revision):(String,i64)=transaction.query_row("SELECT state,revision FROM agent_sessions WHERE project_id=?1 AND chat_id=?2 AND id=?3",params![command.project_id.as_str(),command.chat_id.as_str(),command.session_id.as_str()],|row|Ok((row.get(0)?,row.get(1)?))).optional()?.ok_or(StoreError::Conflict{resource:"session"})?;
+    let (state,revision):(String,i64)=transaction.query_row("SELECT state,revision FROM agent_sessions WHERE project_id=?1 AND chat_id=?2 AND id=?3",params![command.project_id.as_str(),command.chat_id.as_str(),command.session_id.as_str()],|row|Ok((row.get(0)?,row.get(1)?))).optional()?.ok_or(StoreError::Conflict("session"))?;
     let target = match state.as_str() {
         "created" => SessionState::Starting,
         "ready" => SessionState::Recovering,
         _ => {
-            return Err(StoreError::InvalidTransition {
-                resource: "sessionActivation",
-            });
+            return Err(StoreError::InvalidTransition("sessionActivation"));
         }
     };
     let head:bool=transaction.query_row("SELECT EXISTS(SELECT 1 FROM chat_session_heads WHERE project_id=?1 AND chat_id=?2 AND session_id=?3)",params![command.project_id.as_str(),command.chat_id.as_str(),command.session_id.as_str()],|row|row.get(0))?;
@@ -180,9 +176,7 @@ pub fn activate_session(
         || !capacity_available
         || maximum.checked_add(1) != Some(command.runtime_epoch.get() as i64)
     {
-        return Err(StoreError::Conflict {
-            resource: "runtimeEpoch",
-        });
+        return Err(StoreError::Conflict("runtimeEpoch"));
     }
     transaction.execute("INSERT INTO session_runtime_epochs(project_id,chat_id,session_id,runtime_epoch,state,artifact_digest,started_at,terminal_at,exit_kind) VALUES(?1,?2,?3,?4,'starting',?5,?6,NULL,NULL)",params![command.project_id.as_str(),command.chat_id.as_str(),command.session_id.as_str(),command.runtime_epoch.get() as i64,command.artifact_digest,command.now_millis])?;
     let revision = change.move_session(&command.session_id, revision, target, Residency::Hot)?;

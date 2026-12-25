@@ -44,9 +44,7 @@ pub(super) fn start_duplicate(
         return Ok(None);
     };
     if !same_start {
-        return Err(StoreError::Conflict {
-            resource: "clientIntent",
-        });
+        return Err(StoreError::Conflict("clientIntent"));
     }
     let session =
         SageAgentSessionId::parse(session).map_err(|_| StoreError::Corrupt("session id"))?;
@@ -77,9 +75,7 @@ pub(super) fn activation_duplicate(
         return Ok(None);
     };
     if committed_epoch != command.runtime_epoch.get() as i64 {
-        return Err(StoreError::Conflict {
-            resource: "clientIntent",
-        });
+        return Err(StoreError::Conflict("clientIntent"));
     }
     let artifact_digest: String = transaction.query_row(
         "SELECT artifact_digest FROM session_runtime_epochs WHERE session_id=?1
@@ -91,9 +87,7 @@ pub(super) fn activation_duplicate(
         |row| row.get(0),
     )?;
     if artifact_digest != command.artifact_digest {
-        return Err(StoreError::Conflict {
-            resource: "activationArtifact",
-        });
+        return Err(StoreError::Conflict("activationArtifact"));
     }
     let (state, revision, projection): (String, i64, i64) = transaction.query_row(
         "SELECT state,revision,projection_revision FROM agent_sessions WHERE id=?1",

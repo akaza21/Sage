@@ -51,9 +51,7 @@ pub(super) fn verify_owner(
     if valid {
         Ok(())
     } else {
-        Err(StoreError::Conflict {
-            resource: "adapterBatchOwner",
-        })
+        Err(StoreError::Conflict("adapterBatchOwner"))
     }
 }
 
@@ -69,9 +67,7 @@ pub(super) fn verify_item_scope(
     {
         Ok(())
     } else {
-        Err(StoreError::Conflict {
-            resource: "adapterItemOwner",
-        })
+        Err(StoreError::Conflict("adapterItemOwner"))
     }
 }
 
@@ -87,9 +83,7 @@ pub(super) fn verify_file_pair_scope(
     {
         Ok(())
     } else {
-        Err(StoreError::Conflict {
-            resource: "adapterItemOwner",
-        })
+        Err(StoreError::Conflict("adapterItemOwner"))
     }
 }
 
@@ -106,9 +100,7 @@ pub(super) fn verify_permission_scope(
     {
         Ok(())
     } else {
-        Err(StoreError::Conflict {
-            resource: "adapterPermissionOwner",
-        })
+        Err(StoreError::Conflict("adapterPermissionOwner"))
     }
 }
 
@@ -124,9 +116,7 @@ pub(super) fn verify_request_scope(
     {
         Ok(())
     } else {
-        Err(StoreError::Conflict {
-            resource: "adapterPermissionOwner",
-        })
+        Err(StoreError::Conflict("adapterPermissionOwner"))
     }
 }
 
@@ -146,9 +136,7 @@ pub(super) fn current_projection(
             |row| row.get(0),
         )
         .optional()?
-        .ok_or(StoreError::Conflict {
-            resource: "adapterBatchOwner",
-        })?;
+        .ok_or(StoreError::Conflict("adapterBatchOwner"))?;
     super::super::facts::projection_from_i64(value)
 }
 

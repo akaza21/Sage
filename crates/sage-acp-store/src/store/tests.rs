@@ -146,7 +146,7 @@ fn a_harness_turn_runs_without_a_prompt_and_fails_when_the_app_crashes() {
     );
     assert!(matches!(
         harness_turn::open_harness_turn(&mut connection, &turn_command("turn-late")),
-        Err(StoreError::Conflict { .. })
+        Err(StoreError::Conflict(_))
     ));
 }
 
@@ -167,9 +167,7 @@ fn a_cancel_commits_once_and_keeps_the_delivery_evidence() {
     turn.command.expected_revision = cancelling.revision;
     assert!(matches!(
         turn.cancel("other-cancel"),
-        Err(StoreError::Conflict {
-            resource: "cancelIntent"
-        })
+        Err(StoreError::Conflict("cancelIntent"))
     ));
     let intents = "session_facts WHERE kind='turnCancelIntent'";
     assert_eq!(count(&turn.connection, intents), 1);
@@ -179,9 +177,7 @@ fn a_cancel_commits_once_and_keeps_the_delivery_evidence() {
 fn a_cancel_of_an_unsent_stale_or_foreign_turn_is_refused() {
     assert!(matches!(
         Turn::prepared().cancel("cancel"),
-        Err(StoreError::InvalidTransition {
-            resource: "turnCancel"
-        })
+        Err(StoreError::InvalidTransition("turnCancel"))
     ));
     let mut turn = Turn::sending();
     turn.command.expected_revision = EntityRevision::ZERO;
@@ -191,17 +187,12 @@ fn a_cancel_of_an_unsent_stale_or_foreign_turn_is_refused() {
         SendObservation::PossibleBytes,
     );
     for stale in [observed, turn.cancel("cancel")] {
-        assert!(matches!(
-            stale,
-            Err(StoreError::Conflict {
-                resource: "turnRevision"
-            })
-        ));
+        assert!(matches!(stale, Err(StoreError::Conflict("turnRevision"))));
     }
     turn.command.turn_id = SageTurnId::parse("turn-foreign").unwrap();
     assert!(matches!(
         turn.cancel("cancel"),
-        Err(StoreError::Conflict { resource: "turn" })
+        Err(StoreError::Conflict("turn"))
     ));
 }
 
@@ -315,9 +306,7 @@ fn a_failing_or_mixed_batch_writes_nothing() {
     ];
     assert!(matches!(
         commit_batch(&mut connection, &conflicting),
-        Err(StoreError::Conflict {
-            resource: "clientIntent"
-        })
+        Err(StoreError::Conflict("clientIntent"))
     ));
     let mut foreign = prompt("foreign");
     foreign.project_id = SageProjectId::parse("project-two").unwrap();
@@ -362,7 +351,7 @@ fn the_first_terminal_state_of_a_turn_wins() {
     );
     assert!(matches!(
         end(TurnState::Failed),
-        Err(StoreError::TerminalConflict { resource: "turn" })
+        Err(StoreError::TerminalConflict("turn"))
     ));
 }
 

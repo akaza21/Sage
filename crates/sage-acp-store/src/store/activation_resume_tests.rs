@@ -105,9 +105,7 @@ fn a_foreign_or_invalid_negotiation_is_refused_and_can_be_retried() {
     let mut connection = restarted(OLD_CODEX);
     assert!(matches!(
         complete(&mut connection, "other-thread", NEW_CODEX),
-        Err(StoreError::Conflict {
-            resource: "activationResume"
-        })
+        Err(StoreError::Conflict("activationResume"))
     ));
     for (valid, invalid) in [
         (NEW_CODEX, "not json"),
@@ -139,9 +137,7 @@ fn a_repeated_commit_must_match_the_running_epochs_negotiation() {
     for changed in [OLD_CODEX, &gained] {
         assert!(matches!(
             complete(&mut connection, "adapter-session", changed),
-            Err(StoreError::Conflict {
-                resource: "activationResult"
-            })
+            Err(StoreError::Conflict("activationResult"))
         ));
     }
     assert_eq!(stored_capabilities(&connection), NEW_CODEX);

@@ -30,9 +30,7 @@ pub(super) fn apply(
     } = command.as_ref();
     super::scope::verify_item_scope(owner, item)?;
     if item.activity_id.is_some() {
-        return Err(StoreError::Conflict {
-            resource: "adapterActivityItem",
-        });
+        return Err(StoreError::Conflict("adapterActivityItem"));
     }
     let parent_item_id = resolve_parent_item(transaction, owner, parent_external_item_id)?;
     let parent_activity_id = parent_external_activity_id
@@ -120,6 +118,6 @@ fn only_row(
         |row| row.get(0),
     )?;
     let [id] = <[String; 1]>::try_from(rows.collect::<Result<Vec<_>, _>>()?)
-        .map_err(|_| StoreError::Conflict { resource })?;
+        .map_err(|_| StoreError::Conflict(resource))?;
     Ok(id)
 }

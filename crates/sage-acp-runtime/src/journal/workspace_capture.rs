@@ -156,9 +156,7 @@ pub(super) fn discard(envelope: &Envelope) {
         crate::turn_workspace::discard_rejected_staging(
             envelope.workspace_database.as_ref(),
             &envelope.mutations,
-            &Err(StoreError::Conflict {
-                resource: "expired workspace capture",
-            }),
+            &Err(StoreError::Conflict("expired workspace capture")),
         );
     }
 }

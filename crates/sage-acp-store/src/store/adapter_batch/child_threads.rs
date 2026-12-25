@@ -23,9 +23,7 @@ pub(super) fn apply(
         || child == &owner.external_session_id
         || item.lifecycle == ItemLifecycle::Unsupported
     {
-        return Err(StoreError::Conflict {
-            resource: "childThreadItem",
-        });
+        return Err(StoreError::Conflict("childThreadItem"));
     }
     let mutation = super::super::item_ingress::apply_item_ingress_in(transaction, item)?;
     let kind: String = transaction.query_row(
@@ -42,9 +40,7 @@ pub(super) fn apply(
         |row| row.get(0),
     )?;
     if kind != "collaboration" {
-        return Err(StoreError::Conflict {
-            resource: "childThreadItem",
-        });
+        return Err(StoreError::Conflict("childThreadItem"));
     }
 
     let existing_owner: Option<(String, String, String, i64, String)> = transaction
@@ -71,9 +67,7 @@ pub(super) fn apply(
                 && epoch == owner.runtime_epoch.get() as i64
                 && parent == owner.external_session_id.as_str() => {}
         Some(_) => {
-            return Err(StoreError::Conflict {
-                resource: "childThreadOwner",
-            });
+            return Err(StoreError::Conflict("childThreadOwner"));
         }
         None => {
             transaction.execute(
@@ -103,9 +97,7 @@ pub(super) fn apply(
     let inserted = match existing_child {
         Some(existing) if existing == child.as_str() => false,
         Some(_) => {
-            return Err(StoreError::Conflict {
-                resource: "childThreadItem",
-            });
+            return Err(StoreError::Conflict("childThreadItem"));
         }
         None => {
             transaction.execute(

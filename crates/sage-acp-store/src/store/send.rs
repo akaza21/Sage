@@ -149,7 +149,7 @@ pub(super) fn record_send_observation_in(
             | TurnState::WaitingUser,
             _,
         ) => (TurnState::Interrupted, delivery, "turnInterrupted"),
-        _ => return Err(StoreError::InvalidTransition { resource: "send" }),
+        _ => return Err(StoreError::InvalidTransition("send")),
     };
     let mutation = transition_turn_in(
         transaction,
@@ -214,7 +214,7 @@ pub(super) fn transition_turn_in(
             |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
         )
         .optional()?
-        .ok_or(StoreError::Conflict { resource: "turn" })?;
+        .ok_or(StoreError::Conflict("turn"))?;
     let current_state = TurnState::stored(&state_text)?;
     let current_delivery = DeliveryState::stored(&delivery_text)?;
     if current_state.is_terminal() {
@@ -232,21 +232,17 @@ pub(super) fn transition_turn_in(
                 disposition: MutationDisposition::Duplicate,
             });
         }
-        return Err(StoreError::TerminalConflict { resource: "turn" });
+        return Err(StoreError::TerminalConflict("turn"));
     }
     let expected = entity_revision_from_i64(revision)?;
     if expected != command.expected_revision {
-        return Err(StoreError::Conflict {
-            resource: "turnRevision",
-        });
+        return Err(StoreError::Conflict("turnRevision"));
     }
     if current_state != next_state && !current_state.can_transition_to(next_state) {
-        return Err(StoreError::InvalidTransition { resource: "turn" });
+        return Err(StoreError::InvalidTransition("turn"));
     }
     if !delivery_can_transition(current_delivery, next_delivery) {
-        return Err(StoreError::InvalidTransition {
-            resource: "delivery",
-        });
+        return Err(StoreError::InvalidTransition("delivery"));
     }
     let next_revision = expected.next().map_err(|_| StoreError::CounterExhausted)?;
     let projection = next_projection_revision(
@@ -312,7 +308,7 @@ fn current_turn(
         "SELECT state,delivery_state FROM turns WHERE project_id=?1 AND chat_id=?2 AND session_id=?3 AND runtime_epoch=?4 AND id=?5",
         params![command.project_id.as_str(), command.chat_id.as_str(), command.session_id.as_str(), command.runtime_epoch.get() as i64, command.turn_id.as_str()],
         |row| Ok((row.get(0)?, row.get(1)?)),
-    ).optional()?.ok_or(StoreError::Conflict { resource: "turn" })?;
+    ).optional()?.ok_or(StoreError::Conflict("turn"))?;
     Ok((TurnState::stored(&row.0)?, DeliveryState::stored(&row.1)?))
 }
 

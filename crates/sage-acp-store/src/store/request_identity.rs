@@ -65,9 +65,7 @@ pub(super) fn find(
         matches.push(row?);
     }
     if matches.len() > 1 {
-        return Err(StoreError::Conflict {
-            resource: "requestIdentity",
-        });
+        return Err(StoreError::Conflict("requestIdentity"));
     }
     Ok(matches.pop())
 }
@@ -85,9 +83,7 @@ pub(super) fn verify(row: &RequestRow, intent: &PermissionIntent) -> Result<(), 
         || row.payload_digest != intent.payload_digest
         || row.payload_json != intent.normalized_payload_json
     {
-        return Err(StoreError::Conflict {
-            resource: "requestIdentity",
-        });
+        return Err(StoreError::Conflict("requestIdentity"));
     }
     Ok(())
 }
@@ -119,9 +115,7 @@ pub(super) fn verify_owner(
     if valid {
         Ok(())
     } else {
-        Err(StoreError::Conflict {
-            resource: "requestOwner",
-        })
+        Err(StoreError::Conflict("requestOwner"))
     }
 }
 

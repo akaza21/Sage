@@ -31,9 +31,7 @@ pub(super) fn apply_harness_resolution_in(
     command: &RequestStateCommand,
 ) -> Result<EntityMutation, StoreError> {
     if !command.state.is_terminal() {
-        return Err(StoreError::InvalidTransition {
-            resource: "request",
-        });
+        return Err(StoreError::InvalidTransition("request"));
     }
     apply_request_state_in(transaction, command, ResolutionAuthority::Harness)
 }
@@ -59,9 +57,7 @@ fn apply_request_state_in(
             |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
         )
         .optional()?
-        .ok_or(StoreError::Conflict {
-            resource: "request",
-        })?;
+        .ok_or(StoreError::Conflict("request"))?;
     let current = ServerRequestState::stored(&row.0)?;
     if current == command.state {
         if current.is_terminal() {
@@ -73,14 +69,10 @@ fn apply_request_state_in(
         if authority == ResolutionAuthority::Harness {
             return duplicate(transaction, command.session_id.as_str(), row.1);
         }
-        return Err(StoreError::TerminalConflict {
-            resource: "request",
-        });
+        return Err(StoreError::TerminalConflict("request"));
     }
     if authority == ResolutionAuthority::Local && !current.can_transition_to(command.state) {
-        return Err(StoreError::InvalidTransition {
-            resource: "request",
-        });
+        return Err(StoreError::InvalidTransition("request"));
     }
     let revision = entity_revision_from_i64(row.1)?
         .next()
@@ -197,8 +189,6 @@ fn settled_tool_state(state: ServerRequestState) -> Result<&'static str, StoreEr
         ServerRequestState::ResolvedAllowed => Ok("completed"),
         ServerRequestState::ResolvedDeclined => Ok("declined"),
         ServerRequestState::Cancelled => Ok("cancelled"),
-        _ => Err(StoreError::InvalidTransition {
-            resource: "request",
-        }),
+        _ => Err(StoreError::InvalidTransition("request")),
     }
 }

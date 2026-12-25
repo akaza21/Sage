@@ -40,9 +40,7 @@ impl ClosingRow {
                 |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
             )
             .optional()?
-            .ok_or(StoreError::Conflict {
-                resource: "session",
-            })?;
+            .ok_or(StoreError::Conflict("session"))?;
         Ok(Self {
             state: SessionState::stored(&state)?,
             revision,
@@ -73,9 +71,7 @@ pub fn close_session(
         return row.duplicate(command);
     }
     if matches!(row.state, SessionState::Failed | SessionState::Incompatible) {
-        return Err(StoreError::TerminalConflict {
-            resource: "session",
-        });
+        return Err(StoreError::TerminalConflict("session"));
     }
     let change = ChatChange::begin_on_view(
         &transaction,
@@ -88,9 +84,7 @@ pub fn close_session(
     let epoch = command.runtime_epoch;
     let epoch_state = epoch_state(&transaction, &command)?;
     if !matches!(epoch_state.as_str(), "starting" | "running" | "terminating") {
-        return Err(StoreError::Conflict {
-            resource: "runtimeEpoch",
-        });
+        return Err(StoreError::Conflict("runtimeEpoch"));
     }
     if epoch_state != "terminating" {
         ensure_one(
@@ -131,9 +125,7 @@ pub fn finalize_close_after_zero_process(
         return row.duplicate(command);
     }
     if row.state != SessionState::Closing || epoch_state != "terminating" {
-        return Err(StoreError::InvalidTransition {
-            resource: "closeFinalize",
-        });
+        return Err(StoreError::InvalidTransition("closeFinalize"));
     }
     let change = ChatChange::begin(
         &transaction,
@@ -178,9 +170,7 @@ fn epoch_state(
             |row| row.get(0),
         )
         .optional()?
-        .ok_or(StoreError::Conflict {
-            resource: "runtimeEpoch",
-        })
+        .ok_or(StoreError::Conflict("runtimeEpoch"))
 }
 
 fn ensure_same_intent(
@@ -202,9 +192,7 @@ fn ensure_same_intent(
         )
         .optional()?;
     if epoch != Some(command.runtime_epoch.get() as i64) {
-        return Err(StoreError::Conflict {
-            resource: "clientIntent",
-        });
+        return Err(StoreError::Conflict("clientIntent"));
     }
     Ok(())
 }

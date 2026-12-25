@@ -36,9 +36,7 @@ pub fn replace_session_head(
     validate_start(&start)?;
     let mut connection = database
         .write_connection()
-        .map_err(|_| StoreError::Conflict {
-            resource: "session",
-        })?;
+        .map_err(|_| StoreError::Conflict("session"))?;
     let transaction = connection.transaction()?;
     if let Some(duplicate) = super::session_duplicates::start_duplicate(&transaction, &start)? {
         return Ok(duplicate);
@@ -79,9 +77,7 @@ pub fn replace_session_head(
             |row| row.get(0),
         )?;
         if active_turn {
-            return Err(StoreError::Conflict {
-                resource: "activeTurn",
-            });
+            return Err(StoreError::Conflict("activeTurn"));
         }
         let active_epoch: bool = transaction.query_row(
             "SELECT EXISTS(SELECT 1 FROM session_runtime_epochs WHERE session_id=?1
@@ -90,9 +86,7 @@ pub fn replace_session_head(
             |row| row.get(0),
         )?;
         if active_epoch {
-            return Err(StoreError::Conflict {
-                resource: "runtimeEpoch",
-            });
+            return Err(StoreError::Conflict("runtimeEpoch"));
         }
         let old_session_id = SageAgentSessionId::parse(old_id)
             .map_err(|_| StoreError::Corrupt("head session id"))?;

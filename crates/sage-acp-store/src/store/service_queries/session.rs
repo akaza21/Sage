@@ -202,9 +202,7 @@ pub fn load_cold_rewind_plan<E>(
         )
         .optional()?
     else {
-        return Err(StoreError::Conflict {
-            resource: "session",
-        });
+        return Err(StoreError::Conflict("session"));
     };
     if let Err(err) = validate(&capabilities_json) {
         return Ok(Err(err));

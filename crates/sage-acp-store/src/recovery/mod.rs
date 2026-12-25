@@ -109,9 +109,7 @@ fn replay_recovered_runtime(
         )
         .optional()?;
     let Some((session, residency, revision, epoch, exit, has_head, has_live_turn)) = row else {
-        return Err(StoreError::Conflict {
-            resource: "runtimeRecovery",
-        });
+        return Err(StoreError::Conflict("runtimeRecovery"));
     };
     let parked = session == "ready" && epoch == "exited" && has_head;
     let retired = session == "failed"

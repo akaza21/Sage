@@ -179,9 +179,7 @@ fn a_lost_runtime_ends_only_its_own_tree_and_replays() {
     command.session_id = SageAgentSessionId::parse("session-foreign").unwrap();
     assert!(matches!(
         recover_runtime_after_zero_process(&mut connection, command.clone()),
-        Err(StoreError::Conflict {
-            resource: "runtimeRecovery"
-        })
+        Err(StoreError::Conflict("runtimeRecovery"))
     ));
     command.chat_id = SageChatId::parse("chat-2").unwrap();
     command.session_id = SageAgentSessionId::parse("session-2").unwrap();

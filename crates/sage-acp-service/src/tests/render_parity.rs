@@ -264,7 +264,7 @@ fn the_store_refuses_sequences_no_binding_may_emit() {
         assert!(
             matches!(
                 store::project(facts),
-                Err(StoreError::InvalidTransition { resource: refused }) if refused == resource
+                Err(StoreError::InvalidTransition(refused)) if refused == resource
             ),
             "{resource}"
         );
@@ -274,16 +274,14 @@ fn the_store_refuses_sequences_no_binding_may_emit() {
             Fact::Turn(TurnState::Completed),
             text(ItemLifecycle::Completed)
         ]),
-        Err(StoreError::Conflict {
-            resource: "itemOwner"
-        })
+        Err(StoreError::Conflict("itemOwner"))
     ));
     assert!(matches!(
         store::project(vec![
             Fact::Turn(TurnState::Completed),
             Fact::Turn(TurnState::Failed)
         ]),
-        Err(StoreError::TerminalConflict { resource: "turn" })
+        Err(StoreError::TerminalConflict("turn"))
     ));
 }
 

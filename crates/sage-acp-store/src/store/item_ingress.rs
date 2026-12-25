@@ -268,9 +268,7 @@ fn existing_item(
         matches.push(row?);
     }
     if matches.len() > 1 {
-        return Err(StoreError::Conflict {
-            resource: "itemIdentity",
-        });
+        return Err(StoreError::Conflict("itemIdentity"));
     }
     Ok(matches.pop())
 }
@@ -288,14 +286,10 @@ fn validate_lifecycle(command: &ItemIngressCommand) -> Result<(), StoreError> {
             .tool_state
             .is_some_and(|tool| tool.is_terminal() != command.lifecycle.is_terminal())
     {
-        return Err(StoreError::InvalidTransition {
-            resource: "itemShape",
-        });
+        return Err(StoreError::InvalidTransition("itemShape"));
     }
     if matches!(command.payload, NormalizedPayload::PermissionRequest { .. }) {
-        return Err(StoreError::InvalidTransition {
-            resource: "permissionAtomicIngress",
-        });
+        return Err(StoreError::InvalidTransition("permissionAtomicIngress"));
     }
     Ok(())
 }
@@ -324,9 +318,7 @@ fn verify_turn_owner(
     if valid {
         Ok(())
     } else {
-        Err(StoreError::Conflict {
-            resource: "itemOwner",
-        })
+        Err(StoreError::Conflict("itemOwner"))
     }
 }
 fn duplicate(

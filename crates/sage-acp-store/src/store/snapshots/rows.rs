@@ -29,9 +29,7 @@ pub(super) fn lookup(
             |row| row.get(0),
         )?;
         if !owned {
-            return Err(StoreError::Conflict {
-                resource: "filePairResource",
-            });
+            return Err(StoreError::Conflict("filePairResource"));
         }
     }
     let mut statement = transaction.prepare(
@@ -53,9 +51,7 @@ pub(super) fn lookup(
         || row.get::<_, String>(2)? != command.chat_id.as_str()
         || row.get::<_, String>(3)? != command.turn_id.as_str()
     {
-        return Err(StoreError::Conflict {
-            resource: "filePairOwner",
-        });
+        return Err(StoreError::Conflict("filePairOwner"));
     }
     let json: String = row.get(6)?;
     let payload_bytes = row.get::<_, i64>(4)?;
@@ -67,9 +63,7 @@ pub(super) fn lookup(
     let payload: NormalizedPayload =
         serde_json::from_str(&json).map_err(|_| StoreError::Corrupt("file metadata"))?;
     if !admissible(&payload, &command.payload) {
-        return Err(StoreError::Conflict {
-            resource: OTHER_FILE,
-        });
+        return Err(StoreError::Conflict(OTHER_FILE));
     }
     let existing = Existing {
         id: row.get(0)?,
@@ -77,9 +71,7 @@ pub(super) fn lookup(
         payload_bytes,
     };
     if rows.next()?.is_some() {
-        return Err(StoreError::Conflict {
-            resource: "itemIdentity",
-        });
+        return Err(StoreError::Conflict("itemIdentity"));
     }
     Ok(Some(existing))
 }

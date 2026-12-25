@@ -32,9 +32,7 @@ pub fn start(
 ) -> Result<(), StoreError> {
     validate(record)?;
     if record.phase != "started" || record.result_summary.is_some() {
-        return Err(StoreError::InvalidTransition {
-            resource: "browserOperation",
-        });
+        return Err(StoreError::InvalidTransition("browserOperation"));
     }
     let mut connection = database
         .write_connection()
@@ -51,9 +49,7 @@ pub fn start(
         |row| row.get(0),
     )?;
     if !live {
-        return Err(StoreError::Conflict {
-            resource: "browserOperationOwner",
-        });
+        return Err(StoreError::Conflict("browserOperationOwner"));
     }
     let duplicate: bool = tx.query_row(
         "SELECT EXISTS(SELECT 1 FROM session_facts WHERE session_id=?1 AND kind='browserOperation'
@@ -62,9 +58,7 @@ pub fn start(
         |row| row.get(0),
     )?;
     if duplicate {
-        return Err(StoreError::Conflict {
-            resource: "browserOperationId",
-        });
+        return Err(StoreError::Conflict("browserOperationId"));
     }
     // Every browser operation start, and so every collapse marker copied from
     // one, carries its Turn, so `marker.turn_id=start.turn_id` never meets a
@@ -124,9 +118,7 @@ pub fn start(
 pub fn finish(database: &Database, record: &BrowserOperationProjection) -> Result<(), StoreError> {
     validate(record)?;
     if record.phase == "started" {
-        return Err(StoreError::InvalidTransition {
-            resource: "browserOperation",
-        });
+        return Err(StoreError::InvalidTransition("browserOperation"));
     }
     let mut connection = database
         .write_connection()
@@ -148,9 +140,7 @@ pub fn finish(database: &Database, record: &BrowserOperationProjection) -> Resul
         )
         .optional()?;
     let Some((sequence, previous)) = row else {
-        return Err(StoreError::Conflict {
-            resource: "browserOperation",
-        });
+        return Err(StoreError::Conflict("browserOperation"));
     };
     let old: BrowserOperationProjection = serde_json::from_str(&previous)
         .map_err(|_| StoreError::Corrupt("browser operation fact"))?;
@@ -161,9 +151,7 @@ pub fn finish(database: &Database, record: &BrowserOperationProjection) -> Resul
         || old.summary != record.summary
         || old.created_at != record.created_at
     {
-        return Err(StoreError::InvalidTransition {
-            resource: "browserOperation",
-        });
+        return Err(StoreError::InvalidTransition("browserOperation"));
     }
     let already_terminal: bool = tx.query_row(
         "SELECT EXISTS(SELECT 1 FROM session_facts WHERE session_id=?1
@@ -172,9 +160,7 @@ pub fn finish(database: &Database, record: &BrowserOperationProjection) -> Resul
         |row| row.get(0),
     )?;
     if already_terminal {
-        return Err(StoreError::Conflict {
-            resource: "browserOperation",
-        });
+        return Err(StoreError::Conflict("browserOperation"));
     }
     let revision =
         next_projection_revision(&tx, record.project_id.as_str(), record.chat_id.as_str())?;

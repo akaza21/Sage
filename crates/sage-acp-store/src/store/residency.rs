@@ -59,15 +59,11 @@ pub(crate) fn park_session_after_zero_process_in(
             },
         )
         .optional()?
-        .ok_or(StoreError::Conflict {
-            resource: "runtimeEpoch",
-        })?;
+        .ok_or(StoreError::Conflict("runtimeEpoch"))?;
 
     if row.0 == "ready" && row.1 == "exited" {
         if row.4.as_deref() != Some(command.exit_kind.as_str()) {
-            return Err(StoreError::TerminalConflict {
-                resource: "runtimeEpoch",
-            });
+            return Err(StoreError::TerminalConflict("runtimeEpoch"));
         }
         return SessionMutation::duplicate(
             command.session_id,
@@ -78,9 +74,7 @@ pub(crate) fn park_session_after_zero_process_in(
         );
     }
     if !matches!(row.0.as_str(), "ready" | "active") || row.1 != "running" {
-        return Err(StoreError::InvalidTransition {
-            resource: "sessionPark",
-        });
+        return Err(StoreError::InvalidTransition("sessionPark"));
     }
 
     let change = ChatChange::begin(

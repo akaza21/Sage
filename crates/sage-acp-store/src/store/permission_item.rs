@@ -94,9 +94,7 @@ pub(super) fn ensure_absent(
     if count == 0 {
         Ok(())
     } else {
-        Err(StoreError::Conflict {
-            resource: "permissionItemIdentity",
-        })
+        Err(StoreError::Conflict("permissionItemIdentity"))
     }
 }
 
@@ -141,9 +139,7 @@ pub(super) fn verify_pair(
         || row.2 != lifecycle
         || row.3.as_deref() != Some(tool_state)
     {
-        return Err(StoreError::Conflict {
-            resource: "permissionItemIdentity",
-        });
+        return Err(StoreError::Conflict("permissionItemIdentity"));
     }
     Ok(())
 }

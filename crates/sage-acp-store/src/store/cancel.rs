@@ -71,7 +71,7 @@ pub(super) fn begin_cancel_in(
             |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
         )
         .optional()?
-        .ok_or(StoreError::Conflict { resource: "turn" })?;
+        .ok_or(StoreError::Conflict("turn"))?;
     let state = TurnState::stored(&state_text)?;
     let delivery = DeliveryState::stored(&delivery_text)?;
     let revision = entity_revision_from_i64(revision)?;
@@ -82,9 +82,7 @@ pub(super) fn begin_cancel_in(
             return Err(StoreError::Corrupt("turn cancel intent outcome"));
         }
         if turn.expected_revision != revision && turn.expected_revision != original_revision {
-            return Err(StoreError::Conflict {
-                resource: "turnRevision",
-            });
+            return Err(StoreError::Conflict("turnRevision"));
         }
         let projection: i64 = transaction.query_row(
             "SELECT projection_revision FROM agent_sessions WHERE id=?1",
@@ -100,17 +98,13 @@ pub(super) fn begin_cancel_in(
         });
     }
     if state.is_terminal() {
-        return Err(StoreError::TerminalConflict { resource: "turn" });
+        return Err(StoreError::TerminalConflict("turn"));
     }
     if revision != turn.expected_revision {
-        return Err(StoreError::Conflict {
-            resource: "turnRevision",
-        });
+        return Err(StoreError::Conflict("turnRevision"));
     }
     if !state.can_transition_to(TurnState::Cancelling) {
-        return Err(StoreError::InvalidTransition {
-            resource: "turnCancel",
-        });
+        return Err(StoreError::InvalidTransition("turnCancel"));
     }
     let mutation = transition_turn_in(
         transaction,
@@ -174,9 +168,7 @@ fn cancel_intent_revisions(
         (1, Some(expected), Some(resulting)) => {
             Ok((parse_revision(expected)?, parse_revision(resulting)?))
         }
-        (0, _, _) => Err(StoreError::Conflict {
-            resource: "cancelIntent",
-        }),
+        (0, _, _) => Err(StoreError::Conflict("cancelIntent")),
         _ => Err(StoreError::Corrupt("turn cancel intent")),
     }
 }

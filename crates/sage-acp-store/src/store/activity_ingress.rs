@@ -67,9 +67,7 @@ pub(super) fn apply_activity_ingress_in(
     if command.depth > LIMITS.native_thread_projection.observed_depth as u8
         || command.observed_sequence == 0
     {
-        return Err(StoreError::InvalidTransition {
-            resource: "activityShape",
-        });
+        return Err(StoreError::InvalidTransition("activityShape"));
     }
     let observed_sequence =
         i64::try_from(command.observed_sequence).map_err(|_| StoreError::CounterExhausted)?;
@@ -101,9 +99,7 @@ pub(super) fn apply_activity_ingress_in(
         |r| r.get(0),
     )?;
     if maximum >= observed_sequence {
-        return Err(StoreError::Conflict {
-            resource: "activitySequence",
-        });
+        return Err(StoreError::Conflict("activitySequence"));
     }
     let projection = next_projection_revision(
         transaction,
@@ -212,9 +208,7 @@ fn existing_activity(
     )?;
     let mut matches = rows.collect::<Result<Vec<_>, _>>()?;
     if matches.len() > 1 {
-        return Err(StoreError::Conflict {
-            resource: "activityIdentity",
-        });
+        return Err(StoreError::Conflict("activityIdentity"));
     }
     Ok(matches.pop())
 }
@@ -235,23 +229,17 @@ fn update_existing(
         || existing.sequence != command.observed_sequence as i64
         || existing.provenance != provenance
     {
-        return Err(StoreError::Conflict {
-            resource: "activityIdentity",
-        });
+        return Err(StoreError::Conflict("activityIdentity"));
     }
     let current = ActivityLifecycle::stored(&existing.lifecycle)?;
     if current == command.lifecycle {
         return duplicate(transaction, &command, existing);
     }
     if current.is_terminal() {
-        return Err(StoreError::TerminalConflict {
-            resource: "activity",
-        });
+        return Err(StoreError::TerminalConflict("activity"));
     }
     if !current.can_transition_to(command.lifecycle) {
-        return Err(StoreError::InvalidTransition {
-            resource: "activity",
-        });
+        return Err(StoreError::InvalidTransition("activity"));
     }
     let next = entity_revision_from_i64(existing.revision)?
         .next()
@@ -322,9 +310,7 @@ fn verify_owner(
         |row| row.get(0),
     )?;
     if !valid {
-        return Err(StoreError::Conflict {
-            resource: "activityOwner",
-        });
+        return Err(StoreError::Conflict("activityOwner"));
     }
     if let Some(parent) = &command.parent_activity_id {
         require_activity(
@@ -359,7 +345,7 @@ pub(super) fn require_activity(
     if owned {
         Ok(())
     } else {
-        Err(StoreError::Conflict { resource })
+        Err(StoreError::Conflict(resource))
     }
 }
 

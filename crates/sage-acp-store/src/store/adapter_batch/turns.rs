@@ -31,7 +31,7 @@ pub(super) fn apply(
         return if state == next {
             duplicate(transaction, owner, state, delivery, revision)
         } else {
-            Err(StoreError::TerminalConflict { resource: "turn" })
+            Err(StoreError::TerminalConflict("turn"))
         };
     }
     if state == next {
@@ -67,9 +67,7 @@ pub(super) fn apply(
             | DeliveryState::PossibleBytes
             | DeliveryState::CompleteBytes => DeliveryState::Correlated,
             _ => {
-                return Err(StoreError::InvalidTransition {
-                    resource: "adapterCorrelation",
-                });
+                return Err(StoreError::InvalidTransition("adapterCorrelation"));
             }
         },
         TurnState::Cancelled | TurnState::Interrupted | TurnState::Failed
@@ -91,9 +89,7 @@ pub(super) fn apply(
             delivery
         }
         _ => {
-            return Err(StoreError::InvalidTransition {
-                resource: "adapterTurnState",
-            });
+            return Err(StoreError::InvalidTransition("adapterTurnState"));
         }
     };
     let mutation = transition_turn_in(
@@ -164,7 +160,7 @@ fn current(
             |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
         )
         .optional()?
-        .ok_or(StoreError::Conflict { resource: "turn" })?;
+        .ok_or(StoreError::Conflict("turn"))?;
     Ok((
         TurnState::stored(&row.0)?,
         DeliveryState::stored(&row.1)?,

@@ -123,9 +123,7 @@ impl AcpStore for FakeStore {
                     .push(format!("cancel:{}", command.client_intent_id.as_str()));
                 if let Some((intent, mutation)) = self.cancel.as_ref() {
                     if intent != &command.client_intent_id {
-                        return Err(StoreError::Conflict {
-                            resource: "cancelIntent",
-                        });
+                        return Err(StoreError::Conflict("cancelIntent"));
                     }
                     let mut duplicate = mutation.clone();
                     duplicate.disposition = MutationDisposition::Duplicate;
@@ -667,9 +665,7 @@ fn cancel_intent_commits_on_control_lane_before_adapter_queue_and_replays_once()
                 )
                 .await,
             Err(CoordinatorError::Journal(JournalError::Store(
-                StoreError::Conflict {
-                    resource: "cancelIntent"
-                }
+                StoreError::Conflict("cancelIntent")
             )))
         ));
         assert_turn_held(&tree);

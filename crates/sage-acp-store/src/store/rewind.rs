@@ -67,9 +67,7 @@ pub fn target(
            WHERE f.session_id=?3 AND ct.ordinal>=t.ordinal AND f.kind='sessionActivity'
              AND json_extract(f.payload_json,'$.k')='compaction' AND json_extract(f.payload_json,'$.s')='completed')"
     ),params![project,chat,session,turn],|r|r.get(0)).optional()?;
-    let ordinal = ordinal.ok_or(StoreError::Conflict {
-        resource: "rewindTarget",
-    })?;
+    let ordinal = ordinal.ok_or(StoreError::Conflict("rewindTarget"))?;
     let native: Option<String> = connection
         .query_row(
             "SELECT json_extract(payload_json,'$.nativeTurnId') FROM session_facts

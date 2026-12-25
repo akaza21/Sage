@@ -137,17 +137,13 @@ pub(super) fn record_turn_undone_in(
         super::rewind::suffix_in(transaction, project, chat, session, turn)? == command.rewind_turns
     };
     if !valid {
-        return Err(StoreError::Conflict {
-            resource: "undoneTurn",
-        });
+        return Err(StoreError::Conflict("undoneTurn"));
     }
     let mut pending = intent::pending(transaction, project, chat)?;
     if let Some(pending) = &mut pending {
         pending.command.now_millis = command.now_millis;
         if pending.command != *command {
-            return Err(StoreError::Conflict {
-                resource: "undoIntent",
-            });
+            return Err(StoreError::Conflict("undoIntent"));
         }
         intent::release_reservation(transaction, command)?;
     }

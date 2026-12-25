@@ -53,9 +53,7 @@ pub(super) fn fork_source_in(
     if is_temporary(connection, chat_id.as_str())
         .map_err(|_| StoreError::Corrupt("temporary Chat metadata"))?
     {
-        return Err(StoreError::Conflict {
-            resource: "forkSource",
-        });
+        return Err(StoreError::Conflict("forkSource"));
     }
     let head: Option<(String, String, String, String, i64)> = connection
         .query_row(
@@ -78,18 +76,14 @@ pub(super) fn fork_source_in(
         )
         .optional()?;
     let Some((session, state, residency, capabilities, epoch)) = head else {
-        return Err(StoreError::Conflict {
-            resource: "forkRuntime",
-        });
+        return Err(StoreError::Conflict("forkRuntime"));
     };
     let rewind = serde_json::from_str::<CapabilitySnapshotV1>(&capabilities)
         .map(|snapshot| snapshot.rewind)
         .unwrap_or_default();
     let admits_fork = rewind.fork_at;
     if !admits_fork || residency != "hot" || !matches!(state.as_str(), "ready" | "active") {
-        return Err(StoreError::Conflict {
-            resource: "forkCapability",
-        });
+        return Err(StoreError::Conflict("forkCapability"));
     }
     super::turn_undo::intent::ensure_settled_in(connection, project_id.as_str(), chat_id.as_str())?;
     let next_turn_id = next_visible_turn_after_completed(connection, &session, turn_id)?;
@@ -107,9 +101,7 @@ pub(super) fn fork_source_in(
             if rewind.fork_latest
                 || rewind.targets == sage_acp_protocol::intent::RewindTargets::LatestTurn
             {
-                return Err(StoreError::Conflict {
-                    resource: "forkTurn",
-                });
+                return Err(StoreError::Conflict("forkTurn"));
             }
             let mut t = super::rewind::target(
                 connection,
@@ -169,14 +161,10 @@ fn next_visible_turn_after_completed(
         )
         .optional()?;
     let Some((ordinal, state)) = current else {
-        return Err(StoreError::Conflict {
-            resource: "forkTurn",
-        });
+        return Err(StoreError::Conflict("forkTurn"));
     };
     if state != "completed" {
-        return Err(StoreError::Conflict {
-            resource: "forkTurn",
-        });
+        return Err(StoreError::Conflict("forkTurn"));
     }
     connection
         .query_row(
@@ -210,9 +198,7 @@ pub fn install_fork(
         &source.turn_id,
     )?;
     if &current != source {
-        return Err(StoreError::Conflict {
-            resource: "forkSource",
-        });
+        return Err(StoreError::Conflict("forkSource"));
     }
     let (binding_id, binding_digest, harness_version, model_id, capabilities): (
         String,
