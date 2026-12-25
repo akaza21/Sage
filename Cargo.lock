@@ -6546,6 +6546,7 @@ dependencies = [
 name = "sage-images"
 version = "0.1.0"
 dependencies = [
+ "base64 0.22.1",
  "jpeg-decoder",
  "jpeg-encoder",
  "png 0.17.16",

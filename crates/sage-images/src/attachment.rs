@@ -1,9 +1,11 @@
-use serde::{Deserialize, Deserializer, Serialize, de};
+use serde::{Deserialize, Deserializer, Serialize, Serializer, de};
 use uuid::{Uuid, Variant, Version};
 
+use sage_acp_protocol::contract::has_unsafe_display_character;
 use sage_acp_protocol::intent::ImageMediaType;
+use sage_core::limits::{IMAGE_LABEL_BYTES, STORED_IMAGE_BYTES};
 
-pub(crate) const MAX_OUTGOING_IMAGE_BYTES: u32 = sage_core::limits::STORED_IMAGE_BYTES as u32;
+const MAX_OUTGOING_IMAGE_BYTES: u32 = STORED_IMAGE_BYTES as u32;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum ImageAttachmentKind {
@@ -11,8 +13,8 @@ pub enum ImageAttachmentKind {
     Image,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(remote = "Self", rename_all = "camelCase", deny_unknown_fields)]
 pub struct ImageAttachedContext {
     pub kind: ImageAttachmentKind,
     pub artifact_id: String,
@@ -24,58 +26,34 @@ pub struct ImageAttachedContext {
     pub label: String,
 }
 
+impl Serialize for ImageAttachedContext {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        Self::serialize(self, serializer)
+    }
+}
+
 impl<'de> Deserialize<'de> for ImageAttachedContext {
-    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
-    where
-        D: Deserializer<'de>,
-    {
-        #[derive(Deserialize)]
-        #[serde(rename_all = "camelCase", deny_unknown_fields)]
-        struct Wire {
-            kind: ImageAttachmentKind,
-            artifact_id: String,
-            media_type: ImageMediaType,
-            width: u32,
-            height: u32,
-            byte_length: u32,
-            sha256: String,
-            label: String,
-        }
-        let value = Wire::deserialize(deserializer)?;
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let value = Self::deserialize(deserializer)?;
         let id = Uuid::parse_str(&value.artifact_id).map_err(de::Error::custom)?;
-        if id.get_version() != Some(Version::Random)
-            || id.get_variant() != Variant::RFC4122
-            || id.hyphenated().to_string() != value.artifact_id
-            || !matches!(value.media_type, ImageMediaType::Png | ImageMediaType::Jpeg)
-            || value.width == 0
-            || value.width > 2048
-            || value.height == 0
-            || value.height > 2048
-            || value.byte_length == 0
-            || value.byte_length > MAX_OUTGOING_IMAGE_BYTES
-            || value.sha256.len() != 64
-            || !value
+        let edge = 1..=2048;
+        let valid = id.get_version() == Some(Version::Random)
+            && id.get_variant() == Variant::RFC4122
+            && id.to_string() == value.artifact_id
+            && value.media_type != ImageMediaType::Webp
+            && edge.contains(&value.width)
+            && edge.contains(&value.height)
+            && (1..=MAX_OUTGOING_IMAGE_BYTES).contains(&value.byte_length)
+            && value.sha256.len() == 64
+            && value
                 .sha256
                 .bytes()
-                .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
-            || value.label.is_empty()
-            || value.label.len() > sage_core::limits::IMAGE_LABEL_BYTES
-            || value
-                .label
-                .chars()
-                .any(sage_acp_protocol::contract::has_unsafe_display_character)
-        {
+                .all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
+            && (1..=IMAGE_LABEL_BYTES).contains(&value.label.len())
+            && !value.label.chars().any(has_unsafe_display_character);
+        if !valid {
             return Err(de::Error::custom("invalid image attachment reference"));
         }
-        Ok(Self {
-            kind: value.kind,
-            artifact_id: value.artifact_id,
-            media_type: value.media_type,
-            width: value.width,
-            height: value.height,
-            byte_length: value.byte_length,
-            sha256: value.sha256,
-            label: value.label,
-        })
+        Ok(value)
     }
 }
