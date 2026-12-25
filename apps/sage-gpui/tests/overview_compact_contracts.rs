@@ -707,6 +707,33 @@ fn slow_and_failed_chats_say_so_and_a_refresh_keeps_the_text(cx: &mut TestAppCon
     assert!(!is_shown(vcx, "chat-loading-skeleton"));
 }
 
+#[gpui::test]
+fn a_chat_opens_while_news_about_it_keeps_coming(cx: &mut TestAppContext) {
+    let bench = open_workbench(cx, 1280.0);
+    let vcx = &mut *bench.vcx;
+    let chat = bench.rt.create_chat(&bench.project_id).unwrap();
+    bench
+        .rt
+        .set_chat_page_load_delay(Some(Duration::from_secs(1)));
+    bench
+        .state
+        .update(vcx, |s, cx| s.select_chat(chat.clone(), cx));
+    for _ in 0..4 {
+        advance(vcx, Duration::from_millis(400));
+        let event = BackendEvent::ProjectionChanged {
+            project_id: bench.project_id.clone(),
+            chat_id: chat.clone(),
+        };
+        bench
+            .state
+            .update(vcx, |s, cx| s.handle_backend_event(event, cx));
+    }
+    let is_loaded = bench
+        .state
+        .read_with(vcx, |s, _| s.chat_pages.contains_key(&chat));
+    assert!(is_loaded);
+}
+
 fn run_sql(bench: &Bench<'_>, sql: &str) {
     let connection = bench.rt.database().write_connection().unwrap();
     connection.execute_batch(sql).unwrap();

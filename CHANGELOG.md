@@ -114,6 +114,8 @@ and Sage uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Overview: a finished background task shows `done`, `failed` or `stopped` instead of a long text over the edge, and a command of several lines stays on one line. `Tasks` does not say `Stopped` or offer `Proceed` while subagents still work, and `Proceed` stays after turns that the agent starts itself.
 - Usage: an older session no longer replaces newer numbers and rows of Claude's usage. When an agent works but sent no usage, its card says so and no longer claims that you must sign in. The note about a usage limit goes away within a minute after the limit has reset.
 - A page in the browser stays sharp above 100% zoom. Before, its text turned slightly blurry a moment after the page loaded.
+- A chat opens as soon as its messages are read, also while news about it keeps coming. Before, each piece of news started the loading again, so the chat could stay empty for seconds after a start.
+- Clear Terminal in PowerShell leaves no empty lines at the top when you type right after it.
 - A long question from an agent is shown whole in the chat, also when its answers have explanations. A scrollbar shows when there are more answers below.
 - A waiting message says how many text files it carries. Editing it, or undoing a sent message, puts the files back as files instead of as text in the message box.
 - The first message of a thread started from Now no longer shows twice for a moment when the thread is opened in Agent.
@@ -184,6 +186,7 @@ and Sage uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - After a start in Agent, and after a change between Surface, Agent and Editor, you can type at once: the keyboard goes back to where you left it, or to the message box. On Now that place is the message box when nothing waits for you, else the number keys that answer the first card. A request that arrives later leaves the keyboard in the message box. A long chat scrolls to the message button that `Tab` reaches, and `Tab` also reaches the tabs, `Reload page`, `Ask` and the `…` menu of the browser.
 - `Tab` also reaches the tools, servers and pinned sites of `New tab`, the site information of the browser and the buttons in it. `Home` and `End` work in menus. Closing a tab or opening an address keeps the keyboard in the right pane, and `Recent Commits` in Source Control takes the keyboard and gives it back on `Escape`. The keyboard ring has the accent color on every button, and a browser tab in the background keeps its title.
 - A page that arrives late no longer takes the keyboard from the browser's find bar or menu, where the next keys went into the page.
+- A terminal opened from `New tab` with `Enter` has the keyboard at once. What you type while a shell starts is kept and goes to that shell.
 - Screen readers get the names of the rows in Threads, Projects, Recents and the Archive, of the buttons at the message box, and of the pages, themes and switches in Settings.
 - Screen readers get the Editor's side bar, open file, and changes at any time, not only right after they are drawn, and the names of the menus from File to Help.
 - Changes side by side give both versions the same width and wrap long lines, so the new version is no longer cut off. While two files stand side by side, changes show inline.

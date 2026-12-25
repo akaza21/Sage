@@ -83,11 +83,11 @@ fn editor_dock_sleeps_idle_shells_and_keeps_used_and_agent_shells(cx: &mut TestA
     let release_enter = |vcx: &mut VisualTestContext| {
         let keystroke = Keystroke::parse("enter").unwrap();
         vcx.simulate_event(KeyUpEvent { keystroke });
-        settle(vcx);
     };
     click(vcx, "term-other-projects-btn");
     vcx.simulate_keystrokes("down enter");
     release_enter(vcx);
+    settle(vcx);
     step(vcx, None, 2, "the menu's first key press closes one shell");
 
     let terminal = point(px(300.), px(300.));
@@ -108,16 +108,25 @@ fn editor_dock_sleeps_idle_shells_and_keeps_used_and_agent_shells(cx: &mut TestA
         });
     };
     echo(vcx, "old");
-    vcx.simulate_mouse_down(terminal, MouseButton::Right, Modifiers::default());
+    let clear = |vcx: &mut VisualTestContext| {
+        vcx.simulate_mouse_down(terminal, MouseButton::Right, Modifiers::default());
+        settle(vcx);
+        vcx.simulate_keystrokes("up enter");
+        release_enter(vcx);
+    };
+    clear(vcx);
     settle(vcx);
-    vcx.simulate_keystrokes("up enter");
-    release_enter(vcx);
     let left = shown(vcx);
     assert!(!left.trim().is_empty() && !left.contains("old"), "{left:?}");
     echo(vcx, "new");
     let after = shown(vcx);
     let blank_top = after.starts_with(['\r', '\n']);
     assert!(!blank_top && !after.contains("old"), "{after:?}");
+    clear(vcx);
+    echo(vcx, "fast");
+    let after = shown(vcx);
+    let blank_top = after.starts_with(['\r', '\n']);
+    assert!(!blank_top && !after.contains("new"), "{after:?}");
     let _ = rt.terminals().shutdown();
 }
 

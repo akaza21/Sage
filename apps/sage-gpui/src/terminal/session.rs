@@ -40,7 +40,6 @@ pub(super) struct TerminalTab {
     pub(super) rows: u16,
     pub(super) ended: bool,
     pub(super) bell_active: bool,
-    pub(super) cleared_rows: usize,
     _reader_task: Task<()>,
 }
 
@@ -161,6 +160,7 @@ impl TerminalDock {
             let _ = weak.update(cx, |this, cx| {
                 match result {
                     Some(Ok(spawned)) => {
+                        let typed = this.registry.take_typed(tab_id);
                         let outcome = this.registry.complete_spawn(
                             tab_id,
                             &spawned.scope,
@@ -183,6 +183,9 @@ impl TerminalDock {
                                     queued_command,
                                     cx,
                                 );
+                                if let Some((tab, typed)) = this.sessions.get(&tab_id).zip(typed) {
+                                    let _ = tab.pty.write_bytes(typed);
+                                }
                             }
                             CompleteSpawnOutcome::Terminate => {
                                 terminate_spawned_session(
@@ -352,7 +355,6 @@ impl TerminalDock {
                 rows,
                 ended: false,
                 bell_active: false,
-                cleared_rows: 0,
                 _reader_task: reader_task,
             },
         );

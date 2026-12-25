@@ -1,7 +1,7 @@
 //! Tokio PTY bridge between `sage_terminal::TerminalSessionPort` and GPUI `TerminalDock`.
 
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
 use sage_acp_protocol::contract::{ProjectGeneration, SageProjectId, SageRootId};
 use sage_core::error::AppResult;
@@ -57,7 +57,7 @@ pub(super) struct SpawnedSession {
 enum PtyCommand {
     Write(Vec<u8>),
     Resize { cols: u16, rows: u16 },
-    ClearAtPrompt,
+    ClearAtPrompt { rows: usize },
 }
 
 /// Ordered, bounded async handle for writing VT bytes, resizing, and closing a PTY session.
@@ -68,6 +68,7 @@ pub(super) struct PtyClient {
     scope: TerminalScope,
     handle: TerminalHandle,
     closed: Arc<AtomicBool>,
+    cleared_rows: Arc<AtomicUsize>,
 }
 
 impl PtyClient {
@@ -81,6 +82,8 @@ impl PtyClient {
         let worker_runtime = runtime.clone();
         let worker_authority = authority.clone();
         let worker_scope = scope.clone();
+        let cleared_rows = Arc::<AtomicUsize>::default();
+        let worker_cleared_rows = cleared_rows.clone();
         runtime.tokio_handle().spawn(async move {
             let auth = GpuiTerminalAuthority {
                 runtime: worker_runtime.clone(),
@@ -101,11 +104,15 @@ impl PtyClient {
                             .resize(&auth, &worker_scope, handle, cols, rows)
                             .await;
                     }
-                    PtyCommand::ClearAtPrompt => {
-                        let _ = worker_runtime
+                    PtyCommand::ClearAtPrompt { rows } => {
+                        worker_cleared_rows.store(rows, Ordering::Release);
+                        let cleared = worker_runtime
                             .terminals()
                             .clear_at_prompt(&auth, &worker_scope, handle)
                             .await;
+                        if !cleared.unwrap_or_default() {
+                            worker_cleared_rows.store(0, Ordering::Release);
+                        }
                     }
                 }
             }
@@ -117,6 +124,7 @@ impl PtyClient {
             scope,
             handle,
             closed: Arc::new(AtomicBool::new(false)),
+            cleared_rows,
         }
     }
 
@@ -137,10 +145,19 @@ impl PtyClient {
         let _ = self.tx.try_send(PtyCommand::Resize { cols, rows });
     }
 
-    pub(super) fn clear_at_prompt(&self) {
-        if !self.closed.load(Ordering::Acquire) {
-            let _ = self.tx.try_send(PtyCommand::ClearAtPrompt);
+    pub(super) fn clear_at_prompt(&self, above: usize) {
+        if above > 0 && !self.closed.load(Ordering::Acquire) {
+            let _ = (self.tx).try_send(PtyCommand::ClearAtPrompt { rows: above + 1 });
         }
+    }
+
+    pub(super) fn take_cleared_rows(&self, scrolled_off: usize) -> usize {
+        let take = |rows: usize| {
+            let left = rows.saturating_sub(scrolled_off);
+            Some(if left > 1 { left } else { 0 })
+        };
+        let rows = (self.cleared_rows).fetch_update(Ordering::AcqRel, Ordering::Acquire, take);
+        rows.unwrap_or_default().min(scrolled_off)
     }
 
     pub(super) fn close(&self) {

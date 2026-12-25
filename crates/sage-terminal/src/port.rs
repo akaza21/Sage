@@ -260,7 +260,7 @@ impl TerminalSessionPort {
         authority: &dyn TerminalAuthority,
         scope: &TerminalScope,
         handle: TerminalHandle,
-    ) -> Result<(), TerminalError> {
+    ) -> Result<bool, TerminalError> {
         self.with_session(authority, scope, handle, |s| s.process.clear_at_prompt())
             .await
     }
