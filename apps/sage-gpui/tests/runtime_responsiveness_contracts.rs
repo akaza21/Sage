@@ -34,14 +34,16 @@ impl NotificationSink for RecordingSink {
 
 #[test]
 fn agents_know_the_active_project_right_after_a_restart() {
-    let created = ProjectWithChat::new();
-    let reopened = BackendRuntime::open_in(created.folder.join("profile")).unwrap();
-    for runtime in [&created.runtime, &reopened] {
-        assert_eq!(
-            runtime.synced_acp_project_id(),
-            Some(created.project.id.clone())
-        );
-    }
+    let ProjectWithChat {
+        runtime,
+        project,
+        folder,
+        ..
+    } = ProjectWithChat::new();
+    assert_eq!(runtime.synced_acp_project_id().as_ref(), Some(&project.id));
+    drop(runtime);
+    let reopened = BackendRuntime::open_in(folder.join("profile")).unwrap();
+    assert_eq!(reopened.synced_acp_project_id(), Some(project.id));
 }
 
 #[tokio::test]

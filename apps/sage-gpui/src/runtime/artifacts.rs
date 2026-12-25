@@ -25,6 +25,13 @@ pub(super) fn wire_artifacts_mcp(acp: &AcpService, events: &broadcast::Sender<Ba
 }
 
 impl BackendRuntime {
+    fn artifacts_changed(&self, project_id: &str, chat_id: &str) {
+        self.emit(BackendEvent::ArtifactsChanged {
+            project_id: project_id.to_owned(),
+            chat_id: chat_id.to_owned(),
+        });
+    }
+
     pub fn list_chat_artifacts(
         &self,
         project_id: &str,
@@ -51,10 +58,7 @@ impl BackendRuntime {
 
     pub fn upsert_chat_artifact(&self, input: &CreateArtifactInput) -> AppResult<ArtifactRecord> {
         let record = self.inner.database.artifacts().create_artifact(input)?;
-        self.emit(BackendEvent::ArtifactsChanged {
-            project_id: record.summary.project_id.clone(),
-            chat_id: record.summary.chat_id.clone(),
-        });
+        self.artifacts_changed(&record.summary.project_id, &record.summary.chat_id);
         Ok(record)
     }
 
@@ -63,10 +67,7 @@ impl BackendRuntime {
         input: &CreateAnnotationInput,
     ) -> AppResult<ArtifactAnnotation> {
         let note = self.inner.database.artifacts().create_annotation(input)?;
-        self.emit(BackendEvent::ArtifactsChanged {
-            project_id: note.project_id.clone(),
-            chat_id: note.chat_id.clone(),
-        });
+        self.artifacts_changed(&note.project_id, &note.chat_id);
         Ok(note)
     }
 
@@ -86,10 +87,7 @@ impl BackendRuntime {
             comment,
         )?;
         if changed {
-            self.emit(BackendEvent::ArtifactsChanged {
-                project_id: project_id.to_owned(),
-                chat_id: chat_id.to_owned(),
-            });
+            self.artifacts_changed(project_id, chat_id);
         }
         Ok(changed)
     }
@@ -111,10 +109,7 @@ impl BackendRuntime {
             now_millis(),
         )?;
         if changed {
-            self.emit(BackendEvent::ArtifactsChanged {
-                project_id: project_id.to_owned(),
-                chat_id: chat_id.to_owned(),
-            });
+            self.artifacts_changed(project_id, chat_id);
         }
         Ok(changed)
     }
@@ -133,10 +128,7 @@ impl BackendRuntime {
             annotation_id,
         )?;
         if deleted {
-            self.emit(BackendEvent::ArtifactsChanged {
-                project_id: project_id.to_owned(),
-                chat_id: chat_id.to_owned(),
-            });
+            self.artifacts_changed(project_id, chat_id);
         }
         Ok(deleted)
     }

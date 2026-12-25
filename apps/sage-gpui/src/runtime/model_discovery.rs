@@ -5,8 +5,7 @@ use sage_acp_protocol::contract::ProjectGeneration;
 use sage_acp_protocol::intent::{BindingId, ModelId};
 use sage_acp_protocol::scheduler::RuntimeOwner;
 use sage_acp_protocol::session_config::{
-    ConfigId, ConfigIntent, ConfigKind, ConfigMutation, ConfigValue, ModeSelection, SessionConfig,
-    SessionConfigOverlay,
+    ConfigId, ConfigMutation, ConfigValue, ModeSelection, SessionConfig,
 };
 use sage_acp_service::{
     AdmittedBindingRecord, BindingProjectRoot, CodexDiscoveryWindow, CodexRunError,
@@ -16,6 +15,9 @@ use sage_core::error::{AppError, AppResult};
 use sage_db::database::Database;
 use sage_project::{ProjectRootAcquisitionError, ProjectRootAuthority};
 use sage_workbench_store::ProjectRegistryStore;
+
+use super::invalid_request;
+use super::live_config::{Choice, Offer, SETTING_POLLS, choose, offer, poll, wanted};
 
 pub(super) struct DirectProjectRoots {
     pub(super) project_id: sage_acp_protocol::contract::SageProjectId,
@@ -68,7 +70,7 @@ pub(super) fn resolve_launch_effort_choice(
     parsed_model: Option<&ModelId>,
     effort: Option<&str>,
 ) -> AppResult<Option<sage_acp_service::LaunchEffortChoice>> {
-    let Some(effort) = effort.map(str::trim).filter(|e| !e.is_empty()) else {
+    let Some(effort) = wanted(effort) else {
         return Ok(None);
     };
     let mut model = inner.acp.launch_model(admitted, project_root, parsed_model);
@@ -108,15 +110,13 @@ pub(super) fn format_activation_error(
     err: sage_acp_service::CodexSessionError,
 ) -> AppError {
     rt.emit(super::BackendEvent::HarnessesUpdated);
-    let err_dbg = format!("{err:?}");
-    let looks_like_auth = err_dbg.to_ascii_lowercase().contains("auth")
-        || err_dbg.to_ascii_lowercase().contains("sign")
-        || err_dbg.to_ascii_lowercase().contains("login")
-        || err_dbg.to_ascii_lowercase().contains("unauthorized");
+    let raw_error = format!("{err:?}");
+    let lowered = raw_error.to_ascii_lowercase();
+    let looks_like_auth = ["auth", "sign", "login"]
+        .iter()
+        .any(|word| lowered.contains(word));
     if let Some((name, sign_in)) = rt
-        .harness_definitions()
-        .into_iter()
-        .find(|h| h.binding_id.as_deref() == Some(binding_id))
+        .harness_of(binding_id)
         .and_then(|h| h.sign_in.map(|sign_in| (h.name, sign_in)))
         && (looks_like_auth
             || sign_in
@@ -128,24 +128,9 @@ pub(super) fn format_activation_error(
             "{name} needs sign-in. Sign in from Settings, Harnesses, then try again."
         ));
     }
-    tracing::warn!(binding_id, raw_error = %err_dbg, "activate session failed");
+    tracing::warn!(binding_id, %raw_error, "activate session failed");
     // P2-6: surface the specific redacted session-activation reason instead of a single generic string.
     AppError::InvalidRequest(err.user_message())
-}
-
-async fn wait_live_session_config(
-    inner: &super::RuntimeInner,
-    owner: &RuntimeOwner,
-) -> Option<SessionConfigOverlay> {
-    let mut overlay = inner.acp.live_session_config(owner).filter(|o| !o.removed);
-    for _ in 0..80 {
-        if overlay.is_some() {
-            break;
-        }
-        tokio::time::sleep(std::time::Duration::from_millis(25)).await;
-        overlay = inner.acp.live_session_config(owner).filter(|o| !o.removed);
-    }
-    overlay
 }
 
 pub(super) async fn apply_session_access_mode(
@@ -157,9 +142,9 @@ pub(super) async fn apply_session_access_mode(
     let Some(native) = sage_acp_core::session_mode(binding_id, access_mode) else {
         return Ok(());
     };
-    let Some(overlay) = wait_live_session_config(inner, owner).await else {
-        return Err(AppError::InvalidRequest(
-            "Timed out waiting for harness session configuration.".into(),
+    let Some(overlay) = poll(SETTING_POLLS, || inner.live_config(owner)).await else {
+        return Err(invalid_request(
+            "Timed out waiting for harness session configuration.",
         ));
     };
     match overlay.config.select_mode(native) {
@@ -168,27 +153,12 @@ pub(super) async fn apply_session_access_mode(
             "This harness session does not offer '{native}'; choose another access mode."
         ))),
         ModeSelection::Change { mutation, .. } => {
+            let timed_out = format!("Timed out switching harness session to '{native}'.");
+            let labels = ("access mode", timed_out);
+            let in_mode = |config: &SessionConfig| config.in_mode(native);
             inner
-                .acp
-                .configure_session(ConfigIntent {
-                    owner: owner.clone(),
-                    expected_config_revision: overlay.config_revision,
-                    mutation,
-                })
-                .map_err(|e| AppError::InvalidRequest(format!("set access mode failed: {e:?}")))?;
-            for _ in 0..80 {
-                let ready = inner
-                    .acp
-                    .live_session_config(owner)
-                    .is_some_and(|o| !o.removed && o.config.in_mode(native));
-                if ready {
-                    return Ok(());
-                }
-                tokio::time::sleep(std::time::Duration::from_millis(25)).await;
-            }
-            Err(AppError::InvalidRequest(format!(
-                "Timed out switching harness session to '{native}'."
-            )))
+                .change_setting(owner, &overlay, mutation, labels, in_mode)
+                .await
         }
     }
 }
@@ -252,8 +222,8 @@ pub(super) async fn resolve_launch_model_for_session(
                 continue;
             }
             Err(CodexRunError::Timeout) => {
-                return Err(AppError::InvalidRequest(
-                    "Codex is still busy starting another chat. Try again in a moment.".into(),
+                return Err(invalid_request(
+                    "Codex is still busy starting another chat. Try again in a moment.",
                 ));
             }
             prepared => prepared.map_err(model_discovery_failed)?,
@@ -284,9 +254,8 @@ pub(super) async fn resolve_launch_model_for_session(
 
 fn model_discovery_failed(error: impl std::fmt::Debug) -> AppError {
     tracing::warn!(raw_error = ?error, "Codex model discovery failed");
-    AppError::InvalidRequest(
-        "Codex stopped or did not answer while starting. Try again, or check Settings, Harnesses."
-            .into(),
+    invalid_request(
+        "Codex stopped or did not answer while starting. Try again, or check Settings, Harnesses.",
     )
 }
 
@@ -307,59 +276,27 @@ fn is_effort_key(key: &str) -> bool {
 /// is still waiting on an unreported effort option (e.g. resumed Codex session), does not
 /// offer it, or needs a `ConfigMutation`.
 pub fn select_effort_option(config: &SessionConfig, effort: Option<&str>) -> EffortSelection {
-    let explicit = effort.map(str::trim).filter(|e| !e.is_empty());
-    let Some(option) = config.config_options.as_slice().iter().find(|opt| {
-        opt.category
-            .as_ref()
-            .is_some_and(|c| is_effort_key(c.as_str()))
-            || is_effort_key(opt.id.as_str())
+    let explicit = wanted(effort);
+    let option = match offer(config, is_effort_key) {
+        Offer::Option(option) => option,
+        Offer::Unreported => return EffortSelection::PendingUnreported,
+        Offer::Missing if explicit.is_some() => return EffortSelection::NoLevels,
+        Offer::Missing => return EffortSelection::Current,
+    };
+    let default = option.default_value.as_ref().map(|value| value.as_str());
+    let Some(target) = explicit.or(default).or_else(|| {
+        let value = ConfigId::new("value", "default").ok()?;
+        let value = ConfigValue::Select { value };
+        let offered = config.validate_value(option.id.as_str(), &value).is_ok();
+        offered.then_some("default")
     }) else {
-        if config
-            .unreported
-            .as_slice()
-            .iter()
-            .any(|id| is_effort_key(id.as_str()))
-        {
-            return EffortSelection::PendingUnreported;
-        }
-        return if explicit.is_some() {
-            EffortSelection::NoLevels
-        } else {
-            EffortSelection::Current
-        };
-    };
-    let target = match explicit {
-        Some(eff) => eff,
-        None => {
-            if let Some(def) = option.default_value.as_ref() {
-                def.as_str()
-            } else if let Ok(def_id) = ConfigId::new("value", "default")
-                && config
-                    .validate_value(option.id.as_str(), &ConfigValue::Select { value: def_id })
-                    .is_ok()
-            {
-                "default"
-            } else {
-                return EffortSelection::Current;
-            }
-        }
-    };
-    if let ConfigKind::Select { current_value, .. } = &option.kind
-        && current_value.as_str() == target
-    {
         return EffortSelection::Current;
-    }
-    let Ok(id) = ConfigId::new("value", target) else {
-        return EffortSelection::NotOffered;
     };
-    let value = ConfigValue::Select { value: id };
-    if config.validate_value(option.id.as_str(), &value).is_err() {
-        return EffortSelection::NotOffered;
+    match choose(config, option, target) {
+        Choice::Current => EffortSelection::Current,
+        Choice::NotOffered => EffortSelection::NotOffered,
+        Choice::Change(mutation) => EffortSelection::Change(mutation),
     }
-    EffortSelection::Change(ConfigMutation::Option {
-        config_id: option.id.clone(),
-        value,
-    })
 }
 
 /// Applies the requested thinking effort (or resets to default when `None`) on an active session.
@@ -369,19 +306,13 @@ pub(super) async fn apply_session_effort(
     owner: &RuntimeOwner,
     effort: Option<&str>,
 ) -> AppResult<bool> {
-    let explicit = effort.map(str::trim).filter(|e| !e.is_empty());
-    let mut overlay = None;
-    for _ in 0..80 {
-        let cur = inner.acp.live_session_config(owner).filter(|o| !o.removed);
-        if let Some(o) = cur
-            && select_effort_option(&o.config, explicit) != EffortSelection::PendingUnreported
-        {
-            overlay = Some(o);
-            break;
-        }
-        tokio::time::sleep(std::time::Duration::from_millis(25)).await;
-    }
-    let Some(overlay) = overlay else {
+    let explicit = wanted(effort);
+    let reported = || {
+        inner.live_config(owner).filter(|live| {
+            select_effort_option(&live.config, explicit) != EffortSelection::PendingUnreported
+        })
+    };
+    let Some(overlay) = poll(SETTING_POLLS, reported).await else {
         return Ok(explicit.is_none());
     };
     let label = explicit.unwrap_or("default");
@@ -395,24 +326,12 @@ pub(super) async fn apply_session_effort(
         }
         EffortSelection::Change(mutation) => mutation,
     };
+    let timed_out = format!("Timed out switching thinking effort to '{label}'.");
+    let labels = ("thinking effort", timed_out);
+    let applied =
+        |config: &SessionConfig| select_effort_option(config, explicit) == EffortSelection::Current;
     inner
-        .acp
-        .configure_session(ConfigIntent {
-            owner: owner.clone(),
-            expected_config_revision: overlay.config_revision,
-            mutation,
-        })
-        .map_err(|e| AppError::InvalidRequest(format!("set thinking effort failed: {e:?}")))?;
-    for _ in 0..80 {
-        let ready = inner.acp.live_session_config(owner).is_some_and(|o| {
-            !o.removed && select_effort_option(&o.config, explicit) == EffortSelection::Current
-        });
-        if ready {
-            return Ok(true);
-        }
-        tokio::time::sleep(std::time::Duration::from_millis(25)).await;
-    }
-    Err(AppError::InvalidRequest(format!(
-        "Timed out switching thinking effort to '{label}'."
-    )))
+        .change_setting(owner, &overlay, mutation, labels, applied)
+        .await?;
+    Ok(true)
 }

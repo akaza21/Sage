@@ -29,6 +29,7 @@ pub use self::turn_ops::build_command_prompt;
 pub use self::worktrees::{AGENT_IS_WORKING, ProjectWorktree, WorktreeUsers};
 mod external_vault;
 mod git;
+mod live_config;
 mod model_discovery;
 pub(crate) mod new_session;
 mod open_requests;
@@ -158,6 +159,10 @@ pub enum BackendEvent {
 }
 
 use self::event_batch::GpuiProjectionSink;
+
+fn invalid_request(err: impl std::fmt::Display) -> AppError {
+    AppError::InvalidRequest(err.to_string())
+}
 
 /// Shared, thread-safe handle to all Sage backend engines.
 #[derive(Clone)]
