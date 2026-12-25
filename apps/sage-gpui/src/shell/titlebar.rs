@@ -15,7 +15,7 @@ use crate::popover::BoundsCell;
 use crate::shell::{NewChat, OpenChatSearch, ToggleRightPane, ToggleTerminal, with_keys};
 use crate::state::{ActiveOverlay, SurfacePage, WorkbenchState};
 use crate::theme::{SagePalette, sage_mark_icon};
-use crate::ui::{Labeled as _, picks};
+use crate::ui::{Labeled as _, picks, tinted_icon};
 
 use super::editor_menus::{ALL_TITLES_VIEWPORT, EditorMenus};
 use super::notch::{Notch, NotchRoom, notch_room};
@@ -265,11 +265,11 @@ fn render_right(
                     .text_size(px(13.0))
                     .font_weight(FontWeight::MEDIUM)
                     .labeled(with_keys("New thread", &NewChat, cx))
-                    .child(
-                        Icon::new(AssetIcon::SquarePen)
-                            .size(px(15.0))
-                            .text_color(palette.text_primary),
-                    )
+                    .child(tinted_icon(
+                        AssetIcon::SquarePen,
+                        15.0,
+                        palette.text_primary,
+                    ))
                     .child(div().text_color(palette.text_primary).child("New thread"))
                     .on_click(picks(state, |s, _, cx| s.create_new_chat(cx))),
             )

@@ -5,7 +5,7 @@ use gpui::{
     IntoElement, ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled as _,
     Window, canvas, div, prelude::FluentBuilder as _, px, relative,
 };
-use gpui_component::{Icon, IconName, StyledExt as _, h_flex};
+use gpui_component::{IconName, StyledExt as _, h_flex};
 
 use super::shape::NotchRoom;
 use super::{FADE_OUT, Layer, Mode, Notch};
@@ -13,7 +13,7 @@ use crate::requests::tick;
 use crate::shell::{OpenChatSearch, OpenInbox, OpenQuickOpen, keys_of};
 use crate::state::{ANSWER_HOLD, ActiveOverlay};
 use crate::theme::SagePalette;
-use crate::ui::{Labeled as _, Status, text_button, words};
+use crate::ui::{Labeled as _, Status, text_button, tinted_icon, words};
 
 const ROW_DELAY_MS: u64 = 90;
 const ROW_STEP_MS: u64 = 20;
@@ -186,11 +186,7 @@ impl Notch {
                         state.show_overlay(opens, cx);
                     });
                 }))
-                .child(
-                    Icon::new(IconName::Search)
-                        .size(px(14.0))
-                        .text_color(palette.text_muted),
-                )
+                .child(tinted_icon(IconName::Search, 14.0, palette.text_muted))
                 .when(!only_icon, |search| {
                     search.child(
                         words(13.0, palette.text_primary, text)

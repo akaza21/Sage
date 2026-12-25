@@ -1,14 +1,14 @@
 use gpui::{AnyElement, App, Div, Entity, MouseButton, Stateful, div, prelude::*, px, relative};
 use gpui_component::button::{Button, ButtonVariants as _};
 use gpui_component::scroll::ScrollableElement as _;
-use gpui_component::{Icon, IconName, Sizable as _, h_flex, v_flex};
+use gpui_component::{IconName, Sizable as _, h_flex, v_flex};
 use gpui_kit_assets::IconName as AssetIcon;
 use sage_domain::chat::WorkbenchWindowMode;
 
 use crate::popover::{popover_surface, render_anchored_popover};
 use crate::state::{MessageAction, ToastMessage, WorkbenchState};
 use crate::theme::SagePalette;
-use crate::ui::{ghost_icon_button, picks, words};
+use crate::ui::{ghost_icon_button, picks, tinted_icon, words};
 
 pub(crate) const MESSAGE_LIST_ID: &str = "message-list";
 
@@ -101,13 +101,7 @@ pub(super) fn message_card(
         .items_start()
         .gap(px(8.0))
         .p(px(10.0))
-        .child(
-            Icon::new(icon)
-                .size(px(16.0))
-                .mt(px(3.0))
-                .flex_shrink_0()
-                .text_color(tint),
-        )
+        .child(tinted_icon(icon, 16.0, tint).mt(px(3.0)).flex_shrink_0())
         .child(
             div()
                 .flex_1()

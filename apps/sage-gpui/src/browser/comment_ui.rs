@@ -13,7 +13,7 @@ use crate::theme::SagePalette;
 
 use super::BrowserPane;
 use super::comment_cdp::CommentDrag;
-use crate::ui::{Labeled as _, words};
+use crate::ui::{Labeled as _, tinted_icon, words};
 
 const OUTLINE_BLUE: u32 = 0x3b82f6;
 const SEND_BLUE: u32 = 0x2563eb;
@@ -50,11 +50,11 @@ pub(super) fn render_ask_harness_pill(
         .on_click(cx.listener(|this, _, window, cx| {
             this.toggle_comment_mode(window, cx);
         }))
-        .child(
-            Icon::new(AssetIcon::MessageSquare)
-                .size(px(13.0))
-                .text_color(if commenting { blue } else { p.text_secondary }),
-        )
+        .child(tinted_icon(
+            AssetIcon::MessageSquare,
+            13.0,
+            if commenting { blue } else { p.text_secondary },
+        ))
         .when(!compact, |d| {
             d.child(
                 words(

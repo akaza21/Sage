@@ -1,6 +1,6 @@
 use gpui::{AnyElement, Context, Entity, MouseButton, Role, Task, Window, div, prelude::*, px};
 use gpui_component::scroll::ScrollableElement as _;
-use gpui_component::{Icon, IconName, h_flex, v_flex};
+use gpui_component::{IconName, h_flex, v_flex};
 use sage_domain::project::WorkspaceEntry;
 use sage_domain::resource::ResourceRef;
 use sage_workbench_store::EditorValue;
@@ -13,7 +13,7 @@ use crate::popover::{
 use crate::shell::with_keys;
 use crate::state::{ActiveOverlay, WorkbenchState};
 use crate::theme::SagePalette;
-use crate::ui::{Labeled as _, MenuRow, context_menu_surface, menu_caption};
+use crate::ui::{Labeled as _, MenuRow, context_menu_surface, menu_caption, tinted_icon};
 
 use super::GoToSymbol;
 use super::symbols::DocumentSymbol;
@@ -85,10 +85,7 @@ impl PathBar {
                 });
             }))
             .children(symbol.as_ref().map(|symbol| {
-                Icon::new(symbol.icon())
-                    .size(px(13.0))
-                    .flex_shrink_0()
-                    .text_color(palette.accent_text)
+                tinted_icon(symbol.icon(), 13.0, palette.accent_text).flex_shrink_0()
             }))
             .child(div().min_w_0().truncate().child(name.to_owned()));
         Some(part.into_any_element())
@@ -255,12 +252,8 @@ impl Render for PathBar {
             .map(str::to_owned);
         let path = self.resource.shown_path().to_owned();
         let last = self.part_bounds.len() - 1;
-        let chevron = || {
-            Icon::new(IconName::ChevronRight)
-                .size(px(12.0))
-                .flex_shrink_0()
-                .text_color(palette.text_dim)
-        };
+        let chevron =
+            || tinted_icon(IconName::ChevronRight, 12.0, palette.text_dim).flex_shrink_0();
         let mut parts = path.split('/').enumerate().map(|(part, name)| {
             let name = name.to_owned();
             let label = format!("Files next to {name}");

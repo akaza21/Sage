@@ -8,7 +8,7 @@ use gpui::{
     ParentElement, Role, StatefulInteractiveElement, Styled, Task, Toggled, Window, div,
     prelude::FluentBuilder as _, px,
 };
-use gpui_component::{Icon, IconName, StyledExt as _, h_flex, input::InputState, v_flex};
+use gpui_component::{IconName, StyledExt as _, h_flex, input::InputState, v_flex};
 use sage_workbench_store::Visit;
 
 use super::SettingsView;
@@ -17,7 +17,7 @@ use super::ui::{action_button, card_row, card_section, divider, linear_card, set
 use crate::browser::ClearTimeRange;
 use crate::theme::SagePalette;
 use crate::ui::KeyboardStop as _;
-use crate::ui::words;
+use crate::ui::{tinted_icon, words};
 
 pub(super) struct BrowserDataState {
     pub clear_modal_open: bool,
@@ -285,11 +285,7 @@ fn data_type_checkbox(
                 .items_center()
                 .justify_center()
                 .when(checked && enabled, |el| {
-                    el.child(
-                        Icon::new(IconName::Check)
-                            .size(px(10.0))
-                            .text_color(palette.accent_text),
-                    )
+                    el.child(tinted_icon(IconName::Check, 10.0, palette.accent_text))
                 }),
         )
         .child(

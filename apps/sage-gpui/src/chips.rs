@@ -5,10 +5,11 @@ use gpui::{
     ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled as _, Window, div,
     prelude::FluentBuilder as _, px,
 };
-use gpui_component::{Icon, IconName, h_flex};
+use gpui_component::{IconName, h_flex};
 
 use crate::theme::SagePalette;
 use crate::ui::KeyboardStop as _;
+use crate::ui::tinted_icon;
 
 /// Shared toggleable filter chip (`V4`).
 pub fn filter_chip(
@@ -62,11 +63,7 @@ pub fn filter_chip(
         .button_stop(label.clone(), palette)
         .on_click(on_click)
         .when(selected && !compact, |d| {
-            d.child(
-                Icon::new(IconName::Check)
-                    .size(px(11.0))
-                    .text_color(p.accent),
-            )
+            d.child(tinted_icon(IconName::Check, 11.0, p.accent))
         })
         .child(
             div()

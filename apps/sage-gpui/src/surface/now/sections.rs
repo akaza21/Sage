@@ -10,7 +10,7 @@ use super::model::SHORT_LIST;
 use super::thread_rows::{only_thread, thread_list};
 use crate::state::SurfacePage;
 use crate::theme::SagePalette;
-use crate::ui::{Labeled as _, section_heading};
+use crate::ui::{Labeled as _, section_heading, tinted_icon};
 
 impl NowPage {
     pub(super) fn section_head(
@@ -59,11 +59,11 @@ impl NowPage {
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.state.update(cx, |s, cx| s.open_surface_page(page, cx));
                     }))
-                    .child(
-                        Icon::new(IconName::ChevronRight)
-                            .size(px(13.0))
-                            .text_color(palette.text_muted),
-                    ),
+                    .child(tinted_icon(
+                        IconName::ChevronRight,
+                        13.0,
+                        palette.text_muted,
+                    )),
             )
     }
 

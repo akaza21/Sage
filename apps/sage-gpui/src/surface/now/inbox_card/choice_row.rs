@@ -3,10 +3,11 @@ use gpui::{
     SharedString, Stateful, StatefulInteractiveElement as _, Styled as _, div,
     prelude::FluentBuilder as _, px,
 };
-use gpui_component::{Icon, IconName, StyledExt as _, h_flex, v_flex};
+use gpui_component::{IconName, StyledExt as _, h_flex, v_flex};
 
 use crate::requests::choice_colors;
 use crate::theme::SagePalette;
+use crate::ui::tinted_icon;
 
 pub(super) fn choice_row(
     id: String,
@@ -84,10 +85,8 @@ pub(super) fn key_badge(number: usize, primary: bool, palette: &SagePalette) -> 
 }
 
 pub(super) fn tick(color: Hsla) -> AnyElement {
-    Icon::new(IconName::Check)
-        .size(px(14.0))
+    tinted_icon(IconName::Check, 14.0, color)
         .flex_shrink_0()
-        .text_color(color)
         .into_any_element()
 }
 

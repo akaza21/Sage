@@ -9,12 +9,12 @@ use gpui::{
 };
 use gpui_component::button::{Button, ButtonVariants as _};
 use gpui_component::input::Input;
-use gpui_component::{Icon, IconName, Sizable as _, StyledExt as _, h_flex, v_flex};
+use gpui_component::{IconName, Sizable as _, StyledExt as _, h_flex, v_flex};
 
 use crate::popover::popover_surface;
 use crate::state::{BrowserSettingsTarget, SettingsSection};
 use crate::theme::SagePalette;
-use crate::ui::{MenuRow, menu_separator, words};
+use crate::ui::{MenuRow, menu_separator, tinted_icon, words};
 
 use super::BrowserPane;
 
@@ -216,7 +216,7 @@ fn zoom_seg_btn(id: &'static str, icon: IconName, enabled: bool, p: SagePalette)
         .items_center()
         .justify_center()
         .when(enabled, |d| d.cursor_pointer().hover(|h| h.bg(p.row_hover)))
-        .child(Icon::new(icon).size(px(12.0)).text_color(fg))
+        .child(tinted_icon(icon, 12.0, fg))
 }
 
 /// Anchored popover for `⋯ -> Pin web app` (`T6`, replacing the always-on Pinned Apps bar).

@@ -10,12 +10,12 @@ use gpui::{
     Styled as _, div, prelude::*, px, rgb, transparent_black,
 };
 use gpui_component::chart::{AreaChart, BarChart, LineChart, PieChart};
-use gpui_component::{Icon, IconName, h_flex, v_flex};
+use gpui_component::{IconName, h_flex, v_flex};
 use sage_core::widget_spec::{ChartKind, ChartSeries, DEFAULT_CHART_HEIGHT_PX, WidgetTone};
 
 use super::state::tone_color;
 use crate::theme::SagePalette;
-use crate::ui::words;
+use crate::ui::{tinted_icon, words};
 
 /// Eight high-contrast chart series colors tuned for Sage Dark & Light surfaces.
 pub fn chart_series_palette(p: &SagePalette) -> [Hsla; 8] {
@@ -351,11 +351,7 @@ fn render_empty_chart(
                 .gap(px(6.0))
                 .text_size(px(12.0))
                 .text_color(p.text_muted)
-                .child(
-                    Icon::new(IconName::LayoutDashboard)
-                        .size(px(14.0))
-                        .text_color(p.text_muted),
-                )
+                .child(tinted_icon(IconName::LayoutDashboard, 14.0, p.text_muted))
                 .child(reason.to_owned()),
         )
         .into_any_element()

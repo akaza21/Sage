@@ -8,7 +8,7 @@ use gpui::{
     div, prelude::*, px,
 };
 use gpui_component::button::{Button, ButtonVariants as _};
-use gpui_component::{Icon, IconName, Sizable as _, h_flex, v_flex};
+use gpui_component::{IconName, Sizable as _, h_flex, v_flex};
 use gpui_kit_assets::IconName as AssetIcon;
 use url::Url;
 
@@ -17,7 +17,7 @@ use crate::state::WorkbenchState;
 use crate::theme::{MONO_FONT_FAMILY, SagePalette};
 use crate::ui::ghost_icon_button;
 use crate::ui::toast;
-use crate::ui::{copy_and_toast, words};
+use crate::ui::{copy_and_toast, tinted_icon, words};
 
 /// Formats duration in seconds as `MM:SS` or `HH:MM:SS`.
 pub fn format_media_duration(secs: f32) -> String {
@@ -122,11 +122,7 @@ pub fn render_video_viewer(
                 .flex()
                 .items_center()
                 .justify_center()
-                .child(
-                    Icon::new(AssetIcon::Images)
-                        .size(px(18.0))
-                        .text_color(p.accent_text),
-                ),
+                .child(tinted_icon(AssetIcon::Images, 18.0, p.accent_text)),
         )
         .child(words(
             11.0,

@@ -1,7 +1,7 @@
 //! Heading of the Changes section with its buttons, the notice about cut lists, and Discard All.
 
 use gpui::{AnyElement, Context, Div, SharedString, Window, div, prelude::*, px};
-use gpui_component::{Disableable as _, Icon, IconName, Selectable as _, h_flex};
+use gpui_component::{Disableable as _, IconName, Selectable as _, h_flex};
 use gpui_kit_assets::IconName as AssetIcon;
 use sage_domain::repository::RootRepositoryStatus;
 
@@ -15,7 +15,7 @@ use super::rail_git::GitRailState;
 use super::rail_git_menus::{render_more_menu, render_recent_commits};
 use super::rail_git_tree::{ScmViewMode, truncated_cap_banner_text};
 use super::rail_rows::pane_header;
-use crate::ui::{first_click, panel_icon_button, words};
+use crate::ui::{first_click, panel_icon_button, tinted_icon, words};
 
 pub(super) fn render_changes_header(
     git: &GitRailState,
@@ -127,12 +127,7 @@ pub(super) fn render_truncated_cap_strip(p: SagePalette) -> AnyElement {
         .bg(p.subcard)
         .border_1()
         .border_color(p.hairline)
-        .child(
-            Icon::new(IconName::Info)
-                .size(px(12.0))
-                .flex_shrink_0()
-                .text_color(p.warning),
-        )
+        .child(tinted_icon(IconName::Info, 12.0, p.warning).flex_shrink_0())
         .child(
             words(
                 11.0,

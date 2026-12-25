@@ -5,13 +5,13 @@ use gpui::{
     prelude::FluentBuilder as _, px,
 };
 use gpui_component::{
-    Icon, IconName, Sizable as _, StyledExt as _,
+    IconName, Sizable as _, StyledExt as _,
     button::{Button, ButtonVariants as _},
     h_flex, v_flex,
 };
 
 use crate::theme::SagePalette;
-use crate::ui::words;
+use crate::ui::{tinted_icon, words};
 
 use super::BrowserPane;
 use super::omnibox_rules::host_of_url;
@@ -214,11 +214,7 @@ pub(super) fn render_browser_error_page(
                 .w_full()
                 .max_w(px(460.0))
                 .gap(px(12.0))
-                .child(
-                    Icon::new(IconName::Globe)
-                        .size(px(28.0))
-                        .text_color(p.text_muted),
-                )
+                .child(tinted_icon(IconName::Globe, 28.0, p.text_muted))
                 .child(words(18.0, p.text_primary, err.heading.clone()).font_semibold())
                 .child(words(13.0, p.text_secondary, err.detail.clone()).whitespace_normal())
                 .when(!err.suggestions.is_empty(), |col| {

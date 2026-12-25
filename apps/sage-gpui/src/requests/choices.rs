@@ -8,6 +8,7 @@ use sage_acp_protocol::intent::ToolCategory;
 
 use super::RequestCard;
 use crate::theme::{MONO_FONT_FAMILY, SagePalette};
+use crate::ui::tinted_icon;
 
 pub(crate) fn is_file_change(category: ToolCategory) -> bool {
     matches!(
@@ -182,8 +183,5 @@ pub(crate) fn tick(on_light: bool, palette: &SagePalette) -> Icon {
     } else {
         palette.success
     };
-    Icon::new(IconName::Check)
-        .size(px(14.0))
-        .flex_shrink_0()
-        .text_color(color)
+    tinted_icon(IconName::Check, 14.0, color).flex_shrink_0()
 }

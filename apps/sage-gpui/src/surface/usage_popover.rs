@@ -8,7 +8,7 @@ use gpui::{
     ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled as _, div,
     prelude::FluentBuilder as _, px,
 };
-use gpui_component::{Icon, IconName, h_flex, v_flex};
+use gpui_component::{IconName, h_flex, v_flex};
 use gpui_kit_assets::IconName as AssetIcon;
 use sage_acp_service::{HarnessQuotaDto, ProviderUsageSummaryDto, QuotaWindowDto};
 use sage_domain::harness::{HarnessBrand, HarnessDefinition};
@@ -18,7 +18,7 @@ use crate::agent::brand_color;
 use crate::state::{SettingsSection, WorkbenchState};
 use crate::theme::{SagePalette, harness_mark_tinted};
 use crate::ui::KeyboardStop as _;
-use crate::ui::words;
+use crate::ui::{tinted_icon, words};
 
 pub(super) type CloseCard = Rc<dyn Fn(&mut App)>;
 
@@ -283,11 +283,7 @@ pub(super) fn render_provider_usage_popover(
                                 .runtime
                                 .spawn_quota_probe_with_trigger(trigger);
                         })
-                        .child(
-                            Icon::new(AssetIcon::RotateCw)
-                                .size(px(11.5))
-                                .text_color(palette.text_muted),
-                        ),
+                        .child(tinted_icon(AssetIcon::RotateCw, 11.5, palette.text_muted)),
                 )
                 .when_some(on_close, |row, close| {
                     row.child(
@@ -302,11 +298,7 @@ pub(super) fn render_provider_usage_popover(
                             .cursor_pointer()
                             .hover(move |s| s.bg(palette.row_hover))
                             .on_click(move |_, _, cx| close(cx))
-                            .child(
-                                Icon::new(IconName::Close)
-                                    .size(px(12.0))
-                                    .text_color(palette.text_muted),
-                            ),
+                            .child(tinted_icon(IconName::Close, 12.0, palette.text_muted)),
                     )
                 }),
         );

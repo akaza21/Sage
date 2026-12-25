@@ -3,12 +3,12 @@ use gpui::{
     SharedString, Styled as _, div, px,
 };
 use gpui_component::input::{Input, InputState};
-use gpui_component::{Icon, IconName, Sizable as _, h_flex, v_flex};
+use gpui_component::{IconName, Sizable as _, h_flex, v_flex};
 
 use crate::loading::render_load_error_box;
 use crate::state::WorkbenchState;
 use crate::theme::SagePalette;
-use crate::ui::words;
+use crate::ui::{tinted_icon, words};
 
 pub(super) const PAGE_MAX_PX: f32 = 780.0;
 pub(super) const PAGE_INSET_PX: f32 = 24.0;
@@ -61,12 +61,7 @@ pub(super) fn search_field(search: &Entity<InputState>, palette: SagePalette) ->
         .bg(palette.input_bg)
         .border_1()
         .border_color(palette.hairline_strong)
-        .child(
-            Icon::new(IconName::Search)
-                .size(px(14.0))
-                .flex_shrink_0()
-                .text_color(palette.text_muted),
-        )
+        .child(tinted_icon(IconName::Search, 14.0, palette.text_muted).flex_shrink_0())
         .child(
             div().flex_1().min_w_0().child(
                 Input::new(search)

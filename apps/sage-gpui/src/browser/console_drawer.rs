@@ -9,7 +9,7 @@ use gpui::{
     StatefulInteractiveElement, Styled, div, px,
 };
 use gpui_component::scroll::ScrollableElement as _;
-use gpui_component::{ActiveTheme as _, Icon, IconName, StyledExt as _, h_flex, v_flex};
+use gpui_component::{ActiveTheme as _, IconName, StyledExt as _, h_flex, v_flex};
 use sage_browser::DiagnosticRings;
 use sage_core::limits::BROWSER_LIMITS;
 use sage_core::text::clip_utf8;
@@ -21,7 +21,7 @@ use crate::theme::SagePalette;
 use super::BrowserPane;
 use super::chromium::{CdpError, ChromiumSession};
 use super::worker::WorkerCommand;
-use crate::ui::{Labeled as _, words};
+use crate::ui::{Labeled as _, tinted_icon, words};
 
 const MAX_PENDING_CONSOLE_BATCH: usize = 64;
 
@@ -298,11 +298,7 @@ pub(super) fn render_console_drawer(
                                 .on_click(cx.listener(|this, _, _, cx| {
                                     this.toggle_console_drawer(cx);
                                 }))
-                                .child(
-                                    Icon::new(IconName::Close)
-                                        .size(px(12.0))
-                                        .text_color(p.text_muted),
-                                ),
+                                .child(tinted_icon(IconName::Close, 12.0, p.text_muted)),
                         ),
                 ),
         )

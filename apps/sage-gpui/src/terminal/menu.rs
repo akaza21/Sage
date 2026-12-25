@@ -6,7 +6,7 @@ use gpui::{
     px,
 };
 use gpui_component::button::{Button, ButtonVariants as _};
-use gpui_component::{Icon, IconName, Sizable as _, h_flex, v_flex};
+use gpui_component::{IconName, Sizable as _, h_flex, v_flex};
 
 use crate::popover::{closing, popover_surface, render_anchored_popover};
 use crate::theme::SagePalette;
@@ -15,7 +15,7 @@ use super::TerminalDock;
 use super::authority::HOME_TERMINAL_PROJECT_ID;
 use super::header::HEADER_HEIGHT;
 use super::header_menu::{HeaderMenu, dock_item};
-use crate::ui::{ContextMenu, ghost_icon_button, words};
+use crate::ui::{ContextMenu, ghost_icon_button, tinted_icon, words};
 
 pub(super) fn render_other_projects_popover(
     dock: &TerminalDock,
@@ -223,9 +223,7 @@ pub(super) fn render_paste_guard_bar(
                         .gap(px(6.0))
                         .items_center()
                         .child(
-                            Icon::new(IconName::CircleAlert)
-                                .size(px(13.0))
-                                .text_color(palette.warning),
+                            tinted_icon(IconName::CircleAlert, 13.0, palette.warning),
                         )
                         .child(
                             words(12.0, palette.text_primary, format!(

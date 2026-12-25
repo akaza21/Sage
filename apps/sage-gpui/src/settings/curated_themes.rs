@@ -7,12 +7,13 @@ use gpui::{
     StatefulInteractiveElement as _, Styled as _, Window, canvas, div, prelude::FluentBuilder as _,
     px, rgb,
 };
-use gpui_component::{Icon, IconName, h_flex, v_flex};
+use gpui_component::{IconName, h_flex, v_flex};
 use sage_workbench_store::UiTheme;
 
 use super::rows::{muted_text, row_title};
 use crate::theme::{DarkThemePreset, SagePalette};
 use crate::ui::KeyboardStop as _;
+use crate::ui::tinted_icon;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct CuratedTheme {
@@ -282,11 +283,7 @@ fn render_theme_tile(
                             .items_center()
                             .justify_center()
                             .flex_shrink_0()
-                            .child(
-                                Icon::new(IconName::Check)
-                                    .size(px(9.5))
-                                    .text_color(palette.text_inverse),
-                            ),
+                            .child(tinted_icon(IconName::Check, 9.5, palette.text_inverse)),
                     )
                 }),
         )

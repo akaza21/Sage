@@ -3,7 +3,7 @@
 
 use gpui::{AnyElement, App, Div, Entity, div, prelude::*, px};
 use gpui_component::button::{Button, ButtonVariants as _};
-use gpui_component::{Disableable as _, Icon, IconName, Selectable as _, Sizable as _, h_flex};
+use gpui_component::{Disableable as _, IconName, Selectable as _, Sizable as _, h_flex};
 use sage_domain::resource::ResourceRef;
 use sage_ui_model::{
     EditorChatPopoverMode, EditorReviewIntent, EditorReviewScope, EditorReviewSession,
@@ -13,7 +13,7 @@ use sage_ui_model::{
 use crate::runtime::ChatTurn;
 use crate::state::WorkbenchState;
 use crate::theme::SagePalette;
-use crate::ui::ghost_icon_button;
+use crate::ui::{ghost_icon_button, tinted_icon};
 
 use super::review_parts::set_popover_mode;
 use ReviewChoice::{Chat, Scope};
@@ -187,11 +187,7 @@ pub(super) fn render_review_bar(
             .border_b_1()
             .border_color(palette.hairline)
             .text_xs()
-            .child(
-                Icon::new(IconName::Bot)
-                    .size(px(14.0))
-                    .text_color(palette.accent_text),
-            )
+            .child(tinted_icon(IconName::Bot, 14.0, palette.accent_text))
             .child(
                 words(1.0).children(
                     REVIEW_SCOPES
