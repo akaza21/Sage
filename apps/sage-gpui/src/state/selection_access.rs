@@ -148,6 +148,21 @@ impl WorkbenchState {
         (next.resolved_mode, next.notice)
     }
 
+    pub(super) fn drop_wider_unsent_access(&mut self) {
+        self.access_memory.step_downs.remove(DRAFT_CHAT_KEY);
+        let chosen = self.effective_access_mode_for(DRAFT_CHAT_KEY, false);
+        let admitted = self
+            .harness_for_chat(DRAFT_CHAT_KEY)
+            .map_or(&[][..], |h| &h.access_modes);
+        let default = resolve_harness_access_mode(admitted, None, false);
+        if let Some(sel) = self.chat_selections.get_mut(DRAFT_CHAT_KEY) {
+            sel.access_before_plan = None;
+            if access_rank(chosen) > access_rank(default) {
+                sel.access_mode = Some(default);
+            }
+        }
+    }
+
     pub(super) fn carry_access_step_down(&mut self, from: &str, to: &str) {
         if let Some(step) = self.access_memory.step_downs.remove(from) {
             self.access_memory.step_downs.insert(to.to_owned(), step);

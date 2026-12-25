@@ -346,7 +346,7 @@ fn a_new_chat_goes_into_the_open_folder_until_it_is_detached(cx: &mut TestAppCon
 #[gpui::test]
 fn a_folder_without_chats_does_not_take_over_the_access_of_another_chat(cx: &mut TestAppContext) {
     let profile = temp_dir("folder-access");
-    let (first, second) = (temp_dir("folder-access-a"), temp_dir("folder-access-b"));
+    let [first, second, third] = ["a", "b", "c"].map(|name| temp_dir(&format!("access-{name}")));
     let runtime = BackendRuntime::open_in(profile.clone()).unwrap();
     let project = runtime.create_project(&first).unwrap().project.unwrap().id;
     let chat = runtime.create_chat(&project).unwrap();
@@ -362,13 +362,27 @@ fn a_folder_without_chats_does_not_take_over_the_access_of_another_chat(cx: &mut
         let key = s.active_chat_key();
         assert_eq!(s.selection_for_chat(&key).access_mode, None);
 
+        s.select_access_mode_for_chat(&key, full, cx);
+        s.composer_drafts.insert(key.clone(), "unsent".into());
+        runtime.create_project(&third).unwrap();
+        s.reload_bootstrap();
         let read_only = Some(SessionAccessMode::ReadOnly);
+        assert_eq!(s.selection_for_chat(&key).access_mode, read_only);
+        assert_eq!(s.composer_drafts[&key], "unsent");
+
+        s.select_access_mode_for_chat(&key, full, cx);
+        s.create_chat_in_project(&project, cx).unwrap();
+        assert_eq!(s.selected_access_mode, full, "chosen for this new chat");
+
+        runtime.create_project(&third).unwrap();
+        s.active_chat_id = None;
+        s.reload_bootstrap();
         s.select_access_mode_for_chat(&key, read_only, cx);
         s.create_new_chat(cx);
         let made = s.active_chat_id.clone().unwrap();
         assert_eq!(s.selection_for_chat(&made).access_mode, read_only);
     });
-    for folder in [profile, first, second] {
+    for folder in [profile, first, second, third] {
         let _ = fs::remove_dir_all(folder);
     }
 }
