@@ -1,8 +1,7 @@
 //! Tool label/path formatting helpers and shared expandable Input / Output detail drawer.
 
-use gpui::{AnyElement, Div, FontWeight, Hsla, SharedString, Stateful, div, prelude::*, px};
+use gpui::{AnyElement, App, Div, FontWeight, Hsla, SharedString, Stateful, div, prelude::*, px};
 use gpui_component::{Icon, h_flex, v_flex};
-use gpui_kit_assets::IconName as AssetIcon;
 use sage_acp_protocol::intent::SafeResourceLocation;
 
 use super::display_prefs::{ToolRowEnv, toggle_disclosure};
@@ -23,12 +22,6 @@ pub(super) fn tool_row_shell(id: SharedString, icon: Icon) -> Stateful<Div> {
         .items_center()
         .rounded(px(6.0))
         .child(icon)
-}
-
-pub(super) fn tool_row(id: String, icon: AssetIcon, env: &ToolRowEnv<'_>) -> Stateful<Div> {
-    let muted = env.palette.text_muted;
-    let icon = Icon::new(icon).size(px(12.5));
-    tool_row_shell(id.into(), icon.text_color(env.state_color(muted, muted)))
 }
 
 /// Renders the expand/collapse chevron for a tool row's Input/Output drawer.

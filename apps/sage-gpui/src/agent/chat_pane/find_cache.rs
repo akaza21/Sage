@@ -225,69 +225,52 @@ pub(super) fn collect_find_pass_zero_clone(
     let mut item_idx = 0usize;
     for (turn_idx, (vm, turn, _)) in turns.iter().enumerate() {
         for item in turn.items.as_slice() {
-            let is_prompt_id = vm.prompt_item_ids.iter().any(|pid| pid == &item.id);
-            match &item.content {
-                ItemContent::UserPrompt { text }
-                | ItemContent::Text {
-                    role: TextRole::User,
-                    text,
-                    ..
-                } => {
-                    let count = count_user_bubble_find_matches(text.as_str(), needle);
-                    for occurrence_in_item in 0..count {
-                        matches.push(FindMatch {
-                            turn_idx,
-                            item_idx,
-                            seg_idx: 0,
-                            occurrence_in_item,
-                            is_user_prompt: true,
-                        });
-                    }
-                }
-                ItemContent::Text { text, .. } if !text.as_str().is_empty() => {
-                    let item_id = item.id.as_str();
-                    let mounted = RenderedFindRegistry::views_for_item(scope, item_id, cx);
-                    if !mounted.is_empty() {
-                        for (seg_idx, tv_state) in mounted {
-                            let count = count_text_view_find_matches(&tv_state, needle, cx);
-                            for occurrence_in_item in 0..count {
-                                matches.push(FindMatch {
-                                    turn_idx,
-                                    item_idx,
-                                    seg_idx,
-                                    occurrence_in_item,
-                                    is_user_prompt: false,
-                                });
-                            }
-                        }
-                    } else if let Some(cached) =
-                        parse_cache.lookup_cached(item_id, item.revision.get())
-                    {
-                        for (seg_idx, tv_state) in cached {
-                            let count = count_text_view_find_matches(tv_state, needle, cx);
-                            for occurrence_in_item in 0..count {
-                                matches.push(FindMatch {
-                                    turn_idx,
-                                    item_idx,
-                                    seg_idx: *seg_idx,
-                                    occurrence_in_item,
-                                    is_user_prompt: false,
-                                });
-                            }
-                        }
-                    } else {
-                        misses.push(UnmountedFindMiss {
-                            turn_idx,
-                            item_idx,
-                            item_id: item_id.to_owned(),
-                            revision: item.revision.get(),
-                            text: text.as_str().to_owned(),
-                        });
-                    }
-                }
-                _ => {}
-            }
+            let at = item_idx;
             item_idx += 1;
+            let (text, is_user_prompt) = match &item.content {
+                ItemContent::UserPrompt { text } => (text.as_str(), true),
+                ItemContent::Text { role, text, .. } => {
+                    let is_prompt =
+                        *role == TextRole::User || vm.prompt_item_ids.contains(&item.id);
+                    (text.as_str(), is_prompt)
+                }
+                _ => continue,
+            };
+            if text.is_empty() {
+                continue;
+            }
+            let mut found = |seg_idx, count| {
+                matches.extend((0..count).map(|occurrence_in_item| FindMatch {
+                    turn_idx,
+                    item_idx: at,
+                    seg_idx,
+                    occurrence_in_item,
+                    is_user_prompt,
+                }));
+            };
+            if is_user_prompt {
+                found(0, count_user_bubble_find_matches(text, needle));
+                continue;
+            }
+            let item_id = item.id.as_str();
+            let mounted = RenderedFindRegistry::views_for_item(scope, item_id, cx);
+            if !mounted.is_empty() {
+                for (seg_idx, view) in mounted {
+                    found(seg_idx, count_text_view_find_matches(&view, needle, cx));
+                }
+            } else if let Some(cached) = parse_cache.lookup_cached(item_id, item.revision.get()) {
+                for (seg_idx, view) in cached {
+                    found(*seg_idx, count_text_view_find_matches(view, needle, cx));
+                }
+            } else {
+                misses.push(UnmountedFindMiss {
+                    turn_idx,
+                    item_idx: at,
+                    item_id: item_id.to_owned(),
+                    revision: item.revision.get(),
+                    text: text.to_owned(),
+                });
+            }
         }
     }
     (matches, misses)

@@ -89,44 +89,38 @@ pub(super) fn render_subagent_transcript_view(
                       is_latest_turn: bool,
                       base_item_idx: usize| {
         let selector = format!("sub-turn-row-{}", projection.id.as_str());
-        let turn = render_turn(
-            pane_ref,
-            turn,
-            projection,
-            &TurnRenderCtx {
-                chat_id: Some(chat_id),
-                harness_id: view.identity.harness_id.as_deref(),
-                harness_brand,
-                harness_display_name,
-                author: None,
-                chat_running,
-                is_latest_turn,
-                read_only: true,
-                access_is_read_only: true,
-                auth_recovered: false,
-                hide_user_bubble: false,
-                base_item_idx,
-                active_find: None,
-                find_query: None,
-                shimmer_phase: 0.0,
-                transcript_display,
-                turn_actions: super::turn_actions::TurnMessageActions::default(),
-                viewed_images: &[],
-                resolved_images: &[],
-                resolved_attachments: &[],
-                resolved_attachment_names: &[],
-                turn_items: projection.items.as_slice(),
-                artifact_ctx: Default::default(),
-                annotation_marks: None,
-            },
-            None,
-            palette,
-            pane,
-        );
+        let ctx = TurnRenderCtx {
+            chat_id: Some(chat_id),
+            harness_id: view.identity.harness_id.as_deref(),
+            harness_brand,
+            harness_display_name,
+            author: None,
+            chat_running,
+            is_latest_turn,
+            read_only: true,
+            access_is_read_only: true,
+            auth_recovered: false,
+            hide_user_bubble: false,
+            base_item_idx,
+            active_find: None,
+            find_query: None,
+            shimmer_phase: 0.0,
+            transcript_display,
+            turn_actions: super::turn_actions::TurnMessageActions::default(),
+            viewed_images: &[],
+            resolved_images: &[],
+            resolved_attachments: &[],
+            resolved_attachment_names: &[],
+            turn_items: projection.items.as_slice(),
+            artifact_ctx: Default::default(),
+            annotation_marks: None,
+        };
+        let turn = render_turn(pane_ref, turn, projection, &ctx, None, palette, pane);
         div()
             .id(SharedString::from(selector.clone()))
             .debug_selector(move || selector.clone())
             .child(turn)
+            .into_any_element()
     };
 
     let mut body = conversation_column()

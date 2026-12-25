@@ -1,6 +1,5 @@
 //! Scroll pagination controls and async page loading for `ChatPane` (`S-61`, `S-104`).
 
-use std::sync::Arc;
 use std::time::Instant;
 
 use gpui::{
@@ -20,6 +19,7 @@ use super::earlier_turns::{
     SCROLL_TOP_LOAD_THRESHOLD_PX,
 };
 use crate::agent::widgets::conversation_column;
+use crate::runtime::BackendRuntime;
 use crate::theme::SagePalette;
 
 pub(super) const LOAD_EARLIER_ROW_PX: f32 = 28.0;
@@ -176,7 +176,7 @@ pub(super) fn render_jump_to_latest_row(
 
 /// Reads one page of a chat's history, or nothing if it cannot be read.
 fn fetch_page(
-    runtime: Arc<AppRuntime>,
+    runtime: BackendRuntime,
     project_id: String,
     chat_id: String,
     cursor: PageCursor,

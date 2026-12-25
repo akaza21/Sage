@@ -120,6 +120,15 @@ impl ToolRowEnv<'_> {
         }
     }
 
+    /// The color of an icon that does not stand out while the tool waits for approval.
+    pub(super) fn quiet_color(&self, done: Hsla) -> Hsla {
+        let muted = self.palette.text_muted;
+        match self.tool_state {
+            Some(ToolState::WaitingForApproval) => muted,
+            _ => self.state_color(done, muted),
+        }
+    }
+
     pub(super) fn text_color(&self) -> Hsla {
         if self.is_live() {
             self.palette.text_muted

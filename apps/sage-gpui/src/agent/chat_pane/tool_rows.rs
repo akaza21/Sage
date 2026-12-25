@@ -96,8 +96,12 @@ pub(super) fn render_file_tool_row(
     let text = file_tool_line(presentation, env.tool_state, env.input_summary).unwrap_or_default();
     let word = tool_state_word(env.tool_state)
         .filter(|_| env.tool_state != Some(ToolState::WaitingForApproval));
-    let icon = Icon::new(icon).text_color(env.state_color(done, muted));
-    render_resource_row(id, icon, &text, word, None, resources, env)
+    let icon = Icon::new(icon)
+        .size(px(12.5))
+        .text_color(env.quiet_color(done));
+    let extras = extract_resources(resources).len().saturating_sub(1);
+    let note = (extras > 0).then(|| format!("+{extras} more"));
+    render_resource_row(id, icon, &text, word, note, resources, env)
 }
 
 pub(super) fn render_search_row(
@@ -108,12 +112,13 @@ pub(super) fn render_search_row(
     match_count: Option<u32>,
     env: &ToolRowEnv<'_>,
 ) -> AnyElement {
-    let muted = env.palette.text_muted;
     let mut text = filled(Some(query)).unwrap_or(label).to_owned();
     if env.is_live() {
         text.insert_str(0, "Searching ");
     }
-    let icon = Icon::new(IconName::Search).text_color(env.state_color(muted, muted));
+    let icon = Icon::new(IconName::Search)
+        .size(px(12.0))
+        .text_color(env.quiet_color(env.palette.text_muted));
     let word = tool_state_word(env.tool_state);
     let matches = match_count.map(|count| format!("{count} matches"));
     render_resource_row(id, icon, &text, word, matches, resources, env)
@@ -134,11 +139,10 @@ fn render_resource_row(
         Some((first, extras)) => (Some(first.clone()), extras),
         None => (None, &[][..]),
     };
-    let note = note.or_else(|| (!extras.is_empty()).then(|| format!("+{} more", extras.len())));
     let (input, output) = (filled(env.input_summary), filled(env.output_summary));
     let has_io = input.is_some() || output.is_some();
     let opens_file = first.is_some();
-    let row = tool_row_shell(SharedString::from(id.clone()), icon.size(px(12.5)))
+    let row = tool_row_shell(SharedString::from(id.clone()), icon)
         .child(
             env.moving_text(text, env.text_color())
                 .flex_1()
