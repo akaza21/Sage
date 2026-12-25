@@ -50,7 +50,7 @@ use crate::ui::Status;
 
 const FRAME_PAD_PX: f32 = 8.0;
 const MAX_RAIL_PINS: usize = 6;
-const AGES_CHANGE_AFTER: Duration = Duration::from_secs(60);
+pub(crate) const AGES_CHANGE_AFTER: Duration = Duration::from_secs(60);
 const RAIL_CLOSED_PX: f32 = 56.0;
 const RAIL_OPEN_PX: f32 = 228.0;
 

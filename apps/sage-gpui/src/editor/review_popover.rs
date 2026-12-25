@@ -1,7 +1,4 @@
-use gpui::{
-    App, Context, Entity, FocusHandle, Pixels, StyleRefinement, Subscription, Window, div,
-    prelude::*, px,
-};
+use gpui::{App, Context, Entity, FocusHandle, Pixels, Subscription, Window, div, prelude::*, px};
 use gpui_component::{IconName, StyledExt as _, h_flex, v_flex};
 use gpui_kit_assets::IconName as AssetIcon;
 use sage_ui_model::{EditorChatPopoverMode, HarnessMark};
@@ -10,7 +7,7 @@ use super::review_parts::{render_pill, set_popover_mode};
 use crate::agent::{ChatPane, ChatSlot, EDITOR_CHAT_WIDTH};
 use crate::state::WorkbenchState;
 use crate::theme::harness_mark;
-use crate::ui::{cached_unless_screen_reader, ghost_icon_button};
+use crate::ui::ghost_icon_button;
 
 const FLOATING_HEIGHT: Pixels = px(420.0);
 const FLOATING_HEIGHT_WITH_REQUEST: Pixels = px(640.0);
@@ -135,11 +132,7 @@ impl Render for ReviewPopover {
             .overflow_hidden()
             .border_1()
             .child(header)
-            .child(div().flex_1().min_h_0().child(cached_unless_screen_reader(
-                self.chat.clone(),
-                StyleRefinement::default().size_full(),
-                window,
-            )));
+            .child(div().flex_1().min_h_0().child(self.chat.clone()));
         if mode == EditorChatPopoverMode::Docked {
             card.size_full()
                 .rounded(px(8.0))

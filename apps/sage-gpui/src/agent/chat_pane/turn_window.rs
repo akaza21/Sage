@@ -2,8 +2,9 @@ use std::collections::{HashMap, HashSet};
 use std::time::{Duration, Instant};
 
 use gpui::{
-    AnyElement, App, Context, Div, Entity, InteractiveElement as _, IntoElement as _, Pixels,
-    ScrollHandle, Styled as _, Task, Window, canvas, px,
+    AnyElement, App, Context, Div, Entity, InteractiveElement as _, IntoElement,
+    ParentElement as _, Pixels, Render, ScrollHandle, Styled as _, Subscription, Task, WeakEntity,
+    Window, canvas, div, px,
 };
 use gpui_component::text::TextViewState;
 use sage_acp_protocol::contract::EntityRevision;
@@ -14,7 +15,9 @@ use super::ChatPane;
 use super::earlier_turns_ui::{LOAD_EARLIER_ROW_PX, TURN_GAP_PX};
 use super::find_registry::RenderedFindRegistry;
 use super::finished_work::centered_turn_slot;
+use super::return_banner::{LoadedChatBodyProps, render_transcript};
 use super::selectable_md::{ActiveSelectionScope, SelectionScope};
+use crate::surface::AGES_CHANGE_AFTER;
 use crate::theme::{active_conversation_width, active_ui_density, active_ui_font_size};
 
 const SETTLE_TIME: Duration = Duration::from_millis(500);
@@ -46,6 +49,41 @@ pub(super) struct TurnFrame {
     first_row: usize,
     draws_all: bool,
     is_settling: bool,
+}
+
+pub(super) struct Transcript {
+    pane: WeakEntity<ChatPane>,
+    pub(super) props: LoadedChatBodyProps,
+    _pane_changes: Subscription,
+    _ages: Task<()>,
+}
+
+impl Transcript {
+    pub(super) fn new(pane: &Entity<ChatPane>, cx: &mut Context<Self>) -> Self {
+        Self {
+            pane: pane.downgrade(),
+            props: LoadedChatBodyProps::default(),
+            _pane_changes: cx.observe(pane, |_, _, cx| cx.notify()),
+            _ages: cx.spawn(async move |transcript, cx| {
+                loop {
+                    cx.background_executor().timer(AGES_CHANGE_AFTER).await;
+                    if transcript.update(cx, |_, cx| cx.notify()).is_err() {
+                        return;
+                    }
+                }
+            }),
+        }
+    }
+}
+
+impl Render for Transcript {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let props = &self.props;
+        let drawn = self
+            .pane
+            .update(cx, |pane, cx| render_transcript(pane, props, window, cx));
+        div().size_full().children(drawn.ok())
+    }
 }
 
 impl TurnWindow {

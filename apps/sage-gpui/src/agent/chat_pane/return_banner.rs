@@ -1,14 +1,5 @@
 //! Return-to-origin-thread pill banner and turn-scroll helper for `ChatPane`.
 
-use gpui::{
-    AnyElement, Context, Entity, InteractiveElement as _, IntoElement, MouseButton,
-    ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled as _, div,
-    prelude::FluentBuilder as _, px,
-};
-use gpui_component::scroll::ScrollableElement as _;
-use gpui_component::{IconName, h_flex, v_flex};
-use sage_acp_protocol::intent::session_event::SessionNoticeLevel;
-
 use super::ChatPane;
 use super::approval::latest_pending_permission_item;
 use super::approval_card::render_request_card;
@@ -17,13 +8,11 @@ use super::earlier_turns::should_reattach_live_for_activity;
 use super::earlier_turns_ui::{
     LoadEarlierRowProps, TURN_GAP_PX, render_jump_to_latest_row, render_load_earlier_turns_row,
 };
-use super::finished_work::{centered_turn_slot, render_finished_work};
+use super::finished_work::{centered_turn_slot, render_finished_work, render_session_notices};
 use super::image_cache::resolve_chronological_turn_media;
 use super::outline_rail::render_outline_rail;
 use super::pane_ops::slot_width;
-use super::pending_turn::{
-    chat_has_live_work, render_pending_send_turn, render_session_notices_strip,
-};
+use super::pending_turn::{chat_has_live_work, render_pending_send_turn};
 pub(super) use super::retry_folding::LoadedChatBodyProps;
 use super::retry_folding::{ChronologicalTurnsRenderArgs, render_chronological_turn_rows};
 use super::scroll_owner::{ScrollWriteKind, TranscriptScrollOwner};
@@ -34,7 +23,14 @@ use super::turn_window::render_turn_row;
 use crate::back_button::BackButton;
 use crate::state::{ChatScrollMemory, DRAFT_CHAT_KEY, WorkbenchState};
 use crate::theme::SagePalette;
-use crate::ui::ghost_icon_button;
+use crate::ui::{cached_unless_screen_reader, ghost_icon_button};
+use gpui::{
+    AnyElement, Context, Entity, InteractiveElement as _, IntoElement, MouseButton,
+    ParentElement as _, SharedString, StatefulInteractiveElement as _, StyleRefinement,
+    Styled as _, div, prelude::FluentBuilder as _, px,
+};
+use gpui_component::scroll::ScrollableElement as _;
+use gpui_component::{IconName, h_flex, v_flex};
 
 const SHRINKS_BEFORE_THE_REQUEST: f32 = 1_000_000.0;
 
@@ -98,15 +94,14 @@ pub(super) fn sync_render_lifecycle(
     }
 }
 
-pub(super) fn render_loaded_chat_body(
+pub(super) fn render_transcript(
     pane_ref: &mut ChatPane,
-    props: &LoadedChatBodyProps<'_>,
-    palette: &SagePalette,
-    pane: &Entity<ChatPane>,
+    props: &LoadedChatBodyProps,
     window: &mut gpui::Window,
     cx: &mut Context<ChatPane>,
 ) -> AnyElement {
-    let (chat_id, active_pid) = (props.chat_id, props.active_pid);
+    let (chat_id, active_pid) = (props.chat_id.as_deref(), props.active_pid.as_deref());
+    let (pane, palette) = (&cx.entity(), &pane_ref.state.read(cx).palette());
     let slot_tag = pane_ref.slot.tag();
     let scope = SelectionScope::ChatPane(ChatScopeSlot::from_tag(slot_tag));
     let chat_key = chat_id.unwrap_or(DRAFT_CHAT_KEY);
@@ -175,10 +170,6 @@ pub(super) fn render_loaded_chat_body(
     }
     let chat_running =
         pending_send.is_some() || chat.is_some_and(|c| c.view.cancellable_turn_id.is_some());
-    let pending_approval = chat.and_then(latest_pending_permission_item);
-    let pending_count = chat
-        .filter(|_| pending_approval.is_some())
-        .map_or(0, pending_permission_count);
     let mut scroll = v_flex()
         .id(SharedString::from(format!("chat-scroll-{slot_tag}")))
         .size_full()
@@ -294,27 +285,6 @@ pub(super) fn render_loaded_chat_body(
         scroll = scroll.child(centered_turn_slot(links));
     }
     pane_ref.resize_anchor.set_child_count(scroll_child_count);
-    let visible_notices: Vec<_> = chat
-        .map(|c| {
-            c.page
-                .session_notices
-                .iter()
-                .filter(|n| {
-                    !n.diagnostic
-                        && !(n.level == SessionNoticeLevel::Info && n.usage_limit.is_some())
-                        && (!(n.text.as_str())
-                            .starts_with(sage_acp_core::CODEX_REFUSES_EDITS_START)
-                            || state_snap.codex_refuses_edits_in(chat_key))
-                        && (n.text.as_str())
-                            .strip_suffix(crate::runtime::new_session::FORGETS_EARLIER_MESSAGES)
-                            .is_none_or(|name| {
-                                (state_snap.harness_for_chat(chat_key))
-                                    .is_none_or(|harness| harness.name == name)
-                            })
-                })
-                .collect()
-        })
-        .unwrap_or_default();
     let scroll_area = div()
         .relative()
         .size_full()
@@ -324,42 +294,71 @@ pub(super) fn render_loaded_chat_body(
         ))
         .vertical_scrollbar(&pane_ref.scroll_handle)
         .into_any_element();
-    let body =
-        v_flex()
-            .flex_1()
-            .min_h_0()
-            .w_full()
-            .child(
-                div()
-                    .min_h_0()
-                    .w_full()
-                    .map(|transcript| match pending_approval {
-                        Some(_) => transcript.flex_shrink(SHRINKS_BEFORE_THE_REQUEST),
-                        None => transcript.flex_1(),
-                    })
-                    .child(wrap_chat_scroll_with_selection_scope(
-                        pane_ref,
-                        chat_id,
-                        scroll_area,
-                        palette,
-                        cx,
-                    )),
-            )
-            .when(!visible_notices.is_empty(), |col| {
-                col.child(render_session_notices_strip(&visible_notices, palette))
-            })
-            .children(pending_approval.and_then(|item| {
-                render_request_card(pane_ref, item, pending_count, pane, palette, cx)
-            }))
-            .when(pending_approval.is_some(), |column| {
-                column.child(div().flex_1())
-            })
-            .child(pane_ref.composer.clone())
-            .into_any_element();
     if let Some(frame) = drawn_frame {
         pane_ref.turn_window.finish(frame, cx);
     }
-    body
+    wrap_chat_scroll_with_selection_scope(pane_ref, chat_id, scroll_area, palette, cx)
+}
+
+pub(super) fn render_loaded_chat_body(
+    pane_ref: &mut ChatPane,
+    props: LoadedChatBodyProps,
+    palette: &SagePalette,
+    pane: &Entity<ChatPane>,
+    window: &mut gpui::Window,
+    cx: &mut Context<ChatPane>,
+) -> AnyElement {
+    let chat_key = props
+        .chat_id
+        .as_deref()
+        .unwrap_or(DRAFT_CHAT_KEY)
+        .to_owned();
+    pane_ref
+        .transcript
+        .update(cx, |transcript, _| transcript.props = props);
+    let state_snap = pane_ref.state.read(cx);
+    let chat = state_snap.chat_pages.get(&chat_key);
+    if chat.is_none() && !state_snap.pending_send_turns.contains_key(&chat_key) {
+        return div().into_any_element();
+    }
+    let pending_approval = chat.and_then(latest_pending_permission_item);
+    let pending_count = chat
+        .filter(|_| pending_approval.is_some())
+        .map_or(0, pending_permission_count);
+    let transcript = pane_ref.transcript.clone();
+    let transcript = match pending_approval {
+        Some(_) => transcript.into_any_element(),
+        None => {
+            cached_unless_screen_reader(transcript, StyleRefinement::default().size_full(), window)
+        }
+    };
+    let notices =
+        chat.and_then(|chat| render_session_notices(chat, &chat_key, state_snap, palette));
+    v_flex()
+        .flex_1()
+        .min_h_0()
+        .w_full()
+        .child(
+            div()
+                .min_h_0()
+                .w_full()
+                .map(|transcript| match pending_approval {
+                    Some(_) => transcript.flex_shrink(SHRINKS_BEFORE_THE_REQUEST),
+                    None => transcript.flex_1(),
+                })
+                .child(transcript),
+        )
+        .children(notices)
+        .children(
+            pending_approval.and_then(|item| {
+                render_request_card(pane_ref, item, pending_count, pane, palette, cx)
+            }),
+        )
+        .when(pending_approval.is_some(), |column| {
+            column.child(div().flex_1())
+        })
+        .child(pane_ref.composer.clone())
+        .into_any_element()
 }
 
 pub(super) fn render_return_thread_banner(
