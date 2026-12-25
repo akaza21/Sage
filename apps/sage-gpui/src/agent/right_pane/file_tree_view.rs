@@ -20,6 +20,7 @@ use crate::theme::SagePalette;
 
 use super::file_tree::RightPaneFileTree;
 use super::{AgentRightPane, notice_row, split_path};
+use crate::popover::closing;
 use crate::ui::{ContextMenu, ghost_icon_button};
 
 const FILES_TREE_CTX_MENU_ID: &str = "rp-files-tree-ctx";
@@ -30,7 +31,6 @@ pub(super) fn render_files_tree_context_menu(
     cx: &mut Context<AgentRightPane>,
 ) -> Option<AnyElement> {
     let target = pane.file_context_menu.clone()?;
-    let ent = cx.entity();
     let palette = pane.state.read(cx).palette();
     let menu = ContextMenu::new(
         FILES_TREE_CTX_MENU_ID,
@@ -43,13 +43,7 @@ pub(super) fn render_files_tree_context_menu(
         )],
     )
     .width(200.0);
-    let close = move |cx: &mut App| {
-        ent.update(cx, |this, cx| {
-            if this.file_context_menu.take().is_some() {
-                cx.notify();
-            }
-        });
-    };
+    let close = closing(&cx.entity(), |pane| pane.file_context_menu.take().is_some());
     Some(menu.render(palette, window, close, cx))
 }
 

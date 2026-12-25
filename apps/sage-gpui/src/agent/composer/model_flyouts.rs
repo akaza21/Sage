@@ -1,19 +1,22 @@
 //! Cascading flyout cards (`More models`, `Older models`, `Effort`) for `model_menu.rs`.
 
 use gpui::{
-    Div, Entity, FontWeight, InteractiveElement as _, IntoElement, MouseButton, ParentElement as _,
-    SharedString, StatefulInteractiveElement as _, Styled as _, div, prelude::FluentBuilder as _,
-    px,
+    Div, Entity, FontWeight, InteractiveElement as _, MouseButton, ParentElement as _,
+    SharedString, Stateful, StatefulInteractiveElement as _, Styled as _, div,
+    prelude::FluentBuilder as _, px,
 };
 use gpui_component::scroll::ScrollableElement as _;
 use gpui_component::{h_flex, v_flex};
 use sage_domain::harness::{HarnessBrand, HarnessDefinition, ModelOption};
 
-use super::model_menu_parts::{RowMark, chosen_row, menu_row_hover, model_menu_row, opens_more};
+use super::model_menu_parts::{
+    RowMark, chosen_row, menu_row_hover, model_menu_row, on_enter, opens_more,
+};
+use super::popovers::ActivePopoverCtx;
 use super::{ComposerView, ModelFlyout};
 use crate::agent::brand_color;
-use crate::state::WorkbenchState;
 use crate::theme::{SagePalette, harness_mark_tinted};
+use crate::ui::picks;
 
 pub fn composer_bar_harnesses<'a>(
     harnesses: &'a [HarnessDefinition],
@@ -44,27 +47,14 @@ pub fn composer_bar_harnesses<'a>(
     ordered
 }
 
-pub(super) struct HarnessBarProps<'a> {
-    pub harnesses: &'a [HarnessDefinition],
-    pub disabled_harnesses: &'a [String],
-    pub selected_harness_id: Option<&'a str>,
-    pub slot_tag: &'a str,
-}
-
 pub(super) fn render_harness_bar(
-    props: &HarnessBarProps<'_>,
+    ctx: &ActivePopoverCtx<'_>,
     palette: &SagePalette,
-    state: &Entity<WorkbenchState>,
     composer: &Entity<ComposerView>,
-) -> gpui::Stateful<Div> {
-    let HarnessBarProps {
-        harnesses,
-        disabled_harnesses,
-        selected_harness_id,
-        slot_tag,
-    } = *props;
+) -> Stateful<Div> {
+    let (slot_tag, selected) = (ctx.slot_tag, ctx.selected_harness_id);
     let hover = menu_row_hover(palette);
-    let ordered = composer_bar_harnesses(harnesses, disabled_harnesses, selected_harness_id);
+    let ordered = composer_bar_harnesses(ctx.harnesses, ctx.disabled_harnesses, selected);
     let scrollable = ordered.len() > 5;
 
     let mut bar = h_flex()
@@ -76,7 +66,7 @@ pub(super) fn render_harness_bar(
         .pb(px(6.0))
         .gap(px(2.0));
     for h in ordered {
-        let is_sel = selected_harness_id == Some(h.id.as_str());
+        let is_sel = selected == Some(h.id.as_str());
         let is_avail = h.install_state == "available";
         let short = match h.id.as_str() {
             "claude-code" => "Claude",
@@ -89,8 +79,7 @@ pub(super) fn render_harness_bar(
             "gemini-cli" => "Gemini",
             _ => h.name.split_whitespace().next().unwrap_or(&h.name),
         };
-        let (comp, hid) = (composer.clone(), h.id.clone());
-        let _ = state;
+        let id = h.id.clone();
         let dot = if is_avail {
             brand_color(h.brand, palette)
         } else {
@@ -112,12 +101,9 @@ pub(super) fn render_harness_bar(
                 .when(is_sel, |d| d.bg(palette.row_selected))
                 .when(!is_avail, |d| d.opacity(0.55))
                 .hover(move |s| s.bg(hover))
-                .on_click(move |_, _, cx| {
-                    let target_hid = hid.clone();
-                    comp.update(cx, |c, cx| {
-                        c.preview_harness_tab(target_hid, cx);
-                    });
-                })
+                .on_click(picks(composer, move |c, _, cx| {
+                    c.preview_harness_tab(id.clone(), cx);
+                }))
                 .child(harness_mark_tinted(
                     &sage_ui_model::HarnessMark::from_harness(
                         h.brand,
@@ -169,174 +155,120 @@ pub(super) fn card_shell(width: f32, palette: &SagePalette) -> Div {
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
 }
 
-pub(super) struct ModelRowProps<'a> {
-    pub id: String,
-    pub model: &'a ModelOption,
-    pub selected: bool,
-    pub close_flyout_on_hover: bool,
-    pub chat_key: &'a str,
+pub(super) struct ShownModels<'a> {
+    pub ctx: &'a ActivePopoverCtx<'a>,
+    pub selected_id: Option<&'a str>,
+    pub most: &'a [&'a ModelOption],
+    pub more: &'a [&'a ModelOption],
+    pub older: &'a [&'a ModelOption],
+    pub effort_levels: &'a [String],
 }
 
-pub(super) fn render_model_row(
-    props: ModelRowProps<'_>,
-    palette: &SagePalette,
-    state: &Entity<WorkbenchState>,
-    composer: &Entity<ComposerView>,
-) -> impl IntoElement {
-    let mid = props.model.id.clone();
-    let ckey = props.chat_key.to_owned();
-    let selected = props.selected;
-    let close_flyout_on_hover = props.close_flyout_on_hover;
-    let model = props.model;
-    let st = state.clone();
-    let comp = composer.clone();
-    let hover_c = composer.clone();
-    let color = if selected {
-        palette.text_primary
-    } else {
-        palette.text_body
-    };
-    let check = format!("{}-check", props.id);
-    model_menu_row(props.id, RowMark::Model, model.name.clone(), color, palette)
-        .when(close_flyout_on_hover, |d| {
-            d.on_hover(move |&entered, _, cx| {
-                if entered {
-                    hover_c.update(cx, |c, cx| c.set_model_flyout(ModelFlyout::None, false, cx));
-                }
-            })
-        })
-        .on_click(move |_, win, cx| {
-            let _ = &st;
-            comp.update(cx, |c, cx| {
-                c.commit_model_selection(&ckey, mid.clone(), win, cx);
-            });
-        })
-        .when_some(model.context_window, |row, win| {
-            row.child(
-                div()
-                    .flex_shrink_0()
-                    .text_size(px(10.5))
-                    .font_weight(FontWeight::NORMAL)
-                    .text_color(palette.text_dim)
-                    .child(fmt_window_hint(win)),
-            )
-        })
-        .when(selected, |row| chosen_row(row, check, palette))
-}
-
-pub(super) struct MoreModelsProps<'a> {
-    pub more_models: &'a [&'a ModelOption],
-    pub older_models: &'a [&'a ModelOption],
-    pub selected_model_id: Option<&'a str>,
-    pub older_open: bool,
-    pub in_older: bool,
-    pub chat_key: &'a str,
-    pub slot_tag: &'a str,
-}
-
-pub(super) fn render_more_models_card(
-    props: &MoreModelsProps<'_>,
-    palette: &SagePalette,
-    state: &Entity<WorkbenchState>,
-    composer: &Entity<ComposerView>,
-) -> Div {
-    let mut card = card_shell(196.0, palette);
-    for (j, m) in props.more_models.iter().enumerate() {
-        let back_c = composer.clone();
-        card = card.child(
-            div()
-                .id(SharedString::from(format!(
-                    "m-more-wrap-{}-{j}",
-                    props.slot_tag
-                )))
-                .on_hover(move |&entered, _, cx| {
-                    if entered {
-                        back_c.update(cx, |c, cx| {
-                            if c.model_flyout == ModelFlyout::Older {
-                                c.set_model_flyout(ModelFlyout::More, true, cx);
-                            }
-                        });
-                    }
-                })
-                .child(render_model_row(
-                    ModelRowProps {
-                        id: format!("m-more-{}-{j}", props.slot_tag),
-                        model: m,
-                        selected: props.selected_model_id == Some(m.id.as_str()),
-                        close_flyout_on_hover: false,
-                        chat_key: props.chat_key,
-                    },
-                    palette,
-                    state,
-                    composer,
-                )),
-        );
+impl ShownModels<'_> {
+    pub(super) fn has_selected(&self, models: &[&ModelOption]) -> bool {
+        let selected = self.selected_id;
+        models.iter().any(|m| selected == Some(m.id.as_str()))
     }
-    if !props.older_models.is_empty() {
-        let hover_old = composer.clone();
-        let click_old = composer.clone();
-        let color = if props.older_open {
+
+    pub(super) fn rows(
+        &self,
+        prefix: &str,
+        models: &[&ModelOption],
+        palette: &SagePalette,
+        composer: &Entity<ComposerView>,
+    ) -> Vec<Stateful<Div>> {
+        let slot_tag = self.ctx.slot_tag;
+        let rows = models.iter().enumerate();
+        rows.map(|(at, model)| {
+            let id = format!("{prefix}-{slot_tag}-{at}");
+            let is_selected = self.has_selected(&[model]);
+            let color = if is_selected {
+                palette.text_primary
+            } else {
+                palette.text_body
+            };
+            let check = format!("{id}-check");
+            let (chat_key, model_id) = (self.ctx.chat_key.to_owned(), model.id.clone());
+            model_menu_row(id, RowMark::Model, model.name.clone(), color, palette)
+                .on_click(picks(composer, move |c, window, cx| {
+                    c.commit_model_selection(&chat_key, model_id.clone(), window, cx);
+                }))
+                .when_some(model.context_window, |row, tokens| {
+                    row.child(
+                        div()
+                            .flex_shrink_0()
+                            .text_size(px(10.5))
+                            .font_weight(FontWeight::NORMAL)
+                            .text_color(palette.text_dim)
+                            .child(fmt_window_hint(tokens)),
+                    )
+                })
+                .when(is_selected, |row| chosen_row(row, check, palette))
+        })
+        .collect()
+    }
+
+    pub(super) fn older_entry(&self, is_open: bool, palette: &SagePalette) -> Stateful<Div> {
+        let color = if is_open {
             palette.text_primary
         } else {
             palette.text_body
         };
-        card = card.child(
-            model_menu_row(
-                format!("m-older-btn-{}", props.slot_tag),
-                RowMark::Dot.when(props.in_older),
-                "Older models",
-                color,
-                palette,
-            )
-            .when(props.older_open, |d| d.bg(palette.row_selected))
-            .on_hover(move |&entered, _, cx| {
-                if entered {
-                    hover_old.update(cx, |c, cx| c.set_model_flyout(ModelFlyout::Older, true, cx));
-                }
-            })
-            .on_click(move |_, _, cx| {
-                click_old.update(cx, |c, cx| {
-                    let next = if !c.flyout_from_hover && c.model_flyout == ModelFlyout::Older {
-                        ModelFlyout::More
-                    } else {
-                        ModelFlyout::Older
-                    };
-                    c.set_model_flyout(next, false, cx);
-                });
-            })
-            .child(opens_more(palette)),
-        );
+        let id = format!("m-older-btn-{}", self.ctx.slot_tag);
+        let mark = RowMark::Dot.when(self.has_selected(self.older));
+        model_menu_row(id, mark, "Older models", color, palette)
+            .when(is_open, |row| row.bg(palette.row_selected))
+            .child(opens_more(palette))
     }
-    card
+}
+
+pub(super) fn render_more_models_card(
+    shown: &ShownModels<'_>,
+    older_open: bool,
+    palette: &SagePalette,
+    composer: &Entity<ComposerView>,
+) -> Div {
+    let slot_tag = shown.ctx.slot_tag;
+    let rows = shown.rows("m-more", shown.more, palette, composer);
+    let rows = rows.into_iter().enumerate().map(|(at, row)| {
+        div()
+            .id(SharedString::from(format!("m-more-wrap-{slot_tag}-{at}")))
+            .on_hover(on_enter(composer, |c, cx| {
+                if c.model_flyout == ModelFlyout::Older {
+                    c.set_model_flyout(ModelFlyout::More, true, cx);
+                }
+            }))
+            .child(row)
+    });
+    let older = (!shown.older.is_empty()).then(|| {
+        shown
+            .older_entry(older_open, palette)
+            .on_hover(on_enter(composer, |c, cx| {
+                c.set_model_flyout(ModelFlyout::Older, true, cx);
+            }))
+            .on_click(picks(composer, |c, _, cx| {
+                let next = if !c.flyout_from_hover && c.model_flyout == ModelFlyout::Older {
+                    ModelFlyout::More
+                } else {
+                    ModelFlyout::Older
+                };
+                c.set_model_flyout(next, false, cx);
+            }))
+    });
+    card_shell(196.0, palette).children(rows).children(older)
 }
 
 pub(super) fn render_older_models_card(
-    older_models: &[&ModelOption],
-    selected_model_id: Option<&str>,
-    chat_key: &str,
-    slot_tag: &str,
+    shown: &ShownModels<'_>,
     palette: &SagePalette,
-    state: &Entity<WorkbenchState>,
     composer: &Entity<ComposerView>,
 ) -> Div {
-    let mut inner = v_flex()
-        .id(SharedString::from(format!("m-older-scroll-{slot_tag}")))
+    let id = format!("m-older-scroll-{}", shown.ctx.slot_tag);
+    let list = v_flex()
+        .id(SharedString::from(id))
         .max_h(px(210.0))
         .gap(px(1.0))
-        .overflow_y_scrollbar();
-    for (j, m) in older_models.iter().enumerate() {
-        inner = inner.child(render_model_row(
-            ModelRowProps {
-                id: format!("m-older-{slot_tag}-{j}"),
-                model: m,
-                selected: selected_model_id == Some(m.id.as_str()),
-                close_flyout_on_hover: false,
-                chat_key,
-            },
-            palette,
-            state,
-            composer,
-        ));
-    }
-    card_shell(192.0, palette).child(inner)
+        .overflow_y_scrollbar()
+        .children(shown.rows("m-older", shown.older, palette, composer));
+    card_shell(192.0, palette).child(list)
 }

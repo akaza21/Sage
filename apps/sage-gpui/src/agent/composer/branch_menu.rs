@@ -12,39 +12,23 @@ use gpui_component::{Icon, IconName, Sizable as _, h_flex, v_flex};
 use gpui_kit_assets::IconName as AssetIcon;
 use sage_domain::chat::WorkbenchWindowMode;
 use sage_domain::project::ProjectSummary;
-use sage_domain::repository::ProjectRepositoryStatus;
-use sage_git::LocalBranchList;
-use sage_workbench_store::PullRequestRecord;
 
 use super::ComposerView;
 use super::location_menus::popover_header;
+use super::popovers::{ActivePopoverCtx, empty_hint};
 use crate::popover::popover_surface;
-use crate::state::{EditorRailTab, WorkbenchState};
+use crate::state::EditorRailTab;
 use crate::theme::SagePalette;
-use crate::ui::MenuRow;
-
-pub(super) struct BranchPopoverProps<'a> {
-    pub active_project: Option<&'a ProjectSummary>,
-    pub repositories: &'a ProjectRepositoryStatus,
-    pub branch_list: Option<&'a LocalBranchList>,
-    pub branch_loading: bool,
-    pub branch_filter: &'a str,
-    pub creating_branch: bool,
-    pub prs: &'a [PullRequestRecord],
-    pub slot_tag: &'a str,
-}
+use crate::ui::{MenuRow, ghost_icon_button, picks};
 
 pub(super) fn render_branch_popover(
-    props: &BranchPopoverProps<'_>,
+    ctx: &ActivePopoverCtx<'_>,
     filter_input: &Entity<InputState>,
     new_branch_input: &Entity<InputState>,
     palette: &SagePalette,
-    state: &Entity<WorkbenchState>,
     composer: &Entity<ComposerView>,
 ) -> AnyElement {
-    let hover = palette.row_hover;
-    let slot_tag = props.slot_tag;
-    let (ed_st, ed_c) = (state.clone(), composer.clone());
+    let slot_tag = ctx.slot_tag;
     let mut pop = popover_surface(palette)
         .debug_selector(move || format!("br-popover-{slot_tag}"))
         .w(px(304.0))
@@ -57,18 +41,11 @@ pub(super) fn render_branch_popover(
             composer,
         ));
 
-    if props.repositories.roots.is_empty() {
-        pop = pop.child(
-            div()
-                .px(px(8.0))
-                .py(px(6.0))
-                .text_size(px(12.0))
-                .text_color(palette.text_muted)
-                .child("No Git repository detected."),
-        );
-    } else if let Some(primary) = props.repositories.roots.first() {
+    if ctx.repositories.roots.is_empty() {
+        pop = pop.child(empty_hint("No Git repository detected.", palette));
+    } else if let Some(primary) = ctx.repositories.roots.first() {
         let cur_branch = primary.branch.as_deref().unwrap_or("detached");
-        let repo_label = resolve_repo_name(props.active_project, &primary.root_id);
+        let repo_label = resolve_repo_name(ctx.active_project, &primary.root_id);
         let root_id = primary.root_id.clone();
 
         pop = pop.child(
@@ -106,65 +83,69 @@ pub(super) fn render_branch_popover(
             .gap(px(1.0))
             .overflow_y_scrollbar();
 
-        if props.branch_loading && props.branch_list.is_none() {
-            list = list.child(div().px(px(8.0)).py(px(6.0)).child(
-                crate::loading::render_list_skeleton("branch-menu-skeleton", 3, *palette, true),
-            ));
+        if ctx.branch_loading && ctx.branch_list.is_none() {
+            let rows =
+                crate::loading::render_list_skeleton("branch-menu-skeleton", 3, *palette, true);
+            list = list.child(div().px(px(8.0)).py(px(6.0)).child(rows));
         } else {
-            let needle = props.branch_filter.trim().to_lowercase();
-            let branches: Vec<String> = props
-                .branch_list
-                .map(|b| b.names.clone())
-                .filter(|v| !v.is_empty())
+            let needle = ctx.branch_filter.trim().to_lowercase();
+            let known = ctx.branch_list.map(|list| list.names.clone());
+            let branches = known
+                .filter(|names| !names.is_empty())
                 .unwrap_or_else(|| vec![cur_branch.to_owned()]);
-            let mut shown = 0usize;
-            for (idx, bname) in branches.into_iter().enumerate() {
-                if !needle.is_empty() && !bname.to_lowercase().contains(&needle) {
-                    continue;
-                }
-                shown += 1;
-                let is_cur = bname == cur_branch;
-                let target_branch = bname.clone();
-                let rid = root_id.clone();
-                let comp = composer.clone();
-                let row = MenuRow::new(format!("br-opt-{slot_tag}-{idx}"), bname)
-                    .icon(AssetIcon::GitBranch)
-                    .checked(is_cur)
-                    .when(is_cur, |row| row.color(palette.text_primary));
-                list = list.child(
-                    row.build(palette)
-                        .when(is_cur, |d| {
-                            d.bg(palette.row_selected).font_weight(FontWeight::MEDIUM)
+            let rows: Vec<_> = branches
+                .into_iter()
+                .enumerate()
+                .filter(|(_, name)| name.to_lowercase().contains(&needle))
+                .map(|(idx, name)| {
+                    let is_cur = name == cur_branch;
+                    let (root_id, target) = (root_id.clone(), name.clone());
+                    MenuRow::new(format!("br-opt-{slot_tag}-{idx}"), name)
+                        .icon(AssetIcon::GitBranch)
+                        .checked(is_cur)
+                        .when(is_cur, |row| row.color(palette.text_primary))
+                        .on_pick(palette, composer, move |c, window, cx| {
+                            if is_cur {
+                                c.close_popover(window, cx);
+                            } else {
+                                c.checkout_branch(root_id.clone(), target.clone(), window, cx);
+                            }
                         })
-                        .on_click(move |_, win, cx| {
-                            comp.update(cx, |c, cx| {
-                                if is_cur {
-                                    c.close_popover(win, cx);
-                                } else {
-                                    c.checkout_branch(rid.clone(), target_branch.clone(), win, cx);
-                                }
-                            });
-                        }),
-                );
-            }
-            if shown == 0 {
-                list = list.child(
-                    div()
-                        .px(px(8.0))
-                        .py(px(6.0))
-                        .text_size(px(11.5))
-                        .text_color(palette.text_dim)
-                        .child("No matching branches"),
-                );
-            }
+                        .when(is_cur, |row| {
+                            row.bg(palette.row_selected).font_weight(FontWeight::MEDIUM)
+                        })
+                })
+                .collect();
+            let none = rows
+                .is_empty()
+                .then(|| empty_hint("No matching branches", palette));
+            list = list.children(rows).children(none);
         }
         pop = pop.child(list);
 
-        // Inline Create branch
-        if props.creating_branch {
-            let create_c = composer.clone();
-            let cancel_c = composer.clone();
-            let rid = root_id;
+        if ctx.creating_branch {
+            let create = div()
+                .id(SharedString::from(format!("br-create-ok-{slot_tag}")))
+                .px(px(8.0))
+                .py(px(3.0))
+                .rounded(px(6.0))
+                .bg(palette.accent)
+                .text_size(px(11.5))
+                .text_color(palette.text_inverse)
+                .cursor_pointer()
+                .on_click(picks(composer, move |c, window, cx| {
+                    c.submit_create_branch(root_id.clone(), window, cx);
+                }))
+                .child("Create");
+            let cancel = ghost_icon_button(
+                format!("br-create-no-{slot_tag}"),
+                IconName::Close,
+                "Cancel the new branch",
+            )
+            .on_click(picks(composer, |c, _, cx| {
+                c.creating_branch = false;
+                cx.notify();
+            }));
             pop = pop.child(
                 h_flex()
                     .pt(px(6.0))
@@ -178,58 +159,19 @@ pub(super) fn render_branch_popover(
                         false,
                         palette,
                     )))
-                    .child(
-                        div()
-                            .id(SharedString::from(format!("br-create-ok-{slot_tag}")))
-                            .px(px(8.0))
-                            .py(px(3.0))
-                            .rounded(px(6.0))
-                            .bg(palette.accent)
-                            .text_size(px(11.5))
-                            .text_color(palette.text_inverse)
-                            .cursor_pointer()
-                            .on_click(move |_, win, cx| {
-                                create_c.update(cx, |c, cx| {
-                                    c.submit_create_branch(rid.clone(), win, cx);
-                                });
-                            })
-                            .child("Create"),
-                    )
-                    .child(
-                        div()
-                            .id(SharedString::from(format!("br-create-no-{slot_tag}")))
-                            .px(px(5.0))
-                            .py(px(3.0))
-                            .rounded(px(6.0))
-                            .cursor_pointer()
-                            .hover(move |s| s.bg(hover))
-                            .on_click(move |_, _, cx| {
-                                cancel_c.update(cx, |c, cx| {
-                                    c.creating_branch = false;
-                                    cx.notify();
-                                });
-                            })
-                            .child(
-                                Icon::new(IconName::Close)
-                                    .size(px(12.0))
-                                    .text_color(palette.text_muted),
-                            ),
-                    ),
+                    .child(create)
+                    .child(cancel),
             );
         } else {
-            let start_c = composer.clone();
             pop = pop.child(
                 MenuRow::new(format!("br-new-{slot_tag}"), "Create new branch…")
                     .icon(IconName::Plus)
-                    .build(palette)
-                    .on_click(move |_, win, cx| {
-                        start_c.update(cx, |c, cx| c.begin_create_branch(win, cx));
-                    }),
+                    .on_pick(palette, composer, ComposerView::begin_create_branch),
             );
         }
     }
 
-    if let Some(pr) = props.prs.first() {
+    if let Some(pr) = ctx.chat_prs.first() {
         pop = pop.child(
             h_flex()
                 .mt(px(2.0))
@@ -266,10 +208,9 @@ pub(super) fn render_branch_popover(
                 "Open Source Control in Editor",
             )
             .icon(AssetIcon::FileDiff)
-            .build(palette)
-            .on_click(move |_, _, cx| {
-                ed_c.update(cx, |c, cx| c.close_popover_silent(cx));
-                ed_st.update(cx, |s, cx| {
+            .on_pick(palette, composer, |c, _, cx| {
+                c.close_popover_silent(cx);
+                c.state.update(cx, |s, cx| {
                     s.editor_rail_tab = EditorRailTab::Git;
                     s.set_window_mode(WorkbenchWindowMode::Editor, cx);
                 });

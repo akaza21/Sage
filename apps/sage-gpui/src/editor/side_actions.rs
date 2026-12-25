@@ -271,10 +271,8 @@ impl EditorView {
             side_rows.collect(),
         ];
         let at = anchor_from_button_bounds(&self.side_menu_button, window.mouse_position());
-        let this = cx.weak_entity();
-        let close = move |cx: &mut App| {
-            let _ = this.update(cx, Self::close_side_menu);
-        };
+        let view = cx.weak_entity();
+        let close = move |cx: &mut App| view.update(cx, Self::close_side_menu).unwrap_or(false);
         let menu = ContextMenu::new(MENU_ID, at, groups).width(MENU_WIDTH);
         Some(menu.render(palette, window, close, cx))
     }

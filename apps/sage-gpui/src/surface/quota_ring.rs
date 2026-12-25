@@ -14,7 +14,7 @@ use super::usage_popover::{
     ProviderQuotaView, build_provider_quota_view, render_provider_usage_popover,
 };
 use crate::agent::brand_color;
-use crate::popover::{PopoverDismissRegistry, render_anchored_popover};
+use crate::popover::{PopoverDismissRegistry, closing, render_anchored_popover};
 use crate::state::WorkbenchState;
 use crate::theme::{
     SagePalette, harness_brand_icon, split_ring_bot_svg_path, split_ring_top_svg_path,
@@ -65,17 +65,7 @@ pub(crate) fn render_usage_card<V: 'static>(
     open: fn(&mut V) -> &mut Option<HarnessBrand>,
     cx: &mut Context<V>,
 ) -> AnyElement {
-    let view = cx.weak_entity();
-    let close = move |cx: &mut App| {
-        view.update(cx, |this, cx| {
-            let was_open = open(this).take().is_some();
-            if was_open {
-                cx.notify();
-            }
-            was_open
-        })
-        .unwrap_or(false)
-    };
+    let close = closing(&cx.entity(), move |view| open(view).take().is_some());
     let close_card = close.clone();
     let on_close = Rc::new(move |cx: &mut App| {
         close_card(cx);

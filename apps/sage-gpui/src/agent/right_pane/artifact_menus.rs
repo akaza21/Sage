@@ -3,20 +3,18 @@
 //! so a narrow pane never pushes a menu past its edge.
 
 use gpui::{
-    AnyElement, Context, Div, ElementId, FontWeight, InteractiveElement, IntoElement,
-    ParentElement, Pixels, SharedString, Stateful, StatefulInteractiveElement, Styled, div,
-    prelude::*, px,
+    AnyElement, Context, FontWeight, InteractiveElement, IntoElement, ParentElement, Pixels,
+    StatefulInteractiveElement, Styled, div, prelude::*, px,
 };
 use gpui_component::scroll::ScrollableElement as _;
-use gpui_component::{Icon, IconName};
 
-use crate::popover::{popover_surface, render_anchored_popover};
+use crate::popover::{closing, popover_menu_row_shell, popover_surface, render_anchored_popover};
 use crate::theme::SagePalette;
 
 use super::AgentRightPane;
 use super::artifact_model::{ArtifactMenuKind, extract_markdown_headings};
 use super::artifacts::ChatArtifact;
-use crate::ui::toast;
+use crate::ui::{MenuRow, toast};
 
 pub(super) struct HeaderMenuCtx<'a> {
     pub menu: ArtifactMenuKind,
@@ -45,9 +43,7 @@ pub(super) fn render_header_menu_overlay(
     let card = match ctx.menu {
         ArtifactMenuKind::Versions => render_versions_menu(pane, ctx.selected, max_w, p, cx),
         ArtifactMenuKind::Toc => render_toc_menu(ctx.current, max_w, p, cx),
-        ArtifactMenuKind::Export => {
-            super::artifact_export_menu::render_export_menu(pane, ctx, p, cx)
-        }
+        ArtifactMenuKind::Export => super::artifact_export_menu::render_export_menu(ctx, p, cx),
     };
     let align_left = ctx.menu == ArtifactMenuKind::Versions;
     let anchor = div()
@@ -55,31 +51,15 @@ pub(super) fn render_header_menu_overlay(
         .top(px(4.0))
         .when(align_left, |d| d.left(px(8.0)))
         .when(!align_left, |d| d.right(px(8.0)));
-    let dismiss_ent = cx.entity();
     render_anchored_popover(
         artifact_menu_popover_id(ctx.menu),
         anchor,
         card,
-        move |cx| {
-            dismiss_ent.update(cx, |t, cx| {
-                if t.artifact_editor.open_menu.take().is_some() {
-                    cx.notify();
-                    true
-                } else {
-                    false
-                }
-            })
-        },
+        closing(&cx.entity(), |pane| {
+            pane.artifact_editor.open_menu.take().is_some()
+        }),
         cx,
     )
-}
-
-pub(super) fn menu_row(id: impl Into<ElementId>, selected: bool, p: &SagePalette) -> Stateful<Div> {
-    crate::popover::popover_menu_row_shell(id, p)
-        .h_auto()
-        .py(px(5.5))
-        .w_full()
-        .when(selected, |d| d.bg(p.row_selected))
 }
 
 fn render_versions_menu(
@@ -111,19 +91,11 @@ fn render_versions_menu(
         } else {
             format!("v{v}")
         };
-        list = list.child(
-            menu_row(SharedString::from(format!("rp-art-ver-{v}")), is_cur, p)
-                .justify_between()
-                .on_click(cx.listener(move |t, _, _, cx| t.select_artifact_version(v, cx)))
-                .child(div().text_xs().text_color(p.text_primary).child(label))
-                .when(is_cur, |d| {
-                    d.child(
-                        Icon::new(IconName::Check)
-                            .size(px(12.0))
-                            .text_color(p.accent),
-                    )
-                }),
-        );
+        let row = MenuRow::new(format!("rp-art-ver-{v}"), label).checked(is_cur);
+        let row = row.on_pick(p, &cx.entity(), move |t, _, cx| {
+            t.select_artifact_version(v, cx);
+        });
+        list = list.child(row.when(is_cur, |row| row.bg(p.row_selected)));
     }
     list.into_any_element()
 }
@@ -178,7 +150,9 @@ fn render_toc_menu(
                 .flex_shrink_0()
                 .child(format!("L{ln}"));
             card = card.child(
-                menu_row(("rp-art-toc-item", idx), false, p)
+                popover_menu_row_shell(("rp-art-toc-item", idx), p)
+                    .h_auto()
+                    .w_full()
                     .pl(px(8.0 + indent))
                     .py(px(4.0))
                     .on_click(cx.listener(move |t, _, _, cx| {

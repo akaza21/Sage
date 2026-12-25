@@ -1,8 +1,8 @@
 use gpui::{
-    AnyElement, App, Context, Div, InteractiveElement as _, IntoElement as _, SharedString, Window,
+    AnyElement, Context, Div, InteractiveElement as _, IntoElement as _, SharedString, Window,
 };
 
-use crate::popover::{PopoverDismissRegistry, anchor_from_button_bounds};
+use crate::popover::{PopoverDismissRegistry, anchor_from_button_bounds, closing};
 use crate::settings::TERMINAL_SHELLS;
 use crate::state::SettingsSection;
 use crate::theme::SagePalette;
@@ -41,14 +41,6 @@ impl TerminalDock {
             window.focus(&self.menu_focus, cx);
         }
         cx.notify();
-    }
-
-    pub(super) fn close_header_menu(&mut self, cx: &mut Context<Self>) -> bool {
-        let was_open = self.header_menu.take().is_some();
-        if was_open {
-            cx.notify();
-        }
-        was_open
     }
 
     pub(super) fn return_focus_from_closed_menu(
@@ -121,10 +113,7 @@ pub(super) fn render_shell_menu(
     let groups = vec![shells.collect(), vec![settings]];
     let at = anchor_from_button_bounds(&dock.shell_menu_button, window.mouse_position());
     let menu = ContextMenu::new(HeaderMenu::Shells.id(), at, groups).width(SHELL_MENU_WIDTH);
-    let this = cx.weak_entity();
-    let close = move |cx: &mut App| {
-        let _ = this.update(cx, TerminalDock::close_header_menu);
-    };
+    let close = closing(&cx.entity(), |dock| dock.header_menu.take().is_some());
     Some(menu.render(palette, window, close, cx))
 }
 

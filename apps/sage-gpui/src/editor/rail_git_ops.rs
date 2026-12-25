@@ -67,12 +67,10 @@ impl GitRailState {
         window: &Window,
         cx: &mut Context<EditorRail>,
     ) {
-        let shown = self.more_menu_root.as_ref();
-        let open = shown.or(self.recent_commits_root.as_ref()) == Some(&root_id);
+        let open = self.more_menu_root.as_ref() == Some(&root_id);
         let opens = PopoverDismissRegistry::should_open_on_toggle(MORE_MENU, open, window, cx);
         self.more_menu_root = opens.then_some(root_id);
         self.commit_menu_root = None;
-        self.recent_commits_root = None;
         cx.notify();
     }
 

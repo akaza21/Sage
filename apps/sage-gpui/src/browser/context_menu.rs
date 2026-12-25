@@ -192,7 +192,8 @@ pub(super) fn render_page_context_menu(
     let at = page.unwrap_or_default().origin + point(px(x), px(y));
     let this = cx.weak_entity();
     let close = move |cx: &mut App| {
-        let _ = this.update(cx, |pane, cx| pane.dismiss_pane_popovers(cx));
+        this.update(cx, |pane, cx| pane.dismiss_pane_popovers(cx))
+            .unwrap_or(false)
     };
     ContextMenu::new(PAGE_MENU_ID, at.into(), groups)
         .width(214.0)

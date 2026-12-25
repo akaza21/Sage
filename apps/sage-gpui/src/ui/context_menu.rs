@@ -21,7 +21,7 @@ const SUBMENU_OVERLAP: f32 = 5.0;
 const WINDOW_MARGIN: f32 = 8.0;
 
 type Command = Rc<dyn Fn(&mut Window, &mut App)>;
-type Close = Rc<dyn Fn(&mut App)>;
+type Close = Rc<dyn Fn(&mut App) -> bool>;
 type Beside = Rc<dyn Fn(bool, &mut Window, &mut App)>;
 type Groups = Rc<[Vec<ContextMenuItem>]>;
 
@@ -286,7 +286,7 @@ impl ContextMenu {
         self,
         palette: SagePalette,
         window: &mut Window,
-        on_close: impl Fn(&mut App) + 'static,
+        on_close: impl Fn(&mut App) -> bool + 'static,
         cx: &mut App,
     ) -> AnyElement {
         let (id, at) = (self.id.clone(), self.at);

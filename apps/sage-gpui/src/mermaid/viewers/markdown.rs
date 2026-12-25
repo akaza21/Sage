@@ -14,7 +14,7 @@ use gpui_component::{IconName, Sizable as _, h_flex, v_flex};
 use super::super::export::{export_raw_bytes, sanitize_filename_stem};
 use super::super::markdown::render_markdown_with_mermaid;
 use super::super::split_mermaid_blocks;
-use crate::popover::{PopoverDismissRegistry, popover_surface, render_anchored_popover};
+use crate::popover::{PopoverDismissRegistry, closing, popover_surface, render_anchored_popover};
 use crate::state::WorkbenchState;
 use crate::theme::SagePalette;
 use crate::ui::copy_and_toast;
@@ -249,7 +249,6 @@ impl RenderOnce for MarkdownViewerView {
 
         let toc_popover = (toc_open && !headings.is_empty()).then(|| {
             let ms_close = ms.clone();
-            let ms_dismiss = ms.clone();
             let mut list = v_flex()
                 .id(SharedString::from(format!("{id}-toc-list")))
                 .max_h(px(240.0))
@@ -334,16 +333,7 @@ impl RenderOnce for MarkdownViewerView {
                 toc_pop_id,
                 anchor,
                 card,
-                move |cx| {
-                    ms_dismiss.update(cx, |s, cx| {
-                        if std::mem::take(&mut s.toc_open) {
-                            cx.notify();
-                            true
-                        } else {
-                            false
-                        }
-                    })
-                },
+                closing(&ms, |viewer| std::mem::take(&mut viewer.toc_open)),
                 cx,
             )
         });

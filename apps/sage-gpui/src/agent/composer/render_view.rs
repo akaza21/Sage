@@ -14,7 +14,8 @@ use super::outdated_banner::{
     render_outdated_harness_banner, render_send_error_banner,
 };
 use super::pill::{PillProps, render_composer_pill};
-use super::popover_router::{ActivePopoverCtx, render_active_popover};
+use super::popover_router::render_active_popover;
+use super::popovers::ActivePopoverCtx;
 use super::queued::{above_message, footer_menu_edge, opens_from_footer, render_popover_anchor};
 use super::target::{slot_project, slot_repositories};
 use super::voice_bar::sync_voice_meter_timer;
