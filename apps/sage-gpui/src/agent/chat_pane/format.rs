@@ -7,6 +7,7 @@ use sage_acp_store::{
     FileChangeProjection, FileOperation, ItemContent, ItemProjection, PlanEntry, PlanEntryState,
     ToolPresentation, TurnProjection,
 };
+use sage_core::text::after_prefix;
 
 const MAX_COLLAPSED_PROMPT_LINES: usize = 6;
 const MAX_COLLAPSED_PROMPT_CHARS: usize = 420;
@@ -176,31 +177,23 @@ pub fn is_mcp_tool_label(label: &str) -> bool {
 /// Strips a redundant leading `"MCP Tool "` prefix (case-insensitive) from an MCP tool label.
 pub fn strip_mcp_prefix(label: &str) -> &str {
     let trimmed = label.trim();
-    if trimmed.len() >= 9 && trimmed[..9].eq_ignore_ascii_case("mcp tool ") {
-        let rest = trimmed[9..].trim();
-        if !rest.is_empty() {
-            return rest;
-        }
-    }
-    trimmed
+    after_prefix(trimmed, "mcp tool ")
+        .map(str::trim)
+        .filter(|rest| !rest.is_empty())
+        .unwrap_or(trimmed)
 }
 
 /// Strips redundant leading shell prompt markers (`$ `, `> `, `PS> `) so command rows showing a
 /// terminal glyph never render two prompt marks (`S-118`).
 pub fn strip_leading_shell_prompt(raw: &str) -> &str {
-    let mut cur = raw.trim();
-    loop {
-        if let Some(rest) = cur.strip_prefix("$ ") {
-            cur = rest.trim_start();
-        } else if let Some(rest) = cur.strip_prefix("> ") {
-            cur = rest.trim_start();
-        } else if cur.len() >= 4 && cur[..4].eq_ignore_ascii_case("ps> ") {
-            cur = cur[4..].trim_start();
-        } else {
-            break;
-        }
+    let mut command = raw.trim();
+    while let Some(rest) = ["$ ", "> ", "ps> "]
+        .into_iter()
+        .find_map(|prompt| after_prefix(command, prompt))
+    {
+        command = rest.trim_start();
     }
-    cur
+    command
 }
 
 /// Formats a single-line header for a shell or MCP-classified `Execute` tool call.

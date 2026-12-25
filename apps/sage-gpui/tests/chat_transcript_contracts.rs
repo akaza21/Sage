@@ -2426,6 +2426,44 @@ fn a_message_sent_during_an_answer_stays_visible_between_the_folded_work(cx: &mu
 }
 
 #[gpui::test]
+fn commands_and_tools_named_in_any_language_are_shown(cx: &mut TestAppContext) {
+    let command = ToolPresentation::Execute {
+        label: words("cd été"),
+        display_command: None,
+        cwd: None,
+        exit_code: Some(0),
+        output_tail: None,
+        output_truncated: false,
+        output_head: None,
+        output_total_bytes: None,
+        output_omitted_bytes: None,
+        output_omitted_lines: None,
+        output_spill: None,
+        resources: BoundedVec::default(),
+        activity: Default::default(),
+    };
+    let other = ToolPresentation::Other {
+        label: words("git add été"),
+        raw_kind: None,
+    };
+    for presentation in [command, other] {
+        let (_folder, rt, mut page) = empty_chat();
+        let tool = ItemContent::ToolCall {
+            presentation,
+            input_summary: None,
+            output_summary: None,
+        };
+        let said = vec![(None, says(TextRole::User, "Go on")), (None, tool)];
+        let shown = turn(&page, 1, TurnState::Completed, said);
+        page.turns = BoundedVec::new("turns", vec![shown]).unwrap();
+        let (_, vcx) = show_chat(cx, rt, page);
+        click(vcx, "turn-work-hdr:closed:Worked for 3s · 1 action");
+        let opened = vcx.debug_bounds("turn-work-hdr:open:Worked for 3s · 1 action");
+        assert!(opened.is_some());
+    }
+}
+
+#[gpui::test]
 fn work_after_an_accepted_plan_stays_below_it_and_the_answer_is_in_sight(cx: &mut TestAppContext) {
     let thought = || ItemContent::ThoughtSummary {
         summary: words("Checking"),
