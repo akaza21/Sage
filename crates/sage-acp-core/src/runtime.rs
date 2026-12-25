@@ -162,7 +162,7 @@ impl<T: TitleLane, C: CatalogLane> HarnessAdapter for NativeRuntime<T, C> {
         fn cancel_permission(
             &mut self,
             request_id: &SageServerRequestId,
-        ) -> Result<AdapterEgress, AdapterRuntimeError>;
+        ) -> Result<Option<AdapterEgress>, AdapterRuntimeError>;
         fn unfinished_replies(
             &mut self,
         ) -> Result<Vec<super::adapter::AdapterEvent>, AdapterRuntimeError>;

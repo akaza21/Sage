@@ -30,7 +30,9 @@ pub fn normalize_transcript_item<M: ResourceMapper + ?Sized>(
 }
 
 mod requests;
-use requests::{approval_text::files as files_to_approve, server_request};
+use requests::{
+    approval_text::files as files_to_approve, server_request, user_input::asked_in_message,
+};
 
 mod error_info;
 pub use error_info::FailureReason;
