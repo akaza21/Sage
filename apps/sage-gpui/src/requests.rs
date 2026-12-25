@@ -21,8 +21,8 @@ use crate::shell::{MAX_LINE_BYTES, display_chat_title, first_line};
 use crate::state::{WorkbenchState, resolve_harness_id_for_binding};
 
 pub(crate) use self::choices::{
-    ChoiceMark, change_lines, choice_row, choice_surface, confirm_badge, is_file_change, line_sign,
-    request_text, tick,
+    ChoiceMark, change_lines, choice_colors, choice_row, choice_surface, confirm_badge,
+    is_file_change, line_sign, request_text, tick,
 };
 pub(crate) use self::number_keys::{NumberKeys, answer_tick};
 pub(crate) use self::text_box::RequestTextBox;
