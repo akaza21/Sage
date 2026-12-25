@@ -11,7 +11,8 @@ use sage_db::database::Database;
 
 use super::{
     StoreError,
-    facts::{Owner, SessionWrite, projection_from_i64},
+    facts::{SessionWrite, projection_from_i64},
+    owner::Owner,
 };
 
 const CLAIM: &str = "chatTitleAttempt";

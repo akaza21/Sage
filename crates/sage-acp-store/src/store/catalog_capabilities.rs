@@ -7,10 +7,7 @@ use sage_acp_protocol::{
 };
 use sage_db::database::Database;
 
-use super::{
-    StoreError,
-    facts::{Owner, SessionWrite},
-};
+use super::{StoreError, facts::SessionWrite, owner::Owner};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CatalogRefresh {

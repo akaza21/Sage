@@ -12,9 +12,10 @@ use super::{
     MutationDisposition, PrepareTurnCommand, PreparedTurn, StoreError, StoredName, TurnMutation,
     TurnMutationCommand,
     facts::{
-        Owner, SessionWrite, entity_revision_from_i64, hex_digest, projection_from_i64,
+        SessionWrite, entity_revision_from_i64, hex_digest, projection_from_i64,
         session_projection, turn_params,
     },
+    owner::Owner,
     store_error::ensure_one,
     turn_admission::{self, require_current_runtime},
     usage::{self, Growth},

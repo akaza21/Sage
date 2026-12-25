@@ -17,10 +17,7 @@ use sage_acp_protocol::{
     },
 };
 
-use super::{
-    AdapterStoreOwner, StoreError,
-    facts::{Owner, SessionWrite},
-};
+use super::{AdapterStoreOwner, StoreError, facts::SessionWrite, owner::Owner};
 
 /// Upper bound of one serialized surface; the schema enforces the same cap.
 pub(super) const SURFACE_BYTES_MAX: usize = 65_536;

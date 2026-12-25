@@ -9,7 +9,8 @@ use sage_acp_protocol::contract::RuntimeEpoch;
 use super::super::usage::{self, Growth};
 use super::super::{
     StoreError,
-    facts::{Owner, SessionWrite, commit},
+    facts::{SessionWrite, commit},
+    owner::Owner,
 };
 use super::validation::validate;
 

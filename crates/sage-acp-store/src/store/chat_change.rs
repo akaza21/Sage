@@ -11,9 +11,10 @@ use sage_acp_protocol::{
 use super::{
     MutationDisposition, StoreError,
     facts::{
-        Owner, SessionWrite, entity_revision_from_i64, next_projection_revision, next_revision,
+        SessionWrite, entity_revision_from_i64, next_projection_revision, next_revision,
         projection_from_i64,
     },
+    owner::Owner,
     store_error::ensure_one,
 };
 

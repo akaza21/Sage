@@ -6,7 +6,7 @@ use sage_acp_protocol::{
     lifecycle::{TurnTerminalOutcome, TurnTerminalReason},
 };
 
-use super::{StoreError, facts::Owner, history::TurnRow};
+use super::{StoreError, history::TurnRow, owner::Owner};
 
 const MESSAGE_LIMIT: u64 = 8192;
 

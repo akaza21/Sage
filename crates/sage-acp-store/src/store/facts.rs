@@ -1,73 +1,14 @@
 use rusqlite::{Connection, OptionalExtension, Transaction, params};
-use sage_acp_protocol::{
-    contract::{EntityRevision, ProjectionRevision},
-    permissions::PermissionIntent,
-};
+use sage_acp_protocol::contract::{EntityRevision, ProjectionRevision};
 use sage_core::limits::LIMITS;
 use sha2::{Digest, Sha256};
 
 use super::{
-    ActivityIngressCommand, AdapterStoreOwner, ItemIngressCommand, RequestStateCommand, StoreError,
-    TurnMutationCommand,
-    snapshots::FilePairCommand,
+    StoreError,
+    owner::Owner,
     store_error::ensure_one,
-    turn_undo::TurnUndoneCommand,
     usage::{self, Growth},
 };
-use crate::projection::BrowserOperationProjection;
-
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(crate) struct Owner<'a> {
-    pub(crate) project: &'a str,
-    pub(crate) chat: &'a str,
-    pub(crate) session: &'a str,
-    pub(crate) turn: Option<&'a str>,
-}
-
-impl<'a> Owner<'a> {
-    pub(crate) fn session(project: &'a str, chat: &'a str, session: &'a str) -> Self {
-        Self {
-            project,
-            chat,
-            session,
-            turn: None,
-        }
-    }
-
-    pub(crate) fn with_turn(self, turn: &'a str) -> Self {
-        Self {
-            turn: Some(turn),
-            ..self
-        }
-    }
-}
-
-macro_rules! turn_owners {
-    ($($command:ty),+ $(,)?) => {
-        $(impl<'a> From<&'a $command> for Owner<'a> {
-            fn from(command: &'a $command) -> Self {
-                Self {
-                    project: command.project_id.as_str(),
-                    chat: command.chat_id.as_str(),
-                    session: command.session_id.as_str(),
-                    turn: Some(command.turn_id.as_str()),
-                }
-            }
-        })+
-    };
-}
-
-turn_owners! {
-    ActivityIngressCommand,
-    AdapterStoreOwner,
-    BrowserOperationProjection,
-    FilePairCommand,
-    ItemIngressCommand,
-    PermissionIntent,
-    RequestStateCommand,
-    TurnMutationCommand,
-    TurnUndoneCommand,
-}
 
 macro_rules! turn_params {
     ($command:expr $(, $more:expr)* $(,)?) => {

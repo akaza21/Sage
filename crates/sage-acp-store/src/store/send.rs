@@ -9,7 +9,8 @@ use sage_acp_protocol::{
 use super::{
     MutationDisposition, SendObservation, StoreError, StoredName, TurnMutation,
     TurnMutationCommand,
-    facts::{Owner, SessionWrite, commit, entity_revision_from_i64, session_projection},
+    facts::{SessionWrite, commit, entity_revision_from_i64, session_projection},
+    owner::Owner,
     store_error::ensure_one,
     terminal_reason,
 };

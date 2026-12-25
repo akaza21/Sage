@@ -17,7 +17,8 @@ use sage_acp_protocol::scheduler::RuntimeOwner;
 use super::ChildTranscriptScope;
 use crate::projection::{AcpChatPage, ItemContent, ItemProjection};
 use crate::store::StoreError;
-use crate::store::facts::{Owner, SessionWrite};
+use crate::store::facts::SessionWrite;
+use crate::store::owner::Owner;
 
 fn live(state: &str) -> bool {
     matches!(state, "running" | "pendingInit")

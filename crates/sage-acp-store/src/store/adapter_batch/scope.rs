@@ -8,7 +8,8 @@ use sage_core::limits::LIMITS;
 
 use super::super::{
     ItemIngressCommand, StoreError,
-    facts::{Owner, projection_from_i64, turn_params},
+    facts::{projection_from_i64, turn_params},
+    owner::Owner,
     sessions::valid_digest,
     store_error::require,
 };
