@@ -385,15 +385,12 @@ fn the_keyboard_reaches_an_artifact_in_overview_and_opens_it(cx: &mut TestAppCon
     press_enter(vcx);
     assert!(is_shown(vcx, live_page));
 
-    bench.state.update(vcx, |s, cx| {
-        s.close_right_pane_tab(RightPaneLens::Artifacts, cx)
-    });
     click(vcx, "overview-heading");
     click(vcx, "overview-heading");
-    assert!(!is_shown(vcx, "rp-art-list"));
+    assert!(!is_shown(vcx, "rp-art-explorer"));
     tab(vcx, CHANGES_FILES_AND_TERMINAL + 5 + 1);
     press_enter(vcx);
-    assert!(is_shown(vcx, "rp-art-list"));
+    assert!(is_shown(vcx, "rp-art-explorer"));
 }
 
 #[gpui::test]
