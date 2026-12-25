@@ -1,11 +1,17 @@
+use std::collections::{HashMap, HashSet};
+
 use rusqlite::{Connection, params};
 use sage_core::error::AppResult;
+use sage_db::database::Database;
 use sage_db::error::SqliteResultExt;
 use sage_db::query::Query;
+use sage_project::MAX_PROJECTS;
 use serde_json::Value;
 
 use super::SettingsStore;
-use super::editor_settings::{EditorSettings, admit_change, json, read_rows};
+use super::editor_settings::{
+    EditorSettings, admit_change, admit_stored_row, json, read, read_rows,
+};
 
 pub(super) fn migrate(connection: &Connection) -> AppResult<()> {
     connection.script(
@@ -23,7 +29,7 @@ impl SettingsStore {
     pub fn project_editor_settings(&self, project_id: &str) -> AppResult<EditorSettings> {
         let mut settings = EditorSettings::new();
         read_rows(
-            &self.lock(),
+            &self.read_connection(),
             "SELECT key, value FROM project_editor_settings WHERE project_id = ?1",
             [project_id],
             &mut settings,
@@ -33,8 +39,14 @@ impl SettingsStore {
 
     /// The person's settings with those of the project on top.
     pub fn editor_settings_in(&self, project_id: &str) -> AppResult<EditorSettings> {
-        let mut settings = self.editor_settings()?;
-        settings.extend(self.project_editor_settings(project_id)?);
+        let connection = self.read_connection();
+        let mut settings = read(&connection)?;
+        read_rows(
+            &connection,
+            "SELECT key, value FROM project_editor_settings WHERE project_id = ?1",
+            [project_id],
+            &mut settings,
+        )?;
         Ok(settings)
     }
 
@@ -75,4 +87,81 @@ impl SettingsStore {
         )?;
         Ok(())
     }
+
+    pub fn project_of_folder_key(
+        &self,
+        database: &Database,
+        canonical_key: &str,
+    ) -> AppResult<Option<String>> {
+        database.read_connection().maybe(
+            "SELECT p.id
+             FROM project_roots r
+             JOIN projects p ON p.id = r.project_id
+             WHERE r.canonical_key = ?1
+               AND p.kind = 'user'
+               AND (SELECT COUNT(*) FROM project_roots r2 WHERE r2.project_id = p.id) = 1
+             ORDER BY p.last_opened_at DESC, p.id ASC
+             LIMIT 1",
+            [canonical_key],
+            |row| row.get(0),
+        )
+    }
+
+    pub fn projects_with_unsaved_editor_buffers(
+        &self,
+        database: &Database,
+    ) -> AppResult<Vec<String>> {
+        database.read_connection().rows(
+            "SELECT DISTINCT project_id FROM editor_buffers",
+            [],
+            |row| row.get(0),
+        )
+    }
+}
+
+pub(super) fn read_all(connection: &Connection) -> AppResult<HashMap<String, EditorSettings>> {
+    let mut statement = connection
+        .prepare("SELECT project_id, key, value FROM project_editor_settings")
+        .db()?;
+    let rows = statement
+        .query_map([], |row| <(String, String, String)>::try_from(row))
+        .db()?;
+    let mut by_project: HashMap<String, EditorSettings> = HashMap::new();
+    for row in rows {
+        let (project_id, key, raw) = row.db()?;
+        if !by_project.contains_key(&project_id) && by_project.len() >= MAX_PROJECTS as usize {
+            continue;
+        }
+        admit_stored_row(&key, &raw, by_project.entry(project_id).or_default());
+    }
+    Ok(by_project)
+}
+
+pub(super) fn read_startup_collections(
+    conn: &Connection,
+) -> AppResult<(HashSet<String>, HashSet<String>, [bool; 3])> {
+    let marked = |table: &str| -> HashSet<String> {
+        let sql = format!("SELECT chat_id FROM {table} ORDER BY marked_at_ms DESC LIMIT 2048");
+        conn.rows(&sql, [], |r| r.get(0))
+            .map(HashSet::from_iter)
+            .unwrap_or_default()
+    };
+    let flag = |table: &str, col: &str, default: bool| -> AppResult<bool> {
+        Ok(conn
+            .maybe(
+                &format!("SELECT {col} FROM {table} WHERE singleton = 1"),
+                [],
+                |r| r.get(0),
+            )?
+            .unwrap_or(default))
+    };
+    Ok((
+        marked("done_chats"),
+        marked("planning_chats"),
+        [
+            flag("sidebar_enrichment", "show_branches", true)?,
+            flag("tray_preferences", "keep_in_tray", true)?,
+            flag("onboarding_state", "completed", false)?,
+        ],
+    ))
 }

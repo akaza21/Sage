@@ -27,7 +27,6 @@ pub(crate) const EDITOR_SETTINGS: &[SettingSpec] = &[
     flag("editor.autoClosingBrackets", true),
     flag("editor.folding", true),
     flag("editor.occurrencesHighlight", true),
-    choice("editor.multiCursorModifier", &["alt", "ctrlCmd"], "alt"),
     flag("search.useIgnoreFiles", true),
     choice("explorer.showIgnored", &["dimmed", "hidden"], "dimmed"),
     SettingSpec {

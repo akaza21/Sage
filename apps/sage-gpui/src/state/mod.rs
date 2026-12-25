@@ -49,24 +49,24 @@ mod voice_ops;
 mod workbench_extras;
 
 use std::collections::{HashMap, HashSet};
-use std::time::Instant;
 
 use gpui::Task;
 use sage_acp_protocol::access_mode::SessionAccessMode;
 use sage_acp_service::ProviderUsageSummaryDto;
-use sage_domain::chat::{AgentChatSplit, WorkbenchWindowMode};
-use sage_domain::harness::{HarnessDefinition, ModelOption};
-use sage_domain::project::{ProjectListItem, ProjectSummary};
-use sage_domain::repository::ProjectRepositoryStatus;
-use sage_domain::resource::ResourceRef;
+use sage_domain::{
+    chat::{AgentChatSplit, WorkbenchWindowMode},
+    harness::{HarnessDefinition, ModelOption},
+    project::{ProjectListItem, ProjectSummary},
+    repository::ProjectRepositoryStatus,
+    resource::ResourceRef,
+};
 use sage_ui_model::EditorReviewState;
 use sage_workbench_store::{
     AgentPanelPreferences, DevicePreferences, EditorSettings, PullRequestRecord, SidebarEnrichment,
     TranscriptDisplayPrefs, UiTheme,
 };
 
-use crate::runtime::BackendRuntime;
-use crate::theme::DarkThemePreset;
+use crate::{runtime::BackendRuntime, theme::DarkThemePreset};
 
 pub(crate) use self::editor_resource_ops::{committed_tab_id, editor_tab_id, short_oid};
 pub use changes::{
@@ -208,6 +208,7 @@ pub struct WorkbenchState {
     pub browser_prefs: sage_workbench_store::BrowserPreferences,
     pub editor_settings_revision: u64,
     pub(crate) editor_setting_layers: editor_options::EditorSettingLayers,
+    pub(super) project_switch_gen: u64,
     pub active_file_line_col: (usize, usize),
     pub nav_history: Vec<NavHistoryEntry>,
     pub nav_cursor: usize,
@@ -224,7 +225,7 @@ pub struct WorkbenchState {
     pub onboarding_completed: bool,
     pub voice_state: VoiceUiState,
     pub voice_dictation_insert: Option<(String, String)>,
-    pub voice_started_at: Option<Instant>,
+    pub voice_started_at: Option<std::time::Instant>,
     pub(super) voice_last_partial: Option<(String, String)>,
     pub(super) voice_pending_stop: Option<PendingVoiceStop>,
     pub(super) voice_stop_timeout_task: Option<Task<()>>,
@@ -251,28 +252,22 @@ pub struct WorkbenchState {
 
 impl WorkbenchState {
     pub fn new(runtime: BackendRuntime) -> Self {
-        let settings = runtime.settings();
-        let appearance = settings.ui_appearance().unwrap_or_default();
+        let (app_prefs, more_prefs, editor_init, flags) =
+            editor_options::startup_settings(&runtime);
+        let (appearance, device_prefs, sidebar_enrichment, rail_view) = app_prefs;
+        let (browser_prefs, agent_panel_prefs, surface_prefs, transcript_display) = more_prefs;
+        let (editor_settings, editor_setting_layers, done_chat_ids, planning) = editor_init;
+        let [sidebar_show_branches, keep_in_tray, onboarding_completed] = flags;
         let dark_preset = DarkThemePreset::from_preset_str(&appearance.dark_theme.preset);
         let provider_usage = runtime.provider_usage();
-        let device_prefs = runtime.device_preferences();
-        let sidebar_enrichment = runtime.sidebar_enrichment();
-        let done_chat_ids = runtime.done_chat_ids();
-        let planning = settings.planning_chat_ids().unwrap_or_default();
         let composer_plan_modes = planning.into_iter().map(|chat| (chat, true)).collect();
         let layout = Self::load_initial_layout(&runtime);
-        let sidebar_show_branches = settings.show_branches().unwrap_or(true);
-        let rail_view = settings.agent_rail_view().unwrap_or_default();
-        let keep_in_tray = runtime.keep_in_tray();
         let (starred_models, harness_models_cache) = Self::load_persisted_models(&runtime);
-        let browser_prefs = settings.browser_preferences().unwrap_or_default();
-        let agent_panel_prefs = settings.agent_panel_preferences().unwrap_or_default();
-        crate::browser::sync_download_preferences(&browser_prefs);
         let mut this = Self {
-            surface_prefs: settings.surface_preferences().unwrap_or_default(),
-            transcript_display: settings.transcript_display_prefs().unwrap_or_default(),
-            editor_settings: settings.editor_settings().unwrap_or_default(),
-            onboarding_completed: settings.onboarding_completed().unwrap_or(false),
+            surface_prefs,
+            transcript_display,
+            editor_settings,
+            onboarding_completed,
             runtime,
             window_mode: layout.window_mode,
             theme: appearance.theme,
@@ -367,7 +362,8 @@ impl WorkbenchState {
             rail_revision: 0,
             git_revision: 0,
             editor_save_revision: 0,
-            editor_setting_layers: Default::default(),
+            editor_setting_layers,
+            project_switch_gen: 0,
             browser_prefs,
             editor_settings_revision: 0,
             active_file_line_col: (1, 1),

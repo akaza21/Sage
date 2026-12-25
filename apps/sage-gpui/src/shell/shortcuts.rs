@@ -246,10 +246,44 @@ fn all_chosen(store: &SettingsStore, cx: &App) -> AppResult<ByCommand> {
 }
 
 fn save(chosen: ByCommand, store: &SettingsStore, cx: &mut App) -> AppResult<()> {
-    store.set_keyboard_shortcuts(&chosen)?;
-    cx.set_global(ChosenKeys(chosen));
+    cx.set_global(ChosenKeys(chosen.clone()));
     bind_commands_again(cx);
+    persist_shortcuts_async(chosen, store, cx);
     Ok(())
+}
+
+static PENDING_SHORTCUTS: std::sync::Mutex<Option<ByCommand>> = std::sync::Mutex::new(None);
+static SHORTCUT_WRITER_BUSY: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+
+fn persist_shortcuts_async(chosen: ByCommand, store: &SettingsStore, cx: &mut App) {
+    *sage_core::sync::lock(&PENDING_SHORTCUTS) = Some(chosen);
+    if SHORTCUT_WRITER_BUSY.swap(true, std::sync::atomic::Ordering::AcqRel) {
+        return;
+    }
+    let store = store.clone();
+    cx.spawn(async move |cx| {
+        cx.background_executor()
+            .spawn(async move {
+                loop {
+                    let next = sage_core::sync::lock(&PENDING_SHORTCUTS).take();
+                    let Some(next) = next else {
+                        SHORTCUT_WRITER_BUSY.store(false, std::sync::atomic::Ordering::Release);
+                        if sage_core::sync::lock(&PENDING_SHORTCUTS).is_some()
+                            && !SHORTCUT_WRITER_BUSY.swap(true, std::sync::atomic::Ordering::AcqRel)
+                        {
+                            continue;
+                        }
+                        break;
+                    };
+                    if let Err(err) = store.set_keyboard_shortcuts(&next) {
+                        tracing::warn!(%err, "the shortcut was not saved");
+                    }
+                }
+            })
+            .await;
+    })
+    .detach();
 }
 
 pub(super) fn bind_commands_again(cx: &mut App) {
