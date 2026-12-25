@@ -15,7 +15,7 @@ use super::approval_card::render_request_card;
 use super::approval_ui::pending_permission_count;
 use super::earlier_turns::should_reattach_live_for_activity;
 use super::earlier_turns_ui::{
-    LoadEarlierRowProps, render_jump_to_latest_row, render_load_earlier_turns_row,
+    LoadEarlierRowProps, TURN_GAP_PX, render_jump_to_latest_row, render_load_earlier_turns_row,
 };
 use super::finished_work::{centered_turn_slot, render_finished_work};
 use super::image_cache::resolve_chronological_turn_media;
@@ -205,7 +205,7 @@ pub(super) fn render_loaded_chat_body(
             }
         }))
         .py(px(20.0))
-        .gap(px(20.0));
+        .gap(px(TURN_GAP_PX));
     let mut scroll_child_count = 0usize;
     let mut drawn_frame = None;
     if let Some(chat) = chat {
