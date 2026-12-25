@@ -6,7 +6,7 @@ use gpui::{
     prelude::FluentBuilder as _, px,
 };
 use gpui_component::scroll::ScrollableElement as _;
-use gpui_component::{Icon, IconName, h_flex, v_flex};
+use gpui_component::{IconName, h_flex, v_flex};
 use sage_acp_protocol::intent::session_event::SessionNoticeLevel;
 
 use super::ChatPane;
