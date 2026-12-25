@@ -154,47 +154,44 @@ fn build_identity_from_high_entropy(version_info: &Value, hev: &Value) -> Option
     if brands.is_empty() || full_list.is_empty() {
         return None;
     }
-    let platform = hev["platform"].as_str().unwrap_or("");
-    let mobile = hev["mobile"].as_bool().unwrap_or(false);
     let full_version = version_info["product"]
         .as_str()
         .and_then(|p| p.split('/').nth(1))
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .unwrap_or("");
+        .map_or("", str::trim);
     let mobile_ua = derive_mobile_ua(&ua);
-    let mobile_ua_override = json!({
-        "userAgent": mobile_ua,
-        "userAgentMetadata": {
-            "brands": brands,
-            "fullVersionList": full_list,
-            "fullVersion": full_version,
-            "platform": "Android",
-            "platformVersion": "14.0.0",
-            "architecture": "",
-            "model": "Pixel 7",
-            "mobile": true,
-            "bitness": "",
-            "wow64": false
-        }
-    });
+    let text = |key: &str| hev[key].as_str().unwrap_or("");
+    let flag = |key: &str| hev[key].as_bool().unwrap_or(false);
     Some(ClientIdentity {
+        mobile_ua_override: json!({
+            "userAgent": mobile_ua,
+            "userAgentMetadata": {
+                "brands": brands,
+                "fullVersionList": full_list,
+                "fullVersion": full_version,
+                "platform": "Android",
+                "platformVersion": "14.0.0",
+                "architecture": "",
+                "model": "Pixel 7",
+                "mobile": true,
+                "bitness": "",
+                "wow64": false
+            }
+        }),
         ua_override: json!({
             "userAgent": ua,
             "userAgentMetadata": {
                 "brands": brands,
                 "fullVersionList": full_list,
                 "fullVersion": full_version,
-                "platform": platform,
-                "platformVersion": hev["platformVersion"].as_str().unwrap_or(""),
-                "architecture": hev["architecture"].as_str().unwrap_or(""),
-                "model": hev["model"].as_str().unwrap_or(""),
-                "mobile": mobile,
-                "bitness": hev["bitness"].as_str().unwrap_or(""),
-                "wow64": hev["wow64"].as_bool().unwrap_or(false)
+                "platform": text("platform"),
+                "platformVersion": text("platformVersion"),
+                "architecture": text("architecture"),
+                "model": text("model"),
+                "mobile": flag("mobile"),
+                "bitness": text("bitness"),
+                "wow64": flag("wow64")
             }
         }),
-        mobile_ua_override,
     })
 }
 

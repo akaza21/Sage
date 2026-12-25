@@ -11,9 +11,10 @@ use std::path::Path;
 
 use sage_browser::BrowsingHistory;
 use serde_json::{Value, json};
-use url::Url;
 
 use super::cdp_pipe::{CdpError, CdpPipeBus};
+use super::omnibox_rules::host_of_url;
+use super::profile::PROFILE_LOCK_FILENAME;
 use super::shared_host::{
     live_shared_host_profile_dir, run_on_live_shared_host, shared_host_is_alive,
 };
@@ -41,39 +42,30 @@ impl ClearTimeRange {
         Self::AllTime,
     ];
 
-    pub const fn id(self) -> &'static str {
+    const fn parts(self) -> (&'static str, &'static str, Option<i64>) {
         match self {
-            Self::LastHour => "last-hour",
-            Self::Last24Hours => "last-24h",
-            Self::Last7Days => "last-7d",
-            Self::Last4Weeks => "last-4w",
-            Self::AllTime => "all-time",
+            Self::LastHour => ("last-hour", "Last hour", Some(HOUR_MS)),
+            Self::Last24Hours => ("last-24h", "Last 24 hours", Some(DAY_MS)),
+            Self::Last7Days => ("last-7d", "Last 7 days", Some(7 * DAY_MS)),
+            Self::Last4Weeks => ("last-4w", "Last 4 weeks", Some(28 * DAY_MS)),
+            Self::AllTime => ("all-time", "All time", None),
         }
     }
 
+    pub const fn id(self) -> &'static str {
+        self.parts().0
+    }
+
     pub const fn label(self) -> &'static str {
-        match self {
-            Self::LastHour => "Last hour",
-            Self::Last24Hours => "Last 24 hours",
-            Self::Last7Days => "Last 7 days",
-            Self::Last4Weeks => "Last 4 weeks",
-            Self::AllTime => "All time",
-        }
+        self.parts().1
     }
 
     pub const fn allows_cookies_and_cache(self) -> bool {
         matches!(self, Self::AllTime)
     }
 
-    pub const fn cutoff_ms(self, now_ms: i64) -> Option<i64> {
-        let delta = match self {
-            Self::LastHour => HOUR_MS,
-            Self::Last24Hours => DAY_MS,
-            Self::Last7Days => 7 * DAY_MS,
-            Self::Last4Weeks => 28 * DAY_MS,
-            Self::AllTime => return None,
-        };
-        Some(now_ms.saturating_sub(delta))
+    pub fn cutoff_ms(self, now_ms: i64) -> Option<i64> {
+        Some(now_ms.saturating_sub(self.parts().2?))
     }
 }
 
@@ -119,12 +111,10 @@ fn clear_origin_storage(bus: &CdpPipeBus, sid: &str, origin: &str) -> Result<(),
 }
 
 fn clear_parent_domain_cookies(bus: &CdpPipeBus, sid: &str, origin: &str) -> Result<(), CdpError> {
-    let Some(host) = Url::parse(origin)
-        .ok()
-        .and_then(|url| url.host_str().map(|host| format!(".{host}")))
-    else {
+    let Some(host) = host_of_url(origin) else {
         return Ok(());
     };
+    let host = format!(".{host}");
     let reply = bus.send_command(Some(sid), "Network.getAllCookies", json!({}))?;
     for cookie in reply["cookies"].as_array().into_iter().flatten() {
         let reaches_host = cookie["domain"]
@@ -236,7 +226,7 @@ fn clear_offline_profile_storage(
     if !browser_profile_dir.is_dir() {
         return Ok(());
     }
-    let lock_path = browser_profile_dir.join(".sage-browser-profile.lock");
+    let lock_path = browser_profile_dir.join(PROFILE_LOCK_FILENAME);
     let _lock = if lock_path.exists() {
         let file = OpenOptions::new()
             .read(true)
