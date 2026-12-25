@@ -72,28 +72,14 @@ fn resolve_parent_item(
     owner: &AdapterStoreOwner,
     external: &ExternalId,
 ) -> Result<SageItemId, StoreError> {
-    let mut statement = transaction.prepare(
-        "SELECT id FROM items WHERE project_id=?1 AND chat_id=?2 AND session_id=?3
-         AND turn_id=?4 AND runtime_epoch=?5 AND external_item_id=?6 LIMIT 2",
+    let parent = only_row(
+        transaction,
+        owner,
+        external,
+        ["items", "external_item_id"],
+        "activityParentItem",
     )?;
-    let rows = statement.query_map(
-        params![
-            owner.project_id.as_str(),
-            owner.chat_id.as_str(),
-            owner.session_id.as_str(),
-            owner.turn_id.as_str(),
-            owner.runtime_epoch.get() as i64,
-            external.as_str()
-        ],
-        |row| row.get::<_, String>(0),
-    )?;
-    let values = rows.collect::<Result<Vec<_>, _>>()?;
-    let [value] = values.as_slice() else {
-        return Err(StoreError::Conflict {
-            resource: "activityParentItem",
-        });
-    };
-    SageItemId::parse(value).map_err(|_| StoreError::Corrupt("activity parent item id"))
+    SageItemId::parse(parent).map_err(|_| StoreError::Corrupt("activity parent item id"))
 }
 
 fn resolve_parent_activity(
@@ -101,11 +87,27 @@ fn resolve_parent_activity(
     owner: &AdapterStoreOwner,
     external: &ExternalId,
 ) -> Result<SageActivityId, StoreError> {
-    let mut statement = transaction.prepare(
-        "SELECT id FROM session_activities
-         WHERE project_id=?1 AND chat_id=?2 AND session_id=?3 AND turn_id=?4
-           AND runtime_epoch=?5 AND external_activity_id=?6 LIMIT 2",
+    let parent = only_row(
+        transaction,
+        owner,
+        external,
+        ["session_activities", "external_activity_id"],
+        "activityParentActivity",
     )?;
+    SageActivityId::parse(parent).map_err(|_| StoreError::Corrupt("activity parent activity id"))
+}
+
+fn only_row(
+    transaction: &Transaction<'_>,
+    owner: &AdapterStoreOwner,
+    external: &ExternalId,
+    [table, external_column]: [&str; 2],
+    resource: &'static str,
+) -> Result<String, StoreError> {
+    let mut statement = transaction.prepare(&format!(
+        "SELECT id FROM {table} WHERE project_id=?1 AND chat_id=?2 AND session_id=?3
+         AND turn_id=?4 AND runtime_epoch=?5 AND {external_column}=?6 LIMIT 2"
+    ))?;
     let rows = statement.query_map(
         params![
             owner.project_id.as_str(),
@@ -115,13 +117,9 @@ fn resolve_parent_activity(
             owner.runtime_epoch.get() as i64,
             external.as_str()
         ],
-        |row| row.get::<_, String>(0),
+        |row| row.get(0),
     )?;
-    let values = rows.collect::<Result<Vec<_>, _>>()?;
-    let [value] = values.as_slice() else {
-        return Err(StoreError::Conflict {
-            resource: "activityParentActivity",
-        });
-    };
-    SageActivityId::parse(value).map_err(|_| StoreError::Corrupt("activity parent activity id"))
+    let [id] = <[String; 1]>::try_from(rows.collect::<Result<Vec<_>, _>>()?)
+        .map_err(|_| StoreError::Conflict { resource })?;
+    Ok(id)
 }

@@ -119,14 +119,7 @@ pub(super) fn prepare_turn_in(
     usage::ensure_capacity(transaction, command.session_id.as_str(), growth)?;
     let turn_id = SageTurnId::new();
     let item_id = SageItemId::new();
-    let ordinal: i64 = transaction.query_row(
-        "SELECT COALESCE(MAX(ordinal), -1) + 1 FROM turns WHERE session_id=?1",
-        [command.session_id.as_str()],
-        |row| row.get(0),
-    )?;
-    if ordinal < 0 {
-        return Err(StoreError::CounterExhausted);
-    }
+    let ordinal = turn_admission::next_turn_ordinal(transaction, command.session_id.as_str())?;
     let projection = next_projection_revision(
         transaction,
         command.project_id.as_str(),
