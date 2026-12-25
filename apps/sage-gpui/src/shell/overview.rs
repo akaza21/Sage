@@ -25,7 +25,9 @@ use super::overview_tasks::{render_surfaces, render_tasks_stepper};
 use crate::agent::{focusable_row, render_context_ring};
 use crate::popover::PopoverDismissRegistry;
 use crate::state::{MAX_CACHED_DELEGATION_PARENTS, WorkbenchState};
-use crate::surface::{render_quota_ring, render_usage_card, toggle_usage_card, usage_card_id};
+use crate::surface::{
+    USAGE_CARD_W, render_quota_ring, render_usage_card, toggle_usage_card, usage_card_id,
+};
 use crate::theme::{DarkThemePreset, SagePalette};
 use crate::ui::Labeled as _;
 
@@ -303,10 +305,14 @@ impl OverviewPanel {
 }
 
 impl Render for OverviewPanel {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let palette = self.state.read(cx).palette();
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let state = self.state.read(cx);
+        let palette = state.palette();
+        let window_w = f32::from(window.viewport_size().width);
+        let (sidebar_w, _) = state.resolve_agent_layout_with_overrides(window_w, None, None);
         let card = self.open_usage.map(|brand| {
-            let anchor = div().absolute().bottom(px(8.0)).left_full().ml(px(4.0));
+            let gap = (window_w - sidebar_w - USAGE_CARD_W - 4.0).min(4.0);
+            let anchor = div().absolute().bottom(px(8.0)).left_full().ml(px(gap));
             render_usage_card(
                 brand,
                 &self.state,

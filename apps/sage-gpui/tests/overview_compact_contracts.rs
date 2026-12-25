@@ -311,6 +311,24 @@ fn the_line_above_overview_drags_folds_and_survives_a_restart(cx: &mut TestAppCo
     assert!(vcx.debug_bounds("overview-panel").is_none());
     click(vcx, "overview-heading");
     assert!((height(vcx) - dragged).abs() <= 1.0);
+
+    vcx.update(|window, cx| window.focus_prev(cx));
+    vcx.simulate_keystrokes("down");
+    settle(vcx);
+    let lowered = height(vcx);
+    assert!(lowered < dragged - 20.0, "{dragged} -> {lowered}");
+    vcx.simulate_keystrokes("up");
+    settle(vcx);
+    assert!((height(vcx) - dragged).abs() <= 1.0);
+    vcx.simulate_keystrokes("enter");
+    vcx.simulate_event(gpui::KeyUpEvent {
+        keystroke: gpui::Keystroke::parse("enter").unwrap(),
+    });
+    settle(vcx);
+    assert!(vcx.debug_bounds("overview-panel").is_none());
+    vcx.simulate_keystrokes("ctrl-alt-o");
+    settle(vcx);
+    assert!(vcx.debug_bounds("overview-panel").is_some());
 }
 
 #[gpui::test]
@@ -356,6 +374,10 @@ fn overview_shows_the_usage_of_the_providers_in_use(cx: &mut TestAppContext) {
     let card = vcx.debug_bounds("surface-pop-usage-Claude").expect("card");
     let panel = vcx.debug_bounds("overview-panel").unwrap();
     assert!(card.left() >= panel.right() && card.bottom() <= panel.bottom());
+    vcx.simulate_resize(size(gpui::px(640.0), gpui::px(760.0)));
+    settle(vcx);
+    let card = vcx.debug_bounds("surface-pop-usage-Claude").expect("card");
+    assert!(card.right() <= gpui::px(640.0));
     vcx.simulate_keystrokes("escape");
     settle(vcx);
     assert!(vcx.debug_bounds("surface-pop-usage-Claude").is_none());

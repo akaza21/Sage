@@ -197,6 +197,8 @@ fn format_reset_countdown(resets_at_ms: i64, now_ms: i64) -> Option<String> {
     })
 }
 
+pub(crate) const USAGE_CARD_W: f32 = 388.0;
+
 /// Renders the finalized **headerless** per-provider compact usage popover (`388px` wide,
 /// single-line `[Label] [Slim 4px bar] [XX% left] [Reset]` rows matching `akaza-usage-agy.png`).
 ///
@@ -218,8 +220,7 @@ pub(super) fn render_provider_usage_popover(
 
     let mut card = v_flex()
         .id(SharedString::from(format!("usage-pop-{}", view.binding_id)))
-        .w(px(388.0))
-        .max_w(px(388.0))
+        .w(px(USAGE_CARD_W))
         .rounded(px(11.0))
         .bg(palette.popover)
         .border_1()

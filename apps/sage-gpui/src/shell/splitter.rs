@@ -56,6 +56,28 @@ fn faded_hairline_colors(palette: SagePalette, active: bool) -> (gpui::Hsla, gpu
     (clear, peak)
 }
 
+fn faded_half(
+    id: &'static str,
+    angle: f32,
+    peak_at: f32,
+    active: bool,
+    palette: SagePalette,
+) -> Div {
+    let (clear, peak) = faded_hairline_colors(palette, active);
+    let fade = linear_gradient(
+        angle,
+        linear_color_stop(clear, 0.0),
+        linear_color_stop(peak, peak_at),
+    );
+    div().flex_1().map(|half| {
+        if active {
+            half.bg(fade)
+        } else {
+            half.group_hover(id, move |half| half.bg(fade))
+        }
+    })
+}
+
 /// Renders an `8px` vertical drag-resize seam with a Linear-style faded neutral hairline
 /// on hover/drag.
 pub(crate) fn render_vertical_splitter(
@@ -81,30 +103,7 @@ pub(crate) fn render_vertical_splitter_with_click(
     palette: SagePalette,
     on_click: Option<impl Fn(&ClickEvent, &mut Window, &mut App) + 'static>,
 ) -> impl IntoElement {
-    let (clear, peak_hover) = faded_hairline_colors(palette, false);
-    let (_, peak_active) = faded_hairline_colors(palette, true);
-    let grad_hover = linear_gradient(
-        180.0,
-        linear_color_stop(clear, 0.0),
-        linear_color_stop(peak_hover, 0.5),
-    );
-    let grad_active = linear_gradient(
-        180.0,
-        linear_color_stop(clear, 0.0),
-        linear_color_stop(peak_active, 0.5),
-    );
-    let grad_hover_b = linear_gradient(
-        0.0,
-        linear_color_stop(clear, 0.0),
-        linear_color_stop(peak_hover, 0.5),
-    );
-    let grad_active_b = linear_gradient(
-        0.0,
-        linear_color_stop(clear, 0.0),
-        linear_color_stop(peak_active, 0.5),
-    );
-
-    let base = div()
+    div()
         .id(id)
         .group(id)
         .w(px(SPLITTER_WIDTH_PX))
@@ -121,22 +120,9 @@ pub(crate) fn render_vertical_splitter_with_click(
         .on_drag(SplitterDrag { kind }, |_, _, _, cx| {
             cx.new(|_| EmptyDragGhost)
         })
-        .when_some(on_click, |el, cb| el.on_click(cb));
-
-    base.child(
-        div()
-            .w(px(1.5))
-            .flex_1()
-            .when(active, |b| b.bg(grad_active))
-            .when(!active, |b| b.group_hover(id, |h| h.bg(grad_hover))),
-    )
-    .child(
-        div()
-            .w(px(1.5))
-            .flex_1()
-            .when(active, |b| b.bg(grad_active_b))
-            .when(!active, |b| b.group_hover(id, |h| h.bg(grad_hover_b))),
-    )
+        .when_some(on_click, |el, cb| el.on_click(cb))
+        .child(faded_half(id, 180.0, 0.5, active, palette).w(px(1.5)))
+        .child(faded_half(id, 0.0, 0.5, active, palette).w(px(1.5)))
 }
 
 pub(crate) fn render_horizontal_splitter(
@@ -145,21 +131,6 @@ pub(crate) fn render_horizontal_splitter(
     active: bool,
     palette: SagePalette,
 ) -> Stateful<Div> {
-    let (clear, peak) = faded_hairline_colors(palette, active);
-    let half = move |angle| {
-        let fade = linear_gradient(
-            angle,
-            linear_color_stop(clear, 0.0),
-            linear_color_stop(peak, 1.0),
-        );
-        div().h(px(1.5)).flex_1().map(|line| {
-            if active {
-                line.bg(fade)
-            } else {
-                line.group_hover(id, move |line| line.bg(fade))
-            }
-        })
-    };
     div()
         .id(id)
         .group(id)
@@ -173,6 +144,6 @@ pub(crate) fn render_horizontal_splitter(
         .on_drag(SplitterDrag { kind }, |_, _, _, cx| {
             cx.new(|_| EmptyDragGhost)
         })
-        .child(half(90.0))
-        .child(half(270.0))
+        .child(faded_half(id, 90.0, 1.0, active, palette).h(px(1.5)))
+        .child(faded_half(id, 270.0, 1.0, active, palette).h(px(1.5)))
 }

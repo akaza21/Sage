@@ -1,7 +1,7 @@
 //! Local splitter drag handling for `AgentView` so pointer moves only re-render `AgentView`
 //! and commit once to `WorkbenchState` + SQLite on drop.
 
-use gpui::{Context, DragMoveEvent};
+use gpui::{Context, DragMoveEvent, KeyDownEvent, Window};
 use sage_domain::chat::{
     AGENT_OVERVIEW_BOUNDS, AGENT_SIDEBAR_BOUNDS, MAX_SPLIT_PERCENT, MIN_SPLIT_PERCENT,
 };
@@ -11,7 +11,32 @@ use crate::shell::splitter::{SPLITTER_WIDTH_PX, SplitterDrag, SplitterKind};
 
 use super::{AGENT_CENTER_MIN_PX, AgentView};
 
+fn overview_percent(percent: f32, height: f32) -> f32 {
+    let (min, _, max) = AGENT_OVERVIEW_BOUNDS;
+    let least = f32::from(min).max(OVERVIEW_MIN_H * 100.0 / height.max(1.0));
+    percent.max(least).min(f32::from(max))
+}
+
 impl AgentView {
+    pub(super) fn move_overview_line(
+        &mut self,
+        event: &KeyDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let step = match event.keystroke.key.as_str() {
+            "up" => 5.0,
+            "down" => -5.0,
+            _ => return,
+        };
+        let percent = self.state.read(cx).agent_overview_percent + step;
+        let height = f32::from(window.viewport_size().height);
+        self.dragging = Some(SplitterKind::AgentOverview);
+        self.drag_overview_percent = Some(overview_percent(percent, height));
+        self.finish_drag(cx);
+        cx.stop_propagation();
+    }
+
     pub(super) fn finish_drag(&mut self, cx: &mut Context<Self>) {
         let Some(kind) = self.dragging.take() else {
             return;
@@ -86,13 +111,8 @@ impl AgentView {
             SplitterKind::AgentOverview => {
                 let from_bottom = f32::from(event.bounds.bottom() - event.event.position.y);
                 let height = f32::from(event.bounds.size.height) - 8.0 - SPLITTER_WIDTH_PX;
-                let percent = ((from_bottom - 8.0 - SPLITTER_WIDTH_PX * 0.5) * 100.0
-                    / height.max(1.0))
-                .max(OVERVIEW_MIN_H * 100.0 / height.max(1.0))
-                .clamp(
-                    f32::from(AGENT_OVERVIEW_BOUNDS.0),
-                    f32::from(AGENT_OVERVIEW_BOUNDS.2),
-                );
+                let from_line = from_bottom - 8.0 - SPLITTER_WIDTH_PX * 0.5;
+                let percent = overview_percent(from_line * 100.0 / height.max(1.0), height);
                 if self.drag_overview_percent != Some(percent) {
                     self.drag_overview_percent = Some(percent);
                     cx.notify();

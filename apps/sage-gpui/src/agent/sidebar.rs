@@ -1,5 +1,5 @@
 use gpui::{
-    Context, InteractiveElement as _, IntoElement, ParentElement as _,
+    Context, InteractiveElement as _, IntoElement, ParentElement as _, Role,
     StatefulInteractiveElement as _, StyleRefinement, Styled as _, Window, div,
     prelude::FluentBuilder as _, px,
 };
@@ -24,7 +24,6 @@ impl AgentView {
         let percent = self
             .drag_overview_percent
             .unwrap_or(state.agent_overview_percent);
-        let fold = self.state.clone();
         let splitter = render_horizontal_splitter(
             "splitter-agent-overview",
             SplitterKind::AgentOverview,
@@ -32,9 +31,15 @@ impl AgentView {
             palette,
         )
         .debug_selector(|| "splitter-agent-overview".to_owned())
-        .on_click(move |_, _, cx| {
-            fold.update(cx, |state, cx| state.set_overview_open(false, cx));
-        });
+        .role(Role::Splitter)
+        .aria_label("Resize Overview")
+        .tab_index(0)
+        .focus_visible(|line| line.border_1().border_color(palette.accent))
+        .on_key_down(cx.listener(Self::move_overview_line))
+        .on_click(cx.listener(|this, _, _, cx| {
+            this.state
+                .update(cx, |state, cx| state.set_overview_open(false, cx));
+        }));
         let edge = div()
             .relative()
             .flex_shrink_0()

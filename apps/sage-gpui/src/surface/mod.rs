@@ -41,7 +41,7 @@ use self::recents::RecentsPage;
 pub(crate) use self::thread_menu::{THREAD_MENU_SIZE, thread_menu};
 use self::threads::ThreadsPage;
 use self::threads::filter::ProjectFilter;
-pub(crate) use self::usage_popover::ProviderQuotaView;
+pub(crate) use self::usage_popover::{ProviderQuotaView, USAGE_CARD_W};
 use crate::settings::SettingsView;
 use crate::shell::display_chat_title;
 use crate::state::{SurfacePage, WorkbenchState};
