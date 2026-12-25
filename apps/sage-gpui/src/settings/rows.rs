@@ -10,7 +10,7 @@ use super::ui::{
     segmented_bar, setting_row, status_badge, subsection_header_with_right, switch_control,
 };
 use crate::theme::SagePalette;
-use crate::ui::copy_and_toast;
+use crate::ui::{CanDisable, copy_and_toast};
 
 pub(super) fn page(title: &'static str, subtitle: &'static str, palette: SagePalette) -> Div {
     v_flex()
@@ -161,7 +161,7 @@ pub(super) fn copy_button(
     told: &'static str,
     palette: SagePalette,
     cx: &Context<SettingsView>,
-) -> Stateful<Div> {
+) -> CanDisable {
     let copy = cx.listener(move |view, _, _, cx| {
         copy_and_toast(&view.state, text.clone(), told, cx);
     });

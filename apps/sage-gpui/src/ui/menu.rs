@@ -9,6 +9,8 @@ use gpui_component::{Icon, IconName, h_flex};
 use crate::popover::{popover_menu_row_shell, popover_surface};
 use crate::theme::SagePalette;
 
+use super::can_disable::{CanDisable, ReadAsDisabled as _};
+
 #[derive(Clone)]
 pub struct MenuRow {
     id: SharedString,
@@ -76,7 +78,7 @@ impl MenuRow {
         self.label.chars().count() + keys
     }
 
-    pub fn build(self, palette: &SagePalette) -> Stateful<Div> {
+    pub fn build(self, palette: &SagePalette) -> CanDisable {
         let base = if self.disabled {
             h_flex()
                 .id(self.id.clone())
@@ -125,6 +127,7 @@ impl MenuRow {
                         .text_color(palette.text_muted),
                 )
             })
+            .read_as_disabled(self.disabled)
     }
 
     pub fn on_pick<V: 'static>(
@@ -132,11 +135,11 @@ impl MenuRow {
         palette: &SagePalette,
         view: &Entity<V>,
         run: impl Fn(&mut V, &mut Window, &mut Context<V>) + 'static,
-    ) -> Stateful<Div> {
+    ) -> CanDisable {
         self.build(palette).on_click(picks(view, run))
     }
 
-    pub fn build_focusable(self, order: usize, palette: &SagePalette) -> Stateful<Div> {
+    pub fn build_focusable(self, order: usize, palette: &SagePalette) -> CanDisable {
         let accent = palette.accent;
         self.build(palette)
             .tab_index(order as isize)
@@ -145,7 +148,7 @@ impl MenuRow {
             .focus_visible(move |style| style.border_color(accent))
     }
 
-    pub fn build_compact(self, palette: &SagePalette) -> Stateful<Div> {
+    pub fn build_compact(self, palette: &SagePalette) -> CanDisable {
         let label_color = self.label_color(palette);
         let icon_color = self.icon_color(palette);
         let hover = palette.row_pressed;
@@ -201,6 +204,7 @@ impl MenuRow {
                         .text_color(label_color),
                 )
             })
+            .read_as_disabled(self.disabled)
     }
 
     fn label_color(&self, palette: &SagePalette) -> Hsla {

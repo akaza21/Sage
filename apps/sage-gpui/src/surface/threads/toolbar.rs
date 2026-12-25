@@ -16,7 +16,7 @@ use super::menus::{GROUPING, MARK_ALL_DONE, ORDER, PROJECTS};
 use crate::popover::bounds_tracker;
 use crate::shell::{MarkAllDone, OpenChatSearch, keys_of};
 use crate::theme::SagePalette;
-use crate::ui::{Labeled as _, action_button, icon_button, segmented_bar};
+use crate::ui::{Labeled as _, ReadAsDisabled as _, action_button, icon_button, segmented_bar};
 
 impl ThreadsPage {
     pub(super) fn render_header(
@@ -181,10 +181,12 @@ impl ThreadsPage {
                 if layout == Layout::Narrow {
                     render_icon_button(id, IconName::Check, name, palette.text_secondary, palette)
                         .on_click(run)
+                        .into_any_element()
                 } else {
                     action_button(id, MARK_ALL_DONE, IconName::Check, false, palette, run)
                         .tab_index(0)
                         .labeled(name)
+                        .into_any_element()
                 }
             }))
             .when(self.board.shown, |filters| {
@@ -347,6 +349,7 @@ impl ThreadsPage {
                 .hover(move |style| style.bg(palette.row_hover))
                 .on_click(cx.listener(move |this, _, _, cx| this.scroll_page(direction, cx)))
         })
+        .read_as_disabled(!enabled)
     }
 }
 

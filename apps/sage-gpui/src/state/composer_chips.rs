@@ -3,6 +3,7 @@
 use std::sync::Arc;
 
 use gpui::{App, Context, Image, ImageFormat, RenderImage, SvgRenderer};
+use sage_acp_core::AttachedFile;
 use sage_acp_protocol::intent::ImageMediaType;
 
 use super::citation_format::{
@@ -38,6 +39,19 @@ impl ComposerAttachment {
             image_media_type: Some(media_type),
             image_bytes: Some(bytes),
             image_preview: Some(Arc::new(preview)),
+        }
+    }
+
+    pub(super) fn file(sent: AttachedFile<'_>) -> Self {
+        Self {
+            id: uuid::Uuid::new_v4().to_string(),
+            label: sent.label.to_owned(),
+            kind: sent.kind.to_owned(),
+            content: sent.content.to_owned(),
+            byte_len: sent.content.len(),
+            image_media_type: None,
+            image_bytes: None,
+            image_preview: None,
         }
     }
 }

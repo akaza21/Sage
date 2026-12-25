@@ -1,6 +1,9 @@
 use gpui::Context;
+use sage_acp_core::split_attached_files;
 
-use crate::state::{MAX_ATTACHMENTS, PendingSendSnapshot, QueuedPrompt, WorkbenchState};
+use crate::state::{
+    ComposerAttachment, MAX_ATTACHMENTS, PendingSendSnapshot, QueuedPrompt, WorkbenchState,
+};
 
 impl WorkbenchState {
     pub(crate) fn can_edit_queued(&self, chat_id: &str, queued: &QueuedPrompt) -> bool {
@@ -17,6 +20,12 @@ impl WorkbenchState {
         };
         if self.pending_image_count(chat_id) + queued.images.len() > MAX_ATTACHMENTS {
             self.reject_draft_toast("Image limit reached (max 8 per message).", cx);
+            return;
+        }
+        let files = split_attached_files(&queued.text).1.len();
+        let held = self.attachments_for(chat_id).iter();
+        if files + held.filter(|held| held.image_bytes.is_none()).count() > MAX_ATTACHMENTS {
+            self.reject_draft_toast("Attachment limit reached (max 8 per message).", cx);
             return;
         }
         let attachments = self.as_attachments(&queued.images);
@@ -50,15 +59,18 @@ impl WorkbenchState {
         message: PendingSendSnapshot,
     ) {
         let chat = chat_id.to_owned();
-        if !message.attachments.is_empty() {
+        let (own_text, files) = split_attached_files(&message.raw_draft);
+        let mut attached = message.attachments;
+        attached.extend(files.into_iter().map(ComposerAttachment::file));
+        if !attached.is_empty() {
             let attachments = self.composer_attachments.entry(chat.clone()).or_default();
-            attachments.extend(message.attachments);
+            attachments.extend(attached);
         }
         if !message.chips.is_empty() {
             let chips = self.composer_context_chips.entry(chat.clone()).or_default();
             chips.extend(message.chips);
         }
-        self.merge_restored_draft(chat, message.raw_draft);
+        self.merge_restored_draft(chat, own_text);
     }
 
     pub(in crate::state) fn merge_restored_draft(&mut self, chat_id: String, restore_text: String) {

@@ -8,6 +8,7 @@ use gpui::{
 use gpui_component::button::{Button, ButtonVariants as _};
 use gpui_component::{Icon, IconName, Sizable as _, StyledExt as _, h_flex, v_flex};
 
+use super::can_disable::{CanDisable, ReadAsDisabled as _};
 use super::keyboard_stop::KeyboardStop as _;
 use super::motion::SETTLE;
 use crate::theme::SagePalette;
@@ -171,7 +172,7 @@ pub fn action_button(
     disabled: bool,
     palette: SagePalette,
     on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
-) -> Stateful<Div> {
+) -> CanDisable {
     let label = label.into();
     let fg = if disabled {
         palette.text_disabled
@@ -210,6 +211,7 @@ pub fn action_button(
             palette.text_secondary
         }))
         .child(label)
+        .read_as_disabled(disabled)
 }
 
 /// Compact rounded status chip.

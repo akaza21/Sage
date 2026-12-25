@@ -3,8 +3,8 @@ use std::rc::Rc;
 
 use gpui::{
     App, Bounds, BoxShadow, Div, ElementId, Global, InteractiveElement as _, MouseButton,
-    ParentElement as _, Pixels, Role, ScrollHandle, SharedString, Stateful,
-    StatefulInteractiveElement as _, StyleRefinement, Styled as _, Toggled, Window, px,
+    ParentElement, Pixels, Role, ScrollHandle, SharedString, Stateful, StatefulInteractiveElement,
+    StyleRefinement, Styled, Toggled, Window, px,
 };
 
 use crate::popover::bounds_tracker;
@@ -84,7 +84,7 @@ pub trait KeyboardStop: Sized {
     fn menu_stop(self, label: impl Into<SharedString>, palette: &SagePalette) -> Self;
 }
 
-impl KeyboardStop for Stateful<Div> {
+impl<T: StatefulInteractiveElement + ParentElement + Styled> KeyboardStop for T {
     fn show_when_reached(self) -> Self {
         let place = Rc::new(Cell::new(Bounds::default()));
         let (held, released) = (place.clone(), place.clone());
