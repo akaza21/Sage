@@ -68,11 +68,6 @@ impl ManifestExpectation {
         })
     }
 
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn path(&self) -> &Path {
-        &self.canonical_absolute_path
-    }
-
     pub fn open_guard(&self) -> Result<ManifestGuard, LaunchError> {
         let mut file = open_denying_writers(&self.canonical_absolute_path)?;
         let mut bytes = Vec::with_capacity(usize::try_from(self.byte_len).unwrap_or(0));
@@ -91,7 +86,7 @@ impl ManifestExpectation {
             );
             return Err(LaunchError::IdentityMismatch);
         }
-        Ok(ManifestGuard { _file: file, bytes })
+        Ok(ManifestGuard { _file: file })
     }
 }
 
@@ -99,21 +94,6 @@ impl ManifestExpectation {
 pub struct ManifestGuard {
     /// Held open so writers stay denied until the guard drops.
     _file: File,
-    #[cfg_attr(
-        not(windows),
-        expect(
-            dead_code,
-            reason = "only the Windows supervisor reads the pinned bytes"
-        )
-    )]
-    bytes: Vec<u8>,
-}
-
-impl ManifestGuard {
-    #[cfg(windows)]
-    pub(super) fn bytes(&self) -> &[u8] {
-        &self.bytes
-    }
 }
 
 #[cfg(windows)]

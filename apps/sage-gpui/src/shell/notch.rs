@@ -5,7 +5,6 @@ mod content;
 mod held_enter;
 mod opened;
 mod quick_open;
-mod search;
 mod shape;
 
 use std::cell::Cell;
@@ -14,23 +13,22 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use gpui::{
-    AnimationExt as _, AppContext as _, Context, Entity, FocusHandle, Focusable as _,
-    InteractiveElement as _, IntoElement, MouseButton, ParentElement as _, Render, ScrollHandle,
-    SpringAnimation, SpringConfig, SpringPlayback, StatefulInteractiveElement as _, Styled as _,
-    Subscription, Task, Window, div, prelude::FluentBuilder as _, px,
+    AnimationExt as _, AppContext as _, Context, Entity, FocusHandle, InteractiveElement as _,
+    IntoElement, MouseButton, ParentElement as _, Render, SpringAnimation, SpringConfig,
+    SpringPlayback, StatefulInteractiveElement as _, Styled as _, Subscription, Task, Window, div,
+    prelude::FluentBuilder as _, px,
 };
 use gpui_component::input::{InputEvent, InputState};
 use sage_acp_store::OpenRequest;
 
 use self::arrivals::Seen;
 use self::quick_open::QuickOpen;
-use self::search::Search;
 pub(crate) use self::shape::NotchRoom;
 use self::shape::{REST_HEIGHT, Shape};
 use crate::editor::EditorView;
 use crate::popover::BoundsCell;
-use crate::requests::RequestCard;
-use crate::state::{ActiveOverlay, WorkbenchState};
+use crate::requests::{RequestCard, RequestTextBox};
+use crate::state::WorkbenchState;
 use crate::theme::SagePalette;
 use crate::ui::{GROW_HEIGHT, GROW_WIDTH, SETTLE, SHRINK_WIDTH};
 
@@ -43,7 +41,6 @@ enum Mode {
     Arrived,
     Open,
     Search,
-    QuickOpen,
     Answered,
 }
 
@@ -51,7 +48,7 @@ struct Layer {
     seq: u64,
     mode: Mode,
     request: Option<(OpenRequest, RequestCard)>,
-    text_scroll: ScrollHandle,
+    text: RequestTextBox,
 }
 
 struct KeptReply {
@@ -83,7 +80,6 @@ pub(crate) struct Notch {
     hovered: bool,
     overdue: bool,
     shrink_task: Option<Task<()>>,
-    search: Search,
     quick_open: Entity<QuickOpen>,
     reply: Entity<InputState>,
     reply_error: Option<String>,
@@ -97,7 +93,7 @@ pub(crate) struct Notch {
     springs: (SpringConfig, SpringConfig),
     measured: Rc<Cell<(u64, f32)>>,
     enter_held_until: Option<Instant>,
-    _subscriptions: [Subscription; 5],
+    _subscriptions: [Subscription; 3],
 }
 
 impl Notch {
@@ -109,9 +105,7 @@ impl Notch {
         cx: &mut Context<Self>,
     ) -> Self {
         let reply = cx.new(|cx| InputState::new(window, cx));
-        let search = Search::new(window, cx);
         let quick_open = cx.new(|cx| QuickOpen::new(state.clone(), editor, window, cx));
-        let search_focus = search.input.focus_handle(cx);
         let subscriptions =
             [
                 Self::watch_keys(cx),
@@ -121,22 +115,6 @@ impl Notch {
                         InputEvent::PressEnter { .. } => this.send_reply(window, cx),
                         InputEvent::Change if this.reply_error.take().is_some() => cx.notify(),
                         _ => {}
-                    }
-                }),
-                cx.subscribe_in(
-                    &search.input,
-                    window,
-                    |this, _, event: &InputEvent, _, cx| match event {
-                        InputEvent::PressEnter { .. } => this.jump_to_picked(cx),
-                        InputEvent::Change => this.find(cx),
-                        _ => {}
-                    },
-                ),
-                cx.on_focus_out(&search_focus, window, |this, _, window, cx| {
-                    if this.state.read(cx).overlay == Some(ActiveOverlay::ChatSearch) {
-                        this.search
-                            .input
-                            .update(cx, |input, cx| input.focus(window, cx));
                     }
                 }),
             ];
@@ -150,7 +128,7 @@ impl Notch {
                 seq: 0,
                 mode: Mode::Rest,
                 request: None,
-                text_scroll: ScrollHandle::new(),
+                text: RequestTextBox::default(),
             },
             leaving: None,
             leave_task: None,
@@ -162,7 +140,6 @@ impl Notch {
             hovered: false,
             overdue: false,
             shrink_task: None,
-            search,
             quick_open,
             reply,
             reply_error: None,
@@ -200,9 +177,7 @@ impl Notch {
         let widest = if self.seen.is_editor { 600.0 } else { 632.0 };
         let target = match self.layer.mode {
             Mode::Rest => room.rest(self.count()),
-            Mode::Arrived | Mode::Open | Mode::Search | Mode::QuickOpen => {
-                room.grown(widest, height)
-            }
+            Mode::Arrived | Mode::Open | Mode::Search => room.grown(widest, height),
             Mode::Answered => room.grown(430.0, height),
         };
         if target != self.target {
@@ -318,7 +293,7 @@ impl Render for Notch {
                     frame
                 },
             );
-        let is_searching = matches!(mode, Mode::Search | Mode::QuickOpen);
+        let is_searching = mode == Mode::Search;
         let hidden = mode == Mode::Rest && self.seen.on_first_page;
         let behind = div()
             .absolute()
@@ -326,7 +301,10 @@ impl Render for Notch {
             .occlude()
             .on_any_mouse_down(cx.listener(|this, _, _, cx| {
                 cx.stop_propagation();
-                this.end_search(cx);
+                this.state.update(cx, |state, cx| {
+                    state.overlay = None;
+                    cx.notify();
+                });
             }));
         div()
             .absolute()

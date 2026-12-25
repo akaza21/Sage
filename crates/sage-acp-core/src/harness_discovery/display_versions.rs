@@ -166,6 +166,18 @@ pub fn discover_installed_harness_presence_with_overrides(
         .collect()
 }
 
+/// Every agent program and Node on this computer. It differs once one was added, updated or
+/// removed, and only reads file metadata.
+pub fn installed_programs(overrides: &HashMap<String, PathBuf>) -> HashSet<BinaryFileIdentity> {
+    candidates::installed_candidates(KNOWN_HARNESS_SPECS)
+        .into_iter()
+        .map(|candidate| candidate.executable)
+        .chain(overrides.values().cloned())
+        .chain(crate::node_candidates())
+        .filter_map(|program| read_binary_identity(&program))
+        .collect()
+}
+
 #[cfg(any(test, feature = "test-support"))]
 pub fn enrich_installed_harness_versions(
     present: &[InstalledHarness],

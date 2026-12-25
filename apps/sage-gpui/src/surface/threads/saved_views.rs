@@ -7,7 +7,8 @@ use sage_workbench_store::{SavedThreadView, SettingsStore};
 
 use super::ThreadsPage;
 use super::filter::{ProjectFilter, ThreadFilter};
-use super::menus::OpenMenu;
+use super::menus::SAVED_VIEWS;
+use crate::surface::row_list::ListPage as _;
 
 enum Change {
     Load,
@@ -108,9 +109,9 @@ impl SavedViews {
 
 impl ThreadsPage {
     pub(super) fn toggle_saved_views(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.toggle_menu(OpenMenu::SavedViews, window, cx);
+        self.toggle_menu(SAVED_VIEWS, None, window, cx);
         (self.saved_views.rename, self.saved_views.replace) = (None, None);
-        if self.menu.is_some() {
+        if self.list.menu.is_some() {
             self.saved_views
                 .name
                 .update(cx, |name, cx| name.focus(window, cx));
@@ -144,7 +145,7 @@ impl ThreadsPage {
                                 .name
                                 .update(cx, |name, cx| name.set_value("", window, cx));
                         }
-                        if taken.is_some() && matches!(page.menu, Some(OpenMenu::SavedViews)) {
+                        if taken.is_some() && page.list.shows_menu(SAVED_VIEWS) {
                             known.replace = taken;
                             window.focus(&known.keep_focus, cx);
                         }
@@ -192,7 +193,7 @@ impl ThreadsPage {
         let known = &mut self.saved_views;
         let (rename, replace) = (known.rename.take(), known.replace.take());
         let asked = rename.is_some() || replace.is_some();
-        if asked && self.menu.is_some() {
+        if asked && self.list.menu.is_some() {
             known.error = None;
             known.name.update(cx, |name, cx| name.focus(window, cx));
             cx.notify();

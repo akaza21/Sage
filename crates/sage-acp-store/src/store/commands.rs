@@ -1,5 +1,3 @@
-pub(crate) mod sign_in_evidence;
-
 use rusqlite::{OptionalExtension, Transaction, params};
 
 use sage_acp_protocol::contract::{EntityRevision, SageItemId, SageTurnId};
@@ -11,10 +9,11 @@ use super::{
     MutationDisposition, PrepareTurnCommand, PreparedTurn, StoreError, TurnMutation,
     TurnMutationCommand,
     facts::{
-        append_fact_payload, entity_revision_from_i64, hex_digest, next_projection_revision,
-        projection_from_i64,
+        append_fact_payload, ensure_one, entity_revision_from_i64, hex_digest,
+        next_projection_revision, projection_from_i64,
     },
-    turn_admission::{self, TurnFootprint, ensure_turn_capacity, require_current_runtime},
+    turn_admission::{self, require_current_runtime},
+    usage::{self, Growth},
 };
 
 #[cfg(any(test, feature = "test-support"))]
@@ -86,9 +85,7 @@ pub fn prepare_turn(
 ) -> Result<PreparedTurn, StoreError> {
     let transaction = connection.transaction()?;
     let prepared = prepare_turn_in(&transaction, command)?;
-    transaction
-        .commit()
-        .map_err(|_| StoreError::CommitUnknown)?;
+    super::facts::commit(transaction)?;
     Ok(prepared)
 }
 
@@ -113,15 +110,13 @@ pub(super) fn prepare_turn_in(
     }
     validate_prepare_owner(transaction, &command)?;
     turn_admission::ensure_repository_unleased(transaction, command.project_id.as_str())?;
-    ensure_turn_capacity(
-        transaction,
-        command.project_id.as_str(),
-        command.session_id.as_str(),
-        TurnFootprint {
-            items: 1,
-            item_bytes,
-        },
-    )?;
+    let growth = Growth {
+        turns: 1,
+        items: 1,
+        item_bytes,
+        ..Growth::default()
+    };
+    usage::ensure_capacity(transaction, command.session_id.as_str(), growth)?;
     let turn_id = SageTurnId::new();
     let item_id = SageItemId::new();
     let ordinal: i64 = transaction.query_row(
@@ -170,28 +165,7 @@ pub(super) fn prepare_turn_in(
         params![item_id.as_str(),command.project_id.as_str(),command.chat_id.as_str(),command.session_id.as_str(),turn_id.as_str(),command.runtime_epoch.get() as i64,item_payload,item_bytes,item_digest,command.now_millis],
     )?;
     super::prompt_images::insert_user_images(transaction, &command, &turn_id)?;
-    ensure_one(transaction.execute(
-        "UPDATE acp_session_usage SET turn_count=turn_count+1,item_count=item_count+1,
-         item_bytes=item_bytes+?2,payload_bytes=payload_bytes+?2,revision=revision+1 WHERE session_id=?1",
-        params![command.session_id.as_str(),item_bytes],
-    )?, "session usage")?;
-    ensure_one(
-        transaction.execute(
-            "UPDATE acp_project_usage SET turn_count=turn_count+1,item_count=item_count+1,
-         payload_bytes=payload_bytes+?2,revision=revision+1 WHERE project_id=?1",
-            params![command.project_id.as_str(), item_bytes],
-        )?,
-        "project usage",
-    )?;
-    ensure_one(
-        transaction.execute(
-            "UPDATE acp_store_usage SET turn_count=turn_count+1,item_count=item_count+1,
-         item_bytes=item_bytes+?1,shared_payload_bytes=shared_payload_bytes+?1,
-         revision=revision+1 WHERE singleton=1",
-            [item_bytes],
-        )?,
-        "global usage",
-    )?;
+    usage::record(transaction, command.session_id.as_str(), growth)?;
     let fact_payload = serde_json::to_string(&serde_json::json!({
         "kind":"sendIntent", "entityId":turn_id.as_str(), "state":"queued",
         // Display text excludes some attached context. Preserve the native
@@ -307,12 +281,4 @@ fn duplicate_turn(
 fn user_item_payload(payload: &serde_json::Value) -> Result<String, StoreError> {
     serde_json::to_string(&serde_json::json!({"kind":"text","payload":payload}))
         .map_err(|_| StoreError::Corrupt("user item serialization"))
-}
-
-pub(super) fn ensure_one(changed: usize, resource: &'static str) -> Result<(), StoreError> {
-    if changed == 1 {
-        Ok(())
-    } else {
-        Err(StoreError::Corrupt(resource))
-    }
 }

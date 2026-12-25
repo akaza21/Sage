@@ -157,6 +157,8 @@ fn completed_tool<'a>(
     })
 }
 
+const PUSH: &str = r#""C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe" -Command 'git push -u origin main'"#;
+
 #[test]
 fn par04_captured_codex_turn_parity_contracts() {
     let mut adapter = live_adapter();
@@ -433,6 +435,22 @@ fn par04_captured_codex_turn_parity_contracts() {
         )),
         "L-S3: workspace file path in Codex Get-Content must stay readable, not [path]: {ws_batch:?}"
     );
+
+    for actions in [json!([]), json!([{"type":"unknown","command":PUSH}])] {
+        let id = format!("push{}", actions.as_array().unwrap().len());
+        let push = json!({"method":"item/completed","params":{"threadId":"thread-par04","turnId":"turn-par04","item":{"type":"commandExecution","id":id,"command":PUSH,"cwd":r"D:\repo","status":"completed","commandActions":actions}}});
+        let IngressDisposition::Events(batch) = neg
+            .ingest(&serde_json::to_vec(&push).unwrap(), &RepoMapper)
+            .unwrap()
+        else {
+            panic!("events push");
+        };
+        let (_, push, _) = completed_tool(&batch, &id).expect("push");
+        assert!(
+            matches!(push.detail.as_deref(), Some(ToolDetail::Execute { display_command: Some(c) }) if c.as_str() == "git push -u origin main"),
+            "{push:?}"
+        );
+    }
 
     // BB7: Codex background terminal listing excludes active foreground `commandExecution`
     // processIds while keeping true background processes (`tail -f`, backgrounded `npm run dev`).

@@ -48,11 +48,6 @@ pub mod test_fixture;
 mod workspace;
 pub mod worktrees;
 
-pub use crate::branch_diff::{
-    BranchDiffGap, BranchDiffResolution, BranchDiffTarget, MAX_BRANCH_DIFF_FILES_PER_ROOT,
-    MAX_BRANCH_DIFF_ROOTS, MultiRepoBranchDiff, RootBranchDiff, multi_repo_branch_diff,
-    root_branch_diff,
-};
 pub use crate::branches::{
     BranchDetail, LocalBranchList, delete_merged_branch, list_branches_by_last_commit,
     list_local_branches,
@@ -67,7 +62,6 @@ pub use crate::cli::{RepositoryBoundary, repository_boundary, run_git};
 pub(crate) use crate::diff::repository_diff_base;
 pub use crate::parse::MAX_CHANGES as MAX_STATUS_CHANGES;
 pub use crate::status::{project_status, status};
-pub use crate::status_cache::{CachedStatusBaseline, cached_status_baseline};
 
 #[cfg(test)]
 mod tests {

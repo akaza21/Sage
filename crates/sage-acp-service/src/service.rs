@@ -19,13 +19,6 @@ use sage_acp_core::SessionControlError;
 #[cfg(any(test, feature = "test-support"))]
 use sage_binding_codex::CodexBindingRegistration;
 
-#[cfg(all(any(test, feature = "test-support"), windows))]
-use sage_acp_core::AdapterRuntimeError;
-#[cfg(all(any(test, feature = "test-support"), windows))]
-use sage_acp_protocol::contract::{RuntimeEpoch, SageAgentSessionId};
-#[cfg(all(any(test, feature = "test-support"), windows))]
-use sage_binding_codex::{CodexProjectRootAuthority, CodexRuntime};
-
 pub(crate) mod background_terminals;
 mod bootstrap;
 pub(crate) mod browser_attached;
@@ -146,12 +139,6 @@ pub struct AcpService {
     codex_runtime_identity: Arc<CodexRuntimeIdentityLedger>,
     #[cfg(test)]
     codex_runtime_release_fail_once: AtomicBool,
-    #[cfg(any(test, feature = "test-support"))]
-    lane_busy_refusals: std::sync::atomic::AtomicUsize,
-    #[cfg(any(test, feature = "test-support"))]
-    control_running_refusals: std::sync::atomic::AtomicUsize,
-    #[cfg(any(test, feature = "test-support"))]
-    yield_lane_on_busy: AtomicBool,
     #[cfg(test)]
     codex_runtime_release_fail_always: AtomicBool,
     #[cfg(all(test, windows))]
@@ -192,49 +179,8 @@ impl AcpService {
         &self.registry
     }
 
-    #[cfg(all(any(test, feature = "test-support"), windows))]
-    pub fn codex_runtime(
-        &self,
-        project_root: CodexProjectRootAuthority,
-        runtime_epoch: RuntimeEpoch,
-        session_id: SageAgentSessionId,
-    ) -> Result<CodexRuntime, AdapterRuntimeError> {
-        let binding = self
-            .refresh_codex_binding()
-            .map_err(|_| AdapterRuntimeError::LaunchUnavailable)?;
-        CodexRuntime::from_admitted_binding(
-            Arc::clone(
-                binding
-                    .codex_binding()
-                    .map_err(|_| AdapterRuntimeError::LaunchUnavailable)?,
-            ),
-            project_root,
-            runtime_epoch,
-            session_id,
-        )
-        .inspect_err(|_| {
-            self.registry.codex_admission().invalidate_drift();
-        })
-    }
-
     pub fn codex_discovery_manager(&self) -> Arc<CodexDiscoveryManager> {
         Arc::clone(&self.codex_discovery)
-    }
-
-    #[cfg(any(test, feature = "test-support"))]
-    pub(super) fn refresh_codex_binding(
-        &self,
-    ) -> Result<AdmittedBindingRecord<'_>, CodexAdmissionRefusal> {
-        self.registry
-            .resolve(self.registry.codex().binding_id())
-            .map_err(|error| match error {
-                RegistryUnavailable::Admission(reason) => reason,
-                RegistryUnavailable::UnknownBinding => CodexAdmissionRefusal::IndependentAdmission,
-            })
-            .inspect_err(|_| {
-                self.codex_discovery.invalidate();
-                self.codex_auth.invalidate();
-            })
     }
 
     pub fn resolve_session_binding(

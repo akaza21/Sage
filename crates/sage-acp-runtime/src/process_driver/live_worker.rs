@@ -4,20 +4,18 @@ use std::sync::{
 };
 
 use crate::{
-    CoordinatorActivationJournal, HostCancelIntent, HostError, JournalHandle,
-    ProjectIntentAuthority, ProjectionPublisher, SendCoordinator, SessionCoordinator,
-    SqliteAdapterBatchJournal,
+    HostCancelIntent, HostError, JournalHandle, ProjectIntentAuthority, ProjectionPublisher,
+    SendCoordinator, SessionCoordinator, StdinTransport,
 };
-use sage_acp_core::{HarnessAdapter, ResourceMapper};
 use sage_acp_protocol::{lifecycle::TurnState, scheduler::RuntimeOwner};
 
 use super::{
     ActiveCloseBeginState, CloseError, CloseFailure, ClosingProcessWrite,
-    CompletedActivationDriverParts, CompletedDriverParts, CoordinatorZeroToken, DriverClock,
-    DriverMailbox, IdleCloseBeginState, IdleCloseFailure, IdleClosingState, IdleZeroState,
-    PreparedActivationTurn, PreparedProcessWrite, PreparedWriteFailure, ProcessTreeControl,
-    ReusableCloseBeginState, ReusableClosingState, ReusableZeroState, StdinTransport,
-    WorkerCommand, WorkerEnvelope, WorkerReply, ZeroCloseState,
+    CompletedActivationDriverParts, CompletedDriverParts, DriverClock, DriverMailbox,
+    HarnessProcess, IdleCloseBeginState, IdleCloseFailure, IdleClosingState, IdleZeroState,
+    PreparedActivationTurn, PreparedProcessWrite, PreparedWriteFailure, ReusableCloseBeginState,
+    ReusableClosingState, ReusableZeroState, WorkerCommand, WorkerEnvelope, WorkerReply,
+    ZeroCloseState,
 };
 
 mod active_close;
@@ -56,107 +54,70 @@ impl<Auth> FirstTurnWorkerContext<Auth> {
     }
 }
 
-pub(crate) enum FirstTurnWorkerState<A, R, T, C>
-where
-    A: HarnessAdapter,
-    R: ResourceMapper,
-    T: StdinTransport,
-    C: ProcessTreeControl,
-    C::ZeroProof: CoordinatorZeroToken,
-{
-    Idle(Box<CompletedActivationDriverParts<A, CoordinatorActivationJournal, R, T, C>>),
+pub(crate) enum FirstTurnWorkerState<H: HarnessProcess> {
+    Idle(Box<CompletedActivationDriverParts<H>>),
     Prepared {
-        turn: Box<PreparedActivationTurn<A, R, T, C>>,
+        turn: Box<PreparedActivationTurn<H>>,
         prompt: sage_acp_core::Prompt,
         access_mode: sage_acp_protocol::access_mode::SessionAccessMode,
     },
-    Active(Box<PreparedProcessWrite<A, SqliteAdapterBatchJournal, R, T, C>>),
-    Reusable(
-        Box<CompletedDriverParts<A, SqliteAdapterBatchJournal, R, T, C, crate::SessionTreeLease>>,
-    ),
-    ReusableDraining(Box<ReusableClosingState<A, SqliteAdapterBatchJournal, R, T, C>>),
-    ReusableZero(Box<ReusableZeroState<A, SqliteAdapterBatchJournal, R, T, C>>),
-    Draining(Box<ClosingProcessWrite<A, SqliteAdapterBatchJournal, R, T, C>>),
-    Zero(Box<ZeroCloseState<A, SqliteAdapterBatchJournal, R, T, C>>),
-    IdleDraining(Box<IdleClosingState<A, R, T, C>>),
-    IdleZero(Box<IdleZeroState<A, R, T, C>>),
+    Active(Box<PreparedProcessWrite<H>>),
+    Reusable(Box<CompletedDriverParts<H>>),
+    ReusableDraining(Box<ReusableClosingState<H>>),
+    ReusableZero(Box<ReusableZeroState<H>>),
+    Draining(Box<ClosingProcessWrite<H>>),
+    Zero(Box<ZeroCloseState<H>>),
+    IdleDraining(Box<IdleClosingState<H>>),
+    IdleZero(Box<IdleZeroState<H>>),
     Closed,
-    Recovery(Box<FirstTurnWorkerRecovery<A, R, T, C>>),
+    Recovery(Box<FirstTurnWorkerRecovery<H>>),
 }
 
-#[expect(
-    clippy::type_complexity,
-    reason = "spells out the generic driver types used only at this site"
-)]
-pub(crate) enum FirstTurnWorkerRecovery<A, R, T, C>
-where
-    A: HarnessAdapter,
-    R: ResourceMapper,
-    T: StdinTransport,
-    C: ProcessTreeControl,
-    C::ZeroProof: CoordinatorZeroToken,
-{
-    Halted(Box<RetainedRecoveryGuard<A, R, T, C>>),
+pub(crate) enum FirstTurnWorkerRecovery<H: HarnessProcess> {
+    Halted(Box<RetainedRecoveryGuard<H>>),
     BeginSend {
-        failure:
-            Box<PreparedWriteFailure<PreparedProcessWrite<A, SqliteAdapterBatchJournal, R, T, C>>>,
+        failure: Box<PreparedWriteFailure<PreparedProcessWrite<H>>>,
         owner: RuntimeOwner,
         turn_id: sage_acp_protocol::contract::SageTurnId,
     },
     BeginSendRetry {
-        failure:
-            Box<PreparedWriteFailure<PreparedProcessWrite<A, SqliteAdapterBatchJournal, R, T, C>>>,
+        failure: Box<PreparedWriteFailure<PreparedProcessWrite<H>>>,
         owner: RuntimeOwner,
         turn_id: sage_acp_protocol::contract::SageTurnId,
     },
     BeginCancel {
-        failure:
-            Box<PreparedWriteFailure<PreparedProcessWrite<A, SqliteAdapterBatchJournal, R, T, C>>>,
+        failure: Box<PreparedWriteFailure<PreparedProcessWrite<H>>>,
         intent: HostCancelIntent,
     },
     Observe {
-        failure:
-            Box<PreparedWriteFailure<PreparedProcessWrite<A, SqliteAdapterBatchJournal, R, T, C>>>,
+        failure: Box<PreparedWriteFailure<PreparedProcessWrite<H>>>,
         owner: RuntimeOwner,
         turn_id: sage_acp_protocol::contract::SageTurnId,
         observation: sage_acp_store::SendObservation,
     },
     ObserveRetry {
-        failure:
-            Box<PreparedWriteFailure<PreparedProcessWrite<A, SqliteAdapterBatchJournal, R, T, C>>>,
+        failure: Box<PreparedWriteFailure<PreparedProcessWrite<H>>>,
         owner: RuntimeOwner,
         turn_id: sage_acp_protocol::contract::SageTurnId,
         observation: sage_acp_store::SendObservation,
     },
     Terminal {
-        failure:
-            Box<PreparedWriteFailure<PreparedProcessWrite<A, SqliteAdapterBatchJournal, R, T, C>>>,
+        failure: Box<PreparedWriteFailure<PreparedProcessWrite<H>>>,
         owner: RuntimeOwner,
         cursor: sage_acp_store::AdapterTurnCursor,
     },
-    BeginClose(Box<CloseFailure<ActiveCloseBeginState<A, SqliteAdapterBatchJournal, R, T, C>>>),
-    Converge(Box<CloseFailure<ClosingProcessWrite<A, SqliteAdapterBatchJournal, R, T, C>>>),
-    Finalize(Box<CloseFailure<ZeroCloseState<A, SqliteAdapterBatchJournal, R, T, C>>>),
-    IdleBegin(Box<IdleCloseFailure<IdleCloseBeginState<A, R, T, C>>>),
-    IdleConverge(Box<IdleCloseFailure<IdleClosingState<A, R, T, C>>>),
-    IdleFinalize(Box<IdleCloseFailure<IdleZeroState<A, R, T, C>>>),
-    ReusableBegin(
-        Box<CloseFailure<ReusableCloseBeginState<A, SqliteAdapterBatchJournal, R, T, C>>>,
-    ),
-    ReusableConverge(
-        Box<CloseFailure<ReusableClosingState<A, SqliteAdapterBatchJournal, R, T, C>>>,
-    ),
-    ReusableFinalize(Box<CloseFailure<ReusableZeroState<A, SqliteAdapterBatchJournal, R, T, C>>>),
+    BeginClose(Box<CloseFailure<ActiveCloseBeginState<H>>>),
+    Converge(Box<CloseFailure<ClosingProcessWrite<H>>>),
+    Finalize(Box<CloseFailure<ZeroCloseState<H>>>),
+    IdleBegin(Box<IdleCloseFailure<IdleCloseBeginState<H>>>),
+    IdleConverge(Box<IdleCloseFailure<IdleClosingState<H>>>),
+    IdleFinalize(Box<IdleCloseFailure<IdleZeroState<H>>>),
+    ReusableBegin(Box<CloseFailure<ReusableCloseBeginState<H>>>),
+    ReusableConverge(Box<CloseFailure<ReusableClosingState<H>>>),
+    ReusableFinalize(Box<CloseFailure<ReusableZeroState<H>>>),
 }
 
-impl<A, R, T, C> FirstTurnWorkerState<A, R, T, C>
-where
-    A: HarnessAdapter,
-    R: ResourceMapper,
-    T: StdinTransport,
-    C: ProcessTreeControl,
-    C::ZeroProof: CoordinatorZeroToken,
-{
+impl<H: HarnessProcess> FirstTurnWorkerState<H> {
     pub(crate) async fn handle<Auth: ProjectIntentAuthority>(
         self,
         context: &FirstTurnWorkerContext<Auth>,
@@ -247,14 +208,7 @@ where
     }
 }
 
-impl<A, R, T, C> FirstTurnWorkerState<A, R, T, C>
-where
-    A: HarnessAdapter,
-    R: ResourceMapper,
-    T: StdinTransport,
-    C: ProcessTreeControl,
-    C::ZeroProof: CoordinatorZeroToken,
-{
+impl<H: HarnessProcess> FirstTurnWorkerState<H> {
     pub(crate) async fn save_and_stop_unfinished_turn(&mut self) {
         if let Self::Active(active) = self
             && !active.has_durable_terminal()

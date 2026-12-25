@@ -25,6 +25,26 @@ pub(super) fn conversation_column() -> Div {
         .px(px(16.0))
 }
 
+pub(super) fn file_badges(
+    root: Option<String>,
+    by_command: bool,
+    palette: &SagePalette,
+) -> impl Iterator<Item = Div> {
+    let command = by_command.then(|| "by command".to_owned());
+    let palette = *palette;
+    root.into_iter().chain(command).map(move |label| {
+        div()
+            .px(px(4.0))
+            .py(px(1.0))
+            .flex_shrink_0()
+            .rounded(px(4.0))
+            .bg(palette.fill_soft)
+            .text_size(px(10.0))
+            .text_color(palette.text_muted)
+            .child(label)
+    })
+}
+
 /// Quiet muted inline row replacing a stale `AuthRequired` card once that harness has signed in
 /// again (`O3`), with zero Sign-in or Open Settings action buttons.
 pub(super) fn render_recovered_auth_row(turn_id: &str, palette: &SagePalette) -> AnyElement {

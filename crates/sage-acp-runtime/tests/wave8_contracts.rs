@@ -922,6 +922,147 @@ async fn codex_patches_that_delete_create_and_move_files_keep_the_turn() {
     );
 }
 
+#[tokio::test]
+async fn files_a_codex_command_changes_are_reported_and_other_edits_are_not() {
+    let root = sage_git::test_fixture::committed_repository("sage-codex-command", "first");
+    let root = root.canonicalize().unwrap();
+    let write = |name: &str, text: &str| std::fs::write(root.join(name), text).unwrap();
+    let git = |args: &[&str]| sage_git::test_fixture::git(&root, args);
+    write("gone.txt", "text\n");
+    write("dirty.txt", "committed\n");
+    write("unix.txt", "one\ntwo\nthree\n");
+    write("windows.txt", "one\r\ntwo\r\nthree\r\n");
+    write("mixed.txt", "one\ntwo\nthree\n");
+    git(&["config", "core.autocrlf", "true"]);
+    git(&["add", "."]);
+    git(&["commit", "-q", "-m", "second"]);
+    write("dirty.txt", "mine\n");
+    let (db, intent, owner, _) = setup_running_turn();
+    {
+        let mut connection = db.write_connection().unwrap();
+        let transaction = connection.transaction().unwrap();
+        insert_root(&transaction, "p1", "root-1", &root, 0).unwrap();
+        transaction.commit().unwrap();
+    }
+    let (handle, runner) = JournalHandle::new(DatabaseAcpStore::new(db.clone()));
+    let runner_task = tokio::task::spawn_blocking(move || runner.run_blocking());
+    let mut pump = prompted_codex(&handle, &intent, "root-1", &root).await;
+    let frame = |method: &str, item: Value| {
+        json!({"method":method,"params":{"threadId":"parent-session-1","turnId":"turn-1",
+            "turn":{"id":"turn-1","status":"inProgress"},"item":item}})
+    };
+    let command = |id: &str, status: &str| {
+        json!({"type":"commandExecution","id":id,"status":status,"command":"pwsh -c 'tidy'",
+            "commandActions":[{"type":"unknown","command":"tidy"}]})
+    };
+    let path = root.join("readme.txt").to_str().unwrap().to_owned();
+    let patch = |status: &str| {
+        json!({"type":"fileChange","id":"patch","status":status,"changes":[{
+            "path":path.trim_start_matches(r"\\?\"),"kind":{"type":"update","move_path":null},
+            "diff":"@@ -1 +1 @@\n-again\n+patched\n"}]})
+    };
+    let by_command: [(&str, &dyn Fn()); 3] = [
+        ("one", &|| {
+            write("readme.txt", "again\n");
+            write("dirty.txt", "mine\ntheirs\n");
+            write("made.txt", "new\n");
+            write("unix.txt", "one\n2\nthree\n");
+            write("windows.txt", "one\r\n2\r\nthree\r\n");
+            write("mixed.txt", "one\ntwo\nthree\nfour\r\n");
+            std::fs::remove_file(root.join("gone.txt")).unwrap();
+        }),
+        ("two", &|| write("readme.txt", "patched\nand more\n")),
+        ("three", &|| git(&["commit", "-q", "-a", "-m", "third"])),
+    ];
+    let now = sage_core::time::now_millis();
+    let mut push = async |frame: Value| {
+        let line = format!("{frame}\n");
+        pump.push_stdout_chunk(line.as_bytes(), now).await.unwrap();
+    };
+    push(frame("turn/started", Value::Null)).await;
+    tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+    for (id, change) in by_command {
+        push(frame("item/started", command(id, "inProgress"))).await;
+        change();
+        push(frame("item/completed", command(id, "completed"))).await;
+        tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+        if id == "one" {
+            push(frame("item/started", patch("inProgress"))).await;
+            write("readme.txt", "patched\n");
+            push(frame("item/completed", patch("completed"))).await;
+            write("dirty.txt", "mine again\n");
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(2_100)).await;
+    }
+    push(
+        json!({"method":"turn/completed","params":{"threadId":"parent-session-1",
+        "turn":{"id":"turn-1","status":"completed"}}}),
+    )
+    .await;
+    drop(pump);
+    handle.shutdown();
+    let _ = runner_task.await;
+    let (project, chat) = (owner.project_id.clone(), owner.chat_id.clone());
+    let page = load_chat_page(&db.connection(), project, chat, None).unwrap();
+    let files: Vec<_> = page
+        .turns
+        .as_slice()
+        .iter()
+        .flat_map(|turn| turn.items.as_slice())
+        .filter_map(|item| match &item.content {
+            ItemContent::FileChangeDiff { changes, .. } => {
+                let change = &changes.as_slice()[0];
+                let by = ["tool", "command"][usize::from(change.by_command)];
+                let summary = format!("{} by {by}", change.summary.as_str());
+                Some((summary, change.additions, change.deletions))
+            }
+            _ => None,
+        })
+        .collect();
+    let _ = std::fs::remove_dir_all(&root);
+    let expected = [
+        ("Edited dirty.txt by command", 1, 0),
+        ("Deleted gone.txt by command", 0, 1),
+        ("Created made.txt by command", 1, 0),
+        ("Edited mixed.txt by command", 1, 0),
+        ("Edited readme.txt by command", 1, 1),
+        ("Edited unix.txt by command", 1, 1),
+        ("Edited windows.txt by command", 1, 1),
+        ("Edited readme.txt by tool", 1, 1),
+        ("Edited readme.txt by command", 1, 0),
+    ];
+    assert_eq!(
+        files,
+        expected.map(|(name, added, gone)| (name.to_owned(), Some(added), Some(gone)))
+    );
+}
+
+#[tokio::test]
+async fn a_branch_switch_waits_for_an_agent_in_the_same_folder_but_not_in_another_worktree() {
+    use sage_acp_runtime::repository_mutation_guard::{RepositoryOperation, with_idle_repository};
+    let root = sage_git::test_fixture::committed_repository("sage-switch", "first");
+    let root = root.canonicalize().unwrap();
+    let other = root.join("other");
+    sage_git::test_fixture::git(&root, &["worktree", "add", "-q", "-b", "other", "other"]);
+    let (db, ..) = setup_running_turn();
+    let switch = async |folder: &Path| {
+        let workspace = sage_workspace::Workspace::open("p1", "root-1", folder).unwrap();
+        let operation = RepositoryOperation::SWITCH_BRANCHES;
+        with_idle_repository(&db, &workspace, operation, async || Ok(())).await
+    };
+    {
+        let mut connection = db.write_connection().unwrap();
+        let transaction = connection.transaction().unwrap();
+        insert_root(&transaction, "p1", "root-1", &root, 0).unwrap();
+        transaction.commit().unwrap();
+    }
+    let refused = switch(&root).await.unwrap_err().to_string();
+    let elsewhere = switch(&other).await;
+    let _ = std::fs::remove_dir_all(&root);
+    assert!(refused.contains("while an agent is working"), "{refused}");
+    elsewhere.unwrap();
+}
+
 struct AnotherProjectOpen(std::sync::Mutex<Vec<u64>>);
 
 impl NotificationSink for AnotherProjectOpen {

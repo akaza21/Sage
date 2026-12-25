@@ -66,6 +66,7 @@ impl WorkbenchState {
             model_id: self.selected_model_id.clone(),
             effort: self.selected_effort.clone(),
             access_mode: self.selected_access_mode,
+            access_before_plan: None,
         }
     }
 
@@ -171,6 +172,7 @@ impl WorkbenchState {
             model_id,
             effort,
             access_mode,
+            access_before_plan: None,
         })
     }
 
@@ -195,6 +197,7 @@ impl WorkbenchState {
             model_id,
             effort: None,
             access_mode: Some(saved.mode),
+            access_before_plan: None,
         })
     }
 
@@ -337,6 +340,7 @@ impl WorkbenchState {
             model_id: cached_default.clone(),
             effort: None,
             access_mode: next_access,
+            access_before_plan: prev_sel.access_before_plan.filter(|_| same_harness),
         };
         self.insert_chat_selection(chat_key.to_owned(), sel);
         if let Some(next_mode) = next_access {

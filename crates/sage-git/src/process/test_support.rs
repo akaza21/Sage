@@ -78,30 +78,6 @@ pub struct GitContainmentTestObservation {
 }
 
 impl GitProcessPolicy {
-    pub fn post_reap_failure(command_timeout: Duration) -> Self {
-        Self {
-            post_reap_failure: true,
-            containment_registry: None,
-            ..Self::mutation(command_timeout)
-        }
-    }
-
-    pub fn post_spawn_failure(command_timeout: Duration) -> Self {
-        Self {
-            post_spawn_failure: true,
-            containment_registry: None,
-            ..Self::mutation(command_timeout)
-        }
-    }
-
-    pub fn stdout_reader_failure(command_timeout: Duration) -> Self {
-        Self {
-            stdout_reader_failure: true,
-            containment_registry: None,
-            ..Self::mutation(command_timeout)
-        }
-    }
-
     pub fn terminated_unreaped_withheld_wait(
         command_timeout: Duration,
     ) -> (Self, GitReaperTestHandle) {

@@ -217,31 +217,6 @@ fn choices_of_deleted_sessions_are_forgotten() {
 }
 
 #[test]
-fn a_pending_token_is_checked_without_being_spent() {
-    let store = store();
-    let token = store
-        .prepare_chat_access("session-a", FullAccess, 1_000)
-        .unwrap();
-    let pending = |session: &str, mode, token: &str, now| {
-        store
-            .chat_access_pending(session, mode, token, now)
-            .unwrap()
-    };
-    assert!(pending("session-a", FullAccess, &token, 1_500));
-
-    assert!(pending("session-a", FullAccess, &token, 1_500));
-    assert!(!pending("session-a", Auto, &token, 1_500));
-    assert!(!pending("session-b", FullAccess, &token, 1_500));
-    assert!(!pending("session-a", FullAccess, "other", 1_500));
-    let expiry = 1_000 + ACCESS_CONFIRMATION_MILLIS;
-    assert!(!pending("session-a", FullAccess, &token, expiry));
-    store
-        .grant_chat_access("session-a", FullAccess, &token, 2_000)
-        .unwrap();
-    assert!(!pending("session-a", FullAccess, &token, 2_000));
-}
-
-#[test]
 fn a_session_carries_its_predecessors_narrower_mode_only() {
     use sage_acp_protocol::access_mode::SessionAccessMode::WorkspaceWrite;
     let store = store();
@@ -275,8 +250,7 @@ fn a_session_carries_its_predecessors_narrower_mode_only() {
 }
 
 #[test]
-fn draft_access_choice_seeds_non_permissive_mode_and_gates_permissive_modes() {
-    use crate::DraftSeedOutcome;
+fn a_draft_choice_is_kept_with_its_harness() {
     use sage_acp_protocol::access_mode::SessionAccessMode::WorkspaceWrite;
 
     let store = store();
@@ -286,39 +260,4 @@ fn draft_access_choice_seeds_non_permissive_mode_and_gates_permissive_modes() {
     let draft = store.chat_draft_access("chat-1").unwrap().unwrap();
     assert_eq!(draft.binding_id, "pi-rpc");
     assert_eq!(draft.mode, WorkspaceWrite);
-
-    // Mismatched binding does not seed.
-    assert_eq!(
-        store
-            .seed_session_from_draft_access("chat-1", "session-1", "codex-app-server", 101)
-            .unwrap(),
-        DraftSeedOutcome::None
-    );
-    assert_eq!(store.chat_access("session-1").unwrap(), None);
-
-    // Matching binding applies non-permissive draft and clears draft row.
-    assert_eq!(
-        store
-            .seed_session_from_draft_access("chat-1", "session-1", "pi-rpc", 102)
-            .unwrap(),
-        DraftSeedOutcome::Applied(WorkspaceWrite)
-    );
-    assert_eq!(
-        store.chat_access("session-1").unwrap(),
-        Some(WorkspaceWrite)
-    );
-    assert_eq!(store.chat_draft_access("chat-1").unwrap(), None);
-
-    // Permissive draft NEVER writes chat_access_choices directly — requires confirmation!
-    store
-        .set_chat_draft_access("chat-2", "codex-app-server", FullAccess, 200)
-        .unwrap();
-    assert_eq!(
-        store
-            .seed_session_from_draft_access("chat-2", "session-2", "codex-app-server", 201)
-            .unwrap(),
-        DraftSeedOutcome::RequiresConfirmation(FullAccess)
-    );
-    assert_eq!(store.chat_access("session-2").unwrap(), None);
-    assert!(store.chat_draft_access("chat-2").unwrap().is_some());
 }

@@ -22,7 +22,8 @@ use sage_acp_store::{DatabaseAcpStore, PrepareTurnCommand};
 use super::*;
 use crate::{
     ActivatedSession, CompletedActivationDriverParts, DriverMailbox, HostOutcome, HostPromptIntent,
-    IdleActivationParts, LiveRuntimeEngine, ProcessLivePort, SendCoordinator, SystemDriverClock,
+    IdleActivationParts, LiveRuntimeEngine, ProcessLivePort, ProcessOf, SendCoordinator,
+    SystemDriverClock,
     process_driver::{
         WorkerReply,
         test_support::cancel_dispatch_observation::support::{
@@ -114,7 +115,7 @@ fn first_message_survives(
         });
     let clock: Arc<dyn crate::DriverClock> = Arc::new(SystemDriverClock);
     let mailbox = Arc::new(DriverMailbox::new().unwrap());
-    let idle = CompletedActivationDriverParts {
+    let idle = CompletedActivationDriverParts::<ProcessOf<_, _, _, _>> {
         parts: IdleActivationParts::new(
             adapter,
             seeded.activation_journal,

@@ -28,8 +28,6 @@ pub use tool_execution::{SpillRef, TOOL_OUTPUT_HEAD_BYTES, TOOL_PROGRESS_BYTES, 
 
 pub type BindingId = RequiredText<512>;
 pub type ModelId = RequiredText<512>;
-/// A thinking level chosen before a session exists.
-pub type EffortId = RequiredText<64>;
 pub type ExternalId = RequiredText<512>;
 pub type PageCursor = RequiredText<512>;
 
@@ -326,6 +324,8 @@ pub enum NormalizedPayload {
         pair_available: bool,
         #[serde(default)]
         operation: FileChangeOperation,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        by_command: bool,
     },
     Image {
         media_type: ImageMediaType,
@@ -403,48 +403,6 @@ pub enum NormalizedPayload {
 }
 
 impl NormalizedPayload {
-    /// Summary-only file change: no pair is retained. `truncated` marks an
-    /// over-cap admission; legacy rows decode with `truncated == false` and
-    /// render as typed unavailable, never fabricated text.
-    pub fn file_summary_only(facts: FileChangeFacts, truncated: bool) -> Self {
-        Self::FileChangeDiff {
-            resource: facts.resource,
-            summary: facts.summary,
-            additions: facts.additions,
-            deletions: facts.deletions,
-            truncated,
-            snapshot_revision: 0,
-            old_bytes: 0,
-            new_bytes: 0,
-            content_digest: String::new(),
-            pair_available: false,
-            operation: facts.operation,
-        }
-    }
-
-    /// Admitted pair metadata. The texts live as BLOBs in
-    /// `acp_file_change_snapshots`; only lengths and digest stay inline.
-    pub fn file_admitted(
-        facts: FileChangeFacts,
-        snapshot_revision: u64,
-        side_bytes: (u64, u64),
-        content_digest: String,
-    ) -> Self {
-        Self::FileChangeDiff {
-            resource: facts.resource,
-            summary: facts.summary,
-            additions: facts.additions,
-            deletions: facts.deletions,
-            truncated: false,
-            snapshot_revision,
-            old_bytes: side_bytes.0,
-            new_bytes: side_bytes.1,
-            content_digest,
-            pair_available: true,
-            operation: facts.operation,
-        }
-    }
-
     pub fn kind(&self) -> ItemKind {
         match self {
             Self::Text { .. } | Self::UserPrompt { .. } | Self::ExtensionMessage { .. } => {

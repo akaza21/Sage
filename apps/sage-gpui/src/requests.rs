@@ -1,5 +1,6 @@
 mod choices;
 mod number_keys;
+mod text_box;
 
 use std::collections::HashMap;
 use std::time::Duration;
@@ -24,6 +25,7 @@ pub(crate) use self::choices::{
     request_text, tick,
 };
 pub(crate) use self::number_keys::{NumberKeys, answer_tick};
+pub(crate) use self::text_box::RequestTextBox;
 
 pub(crate) const IGNORE_ANSWERS: Duration = Duration::from_millis(350);
 pub(crate) const SHOW_TICK: Duration = Duration::from_millis(150);
@@ -56,7 +58,7 @@ impl RequestCard {
         let asked = if self.is_plan {
             first_line(&self.context)
         } else {
-            let text = self.context.trim();
+            let text = notes_beside(self.context.trim());
             let line = clip_utf8(text.lines().next().unwrap_or_default(), MAX_LINE_BYTES);
             let more = if line.len() < text.len() { " …" } else { "" };
             format!("{}{more}", line.trim_end())
@@ -225,6 +227,25 @@ pub(crate) fn single_question(input: &UserInputRequest) -> Option<&UserInputQues
         }
         _ => None,
     }
+}
+
+pub(crate) fn notes_beside(command: &str) -> String {
+    ["(cwd: ", "(network: ", "(runs without a sandbox)"]
+        .iter()
+        .fold(command.to_owned(), |text, note| {
+            text.replace(&format!("\n{note}"), &format!(" {note}"))
+        })
+}
+
+pub(crate) fn offered(
+    choices: &[RequestChoice],
+    hides_text: bool,
+) -> impl Iterator<Item = Option<&RequestChoice>> {
+    let seen = move |choice: &&RequestChoice| !hides_text || !allows(&choice.decision);
+    let show_all = hides_text.then_some(None);
+    show_all
+        .into_iter()
+        .chain(choices.iter().filter(seen).map(Some))
 }
 
 pub(crate) fn is_cut(text_box: &ScrollHandle) -> bool {

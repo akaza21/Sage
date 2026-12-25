@@ -1,4 +1,4 @@
-use crate::ipc::IntentSnapshot;
+use sage_acp_core::IntentSnapshot;
 use sage_acp_protocol::contract::{
     EntityRevision, ProjectGeneration, ProjectionRevision, RuntimeEpoch, SageAgentSessionId,
     SageChatId, SageProjectId, SageTurnId,

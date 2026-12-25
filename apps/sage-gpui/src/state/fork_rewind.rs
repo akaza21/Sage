@@ -1,6 +1,7 @@
 //! Async GPUI state actions for native chat Fork (`H1`), Rewind (`H1`), and Retry-in-place (`O4`).
 
 use gpui::Context;
+use sage_acp_protocol::access_mode::SessionAccessMode;
 use sage_acp_store::{ItemContent, TextRole};
 use sage_core::time::now_millis;
 
@@ -237,9 +238,18 @@ impl WorkbenchState {
         {
             return;
         }
+        let access_is_plan =
+            self.effective_access_mode_for(&chat_id, false) == SessionAccessMode::Plan;
+        if access_is_plan {
+            let before = self.selection_for_chat(&chat_id).access_before_plan;
+            let access = before.unwrap_or(SessionAccessMode::Ask);
+            self.select_access_mode_for_chat(&chat_id, Some(access), cx);
+        }
         let prompt = format!("Implement this plan:\n\n{plan}");
         if self.send_again(chat_id.clone(), prompt, false, Vec::new(), cx) {
             self.set_plan_mode(&chat_id, false);
+        } else if access_is_plan {
+            self.select_access_mode_for_chat(&chat_id, Some(SessionAccessMode::Plan), cx);
         }
     }
 

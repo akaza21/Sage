@@ -10,7 +10,6 @@ use sage_acp_protocol::{
 };
 use sage_core::limits::DIFFS_PER_TURN;
 
-pub(crate) mod read;
 pub(crate) mod rows;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -42,6 +41,7 @@ pub(super) fn apply_pair_in(
         new_bytes,
         content_digest,
         operation,
+        by_command,
         ..
     } = &item.payload
     else {
@@ -68,7 +68,8 @@ pub(super) fn apply_pair_in(
             operation: *operation,
         },
         true,
-    );
+    )
+    .found_by_command(*by_command);
     let PairAdmission::Admitted {
         old_bytes,
         new_bytes,
@@ -101,7 +102,8 @@ pub(super) fn apply_pair_in(
         revision,
         (old_bytes as u64, new_bytes as u64),
         digest,
-    );
+    )
+    .found_by_command(*by_command);
     set_digest(&mut command)?;
     let pair_bytes = if retained.is_some() {
         0
@@ -131,7 +133,11 @@ pub(super) fn apply_pair_in(
         // Reserve shared bytes before fact insertion so facts see the full
         // charge. Reservation, item, blob and publication share one transaction.
         if pair_bytes > 0 {
-            super::item_usage::update(transaction, &command, 0, pair_bytes)?;
+            super::usage::record(
+                transaction,
+                command.session_id.as_str(),
+                super::usage::Growth::items(0, pair_bytes),
+            )?;
         }
         let mutation = super::item_ingress::apply_file_change_ingress_in(transaction, &command)?;
         if mutation.entity.disposition != MutationDisposition::Applied {

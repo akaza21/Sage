@@ -17,6 +17,18 @@ impl AcpService {
         }
     }
 
+    /// Asks the running session that last started with this binding. `None` when there is none.
+    pub fn control_binding(
+        &self,
+        binding_id: &str,
+        control: SessionControl,
+    ) -> Option<Result<NativeRpcReply, SessionControlError>> {
+        let owner = self.latest_live_owner(|owner| {
+            session::binding_of(&self.database, owner).as_deref() == Some(binding_id)
+        })?;
+        Some(self.session_control_reply(owner, control))
+    }
+
     pub(in crate::service) fn session_control_reply(
         &self,
         owner: RuntimeOwner,

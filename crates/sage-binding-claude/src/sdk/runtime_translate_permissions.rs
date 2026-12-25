@@ -15,6 +15,7 @@ use sage_acp_protocol::{
 use super::super::{
     bridge::{PermissionAsk, PermissionChoice, Withdrawal},
     tools::ToolSpec,
+    tools_result::{spec_detail, spec_execution},
 };
 pub(in crate::sdk) use super::permission_text::{DenialRecord, DenialState, PermissionReply};
 use super::permission_text::{
@@ -119,6 +120,11 @@ impl SdkTranslator {
                 tracked.input_summary = Some(cmd);
                 changed = true;
             }
+            if spec.plan_text.is_some() {
+                let asked = spec_detail(&spec).map(Box::new);
+                changed |= tracked.execution.detail != asked;
+                tracked.execution.detail = asked;
+            }
             (changed, tracked.category, tracked.label.clone())
         } else {
             let generic = spec.generic_label;
@@ -136,7 +142,7 @@ impl SdkTranslator {
                 input_summary: command_input,
                 output_summary: None,
                 locations,
-                execution: super::super::tools_result::spec_execution(&spec),
+                execution: spec_execution(&spec),
             };
             if matches!(
                 self.tools.insert(ask.tool_call_id.clone(), tracked),

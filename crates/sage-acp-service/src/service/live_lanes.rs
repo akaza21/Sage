@@ -177,6 +177,17 @@ impl AcpService {
             .for_owner(owner)
     }
 
+    pub(super) fn latest_live_owner(
+        &self,
+        serves: impl Fn(&RuntimeOwner) -> bool,
+    ) -> Option<RuntimeOwner> {
+        self.lanes
+            .iter()
+            .filter_map(|lane| Some((lane, lane.runtime.owner().filter(|owner| serves(owner))?)))
+            .max_by_key(|(lane, _)| lane.last_activation.load(Ordering::Relaxed))
+            .map(|(_, owner)| owner)
+    }
+
     pub(super) fn live_runtime_count(&self) -> usize {
         self.lanes
             .iter()
@@ -256,8 +267,6 @@ impl AcpService {
                 .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
                 .is_err()
             {
-                #[cfg(any(test, feature = "test-support"))]
-                self.observe_lane_busy_for_test(lane);
                 return Err(ChatRuntimeRelease::LaneBusy);
             }
             let _claim = ActivationClaim { lane };
@@ -286,8 +295,6 @@ impl AcpService {
                         .is_ok_and(|host| host.has_shutdown_recovery())
                 })
             {
-                #[cfg(any(test, feature = "test-support"))]
-                self.observe_control_running_for_test();
                 return Err(ChatRuntimeRelease::ControlRunning);
             }
             if held.is_some() || lane.recovery_owner().as_ref().is_some_and(same) {

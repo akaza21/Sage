@@ -17,11 +17,13 @@ use super::{
 
 mod agent_write;
 mod child;
+mod command_files;
 mod critical;
 mod permission;
 mod session;
 mod terminal_reason;
 mod validate;
+pub(super) use command_files::CommandFiles;
 pub(super) use critical::control_critical;
 use permission::PermissionRequestEvent;
 pub(super) use session::session_fact;

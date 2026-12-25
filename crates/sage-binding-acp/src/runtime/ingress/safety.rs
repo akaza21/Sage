@@ -5,15 +5,18 @@ use sage_acp_core::{
     ResourceMapper as SharedResourceMapper,
 };
 use sage_acp_protocol::{
+    access_mode::SessionAccessMode,
     contract::SafeText,
     intent::{NormalizedPayload, ToolCategory},
-    lifecycle::{ToolState, TurnState},
+    lifecycle::{ToolState, TurnState, TurnTerminalReason},
 };
 
 use super::super::super::translator::AdapterEvent as StandardEvent;
 use super::super::{PermissionReply, PermissionState, StandardAcpRuntime, map_translation};
 use super::created_file::attach_completed_created_file;
 use super::{MapperBridge, unsupported};
+
+const STOPPED_FOR_SAFETY: &str = "Sage stopped this turn because the agent used a tool you had not approved. Check the project for changes.";
 
 impl StandardAcpRuntime {
     pub(in super::super) fn ingest_notification(
@@ -235,15 +238,13 @@ impl StandardAcpRuntime {
                 );
             if self.profile.mode_governed_access {
                 match access_mode {
-                    Some(sage_acp_protocol::access_mode::SessionAccessMode::FullAccess)
+                    Some(SessionAccessMode::FullAccess)
                         if self.full_access && self.profile.full_access_arg.is_some() =>
                     {
                         false
                     }
-                    Some(sage_acp_protocol::access_mode::SessionAccessMode::Auto) => {
-                        unapproved_bound_request
-                    }
-                    Some(sage_acp_protocol::access_mode::SessionAccessMode::AcceptEdits) => {
+                    Some(SessionAccessMode::Auto) => unapproved_bound_request,
+                    Some(SessionAccessMode::AcceptEdits) => {
                         unapproved_bound_request
                             || ((matches!(
                                 category,
@@ -251,10 +252,7 @@ impl StandardAcpRuntime {
                             ) || side_effect)
                                 && !has_written_approval)
                     }
-                    Some(
-                        sage_acp_protocol::access_mode::SessionAccessMode::Ask
-                        | sage_acp_protocol::access_mode::SessionAccessMode::Plan,
-                    ) => {
+                    Some(SessionAccessMode::Ask | SessionAccessMode::Plan) => {
                         unapproved_bound_request
                             || ((matches!(
                                 category,
@@ -267,23 +265,22 @@ impl StandardAcpRuntime {
                                 && !has_written_approval)
                     }
                     Some(
-                        sage_acp_protocol::access_mode::SessionAccessMode::ReadOnly
-                        | sage_acp_protocol::access_mode::SessionAccessMode::WorkspaceWrite
-                        | sage_acp_protocol::access_mode::SessionAccessMode::FullAccess,
+                        SessionAccessMode::ReadOnly
+                        | SessionAccessMode::WorkspaceWrite
+                        | SessionAccessMode::FullAccess,
                     ) => true,
                     None => false,
                 }
             } else {
                 match access_mode {
                     Some(
-                        sage_acp_protocol::access_mode::SessionAccessMode::ReadOnly
-                        | sage_acp_protocol::access_mode::SessionAccessMode::AcceptEdits
-                        | sage_acp_protocol::access_mode::SessionAccessMode::Plan
-                        | sage_acp_protocol::access_mode::SessionAccessMode::Auto
-                        | sage_acp_protocol::access_mode::SessionAccessMode::FullAccess,
+                        SessionAccessMode::ReadOnly
+                        | SessionAccessMode::AcceptEdits
+                        | SessionAccessMode::Plan
+                        | SessionAccessMode::Auto
+                        | SessionAccessMode::FullAccess,
                     ) => true,
-                    Some(sage_acp_protocol::access_mode::SessionAccessMode::WorkspaceWrite)
-                    | Some(sage_acp_protocol::access_mode::SessionAccessMode::Ask) => {
+                    Some(SessionAccessMode::WorkspaceWrite) | Some(SessionAccessMode::Ask) => {
                         !has_written_approval && !(is_builtin_sage_mcp && !unapproved_bound_request)
                     }
                     _ => false,
@@ -304,21 +301,15 @@ impl StandardAcpRuntime {
             let cancel = self.cancel()?;
             self.safety_alerted = true;
             self.close_pending = true;
-            let (code, mode) = match access_mode {
-                Some(sage_acp_protocol::access_mode::SessionAccessMode::WorkspaceWrite) => {
-                    ("workspaceWriteSafetyViolation", "WorkspaceWrite")
-                }
-                Some(sage_acp_protocol::access_mode::SessionAccessMode::AcceptEdits) => {
-                    ("acceptEditsSafetyViolation", "AcceptEdits mode")
-                }
-                Some(sage_acp_protocol::access_mode::SessionAccessMode::Plan) => {
-                    ("planSafetyViolation", "Plan mode")
-                }
-                Some(sage_acp_protocol::access_mode::SessionAccessMode::Ask) => {
-                    ("askSafetyViolation", "Ask mode")
-                }
-                _ => ("readOnlySafetyViolation", "Read-only"),
+            let mode = access_mode.unwrap_or(SessionAccessMode::ReadOnly);
+            let code = match mode {
+                SessionAccessMode::WorkspaceWrite => "workspaceWriteSafetyViolation",
+                SessionAccessMode::AcceptEdits => "acceptEditsSafetyViolation",
+                SessionAccessMode::Plan => "planSafetyViolation",
+                SessionAccessMode::Ask => "askSafetyViolation",
+                _ => "readOnlySafetyViolation",
             };
+            let mode = mode.label();
             let message = format!(
                 "{} completed a non-read tool{tool} without Sage approval in {mode}. The Turn was stopped; inspect the Project for changes.",
                 self.profile.agent_label
@@ -334,6 +325,13 @@ impl StandardAcpRuntime {
                         retryable: false,
                         reason: None,
                     }),
+                    SharedEvent::TerminalReason {
+                        id: self.turn_identity()?,
+                        reason: TurnTerminalReason::Other,
+                        message: SafeText::new("errorMessage", &message).ok(),
+                        remediation: Some(STOPPED_FOR_SAFETY),
+                        resets_at_ms: None,
+                    },
                     SharedEvent::Turn {
                         id: self.turn_identity()?,
                         state: TurnState::Failed,

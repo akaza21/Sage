@@ -3,7 +3,7 @@ use std::{
     path::{Component, Path, PathBuf},
 };
 
-use sage_acp_core::normalized_text;
+use sage_acp_core::{normalized_label_text, normalized_text};
 use sage_acp_protocol::{
     access_mode::SessionAccessMode,
     contract::RequiredText,
@@ -20,6 +20,7 @@ use super::{
 };
 
 const PLAN_FILE: &str = "implementation_plan.md";
+const OTHER_NOTES: [&str; 2] = ["task.md", "walkthrough.md"];
 const PLAN_BYTES_MAX: usize = 262_144;
 
 const TOOL_PATHS_MAX: usize = 64;
@@ -56,12 +57,77 @@ impl StandardAcpRuntime {
                 ..
             } => turn
                 .own_file_of(root, session, external_key.as_str())
-                .filter(|file| file.file_name().is_some_and(|name| name == PLAN_FILE)),
+                .filter(|file| turn.is_plan(file, session)),
             _ => None,
         });
-        if plan.is_some() {
+        let has_usual_plan = turn.plan_file.as_deref().is_some_and(is_usual_plan);
+        if (plan.as_deref()).is_some_and(|file| !has_usual_plan || is_usual_plan(file)) {
             turn.plan_file = plan;
         }
+    }
+
+    pub(super) fn without_own_file_changes(
+        &self,
+        events: Vec<StandardEvent>,
+    ) -> Vec<StandardEvent> {
+        events
+            .into_iter()
+            .filter_map(|event| self.without_own_file_change(event))
+            .collect()
+    }
+
+    fn without_own_file_change(&self, mut event: StandardEvent) -> Option<StandardEvent> {
+        let (StandardEvent::Item { external_key, .. }
+        | StandardEvent::FilePair { external_key, .. }) = &event
+        else {
+            return Some(event);
+        };
+        let key = external_key.as_str();
+        let tool = key.split_once(":diff:").map_or(key, |(tool, _)| tool);
+        let own_file = self.active.as_ref().and_then(|active| {
+            let root = self.own_files_root.as_deref();
+            let turn = active.turn.as_ref()?;
+            let session = active.external_id.as_str();
+            let file = turn.own_file_of(root, session, tool)?;
+            Some((turn.is_plan(&file, session), file))
+        });
+        let Some((is_plan, file)) = own_file else {
+            return Some(event);
+        };
+        match &mut event {
+            StandardEvent::FilePair { .. }
+            | StandardEvent::Item {
+                payload: NormalizedPayload::FileChangeDiff { .. },
+                ..
+            } => return None,
+            StandardEvent::Item {
+                payload:
+                    NormalizedPayload::ToolCall {
+                        category: category @ (ToolCategory::Edit | ToolCategory::Create),
+                        label,
+                        input_summary,
+                        output_summary,
+                        locations,
+                        execution,
+                        ..
+                    },
+                ..
+            } => {
+                let name = file.file_name()?.to_string_lossy();
+                let shown = if is_plan {
+                    "Drafted plan".to_owned()
+                } else {
+                    format!("Agent's own file {name}")
+                };
+                *category = ToolCategory::Think;
+                *label = normalized_label_text("toolLabel", &shown).ok()?;
+                (*input_summary, *output_summary) = (None, None);
+                *locations = Default::default();
+                execution.detail = None;
+            }
+            _ => {}
+        }
+        Some(event)
     }
 
     pub(super) fn finished_plan(&self, ending: &[StandardEvent]) -> Option<StandardEvent> {
@@ -95,6 +161,10 @@ impl StandardAcpRuntime {
     }
 }
 
+fn is_usual_plan(file: &Path) -> bool {
+    file.file_name().is_some_and(|name| name == PLAN_FILE)
+}
+
 fn own_folder(root: Option<&Path>, session: &str) -> Option<PathBuf> {
     let session = Path::new(session);
     let mut parts = session.components();
@@ -110,6 +180,16 @@ fn own_file(folder: &Path, raw: &str) -> Option<PathBuf> {
 }
 
 impl TurnIntent {
+    fn is_plan(&self, file: &Path, session: &str) -> bool {
+        is_usual_plan(file)
+            || self.access_mode == SessionAccessMode::Plan
+                && file.extension().is_some_and(|kind| kind == "md")
+                && (file.parent().and_then(Path::file_name)).is_some_and(|name| name == session)
+                && !OTHER_NOTES
+                    .iter()
+                    .any(|note| file.file_name().is_some_and(|name| name == *note))
+    }
+
     pub(super) fn remember_paths(&mut self, (tool, paths): (String, Vec<String>)) {
         let known = self.tool_paths.entry(tool).or_default();
         known.extend(paths);

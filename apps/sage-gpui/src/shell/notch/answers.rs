@@ -45,7 +45,7 @@ impl Notch {
         match self.layer.mode {
             Mode::Open => self.close(window, cx),
             Mode::Arrived => self.show_details(window, cx),
-            Mode::Search | Mode::QuickOpen => {}
+            Mode::Search => {}
             Mode::Rest | Mode::Answered => {
                 let first = self.waiting.first().map(|(request, _)| request.clone());
                 self.open(first, window, cx);
@@ -101,12 +101,18 @@ impl Notch {
         cx: &mut Context<Self>,
     ) {
         let request = self.layer.request.as_ref();
-        let Some(choice) = request.and_then(|(_, card)| card.choices.get(index)) else {
+        let Some(choice) = request.and_then(|(_, card)| self.layer.text.offered(card).nth(index))
+        else {
             return;
         };
         if seq != self.layer.seq || self.ignores_answers(cx) {
             return;
         }
+        let Some(choice) = choice.cloned() else {
+            self.layer.text.show_all();
+            self.shown_at = cx.background_executor().now();
+            return cx.notify();
+        };
         if by_number && lasts(&choice.decision) {
             self.selected = Some(index);
             window.focus(&self.focus, cx);
@@ -121,11 +127,7 @@ impl Notch {
                     this.picked = None;
                     return cx.notify();
                 }
-                let choice = this.layer.request.as_ref();
-                if let Some(choice) = choice.and_then(|(_, card)| card.choices.get(index).cloned())
-                {
-                    this.hold(choice.decision, None, choice.label, window, cx);
-                }
+                this.hold(choice.decision, None, choice.label, window, cx);
             });
         }));
         cx.notify();

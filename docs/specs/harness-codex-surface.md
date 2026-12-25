@@ -10,7 +10,7 @@
 
 ## 1. Discovery, Admission & Process Containment
 
-- **Discovery (`sage-harness-catalog`):** Locates `codex` (`codex.exe` / npm shim resolved to native `codex.exe` binary on Windows) and parses `codex --version`.
+- **Discovery (`sage-harness-catalog`):** Locates `codex` (`codex.exe`, or on Windows the `codex.cmd` that npm, pnpm, yarn or Volta made, whose `codex.js` Sage starts with Node) and parses `codex --version`.
 - **Admission & Build Characterisation (`crates/sage-binding-codex`, `crates/sage-acp-protocol/src/codex_proven_builds.json`):**
   - Verifies executable canonical path, SHA-256, byte length, and `initialize` identity (`userAgent`, `codexHome`, platform fields).
   - Proven builds table marks verified versions (`Characterised`); newer builds on the `0.x` line degrade gracefully or admit observed capabilities (`NewerThanTested`) without hard-failing when compatible.
@@ -34,7 +34,7 @@
 | `turn/start`, `turn/steer`, `turn/interrupt` | Prompt submit, active-turn steer, Stop | Live turn streaming & clean cancellation |
 | `review/start` | `/review` slash command | Native Codex review flow |
 | `thread/goal/{get,set,clear}` | Goal controls | Session goal tracking |
-| `mcpServerStatus/list` | `/mcp` panel | MCP server health & tools |
+| `mcpServerStatus/list` | Settings > Harnesses > Configure | MCP servers of the running chat: state, tools, error, sign-in |
 | `thread/backgroundTerminals/{list,terminate,clean}` | Background terminals (`AcpService::background_terminals`) | Overview `Background Tasks` list & Stop actions |
 
 ### 2.2 Server -> Client Notifications & Server Requests
@@ -91,7 +91,8 @@ Verified against `codex app-server generate-json-schema` for `0.177.3` and `crat
 - **Live Models (`0.177.3` `model/list`):** `gpt-6.3-astra` (default, efforts `low`..`persistent`), `gpt-6.2-sol`, `gpt-6.2-astra`, `gpt-6.1-terra`, `gpt-6.1-sol`, `gpt-6-astra`, `gpt-6-sol`, `gpt-6-luna`, `gpt-5.6-luna`.
 - **Effort Levels:** Projected directly from each model's `supportedReasoningEfforts` via `sage_binding_codex::launch_effort_option` and `SessionConfig` into composer's cascading `Effort >` submenu.
 - **Access Modes:** Maps `SessionAccessMode` to Codex `approvalPolicy` + `sandboxPolicy` (`read-only`, `workspace-write`, `danger-full-access`) through `sage-acp-service::service::registry::access`.
-- **Plan:** The composer's Plan switch sends `collaborationMode` `plan` with approval `never` and `read-only`. Codex keeps that mode on the thread, also after a resume, so the next message without the switch names `default`. A Codex without a known turn policy only gets `Read-only`. The finished plan shows as a plan card. **Implement plan** shows on the latest turn while the chat is idle: it turns the switch off and sends the plan once in the chat's own access mode. Sage saves which chats are planning, for every agent, so a restart doesn't turn the switch off.
+- **Plan:** The composer's Plan switch sends `collaborationMode` `plan` with approval `on-request` and `read-only`. Codex keeps that mode on the thread, also after a resume, so the next message without the switch names `default`. A Codex without a known turn policy only gets `Read-only`. The finished plan shows as a plan card. **Implement plan** shows on the latest turn while the chat is idle: it turns the switch off and sends the plan once in the chat's own access mode. Sage saves which chats are planning, for every agent, so a restart doesn't turn the switch off.
+- **Read-only and Plan:** Both send approval `on-request` with `read-only`, so Codex asks before anything that sandbox doesn't allow. With `never`, Codex on Windows without its own sandbox refuses every command, reading a file included. There it now asks before each command. A Codex without a known turn policy still gets `never`.
 - **Windows without a Codex sandbox:** Codex refuses every edit in `workspace-write` with approval `never` when neither `[windows] sandbox` nor a sandbox feature is set in its `config.toml`. Sage then says so in the access menu and once in the chat, and changes no Codex setting. The sentence in the chat shows only while the chat is in that mode and Codex still refuses.
 - **Asking modes:** `Supervised` sends `untrusted` with `read-only`, `Auto-accept edits` sends `on-request` with `workspace-write`, and `Auto` adds Codex's own `auto_review` reviewer to that. Every turn names its reviewer, because Codex keeps the last one. `Full access` sends the `granular` approval policy with only `mcp_elicitations` on, as T3 Code does, because `never` refuses an MCP server's questions before Sage sees them. Sage then runs MCP tools without asking, shows the questions a server asks, and declines a command that Codex itself thinks is dangerous, as Codex does under `never`. `CODEX_ASK_NATIVE_APPROVAL_PROVEN` turns all three on. Without a Codex sandbox on Windows, `Auto-accept edits` asks before every edit instead of refusing it.
 - **Modes an administrator forbids:** With the model list, Sage also reads Codex's managed rules (`configRequirements/read`) and doesn't list a mode Codex would refuse. `Read-only` goes only when `Supervised` stays, which is then the default. Until that list has arrived, Codex refuses such a turn itself, with the reason.

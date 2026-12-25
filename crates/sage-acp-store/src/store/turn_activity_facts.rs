@@ -94,7 +94,11 @@ pub(super) fn record(
         return Ok(false);
     }
     let payload = serde_json::to_string(&fact).map_err(|_| StoreError::Corrupt("activity fact"))?;
-    match facts::ensure_fact_capacity(transaction, session, payload.len() as i64) {
+    match super::usage::ensure_capacity(
+        transaction,
+        session,
+        super::usage::Growth::facts(1, payload.len() as i64),
+    ) {
         Err(StoreError::Capacity { resource, .. }) => {
             warn_once(session, resource);
             return Ok(false);

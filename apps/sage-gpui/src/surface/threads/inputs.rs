@@ -12,6 +12,7 @@ pub(in crate::surface) struct Inputs {
     pull_requests: u64,
     done: HashSet<String>,
     failed_sends: HashMap<String, String>,
+    starting: Vec<String>,
     requests: Arc<[OpenRequest]>,
 }
 
@@ -25,6 +26,7 @@ impl Inputs {
             pull_requests: state.pr_revision,
             done: state.done_chat_ids.clone(),
             failed_sends: state.last_send_errors.clone(),
+            starting: starting_chats(state).cloned().collect(),
             requests: state.open_requests.list().clone(),
         }
     }
@@ -37,6 +39,14 @@ impl Inputs {
             && self.pull_requests == state.pr_revision
             && self.done == state.done_chat_ids
             && self.failed_sends == state.last_send_errors
+            && self.starting.iter().eq(starting_chats(state))
             && Arc::ptr_eq(&self.requests, state.open_requests.list())
     }
+}
+
+fn starting_chats(state: &WorkbenchState) -> impl Iterator<Item = &String> {
+    let not_started = (state.thread_list().rows().iter()).filter(|row| row.rail.is_none());
+    not_started
+        .flat_map(|row| &row.chat_ids)
+        .filter(|chat| state.is_chat_busy(chat))
 }

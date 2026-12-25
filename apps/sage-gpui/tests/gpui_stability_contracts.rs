@@ -312,6 +312,38 @@ fn draft_reuse_project_attach_and_default_agent_contracts(cx: &mut TestAppContex
 }
 
 #[gpui::test]
+fn a_new_chat_goes_into_the_open_folder_until_it_is_detached(cx: &mut TestAppContext) {
+    let profile = temp_dir("folder-new-chat");
+    let folder = temp_dir("folder-new-chat-repo");
+    let runtime = BackendRuntime::open_in(profile.clone()).unwrap();
+    let project = runtime.create_project(&folder).unwrap().project.unwrap().id;
+    let state = cx.new(|_| WorkbenchState::new(runtime));
+    state.update(cx, |s, cx| {
+        s.window_mode = WorkbenchWindowMode::Editor;
+        assert!(s.active_chat_id.is_none());
+        s.create_new_chat(cx);
+        let chat = s.active_chat_id.clone().expect("a chat");
+        assert_eq!(s.project_id_for_chat(&chat), Some(project.clone()));
+        assert_eq!(s.window_mode, WorkbenchWindowMode::Agent);
+
+        let read_only = Some(SessionAccessMode::ReadOnly);
+        s.select_access_mode_for_chat(&chat, read_only, cx);
+        s.create_new_chat(cx);
+        assert_eq!(
+            s.active_chat_id.as_ref(),
+            Some(&chat),
+            "no second empty chat"
+        );
+        assert_eq!(s.selection_for_chat(&chat).access_mode, read_only);
+
+        s.detach_to_projectless_chat(cx);
+        assert!(s.is_active_project_private());
+    });
+    let _ = fs::remove_dir_all(profile);
+    let _ = fs::remove_dir_all(folder);
+}
+
+#[gpui::test]
 fn navigation_history_settings_rail_click_and_access_switch_contracts(cx: &mut TestAppContext) {
     let profile = temp_dir("nav-access");
     let repo_a = temp_dir("nav-repo-a");

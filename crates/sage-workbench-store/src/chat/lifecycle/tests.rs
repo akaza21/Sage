@@ -1,6 +1,6 @@
 use crate::chat::lifecycle::create::ChatCreateStore;
 use crate::project_registry::create::ProjectCreateStore;
-use crate::session_events::SessionEventStore;
+use crate::test_support::{seed_turn, stored_texts};
 use crate::workbench::persistence::store::WorkbenchStore;
 use std::fs;
 
@@ -28,9 +28,7 @@ fn requested_creation_identity_survives_reopen_and_cannot_replace_another_chat()
             .unwrap(),
         chat_id
     );
-    database
-        .append_simulator_turn(&chat_id, "kept question", "kept answer")
-        .unwrap();
+    seed_turn(&database, &chat_id, "kept question", "kept answer");
     let created = database.bootstrap_snapshot().unwrap();
     let existing_id = initial.active_tab_id.as_deref().unwrap();
     for invalid in [existing_id, chat_id.as_str(), "side-invalid", ""] {
@@ -50,8 +48,8 @@ fn requested_creation_identity_survives_reopen_and_cannot_replace_another_chat()
         serde_json::to_value(&created.tabs).unwrap()
     );
     assert_eq!(
-        serde_json::to_value(&restored.messages).unwrap(),
-        serde_json::to_value(&created.messages).unwrap()
+        stored_texts(&reopened, &chat_id),
+        ["kept question", "kept answer"]
     );
     drop(reopened);
     fs::remove_dir_all(root).unwrap();
@@ -65,9 +63,7 @@ fn rename_preserves_chat_activity_in_the_recent_rail() {
     let project = database.create_project_with_chat(&root).unwrap();
     let initial = database.bootstrap_snapshot().unwrap();
     let chat_id = initial.active_tab_id.clone().unwrap();
-    database
-        .append_simulator_turn(&chat_id, "question", "answer")
-        .unwrap();
+    seed_turn(&database, &chat_id, "question", "answer");
     let mut completed = database.bootstrap_snapshot().unwrap();
     completed
         .tabs
@@ -221,9 +217,12 @@ fn rename_is_atomic_for_active_and_inactive_chats_and_survives_restart() {
     let project = database.create_project_with_chat(&root).unwrap();
     let initial = database.bootstrap_snapshot().unwrap();
     let first_chat_id = initial.active_tab_id.clone().unwrap();
-    let history = database
-        .append_simulator_turn(&first_chat_id, "remember this prompt", "preserved answer")
-        .unwrap();
+    let history = seed_turn(
+        &database,
+        &first_chat_id,
+        "remember this prompt",
+        "preserved answer",
+    );
     let second_chat_id = database
         .create_chat(&ProjectLayoutRequest {
             project_id: project.id.clone(),
@@ -297,13 +296,7 @@ fn rename_is_atomic_for_active_and_inactive_chats_and_survives_restart() {
         })
         .unwrap();
     let active_before = database.bootstrap_snapshot().unwrap();
-    assert_eq!(
-        active_before.session_id.as_deref(),
-        Some(history.session_id.as_str())
-    );
-    assert_eq!(active_before.messages.len(), 2);
-    assert_eq!(active_before.messages[0].text, "remember this prompt");
-    assert_eq!(active_before.messages[1].text, "preserved answer");
+    assert_eq!(active_before.session_id.as_deref(), Some(history.as_str()));
     database
         .rename_chat(&RenameChatRequest {
             project_id: project.id.clone(),
@@ -316,19 +309,6 @@ fn rename_is_atomic_for_active_and_inactive_chats_and_survives_restart() {
     assert_eq!(
         renamed.active_tab_id.as_deref(),
         Some(first_chat_id.as_str())
-    );
-    assert_eq!(renamed.messages.len(), active_before.messages.len());
-    assert_eq!(
-        renamed
-            .messages
-            .iter()
-            .map(|message| (&message.id, &message.text))
-            .collect::<Vec<_>>(),
-        active_before
-            .messages
-            .iter()
-            .map(|message| (&message.id, &message.text))
-            .collect::<Vec<_>>()
     );
     assert_eq!(
         renamed
@@ -491,10 +471,11 @@ fn rename_is_atomic_for_active_and_inactive_chats_and_survives_restart() {
         restarted.active_tab_id.as_deref(),
         Some(first_chat_id.as_str())
     );
-    assert_eq!(restarted.session_id, Some(history.session_id));
-    assert_eq!(restarted.messages.len(), 2);
-    assert_eq!(restarted.messages[0].text, "remember this prompt");
-    assert_eq!(restarted.messages[1].text, "preserved answer");
+    assert_eq!(restarted.session_id, Some(history));
+    assert_eq!(
+        stored_texts(&reopened, &first_chat_id),
+        ["remember this prompt", "preserved answer"]
+    );
     assert_eq!(
         restarted
             .tabs
@@ -521,9 +502,7 @@ fn renames_a_chat_on_a_non_active_project_without_switching() {
         .unwrap()
         .active_tab_id
         .unwrap();
-    database
-        .append_simulator_turn(&cross_chat, "research prompt", "research answer")
-        .unwrap();
+    seed_turn(&database, &cross_chat, "research prompt", "research answer");
     let sessions_before: i64 = database
         .connection()
         .query_row(

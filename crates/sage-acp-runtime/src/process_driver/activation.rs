@@ -1,3 +1,4 @@
+use crate::CoordinatorActivationJournal;
 use std::sync::Arc;
 
 mod diagnostic;
@@ -6,16 +7,15 @@ mod handoff;
 
 use crate::{
     ActivationFlush, ActivationJournal, ActivationPump, ActivationPumpError, ActivationStartupStep,
+    ProcessTreeControl, StdinTransport,
 };
 use diagnostic::safe_frame_diagnostic;
-use sage_acp_core::{HarnessAdapter, ResourceMapper};
 use sage_acp_protocol::scheduler::RuntimeOwner;
 
 use super::types::tree_exit;
 use super::{
     ControlMessage, DispatchSource, DriverClock, DriverMailbox, DriverProgress,
-    FirstDeliveryUnknown, PendingExit, ProcessTreeControl, ReaderTerminal, StdinTransport,
-    TeardownCause,
+    FirstDeliveryUnknown, HarnessProcess, PendingExit, ReaderTerminal, TeardownCause,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -41,17 +41,13 @@ pub enum ActivationDriverError {
     Tree,
 }
 
-pub struct ActivationProcessDriver<A, J, R, T, C>
-where
-    A: HarnessAdapter,
-    J: ActivationJournal,
-    R: ResourceMapper,
-    T: StdinTransport + crate::ActivationTransport,
-    C: ProcessTreeControl,
-{
-    pump: ActivationPump<A, J, R>,
-    transport: T,
-    control: C,
+pub struct ActivationProcessDriver<
+    H: HarnessProcess,
+    J: ActivationJournal = CoordinatorActivationJournal,
+> {
+    pump: ActivationPump<H::Adapter, J, H::Resources>,
+    transport: H::Input,
+    control: H::Tree,
     owner: RuntimeOwner,
     clock: Arc<dyn DriverClock>,
     state: State,
@@ -59,31 +55,24 @@ where
     pending_exit: Option<PendingExit>,
 }
 
-pub(super) type RetainedActivationDriverConstruction<A, J, R, T, C> = Result<
-    ActivationProcessDriver<A, J, R, T, C>,
+pub(super) type RetainedActivationDriverConstruction<H, J> = Result<
+    ActivationProcessDriver<H, J>,
     Box<(
-        ActivationPump<A, J, R>,
-        T,
-        C,
+        ActivationPump<<H as HarnessProcess>::Adapter, J, <H as HarnessProcess>::Resources>,
+        <H as HarnessProcess>::Input,
+        <H as HarnessProcess>::Tree,
         RuntimeOwner,
         Arc<dyn DriverClock>,
         ActivationDriverError,
     )>,
 >;
 
-impl<A, J, R, T, C> ActivationProcessDriver<A, J, R, T, C>
-where
-    A: HarnessAdapter,
-    J: ActivationJournal,
-    R: ResourceMapper,
-    T: StdinTransport + crate::ActivationTransport,
-    C: ProcessTreeControl,
-{
+impl<H: HarnessProcess, J: ActivationJournal> ActivationProcessDriver<H, J> {
     #[cfg(test)]
     pub fn new(
-        pump: ActivationPump<A, J, R>,
-        transport: T,
-        control: C,
+        pump: ActivationPump<H::Adapter, J, H::Resources>,
+        transport: H::Input,
+        control: H::Tree,
         owner: RuntimeOwner,
         clock: Arc<dyn DriverClock>,
     ) -> Result<Self, ActivationDriverError> {
@@ -91,12 +80,12 @@ where
     }
 
     pub fn new_retained(
-        pump: ActivationPump<A, J, R>,
-        transport: T,
-        control: C,
+        pump: ActivationPump<H::Adapter, J, H::Resources>,
+        transport: H::Input,
+        control: H::Tree,
         owner: RuntimeOwner,
         clock: Arc<dyn DriverClock>,
-    ) -> RetainedActivationDriverConstruction<A, J, R, T, C> {
+    ) -> RetainedActivationDriverConstruction<H, J> {
         if pump.runtime_owner() != owner
             || owner.runtime_epoch == sage_acp_protocol::contract::RuntimeEpoch::ZERO
         {

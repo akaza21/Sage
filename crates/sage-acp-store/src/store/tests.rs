@@ -4,7 +4,7 @@ use super::*;
 use sage_acp_core::Prompt;
 use sage_acp_protocol::{
     contract::ProjectGeneration,
-    lifecycle::{DeliveryState, ServerRequestState, SessionState, TurnState},
+    lifecycle::{DeliveryState, ServerRequestState, TurnState},
 };
 use sage_core::limits::LIMITS;
 
@@ -23,16 +23,16 @@ pub(super) fn setup() -> Connection {
          CREATE TABLE session_activities(id TEXT PRIMARY KEY, project_id TEXT, chat_id TEXT, session_id TEXT, turn_id TEXT, runtime_epoch INTEGER, lifecycle TEXT, revision INTEGER, updated_at INTEGER, terminal_at INTEGER);
          CREATE TABLE server_requests(id TEXT PRIMARY KEY, project_id TEXT, chat_id TEXT, session_id TEXT, turn_id TEXT, runtime_epoch INTEGER, external_request_id TEXT, payload_digest TEXT, normalized_payload_json TEXT, state TEXT, revision INTEGER, updated_at INTEGER, resolved_at INTEGER);
          CREATE TABLE session_facts(project_id TEXT, chat_id TEXT, session_id TEXT, sequence INTEGER, turn_id TEXT, kind TEXT, payload_json TEXT, payload_bytes INTEGER, payload_digest TEXT, projection_revision INTEGER, created_at INTEGER, PRIMARY KEY(session_id,sequence));
-         CREATE TABLE acp_session_usage(session_id TEXT PRIMARY KEY, turn_count INTEGER, item_count INTEGER, item_bytes INTEGER, fact_count INTEGER, fact_bytes INTEGER, payload_bytes INTEGER, revision INTEGER);
-         CREATE TABLE acp_project_usage(project_id TEXT PRIMARY KEY, turn_count INTEGER, item_count INTEGER, fact_count INTEGER, payload_bytes INTEGER, revision INTEGER);
-         CREATE TABLE acp_store_usage(singleton INTEGER PRIMARY KEY, turn_count INTEGER, item_count INTEGER, item_bytes INTEGER, fact_count INTEGER, fact_bytes INTEGER, shared_payload_bytes INTEGER, revision INTEGER);
+         CREATE TABLE acp_session_usage(session_id TEXT PRIMARY KEY, project_id TEXT DEFAULT 'project-one', turn_count INTEGER DEFAULT 0, item_count INTEGER DEFAULT 0, item_bytes INTEGER DEFAULT 0, fact_count INTEGER DEFAULT 0, fact_bytes INTEGER DEFAULT 0, payload_bytes INTEGER DEFAULT 0, revision INTEGER DEFAULT 0);
+         CREATE TABLE acp_project_usage(project_id TEXT PRIMARY KEY, turn_count INTEGER DEFAULT 0, item_count INTEGER DEFAULT 0, fact_count INTEGER DEFAULT 0, payload_bytes INTEGER DEFAULT 0, revision INTEGER DEFAULT 0);
+         CREATE TABLE acp_store_usage(singleton INTEGER PRIMARY KEY, turn_count INTEGER DEFAULT 0, item_count INTEGER DEFAULT 0, item_bytes INTEGER DEFAULT 0, fact_count INTEGER DEFAULT 0, fact_bytes INTEGER DEFAULT 0, shared_payload_bytes INTEGER DEFAULT 0, revision INTEGER DEFAULT 0);
          INSERT INTO chats(id,project_id,projection_revision,updated_at,title) VALUES('chat-one','project-one',0,0,'Chat: Fixture');
          INSERT INTO agent_sessions VALUES('session-one','project-one','chat-one','ready','hot',0,0,0,NULL,NULL,'{}');
          INSERT INTO chat_session_heads VALUES('session-one');
          INSERT INTO session_runtime_epochs VALUES('session-one',1,'running',NULL,NULL,0);
-         INSERT INTO acp_session_usage VALUES('session-one',0,0,0,0,0,0,0);
-         INSERT INTO acp_project_usage VALUES('project-one',0,0,0,0,0);
-         INSERT INTO acp_store_usage VALUES(1,0,0,0,0,0,0,0);",
+         INSERT INTO acp_session_usage(session_id) VALUES('session-one');
+         INSERT INTO acp_project_usage(project_id) VALUES('project-one');
+         INSERT INTO acp_store_usage(singleton) VALUES(1);",
     ).unwrap();
     connection
         .execute_batch(
@@ -761,40 +761,7 @@ fn complete_uncorrelated_write_becomes_delivery_unknown_on_process_loss() {
 }
 
 #[test]
-fn every_durable_terminal_family_is_idempotent_and_conflict_safe() {
-    let mut connection = setup();
-    let session = SessionTerminalCommand {
-        project_id: SageProjectId::parse("project-one").unwrap(),
-        chat_id: SageChatId::parse("chat-one").unwrap(),
-        session_id: SageAgentSessionId::parse("session-one").unwrap(),
-        terminal: SessionState::Failed,
-        now_millis: 20,
-    };
-    assert_eq!(
-        apply_session_terminal(&mut connection, session.clone())
-            .unwrap()
-            .disposition,
-        MutationDisposition::Applied
-    );
-    assert_eq!(
-        apply_session_terminal(&mut connection, session.clone())
-            .unwrap()
-            .disposition,
-        MutationDisposition::Duplicate
-    );
-    assert!(matches!(
-        apply_session_terminal(
-            &mut connection,
-            SessionTerminalCommand {
-                terminal: SessionState::Closed,
-                ..session
-            }
-        ),
-        Err(StoreError::TerminalConflict {
-            resource: "session"
-        })
-    ));
-
+fn a_declined_request_settles_once() {
     let mut connection = setup();
     let prepared = prepare_turn(&mut connection, command("hello")).unwrap();
     let request_id = SageServerRequestId::parse("request-one").unwrap();

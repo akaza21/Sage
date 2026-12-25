@@ -1,10 +1,9 @@
 use std::{fs, path::PathBuf};
 
 use super::{
-    admission::{StandardAcpArtifact, StandardAcpArtifactProvenance, StandardAcpCandidate, admit},
+    admission::{StandardAcpArtifact, StandardAcpCandidate, admit},
     handshake::{StandardAcpHandshake, StandardAcpHandshakeError},
     launch::AcpLaunchAuthority,
-    opencode::candidate_from_global_npm_shim,
     profile::profile_for,
 };
 use sage_acp_core::BoundedEnvironment;
@@ -18,37 +17,11 @@ fn artifact(path: PathBuf) -> StandardAcpArtifact {
         path,
         sha256,
         byte_len,
-        provenance: StandardAcpArtifactProvenance::Direct,
-    }
-}
-
-fn write_opencode_manifest(npm: &std::path::Path, version: &str, binary: &str) {
-    fs::write(
-        npm.join("node_modules")
-            .join("opencode-ai")
-            .join("package.json"),
-        format!(
-            r#"{{"name":"opencode-ai","version":"{version}","bin":{{"opencode":"{binary}"}}}}"#
-        ),
-    )
-    .expect("write package manifest");
-}
-
-fn npm_artifact(npm: &std::path::Path, relative: &str) -> StandardAcpArtifact {
-    let path = npm.join(relative);
-    StandardAcpArtifact {
-        sha256: sage_acp_core::sha256_file(&path).expect("hash artifact"),
-        byte_len: fs::metadata(&path).expect("artifact metadata").len(),
-        path,
-        provenance: StandardAcpArtifactProvenance::NpmGlobal {
-            root: npm.to_path_buf(),
-            relative: PathBuf::from(relative),
-        },
     }
 }
 
 #[test]
-fn every_profile_offers_remediation_and_passes_through_only_its_own_variables() {
+fn every_profile_offers_remediation() {
     for profile in super::PROFILES {
         assert!(!profile.remediation.is_empty());
         assert!(profile.remediation.len() <= 512);
@@ -65,7 +38,6 @@ fn admission_refuses_a_runtime_whose_recorded_size_does_not_match() {
     runtime.byte_len = runtime.byte_len.saturating_add(1);
     let candidate = StandardAcpCandidate {
         runtime,
-        package_manifest: None,
         reported_version: "1.18.21".into(),
     };
 
@@ -80,200 +52,27 @@ fn admission_refuses_a_runtime_whose_recorded_size_does_not_match() {
 }
 
 #[test]
-fn opencode_candidate_comes_only_from_the_native_executable_under_its_global_npm_shim() {
-    let root = std::env::temp_dir().join(format!("sage-opencode-layout-{}", uuid::Uuid::new_v4()));
-    let npm = root.join("npm");
-    let runtime = npm
-        .join("node_modules")
-        .join("opencode-ai")
-        .join("bin")
-        .join("opencode.exe");
-    fs::create_dir_all(runtime.parent().expect("runtime parent")).expect("create layout");
-    let shim = npm.join("opencode.cmd");
-    fs::write(&shim, b"shim").expect("write shim");
+fn an_admitted_program_starts_as_itself_until_it_changes() {
+    let root = sage_test_support::TestTempDir::new("sage-opencode-launch");
+    let runtime = root.canonicalize().expect("root").join(if cfg!(windows) {
+        "opencode.exe"
+    } else {
+        "opencode"
+    });
     fs::write(&runtime, b"native-opencode").expect("write runtime");
-    write_opencode_manifest(&npm, "1.18.21", "./bin/opencode.exe");
-
-    let candidate = candidate_from_global_npm_shim(&shim, "1.18.21".into()).expect("candidate");
-
-    assert_eq!(candidate.runtime.path, runtime);
-    assert_eq!(candidate.runtime.byte_len, b"native-opencode".len() as u64);
-    assert_eq!(
-        profile_for("opencode")
-            .expect("OpenCode profile")
-            .fixed_args,
-        ["acp"]
-    );
-    assert!(
-        admit(
-            profile_for("opencode").expect("OpenCode profile"),
-            candidate
-        )
-        .is_ok()
-    );
-    assert!(candidate_from_global_npm_shim(&shim, "1.18.20".into()).is_none());
-    write_opencode_manifest(&npm, "1.18.21", "./bin/other.exe");
-    assert!(candidate_from_global_npm_shim(&shim, "1.18.21".into()).is_none());
-    write_opencode_manifest(&npm, "1.18.21", "./bin/opencode.exe");
-    fs::remove_file(&runtime).expect("remove runtime");
-    assert!(candidate_from_global_npm_shim(&shim, "1.18.21".into()).is_none());
-    fs::write(&runtime, b"native-opencode").expect("restore runtime");
-    fs::remove_file(&shim).expect("remove shim");
-    assert!(candidate_from_global_npm_shim(&shim, "1.18.21".into()).is_none());
-    fs::write(&shim, b"shim").expect("restore shim");
-    #[cfg(windows)]
-    {
-        let reparse_target = npm.join("outside-opencode.exe");
-        fs::write(&reparse_target, b"outside").expect("write reparse target");
-        fs::remove_file(&runtime).expect("remove runtime for reparse");
-        if std::os::windows::fs::symlink_file(&reparse_target, &runtime).is_ok() {
-            assert!(candidate_from_global_npm_shim(&shim, "1.18.21".into()).is_none());
-            fs::remove_file(&runtime).expect("remove runtime reparse");
-        }
-        fs::write(&runtime, b"native-opencode").expect("restore runtime after reparse");
-        let shim_target = npm.join("outside-opencode.cmd");
-        fs::write(&shim_target, b"outside").expect("write shim reparse target");
-        fs::remove_file(&shim).expect("remove shim for reparse");
-        if std::os::windows::fs::symlink_file(&shim_target, &shim).is_ok() {
-            assert!(candidate_from_global_npm_shim(&shim, "1.18.21".into()).is_none());
-            fs::remove_file(&shim).expect("remove shim reparse");
-        }
-    }
-    fs::remove_dir_all(root).expect("remove root");
-}
-
-#[test]
-fn admitted_opencode_binding_rejects_runtime_or_manifest_drift() {
-    let root = std::env::temp_dir().join(format!("sage-opencode-drift-{}", uuid::Uuid::new_v4()));
-    let npm = root.join("npm");
-    let runtime = npm
-        .join("node_modules")
-        .join("opencode-ai")
-        .join("bin")
-        .join("opencode.exe");
-    fs::create_dir_all(runtime.parent().expect("runtime parent")).expect("create layout");
-    let shim = npm.join("opencode.cmd");
-    fs::write(&shim, b"shim").expect("write shim");
-    fs::write(&runtime, b"native-opencode").expect("write runtime");
-    write_opencode_manifest(&npm, "1.18.21", "./bin/opencode.exe");
     let binding = admit(
         profile_for("opencode").expect("OpenCode profile"),
-        candidate_from_global_npm_shim(&shim, "1.18.21".into()).expect("candidate"),
-    )
-    .expect("binding");
-
-    fs::write(&runtime, b"changed-opencode").expect("change runtime");
-    assert!(binding.revalidate().is_err());
-    fs::write(&runtime, b"native-opencode").expect("restore runtime");
-    write_opencode_manifest(&npm, "1.18.22", "./bin/opencode.exe");
-    assert!(binding.revalidate().is_err());
-    fs::remove_dir_all(root).expect("remove root");
-}
-
-#[test]
-fn hand_built_opencode_candidates_cannot_bypass_the_manifest_contract() {
-    let root =
-        std::env::temp_dir().join(format!("sage-opencode-manifest-{}", uuid::Uuid::new_v4()));
-    let npm = root.join("npm");
-    let runtime = npm
-        .join("node_modules")
-        .join("opencode-ai")
-        .join("bin")
-        .join("opencode.exe");
-    fs::create_dir_all(runtime.parent().expect("runtime parent")).expect("create layout");
-    let shim = npm.join("opencode.cmd");
-    fs::write(&shim, b"shim").expect("write shim");
-    fs::write(&runtime, b"native-opencode").expect("write runtime");
-    write_opencode_manifest(&npm, "1.18.21", "./bin/opencode.exe");
-    let profile = profile_for("opencode").expect("OpenCode profile");
-    let candidate = candidate_from_global_npm_shim(&shim, "1.18.21".into()).expect("candidate");
-
-    let mut missing = candidate.clone();
-    missing.package_manifest = None;
-    assert!(matches!(
-        admit(profile, missing),
-        Err(super::StandardAcpAdmissionError::Manifest)
-    ));
-
-    let mut forged_hash = candidate.clone();
-    forged_hash
-        .package_manifest
-        .as_mut()
-        .expect("manifest")
-        .sha256 = "a".repeat(64);
-    assert!(matches!(
-        admit(profile, forged_hash),
-        Err(super::StandardAcpAdmissionError::Manifest)
-    ));
-
-    let mut forged_size = candidate.clone();
-    forged_size
-        .package_manifest
-        .as_mut()
-        .expect("manifest")
-        .byte_len = 1;
-    assert!(matches!(
-        admit(profile, forged_size),
-        Err(super::StandardAcpAdmissionError::Manifest)
-    ));
-
-    let mut wrong_folder = candidate.clone();
-    wrong_folder
-        .package_manifest
-        .as_mut()
-        .expect("manifest")
-        .provenance = StandardAcpArtifactProvenance::NpmGlobal {
-        root: npm.clone(),
-        relative: PathBuf::from("node_modules/other/package.json"),
-    };
-    assert!(admit(profile, wrong_folder).is_err());
-
-    for (name, version, binary) in [
-        ("other", "1.18.21", "./bin/opencode.exe"),
-        ("opencode-ai", "1.18.21", "./bin/other.exe"),
-        ("opencode-ai", "1.18.22", "./bin/opencode.exe"),
-    ] {
-        fs::write(
-            npm.join("node_modules")
-                .join("opencode-ai")
-                .join("package.json"),
-            format!(r#"{{"name":"{name}","version":"{version}","bin":{{"opencode":"{binary}"}}}}"#),
-        )
-        .expect("write forged package manifest");
-        let mut forged = candidate.clone();
-        forged.package_manifest = Some(npm_artifact(&npm, "node_modules/opencode-ai/package.json"));
-        assert!(matches!(
-            admit(profile, forged),
-            Err(super::StandardAcpAdmissionError::Manifest)
-        ));
-    }
-    fs::remove_dir_all(root).expect("remove root");
-}
-
-#[test]
-fn admitted_direct_binding_owns_its_artifact_identity_and_revalidates_before_launch() {
-    let root = std::env::temp_dir().join(format!("sage-standard-acp-{}", uuid::Uuid::new_v4()));
-    let npm = root.join("npm");
-    let runtime = npm
-        .join("node_modules")
-        .join("opencode-ai")
-        .join("bin")
-        .join("opencode.exe");
-    fs::create_dir_all(runtime.parent().expect("runtime parent")).expect("create layout");
-    let shim = npm.join("opencode.cmd");
-    fs::write(&shim, b"shim").expect("write shim");
-    fs::write(&runtime, b"runtime").expect("write runtime");
-    write_opencode_manifest(&npm, "1.18.21", "./bin/opencode.exe");
-    let binding = admit(
-        profile_for("opencode").expect("OpenCode profile"),
-        candidate_from_global_npm_shim(&shim, "1.18.21".into()).expect("candidate"),
+        StandardAcpCandidate {
+            runtime: artifact(runtime.clone()),
+            reported_version: "1.18.21".into(),
+        },
     )
     .expect("admit binding");
     let project_root = ProjectRootAuthority::for_test(
         SageProjectId::parse("project-standard-acp-admitted").expect("project"),
         ProjectGeneration::ZERO,
         SageRootId::parse("root-standard-acp-admitted").expect("root"),
-        &root,
+        root.path(),
     )
     .expect("project root");
     let spec = AcpLaunchAuthority::from_admitted_binding(
@@ -284,12 +83,11 @@ fn admitted_direct_binding_owns_its_artifact_identity_and_revalidates_before_lau
     .expect("authority")
     .into_launch_spec(project_root)
     .expect("launch spec");
-
     assert_eq!(spec.artifact.canonical_absolute_path, runtime);
-    assert_ne!(spec.binding_id, spec.artifact.artifact_id);
     assert_eq!(spec.fixed_args.as_slice(), [std::ffi::OsStr::new("acp")]);
-    drop(spec);
-    fs::remove_dir_all(root).expect("remove root");
+
+    fs::write(&runtime, b"changed-opencode").expect("change runtime");
+    assert!(binding.revalidate().is_err());
 }
 
 #[test]
@@ -332,7 +130,6 @@ fn a_user_named_batch_file_is_refused_as_a_direct_launch() {
             profile,
             StandardAcpCandidate {
                 runtime: artifact(path),
-                package_manifest: None,
                 reported_version: String::new(),
             },
         )

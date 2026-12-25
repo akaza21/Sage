@@ -18,9 +18,9 @@ use sage_domain::harness::HarnessDefinition;
 use sage_workbench_store::{
     ArchivedChatDeleteStore, ChatArchiveStore, ChatCreateStore, CreateSubthreadInput,
     CreateSubthreadOutcome, HarnessCatalogRestore, ProjectCreateStore, SubthreadState,
-    TransitionRequest, WakeMode, WorkbenchStore, WorkspaceMode, active_descendant_chat_ids,
-    cancel_descendants_in_store, create_delegated_subthread, get_delegated_subthread,
-    insert_new_chat, reconcile_delegation_on_startup, transition_subthread_state,
+    TransitionRequest, WakeMode, WorkbenchStore, WorkspaceMode, cancel_descendants_in_store,
+    create_delegated_subthread, get_delegated_subthread, insert_new_chat,
+    reconcile_delegation_on_startup, transition_subthread_state,
 };
 
 struct EmptyCatalog;
@@ -117,7 +117,7 @@ fn purging_parent_chat_refuses_active_descendants_then_purges_settled_atomically
         panic!("expected Created");
     };
 
-    // Mark c2 settled so active_descendant_chat_ids only returns c1.
+    // Mark c2 settled so only c1 is active.
     let tr = transition_subthread_state(
         &db,
         TransitionRequest {
@@ -133,8 +133,6 @@ fn purging_parent_chat_refuses_active_descendants_then_purges_settled_atomically
     )
     .unwrap();
     assert!(tr.applied);
-    let active = active_descendant_chat_ids(&db, &project, &parent).unwrap();
-    assert_eq!(active, vec![c1.child_chat_id.clone()]);
 
     // Archive parent chat.
     db.archive_chat(&ChatLifecycleRequest {

@@ -398,6 +398,35 @@ fn local_sage_artifacts_auto_approves_in_auto_and_accept_edits_only() {
 }
 
 #[test]
+fn a_new_file_is_asked_about_as_new_and_an_empty_one_as_an_edit() {
+    let mut fix = agy_runtime("new-file", false, false);
+    open_agy_session(&mut fix);
+    begin_turn_in_mode(&mut fix, SessionAccessMode::Ask, "m-1");
+    std::fs::write(fix.root.join("empty.txt"), "").unwrap();
+    for (req_id, name, asked) in [
+        (201, "heron.txt", "Create file?\n+hello"),
+        (202, "empty.txt", "Edit file?\n+hello"),
+    ] {
+        let path = fix.root.join(name);
+        let call = json!({"toolCallId": name, "title": format!("Edited {name}"), "kind": "edit",
+            "locations": [{"path": path}],
+            "content": [{"type": "diff", "path": path, "oldText": "", "newText": "hello\n"}]});
+        let mut two_files = call.clone();
+        two_files["toolCallId"] = json!(format!("two-{name}"));
+        let diffs = two_files["content"].as_array_mut().unwrap();
+        diffs.push(json!({"type": "diff", "path": "/w/b.txt", "oldText": "a", "newText": "b"}));
+        let batch = ingest_tool_and_permission(&mut fix, req_id + 10, two_files);
+        assert!(!format!("{:?}", batch.events()).contains("Create "));
+        let batch = ingest_tool_and_permission(&mut fix, req_id, call);
+        let summary = batch.events().iter().find_map(|event| match event {
+            AdapterEvent::PermissionRequest { payload, .. } => Some(serde_json::to_value(payload)),
+            _ => None,
+        });
+        assert_eq!(summary.unwrap().unwrap()["payload"]["summary"], asked);
+    }
+}
+
+#[test]
 fn plan_and_ask_safety_gate_stops_file_creation_and_side_effect_tools() {
     use sage_acp_protocol::{intent::NormalizedPayload, lifecycle::TurnState};
 
@@ -441,6 +470,7 @@ fn plan_and_ask_safety_gate_stops_file_creation_and_side_effect_tools() {
             )
             .expect("safety gate batch");
         assert!(batch.events().iter().any(|e| matches!(e, AdapterEvent::Error(NormalizedPayload::Error { code, .. }) if code.as_str() == expected_code)), "{tag}");
+        assert!(batch.events().iter().any(|e| matches!(e, AdapterEvent::TerminalReason { remediation: Some(why), .. } if why.starts_with("Sage stopped this turn"))), "{tag}");
         assert!(
             batch.events().iter().any(|e| matches!(
                 e,
@@ -497,28 +527,74 @@ fn plan_mode_shows_the_agents_own_plan_file_and_still_stops_every_other_write() 
     };
     let text = |path: std::path::PathBuf| path.to_string_lossy().into_owned();
 
-    let mut fix = agy_runtime("own-plan", false, false);
-    open_agy_session(&mut fix);
-    let prompt_id = begin_turn_in_mode(&mut fix, SessionAccessMode::Plan, "msg-own-plan");
-    let folder = brain(&fix, SESSION);
-    let plan = folder.join("implementation_plan.md");
-    std::fs::remove_dir(&folder).unwrap();
-    write(&mut fix, "in_progress", at(&text(plan.clone())));
-    brain(&fix, SESSION);
-    std::fs::write(&plan, "# Fix both tests\n").unwrap();
-    assert!(!stopped(write(&mut fix, "completed", json!({})).events()));
-    let ended = fix
-        .runtime
-        .ingest(
-            &frame(json!({"jsonrpc":"2.0","id":prompt_id,"result":{"stopReason":"end_turn"}})),
+    let plan_shown = |name: &str, later: &str| {
+        let mut fix = agy_runtime(name, false, false);
+        open_agy_session(&mut fix);
+        let prompt_id = begin_turn_in_mode(&mut fix, SessionAccessMode::Plan, "msg-own-plan");
+        let folder = brain(&fix, SESSION);
+        std::fs::remove_dir(&folder).unwrap();
+        write(&mut fix, "in_progress", at(&text(folder.join(name))));
+        brain(&fix, SESSION);
+        for file in [name, later] {
+            std::fs::write(folder.join(file), format!("# {file}\n")).unwrap();
+            let written = write(&mut fix, "completed", at(&text(folder.join(file))));
+            assert!(!stopped(written.events()));
+        }
+        let ended = fix
+            .runtime
+            .ingest(
+                &frame(json!({"jsonrpc":"2.0","id":prompt_id,"result":{"stopReason":"end_turn"}})),
+                &Mapper,
+            )
+            .unwrap();
+        let shown = ended.events().iter().find_map(|event| match event {
+            AdapterEvent::Item {
+                payload: NormalizedPayload::Plan { summary },
+                ..
+            } => Some(summary.as_str().trim().to_owned()),
+            _ => None,
+        });
+        (fix, folder, shown)
+    };
+    for (name, later, shown) in [
+        (
+            "swan_stork_plan.md",
+            "walkthrough.md",
+            Some("# swan_stork_plan.md"),
+        ),
+        ("task.md", "walkthrough.md", None),
+    ] {
+        assert_eq!(plan_shown(name, later).2.as_deref(), shown);
+    }
+    let (mut fix, folder, shown) = plan_shown("implementation_plan.md", "notes.md");
+    assert_eq!(shown.as_deref(), Some("# implementation_plan.md"));
+
+    begin_turn_in_mode(&mut fix, SessionAccessMode::AcceptEdits, "msg-implement");
+    for (path, files) in [
+        (folder.join("walkthrough.md"), 0),
+        (fix.root.join("notes.md"), 1),
+    ] {
+        std::fs::write(&path, "# Done\n").unwrap();
+        let path = text(path);
+        let update = json!({"sessionUpdate":"tool_call","toolCallId":path,"name":"write_file",
+            "kind":"edit","status":"completed","title":"File","locations":[{"path":path}],
+            "content":[{"type":"diff","path":path,"oldText":null,"newText":"# Done\n"}]});
+        let written = fix.runtime.ingest(
+            &frame(json!({"jsonrpc":"2.0","method":"session/update","params":{"sessionId":SESSION,"update":update}})),
             &Mapper,
-        )
-        .unwrap();
-    assert!(ended.events().iter().any(|event| matches!(
-        event,
-        AdapterEvent::Item { payload: NormalizedPayload::Plan { summary }, .. }
-            if summary.as_str().trim() == "# Fix both tests"
-    )));
+        );
+        let written = written.unwrap();
+        let shown = written.events().iter().filter(|event| {
+            matches!(
+                event,
+                AdapterEvent::Item {
+                    payload: NormalizedPayload::FileChangeDiff { .. },
+                    ..
+                }
+            )
+        });
+        assert_eq!(shown.count(), files, "{path}: {:?}", written.events());
+    }
 
     for case in [
         "other-session",

@@ -23,6 +23,7 @@ mod editor_options_tab;
 mod harness_actions;
 mod harness_card;
 mod harness_drawer;
+mod harness_mcp;
 mod harness_readiness;
 mod harness_strip;
 mod harnesses;
@@ -116,6 +117,7 @@ pub struct SettingsView {
     pub(super) models_seq: u64,
     pub(super) harness_overrides: Vec<HarnessOverride>,
     pub(super) expanded_harness_id: Option<String>,
+    harness_mcp: Option<Entity<harness_mcp::McpServers>>,
     pub(super) harness_draft_for: Option<String>,
     pub(super) harness_bin_input: Entity<InputState>,
     pub(super) harness_cfg_input: Entity<InputState>,
@@ -251,6 +253,7 @@ impl SettingsView {
             models_seq: 0,
             harness_overrides: snap.harness_overrides,
             expanded_harness_id: None,
+            harness_mcp: None,
             harness_draft_for: None,
             harness_bin_input,
             harness_cfg_input,

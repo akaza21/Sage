@@ -2,13 +2,12 @@ use std::sync::Arc;
 
 use crate::{
     bindings::runtime::NativeRuntime,
-    ipc::IntentSnapshot,
     service::{HarnessTurnAccess, load_intent_snapshot, session::PreparedActivation},
 };
-use sage_acp_core::NativeResourceMapper;
+use sage_acp_core::{IntentSnapshot, NativeResourceMapper};
 use sage_acp_protocol::scheduler::RuntimeOwner;
 use sage_acp_runtime::{
-    ActivationProcessDriver, CoordinatorActivationJournal, LiveRunnerHandle,
+    ActivationProcessDriver, CoordinatorActivationJournal, LiveRunnerHandle, ProcessOf,
     ProjectIntentAuthority, RunnerControl, RuntimeHost, SessionTreeLease, ZeroProcessProof,
 };
 use sage_acp_store::{AbortActivationCommand, ActivationAbortCategory, PrepareTurnCommand};
@@ -83,13 +82,9 @@ impl ActivationAbortIntent {
     }
 }
 
-pub(super) type CodexActivationDriver = ActivationProcessDriver<
-    NativeRuntime,
-    CoordinatorActivationJournal,
-    NativeResourceMapper,
-    CodexStdin,
-    RunnerControl,
->;
+pub(super) type CodexProcess =
+    ProcessOf<NativeRuntime, NativeResourceMapper, CodexStdin, RunnerControl>;
+pub(super) type CodexActivationDriver = ActivationProcessDriver<CodexProcess>;
 
 pub(in crate::service) struct LiveHostRecovery {
     pub(in crate::service) owner: RuntimeOwner,

@@ -1,21 +1,13 @@
 use crate::{AdapterBatchJournal, HostCancelIntent};
-use sage_acp_core::{HarnessAdapter, ResourceMapper};
 use sage_acp_protocol::contract::RequiredText;
 
 use super::super::TeardownCause;
 use super::{
-    CancelIntent, CancelWireState, DriverError, PreparedProcessWrite, PreparedWriteError,
-    PreparedWriteFailure, ProcessTreeControl, StdinTransport,
+    CancelIntent, CancelWireState, DriverError, HarnessProcess, PreparedProcessWrite,
+    PreparedWriteError, PreparedWriteFailure,
 };
 
-impl<A, J, R, T, C> PreparedProcessWrite<A, J, R, T, C>
-where
-    A: HarnessAdapter,
-    J: AdapterBatchJournal,
-    R: ResourceMapper,
-    T: StdinTransport,
-    C: ProcessTreeControl,
-{
+impl<H: HarnessProcess, J: AdapterBatchJournal> PreparedProcessWrite<H, J> {
     pub(crate) async fn begin_cancel(
         mut self,
         intent: &HostCancelIntent,

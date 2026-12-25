@@ -2,8 +2,7 @@
 //! image keeps its original bytes; otherwise it is decoded, area-averaged down
 //! to the long edge with premultiplied alpha, turned upright from its EXIF
 //! orientation, and re-encoded as PNG, or as a JPEG when that is what fits.
-//! The store applies `STORED` for every harness; an ACP image prompt applies
-//! the tighter `PROMPT` bounds when it is sent.
+//! An ACP image prompt applies the `PROMPT` bounds when it is sent.
 use std::io::Cursor;
 
 use sage_core::error::{AppError, AppResult};
@@ -12,7 +11,7 @@ use sage_acp_protocol::intent::ImageMediaType;
 use sage_core::limits::{
     IMAGE_PREVIEW_BYTES, IMAGE_PREVIEW_EDGE_PX, IMAGE_UPLOAD_BYTES, IMAGE_UPLOAD_EDGE_PX,
     IMAGE_UPLOAD_PIXELS, PNG_DECODER_ROW_BYTES, PROMPT_IMAGE_EDGE_PX, PROMPT_IMAGE_JPEG_QUALITY,
-    PROMPT_IMAGE_PNG_BYTES, PROMPT_IMAGE_TOTAL_BYTES, STORED_IMAGE_BYTES, STORED_IMAGE_EDGE_PX,
+    PROMPT_IMAGE_PNG_BYTES, PROMPT_IMAGE_TOTAL_BYTES,
 };
 
 /// Where a normalised image goes: its long edge, its byte bound, and the size
@@ -27,13 +26,6 @@ pub struct Bounds {
     pub upright: bool,
 }
 
-/// What the image store keeps for every harness.
-pub(crate) const STORED: Bounds = Bounds {
-    edge: STORED_IMAGE_EDGE_PX,
-    bytes: STORED_IMAGE_BYTES,
-    png_bytes: STORED_IMAGE_BYTES,
-    upright: false,
-};
 /// What an ACP image prompt sends.
 pub const PROMPT: Bounds = Bounds {
     edge: PROMPT_IMAGE_EDGE_PX,

@@ -1,27 +1,17 @@
-use crate::{
-    AdapterBatchJournal, PrepareRecovery, ProjectIntentAuthority, SendCoordinator, SessionTreeLease,
-};
+use crate::{AdapterBatchJournal, PrepareRecovery, ProjectIntentAuthority, SendCoordinator};
 use sage_acp_core::ActiveTurnIntent;
-use sage_acp_core::{HarnessAdapter, ResourceMapper};
 
 use super::{
     CompletedDriverParts, PrepareDriverTurnError, PrepareDriverTurnFailure, PreparedDriverTurn,
 };
-use crate::process_driver::{ProcessTreeControl, StdinTransport};
+use crate::process_driver::HarnessProcess;
 
-impl<A, J, R, T, C> CompletedDriverParts<A, J, R, T, C, SessionTreeLease>
-where
-    A: HarnessAdapter,
-    J: AdapterBatchJournal,
-    R: ResourceMapper,
-    T: StdinTransport,
-    C: ProcessTreeControl,
-{
+impl<H: HarnessProcess, J: AdapterBatchJournal> CompletedDriverParts<H, J> {
     pub(crate) async fn open_harness_turn<Auth: ProjectIntentAuthority>(
         self,
         coordinator: &SendCoordinator<Auth>,
         now_millis: i64,
-    ) -> Result<PreparedDriverTurn<A, J, R, T, C>, Box<PrepareDriverTurnFailure<Self>>> {
+    ) -> Result<PreparedDriverTurn<H, J>, Box<PrepareDriverTurnFailure<Self>>> {
         let Some(lease) = self.lease.as_ref() else {
             return Err(Box::new(PrepareDriverTurnFailure {
                 parts: self,

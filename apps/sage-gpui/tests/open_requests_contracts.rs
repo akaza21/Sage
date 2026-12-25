@@ -1490,7 +1490,7 @@ fn unsent_text_on_now_keeps_its_project_and_agent(cx: &mut TestAppContext) {
     });
     install_every_agent(&mut now);
     now.settle(0);
-    assert!(now.shows("target-gone"));
+    assert!(now.shows("composer-notice"));
     let unsent = || UnsentPrompt {
         prompt: "an idea".into(),
         plan_mode: false,
@@ -1508,13 +1508,13 @@ fn unsent_text_on_now_keeps_its_project_and_agent(cx: &mut TestAppContext) {
         s.harnesses.retain(|agent| agent.id != "antigravity");
     });
     now.settle(0);
-    assert!(now.shows("target-gone"), "the agent is gone too");
+    assert!(now.shows("composer-notice"), "the agent is gone too");
     now.state.update(now.cx, |s, cx| {
         assert!(s.start_thread(unsent(), false, cx).is_err());
         s.select_harness_for_chat(NEW_THREAD_KEY, "codex".into(), cx);
     });
     now.settle(0);
-    assert!(!now.shows("target-gone"));
+    assert!(!now.shows("composer-notice"));
 }
 
 #[gpui::test]
@@ -1915,7 +1915,7 @@ impl NotchBench<'_> {
         let at = self.vcx.debug_bounds(row).expect(row).center();
         self.vcx.simulate_mouse_move(at, None, Modifiers::default());
         self.play(SETTLED);
-        self.click(format!("thread-more-{chat}").leak());
+        self.click(format!("surface-more-{chat}").leak());
         self.play(SETTLED);
     }
 
@@ -2223,6 +2223,25 @@ fn a_command_that_does_not_fit_is_only_allowed_after_showing_all(cx: &mut TestAp
         bench.press("escape");
         bench.play(SETTLED);
     }
+    let noted = "npm test\\n(cwd: .)\\n(runs without a sandbox)";
+    bench.ask(2, &PERMISSION.replace("npm test", noted));
+    bench.play(SETTLED);
+    assert!(bench.vcx.debug_bounds("notch-answer-0").is_some());
+}
+
+#[gpui::test]
+fn the_opened_notch_allows_a_long_command_only_after_showing_its_end(cx: &mut TestAppContext) {
+    let mut bench = open_notch(cx, SurfacePage::Threads);
+    let long = "npm test\\n".repeat(60);
+    bench.ask(0, &PERMISSION.replace("npm test", &long));
+    bench.press(label("cmd-i", "ctrl-i"));
+    bench.play(SETTLED);
+    bench.press("1 1");
+    bench.play(SETTLED);
+    assert_eq!(bench.held(), 0, "1 shows the whole command");
+    bench.press("1");
+    bench.play(SETTLED);
+    assert_eq!(bench.held(), 1);
 }
 
 #[gpui::test]
@@ -2337,8 +2356,8 @@ fn search_jumps_to_a_thread_and_back_keeps_unsent_text(cx: &mut TestAppContext) 
     let level = |bench: &mut NotchBench| bench.state.read_with(bench.vcx, |s, _| s.window_mode);
     bench.search("r e d");
     assert_eq!(bench.size().0, 632);
-    assert!(bench.vcx.debug_bounds("notch-found-1").is_some());
-    assert!(bench.vcx.debug_bounds("notch-found-2").is_none());
+    assert!(bench.vcx.debug_bounds("quick-open-1").is_some());
+    assert!(bench.vcx.debug_bounds("quick-open-2").is_none());
     bench.press("space p down up enter");
     bench.play(SETTLED);
     assert_eq!(bench.size(), (280, 28));
@@ -2396,7 +2415,7 @@ fn a_request_during_a_search_shows_no_answers(cx: &mut TestAppContext) {
     let focus = bench.vcx.update(|w, cx| w.focused(cx));
 
     bench.search("z z z");
-    assert!(bench.vcx.debug_bounds("notch-found-0").is_none());
+    assert!(bench.vcx.debug_bounds("quick-open-0").is_none());
     bench.ask(1, QUESTION);
     bench.play(SETTLED);
     assert!(bench.vcx.debug_bounds("notch-answer-0").is_none());
@@ -3203,7 +3222,7 @@ fn a_finished_thread_stays_unread_until_it_is_opened(cx: &mut TestAppContext) {
     bench.play(SETTLED);
     assert!(!bench.shows(dot), "it finished while it was open");
 
-    bench.click(format!("thread-more-{chat}").leak());
+    bench.click(format!("surface-more-{chat}").leak());
     bench.play(SETTLED);
     bench.click("threads-menu-unread");
     bench.play(SETTLED);
@@ -3594,6 +3613,30 @@ fn one_press_in_a_chat_answers_and_a_lasting_number_waits_for_enter(cx: &mut Tes
 }
 
 #[gpui::test]
+fn a_request_has_the_keyboard_again_after_a_visit_to_the_editor(cx: &mut TestAppContext) {
+    cx.update(sage_gpui::shell::register_keybindings);
+    let (state, _, vcx) = open_chat_with_a_request(cx, PERMISSION);
+    for (tries, open_notch) in [false, true].into_iter().enumerate() {
+        vcx.simulate_keystrokes(label("cmd-3", "ctrl-3"));
+        settle(vcx);
+        if open_notch {
+            vcx.simulate_keystrokes(label("cmd-i", "ctrl-i"));
+            settle(vcx);
+        }
+        vcx.simulate_keystrokes(label("cmd-2", "ctrl-2"));
+        settle(vcx);
+        let answers = |vcx: &mut VisualTestContext| {
+            vcx.simulate_keystrokes("enter");
+            settle(vcx);
+            state.read_with(vcx, |s, _| s.toasts.len())
+        };
+        assert_eq!(answers(vcx), tries, "a key pressed on the way is ignored");
+        vcx.executor().advance_clock(Duration::from_secs(1));
+        assert_eq!(answers(vcx), tries + 1);
+    }
+}
+
+#[gpui::test]
 fn a_question_in_a_chat_is_answered_by_its_buttons(cx: &mut TestAppContext) {
     let (state, _, vcx) = open_chat_with_a_request(cx, QUESTION);
     let second = vcx.debug_bounds("perm-opt-answer-1-idle").expect("B");
@@ -3644,6 +3687,7 @@ fn a_first_message_that_could_not_be_sent_stays_in_threads_and_on_now(cx: &mut T
     }
     let chat = now.state.update(now.cx, |s, cx| {
         let chat = s.pending_send_turns.keys().next().cloned().unwrap();
+        assert_eq!(s.thread_status(&chat), Some(Status::Running));
         let failed = sage_gpui::runtime::BackendEvent::SendFailed {
             chat_id: chat.clone(),
             prompt: "Fix the login".into(),
@@ -3712,6 +3756,32 @@ fn a_file_lists_each_thread_that_edited_it_and_its_last_agent_until_the_commit()
     git_in(&repo, &["add", "."]);
     git_in(&repo, &["commit", "-q", "-m", "Commit the edit"]);
     assert!(marked().is_empty());
+}
+
+#[test]
+fn a_new_branch_waits_until_no_agent_works_in_the_folder() {
+    let dirs = ["profile", "repo"].map(|name| {
+        std::env::temp_dir().join(format!("sage-new-branch-{name}-{}", Uuid::new_v4()))
+    });
+    std::fs::create_dir_all(&dirs[1]).unwrap();
+    git_in(&dirs[1], &["init", "-q", "-b", "main"]);
+    git_in(&dirs[1], &["commit", "-q", "--allow-empty", "-m", "Start"]);
+    let rt = BackendRuntime::open_in(dirs[0].clone()).unwrap();
+    let project = rt.create_project(&dirs[1]).unwrap().project.unwrap();
+    let chat = rt.create_chat(&project.id).unwrap();
+    seed_turn(&rt, &project.id, &chat, "running", now_millis());
+    let made = rt.git_create_branch(&project.id, &project.roots[0].id, "new", None);
+    let head = std::fs::read_to_string(dirs[1].join(".git/HEAD")).unwrap();
+    drop(rt);
+    for dir in &dirs {
+        let _ = std::fs::remove_dir_all(dir);
+    }
+    let refused = made.unwrap_err().to_string();
+    assert!(
+        refused.contains("Can't switch branches while an agent is working"),
+        "{refused}"
+    );
+    assert_eq!(head, "ref: refs/heads/main\n");
 }
 
 #[gpui::test]

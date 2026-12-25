@@ -1,24 +1,11 @@
 use sage_acp_core::shell_command_may_mutate;
-use sage_acp_store::{StoreError, TurnEditScopeInputs};
-use sage_db::database::Database;
+use sage_acp_store::TurnEditScopeInputs;
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum TurnUntrackedEditScope {
     None,
     EditPaths(std::collections::HashSet<String>),
     WorkspaceDiff,
-}
-
-pub fn turn_untracked_edit_scope(
-    database: &Database,
-    project_id: &str,
-    chat_id: &str,
-    session_id: &str,
-    turn_id: &str,
-) -> Result<TurnUntrackedEditScope, StoreError> {
-    let inputs =
-        sage_acp_store::turn_edit_scope_inputs(database, project_id, chat_id, session_id, turn_id)?;
-    Ok(classify_edit_scope(inputs))
 }
 
 pub fn classify_edit_scope(inputs: TurnEditScopeInputs) -> TurnUntrackedEditScope {

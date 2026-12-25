@@ -240,10 +240,7 @@ pub(crate) trait WorkerDeadlineAbort: Send + Sync + 'static {
     fn request_termination(&self, reason: TreeExit);
 }
 
-impl<F> WorkerDeadlineAbort for F
-where
-    F: Fn(TreeExit) + Send + Sync + 'static,
-{
+impl<F: Fn(TreeExit) + Send + Sync + 'static> WorkerDeadlineAbort for F {
     fn request_termination(&self, reason: TreeExit) {
         self(reason);
     }

@@ -19,7 +19,7 @@ use crate::{
     ActivatedSession, HostPromptIntent, IdleActivationParts, LiveRuntimePort, SendCoordinator,
     process_driver::{
         BlockingStdoutReader, CompletedActivationDriverParts, DriverClock, ProcessExitWatcher,
-        ProcessLivePort, SystemDriverClock,
+        ProcessLivePort, ProcessOf, SystemDriverClock,
         live_runner::drive,
         test_support::cancel_dispatch_observation::support::{Authority, seed_activated_session},
     },
@@ -114,7 +114,9 @@ fn quitting_tells_a_working_agent_to_stop_so_it_leaves_before_the_grace_ends() {
         session_recovery: Some(seeded.sessions),
         zero_sequence: std::sync::atomic::AtomicU64::new(0),
     };
-    let idle = FirstTurnWorkerState::Idle(Box::new(CompletedActivationDriverParts {
+    let idle = FirstTurnWorkerState::Idle(Box::new(CompletedActivationDriverParts::<
+        ProcessOf<_, _, _, _>,
+    > {
         parts: IdleActivationParts::new(
             line_per_command(),
             seeded.activation_journal,

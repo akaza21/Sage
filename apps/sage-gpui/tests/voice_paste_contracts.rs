@@ -17,8 +17,8 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use gpui::{
-    AppContext as _, ClipboardEntry, ClipboardItem, ClipboardString, Focusable as _, Image,
-    ImageFormat, Modifiers, TestAppContext,
+    AppContext as _, ClipboardEntry, ClipboardItem, ClipboardString, ExternalPaths, Focusable as _,
+    Image, ImageFormat, Modifiers, TestAppContext,
 };
 use sage_acp_protocol::access_mode::SessionAccessMode;
 use sage_acp_protocol::contract::{
@@ -709,12 +709,7 @@ fn voice_dictation_deep_links_voice_settings_and_inserts_transcript_into_draft(
     });
     let (window, vcx) = cx.add_window_view(|win, cx| WorkbenchView::new(state.clone(), win, cx));
 
-    // 0. Platform-safe microphone permission status and zero-idle-worker idempotent stop contracts.
-    let perm = runtime.microphone_permission_status();
-    #[cfg(not(target_os = "macos"))]
-    assert_eq!(perm, sage_voice::MicrophonePermissionStatus::SystemManaged);
-    #[cfg(target_os = "macos")]
-    assert_ne!(perm, sage_voice::MicrophonePermissionStatus::SystemManaged);
+    // 0. Zero-idle-worker idempotent stop contracts.
     assert!(!runtime.has_active_voice_worker());
     runtime.stop_voice_dictation(false);
     runtime.stop_voice_dictation(true);
@@ -1309,6 +1304,26 @@ fn composer_ctrl_v_paste_handles_text_rich_clipboard_and_images_cleanly(cx: &mut
     });
     let names = std::fs::read_to_string(profile.join("attachment-names.json")).unwrap();
     assert!(names.contains("pasted-image.png"));
+
+    let notices = |cx: &gpui::App| state.read(cx).composer_notices(&cid, false).concat();
+    for name in ["notes.txt", ".env"] {
+        let file = repo.join(name);
+        fs::write(&file, "TOKEN=1").unwrap();
+        vcx.update(|win, cx| {
+            assert_eq!(notices(cx), "");
+            cx.write_to_clipboard(ClipboardItem {
+                entries: vec![ClipboardEntry::ExternalPaths(ExternalPaths(
+                    vec![file].into(),
+                ))],
+            });
+            win.dispatch_action(Box::new(gpui_component::input::Paste), cx);
+        });
+        vcx.run_until_parked();
+    }
+    vcx.update(|_, cx| {
+        assert_eq!(state.read(cx).attachments_for(&cid).len(), 3);
+        assert!(notices(cx).starts_with(".env may hold passwords or keys."));
+    });
 
     // 4. Unsupported clipboard image format emits an explicit error toast (no silent failure).
     vcx.update(|win, cx| {

@@ -112,16 +112,18 @@ pub(super) const ASK_APPROVAL: ApprovalPolicy = if sage_acp_core::CODEX_ASK_NATI
     ApprovalPolicy::OnRequest
 };
 const READ_ONLY: TurnRequestPolicy = TurnRequestPolicy {
-    approval: ApprovalPolicy::Never,
+    approval: ApprovalPolicy::OnRequest,
     reviewer: "user",
     sandbox: "readOnly",
     network_access: Some(false),
 };
+const READ_ONLY_WITHOUT_QUESTIONS: TurnRequestPolicy = TurnRequestPolicy {
+    approval: ApprovalPolicy::Never,
+    ..READ_ONLY
+};
 const ASK: TurnRequestPolicy = TurnRequestPolicy {
     approval: ASK_APPROVAL,
-    reviewer: "user",
-    sandbox: "readOnly",
-    network_access: Some(false),
+    ..READ_ONLY
 };
 const WORKSPACE_WRITE: TurnRequestPolicy = TurnRequestPolicy {
     approval: ApprovalPolicy::Never,
@@ -149,8 +151,12 @@ pub(super) fn turn_policy(
     mode: SessionAccessMode,
 ) -> Result<TurnRequestPolicy, RequestError> {
     let policy = match (surface, mode) {
-        (_, SessionAccessMode::ReadOnly)
-        | (TurnPolicySurface::Supported, SessionAccessMode::Plan) => READ_ONLY,
+        (TurnPolicySurface::Supported, SessionAccessMode::ReadOnly | SessionAccessMode::Plan) => {
+            READ_ONLY
+        }
+        (TurnPolicySurface::Unsupported, SessionAccessMode::ReadOnly) => {
+            READ_ONLY_WITHOUT_QUESTIONS
+        }
         (TurnPolicySurface::Supported, SessionAccessMode::Ask) => ASK,
         (TurnPolicySurface::Supported, SessionAccessMode::WorkspaceWrite) => WORKSPACE_WRITE,
         (TurnPolicySurface::Supported, SessionAccessMode::AcceptEdits) => ACCEPT_EDITS,
@@ -274,9 +280,9 @@ mod tests {
             };
             let approval = match capability.id {
                 SessionAccessMode::Ask => ApprovalPolicy::Untrusted,
-                SessionAccessMode::AcceptEdits | SessionAccessMode::Auto => {
-                    ApprovalPolicy::OnRequest
-                }
+                SessionAccessMode::ReadOnly
+                | SessionAccessMode::AcceptEdits
+                | SessionAccessMode::Auto => ApprovalPolicy::OnRequest,
                 SessionAccessMode::FullAccess => ApprovalPolicy::McpQuestionsOnly,
                 _ => ApprovalPolicy::Never,
             };
@@ -356,7 +362,7 @@ mod tests {
                     "allowedApprovalPolicies":["untrusted","on-request"],
                     "allowedApprovalsReviewers":["user"]
                 }),
-                vec![ReadOnly, WorkspaceWrite, Auto, FullAccess],
+                vec![WorkspaceWrite, Auto, FullAccess],
             ),
             (
                 serde_json::json!({"allowedApprovalPolicies":["never","on-request"]}),

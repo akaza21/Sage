@@ -9,6 +9,7 @@ and Sage uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- MCP servers of Claude Code and Codex in Settings > Harnesses > Configure: each server of the running chat with its state, its tools, and why it failed. Sign in to one or connect it again from there.
 - Change, clear, or reset any shortcut in Settings > Keyboard Shortcuts. It warns when another command already uses the keys, counts at once, and stays after a restart, also when a new command of Sage would use the same keys. Keys that text fields or the system need can't be taken. Voice dictation is a command too and can get a shortcut.
 - Surface level beside Agent and Editor in the title bar, with a rail for Now, Threads, Projects, Recents, and Apps. `Ctrl/Cmd+1`, `2`, `3` now open Surface, Agent, and Editor.
 - Threads page in Surface: every thread across projects with its subagents, latest update, and status, plus search, filters, Done and Reopen, and a row menu. Mark all as done empties the Inbox of finished threads, with Undo.
@@ -82,6 +83,7 @@ and Sage uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ### Changed
 
 - Overview is now the lower half of Agent's left sidebar, open by default, instead of a panel behind a button in the title bar. Drag the line above it to share the height; a click on its heading or `Ctrl+Alt+O` folds it. It stays visible beside the right pane, and shows the usage left of every provider the thread uses and how much context the open chat has used.
+- Sage needs less memory with many chats and files open. A long chat keeps only the messages near the visible part drawn, and the Editor keeps the colors of the files you looked at last.
 - In Editor, `Ctrl/Cmd+Shift+E` shows the Explorer; `Ctrl/Cmd+2` goes to Agent. `Ctrl/Cmd+O` opens a folder. The Command Palette also has Open Keyboard Shortcuts and Toggle Inline View, and the Settings tab has a button for the shortcuts.
 - Code lines in the Editor are `20px` high at the standard size, as in changes. A line height you chose stays. Comments are gray in the light theme too.
 - The count of threads that need an answer stands left of the shortcut in the title bar's search field.
@@ -105,13 +107,33 @@ and Sage uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- Gemini CLI, Cursor Agent and Oh My Pi are listed as not supported yet, because Sage can't start chats with them. Before, they said "Needs setup" once installed, and offered to install and sign in.
+- Files that an agent changes through a terminal command now show in the chat, in Overview and in Changes, with their lines, like files it changes with its edit tool. This needs a Git repository. They are marked “by command”, Restore files leaves them as they are, and edits you make between two commands stay yours.
+- Sage does not switch the branch under an agent that is working in the same folder, and says why. Other worktrees are free.
+- A project opens again when its open chat holds more than 5,000 messages, tool calls and other entries. Before, Sage showed an error instead of the project.
+- Files that an agent changes through a terminal command now show in the chat, in Overview and in Changes, with their lines, like files it changes with its edit tool. This needs a Git repository. They are marked “by command” in all three, also when the edit tool changed the same file, Restore files leaves them as they are, and edits you make between two commands stay yours.
+- A file that Git stopped tracking but that is still on disk shows its lines under Unstaged, and its counts in This turn and This chat are those of the chat.
+- Sage does not switch the branch under an agent that is working in the same folder, also not to a new one, and says why. Other worktrees are free.
+- Rewinding a chat asks first when its files changed and the agent cannot put them back, and says that they stay as they are. Before, Codex chats were rewound at the first click.
+- When a rewind cannot restore the files, the message names the file that changed.
+- A chat that starts with a picture gets a title about its message, not an answer to it.
+- A thread says `Running` as soon as its first message is on its way, also after Undo.
+- When Sage stops a turn because the agent used a tool you had not approved, the chat says so. The details stay one click away.
+- In Source Control, the name of a file no longer covers the row's buttons once the pointer is on them.
+- When Claude asks to use a tool of an MCP server, the question names the server and shows the values, as with Codex.
 - Antigravity: after Sage stops a turn because a tool ran without approval, the next message is sent again instead of failing. The message names the tool.
-- Antigravity: Plan mode no longer stops when the agent writes its own plan, and the plan shows with "Implement plan".
+- When you change the agent in a chat and come back, the first agent goes on in its old conversation and gets the messages it missed. Of files attached in those messages it gets only the names. An agent that is new to the chat says before you send that it will not know the earlier messages.
+- The note that an agent does not remember the earlier messages shows only for the agent it is about, and is gone once that agent goes on with what it missed.
+- `New chat` keeps the project of a folder you just opened, instead of starting without one.
+- An attached text file shows as a chip in the sent message; `Show full message` shows its content. Plan titles in Overview no longer show backticks.
+- The agent menu can also pick an agent that lists no models.
+- Attaching a file that may hold passwords or keys, such as `.env`, says so at the message box before you send.
+- Antigravity: Plan mode no longer stops when the agent writes its own plan, and the plan shows with "Implement plan", whatever the agent calls its file.
 - Back and Forward find a chat again after it was moved to a project, such as one started with `Ctrl+N`.
 - Undo to this point also puts the pictures of the message back into the message box.
 - The ages on Now, Threads, and Recents go on while nothing else changes.
 - The Explorer without a folder also offers Open Recent and Clone Repository, and the first page, before there is a thread, shows Sage's name instead of a search field.
-- Agents and their tools are found when Sage starts from the desktop, also after an installer changed the search path on Windows. An outdated copy no longer hides a newer one, and Pi installed with pnpm on Linux works.
+- Agents and their tools are found when Sage starts from the desktop, also after an installer changed the search path on Windows. An outdated copy no longer hides a newer one. Agents installed with pnpm, yarn, bun, or Volta start, not only those from npm. An agent, or Node, that you install, update, or remove while Sage is open counts when you come back to it, and saved OpenCode chats continue on another copy of the same release. "Check for CLI updates" in Settings looks for newer versions again.
 - Every agent, and the MCP servers it starts, gets all your environment variables, as in your terminal, so servers that need a key, a proxy, or a `${VARIABLE}` start. API keys set there may now be used and billed. Sage's own variables stay out, and custom agents no longer need a list of names in Settings. A native Codex on Windows starts without Node, and a changed Codex config folder counts at the next check.
 - Sage no longer closes when a question from the agent is answered in your own words on its card, with `Enter` or with `Submit answer`.
 - After an accepted plan, new messages and steps stand below the plan card and not above it.

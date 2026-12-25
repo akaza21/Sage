@@ -1,20 +1,11 @@
 use crate::AdapterBatchJournal;
-use sage_acp_core::{HarnessAdapter, ResourceMapper};
 
 use super::ProcessAdapterDriver;
 use crate::process_driver::{
-    DispatchSource, DriverError, DriverProgress, ProcessTreeControl, StdinTransport, TreeLeaseOwner,
+    DispatchSource, DriverError, DriverProgress, HarnessProcess, TreeLeaseOwner,
 };
 
-impl<A, J, R, T, C, L> ProcessAdapterDriver<A, J, R, T, C, L>
-where
-    A: HarnessAdapter,
-    J: AdapterBatchJournal,
-    R: ResourceMapper,
-    T: StdinTransport,
-    C: ProcessTreeControl,
-    L: TreeLeaseOwner,
-{
+impl<H: HarnessProcess, J: AdapterBatchJournal, L: TreeLeaseOwner> ProcessAdapterDriver<H, J, L> {
     pub(crate) async fn adopt_started_turn(&mut self, now_millis: i64) -> Result<(), DriverError> {
         self.ensure_running()?;
         if let Err(error) = self.pump.adopt_started_turn(now_millis).await {

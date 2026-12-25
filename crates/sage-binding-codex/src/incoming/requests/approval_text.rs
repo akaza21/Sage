@@ -1,4 +1,4 @@
-use std::path::Path;
+use std::{borrow::Cow, path::Path};
 
 use serde_json::{Map, Value};
 
@@ -9,7 +9,8 @@ use sage_acp_core::{
 use sage_acp_protocol::contract::SafeText;
 
 use super::super::super::state::{
-    CodexAdapter, FilesToApprove, command_explore::unwrapped_command,
+    CodexAdapter, FilesToApprove,
+    command_explore::{script_of, unwrapped_command},
 };
 use super::super::support::sanitize;
 
@@ -58,12 +59,13 @@ fn command(
     let command = present(params, "commandActions")
         .filter(|actions| actions.pointer("/0/type") == Some(&Value::from("unknown")))
         .and_then(unwrapped_command)
+        .map(Cow::Borrowed)
         .or_else(|| {
             let raw = present(params, "command")?.as_str()?;
-            Some(posix_script(raw).unwrap_or(raw))
+            Some(script_of(raw))
         })
         .ok_or(undisplayable)?;
-    let shown = sanitize_permission_command_with_roots(command, workspace_roots)?;
+    let shown = sanitize_permission_command_with_roots(&command, workspace_roots)?;
     let shown = match present(params, "cwd").and_then(Value::as_str) {
         Some(cwd) => {
             let folder = if workspace_roots.contains(&Path::new(cwd)) {
@@ -89,17 +91,6 @@ fn command(
         &shown,
         &format!("network: {protocol} {host}"),
     ))
-}
-
-fn posix_script(command: &str) -> Option<&str> {
-    let (shell, script) = command.split_once(" -lc ")?;
-    let whole = match script.strip_prefix('\'') {
-        Some(quoted) => quoted
-            .strip_suffix('\'')
-            .filter(|text| !text.contains('\''))?,
-        None => (!script.contains(['\'', '"', '\\'])).then_some(script)?,
-    };
-    (!shell.contains(char::is_whitespace)).then_some(whole)
 }
 
 fn file_change(

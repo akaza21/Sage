@@ -1,42 +1,42 @@
+use std::ops::Range;
 use std::rc::Rc;
 
 use gpui::{
     AnyElement, ClickEvent, Context, Div, Entity, FocusHandle, InteractiveElement as _,
     IntoElement, KeyDownEvent, MouseButton, MouseDownEvent, ParentElement as _, Pixels, Render,
-    ScrollStrategy, SharedString, Size, Stateful, StatefulInteractiveElement as _, Styled as _,
-    Window, div, prelude::FluentBuilder as _, px, size, transparent_black,
+    ScrollStrategy, Size, Stateful, StatefulInteractiveElement as _, Styled as _, Window, div,
+    point, px, size,
 };
 use gpui_component::scroll::Scrollbar;
-use gpui_component::{Icon, VirtualListScrollHandle, h_flex, v_virtual_list};
+use gpui_component::{Icon, VirtualListScrollHandle, v_virtual_list};
 use gpui_kit_assets::IconName as AssetIcon;
 use sage_domain::chat::WorkbenchWindowMode;
 
-use super::page::page_column;
+use super::page::{page_column, row_action, selectable_row};
 use super::page_menu::{PageMenu, anchor_under_row, asks_for_menu};
 use crate::popover::{
     BoundsCell, PopoverAnchor, PopoverDismissRegistry, anchor_from_button_bounds,
 };
 use crate::state::{SurfacePage, WorkbenchState};
-use crate::theme::SagePalette;
-use crate::ui::icon_button;
 
 const ROWS_PER_PAGE_KEY: usize = 8;
 
 pub(super) struct RowList {
     pub(super) focus: FocusHandle,
-    menu: Option<RowMenu>,
+    pub(super) menu: Option<RowMenu>,
     pub(super) menu_focus: FocusHandle,
-    scroll: VirtualListScrollHandle,
-    sizes: Rc<Vec<Size<Pixels>>>,
+    pub(super) scroll: VirtualListScrollHandle,
+    pub(super) sizes: Rc<Vec<Size<Pixels>>>,
     keys: Vec<Option<String>>,
-    selected: Option<String>,
+    pub(super) selected: Option<String>,
+    pub(super) last_index: usize,
     refocus: bool,
     showing: bool,
 }
 
-struct RowMenu {
-    key: String,
-    anchor: PopoverAnchor,
+pub(super) struct RowMenu {
+    pub(super) key: String,
+    pub(super) anchor: Option<PopoverAnchor>,
     confirming: bool,
 }
 
@@ -51,6 +51,22 @@ pub(super) trait ListPage: Render + Sized {
 
     fn has_menu(&self, _: &str) -> bool {
         true
+    }
+
+    fn place_row(row: AnyElement) -> AnyElement {
+        page_column(row).into_any_element()
+    }
+
+    fn rows_drawn(&mut self, _: Range<usize>, _: &mut Context<Self>) {}
+
+    fn is_typing(&self, _: &Window, _: &Context<Self>) -> bool {
+        false
+    }
+
+    fn anchor_of(&self, index: usize, _: &mut Context<Self>) -> Option<PopoverAnchor> {
+        let list = self.list();
+        list.scroll.scroll_to_item(index, ScrollStrategy::Nearest);
+        Some(list.anchor_under(index))
     }
 
     fn track_showing(&mut self, cx: &mut Context<Self>) -> (bool, bool) {
@@ -72,19 +88,16 @@ pub(super) trait ListPage: Render + Sized {
         cx: &mut Context<Self>,
     ) {
         let list = self.list_mut();
-        let old = list.selected_index();
+        list.last_index = list.selected_index().unwrap_or(list.last_index);
         let (keys, sizes): (Vec<_>, Vec<_>) = rows
             .map(|(key, height)| (key, size(px(0.0), px(height))))
             .unzip();
-        (list.keys, list.sizes) = (keys, Rc::new(sizes));
-        if let Some(old) = old
-            && list.selected_index().is_none()
-        {
-            let end = list.keys.len().min(old + 1);
-            list.selected = list.keys[..end].iter().rev().flatten().next().cloned();
-        }
+        let old = std::mem::replace(&mut list.keys, keys);
+        list.sizes = Rc::new(sizes);
+        list.select_neighbor();
         if let Some(menu) = &list.menu
-            && !list.keys.iter().flatten().any(|key| *key == menu.key)
+            && list.index_of(&menu.key).is_none()
+            && old.iter().flatten().any(|key| *key == menu.key)
         {
             self.close_menu(cx);
         }
@@ -102,39 +115,48 @@ pub(super) trait ListPage: Render + Sized {
         if list.menu.is_some() || !list.focus.is_focused(window) {
             return;
         }
-        if list.move_selection(event) {
+        if let Some(index) = list.target_of(event, ROWS_PER_PAGE_KEY) {
+            list.selected.clone_from(&list.keys[index]);
+            list.scroll.scroll_to_item(index, ScrollStrategy::Nearest);
             cx.notify();
         } else if event.keystroke.key == "enter"
             && let Some(key) = list.selected.clone()
         {
             self.activate(&key, cx);
-        } else if asks_for_menu(event)
-            && let Some(index) = list.selected_index()
-            && let Some(key) = list.selected.clone()
-            && self.has_menu(&key)
-        {
-            let list = self.list();
-            list.scroll.scroll_to_item(index, ScrollStrategy::Nearest);
-            let bottom = list.sizes[..=index].iter().map(|size| size.height).sum();
-            let anchor = anchor_under_row(&list.scroll, bottom, list.sizes[index].height);
-            self.toggle_menu(&key, anchor, window, cx);
-        } else {
+        } else if !asks_for_menu(event) || !self.open_selected_menu(window, cx) {
             return;
         }
         cx.stop_propagation();
     }
 
+    fn open_selected_menu(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let list = self.list();
+        if list.menu.is_none()
+            && list.focus.is_focused(window)
+            && let Some(index) = list.selected_index()
+            && let Some(key) = list.selected.clone()
+            && self.has_menu(&key)
+            && let Some(anchor) = self.anchor_of(index, cx)
+        {
+            self.toggle_menu(&key, Some(anchor), window, cx);
+            return true;
+        }
+        false
+    }
+
     fn toggle_menu(
         &mut self,
         key: &str,
-        anchor: PopoverAnchor,
+        anchor: Option<PopoverAnchor>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         let list = self.list_mut();
-        let was_open = list.menu.as_ref().is_some_and(|menu| menu.key == key);
-        list.selected = Some(key.to_owned());
+        let was_open = list.shows_menu(key);
         if PopoverDismissRegistry::should_open_on_toggle(&menu_id(key), was_open, window, cx) {
+            if list.index_of(key).is_some() {
+                list.selected = Some(key.to_owned());
+            }
             list.menu = Some(RowMenu {
                 key: key.to_owned(),
                 anchor,
@@ -181,7 +203,7 @@ pub(super) trait ListPage: Render + Sized {
         let content = content(&menu.key, menu.confirming, cx)?;
         let menu = PageMenu {
             id: menu_id(&menu.key),
-            anchor: menu.anchor,
+            anchor: menu.anchor?,
             width,
             focus: &list.menu_focus,
             close: Self::close_menu,
@@ -191,8 +213,7 @@ pub(super) trait ListPage: Render + Sized {
 
     fn row(&self, key: &str, height: f32, window: &Window, cx: &Context<Self>) -> Stateful<Div> {
         let (list, palette) = (self.list(), self.state().read(cx).palette());
-        let selected = list.is_selected(key);
-        let focused = selected && list.focus.is_focused(window) && window.last_input_was_keyboard();
+        let (selected, focused) = list.highlight_of(key, window);
         let open = key.to_owned();
         let id = format!("surface-row-{key}");
         selectable_row(id, height, selected, focused, palette)
@@ -215,13 +236,17 @@ pub(super) trait ListPage: Render + Sized {
         window: &Window,
         cx: &Context<Self>,
     ) -> Stateful<Div> {
-        let menu_key = key.to_owned();
-        self.row(key, height, window, cx).on_mouse_down(
+        Self::with_menu(self.row(key, height, window, cx), key, cx)
+    }
+
+    fn with_menu(row: Stateful<Div>, key: &str, cx: &Context<Self>) -> Stateful<Div> {
+        let key = key.to_owned();
+        row.on_mouse_down(
             MouseButton::Right,
             cx.listener(move |this, event: &MouseDownEvent, window, cx| {
                 let at = event.position;
                 let anchor = PopoverAnchor::Cursor(f32::from(at.x), f32::from(at.y));
-                this.toggle_menu(&menu_key, anchor, window, cx);
+                this.toggle_menu(&key, Some(anchor), window, cx);
             }),
         )
     }
@@ -257,7 +282,7 @@ pub(super) trait ListPage: Render + Sized {
             move |this, event: &ClickEvent, window, cx| {
                 cx.stop_propagation();
                 let anchor = anchor_from_button_bounds(&BoundsCell::default(), event.position());
-                this.toggle_menu(&menu_key, anchor, window, cx);
+                this.toggle_menu(&menu_key, Some(anchor), window, cx);
             },
         ))
     }
@@ -267,7 +292,7 @@ pub(super) trait ListPage: Render + Sized {
             return;
         }
         cx.defer_in(window, |this, window, cx| {
-            if this.state().read(cx).overlay.is_none() {
+            if this.state().read(cx).overlay.is_none() && !this.is_typing(window, cx) {
                 window.focus(&this.list().focus, cx);
             }
         });
@@ -286,16 +311,18 @@ pub(super) trait ListPage: Render + Sized {
             .min_h_0()
             .track_focus(&list.focus)
             .tab_index(0)
-            .on_key_down(cx.listener(Self::on_key_down))
             .child(
                 v_virtual_list(
                     cx.entity(),
                     id,
                     list.sizes.clone(),
                     |this, range, window, cx| {
-                        range
-                            .map(|index| page_column(this.render_row(index, window, cx)))
-                            .collect()
+                        let rows = range.clone();
+                        let rows = rows
+                            .map(|index| Self::place_row(this.render_row(index, window, cx)))
+                            .collect();
+                        this.rows_drawn(range, cx);
+                        rows
                     },
                 )
                 .track_scroll(&list.scroll),
@@ -305,7 +332,7 @@ pub(super) trait ListPage: Render + Sized {
     }
 }
 
-fn menu_id(key: &str) -> String {
+pub(super) fn menu_id(key: &str) -> String {
     format!("surface-pop-{key}")
 }
 
@@ -319,6 +346,7 @@ impl RowList {
             sizes: Rc::default(),
             keys: Vec::new(),
             selected: None,
+            last_index: 0,
             refocus: false,
             showing: false,
         }
@@ -332,90 +360,82 @@ impl RowList {
         self.selected.as_deref() == Some(key)
     }
 
-    fn selected_index(&self) -> Option<usize> {
-        let selected = self.selected.as_ref()?;
-        self.keys
-            .iter()
-            .position(|key| key.as_ref() == Some(selected))
+    pub(super) fn highlight_of(&self, key: &str, window: &Window) -> (bool, bool) {
+        let selected = self.is_selected(key);
+        let focused = selected && self.focus.is_focused(window) && window.last_input_was_keyboard();
+        (selected, focused)
     }
 
-    fn move_selection(&mut self, event: &KeyDownEvent) -> bool {
+    pub(super) fn shows_menu(&self, key: &str) -> bool {
+        self.menu.as_ref().is_some_and(|menu| menu.key == key)
+    }
+
+    pub(super) fn index_of(&self, key: &str) -> Option<usize> {
+        self.keys
+            .iter()
+            .position(|each| each.as_deref() == Some(key))
+    }
+
+    pub(super) fn selected_index(&self) -> Option<usize> {
+        self.index_of(self.selected.as_deref()?)
+    }
+
+    pub(super) fn select_neighbor(&mut self) {
+        if self.selected.is_some() && self.selected_index().is_none() {
+            let end = self.keys.len().min(self.last_index + 1);
+            self.selected = self.keys[..end].iter().rev().flatten().next().cloned();
+        }
+    }
+
+    fn top_of(&self, index: usize) -> Pixels {
+        self.sizes[..index].iter().map(|size| size.height).sum()
+    }
+
+    pub(super) fn anchor_under(&self, index: usize) -> PopoverAnchor {
+        let height = self.sizes[index].height;
+        anchor_under_row(&self.scroll, self.top_of(index) + height, height)
+    }
+
+    pub(super) fn first_shown(&self) -> Option<(String, Pixels)> {
+        let scrolled = -self.scroll.offset().y;
+        let mut top = px(0.0);
+        let index = self.sizes.iter().position(|size| {
+            top += size.height;
+            top > scrolled
+        })?;
+        let hidden = scrolled - self.top_of(index);
+        (scrolled > px(0.0)).then_some((self.keys[index].clone()?, hidden))
+    }
+
+    pub(super) fn scroll_back_to(&self, first: Option<(String, Pixels)>) {
+        if let Some((key, hidden)) = first
+            && let Some(index) = self.index_of(&key)
+        {
+            let top = self.top_of(index) + hidden;
+            self.scroll.set_offset(point(px(0.0), -top));
+        }
+    }
+
+    pub(super) fn target_of(&self, event: &KeyDownEvent, page: usize) -> Option<usize> {
         if event.keystroke.modifiers.modified() {
-            return false;
+            return None;
         }
         let rows: Vec<usize> = (0..self.keys.len())
             .filter(|&index| self.keys[index].is_some())
             .collect();
-        let last = rows.len().saturating_sub(1);
+        let last = rows.len().checked_sub(1)?;
         let current = self
             .selected_index()
             .and_then(|selected| rows.iter().position(|&index| index == selected));
         let next = match event.keystroke.key.as_str() {
             "down" => current.map_or(0, |row| row + 1),
             "up" => current.map_or(last, |row| row.saturating_sub(1)),
-            "pagedown" => current.unwrap_or(0) + ROWS_PER_PAGE_KEY,
-            "pageup" => current.unwrap_or(0).saturating_sub(ROWS_PER_PAGE_KEY),
+            "pagedown" => current.unwrap_or(0) + page,
+            "pageup" => current.unwrap_or(0).saturating_sub(page),
             "home" => 0,
             "end" => last,
-            _ => return false,
+            _ => return None,
         };
-        if let Some(&index) = rows.get(next.min(last)) {
-            self.selected.clone_from(&self.keys[index]);
-            self.scroll.scroll_to_item(index, ScrollStrategy::Nearest);
-        }
-        true
+        Some(rows[next.min(last)])
     }
-}
-
-pub(super) fn selectable_row(
-    id: impl Into<SharedString>,
-    height: f32,
-    selected: bool,
-    focused: bool,
-    palette: SagePalette,
-) -> Stateful<Div> {
-    let id = id.into();
-    let selector = id.clone();
-    h_flex()
-        .id(id.clone())
-        .debug_selector(move || selector.to_string())
-        .group(id)
-        .relative()
-        .w_full()
-        .h(px(height))
-        .items_center()
-        .cursor_pointer()
-        .hover(move |style| style.bg(palette.row_hover).rounded(px(8.0)))
-        .when(selected, |row| {
-            row.bg(palette.row_selected).rounded(px(8.0))
-        })
-        .when(focused, |row| {
-            row.child(
-                div()
-                    .absolute()
-                    .inset_0()
-                    .rounded(px(8.0))
-                    .border_1()
-                    .border_color(palette.accent),
-            )
-        })
-}
-
-pub(super) fn row_action(
-    id: String,
-    icon: impl Into<Icon>,
-    label: &'static str,
-    tab_stop: bool,
-    palette: SagePalette,
-) -> Stateful<Div> {
-    let id = SharedString::from(id);
-    let selector = id.clone();
-    icon_button(id, icon.into().size(px(15.0)), label)
-        .text_color(palette.text_secondary)
-        .debug_selector(move || selector.to_string())
-        .border_1()
-        .border_color(transparent_black())
-        .hover(move |style| style.bg(palette.fill_soft))
-        .when(tab_stop, |button| button.tab_index(0))
-        .focus_visible(move |style| style.border_color(palette.accent))
 }

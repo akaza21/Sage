@@ -2,6 +2,7 @@ mod access_policy;
 mod adapter;
 pub(crate) mod artifact_types;
 mod artifacts;
+mod attached_files;
 mod background_output;
 mod background_terminals;
 mod characterisation;
@@ -82,6 +83,7 @@ pub use artifacts::{
     ArtifactStreamTracker, ArtifactSummaryDto, ArtifactUpdatedEventV1, artifact_mcp_tools,
     canonical_artifact_tool_name, is_artifact_tool,
 };
+pub use attached_files::{attached_file_part, split_attached_files, without_attached_content};
 pub use background_output::{
     FileIdentity, OutputChunk, OutputReadError, OutputSource, file_identity, forget_session,
     read_file, read_text, remember, source,
@@ -135,10 +137,7 @@ pub use goal::{
 pub use harness_discovery::claude::node_candidates;
 #[cfg(unix)]
 pub use harness_discovery::native_claude::target;
-#[cfg(any(test, feature = "test-support"))]
-pub use harness_discovery::npm_package_bin;
-#[cfg(any(windows, test, feature = "test-support"))]
-pub use harness_discovery::npm_package_bin_from_manifest;
+pub use harness_discovery::shim_target;
 pub use harness_discovery::validation::authentic_descendant_file;
 pub use harness_discovery::version_probe::{
     StreamOutput, VersionCommandOutput, run_bounded_command, run_bounded_command_with_env,
@@ -148,13 +147,13 @@ pub use harness_discovery::{
     BinaryFileIdentity, CLAUDE_MIN_VERSION, DiscoveredPiLaunch, DiscoverySource,
     DisplayVersionCache, HarnessExecutable, InstalledHarness, KNOWN_HARNESS_SPECS,
     KnownHarnessSignIn, KnownHarnessSpec, PATH_BYTES_MAX, PI_PACKAGE, PiLaunchDiscovery,
-    ProbeLimits, authentic_harness_file, authentic_npm_global_descendant, authentic_regular_file,
-    cached_sha256_file, claude_sdk_executable, clean_display_path, complete_search_path,
+    ProbeLimits, authentic_harness_file, authentic_regular_file, cached_sha256_file,
+    claude_sdk_executable, clean_display_path, complete_search_path,
     discover_installed_harness_presence_with_overrides, discover_nvm_node_bins,
     discover_pi_launch_near, discover_windows_claude_desktop_bundle,
     enrich_installed_harness_versions_each_with_sources, find_local_executable_in_path,
-    harness_update_command, is_local_probe_root, known_harness_id_for_binding, known_harness_spec,
-    look_for_installed_harnesses, minimum_harness_version, now_epoch_ms,
+    harness_update_command, installed_programs, is_local_probe_root, known_harness_id_for_binding,
+    known_harness_spec, look_for_installed_harnesses, minimum_harness_version, now_epoch_ms,
     path_candidates_for_basename, read_binary_identity, revalidate_harness_version,
     search_path_with, unix_known_install_roots, unix_node_candidate_roots, unix_npm_global_roots,
     validate_override_file, write_json_atomic,
@@ -195,8 +194,6 @@ pub use pending_change::{push_pending_change, push_pending_patch};
 pub use process::EntryPointKind;
 #[cfg(any(debug_assertions, feature = "diagnostics"))]
 pub use process::ProcessIdentityReceipt;
-#[cfg(all(windows, feature = "test-support"))]
-pub use process::batch_launch_plan_for_test;
 pub use process::graceful_exit::{
     EXIT_GRACE, close_all, close_budget, close_budget_ms, end_tree_before,
 };
@@ -241,6 +238,7 @@ pub use redaction::{
 pub use release_version::{ReleaseVersion, characterise_against, characterise_floor};
 pub use resource_mapper::{
     ConfiguredResourceRoot, ContentProbe, ContentState, NativeResourceMapper, ResourceMapError,
+    read_diff_text,
 };
 pub use rewind::OLDER_MESSAGES;
 pub use runtime::{

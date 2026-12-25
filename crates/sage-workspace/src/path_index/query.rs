@@ -28,7 +28,7 @@ const BROWSED: i32 = i32::MAX / 2;
 pub struct QuickOpenQuery<'a> {
     pub text: &'a str,
     pub limit: usize,
-    pub generation: u64,
+    pub generation: Option<u64>,
     pub session: u64,
     pub recent: &'a [ResourceRef],
     pub browse: bool,
@@ -130,7 +130,7 @@ struct Ranking<'a> {
     recent: HashMap<(&'a str, &'a str), usize>,
     recent_filter: Vec<u64>,
     limit: usize,
-    generation: u64,
+    generation: Option<u64>,
     browse: bool,
 }
 

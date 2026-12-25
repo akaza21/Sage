@@ -33,10 +33,20 @@ pub struct AdmittedCodexBinding {
 struct ObservedEntrypoint {
     codex_home: Option<String>,
     #[cfg(windows)]
-    manifest: Option<sage_acp_core::ManifestExpectation>,
+    npm: Option<NpmLaunch>,
+}
+
+/// What a `.cmd` launcher starts with Node, and the package it belongs to.
+#[cfg(windows)]
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct NpmLaunch {
+    pub(crate) script: PathBuf,
+    pub(crate) manifest: sage_acp_core::ManifestExpectation,
 }
 
 mod record;
+#[cfg(windows)]
+pub(crate) use record::is_batch_launcher;
 mod report;
 mod verify;
 

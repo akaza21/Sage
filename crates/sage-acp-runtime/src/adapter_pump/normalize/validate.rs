@@ -38,6 +38,7 @@ pub(crate) fn downgrade_preceding_file_change(
         deletions,
         pair_available: true,
         operation,
+        by_command,
         ..
     } = payload
     else {
@@ -52,7 +53,8 @@ pub(crate) fn downgrade_preceding_file_change(
             operation: *operation,
         },
         true,
-    );
+    )
+    .found_by_command(*by_command);
     payload_digest.clear();
     *encoded_payload = None;
     last.exact_payload_bytes = None;

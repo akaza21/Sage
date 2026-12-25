@@ -1,4 +1,4 @@
-//! Four-state harness readiness classification, filtering, and plain-language summaries
+//! Harness readiness classification, filtering, and plain-language summaries
 //! shared by `settings/harnesses.rs`, `settings/harness_card.rs`, and `settings/harness_drawer.rs`.
 
 use sage_acp_service::ProviderUsageSummaryDto;
@@ -54,6 +54,7 @@ pub enum HarnessCardState {
     NeedsSignIn,
     NeedsSetup,
     NotInstalled,
+    NotSupported,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -61,9 +62,13 @@ pub enum HarnessReadinessGroup {
     Ready,
     NeedsAttention,
     NotInstalled,
+    NotSupported,
 }
 
 pub fn classify_harness_readiness(harness: &HarnessDefinition) -> HarnessCardState {
+    if harness.unavailable_reason == Some(HarnessUnavailableReason::ObservationOnly) {
+        return HarnessCardState::NotSupported;
+    }
     if harness.install_state == "detecting" || harness.version_checking {
         return HarnessCardState::Detecting;
     }
@@ -126,6 +131,7 @@ pub const fn readiness_group(state: HarnessCardState) -> HarnessReadinessGroup {
             HarnessReadinessGroup::NeedsAttention
         }
         HarnessCardState::NotInstalled => HarnessReadinessGroup::NotInstalled,
+        HarnessCardState::NotSupported => HarnessReadinessGroup::NotSupported,
     }
 }
 
@@ -164,7 +170,8 @@ pub fn classify_harness_auth(
         }
         HarnessCardState::Detecting
         | HarnessCardState::NeedsSetup
-        | HarnessCardState::NotInstalled => HarnessAuthDisplay::None,
+        | HarnessCardState::NotInstalled
+        | HarnessCardState::NotSupported => HarnessAuthDisplay::None,
     }
 }
 
@@ -207,7 +214,7 @@ pub fn summarize_harnesses(
         let enabled = !disabled_harnesses.iter().any(|id| id == &harness.id);
         match classify_harness_readiness(harness) {
             HarnessCardState::Ready if enabled => counts.ready += 1,
-            HarnessCardState::Ready => {}
+            HarnessCardState::Ready | HarnessCardState::NotSupported => {}
             HarnessCardState::Detecting => counts.detecting += 1,
             HarnessCardState::NeedsSignIn | HarnessCardState::NeedsSetup => {
                 counts.needs_attention += 1;
@@ -235,10 +242,12 @@ pub fn visible_harnesses_grouped(
     Vec<&HarnessDefinition>,
     Vec<&HarnessDefinition>,
     Vec<&HarnessDefinition>,
+    Vec<&HarnessDefinition>,
 ) {
     let mut ready = Vec::new();
     let mut needs_attention = Vec::new();
     let mut not_installed = Vec::new();
+    let mut not_supported = Vec::new();
 
     for harness in harnesses
         .iter()
@@ -248,6 +257,7 @@ pub fn visible_harnesses_grouped(
             HarnessReadinessGroup::Ready => ready.push(harness),
             HarnessReadinessGroup::NeedsAttention => needs_attention.push(harness),
             HarnessReadinessGroup::NotInstalled => not_installed.push(harness),
+            HarnessReadinessGroup::NotSupported => not_supported.push(harness),
         }
     }
 
@@ -259,12 +269,17 @@ pub fn visible_harnesses_grouped(
     ready.sort_by(by_name);
     needs_attention.sort_by(by_name);
     not_installed.sort_by(by_name);
-    (ready, needs_attention, not_installed)
+    not_supported.sort_by(by_name);
+    (ready, needs_attention, not_installed, not_supported)
 }
 
 pub fn card_status_summary(harness: &HarnessDefinition, state: HarnessCardState) -> String {
     match state {
         HarnessCardState::Detecting => "Checking installed binary and version…".to_owned(),
+        HarnessCardState::NotSupported if harness.install_state == "unavailable" => {
+            "Found on this computer, but Sage can't start chats with it yet.".to_owned()
+        }
+        HarnessCardState::NotSupported => "Sage can't start chats with it yet.".to_owned(),
         HarnessCardState::NeedsSetup => harness
             .unavailable_reason
             .map(format_unavailable_reason)
@@ -304,9 +319,7 @@ pub fn format_unavailable_reason(reason: HarnessUnavailableReason) -> &'static s
         HarnessUnavailableReason::PlatformUnsupported => {
             "This harness is not supported on this platform."
         }
-        HarnessUnavailableReason::ObservationOnly => {
-            "Detected on disk; protocol integration is not yet enabled."
-        }
+        HarnessUnavailableReason::ObservationOnly => "Sage can't start chats with this agent yet.",
         HarnessUnavailableReason::AdmissionIncomplete => {
             "Harness binary found, but verification did not complete."
         }

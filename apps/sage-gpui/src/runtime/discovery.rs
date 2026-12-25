@@ -1,10 +1,13 @@
 //! 2-phase CLI harness discovery, cache-invalidating Refresh, parallel model pre-warming,
 //! and interactive harness sign-in helpers.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::HashMap;
 use std::path::PathBuf;
 
 use sage_acp_service::{QuotaProbeTrigger, StandardAcpAuthOutcome, execute_standard_auth};
+use sage_domain::harness::{HarnessDefinition, HarnessInstallState};
+
+use sage_harness_catalog::{UpdateSource, published_releases, update_sources};
 
 use super::{BackendEvent, BackendRuntime};
 
@@ -24,22 +27,13 @@ impl BackendRuntime {
     /// using the persisted `DisplayVersionCache` and emits `HarnessesUpdated` as each settles.
     pub fn rediscover_harnesses_blocking(&self) {
         let _lock = self.inner.harnesses.lock_rediscovery();
-        // SAFETY: Windows lets one thread change the environment while others read it.
-        #[cfg(windows)]
-        unsafe {
-            sage_acp_core::complete_search_path();
-        }
-        let saved = self.inner.settings.harness_overrides().unwrap_or_default();
-        let mut config_dirs = BTreeMap::new();
-        let mut overrides: HashMap<String, PathBuf> = HashMap::new();
-        for ov in saved {
-            if let Some(dir) = ov.config_dir {
-                config_dirs.insert(ov.harness_id.clone(), dir);
-            }
-            if let Some(path) = ov.binary_path {
-                overrides.insert(ov.harness_id, PathBuf::from(path));
-            }
-        }
+        let overrides = self.harness_binary_overrides();
+        self.installed_programs_changed(&overrides);
+        let config_dirs = self
+            .harness_overrides()
+            .into_iter()
+            .filter_map(|saved| Some((saved.harness_id, saved.config_dir?)))
+            .collect();
         self.inner.harnesses.apply_overrides(config_dirs);
         if let Ok(custom) = self.inner.settings.custom_acp_agents() {
             self.inner
@@ -65,6 +59,7 @@ impl BackendRuntime {
                 self.emit(BackendEvent::HarnessesUpdated);
             },
         );
+        let updates = update_sources(discovered.iter().map(|(harness, _)| harness));
         self.inner
             .harnesses
             .apply_discovery_with_sources(discovered);
@@ -75,26 +70,82 @@ impl BackendRuntime {
         self.emit(BackendEvent::HarnessesUpdated);
         self.spawn_prewarm_available_harnesses();
         self.spawn_quota_probe_with_trigger(QuotaProbeTrigger::Background);
+        self.spawn_update_check(updates);
     }
 
-    /// Window-focus drift check (`H4`): compares each discovered harness binary's
-    /// `path + size + mtime` and runs no subprocess while nothing changed. A changed binary is
-    /// rediscovered in the background, which re-admits a drifted Antigravity or Pi before the next
-    /// prompt; the changed harnesses' names come back for a quiet "updated" notice.
+    /// Looks up the newest release of each agent that npm installed, unless the setting is off or
+    /// a recent check already covers them.
+    fn spawn_update_check(&self, sources: Vec<UpdateSource>) {
+        let rt = self.clone();
+        std::thread::Builder::new()
+            .name("sage-harness-updates".into())
+            .spawn(move || {
+                let harnesses = &rt.inner.harnesses;
+                let enabled = || rt.settings().harness_update_check().unwrap_or(false);
+                let ids: Vec<_> = sources.iter().map(|source| source.harness_id).collect();
+                if enabled()
+                    && let Some(epoch) = harnesses.begin_update_check(&ids)
+                {
+                    let live = harnesses.update_check_live(epoch, enabled);
+                    harnesses.finish_update_check(epoch, published_releases(&sources, &live));
+                    rt.emit(BackendEvent::HarnessesUpdated);
+                }
+            })
+            .ok();
+    }
+
+    fn harness_binary_overrides(&self) -> HashMap<String, PathBuf> {
+        self.harness_overrides()
+            .into_iter()
+            .filter_map(|saved| Some((saved.harness_id, saved.binary_path?.into())))
+            .collect()
+    }
+
+    /// Whether an agent program or Node was added, updated or removed since the last look.
+    fn installed_programs_changed(&self, overrides: &HashMap<String, PathBuf>) -> bool {
+        // SAFETY: Windows lets one thread change the environment while others read it.
+        #[cfg(windows)]
+        unsafe {
+            sage_acp_core::complete_search_path();
+        }
+        let programs = sage_acp_core::installed_programs(overrides);
+        let mut known = self
+            .inner
+            .installed_programs
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let earlier = known.replace(programs);
+        earlier.is_some() && earlier != *known
+    }
+
+    /// Window-focus check (`H4`): runs no subprocess while the installed programs are the same.
+    /// Otherwise it discovers the agents again, before the next prompt meets a changed one, and
+    /// returns what to tell the user.
     pub fn recheck_harness_binaries(&self) -> Vec<String> {
-        let changed = self.inner.harnesses.changed_harness_binaries();
-        if changed.is_empty() {
+        if !self.installed_programs_changed(&self.harness_binary_overrides()) {
             return Vec::new();
         }
-        self.spawn_harness_discovery();
-        let definitions = self.harness_definitions();
-        let name = |id: &str| {
-            definitions
-                .iter()
-                .find(|d| d.id == id)
-                .map(|d| d.name.clone())
-        };
-        changed.into_iter().filter_map(name).collect()
+        let before = self.harness_definitions();
+        self.inner.harness_version_cache.clear();
+        self.rediscover_harnesses_blocking();
+        self.harness_definitions()
+            .into_iter()
+            .filter_map(|now| {
+                let earlier = before.iter().find(|earlier| earlier.id == now.id)?;
+                let missing = |harness: &HarnessDefinition| {
+                    harness.install_state == HarnessInstallState::NotInstalled.as_str()
+                };
+                let name = &now.name;
+                match (missing(earlier), missing(&now)) {
+                    (true, false) => Some(format!("{name} found")),
+                    (false, true) => Some(format!("{name} is no longer installed")),
+                    (false, false) if earlier.version != now.version => Some(format!(
+                        "{name} updated · restart a chat's session to use it"
+                    )),
+                    _ => None,
+                }
+            })
+            .collect()
     }
 
     /// Runs non-blocking 2-phase CLI harness discovery on a background thread.

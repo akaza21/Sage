@@ -7,6 +7,7 @@ use sage_domain::project::{AgentRailChat, ProjectListItem};
 use sage_domain::repository::ProjectRepositoryStatus;
 use sage_repo_state::RefreshReason;
 
+use super::composer::SECRET_KIND;
 use super::draft_ops::{
     is_reusable_empty_rail_draft, resolve_default_agent_harness, resolve_default_model_for_harness,
 };
@@ -36,6 +37,32 @@ pub struct UnsentPrompt {
 }
 
 impl WorkbenchState {
+    pub fn create_new_chat(&mut self, cx: &mut Context<Self>) {
+        let open_folder = (self.active_project.as_ref())
+            .map(|project| project.id.clone())
+            .filter(|_| !self.is_active_project_private());
+        match (open_folder, self.active_chat_id.clone()) {
+            (Some(project_id), None) => {
+                self.record_one_nav_step(|s| s.create_chat_in_project(&project_id, cx));
+            }
+            (Some(project_id), Some(chat_id))
+                if self.is_unstarted_draft_chat(&chat_id)
+                    && !self.holds_unsent_content(&chat_id)
+                    && !self.belongs_to_a_thread(&project_id, &chat_id) =>
+            {
+                self.set_window_mode(WorkbenchWindowMode::Agent, cx);
+                self.seed_chat_selection_from_page(&chat_id);
+                if (self.chat_selections.get(&chat_id)).is_none_or(|sel| sel.access_mode.is_none())
+                {
+                    self.apply_new_chat_defaults_to_chat(&chat_id, cx);
+                }
+                self.request_composer_focus();
+                cx.notify();
+            }
+            _ => self.create_projectless_new_chat(cx),
+        }
+    }
+
     pub(crate) fn is_started_thread(&self, chat: &AgentRailChat) -> bool {
         !is_reusable_empty_rail_draft(chat)
             || self.pending_send_turns.contains_key(&chat.id)
@@ -67,6 +94,47 @@ impl WorkbenchState {
             None => self.active_project.as_ref().map(|p| p.id.as_str()),
         }?;
         self.projects.iter().find(|project| project.id == id)
+    }
+
+    pub fn composer_notices(&self, chat_key: &str, starts_thread: bool) -> Vec<String> {
+        let about_agent = if starts_thread {
+            self.new_thread_target_gone().map(str::to_owned)
+        } else {
+            self.notice_of_new_agent(chat_key)
+        };
+        about_agent
+            .into_iter()
+            .chain(self.notice_of_secret_files(chat_key))
+            .collect()
+    }
+
+    fn notice_of_new_agent(&self, chat_key: &str) -> Option<String> {
+        let page = &self.chat_pages.get(chat_key)?.page;
+        let agent = self.harness_for_chat(chat_key)?;
+        let binding = agent.binding_id.as_deref()?;
+        let mut sessions = page.sessions.as_slice().iter();
+        let was_here = sessions.any(|session| session.binding_id.as_str() == binding);
+        (!was_here && !page.turns.as_slice().is_empty()).then(|| {
+            format!(
+                "{} starts a new conversation in this chat and will not know the messages before it.",
+                agent.name
+            )
+        })
+    }
+
+    fn notice_of_secret_files(&self, chat_key: &str) -> Option<String> {
+        let names: Vec<&str> = self
+            .attachments_for(chat_key)
+            .iter()
+            .filter(|file| file.kind == SECRET_KIND)
+            .map(|file| file.label.as_str())
+            .collect();
+        (!names.is_empty()).then(|| {
+            format!(
+                "{} may hold passwords or keys. The agent gets the content when you send.",
+                names.join(", ")
+            )
+        })
     }
 
     pub fn new_thread_target_gone(&self) -> Option<&'static str> {
@@ -121,6 +189,7 @@ impl WorkbenchState {
             model_id,
             effort,
             access_mode: None,
+            access_before_plan: None,
         })
     }
 

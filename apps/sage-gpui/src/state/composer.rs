@@ -14,6 +14,7 @@ use super::{
 };
 
 pub const MAX_ATTACHMENTS: usize = 8;
+pub(crate) const SECRET_KIND: &str = "secret";
 pub const MAX_DRAFT_CHATS: usize = 16;
 const MAX_PER_CHAT_DRAFTS: usize = 64;
 pub const DRAFT_CHAT_KEY: &str = "__draft__";
@@ -223,6 +224,7 @@ impl WorkbenchState {
             model_id,
             effort,
             access_mode,
+            access_before_plan: None,
         })
     }
 

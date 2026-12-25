@@ -123,14 +123,6 @@ impl ReadPool {
 }
 
 impl ReadPool {
-    pub(crate) fn shrink_memory(&self) {
-        if let Ok(idle) = self.idle.try_lock() {
-            for conn in idle.iter() {
-                let _ = conn.execute_batch("PRAGMA shrink_memory;");
-            }
-        }
-    }
-
     pub(crate) fn close(&self) {
         self.closed.store(true, Ordering::Release);
         let mut idle = self

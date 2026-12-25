@@ -9,8 +9,8 @@ impl AdmittedCodexBinding {
         if self.is_observed() {
             #[cfg(windows)]
             let _manifest_guard = self
-                .package_manifest()
-                .map(|manifest| manifest.open_guard())
+                .npm_launch()
+                .map(|npm| npm.manifest.open_guard())
                 .transpose()
                 .map_err(|_| CodexAdmissionUnavailable::Drift)?;
             let current = observed_entrypoint_identity(&self.entrypoint.path)?;

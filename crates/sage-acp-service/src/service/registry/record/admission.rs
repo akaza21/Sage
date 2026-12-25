@@ -23,16 +23,6 @@ impl BindingRecord {
         }
     }
 
-    pub fn launch_models_unlisted(&self) -> bool {
-        match &self.admission {
-            Admission::ClaudeSdk(registration) => registration
-                .admitted()
-                .is_some_and(|binding| sage_binding_claude::sdk::listing_failed(&binding)),
-            Admission::Antigravity(registration) => registration.launch_models_unlisted(),
-            _ => false,
-        }
-    }
-
     pub fn probed_commands(&self) -> Option<Vec<sage_acp_core::AvailableCommand>> {
         match &self.admission {
             Admission::ClaudeSdk(registration) => registration
@@ -105,14 +95,6 @@ impl BindingRecord {
             Admission::CustomAcp(_) => CUSTOM_ACP_POLICY_ID,
             Admission::PiNative(_) => sage_binding_pi::native_admission::PI_BINDING_ID,
         }
-    }
-
-    pub fn sends_prompt_blocks(&self) -> bool {
-        use Admission::{Antigravity, ClaudeSdk, CustomAcp, OpenCode};
-        matches!(
-            self.admission,
-            ClaudeSdk(_) | OpenCode(_) | Antigravity(_) | CustomAcp(_)
-        )
     }
 
     pub(crate) fn admit(&self) -> Result<AdmittedBindingRecord<'_>, RegistryAdmissionUnavailable> {

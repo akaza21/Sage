@@ -22,26 +22,24 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use gpui::{
-    AppContext as _, Context, Entity, FocusHandle, Focusable as _, Subscription, Task, Window,
+    AnyElement, AppContext as _, Context, Entity, Focusable as _, Subscription, Task, Window,
     point, px,
 };
-use gpui_component::VirtualListScrollHandle;
 use gpui_component::input::{InputEvent, InputState};
-use sage_domain::chat::WorkbenchWindowMode;
 
 use self::board::{Board, Grouping};
 use self::details::{SubagentLine, ThreadDetails};
 pub(super) use self::filter::project_label;
 use self::filter::{ProjectFilter, ThreadFilter};
 pub(super) use self::inputs::Inputs;
-use self::menus::OpenMenu;
 use self::order::ThreadOrder;
 use self::saved_views::SavedViews;
 use self::table::{Item, Listing, ThreadTable};
 use super::peek::Peek;
+use super::row_list::{ListPage, RowList};
 use super::thread_menu::{open_in_agent, toggle_done};
 use crate::loading::DelayedLoadTracker;
-use crate::popover::BoundsCell;
+use crate::popover::{BoundsCell, PopoverAnchor};
 use crate::state::{SubagentTranscriptRequest, SurfacePage, WorkbenchState};
 use crate::ui::Status;
 
@@ -49,8 +47,7 @@ const ROWS_LOADED_AHEAD: usize = 12;
 
 pub(super) struct ThreadsPage {
     state: Entity<WorkbenchState>,
-    list_focus: FocusHandle,
-    menu_focus: FocusHandle,
+    list: RowList,
     search: Entity<InputState>,
     filter: ThreadFilter,
     project: ProjectFilter,
@@ -58,14 +55,10 @@ pub(super) struct ThreadsPage {
     order: ThreadOrder,
     load_order: Option<Task<()>>,
     expanded: HashSet<String>,
-    selected: Option<String>,
-    last_index: usize,
     peek: Entity<Peek>,
-    menu: Option<OpenMenu>,
     table: ThreadTable,
     details: HashMap<String, Rc<ThreadDetails>>,
     drawn_from: Option<Inputs>,
-    scroll: VirtualListScrollHandle,
     visible: Range<usize>,
     bounds: BoundsCell,
     project_button: BoundsCell,
@@ -74,8 +67,6 @@ pub(super) struct ThreadsPage {
     board: Board,
     saved_views: SavedViews,
     loading: DelayedLoadTracker,
-    showing: bool,
-    focus_list: bool,
     _subscriptions: [Subscription; 4],
 }
 
@@ -99,7 +90,7 @@ impl ThreadsPage {
                 |this, _, event: &InputEvent, window, cx| match event {
                     InputEvent::Change => this.show_from_top(cx),
                     InputEvent::PressEnter { .. } => {
-                        window.focus(&this.list_focus, cx);
+                        window.focus(&this.list.focus, cx);
                         this.select(0, window, cx);
                     }
                     _ => {}
@@ -108,8 +99,7 @@ impl ThreadsPage {
         ];
         let mut page = Self {
             state,
-            list_focus: cx.focus_handle(),
-            menu_focus: cx.focus_handle(),
+            list: RowList::new(cx),
             search,
             filter: ThreadFilter::default(),
             project: ProjectFilter::default(),
@@ -117,14 +107,10 @@ impl ThreadsPage {
             order: ThreadOrder::default(),
             load_order: None,
             expanded: HashSet::new(),
-            selected: None,
-            last_index: 0,
             peek,
-            menu: None,
             table: ThreadTable::default(),
             details: HashMap::new(),
             drawn_from: None,
-            scroll: VirtualListScrollHandle::new(),
             visible: 0..0,
             bounds: BoundsCell::default(),
             project_button: BoundsCell::default(),
@@ -133,8 +119,6 @@ impl ThreadsPage {
             board: Board::new(),
             saved_views,
             loading: DelayedLoadTracker::default(),
-            showing: false,
-            focus_list: false,
             _subscriptions,
         };
         page.sync(cx);
@@ -142,10 +126,7 @@ impl ThreadsPage {
     }
 
     fn sync(&mut self, cx: &mut Context<Self>) {
-        let state = self.state.read(cx);
-        let showing = state.window_mode == WorkbenchWindowMode::Surface
-            && state.surface_page == SurfacePage::Threads;
-        let opened = !std::mem::replace(&mut self.showing, showing) && showing;
+        let (showing, opened) = self.track_showing(cx);
         if !showing {
             return;
         }
@@ -192,7 +173,6 @@ impl ThreadsPage {
         let loading = !state.thread_list().loaded() && state.thread_list().error().is_none();
         self.loading
             .sync(loading, None, cx, |this| &mut this.loading);
-        self.focus_list |= opened;
         if changed || !current {
             self.rebuild(cx);
             self.sync(cx);
@@ -206,9 +186,7 @@ impl ThreadsPage {
         self.expanded
             .retain(|id| rows.iter().any(|row| row.thread.thread_id == *id));
 
-        let top = -f32::from(self.scroll.offset().y);
-        let anchor = self.table.anchor(top);
-        self.last_index = self.selected_index().unwrap_or(self.last_index);
+        let first = self.list.first_shown();
         let query = self.search.read(cx).value().trim().to_lowercase();
         let listed_below_rows = if self.board.shown {
             &HashSet::new()
@@ -227,29 +205,23 @@ impl ThreadsPage {
             listed_below_rows,
             &self.details,
         );
+        let kept = self.peeked(cx).and(self.list.selected.clone());
+        let rows = self.table.items.iter().enumerate();
+        let rows: Vec<_> = rows
+            .map(|(index, item)| (Some(self.table.key(index).to_owned()), item.height()))
+            .collect();
+        self.set_rows(rows.into_iter(), cx);
+        self.list.selected = kept.or(self.list.selected.take());
         self.arrange_board(cx);
-        if let Some((key, offset)) = anchor
-            && let Some(index) = self.table.index_of(&key)
-        {
-            let top = self.table.top_of(index) + offset;
-            self.scroll.set_offset(point(px(0.0), px(-top)));
-        }
+        self.list.scroll_back_to(first);
         self.sync_peek_steps(cx);
-        if self.selected.is_some() && self.peeked(cx).is_none() {
-            self.select_neighbor();
-        }
-        if let Some(OpenMenu::Thread { thread_id, .. }) = &self.menu
-            && self.table.index_of(thread_id).is_none()
-        {
-            self.close_menu(cx);
-        }
         cx.notify();
     }
 
     fn show_from_top(&mut self, cx: &mut Context<Self>) {
-        self.selected = self.peeked(cx).map(|thread| thread.thread_id.clone());
-        self.last_index = 0;
-        self.scroll.set_offset(point(px(0.0), px(0.0)));
+        self.list.selected = self.peeked(cx).map(|thread| thread.thread_id.clone());
+        self.list.last_index = 0;
+        self.list.scroll.set_offset(point(px(0.0), px(0.0)));
         self.visible = 0..0;
         self.board.scroll_to_start();
         self.rebuild(cx);
@@ -273,7 +245,7 @@ impl ThreadsPage {
     fn show_board(&mut self, shown: bool, cx: &mut Context<Self>) {
         if self.board.shown != shown {
             self.board.shown = shown;
-            self.focus_list = true;
+            self.list.refocus();
             self.show_from_top(cx);
         }
     }
@@ -315,39 +287,9 @@ impl ThreadsPage {
         self.rebuild(cx);
     }
 
-    fn selected_index(&self) -> Option<usize> {
-        self.table.index_of(self.selected.as_deref()?)
-    }
-
     fn toggle_done(&mut self, thread_id: &str, cx: &mut Context<Self>) {
         toggle_done(&self.state, thread_id, cx);
-        self.focus_list = true;
-        cx.notify();
-    }
-
-    fn open_item(&mut self, key: &str, cx: &mut Context<Self>) {
-        let Some(index) = self.table.index_of(key) else {
-            return;
-        };
-        self.selected = Some(key.to_owned());
-        match &self.table.items[index] {
-            Item::Thread(thread) => {
-                open_in_agent(&self.state, &self.table.threads[*thread].row.thread, cx);
-            }
-            Item::Subagent {
-                thread,
-                details,
-                line,
-            } => {
-                let thread = &self.table.threads[*thread].row.thread;
-                self.open_subagent(
-                    &thread.project_id,
-                    &thread.thread_id,
-                    &details.subagents[*line],
-                    cx,
-                );
-            }
-        }
+        self.list.refocus();
         cx.notify();
     }
 
@@ -386,7 +328,50 @@ impl ThreadsPage {
         });
     }
 
-    fn set_visible(&mut self, range: Range<usize>, cx: &mut Context<Self>) {
+    fn search_focused(&self, window: &Window, cx: &Context<Self>) -> bool {
+        self.search.focus_handle(cx).is_focused(window)
+    }
+}
+
+impl ListPage for ThreadsPage {
+    const PAGE: SurfacePage = SurfacePage::Threads;
+
+    fn state(&self) -> &Entity<WorkbenchState> {
+        &self.state
+    }
+
+    fn list(&self) -> &RowList {
+        &self.list
+    }
+
+    fn list_mut(&mut self) -> &mut RowList {
+        &mut self.list
+    }
+
+    fn open(&mut self, key: &str, cx: &mut Context<Self>) {
+        let Some(index) = self.list.index_of(key) else {
+            return;
+        };
+        let item = &self.table.items[index];
+        let thread = &self.table.threads[item.thread()].row.thread;
+        match item {
+            Item::Thread(_) => open_in_agent(&self.state, thread, cx),
+            Item::Subagent { details, line, .. } => {
+                let line = &details.subagents[*line];
+                self.open_subagent(&thread.project_id, &thread.thread_id, line, cx);
+            }
+        }
+    }
+
+    fn render_row(&self, index: usize, window: &Window, cx: &Context<Self>) -> AnyElement {
+        self.render_item(index, window, cx)
+    }
+
+    fn place_row(row: AnyElement) -> AnyElement {
+        row
+    }
+
+    fn rows_drawn(&mut self, range: Range<usize>, cx: &mut Context<Self>) {
         let measuring = range == (0..1) && self.table.items.len() > 1;
         if measuring || self.visible == range {
             return;
@@ -401,7 +386,21 @@ impl ThreadsPage {
         });
     }
 
-    fn search_focused(&self, window: &Window, cx: &Context<Self>) -> bool {
-        self.search.focus_handle(cx).is_focused(window)
+    fn has_menu(&self, key: &str) -> bool {
+        let index = self.list.index_of(key);
+        index.is_some_and(|index| matches!(self.table.items[index], Item::Thread(_)))
+    }
+
+    fn is_typing(&self, window: &Window, cx: &Context<Self>) -> bool {
+        self.search_focused(window, cx) || self.peek.read(cx).is_typing(window, cx)
+    }
+
+    fn anchor_of(&self, index: usize, cx: &mut Context<Self>) -> Option<PopoverAnchor> {
+        self.reveal(index, cx);
+        if self.board.shown {
+            self.anchor_under_selected_card()
+        } else {
+            Some(self.list.anchor_under(index))
+        }
     }
 }

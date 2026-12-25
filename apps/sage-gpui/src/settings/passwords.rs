@@ -1,12 +1,14 @@
 //! Passwords & Autofill section for `SettingsView`: external CLI provider selector and
 //! zero-exposure local encrypted password vault management in Linear card grammar.
 
+use std::io::ErrorKind;
+
 use gpui::{
     Context, Div, ParentElement, PathPromptOptions, SharedString, Styled, Window, div,
     prelude::FluentBuilder, px,
 };
 use gpui_component::{ActiveTheme as _, IconName, h_flex, v_flex};
-use sage_browser::{CredentialSummary, PasswordsOverview};
+use sage_browser::{CredentialSummary, PasswordsOverview, VaultError};
 
 use super::SettingsView;
 use super::passwords_rows::{render_credential_row, render_delete_all, render_provider_card};
@@ -197,6 +199,23 @@ pub(super) fn render_passwords(
         .child(render_vault_card(view, local_supported, palette, &mono, cx))
 }
 
+fn csv_kept_message(err: VaultError) -> String {
+    match err {
+        VaultError::Io(io) if io.kind() == ErrorKind::NotFound => {
+            "The CSV file isn't where you imported it from. If you moved it, delete it yourself: \
+             it holds readable passwords."
+                .into()
+        }
+        err => {
+            let reason = match err {
+                VaultError::Io(io) => io.to_string(),
+                err => err.to_string(),
+            };
+            format!("The CSV file with your readable passwords is still there. {reason}")
+        }
+    }
+}
+
 fn render_vault_card(
     view: &SettingsView,
     local_supported: bool,
@@ -242,18 +261,17 @@ fn render_vault_card(
                         "passwords-delete-csv",
                         "Delete CSV file",
                         IconName::Delete,
-                        view.passwords_op_busy,
+                        view.passwords_importing || view.passwords_op_busy,
                         palette,
                         cx.listener(|this, _, _, cx| {
                             this.run_vault_op(
                                 |rt| {
                                     rt.passwords()
                                         .delete_imported_file()
-                                        .map_err(|e| e.to_string())
+                                        .map_err(csv_kept_message)
                                 },
                                 "Deleted imported CSV file.",
-                                true,
-                                false,
+                                |this, _| this.passwords_can_delete_csv = false,
                                 cx,
                             );
                         }),

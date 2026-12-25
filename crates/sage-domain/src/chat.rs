@@ -94,24 +94,6 @@ pub struct ArchivedChatSummary {
     pub other_chats: usize,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct ChatMessage {
-    pub id: String,
-    pub session_id: String,
-    pub sequence: i64,
-    pub role: String,
-    pub text: String,
-    pub created_at: i64,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct SimulatorTurnResult {
-    pub session_id: String,
-    pub messages: Vec<ChatMessage>,
-}
-
 pub const MIN_SPLIT_PERCENT: u8 = 30;
 pub const MAX_SPLIT_PERCENT: u8 = 70;
 pub const DEFAULT_SPLIT_PERCENT: u8 = 50;

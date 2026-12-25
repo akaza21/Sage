@@ -12,14 +12,11 @@ use sage_acp_protocol::{
 };
 
 use super::{
-    MutationDisposition, StoreError,
-    facts::{append_fact_payload, entity_revision_from_i64, next_projection_revision},
-    session_head::{HeadSession, install_head_session},
-    sessions::{
-        PENDING_CAPABILITIES_JSON, SessionMutation, StartSessionCommand, append_intent_fact,
-        ensure_one, ensure_session_capacity, update_chat, validate_chat_revision, validate_start,
-    },
-    terminal::append_entity_fact,
+    StoreError,
+    chat_change::ChatChange,
+    facts::commit,
+    session_head::{HeadSession, resumable_conversation},
+    sessions::{SessionMutation, StartSessionCommand, validate_start},
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -46,13 +43,13 @@ pub fn replace_session_head(
     if let Some(duplicate) = super::session_duplicates::start_duplicate(&transaction, &start)? {
         return Ok(duplicate);
     }
-    validate_chat_revision(
+    let change = ChatChange::begin_on_view(
         &transaction,
         &start.project_id,
         &start.chat_id,
         start.expected_projection_revision,
+        start.now_millis,
     )?;
-    ensure_session_capacity(&transaction, &start.project_id, &start.chat_id)?;
 
     let existing: Option<(String, String, Option<String>, String, i64)> = transaction
         .query_row(
@@ -72,12 +69,6 @@ pub fn replace_session_head(
             },
         )
         .optional()?;
-
-    let projection = next_projection_revision(
-        &transaction,
-        start.project_id.as_str(),
-        start.chat_id.as_str(),
-    )?;
 
     let mut previous_harness: Option<(SageAgentSessionId, String, Option<String>)> = None;
     if let Some((old_id, old_binding, old_model, old_state, old_revision)) = existing {
@@ -105,83 +96,35 @@ pub fn replace_session_head(
         }
         let old_session_id = SageAgentSessionId::parse(old_id)
             .map_err(|_| StoreError::Corrupt("head session id"))?;
-        ensure_one(
-            transaction.execute(
-                "DELETE FROM chat_session_heads WHERE session_id=?1",
-                [old_session_id.as_str()],
-            )?,
-            "chat head",
-        )?;
         if matches!(old_state.as_str(), "created" | "ready" | "closing") {
-            let next_rev = entity_revision_from_i64(old_revision)?
-                .next()
-                .map_err(|_| StoreError::CounterExhausted)?;
-            if old_state != "closing" {
-                ensure_one(
-                    transaction.execute(
-                        "UPDATE agent_sessions SET state='closing',residency='cold' WHERE id=?1 AND state IN ('created','ready')",
-                        [old_session_id.as_str()],
-                    )?,
-                    "session",
-                )?;
-            }
-            ensure_one(
-                transaction.execute(
-                    "UPDATE agent_sessions SET state='closed',residency='cold',revision=?2,
-                     projection_revision=?3,updated_at=?4,terminal_at=?4
-                     WHERE id=?1 AND state='closing'",
-                    params![
-                        old_session_id.as_str(),
-                        next_rev.get() as i64,
-                        projection.get() as i64,
-                        start.now_millis
-                    ],
-                )?,
-                "session",
-            )?;
-            append_entity_fact(
-                &transaction,
-                &start.project_id,
-                &start.chat_id,
-                &old_session_id,
-                None,
-                "sessionTerminal",
-                old_session_id.as_str(),
-                "closed",
-                projection,
-                start.now_millis,
-            )?;
+            change.close_idle(&old_session_id, old_revision)?;
+        } else {
+            change.remove_head(&old_session_id)?;
         }
         previous_harness = Some((old_session_id, old_binding, old_model));
     }
 
-    let ordinal: i64 = transaction.query_row(
-        "SELECT COALESCE(MAX(ordinal),-1)+1 FROM agent_sessions WHERE chat_id=?1",
-        [start.chat_id.as_str()],
-        |row| row.get(0),
-    )?;
-    if ordinal < 0 {
-        return Err(StoreError::CounterExhausted);
-    }
-
-    let session_id = install_head_session(
-        &transaction,
-        HeadSession {
-            project: start.project_id.as_str(),
-            chat: start.chat_id.as_str(),
-            ordinal,
-            binding_id: start.binding_id.as_str(),
-            binding_digest: &start.binding_digest,
-            harness_version: start.harness_version.as_ref().map(|v| v.as_str()),
-            model_id: start.model_id.as_ref().map(|v| v.as_str()),
-            external_session_id: None,
-            resumes_session_id: None,
-            capabilities_json: PENDING_CAPABILITIES_JSON,
-            state: "created",
-        },
-        projection,
-        start.now_millis,
-    )?;
+    let returns_to_agent = previous_harness
+        .as_ref()
+        .is_some_and(|(_, binding, _)| binding != start.binding_id.as_str());
+    let resumed = if returns_to_agent {
+        resumable_conversation(
+            &transaction,
+            start.project_id.as_str(),
+            start.chat_id.as_str(),
+            start.binding_id.as_str(),
+        )?
+    } else {
+        None
+    };
+    let session_id = change.install_head(HeadSession {
+        binding_id: start.binding_id.as_str(),
+        binding_digest: &start.binding_digest,
+        harness_version: start.harness_version.as_ref().map(|v| v.as_str()),
+        model_id: start.model_id.as_ref().map(|v| v.as_str()),
+        native: None,
+        resumes_session_id: resumed.as_deref(),
+    })?;
 
     if let Some((prev_id, prev_binding, prev_model)) = &previous_harness {
         if prev_binding == start.binding_id.as_str()
@@ -190,55 +133,27 @@ pub fn replace_session_head(
             crate::session_config::choices::copy(&transaction, prev_id, &session_id)?;
         } else if prev_binding != start.binding_id.as_str() {
             let payload = serde_json::json!({
-                "kind": "sessionHarnessSwitch",
-                "entityId": session_id.as_str(),
-                "state": "committed",
                 "previousSessionId": prev_id.as_str(),
                 "previousBindingId": prev_binding,
                 "carryContext": command.carry_context,
-            })
-            .to_string();
-            append_fact_payload(
-                &transaction,
-                start.project_id.as_str(),
-                start.chat_id.as_str(),
-                session_id.as_str(),
-                None,
-                "sessionHarnessSwitch",
-                &payload,
-                projection,
-                start.now_millis,
-            )?;
+            });
+            change.record(&session_id, "sessionHarnessSwitch", "committed", payload)?;
         }
     }
 
-    append_intent_fact(
-        &transaction,
-        &start.project_id,
-        &start.chat_id,
+    change.record_intent(
         &session_id,
         None,
         "sessionStartIntent",
         &start.client_intent_id,
-        projection,
-        start.now_millis,
     )?;
-    update_chat(
-        &transaction,
-        &start.project_id,
-        &start.chat_id,
-        projection,
-        start.now_millis,
-    )?;
-    transaction
-        .commit()
-        .map_err(|_| StoreError::CommitUnknown)?;
-    Ok(SessionMutation {
-        session_id,
-        runtime_epoch: None,
-        state: SessionState::Created,
-        revision: EntityRevision::ZERO,
-        projection_revision: projection,
-        disposition: MutationDisposition::Applied,
-    })
+    change.publish()?;
+    let started = change.applied(
+        &session_id,
+        None,
+        SessionState::Created,
+        EntityRevision::ZERO,
+    );
+    commit(transaction)?;
+    Ok(started)
 }

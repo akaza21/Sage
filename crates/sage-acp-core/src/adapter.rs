@@ -100,6 +100,14 @@ pub trait ResourceMapper {
     fn lexical_roots(&self) -> Vec<&std::path::Path> {
         Vec::new()
     }
+
+    fn resource_in_root(
+        &self,
+        _root: &std::path::Path,
+        _relative_path: &str,
+    ) -> Option<SafeResourceRef> {
+        None
+    }
 }
 
 pub struct NoResources;

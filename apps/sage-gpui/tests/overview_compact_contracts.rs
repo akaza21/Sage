@@ -591,6 +591,7 @@ fn overview_git_model_reports_repos_prs_and_gh_honestly() {
                 additions: None,
                 deletions: None,
                 blob_hash: None,
+                by_command: false,
             })
             .collect(),
         changes_overflowed: overflowed,

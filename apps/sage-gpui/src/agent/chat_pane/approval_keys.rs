@@ -1,12 +1,12 @@
 use std::time::Duration;
 
-use gpui::{App, Context, Entity, Focusable as _, KeyDownEvent, Keystroke, Window};
+use gpui::{App, Context, Entity, FocusHandle, Focusable as _, KeyDownEvent, Keystroke, Window};
 use gpui_component::input::{InputState, Paste};
 use sage_acp_protocol::lifecycle::ServerRequestState;
 use sage_acp_store::{ItemContent, ItemProjection};
 
 use super::ChatPane;
-use super::approval::{default_selection_for_item, latest_pending_permission_item};
+use super::approval::latest_pending_permission_item;
 use crate::agent::ChatSlot;
 use crate::browser::BROWSER_PAGE_KEY_CONTEXT;
 use crate::state::LoadedChat;
@@ -20,19 +20,10 @@ impl ChatPane {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let pending_info = {
-            let s = self.state.read(cx);
-            chat_id
-                .and_then(|id| s.chat_pages.get(id))
-                .and_then(latest_pending_permission_item)
-                .map(|item| {
-                    (
-                        item.id.as_str().to_owned(),
-                        default_selection_for_item(item),
-                    )
-                })
-        };
-        let pending_approval_id = pending_info.as_ref().map(|(id, _)| id.clone());
+        let pending_approval_id = chat_id
+            .and_then(|id| self.state.read(cx).chat_pages.get(id))
+            .and_then(latest_pending_permission_item)
+            .map(|item| item.id.as_str().to_owned());
         if self.last_approval_request_id != pending_approval_id {
             self.answering.picked = None;
             self.say_what_is_missing(None, cx);
@@ -51,7 +42,7 @@ impl ChatPane {
             let may_take_keyboard = self.slot != ChatSlot::Editor || self.has_keyboard(window, cx);
             self.last_approval_request_id = pending_approval_id;
             self.approval_focus = cx.focus_handle();
-            self.answering.selected = pending_info.map_or(0, |(_, idx)| idx);
+            self.answering.selected = None;
             self.answering.summary = Default::default();
             self.question_choices.clear();
             self.approval_input
@@ -71,6 +62,12 @@ impl ChatPane {
                 });
             }
         }
+    }
+
+    pub(crate) fn request_to_focus(&mut self, cx: &App) -> Option<FocusHandle> {
+        self.drawn_request(cx)?;
+        self.approval_shown_at = cx.background_executor().now();
+        (self.question_inputs.is_empty()).then(|| self.approval_focus.clone())
     }
 
     pub(crate) fn has_keyboard(&self, window: &Window, cx: &App) -> bool {

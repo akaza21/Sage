@@ -77,7 +77,6 @@ fn single_instance_bypass_and_profile_hash_contracts() {
         (&["--voice-worker"], None, true),
         (&["--artifacts-mcp-bridge"], None, true),
         (&["--agents-mcp-bridge"], None, true),
-        (&["--sage-workspace-search-helper-v1"], None, true),
         (&["--sage-browser-mcp-stdio"], None, true),
     ];
     for &(args, env_val, expected) in bypass_cases {

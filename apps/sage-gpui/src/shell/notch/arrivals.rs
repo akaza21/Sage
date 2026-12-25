@@ -1,12 +1,12 @@
 use std::time::Duration;
 
-use gpui::{App, Context, Focusable as _, ScrollHandle, Window};
+use gpui::{App, Context, Window};
 use sage_acp_store::OpenRequest;
 use sage_domain::chat::WorkbenchWindowMode;
 use sage_workbench_store::UiTheme;
 
 use super::{FADE_OUT, KeptReply, Layer, Mode, Notch};
-use crate::requests::RequestCard;
+use crate::requests::{RequestCard, RequestTextBox};
 use crate::shell::titlebar_parts::editor_command_center_label;
 use crate::state::{ANSWER_HOLD, ActiveOverlay, SurfacePage, WorkbenchState};
 use crate::theme::DarkThemePreset;
@@ -98,24 +98,16 @@ impl Notch {
         });
         let first = self.waiting.first().map(|(request, _)| request.clone());
         match self.layer.mode {
-            mode if let Some(overlay) = self.seen.searching => match (overlay, mode) {
-                (ActiveOverlay::ChatSearch, Mode::Search) => self.prepare_rows(cx),
-                (ActiveOverlay::ChatSearch, _) => {
-                    self.quick_open.update(cx, |quick, _| quick.close());
-                    self.start_search(window, cx);
+            mode if let Some(overlay) = self.seen.searching => {
+                let quick = self.quick_open.clone();
+                if mode == Mode::Search && quick.read(cx).looks_the_same_for(overlay) {
+                    quick.update(cx, |quick, cx| quick.switch_to(overlay, window, cx));
+                } else {
+                    self.show(Mode::Search, None, window, cx);
+                    quick.update(cx, |quick, cx| quick.open(overlay, window, cx));
                 }
-                (_, Mode::QuickOpen) => self
-                    .quick_open
-                    .update(cx, |quick, cx| quick.switch_to(overlay, window, cx)),
-                _ => {
-                    self.show(Mode::QuickOpen, None, window, cx);
-                    let focused = window.focused(cx);
-                    let focused = focused.filter(|it| *it != self.search.input.focus_handle(cx));
-                    self.quick_open
-                        .update(cx, |quick, cx| quick.open(overlay, focused, window, cx));
-                }
-            },
-            Mode::Search | Mode::QuickOpen => {
+            }
+            Mode::Search => {
                 self.quick_open.update(cx, |quick, _| quick.close());
                 let next = if self.can_undo() {
                     Mode::Answered
@@ -223,7 +215,7 @@ impl Notch {
             seq: self.layer.seq + 1,
             mode,
             request,
-            text_scroll: ScrollHandle::new(),
+            text: RequestTextBox::default(),
         };
         let old = std::mem::replace(&mut self.layer, next);
         if !cx.reduce_motion() {
@@ -241,7 +233,7 @@ impl Notch {
         (self.pick_task, self.reply_error) = (None, None);
         self.shrink_after(
             match mode {
-                Mode::Rest | Mode::Open | Mode::Search | Mode::QuickOpen => None,
+                Mode::Rest | Mode::Open | Mode::Search => None,
                 Mode::Arrived => Some(ARRIVAL_STAYS),
                 Mode::Answered => self
                     .sent

@@ -1,4 +1,5 @@
 use super::*;
+use crate::HarnessProcess;
 use serde_json::Value;
 
 pub(super) fn redact_frame_value(value: Value) -> Value {
@@ -22,15 +23,7 @@ pub(super) fn redact_frame_value(value: Value) -> Value {
     }
 }
 
-impl<A, J, R, T, C, L> ProcessAdapterDriver<A, J, R, T, C, L>
-where
-    A: HarnessAdapter,
-    J: AdapterBatchJournal,
-    R: ResourceMapper,
-    T: StdinTransport,
-    C: ProcessTreeControl,
-    L: TreeLeaseOwner,
-{
+impl<H: HarnessProcess, J: AdapterBatchJournal, L: TreeLeaseOwner> ProcessAdapterDriver<H, J, L> {
     pub(super) fn log_rejected_inbound_frame(&self, chunk: &[u8], error: &crate::AdapterPumpError) {
         const DIAGNOSTIC_BYTES: usize = 1024;
 

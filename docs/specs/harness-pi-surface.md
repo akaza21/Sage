@@ -10,7 +10,7 @@
 
 ## 1. Discovery, Admission & Process Containment
 
-- **Discovery (`sage-harness-catalog`):** Locates `pi` (`pi` / `pi.cmd` npm global install) and resolves Node executable + `@earendil-works/pi-coding-agent` (or legacy `@mariozechner/pi-coding-agent`) package manifest & entrypoint.
+- **Discovery (`sage-harness-catalog`):** Locates `pi` (`pi` / `pi.cmd` from npm, pnpm, yarn, bun or Volta) and resolves Node executable + `@earendil-works/pi-coding-agent` (or legacy `@mariozechner/pi-coding-agent`) package manifest & entrypoint.
 - **Admission & Drift (`crates/sage-binding-pi/src/native_admission.rs`):**
   - Verifies Node binary + Pi entrypoint SHA-256 and package version (`>= 1.5.0`, tested through `1.10.0` — verified `rpc-types.d.ts` and `agent-session.d.ts` have identical 33 `RpcCommand` and 23 `AgentSessionEvent` variants across `1.5.0..1.10.0`).
   - Revalidates digests before every launch; fails closed on drift.

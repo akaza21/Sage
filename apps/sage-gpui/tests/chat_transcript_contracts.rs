@@ -2419,6 +2419,17 @@ fn wave38_owner_and_approval_contracts(cx: &mut gpui::TestAppContext) {
         vcx.run_until_parked();
     }
     assert!(vcx.debug_bounds("perm-hidden-deny-warning").is_some());
+    assert!(vcx.debug_bounds("perm-opt-deny-selected").is_some());
+    assert!(vcx.debug_bounds("perm-opt-allow-idle").is_none());
+    vcx.executor().advance_clock(Duration::from_millis(400));
+    vcx.simulate_keystrokes("up");
+    vcx.update(|w, cx| w.draw(cx).clear(cx));
+    let show_all = vcx.debug_bounds("perm-opt-show-all-selected").unwrap();
+    vcx.simulate_click(show_all.center(), gpui::Modifiers::none());
+    for _ in 0..3 {
+        vcx.update(|w, cx| w.draw(cx).clear(cx));
+        vcx.run_until_parked();
+    }
     let deny = vcx.debug_bounds("perm-opt-deny-selected").unwrap();
     let always = vcx.debug_bounds("perm-opt-always-0-idle").unwrap();
     let write_in = vcx.debug_bounds("perm-writein-idle").unwrap();
@@ -2506,7 +2517,7 @@ fn wave38_owner_and_approval_contracts(cx: &mut gpui::TestAppContext) {
     assert!(
         vcx.debug_bounds("transcript-plan-card-switch-primary-i-plan-pending")
             .is_some()
-            && vcx.debug_bounds("plan-user-note-t-w38-3").is_none(),
+            && vcx.debug_bounds("plan-user-note-i-plan-pending").is_none(),
         "BB3: harness-authored PermissionRequest.reason must NEVER render as a user feedback note"
     );
     state.update(vcx, |s, cx| {
@@ -2521,6 +2532,10 @@ fn wave38_owner_and_approval_contracts(cx: &mut gpui::TestAppContext) {
                         Some(SafeText::new("userDenyNote", "use rg instead").unwrap());
                 }
             }
+            let declined = items.iter().find(|it| it.id.as_str() == "i-plan-pending");
+            let mut revised = declined.unwrap().clone();
+            revised.id = SageItemId::parse("i-plan-revised").unwrap();
+            items.push(revised);
             turns[0].items = BoundedVec::new("items", items).unwrap();
             loaded.page.turns = BoundedVec::new("turns", turns).unwrap();
             loaded.view = loaded.cache.apply_page(&loaded.page).clone();
@@ -2530,8 +2545,14 @@ fn wave38_owner_and_approval_contracts(cx: &mut gpui::TestAppContext) {
     });
     vcx.update(|w, cx| w.draw(cx).clear(cx));
     assert!(
-        vcx.debug_bounds("plan-user-note-t-w38-3").is_some(),
+        vcx.debug_bounds("plan-user-note-i-plan-pending").is_some(),
         "BB3/Z6: persisted user_deny_note on the plan request must render beneath the resolved plan"
+    );
+    assert!(
+        vcx.debug_bounds("transcript-plan-card-switch-primary-i-plan-revised")
+            .is_some()
+            && vcx.debug_bounds("plan-user-note-i-plan-revised").is_none(),
+        "the note stands only under the plan it declined"
     );
     // BB7: read-only background terminals (e.g. `tail -f`, `Get-Content -Wait`) are NOT filtered
     // by UI heuristics; the Codex binding excludes active foreground processIds instead.
@@ -2642,6 +2663,7 @@ fn h1_and_h3_fork_rewind_capability_matrix_and_outdated_prompt_contracts(
         turn_state: TurnState::Completed,
         turn_is_latest: true,
         turn_has_file_changes: true,
+        turn_has_command_changes: false,
         session_is_hot: true,
         session_can_resume: true,
         harness_available: true,
@@ -2659,6 +2681,7 @@ fn h1_and_h3_fork_rewind_capability_matrix_and_outdated_prompt_contracts(
             can_rewind_conversation: true,
             rewind_disabled_reason: None,
             can_rewind_files: true,
+            files_stay_changed: false,
             retry_uses_rewind: true,
             turns_removed: 1,
             in_flight: false,
@@ -2706,13 +2729,19 @@ fn h1_and_h3_fork_rewind_capability_matrix_and_outdated_prompt_contracts(
         .can_rewind_files,
         "a session that cannot be resumed cannot restore files"
     );
+    let only_commands = resolve_turn_message_actions(TurnActionInput {
+        turn_has_file_changes: false,
+        turn_has_command_changes: true,
+        ..base_in
+    });
+    assert!(!only_commands.can_rewind_files && only_commands.files_stay_changed);
+    let cannot_restore = resolve_turn_message_actions(TurnActionInput {
+        rewind: claude_no_preview,
+        ..base_in
+    });
     assert!(
-        !resolve_turn_message_actions(TurnActionInput {
-            rewind: claude_no_preview,
-            ..base_in
-        })
-        .can_rewind_files,
-        "P3-1: file_preview=false must NOT offer Restore files"
+        !cannot_restore.can_rewind_files && cannot_restore.files_stay_changed,
+        "P3-1: file_preview=false must NOT offer Restore files, and says that files stay changed"
     );
     let inherited = resolve_turn_message_actions(TurnActionInput {
         turn_in_current_session: false,
@@ -3641,6 +3670,129 @@ fn a_chat_started_without_a_model_shows_and_keeps_the_one_the_agent_runs(cx: &mu
     let _ = std::fs::remove_dir_all(&codex.base);
 }
 
+fn another_agent_answers(rt: &BackendRuntime, project: &str, chat: &str) -> String {
+    let page = rt.load_chat_page(project, chat).unwrap();
+    let digest = "a".repeat(64);
+    let other = sage_acp_store::replace_session_head(
+        rt.database(),
+        sage_acp_store::ReplaceSessionHeadCommand {
+            start: sage_acp_store::StartSessionCommand {
+                project_id: page.project_id.clone(),
+                chat_id: page.chat_id.clone(),
+                expected_projection_revision: page.projection_revision,
+                client_intent_id: sage_acp_protocol::contract::ClientIntentId::new(),
+                binding_id: sage_acp_protocol::intent::BindingId::new("bindingId", "claude-sdk")
+                    .unwrap(),
+                binding_digest: digest.clone(),
+                harness_version: None,
+                model_id: None,
+                now_millis: 100,
+            },
+            carry_context: true,
+        },
+    )
+    .unwrap()
+    .session_id;
+    let other = other.as_str().to_owned();
+    let connection = rt.database().write_connection().unwrap();
+    connection
+        .execute_batch(&format!(
+            "INSERT INTO session_runtime_epochs(project_id,chat_id,session_id,runtime_epoch,state,artifact_digest,started_at,terminal_at,exit_kind)
+               VALUES('{project}','{chat}','{other}',1,'exited','{digest}',100,100,'expected');
+             INSERT INTO turns(id,project_id,chat_id,session_id,runtime_epoch,ordinal,client_intent_id,state,delivery_state,revision,created_at,updated_at,terminal_at)
+               VALUES('turn-other','{project}','{chat}','{other}',1,0,'intent-other','completed','correlated',1,100,100,100);"
+        ))
+        .unwrap();
+    other
+}
+
+#[test]
+fn an_agent_picked_again_remembers_the_chat_and_gets_what_it_missed() {
+    let codex = FakeCodex::install();
+    let (project, chat) = {
+        let rt = codex.open_runtime();
+        let _shutdown = ShutdownRuntime(rt.clone());
+        codex.chat_with_one_turn(&rt)
+    };
+    let rt = codex.open_runtime();
+    let _shutdown = ShutdownRuntime(rt.clone());
+    let other = another_agent_answers(&rt, &project, &chat);
+    let connection = rt.database().write_connection().unwrap();
+    let question = sage_gpui::state::compose_prompt(
+        "When does the harbour open?",
+        &[sage_gpui::state::ComposerAttachment {
+            id: String::new(),
+            label: ".env".into(),
+            kind: "secret".into(),
+            content: "TOKEN=hunter2".into(),
+            byte_len: 13,
+            image_media_type: None,
+            image_bytes: None,
+            image_preview: None,
+        }],
+        &[],
+    );
+    for (at, payload) in [
+        serde_json::json!({"kind":"text","payload":{"role":"user","text":question}}).to_string(),
+        serde_json::json!({"kind":"text","payload":{"text":"[Attachment: old.env (file)]\nTOKEN=hunter2"}})
+            .to_string(),
+        serde_json::json!({"kind":"text","payload":{"text":"At nine."}}).to_string(),
+    ]
+    .iter()
+    .enumerate()
+    {
+        connection
+            .execute_batch(&format!(
+                "INSERT INTO items(id,project_id,chat_id,session_id,turn_id,runtime_epoch,ordinal,origin,kind,lifecycle,payload_json,payload_bytes,payload_digest,revision,created_at,updated_at,terminal_at)
+                   VALUES('item-other-{at}','{project}','{chat}','{other}','turn-other',1,{at},'primary','text','completed','{payload}',{},'{}',0,100,100,100);",
+                payload.len(),
+                sage_acp_store::hex_digest(payload.as_bytes())
+            ))
+            .unwrap();
+    }
+    drop(connection);
+
+    for (text, turns) in [("undone", 3), ("second", 3), ("third", 4)] {
+        rt.send_prompt_async(
+            codex_prompt(&project, &chat, Some("high"), text),
+            Box::new(|| ()),
+        );
+        let page = codex.wait_turn_complete(&rt, &project, &chat, turns);
+        assert!(page.session_notices.is_empty());
+        if text == "undone" {
+            let turn = page.turns.as_slice().first().unwrap();
+            sage_acp_store::record_turn_undone(
+                rt.database(),
+                &sage_acp_store::TurnUndoneCommand {
+                    project_id: page.project_id.clone(),
+                    chat_id: page.chat_id.clone(),
+                    session_id: turn.session_id.clone(),
+                    runtime_epoch: turn.runtime_epoch,
+                    turn_id: turn.id.clone(),
+                    rewind_turns: Vec::new(),
+                    harness_reverted: true,
+                    cut_at: None,
+                    now_millis: 200,
+                },
+            )
+            .unwrap();
+        }
+    }
+    assert_eq!(codex.count_rpc("thread/start"), 1);
+    assert_eq!(codex.count_rpc("thread/resume"), 1);
+    let told: Vec<bool> = codex
+        .sent_turns()
+        .iter()
+        .map(|turn| {
+            turn.to_string()
+                .contains("User: When does the harbour open?\\n[Attachment: .env]\\n\\nAssistant: [Attachment: old.env (file)]\\n[…]\\n\\nAssistant: At nine.")
+        })
+        .collect();
+    assert_eq!(told, [false, true, true, false]);
+    assert!(!codex.rpc_log().contains("hunter2"));
+    let _ = std::fs::remove_dir_all(&codex.base);
+}
+
 #[test]
 fn a_message_after_a_request_the_agent_never_answered_continues_the_same_conversation() {
     let codex = FakeCodex::install();
@@ -3882,6 +4034,22 @@ fn a_chat_the_agent_no_longer_has_continues_in_a_new_conversation_and_says_so() 
     );
     codex.wait_turn_complete(&rt, &project, &chat, 3);
     assert_eq!(codex.count_rpc("thread/start"), 2);
+    rt.shutdown_background_workers();
+
+    std::fs::write(codex.mode_file(), "").unwrap();
+    let rt = codex.open_runtime();
+    let _shutdown = ShutdownRuntime(rt.clone());
+    another_agent_answers(&rt, &project, &chat);
+    rt.send_prompt_async(
+        codex_prompt(&project, &chat, Some("high"), "fourth"),
+        Box::new(|| ()),
+    );
+    let page = codex.wait_turn_complete(&rt, &project, &chat, 5);
+    assert_eq!(codex.count_rpc("thread/start"), 2);
+    assert!(
+        page.session_notices.is_empty(),
+        "it was given what it missed"
+    );
     let _ = std::fs::remove_dir_all(&codex.base);
 }
 
@@ -4554,6 +4722,64 @@ fn settle(vcx: &mut gpui::VisualTestContext) {
         vcx.update(|w, cx| w.draw(cx).clear(cx));
         vcx.run_until_parked();
     }
+}
+
+#[gpui::test]
+fn keys_and_selected_text_survive_scrolling_far_away_in_a_long_chat(cx: &mut TestAppContext) {
+    use sage_gpui::agent::RenderedFindRegistry;
+    use sage_gpui::agent::selectable_md::{ActiveSelectionScope, ChatScopeSlot, SelectionScope};
+
+    let answer = ItemContent::Text {
+        role: TextRole::Assistant,
+        text: SafeText::new("text", "A sentence of a long answer. ".repeat(60)).unwrap(),
+        phase: None,
+    };
+    let (base, rt, mut page) = one_turn_page(TurnState::Completed, vec![answer]);
+    let turns = (1..=20).rev().map(|n| {
+        let mut turn = page.turns.as_slice()[0].clone();
+        turn.id = SageTurnId::parse(format!("t-{n}")).unwrap();
+        turn.ordinal = n;
+        let mut item = turn.items.as_slice()[0].clone();
+        item.id = SageItemId::parse(format!("i-{n}")).unwrap();
+        item.turn_id = turn.id.clone();
+        turn.items = BoundedVec::new("items", vec![item]).unwrap();
+        turn
+    });
+    page.turns = BoundedVec::new("turns", turns.collect()).unwrap();
+    let (_state, vcx) = show_chat(cx, rt, page, false);
+    let rest = |vcx: &mut gpui::VisualTestContext| {
+        for _ in 0..3 {
+            vcx.executor().advance_clock(Duration::from_millis(600));
+            vcx.update(|w, cx| w.simulate_next_frame(cx));
+            settle(vcx);
+        }
+    };
+    rest(vcx);
+    let scope = SelectionScope::ChatPane(ChatScopeSlot::Primary);
+    let turn = vcx.debug_bounds("turn-row-t-19").unwrap();
+    let click = turn.bottom_center() - gpui::point(px(0.0), px(80.0));
+    vcx.simulate_click(click, gpui::Modifiers::none());
+    for press in 1..=5 {
+        let before = vcx.debug_bounds("turn-row-t-20").unwrap().top();
+        vcx.simulate_keystrokes("pageup");
+        rest(vcx);
+        let after = vcx.debug_bounds("turn-row-t-20").unwrap().top();
+        assert!(
+            after > before + px(100.0),
+            "Page Up {press} must still scroll"
+        );
+    }
+    let selected = |vcx: &gpui::VisualTestContext| {
+        vcx.read(|cx| ActiveSelectionScope::selected_text_in_scope(scope, cx).0)
+    };
+    let shown = vcx.read(|cx| RenderedFindRegistry::views_for_item(scope, "i-14", cx));
+    shown[0].1.update(vcx, |view, cx| view.select_all(cx));
+    let all = selected(vcx);
+    assert!(!all.is_empty());
+    vcx.simulate_keystrokes("end");
+    rest(vcx);
+    assert_eq!(selected(vcx), all);
+    let _ = std::fs::remove_dir_all(&base);
 }
 
 #[gpui::test]
@@ -5311,6 +5537,19 @@ fn a_codex_plan_changes_nothing_until_its_button_sends_it_once(cx: &mut TestAppC
         settle(vcx);
         assert_eq!(vcx.debug_bounds("plan-read-only-note").is_some(), warns);
     }
+    state.update(vcx, |s, cx| {
+        for harness in &mut s.harnesses {
+            harness.access_modes.push(AccessModeCapability {
+                id: M::Plan,
+                label: M::Plan.label().into(),
+                description: String::new(),
+                fallback: false,
+                session_mode_id: None,
+            });
+        }
+        s.select_access_mode_for_chat(&chat, Some(M::Plan), cx);
+    });
+    settle(vcx);
     let at = button(vcx)
         .expect("a finished plan can be started")
         .center();
@@ -5325,7 +5564,7 @@ fn a_codex_plan_changes_nothing_until_its_button_sends_it_once(cx: &mut TestAppC
         panic!("the plan is sent once: {sent:?}");
     };
     assert_eq!(plan["collaborationMode"]["mode"], "plan");
-    assert_eq!(plan["approvalPolicy"], "never");
+    assert_eq!(plan["approvalPolicy"], "on-request");
     assert_eq!(plan["sandboxPolicy"]["type"], "readOnly");
     assert_eq!(implement["collaborationMode"]["mode"], "default");
     assert_eq!(implement["sandboxPolicy"]["type"], "workspaceWrite");
@@ -5339,7 +5578,7 @@ fn a_codex_plan_changes_nothing_until_its_button_sends_it_once(cx: &mut TestAppC
 }
 
 #[gpui::test]
-fn the_refused_edits_sentence_shows_only_in_the_mode_it_is_about(cx: &mut TestAppContext) {
+fn a_note_about_an_agent_shows_only_while_it_is_true_for_the_selected_one(cx: &mut TestAppContext) {
     use sage_acp_protocol::intent::session_event::{SessionNotice, SessionNoticeLevel};
 
     let said = ItemContent::UserPrompt {
@@ -5347,18 +5586,15 @@ fn the_refused_edits_sentence_shows_only_in_the_mode_it_is_about(cx: &mut TestAp
     };
     let (base, rt, mut page) = one_turn_page(TurnState::Completed, vec![said]);
     let chat = page.chat_id.as_str().to_owned();
-    page.session_notices = vec![SessionNotice {
+    let notice = |text: &str| SessionNotice {
         identity: None,
         level: SessionNoticeLevel::Warning,
         diagnostic: false,
-        text: sage_acp_protocol::contract::RequiredText::new(
-            "notice",
-            sage_acp_core::CODEX_REFUSES_EDITS_START,
-        )
-        .unwrap(),
+        text: sage_acp_protocol::contract::RequiredText::new("notice", text).unwrap(),
         source: None,
         usage_limit: None,
-    }];
+    };
+    page.session_notices = vec![notice(sage_acp_core::CODEX_REFUSES_EDITS_START)];
     let (state, vcx) = show_chat(cx, rt, page, false);
     let mut show = |mode, edits: &str, plan| {
         let modes = [
@@ -5396,6 +5632,20 @@ fn the_refused_edits_sentence_shows_only_in_the_mode_it_is_about(cx: &mut TestAp
     );
     assert!(!show(M::WorkspaceWrite, "", false), "a sandbox was set up");
     assert!(show(M::WorkspaceWrite, refuses, false));
+
+    for (agent, shown) in [("Codex", true), ("Claude Code", false)] {
+        let note = notice(&format!(
+            "{agent} started a new conversation in this chat and does not remember the messages before it."
+        ));
+        state.update(vcx, |s, cx| {
+            let loaded = s.chat_pages.get_mut(&chat).unwrap();
+            loaded.page.session_notices = vec![note];
+            cx.notify();
+        });
+        settle(vcx);
+        let strip = vcx.debug_bounds("session-notices-strip");
+        assert_eq!(strip.is_some(), shown, "{agent}");
+    }
     let _ = std::fs::remove_dir_all(&base);
 }
 

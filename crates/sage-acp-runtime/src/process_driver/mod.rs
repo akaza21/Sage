@@ -47,10 +47,12 @@ pub(super) use reuse::{
 pub use reuse::{PreparedDriverTurn, ZeroProcessHandoff};
 pub use runner_control::{RunnerControl, RunnerProcessControl};
 pub use types::{
-    CoordinatorZeroToken, DriverClock, DriverError, DriverProgress, ProcessTreeControl,
-    StdinTransport, SystemDriverClock, TeardownCause, TreeLeaseOwner,
+    CoordinatorZeroToken, DriverClock, DriverError, DriverProgress, HarnessProcess, ProcessOf,
+    ProcessTreeControl, StdinTransport, SystemDriverClock, TeardownCause, TreeLeaseOwner,
 };
-pub(crate) use types::{DispatchSource, FirstDeliveryUnknown, PendingExit, TeardownDetail};
+pub(crate) use types::{
+    DispatchSource, FirstDeliveryUnknown, PendingExit, TeardownDetail, ZeroProofOf,
+};
 pub use worker_command::ProcessLivePort;
 pub(crate) use worker_command::{WorkerCommand, WorkerEnvelope, WorkerReply};
 use write_fence::WriteFence;

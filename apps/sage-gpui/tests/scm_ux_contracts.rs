@@ -11,9 +11,8 @@
 use sage_domain::repository::FileChange;
 use sage_domain::resource::ResourceRef;
 use sage_gpui::editor::rail_git_tree::{
-    ScmViewMode, build_folder_groups, effective_folder_collapsed, filter_change_refs,
-    format_group_count, format_right_pane_changes_count, resolve_scm_view_mode,
-    truncated_cap_banner_text,
+    ScmViewMode, effective_folder_collapsed, filter_change_refs, format_group_count,
+    format_right_pane_changes_count, resolve_scm_view_mode, truncated_cap_banner_text,
 };
 use sage_gpui::runtime::MAX_GIT_CHANGES;
 
@@ -29,6 +28,7 @@ fn untracked_change(path: &str) -> FileChange {
         additions: None,
         deletions: None,
         blob_hash: None,
+        by_command: false,
     }
 }
 
@@ -44,7 +44,7 @@ fn make_300_changes_fixture() -> Vec<FileChange> {
 }
 
 #[test]
-fn folder_tree_groups_300_untracked_files_and_resolves_view_mode() {
+fn many_changes_open_as_a_folder_tree() {
     let fixture = make_300_changes_fixture();
     let refs: Vec<&FileChange> = fixture.iter().collect();
 
@@ -81,37 +81,9 @@ fn folder_tree_groups_300_untracked_files_and_resolves_view_mode() {
     let many_refs: Vec<&FileChange> = many_distinct.iter().collect();
     assert_eq!(resolve_scm_view_mode(None, &many_refs), ScmViewMode::Tree);
 
-    let tree = build_folder_groups(&refs);
-    assert_eq!(tree.folders.len(), 2);
-    assert_eq!(tree.root_files.len(), 1);
-    assert_eq!(tree.root_files[0].resource.relative_path, "README.md");
-
-    let dist = &tree.folders[0];
-    assert_eq!(dist.dir, "dist");
-    assert_eq!(dist.display_label, "dist/");
-    assert_eq!(dist.files.len(), 297);
-    assert!(dist.default_collapsed);
-    assert!(effective_folder_collapsed(
-        dist.default_collapsed,
-        None,
-        false
-    ));
-    assert!(!effective_folder_collapsed(
-        dist.default_collapsed,
-        Some(false),
-        false
-    ));
-    assert!(!effective_folder_collapsed(
-        dist.default_collapsed,
-        Some(true),
-        true
-    ));
-
-    let editor = &tree.folders[1];
-    assert_eq!(editor.dir, "src/editor");
-    assert_eq!(editor.display_label, "src/editor/");
-    assert_eq!(editor.files.len(), 2);
-    assert!(!editor.default_collapsed);
+    assert!(effective_folder_collapsed(true, None, false));
+    assert!(!effective_folder_collapsed(true, Some(false), false));
+    assert!(!effective_folder_collapsed(true, Some(true), true));
 }
 
 #[test]

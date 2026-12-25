@@ -199,6 +199,18 @@ impl CodeTabView {
         cx.notify();
     }
 
+    pub(super) fn text_len(&self, cx: &App) -> usize {
+        self.editor.read(cx).text().len()
+    }
+
+    pub(super) fn drop_syntax_tree(&self, cx: &mut Context<Self>) {
+        self.editor.update(cx, |editor, cx| {
+            if editor.display_map().folded_ranges().is_empty() {
+                editor.set_highlighter(self.language, cx);
+            }
+        });
+    }
+
     pub(super) const fn language(&self) -> &'static str {
         self.language
     }

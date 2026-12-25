@@ -137,45 +137,6 @@ pub fn get_delegated_subthread(
         .db()
 }
 
-pub fn verify_parent_owns_child(
-    database: &Database,
-    project_id: &str,
-    parent_chat_id: &str,
-    child_chat_id: &str,
-) -> AppResult<bool> {
-    database
-        .connection()
-        .query_row(
-            "SELECT EXISTS(SELECT 1 FROM delegated_subthreads
-             WHERE project_id=?1 AND parent_chat_id=?2 AND child_chat_id=?3)",
-            params![project_id, parent_chat_id, child_chat_id],
-            |row| row.get(0),
-        )
-        .db()
-}
-
-pub fn active_descendant_chat_ids(
-    database: &Database,
-    project_id: &str,
-    parent_chat_id: &str,
-) -> AppResult<Vec<String>> {
-    let connection = database.connection();
-    let mut stmt = connection
-        .prepare(
-            "SELECT child_chat_id FROM delegated_subthreads
-             WHERE project_id=?1 AND (parent_chat_id=?2 OR root_chat_id=?2)
-               AND lifecycle IN ('queued','starting','running','waiting')
-             LIMIT 64",
-        )
-        .db()?;
-    let rows = stmt
-        .query_map(params![project_id, parent_chat_id], |row| {
-            row.get::<_, String>(0)
-        })
-        .db()?;
-    rows.collect::<Result<Vec<_>, _>>().db()
-}
-
 pub fn is_delegated_child_or_parent(
     database: &Database,
     project_id: &str,

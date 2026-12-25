@@ -268,6 +268,7 @@ impl OverviewPanel {
             .child(render_surfaces(
                 state,
                 model.changed_count,
+                model.command_count,
                 model.total_add,
                 model.total_del,
                 palette,

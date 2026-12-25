@@ -1,18 +1,12 @@
 use crate::ActivationJournal;
-use sage_acp_core::{HarnessAdapter, ResourceMapper, TreeExit};
+use crate::{ProcessTreeControl, StdinTransport};
+use sage_acp_core::TreeExit;
 use sage_core::limits::LIMITS;
 
 use super::{ActivationDriverError, ActivationProcessDriver, State};
-use crate::process_driver::{PendingExit, ProcessTreeControl, StdinTransport, TeardownCause};
+use crate::process_driver::{HarnessProcess, PendingExit, TeardownCause};
 
-impl<A, J, R, T, C> ActivationProcessDriver<A, J, R, T, C>
-where
-    A: HarnessAdapter,
-    J: ActivationJournal,
-    R: ResourceMapper,
-    T: StdinTransport + crate::ActivationTransport,
-    C: ProcessTreeControl,
-{
+impl<H: HarnessProcess, J: ActivationJournal> ActivationProcessDriver<H, J> {
     pub(super) fn record_exit(&mut self, exit: TreeExit, now_millis: i64) {
         if let Some(pending) = self.pending_exit.as_mut() {
             if pending.exit.is_some() {

@@ -1,10 +1,7 @@
 use std::{sync::Arc, time::Instant};
 
-use crate::{
-    bindings::runtime::NativeRuntime,
-    service::{CodexSessionError, codex_operation::ActiveCodexOperation, live_lanes::Lane},
-};
-use sage_acp_core::{NativeResourceMapper, TreeExit};
+use crate::service::{CodexSessionError, codex_operation::ActiveCodexOperation, live_lanes::Lane};
+use sage_acp_core::TreeExit;
 use sage_acp_protocol::scheduler::RuntimeOwner;
 use sage_acp_runtime::{
     ActivationStartFailure, ActivationZeroProcessHandoff, CoordinatorActivationJournal,
@@ -15,7 +12,7 @@ use sage_acp_store::ActivationAbortCategory;
 use super::{
     helpers::{map_slot_error, recovery_required},
     shared::CodexStdin,
-    types::{ActivationAbortIntent, CodexActivationDriver, PendingCodexRecovery},
+    types::{ActivationAbortIntent, CodexActivationDriver, CodexProcess, PendingCodexRecovery},
 };
 
 impl Lane<'_> {
@@ -246,12 +243,7 @@ impl Lane<'_> {
     pub(super) async fn finish_driver_abort(
         &self,
         abort: &ActivationAbortIntent,
-        handoff: ActivationZeroProcessHandoff<
-            NativeRuntime,
-            CoordinatorActivationJournal,
-            NativeResourceMapper,
-            sage_acp_core::ZeroProcessToken,
-        >,
+        handoff: ActivationZeroProcessHandoff<CodexProcess>,
         category: ActivationAbortCategory,
         launch_setup: super::super::CodexLaunchSetupError,
         host: Option<(Arc<RuntimeHost>, bool)>,
@@ -331,7 +323,7 @@ impl Lane<'_> {
     pub(super) async fn recover_runner_start(
         &self,
         abort: &ActivationAbortIntent,
-        failure: ActivationStartFailure<NativeRuntime, NativeResourceMapper, CodexStdin>,
+        failure: ActivationStartFailure<CodexProcess>,
         host: Arc<RuntimeHost>,
         runner: Arc<LiveRunnerHandle>,
         active: Option<ActiveCodexOperation>,
