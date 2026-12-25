@@ -1,8 +1,8 @@
 use crate::CoordinatorZeroToken;
 use crate::SqliteAdapterBatchJournal;
-use crate::{AdapterBatchJournal, SessionTreeLease, ZeroProcessProof};
+use crate::{AdapterBatchJournal, SessionCoordinatorError, SessionTreeLease, ZeroProcessProof};
 use sage_acp_protocol::scheduler::RuntimeOwner;
-use sage_acp_store::{CloseSessionCommand, FinalizeCloseCommand, SendObservation};
+use sage_acp_store::{CloseSessionCommand, FinalizeCloseCommand, SendObservation, SessionMutation};
 
 use super::{
     DriverError, HarnessProcess, PreparedProcessWrite, PreparedWriteError, ZeroProcessHandoff,
@@ -39,7 +39,11 @@ pub enum CloseError {
     #[error("the close command is stale or foreign")]
     Intent,
     #[error("the session close transition failed")]
-    Session(#[from] crate::SessionCoordinatorError),
+    Session(#[from] SessionCoordinatorError),
+    #[error("the activation handoff is not ready for close")]
+    Activation,
+    #[error("the prepared Turn close transition failed")]
+    Turn(#[from] crate::CoordinatorError),
     #[error("the active Turn close transition failed")]
     Write(PreparedWriteError),
     #[error("the process tree close transition failed")]
@@ -91,16 +95,55 @@ pub(super) enum RetainedProof<Native> {
 }
 
 impl<Native: CoordinatorZeroToken> RetainedProof<Native> {
-    pub(super) fn validate(
-        self,
+    fn take_validated(
+        slot: &mut Option<Self>,
         owner: &RuntimeOwner,
-    ) -> Result<ZeroProcessProof, (Self, DriverError)> {
-        match self {
+    ) -> Result<ZeroProcessProof, CloseError> {
+        match slot.take().ok_or(CloseError::Proof)? {
             Self::Validated(proof) => Ok(proof),
-            Self::Native(native) => native
-                .try_into_coordinator_proof(owner.clone())
-                .map_err(|(native, error)| (Self::Native(native), error)),
+            Self::Native(native) => {
+                native
+                    .try_into_coordinator_proof(owner.clone())
+                    .map_err(|(native, error)| {
+                        *slot = Some(Self::Native(native));
+                        CloseError::Driver(error)
+                    })
+            }
         }
+    }
+
+    pub(super) async fn finalize(
+        slot: &mut Option<Self>,
+        lease: &mut SessionTreeLease,
+        command: &CloseSessionCommand,
+    ) -> Result<(), CloseError> {
+        let proof = Self::take_validated(slot, lease.owner())?;
+        let request = FinalizeCloseCommand {
+            request: command.clone(),
+        };
+        let finalized = lease
+            .finalize_close_after_zero_process_retained(request, proof)
+            .await;
+        Self::settle(slot, finalized)
+    }
+
+    pub(super) async fn park(
+        slot: &mut Option<Self>,
+        lease: &mut SessionTreeLease,
+    ) -> Result<(), CloseError> {
+        let proof = Self::take_validated(slot, lease.owner())?;
+        let parked = lease.park_after_shutdown(proof).await;
+        Self::settle(slot, parked)
+    }
+
+    fn settle(
+        slot: &mut Option<Self>,
+        result: Result<SessionMutation, (SessionCoordinatorError, ZeroProcessProof)>,
+    ) -> Result<(), CloseError> {
+        result.map(drop).map_err(|(error, proof)| {
+            *slot = Some(Self::Validated(proof));
+            error.into()
+        })
     }
 }
 
@@ -131,11 +174,7 @@ impl<H: HarnessProcess, J: AdapterBatchJournal> ActiveCloseBeginState<H, J> {
 
     pub async fn begin(mut self) -> Result<ClosingProcessWrite<H, J>, Box<CloseFailure<Self>>> {
         let owner = self.active.turn.driver.runtime_owner().clone();
-        if owner.project_id != self.command.project_id
-            || owner.chat_id != self.command.chat_id
-            || owner.session_id != self.command.session_id
-            || owner.runtime_epoch != self.command.runtime_epoch
-        {
+        if !self.command.is_for(&owner) {
             return Err(failure(self, CloseError::Intent));
         }
         if self.durable_mutation_unknown {
@@ -146,7 +185,6 @@ impl<H: HarnessProcess, J: AdapterBatchJournal> ActiveCloseBeginState<H, J> {
             {
                 Ok(value) => value,
                 Err(write) => {
-                    let write = *write;
                     self.active = write.state;
                     return Err(failure(self, CloseError::Write(write.error)));
                 }
@@ -172,7 +210,6 @@ impl<H: HarnessProcess, J: AdapterBatchJournal> ActiveCloseBeginState<H, J> {
         self.active = match self.active.accept_latest_durable_terminal() {
             Ok(active) => active,
             Err(write) => {
-                let write = *write;
                 self.active = write.state;
                 return Err(failure(self, CloseError::Write(write.error)));
             }
@@ -185,7 +222,6 @@ impl<H: HarnessProcess, J: AdapterBatchJournal> ActiveCloseBeginState<H, J> {
             {
                 Ok(active) => active,
                 Err(write) => {
-                    let write = *write;
                     self.active = write.state;
                     return Err(failure(self, CloseError::Write(write.error)));
                 }
@@ -206,7 +242,6 @@ impl<H: HarnessProcess, J: AdapterBatchJournal> ActiveCloseBeginState<H, J> {
                 self.active = match self.active.begin_cancel(&cancel).await {
                     Ok(active) => active,
                     Err(write) => {
-                        let write = *write;
                         self.active = write.state;
                         return Err(failure(self, CloseError::Write(write.error)));
                     }
@@ -317,36 +352,13 @@ impl<H: HarnessProcess, J: AdapterBatchJournal> ZeroCloseState<H, J> {
         if command != &self.command || receipt != &self.receipt {
             return Err(failure(self, CloseError::Intent));
         }
-        let retained = match self.proof.take() {
-            Some(proof) => proof,
-            None => return Err(failure(self, CloseError::Proof)),
-        };
-        let proof = match retained.validate(self.lease.owner()) {
-            Ok(proof) => proof,
-            Err((retained, error)) => {
-                self.proof = Some(retained);
-                return Err(failure(self, CloseError::Driver(error)));
-            }
-        };
-        match self
-            .lease
-            .finalize_close_after_zero_process_retained(
-                FinalizeCloseCommand {
-                    request: command.clone(),
-                },
-                proof,
-            )
-            .await
-        {
-            Ok(_) => Ok(self.active),
-            Err((error, proof)) => {
-                self.proof = Some(RetainedProof::Validated(proof));
-                Err(failure(self, error.into()))
-            }
+        match RetainedProof::finalize(&mut self.proof, &mut self.lease, command).await {
+            Ok(()) => Ok(self.active),
+            Err(error) => Err(failure(self, error)),
         }
     }
 }
 
-fn failure<S>(state: S, error: CloseError) -> Box<CloseFailure<S>> {
+pub(super) fn failure<S>(state: S, error: CloseError) -> Box<CloseFailure<S>> {
     Box::new(CloseFailure { state, error })
 }

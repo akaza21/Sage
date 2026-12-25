@@ -1,17 +1,16 @@
 use crate::HostError;
 
 use super::super::{
-    DriverError, HarnessProcess, PreparedProcessWrite, PreparedWriteError, WorkerEnvelope,
-    WorkerReply,
+    DriverError, HarnessProcess, PreparedProcessWrite, PreparedWriteError, PreparedWriteFailure,
+    WorkerEnvelope, WorkerReply,
 };
-use super::write_recovery::map_write;
-use super::{FirstTurnWorkerContext, FirstTurnWorkerRecovery, FirstTurnWorkerState};
+use super::turn_write::{TurnAttempt, TurnStep, map_write};
+use super::{FirstTurnWorkerContext, FirstTurnWorkerState};
 
 const HANDOFF_STDOUT_READS: usize = 4;
 
 pub(super) async fn accept_terminal_once<H: HarnessProcess, Auth>(
     active: PreparedProcessWrite<H>,
-    owner: sage_acp_protocol::scheduler::RuntimeOwner,
     cursor: sage_acp_store::AdapterTurnCursor,
     context: &FirstTurnWorkerContext<Auth>,
     envelope: WorkerEnvelope,
@@ -31,14 +30,7 @@ pub(super) async fn accept_terminal_once<H: HarnessProcess, Auth>(
             envelope.respond(Err(HostError::Intent));
             return FirstTurnWorkerState::Active(Box::new(failure.state));
         }
-        Err(failure) => {
-            envelope.respond(Err(map_write(&failure.error)));
-            return FirstTurnWorkerState::Recovery(Box::new(FirstTurnWorkerRecovery::Terminal {
-                failure,
-                owner,
-                cursor,
-            }));
-        }
+        Err(failure) => return terminal_recovery(*failure, cursor, envelope),
     };
     active.settle_steer();
     let mut reads = 0;
@@ -64,30 +56,28 @@ pub(super) async fn accept_terminal_once<H: HarnessProcess, Auth>(
                     .await
                 {
                     Ok(true) => active = failure.state,
-                    Ok(false) => return terminal_recovery(failure, owner, cursor, envelope),
+                    Ok(false) => return terminal_recovery(*failure, cursor, envelope),
                     Err(error) => {
                         failure.error = PreparedWriteError::Driver(error);
-                        return terminal_recovery(failure, owner, cursor, envelope);
+                        return terminal_recovery(*failure, cursor, envelope);
                     }
                 }
             }
-            Err(failure) => return terminal_recovery(failure, owner, cursor, envelope),
+            Err(failure) => return terminal_recovery(*failure, cursor, envelope),
         }
     }
 }
 
-type PreparedTurnWriteFailure<H> = Box<super::super::PreparedWriteFailure<PreparedProcessWrite<H>>>;
-
 fn terminal_recovery<H: HarnessProcess>(
-    failure: PreparedTurnWriteFailure<H>,
-    owner: sage_acp_protocol::scheduler::RuntimeOwner,
+    failure: PreparedWriteFailure<PreparedProcessWrite<H>>,
     cursor: sage_acp_store::AdapterTurnCursor,
     envelope: WorkerEnvelope,
 ) -> FirstTurnWorkerState<H> {
     envelope.respond(Err(map_write(&failure.error)));
-    FirstTurnWorkerState::Recovery(Box::new(FirstTurnWorkerRecovery::Terminal {
-        failure,
-        owner,
-        cursor,
-    }))
+    TurnAttempt {
+        active: failure.state,
+        step: TurnStep::Terminal(cursor),
+        committed: false,
+    }
+    .into_state()
 }
