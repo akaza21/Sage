@@ -98,7 +98,7 @@ fn document_button(
         .on_click(cx.listener(move |this, _, _, cx| this.in_document(cx, run)))
 }
 
-fn banner(
+pub(super) fn banner(
     words: &str,
     color: Hsla,
     buttons: impl IntoIterator<Item = Button>,

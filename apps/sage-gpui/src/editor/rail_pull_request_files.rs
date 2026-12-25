@@ -5,7 +5,7 @@ use gpui::{
     prelude::*, px, uniform_list,
 };
 use gpui_component::scroll::Scrollbar;
-use gpui_component::{h_flex, v_flex};
+use gpui_component::v_flex;
 use sage_domain::repository::FileChange;
 use sage_workbench_store::{CommittedChange, PullRequestRecord, PullRequestState};
 
@@ -15,7 +15,7 @@ use crate::ui::Labeled as _;
 
 use super::git_rules::usual_remote;
 use super::rail_git_graph_rows::{changed_file_row, note_row, ref_name};
-use super::rail_rows::pane_header;
+use super::rail_rows::{count_pill, pane_header};
 
 type FoundFiles = Option<(Vec<FileChange>, bool)>;
 
@@ -233,18 +233,7 @@ impl Render for PullRequestFiles {
             this.is_closed = !this.is_closed;
             cx.notify();
         });
-        let count = count.map(|count| {
-            h_flex()
-                .ml_auto()
-                .h(px(18.0))
-                .min_w(px(18.0))
-                .px(px(5.0))
-                .justify_center()
-                .rounded_full()
-                .bg(palette.fill_active)
-                .text_size(px(11.0))
-                .child(count)
-        });
+        let count = count.map(|count| count_pill(count, palette).ml_auto());
         v_flex()
             .size_full()
             .child(
