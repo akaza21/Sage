@@ -145,7 +145,7 @@ impl CodeDocument {
         self.state.update(cx, |state, cx| {
             state.move_file_tabs(&project_id, &from, &file, cx);
         });
-        self.conflict_message = None;
+        self.conflict = None;
         self.is_deleted = false;
         let tab_id = editor_tab_id("file", &project_id, &file).0;
         self.follow_moved_file(tab_id, file, cx);

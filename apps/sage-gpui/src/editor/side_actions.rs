@@ -11,6 +11,7 @@ use crate::state::{ActiveOverlay, EditorTab, EditorTabKind, ShownEditorSide, Sid
 use crate::theme::SagePalette;
 use crate::ui::{ContextMenu, ContextMenuItem, ghost_icon_button};
 
+use super::code_document::CodeDocument;
 use super::code_tab::CodeTabView;
 use super::diff_inline::{diff_commands, render_diff_buttons};
 use super::image_tab::image_format_for_path;
@@ -53,8 +54,9 @@ impl EditorView {
             .filter(|_| changes.is_some())
             .map(|(chat, _)| state.is_request_pinned(chat));
         let can_split = state.can_run_side_command(SideCommand::SplitRight);
-        let button = |id, icon, label: SharedString| {
+        let button = |id: &'static str, icon, label: SharedString| {
             ghost_icon_button(id, icon, label)
+                .debug_selector(move || String::from(id))
                 .with_size(px(21.0))
                 .size(px(26.0))
                 .text_color(palette.text_secondary)
@@ -83,7 +85,6 @@ impl EditorView {
                 };
                 this.child(
                     button("editor-original-request", AssetIcon::Quote, label.into())
-                        .debug_selector(|| "editor-original-request".into())
                         .selected(is_shown)
                         .on_click(|_, window, cx| {
                             let command = EditorCommand::ToggleOriginalRequest;
@@ -125,30 +126,23 @@ impl EditorView {
                 },
             )
             .when(can_split, |this| {
-                this.child(
-                    side_button(
-                        "editor-split",
-                        AssetIcon::SquareSplitHorizontal,
-                        SideCommand::SplitRight,
-                    )
-                    .debug_selector(|| "editor-split".into()),
-                )
+                this.child(side_button(
+                    "editor-split",
+                    AssetIcon::SquareSplitHorizontal,
+                    SideCommand::SplitRight,
+                ))
             })
             .when(hides_other_side, |this| {
-                this.child(
-                    side_button(
-                        "editor-other-side",
-                        AssetIcon::ArrowLeftRight,
-                        SideCommand::FocusOther,
-                    )
-                    .debug_selector(|| "editor-other-side".into()),
-                )
+                this.child(side_button(
+                    "editor-other-side",
+                    AssetIcon::ArrowLeftRight,
+                    SideCommand::FocusOther,
+                ))
             })
             .when(tab.is_some(), |this| {
                 this.child(
                     div()
                         .relative()
-                        .debug_selector(|| "editor-side-more".into())
                         .child(bounds_tracker(self.side_menu_button.clone()))
                         .child(
                             button("editor-side-more", AssetIcon::Ellipsis, "More".into())
@@ -223,12 +217,10 @@ impl EditorView {
                 view.open_in_notch(ActiveOverlay::GoToLine, cx);
             }),
             ("Save", Some(&SaveFile), can_save, |view, _, cx| {
-                view.document
-                    .update(cx, |document, cx| document.save_now(cx));
+                view.in_document(cx, CodeDocument::save_now);
             }),
             ("Revert", None, can_revert, |view, _, cx| {
-                view.document
-                    .update(cx, |document, cx| document.ask_to_revert(true, cx));
+                view.in_document(cx, |document, cx| document.ask_to_revert(true, cx));
             }),
         ];
         let file_rows = code.into_iter().flat_map(|view| {

@@ -13,7 +13,6 @@ use sage_workspace::search::replace::{ReplaceSpec, Replacer};
 use crate::state::WorkbenchState;
 
 use super::code_tab::CodeTabView;
-use super::code_tab_keys::{FindInFile, FindNext, FindPrevious, ReplaceAllInFile, ReplaceInFile};
 
 pub(super) const MAX_FIND_MATCHES: usize = 5_000;
 const TYPING_PAUSE: Duration = Duration::from_millis(120);
@@ -313,53 +312,7 @@ impl FindWidget {
 }
 
 impl CodeTabView {
-    pub(super) fn on_find_in_file(
-        &mut self,
-        _: &FindInFile,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        self.open_find(false, window, cx);
-    }
-
-    pub(super) fn on_replace_in_file(
-        &mut self,
-        _: &ReplaceInFile,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        self.open_find(true, window, cx);
-    }
-
-    pub(super) fn on_find_next(
-        &mut self,
-        _: &FindNext,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        self.step_find(true, window, cx);
-    }
-
-    pub(super) fn on_find_previous(
-        &mut self,
-        _: &FindPrevious,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        self.step_find(false, window, cx);
-    }
-
-    pub(super) fn on_replace_all(
-        &mut self,
-        _: &ReplaceAllInFile,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        self.find
-            .update(cx, |find, cx| find.replace_all(window, cx));
-    }
-
-    fn open_find(&mut self, replace: bool, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn open_find(&mut self, replace: bool, window: &mut Window, cx: &mut Context<Self>) {
         self.match_decorations.set(Vec::new(), cx);
         self.find
             .update(cx, |find, cx| find.open(replace, window, cx));
@@ -373,7 +326,7 @@ impl CodeTabView {
         }
     }
 
-    fn step_find(&mut self, forward: bool, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn step_find(&mut self, forward: bool, window: &mut Window, cx: &mut Context<Self>) {
         if self.find.read(cx).is_open() {
             self.find.update(cx, |find, cx| find.step(forward, cx));
         } else {
