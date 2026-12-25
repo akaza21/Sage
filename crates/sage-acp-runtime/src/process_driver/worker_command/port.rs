@@ -1,4 +1,4 @@
-use std::time::Instant;
+use std::{sync::mpsc::RecvTimeoutError, time::Instant};
 
 use crate::{
     ConfigCompletionSink, HostCancelIntent, HostError, HostPromptIntent, HostSteerIntent,
@@ -21,23 +21,13 @@ impl LiveRuntimePort for ProcessLivePort {
         deadline: Instant,
         completion: NativeRpcCompletionSink,
     ) -> Result<(), HostError> {
-        let response = self
-            .mailbox
-            .submit_worker_until(
-                WorkerCommand::NativeRpc {
-                    intent: intent.clone(),
-                    completion,
-                },
-                deadline,
-            )
-            .map_err(super::support::map_mailbox)?;
-        match response.recv_timeout(deadline.saturating_duration_since(Instant::now())) {
-            Ok(Ok(WorkerReply::Unit)) => Ok(()),
-            Ok(Ok(_)) => Err(HostError::State),
-            Ok(Err(error)) => Err(error),
-            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => Err(HostError::Deadline),
-            Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => Err(HostError::Closed),
-        }
+        self.begin(
+            WorkerCommand::NativeRpc {
+                intent: intent.clone(),
+                completion,
+            },
+            deadline,
+        )
     }
     fn begin_configure_session(
         &mut self,
@@ -45,23 +35,13 @@ impl LiveRuntimePort for ProcessLivePort {
         deadline: Instant,
         completion: ConfigCompletionSink,
     ) -> Result<(), HostError> {
-        let response = self
-            .mailbox
-            .submit_worker_until(
-                WorkerCommand::ConfigureSession {
-                    intent: intent.clone(),
-                    completion,
-                },
-                deadline,
-            )
-            .map_err(super::support::map_mailbox)?;
-        match response.recv_timeout(deadline.saturating_duration_since(Instant::now())) {
-            Ok(Ok(WorkerReply::Unit)) => Ok(()),
-            Ok(Ok(_)) => Err(HostError::State),
-            Ok(Err(error)) => Err(error),
-            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => Err(HostError::Deadline),
-            Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => Err(HostError::Closed),
-        }
+        self.begin(
+            WorkerCommand::ConfigureSession {
+                intent: intent.clone(),
+                completion,
+            },
+            deadline,
+        )
     }
 
     fn abandon_configuration(&mut self, deadline: Instant) {
@@ -78,24 +58,18 @@ impl LiveRuntimePort for ProcessLivePort {
         request_id: &SageServerRequestId,
         decision: PermissionDecision,
     ) -> Result<(), HostError> {
-        match self.call(WorkerCommand::ResolvePermission {
+        self.call(WorkerCommand::ResolvePermission {
             owner: owner.clone(),
             request_id: request_id.clone(),
             decision,
-        })? {
-            WorkerReply::Unit => Ok(()),
-            WorkerReply::Prepared(_) | WorkerReply::Write(_) | WorkerReply::Zero(_) => {
-                Err(HostError::State)
-            }
-        }
+        })?
+        .unit()
     }
 
     fn prepare_prompt(&mut self, intent: &HostPromptIntent) -> Result<SageTurnId, HostError> {
         match self.call(WorkerCommand::PreparePrompt(intent.clone()))? {
             WorkerReply::Prepared(turn_id) => Ok(turn_id),
-            WorkerReply::Write(_) | WorkerReply::Unit | WorkerReply::Zero(_) => {
-                Err(HostError::State)
-            }
+            _ => Err(HostError::State),
         }
     }
 
@@ -109,9 +83,7 @@ impl LiveRuntimePort for ProcessLivePort {
             turn_id: turn_id.clone(),
         })? {
             WorkerReply::Write(write) => Ok(write),
-            WorkerReply::Prepared(_) | WorkerReply::Unit | WorkerReply::Zero(_) => {
-                Err(HostError::State)
-            }
+            _ => Err(HostError::State),
         }
     }
 
@@ -154,64 +126,39 @@ impl LiveRuntimePort for ProcessLivePort {
         turn_id: &SageTurnId,
         observation: SendObservation,
     ) -> Result<(), HostError> {
-        match self.call(WorkerCommand::ObserveSend {
+        self.call(WorkerCommand::ObserveSend {
             owner: owner.clone(),
             turn_id: turn_id.clone(),
             observation,
-        })? {
-            WorkerReply::Unit => Ok(()),
-            WorkerReply::Prepared(_) | WorkerReply::Write(_) | WorkerReply::Zero(_) => {
-                Err(HostError::State)
-            }
-        }
+        })?
+        .unit()
     }
 
     fn begin_cancel(&mut self, intent: &HostCancelIntent) -> Result<(), HostError> {
-        match self.call(WorkerCommand::BeginCancel(intent.clone()))? {
-            WorkerReply::Unit => Ok(()),
-            WorkerReply::Prepared(_) | WorkerReply::Write(_) | WorkerReply::Zero(_) => {
-                Err(HostError::State)
-            }
-        }
+        self.call(WorkerCommand::BeginCancel(intent.clone()))?
+            .unit()
     }
 
     fn dispatch_cancel(&mut self, intent: &HostCancelIntent) -> Result<(), HostError> {
-        match self.call(WorkerCommand::DispatchCancel(intent.clone()))? {
-            WorkerReply::Unit => Ok(()),
-            WorkerReply::Prepared(_) | WorkerReply::Write(_) | WorkerReply::Zero(_) => {
-                Err(HostError::State)
-            }
-        }
+        self.call(WorkerCommand::DispatchCancel(intent.clone()))?
+            .unit()
     }
 
     fn accept_terminal(&mut self, cursor: &AdapterTurnCursor) -> Result<(), HostError> {
-        match self.call(WorkerCommand::AcceptTerminal {
+        self.call(WorkerCommand::AcceptTerminal {
             owner: self.owner.clone(),
             cursor: cursor.clone(),
-        })? {
-            WorkerReply::Unit => Ok(()),
-            WorkerReply::Prepared(_) | WorkerReply::Write(_) | WorkerReply::Zero(_) => {
-                Err(HostError::State)
-            }
-        }
+        })?
+        .unit()
     }
 
     fn accept_latest_completed(&mut self) -> Result<(), HostError> {
-        match self.call(WorkerCommand::AcceptLatestCompleted)? {
-            WorkerReply::Unit => Ok(()),
-            WorkerReply::Prepared(_) | WorkerReply::Write(_) | WorkerReply::Zero(_) => {
-                Err(HostError::State)
-            }
-        }
+        self.call(WorkerCommand::AcceptLatestCompleted)?.unit()
     }
 
     fn begin_close(&mut self, command: &CloseSessionCommand) -> Result<(), HostError> {
-        match self.call(WorkerCommand::BeginClose(command.clone()))? {
-            WorkerReply::Unit => Ok(()),
-            WorkerReply::Prepared(_) | WorkerReply::Write(_) | WorkerReply::Zero(_) => {
-                Err(HostError::State)
-            }
-        }
+        self.call(WorkerCommand::BeginClose(command.clone()))?
+            .unit()
     }
 
     fn wait_zero(&mut self, owner: &RuntimeOwner) -> Result<Self::ZeroProof, HostError> {
@@ -219,9 +166,7 @@ impl LiveRuntimePort for ProcessLivePort {
             owner: owner.clone(),
         })? {
             WorkerReply::Zero(proof) => Ok(proof),
-            WorkerReply::Prepared(_) | WorkerReply::Write(_) | WorkerReply::Unit => {
-                Err(HostError::State)
-            }
+            _ => Err(HostError::State),
         }
     }
 
@@ -231,25 +176,16 @@ impl LiveRuntimePort for ProcessLivePort {
         proof: Self::ZeroProof,
     ) -> Result<(), (HostError, Self::ZeroProof)> {
         let retained = proof.clone();
-        match self.call(WorkerCommand::FinalizeClose {
+        self.call(WorkerCommand::FinalizeClose {
             command: command.clone(),
             proof,
-        }) {
-            Ok(WorkerReply::Unit) => Ok(()),
-            Ok(WorkerReply::Prepared(_) | WorkerReply::Write(_) | WorkerReply::Zero(_)) => {
-                Err((HostError::State, retained))
-            }
-            Err(error) => Err((error, retained)),
-        }
+        })
+        .and_then(WorkerReply::unit)
+        .map_err(|error| (error, retained))
     }
 
     fn begin_park(&mut self) -> Result<(), HostError> {
-        match self.call(WorkerCommand::BeginPark)? {
-            WorkerReply::Unit => Ok(()),
-            WorkerReply::Prepared(_) | WorkerReply::Write(_) | WorkerReply::Zero(_) => {
-                Err(HostError::State)
-            }
-        }
+        self.call(WorkerCommand::BeginPark)?.unit()
     }
 
     fn park_zero(&mut self, deadline: Instant) -> Result<(), HostError> {
@@ -291,6 +227,18 @@ impl LiveRuntimePort for ProcessLivePort {
 }
 
 impl ProcessLivePort {
+    fn begin(&self, command: WorkerCommand, deadline: Instant) -> Result<(), HostError> {
+        self.mailbox
+            .submit_worker_until(command, deadline)
+            .map_err(super::support::map_mailbox)?
+            .recv_timeout(deadline.saturating_duration_since(Instant::now()))
+            .map_err(|error| match error {
+                RecvTimeoutError::Timeout => HostError::Deadline,
+                RecvTimeoutError::Disconnected => HostError::Closed,
+            })??
+            .unit()
+    }
+
     pub(crate) fn abandon_configuration(&self, deadline: Instant) {
         let command = WorkerCommand::AbandonConfiguration {
             owner: self.owner.clone(),

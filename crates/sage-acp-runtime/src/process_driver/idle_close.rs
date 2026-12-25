@@ -1,8 +1,5 @@
-use super::close::{RetainedProof, failure};
-use crate::{
-    ActivatedSession, ActiveDispatch, CoordinatorActivationHandoff, IdleActivationParts,
-    SessionTreeLease,
-};
+use super::close::{RetainedProof, failure, prove_zero};
+use crate::{ActivatedSession, ActiveDispatch, CoordinatorActivationHandoff, SessionTreeLease};
 use crate::{ProcessTreeControl, StdinTransport};
 use sage_acp_core::TreeExit;
 use sage_acp_store::{CloseSessionCommand, SendObservation};
@@ -46,72 +43,84 @@ pub(crate) struct IdleZeroState<H: HarnessProcess> {
 }
 
 impl<H: HarnessProcess> IdleCloseBeginState<H> {
-    pub(crate) fn activation(parts: CompletedActivationDriverParts<H>) -> Self {
-        Self::Activation(parts)
-    }
-
-    pub(crate) fn prepared(turn: PreparedActivationTurn<H>) -> Self {
-        Self::Prepared(turn)
-    }
-
     pub(crate) async fn begin(
         self,
         command: CloseSessionCommand,
     ) -> Result<IdleClosingState<H>, Box<CloseFailure<Self>>> {
-        let mut candidate = match self {
-            Self::Candidate(candidate) => {
-                if candidate.command != command {
-                    return Err(failure(Self::Candidate(candidate), CloseError::Intent));
-                }
-                candidate
+        let mut candidate = self.into_candidate(command)?;
+        match candidate.end_session().await {
+            Ok(()) => Ok(IdleClosingState { candidate }),
+            Err(error) => Err(failure(Self::Candidate(candidate), error)),
+        }
+    }
+
+    fn into_candidate(
+        self,
+        command: CloseSessionCommand,
+    ) -> Result<IdleCloseCandidate<H>, Box<CloseFailure<Self>>> {
+        let parts = match &self {
+            Self::Candidate(candidate) if candidate.command != command => {
+                return Err(failure(self, CloseError::Intent));
             }
-            source @ (Self::Activation(_) | Self::Prepared(_)) => {
-                candidate_from_source(source, command)?
-            }
+            Self::Candidate(_) => None,
+            Self::Activation(parts) => Some(parts),
+            Self::Prepared(turn) => Some(&turn.parts),
         };
-        if !candidate.close_committed {
-            if let Err(error) = candidate
-                .lease
-                .close_session(candidate.command.clone())
-                .await
-            {
-                return Err(failure(Self::Candidate(candidate), error.into()));
-            }
-            candidate.close_committed = true;
+        if parts.is_some_and(|parts| parts.owner != command.owner) {
+            return Err(failure(self, CloseError::Intent));
         }
-        if let Some(dispatch) = candidate.dispatch.as_mut() {
-            if dispatch.projection_retry_pending()
-                && let Err(error) = dispatch.retry_projection()
-            {
-                return Err(failure(Self::Candidate(candidate), error.into()));
+        let handoff = match parts.map(|parts| parts.parts.journal().handoff()) {
+            Some(None) => return Err(failure(self, CloseError::Activation)),
+            handoff => handoff.flatten(),
+        };
+        let (parts, dispatch) = match self {
+            Self::Candidate(candidate) => return Ok(candidate),
+            Self::Activation(parts) => (parts, None),
+            Self::Prepared(turn) => (turn.parts, Some(turn.dispatch)),
+        };
+        let (adapter, journal, resources, session) = parts.parts.into_parts();
+        let candidate = IdleCloseCandidate {
+            _adapter: adapter,
+            _resources: resources,
+            _session: session,
+            transport: parts.transport,
+            control: parts.control,
+            lease: journal.into_lease(),
+            dispatch,
+            command,
+            close_committed: false,
+            stdin_closed: false,
+        };
+        if handoff != Some(CoordinatorActivationHandoff::Ready) {
+            return Err(failure(Self::Candidate(candidate), CloseError::Activation));
+        }
+        Ok(candidate)
+    }
+}
+
+impl<H: HarnessProcess> IdleCloseCandidate<H> {
+    async fn end_session(&mut self) -> Result<(), CloseError> {
+        if !self.close_committed {
+            self.lease.close_session(self.command.clone()).await?;
+            self.close_committed = true;
+        }
+        if let Some(dispatch) = self.dispatch.as_mut() {
+            if dispatch.projection_retry_pending() {
+                dispatch.retry_projection()?;
             }
-            if !dispatch.is_terminal()
-                && let Err(error) = dispatch
-                    .observe(
-                        SendObservation::ProcessLost,
-                        None,
-                        candidate.command.now_millis,
-                    )
-                    .await
-            {
-                return Err(failure(Self::Candidate(candidate), error.into()));
+            if !dispatch.is_terminal() {
+                dispatch
+                    .observe(SendObservation::ProcessLost, None, self.command.now_millis)
+                    .await?;
             }
         }
-        if !candidate.stdin_closed {
-            candidate.transport.close();
-            candidate.stdin_closed = true;
+        if !self.stdin_closed {
+            self.transport.close();
+            self.stdin_closed = true;
         }
-        if candidate
-            .control
+        self.control
             .request_graceful_termination(TreeExit::Cancelled)
-            .is_err()
-        {
-            return Err(failure(
-                Self::Candidate(candidate),
-                CloseError::Driver(DriverError::Tree),
-            ));
-        }
-        Ok(IdleClosingState { candidate })
+            .map_err(|_| DriverError::Tree.into())
     }
 }
 
@@ -120,19 +129,15 @@ impl<H: HarnessProcess> IdleClosingState<H> {
         self,
         token: u64,
     ) -> Result<IdleZeroState<H>, Box<CloseFailure<Self>>> {
-        let receipt = match WorkerZeroProof::new(self.candidate.lease.owner().clone(), token) {
-            Ok(receipt) => receipt,
-            Err(error) => return Err(failure(self, error)),
-        };
-        let proof = match self.candidate.control.wait_zero() {
-            Ok((_exit, proof)) => proof,
-            Err(_) => return Err(failure(self, CloseError::Driver(DriverError::Tree))),
-        };
-        Ok(IdleZeroState {
-            candidate: self.candidate,
-            proof: Some(RetainedProof::Native(proof)),
-            receipt,
-        })
+        let candidate = &self.candidate;
+        match prove_zero(candidate.lease.owner(), &candidate.control, token) {
+            Ok((receipt, proof)) => Ok(IdleZeroState {
+                candidate: self.candidate,
+                proof: Some(proof),
+                receipt,
+            }),
+            Err(error) => Err(failure(self, error)),
+        }
     }
 }
 
@@ -153,91 +158,5 @@ impl<H: HarnessProcess> IdleZeroState<H> {
             Ok(()) => Ok(()),
             Err(error) => Err(failure(self, error)),
         }
-    }
-}
-
-fn candidate_from_source<H: HarnessProcess>(
-    source: IdleCloseBeginState<H>,
-    command: CloseSessionCommand,
-) -> Result<IdleCloseCandidate<H>, Box<CloseFailure<IdleCloseBeginState<H>>>> {
-    let (parts, dispatch, active_turn) = match source {
-        IdleCloseBeginState::Activation(parts) => (parts, None, None),
-        IdleCloseBeginState::Prepared(prepared) => {
-            let PreparedActivationTurn {
-                parts,
-                dispatch,
-                active_turn,
-            } = prepared;
-            (parts, Some(dispatch), Some(active_turn))
-        }
-        IdleCloseBeginState::Candidate(candidate) => return Ok(candidate),
-    };
-    if command.owner != parts.owner {
-        return Err(failure(
-            rebuild_source(parts, dispatch, active_turn),
-            CloseError::Intent,
-        ));
-    }
-    let CompletedActivationDriverParts {
-        parts,
-        idle_decoder,
-        transport,
-        control,
-        owner,
-        clock,
-    } = parts;
-    let (adapter, journal, resources, session) = parts.into_parts();
-    let (lease, handoff) = match journal.into_handoff() {
-        Ok(value) => value,
-        Err(journal) => {
-            let parts = CompletedActivationDriverParts {
-                parts: IdleActivationParts::new(adapter, *journal, resources, session),
-                idle_decoder,
-                transport,
-                control,
-                owner,
-                clock,
-            };
-            return Err(failure(
-                rebuild_source(parts, dispatch, active_turn),
-                CloseError::Activation,
-            ));
-        }
-    };
-    let candidate = IdleCloseCandidate {
-        _adapter: adapter,
-        _resources: resources,
-        _session: session,
-        transport,
-        control,
-        lease,
-        dispatch,
-        command,
-        close_committed: false,
-        stdin_closed: false,
-    };
-    if handoff != CoordinatorActivationHandoff::Ready {
-        return Err(failure(
-            IdleCloseBeginState::Candidate(candidate),
-            CloseError::Activation,
-        ));
-    }
-    Ok(candidate)
-}
-
-fn rebuild_source<H: HarnessProcess>(
-    parts: CompletedActivationDriverParts<H>,
-    dispatch: Option<ActiveDispatch>,
-    active_turn: Option<sage_acp_core::ActiveTurnIntent>,
-) -> IdleCloseBeginState<H> {
-    match (dispatch, active_turn) {
-        (Some(dispatch), Some(active_turn)) => {
-            IdleCloseBeginState::Prepared(PreparedActivationTurn {
-                parts,
-                dispatch,
-                active_turn,
-            })
-        }
-        _ => IdleCloseBeginState::Activation(parts),
     }
 }

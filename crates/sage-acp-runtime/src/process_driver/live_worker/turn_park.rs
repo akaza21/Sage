@@ -40,7 +40,7 @@ pub(super) async fn accept_latest_completed<H: HarnessProcess, Auth>(
         envelope.reject(HostError::State);
         return FirstTurnWorkerState::Active(Box::new(active));
     };
-    super::turn_handoff::accept_terminal_once(active, cursor, context, envelope).await
+    super::turn_write::accept_terminal_once(active, cursor, context, envelope).await
 }
 
 pub(super) async fn wait_zero_active<H: HarnessProcess, Auth>(

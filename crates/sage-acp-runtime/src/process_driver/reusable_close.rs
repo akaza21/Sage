@@ -1,4 +1,4 @@
-use super::close::{RetainedProof, failure};
+use super::close::{RetainedProof, failure, prove_zero};
 use crate::SqliteAdapterBatchJournal;
 use crate::{AdapterBatchJournal, ProcessTreeControl, StdinTransport};
 use sage_acp_core::TreeExit;
@@ -79,33 +79,31 @@ impl<H: HarnessProcess, J: AdapterBatchJournal> ReusableCloseBeginState<H, J> {
     pub(crate) async fn begin(
         mut self,
     ) -> Result<ReusableClosingState<H, J>, Box<CloseFailure<Self>>> {
-        if self.command.owner != self.parts.owner {
-            return Err(failure(self, CloseError::Intent));
+        match self.end_session().await {
+            Ok(()) => Ok(ReusableClosingState { candidate: self }),
+            Err(error) => Err(failure(self, error)),
+        }
+    }
+
+    async fn end_session(&mut self) -> Result<(), CloseError> {
+        let parts = &mut self.parts;
+        if self.command.owner != parts.owner {
+            return Err(CloseError::Intent);
         }
         if !self.close_committed {
-            let close_result = match self.parts.lease.as_mut() {
-                Some(lease) => lease.close_session(self.command.clone()).await,
-                None => return Err(failure(self, CloseError::Driver(DriverError::Tree))),
-            };
-            if let Err(error) = close_result {
-                return Err(failure(self, error.into()));
-            }
+            let lease = parts.lease.as_mut().ok_or(DriverError::Tree)?;
+            lease.close_session(self.command.clone()).await?;
             self.close_committed = true;
         }
         if !self.stdin_closed {
-            self.parts.write_close_session();
-            self.parts.transport.close();
+            parts.write_close_session();
+            parts.transport.close();
             self.stdin_closed = true;
         }
-        if self
-            .parts
+        parts
             .control
             .request_graceful_termination(TreeExit::Cancelled)
-            .is_err()
-        {
-            return Err(failure(self, CloseError::Driver(DriverError::Tree)));
-        }
-        Ok(ReusableClosingState { candidate: self })
+            .map_err(|_| DriverError::Tree.into())
     }
 }
 
@@ -122,19 +120,15 @@ impl<H: HarnessProcess, J: AdapterBatchJournal> ReusableClosingState<H, J> {
         self,
         token: u64,
     ) -> Result<ReusableZeroState<H, J>, Box<CloseFailure<Self>>> {
-        let receipt = match WorkerZeroProof::new(self.candidate.parts.owner.clone(), token) {
-            Ok(receipt) => receipt,
-            Err(error) => return Err(failure(self, error)),
-        };
-        let proof = match self.candidate.parts.control.wait_zero() {
-            Ok((_exit, proof)) => proof,
-            Err(_) => return Err(failure(self, CloseError::Driver(DriverError::Tree))),
-        };
-        Ok(ReusableZeroState {
-            candidate: self.candidate,
-            proof: Some(RetainedProof::Native(proof)),
-            receipt,
-        })
+        let parts = &self.candidate.parts;
+        match prove_zero(&parts.owner, &parts.control, token) {
+            Ok((receipt, proof)) => Ok(ReusableZeroState {
+                candidate: self.candidate,
+                proof: Some(proof),
+                receipt,
+            }),
+            Err(error) => Err(failure(self, error)),
+        }
     }
 }
 

@@ -12,12 +12,7 @@ impl RuntimeHost {
         }
         let command = HostCommand::TurnStarted { owner, turn_id };
         let deadline = Instant::now() + self.response_timeout(&command);
-        let (reply, response) = mpsc::sync_channel(1);
-        self.mailbox.try_push(Envelope {
-            command,
-            reply,
-            deadline,
-        })?;
+        let response = self.push(command, deadline)?;
         Ok(StartNotification { response, deadline })
     }
 
@@ -26,12 +21,7 @@ impl RuntimeHost {
         owner: RuntimeOwner,
         cursor: AdapterTurnCursor,
     ) -> Result<TerminalNotification, HostError> {
-        match self.lifecycle.load(Ordering::Acquire) {
-            HOST_RUNNING => {}
-            HOST_AWAITING_EXIT => return Err(HostError::RecoveryRequired),
-            HOST_SHUTDOWN_ACKNOWLEDGED | HOST_JOINED => return Err(HostError::Closed),
-            _ => return Err(HostError::RecoveryRequired),
-        }
+        self.ensure_running()?;
         let command = HostCommand::Terminal { owner, cursor };
         let timeout = self.response_timeout(&command);
         if timeout.is_zero() {
@@ -39,22 +29,34 @@ impl RuntimeHost {
             return Err(HostError::Deadline);
         }
         let deadline = Instant::now() + timeout;
+        let response = self.push(command, deadline)?;
+        Ok(TerminalNotification { response, deadline })
+    }
+
+    fn push(
+        &self,
+        command: HostCommand,
+        deadline: Instant,
+    ) -> Result<mpsc::Receiver<Result<HostReply, HostError>>, HostError> {
         let (reply, response) = mpsc::sync_channel(1);
         self.mailbox.try_push(Envelope {
             command,
             reply,
             deadline,
         })?;
-        Ok(TerminalNotification { response, deadline })
+        Ok(response)
+    }
+
+    fn ensure_running(&self) -> Result<(), HostError> {
+        match self.lifecycle.load(Ordering::Acquire) {
+            HOST_RUNNING => Ok(()),
+            HOST_SHUTDOWN_ACKNOWLEDGED | HOST_JOINED => Err(HostError::Closed),
+            _ => Err(HostError::RecoveryRequired),
+        }
     }
 
     pub(super) fn outcome(&self, command: HostCommand) -> Result<HostOutcome, HostError> {
-        match self.submit(command)? {
-            HostReply::Outcome(outcome) => Ok(outcome),
-            HostReply::NativeRpc(_) | HostReply::Prepared(_) | HostReply::State(_) => {
-                Err(HostError::State)
-            }
-        }
+        self.submit(command)?.outcome()
     }
 
     pub(in crate::runtime_host) fn outcome_with_timeout(
@@ -62,12 +64,7 @@ impl RuntimeHost {
         command: HostCommand,
         timeout: Duration,
     ) -> Result<HostOutcome, HostError> {
-        match self.submit_with_timeout(command, timeout)? {
-            HostReply::Outcome(outcome) => Ok(outcome),
-            HostReply::NativeRpc(_) | HostReply::Prepared(_) | HostReply::State(_) => {
-                Err(HostError::State)
-            }
-        }
+        self.submit_with_timeout(command, timeout)?.outcome()
     }
 
     pub(super) fn outcome_until(
@@ -75,12 +72,7 @@ impl RuntimeHost {
         command: HostCommand,
         deadline: Instant,
     ) -> Result<HostOutcome, HostError> {
-        match self.submit_until(command, deadline)? {
-            HostReply::Outcome(outcome) => Ok(outcome),
-            HostReply::NativeRpc(_) | HostReply::Prepared(_) | HostReply::State(_) => {
-                Err(HostError::State)
-            }
-        }
+        self.submit_until(command, deadline)?.outcome()
     }
 
     pub(super) fn submit(&self, command: HostCommand) -> Result<HostReply, HostError> {
@@ -112,12 +104,7 @@ impl RuntimeHost {
                 | HostCommand::Steer(_)
         );
         let steer = matches!(&command, HostCommand::Steer(_));
-        match self.lifecycle.load(Ordering::Acquire) {
-            HOST_RUNNING => {}
-            HOST_AWAITING_EXIT => return Err(HostError::RecoveryRequired),
-            HOST_SHUTDOWN_ACKNOWLEDGED | HOST_JOINED => return Err(HostError::Closed),
-            _ => return Err(HostError::RecoveryRequired),
-        }
+        self.ensure_running()?;
         if Instant::now() >= deadline {
             if actor_settles_deadline && !steer {
                 return Err(HostError::NotDispatched);
@@ -125,12 +112,7 @@ impl RuntimeHost {
             self.fail_deadline();
             return Err(HostError::Deadline);
         }
-        let (reply, response) = mpsc::sync_channel(1);
-        self.mailbox.try_push(Envelope {
-            command,
-            reply,
-            deadline,
-        })?;
+        let response = self.push(command, deadline)?;
         match response.recv_timeout(deadline.saturating_duration_since(Instant::now())) {
             Ok(reply) => reply,
             Err(mpsc::RecvTimeoutError::Timeout) => {

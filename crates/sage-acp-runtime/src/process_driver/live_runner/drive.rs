@@ -1,71 +1,76 @@
 use std::sync::Weak;
 
-use crate::{HostError, ProjectIntentAuthority, RuntimeHost};
+use crate::adapter_pump::session_config::{
+    hydrate_model_config, write_deferred_fork_release, write_discovered_commands,
+};
+use crate::{AdapterPumpError, HostError, ProjectIntentAuthority, ReaderTerminal, RuntimeHost};
 use sage_acp_core::TreeExit;
 
 use super::{
-    ControlMessage, FirstTurnWorkerContext, FirstTurnWorkerState, HarnessProcess, RunnerAction,
-    RunnerExit, acknowledge_terminal,
-    classification::{control_kind, log_unexpected_mailbox},
+    ControlMessage, FirstTurnWorkerContext, FirstTurnWorkerState, HarnessProcess, RunnerExit,
+    RunnerStep, acknowledge_terminal,
+    classification::log_unexpected_mailbox,
     closing,
     configuration::{
         PendingConfig, fail_pending_config, handle_worker, pending_deadline_millis,
-        settle_idle_refusal, settle_pending_config,
+        settle_pending_config, settle_refusal,
     },
-    failed, failed_with_exit, process_tail, terminal,
+    failed, process_tail, terminal,
 };
 
 mod active;
 
 pub(super) async fn drive<H: HarnessProcess, Auth: ProjectIntentAuthority>(
-    mut state: FirstTurnWorkerState<H>,
+    state: FirstTurnWorkerState<H>,
     context: &FirstTurnWorkerContext<Auth>,
     host: Weak<RuntimeHost>,
 ) -> RunnerExit<H> {
+    let mut pending_config = None;
+    let Err(exit) = run_until_exit(state, context, host, &mut pending_config).await;
+    let error = if exit.shutdown.is_some() {
+        HostError::Closed
+    } else {
+        HostError::RecoveryRequired
+    };
+    fail_pending_config(&mut pending_config, error);
+    exit
+}
+
+async fn run_until_exit<H: HarnessProcess, Auth: ProjectIntentAuthority>(
+    mut state: FirstTurnWorkerState<H>,
+    context: &FirstTurnWorkerContext<Auth>,
+    host: Weak<RuntimeHost>,
+    pending_config: &mut Option<PendingConfig>,
+) -> Result<std::convert::Infallible, RunnerExit<H>> {
     let mut notified = None;
     let mut pending = None;
     let mut started = None;
-    let mut pending_config: Option<PendingConfig> = None;
     let mut eof_deadline_millis = None;
     loop {
         let title_tick = match state.poll_idle_title(false) {
             Ok(pending) => pending.then(|| context.clock.now_millis().saturating_add(100)),
-            Err(_) => {
-                fail_pending_config(&mut pending_config, HostError::RecoveryRequired);
-                return failed(state);
-            }
+            Err(_) => return Err(failed(state)),
         };
 
         match &mut state {
             FirstTurnWorkerState::Reusable(parts) => {
-                parts.completed.hydrate_model_config(&mut parts.transport);
+                let completed = &mut parts.completed;
+                hydrate_model_config(&mut completed.adapter, &mut parts.transport);
+                if completed.idle_decoder.is_frame_aligned() {
+                    write_deferred_fork_release(&mut completed.adapter, &mut parts.transport);
+                }
             }
             FirstTurnWorkerState::Idle(parts) => {
-                parts.parts.write_discovered_commands(&mut parts.transport);
+                write_discovered_commands(&mut parts.parts.adapter, &mut parts.transport);
             }
+            FirstTurnWorkerState::Active(active) => active.settle_steer(),
             _ => {}
         }
-        if let FirstTurnWorkerState::Active(active) = &mut state {
-            active.settle_steer();
-        }
-        state = match super::harness_turn::open_started(
-            state,
-            context,
-            &host,
-            &mut pending_config,
-            &mut started,
-        )
-        .await
-        {
-            Ok(state) => state,
-            Err(exit) => {
-                fail_pending_config(&mut pending_config, HostError::RecoveryRequired);
-                return exit;
-            }
-        };
+        state =
+            super::harness_turn::open_started(state, context, &host, pending_config, &mut started)
+                .await?;
         if super::harness_turn::settle(&mut started).is_err() {
-            fail_pending_config(&mut pending_config, HostError::RecoveryRequired);
-            return failed(state);
+            return Err(failed(state));
         }
         let native_reply = if pending_config
             .as_ref()
@@ -76,7 +81,7 @@ pub(super) async fn drive<H: HarnessProcess, Auth: ProjectIntentAuthority>(
             None
         };
         if settle_pending_config(
-            &mut pending_config,
+            pending_config,
             state.config_pending(),
             state.native_rpc_pending(),
             native_reply,
@@ -84,242 +89,105 @@ pub(super) async fn drive<H: HarnessProcess, Auth: ProjectIntentAuthority>(
             state.abandon_passive_read();
         }
         if let Err(error) = terminal::queue(&state, &host, &notified, &mut pending) {
-            fail_pending_config(&mut pending_config, HostError::RecoveryRequired);
             tracing::warn!(
                 activation_checkpoint = "live_runner.drive.terminal_notification",
                 ?error,
                 "ACP live runner failed before receiving a worker command"
             );
-            return failed(state);
+            return Err(failed(state));
         }
-        let (action, terminal_callback) = match state {
-            FirstTurnWorkerState::Active(active) => match active::step(
-                active,
-                context,
-                &mut pending_config,
-                &mut eof_deadline_millis,
-            )
-            .await
-            {
-                Ok(step) => step,
-                Err(exit) => return exit,
-            },
-            FirstTurnWorkerState::Idle(mut idle) => match context.mailbox.wait_next_until(
-                wait_deadline(
-                    &pending_config,
-                    [eof_deadline_millis, title_tick],
-                    context.clock.as_ref(),
-                ),
-                context.clock.as_ref(),
-            ) {
-                Ok(Some(ControlMessage::StdoutChunk(chunk))) => {
-                    match idle.accept_idle_stdout_chunk(&chunk) {
-                        Ok(()) => (
-                            RunnerAction::Continue(FirstTurnWorkerState::Idle(idle)),
-                            None,
-                        ),
-                        Err(crate::AdapterPumpError::Refused(refusal))
-                            if settle_idle_refusal(&mut pending_config, refusal) =>
-                        {
-                            (
-                                RunnerAction::Continue(FirstTurnWorkerState::Idle(idle)),
-                                None,
-                            )
-                        }
-                        Err(_) => {
-                            fail_pending_config(&mut pending_config, HostError::RecoveryRequired);
-                            return failed(FirstTurnWorkerState::Idle(idle));
-                        }
-                    }
-                }
-                Ok(Some(ControlMessage::Worker(envelope))) => {
-                    handle_worker(
-                        FirstTurnWorkerState::Idle(idle),
-                        context,
-                        envelope,
-                        &mut pending_config,
-                    )
-                    .await
-                }
-                Ok(Some(ControlMessage::ProcessExit(exit))) => {
-                    return failed_with_exit(
-                        FirstTurnWorkerState::Idle(idle),
-                        exit,
-                        &mut pending_config,
-                    );
-                }
-                Ok(Some(ControlMessage::ReaderTerminal(crate::ReaderTerminal::Eof))) => {
-                    eof_deadline_millis = Some(reader_eof_deadline(context.clock.as_ref()));
-                    fail_pending_config(&mut pending_config, HostError::RecoveryRequired);
-                    (
-                        RunnerAction::Continue(FirstTurnWorkerState::Idle(idle)),
-                        None,
-                    )
-                }
-                Ok(None) if pending_config.is_some() || title_tick.is_some() => (
-                    RunnerAction::Continue(FirstTurnWorkerState::Idle(idle)),
-                    None,
-                ),
-                Ok(None) if eof_deadline_millis.is_some() => {
-                    return failed_with_exit(
-                        FirstTurnWorkerState::Idle(idle),
-                        TreeExit::Exited { code: None },
-                        &mut pending_config,
-                    );
-                }
-                result => {
-                    fail_pending_config(&mut pending_config, HostError::RecoveryRequired);
-                    log_unexpected_mailbox("live_runner.drive.idle", &result);
-                    return failed(FirstTurnWorkerState::Idle(idle));
-                }
-            },
-            FirstTurnWorkerState::Reusable(mut parts) => match context.mailbox.wait_next_until(
-                wait_deadline(
-                    &pending_config,
-                    [eof_deadline_millis, title_tick],
-                    context.clock.as_ref(),
-                ),
-                context.clock.as_ref(),
-            ) {
-                Ok(Some(ControlMessage::StdoutChunk(chunk))) => {
-                    match parts
-                        .completed
-                        .accept_idle_stdout_chunk(
-                            &chunk,
-                            context.clock.now_millis(),
-                            &mut parts.transport,
-                        )
-                        .await
-                    {
-                        Ok(()) => (
-                            RunnerAction::Continue(FirstTurnWorkerState::Reusable(parts)),
-                            None,
-                        ),
-                        Err(crate::AdapterPumpError::Refused(refusal))
-                            if settle_idle_refusal(&mut pending_config, refusal) =>
-                        {
-                            (
-                                RunnerAction::Continue(FirstTurnWorkerState::Reusable(parts)),
-                                None,
-                            )
-                        }
-                        Err(error) => {
-                            tracing::warn!(
-                                activation_checkpoint = "live_runner.drive.reusable_stdout",
-                                ?error,
-                                "ACP idle stdout frame rejected between turns"
-                            );
-                            fail_pending_config(&mut pending_config, HostError::RecoveryRequired);
-                            return failed(FirstTurnWorkerState::Reusable(parts));
-                        }
-                    }
-                }
-                Ok(Some(ControlMessage::Worker(envelope))) => {
-                    handle_worker(
-                        FirstTurnWorkerState::Reusable(parts),
-                        context,
-                        envelope,
-                        &mut pending_config,
-                    )
-                    .await
-                }
-                Ok(Some(ControlMessage::ProcessExit(exit))) => {
-                    return failed_with_exit(
-                        FirstTurnWorkerState::Reusable(parts),
-                        exit,
-                        &mut pending_config,
-                    );
-                }
-                Ok(Some(ControlMessage::ReaderTerminal(crate::ReaderTerminal::Eof))) => {
-                    eof_deadline_millis = Some(reader_eof_deadline(context.clock.as_ref()));
-                    fail_pending_config(&mut pending_config, HostError::RecoveryRequired);
-                    (
-                        RunnerAction::Continue(FirstTurnWorkerState::Reusable(parts)),
-                        None,
-                    )
-                }
-                Ok(None) if pending_config.is_some() || title_tick.is_some() => (
-                    RunnerAction::Continue(FirstTurnWorkerState::Reusable(parts)),
-                    None,
-                ),
-                Ok(None) if eof_deadline_millis.is_some() => {
-                    return failed_with_exit(
-                        FirstTurnWorkerState::Reusable(parts),
-                        TreeExit::Exited { code: None },
-                        &mut pending_config,
-                    );
-                }
-                _ => {
-                    fail_pending_config(&mut pending_config, HostError::RecoveryRequired);
-                    return failed(FirstTurnWorkerState::Reusable(parts));
-                }
-            },
-            retained => match context.mailbox.wait_next_until(
-                pending_deadline_millis(&pending_config, context.clock.as_ref()),
-                context.clock.as_ref(),
-            ) {
-                Ok(Some(ControlMessage::StdoutChunk(chunk)))
-                    if matches!(&retained, FirstTurnWorkerState::Prepared { .. }) =>
-                {
-                    let mut retained = retained;
-                    let FirstTurnWorkerState::Prepared { turn, .. } = &mut retained else {
-                        unreachable!()
-                    };
-                    match turn.parts.accept_idle_stdout_chunk(&chunk) {
-                        Ok(()) => (RunnerAction::Continue(retained), None),
-                        Err(crate::AdapterPumpError::Refused(refusal))
-                            if settle_idle_refusal(&mut pending_config, refusal) =>
-                        {
-                            (RunnerAction::Continue(retained), None)
-                        }
-                        Err(_) => {
-                            fail_pending_config(&mut pending_config, HostError::RecoveryRequired);
-                            return failed(retained);
-                        }
-                    }
-                }
-                Ok(Some(ControlMessage::Worker(envelope))) => {
-                    handle_worker(retained, context, envelope, &mut pending_config).await
-                }
-                Ok(Some(message)) if closing(&retained) && process_tail(&message) => {
-                    (RunnerAction::Continue(retained), None)
-                }
-                Ok(None) if pending_config.is_some() => (RunnerAction::Continue(retained), None),
-                result => {
-                    fail_pending_config(&mut pending_config, HostError::RecoveryRequired);
-                    tracing::warn!(
-                        activation_checkpoint = "live_runner.drive.retained",
-                        outcome = ?result
-                            .as_ref()
-                            .ok()
-                            .and_then(|message| message.as_ref())
-                            .map(control_kind),
-                        "ACP retained runner rejected an unexpected mailbox message"
-                    );
-                    return failed(retained);
-                }
-            },
+        let eof = &mut eof_deadline_millis;
+        let (next, terminal_callback) = match state {
+            FirstTurnWorkerState::Active(active) => {
+                active::step(active, context, pending_config, eof).await?
+            }
+            waiting => step(waiting, context, pending_config, eof, title_tick).await?,
         };
-        match action {
-            RunnerAction::Continue(next) => {
-                if terminal_callback.as_ref().is_some_and(|cursor| {
-                    acknowledge_terminal(cursor, &mut pending, &mut notified).is_err()
-                }) {
-                    fail_pending_config(&mut pending_config, HostError::RecoveryRequired);
-                    return failed(next);
+        if terminal_callback.is_some_and(|cursor| {
+            acknowledge_terminal(&cursor, &mut pending, &mut notified).is_err()
+        }) {
+            return Err(failed(next));
+        }
+        state = next;
+    }
+}
+
+async fn step<H: HarnessProcess, Auth: ProjectIntentAuthority>(
+    mut state: FirstTurnWorkerState<H>,
+    context: &FirstTurnWorkerContext<Auth>,
+    pending_config: &mut Option<PendingConfig>,
+    eof_deadline_millis: &mut Option<i64>,
+    title_tick: Option<i64>,
+) -> RunnerStep<H> {
+    let (idle, checkpoint) = match state {
+        FirstTurnWorkerState::Idle(_) => (true, "live_runner.drive.idle"),
+        FirstTurnWorkerState::Reusable(_) => (true, "live_runner.drive.reusable"),
+        _ => (false, "live_runner.drive.retained"),
+    };
+    let clock = context.clock.as_ref();
+    let idle_deadlines = [*eof_deadline_millis, title_tick].map(|at| at.filter(|_| idle));
+    let deadline = wait_deadline(pending_config, idle_deadlines, clock);
+    match context.mailbox.wait_next_until(deadline, clock) {
+        Ok(Some(ControlMessage::Worker(envelope))) => {
+            return handle_worker(state, context, envelope, pending_config).await;
+        }
+        Ok(Some(ControlMessage::StdoutChunk(chunk)))
+            if idle || matches!(state, FirstTurnWorkerState::Prepared { .. }) =>
+        {
+            let accepted = match &mut state {
+                FirstTurnWorkerState::Idle(parts) => parts.accept_idle_stdout_chunk(&chunk),
+                FirstTurnWorkerState::Prepared { turn, .. } => {
+                    turn.parts.accept_idle_stdout_chunk(&chunk)
                 }
-                state = next;
+                FirstTurnWorkerState::Reusable(parts) => {
+                    let transport = &mut parts.transport;
+                    parts
+                        .completed
+                        .accept_idle_stdout_chunk(&chunk, clock.now_millis(), transport)
+                        .await
+                }
+                _ => unreachable!("idle output matched"),
+            };
+            match accepted {
+                Ok(()) => {}
+                Err(AdapterPumpError::Refused(refusal))
+                    if settle_refusal(pending_config, refusal) => {}
+                Err(error) => {
+                    tracing::warn!(
+                        activation_checkpoint = checkpoint,
+                        ?error,
+                        "ACP idle stdout frame rejected between turns"
+                    );
+                    return Err(failed(state));
+                }
             }
-            RunnerAction::Failure(state) => {
-                fail_pending_config(&mut pending_config, HostError::RecoveryRequired);
-                return failed(state);
-            }
-            RunnerAction::Shutdown(state, envelope) => {
-                fail_pending_config(&mut pending_config, HostError::Closed);
-                return super::requested_shutdown(*state, envelope);
-            }
+        }
+        Ok(Some(ControlMessage::ProcessExit(reason))) if idle => {
+            return Err(RunnerExit {
+                state,
+                shutdown: None,
+                reason,
+            });
+        }
+        Ok(Some(ControlMessage::ReaderTerminal(ReaderTerminal::Eof))) if idle => {
+            *eof_deadline_millis = Some(reader_eof_deadline(clock));
+            fail_pending_config(pending_config, HostError::RecoveryRequired);
+        }
+        Ok(Some(message)) if !idle && closing(&state) && process_tail(&message) => {}
+        Ok(None) if pending_config.is_some() || (idle && title_tick.is_some()) => {}
+        Ok(None) if idle && eof_deadline_millis.is_some() => {
+            return Err(RunnerExit {
+                state,
+                shutdown: None,
+                reason: TreeExit::Exited { code: None },
+            });
+        }
+        result => {
+            log_unexpected_mailbox(checkpoint, &result);
+            return Err(failed(state));
         }
     }
+    Ok((state, None))
 }
 
 fn reader_eof_deadline(clock: &dyn crate::DriverClock) -> i64 {

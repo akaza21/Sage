@@ -6,6 +6,7 @@ mod idle_close;
 mod live_runner;
 mod live_worker;
 mod mailbox;
+mod prepare_turn;
 mod prepared_write;
 mod reader;
 mod reusable_close;
@@ -33,13 +34,13 @@ pub(crate) use live_worker::{FirstTurnWorkerRecovery, FirstTurnWorkerState};
 pub(crate) use mailbox::ReaderTerminal;
 pub(crate) use mailbox::{CancelIntent, ControlMessage};
 pub use mailbox::{DriverMailbox, MailboxError};
-pub use prepared_write::{PreparedProcessWrite, PreparedWriteError, PreparedWriteFailure};
+pub(crate) use prepare_turn::TurnStart;
+pub use prepare_turn::{PrepareTurnError, PrepareTurnFailure};
+pub use prepared_write::{PreparedProcessWrite, PreparedWriteError};
 pub(crate) use reader::ProcessExitWatcher;
 pub use reader::{BlockingStdout, BlockingStdoutReader};
 pub(super) use reusable_close::{ReusableCloseBeginState, ReusableClosingState, ReusableZeroState};
-pub(super) use reuse::{
-    CompletedDriverParts, PrepareDriverTurnError, PrepareDriverTurnFailure, RebindFailure,
-};
+pub(super) use reuse::CompletedDriverParts;
 pub use reuse::{PreparedDriverTurn, ZeroProcessHandoff};
 pub use runner_control::{RunnerControl, RunnerProcessControl};
 pub use types::{
@@ -60,5 +61,5 @@ pub use activation::{ActivationDriverError, ActivationProcessDriver};
 pub use activation_parts::{
     ActivationProjectionRecoveryHandoff, ActivationRebindFailure, ActivationZeroProcessHandoff,
     CompletedActivationDriverParts, FirstTurnBindError, FirstTurnBindFailure,
-    PrepareActivationTurnError, PrepareActivationTurnFailure, PreparedActivationTurn,
+    PreparedActivationTurn,
 };

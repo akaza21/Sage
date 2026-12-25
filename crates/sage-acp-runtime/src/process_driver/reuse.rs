@@ -1,17 +1,14 @@
 use crate::SqliteAdapterBatchJournal;
 use std::sync::Arc;
 
+use super::prepare_turn::{PrepareTurnError, PrepareTurnFailure, TurnStart, prepare};
 use crate::{
-    ActiveDispatch, AdapterBatchJournal, CompletedPumpParts, CoordinatorZeroToken, PrepareDispatch,
-    PrepareRecovery, ProjectIntentAuthority, SendCoordinator, SessionTreeLease, StdinTransport,
+    ActiveDispatch, AdapterBatchJournal, CompletedPumpParts, CoordinatorZeroToken, PrepareRecovery,
+    ProjectIntentAuthority, SendCoordinator, SessionTreeLease, StdinTransport,
 };
-use sage_acp_core::ActiveTurnIntent;
-use sage_acp_core::TreeExit;
+use sage_acp_core::{ActiveTurnIntent, HarnessAdapter, TreeExit};
 use sage_acp_protocol::scheduler::RuntimeOwner;
-use sage_acp_store::PrepareTurnCommand;
 use sage_process::error::LaunchError;
-
-mod harness_turn;
 
 use super::{
     DriverClock, DriverError, DriverMailbox, HarnessProcess, ProcessAdapterDriver,
@@ -19,7 +16,10 @@ use super::{
 };
 
 impl<H: HarnessProcess, J: AdapterBatchJournal, L: TreeLeaseOwner> ProcessAdapterDriver<H, J, L> {
-    pub(crate) fn try_complete_turn(self, mailbox: &DriverMailbox) -> CompleteTurnResult<H, J, L> {
+    pub(crate) fn try_complete_turn(
+        mut self,
+        mailbox: &DriverMailbox,
+    ) -> CompleteTurnResult<H, J, L> {
         if !matches!(self.state, DriverState::Running)
             || self.first_delivery_unknown.is_some()
             || self.pending_exit.is_some()
@@ -33,53 +33,23 @@ impl<H: HarnessProcess, J: AdapterBatchJournal, L: TreeLeaseOwner> ProcessAdapte
                 error: DriverError::NotReusable,
             }));
         }
-        let ProcessAdapterDriver {
-            pump,
-            transport,
-            control,
-            lease,
-            owner,
-            clock,
-            state,
-            first_delivery_unknown,
-            durable_mutation_unknown,
-            teardown_detail,
-            harness_error,
-            stderr_watermark,
-            pending_exit,
-        } = self;
-        let completed = match pump.try_into_completed_parts() {
-            Ok(value) => value,
+        match self.pump.try_into_completed_parts() {
+            Ok(completed) => Ok(CompletedDriverParts {
+                completed,
+                transport: self.transport,
+                control: self.control,
+                lease: self.lease,
+                owner: self.owner,
+                clock: self.clock,
+            }),
             Err(error) => {
-                let (pump, _) = *error;
-                return Err(Box::new(RebindFailure {
-                    driver: ProcessAdapterDriver {
-                        pump,
-                        transport,
-                        control,
-                        lease,
-                        owner,
-                        clock,
-                        state,
-                        first_delivery_unknown,
-                        durable_mutation_unknown,
-                        teardown_detail,
-                        harness_error,
-                        stderr_watermark,
-                        pending_exit,
-                    },
+                (self.pump, _) = *error;
+                Err(Box::new(RebindFailure {
+                    driver: self,
                     error: DriverError::NotReusable,
-                }));
+                }))
             }
-        };
-        Ok(CompletedDriverParts {
-            completed,
-            transport,
-            control,
-            lease,
-            owner,
-            clock,
-        })
+        }
     }
 
     pub fn take_zero_process_handoff(
@@ -130,26 +100,6 @@ pub(crate) struct CompletedDriverParts<
     pub(super) clock: Arc<dyn DriverClock>,
 }
 
-#[derive(Debug, thiserror::Error)]
-pub(crate) enum PrepareDriverTurnError {
-    #[error("the reusable driver no longer owns its live session tree")]
-    MissingLease,
-    #[error("durable next-Turn preparation failed")]
-    Prepare(crate::CoordinatorError),
-    #[error("a duplicate next-Turn intent requires authoritative recovery")]
-    Duplicate,
-    #[error("the store-minted next-Turn identity is invalid")]
-    Identity,
-    #[error("the quiescent driver could not bind the prepared Turn")]
-    Rebind(DriverError),
-}
-
-pub(crate) struct PrepareDriverTurnFailure<P> {
-    pub parts: P,
-    pub recovery: Option<PrepareRecovery>,
-    pub error: PrepareDriverTurnError,
-}
-
 pub struct PreparedDriverTurn<H: HarnessProcess, J: AdapterBatchJournal = SqliteAdapterBatchJournal>
 {
     pub driver: ProcessAdapterDriver<H, J>,
@@ -178,7 +128,7 @@ impl<H: HarnessProcess, J: AdapterBatchJournal, L: TreeLeaseOwner> CompletedDriv
     }
 
     fn rebind(
-        self,
+        mut self,
         bind: impl FnOnce(
             CompletedPump<H, J>,
         ) -> Result<
@@ -186,22 +136,14 @@ impl<H: HarnessProcess, J: AdapterBatchJournal, L: TreeLeaseOwner> CompletedDriv
             Box<(CompletedPump<H, J>, crate::AdapterPumpError)>,
         >,
     ) -> BindTurnResult<H, J, L> {
-        let Self {
-            completed,
-            transport,
-            control,
-            lease,
-            owner,
-            clock,
-        } = self;
-        match bind(completed) {
+        match bind(self.completed) {
             Ok(pump) => Ok(ProcessAdapterDriver {
                 pump,
-                transport,
-                control,
-                lease,
-                owner,
-                clock,
+                transport: self.transport,
+                control: self.control,
+                lease: self.lease,
+                owner: self.owner,
+                clock: self.clock,
                 state: DriverState::Running,
                 first_delivery_unknown: None,
                 durable_mutation_unknown: false,
@@ -211,16 +153,9 @@ impl<H: HarnessProcess, J: AdapterBatchJournal, L: TreeLeaseOwner> CompletedDriv
                 pending_exit: None,
             }),
             Err(error) => {
-                let (completed, _) = *error;
+                (self.completed, _) = *error;
                 Err(Box::new(RebindFailure {
-                    driver: Self {
-                        completed,
-                        transport,
-                        control,
-                        lease,
-                        owner,
-                        clock,
-                    },
+                    driver: self,
                     error: DriverError::NotReusable,
                 }))
             }
@@ -242,52 +177,37 @@ impl<H: HarnessProcess, J: AdapterBatchJournal> CompletedDriverParts<H, J> {
     pub(crate) async fn prepare_and_bind<Auth: ProjectIntentAuthority>(
         self,
         coordinator: &SendCoordinator<Auth>,
-        command: PrepareTurnCommand,
-    ) -> Result<PreparedDriverTurn<H, J>, Box<PrepareDriverTurnFailure<Self>>> {
-        let Some(lease) = self.lease.as_ref() else {
-            return Err(Box::new(PrepareDriverTurnFailure {
-                parts: self,
-                recovery: None,
-                error: PrepareDriverTurnError::MissingLease,
-            }));
+        start: TurnStart,
+    ) -> Result<PreparedDriverTurn<H, J>, Box<PrepareTurnFailure<Self>>> {
+        let harness = matches!(start, TurnStart::Harness { .. });
+        let prepared = match self.lease.as_ref() {
+            Some(lease) => {
+                let authority = self.completed.adapter.harness_turn_authority();
+                prepare(lease, coordinator, authority, start).await
+            }
+            None => Err((None, PrepareTurnError::MissingLease)),
         };
-        let prepared = match lease.prepare_turn(coordinator, command).await {
+        let (dispatch, active_turn) = match prepared {
             Ok(prepared) => prepared,
-            Err(failure) => {
-                let crate::PrepareFailure { error, recovery } = *failure;
-                return Err(Box::new(PrepareDriverTurnFailure {
+            Err((recovery, error)) => {
+                return Err(Box::new(PrepareTurnFailure {
                     parts: self,
                     recovery,
-                    error: PrepareDriverTurnError::Prepare(error),
+                    error,
                 }));
             }
         };
-        let dispatch = match prepared {
-            PrepareDispatch::Applied(dispatch) => *dispatch,
-            PrepareDispatch::Duplicate => {
-                return Err(Box::new(PrepareDriverTurnFailure {
-                    parts: self,
-                    recovery: None,
-                    error: PrepareDriverTurnError::Duplicate,
-                }));
-            }
+        let bound = if harness {
+            self.rebind(|completed| completed.bind_harness_turn(active_turn))
+        } else {
+            self.bind_turn(active_turn)
         };
-        let active_turn = match ActiveTurnIntent::store_minted(dispatch.turn_id().clone()) {
-            Ok(active_turn) => active_turn,
-            Err(_) => {
-                return Err(Box::new(PrepareDriverTurnFailure {
-                    parts: self,
-                    recovery: Some(PrepareRecovery::Committed(Box::new(dispatch))),
-                    error: PrepareDriverTurnError::Identity,
-                }));
-            }
-        };
-        match self.bind_turn(active_turn) {
+        match bound {
             Ok(driver) => Ok(PreparedDriverTurn { driver, dispatch }),
-            Err(failure) => Err(Box::new(PrepareDriverTurnFailure {
+            Err(failure) => Err(Box::new(PrepareTurnFailure {
                 parts: failure.driver,
                 recovery: Some(PrepareRecovery::Committed(Box::new(dispatch))),
-                error: PrepareDriverTurnError::Rebind(failure.error),
+                error: PrepareTurnError::Rebind(failure.error),
             })),
         }
     }

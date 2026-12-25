@@ -1,6 +1,9 @@
 use crate::CoordinatorZeroToken;
 use crate::SqliteAdapterBatchJournal;
-use crate::{AdapterBatchJournal, SessionCoordinatorError, SessionTreeLease, ZeroProcessProof};
+use crate::{
+    AdapterBatchJournal, ProcessTreeControl, SessionCoordinatorError, SessionTreeLease,
+    ZeroProcessProof,
+};
 use sage_acp_protocol::scheduler::RuntimeOwner;
 use sage_acp_store::{CloseSessionCommand, FinalizeCloseCommand, SendObservation, SessionMutation};
 
@@ -25,11 +28,7 @@ impl WorkerZeroProof {
 
     pub(super) fn actual_bytes(&self) -> Option<usize> {
         self.owner
-            .project_id
-            .as_str()
-            .len()
-            .checked_add(self.owner.chat_id.as_str().len())?
-            .checked_add(self.owner.session_id.as_str().len())?
+            .id_bytes()
             .checked_add(std::mem::size_of::<u64>() * 2)
     }
 }
@@ -45,11 +44,17 @@ pub enum CloseError {
     #[error("the prepared Turn close transition failed")]
     Turn(#[from] crate::CoordinatorError),
     #[error("the active Turn close transition failed")]
-    Write(PreparedWriteError),
+    Write(#[from] PreparedWriteError),
     #[error("the process tree close transition failed")]
     Driver(DriverError),
     #[error("the zero-process proof token is invalid or exhausted")]
     Proof,
+}
+
+impl From<DriverError> for CloseError {
+    fn from(error: DriverError) -> Self {
+        Self::Driver(error)
+    }
 }
 
 pub struct CloseFailure<S> {
@@ -65,6 +70,11 @@ pub struct ClosingProcessWrite<
     command: CloseSessionCommand,
 }
 
+type ZeroProcess<H> = (
+    WorkerZeroProof,
+    ZeroProcessHandoff<SessionTreeLease, ZeroProofOf<H>>,
+);
+
 pub struct ActiveCloseBeginState<
     H: HarnessProcess,
     J: AdapterBatchJournal = SqliteAdapterBatchJournal,
@@ -75,7 +85,6 @@ pub struct ActiveCloseBeginState<
     cancel_committed: bool,
     cancel_dispatched: bool,
     cancel_delivery_ambiguous: bool,
-    durable_mutation_unknown: bool,
     authoritative_projection: Option<sage_acp_protocol::contract::ProjectionRevision>,
 }
 
@@ -153,9 +162,8 @@ impl<H: HarnessProcess, J: AdapterBatchJournal> ActiveCloseBeginState<H, J> {
         let cancel_dispatched = active.cancel_was_dispatched();
         let cancel_delivery_ambiguous = active.cancel_requires_convergence();
         if active.turn.driver.take_durable_mutation_unknown() {
-            active = active.mark_durable_mutation_unknown();
+            active.mark_durable_mutation_unknown();
         }
-        let durable_mutation_unknown = active.durable_mutation_unknown();
         Self {
             active,
             command,
@@ -163,7 +171,6 @@ impl<H: HarnessProcess, J: AdapterBatchJournal> ActiveCloseBeginState<H, J> {
             cancel_committed,
             cancel_dispatched,
             cancel_delivery_ambiguous,
-            durable_mutation_unknown,
             authoritative_projection: None,
         }
     }
@@ -173,169 +180,106 @@ impl<H: HarnessProcess, J: AdapterBatchJournal> ActiveCloseBeginState<H, J> {
     }
 
     pub async fn begin(mut self) -> Result<ClosingProcessWrite<H, J>, Box<CloseFailure<Self>>> {
-        let owner = self.active.turn.driver.runtime_owner().clone();
-        if self.command.owner != owner {
-            return Err(failure(self, CloseError::Intent));
+        match self.stop_turn().await {
+            Ok(()) => Ok(ClosingProcessWrite {
+                active: self.active,
+                command: self.command,
+            }),
+            Err(error) => Err(failure(self, error)),
         }
-        if self.durable_mutation_unknown {
-            let (active, mutation) = match self
-                .active
-                .reconcile_durable_mutation_unknown(self.command.now_millis)
-                .await
-            {
-                Ok(value) => value,
-                Err(write) => {
-                    self.active = write.state;
-                    return Err(failure(self, CloseError::Write(write.error)));
-                }
-            };
-            self.active = active;
+    }
+
+    async fn stop_turn(&mut self) -> Result<(), CloseError> {
+        let active = &mut self.active;
+        let now_millis = self.command.now_millis;
+        if self.command.owner != *active.turn.driver.runtime_owner() {
+            return Err(CloseError::Intent);
+        }
+        if active.durable_mutation_unknown() {
+            let mutation = active
+                .reconcile_durable_mutation_unknown(now_millis)
+                .await?;
             self.authoritative_projection = Some(mutation.projection_revision);
-            self.durable_mutation_unknown = false;
         }
         if !self.close_committed {
             let mut durable_command = self.command.clone();
             if let Some(projection) = self.authoritative_projection {
                 durable_command.expected_projection_revision = projection;
             }
-            let close_result = match self.active.turn.driver.lease.as_mut() {
-                Some(lease) => lease.close_session(durable_command).await,
-                None => return Err(failure(self, CloseError::Driver(DriverError::Tree))),
-            };
-            if let Err(error) = close_result {
-                return Err(failure(self, error.into()));
-            }
+            let lease = active.turn.driver.lease.as_mut().ok_or(DriverError::Tree)?;
+            lease.close_session(durable_command).await?;
             self.close_committed = true;
         }
-        self.active = match self.active.accept_latest_durable_terminal() {
-            Ok(active) => active,
-            Err(write) => {
-                self.active = write.state;
-                return Err(failure(self, CloseError::Write(write.error)));
-            }
-        };
-        if !self.active.turn.dispatch.is_terminal() && self.active.ready_for_write() {
-            self.active = match self
-                .active
-                .observe(SendObservation::ProcessLost, self.command.now_millis)
-                .await
-            {
-                Ok(active) => active,
-                Err(write) => {
-                    self.active = write.state;
-                    return Err(failure(self, CloseError::Write(write.error)));
-                }
-            };
+        active.accept_latest_durable_terminal()?;
+        if !active.turn.dispatch.is_terminal() && active.ready_for_write() {
+            active
+                .observe(SendObservation::ProcessLost, now_millis)
+                .await?;
         }
-        if !self.active.turn.dispatch.is_terminal() {
+        if !active.turn.dispatch.is_terminal() {
             let cancel =
-                self.active
+                active
                     .cancel_intent()
                     .cloned()
                     .unwrap_or_else(|| crate::HostCancelIntent {
-                        owner,
-                        turn_id: self.active.turn.dispatch.turn_id().clone(),
+                        owner: self.command.owner.clone(),
+                        turn_id: active.turn.dispatch.turn_id().clone(),
                         client_intent_id: self.command.client_intent_id.clone(),
-                        now_millis: self.command.now_millis,
+                        now_millis,
                     });
             if !self.cancel_committed {
-                self.active = match self.active.begin_cancel(&cancel).await {
-                    Ok(active) => active,
-                    Err(write) => {
-                        self.active = write.state;
-                        return Err(failure(self, CloseError::Write(write.error)));
-                    }
-                };
+                active.begin_cancel(&cancel).await?;
                 self.cancel_committed = true;
             }
             if !self.cancel_dispatched && !self.cancel_delivery_ambiguous {
-                self.active = match self.active.dispatch_cancel(&cancel).await {
-                    Ok(active) => active,
-                    Err(write) => {
-                        let mut write = *write;
-                        let _ = write.state.turn.driver.request_host_termination();
-                        self.active = write.state;
-                        self.cancel_delivery_ambiguous = true;
-                        return Err(failure(self, CloseError::Write(write.error)));
-                    }
-                };
+                if let Err(error) = active.dispatch_cancel(&cancel).await {
+                    let _ = active.turn.driver.request_host_termination();
+                    self.cancel_delivery_ambiguous = true;
+                    return Err(error.into());
+                }
                 self.cancel_dispatched = true;
             }
         }
-        if self.active.turn.driver.teardown_cause().is_none()
-            && let Err(error) = self.active.turn.driver.request_host_close()
-        {
-            return Err(failure(self, CloseError::Driver(error)));
+        if active.turn.driver.teardown_cause().is_none() {
+            active.turn.driver.request_host_close()?;
         }
-        Ok(ClosingProcessWrite {
-            active: self.active,
-            command: self.command,
-        })
+        Ok(())
     }
 }
 
 impl<H: HarnessProcess, J: AdapterBatchJournal> ClosingProcessWrite<H, J> {
     pub async fn converge_zero(
-        self,
+        mut self,
         token: u64,
         now_millis: i64,
     ) -> Result<ZeroCloseState<H, J>, Box<CloseFailure<Self>>> {
-        let Self {
-            mut active,
-            command,
-        } = self;
-        active = match active.accept_latest_durable_terminal() {
-            Ok(active) => active,
-            Err(write) => {
-                let write = *write;
-                return Err(failure(
-                    Self {
-                        active: write.state,
-                        command,
-                    },
-                    CloseError::Write(write.error),
-                ));
-            }
-        };
-        if !active.turn.dispatch.is_terminal() {
-            active = match active
-                .observe(SendObservation::ProcessLost, now_millis)
-                .await
-            {
-                Ok(active) => active,
-                Err(write) => {
-                    let write = *write;
-                    return Err(failure(
-                        Self {
-                            active: write.state,
-                            command,
-                        },
-                        CloseError::Write(write.error),
-                    ));
-                }
-            };
+        match self.take_zero_process(token, now_millis).await {
+            Ok((receipt, handoff)) => Ok(ZeroCloseState {
+                active: self.active,
+                lease: handoff.lease,
+                proof: Some(RetainedProof::Native(handoff.proof)),
+                command: self.command,
+                receipt,
+            }),
+            Err(error) => Err(failure(self, error)),
         }
-        let receipt = match WorkerZeroProof::new(active.turn.driver.runtime_owner().clone(), token)
-        {
-            Ok(receipt) => receipt,
-            Err(error) => {
-                return Err(failure(Self { active, command }, error));
-            }
-        };
-        let handoff = match active.turn.driver.take_zero_process_handoff() {
-            Ok(handoff) => handoff,
-            Err(error) => {
-                return Err(failure(Self { active, command }, CloseError::Driver(error)));
-            }
-        };
-        let ZeroProcessHandoff { lease, proof, .. } = handoff;
-        Ok(ZeroCloseState {
-            active,
-            lease,
-            proof: Some(RetainedProof::Native(proof)),
-            command,
-            receipt,
-        })
+    }
+
+    async fn take_zero_process(
+        &mut self,
+        token: u64,
+        now_millis: i64,
+    ) -> Result<ZeroProcess<H>, CloseError> {
+        let active = &mut self.active;
+        active.accept_latest_durable_terminal()?;
+        if !active.turn.dispatch.is_terminal() {
+            active
+                .observe(SendObservation::ProcessLost, now_millis)
+                .await?;
+        }
+        let driver = &mut active.turn.driver;
+        let receipt = WorkerZeroProof::new(driver.runtime_owner().clone(), token)?;
+        Ok((receipt, driver.take_zero_process_handoff()?))
     }
 }
 
@@ -361,4 +305,14 @@ impl<H: HarnessProcess, J: AdapterBatchJournal> ZeroCloseState<H, J> {
 
 pub(super) fn failure<S>(state: S, error: CloseError) -> Box<CloseFailure<S>> {
     Box::new(CloseFailure { state, error })
+}
+
+pub(super) fn prove_zero<Tree: ProcessTreeControl>(
+    owner: &RuntimeOwner,
+    control: &Tree,
+    token: u64,
+) -> Result<(WorkerZeroProof, RetainedProof<Tree::ZeroProof>), CloseError> {
+    let receipt = WorkerZeroProof::new(owner.clone(), token)?;
+    let (_exit, proof) = control.wait_zero().map_err(|_| DriverError::Tree)?;
+    Ok((receipt, RetainedProof::Native(proof)))
 }

@@ -1,17 +1,35 @@
 use std::sync::Arc;
 
-use crate::{HostError, ProjectIntentAuthority};
+use crate::{HostError, HostPromptIntent, ProjectIntentAuthority};
+use sage_acp_core::HarnessAdapter;
 
 use super::super::{
     ActiveCloseBeginState, CompletedActivationDriverParts, CompletedDriverParts, DriverError,
     HarnessProcess, IdleCloseBeginState, PreparedActivationTurn, PreparedProcessWrite,
-    ReusableCloseBeginState, WorkerCommand, WorkerEnvelope, WorkerReply,
+    ReusableCloseBeginState, TurnStart, WorkerCommand, WorkerEnvelope, WorkerReply,
 };
 use super::turn_write::{TurnAttempt, TurnStep, keep_active};
 use super::{ClosingStage, FirstTurnWorkerContext, FirstTurnWorkerState, closing};
 
 #[path = "turn/prepare_error.rs"]
 mod prepare_error;
+
+fn validate_command_prompt(
+    adapter: &impl HarnessAdapter,
+    intent: &HostPromptIntent,
+) -> Result<(), HostError> {
+    let prompt = &intent.command.prompt;
+    if let Some(refusal) = adapter.prompt_refusal(prompt, intent.access_mode) {
+        return Err(HostError::PromptRefused(refusal));
+    }
+    if let Some(revision) = prompt.command_revision {
+        adapter
+            .available_commands()
+            .validate(revision, prompt.as_str())
+            .map_err(|_| HostError::Intent)?;
+    }
+    Ok(())
+}
 
 pub(super) async fn handle_reusable<H: HarnessProcess, Auth: ProjectIntentAuthority>(
     parts: Box<CompletedDriverParts<H>>,
@@ -25,10 +43,7 @@ pub(super) async fn handle_reusable<H: HarnessProcess, Auth: ProjectIntentAuthor
                 responder.respond(Err(HostError::Intent));
                 return FirstTurnWorkerState::Reusable(parts);
             }
-            if let Err(error) = parts
-                .completed
-                .validate_command_prompt(&intent.command.prompt, intent.access_mode)
-            {
+            if let Err(error) = validate_command_prompt(&parts.completed.adapter, &intent) {
                 responder.respond(Err(error));
                 return FirstTurnWorkerState::Reusable(parts);
             }
@@ -38,7 +53,10 @@ pub(super) async fn handle_reusable<H: HarnessProcess, Auth: ProjectIntentAuthor
             }
             let prompt = intent.command.prompt.clone();
             match parts
-                .prepare_and_bind(&context.coordinator, intent.command)
+                .prepare_and_bind(
+                    &context.coordinator,
+                    TurnStart::Message(Box::new(intent.command)),
+                )
                 .await
             {
                 Ok(turn) => {
@@ -82,10 +100,7 @@ pub(super) async fn handle_idle<H: HarnessProcess, Auth: ProjectIntentAuthority>
                 responder.respond(Err(HostError::Intent));
                 return FirstTurnWorkerState::Idle(parts);
             }
-            if let Err(error) = parts
-                .parts
-                .validate_command_prompt(&intent.command.prompt, intent.access_mode)
-            {
+            if let Err(error) = validate_command_prompt(&parts.parts.adapter, &intent) {
                 responder.respond(Err(error));
                 return FirstTurnWorkerState::Idle(parts);
             }
@@ -95,7 +110,10 @@ pub(super) async fn handle_idle<H: HarnessProcess, Auth: ProjectIntentAuthority>
             }
             let prompt = intent.command.prompt.clone();
             match parts
-                .prepare_first_turn(&context.coordinator, intent.command)
+                .prepare_first_turn(
+                    &context.coordinator,
+                    TurnStart::Message(Box::new(intent.command)),
+                )
                 .await
             {
                 Ok(turn) => {
@@ -111,7 +129,7 @@ pub(super) async fn handle_idle<H: HarnessProcess, Auth: ProjectIntentAuthority>
             }
         }
         WorkerCommand::BeginClose(command) => {
-            closing::begin_idle(IdleCloseBeginState::activation(*parts), command, responder).await
+            closing::begin_idle(IdleCloseBeginState::Activation(*parts), command, responder).await
         }
         _ => {
             responder.respond(Err(HostError::State));
@@ -133,7 +151,7 @@ pub(super) async fn handle_prepared<H: HarnessProcess, Auth>(
         WorkerCommand::BeginClose(command) if command.owner == context.owner => {
             drop(prompt);
             return closing::begin_idle(
-                IdleCloseBeginState::prepared(*turn),
+                IdleCloseBeginState::Prepared(*turn),
                 command.clone(),
                 envelope.into_parts().1,
             )
@@ -192,36 +210,24 @@ pub(super) async fn handle_active<H: HarnessProcess, Auth>(
         } if owner == &context.owner => {
             let request_id = request_id.clone();
             let decision = decision.clone();
-            match active
-                .turn
-                .driver
-                .resolve_permission(&request_id, decision)
-                .await
-            {
-                Ok(()) => {
-                    envelope.respond(Ok(WorkerReply::Unit));
-                    FirstTurnWorkerState::Active(active)
-                }
-                Err(error) => {
-                    envelope.respond(Err(match error {
-                        DriverError::PermissionWithdrawn => HostError::PermissionWithdrawn,
-                        _ => HostError::RecoveryRequired,
-                    }));
-                    FirstTurnWorkerState::Active(active)
-                }
-            }
+            let driver = &mut active.turn.driver;
+            let resolved = driver.resolve_permission(&request_id, decision).await;
+            envelope.respond(match resolved {
+                Ok(()) => Ok(WorkerReply::Unit),
+                Err(DriverError::PermissionWithdrawn) => Err(HostError::PermissionWithdrawn),
+                Err(_) => Err(HostError::RecoveryRequired),
+            });
+            FirstTurnWorkerState::Active(active)
         }
         WorkerCommand::DispatchCancel(intent)
             if intent.owner == context.owner
                 && intent.turn_id == *active.turn.dispatch.turn_id() =>
         {
             match active.dispatch_cancel(intent).await {
-                Ok(active) => {
-                    envelope.respond(Ok(WorkerReply::Unit));
-                    FirstTurnWorkerState::Active(Box::new(active))
-                }
-                Err(failure) => keep_active(*failure, envelope),
+                Ok(()) => envelope.respond(Ok(WorkerReply::Unit)),
+                Err(error) => keep_active(&mut active, &error, envelope),
             }
+            FirstTurnWorkerState::Active(active)
         }
         WorkerCommand::Steer { .. } => {
             let deadline = envelope.deadline();
