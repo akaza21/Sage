@@ -214,7 +214,7 @@ fn render_pinned_app_row(
                         .flex_1()
                         .min_w(px(200.0))
                         .child(icon)
-                        .child(title_and_detail(app.title.clone(), url, palette)),
+                        .child(title_and_detail(app.title.clone(), url.truncate(), palette)),
                 )
                 .child(
                     h_flex()

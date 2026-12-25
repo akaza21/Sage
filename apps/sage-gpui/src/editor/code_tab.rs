@@ -239,8 +239,7 @@ impl CodeTabView {
 
     pub(super) fn open_in_notch(&self, search: ActiveOverlay, cx: &mut Context<Self>) {
         self.state.update(cx, |state, cx| {
-            state.overlay = Some(search);
-            cx.notify();
+            state.show_overlay(search, cx);
         });
     }
 

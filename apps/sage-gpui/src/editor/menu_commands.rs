@@ -203,8 +203,7 @@ impl EditorView {
                 state.open_settings_section(SettingsSection::Shortcuts, cx);
             }),
             EditorCommand::CustomizeLayout => self.state.update(cx, |state, cx| {
-                state.overlay = Some(ActiveOverlay::CustomizeLayout);
-                cx.notify();
+                state.show_overlay(ActiveOverlay::CustomizeLayout, cx);
             }),
             EditorCommand::LargerCode => self.change_font_size(true, cx),
             EditorCommand::SmallerCode => self.change_font_size(false, cx),

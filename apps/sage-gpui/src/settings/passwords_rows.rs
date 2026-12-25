@@ -73,7 +73,7 @@ pub(super) fn render_provider_card(
                     .child(Icon::new(icon).size(px(16.0)).text_color(icon_color))
                     .child(title_and_detail(
                         provider.label(),
-                        muted_text(px(12.0), desc, palette),
+                        muted_text(px(12.0), desc, palette).truncate(),
                         palette,
                     )),
             )
@@ -162,7 +162,7 @@ pub(super) fn render_credential_row(
         },
     );
     item_row(
-        title_and_detail(entry.origin.clone(), shown_name, palette),
+        title_and_detail(entry.origin.clone(), shown_name.truncate(), palette),
         h_flex().child(copy_user).child(copy_password).child(delete),
     )
 }

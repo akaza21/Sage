@@ -143,7 +143,11 @@ impl WorkbenchState {
     }
 
     pub fn open_onboarding(&mut self, cx: &mut Context<Self>) {
-        self.overlay = Some(ActiveOverlay::Onboarding);
+        self.show_overlay(ActiveOverlay::Onboarding, cx);
+    }
+
+    pub fn show_overlay(&mut self, overlay: ActiveOverlay, cx: &mut Context<Self>) {
+        self.overlay = Some(overlay);
         cx.notify();
     }
 
@@ -303,8 +307,7 @@ impl WorkbenchState {
 
     pub(crate) fn pick_branch(&mut self, root_id: String, cx: &mut Context<Self>) {
         self.editor_folders.branch_repository = Some(root_id);
-        self.overlay = Some(ActiveOverlay::Branches);
-        cx.notify();
+        self.show_overlay(ActiveOverlay::Branches, cx);
     }
 
     pub(crate) fn pick_branch_in_front(&mut self, cx: &mut Context<Self>) {

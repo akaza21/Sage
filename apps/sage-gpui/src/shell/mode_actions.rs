@@ -2,27 +2,10 @@ use gpui::{Context, FocusHandle, Window};
 use sage_domain::chat::WorkbenchWindowMode;
 
 use super::WorkbenchView;
-use super::keybindings::{CloseEditorTab, OpenMenuBar, ToggleWindowMode};
+use super::keybindings::{CloseEditorTab, OpenMenuBar};
 use super::tray::TrayController;
 
 impl WorkbenchView {
-    pub(super) fn on_toggle_mode(
-        &mut self,
-        _: &ToggleWindowMode,
-        _: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        self.state.update(cx, |s, cx| {
-            let next = match s.window_mode {
-                WorkbenchWindowMode::Agent => WorkbenchWindowMode::Editor,
-                WorkbenchWindowMode::Surface | WorkbenchWindowMode::Editor => {
-                    WorkbenchWindowMode::Agent
-                }
-            };
-            s.set_window_mode(next, cx);
-        });
-    }
-
     pub(super) fn show_active_turns_in_tray(
         &mut self,
         turn_sig: (u64, u64, usize),
@@ -37,10 +20,6 @@ impl WorkbenchView {
         {
             tray.0.update_active_turns(active);
         }
-    }
-
-    pub(super) fn switch_mode(&self, mode: WorkbenchWindowMode, cx: &mut Context<Self>) {
-        self.state.update(cx, |s, cx| s.set_window_mode(mode, cx));
     }
 
     pub(super) fn on_open_menu_bar(

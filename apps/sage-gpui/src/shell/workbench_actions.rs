@@ -4,7 +4,7 @@ use gpui::{App, Context, Entity, FocusHandle, Focusable as _, KeyDownEvent, Subs
 use sage_domain::chat::WorkbenchWindowMode;
 
 use super::WorkbenchView;
-use super::keybindings::{DismissOverlay, FindInChat, NewChat, ToggleRightPane, ToggleSidebar};
+use super::keybindings::DismissOverlay;
 use crate::state::{ActiveOverlay, RightPaneLens, WorkbenchState};
 
 /// Dismisses floating popovers on window deactivation and closes the image/diagram lightbox
@@ -182,66 +182,6 @@ impl WorkbenchView {
             self.state.update(cx, |s, cx| s.step_lightbox(delta, cx));
             cx.stop_propagation();
         }
-    }
-
-    pub(super) fn on_toggle_sidebar(
-        &mut self,
-        _: &ToggleSidebar,
-        _: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        self.state.update(cx, |s, cx| s.toggle_sidebar(cx));
-    }
-
-    pub(super) fn on_toggle_overview(
-        &mut self,
-        _: &super::ToggleOverview,
-        _: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        self.state.update(cx, |s, cx| s.toggle_overview(cx));
-    }
-
-    pub(super) fn on_toggle_right_pane(
-        &mut self,
-        _: &ToggleRightPane,
-        _: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        self.state.update(cx, |s, cx| s.toggle_right_side(cx));
-    }
-
-    pub(super) fn on_new_chat(&mut self, _: &NewChat, _: &mut Window, cx: &mut Context<Self>) {
-        self.state.update(cx, |s, cx| {
-            s.create_new_chat(cx);
-        });
-    }
-
-    pub(super) fn on_find_in_chat(
-        &mut self,
-        _: &FindInChat,
-        _: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let handled = self.state.update(cx, |s, cx| {
-            if s.window_mode == WorkbenchWindowMode::Agent || s.shows_editor_chat() {
-                s.chat_find_open = !s.chat_find_open;
-                cx.notify();
-                true
-            } else {
-                false
-            }
-        });
-        if !handled {
-            cx.propagate();
-        }
-    }
-
-    pub(super) fn open_overlay(&mut self, target: ActiveOverlay, cx: &mut Context<Self>) {
-        self.state.update(cx, |s, cx| {
-            s.overlay = Some(target);
-            cx.notify();
-        });
     }
 
     pub(super) fn schedule_focus_active_composer(

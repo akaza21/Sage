@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use gpui::{
     AnyElement, App, Entity, FontWeight, Image, InteractiveElement as _, IntoElement, MouseButton,
-    ParentElement as _, RenderOnce, Styled as _, ViewElement, Window, div, hsla,
+    ParentElement as _, RenderImage, RenderOnce, Styled as _, ViewElement, Window, div, hsla,
     prelude::FluentBuilder as _, px, relative,
 };
 use gpui_component::{Icon, IconName, h_flex, v_flex};
@@ -17,11 +17,12 @@ use super::lightbox_thumbs::{
     decoded_image_dimensions, render_lightbox_more_popover, render_lightbox_stage,
     render_lightbox_thumbs,
 };
+use super::overview_parts::count_pill;
 use crate::mermaid::zoom_stage::{ZoomStageState, render_stage_zoom_controls};
 use crate::popover::{PopoverDismissRegistry, bounds_tracker};
 use crate::state::{ImageLightboxState, LightboxImageItem, WorkbenchState};
 use crate::theme::SagePalette;
-use crate::ui::ghost_icon_button;
+use crate::ui::{ghost_icon_button, picks};
 
 struct LightboxView {
     lb: ImageLightboxState,
@@ -65,7 +66,6 @@ impl RenderOnce for LightboxView {
         let track = window.use_keyed_state("sage-lb-key", cx, |_, _| LightboxKeyTrack::default());
         let st_vp = window.use_keyed_state("sage-lb-stage", cx, |_, _| ZoomStageState::default());
         let scale = window.scale_factor();
-        let inv_scale = 1.0 / scale.clamp(1.0, 3.0);
         let stage_bounds = st_vp.read(cx).bounds.get();
         let (stage_w, stage_h) = stage_bounds
             .map(|b| {
@@ -90,15 +90,7 @@ impl RenderOnce for LightboxView {
                 .and_then(|(src, raw)| {
                     crate::mermaid::measure_diagram_natural_size(src, *raw, p.is_dark)
                 })
-                .or_else(|| {
-                    current.render_image.as_ref().map(|ri| {
-                        let sz = ri.size(0);
-                        (
-                            (sz.width.0.max(1) as f32 * inv_scale).max(1.0),
-                            (sz.height.0.max(1) as f32 * inv_scale).max(1.0),
-                        )
-                    })
-                })
+                .or_else(|| (current.render_image.as_deref()).map(|image| shown_size(image, scale)))
                 .or_else(|| {
                     self.current_decoded
                         .as_deref()
@@ -191,15 +183,7 @@ impl RenderOnce for LightboxView {
         let avail_h = (stage_h - 24.0).max(120.0);
         let (base_w, base_h) = diagram_intrinsic
             .or_else(|| track.read(cx).natural_size)
-            .or_else(|| {
-                effective.render_image.as_ref().map(|ri| {
-                    let sz = ri.size(0);
-                    (
-                        (sz.width.0.max(1) as f32 * inv_scale).max(1.0),
-                        (sz.height.0.max(1) as f32 * inv_scale).max(1.0),
-                    )
-                })
-            })
+            .or_else(|| (effective.render_image.as_deref()).map(|image| shown_size(image, scale)))
             .or_else(|| decoded.and_then(|im| decoded_image_dimensions(im)))
             .unwrap_or((avail_w, avail_h));
         let vp_now = st_vp.read(cx).viewport;
@@ -294,6 +278,12 @@ impl RenderOnce for LightboxView {
     }
 }
 
+fn shown_size(image: &RenderImage, scale: f32) -> (f32, f32) {
+    let size = image.size(0);
+    let side = |pixels: i32| (pixels.max(1) as f32 / scale.clamp(1.0, 3.0)).max(1.0);
+    (side(size.width.0), side(size.height.0))
+}
+
 struct LightboxHeaderCtx<'a> {
     current: &'a LightboxImageItem,
     index_and_len: (usize, usize),
@@ -342,7 +332,6 @@ fn render_header(ctx: LightboxHeaderCtx<'_>, cx: &App) -> AnyElement {
             ),
         );
 
-    let (prev_st, next_st, close_st) = (state.clone(), state.clone(), state.clone());
     let title = div()
         .max_w(px(220.0))
         .truncate()
@@ -358,41 +347,23 @@ fn render_header(ctx: LightboxHeaderCtx<'_>, cx: &App) -> AnyElement {
     h_flex()
         .flex_shrink_0()
         .gap(px(6.0))
-        .items_center()
         .child(icon)
         .child(title)
         .child(div().flex_1().min_w_0())
         .child(zoom_bar)
         .when(len > 1, |row| {
-            let pill = div()
-                .px(px(6.0))
-                .h(px(20.0))
-                .rounded(px(5.0))
-                .bg(p.row_hover)
-                .border_1()
-                .border_color(p.hairline)
-                .flex()
-                .items_center()
-                .text_size(px(10.5))
-                .text_color(p.text_muted)
-                .child(format!("{} / {len}", cur + 1));
-            let prev = ghost_icon_button("lb-prev", IconName::ArrowLeft, "Previous image");
-            let next = ghost_icon_button("lb-next", IconName::ArrowRight, "Next image");
-            row.child(pill)
-                .child(prev.on_click(move |_, _, cx| {
-                    prev_st.update(cx, |s, cx| s.step_lightbox(-1, cx));
-                }))
-                .child(next.on_click(move |_, _, cx| {
-                    next_st.update(cx, |s, cx| s.step_lightbox(1, cx));
-                }))
+            let step = |id, icon: IconName, label, by| {
+                ghost_icon_button(id, icon, label)
+                    .on_click(picks(state, move |s, _, cx| s.step_lightbox(by, cx)))
+            };
+            row.child(count_pill(format!("{} / {len}", cur + 1), p).h(px(20.0)))
+                .child(step("lb-prev", IconName::ArrowLeft, "Previous image", -1))
+                .child(step("lb-next", IconName::ArrowRight, "Next image", 1))
         })
         .child(more_btn)
         .child(
-            ghost_icon_button("lb-close", IconName::Close, "Close preview").on_click(
-                move |_, _, cx| {
-                    close_st.update(cx, |s, cx| s.close_lightbox(cx));
-                },
-            ),
+            ghost_icon_button("lb-close", IconName::Close, "Close preview")
+                .on_click(picks(state, |s, _, cx| _ = s.close_lightbox(cx))),
         )
         .into_any_element()
 }
