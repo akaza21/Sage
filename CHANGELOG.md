@@ -112,6 +112,10 @@ and Sage uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 - A page in the browser stays sharp above 100% zoom. Before, its text turned slightly blurry a moment after the page loaded.
 - A long question from an agent is shown whole in the chat, also when its answers have explanations.
+- A long question from an agent is shown whole in the chat, also when its answers have explanations. A scrollbar shows when there are more answers below.
+- A waiting message says how many text files it carries. Editing it, or undoing a sent message, puts the files back as files instead of as text in the message box.
+- The first message of a thread started from Now no longer shows twice for a moment when the thread is opened in Agent.
+- Screen readers hear that a greyed out button or menu row is unavailable.
 - Now lists the subagents an agent started by itself under the only running thread, as Threads and Agent do.
 - A chat no longer keeps empty agent headings after background subagents report back, also in chats from before.
 - When a project or the chats without a project are full, Sage says so once, in plain words and with a way out.

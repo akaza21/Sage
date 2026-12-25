@@ -2,8 +2,7 @@
 
 use gpui::{
     App, ClickEvent, Div, Entity, InteractiveElement, IntoElement, MouseButton, ParentElement,
-    SharedString, Stateful, StatefulInteractiveElement, Styled, Window, div,
-    prelude::FluentBuilder, px,
+    SharedString, StatefulInteractiveElement, Styled, Window, div, prelude::FluentBuilder, px,
 };
 use gpui_component::input::{Input, InputState};
 use gpui_component::{Icon, IconName, Sizable as _, StyledExt as _, h_flex, v_flex};
@@ -12,7 +11,7 @@ pub(super) use super::ui_metrics::{
     card_surface, format_mb, linear_card, metric_tile, utilization_bar,
 };
 use crate::theme::{SagePalette, density_px};
-use crate::ui::KeyboardStop as _;
+use crate::ui::{CanDisable, KeyboardStop as _, ReadAsDisabled as _};
 pub(super) use crate::ui::{
     SegmentSize, action_button, divider, icon_button, inline_pill, section_header, section_heading,
     segment_pill, segmented_bar, status_badge, switch_control,
@@ -238,7 +237,7 @@ pub(super) fn icon_action_button(
     disabled: bool,
     palette: SagePalette,
     on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
-) -> Stateful<Div> {
+) -> CanDisable {
     icon_button(id.into(), Icon::new(icon).size(px(13.5)), label)
         .bg(palette.card)
         .border_1()
@@ -258,6 +257,7 @@ pub(super) fn icon_action_button(
             .keyboard_stop(&palette)
             .on_click(on_click)
         })
+        .read_as_disabled(disabled)
 }
 
 /// Subtle right-aligned value/action + trailing chevron (`>` / `v`) Linear disclosure button.

@@ -26,7 +26,8 @@ impl SentMessage {
     pub fn from_item(item: &ItemProjection) -> Option<Self> {
         let (own_text, files) = sage_acp_core::split_attached_files(prompt_text(item)?);
         let text = if own_text.trim().is_empty() {
-            files.join(", ")
+            let names: Vec<_> = files.iter().map(|file| file.label).collect();
+            names.join(", ")
         } else {
             own_text
         };
