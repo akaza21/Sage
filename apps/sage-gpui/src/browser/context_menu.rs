@@ -8,7 +8,7 @@ pub(in crate::browser) use nav_history::{dismiss_menu_popover, nav_icon_btn};
 use gpui::{AnyElement, App, ClipboardItem, Context, SharedString, Window, point, px};
 use sage_browser::render_page_prompt;
 
-use crate::state::DRAFT_CHAT_KEY;
+use crate::state::{DRAFT_CHAT_KEY, PAGE_LABEL};
 use crate::theme::SagePalette;
 
 use super::BrowserPane;
@@ -70,7 +70,7 @@ impl BrowserPane {
         let title = self.tab_title().unwrap_or_else(|| host.clone());
         let title = sage_browser::redact_console(&title);
         let (label, detail) = if selected.is_empty() {
-            (format!("Page @ {host}"), format!("{title} ({host})"))
+            (format!("{PAGE_LABEL}{title}"), format!("{title} ({host})"))
         } else {
             let start = selected.chars().take(48).collect();
             (format!("Selection @ {host}"), start)

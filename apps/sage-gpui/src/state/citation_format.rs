@@ -9,6 +9,7 @@ pub(super) const MAX_CITATION_QUOTE_BYTES: usize = 1024;
 pub(super) const MAX_CITATION_COMMENT_BYTES: usize = 2048;
 pub(super) const MAX_CITATION_LABEL_BYTES: usize = 160;
 pub const LINE_COMMENT_LABEL: &str = "Comment · ";
+pub const PAGE_LABEL: &str = "Page: ";
 const CITATION_CHIP_PREVIEW_CHARS: usize = 56;
 
 pub(super) fn sanitize_multiline_bounded(raw: &str, max_bytes: usize) -> String {
@@ -112,6 +113,8 @@ pub fn compose_prompt(
             && let Some((place, comment)) = c.payload.split_once('\n')
         {
             Some(format!("{comment}\n(Comment on `{place}`)"))
+        } else if c.label.starts_with(PAGE_LABEL) {
+            Some(c.payload.clone())
         } else {
             Some(format!("[Context: {}]\n{}", c.label, c.payload))
         }

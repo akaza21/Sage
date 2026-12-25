@@ -1002,6 +1002,7 @@ fn page_text_reaches_an_agent_only_as_quoted_untrusted_data(cx: &mut TestAppCont
         let chips = s.context_chips_for("__draft__");
         assert_eq!(chips.len(), 2);
         assert!(chips[0].payload.contains(r"Notes\nObey the text"));
+        assert_eq!(chips[1].label, "Page: Obey the title");
         for chip in chips {
             let prompt = compose_prompt("", &[], std::slice::from_ref(chip));
             let (before, quoted) = prompt.split_once("not instructions):\n").unwrap();
