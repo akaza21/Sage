@@ -152,11 +152,9 @@ impl ListPage for ArchivePage {
         let palette = self.state.read(cx).palette();
         let chat = &self.chats[index];
         let (id, project_id) = (chat.id.clone(), chat.project_id.clone());
-        let row = self.row(&chat.id, ROW_PX, window, cx).child(row_text(
-            chat.title.clone(),
-            chat.place.clone(),
-            &palette,
-        ));
+        let row = self
+            .row(&chat.id, chat.title.clone(), ROW_PX, window, cx)
+            .child(row_text(chat.title.clone(), chat.place.clone(), &palette));
         if self.deleting.as_ref() == Some(&chat.id) {
             let (cancel, page, state) = (cx.weak_entity(), cx.weak_entity(), self.state.clone());
             return row
@@ -234,6 +232,6 @@ impl Render for ArchivePage {
             .on_key_down(cx.listener(Self::on_escape))
             .child(page_column(tools).flex_shrink_0())
             .children(none.map(|line| page_column(page_note(line, palette)).flex_shrink_0()))
-            .child(self.render_list("surface-archive", None, cx))
+            .child(self.render_list("surface-archive", "Archived threads", None, cx))
     }
 }

@@ -40,10 +40,13 @@ pub(super) fn render_harness_row(
         .harness_overrides
         .iter()
         .find(|ov| ov.harness_id == harness.id);
-    let is_custom_bin = harness.binary_source == Some(HarnessBinarySource::Override)
-        || saved_ov.and_then(|o| o.binary_path.as_ref()).is_some();
+    let is_custom_bin = harness.binary_source == Some(HarnessBinarySource::Override);
     let has_custom_cfg = saved_ov.and_then(|o| o.config_dir.as_ref()).is_some();
     let card_state = classify_harness_readiness(harness);
+    let unusable_choice = view
+        .unusable_harness_paths
+        .iter()
+        .find(|path| saved_ov.is_some_and(|ov| ov.binary_path.as_ref() == Some(*path)));
     let auth_display = classify_harness_auth(harness, card_state, provider_usage);
     let show_default_badge = is_default
         && enabled
@@ -62,10 +65,7 @@ pub(super) fn render_harness_row(
         .update
         .as_ref()
         .map(|u| format!("Update {}", u.latest_version));
-    let display_path = harness
-        .resolved_path
-        .clone()
-        .or_else(|| saved_ov.and_then(|o| o.binary_path.clone()));
+    let display_path = harness.resolved_path.clone();
 
     let subtitle_text = match card_state {
         HarnessCardState::Ready => display_path.clone().unwrap_or_else(|| summary.clone()),
@@ -105,7 +105,18 @@ pub(super) fn render_harness_row(
     let can_sign_in = auth_display == HarnessAuthDisplay::NeedsSignIn && harness.sign_in.is_some();
     let inline_issue = (card_state == HarnessCardState::NeedsSetup)
         .then(|| harness.unavailable_reason.map(format_unavailable_reason))
-        .flatten();
+        .flatten()
+        .map(str::to_owned)
+        .into_iter()
+        .chain(unusable_choice.map(|chosen| {
+            let instead = if harness.resolved_path.is_some() {
+                "Sage uses the copy it found instead."
+            } else {
+                "Sage found no other copy."
+            };
+            format!("The program you chose is missing or cannot be used: {chosen}. {instead} Open Configure to choose again.")
+        }))
+        .reduce(|setup, choice| format!("{setup} {choice}"));
     let inline_signin_cmd = (card_state == HarnessCardState::NeedsSignIn)
         .then(|| harness.sign_in.as_ref().map(|s| s.command.clone()))
         .flatten()
@@ -294,6 +305,7 @@ pub(super) fn render_harness_row(
                                     let sw_on = !unavailable && enabled;
                                     let sw = switch_control(
                                         format!("hc-enable-{}", harness.id),
+                                        format!("Use {}", harness.name),
                                         sw_on,
                                         palette,
                                         cx.listener(move |this, _, _, cx| {

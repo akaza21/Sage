@@ -13,6 +13,7 @@ use crate::agent::ChatSlot;
 use crate::popover::{popover_surface, render_anchored_popover};
 use crate::state::{WorkbenchState, composer::file_mention};
 use crate::theme::SagePalette;
+use crate::ui::KeyboardStop as _;
 
 const ROOM_FOR_PROJECTS_BELOW: gpui::Pixels = px(810.0);
 
@@ -233,6 +234,7 @@ pub(super) fn render_full_access_confirm(
                         .flex()
                         .items_center()
                         .cursor_pointer()
+                        .menu_stop("Cancel", palette)
                         .text_size(px(12.0))
                         .font_weight(FontWeight::MEDIUM)
                         .text_color(palette.text_secondary)
@@ -261,6 +263,7 @@ pub(super) fn render_full_access_confirm(
                         .flex()
                         .items_center()
                         .cursor_pointer()
+                        .menu_stop("Enable Full Access", palette)
                         .text_size(px(12.0))
                         .font_weight(FontWeight::MEDIUM)
                         .text_color(palette.text_inverse)

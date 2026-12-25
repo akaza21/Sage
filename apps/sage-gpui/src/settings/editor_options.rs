@@ -14,7 +14,7 @@ use super::editor_choices::{EditorOption, GROUPS, OPTIONS};
 use crate::popover::{BoundsCell, PopoverAnchor, bounds_tracker};
 use crate::state::WorkbenchState;
 use crate::theme::SagePalette;
-use crate::ui::{ContextMenu, ContextMenuItem};
+use crate::ui::{ContextMenu, ContextMenuItem, follow_keyboard};
 
 const MODIFIED: &str = "@modified";
 const NARROW_PX: f32 = 640.0;
@@ -387,12 +387,9 @@ impl Render for EditorOptions {
                             .relative()
                             .flex_1()
                             .min_w_0()
-                            .child(
+                            .child(follow_keyboard(
                                 v_flex()
-                                    .id("editor-options-scroll")
                                     .size_full()
-                                    .overflow_y_scroll()
-                                    .track_scroll(&tab.scroll)
                                     .pt(px(12.0))
                                     .pb(px(300.0))
                                     .children(groups)
@@ -404,7 +401,9 @@ impl Render for EditorOptions {
                                                 .child("No Settings Found"),
                                         )
                                     }),
-                            )
+                                "editor-options-scroll",
+                                &tab.scroll,
+                            ))
                             .child(Scrollbar::vertical(&tab.scroll)),
                     ),
             )

@@ -233,7 +233,10 @@ impl WorkbenchState {
         match self.runtime.create_chat(project_id) {
             Ok(chat_id) => Some(self.finish_created_chat(from_draft, chat_id, cx)),
             Err(err) => {
-                self.push_toast(format!("Could not create chat: {err}"), true);
+                self.push_toast(
+                    format!("Could not create chat. {}", err.public_message()),
+                    true,
+                );
                 cx.notify();
                 None
             }
@@ -246,7 +249,10 @@ impl WorkbenchState {
         match self.runtime.create_private_chat() {
             Ok(chat_id) => Some(self.finish_created_chat(from_draft, chat_id, cx)),
             Err(err) => {
-                self.push_toast(format!("Could not create chat: {err}"), true);
+                self.push_toast(
+                    format!("Could not create chat. {}", err.public_message()),
+                    true,
+                );
                 cx.notify();
                 None
             }

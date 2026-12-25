@@ -72,7 +72,10 @@ impl WorkbenchState {
                         }
                     }
                     Err(error) => {
-                        state.push_toast(format!("Couldn't start a side thread: {error}"), true);
+                        state.push_toast(
+                            format!("Couldn't start a side thread. {}", error.public_message()),
+                            true,
+                        );
                     }
                 }
                 cx.notify();

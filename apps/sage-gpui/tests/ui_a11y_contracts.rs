@@ -30,6 +30,8 @@ fn main() {
     let rt = BackendRuntime::open_in(profile).unwrap();
     let proj = rt.create_project(&repo).unwrap().project.unwrap();
     let chat = rt.create_chat(&proj.id).unwrap();
+    rt.rename_chat(&proj.id, &chat, "Plan the release").unwrap();
+    let untitled_chat = rt.create_chat(&proj.id).unwrap();
     rt.upsert_chat_artifact(&sage_core::artifacts::CreateArtifactInput {
         id: "plan".into(),
         project_id: proj.id.clone(),
@@ -72,6 +74,8 @@ fn main() {
                         pr(102, "Ship polish", S::Merged),
                     ],
                 );
+                s.composer_drafts
+                    .insert(untitled_chat, "Not sent yet".into());
                 s.select_chat(chat, cx);
                 s
             });
@@ -152,7 +156,7 @@ type Enter = fn(&mut WorkbenchState, &mut gpui::Context<WorkbenchState>);
 #[cfg(windows)]
 fn surfaces() -> Vec<(String, Enter)> {
     use sage_domain::chat::WorkbenchWindowMode as M;
-    use sage_gpui::state::{RightPaneLens as L, SettingsSection as S};
+    use sage_gpui::state::{RightPaneLens as L, SettingsSection as S, SurfacePage as P};
     let mut out: Vec<(String, Enter)> = vec![
         ("agent".into(), |_, _| {}),
         ("agent/changes".into(), |s, cx| {
@@ -194,6 +198,15 @@ fn surfaces() -> Vec<(String, Enter)> {
         ("Editor", |s, cx| s.open_settings_section(S::Editor, cx)),
     ];
     out.push(("surface".into(), |s, cx| s.set_window_mode(M::Surface, cx)));
+    out.push(("surface/threads".into(), |s, cx| {
+        s.open_surface_page(P::Threads, cx)
+    }));
+    out.push(("surface/projects".into(), |s, cx| {
+        s.open_surface_page(P::Projects, cx)
+    }));
+    out.push(("surface/recents".into(), |s, cx| {
+        s.open_surface_page(P::Recents, cx)
+    }));
     out.push(("agent/return".into(), |s, cx| {
         s.set_window_mode(M::Agent, cx)
     }));
@@ -230,6 +243,34 @@ fn unnamed_buttons(surface: &str, json: &str) -> Vec<String> {
         "Save, export, and more",
     ];
     let mut missing: Vec<String> = Vec::new();
+    let expected: &[(&str, &str)] = match surface {
+        "agent" | "surface" => &[
+            ("Button", "Add to message"),
+            ("Button", "Model: "),
+            ("Button", "Access: "),
+        ],
+        "surface/threads" => &[
+            ("ListBoxOption", "Plan the release"),
+            ("ListBoxOption", "New chat"),
+        ],
+        "surface/projects" => &[("ListBoxOption", "repo")],
+        "surface/recents" => &[("ListBoxOption", "Plan the release")],
+        "settings/Appearance" => &[
+            ("Tab", "Keyboard Shortcuts"),
+            ("RadioButton", "Linear Charcoal"),
+            ("Switch", "Reduce Motion"),
+        ],
+        _ => &[],
+    };
+    for (role, name) in expected {
+        let named = |n: &serde_json::Value| {
+            let label = n["aria"]["label"].as_str().unwrap_or_default();
+            n["aria"]["role"] == *role && label.starts_with(name)
+        };
+        if !nodes.values().any(named) {
+            missing.push(format!("{surface}: no {role} named {name:?}"));
+        }
+    }
     if surface == "agent" {
         let ov_n = labels
             .iter()

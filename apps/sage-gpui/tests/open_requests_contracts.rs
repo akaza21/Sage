@@ -7,11 +7,11 @@ use gpui::{
     TestAppContext, VisualTestContext, point, px, size,
 };
 use sage_acp_protocol::access_mode::SessionAccessMode;
-use sage_acp_protocol::intent::ImageMediaType;
+use sage_acp_protocol::intent::{ImageMediaType, ImageSource};
 use sage_acp_protocol::permissions::PermissionDecision;
 use sage_acp_protocol::{
     contract::{BoundedVec, SafeText, SageItemId, SageTurnId},
-    lifecycle::ServerRequestState,
+    lifecycle::{ServerRequestState, TurnState},
 };
 use sage_acp_store::{ItemContent, ItemProjection, TurnProjection, hex_digest};
 use sage_core::time::now_millis;
@@ -1321,6 +1321,83 @@ fn a_refused_subagent_is_one_of_the_actions_and_not_a_subagent(cx: &mut TestAppC
 }
 
 #[gpui::test]
+fn a_finished_turn_without_anything_to_show_has_no_row(cx: &mut TestAppContext) {
+    let mut now = open_now(cx, &[]);
+    let (chat, _) = finished_chat(&mut now, "Fixed");
+    let empty = Uuid::new_v4().to_string();
+    let row: &'static str = format!("turn-row-{empty}").leak();
+    let picture = ItemContent::Image {
+        media_type: ImageMediaType::Png,
+        data_url: SafeText::new("image", "data:image/png;base64,iVBORw0KGgo=").unwrap(),
+        source: ImageSource::Agent,
+    };
+    let states = [
+        (TurnState::Running, None, true),
+        (TurnState::Completed, None, false),
+        (TurnState::Completed, Some(picture), true),
+    ];
+    for (at, (state, content, is_shown)) in states.into_iter().enumerate() {
+        change_turns(&now.state, &chat, now.cx, |turns| {
+            turns.drain(..at.min(1));
+            let mut reported = turns[0].clone();
+            let mut item = reported.items.as_slice()[0].clone();
+            reported.id = SageTurnId::parse(empty.clone()).unwrap();
+            reported.state = state;
+            let items = content.map(|content| {
+                item.content = content;
+                item
+            });
+            reported.items = BoundedVec::new("items", items.into_iter().collect()).unwrap();
+            turns.insert(0, reported);
+        });
+        assert_eq!(now.shows(row), is_shown, "{state:?}");
+    }
+}
+
+#[gpui::test]
+fn the_only_running_thread_on_now_lists_the_agents_own_subagents(cx: &mut TestAppContext) {
+    let mut now = open_now(cx, &[]);
+    install_every_agent(&mut now);
+    let (rt, project) =
+        (now.state).read_with(now.cx, |s, _| (s.runtime.clone(), s.projects[0].id.clone()));
+    let chat = only_chat(&rt);
+    let ids = seed_turn(&rt, &project, &chat, "running", 10);
+    seed_item(&rt, &chat, &ids, "completed", ASKED, 11);
+    let reader = r#"{"kind":"collaboration","payload":{"label":"Reader","message":null,"receiverLabels":[],"operation":"started","agentKey":"reader"}}"#;
+    let item = seed_item(&rt, &chat, &ids, "completed", reader, 12);
+    (now.state).update(now.cx, |s, cx| {
+        s.handle_backend_event(BackendEvent::Resync, cx);
+    });
+    for _ in 0..3 {
+        now.settle(1_000);
+    }
+    assert!(now.shows("now-only-thread"));
+    assert!(now.shows(format!("now-subagent-{item}").leak()));
+}
+
+#[gpui::test]
+fn a_full_project_says_so_once_and_keeps_the_text(cx: &mut TestAppContext) {
+    let mut now = open_now(cx, &[]);
+    install_every_agent(&mut now);
+    let (rt, project) =
+        (now.state).read_with(now.cx, |s, _| (s.runtime.clone(), s.projects[0].id.clone()));
+    while rt.create_chat(&project).is_ok() {}
+    now.cx.simulate_input("Fix the login");
+    now.cx.simulate_keystrokes("enter");
+    for _ in 0..3 {
+        now.settle(1_000);
+    }
+    assert!(now.shows("send-error-banner-new-thread"));
+    now.state.read_with(now.cx, |s, _| {
+        let error = &s.last_send_errors[NEW_THREAD_KEY];
+        assert!(error.contains("Archive a thread"), "{error}");
+        assert!(!error.contains("resource limit"), "{error}");
+        assert!(s.toasts.is_empty(), "the message box already says it");
+        assert_eq!(s.composer_drafts[NEW_THREAD_KEY], "Fix the login");
+    });
+}
+
+#[gpui::test]
 fn a_thread_and_its_side_thread_wait_on_now_as_one(cx: &mut TestAppContext) {
     let mut now = open_now(cx, &[]);
     let (chat, _) = finished_chat(&mut now, "Fixed");
@@ -1380,12 +1457,15 @@ fn a_pin_waits_for_the_new_first_message_after_a_rewind(cx: &mut TestAppContext)
             [&ids[1], &next[1]],
         )
         .unwrap();
-    seed_item(&rt, &chat, &next, "completed", ASKED, 30);
+    let continued = r#"{"kind":"text","payload":{"role":"user","text":"Go on\n\n[Context: Login · Summary + login.rs]\nThis is a summary"}}"#;
+    seed_item(&rt, &chat, &next, "completed", continued, 30);
     now.state.update(now.cx, |s, cx| {
         s.reload_chat_page(&project, &chat, cx);
     });
     now.settle(1_000);
     assert!(now.shows("pinned-request-primary"));
+    let pinned = now.state.read_with(now.cx, |s, _| s.pinned_request(&chat));
+    assert_eq!(pinned.as_deref(), Some("Go on"), "without Sage's summary");
 }
 
 #[gpui::test]
@@ -2524,10 +2604,19 @@ fn unsent_work_is_back_after_a_crash_and_nothing_is_sent(cx: &mut TestAppContext
         assert!(s.push_attachment(&other, attachment, cx));
         s.upsert_citation_chip(&other, citation.clone(), cx);
         s.select_access_mode_for_chat(&chat, Some(SessionAccessMode::Ask), cx);
-        for (text, plan) in [("first", true), ("second", false)] {
+        for (text, plan) in [("frist", true), ("second", false)] {
             let images = vec![image.clone(); 2];
             assert!(s.queue_prompt_with_plan_and_images(&chat, text.into(), plan, images, cx));
         }
+    });
+    bench.play(SETTLED);
+    bench.state.update(bench.vcx, |s, cx| {
+        let edited = s.queued_prompts_for(&chat)[0].id;
+        s.edit_queued_prompt(&chat, edited, cx);
+        s.restored_drafts.clear();
+        s.clear_composer_extras(&chat, cx);
+        let images = vec![image.clone(); 2];
+        assert!(s.queue_prompt_with_plan_and_images(&chat, "first".into(), true, images, cx));
         s.select_access_mode_for_chat(&chat, Some(SessionAccessMode::Auto), cx);
     });
     bench.play(SETTLED);
@@ -3696,6 +3785,23 @@ fn a_question_in_a_chat_is_answered_by_its_buttons(cx: &mut TestAppContext) {
     vcx.simulate_click(second.center(), Modifiers::none());
     settle(vcx);
     assert_eq!(tries(vcx), 1);
+}
+
+#[gpui::test]
+fn a_long_question_in_a_chat_is_shown_whole(cx: &mut TestAppContext) {
+    let long = "Which of the two ways should the login keep the session alive? ".repeat(5);
+    let asked = QUESTION
+        .replace(
+            r#""question":"Which one?""#,
+            &format!(r#""question":"{long}""#),
+        )
+        .replace(r#""description":"""#, &format!(r#""description":"{long}""#));
+    let (_, _, vcx) = open_chat_with_a_request(cx, &asked);
+    let question = vcx.debug_bounds("request-question").expect("question");
+    assert!(question.size.height >= px(110.0), "{question:?}");
+    let card = vcx.debug_bounds("perm-card-question").expect("card");
+    let answers = vcx.debug_bounds("perm-actions").expect("answers");
+    assert!(answers.bottom() <= card.bottom(), "{answers:?} {card:?}");
 }
 
 #[gpui::test]

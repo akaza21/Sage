@@ -64,8 +64,8 @@ pub use self::probes::RESOURCES_AUTO_POLL_INTERVAL_SECS;
 pub use self::resources::{format_cpu_percent, format_process_count};
 
 use gpui::{
-    AppContext as _, Context, Entity, InteractiveElement as _, IntoElement, ParentElement, Render,
-    StatefulInteractiveElement as _, Styled, Subscription, Task, Window, div, px,
+    AppContext as _, Context, Entity, IntoElement, ParentElement, Render, Styled, Subscription,
+    Task, Window, div, px,
 };
 use gpui_component::{
     h_flex,
@@ -90,6 +90,7 @@ use self::shortcuts::ShortcutsPage;
 use self::voice::VoiceRuntimeStatus;
 use crate::runtime::{ExternalCliStatus, ExternalVaultProvider, VerifiedHarnessBinary};
 use crate::state::WorkbenchState;
+use crate::ui::follow_keyboard;
 
 pub struct SettingsView {
     pub state: Entity<WorkbenchState>,
@@ -114,6 +115,7 @@ pub struct SettingsView {
     pub(super) harness_update_check: bool,
     pub(super) models_seq: u64,
     pub(super) harness_overrides: Vec<HarnessOverride>,
+    pub(super) unusable_harness_paths: Vec<String>,
     pub(super) expanded_harness_id: Option<String>,
     pub(super) harness_draft_for: Option<String>,
     pub(super) harness_bin_input: Entity<InputState>,
@@ -249,6 +251,7 @@ impl SettingsView {
             harness_update_check: snap.harness_update_check,
             models_seq: 0,
             harness_overrides: snap.harness_overrides,
+            unusable_harness_paths: Vec::new(),
             expanded_harness_id: None,
             harness_draft_for: None,
             harness_bin_input,
@@ -367,18 +370,17 @@ impl Render for SettingsView {
             .px(px(32.0))
             .py(px(36.0))
             .child(body);
-        let scroll = v_flex()
-            .id("settings-section-scroll")
-            .size_full()
-            .overflow_y_scroll()
-            .track_scroll(&self.section_scroll)
-            .child(content);
+        let scroll = v_flex().size_full().child(content);
         let pane = div()
             .relative()
             .flex_1()
             .min_h_0()
             .w_full()
-            .child(scroll)
+            .child(follow_keyboard(
+                scroll,
+                "settings-section-scroll",
+                &self.section_scroll,
+            ))
             .child(Scrollbar::vertical(&self.section_scroll));
         h_flex()
             .items_start()

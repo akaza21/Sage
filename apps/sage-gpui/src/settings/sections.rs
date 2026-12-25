@@ -10,7 +10,7 @@ use super::SettingsView;
 use super::curated_themes::{active_curated_theme_id, render_curated_theme_grid};
 use super::ui::{
     SegmentSize, action_button, card_row, card_section, divider, linear_card, section_header,
-    segment_pill, segmented_bar, setting_row, switch_control,
+    segment_pill, segmented_bar, setting_row, switch_row,
 };
 use crate::theme::SagePalette;
 
@@ -135,48 +135,39 @@ pub(super) fn render_appearance(
             )),
         ))
         .child(divider(palette))
-        .child(setting_row(
+        .child(switch_row(
+            "ui-show-context-usage",
             "Context & Quota Indicator",
             "Display the context window usage ring next to the composer send button.",
+            show_ctx,
             palette,
-            switch_control(
-                "ui-show-context-usage",
-                show_ctx,
-                palette,
-                cx.listener(move |this, _, _, cx| this.set_show_context_usage(!show_ctx, cx)),
-            ),
+            cx.listener(move |this, _, _, cx| this.set_show_context_usage(!show_ctx, cx)),
         ))
         .child(divider(palette))
-        .child(setting_row(
+        .child(switch_row(
+            "ui-reduced-motion",
             "Reduce Motion",
             "Minimize interface transitions and ambient motion effects.",
+            reduced_motion,
             palette,
-            switch_control(
-                "ui-reduced-motion",
-                reduced_motion,
-                palette,
-                cx.listener(move |this, _, _, cx| {
-                    this.set_reduced_motion(!reduced_motion, cx);
-                }),
-            ),
+            cx.listener(move |this, _, _, cx| {
+                this.set_reduced_motion(!reduced_motion, cx);
+            }),
         ));
     if crate::platform::TargetPlatform::CURRENT.has_system_tray() {
         interface_card = interface_card
             .child(divider(palette))
-            .child(setting_row(
+            .child(switch_row(
+                "ui-keep-in-tray",
                 "Keep running in system tray",
                 "Hide to the system tray when closing the window so active agents finish in the background.",
+                keep_in_tray,
                 palette,
-                switch_control(
-                    "ui-keep-in-tray",
-                    keep_in_tray,
-                    palette,
-                    cx.listener(move |this, _, _, cx| {
-                        this.state.update(cx, |s, cx| {
-                            s.set_keep_in_tray(!keep_in_tray, cx);
-                        });
-                    }),
-                ),
+                cx.listener(move |this, _, _, cx| {
+                    this.state.update(cx, |s, cx| {
+                        s.set_keep_in_tray(!keep_in_tray, cx);
+                    });
+                }),
             ));
     }
 
@@ -297,28 +288,26 @@ pub(super) fn render_appearance(
             enrich_card = enrich_card.child(divider(palette));
         }
         let st = view.state.clone();
-        enrich_card = enrich_card.child(setting_row(
-            label,
-            desc,
-            palette,
-            switch_control(id, on, palette, move |_, _, cx| {
+        enrich_card =
+            enrich_card.child(switch_row(id, label, desc, on, palette, move |_, _, cx| {
                 st.update(cx, |s, cx| {
                     let mut next = s.sidebar_enrichment;
                     toggle(&mut next);
                     s.set_sidebar_enrichment(next, cx);
                 });
-            }),
-        ));
+            }));
     }
 
     let branch_state = view.state.clone();
-    enrich_card = enrich_card.child(divider(palette)).child(setting_row(
+    enrich_card = enrich_card.child(divider(palette)).child(switch_row(
+        "enr-branch",
         "Branch",
         "Show the project's Git branch in Peek.",
+        show_branches,
         palette,
-        switch_control("enr-branch", show_branches, palette, move |_, _, cx| {
+        move |_, _, cx| {
             branch_state.update(cx, |s, cx| s.set_show_branches(!show_branches, cx));
-        }),
+        },
     ));
 
     v_flex()

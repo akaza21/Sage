@@ -78,12 +78,17 @@ impl BackendRuntime {
     }
 
     /// Window-focus drift check (`H4`): compares each discovered harness binary's
-    /// `path + size + mtime` and runs no subprocess while nothing changed. A changed binary is
-    /// rediscovered in the background, which re-admits a drifted Antigravity or Pi before the next
-    /// prompt; the changed harnesses' names come back for a quiet "updated" notice.
+    /// `path + size + mtime` and runs no subprocess while nothing changed, except
+    /// to see whether a signed-out Codex was signed in meanwhile. A changed binary is rediscovered
+    /// in the background, which re-admits a drifted Antigravity or Pi before the next prompt; the
+    /// changed harnesses' names come back for a quiet "updated" notice.
     pub fn recheck_harness_binaries(&self) -> Vec<String> {
         let changed = self.inner.harnesses.changed_harness_binaries();
         if changed.is_empty() {
+            let codex = self.inner.harnesses.binding_registry().codex_admission();
+            if codex.model_catalog().recheck_signed_out() {
+                self.spawn_prewarm_available_harnesses();
+            }
             return Vec::new();
         }
         self.spawn_harness_discovery();

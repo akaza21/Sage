@@ -344,6 +344,7 @@ impl WorkbenchState {
                                 state.active_project = snap.project;
                                 state.show_active_folder_tabs();
                                 state.active_chat_id = Some(chat_id.clone());
+                                state.sync_right_pane_tabs();
                             }
                             state
                                 .async_refresh
@@ -408,11 +409,18 @@ impl WorkbenchState {
                             .chat_selections
                             .entry(draft_key.to_owned())
                             .or_insert(req.selection);
-                        state.record_failed_send_draft(
-                            draft_key.to_owned(),
-                            req.prompt,
-                            format!("Could not create chat: {err}"),
-                        );
+                        let error = format!("Could not create chat. {}", err.public_message());
+                        let box_is_shown = state.shows_composer()
+                            && match state.window_mode {
+                                WorkbenchWindowMode::Surface => draft_key == NEW_THREAD_KEY,
+                                _ => draft_key == DRAFT_CHAT_KEY && state.active_chat_id.is_none(),
+                            };
+                        let draft_key = draft_key.to_owned();
+                        if box_is_shown {
+                            state.return_failed_send(draft_key, req.prompt, error);
+                        } else {
+                            state.record_failed_send_draft(draft_key, req.prompt, error);
+                        }
                         cx.notify();
                     }
                 }

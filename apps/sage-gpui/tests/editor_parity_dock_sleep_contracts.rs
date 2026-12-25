@@ -10,6 +10,7 @@ use gpui::{
     AppContext as _, KeyUpEvent, Keystroke, Modifiers, MouseButton, MouseDownEvent, MouseUpEvent,
     TestAppContext, VisualTestContext,
 };
+use gpui_component::input::{Copy, SelectAll};
 use sage_domain::chat::WorkbenchWindowMode::{Agent, Editor};
 use sage_domain::resource::ResourceRef;
 use sage_gpui::runtime::BackendRuntime;
@@ -380,6 +381,41 @@ fn terminals_are_listed_beside_the_shell_from_the_second_one_on(cx: &mut TestApp
     wait_for(vcx, 1, "term-tab-close-1");
 
     vcx.update(|window, cx| window.focus(&terminal, cx));
+    let shown = |vcx: &mut VisualTestContext| {
+        vcx.write_to_clipboard(gpui::ClipboardItem::new_string(String::new()));
+        vcx.dispatch_action(SelectAll);
+        vcx.dispatch_action(Copy);
+        let copied = vcx.read_from_clipboard().and_then(|copied| copied.text());
+        copied.unwrap_or_default()
+    };
+    let wait_until = |vcx: &mut VisualTestContext, what: &str, done: &dyn Fn(&str) -> bool| {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        loop {
+            let text = shown(vcx);
+            if done(&text) {
+                return text;
+            }
+            assert!(Instant::now() < deadline, "{what}: {text:?}");
+            settle(vcx);
+            std::thread::sleep(Duration::from_millis(25));
+        }
+    };
+    let echo = |vcx: &mut VisualTestContext, word: &str| {
+        vcx.simulate_input(&format!("echo {word}"));
+        vcx.simulate_keystrokes("enter");
+        let line = format!("\n{word}");
+        wait_until(vcx, "a prompt after the output", &|text| {
+            (text.trim().rsplit_once(&line)).is_some_and(|(_, prompt)| !prompt.is_empty())
+        })
+    };
+    let only_new_at_top = |text: &str| {
+        !text.is_empty() && !text.starts_with(char::is_whitespace) && !text.contains("old")
+    };
+    echo(vcx, "old");
+    vcx.dispatch_action(TerminalCommand::Clear);
+    wait_until(vcx, "the prompt alone at the top", &only_new_at_top);
+    let after = echo(vcx, "new");
+    assert!(only_new_at_top(&after), "{after:?}");
     vcx.simulate_keystrokes("secondary-shift-`");
     wait_for(vcx, 2, "term-tab-close-2");
     click(vcx, "term-shells");

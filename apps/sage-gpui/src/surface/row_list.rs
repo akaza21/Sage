@@ -4,21 +4,20 @@ use gpui::{
     AnyElement, ClickEvent, Context, Div, Entity, FocusHandle, InteractiveElement as _,
     IntoElement, KeyDownEvent, MouseButton, MouseDownEvent, ParentElement as _, Pixels, Render,
     ScrollStrategy, SharedString, Size, Stateful, StatefulInteractiveElement as _, Styled as _,
-    Window, div, prelude::FluentBuilder as _, px, size, transparent_black,
+    Window, px, size,
 };
 use gpui_component::scroll::Scrollbar;
-use gpui_component::{Icon, VirtualListScrollHandle, h_flex, v_virtual_list};
+use gpui_component::{Icon, VirtualListScrollHandle, v_virtual_list};
 use gpui_kit_assets::IconName as AssetIcon;
 use sage_domain::chat::WorkbenchWindowMode;
 
 use super::page::page_column;
 use super::page_menu::{PageMenu, anchor_under_row, asks_for_menu};
+use super::row_parts::{row_action, selectable_list, selectable_row};
 use crate::popover::{
     BoundsCell, PopoverAnchor, PopoverDismissRegistry, anchor_from_button_bounds, bounds_tracker,
 };
 use crate::state::{SurfacePage, WorkbenchState};
-use crate::theme::SagePalette;
-use crate::ui::icon_button;
 
 const ROWS_PER_PAGE_KEY: usize = 8;
 
@@ -54,15 +53,18 @@ pub(super) trait ListPage: Render + Sized {
         true
     }
 
+    fn take_keyboard(&mut self, cx: &mut Context<Self>) {
+        self.list_mut().refocus = true;
+        cx.notify();
+    }
+
     fn track_showing(&mut self, cx: &mut Context<Self>) -> (bool, bool) {
         let state = self.state().read(cx);
         let showing =
             state.window_mode == WorkbenchWindowMode::Surface && state.surface_page == Self::PAGE;
-        let list = self.list_mut();
-        let opened = !std::mem::replace(&mut list.showing, showing) && showing;
+        let opened = !std::mem::replace(&mut self.list_mut().showing, showing) && showing;
         if opened {
-            list.refocus = true;
-            cx.notify();
+            self.take_keyboard(cx);
         }
         (showing, opened)
     }
@@ -100,11 +102,14 @@ pub(super) trait ListPage: Render + Sized {
 
     fn on_key_down(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         let list = self.list_mut();
-        if list.menu.is_some() || !list.focus.is_focused(window) {
+        if list.menu.is_some() {
             return;
         }
         if list.move_selection(event) {
+            window.focus(&list.focus, cx);
             cx.notify();
+        } else if !list.focus.is_focused(window) {
+            return;
         } else if event.keystroke.key == "enter"
             && let Some(key) = list.selected.clone()
         {
@@ -192,13 +197,20 @@ pub(super) trait ListPage: Render + Sized {
         .render(content, window, cx)
     }
 
-    fn row(&self, key: &str, height: f32, window: &Window, cx: &Context<Self>) -> Stateful<Div> {
+    fn row(
+        &self,
+        key: &str,
+        name: SharedString,
+        height: f32,
+        window: &Window,
+        cx: &Context<Self>,
+    ) -> Stateful<Div> {
         let (list, palette) = (self.list(), self.state().read(cx).palette());
         let selected = list.is_selected(key);
         let focused = selected && list.focus.is_focused(window) && window.last_input_was_keyboard();
         let open = key.to_owned();
         let id = format!("surface-row-{key}");
-        selectable_row(id, height, selected, focused, palette)
+        selectable_row(id, name, height, selected, focused, palette)
             .border_b_1()
             .border_color(palette.hairline)
             .pl(px(12.0))
@@ -214,12 +226,13 @@ pub(super) trait ListPage: Render + Sized {
     fn row_with_menu(
         &self,
         key: &str,
+        name: SharedString,
         height: f32,
         window: &Window,
         cx: &Context<Self>,
     ) -> Stateful<Div> {
         let menu_key = key.to_owned();
-        self.row(key, height, window, cx).on_mouse_down(
+        self.row(key, name, height, window, cx).on_mouse_down(
             MouseButton::Right,
             cx.listener(move |this, event: &MouseDownEvent, window, cx| {
                 let at = event.position;
@@ -279,16 +292,17 @@ pub(super) trait ListPage: Render + Sized {
     fn render_list(
         &self,
         id: &'static str,
+        name: &'static str,
         menu: Option<AnyElement>,
         cx: &Context<Self>,
     ) -> impl IntoElement + use<Self> {
         let list = self.list();
-        div()
+        let palette = self.state().read(cx).palette();
+        let ring = list.selected_index().is_none() && !list.keys.is_empty();
+        selectable_list(&list.focus, name, ring, palette)
             .relative()
             .flex_1()
             .min_h_0()
-            .track_focus(&list.focus)
-            .tab_index(0)
             .on_key_down(cx.listener(Self::on_key_down))
             .child(bounds_tracker(list.bounds.clone()))
             .child(
@@ -316,7 +330,7 @@ fn menu_id(key: &str) -> String {
 impl RowList {
     pub(super) fn new<V>(cx: &Context<V>) -> Self {
         Self {
-            focus: cx.focus_handle(),
+            focus: cx.focus_handle().tab_stop(true),
             menu: None,
             menu_focus: cx.focus_handle(),
             bounds: BoundsCell::default(),
@@ -370,57 +384,4 @@ impl RowList {
         }
         true
     }
-}
-
-pub(super) fn selectable_row(
-    id: impl Into<SharedString>,
-    height: f32,
-    selected: bool,
-    focused: bool,
-    palette: SagePalette,
-) -> Stateful<Div> {
-    let id = id.into();
-    let selector = id.clone();
-    h_flex()
-        .id(id.clone())
-        .debug_selector(move || selector.to_string())
-        .group(id)
-        .relative()
-        .w_full()
-        .h(px(height))
-        .items_center()
-        .cursor_pointer()
-        .hover(move |style| style.bg(palette.row_hover).rounded(px(8.0)))
-        .when(selected, |row| {
-            row.bg(palette.row_selected).rounded(px(8.0))
-        })
-        .when(focused, |row| {
-            row.child(
-                div()
-                    .absolute()
-                    .inset_0()
-                    .rounded(px(8.0))
-                    .border_1()
-                    .border_color(palette.accent),
-            )
-        })
-}
-
-pub(super) fn row_action(
-    id: String,
-    icon: impl Into<Icon>,
-    label: &'static str,
-    tab_stop: bool,
-    palette: SagePalette,
-) -> Stateful<Div> {
-    let id = SharedString::from(id);
-    let selector = id.clone();
-    icon_button(id, icon.into().size(px(15.0)), label)
-        .text_color(palette.text_secondary)
-        .debug_selector(move || selector.to_string())
-        .border_1()
-        .border_color(transparent_black())
-        .hover(move |style| style.bg(palette.fill_soft))
-        .when(tab_stop, |button| button.tab_index(0))
-        .focus_visible(move |style| style.border_color(palette.accent))
 }

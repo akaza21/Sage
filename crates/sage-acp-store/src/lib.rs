@@ -116,6 +116,7 @@ pub use store::commands::sign_in_evidence::{RefusalCommand, command_terminal_at}
 #[cfg(any(test, feature = "test-support"))]
 pub use store::commands::{PrepareTurnStore, prepare_turn};
 pub use store::database_store::DatabaseAcpStore;
+pub use store::earlier_edits::{load_oldest_turn_edits, visit_edits_before};
 pub use store::edit_disposition::{
     AgentEditDisposition, AgentEditDispositionState, record_agent_edit_disposition_in,
 };

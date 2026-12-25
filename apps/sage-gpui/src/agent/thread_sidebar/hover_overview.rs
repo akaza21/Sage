@@ -51,9 +51,7 @@ impl ThreadSidebar {
         if chat.chat_id.as_ref().is_some_and(|id| self.has_menu(id)) {
             return row.role(Role::Button).aria_label(title);
         }
-        let is_main = chat.chat_id == self.shown.main_chat.chat_id;
-        let main_thread = self.shown.thread.as_ref().filter(|_| is_main);
-        let thread = chat.thread.as_ref().or(main_thread);
+        let thread = chat.thread.as_ref();
         let Some(thread) = thread.filter(|_| self.shown.hover_overview).cloned() else {
             return row.labeled(title);
         };

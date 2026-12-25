@@ -500,7 +500,7 @@ fn b1_b2_multi_tab_browser_cap_sleep_restore_and_placeholder_contracts(
     use gpui::{AppContext as _, VisualTestContext};
     use sage_gpui::agent::AgentView;
     use sage_gpui::browser::{
-        BROWSER_URL_PLACEHOLDER, BrowserTabState, MAX_BROWSER_TABS_PER_PROJECT,
+        BROWSER_URL_PLACEHOLDER, BrowserTabState, MAX_BROWSER_TABS_PER_CHAT,
         detect_local_dev_servers,
     };
     use sage_gpui::runtime::BackendRuntime;
@@ -656,7 +656,7 @@ fn b1_b2_multi_tab_browser_cap_sleep_restore_and_placeholder_contracts(
     });
 
     // 4. BP-0 d1: NO 6-tab limit; 7th..100th tabs open cleanly, and 101st hits safety ceiling.
-    for i in 0..(MAX_BROWSER_TABS_PER_PROJECT - 1) {
+    for i in 0..(MAX_BROWSER_TABS_PER_CHAT - 1) {
         let opened = state.update(&mut vcx, |s, cx| {
             s.open_new_browser_tab(Some(format!("https://tab{i}.example/")), cx)
         });
@@ -664,7 +664,7 @@ fn b1_b2_multi_tab_browser_cap_sleep_restore_and_placeholder_contracts(
     }
     assert_eq!(
         state.read_with(&vcx, |s, _| s.browser_tabs.len()),
-        MAX_BROWSER_TABS_PER_PROJECT
+        MAX_BROWSER_TABS_PER_CHAT
     );
     let over_cap = state.update(&mut vcx, |s, cx| {
         s.open_new_browser_tab(Some("https://over.example/".into()), cx)

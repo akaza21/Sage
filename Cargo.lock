@@ -6228,7 +6228,6 @@ dependencies = [
 name = "sage-acp-service"
 version = "0.1.0"
 dependencies = [
- "base64 0.22.1",
  "rusqlite",
  "sage-acp-core",
  "sage-acp-protocol",

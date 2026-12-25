@@ -15,8 +15,8 @@ use sage_gpui::platform::label;
 use sage_gpui::runtime::{BackendEvent, BackendRuntime};
 use sage_gpui::shell::{WorkbenchView, display_chat_title};
 use sage_gpui::state::{
-    ActiveOverlay, EditorOriginChat, PendingSendSnapshot, SettingsSection, SurfacePage,
-    WorkbenchState,
+    ActiveOverlay, EditorOriginChat, PendingSendSnapshot, SettingsSection,
+    SubagentTranscriptRequest, SurfacePage, WorkbenchState,
 };
 use sage_gpui::ui::Status;
 use sage_ui_model::EditorChatPopoverMode;
@@ -1064,6 +1064,88 @@ fn recents_pin_threads_and_archive_restores_or_deletes_them(cx: &mut TestAppCont
 }
 
 #[gpui::test]
+fn the_keyboard_reaches_the_message_box_buttons_and_the_project_list(cx: &mut TestAppContext) {
+    let mut bench = open_bench(cx);
+    let here = bench.project_id.clone();
+    for name in ["one", "two"] {
+        let repo = bench.base.join(name);
+        std::fs::create_dir_all(&repo).unwrap();
+        bench.rt.create_project(&repo).unwrap();
+    }
+    bench.state.update(bench.vcx, |s, cx| {
+        s.reload_bootstrap();
+        s.harnesses = s.runtime.harness_definitions();
+        for harness in &mut s.harnesses {
+            harness.install_state = "available".into();
+        }
+        s.set_window_mode(WorkbenchWindowMode::Surface, cx);
+    });
+    bench.settle();
+
+    bench.vcx.simulate_input("Fix ");
+    bench.tab_and_press_enter(2);
+    assert!(bench.shows("composer-pop-new-thread-Model"));
+    bench.press("escape");
+    bench.vcx.simulate_input("the ");
+    bench.tab_and_press_enter(7);
+    assert!(bench.shows("composer-pop-new-thread-Project"));
+    bench.press("up up up");
+    bench.press_enter();
+    assert!(!bench.shows("composer-pop-new-thread-Project"));
+    let project = bench.read(|s| s.active_project.as_ref().map(|p| p.id.clone()));
+    assert!(project.is_some_and(|id| id != here));
+    bench.vcx.simulate_input("test");
+    bench.press("enter");
+    let sent = bench.read(|s| {
+        let mut sends = s.pending_send_turns.values();
+        sends.next().map(|send| send.display_text.clone())
+    });
+    assert_eq!(
+        sent.as_deref(),
+        Some("Fix the test"),
+        "menus return the keyboard"
+    );
+
+    let list = (WorkbenchWindowMode::Surface, SurfacePage::Projects);
+    bench.click("surface-rail-projects");
+    bench.vcx.update(|w, cx| w.focus_prev(cx));
+    bench.vcx.update(|w, cx| w.focus_next(cx));
+    bench.press("end enter");
+    assert_ne!(bench.place(), list, "Tab reaches the rows");
+    bench.press(label("cmd-1", "ctrl-1"));
+    bench.click("surface-rail-projects");
+    bench.vcx.update(|w, cx| w.focus_prev(cx));
+    bench.click("surface-rail-projects");
+    bench.press("end enter");
+    assert_ne!(bench.place(), list, "opening the page again does too");
+}
+
+#[gpui::test]
+fn settings_scroll_to_the_control_the_keyboard_reaches(cx: &mut TestAppContext) {
+    let mut bench = open_bench(cx);
+    let height = 500.0;
+    bench.vcx.simulate_resize(size(px(1000.0), px(height)));
+    bench.state.update(bench.vcx, |s, cx| {
+        s.open_settings_section(SettingsSection::Appearance, cx)
+    });
+    bench.settle();
+    let last_switch_shows = |bench: &mut Bench| {
+        let last = bench.vcx.debug_bounds("enr-branch").unwrap();
+        last.top() > px(0.0) && last.bottom() < px(height)
+    };
+    assert!(!last_switch_shows(&mut bench));
+    let reached = (0..80).any(|_| {
+        bench.vcx.update(|w, cx| w.focus_next(cx));
+        bench.settle();
+        let keystroke = Keystroke::parse("tab").unwrap();
+        bench.vcx.simulate_event(KeyUpEvent { keystroke });
+        bench.settle();
+        last_switch_shows(&mut bench)
+    });
+    assert!(reached);
+}
+
+#[gpui::test]
 fn apps_open_beside_the_chat_and_can_be_unpinned(cx: &mut TestAppContext) {
     let mut bench = open_bench(cx);
     bench.press(label("cmd-1", "ctrl-1"));
@@ -1198,6 +1280,7 @@ fn board_moves_a_card_to_done_by_mouse_and_keyboard(cx: &mut TestAppContext) {
 
     bench.click("threads-grouping");
     bench.click("threads-grouping-By project");
+    assert!(!bench.shows("threads-grouping-By project"));
     let lane = format!("lane-project-{project_id}").leak();
     assert!(bench.is_card_in("t-2", lane) && bench.is_card_in("t-3", lane));
 }
@@ -1337,7 +1420,7 @@ fn a_side_thread_has_its_own_menu(cx: &mut TestAppContext) {
     bench.click(more);
     bench.click("threads-menu-archive");
     bench.chat_changed(&project_id, "t-1");
-    assert!(!bench.shows(row) && bench.shows("thread-chat-t-1"));
+    assert!(!bench.shows(row) && bench.shows("thread-heading"));
 }
 
 #[gpui::test]
@@ -1540,7 +1623,7 @@ fn turns_of_hidden_chats_notify_and_the_outline_and_preview_can_be_off(cx: &mut 
     assert_eq!(top(&mut bench, "turn-row-t-1-turn-5"), first);
     bench.vcx.simulate_resize(size(px(1440.0), px(900.0)));
     let hover = |bench: &mut Bench<'_>| {
-        let row = bench.vcx.debug_bounds("thread-chat-t-1").unwrap();
+        let row = bench.vcx.debug_bounds("thread-heading").unwrap();
         for at in [point(px(700.0), px(400.0)), row.center()] {
             bench
                 .vcx
@@ -1596,7 +1679,6 @@ fn agent_lists_only_the_chats_of_the_open_thread(cx: &mut TestAppContext) {
     bench.chat_changed(&project_id, "not-listed");
     let shown = |bench: &mut Bench<'_>| {
         let rows = [
-            "thread-chat-t-1",
             "thread-chat-t-2",
             "thread-chat-t-3",
             "thread-chat-t-4",
@@ -1612,19 +1694,33 @@ fn agent_lists_only_the_chats_of_the_open_thread(cx: &mut TestAppContext) {
     };
 
     open(&mut bench, "t-4");
-    assert_eq!(shown(&mut bench), [true, true, true, false, false]);
-    for (chat_id, name) in [
-        ("t-1", None),
-        ("t-2", Some("t 2")),
-        ("t-3", Some("t 3")),
-        ("t-4", Some("t 4")),
-    ] {
+    assert_eq!(shown(&mut bench), [true, true, false, false]);
+    for chat_id in ["t-1", "t-2", "t-3", "t-4"] {
         open(&mut bench, chat_id);
-        bench.read(|s| {
-            assert_eq!(s.thread_title(Some(chat_id)), "t 1");
-            assert_eq!(s.name_in_thread(Some(chat_id)).as_deref(), name);
-        });
+        bench.read(|s| assert_eq!(s.thread_title(Some(chat_id)), "t 1"));
+        bench.click("thread-heading");
+        assert_eq!(
+            bench.read(|s| s.active_chat_id.clone()).as_deref(),
+            Some("t-1"),
+            "the heading opens the thread's own chat from {chat_id}"
+        );
     }
+    bench.state.update(bench.vcx, |s, cx| {
+        let subagent = SubagentTranscriptRequest {
+            parent_chat_id: "t-1".into(),
+            item_id: "item".into(),
+            child_thread_id: "child".into(),
+            role_label: "Reader".into(),
+            identity: sage_ui_model::resolve_native_identity(None, None, None, &[]),
+            ui_state: sage_ui_model::SubagentUiState::Completed,
+            state_reason: None,
+            stalled: false,
+        };
+        s.open_subagent_transcript(subagent, cx);
+        assert!(!s.subagent_stack.is_empty());
+    });
+    bench.click("thread-heading");
+    assert!(bench.read(|s| s.subagent_stack.is_empty()));
 
     bench.read(|s| {
         let main_chat = s.chat_status("t-1");
@@ -1637,7 +1733,7 @@ fn agent_lists_only_the_chats_of_the_open_thread(cx: &mut TestAppContext) {
         Some("t-3")
     );
     bench.click("thread-side-threads");
-    assert_eq!(shown(&mut bench), [true, false, false, false, false]);
+    assert_eq!(shown(&mut bench), [false; 4]);
     bench.click("thread-side-threads");
     for _ in 0..2 {
         bench.vcx.update(|window, cx| window.focus_next(cx));
@@ -1650,7 +1746,7 @@ fn agent_lists_only_the_chats_of_the_open_thread(cx: &mut TestAppContext) {
     );
 
     open(&mut bench, "t-5");
-    assert_eq!(shown(&mut bench), [false, false, false, false, true]);
+    assert_eq!(shown(&mut bench), [false; 4]);
 }
 
 #[gpui::test]
@@ -1972,4 +2068,35 @@ fn a_renamed_thread_stays_named_beside_a_long_project_name(cx: &mut TestAppConte
     let name = bench.vcx.debug_bounds("titlebar-thread-name").unwrap();
     let row = bench.vcx.debug_bounds("titlebar-thread").unwrap();
     assert!(name.size.width >= px(48.0) && name.right() <= row.right());
+}
+
+#[gpui::test]
+fn typing_goes_on_after_every_change_of_level(cx: &mut TestAppContext) {
+    let mut bench = open_bench(cx);
+    let chat = bench.chat_a.clone();
+    let [surface, agent, editor] = [
+        ("cmd-1", "ctrl-1"),
+        ("cmd-2", "ctrl-2"),
+        ("cmd-3", "ctrl-3"),
+    ]
+    .map(|(mac, other)| label(mac, other));
+    let typed = |bench: &mut Bench<'_>, box_of: &str| {
+        bench.vcx.simulate_input("a");
+        bench.settle();
+        bench.read(|s| s.composer_drafts.get(box_of).cloned().unwrap_or_default())
+    };
+    assert_eq!(typed(&mut bench, &chat), "a", "right after the start");
+    for (round, from) in [(1, editor), (2, surface)] {
+        bench.press(from);
+        bench.press(agent);
+        assert_eq!(typed(&mut bench, &chat), "a".repeat(round + 1));
+        bench.press(editor);
+        bench.press(surface);
+        assert_eq!(typed(&mut bench, "__new_thread__"), "a".repeat(round));
+    }
+    bench.press(agent);
+    bench.vcx.update(|window, cx| window.focus_next(cx));
+    bench.press(editor);
+    bench.press(agent);
+    assert_eq!(typed(&mut bench, &chat), "aaaa", "left on a button");
 }

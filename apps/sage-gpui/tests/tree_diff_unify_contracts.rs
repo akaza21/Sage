@@ -797,6 +797,7 @@ fn an_unsent_comment_goes_with_a_new_chat_when_its_first_message_is_sent(cx: &mu
     refresh_repo(&fx, vcx);
     fx.state.update(vcx, |s, cx| {
         s.active_chat_id = None;
+        s.sync_right_pane_tabs();
         let harness = s.harnesses.first_mut().unwrap();
         harness.install_state = "available".into();
         harness.binding_id = Some("test-binding".into());

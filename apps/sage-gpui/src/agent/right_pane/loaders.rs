@@ -151,7 +151,8 @@ impl AgentRightPane {
                 },
             )
         };
-        if follow_latest && changes.len() > self.last_change_count {
+        let follows = follow_latest && self.scope != ChangeScope::ThisChat;
+        if follows && changes.len() > self.last_change_count {
             self.selected_change_idx = changes.len() - 1;
             self.reveal_change(None);
         }
@@ -258,15 +259,12 @@ impl AgentRightPane {
         &mut self,
         app_id: String,
         url: String,
-        scope: sage_workbench_store::PinnedAppScope,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         if self
             .state
-            .update(cx, |s, cx| {
-                s.open_or_focus_pinned_app(app_id, url, scope, cx)
-            })
+            .update(cx, |s, cx| s.open_or_focus_pinned_app(app_id, url, cx))
             .is_some()
         {
             self.sync_browser_tabs_lifecycle(window, cx);

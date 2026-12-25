@@ -28,7 +28,7 @@
 
 use std::time::{Duration, Instant};
 
-use gpui::{AbsoluteLength, AppContext as _, DefiniteLength, Overflow, TestAppContext, px};
+use gpui::{AbsoluteLength, AppContext as _, DefiniteLength, TestAppContext, px};
 use gpui_component::ActiveTheme as _;
 use gpui_component::text::TextViewState;
 use sage_acp_protocol::access_mode::{AccessModeCapability, SessionAccessMode as M};
@@ -434,7 +434,6 @@ fn harness_switch_preserves_supported_access_mode_and_notifies_on_fallback() {
 fn code_block_copy_pill_reserves_slim_header_without_excess_right_padding(cx: &mut TestAppContext) {
     cx.update(gpui_component::init);
     let style = chat_text_view_style();
-    assert_eq!(style.code_block.overflow.x, Some(Overflow::Scroll));
     let px_val = |d: Option<DefiniteLength>| match d {
         Some(DefiniteLength::Absolute(AbsoluteLength::Pixels(v))) => f32::from(v),
         other => panic!("expected px padding, got {other:?}"),
@@ -462,6 +461,100 @@ fn code_block_copy_pill_reserves_slim_header_without_excess_right_padding(cx: &m
             assert!(c.bg.a == 1.0 && c.hover_bg != c.bg && c.border != c.bg);
         });
     }
+}
+
+#[gpui::test]
+fn code_wraps_in_its_box_while_drawings_and_tables_scroll_sideways(cx: &mut TestAppContext) {
+    use gpui::{
+        InteractiveElement as _, IntoElement, Modifiers, MouseButton, ParentElement as _,
+        Styled as _, div, point,
+    };
+    use sage_gpui::agent::selectable_md::{
+        ActiveSelectionScope, ChatScopeSlot, SelectableMarkdown, SelectionScope,
+    };
+    use sage_gpui::mermaid::{MarkdownSegment, split_mermaid_blocks};
+
+    const SCOPE: SelectionScope = SelectionScope::ChatPane(ChatScopeSlot::Primary);
+    let draw = |vcx: &mut gpui::VisualTestContext| {
+        vcx.run_until_parked();
+        vcx.update(|window, cx| window.draw(cx).clear(cx));
+    };
+    struct Boxes(Vec<(&'static str, String, bool)>);
+    impl gpui::Render for Boxes {
+        fn render(
+            &mut self,
+            _: &mut gpui::Window,
+            _: &mut gpui::Context<Self>,
+        ) -> impl IntoElement {
+            div()
+                .w(px(360.0))
+                .children(self.0.iter().map(|(name, text, keep)| {
+                    let view =
+                        SelectableMarkdown::new(*name, text.clone(), SCOPE).keep_lines(*keep);
+                    div().debug_selector(|| (*name).to_owned()).child(view)
+                }))
+        }
+    }
+
+    cx.update(gpui_component::init);
+    let path = format!("~\\{}agent.exe", "AppData\\Local\\".repeat(12));
+    let drawing = format!("```\n┌{0}┐\n└{0}┘\n```\n", "─".repeat(120));
+    let reply = format!("Look:\n{drawing}Done\n");
+    assert_eq!(
+        split_mermaid_blocks(&reply),
+        [
+            MarkdownSegment::Prose("Look:\n".into()),
+            MarkdownSegment::Drawing(drawing.clone()),
+            MarkdownSegment::Prose("Done\n".into()),
+        ]
+    );
+    let columns = [
+        "first", "second", "third", "fourth", "fifth", "sixth", "seventh", "last",
+    ];
+    let row = format!("|{}|\n", columns.join("|"));
+    let table = format!("{row}|{}\n{row}", "---|".repeat(columns.len()));
+    let fitted = format!("|a|b|c|\n|---|---|---|\n|1|2|`{path}`|\n");
+    let boxes = vec![
+        ("short", "```text\na\nb\n```\n".to_owned(), false),
+        ("long", format!("```text\n{path}\n```\n"), false),
+        ("drawing", drawing, true),
+        ("table", table, false),
+        ("fitted", fitted, false),
+    ];
+    let (_, vcx) = cx.add_window_view(|window, cx| {
+        gpui_component::Root::new(cx.new(|_| Boxes(boxes)), window, cx)
+    });
+    draw(vcx);
+    let bounds =
+        ["short", "long", "drawing", "table", "fitted"].map(|name| vcx.debug_bounds(name).unwrap());
+    let [short, long, drawing, table, fitted] = bounds;
+    assert!(
+        fitted.size.height > long.size.height + px(40.0),
+        "{fitted:?} {long:?}"
+    );
+    assert!(long.size.height > short.size.height + px(40.0));
+    assert!((drawing.size.height - short.size.height).abs() < px(4.0));
+
+    let mut drag = |from, to| {
+        vcx.simulate_mouse_move(from, None, Modifiers::default());
+        vcx.simulate_mouse_down(from, MouseButton::Left, Modifiers::default());
+        vcx.simulate_mouse_move(to, MouseButton::Left, Modifiers::default());
+        draw(vcx);
+        vcx.simulate_mouse_up(to, MouseButton::Left, Modifiers::default());
+        draw(vcx);
+        vcx.update(|_, cx| ActiveSelectionScope::selected_text_in_scope(SCOPE, cx).0)
+    };
+    let copied = drag(
+        long.origin + point(px(14.0), px(34.0)),
+        long.bottom_right() - point(px(100.0), px(19.0)),
+    );
+    assert_eq!(copied, path);
+
+    let scrollbar = table.bottom_left() + point(px(20.0), px(-36.0));
+    drag(scrollbar, scrollbar + point(px(330.0), px(0.0)));
+    let last_cell = table.top_right() + point(px(-20.0), px(20.0));
+    let shown = drag(last_cell, last_cell - point(px(60.0), px(0.0)));
+    assert!(!shown.is_empty() && "last".starts_with(&shown), "{shown}");
 }
 
 #[test]
@@ -5632,4 +5725,33 @@ fn stopping_an_open_question_leaves_no_retry_under_its_submit_button(cx: &mut Te
         assert!(retry.right() < submit.left(), "{retry:?} under {submit:?}");
     }
     let _ = std::fs::remove_dir_all(&codex.base);
+}
+
+#[gpui::test]
+fn the_chat_scrolls_to_the_message_button_the_keyboard_reaches(cx: &mut TestAppContext) {
+    let prompt = ItemContent::UserPrompt {
+        text: SafeText::new("text", "count").unwrap(),
+    };
+    let long = (1..200).map(|n| format!("Line {n}.\n\n"));
+    let answer = ItemContent::Text {
+        role: TextRole::Assistant,
+        text: SafeText::new("text", long.collect::<String>()).unwrap(),
+        phase: None,
+    };
+    let (base, rt, page) = one_turn_page(TurnState::Completed, vec![prompt, answer]);
+    let (_state, vcx) = show_chat(cx, rt, page, false);
+    let prompt_is_shown = |vcx: &mut gpui::VisualTestContext| {
+        let prompt = vcx.debug_bounds("user-prompt-primary-i-0").expect("prompt");
+        prompt.top() > px(40.0)
+    };
+    assert!(!prompt_is_shown(vcx), "the chat opens at its end");
+    let reached = (0..60).any(|_| {
+        vcx.update(|window, cx| window.focus_next(cx));
+        let keystroke = gpui::Keystroke::parse("tab").unwrap();
+        vcx.simulate_event(gpui::KeyUpEvent { keystroke });
+        settle(vcx);
+        prompt_is_shown(vcx)
+    });
+    assert!(reached);
+    let _ = std::fs::remove_dir_all(&base);
 }

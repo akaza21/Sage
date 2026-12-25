@@ -87,7 +87,8 @@ const VISIBLE_ITEM: &str = super::turn_undo::visible_turn!("i.session_id", "i.tu
 
 const RESULT_ITEMS: &str = "origin='primary' AND kind IN ('text','error') ORDER BY ordinal DESC";
 
-const WORK_ITEMS: &str = "(kind IN ('fileChangeDiff','collaboration') OR (kind='toolCall'
+pub(super) const WORK_ITEMS: &str =
+    "(kind IN ('fileChangeDiff','collaboration') OR (kind='toolCall'
        AND json_extract(payload_json,'$.payload.category')
          IN ('edit','diff','create','delete','move','subagent')))
      ORDER BY ordinal";
@@ -344,7 +345,7 @@ fn load_outcome(
     Ok((result, work))
 }
 
-fn turn_items_sql(filter: &str) -> String {
+pub(super) fn turn_items_sql(filter: &str) -> String {
     format!(
         "SELECT {} FROM items
          WHERE project_id=?1 AND chat_id=?2 AND session_id=?3 AND turn_id=?4 AND {filter}",
@@ -352,7 +353,7 @@ fn turn_items_sql(filter: &str) -> String {
     )
 }
 
-fn readable_items(
+pub(super) fn readable_items(
     mut rows: rusqlite::Rows<'_>,
     roots: &[SageRootId],
     wanted: fn(&ItemProjection) -> bool,

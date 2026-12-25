@@ -14,6 +14,7 @@ mod composer_chips;
 mod deleted_chats;
 mod dispatch;
 mod draft_ops;
+mod earlier_edits;
 pub(crate) mod editor_chat;
 mod editor_folders;
 mod editor_options;
@@ -68,12 +69,11 @@ use crate::runtime::BackendRuntime;
 use crate::theme::DarkThemePreset;
 
 pub(crate) use self::editor_resource_ops::{committed_tab_id, editor_tab_id, short_oid};
-pub(crate) use changes::is_edit_made;
 pub use changes::{
-    ChatEditedFile, ChatTurnFilter, GitStatusTone, chat_edited_files, chat_edited_files_for_filter,
-    chat_edited_files_with_turns, git_status_badge, git_status_badge_for_field,
+    ChatTurnFilter, GitStatusTone, chat_edited_files, git_status_badge, git_status_badge_for_field,
     git_status_is_staged, git_status_is_unstaged,
 };
+pub(crate) use changes::{chat_edited_files_for_filter, is_edit_made};
 pub use citation_format::{LINE_COMMENT_LABEL, compose_prompt, format_citation_payload};
 pub use clipboard::{ClipboardPastePayload, classify_clipboard_paste};
 pub use composer::{
@@ -176,7 +176,7 @@ pub struct WorkbenchState {
     pub right_pane_follow_latest: bool,
     pub right_pane_lens: RightPaneLens,
     pub right_pane_tabs: Vec<RightPaneLens>,
-    pub(super) right_pane_tabs_by_chat: Vec<(String, Vec<RightPaneLens>, Option<RightPaneLens>)>,
+    pub(super) chat_right_pane_tabs: browser_tabs::ChatRightPaneTabs,
     pub browser_tabs: Vec<BrowserTabMeta>,
     pub next_browser_tab_id: u64,
     pub editor_pending_line: Option<(ResourceRef, Option<usize>)>,
@@ -345,7 +345,7 @@ impl WorkbenchState {
             right_pane_follow_latest: true,
             right_pane_lens: RightPaneLens::NewTab,
             right_pane_tabs: Vec::new(),
-            right_pane_tabs_by_chat: Vec::new(),
+            chat_right_pane_tabs: Default::default(),
             browser_tabs: Vec::new(),
             next_browser_tab_id: 1,
             editor_pending_line: None,

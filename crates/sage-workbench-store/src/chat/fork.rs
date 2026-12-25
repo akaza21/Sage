@@ -156,9 +156,7 @@ pub(crate) fn insert_layout_chat(
 ) -> AppResult<String> {
     let project = current_layout.project_id.as_str();
     if current_layout.tabs.len() >= MAX_RESTORED_TABS {
-        return Err(AppError::ResourceLimit(format!(
-            "project layout has reached its {MAX_RESTORED_TABS}-tab limit"
-        )));
+        return Err(crate::chat::project_is_full());
     }
     let active: Option<String> = transaction
         .query_row(

@@ -47,6 +47,7 @@ mod site_info;
 pub mod snapshot_cache;
 mod snapshot_disk;
 mod snapshot_surface;
+mod started_navigation;
 mod target_handle;
 mod toolbar;
 pub mod viewport_hygiene;
@@ -87,7 +88,7 @@ pub use keys::{
 };
 pub use lifecycle::{
     AwakeReason, BrowserLifecyclePolicy, BrowserTabLifecycle, BrowserTabState, LifecycleAction,
-    MAX_BROWSER_TABS_PER_PROJECT,
+    MAX_BROWSER_TABS_PER_CHAT,
 };
 pub(crate) use ntp::render_browser_tab_icon;
 pub use ntp::{MAX_NTP_RECENT_ORIGINS, RecentOriginEntry, load_recent_origins};
@@ -224,6 +225,7 @@ pub struct BrowserPane {
     pub(super) pane_focus: FocusHandle,
     pub(super) preview_focus: FocusHandle,
     pub(super) menu_trigger_focus: FocusHandle,
+    pub(super) menu_focus: FocusHandle,
     pub(super) pending_preview_focus: bool,
     pub(super) pointer_selecting: bool,
     pub(super) pointer_presses: u64,
@@ -289,6 +291,9 @@ impl Render for BrowserPane {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.display_scale = f64::from(window.scale_factor()).clamp(1.0, 4.0);
         self.sync_render_inputs(window, cx);
+        if !self.menu_open && self.menu_focus.contains_focused(window, cx) {
+            window.focus(&self.menu_trigger_focus, cx);
+        }
         self.sync_color_scheme(cx);
         self.sync_desktop_viewport_if_needed(cx);
         let palette = self.state.read(cx).palette();

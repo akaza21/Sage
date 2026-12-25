@@ -225,7 +225,9 @@ pub(super) fn push_edited_file_artifacts(
     out: &mut Vec<ChatArtifact>,
     cap: usize,
 ) {
-    for edited in chat_edited_files_for_filter(turns, ChatTurnFilter::AllTurns, repo_changes, 0).1 {
+    for edited in
+        chat_edited_files_for_filter(turns, ChatTurnFilter::AllTurns, repo_changes, None).1
+    {
         if out.len() >= cap {
             break;
         }

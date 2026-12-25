@@ -10,6 +10,7 @@ pub(crate) mod chat_fork_lineage;
 pub(crate) mod child_transcript;
 pub(crate) mod commands;
 pub(crate) mod database_store;
+pub(crate) mod earlier_edits;
 pub(crate) mod edit_disposition;
 pub(crate) mod facts;
 pub(crate) mod file_edits;

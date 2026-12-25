@@ -21,7 +21,7 @@ use sage_ui_model::{SubagentIdentity, SubagentOrigin, SubagentUiState};
 
 use crate::state::{SubagentTranscriptRequest, WorkbenchState};
 use crate::theme::{SagePalette, harness_mark};
-use crate::ui::{Status, status_mark, subagent_status_text};
+use crate::ui::{KeyboardStop as _, Status, status_mark, subagent_status_text};
 
 pub(crate) fn subagent_tooltip(
     identity: &SubagentIdentity,
@@ -159,6 +159,7 @@ pub(super) fn render_subagent_row(
         .when(clickable, |r| {
             r.cursor_pointer()
                 .tab_index(0)
+                .show_when_reached()
                 .role(Role::Button)
                 .aria_label(props.role_label.clone().into_owned())
                 .focus_visible(move |s| s.border_color(focus))

@@ -15,7 +15,7 @@ use sage_domain::chat::{ChatLifecycleRequest, ProjectLayoutRequest};
 use sage_domain::harness::HarnessDefinition;
 use sage_workbench_store::{
     ChatArchiveStore, ChatCreateStore, CleanupScope, DataCleanupStore, HarnessCatalogRestore,
-    ProjectCreateStore, WorkbenchStore,
+    ProjectChatSearchRequest, ProjectCreateStore, WorkbenchStore, search_project_chats,
 };
 
 struct NoCatalog;
@@ -117,6 +117,22 @@ fn data_cleanup_purges_deleted_chats_from_chat_search_index() {
         .unwrap();
     assert_eq!(remaining.len(), 1);
     assert_eq!(remaining[0].chat_id, live_chat);
+
+    let short = db.chat_search_index().query(&project.id, "NE", 10);
+    assert_eq!(short.unwrap().len(), 1);
+    db.write_connection()
+        .unwrap()
+        .execute("UPDATE chats SET title='Übersicht Walk 995'", [])
+        .unwrap();
+    let request = ProjectChatSearchRequest {
+        project_id: project.id,
+        project_generation: 0,
+        expected_transition_epoch: 0,
+        query: "übersicht walk".into(),
+    };
+    let found = search_project_chats(&db, &request).unwrap().results;
+    assert_eq!(found.len(), 1);
+    assert_eq!(found[0].chat_id, live_chat);
 }
 
 #[test]

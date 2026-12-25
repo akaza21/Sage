@@ -1,7 +1,7 @@
 //! `42px` Browser toolbar (`R08`), Find bar (`R10`), and Device toolbar (`R11`).
 
 use gpui::{
-    AnyElement, Context, Hsla, InteractiveElement, IntoElement, MouseButton, ParentElement,
+    AnyElement, Context, Hsla, InteractiveElement, IntoElement, MouseButton, ParentElement, Role,
     StatefulInteractiveElement, Styled, Window, div, prelude::FluentBuilder as _, px,
 };
 use gpui_component::tooltip::Tooltip;
@@ -13,7 +13,7 @@ use crate::theme::SagePalette;
 pub(super) use super::context_menu::nav_icon_btn;
 use super::omnibox::{UrlSecurityKind, url_security_kind};
 use super::{BrowserPane, DeviceViewport};
-use crate::ui::Labeled as _;
+use crate::ui::{KeyboardStop as _, Labeled as _};
 
 pub(super) fn current_security_kind(pane: &BrowserPane) -> UrlSecurityKind {
     if matches!(pane.surface, super::EngineSurface::Error(_))
@@ -72,7 +72,7 @@ pub(super) fn render_toolbar(
     };
     let sec_icon = render_security_icon(security, sec_size, sec_color);
     let reload_or_stop = if loading {
-        nav_icon_btn("browser-stop", IconName::Close, "Stop loading", true, p)
+        nav_icon_btn("browser-reload", IconName::Close, "Stop loading", true, p)
             .debug_selector(|| "browser-stop".into())
             .on_click(cx.listener(|this, _, _, cx| this.stop_loading(cx)))
     } else {
@@ -109,7 +109,8 @@ pub(super) fn render_toolbar(
          on: bool,
          on_nav: fn(&mut BrowserPane, &mut Context<BrowserPane>),
          on_menu: fn(&mut BrowserPane, &mut Context<BrowserPane>)| {
-            nav_icon_btn(id, icon, tip, on, p).when(on, |d| {
+            let button = nav_icon_btn(id, icon, tip, on, p).debug_selector(move || id.into());
+            button.when(on, |d| {
                 d.on_click(cx.listener(move |this, _, _, cx| on_nav(this, cx)))
                     .on_mouse_down(
                         MouseButton::Right,
@@ -161,9 +162,6 @@ pub(super) fn render_toolbar(
                 .bg(p.composer)
                 .border_1()
                 .border_color(p.hairline_strong)
-                .capture_key_down(cx.listener(|this, ev: &gpui::KeyDownEvent, window, cx| {
-                    this.on_toolbar_url_key_down(ev, window, cx);
-                }))
                 .when(show_sec_badge, |bar| {
                     bar.child(
                         div()
@@ -178,6 +176,7 @@ pub(super) fn render_toolbar(
                             .cursor_pointer()
                             .hover(|h| h.bg(p.row_hover))
                             .labeled("Site information")
+                            .keyboard_stop(&p)
                             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                             .on_click(cx.listener(|this, _, window, cx| {
                                 this.url_focused = false;
@@ -202,6 +201,11 @@ pub(super) fn render_toolbar(
                 .child(
                     div()
                         .id("browser-url-input-wrap")
+                        .capture_key_down(cx.listener(
+                            |this, ev: &gpui::KeyDownEvent, window, cx| {
+                                this.on_toolbar_url_key_down(ev, window, cx);
+                            },
+                        ))
                         .relative()
                         .flex_1()
                         .min_w_0()
@@ -277,6 +281,8 @@ pub(super) fn render_toolbar(
                 .id("browser-menu-trigger")
                 .debug_selector(|| "browser-menu-trigger".into())
                 .track_focus(&pane.menu_trigger_focus)
+                .role(Role::Button)
+                .aria_label("More options")
                 .size(px(28.0))
                 .rounded(px(6.0))
                 .flex()
@@ -304,6 +310,9 @@ pub(super) fn render_toolbar(
                         cx,
                     );
                     this.autofill_open = false;
+                    if this.menu_open {
+                        win.focus(&this.menu_focus, cx);
+                    }
                     cx.notify();
                 }))
         });

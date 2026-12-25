@@ -23,6 +23,7 @@ use super::{ComposerPopover, ComposerView};
 use crate::agent::widgets::conversation_column;
 use crate::agent::{ChatSlot, EDITOR_CHAT_WIDTH, brand_color, resolve_slot_chat_id, slot_chat_key};
 use crate::shell::{ToggleDictation, with_keys};
+use crate::ui::with_menu_keys;
 
 const SURFACE_RAIL_MAX_PX: f32 = 228.0;
 
@@ -324,20 +325,39 @@ impl Render for ComposerView {
         let pop_kind = self.active_popover;
         let popover_el = popover_el
             .filter(|_| pop_kind != Some(ComposerPopover::Project) || !self.project_anchor_hero);
-        let edge = footer_menu_edge(pop_kind, self.slot, s, window);
-        let (pill_pop, footer_pop) = if opens_from_footer(pop_kind) {
-            (None, popover_el)
+        let from_footer = opens_from_footer(pop_kind);
+        let edge = if from_footer {
+            footer_menu_edge(pop_kind, self.slot, s, window)
         } else {
-            (popover_el, None)
+            above_message(6.0)
+        };
+        let keeps_typing = matches!(
+            pop_kind,
+            Some(ComposerPopover::Slash | ComposerPopover::Mention)
+        );
+        let edge = if keeps_typing {
+            edge
+        } else {
+            with_menu_keys(edge, &self.menu_focus)
         };
         let outdated_prompt = cur_h.as_ref().and_then(outdated_harness_prompt_for);
-        let send_error = s.last_send_errors.get(&chat_key).cloned();
+        let harness = cur_h.as_ref();
+        let send_error =
+            render_send_error_banner(s, harness, &chat_key, slot_tag, &self.state, &palette);
         let access_notice = self
             .access_change_notice
             .clone()
             .filter(|notice| s.is_access_stepped_down(&chat_key, self.plan_mode, notice));
         let waiting = render_waiting_messages(s, &self.state, &chat_key, slot_tag, &palette);
         let notices = s.composer_notices(&chat_key, starts_thread);
+
+        let popover_el = popover_el
+            .map(|pop| render_popover_anchor(slot_tag, pop_kind, edge, narrow, pop, &this_ent, cx));
+        let (pill_pop, footer_pop) = if from_footer {
+            (None, popover_el)
+        } else {
+            (popover_el, None)
+        };
 
         conversation_column()
             .when(starts_thread, |col| col.max_w(px(728.0)))
@@ -360,15 +380,7 @@ impl Render for ComposerView {
                     &palette,
                 ))
             })
-            .when_some(send_error, |col, err| {
-                col.child(render_send_error_banner(
-                    err,
-                    chat_key.clone(),
-                    slot_tag,
-                    &self.state,
-                    &palette,
-                ))
-            })
+            .children(send_error)
             .children(notices.into_iter().map(|message| {
                 render_notice(message, &palette).debug_selector(|| "composer-notice".to_owned())
             }))
@@ -378,33 +390,7 @@ impl Render for ComposerView {
                 ))
             })
             .children(waiting)
-            .child(
-                div()
-                    .relative()
-                    .w_full()
-                    .child(pill)
-                    .when_some(pill_pop, |d, pop| {
-                        d.child(render_popover_anchor(
-                            slot_tag,
-                            pop_kind,
-                            above_message(6.0),
-                            narrow,
-                            pop,
-                            &this_ent,
-                            cx,
-                        ))
-                    }),
-            )
-            .child(
-                div()
-                    .relative()
-                    .w_full()
-                    .child(footer)
-                    .when_some(footer_pop, |d, pop| {
-                        d.child(render_popover_anchor(
-                            slot_tag, pop_kind, edge, narrow, pop, &this_ent, cx,
-                        ))
-                    }),
-            )
+            .child(div().relative().w_full().child(pill).children(pill_pop))
+            .child(div().relative().w_full().child(footer).children(footer_pop))
     }
 }

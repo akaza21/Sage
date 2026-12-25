@@ -19,7 +19,6 @@ mod config_refusal_tests;
 pub mod conflict;
 pub mod diff;
 mod diff_parse;
-pub mod discovery;
 pub mod file_history;
 mod filters;
 pub mod gh_program;
@@ -44,7 +43,6 @@ mod sequence_continue;
 pub mod stash;
 mod status;
 mod status_cache;
-pub mod summary;
 #[cfg(any(test, feature = "test-support"))]
 pub mod test_fixture;
 mod workspace;

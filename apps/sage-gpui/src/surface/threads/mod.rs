@@ -108,7 +108,7 @@ impl ThreadsPage {
         ];
         let mut page = Self {
             state,
-            list_focus: cx.focus_handle(),
+            list_focus: cx.focus_handle().tab_stop(true),
             menu_focus: cx.focus_handle(),
             search,
             filter: ThreadFilter::default(),
@@ -313,6 +313,11 @@ impl ThreadsPage {
     fn collapse_all(&mut self, cx: &mut Context<Self>) {
         self.expanded.clear();
         self.rebuild(cx);
+    }
+
+    pub(super) fn take_keyboard(&mut self, cx: &mut Context<Self>) {
+        self.focus_list = true;
+        cx.notify();
     }
 
     fn selected_index(&self) -> Option<usize> {

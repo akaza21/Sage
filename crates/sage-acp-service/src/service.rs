@@ -1,4 +1,3 @@
-pub(crate) mod prompt_files;
 use std::sync::{
     Arc, Mutex,
     atomic::{AtomicBool, Ordering},
@@ -127,7 +126,6 @@ use runtime_identity::CodexRuntimeIdentityLedger;
 use runtime_slot::RuntimeSlot;
 
 pub struct AcpService {
-    pub file_stages: Arc<Mutex<crate::service::prompt_files::FileStages>>,
     pub file_stage_reader: Arc<tokio::sync::Mutex<()>>,
     database: Database,
     journal: JournalHandle,

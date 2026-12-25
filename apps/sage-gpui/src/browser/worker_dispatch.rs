@@ -9,6 +9,7 @@ use super::LiveFrame;
 use super::cdp_input::{ScrollPending, dispatch_key, insert_text};
 use super::chromium::{CdpError, ChromiumSession, FrameSnapshot};
 use super::preview_fallback::BrowserNavError;
+use super::started_navigation::{NavOutcome, StartedNavigation};
 use super::warm_start::{WorkerBatch, WorkerCommand, WorkerOutbox};
 
 const MAX_QUEUED_CMDS: usize = 64;
@@ -97,6 +98,7 @@ pub(super) struct WorkerCtx {
     pub frozen: bool,
     pub screencast_failures: u8,
     pub screencast_retry_at: Option<Instant>,
+    pub started_nav: Option<StartedNavigation>,
 }
 
 impl WorkerCtx {
@@ -135,27 +137,39 @@ impl WorkerCtx {
         res: Result<FrameSnapshot, CdpError>,
         is_navigation: bool,
     ) -> bool {
+        let seq = if self.started_nav.is_some() { 0 } else { seq };
         match res.map(|snap| LiveFrame::decode(snap, self.is_sandbox, &self.svg)) {
-            // The batch holds one frame. A screencast tick (seq 0) must never overwrite a pending
-            // navigation/command frame: the pane drops seq-0 frames until that frame made the
-            // surface live, so a static page would stay blank until its next repaint.
             Ok(Ok(frame)) => self.ok(|b| {
-                if seq != 0 || b.frame.as_ref().is_none_or(|(pending, _)| *pending == 0) {
-                    b.nav_meta = None;
-                    b.frame = Some((seq, frame));
-                } else {
-                    b.nav_meta = Some((
-                        frame.title,
-                        frame.url,
-                        frame.can_go_back,
-                        frame.can_go_forward,
-                        frame.is_error_page,
-                    ));
-                }
+                let waiting_seq = b.frame.as_ref().map_or(0, |(waiting, _)| *waiting);
+                b.nav_meta = None;
+                b.frame = Some((if seq == 0 { waiting_seq } else { seq }, frame));
             }),
             Ok(Err(msg)) => self.ok(|b| b.error = Some((seq, msg, false, is_navigation))),
             Err(err) => self.err(seq, err, is_navigation),
         }
+    }
+
+    pub(super) fn finish_started_navigation(&mut self, s: &mut ChromiumSession) -> bool {
+        let Some(mut nav) = self.started_nav.take() else {
+            return true;
+        };
+        let Some(answer) = nav.poll() else {
+            self.started_nav = Some(nav);
+            return true;
+        };
+        match nav.finish(s, answer) {
+            Ok(NavOutcome::Committed(snap)) => self.frame(nav.seq, Ok(snap), true),
+            Ok(NavOutcome::DownloadStarted) => self.ok(|b| b.download_nav = Some(nav.seq)),
+            Err(err) => self.navigation_failed(nav.seq, &nav.url, err),
+        }
+    }
+
+    fn navigation_failed(&self, seq: u64, url: &str, err: CdpError) -> bool {
+        if err.is_transport() || self.is_sandbox {
+            return self.err(seq, err, true);
+        }
+        let nav_err = BrowserNavError::classify(url, &err.into_message());
+        self.ok(|b| b.nav_error = Some((seq, nav_err)))
     }
 
     pub(super) fn unit(&self, seq: u64, res: Result<(), CdpError>) -> bool {
@@ -168,21 +182,18 @@ impl WorkerCtx {
     pub(super) fn run(&mut self, s: &mut ChromiumSession, seq: u64, cmd: WorkerCommand) -> bool {
         use WorkerCommand as C;
         let is_nav = matches!(&cmd, C::Navigate(_) | C::GoBack | C::GoForward | C::Reload);
+        if is_nav || matches!(&cmd, C::GoToHistoryEntry(_) | C::StopLoading) {
+            self.started_nav = None;
+        }
         let err = match cmd {
             C::Navigate(url) => {
                 (self.screencast_failures, self.screencast_retry_at) = (0, None);
-                match s.navigate(&url) {
-                    Ok(super::chromium_nav::NavOutcome::Committed(snap)) => {
-                        return self.frame(seq, Ok(snap), true);
+                match StartedNavigation::start(s, seq, &url) {
+                    Ok(nav) => {
+                        self.started_nav = Some(nav);
+                        return self.finish_started_navigation(s);
                     }
-                    Ok(super::chromium_nav::NavOutcome::DownloadStarted) => {
-                        return self.ok(|b| b.download_nav = Some(seq));
-                    }
-                    Err(e) if e.is_transport() || self.is_sandbox => e,
-                    Err(e) => {
-                        let nav_err = BrowserNavError::classify(&url, &e.into_message());
-                        return self.ok(|b| b.nav_error = Some((seq, nav_err)));
-                    }
+                    Err(e) => return self.navigation_failed(seq, &url, e),
                 }
             }
             C::CaptureFrame => return self.frame(seq, s.capture_frame(), false),
@@ -207,7 +218,10 @@ impl WorkerCtx {
             C::Reload => return self.frame(seq, s.reload(), true),
             C::StopLoading => return self.unit(seq, s.stop_loading()),
             C::SetViewport(vp) => {
-                return self.frame(seq, s.set_viewport(vp), false);
+                return match s.set_viewport(vp) {
+                    Err(CdpError::Timeout(_)) => true,
+                    res => self.frame(seq, res, false),
+                };
             }
             C::SetColorScheme(dark) => return self.frame(seq, s.set_color_scheme(dark), false),
             C::Pointer {
