@@ -2431,6 +2431,20 @@ impl NotchBench<'_> {
         WorkbenchState::new(self.rt.clone())
     }
 
+    fn reopened_during_send(&mut self, chat: &str) -> WorkbenchState {
+        let is_saved = || {
+            let rows = self.rt.settings().unsent_work().unwrap();
+            let mut rows = rows.iter();
+            rows.any(|row| row.chat_id == chat && row.part == "sending")
+        };
+        let started = std::time::Instant::now();
+        while !is_saved() {
+            assert!(started.elapsed() < Duration::from_secs(60), "not saved");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        self.reopened()
+    }
+
     fn type_in(&mut self, chat: usize, text: &str) {
         let (project, chat) = (self.project.clone(), self.chats[chat].clone());
         self.state.update(self.vcx, |s, cx| {
@@ -2717,7 +2731,7 @@ fn a_new_thread_that_was_not_created_yet_is_typed_text_again(cx: &mut TestAppCon
     let chat = bench.state.read_with(bench.vcx, |s, _| {
         s.pending_sends.keys().next().cloned().expect("a chat")
     });
-    let reopened = bench.reopened();
+    let reopened = bench.reopened_during_send(&chat);
     assert!(!reopened.composer_drafts.contains_key(NEW_THREAD_KEY));
     assert_eq!(reopened.composer_drafts[&chat], "a new idea");
 }
@@ -3128,7 +3142,7 @@ fn a_reply_leaves_held_back_messages_in_the_queue(cx: &mut TestAppContext) {
             assert_eq!(s.pending_sends[&chat].raw_draft, "new", "{ended}");
         });
         bench.play(SETTLED);
-        let reopened = bench.reopened();
+        let reopened = bench.reopened_during_send(&chat);
         let queued = reopened.queued_prompts_for(&chat).iter();
         let mut queued: Vec<_> = queued.map(|q| (q.text.as_str(), q.held)).collect();
         queued.sort_unstable();
