@@ -60,7 +60,7 @@ pub(crate) fn list_favicons(connection: &Connection) -> rusqlite::Result<Vec<(St
     let mut stmt = connection
         .prepare("SELECT origin, png FROM origin_favicons ORDER BY updated_at DESC LIMIT ?1")?;
     let rows = stmt
-        .query_map(params![MAX_FAVICONS], |row| Ok((row.get(0)?, row.get(1)?)))?
+        .query_map(params![MAX_FAVICONS], |row| row.try_into())?
         .collect::<rusqlite::Result<Vec<_>>>()?;
     Ok(rows)
 }

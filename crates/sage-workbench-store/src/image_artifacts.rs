@@ -1,8 +1,8 @@
 use std::path::Path;
 
-use rusqlite::{Connection, OptionalExtension, params};
+use rusqlite::{Connection, params};
 use sage_core::error::{AppError, AppResult};
-use sage_db::error::SqliteResultExt;
+use sage_db::query::Query;
 use sage_images::attachment::ImageAttachedContext;
 
 fn invalid(message: &str) -> AppError {
@@ -18,25 +18,12 @@ pub fn verify_image_reference(
 ) -> AppResult<Vec<u8>> {
     sage_images::canonical_artifact_id(&image.artifact_id, false)?;
     sage_images::validate_root(root)?;
-    let row: Option<(String, i64, i64, i64, String, String, String)> = connection
-        .query_row(
-            "SELECT mime_type,width,height,full_bytes,full_sha256,lifecycle,label
+    let row: Option<(String, i64, i64, i64, String, String, String)> = connection.maybe(
+        "SELECT mime_type,width,height,full_bytes,full_sha256,lifecycle,label
              FROM chat_image_artifacts WHERE id=?1 AND project_id=?2 AND chat_id=?3",
-            params![image.artifact_id, project_id, chat_id],
-            |row| {
-                Ok((
-                    row.get(0)?,
-                    row.get(1)?,
-                    row.get(2)?,
-                    row.get(3)?,
-                    row.get(4)?,
-                    row.get(5)?,
-                    row.get(6)?,
-                ))
-            },
-        )
-        .optional()
-        .db()?;
+        params![image.artifact_id, project_id, chat_id],
+        |row| row.try_into(),
+    )?;
     let Some((mime, width, height, length, hash, state, label)) = row else {
         return Err(invalid("image artifact is unavailable"));
     };

@@ -1,7 +1,7 @@
 use rusqlite::{OptionalExtension, params};
 use sage_acp_core::{ChatTitleSource, canonical_chat_title};
 use sage_core::{limits::LIMITS, time::now_millis};
-use sage_db::{database::Database, error::SqliteResultExt};
+use sage_db::{database::Database, error::SqliteResultExt, query::Query};
 use uuid::Uuid;
 
 use super::{
@@ -90,20 +90,17 @@ pub fn create_delegated_subthread(
     let transaction = connection.transaction().db()?;
 
     if let Some((request_id, digest)) = input.client_request {
-        let existing: Option<(Vec<u8>, String)> = transaction
-            .query_row(
-                "SELECT args_sha256, result_json FROM delegation_requests
+        let existing: Option<(Vec<u8>, String)> = transaction.maybe(
+            "SELECT args_sha256, result_json FROM delegation_requests
                  WHERE project_id=?1 AND parent_chat_id=?2 AND tool=?3 AND client_request_id=?4",
-                params![
-                    input.project_id,
-                    input.parent_chat_id,
-                    DelegationToolKind::Spawn.as_str(),
-                    request_id,
-                ],
-                |row| Ok((row.get(0)?, row.get(1)?)),
-            )
-            .optional()
-            .db()?;
+            params![
+                input.project_id,
+                input.parent_chat_id,
+                DelegationToolKind::Spawn.as_str(),
+                request_id,
+            ],
+            |row| row.try_into(),
+        )?;
         if let Some((stored_digest, stored_json)) = existing {
             if stored_digest.as_slice() == digest.as_slice() {
                 return Ok(CreateSubthreadOutcome::Replayed(stored_json));
@@ -112,25 +109,21 @@ pub fn create_delegated_subthread(
         }
     }
 
-    let parent_exists: bool = transaction
-        .query_row(
-            "SELECT EXISTS(SELECT 1 FROM chats WHERE project_id=?1 AND id=?2)",
-            params![input.project_id, input.parent_chat_id],
-            |row| row.get(0),
-        )
-        .db()?;
+    let parent_exists: bool = transaction.one(
+        "SELECT EXISTS(SELECT 1 FROM chats WHERE project_id=?1 AND id=?2)",
+        params![input.project_id, input.parent_chat_id],
+        |row| row.get(0),
+    )?;
     if !parent_exists {
         return Err(DelegationStoreError::ParentNotFound);
     }
 
-    let parent_meta: Option<(String, i64)> = transaction
-        .query_row(
-            "SELECT root_chat_id, depth FROM delegated_subthreads WHERE project_id=?1 AND child_chat_id=?2",
-            params![input.project_id, input.parent_chat_id],
-            |row| Ok((row.get(0)?, row.get(1)?)),
-        )
-        .optional()
-        .db()?;
+    let parent_meta: Option<(String, i64)> = transaction.maybe(
+        "SELECT root_chat_id, depth FROM delegated_subthreads
+                WHERE project_id=?1 AND child_chat_id=?2",
+        params![input.project_id, input.parent_chat_id],
+        |row| row.try_into(),
+    )?;
     let (root_chat_id, depth) = match parent_meta {
         Some((root, parent_depth)) => (root, parent_depth + 1),
         None => (input.parent_chat_id.to_owned(), 1),
@@ -141,13 +134,11 @@ pub fn create_delegated_subthread(
         });
     }
 
-    let total_for_parent: i64 = transaction
-        .query_row(
-            "SELECT COUNT(*) FROM delegated_subthreads WHERE project_id=?1 AND parent_chat_id=?2",
-            params![input.project_id, input.parent_chat_id],
-            |row| row.get(0),
-        )
-        .db()?;
+    let total_for_parent: i64 = transaction.one(
+        "SELECT COUNT(*) FROM delegated_subthreads WHERE project_id=?1 AND parent_chat_id=?2",
+        params![input.project_id, input.parent_chat_id],
+        |row| row.get(0),
+    )?;
     if total_for_parent >= MAX_SUBTHREADS_PER_PARENT {
         return Err(DelegationStoreError::CapLifetime {
             limit: MAX_SUBTHREADS_PER_PARENT,
@@ -155,15 +146,13 @@ pub fn create_delegated_subthread(
         });
     }
 
-    let active_for_parent: i64 = transaction
-        .query_row(
-            "SELECT COUNT(*) FROM delegated_subthreads
+    let active_for_parent: i64 = transaction.one(
+        "SELECT COUNT(*) FROM delegated_subthreads
              WHERE project_id=?1 AND parent_chat_id=?2
                AND lifecycle IN ('queued','starting','running','waiting')",
-            params![input.project_id, input.parent_chat_id],
-            |row| row.get(0),
-        )
-        .db()?;
+        params![input.project_id, input.parent_chat_id],
+        |row| row.get(0),
+    )?;
     if active_for_parent >= MAX_ACTIVE_CHILDREN_PER_PARENT {
         return Err(DelegationStoreError::CapActiveParent {
             limit: MAX_ACTIVE_CHILDREN_PER_PARENT,
@@ -171,14 +160,12 @@ pub fn create_delegated_subthread(
         });
     }
 
-    let active_global: i64 = transaction
-        .query_row(
-            "SELECT COUNT(*) FROM delegated_subthreads
+    let active_global: i64 = transaction.one(
+        "SELECT COUNT(*) FROM delegated_subthreads
              WHERE lifecycle IN ('queued','starting','running','waiting')",
-            [],
-            |row| row.get(0),
-        )
-        .db()?;
+        [],
+        |row| row.get(0),
+    )?;
     if active_global >= MAX_ACTIVE_DELEGATED_GLOBAL {
         return Err(DelegationStoreError::CapActiveGlobal {
             limit: MAX_ACTIVE_DELEGATED_GLOBAL,
@@ -187,34 +174,28 @@ pub fn create_delegated_subthread(
     }
 
     if input.workspace_mode == WorkspaceMode::Shared {
-        let active_writer: bool = transaction
-            .query_row(
-                "SELECT EXISTS(SELECT 1 FROM delegated_subthreads
+        let active_writer: bool = transaction.one(
+            "SELECT EXISTS(SELECT 1 FROM delegated_subthreads
                  WHERE project_id=?1 AND workspace_mode='shared'
                    AND lifecycle IN ('queued','starting','running','waiting'))",
-                [input.project_id],
-                |row| row.get(0),
-            )
-            .db()?;
+            [input.project_id],
+            |row| row.get(0),
+        )?;
         if active_writer {
             return Err(DelegationStoreError::WriterBusy);
         }
     }
 
-    let project_chats: i64 = transaction
-        .query_row(
-            "SELECT chat_count FROM acp_project_usage WHERE project_id=?1",
-            [input.project_id],
-            |row| row.get(0),
-        )
-        .db()?;
-    let store_chats: i64 = transaction
-        .query_row(
-            "SELECT chat_count FROM acp_store_usage WHERE singleton=1",
-            [],
-            |row| row.get(0),
-        )
-        .db()?;
+    let project_chats: i64 = transaction.one(
+        "SELECT chat_count FROM acp_project_usage WHERE project_id=?1",
+        [input.project_id],
+        |row| row.get(0),
+    )?;
+    let store_chats: i64 = transaction.one(
+        "SELECT chat_count FROM acp_store_usage WHERE singleton=1",
+        [],
+        |row| row.get(0),
+    )?;
     if project_chats >= LIMITS.durable.chats_per_project as i64
         || store_chats >= LIMITS.durable.chats_global as i64
     {
@@ -224,16 +205,14 @@ pub fn create_delegated_subthread(
         });
     }
 
-    let ordinal: i64 = transaction
-        .query_row(
-            "SELECT COALESCE(MAX(ordinal),-1)+1 FROM chats WHERE project_id=?1",
-            [input.project_id],
-            |row| row.get(0),
-        )
-        .db()?;
+    let ordinal: i64 = transaction.one(
+        "SELECT COALESCE(MAX(ordinal),-1)+1 FROM chats WHERE project_id=?1",
+        [input.project_id],
+        |row| row.get(0),
+    )?;
     let child_chat_id = format!("sub-{}", Uuid::new_v4());
     transaction
-        .execute(
+        .run(
             "INSERT INTO chats(id,project_id,ordinal,title,projection_revision,created_at,updated_at,title_source)
              VALUES (?1,?2,?3,?4,0,?5,?5,?6)",
             params![
@@ -244,22 +223,18 @@ pub fn create_delegated_subthread(
                 now,
                 ChatTitleSource::User.as_str(),
             ],
-        )
-        .db()?;
+        )?;
+    transaction.run(
+        "UPDATE acp_project_usage SET chat_count=chat_count+1,revision=revision+1
+                WHERE project_id=?1",
+        [input.project_id],
+    )?;
+    transaction.run(
+        "UPDATE acp_store_usage SET chat_count=chat_count+1,revision=revision+1 WHERE singleton=1",
+        [],
+    )?;
     transaction
-        .execute(
-            "UPDATE acp_project_usage SET chat_count=chat_count+1,revision=revision+1 WHERE project_id=?1",
-            [input.project_id],
-        )
-        .db()?;
-    transaction
-        .execute(
-            "UPDATE acp_store_usage SET chat_count=chat_count+1,revision=revision+1 WHERE singleton=1",
-            [],
-        )
-        .db()?;
-    transaction
-        .execute(
+        .run(
             "INSERT INTO delegated_subthreads(
                child_chat_id,project_id,parent_chat_id,root_chat_id,parent_turn_id,
                depth,role,requested_binding_id,requested_model_id,requested_effort,
@@ -285,8 +260,7 @@ pub fn create_delegated_subthread(
                 input.initial_prompt,
                 now,
             ],
-        )
-        .db()?;
+        )?;
 
     let created = CreatedSubthread {
         child_chat_id,
@@ -303,15 +277,13 @@ pub fn create_delegated_subthread(
             ));
         }
         let cutoff = now.saturating_sub(REQUEST_RETENTION_MS);
-        transaction
-            .execute(
-                "DELETE FROM delegation_requests
+        transaction.run(
+            "DELETE FROM delegation_requests
                  WHERE project_id=?1 AND parent_chat_id=?2 AND created_at < ?3",
-                params![input.project_id, input.parent_chat_id, cutoff],
-            )
-            .db()?;
+            params![input.project_id, input.parent_chat_id, cutoff],
+        )?;
         transaction
-            .execute(
+            .run(
                 "INSERT INTO delegation_requests(
                    project_id,parent_chat_id,tool,client_request_id,args_sha256,result_json,created_at
                  ) VALUES (?1,?2,?3,?4,?5,?6,?7)",
@@ -324,24 +296,21 @@ pub fn create_delegated_subthread(
                     result_json,
                     now,
                 ],
-            )
-            .db()?;
-        transaction
-            .execute(
-                "DELETE FROM delegation_requests
+            )?;
+        transaction.run(
+            "DELETE FROM delegation_requests
                  WHERE project_id=?1 AND parent_chat_id=?2
                    AND rowid NOT IN (
                      SELECT rowid FROM delegation_requests
                      WHERE project_id=?1 AND parent_chat_id=?2
                      ORDER BY created_at DESC, rowid DESC LIMIT ?3
                    )",
-                params![
-                    input.project_id,
-                    input.parent_chat_id,
-                    MAX_REQUESTS_PER_PARENT
-                ],
-            )
-            .db()?;
+            params![
+                input.project_id,
+                input.parent_chat_id,
+                MAX_REQUESTS_PER_PARENT
+            ],
+        )?;
     }
 
     transaction.commit().db()?;

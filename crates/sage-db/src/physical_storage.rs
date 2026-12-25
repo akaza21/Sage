@@ -11,6 +11,7 @@ use sage_core::sync::lock;
 use sage_core::limits::LIMITS;
 
 use crate::error::SqliteResultExt;
+use crate::query::Query;
 
 #[cfg(feature = "test-support")]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -151,9 +152,7 @@ impl PhysicalStorage {
 
 fn checkpoint(connection: &Connection, mode: &str) -> AppResult<bool> {
     let sql = format!("PRAGMA wal_checkpoint({mode})");
-    let result: (i64, i64, i64) = connection
-        .query_row(&sql, [], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))
-        .db()?;
+    let result: (i64, i64, i64) = connection.one(&sql, [], |row| row.try_into())?;
     Ok(result.0 != 0)
 }
 

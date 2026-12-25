@@ -5,6 +5,7 @@ use rusqlite::Connection;
 use sage_core::error::AppResult;
 
 use crate::error::SqliteResultExt;
+use crate::query::Query;
 use sage_core::files::reject_path_alias;
 
 const SCHEMA_SQL: &str = r#"
@@ -78,7 +79,7 @@ pub(super) fn configure_connection(connection: &Connection) -> AppResult<()> {
     connection
         .pragma_update(None, "journal_size_limit", 8 * 1024 * 1024)
         .db()?;
-    connection.execute_batch(SCHEMA_SQL).db()?;
+    connection.script(SCHEMA_SQL)?;
     migrate_quota_window_labels(connection)?;
     migrate_quota_credits(connection)?;
     Ok(())
@@ -89,7 +90,7 @@ fn migrate_quota_window_labels(connection: &Connection) -> AppResult<()> {
         return Ok(());
     }
     connection
-        .execute_batch(
+        .script(
             "BEGIN IMMEDIATE;
              CREATE TABLE harness_quota_windows_v2 (
                harness_id TEXT NOT NULL,
@@ -110,16 +111,11 @@ fn migrate_quota_window_labels(connection: &Connection) -> AppResult<()> {
              ALTER TABLE harness_quota_windows_v2 RENAME TO harness_quota_windows;
              COMMIT;",
         )
-        .db()?;
-    Ok(())
 }
 
 fn migrate_quota_credits(connection: &Connection) -> AppResult<()> {
     if has_column(connection, "harness_quota_snapshots", "remaining_credits")? {
         return Ok(());
     }
-    connection
-        .execute_batch("ALTER TABLE harness_quota_snapshots ADD COLUMN remaining_credits REAL;")
-        .db()?;
-    Ok(())
+    connection.script("ALTER TABLE harness_quota_snapshots ADD COLUMN remaining_credits REAL;")
 }

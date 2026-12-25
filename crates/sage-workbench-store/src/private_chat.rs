@@ -9,7 +9,7 @@ use sage_core::{
     limits::LIMITS,
     time::now_millis,
 };
-use sage_db::{database::Database, error::SqliteResultExt};
+use sage_db::{database::Database, error::SqliteResultExt, query::Query};
 use sage_domain::{
     chat::{MoveChatRequest, ProjectLayoutRequest},
     project::ProjectListItem,
@@ -60,33 +60,32 @@ fn allocate_folder(
     fs::create_dir_all(&base)?;
     cleanup::admit_base(&base)?;
     let folder = sage_core::win32_path::simplified(&base.canonicalize()?.join(&project));
-    let count: i64 = database
-        .connection()
-        .query_row(
-            "SELECT COUNT(*) FROM projects WHERE kind='privateChat'",
-            [],
-            |row| row.get(0),
-        )
-        .db()?;
+    let count: i64 = database.connection().one(
+        "SELECT COUNT(*) FROM projects WHERE kind='privateChat'",
+        [],
+        |row| row.get(0),
+    )?;
     if count >= MAX_PRIVATE_PROJECTS {
         let _ = cleanup::empty_projects_with_storage(database, storage, |_| {});
     }
     {
         let mut connection = database.write_connection()?;
         let transaction = connection.transaction().db()?;
-        let count: i64 = transaction
-            .query_row(
-                "SELECT COUNT(*) FROM projects WHERE kind='privateChat'",
-                [],
-                |row| row.get(0),
-            )
-            .db()?;
+        let count: i64 = transaction.one(
+            "SELECT COUNT(*) FROM projects WHERE kind='privateChat'",
+            [],
+            |row| row.get(0),
+        )?;
         if count >= MAX_PRIVATE_PROJECTS {
             return Err(AppError::ResourceLimit(
                 "Private Chat storage is waiting for folder cleanup. Resolve pending folder cleanup and try again.".into(),
             ));
         }
-        transaction.execute("INSERT INTO projects(id,name,kind,created_at,updated_at,last_opened_at) VALUES (?1,'Choose project','privateChat',?2,?2,?2)", params![project,now_millis()]).db()?;
+        transaction.run(
+            "INSERT INTO projects(id,name,kind,created_at,updated_at,last_opened_at)
+                VALUES (?1,'Choose project','privateChat',?2,?2,?2)",
+            params![project, now_millis()],
+        )?;
         transaction.commit().db()?;
     }
     fs::create_dir(&folder)?;
@@ -99,14 +98,12 @@ fn insert_in(
     folder: &std::path::Path,
     chat: Option<&str>,
 ) -> AppResult<()> {
-    let (chats, private): (i64, i64) = transaction
-        .query_row(
-            "SELECT (SELECT chat_count FROM acp_store_usage WHERE singleton=1),
+    let (chats, private): (i64, i64) = transaction.one(
+        "SELECT (SELECT chat_count FROM acp_store_usage WHERE singleton=1),
                 (SELECT COUNT(*) FROM projects WHERE kind='privateChat')",
-            [],
-            |row| Ok((row.get(0)?, row.get(1)?)),
-        )
-        .db()?;
+        [],
+        |row| row.try_into(),
+    )?;
     if (chat.is_some() && chats >= LIMITS.durable.chats_global as i64)
         || private > MAX_PRIVATE_PROJECTS
     {
@@ -145,12 +142,10 @@ fn create_chat(database: &Database, chat: &str, activate: bool) -> AppResult<()>
         let previous = sage_acp_store::active_project_in(&transaction)?;
         insert_in(&transaction, &project, &folder, Some(chat))?;
         if !activate {
-            transaction
-                .execute(
-                    "UPDATE app_state SET active_project_id=?1 WHERE singleton=1",
-                    [previous],
-                )
-                .db()?;
+            transaction.run(
+                "UPDATE app_state SET active_project_id=?1 WHERE singleton=1",
+                [previous],
+            )?;
         }
         transaction.commit().db()
     })();
@@ -178,13 +173,11 @@ pub fn set_project(
         let mut connection = database.write_connection()?;
         let transaction = connection.transaction().db()?;
         let source_is_private = is_internal(&transaction, &current.project_id)?;
-        let sessions: bool = transaction
-            .query_row(
-                "SELECT EXISTS(SELECT 1 FROM agent_sessions WHERE chat_id=?1)",
-                [chat],
-                |row| row.get(0),
-            )
-            .db()?;
+        let sessions: bool = transaction.one(
+            "SELECT EXISTS(SELECT 1 FROM agent_sessions WHERE chat_id=?1)",
+            [chat],
+            |row| row.get(0),
+        )?;
         if sessions && (!source_is_private || target.is_none()) {
             return Err(AppError::InvalidRequest(
                 "A Chat with a session cannot change project".into(),
@@ -236,13 +229,11 @@ pub(crate) fn require_empty_source(database: &Database, project: &str) -> AppRes
 }
 
 pub(crate) fn is_internal(connection: &rusqlite::Connection, project: &str) -> AppResult<bool> {
-    connection
-        .query_row(
-            "SELECT kind='privateChat' FROM projects WHERE id=?1",
-            [project],
-            |row| row.get(0),
-        )
-        .db()
+    connection.one(
+        "SELECT kind='privateChat' FROM projects WHERE id=?1",
+        [project],
+        |row| row.get(0),
+    )
 }
 
 pub fn require_user_target(database: &Database, target: &str) -> AppResult<()> {
@@ -250,13 +241,11 @@ pub fn require_user_target(database: &Database, target: &str) -> AppResult<()> {
 }
 
 fn require_user_target_in(connection: &rusqlite::Connection, target: &str) -> AppResult<()> {
-    let user: bool = connection
-        .query_row(
-            "SELECT EXISTS(SELECT 1 FROM projects WHERE id=?1 AND kind='user')",
-            [target],
-            |row| row.get(0),
-        )
-        .db()?;
+    let user: bool = connection.one(
+        "SELECT EXISTS(SELECT 1 FROM projects WHERE id=?1 AND kind='user')",
+        [target],
+        |row| row.get(0),
+    )?;
     if !user {
         return Err(AppError::InvalidRequest(
             "Choose a registered user project".into(),
@@ -270,17 +259,21 @@ pub(crate) fn admit_chat(
     project: &str,
     parent: Option<&str>,
 ) -> AppResult<()> {
-    let private: bool = transaction
-        .query_row(
-            "SELECT kind='privateChat' FROM projects WHERE id=?1",
-            [project],
-            |row| row.get(0),
-        )
-        .db()?;
+    let private: bool = transaction.one(
+        "SELECT kind='privateChat' FROM projects WHERE id=?1",
+        [project],
+        |row| row.get(0),
+    )?;
     if !private || parent.is_some() {
         return Ok(());
     }
-    let count: i64 = transaction.query_row("SELECT COUNT(*) FROM projects p JOIN chats c ON c.project_id=p.id WHERE p.kind='privateChat' AND c.id NOT LIKE 'side-%'", [], |row| row.get(0)).db()?;
+    let count: i64 = transaction.one(
+        "SELECT COUNT(*) FROM projects p
+            JOIN chats c ON c.project_id=p.id WHERE p.kind='privateChat'
+            AND c.id NOT LIKE 'side-%'",
+        [],
+        |row| row.get(0),
+    )?;
     if count >= MAX_UNSCOPED_CHATS {
         return Err(AppError::ResourceLimit("Sage has reached its 64 chats without a project limit. Delete a chat or choose a project.".into()));
     }
@@ -301,24 +294,34 @@ pub(crate) fn visible_chat_set() -> String {
             SELECT 1 FROM delegated_subthreads ds
             WHERE ds.project_id = c.project_id AND ds.child_chat_id = c.id
           )
-        ORDER BY (p.id IS (SELECT active_project_id FROM app_state WHERE singleton=1)) DESC,c.updated_at DESC,c.id
+        ORDER BY (p.id IS (SELECT active_project_id FROM app_state
+            WHERE singleton=1)) DESC,c.updated_at DESC,c.id
         LIMIT {MAX_UNSCOPED_CHATS})"
     )
 }
 
 pub(crate) fn list(database: &Database) -> AppResult<Vec<ProjectListItem>> {
     let connection = database.connection();
-    let mut select = connection.prepare(&format!("SELECT p.id,p.last_opened_at,c.id,c.title,
+    let rows = connection.rows(
+        &format!(
+            "SELECT p.id,p.last_opened_at,c.id,c.title,
         COALESCE(w.pinned,0),c.ordinal,w.status,c.updated_at,
         EXISTS(SELECT 1 FROM chat_tabs WHERE chat_id=c.id), {}, {},
-        COALESCE((SELECT COUNT(*) FROM delegated_subthreads ds WHERE ds.project_id=c.project_id AND ds.parent_chat_id=c.id AND ds.lifecycle IN ('queued','starting','running','waiting')),0)
+        COALESCE((SELECT COUNT(*) FROM delegated_subthreads ds
+            WHERE ds.project_id=c.project_id AND ds.parent_chat_id=c.id
+            AND ds.lifecycle IN ('queued','starting','running','waiting')),0)
         FROM projects p JOIN chats c ON c.project_id=p.id
         JOIN {} owned ON owned.project_id=p.id AND owned.id=c.id
         LEFT JOIN workbench_tabs w ON w.id=c.id
-        ORDER BY (p.id IS (SELECT active_project_id FROM app_state WHERE singleton=1)) DESC,c.updated_at DESC,c.id
-        LIMIT ?1", crate::chat_queries::CHAT_FINISHED_AT, crate::chat_queries::CHAT_LAST_BINDING_ID, visible_chat_set())).db()?;
-    let rows = select
-        .query_map([MAX_UNSCOPED_CHATS], |row| {
+        ORDER BY (p.id IS (SELECT active_project_id FROM app_state
+            WHERE singleton=1)) DESC,c.updated_at DESC,c.id
+        LIMIT ?1",
+            crate::chat_queries::CHAT_FINISHED_AT,
+            crate::chat_queries::CHAT_LAST_BINDING_ID,
+            visible_chat_set()
+        ),
+        [MAX_UNSCOPED_CHATS],
+        |row| {
             let chat_id: String = row.get(2)?;
             let title: String = row.get(3)?;
             let attached: bool = row.get(8)?;
@@ -353,10 +356,8 @@ pub(crate) fn list(database: &Database) -> AppResult<Vec<ProjectListItem>> {
                     }]
                 },
             })
-        })
-        .db()?
-        .collect::<Result<Vec<_>, _>>()
-        .db()?;
+        },
+    )?;
     let mut groups: Vec<ProjectListItem> = Vec::new();
     for row in rows {
         if let Some(group) = groups.iter_mut().find(|group| group.id == row.id) {

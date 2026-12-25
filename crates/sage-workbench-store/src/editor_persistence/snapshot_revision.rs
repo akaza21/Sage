@@ -1,6 +1,6 @@
-use rusqlite::{OptionalExtension, params};
+use rusqlite::params;
 use sage_core::error::{AppError, AppResult};
-use sage_db::error::SqliteResultExt;
+use sage_db::query::Query;
 
 use sage_domain::editor::{BufferSnapshotAck, BufferSnapshotRequest};
 
@@ -11,27 +11,17 @@ pub(super) fn settled_by_stored(
     buffer_fingerprint: &str,
     rebase: bool,
 ) -> AppResult<(bool, Option<BufferSnapshotAck>)> {
-    let stored = transaction
-        .query_row(
-            "SELECT base_fingerprint, revision, updated_at, buffer_fingerprint
+    let stored = transaction.maybe(
+        "SELECT base_fingerprint, revision, updated_at, buffer_fingerprint
              FROM editor_buffers
              WHERE project_id = ?1 AND root_id = ?2 AND relative_path = ?3",
-            params![
-                project_id,
-                request.resource.root_id,
-                request.resource.relative_path
-            ],
-            |row| {
-                Ok((
-                    row.get::<_, String>(0)?,
-                    row.get::<_, i64>(1)?,
-                    row.get::<_, i64>(2)?,
-                    row.get::<_, String>(3)?,
-                ))
-            },
-        )
-        .optional()
-        .db()?;
+        params![
+            project_id,
+            request.resource.root_id,
+            request.resource.relative_path
+        ],
+        |row| <(String, i64, i64, String)>::try_from(row),
+    )?;
     let Some((base_fingerprint, revision, updated_at, stored_fingerprint)) = stored else {
         return Ok((false, None));
     };

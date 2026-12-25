@@ -1,7 +1,8 @@
-use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
+use rusqlite::{Connection, TransactionBehavior, params};
 use sage_core::error::{AppError, AppResult};
 
 use crate::error::SqliteResultExt;
+use crate::query::Query;
 
 use super::read::read_artifact;
 use super::types::{
@@ -35,15 +36,12 @@ pub(super) fn create_artifact(
         .transaction_with_behavior(TransactionBehavior::Immediate)
         .db()?;
 
-    let existing: Option<(String, i64)> = tx
-        .query_row(
-            "SELECT kind, version FROM chat_artifacts
+    let existing: Option<(String, i64)> = tx.maybe(
+        "SELECT kind, version FROM chat_artifacts
              WHERE project_id = ?1 AND chat_id = ?2 AND id = ?3",
-            params![&input.project_id, &input.chat_id, &input.id],
-            |row| Ok((row.get(0)?, row.get(1)?)),
-        )
-        .optional()
-        .db()?;
+        params![&input.project_id, &input.chat_id, &input.id],
+        |row| row.try_into(),
+    )?;
 
     let next_version = match existing {
         Some((existing_kind, current_version)) => {
@@ -60,7 +58,7 @@ pub(super) fn create_artifact(
                 )));
             }
             let version = current_version + 1;
-            tx.execute(
+            tx.run(
                 "UPDATE chat_artifacts
                  SET turn_id = COALESCE(?4, turn_id),
                      title = ?5,
@@ -82,24 +80,21 @@ pub(super) fn create_artifact(
                     version,
                     input.now_ms
                 ],
-            )
-            .db()?;
+            )?;
             version
         }
         None => {
-            let count: i64 = tx
-                .query_row(
-                    "SELECT COUNT(*) FROM chat_artifacts WHERE project_id = ?1 AND chat_id = ?2",
-                    params![&input.project_id, &input.chat_id],
-                    |row| row.get(0),
-                )
-                .db()?;
+            let count: i64 = tx.one(
+                "SELECT COUNT(*) FROM chat_artifacts WHERE project_id = ?1 AND chat_id = ?2",
+                params![&input.project_id, &input.chat_id],
+                |row| row.get(0),
+            )?;
             if count >= MAX_ARTIFACTS_PER_CHAT as i64 {
                 return Err(AppError::ResourceLimit(format!(
                     "maximum {MAX_ARTIFACTS_PER_CHAT} artifacts reached for this chat"
                 )));
             }
-            tx.execute(
+            tx.run(
                 "INSERT INTO chat_artifacts
                  (id, project_id, chat_id, turn_id, title, kind, language, summary, actionable, version, created_at, updated_at)
                  VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, 1, ?10, ?10)",
@@ -115,8 +110,7 @@ pub(super) fn create_artifact(
                     i64::from(input.actionable),
                     input.now_ms
                 ],
-            )
-            .db()?;
+            )?;
             1
         }
     };
@@ -149,14 +143,12 @@ pub(super) fn update_artifact(
         .transaction_with_behavior(TransactionBehavior::Immediate)
         .db()?;
     let (current_version, existing_title, existing_summary): (i64, String, String) = tx
-        .query_row(
+        .maybe(
             "SELECT version, title, summary FROM chat_artifacts
              WHERE project_id = ?1 AND chat_id = ?2 AND id = ?3",
             params![&input.project_id, &input.chat_id, &input.id],
-            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
-        )
-        .optional()
-        .db()?
+            |row| row.try_into(),
+        )?
         .ok_or_else(|| {
             AppError::InvalidRequest(format!("artifact '{}' was not found", input.id))
         })?;
@@ -177,7 +169,7 @@ pub(super) fn update_artifact(
         None => existing_summary,
     };
 
-    tx.execute(
+    tx.run(
         "UPDATE chat_artifacts
          SET turn_id = COALESCE(?4, turn_id),
              title = ?5,
@@ -195,8 +187,7 @@ pub(super) fn update_artifact(
             next_version,
             input.now_ms
         ],
-    )
-    .db()?;
+    )?;
 
     let version = NewVersion {
         project_id: &input.project_id,
@@ -226,7 +217,7 @@ struct NewVersion<'a> {
 
 impl NewVersion<'_> {
     fn insert(&self, tx: &rusqlite::Transaction<'_>) -> AppResult<()> {
-        tx.execute(
+        tx.run(
             "INSERT INTO artifact_versions
              (project_id, chat_id, artifact_id, version, title, summary, content, created_at)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
@@ -240,8 +231,7 @@ impl NewVersion<'_> {
                 self.content,
                 self.now_ms
             ],
-        )
-        .db()?;
+        )?;
         Ok(())
     }
 
@@ -257,10 +247,8 @@ pub(super) fn purge_chat(
 ) -> AppResult<usize> {
     validate_path_segment("project_id", project_id, MAX_SEGMENT_BYTES)?;
     validate_path_segment("chat_id", chat_id, MAX_SEGMENT_BYTES)?;
-    connection
-        .execute(
-            "DELETE FROM chat_artifacts WHERE project_id = ?1 AND chat_id = ?2",
-            params![project_id, chat_id],
-        )
-        .db()
+    connection.run(
+        "DELETE FROM chat_artifacts WHERE project_id = ?1 AND chat_id = ?2",
+        params![project_id, chat_id],
+    )
 }

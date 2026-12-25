@@ -1,8 +1,9 @@
 use std::collections::HashSet;
 
-use rusqlite::{OptionalExtension, params};
+use rusqlite::params;
 use sage_core::error::{AppError, AppResult};
 use sage_db::error::SqliteResultExt;
+use sage_db::query::Query;
 
 use crate::{
     chat_rows::{attach_chat_tab_in, validate_chat_identifier},
@@ -121,8 +122,7 @@ impl ChatArchiveStore for Database {
                 link_side_thread_in(&transaction, project, &chat.chat_id, main_chat)?;
             }
         }
-        transaction.commit().db()?;
-        Ok(())
+        transaction.commit().db()
     }
 }
 
@@ -131,9 +131,8 @@ fn open_thread_chats(
     project: &str,
     chat: &str,
 ) -> AppResult<Vec<ArchivedThreadChat>> {
-    connection
-        .prepare(
-            "WITH RECURSIVE side_threads(chat_id,main_chat_id) AS MATERIALIZED (
+    connection.rows(
+        "WITH RECURSIVE side_threads(chat_id,main_chat_id) AS MATERIALIZED (
                SELECT id,json_extract(metadata_json,'$.parentChatId') FROM workbench_tabs
                WHERE project_id=?1 AND kind='chat'
                  AND json_extract(metadata_json,'$.ephemeral') IS NOT 1
@@ -148,17 +147,14 @@ fn open_thread_chats(
              )
              SELECT t.chat_id,s.main_chat_id FROM thread t
              LEFT JOIN side_threads s ON s.chat_id=t.chat_id",
-        )
-        .db()?
-        .query_map(params![project, chat], |row| {
+        params![project, chat],
+        |row| {
             Ok(ArchivedThreadChat {
                 chat_id: row.get(0)?,
                 main_chat_id: row.get(1)?,
             })
-        })
-        .db()?
-        .collect::<Result<_, _>>()
-        .db()
+        },
+    )
 }
 
 fn refuse_busy_chat(
@@ -236,13 +232,11 @@ fn validate_request(request: &ChatLifecycleRequest) -> AppResult<()> {
 }
 
 fn source_is_active(transaction: &rusqlite::Transaction<'_>, project_id: &str) -> AppResult<bool> {
-    let active = transaction
-        .query_row(
-            "SELECT active_project_id FROM app_state WHERE singleton=1",
-            [],
-            |row| row.get::<_, Option<String>>(0),
-        )
-        .db()?;
+    let active = transaction.one(
+        "SELECT active_project_id FROM app_state WHERE singleton=1",
+        [],
+        |row| row.get::<_, Option<String>>(0),
+    )?;
     Ok(active.as_deref() == Some(project_id))
 }
 
@@ -253,13 +247,11 @@ fn chat_title_on_project(
     missing: &'static str,
 ) -> AppResult<String> {
     transaction
-        .query_row(
+        .maybe(
             "SELECT title FROM chats WHERE project_id=?1 AND id=?2",
             params![project_id, chat_id],
             |row| row.get::<_, String>(0),
-        )
-        .optional()
-        .db()?
+        )?
         .ok_or_else(|| AppError::InvalidRequest(missing.into()))
 }
 
@@ -268,25 +260,21 @@ fn restore_foreign_chat(
     project_id: &str,
     chat_id: &str,
 ) -> AppResult<()> {
-    let attached: i64 = transaction
-        .query_row(
-            "SELECT COUNT(*) FROM chat_tabs WHERE project_id=?1 AND chat_id=?2",
-            params![project_id, chat_id],
-            |row| row.get(0),
-        )
-        .db()?;
+    let attached: i64 = transaction.one(
+        "SELECT COUNT(*) FROM chat_tabs WHERE project_id=?1 AND chat_id=?2",
+        params![project_id, chat_id],
+        |row| row.get(0),
+    )?;
     if attached != 0 {
         return Err(AppError::InvalidRequest(
             "Chat is already attached to that Project".into(),
         ));
     }
-    let tab_count: i64 = transaction
-        .query_row(
-            "SELECT COUNT(*) FROM workbench_tabs WHERE project_id=?1",
-            [project_id],
-            |row| row.get(0),
-        )
-        .db()?;
+    let tab_count: i64 = transaction.one(
+        "SELECT COUNT(*) FROM workbench_tabs WHERE project_id=?1",
+        [project_id],
+        |row| row.get(0),
+    )?;
     if tab_count >= MAX_RESTORED_TABS as i64 {
         return Err(AppError::ResourceLimit(format!(
             "project layout has reached its {MAX_RESTORED_TABS}-tab limit"
@@ -299,29 +287,23 @@ fn restore_foreign_chat(
         "Chat does not belong to that Project",
     )?;
     let now = sage_core::time::now_millis();
-    let position: i64 = transaction
-        .query_row(
-            "SELECT COALESCE(MAX(position),-1)+1 FROM workbench_tabs WHERE project_id=?1",
-            [project_id],
-            |row| row.get(0),
-        )
-        .db()?;
-    transaction
-        .execute(
-            "INSERT INTO workbench_tabs
+    let position: i64 = transaction.one(
+        "SELECT COALESCE(MAX(position),-1)+1 FROM workbench_tabs WHERE project_id=?1",
+        [project_id],
+        |row| row.get(0),
+    )?;
+    transaction.run(
+        "INSERT INTO workbench_tabs
          (id, project_id, kind, title, position, pinned, dirty, status,
           metadata_json, created_at, updated_at)
          VALUES (?1, ?2, 'chat', ?3, ?4, 0, 0, 'idle', '{}', ?5, ?5)",
-            params![chat_id, project_id, title, position, now],
-        )
-        .db()?;
+        params![chat_id, project_id, title, position, now],
+    )?;
     attach_chat_tab_in(transaction, project_id, chat_id, now)?;
-    transaction
-        .execute(
-            "UPDATE project_layouts SET active_tab_id=?2, updated_at=?3 WHERE project_id=?1",
-            params![project_id, chat_id, now],
-        )
-        .db()?;
+    transaction.run(
+        "UPDATE project_layouts SET active_tab_id=?2, updated_at=?3 WHERE project_id=?1",
+        params![project_id, chat_id, now],
+    )?;
     Ok(())
 }
 
@@ -330,61 +312,50 @@ fn archive_foreign_chat(
     project_id: &str,
     chat_id: &str,
 ) -> AppResult<()> {
-    let attached: i64 = transaction
-        .query_row(
-            "SELECT COUNT(*) FROM chat_tabs WHERE project_id=?1",
-            [project_id],
-            |row| row.get(0),
-        )
-        .db()?;
+    let attached: i64 = transaction.one(
+        "SELECT COUNT(*) FROM chat_tabs WHERE project_id=?1",
+        [project_id],
+        |row| row.get(0),
+    )?;
     if attached <= 1 && !crate::private_chat::is_internal(transaction, project_id)? {
         return Err(AppError::InvalidRequest(
             "the last attached chat cannot be archived".into(),
         ));
     }
-    let tab_id: Option<String> = transaction
-        .query_row(
-            "SELECT tab_id FROM chat_tabs WHERE project_id=?1 AND chat_id=?2",
-            params![project_id, chat_id],
-            |row| row.get(0),
-        )
-        .optional()
-        .db()?;
+    let tab_id: Option<String> = transaction.maybe(
+        "SELECT tab_id FROM chat_tabs WHERE project_id=?1 AND chat_id=?2",
+        params![project_id, chat_id],
+        |row| row.get(0),
+    )?;
     let Some(tab_id) = tab_id else {
         return Err(AppError::InvalidRequest(
             "Chat is not attached to that Project".into(),
         ));
     };
     let now = sage_core::time::now_millis();
-    transaction
-        .execute(
-            "DELETE FROM chat_tabs WHERE project_id=?1 AND chat_id=?2",
-            params![project_id, chat_id],
-        )
-        .db()?;
-    transaction
-        .execute(
-            "DELETE FROM workbench_tabs WHERE project_id=?1 AND ((id=?2 AND kind='chat') OR (kind='browser' AND json_extract(metadata_json,'$.ownerChatId')=?3))",
-            params![project_id, tab_id, chat_id],
-        )
-        .db()?;
-    let source_next: Option<String> = transaction
-        .query_row(
-            "SELECT id FROM workbench_tabs
+    transaction.run(
+        "DELETE FROM chat_tabs WHERE project_id=?1 AND chat_id=?2",
+        params![project_id, chat_id],
+    )?;
+    transaction.run(
+        "DELETE FROM workbench_tabs WHERE project_id=?1 AND ((id=?2
+                AND kind='chat') OR (kind='browser'
+                AND json_extract(metadata_json,'$.ownerChatId')=?3))",
+        params![project_id, tab_id, chat_id],
+    )?;
+    let source_next: Option<String> = transaction.maybe(
+        "SELECT id FROM workbench_tabs
              WHERE project_id=?1 AND kind='chat'
              ORDER BY position, id LIMIT 1",
-            [project_id],
-            |row| row.get(0),
-        )
-        .optional()
-        .db()?;
-    transaction
-        .execute(
-            "UPDATE project_layouts SET active_tab_id=?2, updated_at=?3
-         WHERE project_id=?1 AND (active_tab_id=?4 OR (active_tab_id IS NOT NULL AND active_tab_id NOT IN (SELECT id FROM workbench_tabs WHERE project_id=?1)))",
-            params![project_id, source_next, now, chat_id],
-        )
-        .db()?;
+        [project_id],
+        |row| row.get(0),
+    )?;
+    transaction.run(
+        "UPDATE project_layouts SET active_tab_id=?2, updated_at=?3
+         WHERE project_id=?1 AND (active_tab_id=?4 OR (active_tab_id IS NOT NULL
+                 AND active_tab_id NOT IN (SELECT id FROM workbench_tabs WHERE project_id=?1)))",
+        params![project_id, source_next, now, chat_id],
+    )?;
     Ok(())
 }
 
@@ -398,17 +369,11 @@ fn require_exact_attached_chats(
         .filter(|tab| tab.kind == "chat")
         .map(|tab| tab.id.clone())
         .collect::<HashSet<_>>();
-    let mut statement = transaction
-        .prepare("SELECT chat_id FROM chat_tabs WHERE project_id=?1 ORDER BY chat_id LIMIT ?2")
-        .db()?;
-    let rows = statement
-        .query_map(
-            params![layout.project_id, MAX_RESTORED_TABS as i64 + 1],
-            |row| row.get::<_, String>(0),
-        )
-        .db()?
-        .collect::<Result<Vec<_>, _>>()
-        .db()?;
+    let rows = transaction.rows(
+        "SELECT chat_id FROM chat_tabs WHERE project_id=?1 ORDER BY chat_id LIMIT ?2",
+        params![layout.project_id, MAX_RESTORED_TABS as i64 + 1],
+        |row| row.get::<_, String>(0),
+    )?;
     if rows.len() > MAX_RESTORED_TABS {
         return Err(AppError::ResourceLimit(format!(
             "Project exceeds its {MAX_RESTORED_TABS}-attached-Chat limit"

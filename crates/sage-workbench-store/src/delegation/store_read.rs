@@ -1,10 +1,10 @@
-use rusqlite::{OptionalExtension, params};
+use rusqlite::params;
 use sage_acp_core::redact_prose_hiding_paths;
 use sage_acp_protocol::intent::NormalizedPayload;
 use sage_acp_store::{TextRole, decode_payload};
 use sage_core::text::clip_utf8;
 use sage_core::time::now_millis;
-use sage_db::{database::Database, error::SqliteResultExt};
+use sage_db::{database::Database, query::Query};
 
 use super::{
     DelegatedSubthreadRead, DelegationStoreError, MAX_READ_OUTPUT_BYTES, SubthreadAnswer,
@@ -49,19 +49,17 @@ pub fn read_delegated_subthread_paged(
         .ok_or(DelegationStoreError::NotFound)?;
 
     let projection_revision: i64 = connection
-        .query_row(
+        .maybe(
             "SELECT projection_revision FROM chats WHERE project_id=?1 AND id=?2",
             params![query.project_id, query.child_chat_id],
             |row| row.get(0),
-        )
-        .optional()
-        .db()?
+        )?
         .unwrap_or(0);
 
     let after_ordinal = if let Some(raw_cursor) = query.cursor {
         let (cursor_rev, cursor_ord) = decode_cursor(raw_cursor)?;
         let min_retained: Option<i64> = connection
-            .query_row(
+            .maybe(
                 concat!(
                     "SELECT MIN(i.rowid) FROM items i
                      WHERE i.project_id=?1 AND i.chat_id=?2 AND i.origin='primary' AND ",
@@ -69,9 +67,7 @@ pub fn read_delegated_subthread_paged(
                 ),
                 params![query.project_id, query.child_chat_id],
                 |row| row.get(0),
-            )
-            .optional()
-            .db()?
+            )?
             .flatten();
         if cursor_rev > projection_revision
             || min_retained.is_some_and(|min_id| cursor_ord > 0 && cursor_ord < min_id - 1)
@@ -87,22 +83,19 @@ pub fn read_delegated_subthread_paged(
     };
 
     let answer = if query.include_answer {
-        let latest: Option<(String, String)> = connection
-            .query_row(
-                concat!(
-                    "SELECT i.turn_id, i.payload_json FROM items i
+        let latest: Option<(String, String)> = connection.maybe(
+            concat!(
+                "SELECT i.turn_id, i.payload_json FROM items i
                      JOIN turns t ON t.id = i.turn_id
                      WHERE i.project_id=?1 AND i.chat_id=?2 AND i.origin='primary' AND i.kind='text'
                        AND i.payload_bytes <= 262144
                        AND ",
-                    sage_acp_store::visible_turn!("i.session_id", "i.turn_id"),
-                    " ORDER BY t.created_at DESC, t.ordinal DESC, i.ordinal DESC LIMIT 1"
-                ),
-                params![query.project_id, query.child_chat_id],
-                |row| Ok((row.get(0)?, row.get(1)?)),
-            )
-            .optional()
-            .db()?;
+                sage_acp_store::visible_turn!("i.session_id", "i.turn_id"),
+                " ORDER BY t.created_at DESC, t.ordinal DESC, i.ordinal DESC LIMIT 1"
+            ),
+            params![query.project_id, query.child_chat_id],
+            |row| row.try_into(),
+        )?;
         latest.and_then(|(turn_id, json)| {
             let (decoded, role) = decode_payload(&json).ok()?;
             match (decoded, role) {
@@ -130,8 +123,8 @@ pub fn read_delegated_subthread_paged(
     let mut last_seq = after_ordinal;
     let mut has_more = false;
     if query.include_events {
-        let mut stmt = connection
-            .prepare(concat!(
+        let rows: Vec<(i64, String, i64, String)> = connection.rows(
+            concat!(
                 "SELECT i.rowid, i.kind, i.created_at, i.payload_json
                  FROM items i
                  WHERE i.project_id=?1 AND i.chat_id=?2 AND i.origin='primary'
@@ -139,21 +132,15 @@ pub fn read_delegated_subthread_paged(
                    AND ",
                 sage_acp_store::visible_turn!("i.session_id", "i.turn_id"),
                 " ORDER BY i.rowid ASC LIMIT ?4"
-            ))
-            .db()?;
-        let rows: Vec<(i64, String, i64, String)> = stmt
-            .query_map(
-                params![
-                    query.project_id,
-                    query.child_chat_id,
-                    after_ordinal,
-                    (MAX_EVENTS_PER_PAGE + 1) as i64
-                ],
-                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
-            )
-            .db()?
-            .collect::<Result<Vec<_>, _>>()
-            .db()?;
+            ),
+            params![
+                query.project_id,
+                query.child_chat_id,
+                after_ordinal,
+                (MAX_EVENTS_PER_PAGE + 1) as i64
+            ],
+            |row| row.try_into(),
+        )?;
         if rows.len() > MAX_EVENTS_PER_PAGE {
             has_more = true;
         }
@@ -170,20 +157,13 @@ pub fn read_delegated_subthread_paged(
     let next_cursor = Some(encode_cursor(projection_revision, last_seq));
 
     let changed_files = if query.include_files {
-        let mut file_stmt = connection
-            .prepare(
-                "SELECT DISTINCT w.relative_path FROM acp_agent_file_writes w
+        connection.rows(
+            "SELECT DISTINCT w.relative_path FROM acp_agent_file_writes w
                  JOIN agent_sessions s ON s.id = w.session_id
                  WHERE s.project_id=?1 AND s.chat_id=?2 ORDER BY w.relative_path ASC LIMIT 64",
-            )
-            .db()?;
-        file_stmt
-            .query_map(params![query.project_id, query.child_chat_id], |row| {
-                row.get::<_, String>(0)
-            })
-            .db()?
-            .collect::<Result<Vec<_>, _>>()
-            .db()?
+            params![query.project_id, query.child_chat_id],
+            |row| row.get::<_, String>(0),
+        )?
     } else {
         Vec::new()
     };
@@ -202,7 +182,7 @@ pub fn read_delegated_subthread_paged(
     let acknowledged_generation = if query.include_answer && summary.settle_generation > 0 {
         let now = now_millis();
         let conn = database.write_connection()?;
-        conn.execute(
+        conn.run(
             "UPDATE delegated_subthreads
              SET acked_generation = MIN(settle_generation, MAX(acked_generation, ?3)),
                  updated_at = ?4
@@ -213,8 +193,7 @@ pub fn read_delegated_subthread_paged(
                 summary.settle_generation,
                 now
             ],
-        )
-        .db()?;
+        )?;
         summary.acked_generation = summary.acked_generation.max(summary.settle_generation);
         summary.delivery_state = super::DeliveryState::derive(
             summary.state,
