@@ -172,6 +172,7 @@ struct FileEditRow {
     clickable: Option<ResourceRef>,
     op_tag: &'static str,
     op_color: gpui::Hsla,
+    by_command: bool,
     additions: Option<u32>,
     deletions: Option<u32>,
     chat_id: Option<String>,
@@ -190,6 +191,7 @@ impl RenderOnce for FileEditRow {
                 .then(|| st.root_display_name(&res.root_id).map(str::to_owned))
                 .flatten()
         });
+        let badges = [root_badge, self.by_command.then(|| "by command".to_owned())];
         let review_st = self.state.clone();
         let review_res = self.clickable.clone();
         let row_chat_id = self.chat_id.clone();
@@ -221,19 +223,17 @@ impl RenderOnce for FileEditRow {
                     .text_color(self.op_color)
                     .child(self.op_tag),
             )
-            .when_some(root_badge, |d, rn| {
-                d.child(
-                    div()
-                        .px(px(4.0))
-                        .py(px(1.0))
-                        .flex_shrink_0()
-                        .rounded(px(4.0))
-                        .bg(self.palette.fill_soft)
-                        .text_size(px(10.0))
-                        .text_color(self.palette.text_muted)
-                        .child(rn),
-                )
-            })
+            .children(badges.into_iter().flatten().map(|rn| {
+                div()
+                    .px(px(4.0))
+                    .py(px(1.0))
+                    .flex_shrink_0()
+                    .rounded(px(4.0))
+                    .bg(self.palette.fill_soft)
+                    .text_size(px(10.0))
+                    .text_color(self.palette.text_muted)
+                    .child(rn)
+            }))
             .child(
                 div()
                     .flex_1()
@@ -300,6 +300,7 @@ fn render_file_edit_row(
         clickable,
         op_tag,
         op_color,
+        by_command: ch.by_command,
         additions: ch.additions,
         deletions: ch.deletions,
         chat_id: chat_id.map(str::to_owned),

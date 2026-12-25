@@ -2641,6 +2641,7 @@ fn h1_and_h3_fork_rewind_capability_matrix_and_outdated_prompt_contracts(
         turn_state: TurnState::Completed,
         turn_is_latest: true,
         turn_has_file_changes: true,
+        turn_has_command_changes: false,
         session_is_hot: true,
         session_can_resume: true,
         harness_available: true,
@@ -2658,6 +2659,7 @@ fn h1_and_h3_fork_rewind_capability_matrix_and_outdated_prompt_contracts(
             can_rewind_conversation: true,
             rewind_disabled_reason: None,
             can_rewind_files: true,
+            files_stay_changed: false,
             retry_uses_rewind: true,
             turns_removed: 1,
             in_flight: false,
@@ -2705,13 +2707,19 @@ fn h1_and_h3_fork_rewind_capability_matrix_and_outdated_prompt_contracts(
         .can_rewind_files,
         "a session that cannot be resumed cannot restore files"
     );
+    let only_commands = resolve_turn_message_actions(TurnActionInput {
+        turn_has_file_changes: false,
+        turn_has_command_changes: true,
+        ..base_in
+    });
+    assert!(!only_commands.can_rewind_files && only_commands.files_stay_changed);
+    let cannot_restore = resolve_turn_message_actions(TurnActionInput {
+        rewind: claude_no_preview,
+        ..base_in
+    });
     assert!(
-        !resolve_turn_message_actions(TurnActionInput {
-            rewind: claude_no_preview,
-            ..base_in
-        })
-        .can_rewind_files,
-        "P3-1: file_preview=false must NOT offer Restore files"
+        !cannot_restore.can_rewind_files && cannot_restore.files_stay_changed,
+        "P3-1: file_preview=false must NOT offer Restore files, and says that files stay changed"
     );
     let inherited = resolve_turn_message_actions(TurnActionInput {
         turn_in_current_session: false,

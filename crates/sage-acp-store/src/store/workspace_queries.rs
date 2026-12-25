@@ -1,7 +1,7 @@
-use rusqlite::{Connection, OptionalExtension, params};
+use rusqlite::{Connection, params};
 use sage_db::database::Database;
 
-use super::{StoreError, workspace_settle::TurnWorkspaceChanges};
+use super::StoreError;
 
 pub type ActiveWorkspaceCapture = (Vec<PendingWorkspaceCaptureRow>, Option<TurnEditScopeInputs>);
 
@@ -15,22 +15,6 @@ pub struct PendingWorkspaceCaptureRow {
 pub struct TurnEditScopeInputs {
     pub has_structured_diff: bool,
     pub tool_rows: Vec<(String, String, String, String)>,
-}
-
-pub fn turn_edit_scope_inputs(
-    database: &Database,
-    project_id: &str,
-    chat_id: &str,
-    session_id: &str,
-    turn_id: &str,
-) -> Result<TurnEditScopeInputs, StoreError> {
-    edit_scope_inputs_in(
-        &database.connection(),
-        project_id,
-        chat_id,
-        session_id,
-        turn_id,
-    )
 }
 
 fn edit_scope_inputs_in(
@@ -99,43 +83,6 @@ fn edit_scope_inputs_in(
         has_structured_diff,
         tool_rows,
     })
-}
-
-pub fn load_turn_workspace_context<T>(
-    database: &Database,
-    project_id: &str,
-    chat_id: &str,
-    turn_id: &str,
-    root_id: &str,
-    select: impl FnOnce(TurnEditScopeInputs) -> Option<T>,
-    apply: impl FnOnce(TurnWorkspaceChanges, T) -> TurnWorkspaceChanges,
-) -> Result<Option<TurnWorkspaceChanges>, StoreError> {
-    let connection = database.connection();
-    let Some((key, session)): Option<(String, String)> = connection
-        .query_row(
-            concat!(
-                "SELECT t.client_intent_id,t.session_id FROM turns t
-                 WHERE t.project_id=?1 AND t.chat_id=?2 AND t.id=?3 AND t.terminal_at IS NOT NULL AND ",
-                crate::store::turn_undo::visible_turn!("t.session_id", "t.id")
-            ),
-            params![project_id, chat_id, turn_id],
-            |row| Ok((row.get(0)?, row.get(1)?)),
-        )
-        .optional()?
-    else {
-        return Ok(None);
-    };
-    let inputs = edit_scope_inputs_in(&connection, project_id, chat_id, &session, turn_id)?;
-    let Some(plan) = select(inputs) else {
-        return Ok(Some(TurnWorkspaceChanges {
-            tracked: true,
-            truncated: false,
-            changes: Vec::new(),
-        }));
-    };
-    let loaded =
-        super::workspace_settle::load_workspace_changes_in(&connection, &session, &key, root_id)?;
-    Ok(Some(apply(loaded, plan)))
 }
 
 pub fn pending_workspace_captures_for_active_turn(

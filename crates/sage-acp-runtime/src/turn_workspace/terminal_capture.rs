@@ -87,7 +87,6 @@ pub fn prepare_terminal(
         };
         let jobs = pending_scoped(database, project, chat, session, epoch, turn)?;
         for job in jobs {
-            super::cancel_background_capture(&job.session, &job.key);
             let json = snapshot(
                 &job,
                 deadline.saturating_duration_since(std::time::Instant::now()),

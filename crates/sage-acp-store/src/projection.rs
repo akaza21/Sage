@@ -66,6 +66,8 @@ pub struct FileChangeProjection {
     pub resource: SafeResourceLocation,
     pub operation: FileOperation,
     pub original_resource: Option<SafeResourceLocation>,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub by_command: bool,
     pub summary: SafeText<65536>,
     pub additions: Option<u32>,
     pub deletions: Option<u32>,

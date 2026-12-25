@@ -501,11 +501,16 @@ fn finished_edit(name: &str, wrote: bool) -> AdapterEvent {
 }
 
 #[test]
-fn an_edit_that_failed_is_not_recorded_as_the_agents_write() {
+fn an_edit_that_failed_or_came_from_a_command_is_not_recorded_as_the_agents_write() {
     runtime().block_on(async {
+        let mut by_command = finished_edit("by-command.rs", true);
+        if let AdapterEvent::Item { payload, .. } = &mut by_command {
+            *payload = payload.clone().found_by_command(true);
+        }
         let batch = owned(vec![
             finished_edit("failed.rs", false),
             finished_edit("written.rs", true),
+            by_command,
         ]);
         let (mut driver, shared, clock, _) = build_driver(vec![batch], VecDeque::new());
         let mut capabilities = sage_acp_core::test_support::default_capabilities();
