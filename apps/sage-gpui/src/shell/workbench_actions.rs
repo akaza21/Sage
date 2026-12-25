@@ -212,7 +212,7 @@ impl WorkbenchView {
 
     pub(super) fn on_new_chat(&mut self, _: &NewChat, _: &mut Window, cx: &mut Context<Self>) {
         self.state.update(cx, |s, cx| {
-            s.create_projectless_new_chat(cx);
+            s.create_new_chat(cx);
         });
     }
 

@@ -299,6 +299,7 @@ pub(super) fn render_surfaces(
                         .text_color(palette.text_primary)
                         .child("Changes"),
                 )
+                .child(div().flex_1())
                 .when(total_add > 0 || total_del > 0, |r| {
                     r.child(
                         h_flex()
@@ -325,7 +326,6 @@ pub(super) fn render_surfaces(
                             .child(format!("{changed_count} files")),
                     )
                 })
-                .child(div().flex_1())
                 .child(
                     Icon::new(IconName::ChevronRight)
                         .size(px(12.0))

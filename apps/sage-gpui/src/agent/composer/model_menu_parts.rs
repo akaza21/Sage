@@ -353,21 +353,10 @@ pub(super) fn render_effort_rows(
                         c.commit_effort_selection(&ckey, next_eff.clone(), cx)
                     });
                 })
-                .child(
-                    h_flex()
-                        .w(px(14.0))
-                        .justify_center()
-                        .flex_shrink_0()
-                        .when(on, |d| {
-                            d.child(
-                                Icon::new(IconName::Check)
-                                    .size(px(13.0))
-                                    .text_color(palette.text_primary),
-                            )
-                        }),
-                )
+                .when(on, |d| d.bg(palette.row_selected))
                 .child(
                     div()
+                        .flex_1()
                         .text_size(px(12.5))
                         .when(on, |d| d.font_weight(FontWeight::MEDIUM))
                         .text_color(if on {
@@ -377,6 +366,13 @@ pub(super) fn render_effort_rows(
                         })
                         .child(label),
                 )
+                .when(on, |d| {
+                    d.child(
+                        Icon::new(IconName::Check)
+                            .size(px(13.0))
+                            .text_color(palette.text_muted),
+                    )
+                })
                 .into_any_element(),
         );
     }
