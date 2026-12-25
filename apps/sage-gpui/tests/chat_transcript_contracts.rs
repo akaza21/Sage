@@ -4702,6 +4702,64 @@ fn settle(vcx: &mut gpui::VisualTestContext) {
 }
 
 #[gpui::test]
+fn keys_and_selected_text_survive_scrolling_far_away_in_a_long_chat(cx: &mut TestAppContext) {
+    use sage_gpui::agent::RenderedFindRegistry;
+    use sage_gpui::agent::selectable_md::{ActiveSelectionScope, ChatScopeSlot, SelectionScope};
+
+    let answer = ItemContent::Text {
+        role: TextRole::Assistant,
+        text: SafeText::new("text", "A sentence of a long answer. ".repeat(60)).unwrap(),
+        phase: None,
+    };
+    let (base, rt, mut page) = one_turn_page(TurnState::Completed, vec![answer]);
+    let turns = (1..=20).rev().map(|n| {
+        let mut turn = page.turns.as_slice()[0].clone();
+        turn.id = SageTurnId::parse(format!("t-{n}")).unwrap();
+        turn.ordinal = n;
+        let mut item = turn.items.as_slice()[0].clone();
+        item.id = SageItemId::parse(format!("i-{n}")).unwrap();
+        item.turn_id = turn.id.clone();
+        turn.items = BoundedVec::new("items", vec![item]).unwrap();
+        turn
+    });
+    page.turns = BoundedVec::new("turns", turns.collect()).unwrap();
+    let (_state, vcx) = show_chat(cx, rt, page, false);
+    let rest = |vcx: &mut gpui::VisualTestContext| {
+        for _ in 0..3 {
+            vcx.executor().advance_clock(Duration::from_millis(600));
+            vcx.update(|w, cx| w.simulate_next_frame(cx));
+            settle(vcx);
+        }
+    };
+    rest(vcx);
+    let scope = SelectionScope::ChatPane(ChatScopeSlot::Primary);
+    let turn = vcx.debug_bounds("turn-row-t-19").unwrap();
+    let click = turn.bottom_center() - gpui::point(px(0.0), px(80.0));
+    vcx.simulate_click(click, gpui::Modifiers::none());
+    for press in 1..=5 {
+        let before = vcx.debug_bounds("turn-row-t-20").unwrap().top();
+        vcx.simulate_keystrokes("pageup");
+        rest(vcx);
+        let after = vcx.debug_bounds("turn-row-t-20").unwrap().top();
+        assert!(
+            after > before + px(100.0),
+            "Page Up {press} must still scroll"
+        );
+    }
+    let selected = |vcx: &gpui::VisualTestContext| {
+        vcx.read(|cx| ActiveSelectionScope::selected_text_in_scope(scope, cx).0)
+    };
+    let shown = vcx.read(|cx| RenderedFindRegistry::views_for_item(scope, "i-14", cx));
+    shown[0].1.update(vcx, |view, cx| view.select_all(cx));
+    let all = selected(vcx);
+    assert!(!all.is_empty());
+    vcx.simulate_keystrokes("end");
+    rest(vcx);
+    assert_eq!(selected(vcx), all);
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+#[gpui::test]
 fn empty_thought_renders_static_row_while_summarized_thought_toggles(cx: &mut TestAppContext) {
     let thought = |summary: &str| ItemContent::ThoughtSummary {
         summary: SafeText::new("thought", summary).unwrap(),

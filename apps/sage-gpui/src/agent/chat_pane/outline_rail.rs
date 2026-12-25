@@ -37,7 +37,7 @@ pub(super) fn render_outline_rail(
     let reading_at = scroll.bounds().top() + px(48.0) - scroll.offset().y;
     let at_end = scroll.offset().y - px(1.0) <= -scroll.max_offset().y;
     let on_screen = (0..count).rev().find(|ix| {
-        let row = scroll.bounds_for_item(ix + pane_ref.scroll_turn_offset);
+        let row = scroll.bounds_for_item(ix + pane_ref.turn_window.first_row);
         at_end || row.is_some_and(|row| row.top() <= reading_at)
     });
     let marks = turns.into_iter().enumerate().map(|(ix, (turn, ..))| {

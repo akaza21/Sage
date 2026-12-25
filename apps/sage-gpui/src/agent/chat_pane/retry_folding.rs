@@ -1,7 +1,7 @@
 //! Retry-attempt folding (`O4`) and auth-recovery derivation (`O3`) for chronological chat turns.
 
 use gpui::{
-    AnyElement, Entity, InteractiveElement, IntoElement, ParentElement, SharedString,
+    AnyElement, App, Entity, InteractiveElement, IntoElement, ParentElement, SharedString,
     StatefulInteractiveElement, Styled, div, px,
 };
 use gpui_component::{Icon, IconName, h_flex, v_flex};
@@ -17,6 +17,7 @@ use super::header::FindMatch;
 use super::image_cache::ResolvedTurnMedia;
 use super::turn::render_turn;
 use super::turn_items::TurnRenderCtx;
+use super::turn_window::{TurnFrame, render_resting_turn};
 use crate::state::{LoadedChat, WorkbenchState, resolve_harness_id_for_binding};
 use crate::theme::SagePalette;
 
@@ -104,11 +105,13 @@ pub(super) struct ChronologicalTurnsRenderArgs<'a> {
     pub props: &'a LoadedChatBodyProps<'a>,
     pub chat_running: bool,
     pub has_pending_send: bool,
+    pub cx: &'a App,
 }
 
 pub(super) fn render_chronological_turn_rows(
     pane_ref: &ChatPane,
     args: &ChronologicalTurnsRenderArgs<'_>,
+    turn_frame: &mut TurnFrame,
     palette: &SagePalette,
     pane: &Entity<ChatPane>,
 ) -> Vec<(String, AnyElement)> {
@@ -325,6 +328,16 @@ pub(super) fn render_chronological_turn_rows(
             continue;
         }
         let prior = &retry_folding.prior_attempts[display_idx];
+        let turn_id = proj.id.as_str().to_owned();
+        let always_drawn = display_idx + 1 == total_turns
+            || pane_ref.turn_window.touched.contains(&turn_id)
+            || args.props.active_find.is_some_and(|found| {
+                found.turn_idx == display_idx || prior.contains(&found.turn_idx)
+            });
+        if let Some(height) = turn_frame.resting_height(proj, always_drawn, args.cx) {
+            rows.push((turn_id, render_resting_turn(height)));
+            continue;
+        }
         let failed_attempts_el = (!prior.is_empty()).then(|| {
             let retry_key = format!("{slot_tag}-retries-{}", proj.id.as_str());
             let open = pane_ref.expanded_turns.contains(&retry_key);
@@ -370,7 +383,7 @@ pub(super) fn render_chronological_turn_rows(
             pane,
         )
         .into_any_element();
-        rows.push((proj.id.as_str().to_owned(), el));
+        rows.push((turn_id, el));
     }
     rows
 }

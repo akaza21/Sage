@@ -144,6 +144,11 @@ impl RenderOnce for SelectableMarkdown {
             ) as SelectionCaptureCallback
         });
         let scope_src = text.clone();
+        let known_view = self.find_item.as_ref().and_then(|(item_id, segment)| {
+            RenderedFindRegistry::views_for_item(self.scope, item_id, cx)
+                .into_iter()
+                .find_map(|(index, view)| (index == *segment).then_some(view))
+        });
         let tv_state = sync_retained_markdown(
             &self.id,
             text,
@@ -153,6 +158,7 @@ impl RenderOnce for SelectableMarkdown {
                 query: self.find_query,
                 active_occurrence: self.active_find_occurrence,
                 jump_nonce: self.find_jump_nonce,
+                known_view,
             },
             window,
             cx,
