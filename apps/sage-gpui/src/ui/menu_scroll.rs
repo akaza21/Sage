@@ -1,9 +1,11 @@
 use gpui::{
-    AnyElement, App, InteractiveElement as _, IntoElement, ParentElement, Pixels, RenderOnce,
-    ScrollHandle, SharedString, StatefulInteractiveElement as _, Styled as _, Window, div, px,
+    AnyElement, App, IntoElement, ParentElement, Pixels, RenderOnce, ScrollHandle, SharedString,
+    Styled as _, Window, div, px,
 };
 use gpui_component::scroll::ScrollableElement as _;
 use gpui_component::v_flex;
+
+use super::keyboard_stop::follow_keyboard;
 
 #[derive(IntoElement)]
 pub struct MenuScroll {
@@ -34,28 +36,11 @@ impl RenderOnce for MenuScroll {
             .use_keyed_state(self.id.clone(), cx, |_, _| ScrollHandle::new())
             .read(cx)
             .clone();
-        let rows = self.rows.into_iter().enumerate().map(|(index, row)| {
-            let (while_held, on_release) = (scroll.clone(), scroll.clone());
-            div()
-                .flex_none()
-                .on_key_down(move |_, _, _| while_held.scroll_to_item(index))
-                .on_key_up(move |_, window, _| {
-                    on_release.scroll_to_item(index);
-                    window.refresh();
-                })
-                .child(row)
-        });
+        let rows = v_flex().flex_none().gap(px(1.0)).children(self.rows);
+        let area = v_flex().max_h(self.max_height).child(rows);
         div()
             .relative()
-            .child(
-                v_flex()
-                    .id(self.id)
-                    .max_h(self.max_height)
-                    .gap(px(1.0))
-                    .overflow_y_scroll()
-                    .track_scroll(&scroll)
-                    .children(rows),
-            )
+            .child(follow_keyboard(area, self.id, &scroll))
             .vertical_scrollbar(&scroll)
     }
 }

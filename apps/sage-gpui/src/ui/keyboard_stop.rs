@@ -1,9 +1,65 @@
+use std::cell::Cell;
+use std::rc::Rc;
+
 use gpui::{
-    BoxShadow, Div, InteractiveElement as _, MouseButton, Role, SharedString, Stateful,
-    StatefulInteractiveElement as _, StyleRefinement, Styled as _, px,
+    App, Bounds, BoxShadow, Div, ElementId, Global, InteractiveElement as _, MouseButton,
+    ParentElement as _, Pixels, Role, ScrollHandle, SharedString, Stateful,
+    StatefulInteractiveElement as _, StyleRefinement, Styled as _, Toggled, Window, px,
 };
 
+use crate::popover::bounds_tracker;
 use crate::theme::SagePalette;
+
+const ROOM_AROUND: Pixels = px(12.0);
+
+#[derive(Default)]
+struct ReachedPlace(Option<Bounds<Pixels>>);
+
+impl Global for ReachedPlace {}
+
+pub fn follow_keyboard(
+    area: Div,
+    id: impl Into<ElementId>,
+    scroll: &ScrollHandle,
+) -> Stateful<Div> {
+    let [held, released, typed] = [(); 3].map(|()| scroll.clone());
+    area.on_children_prepainted(move |_, window, _| {
+        if let Some(place) = window.take_autoscroll()
+            && show_place(&typed, place)
+        {
+            window.on_next_frame(|window, _| window.refresh());
+        }
+    })
+    .id(id)
+    .overflow_y_scroll()
+    .track_scroll(scroll)
+    .capture_key_down(|_, _, cx| cx.set_global(ReachedPlace(None)))
+    .capture_key_up(|_, _, cx| cx.set_global(ReachedPlace(None)))
+    .on_key_down(move |_, window, cx| show_reached(&held, window, cx))
+    .on_key_up(move |_, window, cx| show_reached(&released, window, cx))
+}
+
+fn show_reached(scroll: &ScrollHandle, window: &mut Window, cx: &mut App) {
+    let place = cx.default_global::<ReachedPlace>().0.take();
+    if place.is_some_and(|place| show_place(scroll, place)) {
+        window.refresh();
+    }
+}
+
+fn show_place(scroll: &ScrollHandle, place: Bounds<Pixels>) -> bool {
+    let (view, place) = (scroll.bounds(), place.dilate(ROOM_AROUND));
+    let above = (view.top() - place.top()).max(px(0.0));
+    let below = (place.bottom() - view.bottom()).max(px(0.0));
+    if above == below || !(view.left()..view.right()).contains(&place.center().x) {
+        return false;
+    }
+    let mut offset = scroll.offset();
+    offset.y += if above > px(0.0) { above } else { -below };
+    offset.y = offset.y.clamp(-scroll.max_offset().y, px(0.0));
+    let moved = offset != scroll.offset();
+    scroll.set_offset(offset);
+    moved
+}
 
 pub fn keyboard_ring(style: StyleRefinement, palette: &SagePalette) -> StyleRefinement {
     let ring = BoxShadow::new(px(0.0), px(0.0), palette.accent);
@@ -12,24 +68,54 @@ pub fn keyboard_ring(style: StyleRefinement, palette: &SagePalette) -> StyleRefi
 }
 
 pub trait KeyboardStop: Sized {
+    fn show_when_reached(self) -> Self;
+
     fn keyboard_stop(self, palette: &SagePalette) -> Self;
 
     fn button_stop(self, label: impl Into<SharedString>, palette: &SagePalette) -> Self;
+
+    fn choice_stop(
+        self,
+        label: impl Into<SharedString>,
+        chosen: bool,
+        palette: &SagePalette,
+    ) -> Self;
 
     fn menu_stop(self, label: impl Into<SharedString>, palette: &SagePalette) -> Self;
 }
 
 impl KeyboardStop for Stateful<Div> {
+    fn show_when_reached(self) -> Self {
+        let place = Rc::new(Cell::new(Bounds::default()));
+        let (held, released) = (place.clone(), place.clone());
+        self.child(bounds_tracker(place))
+            .on_key_down(move |_, _, cx| cx.set_global(ReachedPlace(Some(held.get()))))
+            .on_key_up(move |_, _, cx| cx.set_global(ReachedPlace(Some(released.get()))))
+    }
+
     fn keyboard_stop(self, palette: &SagePalette) -> Self {
         let palette = *palette;
         self.tab_index(0)
             .focus_visible(move |style| keyboard_ring(style, &palette))
             .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
+            .show_when_reached()
     }
 
     fn button_stop(self, label: impl Into<SharedString>, palette: &SagePalette) -> Self {
         self.role(Role::Button)
             .aria_label(label)
+            .keyboard_stop(palette)
+    }
+
+    fn choice_stop(
+        self,
+        label: impl Into<SharedString>,
+        chosen: bool,
+        palette: &SagePalette,
+    ) -> Self {
+        self.role(Role::RadioButton)
+            .aria_label(label)
+            .aria_toggled(Toggled::from(chosen))
             .keyboard_stop(palette)
     }
 

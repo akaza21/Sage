@@ -8,6 +8,7 @@ use gpui::{
 use gpui_component::{Icon, IconName, h_flex};
 
 use crate::theme::SagePalette;
+use crate::ui::KeyboardStop as _;
 
 /// Shared toggleable filter chip (`V4`).
 pub fn filter_chip(
@@ -58,6 +59,7 @@ pub fn filter_chip(
                 .text_color(p.text_secondary)
                 .hover(move |s| s.bg(p.row_hover).text_color(p.text_primary))
         })
+        .button_stop(label.clone(), palette)
         .on_click(on_click)
         .when(selected && !compact, |d| {
             d.child(

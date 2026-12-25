@@ -5,7 +5,7 @@
 
 use gpui::{
     AnyElement, AppContext as _, Context, Entity, InteractiveElement, IntoElement, ParentElement,
-    SharedString, StatefulInteractiveElement, Styled, Task, Window, div,
+    Role, SharedString, StatefulInteractiveElement, Styled, Task, Toggled, Window, div,
     prelude::FluentBuilder as _, px,
 };
 use gpui_component::{Icon, IconName, StyledExt as _, h_flex, input::InputState, v_flex};
@@ -15,6 +15,7 @@ use super::SettingsView;
 use super::ui::{action_button, card_row, card_section, divider, linear_card, setting_row};
 use crate::browser::ClearTimeRange;
 use crate::theme::SagePalette;
+use crate::ui::KeyboardStop as _;
 
 pub(super) struct BrowserDataState {
     pub clear_modal_open: bool,
@@ -237,6 +238,7 @@ pub(super) fn render_browser_privacy_section(
                             .text_color(btn_fg)
                             .when(can_clear, |el| {
                                 el.cursor_pointer()
+                                    .button_stop("Clear data", &palette)
                                     .on_click(cx.listener(|this, _, _, cx| {
                                         this.run_clear_browsing_data(cx);
                                     }))
@@ -278,7 +280,14 @@ fn data_type_checkbox(
         .items_start()
         .gap(px(8.0))
         .py(px(2.0))
-        .when(enabled, |el| el.cursor_pointer().on_click(on_click))
+        .role(Role::CheckBox)
+        .aria_label(title)
+        .aria_toggled(Toggled::from(checked))
+        .when(enabled, |el| {
+            el.cursor_pointer()
+                .keyboard_stop(&palette)
+                .on_click(on_click)
+        })
         .when(!enabled, |el| el.opacity(0.55))
         .child(
             div()

@@ -5,9 +5,9 @@
 use std::rc::Rc;
 
 use gpui::{
-    AnyElement, App, InteractiveElement as _, IntoElement, ParentElement as _, Role, SharedString,
-    StatefulInteractiveElement as _, Styled as _, Toggled, Window, canvas, div,
-    prelude::FluentBuilder as _, px, rgb,
+    AnyElement, App, InteractiveElement as _, IntoElement, ParentElement as _, SharedString,
+    StatefulInteractiveElement as _, Styled as _, Window, canvas, div, prelude::FluentBuilder as _,
+    px, rgb,
 };
 use gpui_component::{Icon, IconName, StyledExt as _, h_flex, v_flex};
 use sage_workbench_store::UiTheme;
@@ -325,10 +325,7 @@ fn render_theme_tile(
         .rounded(px(9.0))
         .border_1()
         .cursor_pointer()
-        .role(Role::RadioButton)
-        .aria_label(theme.label)
-        .aria_toggled(Toggled::from(selected))
-        .keyboard_stop(&palette)
+        .choice_stop(theme.label, selected, &palette)
         .when(selected, |el| {
             el.bg(palette.row_selected)
                 .border_color(palette.hairline_strong)

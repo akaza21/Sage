@@ -203,8 +203,7 @@ pub fn action_button(
         .text_color(fg)
         .when(!disabled, |el| {
             el.cursor_pointer()
-                .tab_index(0)
-                .focus_visible(move |s| s.border_color(palette.accent))
+                .keyboard_stop(&palette)
                 .hover(move |s| s.bg(palette.fill_soft))
                 .on_click(on_click)
         })

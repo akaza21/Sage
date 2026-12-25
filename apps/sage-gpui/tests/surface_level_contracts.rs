@@ -1121,6 +1121,31 @@ fn the_keyboard_reaches_the_message_box_buttons_and_the_project_list(cx: &mut Te
 }
 
 #[gpui::test]
+fn settings_scroll_to_the_control_the_keyboard_reaches(cx: &mut TestAppContext) {
+    let mut bench = open_bench(cx);
+    let height = 500.0;
+    bench.vcx.simulate_resize(size(px(1000.0), px(height)));
+    bench.state.update(bench.vcx, |s, cx| {
+        s.open_settings_section(SettingsSection::Appearance, cx)
+    });
+    bench.settle();
+    let last_switch_shows = |bench: &mut Bench| {
+        let last = bench.vcx.debug_bounds("enr-branch").unwrap();
+        last.top() > px(0.0) && last.bottom() < px(height)
+    };
+    assert!(!last_switch_shows(&mut bench));
+    let reached = (0..80).any(|_| {
+        bench.vcx.update(|w, cx| w.focus_next(cx));
+        bench.settle();
+        let keystroke = Keystroke::parse("tab").unwrap();
+        bench.vcx.simulate_event(KeyUpEvent { keystroke });
+        bench.settle();
+        last_switch_shows(&mut bench)
+    });
+    assert!(reached);
+}
+
+#[gpui::test]
 fn apps_open_beside_the_chat_and_can_be_unpinned(cx: &mut TestAppContext) {
     let mut bench = open_bench(cx);
     bench.press(label("cmd-1", "ctrl-1"));

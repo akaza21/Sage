@@ -23,6 +23,7 @@ use super::ui::{
     section_header, switch_row,
 };
 use crate::theme::{SagePalette, harness_mark_tinted};
+use crate::ui::KeyboardStop as _;
 
 pub(super) fn render_harnesses(
     view: &SettingsView,
@@ -315,7 +316,7 @@ fn render_status_group(
     .into_any_element()
 }
 
-fn render_harness_pill(
+pub(super) fn render_harness_pill(
     harness: &HarnessDefinition,
     active: bool,
     palette: SagePalette,
@@ -356,6 +357,7 @@ fn render_harness_pill(
                     .text_color(palette.text_primary)
             })
         })
+        .choice_stop(harness.name.clone(), active, &palette)
         .on_click(cx.listener(move |this, _, _, cx| {
             this.select_default_harness(target_id.clone(), cx);
         }))

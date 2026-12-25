@@ -12,6 +12,7 @@ pub(super) use super::ui_metrics::{
     card_surface, format_mb, linear_card, metric_tile, utilization_bar,
 };
 use crate::theme::{SagePalette, density_px};
+use crate::ui::KeyboardStop as _;
 pub(super) use crate::ui::{
     SegmentSize, action_button, divider, icon_button, inline_pill, section_header, section_heading,
     segment_pill, segmented_bar, status_badge, switch_control,
@@ -219,6 +220,7 @@ pub(super) fn subtle_action_button(
     palette: SagePalette,
     on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> impl IntoElement {
+    let label = label.into();
     h_flex()
         .id(id.into())
         .h(px(26.0))
@@ -239,8 +241,9 @@ pub(super) fn subtle_action_button(
         .text_color(palette.text_secondary)
         .cursor_pointer()
         .hover(move |s| s.bg(palette.row_hover).text_color(palette.text_primary))
+        .button_stop(label.clone(), &palette)
         .on_click(on_click)
-        .child(label.into())
+        .child(label)
 }
 
 /// Bordered Settings icon control (e.g. refresh) on the shared accessible `ui::icon_button`.
@@ -268,6 +271,7 @@ pub(super) fn icon_action_button(
                     .border_color(palette.hairline_strong)
                     .text_color(palette.text_primary)
             })
+            .keyboard_stop(&palette)
             .on_click(on_click)
         })
 }
@@ -280,6 +284,7 @@ pub(super) fn chevron_button(
     palette: SagePalette,
     on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> impl IntoElement {
+    let label = label.into();
     h_flex()
         .id(id.into())
         .h(px(26.0))
@@ -299,8 +304,9 @@ pub(super) fn chevron_button(
         .when(expanded, |el| el.bg(palette.row_selected))
         .cursor_pointer()
         .hover(move |s| s.bg(palette.row_hover).text_color(palette.text_primary))
+        .button_stop(label.clone(), &palette)
         .on_click(on_click)
-        .child(label.into())
+        .child(label)
         .child(
             Icon::new(if expanded {
                 IconName::ChevronDown

@@ -16,7 +16,7 @@ use super::ui::{
     setting_row, status_badge, switch_row,
 };
 use crate::theme::SagePalette;
-use crate::ui::toast;
+use crate::ui::{KeyboardStop as _, toast};
 
 pub(super) fn render_default_model_row(
     model: &ModelOption,
@@ -38,6 +38,7 @@ pub(super) fn render_default_model_row(
         .cursor_pointer()
         .when(active, |el| el.bg(palette.row_selected))
         .when(!active, |el| el.hover(move |s| s.bg(palette.row_hover)))
+        .choice_stop(model.name.clone(), active, &palette)
         .on_click(cx.listener(move |this, _, _, cx| {
             this.select_default_model(model_id.clone(), cx);
         }))
