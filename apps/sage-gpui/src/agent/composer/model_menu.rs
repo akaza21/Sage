@@ -25,9 +25,16 @@ use super::model_menu_parts::{
 use super::{ComposerView, ModelFlyout};
 use crate::state::WorkbenchState;
 use crate::theme::SagePalette;
+use crate::ui::KeyboardStop as _;
 
 const MOST_USED_CAP: usize = 3;
 const MORE_MODELS_CAP: usize = 4;
+pub(super) const MOST_USED_ORDER: isize = 0;
+pub(super) const MORE_ORDER: isize = 1;
+pub(super) const OLDER_ORDER: isize = 2;
+pub(super) const EFFORT_ORDER: isize = 3;
+pub(super) const EFFORT_LEVELS_ORDER: isize = 4;
+pub(super) const MANAGE_ORDER: isize = 5;
 const HEADING_PX: f32 = 38.0;
 const MODEL_ROW_PX: f32 = 31.0;
 const EFFORT_PX: f32 = 43.0;
@@ -155,6 +162,7 @@ pub(super) fn render_model_popover(
                     model: m,
                     selected: effective_model_id == Some(m.id.as_str()),
                     close_flyout_on_hover,
+                    order: MOST_USED_ORDER,
                     chat_key: props.chat_key,
                 },
                 palette,
@@ -171,6 +179,8 @@ pub(super) fn render_model_popover(
             crate::popover::popover_menu_row_shell(SharedString::from(more_id), palette)
                 .debug_selector(move || more_dbg.clone())
                 .rounded(px(8.0))
+                .menu_stop("More models", palette)
+                .aria_expanded(more_open)
                 .when(more_open, |d| d.bg(palette.row_selected))
                 .when(!props.narrow, |d| {
                     d.on_hover(move |&entered, _, cx| {

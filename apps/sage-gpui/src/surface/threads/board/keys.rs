@@ -70,7 +70,6 @@ impl ThreadsPage {
         if let Some(index) = self.table.index_of(&ids[card.min(last)]) {
             self.select(index, window, cx);
         }
-        self.focus_list = true;
     }
 
     pub(in super::super) fn reveal_selected_card(&self, cx: &mut Context<Self>) {

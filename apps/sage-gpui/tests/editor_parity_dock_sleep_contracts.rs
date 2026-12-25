@@ -387,17 +387,27 @@ fn terminals_are_listed_beside_the_shell_from_the_second_one_on(cx: &mut TestApp
         let copied = vcx.read_from_clipboard().and_then(|copied| copied.text());
         copied.unwrap_or_default()
     };
-    vcx.simulate_input("echo old");
-    vcx.simulate_keystrokes("enter");
-    let deadline = Instant::now() + Duration::from_secs(10);
-    while (shown(vcx).trim().rsplit_once("\nold")).is_none_or(|(_, prompt)| prompt.is_empty()) {
-        assert!(Instant::now() < deadline, "a prompt after the output");
-        settle(vcx);
-        std::thread::sleep(Duration::from_millis(25));
-    }
+    let echo = |vcx: &mut VisualTestContext, word: &str| {
+        vcx.simulate_input(&format!("echo {word}"));
+        vcx.simulate_keystrokes("enter");
+        let line = format!("\n{word}");
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while (shown(vcx).trim().rsplit_once(&line)).is_none_or(|(_, prompt)| prompt.is_empty()) {
+            assert!(Instant::now() < deadline, "a prompt after {word}");
+            settle(vcx);
+            std::thread::sleep(Duration::from_millis(25));
+        }
+    };
+    echo(vcx, "old");
     vcx.dispatch_action(TerminalCommand::Clear);
     let left = shown(vcx);
     assert!(!left.trim().is_empty() && !left.contains("old"), "{left:?}");
+    echo(vcx, "new");
+    let after = shown(vcx);
+    assert!(
+        !after.starts_with(['\r', '\n']) && !after.contains("old"),
+        "{after:?}"
+    );
     vcx.simulate_keystrokes("secondary-shift-`");
     wait_for(vcx, 2, "term-tab-close-2");
     click(vcx, "term-shells");

@@ -3,8 +3,8 @@
 use std::collections::HashSet;
 
 use gpui::{
-    AnyElement, Context, Entity, Hsla, IntoElement, ParentElement, ScrollHandle, Styled, Window,
-    div,
+    AnyElement, App, ClickEvent, Context, Entity, Hsla, IntoElement, ParentElement, ScrollHandle,
+    Styled, Window, div,
 };
 use gpui_component::h_flex;
 use gpui_component::input::InputState;
@@ -35,7 +35,23 @@ use crate::runtime::SlashCommandEntry;
 use crate::state::{ComposerContextChip, WorkbenchState};
 use crate::theme::SagePalette;
 
+pub(super) fn opens(
+    composer: &Entity<ComposerView>,
+    menu: ComposerPopover,
+) -> impl Fn(&ClickEvent, &mut Window, &mut App) + 'static {
+    let composer = composer.clone();
+    move |_, window, cx| composer.update(cx, |this, cx| this.toggle_popover(menu, window, cx))
+}
+
 impl ComposerView {
+    pub(super) fn keep_keyboard(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(place) = window.focus_lost_restore_target(cx)
+            && [&self.menu_focus, &self.focus_handle].contains(&&place)
+        {
+            window.focus(&place, cx);
+        }
+    }
+
     pub(in crate::agent) fn is_hero_project_popover_open(&self) -> bool {
         self.active_popover == Some(ComposerPopover::Project) && self.project_anchor_hero
     }
@@ -156,7 +172,7 @@ impl ComposerView {
                     s.ensure_selected_models_cached(cx);
                 }
             });
-            window.focus(&self.focus_handle, cx);
+            window.focus(&self.menu_focus, cx);
         } else if target == ComposerPopover::Project {
             self.project_filter_input.update(cx, |inp, cx| {
                 inp.set_value("", window, cx);
@@ -165,7 +181,7 @@ impl ComposerView {
         } else if target == ComposerPopover::Branch {
             self.open_branch_popover(window, cx);
         } else {
-            window.focus(&self.focus_handle, cx);
+            window.focus(&self.menu_focus, cx);
         }
         self.active_popover = Some(target);
         cx.notify();

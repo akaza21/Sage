@@ -13,10 +13,10 @@ use super::SettingsView;
 use super::harness_readiness::default_selector_harnesses;
 use super::ui::{
     SegmentSize, card_row, card_section, divider, linear_card, segment_pill, segmented_bar,
-    setting_row, status_badge, switch_control,
+    setting_row, status_badge, switch_row,
 };
 use crate::theme::SagePalette;
-use crate::ui::toast;
+use crate::ui::{KeyboardStop as _, toast};
 
 pub(super) fn render_default_model_row(
     model: &ModelOption,
@@ -38,6 +38,7 @@ pub(super) fn render_default_model_row(
         .cursor_pointer()
         .when(active, |el| el.bg(palette.row_selected))
         .when(!active, |el| el.hover(move |s| s.bg(palette.row_hover)))
+        .choice_stop(model.name.clone(), active, &palette)
         .on_click(cx.listener(move |this, _, _, cx| {
             this.select_default_model(model_id.clone(), cx);
         }))
@@ -110,18 +111,15 @@ pub(super) fn render_title_settings_card(
         .cloned();
 
     let card = linear_card(palette)
-        .child(setting_row(
+        .child(switch_row(
+            "chats-auto-titles",
             "Auto-Generate Chat Titles",
             "Summarize new conversations into concise sidebar titles automatically.",
+            titles_on,
             palette,
-            switch_control(
-                "chats-auto-titles",
-                titles_on,
-                palette,
-                cx.listener(move |this, _, _, cx| {
-                    this.set_title_enabled(!titles_on, cx);
-                }),
-            ),
+            cx.listener(move |this, _, _, cx| {
+                this.set_title_enabled(!titles_on, cx);
+            }),
         ))
         .when(titles_on && !title_harnesses.is_empty(), |card| {
             let hid_for_auto = active_title_hid.unwrap_or("").to_owned();
@@ -260,23 +258,20 @@ pub(super) fn render_notifications_and_artifacts_card(
                 )),
         ))
         .child(divider(palette))
-        .child(setting_row(
+        .child(switch_row(
+            "chats-auto-open-artifacts",
             "Auto-Open Artifacts",
             "Automatically reveal new diagrams and documents in the Agent right pane.",
+            auto_open,
             palette,
-            switch_control(
-                "chats-auto-open-artifacts",
-                auto_open,
-                palette,
-                cx.listener(move |this, _, _, cx| {
-                    this.set_artifact_prefs(
-                        ArtifactPreferences {
-                            auto_open_artifacts: !auto_open,
-                        },
-                        cx,
-                    );
-                }),
-            ),
+            cx.listener(move |this, _, _, cx| {
+                this.set_artifact_prefs(
+                    ArtifactPreferences {
+                        auto_open_artifacts: !auto_open,
+                    },
+                    cx,
+                );
+            }),
         ));
 
     card_section(

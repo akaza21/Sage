@@ -66,7 +66,7 @@ pub use delegation::wire::{
 pub use delegation::{
     AGENTS_MCP_BRIDGE_ARG, access_mode_wire, access_rank, clamp_access_mode, parse_access_mode,
 };
-pub use error::{BrowserAttachmentError, BrowserTabQueryError, PickedImageError, PromptDraftError};
+pub use error::{BrowserAttachmentError, BrowserTabQueryError};
 pub use ipc::{
     AcpCapacityResource, AcpConflictResource, AcpIpcError, AcpUnavailableReason,
     ActivateAcpSessionRequest, CancelAcpTurnRequest, CloseAcpSessionRequest, CodexAuthPhase,
@@ -94,18 +94,6 @@ pub use service::browser_permission::{
 };
 pub use service::file_rewind::FileRewindPreview;
 pub use service::project_roots::ProjectRoots;
-pub use service::prompt_files::draft::DraftOwner;
-pub use service::prompt_files::limits::{DISPATCH_OVER, IMAGE_OVER_COUNT};
-pub use service::prompt_files::picked_images::{
-    DraftImage, PickedImage, PreparedImage, for_draft as draft_picked_images,
-    prepare as prepare_picked_images, prepare_image, store as store_picked_images, store_image,
-    unstore as unstore_picked_images,
-};
-pub use service::prompt_files::read::{Picked, read_picked};
-pub use service::prompt_files::{
-    FileStages, FileSummary, PASTED_TEXT_NAME, RetryOrigin, Selection, StagedFiles, attachment,
-    release_detached, retry_origin,
-};
 pub use service::registry::access::{
     admitted_access_modes_for_binding, bound_access_modes, governs_session_modes, lists_mode,
     offers_mode, resolve_turn_mode_for_binding, session_mode_for_binding, turn_mode_for_binding,

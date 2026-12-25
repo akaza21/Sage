@@ -305,6 +305,7 @@ pub(super) fn render_harness_row(
                                     let sw_on = !unavailable && enabled;
                                     let sw = switch_control(
                                         format!("hc-enable-{}", harness.id),
+                                        format!("Use {}", harness.name),
                                         sw_on,
                                         palette,
                                         cx.listener(move |this, _, _, cx| {

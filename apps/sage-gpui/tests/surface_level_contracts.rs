@@ -1064,6 +1064,88 @@ fn recents_pin_threads_and_archive_restores_or_deletes_them(cx: &mut TestAppCont
 }
 
 #[gpui::test]
+fn the_keyboard_reaches_the_message_box_buttons_and_the_project_list(cx: &mut TestAppContext) {
+    let mut bench = open_bench(cx);
+    let here = bench.project_id.clone();
+    for name in ["one", "two"] {
+        let repo = bench.base.join(name);
+        std::fs::create_dir_all(&repo).unwrap();
+        bench.rt.create_project(&repo).unwrap();
+    }
+    bench.state.update(bench.vcx, |s, cx| {
+        s.reload_bootstrap();
+        s.harnesses = s.runtime.harness_definitions();
+        for harness in &mut s.harnesses {
+            harness.install_state = "available".into();
+        }
+        s.set_window_mode(WorkbenchWindowMode::Surface, cx);
+    });
+    bench.settle();
+
+    bench.vcx.simulate_input("Fix ");
+    bench.tab_and_press_enter(2);
+    assert!(bench.shows("composer-pop-new-thread-Model"));
+    bench.press("escape");
+    bench.vcx.simulate_input("the ");
+    bench.tab_and_press_enter(7);
+    assert!(bench.shows("composer-pop-new-thread-Project"));
+    bench.press("up up up");
+    bench.press_enter();
+    assert!(!bench.shows("composer-pop-new-thread-Project"));
+    let project = bench.read(|s| s.active_project.as_ref().map(|p| p.id.clone()));
+    assert!(project.is_some_and(|id| id != here));
+    bench.vcx.simulate_input("test");
+    bench.press("enter");
+    let sent = bench.read(|s| {
+        let mut sends = s.pending_send_turns.values();
+        sends.next().map(|send| send.display_text.clone())
+    });
+    assert_eq!(
+        sent.as_deref(),
+        Some("Fix the test"),
+        "menus return the keyboard"
+    );
+
+    let list = (WorkbenchWindowMode::Surface, SurfacePage::Projects);
+    bench.click("surface-rail-projects");
+    bench.vcx.update(|w, cx| w.focus_prev(cx));
+    bench.vcx.update(|w, cx| w.focus_next(cx));
+    bench.press("end enter");
+    assert_ne!(bench.place(), list, "Tab reaches the rows");
+    bench.press(label("cmd-1", "ctrl-1"));
+    bench.click("surface-rail-projects");
+    bench.vcx.update(|w, cx| w.focus_prev(cx));
+    bench.click("surface-rail-projects");
+    bench.press("end enter");
+    assert_ne!(bench.place(), list, "opening the page again does too");
+}
+
+#[gpui::test]
+fn settings_scroll_to_the_control_the_keyboard_reaches(cx: &mut TestAppContext) {
+    let mut bench = open_bench(cx);
+    let height = 500.0;
+    bench.vcx.simulate_resize(size(px(1000.0), px(height)));
+    bench.state.update(bench.vcx, |s, cx| {
+        s.open_settings_section(SettingsSection::Appearance, cx)
+    });
+    bench.settle();
+    let last_switch_shows = |bench: &mut Bench| {
+        let last = bench.vcx.debug_bounds("enr-branch").unwrap();
+        last.top() > px(0.0) && last.bottom() < px(height)
+    };
+    assert!(!last_switch_shows(&mut bench));
+    let reached = (0..80).any(|_| {
+        bench.vcx.update(|w, cx| w.focus_next(cx));
+        bench.settle();
+        let keystroke = Keystroke::parse("tab").unwrap();
+        bench.vcx.simulate_event(KeyUpEvent { keystroke });
+        bench.settle();
+        last_switch_shows(&mut bench)
+    });
+    assert!(reached);
+}
+
+#[gpui::test]
 fn apps_open_beside_the_chat_and_can_be_unpinned(cx: &mut TestAppContext) {
     let mut bench = open_bench(cx);
     bench.press(label("cmd-1", "ctrl-1"));

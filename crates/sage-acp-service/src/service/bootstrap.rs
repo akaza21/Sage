@@ -81,7 +81,6 @@ impl AcpService {
             Arc::clone(&codex_gate),
         );
         let service = Self {
-            file_stages: Arc::new(std::sync::Mutex::new(Default::default())),
             file_stage_reader: Arc::new(tokio::sync::Mutex::new(())),
             browser_permissions: std::sync::Mutex::new(std::collections::HashMap::new()),
             browser_attachments: sage_browser::BrowserAttachments::default(),

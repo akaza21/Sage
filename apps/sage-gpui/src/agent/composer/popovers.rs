@@ -2,8 +2,8 @@
 //! plus shared popover shell helpers.
 
 use gpui::{
-    AnyElement, Entity, FontWeight, Hsla, InteractiveElement, IntoElement, ParentElement,
-    SharedString, StatefulInteractiveElement, Styled, div, prelude::*, px,
+    AnyElement, Entity, FontWeight, Hsla, InteractiveElement, IntoElement, ParentElement, Role,
+    SharedString, StatefulInteractiveElement, Styled, Toggled, div, prelude::*, px,
 };
 use gpui_component::{Icon, IconName, h_flex, v_flex};
 use sage_acp_protocol::access_mode::{AccessModeCapability, SessionAccessMode};
@@ -14,7 +14,7 @@ use super::pill::access_mode_icon;
 use crate::popover::popover_surface;
 use crate::state::{RightPaneLens, SettingsSection, WorkbenchState, access_mode_to_key};
 use crate::theme::{SagePalette, harness_mark_tinted};
-use crate::ui::switch_track;
+use crate::ui::{KeyboardStop as _, switch_track};
 
 pub(super) fn section_head(label: &'static str, palette: &SagePalette) -> impl IntoElement {
     div()
@@ -63,6 +63,7 @@ pub(super) fn render_plus_popover(
             .rounded(px(8.0))
             .cursor_pointer()
             .hover(move |s| s.bg(hover))
+            .menu_stop(title, palette)
             .child(
                 Icon::new(icon)
                     .size(px(14.0))
@@ -110,6 +111,8 @@ pub(super) fn render_plus_popover(
                 "Plan mode",
                 "Plan first, ask before editing",
             )
+            .role(Role::MenuItemCheckBox)
+            .aria_toggled(Toggled::from(props.plan_mode))
             .child(switch_track(
                 format!("plus-plan-switch-{slot_tag}"),
                 props.plan_mode,
@@ -261,6 +264,9 @@ pub(super) fn render_access_popover(
                 .items_start()
                 .rounded(px(8.0))
                 .cursor_pointer()
+                .menu_stop(cap.label.clone(), palette)
+                .role(Role::MenuItemRadio)
+                .aria_toggled(Toggled::from(is_sel))
                 .when(is_sel, |d| {
                     d.bg(if is_full {
                         palette.warning.opacity(0.12)

@@ -2,19 +2,20 @@
 
 use gpui::{
     AnyElement, Div, Entity, FontWeight, InteractiveElement as _, IntoElement, MouseButton,
-    ParentElement as _, SharedString, Stateful, StatefulInteractiveElement as _, Styled as _, div,
-    prelude::FluentBuilder as _, px,
+    ParentElement as _, Role, SharedString, Stateful, StatefulInteractiveElement as _, Styled as _,
+    Toggled, div, prelude::FluentBuilder as _, px,
 };
 use gpui_component::{Icon, IconName, h_flex, v_flex};
 use gpui_kit_assets::IconName as AssetIcon;
 use sage_domain::harness::HarnessDefinition;
 
 use super::model_flyouts::{cap_effort, menu_row_hover};
+use super::model_menu::{EFFORT_LEVELS_ORDER, EFFORT_ORDER, MANAGE_ORDER};
 use super::{ComposerView, ModelFlyout};
 use crate::popover::popover_menu_row_shell;
 use crate::state::{SettingsSection, WorkbenchState};
 use crate::theme::SagePalette;
-use crate::ui::copy_and_toast;
+use crate::ui::{KeyboardStop as _, copy_and_toast};
 
 pub(super) fn render_model_empty_state(
     selected_harness: Option<&HarnessDefinition>,
@@ -89,6 +90,7 @@ pub(super) fn render_model_empty_state(
                             .text_color(palette.text_primary)
                             .cursor_pointer()
                             .hover(move |s| s.bg(hover))
+                            .menu_stop("Copy install", palette)
                             .on_click(move |_, _, cx| {
                                 copy_and_toast(
                                     &copy_st,
@@ -111,6 +113,7 @@ pub(super) fn render_model_empty_state(
                         .text_color(palette.text_secondary)
                         .cursor_pointer()
                         .hover(move |s| s.bg(hover))
+                        .menu_stop("Locate binary…", palette)
                         .on_click(move |_, win, cx| {
                             let (hid, name) = (loc_hid.clone(), loc_name.clone());
                             loc_c.update(cx, |c, cx| c.locate_harness_binary(hid, name, win, cx));
@@ -167,6 +170,7 @@ fn empty_state_button(id: String, label: String, palette: &SagePalette) -> State
         .text_color(palette.text_inverse)
         .cursor_pointer()
         .hover(move |s| s.bg(hover))
+        .menu_stop(label.clone(), palette)
         .child(label)
 }
 
@@ -204,17 +208,20 @@ pub(super) fn render_effort_bar(
                 })
             })
             .when(supports_effort, |d| {
-                d.on_click(move |_, _, cx| {
-                    eff_click_c.update(cx, |c, cx| {
-                        let next = if !c.flyout_from_hover && c.model_flyout == ModelFlyout::Effort
-                        {
-                            ModelFlyout::None
-                        } else {
-                            ModelFlyout::Effort
-                        };
-                        c.set_model_flyout(next, false, cx);
-                    });
-                })
+                d.menu_stop(format!("Effort: {effort_label}"), palette)
+                    .aria_expanded(effort_open)
+                    .tab_index(EFFORT_ORDER)
+                    .on_click(move |_, _, cx| {
+                        eff_click_c.update(cx, |c, cx| {
+                            let next =
+                                if !c.flyout_from_hover && c.model_flyout == ModelFlyout::Effort {
+                                    ModelFlyout::None
+                                } else {
+                                    ModelFlyout::Effort
+                                };
+                            c.set_model_flyout(next, false, cx);
+                        });
+                    })
             })
             .child(div().w(px(14.0)).flex_shrink_0())
             .child(
@@ -284,6 +291,8 @@ pub(super) fn render_manage_bar(
                 .rounded(px(7.0))
                 .cursor_pointer()
                 .hover(move |s| s.bg(hover))
+                .menu_stop("Manage harnesses", palette)
+                .tab_index(MANAGE_ORDER)
                 .on_click(move |_, _, cx| {
                     manage_c.update(cx, |c, cx| c.close_popover_silent(cx));
                     manage_st.update(cx, |s, cx| {
@@ -307,6 +316,8 @@ pub(super) fn render_manage_bar(
                 .justify_center()
                 .cursor_pointer()
                 .hover(move |s| s.bg(hover))
+                .menu_stop("Refresh harnesses", palette)
+                .tab_index(MANAGE_ORDER)
                 .on_click(move |_, _, cx| {
                     let ref_hid = ref_hid.clone();
                     refresh_st.update(cx, |s, cx| {
@@ -348,6 +359,10 @@ pub(super) fn render_effort_rows(
         rows.push(
             popover_menu_row_shell(SharedString::from(id), palette)
                 .debug_selector(move || dbg.clone())
+                .menu_stop(label.clone(), palette)
+                .role(Role::MenuItemRadio)
+                .aria_toggled(Toggled::from(on))
+                .tab_index(EFFORT_LEVELS_ORDER)
                 .on_click(move |_, _, cx| {
                     comp.update(cx, |c, cx| {
                         c.commit_effort_selection(&ckey, next_eff.clone(), cx)

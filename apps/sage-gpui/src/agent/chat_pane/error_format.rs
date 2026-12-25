@@ -7,8 +7,8 @@
 use sage_acp_protocol::contract::SafeText;
 pub use sage_acp_protocol::intent::AuthExpired;
 use sage_acp_protocol::lifecycle::{TurnState, TurnTerminalReason};
-use sage_acp_store::TurnTerminalReasonProjection;
-use sage_ui_model::{TurnStopOutcome, classify_turn_stop};
+use sage_acp_store::{TurnProjection, TurnTerminalReasonProjection};
+use sage_ui_model::{TurnStopOutcome, TurnViewModel, classify_turn_stop};
 
 use super::error_match::{
     concise_human_summary, contains_any, detect_oauth_refresh_error, extract_exit_code,
@@ -31,6 +31,17 @@ pub fn should_render_turn_terminal_banner(
         || turn_state == TurnState::Cancelled
         || terminal_reason.is_some_and(|r| r.kind == TurnTerminalReason::CancelledByUser)
         || (vm_terminal && turn_state != TurnState::Completed && terminal_reason.is_some())
+}
+
+pub(super) fn shows_terminal_banner(vm: &TurnViewModel, turn: &TurnProjection) -> bool {
+    should_render_turn_terminal_banner(
+        vm.failed,
+        vm.failure_item_id.is_some(),
+        vm.stopped,
+        vm.terminal,
+        turn.state,
+        turn.terminal_reason.as_ref(),
+    )
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

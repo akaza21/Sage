@@ -74,8 +74,8 @@ pub fn code_block_corner_colors(theme: &Theme) -> CodeBlockCornerColors {
 ///   (`CODE_BLOCK_HEADER_CLEARANCE_PX`) with normal symmetric horizontal padding
 ///   (`CODE_BLOCK_HORIZONTAL_PADDING_PX`) so narrow panes never waste 96 px on the right (`S-91`),
 ///   and use a consistent non-ligature monospace stack covering box-drawing and math glyphs.
-/// - Tables wrap their cells and scroll horizontally (`overflow_x: scroll`) once a column would get
-///   too narrow to read.
+/// - Tables with many columns scroll horizontally (`overflow_x: scroll`) once a column would get too
+///   narrow to read. `chat_text_view` fits the others into the box.
 pub fn chat_text_view_style() -> TextViewStyle {
     let mut code_block = StyleRefinement::default()
         .pt(px(CODE_BLOCK_HEADER_CLEARANCE_PX))
@@ -90,9 +90,27 @@ pub fn chat_text_view_style() -> TextViewStyle {
     TextViewStyle::default().code_block(code_block).table(table)
 }
 
-/// Applies the chat style with the code-block corner and the table scrollbar to `view`.
-pub(super) fn chat_text_view(view: TextView) -> TextView {
-    view.style(chat_text_view_style())
+/// Whether `text` has a table with too many columns to share the width of a chat.
+pub(super) fn has_wide_table(text: &str) -> bool {
+    const MAX_FITTED_COLUMNS: usize = 4;
+    text.lines().any(|line| {
+        let divider = line.trim_matches([' ', '>', '|', '\r']);
+        divider.contains("-")
+            && divider.chars().all(|c| matches!(c, '-' | '|' | ':' | ' '))
+            && divider.split('|').count() > MAX_FITTED_COLUMNS
+    })
+}
+
+/// Applies the chat style with the code-block corner and the table scrollbar to `view`. Without a
+/// wide table, cells wrap until the table fits its box.
+pub(super) fn chat_text_view(view: TextView, wide_table: bool) -> TextView {
+    let style = chat_text_view_style();
+    let style = if wide_table {
+        style
+    } else {
+        style.table(StyleRefinement::default())
+    };
+    view.style(style)
         .code_block_actions(|block, _, cx| render_code_block_corner(block.lang(), block.code(), cx))
         .table_actions(render_table_footer)
 }
@@ -256,6 +274,7 @@ pub(super) struct FindSyncSpec {
 
 struct RetainedMarkdown {
     raw_text: SharedString,
+    wide_table: bool,
     preserve_soft_breaks: bool,
     last_find_query: Option<SharedString>,
     last_find_occurrence: Option<usize>,
@@ -276,7 +295,7 @@ fn prepare_markdown_source(raw: &str, preserve_soft_breaks: bool) -> String {
     }
 }
 
-/// Synchronizes a keyed retained `TextViewState`, doing zero `rendered_text()` hashing when
+/// Synchronizes a keyed retained `TextViewState` and tells whether it has a wide table, doing zero `rendered_text()` hashing when
 /// Find is inactive (`S-74`) and using `gpui-base`'s O(1) `RenderedText` revision equality to
 /// refresh Find counts and highlights whenever an async >4 KiB Markdown parse finishes (`S-62`).
 pub(super) fn sync_retained_markdown(
@@ -287,7 +306,7 @@ pub(super) fn sync_retained_markdown(
     find: FindSyncSpec,
     window: &mut Window,
     cx: &mut App,
-) -> Entity<TextViewState> {
+) -> (Entity<TextViewState>, bool) {
     let state_key = SharedString::from(format!("smd-state/{id}"));
     let initial_raw = text.clone();
     let retained = window.use_keyed_state(state_key, cx, move |_, cx| {
@@ -322,6 +341,7 @@ pub(super) fn sync_retained_markdown(
             },
         );
         RetainedMarkdown {
+            wide_table: has_wide_table(&initial_raw),
             raw_text: initial_raw,
             preserve_soft_breaks,
             last_find_query: None,
@@ -354,12 +374,14 @@ pub(super) fn sync_retained_markdown(
         let next_raw = text.clone();
         let processed = prepare_markdown_source(next_raw.as_str(), preserve_soft_breaks);
         retained.update(cx, |r, _| {
+            r.wide_table = has_wide_table(&next_raw);
             r.raw_text = next_raw;
             r.preserve_soft_breaks = preserve_soft_breaks;
             r.last_find_rendered = None;
         });
         tv_state.update(cx, |state, cx| state.set_text(processed.as_str(), cx));
     }
+    let wide_table = retained.read(cx).wide_table;
     if find.query.is_none() {
         if had_find_query {
             retained.update(cx, |r, _| {
@@ -371,7 +393,7 @@ pub(super) fn sync_retained_markdown(
             });
             sync_markdown_find_highlights(&tv_state, None, None, false, cx);
         }
-        return tv_state;
+        return (tv_state, wide_table);
     }
     let cur_rendered = tv_state.read(cx).rendered_text();
     let parsed_changed = prev_rendered.as_ref() != Some(&cur_rendered);
@@ -398,5 +420,5 @@ pub(super) fn sync_retained_markdown(
         });
         sync_markdown_find_highlights(&tv_state, q.as_deref(), occ, should_reveal, cx);
     }
-    tv_state
+    (tv_state, wide_table)
 }
