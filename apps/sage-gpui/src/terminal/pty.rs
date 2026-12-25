@@ -1,202 +1,112 @@
-//! Tokio PTY bridge between `sage_terminal::TerminalSessionPort` and GPUI `TerminalDock`.
-
-use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::path::PathBuf;
 
 use sage_acp_protocol::contract::{ProjectGeneration, SageProjectId, SageRootId};
-use sage_core::error::AppResult;
 use sage_core::text::clip_utf8;
 use sage_domain::resource::ResourceRef;
 use sage_project::ProjectRootAuthority;
 use sage_terminal::{
-    INPUT_BYTES, MAX_COLUMNS, MAX_ROWS, ProjectLeaseGuard, TerminalAuthority,
-    TerminalAuthorityFuture, TerminalError, TerminalHandle, TerminalScope,
+    INPUT_BYTES, ProjectLeaseGuard, TerminalAuthority, TerminalAuthorityFuture, TerminalError,
+    TerminalHandle, TerminalScope,
 };
 use sage_workspace::Workspace;
 use tokio::sync::mpsc;
+use tokio::task::JoinHandle;
 
 use crate::runtime::{BackendEvent, BackendRuntime};
 
 use super::authority::{HOME_TERMINAL_PROJECT_ID, TerminalProjectAuthority};
+use super::cells::GridSize;
 
 const OUTPUT_CHANNEL_CAP: usize = 64;
 const COMMAND_CHANNEL_CAP: usize = 64;
 const HOME_TERMINAL_ROOT_ID: &str = "sage-home-root";
 
-fn resolve_home_dir(fallback: &std::path::Path) -> std::path::PathBuf {
-    #[cfg(windows)]
-    if let Some(dir) = std::env::var_os("USERPROFILE") {
-        let path = std::path::PathBuf::from(dir);
-        if path.is_dir() {
-            return path;
-        }
-    }
-    if let Some(dir) = std::env::var_os("HOME") {
-        let path = std::path::PathBuf::from(dir);
-        if path.is_dir() {
-            return path;
-        }
-    }
-    fallback.to_path_buf()
-}
-
-pub(super) enum PtyChunk {
-    Bytes(Vec<u8>),
-    Ended,
-}
-
-pub(super) struct SpawnedSession {
-    pub(super) scope: TerminalScope,
-    pub(super) handle: TerminalHandle,
-    pub(super) shell_name: String,
-    pub(super) initial_cwd: Option<std::path::PathBuf>,
-    pub(super) cols: u16,
-    pub(super) rows: u16,
-}
-
 enum PtyCommand {
     Write(Vec<u8>),
-    Resize { cols: u16, rows: u16 },
+    Resize(GridSize),
     ClearAtPrompt,
 }
 
-/// Ordered, bounded async handle for writing VT bytes, resizing, and closing a PTY session.
-pub(super) struct PtyClient {
-    tx: mpsc::Sender<PtyCommand>,
-    runtime: BackendRuntime,
-    authority: TerminalProjectAuthority,
-    scope: TerminalScope,
-    handle: TerminalHandle,
-    closed: Arc<AtomicBool>,
+#[derive(Clone)]
+pub(super) struct ShellAccess {
+    pub(super) runtime: BackendRuntime,
+    pub(super) projects: TerminalProjectAuthority,
+    pub(super) scope: TerminalScope,
+    pub(super) folder: Option<ResourceRef>,
 }
 
-impl PtyClient {
-    pub(super) fn spawn(
-        runtime: BackendRuntime,
-        authority: TerminalProjectAuthority,
-        scope: TerminalScope,
-        handle: TerminalHandle,
-    ) -> Self {
-        let (tx, mut rx) = mpsc::channel(COMMAND_CHANNEL_CAP);
-        let worker_runtime = runtime.clone();
-        let worker_authority = authority.clone();
-        let worker_scope = scope.clone();
-        runtime.tokio_handle().spawn(async move {
-            let auth = GpuiTerminalAuthority {
-                runtime: worker_runtime.clone(),
-                authority: worker_authority,
-                folder: None,
-            };
-            while let Some(cmd) = rx.recv().await {
-                match cmd {
-                    PtyCommand::Write(bytes) => {
-                        write_bytes_chunked(&worker_runtime, &auth, &worker_scope, handle, bytes)
-                            .await;
-                    }
-                    PtyCommand::Resize { cols, rows } => {
-                        let cols = cols.clamp(1, MAX_COLUMNS);
-                        let rows = rows.clamp(1, MAX_ROWS);
-                        let _ = worker_runtime
-                            .terminals()
-                            .resize(&auth, &worker_scope, handle, cols, rows)
-                            .await;
-                    }
-                    PtyCommand::ClearAtPrompt => {
-                        let _ = worker_runtime
-                            .terminals()
-                            .clear_at_prompt(&auth, &worker_scope, handle)
-                            .await;
-                    }
+impl ShellAccess {
+    fn home(&self) -> PathBuf {
+        std::env::home_dir()
+            .filter(|home| home.is_dir())
+            .unwrap_or_else(|| self.runtime.profile_dir().to_path_buf())
+    }
+
+    fn chosen_folder(&self, folder: &ResourceRef) -> Option<PathBuf> {
+        let project_id = self.scope.project.as_str();
+        let checked = self
+            .runtime
+            .resolve_resource_path_checked(project_id, folder, true);
+        checked.ok().map(|(path, _)| path)
+    }
+
+    fn first_folder(&self) -> Option<PathBuf> {
+        let project_id = self.scope.project.as_str();
+        if let Some(folder) = &self.folder {
+            self.chosen_folder(folder)
+        } else if project_id == HOME_TERMINAL_PROJECT_ID {
+            Some(self.home())
+        } else {
+            let workspace = self.runtime.primary_workspace(project_id).ok()?;
+            Some(workspace.root().to_path_buf())
+        }
+    }
+
+    fn launch_workspace(&self) -> Option<Workspace> {
+        let project_id = self.scope.project.as_str();
+        if let Some(folder) = &self.folder {
+            let path = self.chosen_folder(folder)?;
+            return Workspace::open(project_id, &folder.root_id, &path).ok();
+        }
+        self.runtime
+            .primary_workspace(project_id)
+            .or_else(|_| Workspace::open(project_id, HOME_TERMINAL_ROOT_ID, &self.home()))
+            .ok()
+    }
+
+    async fn write(&self, handle: TerminalHandle, bytes: &[u8]) {
+        let text = String::from_utf8_lossy(bytes);
+        let mut rest = text.as_ref();
+        while !rest.is_empty() {
+            let (chunk, tail) = rest.split_at(clip_utf8(rest, INPUT_BYTES).len());
+            rest = tail;
+            let terminals = self.runtime.terminals();
+            match terminals
+                .write_input(self, &self.scope, handle, chunk)
+                .await
+            {
+                Ok(()) => {}
+                Err(TerminalError::Ended) => return,
+                Err(error) => {
+                    self.runtime.emit(BackendEvent::Toast {
+                        message: format!("Terminal write failed: {error}"),
+                        is_error: true,
+                    });
+                    return;
                 }
             }
-        });
-        Self {
-            tx,
-            runtime,
-            authority,
-            scope,
-            handle,
-            closed: Arc::new(AtomicBool::new(false)),
         }
-    }
-
-    pub(super) fn write_bytes(&self, bytes: Vec<u8>) -> bool {
-        if bytes.is_empty() || self.closed.load(Ordering::Acquire) {
-            return true;
-        }
-        !matches!(
-            self.tx.try_send(PtyCommand::Write(bytes)),
-            Err(mpsc::error::TrySendError::Full(_))
-        )
-    }
-
-    pub(super) fn resize(&self, rows: u16, cols: u16) {
-        if self.closed.load(Ordering::Acquire) {
-            return;
-        }
-        let _ = self.tx.try_send(PtyCommand::Resize { cols, rows });
-    }
-
-    pub(super) fn clear_at_prompt(&self) {
-        if !self.closed.load(Ordering::Acquire) {
-            let _ = self.tx.try_send(PtyCommand::ClearAtPrompt);
-        }
-    }
-
-    pub(super) fn close(&self) {
-        if self.closed.swap(true, Ordering::AcqRel) {
-            return;
-        }
-        let runtime = self.runtime.clone();
-        let authority = self.authority.clone();
-        let scope = self.scope.clone();
-        let handle = self.handle;
-        self.runtime.tokio_handle().spawn(async move {
-            let auth = GpuiTerminalAuthority {
-                runtime: runtime.clone(),
-                authority,
-                folder: None,
-            };
-            if matches!(
-                runtime.terminals().close(&auth, &scope, handle).await,
-                Err(TerminalError::InvalidScope)
-            ) {
-                let _ = runtime.terminals().terminate_session(&scope, handle);
-            }
-        });
     }
 }
 
-impl Drop for PtyClient {
-    fn drop(&mut self) {
-        self.close();
-    }
-}
-
-struct GpuiTerminalAuthority {
-    runtime: BackendRuntime,
-    authority: TerminalProjectAuthority,
-    folder: Option<ResourceRef>,
-}
-
-fn folder_path(
-    runtime: &BackendRuntime,
-    project_id: &str,
-    folder: &ResourceRef,
-) -> AppResult<std::path::PathBuf> {
-    let checked = runtime.resolve_resource_path_checked(project_id, folder, true);
-    checked.map(|(path, _)| path)
-}
-
-impl TerminalAuthority for GpuiTerminalAuthority {
+impl TerminalAuthority for ShellAccess {
     fn lock_project<'a>(
         &'a self,
         project: &'a SageProjectId,
         generation: ProjectGeneration,
     ) -> TerminalAuthorityFuture<'a, ProjectLeaseGuard<'a>> {
-        let auth = self.authority.clone();
         Box::pin(async move {
-            auth.authorize(project, generation)?;
+            self.projects.authorize(project, generation)?;
             Ok(Box::new(()) as ProjectLeaseGuard<'a>)
         })
     }
@@ -205,207 +115,130 @@ impl TerminalAuthority for GpuiTerminalAuthority {
         &'a self,
         scope: &'a TerminalScope,
     ) -> TerminalAuthorityFuture<'a, (ProjectLeaseGuard<'a>, ProjectRootAuthority)> {
-        let runtime = self.runtime.clone();
-        let auth = self.authority.clone();
-        let project_id = scope.project.clone();
-        let generation = scope.generation;
-        let folder = self.folder.clone();
         Box::pin(async move {
-            auth.authorize(&project_id, generation)?;
-            let workspace = if let Some(folder) = folder {
-                folder_path(&runtime, project_id.as_str(), &folder)
-                    .and_then(|path| Workspace::open(project_id.as_str(), &folder.root_id, &path))
-                    .map_err(|_| TerminalError::InvalidScope)?
-            } else if project_id.as_str() == HOME_TERMINAL_PROJECT_ID {
-                let home = resolve_home_dir(runtime.profile_dir());
-                Workspace::open(project_id.as_str(), HOME_TERMINAL_ROOT_ID, &home)
-                    .map_err(|_| TerminalError::InvalidScope)?
-            } else {
-                match runtime.primary_workspace(project_id.as_str()) {
-                    Ok(ws) => ws,
-                    Err(_) => {
-                        let home = resolve_home_dir(runtime.profile_dir());
-                        Workspace::open(project_id.as_str(), HOME_TERMINAL_ROOT_ID, &home)
-                            .map_err(|_| TerminalError::InvalidScope)?
-                    }
-                }
-            };
-            let root_id =
-                SageRootId::parse(workspace.root_id()).map_err(|_| TerminalError::InvalidScope)?;
-            let authority =
-                ProjectRootAuthority::acquire(workspace, project_id, generation, root_id)
-                    .map_err(|_| TerminalError::InvalidScope)?;
-            Ok((Box::new(()) as ProjectLeaseGuard<'a>, authority))
+            let (project, generation) = (scope.project.clone(), scope.generation);
+            let lease = self.lock_project(&scope.project, generation).await?;
+            let root = self.launch_workspace().and_then(|workspace| {
+                let root_id = SageRootId::parse(workspace.root_id()).ok()?;
+                ProjectRootAuthority::acquire(workspace, project, generation, root_id).ok()
+            });
+            Ok((lease, root.ok_or(TerminalError::InvalidScope)?))
         })
     }
 }
 
-pub(super) fn terminate_spawned_session(
-    runtime: BackendRuntime,
-    scope: TerminalScope,
+pub(super) struct PtyClient {
+    commands: mpsc::Sender<PtyCommand>,
+    access: ShellAccess,
     handle: TerminalHandle,
-) {
-    runtime.tokio_handle().spawn(async move {
-        let _ = runtime.terminals().terminate_session(&scope, handle);
-    });
 }
 
-pub(super) fn spawn_pty(
-    runtime: BackendRuntime,
-    authority: TerminalProjectAuthority,
-    scope: TerminalScope,
-    cols: u16,
-    rows: u16,
-    shell_override: Option<String>,
-    folder: Option<ResourceRef>,
-) -> mpsc::Receiver<Result<SpawnedSession, String>> {
-    let cols = cols.clamp(1, MAX_COLUMNS);
-    let rows = rows.clamp(1, MAX_ROWS);
-    let (tx, rx) = mpsc::channel(1);
-    runtime.tokio_handle().spawn(async move {
-        let auth = GpuiTerminalAuthority {
-            runtime: runtime.clone(),
-            authority: authority.clone(),
-            folder: folder.clone(),
-        };
-        let created = match runtime
-            .terminals()
-            .create(&auth, &scope, cols, rows, shell_override.as_deref())
-            .await
-        {
-            Ok(created) => created,
-            Err(err) => {
-                let _ = tx.send(Err(err.to_string())).await;
-                return;
-            }
-        };
-        if authority
-            .authorize(&scope.project, scope.generation)
-            .is_err()
-        {
-            let _ = runtime
-                .terminals()
-                .terminate_session(&scope, created.handle);
-            let _ = tx
-                .send(Err(
-                    "Project was removed or reloaded while starting shell.".to_owned()
-                ))
-                .await;
-            return;
-        }
-        let initial_cwd = if let Some(folder) = &folder {
-            folder_path(&runtime, scope.project.as_str(), folder).ok()
-        } else if scope.project.as_str() == HOME_TERMINAL_PROJECT_ID {
-            Some(resolve_home_dir(runtime.profile_dir()))
-        } else {
-            runtime
-                .primary_workspace(scope.project.as_str())
-                .ok()
-                .map(|ws| ws.root().to_path_buf())
-        };
-        let spawned = SpawnedSession {
-            scope: scope.clone(),
-            handle: created.handle,
-            shell_name: short_shell_name(&created.shell_path),
-            initial_cwd,
-            cols,
-            rows,
-        };
-        if tx.send(Ok(spawned)).await.is_err() {
-            let _ = runtime
-                .terminals()
-                .terminate_session(&scope, created.handle);
-        }
-    });
-    rx
-}
-
-pub(super) fn spawn_output_reader(
-    runtime: BackendRuntime,
-    authority: TerminalProjectAuthority,
-    scope: TerminalScope,
-    handle: TerminalHandle,
-) -> mpsc::Receiver<PtyChunk> {
-    let (tx, rx) = mpsc::channel(OUTPUT_CHANNEL_CAP);
-    runtime.tokio_handle().spawn(async move {
-        let auth = GpuiTerminalAuthority {
-            runtime: runtime.clone(),
-            authority,
-            folder: None,
-        };
-        let mut cursor = 0_u64;
-        loop {
-            match runtime
-                .terminals()
-                .read_output(&auth, &scope, handle, cursor, true)
-                .await
-            {
-                Ok(page) => {
-                    cursor = page.next_cursor;
-                    if !page.bytes.is_empty() && tx.send(PtyChunk::Bytes(page.bytes)).await.is_err()
-                    {
-                        break;
+impl PtyClient {
+    fn new(access: ShellAccess, handle: TerminalHandle) -> Self {
+        let (commands, mut queue) = mpsc::channel(COMMAND_CHANNEL_CAP);
+        let worker = access.clone();
+        access.runtime.tokio_handle().spawn(async move {
+            let (terminals, scope) = (worker.runtime.terminals(), &worker.scope);
+            while let Some(command) = queue.recv().await {
+                match command {
+                    PtyCommand::Write(bytes) => worker.write(handle, &bytes).await,
+                    PtyCommand::Resize(GridSize { cols, rows }) => {
+                        _ = terminals.resize(&worker, scope, handle, cols, rows).await;
                     }
-                    if page.exited {
-                        let _ = tx.send(PtyChunk::Ended).await;
-                        break;
+                    PtyCommand::ClearAtPrompt => {
+                        _ = terminals.clear_at_prompt(&worker, scope, handle).await;
                     }
                 }
-                Err(_) => {
-                    let _ = tx.send(PtyChunk::Ended).await;
-                    break;
-                }
             }
-        }
-    });
-    rx
-}
-
-fn short_shell_name(shell_path: &str) -> String {
-    let base = shell_path
-        .rsplit(['/', '\\'])
-        .next()
-        .filter(|s| !s.is_empty())
-        .unwrap_or("shell");
-    base.strip_suffix(".exe")
-        .or_else(|| base.strip_suffix(".EXE"))
-        .unwrap_or(base)
-        .to_owned()
-}
-
-async fn write_bytes_chunked(
-    runtime: &BackendRuntime,
-    authority: &GpuiTerminalAuthority,
-    scope: &TerminalScope,
-    handle: TerminalHandle,
-    bytes: Vec<u8>,
-) {
-    let text = match String::from_utf8(bytes) {
-        Ok(valid) => valid,
-        Err(err) => String::from_utf8_lossy(err.as_bytes()).into_owned(),
-    };
-    let mut rest = text.as_str();
-    while !rest.is_empty() {
-        let split_at = if rest.len() <= INPUT_BYTES {
-            rest.len()
-        } else {
-            let end = clip_utf8(rest, INPUT_BYTES).len();
-            end.max(1)
-        };
-        let (chunk, tail) = rest.split_at(split_at);
-        rest = tail;
-        if let Err(err) = runtime
-            .terminals()
-            .write_input(authority, scope, handle, chunk)
-            .await
-        {
-            if err != TerminalError::Ended {
-                runtime.emit(BackendEvent::Toast {
-                    message: format!("Terminal write failed: {err}"),
-                    is_error: true,
-                });
-            }
-            break;
+        });
+        Self {
+            commands,
+            access,
+            handle,
         }
     }
+
+    pub(super) fn write_bytes(&self, bytes: Vec<u8>) -> bool {
+        let sent = self.commands.try_send(PtyCommand::Write(bytes));
+        !matches!(sent, Err(mpsc::error::TrySendError::Full(_)))
+    }
+
+    pub(super) fn resize(&self, size: GridSize) {
+        _ = self.commands.try_send(PtyCommand::Resize(size));
+    }
+
+    pub(super) fn clear_at_prompt(&self) {
+        _ = self.commands.try_send(PtyCommand::ClearAtPrompt);
+    }
+
+    pub(super) fn read_output(&self) -> mpsc::Receiver<Vec<u8>> {
+        let (output, received) = mpsc::channel(OUTPUT_CHANNEL_CAP);
+        let (access, handle) = (self.access.clone(), self.handle);
+        self.access.runtime.tokio_handle().spawn(async move {
+            let (terminals, mut cursor) = (access.runtime.terminals(), 0);
+            while let Ok(page) = terminals
+                .read_output(&access, &access.scope, handle, cursor, true)
+                .await
+            {
+                cursor = page.next_cursor;
+                let is_unread = !page.bytes.is_empty() && output.send(page.bytes).await.is_err();
+                if is_unread || page.exited {
+                    return;
+                }
+            }
+        });
+        received
+    }
+}
+
+impl Drop for PtyClient {
+    fn drop(&mut self) {
+        let (access, handle) = (self.access.clone(), self.handle);
+        self.access.runtime.tokio_handle().spawn(async move {
+            let terminals = access.runtime.terminals();
+            _ = terminals.terminate_session(&access.scope, handle);
+        });
+    }
+}
+
+pub(super) struct SpawnedShell {
+    pub(super) pty: PtyClient,
+    pub(super) shell_path: String,
+    pub(super) folder: Option<PathBuf>,
+}
+
+pub(super) fn spawn_shell(
+    access: ShellAccess,
+    size: GridSize,
+    shell: Option<String>,
+) -> JoinHandle<Result<SpawnedShell, String>> {
+    let runtime = access.runtime.clone();
+    runtime.tokio_handle().spawn(async move {
+        let terminals = access.runtime.terminals();
+        let created = terminals
+            .create(
+                &access,
+                &access.scope,
+                size.cols,
+                size.rows,
+                shell.as_deref(),
+            )
+            .await
+            .map_err(|error| error.to_string())?;
+        let pty = PtyClient::new(access.clone(), created.handle);
+        let TerminalScope {
+            project,
+            generation,
+            ..
+        } = &access.scope;
+        access
+            .projects
+            .authorize(project, *generation)
+            .map_err(|_| "Project was removed or reloaded while starting shell.")?;
+        Ok(SpawnedShell {
+            pty,
+            shell_path: created.shell_path,
+            folder: access.first_folder(),
+        })
+    })
 }

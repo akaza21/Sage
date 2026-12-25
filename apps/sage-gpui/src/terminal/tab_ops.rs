@@ -1,5 +1,3 @@
-//! Terminal tab operations: selection, close, reaping, clear, scroll, and command dispatch.
-
 use std::path::Path;
 
 use alacritty_terminal::grid::{Dimensions as _, Scroll};
@@ -14,8 +12,6 @@ use crate::runtime::BackendRuntime;
 use crate::state::RightPaneLens;
 
 use super::TerminalDock;
-use super::header_menu::HeaderMenu;
-use super::registry::TerminalCapacityError;
 use super::session::TerminalTab;
 use crate::ui::toast;
 
@@ -87,156 +83,96 @@ impl TerminalDock {
         }
     }
 
-    pub(crate) fn auto_start_session_for_active_project(
-        &mut self,
-        focus_after: bool,
-        cx: &mut Context<Self>,
-    ) {
-        let active_key = self.active_project_key();
-        if !self.auto_started_projects.insert(active_key) {
+    pub(crate) fn auto_start_session(&mut self, focus_after: bool, cx: &mut Context<Self>) {
+        let project = self.active_project_key();
+        if !self.auto_started_projects.insert(project.clone())
+            || self.registry.project_count(&project) > 0
+        {
             return;
         }
-        self.ensure_session_for_active_project(focus_after, false, cx);
-    }
-
-    pub(crate) fn ensure_session_for_active_project(
-        &mut self,
-        focus_after: bool,
-        allow_cap_menu: bool,
-        cx: &mut Context<Self>,
-    ) {
-        let active_key = self.active_project_key();
-        if self.registry.project_count(&active_key) == 0 {
-            if self.registry.can_spawn_for(&active_key) == Err(TerminalCapacityError::GlobalLimit) {
-                self.reap_oldest_exited_background_session(&active_key);
-            }
-            match self.registry.can_spawn_for(&active_key) {
-                Ok(()) => self.spawn_session(None, focus_after, cx),
-                Err(cap) => {
-                    if allow_cap_menu
-                        && cap == TerminalCapacityError::GlobalLimit
-                        && !self.registry.other_project_tabs(&active_key).is_empty()
-                    {
-                        self.header_menu = Some(HeaderMenu::OtherProjects);
-                    }
-                    self.status = Some(super::TerminalStatus::Error(cap.message().to_owned()));
-                }
-            }
+        match self.make_room() {
+            Ok(()) => self.spawn_session(None, focus_after, cx),
+            Err(limit) => self.refuse(limit, false),
         }
     }
 
-    pub(crate) fn open_or_spawn_tab(&mut self, spawn_new: bool, cx: &mut Context<Self>) {
-        let active_key = self.active_project_key();
-        if self.registry.project_count(&active_key) == 0 || spawn_new {
-            if self.registry.can_spawn_for(&active_key).is_ok()
-                || self.reap_oldest_exited_background_session(&active_key)
-            {
-                self.spawn_session(None, true, cx);
-                return;
-            }
-            if self.registry.project_count(&active_key) == 0 {
-                self.ensure_session_for_active_project(true, true, cx);
-                return;
-            }
+    pub(crate) fn open_tab(&mut self, cx: &mut Context<Self>) {
+        let count = self.registry.project_count(&self.active_project_key());
+        match self.make_room() {
+            Ok(()) => self.spawn_session(None, true, cx),
+            Err(limit) if count == 0 => self.refuse(limit, true),
+            Err(_) => self.pending_focus = true,
         }
-        self.pending_focus = true;
         cx.notify();
     }
 
-    pub(crate) fn select_tab_by_id(
+    pub(crate) fn select_tab(
         &mut self,
         tab_id: usize,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.select_tab(tab_id, window, cx);
-    }
-
-    pub(crate) fn close_tab_by_id(&mut self, tab_id: usize, cx: &mut Context<Self>) {
-        self.close_tab(tab_id, cx);
-    }
-
-    pub(super) fn select_tab(
-        &mut self,
-        tab_id: usize,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let project_key = self.active_project_key();
-        if self.registry.select_tab(&project_key, tab_id) {
-            self.header_menu = None;
-            self.context_menu_pos = None;
-            self.pending_paste = None;
+        let project = self.active_project_key();
+        if self.registry.select_tab(&project, tab_id) {
+            self.close_popups();
             window.focus(&self.focus_handle, cx);
             cx.notify();
         }
     }
 
-    pub(super) fn close_tab(&mut self, tab_id: usize, cx: &mut Context<Self>) {
+    pub(super) fn close_popups(&mut self) {
+        self.header_menu = None;
+        self.context_menu_pos = None;
+        self.pending_paste = None;
+    }
+
+    pub(crate) fn close_tab(&mut self, tab_id: usize, cx: &mut Context<Self>) {
         if self.registry.close_tab(tab_id).is_none() {
             return;
         }
-        if let Some(tab) = self.sessions.remove(&tab_id) {
-            tab.pty.close();
-        }
-        let active_key = self.active_project_key();
-        if self.registry.other_project_tabs(&active_key).is_empty() {
+        self.sessions.remove(&tab_id);
+        let project = self.active_project_key();
+        if self.registry.tabs_outside(&project).is_empty() {
             self.header_menu = None;
         }
         self.context_menu_pos = None;
         self.pending_paste = None;
         self.status = None;
-        if self.registry.project_count(&active_key) == 0 {
-            self.state.update(cx, |s, cx| {
-                if s.window_mode == WorkbenchWindowMode::Agent {
-                    if s.right_pane_tabs.contains(&RightPaneLens::Terminal)
-                        || s.right_pane_lens == RightPaneLens::Terminal
-                    {
-                        s.close_right_pane_tab(RightPaneLens::Terminal, cx);
-                    }
-                } else if s.terminal_open {
-                    s.terminal_open = false;
+        if self.registry.project_count(&project) == 0 {
+            self.state.update(cx, |state, cx| {
+                if state.window_mode != WorkbenchWindowMode::Agent {
+                    state.terminal_open = false;
                     cx.notify();
+                } else if state.right_pane_tabs.contains(&RightPaneLens::Terminal)
+                    || state.right_pane_lens == RightPaneLens::Terminal
+                {
+                    state.close_right_pane_tab(RightPaneLens::Terminal, cx);
                 }
             });
         }
         cx.notify();
     }
 
-    pub(super) fn close_all_other_project_tabs(&mut self, cx: &mut Context<Self>) {
-        let active_key = self.active_project_key();
-        let others = self.registry.other_project_tabs(&active_key);
-        for (tab_id, _, _, _) in others {
-            if self.registry.close_tab(tab_id).is_some()
-                && let Some(tab) = self.sessions.remove(&tab_id)
-            {
-                tab.pty.close();
-            }
+    pub(super) fn close_tabs_of_other_projects(&mut self, cx: &mut Context<Self>) {
+        let project = self.active_project_key();
+        let others = self.registry.tabs_outside(&project);
+        let others: Vec<_> = others.iter().map(|slot| slot.tab_id).collect();
+        for tab_id in others {
+            self.registry.close_tab(tab_id);
+            self.sessions.remove(&tab_id);
         }
         self.header_menu = None;
         self.status = None;
         cx.notify();
     }
 
-    pub(super) fn reap_oldest_exited_background_session(&mut self, active_key: &str) -> bool {
-        let Some(tab_id) = self.registry.reap_oldest_exited_background(active_key) else {
-            return false;
-        };
-        if let Some(tab) = self.sessions.remove(&tab_id) {
-            tab.pty.close();
-        }
-        true
-    }
-
     pub(super) fn reap_project_sessions(&mut self, project_id: &str, runtime: &BackendRuntime) {
         for tab_id in self.registry.reap_project(project_id) {
-            if let Some(tab) = self.sessions.remove(&tab_id) {
-                tab.pty.close();
-            }
+            self.sessions.remove(&tab_id);
         }
         self.known_project_roots.remove(project_id);
-        if let Ok(pid) = SageProjectId::parse(project_id.to_owned()) {
-            let _ = runtime.terminals().close_project(&pid);
+        if let Ok(project) = SageProjectId::parse(project_id.to_owned()) {
+            _ = runtime.terminals().close_project(&project);
         }
     }
 
@@ -277,10 +213,6 @@ impl TerminalDock {
         }
     }
 
-    pub(super) fn notify_input_buffer_full(&self, cx: &mut Context<Self>) {
-        toast(&self.state, "Terminal input buffer full", true, cx);
-    }
-
     pub(super) fn scroll_to_bottom(&mut self, cx: &mut Context<Self>) {
         if let Some(tab) = self.active_tab_mut() {
             tab.term.scroll_display(Scroll::Bottom);
@@ -288,24 +220,35 @@ impl TerminalDock {
         }
     }
 
-    pub(super) fn run_command(&mut self, command: String, cx: &mut Context<Self>) {
-        let trimmed = command.trim();
-        if trimmed.is_empty() {
+    pub(super) fn run_command(&mut self, command: &str, cx: &mut Context<Self>) {
+        let command = command.trim();
+        if command.is_empty() {
             return;
         }
         self.pending_focus = true;
-        if let Some(tab) = self.input_tab_mut().filter(|t| !t.ended) {
-            let mut payload = trimmed.as_bytes().to_vec();
-            payload.push(b'\r');
-            if tab.term.grid().display_offset() > 0 {
-                tab.term.scroll_display(Scroll::Bottom);
-            }
-            if !tab.pty.write_bytes(payload) {
-                self.notify_input_buffer_full(cx);
-            }
+        if self.active_tab().is_some_and(|tab| !tab.ended) {
+            self.send_input(format!("{command}\r").into_bytes(), cx);
             cx.notify();
-            return;
+        } else {
+            self.spawn_session(Some(command.to_owned()), true, cx);
         }
-        self.spawn_session(Some(trimmed.to_owned()), true, cx);
+    }
+
+    pub(super) fn send_input(&mut self, bytes: Vec<u8>, cx: &mut Context<Self>) {
+        if let Some(tab) = self.input_tab_mut()
+            && tab.term.grid().display_offset() > 0
+        {
+            tab.term.scroll_display(Scroll::Bottom);
+            cx.notify();
+        }
+        self.write_to_program(bytes, cx);
+    }
+
+    pub(super) fn write_to_program(&mut self, bytes: Vec<u8>, cx: &mut Context<Self>) {
+        if let Some(tab) = self.input_tab_mut()
+            && !tab.pty.write_bytes(bytes)
+        {
+            toast(&self.state, "Terminal input buffer full", true, cx);
+        }
     }
 }

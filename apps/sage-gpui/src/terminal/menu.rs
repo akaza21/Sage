@@ -1,20 +1,18 @@
-//! Right-click terminal context menu and multi-line paste guard bar (`T4`, `T5`).
-
 use gpui::{
-    AnyElement, Context, InteractiveElement as _, IntoElement as _, MouseButton,
-    ParentElement as _, Pixels, Point, StatefulInteractiveElement as _, Styled as _, Window, div,
-    px,
+    AnyElement, Context, InteractiveElement as _, IntoElement, MouseButton, ParentElement as _,
+    Pixels, Point, StatefulInteractiveElement as _, Styled as _, Window, div, px,
 };
 use gpui_component::button::{Button, ButtonVariants as _};
 use gpui_component::{IconName, Sizable as _, h_flex, v_flex};
 
 use crate::popover::{closing, popover_surface, render_anchored_popover};
-use crate::theme::SagePalette;
+use crate::theme::{MONO_FONT_FAMILY, SagePalette};
 
 use super::TerminalDock;
 use super::authority::HOME_TERMINAL_PROJECT_ID;
 use super::header::HEADER_HEIGHT;
 use super::header_menu::{HeaderMenu, dock_item};
+use super::registry::TabPhase;
 use crate::ui::{ContextMenu, ghost_icon_button, tinted_icon, words};
 
 pub(super) fn render_other_projects_popover(
@@ -25,74 +23,54 @@ pub(super) fn render_other_projects_popover(
     if dock.header_menu != Some(HeaderMenu::OtherProjects) {
         return None;
     }
-    let active_project = dock.active_project_key();
-    let others = dock.registry.other_project_tabs(&active_project);
+    let others = dock.registry.tabs_outside(&dock.active_project_key());
     if others.is_empty() {
         return None;
     }
-    let project_names: std::collections::HashMap<String, String> = {
-        let snap = dock.state.read(cx);
-        snap.projects
-            .iter()
-            .map(|p| (p.id.clone(), p.name.clone()))
-            .collect()
-    };
-
-    let mut list = v_flex()
-        .id("term-other-projects-list")
-        .gap(px(2.0))
-        .max_h(px(154.0))
-        .overflow_y_scroll();
-    for (tab_id, pid, is_pending, ended) in others {
-        let proj_name = if pid == HOME_TERMINAL_PROJECT_ID {
-            "Home".to_owned()
-        } else {
-            project_names
-                .get(&pid)
-                .cloned()
-                .unwrap_or_else(|| pid.clone())
+    let rows = others.into_iter().map(|slot| {
+        let (tab_id, project_id) = (slot.tab_id, &slot.project_id);
+        let mut projects = dock.state.read(cx).projects.iter();
+        let project = match projects.find(|project| project.id == *project_id) {
+            Some(project) => &project.name,
+            None if project_id == HOME_TERMINAL_PROJECT_ID => "Home",
+            None => project_id,
         };
-        let shell_label = if is_pending {
-            "Starting…".to_owned()
-        } else {
-            dock.sessions
-                .get(&tab_id)
-                .map(|t| t.display_label())
-                .unwrap_or_else(|| "Terminal".to_owned())
+        let shell = dock.slot_label(slot);
+        let ended = match slot.phase {
+            TabPhase::Ended => " · exited",
+            _ => "",
         };
-        let status = if ended { " · exited" } else { "" };
-        list = list.child(
-            h_flex()
-                .id(("term-other-row", tab_id))
-                .h(px(26.0))
-                .px(px(6.0))
-                .gap(px(6.0))
-                .rounded(px(6.0))
-                .items_center()
-                .hover(|s| s.bg(palette.row_hover))
-                .child(
-                    words(
-                        11.5,
-                        palette.text_primary,
-                        format!("{proj_name} · {shell_label}{status}"),
-                    )
+        let close = ghost_icon_button(
+            ("term-other-close", tab_id),
+            IconName::Close,
+            "Close background terminal",
+        )
+        .on_click(cx.listener(move |dock, event, _, cx| {
+            cx.stop_propagation();
+            dock.kill_clicked_tab(tab_id, event, cx);
+        }));
+        let name = format!("{project} · {shell}{ended}");
+        h_flex()
+            .id(("term-other-row", tab_id))
+            .h(px(26.0))
+            .px(px(6.0))
+            .gap(px(6.0))
+            .rounded(px(6.0))
+            .hover(|row| row.bg(palette.row_hover))
+            .child(
+                words(11.5, palette.text_primary, name)
                     .flex_1()
                     .min_w_0()
                     .truncate(),
-                )
-                .child(
-                    ghost_icon_button(
-                        ("term-other-close", tab_id),
-                        IconName::Close,
-                        "Close background terminal",
-                    )
-                    .on_click(cx.listener(move |this, event, _, cx| {
-                        cx.stop_propagation();
-                        this.kill_clicked_tab(tab_id, event, cx);
-                    })),
-                ),
-        );
-    }
+            )
+            .child(close)
+    });
+    let list = v_flex()
+        .id("term-other-projects-list")
+        .gap(px(2.0))
+        .max_h(px(154.0))
+        .overflow_y_scroll()
+        .children(rows);
 
     let card = popover_surface(&palette)
         .w(px(280.0))
@@ -102,7 +80,6 @@ pub(super) fn render_other_projects_popover(
         .child(
             h_flex()
                 .px(px(6.0))
-                .items_center()
                 .justify_between()
                 .child(words(
                     11.0,
@@ -117,7 +94,7 @@ pub(super) fn render_other_projects_popover(
                         .label("Close all")
                         .tab_stop(false)
                         .on_click(cx.listener(|this, _, _, cx| {
-                            this.close_all_other_project_tabs(cx);
+                            this.close_tabs_of_other_projects(cx);
                         })),
                 ),
         )
@@ -180,35 +157,36 @@ pub(super) fn render_context_menu(
 }
 
 pub(super) fn render_paste_guard_bar(
-    pending_text: &str,
+    dock: &TerminalDock,
     palette: SagePalette,
     cx: &mut Context<TerminalDock>,
-) -> AnyElement {
-    let lines: Vec<&str> = pending_text.lines().collect();
-    let total_lines = lines.len().max(1);
-    let preview: String = lines
-        .iter()
-        .take(MAX_PASTE_PREVIEW_LINES)
-        .map(|line| {
-            let trimmed: String = line.chars().take(MAX_PASTE_PREVIEW_CHARS).collect();
-            if line.chars().count() > MAX_PASTE_PREVIEW_CHARS {
-                format!("{trimmed}…")
-            } else {
-                trimmed
-            }
-        })
-        .collect::<Vec<_>>()
-        .join("\n");
-    let extra = total_lines.saturating_sub(MAX_PASTE_PREVIEW_LINES);
-    let shown = if extra > 0 {
-        format!("{preview}\n… +{extra} more lines")
-    } else {
-        preview
+) -> Option<impl IntoElement> {
+    let text = dock.pending_paste.as_deref()?;
+    let total = text.lines().count().max(1);
+    let shown = text.lines().take(MAX_PASTE_PREVIEW_LINES).map(|line| {
+        let cut = line.char_indices().nth(MAX_PASTE_PREVIEW_CHARS);
+        cut.map_or_else(|| line.to_owned(), |(at, _)| format!("{}…", &line[..at]))
+    });
+    let mut preview = shown.collect::<Vec<_>>().join("\n");
+    if total > MAX_PASTE_PREVIEW_LINES {
+        let more = total - MAX_PASTE_PREVIEW_LINES;
+        preview.push_str(&format!("\n… +{more} more lines"));
+    }
+    let question = format!("Paste {total} lines into terminal? Each line may run immediately.");
+    let answer = |id: &'static str, label: &'static str, pastes: bool| {
+        Button::new(id)
+            .xsmall()
+            .label(label)
+            .on_click(cx.listener(move |dock, _, window, cx| {
+                if pastes {
+                    dock.confirm_pending_paste(cx);
+                }
+                dock.pending_paste = None;
+                window.focus(&dock.focus_handle, cx);
+                cx.notify();
+            }))
     };
-    let question =
-        format!("Paste {total_lines} lines into terminal? Each line may run immediately.");
-
-    v_flex()
+    let bar = v_flex()
         .id("term-paste-guard-bar")
         .flex_shrink_0()
         .mx(px(10.0))
@@ -222,49 +200,28 @@ pub(super) fn render_paste_guard_bar(
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .child(
             h_flex()
-                .items_center()
                 .justify_between()
                 .gap(px(8.0))
                 .child(
                     h_flex()
                         .gap(px(6.0))
-                        .items_center()
                         .child(tinted_icon(IconName::CircleAlert, 13.0, palette.warning))
                         .child(words(12.0, palette.text_primary, question)),
                 )
                 .child(
                     h_flex()
                         .gap(px(6.0))
-                        .child(
-                            Button::new("term-paste-guard-cancel")
-                                .ghost()
-                                .xsmall()
-                                .label("Cancel")
-                                .on_click(cx.listener(|this, _, window, cx| {
-                                    this.pending_paste = None;
-                                    window.focus(&this.focus_handle, cx);
-                                    cx.notify();
-                                })),
-                        )
-                        .child(
-                            Button::new("term-paste-guard-confirm")
-                                .primary()
-                                .xsmall()
-                                .label("Paste")
-                                .on_click(cx.listener(|this, _, window, cx| {
-                                    this.confirm_pending_paste(cx);
-                                    window.focus(&this.focus_handle, cx);
-                                })),
-                        ),
+                        .child(answer("term-paste-guard-cancel", "Cancel", false).ghost())
+                        .child(answer("term-paste-guard-confirm", "Paste", true).primary()),
                 ),
         )
         .child(
-            words(11.0, palette.text_secondary, shown)
+            words(11.0, palette.text_secondary, preview)
                 .px(px(8.0))
                 .py(px(5.0))
                 .rounded(px(5.0))
                 .bg(palette.subcard)
-                .font_family(crate::theme::MONO_FONT_FAMILY),
-        )
-        .into_any_element()
+                .font_family(MONO_FONT_FAMILY),
+        );
+    Some(bar)
 }

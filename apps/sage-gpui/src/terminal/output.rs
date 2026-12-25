@@ -1,5 +1,3 @@
-//! Output tab of the Editor's bottom panel: the Git commands Sage ran, newest last.
-
 use std::time::Duration;
 
 use gpui::{

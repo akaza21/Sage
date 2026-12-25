@@ -49,21 +49,21 @@ pub(super) fn render_terminal_tab_pill(
     };
     let close = cx.listener(move |pane, _, _, cx| {
         pane.terminal_dock
-            .update(cx, |dock, cx| dock.close_tab_by_id(tab_id, cx));
+            .update(cx, |dock, cx| dock.close_tab(tab_id, cx));
     });
     let focus = active.then_some(&pane.active_tab_focus);
     tab_pill_shell(&tag, &label, focus, p)
         .on_drag(DraggedTerminal(tab_id), |_, _, _, cx| cx.new(|_| Empty))
         .on_drop(cx.listener(move |pane, dragged: &DraggedTerminal, _, cx| {
             pane.terminal_dock
-                .update(cx, |dock, cx| dock.reorder_tab_by_id(dragged.0, tab_id, cx));
+                .update(cx, |dock, cx| dock.reorder_tab(dragged.0, tab_id, cx));
         }))
         .on_click(cx.listener(move |pane, click: &ClickEvent, window, cx| {
             pane.terminal_dock.update(cx, |dock, cx| {
                 if click.click_count() >= 2 {
                     dock.start_rename_tab(tab_id, window, cx);
                 } else {
-                    dock.select_tab_by_id(tab_id, window, cx);
+                    dock.select_tab(tab_id, window, cx);
                 }
             });
             pane.state.update(cx, |state, cx| {
