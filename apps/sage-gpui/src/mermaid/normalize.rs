@@ -1,7 +1,6 @@
 use mermaid_rs_renderer::Graph;
 
 use super::svg_safe::Rect;
-use super::zoom_pan::{MAX_ZOOM, MIN_ZOOM, ZoomPanState};
 
 pub(super) const MAX_INLINE_DISPLAY_EDGE: f32 = 4096.0;
 const MAX_INLINE_RASTER_PIXELS: f32 = 4_000_000.0;
@@ -10,7 +9,9 @@ pub const MAX_LIGHTBOX_RASTER_PIXELS: f32 = 8_000_000.0;
 const SUPERSAMPLE_SCALE_THRESHOLD: f32 = 0.85;
 pub const BOLD_SMALL_TEXT_SCALE_THRESHOLD: f32 = 0.75;
 pub const DIAGRAM_NATURAL_FONT_PX: f32 = 14.0;
-const MIN_READABLE_FONT_PX: f32 = 12.0;
+pub(super) const MIN_READABLE_FONT_PX: f32 = 12.0;
+pub(super) const MIN_ZOOM: f32 = 0.25;
+pub(super) const MAX_ZOOM: f32 = 4.0;
 pub(super) const STAGE_PAD_PX: f32 = 12.0;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -50,35 +51,17 @@ pub struct ViewportRasterPlan {
     pub crop: Option<Rect>,
 }
 
-fn stage_room(stage_w: f32, stage_h: f32) -> (f32, f32) {
+pub(super) fn stage_room(stage_w: f32, stage_h: f32) -> (f32, f32) {
     let pad = STAGE_PAD_PX * 2.0;
     ((stage_w - pad).max(160.0), (stage_h - pad).max(96.0))
 }
 
-fn fitted_scale((w, h): (f32, f32), (room_w, room_h): (f32, f32)) -> f32 {
+pub(super) fn fitted_scale((w, h): (f32, f32), (room_w, room_h): (f32, f32)) -> f32 {
     (room_w / w).min(room_h / h).min(1.0)
 }
 
-fn at_least_one(w: f32, h: f32) -> (f32, f32) {
+pub(super) fn at_least_one(w: f32, h: f32) -> (f32, f32) {
     (w.max(1.0), h.max(1.0))
-}
-
-pub fn compute_lightbox_open_view(w: f32, h: f32, stage_w: f32, stage_h: f32) -> ZoomPanState {
-    let (size, room) = (at_least_one(w, h), stage_room(stage_w, stage_h));
-    let fit_mode = fitted_scale(size, room) * DIAGRAM_NATURAL_FONT_PX >= MIN_READABLE_FONT_PX;
-    let corner = |side: f32, room: f32| {
-        if fit_mode {
-            0.0
-        } else {
-            (side - room).max(0.0) * 0.5
-        }
-    };
-    ZoomPanState {
-        fit_mode,
-        pan_x: corner(size.0, room.0),
-        pan_y: corner(size.1, room.1),
-        ..ZoomPanState::natural_100()
-    }
 }
 
 fn clamp_raster_pixels((w, h): (f32, f32), max_edge: f32, max_pixels: f32) -> (i32, i32) {

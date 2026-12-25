@@ -106,7 +106,7 @@ impl RenderOnce for LightboxView {
             });
             let opens = match open_natural {
                 Some((w, h)) if current.diagram_source.is_some() => {
-                    crate::mermaid::compute_lightbox_open_view(w, h, stage_w, stage_h)
+                    crate::mermaid::zoom_pan::compute_lightbox_open_view(w, h, stage_w, stage_h)
                 }
                 _ => ZoomPanState::default(),
             };

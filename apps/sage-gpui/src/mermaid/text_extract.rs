@@ -116,15 +116,14 @@ pub fn split_shapes_and_text_runs(
         } else {
             let tag = Tag::read(rest)?;
             len = tag.len;
-            let is = |name| tag.name.eq_ignore_ascii_case(name);
-            if tag.closes_itself() {
-            } else if is("style") {
+            let opens = |name| !tag.closes_itself() && tag.name.eq_ignore_ascii_case(name);
+            if opens("style") {
                 len += find_close_tag(&rest[len..], "style")?;
-            } else if is("g") {
+            } else if opens("g") {
                 groups.push(groups.last()?.child(tag.attrs));
-            } else if is_opaque_container(tag.name) {
+            } else if !tag.closes_itself() && is_opaque_container(tag.name) {
                 opaque_depth += 1;
-            } else if is("text") {
+            } else if opens("text") {
                 let end = find_close_tag(&rest[len..], "text")?;
                 let body = &rest[len..len + end - "</text>".len()];
                 len += end;
@@ -185,7 +184,7 @@ fn text_runs(
             rest = rest[skip_xml_special(rest)?.ok()?..].trim_start();
             continue;
         }
-        let tag = Tag::read(rest).filter(|_| rest.starts_with('<'))?;
+        let tag = Tag::read(rest)?;
         if !tag.name.eq_ignore_ascii_case("tspan") {
             return None;
         }

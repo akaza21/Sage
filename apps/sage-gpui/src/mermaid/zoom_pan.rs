@@ -1,14 +1,33 @@
 use gpui::{Bounds, Pixels, Point, ScrollDelta, ScrollEvent};
 
-use super::normalize::{STAGE_PAD_PX, ViewportRasterSpec};
+use super::normalize::{
+    DIAGRAM_NATURAL_FONT_PX, MAX_ZOOM, MIN_READABLE_FONT_PX, MIN_ZOOM, STAGE_PAD_PX,
+    ViewportRasterSpec, at_least_one, fitted_scale, stage_room,
+};
 
-pub(super) const MIN_ZOOM: f32 = 0.25;
-pub(super) const MAX_ZOOM: f32 = 4.0;
 pub(super) const ZOOM_STEP: f32 = 0.25;
 const DRAG_THRESHOLD_PX: f32 = 4.0;
 const WHEEL_LINE_PX: f32 = 48.0;
 
 type Pair = (f32, f32);
+
+pub fn compute_lightbox_open_view(w: f32, h: f32, stage_w: f32, stage_h: f32) -> ZoomPanState {
+    let (size, room) = (at_least_one(w, h), stage_room(stage_w, stage_h));
+    let fit_mode = fitted_scale(size, room) * DIAGRAM_NATURAL_FONT_PX >= MIN_READABLE_FONT_PX;
+    let corner = |side: f32, room: f32| {
+        if fit_mode {
+            0.0
+        } else {
+            (side - room).max(0.0) * 0.5
+        }
+    };
+    ZoomPanState {
+        fit_mode,
+        pan_x: corner(size.0, room.0),
+        pan_y: corner(size.1, room.1),
+        ..ZoomPanState::natural_100()
+    }
+}
 
 pub(super) fn artifact_stage_height(display_h: f32, max_stage_h: f32) -> f32 {
     (display_h + STAGE_PAD_PX * 2.0).clamp(120.0, max_stage_h.max(120.0))

@@ -51,7 +51,7 @@ pub use markdown::{
 pub use normalize::{
     BOLD_SMALL_TEXT_SCALE_THRESHOLD, DIAGRAM_NATURAL_FONT_PX, DiagramDisplayLayout,
     MAX_LIGHTBOX_RASTER_PIXELS, ViewportRasterPlan, ViewportRasterSpec,
-    compute_diagram_display_layout, compute_lightbox_open_view, compute_viewport_raster_plan,
+    compute_diagram_display_layout, compute_viewport_raster_plan,
 };
 pub use raster::{
     CachedDiagram, DiagramRasterSpec, ViewportDrawing, ViewportKey, rasterize_diagram_for_export,
