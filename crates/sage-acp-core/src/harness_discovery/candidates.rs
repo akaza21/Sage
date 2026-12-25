@@ -39,9 +39,12 @@ fn native_claude_candidate() -> Option<Candidate> {
         .and_then(|home| super::native_claude::launcher(Path::new(home)));
     #[cfg(windows)]
     let path = std::env::var_os("LOCALAPPDATA")
-        .as_deref()
-        .and_then(|local| {
-            super::windows_claude::discover_windows_claude_desktop_bundle(Path::new(local))
+        .zip(std::env::var_os("APPDATA"))
+        .and_then(|(local, roaming)| {
+            super::windows_claude::discover_windows_claude_desktop_bundle(
+                Path::new(&local),
+                Path::new(&roaming),
+            )
         });
     #[cfg(not(any(unix, windows)))]
     let path: Option<PathBuf> = None;
@@ -63,13 +66,11 @@ pub(crate) fn production_present_candidates_with_overrides(
     specs
         .iter()
         .filter_map(|spec| {
-            let first = match overrides.get(spec.id) {
-                Some(path) => candidate(
-                    validate_override_file(path).ok()?,
-                    DiscoverySource::Override,
-                ),
-                None => spec_candidates(spec, &found).into_iter().next()?,
-            };
+            let first = overrides
+                .get(spec.id)
+                .and_then(|path| validate_override_file(path).ok())
+                .map(|path| candidate(path, DiscoverySource::Override))
+                .or_else(|| spec_candidates(spec, &found).into_iter().next())?;
             Some((spec.id, first))
         })
         .collect()
@@ -214,6 +215,9 @@ fn known_install_roots_from_windows_env(
         (user_profile, r".local\bin"),
         (app_data, "npm"),
         (local_app_data, "pnpm"),
+        (local_app_data, r"pnpm\bin"),
+        (local_app_data, r"Yarn\bin"),
+        (local_app_data, r"Microsoft\WinGet\Links"),
         (local_app_data, r"Volta\bin"),
         (app_data, "pnpm"),
         (user_profile, r".bun\bin"),

@@ -79,7 +79,7 @@ impl SettingsView {
                     self.transcript_display = self.state.read(cx).transcript_display;
                 }
                 if section == SettingsSection::Harnesses {
-                    self.harness_overrides = rt.harness_overrides();
+                    self.load_harness_overrides(&rt);
                     self.custom_acp_agents = rt.custom_acp_agents();
                     self.harness_update_check =
                         rt.settings().harness_update_check().unwrap_or(true);
@@ -212,8 +212,8 @@ impl SettingsView {
                 }
                 self.reload_new_chat_defaults(cx);
                 if self.active_section == SettingsSection::Harnesses {
-                    let rt = &self.state.read(cx).runtime;
-                    self.harness_overrides = rt.harness_overrides();
+                    let rt = self.state.read(cx).runtime.clone();
+                    self.load_harness_overrides(&rt);
                     self.custom_acp_agents = rt.custom_acp_agents();
                 }
                 if self.needs_harness_models(cx) {

@@ -1849,10 +1849,19 @@ fn unsent_work_is_back_after_a_crash_and_nothing_is_sent(cx: &mut TestAppContext
         assert!(s.push_attachment(&other, attachment, cx));
         s.upsert_citation_chip(&other, citation.clone(), cx);
         s.select_access_mode_for_chat(&chat, Some(SessionAccessMode::Ask), cx);
-        for (text, plan) in [("first", true), ("second", false)] {
+        for (text, plan) in [("frist", true), ("second", false)] {
             let images = vec![image.clone(); 2];
             assert!(s.queue_prompt_with_plan_and_images(&chat, text.into(), plan, images, cx));
         }
+    });
+    bench.play(SETTLED);
+    bench.state.update(bench.vcx, |s, cx| {
+        let edited = s.queued_prompts_for(&chat)[0].id;
+        s.edit_queued_prompt(&chat, edited, cx);
+        s.restored_drafts.clear();
+        s.clear_composer_extras(&chat, cx);
+        let images = vec![image.clone(); 2];
+        assert!(s.queue_prompt_with_plan_and_images(&chat, "first".into(), true, images, cx));
         s.select_access_mode_for_chat(&chat, Some(SessionAccessMode::Auto), cx);
     });
     bench.play(SETTLED);

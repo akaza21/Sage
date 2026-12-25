@@ -30,7 +30,7 @@ pub(super) fn render_thread_links(
     let links: Vec<_> = if returns_there {
         return None;
     } else if chat_id != main_chat_id {
-        let back = "Back to main chat".to_owned();
+        let back = format!("Back to {}", state.shown_chat_title(main_chat_id));
         vec![link(Icon::new(IconName::Undo2), main_chat_id, back)]
     } else if state.sidebar_open() {
         return None;

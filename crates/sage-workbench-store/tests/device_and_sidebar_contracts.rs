@@ -109,6 +109,7 @@ fn legacy_browser_tabs_are_kept_and_saving_a_tab_never_moves_the_active_mark() {
         let tab = PersistedBrowserTab {
             id,
             project_id: Some(project.into()),
+            chat_id: None,
             url: Some(format!("https://a.example/{id}")),
             title: Some(title.into()),
             position: 1,
@@ -118,7 +119,9 @@ fn legacy_browser_tabs_are_kept_and_saving_a_tab_never_moves_the_active_mark() {
         assert!(store.upsert_browser_tab(&tab).unwrap(), "tab {id}");
     };
     save(2, "kept", "Active");
-    store.set_active_browser_tab(Some("kept"), Some(2)).unwrap();
+    store
+        .set_active_browser_tab(Some("kept"), None, Some(2))
+        .unwrap();
     save(2, "kept", "Updated");
     save(3, "gone", "Gone");
     let pruned = store.prune_browser_tabs_for_missing_projects(&["kept".into()]);

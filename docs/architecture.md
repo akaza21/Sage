@@ -12,7 +12,7 @@ The title bar owns a three-level **Surface / Agent / Editor** window switch. The
   - One page at a time. Pages and level switches share the Back / Forward history with chats and Editor tabs.
   - Settings is a Surface page with its own search and page list. `Ctrl/Cmd+,` opens it from Surface and Agent; Escape returns to where you were.
 - **Agent Mode**
-  - Left: the open thread with its main chat and side threads. Projects and all threads are in Surface.
+  - Left: the open thread, whose heading opens its own chat, and its side threads. Projects and all threads are in Surface.
   - Center: one or two concurrent side-by-side Chat panes (bounded max 2).
   - Right pane: chat-scoped files, transient `Changes` multi-file diff lens, artifacts (Markdown, Mermaid, sandboxed HTML), subagent transcripts, and in-app browser Preview.
   - Explorer, Search, Git, Problems, Outline, and Timeline chrome never appear in Agent mode.

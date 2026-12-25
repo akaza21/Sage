@@ -342,6 +342,7 @@ impl WorkbenchState {
                 .is_ok()
         {
             self.clear_project_split_if_contains(&src_pid, &cid);
+            self.move_browser_tabs(&cid, &cid, target_project_id);
             self.chat_pages.remove(&cid);
             self.reload_bootstrap_selecting(Some(cid.clone()));
             self.select_chat_in_project(target_project_id, cid, cx);
@@ -388,6 +389,7 @@ impl WorkbenchState {
             }
             return;
         };
+        self.move_browser_tabs(old_cid, &new_cid, target_project_id);
 
         if let Some(text) = draft_text.filter(|t| !t.is_empty()) {
             self.composer_drafts.insert(new_cid.clone(), text);

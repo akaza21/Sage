@@ -113,6 +113,7 @@ pub struct SettingsView {
     pub(super) harness_update_check: bool,
     pub(super) models_seq: u64,
     pub(super) harness_overrides: Vec<HarnessOverride>,
+    pub(super) unusable_harness_paths: Vec<String>,
     pub(super) expanded_harness_id: Option<String>,
     harness_mcp: Option<Entity<harness_mcp::McpServers>>,
     pub(super) harness_draft_for: Option<String>,
