@@ -2,10 +2,10 @@
 
 use super::hit_index::DiagramHitBox;
 
-pub const CALLOUT_MARGIN_PX: f32 = 8.0;
-pub const CALLOUT_CURSOR_GAP_PX: f32 = 14.0;
-pub const CALLOUT_MAX_WIDTH_PX: f32 = 280.0;
-pub const CALLOUT_MAX_HEIGHT_PX: f32 = 220.0;
+pub(super) const CALLOUT_MARGIN_PX: f32 = 8.0;
+pub(super) const CALLOUT_CURSOR_GAP_PX: f32 = 14.0;
+pub(super) const CALLOUT_MAX_WIDTH_PX: f32 = 280.0;
+pub(super) const CALLOUT_MAX_HEIGHT_PX: f32 = 220.0;
 const CALLOUT_MAX_LINES: usize = 6;
 
 fn pick_axis(cursor: f32, size: f32, extent: f32, margin: f32) -> f32 {
@@ -25,7 +25,7 @@ fn pick_axis(cursor: f32, size: f32, extent: f32, margin: f32) -> f32 {
 
 /// Pure callout placement clamped strictly inside `stage_size` with `8 px` margin,
 /// auto-flipping across cursor quadrants so it never clips on desktop or narrow stages.
-pub fn compute_callout_rect(
+pub(super) fn compute_callout_rect(
     stage_pos: (f32, f32),
     stage_size: (f32, f32),
     card_size: (f32, f32),
@@ -110,7 +110,7 @@ fn wrap_bounded_lines(title: &str, inner_w: f32, max_lines: usize) -> Vec<String
 
 /// Pure callout layout returning `(clamped_rect, bounded_lines)` with hard vertical cap
 /// `(stage_h - 16).clamp(48, 220)` so CJK, long, and multi-line labels never overflow or clip.
-pub fn layout_callout_card(
+pub(super) fn layout_callout_card(
     hb: &DiagramHitBox,
     stage_pos: (f32, f32),
     stage_size: (f32, f32),

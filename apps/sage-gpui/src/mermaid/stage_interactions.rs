@@ -14,11 +14,9 @@ use super::hit_index::{
     DiagramHitBox, DiagramHitIndex, HitBoxKind, SUBGRAPH_LOD_SCALE_THRESHOLD, pointer_to_svg_point,
     should_show_hover_callout,
 };
-pub use super::stage_callout::{
-    CALLOUT_CURSOR_GAP_PX, CALLOUT_MARGIN_PX, CALLOUT_MAX_HEIGHT_PX, CALLOUT_MAX_WIDTH_PX,
-    compute_callout_rect, layout_callout_card,
-};
+use super::stage_callout::layout_callout_card;
 use super::text_overlay::map_svg_point_to_box;
+use super::viewport_raster::DiagramId;
 use crate::popover::BoundsCell;
 use crate::theme::{SagePalette, UI_FONT_FAMILY};
 use crate::ui::words;
@@ -36,7 +34,7 @@ pub struct StageInteractionState {
     pub hover_stage_pos: Option<(f32, f32)>,
     pub hover_quadrant: Option<(bool, bool)>,
     pub just_focused_from_fit: bool,
-    pub content_key: u64,
+    pub content_key: Option<DiagramId>,
 }
 
 fn bounds_rect(b: Bounds<Pixels>) -> ((f32, f32), (f32, f32)) {
@@ -54,7 +52,7 @@ impl StageInteractionState {
         had
     }
 
-    pub fn sync_content_key(&mut self, key: u64) {
+    pub fn sync_content_key(&mut self, key: Option<DiagramId>) {
         if self.content_key != key {
             self.content_key = key;
             self.just_focused_from_fit = false;
@@ -98,7 +96,7 @@ impl StageInteractionState {
 
 /// Resolves the `100%` intrinsic focus target under `window_pos`: box center for `Node`/`Note`/
 /// `EdgeLabel`, and exact clicked SVG point `(ux, uy)` for `Subgraph` empty-space clicks.
-pub fn hit_intrinsic_center_at(
+pub(super) fn hit_intrinsic_center_at(
     hit_index: &DiagramHitIndex,
     image_bounds: Option<Bounds<Pixels>>,
     window_pos: (f32, f32),
@@ -164,7 +162,7 @@ fn paint_box(r: Bounds<Pixels>, rad: f32, bg: Hsla, bw: f32, b: Hsla, w: &mut gp
 
 /// Paints hovered hit-box accent highlight (`< 9.5 CSS px`) and crisp native `10.5 px` Semibold
 /// subgraph-title LOD pill badges (`< 0.45`) strictly within each badge's reserved `width`.
-pub fn render_hit_highlight_and_lod_overlay(
+pub(super) fn render_hit_highlight_and_lod_overlay(
     hit_index: Arc<DiagramHitIndex>,
     hovered_idx: Option<usize>,
     effective_scale: f32,
@@ -233,7 +231,7 @@ pub fn render_hit_highlight_and_lod_overlay(
 
 /// Renders the non-interactive floating native GPUI callout card clamped inside `stage_size`
 /// with hard `max_h` + `overflow_hidden` (zero pointer interception).
-pub fn render_hover_callout_card(
+pub(super) fn render_hover_callout_card(
     hb: &DiagramHitBox,
     stage_pos: (f32, f32),
     stage_size: (f32, f32),

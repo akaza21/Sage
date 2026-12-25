@@ -20,7 +20,6 @@ use super::zoom_controls::{ZoomControlsSpec, render_zoom_controls};
 use super::zoom_pan::{ZoomPanState, artifact_stage_height};
 use crate::theme::SagePalette;
 
-pub(super) const STAGE_FIT_PAD_PX: f32 = 12.0;
 type StageClampCtx = (f32, f32, f32, f32, Option<f32>);
 
 fn end_stage_drag(st: &Entity<ZoomStageState>, cx: &mut App) {
