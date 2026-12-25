@@ -15,7 +15,7 @@ use super::normalize::{ViewportRasterPlan, ViewportRasterSpec, compute_viewport_
 use super::svg_safe::{
     find_svg_open_tag, parse_svg_dimensions, parse_svg_locked, parse_viewbox_rect,
 };
-use super::svg_theme::{apply_mermaid_text_weight, diagram_theme_hex};
+use super::svg_theme::{diagram_theme_hex, with_mermaid_text_weight};
 use super::text_extract::{DiagramTextOverlay, split_shapes_and_text_runs};
 use super::text_overlay::should_use_native_text_overlay;
 use super::{render_mermaid_svg, render_svg_diagram};
@@ -320,7 +320,8 @@ pub(super) fn resolve_parsed_tree(
         let svg = if raw {
             Arc::clone(&full)
         } else {
-            Arc::new(apply_mermaid_text_weight(&full, full_key.bold_small_text))
+            with_mermaid_text_weight(&full, full_key.bold_small_text)
+                .map_or_else(|| Arc::clone(&full), Arc::new)
         };
         make_entry(full, svg, (boxes, None, hi, failed, dims))
     };

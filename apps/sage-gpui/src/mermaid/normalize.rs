@@ -5,12 +5,6 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use mermaid_rs_renderer::Graph;
 
-use super::svg_safe::MAX_DISPLAY_H;
-pub use super::svg_safe::MAX_SVG_DIMENSION;
-pub use super::svg_theme::{
-    BOLD_SMALL_TEXT_SCALE_THRESHOLD, DIAGRAM_CANVAS_BG, DiagramThemeHex, diagram_theme_hex,
-    inject_mermaid_theme_css,
-};
 use super::zoom_pan::{MAX_ZOOM, MIN_ZOOM};
 
 pub const MAX_CACHE_BYTES: usize = 32 * 1024 * 1024;
@@ -23,6 +17,8 @@ pub const SUPERSAMPLE_SCALE_THRESHOLD: f32 = 0.85;
 pub const HOVER_GUTTER_H: f32 = 26.0;
 pub const DIAGRAM_NATURAL_FONT_PX: f32 = 14.0;
 pub const MIN_READABLE_FONT_PX: f32 = 12.0;
+pub const BOLD_SMALL_TEXT_SCALE_THRESHOLD: f32 = 0.75;
+pub(super) const MAX_DISPLAY_H: f32 = 640.0;
 const VIEWPORT_STAGE_PAD_PX: f32 = 12.0;
 
 static SHARED_VIEWPORT_POOL_BYTES: AtomicUsize = AtomicUsize::new(0);

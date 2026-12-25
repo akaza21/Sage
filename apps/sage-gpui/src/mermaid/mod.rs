@@ -57,12 +57,11 @@ pub use markdown::{
 };
 pub use normalize::{
     BOLD_SMALL_TEXT_SCALE_THRESHOLD, DIAGRAM_NATURAL_FONT_PX, DiagramDisplayLayout,
-    DiagramThemeHex, LightboxOpenView, MAX_INLINE_DISPLAY_EDGE, MAX_INLINE_RASTER_PIXELS,
-    MAX_LIGHTBOX_RASTER_PIXELS, MAX_SVG_DIMENSION, MIN_READABLE_FONT_PX,
-    SUPERSAMPLE_SCALE_THRESHOLD, ViewportRasterPlan, ViewportRasterSpec,
-    compute_diagram_display_layout, compute_inline_display_size, compute_inline_raster_size,
-    compute_lightbox_open_view, compute_viewport_raster_plan, diagram_theme_hex,
-    inject_mermaid_theme_css, inline_placeholder_height, normalize_mermaid_source,
+    LightboxOpenView, MAX_INLINE_DISPLAY_EDGE, MAX_INLINE_RASTER_PIXELS,
+    MAX_LIGHTBOX_RASTER_PIXELS, MIN_READABLE_FONT_PX, SUPERSAMPLE_SCALE_THRESHOLD,
+    ViewportRasterPlan, ViewportRasterSpec, compute_diagram_display_layout,
+    compute_inline_display_size, compute_inline_raster_size, compute_lightbox_open_view,
+    compute_viewport_raster_plan, inline_placeholder_height, normalize_mermaid_source,
     strip_edge_label_quotes,
 };
 pub use raster::{
@@ -72,11 +71,11 @@ pub use raster::{
     rasterize_diagram_for_lightbox, rasterize_diagram_for_viewport, viewport_crop_bucket,
     viewport_raster_debounce_ms, viewport_zoom_key,
 };
-pub use sanitize::{contains_local_or_unc_path, contains_unsafe_uri_or_path};
 use svg_safe::{ensure_svg_xmlns, find_svg_open_tag, parse_svg_dimensions, validate_diagram_svg};
+use svg_theme::inject_mermaid_theme_css;
+pub use svg_theme::{DiagramThemeHex, diagram_theme_hex};
 pub use text_extract::{
-    DiagramTextOverlay, DiagramTextRun, MAX_NATIVE_TEXT_RUNS, NATIVE_TEXT_MIN_CSS_PX, TextAnchor,
-    TextBaseline, extract_layout_text_bounds, split_shapes_and_text_runs,
+    DiagramTextOverlay, DiagramTextRun, MAX_NATIVE_TEXT_RUNS, split_shapes_and_text_runs,
 };
 pub use text_overlay::{
     ViewportImageCrop, compute_overlay_font_px, compute_run_paint_origin,
@@ -161,7 +160,7 @@ fn sage_mermaid_theme(dark: bool) -> Theme {
     let mut t = if dark { Theme::dark() } else { Theme::modern() };
     t.font_family = DIAGRAM_FONT.to_owned();
     t.font_size = 14.0;
-    t.background = normalize::DIAGRAM_CANVAS_BG.into();
+    t.background = svg_theme::DIAGRAM_CANVAS_BG.into();
     set_all(
         &mut [&mut t.edge_label_background, &mut t.pie_stroke_color],
         &hex.edge_label_bg,
@@ -489,7 +488,7 @@ mod tests {
             for dark in [true, false] {
                 let d = render_mermaid_svg(src, dark).expect("diagram should render");
                 assert_eq!(d.kind, kind);
-                assert!(d.width > 0.0 && d.height > 0.0 && d.width <= MAX_SVG_DIMENSION);
+                assert!(d.width > 0.0 && d.height > 0.0 && d.width <= svg_safe::MAX_SVG_DIMENSION);
                 let svg = String::from_utf8(d.svg).expect("utf-8");
                 assert!(svg.starts_with("<svg ") && svg.ends_with("</svg>"));
                 assert!(svg.contains(needle) && !svg.contains("<script>"));

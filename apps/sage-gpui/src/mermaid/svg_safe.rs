@@ -1,19 +1,18 @@
-//! Safe SVG tag inspection, `<use>`/external-resource gating, dimension parsing, and rasterization.
-
 use std::panic::{AssertUnwindSafe, catch_unwind};
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, Mutex};
 
 use gpui::{DevicePixels, ParsedSvg, RenderImage, SvgRenderer, SvgSize, size};
+use sage_core::sync::lock;
 
 use super::sanitize::{contains_unsafe_uri_or_path, has_inline_event_handler};
 
-const DEFAULT_SVG_SIZE: (f32, f32) = (640.0, 360.0);
-pub const MAX_SVG_DIMENSION: f32 = 16384.0;
-pub(super) const MAX_DISPLAY_H: f32 = 640.0;
-const MAX_SVG_DEPTH: usize = 48;
-const MAX_LAYER_DEPTH: usize = 1;
+pub(super) type Rect = (f32, f32, f32, f32);
 
-static RASTER_LOCK: OnceLock<Mutex<()>> = OnceLock::new();
+const DEFAULT_SVG_SIZE: (f32, f32) = (640.0, 360.0);
+pub(super) const MAX_SVG_DIMENSION: f32 = 16384.0;
+const MAX_SVG_DEPTH: usize = 48;
+
+static RASTER_LOCK: Mutex<()> = Mutex::new(());
 
 const BLOCKED_SVG_TAGS: &[&str] = &[
     "use",
@@ -37,206 +36,174 @@ const BLOCKED_SVG_TAGS: &[&str] = &[
     "animatemotion",
 ];
 
+const LAYER_PROPERTIES: [&str; 6] = [
+    "mask",
+    "filter",
+    "clip-path",
+    "mix-blend-mode",
+    "isolation",
+    "opacity",
+];
+
 fn has_layer_property(raw: &str) -> bool {
     let lower = raw.to_ascii_lowercase();
-    for prop in ["mask", "filter", "clip-path", "mix-blend-mode", "isolation"] {
-        let mut pos = 0;
-        while let Some(rel) = lower[pos..].find(prop) {
-            let start = pos + rel;
-            let end = start + prop.len();
-            let before_ok = start == 0
-                || !lower.as_bytes()[start - 1].is_ascii_alphanumeric()
-                    && lower.as_bytes()[start - 1] != b'-';
-            let after_ok = lower
-                .as_bytes()
-                .get(end)
-                .is_none_or(|b| !b.is_ascii_alphanumeric() && *b != b'-');
-            if before_ok && after_ok {
-                return true;
-            }
-            pos = end;
-        }
-    }
-    let mut pos = 0;
-    while let Some(rel) = lower[pos..].find("opacity") {
-        let start = pos + rel;
-        let end = start + 7;
-        let before_ok = start == 0
-            || !lower.as_bytes()[start - 1].is_ascii_alphanumeric()
-                && lower.as_bytes()[start - 1] != b'-';
-        let after_ok = lower
-            .as_bytes()
-            .get(end)
-            .is_none_or(|b| !b.is_ascii_alphanumeric() && *b != b'-');
-        if before_ok && after_ok {
-            return true;
-        }
-        pos = end;
-    }
-    false
+    let in_word = |c: char| c.is_ascii_alphanumeric() || c == '-';
+    LAYER_PROPERTIES.iter().any(|property| {
+        lower.match_indices(property).any(|(at, _)| {
+            !lower[..at].ends_with(in_word) && !lower[at + property.len()..].starts_with(in_word)
+        })
+    })
 }
 
-fn find_tag_start(lower: &str, prefix: &str) -> Option<usize> {
-    let mut pos = 0usize;
-    while let Some(rel) = lower[pos..].find(prefix) {
-        let start = pos + rel;
-        let after = start + prefix.len();
-        if lower
-            .as_bytes()
-            .get(after)
-            .is_none_or(|b| b.is_ascii_whitespace() || *b == b'/' || *b == b'>')
-        {
-            return Some(start);
-        }
-        pos = after;
+pub(super) fn svg_tag_starts(lower: &str) -> impl Iterator<Item = usize> {
+    lower.match_indices("<svg").filter_map(|(at, tag)| {
+        let next = lower.as_bytes().get(at + tag.len());
+        next.is_none_or(|b| b.is_ascii_whitespace() || matches!(b, b'/' | b'>'))
+            .then_some(at)
+    })
+}
+
+pub(super) fn skip_xml_special(rest: &str) -> Option<Result<usize, &'static str>> {
+    [
+        ("<!--", "-->", "comment"),
+        ("<![CDATA[", "]]>", "CDATA section"),
+        ("<?", "?>", "processing instruction"),
+    ]
+    .into_iter()
+    .find_map(|(open, close, name)| {
+        let end = rest.strip_prefix(open)?.find(close);
+        Some(end.map(|at| open.len() + at + close.len()).ok_or(name))
+    })
+}
+
+pub(super) struct Tag<'a> {
+    pub name: &'a str,
+    pub attrs: &'a str,
+    pub len: usize,
+}
+
+impl<'a> Tag<'a> {
+    pub(super) fn read(rest: &'a str) -> Option<Self> {
+        let close = find_tag_close(rest)?;
+        let inner = &rest[1..close];
+        let ends_name = |c: char| c.is_ascii_whitespace() || matches!(c, '/' | '<');
+        let (name, attrs) = inner.split_at(inner.find(ends_name).unwrap_or(inner.len()));
+        Some(Self {
+            name,
+            attrs,
+            len: close + 1,
+        })
     }
-    None
+
+    pub(super) fn closes_itself(&self) -> bool {
+        self.attrs.trim_end().ends_with('/')
+    }
+}
+
+fn blocked<T>(what: &str) -> Result<T, String> {
+    Err(format!("SVG preview blocked {what}."))
 }
 
 fn scan_unsafe_svg_tags(text: &str, is_raw_svg: bool) -> Result<(), String> {
-    let mut pos = 0usize;
-    let mut saw_root_svg = false;
-    let mut layer_stack: Vec<bool> = Vec::with_capacity(MAX_SVG_DEPTH);
-    let mut layer_depth = 0usize;
+    let mut pos = 0;
+    let mut saw_root = false;
+    let mut open_layers: Vec<bool> = Vec::with_capacity(MAX_SVG_DEPTH);
+    let encoded = |value: &str| value.contains(['&', '\\']);
     while let Some(rel) = text[pos..].find('<') {
-        let start = pos + rel;
-        let rest = &text[start..];
-        if let Some(after) = rest.strip_prefix("<!--") {
-            let Some(end) = after.find("-->") else {
-                return Err("SVG preview blocked unclosed comment.".into());
-            };
-            pos = start + 4 + end + 3;
-            continue;
-        }
-        if let Some(after) = rest.strip_prefix("<![CDATA[") {
-            let Some(end) = after.find("]]>") else {
-                return Err("SVG preview blocked unclosed CDATA section.".into());
-            };
-            pos = start + 9 + end + 3;
-            continue;
-        }
-        if let Some(after) = rest.strip_prefix("<?") {
-            let Some(end) = after.find("?>") else {
-                return Err("SVG preview blocked unclosed processing instruction.".into());
-            };
-            pos = start + 2 + end + 2;
+        pos += rel;
+        let rest = &text[pos..];
+        if let Some(skipped) = skip_xml_special(rest) {
+            pos += skipped.or_else(|name| blocked(&format!("unclosed {name}")))?;
             continue;
         }
         if rest.starts_with("</") {
             let Some(end) = rest.find('>') else {
                 break;
             };
-            if let Some(was_layer) = layer_stack.pop()
-                && was_layer
-            {
-                layer_depth = layer_depth.saturating_sub(1);
-            }
-            pos = start + end + 1;
+            open_layers.pop();
+            pos += end + 1;
             continue;
         }
         if rest.starts_with("<!") {
-            return Err("SVG preview blocked unsafe XML declaration.".into());
+            return blocked("unsafe XML declaration");
         }
-        let Some(tag_close) = find_tag_close(rest) else {
-            return Err("SVG preview blocked unclosed element tag.".into());
+        let Some(tag) = Tag::read(rest) else {
+            return blocked("unclosed element tag");
         };
-        let after_lt = &rest[1..tag_close];
-        let name_end = after_lt
-            .bytes()
-            .position(|b| b.is_ascii_whitespace() || matches!(b, b'/' | b'>' | b'<'))
-            .unwrap_or(after_lt.len());
-        let name = &after_lt[..name_end];
-        let local = name
-            .rsplit_once(':')
-            .map_or(name, |(_, local)| local)
-            .to_ascii_lowercase();
+        let name = tag.name;
+        let local = name.rsplit_once(':').map_or(name, |(_, local)| local);
+        let local = local.to_ascii_lowercase();
         if BLOCKED_SVG_TAGS.contains(&local.as_str())
             || (is_raw_svg && matches!(local.as_str(), "marker" | "style"))
         {
-            return Err(format!("SVG preview blocked unsafe construct `<{name}>`."));
+            return blocked(&format!("unsafe construct `<{name}>`"));
         }
         if local == "svg" {
-            if saw_root_svg || !layer_stack.is_empty() {
-                return Err("SVG preview blocked nested `<svg>` element.".into());
+            if saw_root || !open_layers.is_empty() {
+                return blocked("nested `<svg>` element");
             }
-            saw_root_svg = true;
+            saw_root = true;
         }
-        let attrs = &after_lt[name_end..];
-        if has_inline_event_handler(attrs) {
-            return Err("SVG preview blocked inline `on*` event handler.".into());
+        if has_inline_event_handler(tag.attrs) {
+            return blocked("inline `on*` event handler");
         }
-        if contains_unsafe_uri_or_path(attrs) {
-            return Err("SVG preview blocked unsafe URI or local/UNC path.".into());
+        if contains_unsafe_uri_or_path(tag.attrs) {
+            return blocked("unsafe URI or local/UNC path");
         }
-        if is_raw_svg && (attrs.contains('&') || attrs.contains('\\')) {
-            return Err("SVG preview blocked entity or escape inside element attributes.".into());
+        if is_raw_svg && encoded(tag.attrs) {
+            return blocked("entity or escape inside element attributes");
         }
-        if !is_raw_svg
-            && let Some(style_val) = extract_attr(after_lt, "style")
-            && (style_val.contains('&') || style_val.contains('\\'))
-        {
-            return Err("SVG preview blocked encoded `style` attribute.".into());
+        if !is_raw_svg && extract_attr(tag.attrs, "style").is_some_and(encoded) {
+            return blocked("encoded `style` attribute");
         }
-        let self_closing = attrs.trim_end().ends_with('/');
-        let is_layer = has_layer_property(attrs);
-        if is_layer && layer_depth + 1 > MAX_LAYER_DEPTH {
-            return Err(format!(
-                "SVG preview exceeds maximum nested layer depth ({MAX_LAYER_DEPTH})."
-            ));
+        let is_layer = has_layer_property(tag.attrs);
+        if is_layer && open_layers.contains(&true) {
+            return Err("SVG preview exceeds maximum nested layer depth (1).".into());
         }
-        if local == "style" && !self_closing {
-            let body_start = start + tag_close + 1;
-            let close_pat = format!("</{}", name.to_ascii_lowercase());
-            let lower_rem = text[body_start..].to_ascii_lowercase();
-            let Some(rel_end) = lower_rem.find(&close_pat) else {
-                return Err("SVG preview blocked unclosed `<style>` block.".into());
-            };
-            let style_body = &text[body_start..body_start + rel_end];
-            if style_body.contains('&') || style_body.contains('\\') || style_body.contains('<') {
-                return Err(
-                    "SVG preview blocked nested or encoded content inside `<style>`.".into(),
-                );
-            }
-            if has_layer_property(style_body) {
-                return Err("SVG preview blocked layer rules inside `<style>`.".into());
-            }
-            let close_gt = text[body_start + rel_end..]
-                .find('>')
-                .map(|i| body_start + rel_end + i + 1)
-                .ok_or_else(|| "SVG preview blocked malformed `</style>` tag.".to_owned())?;
-            pos = close_gt;
+        pos += tag.len;
+        if tag.closes_itself() {
             continue;
         }
-        if !self_closing {
-            if layer_stack.len() >= MAX_SVG_DEPTH {
-                return Err(format!(
-                    "SVG preview exceeds maximum nesting depth ({MAX_SVG_DEPTH})."
-                ));
+        if local == "style" {
+            let close = format!("</{}", name.to_ascii_lowercase());
+            let Some(end) = text[pos..].to_ascii_lowercase().find(&close) else {
+                return blocked("unclosed `<style>` block");
+            };
+            let body = &text[pos..pos + end];
+            if encoded(body) || body.contains('<') {
+                return blocked("nested or encoded content inside `<style>`");
             }
-            if is_layer {
-                layer_depth += 1;
+            if has_layer_property(body) {
+                return blocked("layer rules inside `<style>`");
             }
-            layer_stack.push(is_layer);
+            pos += end;
+            let Some(end) = text[pos..].find('>') else {
+                return blocked("malformed `</style>` tag");
+            };
+            pos += end + 1;
+            continue;
         }
-        pos = start + tag_close + 1;
+        if open_layers.len() >= MAX_SVG_DEPTH {
+            return Err(format!(
+                "SVG preview exceeds maximum nesting depth ({MAX_SVG_DEPTH})."
+            ));
+        }
+        open_layers.push(is_layer);
     }
     Ok(())
 }
 
-pub(super) fn find_tag_close(rest: &str) -> Option<usize> {
-    let mut quote: Option<u8> = None;
-    for (idx, b) in rest.bytes().enumerate().skip(1) {
-        if let Some(q) = quote {
-            if b == q {
-                quote = None;
-            }
-        } else if b == b'"' || b == b'\'' {
-            quote = Some(b);
-        } else if b == b'>' {
-            return Some(idx);
+fn find_tag_close(rest: &str) -> Option<usize> {
+    let mut quote = None;
+    rest.bytes().enumerate().skip(1).find_map(|(at, byte)| {
+        match quote {
+            Some(open) if open == byte => quote = None,
+            None if matches!(byte, b'"' | b'\'') => quote = Some(byte),
+            None if byte == b'>' => return Some(at),
+            _ => {}
         }
-    }
-    None
+        None
+    })
 }
 
 pub(super) fn validate_diagram_svg(bytes: &[u8], is_raw_svg: bool) -> Result<(), String> {
@@ -244,35 +211,42 @@ pub(super) fn validate_diagram_svg(bytes: &[u8], is_raw_svg: bool) -> Result<(),
     let text =
         std::str::from_utf8(bytes).map_err(|_| "SVG payload is not valid UTF-8.".to_owned())?;
     if contains_unsafe_uri_or_path(text) {
-        return Err("SVG preview blocked unsafe URI or local/UNC path.".into());
+        return blocked("unsafe URI or local/UNC path");
     }
     scan_unsafe_svg_tags(text, is_raw_svg)
 }
 
 pub(super) fn find_svg_open_tag(svg: &str) -> Option<(usize, usize)> {
-    let start = find_tag_start(&svg.to_ascii_lowercase(), "<svg")?;
+    let start = svg_tag_starts(&svg.to_ascii_lowercase()).next()?;
     Some((start, svg[start..].find('>')? + start))
 }
 
-pub(super) fn extract_attr<'a>(tag: &'a str, attr: &str) -> Option<&'a str> {
+fn find_attr(tag: &str, attr: &str) -> Option<(usize, std::ops::Range<usize>)> {
     let lower = tag.to_ascii_lowercase();
-    let mut pos = 0usize;
-    while let Some(rel) = lower[pos..].find(attr) {
-        let (start, end) = (pos + rel, pos + rel + attr.len());
-        if start > 0
-            && lower.as_bytes()[start - 1].is_ascii_whitespace()
-            && let Some(val) = tag[end..]
-                .trim_start()
-                .strip_prefix('=')
-                .map(str::trim_start)
-            && let Some(q) = val.bytes().next().filter(|&b| b == b'"' || b == b'\'')
-            && let Some(q_end) = val[1..].find(q as char)
-        {
-            return Some(&val[1..1 + q_end]);
+    lower.match_indices(attr).find_map(|(start, _)| {
+        if !lower[..start].ends_with(|c: char| c.is_ascii_whitespace()) {
+            return None;
         }
-        pos = end;
+        let value = tag[start + attr.len()..].trim_start().strip_prefix('=')?;
+        let value = value.trim_start();
+        let quote = value.chars().next().filter(|c| matches!(c, '"' | '\''))?;
+        let from = tag.len() - value.len() + 1;
+        Some((start, from..from + value[1..].find(quote)?))
+    })
+}
+
+pub(super) fn extract_attr<'a>(tag: &'a str, attr: &str) -> Option<&'a str> {
+    find_attr(tag, attr).map(|(_, value)| &tag[value])
+}
+
+pub(super) fn without_attrs(tag: &str, attrs: &[&str]) -> String {
+    let mut tag = tag.to_owned();
+    for attr in attrs {
+        if let Some((start, value)) = find_attr(&tag, attr) {
+            tag.replace_range(start - 1..value.end + 1, "");
+        }
     }
-    None
+    tag
 }
 
 pub(super) fn parse_svg_dimensions(svg: &str) -> (f32, f32) {
@@ -280,94 +254,50 @@ pub(super) fn parse_svg_dimensions(svg: &str) -> (f32, f32) {
         return DEFAULT_SVG_SIZE;
     };
     let tag = &svg[start..=end];
-    let px_dim = |raw: &str| {
-        let s = raw.trim();
-        let n = s
-            .strip_suffix("px")
-            .or_else(|| s.strip_suffix("PX"))
-            .unwrap_or(s)
-            .trim();
-        n.parse::<f32>().ok().filter(|v| v.is_finite() && *v > 0.0)
+    let side = |name| {
+        let raw = extract_attr(tag, name)?.trim();
+        let number = raw.strip_suffix("px").or_else(|| raw.strip_suffix("PX"));
+        let number = number.unwrap_or(raw).trim().parse::<f32>().ok()?;
+        (number.is_finite() && number > 0.0).then_some(number)
     };
-    let (w, h) = (
-        extract_attr(tag, "width").and_then(px_dim),
-        extract_attr(tag, "height").and_then(px_dim),
-    );
-    let vb = extract_attr(tag, "viewbox").and_then(|raw| {
-        let mut n = raw
-            .split(|c: char| c.is_ascii_whitespace() || c == ',')
-            .filter(|p| !p.is_empty());
-        let (_, _, vw, vh) = (
-            n.next()?.parse::<f32>().ok()?,
-            n.next()?.parse::<f32>().ok()?,
-            n.next()?.parse::<f32>().ok()?,
-            n.next()?.parse::<f32>().ok()?,
-        );
-        (vw.is_finite() && vh.is_finite() && vw > 0.0 && vh > 0.0).then_some((vw, vh))
-    });
-    let (rw, rh) = match (w, h, vb) {
+    let (w, h) = match (side("width"), side("height"), parse_viewbox_rect(tag)) {
         (Some(w), Some(h), _) => (w, h),
-        (Some(w), None, Some((vw, vh))) => (w, w * (vh / vw)),
-        (None, Some(h), Some((vw, vh))) => (h * (vw / vh), h),
-        (None, None, Some((vw, vh))) => (vw, vh),
+        (Some(w), None, Some((_, _, vw, vh))) => (w, w * (vh / vw)),
+        (None, Some(h), Some((_, _, vw, vh))) => (h * (vw / vh), h),
+        (None, None, Some((_, _, vw, vh))) => (vw, vh),
         _ => DEFAULT_SVG_SIZE,
     };
-    let max_side = rw.max(rh);
-    if max_side > MAX_SVG_DIMENSION {
-        let s = MAX_SVG_DIMENSION / max_side;
-        ((rw * s).max(1.0), (rh * s).max(1.0))
-    } else {
-        (rw.max(1.0), rh.max(1.0))
-    }
+    let shrink = (MAX_SVG_DIMENSION / w.max(h)).min(1.0);
+    ((w * shrink).max(1.0), (h * shrink).max(1.0))
 }
 
-pub(super) fn parse_viewbox_rect(tag: &str) -> Option<(f32, f32, f32, f32)> {
-    let raw = extract_attr(tag, "viewbox")?;
-    let mut nums = raw
+pub(super) fn parse_viewbox_rect(tag: &str) -> Option<Rect> {
+    let mut numbers = extract_attr(tag, "viewbox")?
         .split(|c: char| c.is_ascii_whitespace() || c == ',')
-        .filter(|p| !p.is_empty());
-    match (
-        nums.next().and_then(|s| s.parse::<f32>().ok()),
-        nums.next().and_then(|s| s.parse::<f32>().ok()),
-        nums.next().and_then(|s| s.parse::<f32>().ok()),
-        nums.next().and_then(|s| s.parse::<f32>().ok()),
-    ) {
-        (Some(x), Some(y), Some(w), Some(h))
-            if x.is_finite()
-                && y.is_finite()
-                && w.is_finite()
-                && h.is_finite()
-                && w > 0.0
-                && h > 0.0 =>
-        {
-            Some((x, y, w, h))
-        }
-        _ => None,
-    }
+        .filter(|part| !part.is_empty())
+        .map(|part| part.parse::<f32>().ok().filter(|n| n.is_finite()));
+    let mut next = || numbers.next().flatten();
+    let (x, y, w, h) = (next()?, next()?, next()?, next()?);
+    (w > 0.0 && h > 0.0).then_some((x, y, w, h))
 }
 
 pub(super) fn render_image_byte_size(img: &RenderImage) -> usize {
-    let sz = img.size(0);
-    (sz.width.0.max(0) as usize)
-        .saturating_mul(sz.height.0.max(0) as usize)
+    let side = |pixels: DevicePixels| pixels.0.max(0) as usize;
+    let size = img.size(0);
+    side(size.width)
+        .saturating_mul(side(size.height))
         .saturating_mul(4)
 }
 
 fn with_raster_lock<T>(f: impl FnOnce() -> Result<T, String>) -> Result<T, String> {
-    let _serial = RASTER_LOCK
-        .get_or_init(|| Mutex::new(()))
-        .lock()
-        .unwrap_or_else(|e| e.into_inner());
+    let _serial = lock(&RASTER_LOCK);
     catch_unwind(AssertUnwindSafe(f))
         .unwrap_or_else(|_| Err("SVG renderer failed on malformed input.".into()))
 }
 
-pub(super) fn parse_svg_locked(
-    svg: &[u8],
-    svg_renderer: &SvgRenderer,
-) -> Result<ParsedSvg, String> {
+pub(super) fn parse_svg_locked(svg: &[u8], renderer: &SvgRenderer) -> Result<ParsedSvg, String> {
     with_raster_lock(|| {
-        svg_renderer
+        renderer
             .parse_svg(svg)
             .map_err(|e| format!("Failed to parse SVG: {e}"))
     })
@@ -375,39 +305,23 @@ pub(super) fn parse_svg_locked(
 
 pub(super) fn render_parsed_locked(
     parsed: &ParsedSvg,
-    px_w: i32,
-    px_h: i32,
-    svg_renderer: &SvgRenderer,
-) -> Result<(Arc<RenderImage>, usize), String> {
+    (px_w, px_h): (i32, i32),
+    renderer: &SvgRenderer,
+) -> Result<Arc<RenderImage>, String> {
     let target = SvgSize::ExactSize(size(DevicePixels(px_w.max(1)), DevicePixels(px_h.max(1))));
-    let img = with_raster_lock(|| {
-        svg_renderer
+    with_raster_lock(|| {
+        renderer
             .render_parsed(parsed, target)
             .map_err(|e| format!("Failed to rasterize SVG: {e}"))
-    })?;
-    let bytes = render_image_byte_size(&img);
-    Ok((img, bytes))
-}
-
-pub(super) fn rasterize_svg_at_size(
-    svg: &[u8],
-    px_w: i32,
-    px_h: i32,
-    svg_renderer: &SvgRenderer,
-) -> Result<(Arc<RenderImage>, usize), String> {
-    let parsed = parse_svg_locked(svg, svg_renderer)?;
-    render_parsed_locked(&parsed, px_w, px_h, svg_renderer)
+    })
 }
 
 pub(super) fn ensure_svg_xmlns(svg: &str) -> String {
-    match find_svg_open_tag(svg) {
-        Some((s, e)) if extract_attr(&svg[s..=e], "xmlns").is_none() => {
-            format!(
-                "{} xmlns=\"http://www.w3.org/2000/svg\"{}",
-                &svg[..s + 4],
-                &svg[s + 4..]
-            )
-        }
-        _ => svg.to_owned(),
+    let mut svg = svg.to_owned();
+    if let Some((start, end)) = find_svg_open_tag(&svg)
+        && extract_attr(&svg[start..=end], "xmlns").is_none()
+    {
+        svg.insert_str(start + 4, " xmlns=\"http://www.w3.org/2000/svg\"");
     }
+    svg
 }

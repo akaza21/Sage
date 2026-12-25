@@ -9,7 +9,7 @@ use super::normalize::{
     ViewportRasterPlan, ViewportRasterSpec, compute_inline_display_size, compute_inline_raster_size,
 };
 use super::svg_safe::{
-    find_svg_open_tag, parse_svg_dimensions, rasterize_svg_at_size, render_image_byte_size,
+    find_svg_open_tag, parse_svg_dimensions, parse_svg_locked, render_image_byte_size,
     render_parsed_locked,
 };
 use super::svg_theme::diagram_theme_hex;
@@ -120,8 +120,8 @@ pub fn rasterize_diagram_for_viewport(
     } else {
         (plan.px_w, plan.px_h)
     };
-    let (raw_img, raw_bytes) = render_parsed_locked(&tree, rw, rh, svg_renderer)?;
-    let (render_image, byte_size) = if plan.supersample_2x {
+    let raw_img = render_parsed_locked(&tree, (rw, rh), svg_renderer)?;
+    let render_image = if plan.supersample_2x {
         let down = raw_img.as_bytes(0).and_then(|bgra| {
             downsample_bgra_2x_premultiplied(bgra, plan.px_w as usize, plan.px_h as usize)
         });
@@ -134,14 +134,14 @@ pub fn rasterize_diagram_for_viewport(
                 svg_renderer.clone(),
             )
         {
-            let bytes = render_image_byte_size(&img);
-            (img, bytes)
+            img
         } else {
-            render_parsed_locked(&tree, plan.px_w, plan.px_h, svg_renderer)?
+            render_parsed_locked(&tree, (plan.px_w, plan.px_h), svg_renderer)?
         }
     } else {
-        (raw_img, raw_bytes)
+        raw_img
     };
+    let byte_size = render_image_byte_size(&render_image);
     let overlay_bytes = text_overlay
         .as_deref()
         .map_or(0, DiagramTextOverlay::estimated_bytes);
@@ -169,15 +169,11 @@ pub(super) fn compute_diagram_natural_size(
     dark: bool,
 ) -> Option<(f32, f32)> {
     if raw {
-        if source.len() > MAX_INPUT_BYTES || find_svg_open_tag(source.trim()).is_none() {
-            None
-        } else {
-            Some(parse_svg_dimensions(source.trim()))
-        }
+        let fits = source.len() <= MAX_INPUT_BYTES;
+        (fits && find_svg_open_tag(source).is_some()).then(|| parse_svg_dimensions(source))
     } else {
-        render_mermaid(source, dark)
-            .ok()
-            .map(|d| (d.width, d.height))
+        let drawn = render_mermaid(source, dark).ok()?;
+        Some((drawn.width, drawn.height))
     }
 }
 
@@ -214,7 +210,8 @@ pub fn rasterize_diagram_for_inline(
         (None, None)
     };
     let svg_bytes = shapes_buf.as_deref().unwrap_or(&d.svg);
-    let (render_image, byte_size) = rasterize_svg_at_size(svg_bytes, px_w, px_h, svg)?;
+    let render_image = render_parsed_locked(&parse_svg_locked(svg_bytes, svg)?, (px_w, px_h), svg)?;
+    let byte_size = render_image_byte_size(&render_image);
     let overlay_bytes = text_overlay
         .as_deref()
         .map_or(0, DiagramTextOverlay::estimated_bytes);
@@ -251,7 +248,7 @@ pub fn rasterize_diagram_for_export(
         render_mermaid_svg(src, dark)?
     };
     let (px_w, px_h) = compute_inline_raster_size(d.width, d.height, scale_factor);
-    rasterize_svg_at_size(&d.svg, px_w, px_h, svg).map(|(img, _)| img)
+    render_parsed_locked(&parse_svg_locked(&d.svg, svg)?, (px_w, px_h), svg)
 }
 
 pub fn rasterize_diagram_for_lightbox(
