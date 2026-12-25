@@ -19,7 +19,9 @@ impl TerminalDock {
     pub(super) fn input_tab_mut(&mut self) -> Option<&mut TerminalTab> {
         let id = self.registry.active_tab_id(&self.active_project_key())?;
         self.sleepable_tabs.remove(&id);
-        self.sessions.get_mut(&id)
+        let tab = self.sessions.get_mut(&id)?;
+        tab.cleared_rows = 0;
+        Some(tab)
     }
 
     /// Editor -> Agent: Agent mode showing the dock adopts its tabs; otherwise idle ones retire.
