@@ -2,6 +2,7 @@
 //! sharing the single `MAX_CACHE_BYTES` (32 MB) ceiling with inline diagrams, with deterministic
 //! GPU atlas eviction on artifact switch, tab leave, close, mode switch, or chat switch.
 
+use sage_core::sync::lock;
 use std::collections::VecDeque;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
@@ -67,7 +68,7 @@ fn viewport_pool() -> &'static Mutex<ViewportRasterPool> {
 
 fn advance_viewport_frame(cx: &mut App) {
     let dropped = {
-        let mut pool = viewport_pool().lock().unwrap_or_else(|e| e.into_inner());
+        let mut pool = lock(viewport_pool());
         let finished = pool.frame_gen;
         pool.frame_gen = pool.frame_gen.wrapping_add(1);
         pool.advance_scheduled = false;
@@ -169,35 +170,26 @@ pub fn compute_artifact_stage_plan(
 
 /// Returns total transient VRAM bytes held by active Artifact Pane viewport rasters.
 pub fn viewport_raster_pool_bytes() -> usize {
-    viewport_pool()
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .total_bytes
+    lock(viewport_pool()).total_bytes
 }
 
 /// Drops the transient viewport raster for `stage_id` from GPUI's atlas immediately.
 pub fn release_viewport_raster(stage_id: &str, cx: &mut App) {
-    let dropped = viewport_pool()
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .drain_where(|e| e.stage_id == stage_id);
+    let dropped = lock(viewport_pool()).drain_where(|e| e.stage_id == stage_id);
     drop_images(dropped, cx);
 }
 
 /// Drops all transient Artifact Pane viewport rasters (called on tab leave/close, mode switch,
 /// or switching to a non-diagram artifact in the Artifacts lens).
 pub fn release_all_viewport_rasters(cx: &mut App) {
-    let dropped = viewport_pool()
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .drain_where(|_| true);
+    let dropped = lock(viewport_pool()).drain_where(|_| true);
     drop_images(dropped, cx);
 }
 
 fn ensure_wb_cleanup_observer(wb: &Entity<WorkbenchState>, cx: &mut App) {
     let wb_id = wb.entity_id();
     let attach = {
-        let mut pool = viewport_pool().lock().unwrap_or_else(|e| e.into_inner());
+        let mut pool = lock(viewport_pool());
         if pool.observed_wbs.contains(&wb_id) {
             false
         } else {
@@ -230,7 +222,7 @@ fn ensure_wb_cleanup_observer(wb: &Entity<WorkbenchState>, cx: &mut App) {
             return;
         }
         let (dropped, empty) = {
-            let mut pool = viewport_pool().lock().unwrap_or_else(|e| e.into_inner());
+            let mut pool = lock(viewport_pool());
             let d = pool.drain_where(|e| e.chat_id != chat);
             (d, pool.entries.is_empty())
         };
@@ -278,7 +270,7 @@ pub fn viewport_raster_for_stage(
     let want = make_viewport_stage_key(src, raw, dark, theme_fp, spec, plan);
     let active_chat = wb.read(cx).active_chat_id.clone();
     let (sched, cached, spawn_args, dropped) = {
-        let mut pool = viewport_pool().lock().unwrap_or_else(|e| e.into_inner());
+        let mut pool = lock(viewport_pool());
         let cur_frame = pool.frame_gen;
         let sched = !std::mem::replace(&mut pool.advance_scheduled, true);
         let dropped = pool.enforce_caps(stage_id, 0);
@@ -348,7 +340,7 @@ pub fn viewport_raster_for_stage(
             if let Ok(Some(diagram)) = rendered {
                 cx.update(|cx| {
                     let other_pool = {
-                        let pool = viewport_pool().lock().unwrap_or_else(|e| e.into_inner());
+                        let pool = lock(viewport_pool());
                         let own_old = pool
                             .entries
                             .iter()
@@ -363,7 +355,7 @@ pub fn viewport_raster_for_stage(
                     let inline_now = diagram_cache_bytes();
                     let mut dropped = Vec::new();
                     let applied = {
-                        let mut pool = viewport_pool().lock().unwrap_or_else(|e| e.into_inner());
+                        let mut pool = lock(viewport_pool());
                         let mut ok = false;
                         if let Some(pos) = pool.entries.iter().position(|e| e.stage_id == owned_id)
                             && Arc::ptr_eq(&pool.entries[pos].gen_live, &gen_live)

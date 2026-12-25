@@ -26,16 +26,6 @@ use self::limits::{
 };
 use self::roots::{MigratedResourceSpellings, canonical_migrated_path, canonical_or_recorded_root};
 
-#[cfg(any(test, feature = "test-support"))]
-pub fn migrate_projects(connection: &mut Connection) -> AppResult<()> {
-    migrate(connection)
-}
-
-#[cfg(any(test, feature = "test-support"))]
-pub fn recorded_root_identity(recorded: &str) -> AppResult<PathBuf> {
-    canonical_or_recorded_root(recorded)
-}
-
 const PROJECT_LIFECYCLE_SCHEMA: &str = include_str!("../migrations/004_project_lifecycle.sql");
 
 struct LegacyRoot {

@@ -1,3 +1,4 @@
+use sage_core::sync::lock;
 use std::{
     path::Path,
     sync::{Arc, Mutex},
@@ -195,9 +196,7 @@ impl AntigravityBindingRegistration {
     }
 
     fn lock_sign_in(&self) -> std::sync::MutexGuard<'_, SignInState> {
-        self.sign_in
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
+        lock(&self.sign_in)
     }
 }
 

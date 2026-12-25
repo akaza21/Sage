@@ -1,3 +1,4 @@
+use sage_core::sync::lock;
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
@@ -56,17 +57,11 @@ pub struct McpChannel(Mutex<State>);
 
 impl McpChannel {
     pub fn set_sink(&self, sink: McpNoticeSink) {
-        self.0
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .sink = Some(sink);
+        lock(&self.0).sink = Some(sink);
     }
 
     pub fn attach(&self, owner: &RuntimeOwner) {
-        let mut guard = self
-            .0
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut guard = lock(&self.0);
         let key = SlotKey::from_owner(owner);
         if !guard.slots.contains_key(&key) && guard.slots.len() >= MAX_SLOTS {
             return;
@@ -85,10 +80,7 @@ impl McpChannel {
             return;
         }
         let sink = {
-            let mut guard = self
-                .0
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            let mut guard = lock(&self.0);
             let key = SlotKey::from_owner(owner);
             let Some(slot) = guard.slots.get_mut(&key) else {
                 return;
@@ -112,10 +104,7 @@ impl McpChannel {
     }
 
     pub fn clear(&self, owner: &RuntimeOwner) {
-        let mut guard = self
-            .0
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut guard = lock(&self.0);
         let key = SlotKey::from_owner(owner);
         if guard
             .slots
@@ -127,10 +116,6 @@ impl McpChannel {
     }
 
     pub fn clear_all(&self) {
-        self.0
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .slots
-            .clear();
+        lock(&self.0).slots.clear();
     }
 }

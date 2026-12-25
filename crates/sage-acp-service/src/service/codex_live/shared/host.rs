@@ -1,3 +1,4 @@
+use sage_core::sync::lock;
 use std::collections::HashMap;
 use std::sync::mpsc::{self, Receiver, SyncSender};
 use std::sync::{Arc, Condvar, Mutex, Weak};
@@ -117,10 +118,7 @@ impl CodexSharedHost {
                 .unwrap_or(TreeExit::ProtocolFailure);
             watcher_host.mark_os_exited(exit);
         }) else {
-            host.inner
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .dead = true;
+            lock(&host.inner).dead = true;
             host.close_stdin();
             let token = os_control
                 .terminate_zero_before(TreeExit::ParentShutdown, cleanup_deadline)
@@ -130,14 +128,8 @@ impl CodexSharedHost {
             let _ = reader.wait(Duration::from_secs(2));
             return Err(token);
         };
-        *host
-            .reader_thread
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(reader);
-        *host
-            .watcher_thread
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(watcher);
+        *lock(&host.reader_thread) = Some(reader);
+        *lock(&host.watcher_thread) = Some(watcher);
         Ok(host)
     }
 
@@ -155,26 +147,17 @@ impl CodexSharedHost {
         deadline: Instant,
     ) -> Option<(AdmittedLease, bool)> {
         let host_req_id = {
-            let mut inner = self
-                .inner
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            let mut inner = lock(&self.inner);
             inner.router.host_request_id().ok()?
         };
         let init_bytes = codex::host_initialize_frame(host_req_id)?;
         let init_frame = OutboundFrame::new(init_bytes).ok()?;
         if !matches!(self.write_raw(&init_frame), FrameWriteOutcome::Complete) {
-            let mut inner = self
-                .inner
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            let mut inner = lock(&self.inner);
             inner.handshake = HandshakeState::Failed;
             inner.dead = true;
         } else {
-            let mut inner = self
-                .inner
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            let mut inner = lock(&self.inner);
             while matches!(inner.handshake, HandshakeState::Pending) && !inner.dead {
                 let now = Instant::now();
                 if now >= deadline {
@@ -200,10 +183,7 @@ impl CodexSharedHost {
                 }
             }
         }
-        let mut inner = self
-            .inner
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut inner = lock(&self.inner);
         if matches!(inner.handshake, HandshakeState::Ready) {
             drop(inner);
             if let Some(done_bytes) = codex::host_initialized_frame()
@@ -211,10 +191,7 @@ impl CodexSharedHost {
             {
                 let _ = self.write_raw(&done_frame);
             }
-            inner = self
-                .inner
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            inner = lock(&self.inner);
             if !inner.dead && !inner.tearing_down_os {
                 inner.poolable = true;
             }
@@ -252,10 +229,7 @@ impl CodexSharedHost {
     }
 
     pub(super) fn try_admit(self: &Arc<Self>, lease_epoch: u64) -> Option<AdmittedLease> {
-        let mut inner = self
-            .inner
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut inner = lock(&self.inner);
         if !inner.poolable || inner.dead || inner.tearing_down_os {
             return None;
         }
@@ -288,10 +262,7 @@ impl CodexSharedHost {
         let is_init = value.get("method").and_then(Value::as_str) == Some("initialize");
         let req_id = value.get("id").cloned();
         let outbound = {
-            let mut inner = self
-                .inner
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            let mut inner = lock(&self.inner);
             if is_init && let HandshakeState::Error(err) = &inner.handshake {
                 let err_val = err.clone();
                 inner.handshake = HandshakeState::Failed;
@@ -340,10 +311,7 @@ impl CodexSharedHost {
     }
 
     pub(super) fn detach_lease_input(&self, slot: LeaseSlot) {
-        let mut inner = self
-            .inner
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut inner = lock(&self.inner);
         if let Some(lease) = inner.leases.get_mut(&slot) {
             lease.tx = None;
         }

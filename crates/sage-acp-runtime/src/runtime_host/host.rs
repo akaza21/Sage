@@ -200,23 +200,6 @@ impl RuntimeHost {
         self.outcome(HostCommand::Steer(intent))
     }
 
-    #[cfg(test)]
-    pub fn accept_terminal(
-        &self,
-        owner: RuntimeOwner,
-        cursor: AdapterTurnCursor,
-    ) -> Result<HostOutcome, HostError> {
-        self.outcome(HostCommand::Terminal { owner, cursor })
-    }
-
-    #[cfg(test)]
-    pub fn project_switched(
-        &self,
-        project: sage_acp_protocol::contract::SageProjectId,
-    ) -> Result<HostOutcome, HostError> {
-        self.outcome(HostCommand::ProjectSwitched(project))
-    }
-
     pub fn project_switched_until(
         &self,
         project: sage_acp_protocol::contract::SageProjectId,
@@ -232,16 +215,6 @@ impl RuntimeHost {
                 Err(HostError::State)
             }
         }
-    }
-
-    #[cfg(test)]
-    pub fn begin_close(&self, intent: HostCloseIntent) -> Result<HostOutcome, HostError> {
-        self.outcome(HostCommand::BeginClose(intent))
-    }
-
-    #[cfg(test)]
-    pub fn finish_close(&self, intent: HostCloseIntent) -> Result<HostOutcome, HostError> {
-        self.outcome(HostCommand::FinishClose(intent))
     }
 
     pub fn recover_close(&self, intent: HostCloseIntent) -> Result<HostOutcome, HostError> {

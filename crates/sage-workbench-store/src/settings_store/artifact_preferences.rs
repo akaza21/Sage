@@ -1,9 +1,9 @@
-use rusqlite::{Connection, OptionalExtension, params};
+use rusqlite::Connection;
 use sage_core::error::AppResult;
 use sage_db::error::SqliteResultExt;
 use serde::{Deserialize, Serialize};
 
-use super::SettingsStore;
+use super::{SettingsStore, save_choice, saved_choice};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -33,20 +33,10 @@ pub(super) fn migrate(connection: &Connection) -> AppResult<()> {
 
 impl SettingsStore {
     pub fn artifact_preferences(&self) -> AppResult<ArtifactPreferences> {
-        let connection = self
-            .0
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        let stored = connection
-            .query_row(
-                "SELECT auto_open_artifacts FROM artifact_preferences WHERE singleton = 1",
-                [],
-                |row| row.get::<_, i64>(0),
-            )
-            .optional()
-            .db()?;
+        let auto_open_artifacts =
+            saved_choice(&self.lock(), "artifact_preferences", "auto_open_artifacts")?;
         Ok(ArtifactPreferences {
-            auto_open_artifacts: stored != Some(0),
+            auto_open_artifacts,
         })
     }
 
@@ -54,18 +44,12 @@ impl SettingsStore {
         &self,
         preferences: ArtifactPreferences,
     ) -> AppResult<ArtifactPreferences> {
-        let connection = self
-            .0
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        connection
-            .execute(
-                "INSERT INTO artifact_preferences (singleton, auto_open_artifacts)
-                 VALUES (1, ?1)
-                 ON CONFLICT(singleton) DO UPDATE SET auto_open_artifacts = excluded.auto_open_artifacts",
-                params![i64::from(preferences.auto_open_artifacts)],
-            )
-            .db()?;
+        save_choice(
+            &self.lock(),
+            "artifact_preferences",
+            "auto_open_artifacts",
+            preferences.auto_open_artifacts,
+        )?;
         Ok(preferences)
     }
 }

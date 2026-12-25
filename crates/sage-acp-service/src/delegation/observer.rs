@@ -1,3 +1,4 @@
+use sage_core::sync::lock;
 use std::collections::HashMap;
 #[cfg(any(test, debug_assertions, feature = "test-support"))]
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -38,10 +39,7 @@ impl DelegationObserver {
 
     fn should_forward_progress(&self, chat_id: &str) -> bool {
         let now = self.handle.now();
-        let mut guard = self
-            .last_forwarded
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut guard = lock(&self.last_forwarded);
         guard.retain(|id, _| id == chat_id || self.handle.is_tracked_active_child(id));
         if let Some(prev) = guard.get(chat_id)
             && now.saturating_duration_since(*prev) < PROGRESS_FORWARD_INTERVAL

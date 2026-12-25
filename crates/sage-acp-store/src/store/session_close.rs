@@ -4,10 +4,11 @@ use sage_acp_protocol::lifecycle::{Residency, SessionState, TurnState};
 
 use super::{
     StoreError,
-    chat_change::ChatChange,
-    facts::{commit, ensure_one},
-    sessions::{CloseSessionCommand, SessionMutation},
+    chat_change::{ChatChange, SessionMutation},
+    facts::commit,
+    sessions::CloseSessionCommand,
     state::parse_session_state,
+    store_error::ensure_one,
     terminalize::terminalize_epoch,
 };
 

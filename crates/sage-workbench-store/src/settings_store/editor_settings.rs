@@ -279,12 +279,7 @@ pub(super) fn admit_change(
 
 impl SettingsStore {
     pub fn editor_settings(&self) -> AppResult<EditorSettings> {
-        read(
-            &self
-                .0
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner),
-        )
+        read(&self.lock())
     }
 
     pub fn set_editor_settings(
@@ -295,10 +290,7 @@ impl SettingsStore {
         for (key, value) in changes {
             admitted.extend(admit_change(key, value)?);
         }
-        let mut connection = self
-            .0
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut connection = self.lock();
         let transaction = connection.transaction().db()?;
         for (key, value) in admitted {
             upsert(&transaction, key, &json(&value))?;

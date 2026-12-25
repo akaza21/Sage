@@ -9,6 +9,7 @@ use sage_acp_core::{
 };
 use sage_acp_runtime::shared_host::LeaseSlot;
 use sage_core::limits::LIMITS;
+use sage_core::sync::lock;
 
 use super::host::{CodexSharedHost, HandshakeState};
 
@@ -101,10 +102,7 @@ impl CodexSharedHost {
         let replies;
         let fault;
         {
-            let mut inner = self
-                .inner
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            let mut inner = lock(&self.inner);
             let Ok(routed) = inner.router.inbound(value) else {
                 return;
             };
@@ -153,10 +151,7 @@ impl CodexSharedHost {
         let mut to_send = Vec::new();
         let pad_len = (LIMITS.wire.frame_bytes as usize).saturating_add(64);
         {
-            let mut inner = self
-                .inner
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            let mut inner = lock(&self.inner);
             let Ok(routed) = inner.router.inbound(json!({"id": host_id, "result": {}})) else {
                 return;
             };
@@ -180,10 +175,7 @@ impl CodexSharedHost {
     fn deliver_to_leases(&self, items: Vec<(LeaseSlot, Vec<u8>, bool)>) {
         let mut deferred: Vec<(LeaseSlot, mpsc::SyncSender<Vec<u8>>, Vec<u8>)> = Vec::new();
         {
-            let inner = self
-                .inner
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            let inner = lock(&self.inner);
             for (slot, bytes, droppable) in items {
                 let Some(tx) = inner.leases.get(&slot).and_then(|entry| entry.tx.as_ref()) else {
                     continue;
@@ -224,10 +216,7 @@ impl CodexSharedHost {
 
     fn mark_stream_failed(&self) {
         self.evict_from_pool();
-        let mut inner = self
-            .inner
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut inner = lock(&self.inner);
         inner.dead = true;
         inner.poolable = false;
         if matches!(inner.handshake, HandshakeState::Pending) {
@@ -241,10 +230,7 @@ impl CodexSharedHost {
 
     pub(super) fn mark_os_exited(&self, exit: TreeExit) {
         self.evict_from_pool();
-        let mut inner = self
-            .inner
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut inner = lock(&self.inner);
         inner.os_exit = Some(exit);
         inner.dead = true;
         inner.poolable = false;
@@ -261,10 +247,7 @@ impl CodexSharedHost {
             .os_control
             .request_termination(TreeExit::ParentShutdown);
         let claim_winner = {
-            let mut inner = self
-                .inner
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            let mut inner = lock(&self.inner);
             inner.poolable = false;
             inner.tearing_down_os = true;
             if !inner.os_zero_claimed {
@@ -277,10 +260,7 @@ impl CodexSharedHost {
         if claim_winner {
             let os_res = self.os_control.wait_zero_before(deadline);
             self.join_io_threads();
-            let mut inner = self
-                .inner
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            let mut inner = lock(&self.inner);
             inner.os_zero_result = Some(os_res.map(|(exit, _)| exit));
             self.cv.notify_all();
         }
@@ -297,10 +277,7 @@ impl CodexSharedHost {
     }
 
     pub(super) fn write_raw(&self, frame: &OutboundFrame) -> FrameWriteOutcome {
-        let mut guard = self
-            .stdin
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut guard = lock(&self.stdin);
         guard
             .as_mut()
             .map_or(FrameWriteOutcome::ZeroByteFailure, |stdin| {
@@ -309,12 +286,7 @@ impl CodexSharedHost {
     }
 
     pub(super) fn close_stdin(&self) {
-        if let Some(mut stdin) = self
-            .stdin
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .take()
-        {
+        if let Some(mut stdin) = lock(&self.stdin).take() {
             stdin.close();
         }
     }
@@ -326,20 +298,10 @@ impl CodexSharedHost {
     }
 
     pub(super) fn join_io_threads(&self) {
-        if let Some(mut thread) = self
-            .reader_thread
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .take()
-        {
+        if let Some(mut thread) = lock(&self.reader_thread).take() {
             let _ = thread.wait(HOST_IO_JOIN_TIMEOUT);
         }
-        if let Some(mut thread) = self
-            .watcher_thread
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .take()
-        {
+        if let Some(mut thread) = lock(&self.watcher_thread).take() {
             let _ = thread.wait(HOST_IO_JOIN_TIMEOUT);
         }
     }

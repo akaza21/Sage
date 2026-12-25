@@ -1,6 +1,3 @@
-//! Contract tests for Z4: `list` never forces a workspace diff, and `create`/`delete`
-//! follow `edit` (skip when structured diff exists, snapshot only their own path otherwise).
-
 use std::collections::HashSet;
 
 use sage_acp_runtime::turn_workspace::{TurnUntrackedEditScope, classify_edit_scope};

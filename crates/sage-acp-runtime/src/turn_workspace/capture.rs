@@ -1,3 +1,4 @@
+use sage_core::sync::lock;
 use std::{
     collections::HashMap,
     path::{Path, PathBuf},
@@ -29,16 +30,11 @@ fn size_check_cache() -> &'static Mutex<HashMap<PathBuf, u64>> {
 }
 
 fn has_cached_size_ok(root: &Path, stamp: u64) -> bool {
-    size_check_cache()
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .get(root)
-        .copied()
-        == Some(stamp)
+    lock(size_check_cache()).get(root).copied() == Some(stamp)
 }
 
 fn record_size_ok(root: &Path, stamp: u64) {
-    let mut cache = size_check_cache().lock().unwrap_or_else(|e| e.into_inner());
+    let mut cache = lock(size_check_cache());
     if !cache.contains_key(root)
         && cache.len() >= MAX_CACHED_SIZE_CHECKS
         && let Some(evict) = cache.keys().next().cloned()

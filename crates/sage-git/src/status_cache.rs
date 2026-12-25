@@ -1,3 +1,4 @@
+use sage_core::sync::lock;
 use std::{
     collections::{HashMap, hash_map::DefaultHasher},
     hash::{Hash, Hasher},
@@ -93,7 +94,7 @@ fn cache() -> &'static Mutex<StatusCacheStore> {
 }
 
 pub(crate) fn is_cached_exact_boundary(root: &Path, current_ref_stamp: u64) -> bool {
-    let guard = cache().lock().unwrap_or_else(|e| e.into_inner());
+    let guard = lock(cache());
     guard
         .repos
         .get(root)
@@ -102,12 +103,12 @@ pub(crate) fn is_cached_exact_boundary(root: &Path, current_ref_stamp: u64) -> b
 }
 
 pub(crate) fn record_exact_boundary(root: &Path, current_ref_stamp: u64) {
-    let mut guard = cache().lock().unwrap_or_else(|e| e.into_inner());
+    let mut guard = lock(cache());
     guard.touch(root).exact_boundary_stamp = Some(current_ref_stamp);
 }
 
 pub(crate) fn cached_diff_base(root: &Path, current_ref_stamp: u64) -> Option<String> {
-    let guard = cache().lock().unwrap_or_else(|e| e.into_inner());
+    let guard = lock(cache());
     guard
         .repos
         .get(root)
@@ -122,7 +123,7 @@ pub(crate) fn get_ref_metadata(
     branch_oid: Option<&str>,
     branch: Option<&str>,
 ) -> Option<CachedRefMetadata> {
-    let guard = cache().lock().unwrap_or_else(|e| e.into_inner());
+    let guard = lock(cache());
     guard
         .repos
         .get(root)
@@ -136,14 +137,14 @@ pub(crate) fn get_ref_metadata(
 }
 
 pub(crate) fn put_ref_metadata(root: &Path, metadata: CachedRefMetadata) {
-    let mut guard = cache().lock().unwrap_or_else(|e| e.into_inner());
+    let mut guard = lock(cache());
     let entry = guard.touch(root);
     entry.exact_boundary_stamp = Some(metadata.ref_stamp);
     entry.ref_metadata = Some(metadata);
 }
 
 pub(crate) fn get_numstat(root: &Path, key: (u64, u64, u64)) -> Option<(StatusCounts, bool)> {
-    let guard = cache().lock().unwrap_or_else(|e| e.into_inner());
+    let guard = lock(cache());
     guard
         .repos
         .get(root)
@@ -158,7 +159,7 @@ pub(crate) fn put_numstat(
     stats: &StatusCounts,
     truncated: bool,
 ) {
-    let mut guard = cache().lock().unwrap_or_else(|e| e.into_inner());
+    let mut guard = lock(cache());
     guard.touch(root).numstat = Some(CachedNumstat {
         key,
         stats: stats.clone(),
@@ -254,7 +255,7 @@ fn apply_worktree_stats(changes: &mut [FileChange], stats: &[WorktreeStat]) -> u
 
 pub(crate) fn maybe_refresh_index(root: &Path, status_elapsed: Duration, current_stamp: u64) {
     let should_spawn = {
-        let mut guard = cache().lock().unwrap_or_else(|e| e.into_inner());
+        let mut guard = lock(cache());
         let state = &mut guard.touch(root).index_refresh;
         let previous = state.last_observed_stamp.replace(current_stamp);
         let already_ours = state.last_refreshed_stamp == Some(current_stamp);
@@ -279,7 +280,7 @@ pub(crate) fn maybe_refresh_index(root: &Path, status_elapsed: Duration, current
     tokio::spawn(async move {
         tokio::time::sleep(INDEX_REFRESH_QUIET).await;
         if change_stamp(&root_owned) != current_stamp {
-            let mut guard = cache().lock().unwrap_or_else(|e| e.into_inner());
+            let mut guard = lock(cache());
             let state = &mut guard.touch(&root_owned).index_refresh;
             state.in_flight = false;
             state.last_refresh_at = None;
@@ -287,7 +288,7 @@ pub(crate) fn maybe_refresh_index(root: &Path, status_elapsed: Duration, current
         }
         let _ = crate::run_git(&root_owned, &["update-index", "-q", "--refresh"], 4096).await;
         let refreshed_stamp = change_stamp(&root_owned);
-        let mut guard = cache().lock().unwrap_or_else(|e| e.into_inner());
+        let mut guard = lock(cache());
         let state = &mut guard.touch(&root_owned).index_refresh;
         state.in_flight = false;
         state.last_refreshed_stamp = Some(refreshed_stamp);

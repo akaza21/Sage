@@ -1,6 +1,7 @@
 //! Consistent Chromium client-hint identity derived directly from Chromium's own
 //! `Browser.getVersion` + `navigator.userAgentData.getHighEntropyValues` (`Scope Cut 3`, `W50-P2-3`).
 
+use sage_core::sync::lock;
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
@@ -277,7 +278,7 @@ pub(in crate::browser) fn probe_startup_identity(
 ) -> Result<ClientIdentity, String> {
     let key = cache_key(binary, version_info);
     if let Some(ref k) = key {
-        if let Some((d, ck, id)) = MEM_CACHE.lock().unwrap_or_else(|p| p.into_inner()).as_ref()
+        if let Some((d, ck, id)) = lock(&MEM_CACHE).as_ref()
             && d.as_deref() == profile_dir
             && ck == k
         {
@@ -286,8 +287,7 @@ pub(in crate::browser) fn probe_startup_identity(
         if let Some(dir) = profile_dir
             && let Some(id) = load_disk_identity(dir, k)
         {
-            *MEM_CACHE.lock().unwrap_or_else(|p| p.into_inner()) =
-                Some((Some(dir.to_path_buf()), k.clone(), id.clone()));
+            *lock(&MEM_CACHE) = Some((Some(dir.to_path_buf()), k.clone(), id.clone()));
             return Ok(id);
         }
     }
@@ -297,8 +297,7 @@ pub(in crate::browser) fn probe_startup_identity(
         if let Some(dir) = profile_dir {
             save_disk_identity(dir, &k, &id);
         }
-        *MEM_CACHE.lock().unwrap_or_else(|p| p.into_inner()) =
-            Some((profile_dir.map(Path::to_path_buf), k, id.clone()));
+        *lock(&MEM_CACHE) = Some((profile_dir.map(Path::to_path_buf), k, id.clone()));
     }
     Ok(id)
 }

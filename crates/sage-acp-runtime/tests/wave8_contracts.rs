@@ -1,11 +1,3 @@
-//! Black-box contract tests for Wave 8 runtime fixes:
-//! 1. S-02: `SqliteAdapterBatchJournal` accepts a batch with a 4-step plan and parallel
-//!    subagents emitting `ChildTurnStatus { status: TurnState::Running }`, then terminal
-//!    `Completed` and `Cancelled` child statuses, without `ScopeOrShape` teardown.
-//! 2. S-07: `SendCoordinator::open_harness_turn` succeeds when `ProjectIntentAuthority`
-//!    reports the active harness turn mode from `HarnessTurnAccessRegistry`, and refuses
-//!    with `CoordinatorError::Intent` when unset.
-
 use std::path::Path;
 use std::sync::Arc;
 
@@ -36,14 +28,15 @@ use sage_acp_runtime::{
 };
 use sage_acp_store::{
     ActivateSessionCommand, CompleteActivationCommand, DatabaseAcpStore, ItemContent,
-    PENDING_CAPABILITIES_JSON, PrepareTurnCommand, RequestStateCommand, SendObservation,
-    StartSessionCommand, StoreMutation, TurnMutationCommand, activate_session, begin_send,
-    complete_activation, hex_digest, insert_chat_records, insert_project_row, insert_root,
-    load_chat_page, load_cut_off_turn_texts, open_migrated_database, prepare_turn,
+    ItemProjection, PENDING_CAPABILITIES_JSON, PrepareTurnCommand, RequestStateCommand,
+    SendObservation, StartSessionCommand, StoreMutation, TurnMutationCommand, activate_session,
+    begin_send, complete_activation, hex_digest, insert_chat_records, insert_project_row,
+    insert_root, load_chat_page, load_cut_off_turn_texts, open_migrated_database, prepare_turn,
     record_send_observation, recover_after_restart, seed_empty_project, start_session,
 };
 use sage_binding_claude::sdk::test_support::ready_for;
 use sage_binding_codex::{CodexRuntime, Platform, test_identity::MANAGED_CODEX_HOME};
+use sage_db::database::Database;
 use serde_json::{Value, json};
 
 struct NoopPublisher;
@@ -106,7 +99,7 @@ impl ProjectIntentAuthority for RegistryAuthority {
 }
 
 fn setup_running_turn() -> (
-    sage_db::database::Database,
+    Database,
     PumpIntent,
     RuntimeOwner,
     sage_acp_protocol::contract::SageTurnId,
@@ -130,7 +123,7 @@ fn setup_running_turn() -> (
     let project_id = SageProjectId::parse("p1").unwrap();
     let chat_id = SageChatId::parse("c1").unwrap();
     let binding_digest = [0x07_u8; 32];
-    let digest_hex: String = binding_digest.iter().map(|b| format!("{b:02x}")).collect();
+    let digest_hex = hex_digest_of(binding_digest);
     let ext_session = ExternalId::new("externalSessionId", "parent-session-1").unwrap();
     let started = start_session(
         &mut conn,
@@ -220,7 +213,7 @@ fn setup_running_turn() -> (
         SendObservation::CompleteBytes,
     )
     .unwrap();
-    let _running = record_send_observation(
+    record_send_observation(
         &mut conn,
         TurnMutationCommand {
             expected_revision: written.revision,
@@ -250,26 +243,43 @@ fn setup_running_turn() -> (
     (db, intent, owner, prepared.turn_id)
 }
 
-#[tokio::test]
-async fn s02_plan_and_parallel_subagent_running_batch_commits_without_scope_rejection() {
-    let (db, intent, _owner, _turn_id) = setup_running_turn();
+fn start_journal(db: &Database) -> (JournalHandle, tokio::task::JoinHandle<()>) {
     let (handle, runner) = JournalHandle::new(DatabaseAcpStore::new(db.clone()));
-    let runner_task = tokio::task::spawn_blocking(move || runner.run_blocking());
-    let mut journal = SqliteAdapterBatchJournal::new(handle.clone(), intent.clone());
+    let running = tokio::task::spawn_blocking(move || runner.run_blocking());
+    (handle, running)
+}
 
-    let binding_digest: String = intent
-        .binding_digest
-        .iter()
-        .map(|b| format!("{b:02x}"))
-        .collect();
-    let scope = TurnScope {
+fn turn_scope(intent: &PumpIntent) -> TurnScope {
+    TurnScope {
         project_id: intent.project_id.clone(),
         chat_id: intent.chat_id.clone(),
         session_id: intent.session_id.clone(),
         runtime_epoch: intent.runtime_epoch,
         turn_id: intent.active_turn.turn_id.clone(),
-        binding_digest,
-    };
+        binding_digest: hex_digest_of(intent.binding_digest),
+    }
+}
+
+fn hex_digest_of(digest: [u8; 32]) -> String {
+    digest.iter().map(|byte| format!("{byte:02x}")).collect()
+}
+
+fn saved_items(db: &Database, owner: &RuntimeOwner) -> Vec<ItemProjection> {
+    let (project, chat) = (owner.project_id.clone(), owner.chat_id.clone());
+    let page = load_chat_page(&db.connection(), project, chat, None).unwrap();
+    let turns = page.turns.as_slice().iter();
+    turns
+        .flat_map(|turn| turn.items.as_slice().to_vec())
+        .collect()
+}
+
+#[tokio::test]
+async fn s02_plan_and_parallel_subagent_running_batch_commits_without_scope_rejection() {
+    let (db, intent, owner, _) = setup_running_turn();
+    let (handle, runner) = start_journal(&db);
+    let mut journal = SqliteAdapterBatchJournal::new(handle.clone(), intent.clone());
+
+    let scope = turn_scope(&intent);
 
     let plan_payload = NormalizedPayload::PlanEntries {
         entries: BoundedVec::new(
@@ -373,10 +383,8 @@ async fn s02_plan_and_parallel_subagent_running_batch_commits_without_scope_reje
         .commit(settle, 256)
         .await
         .expect("Completed and Cancelled child statuses must commit cleanly");
-    let page = load_chat_page(&db.connection(), intent.project_id, intent.chat_id, None).unwrap();
-    let shown: Vec<_> = page.turns.as_slice()[0]
-        .items
-        .as_slice()
+    let items = saved_items(&db, &owner);
+    let shown: Vec<_> = items
         .iter()
         .filter_map(|item| match &item.content {
             ItemContent::Collaboration { agent_states, .. } => Some(agent_states.as_slice()),
@@ -385,37 +393,26 @@ async fn s02_plan_and_parallel_subagent_running_batch_commits_without_scope_reje
         .flatten()
         .map(|(child, state)| (child.as_str(), state.as_str()))
         .collect();
-    let settled = [("subagent-1", "completed"), ("subagent-2", "interrupted")];
-    assert_eq!(shown, settled);
+    assert_eq!(
+        shown,
+        [("subagent-1", "completed"), ("subagent-2", "interrupted")]
+    );
 
     drop(journal);
     handle.shutdown();
-    let _ = runner_task.await;
+    runner.await.unwrap();
 }
 
 #[tokio::test]
 async fn s07_harness_started_followup_turn_opens_when_access_grant_is_registered() {
-    let (db, intent, owner, _turn_id) = setup_running_turn();
-    let (handle, runner) = JournalHandle::new(DatabaseAcpStore::new(db.clone()));
-    let runner_task = tokio::task::spawn_blocking(move || runner.run_blocking());
+    let (db, intent, owner, _) = setup_running_turn();
+    let (handle, runner) = start_journal(&db);
 
-    let binding_digest: String = intent
-        .binding_digest
-        .iter()
-        .map(|b| format!("{b:02x}"))
-        .collect();
     let mut journal = SqliteAdapterBatchJournal::new(handle.clone(), intent.clone());
     journal
         .commit(
             vec![DurableAdapterEvent::Turn {
-                scope: TurnScope {
-                    project_id: intent.project_id.clone(),
-                    chat_id: intent.chat_id.clone(),
-                    session_id: intent.session_id.clone(),
-                    runtime_epoch: intent.runtime_epoch,
-                    turn_id: intent.active_turn.turn_id.clone(),
-                    binding_digest,
-                },
+                scope: turn_scope(&intent),
                 native_turn_id: None,
                 state: TurnState::Completed,
                 now_millis: 25,
@@ -475,7 +472,7 @@ async fn s07_harness_started_followup_turn_opens_when_access_grant_is_registered
     drop(journal);
     drop(coordinator);
     handle.shutdown();
-    let _ = runner_task.await;
+    runner.await.unwrap();
 }
 
 #[derive(Default)]
@@ -534,8 +531,7 @@ fn subagent_asks(name: &str, tool: &str, input: Value) -> [Value; 3] {
 #[tokio::test]
 async fn a_subagents_requests_asked_again_each_turn_keep_the_session() {
     let (db, intent, owner, turn_id) = setup_running_turn();
-    let (handle, runner) = JournalHandle::new(DatabaseAcpStore::new(db.clone()));
-    let runner_task = tokio::task::spawn_blocking(move || runner.run_blocking());
+    let (handle, runner) = start_journal(&db);
     let registry = Arc::new(HarnessTurnAccessRegistry::new());
     registry.record(42, "p1", "c1", "claude-code-sdk", SessionAccessMode::Auto);
     let coordinator = SendCoordinator::new(
@@ -572,18 +568,12 @@ async fn a_subagents_requests_asked_again_each_turn_keep_the_session() {
         pump.adopt_started_turn(now).await.unwrap();
     }
     let requests_newest_turn_first = || -> Vec<_> {
-        let (project, chat) = (owner.project_id.clone(), owner.chat_id.clone());
-        let page = load_chat_page(&db.connection(), project, chat, None).unwrap();
-        let items = page
-            .turns
-            .as_slice()
-            .iter()
-            .flat_map(|turn| turn.items.as_slice());
+        let items = saved_items(&db, &owner).into_iter();
         items
-            .filter_map(|item| match &item.content {
+            .filter_map(|item| match item.content {
                 ItemContent::PermissionRequest {
                     request_id, state, ..
-                } => Some((request_id.clone(), *state)),
+                } => Some((request_id, state)),
                 _ => None,
             })
             .collect()
@@ -627,7 +617,7 @@ async fn a_subagents_requests_asked_again_each_turn_keep_the_session() {
 
     drop(pump);
     handle.shutdown();
-    let _ = runner_task.await;
+    runner.await.unwrap();
     recover_after_restart(&mut db.write_connection().unwrap(), now).unwrap();
     assert_newest([
         ServerRequestState::ResolvedAllowed,
@@ -639,8 +629,7 @@ async fn a_subagents_requests_asked_again_each_turn_keep_the_session() {
 #[tokio::test]
 async fn only_a_message_claude_had_not_read_is_left_for_the_next_one() {
     let (db, intent, owner, _) = setup_running_turn();
-    let (handle, runner) = JournalHandle::new(DatabaseAcpStore::new(db.clone()));
-    let runner_task = tokio::task::spawn_blocking(move || runner.run_blocking());
+    let (handle, runner) = start_journal(&db);
     let now = sage_core::time::now_millis();
     let mut pump = prompted_claude(&handle, &intent, &owner, Arc::new(NoopPublisher)).await;
     let prompt = |text| sage_acp_core::Prompt::new("prompt", text).unwrap();
@@ -660,7 +649,7 @@ async fn only_a_message_claude_had_not_read_is_left_for_the_next_one() {
     }
     drop(pump);
     handle.shutdown();
-    let _ = runner_task.await;
+    runner.await.unwrap();
     recover_after_restart(&mut db.write_connection().unwrap(), now).unwrap();
 
     let next = RuntimeEpoch::new(owner.runtime_epoch.get() + 1).unwrap();
@@ -679,8 +668,7 @@ async fn only_a_message_claude_had_not_read_is_left_for_the_next_one() {
 async fn a_picture_sent_while_claude_works_reaches_it_and_stays_under_its_message() {
     use sage_acp_core::{ImagePreview, PromptImage, PromptImages};
     let (db, intent, owner, _) = setup_running_turn();
-    let (handle, runner) = JournalHandle::new(DatabaseAcpStore::new(db.clone()));
-    let runner_task = tokio::task::spawn_blocking(move || runner.run_blocking());
+    let (handle, runner) = start_journal(&db);
     let now = sage_core::time::now_millis();
     let mut pump = prompted_claude(&handle, &intent, &owner, Arc::new(NoopPublisher)).await;
     let mut prompt = sage_acp_core::Prompt::new("prompt", "Like this").unwrap();
@@ -705,11 +693,10 @@ async fn a_picture_sent_while_claude_works_reaches_it_and_stays_under_its_messag
     }
     drop(pump);
     handle.shutdown();
-    let _ = runner_task.await;
+    runner.await.unwrap();
 
-    let page = load_chat_page(&db.connection(), owner.project_id, owner.chat_id, None).unwrap();
-    let items = page.turns.as_slice()[0].items.as_slice();
-    let [.., message, picture] = items else {
+    let items = saved_items(&db, &owner);
+    let [.., message, picture] = &items[..] else {
         panic!("{items:?}");
     };
     assert!(
@@ -796,8 +783,7 @@ async fn codex_patches_that_delete_create_and_move_files_keep_the_turn() {
         insert_root(&transaction, "p1", "root-1", &root, 0).unwrap();
         transaction.commit().unwrap();
     }
-    let (handle, runner) = JournalHandle::new(DatabaseAcpStore::new(db.clone()));
-    let runner_task = tokio::task::spawn_blocking(move || runner.run_blocking());
+    let (handle, runner) = start_journal(&db);
     let now = sage_core::time::now_millis();
     let mut pump = prompted_codex(&handle, &intent, "root-1", &root).await;
     let native = |name: &str| {
@@ -881,15 +867,10 @@ async fn codex_patches_that_delete_create_and_move_files_keep_the_turn() {
     }
     drop(pump);
     handle.shutdown();
-    let _ = runner_task.await;
+    runner.await.unwrap();
     assert_eq!(refused, None);
-    let (project, chat) = (owner.project_id.clone(), owner.chat_id.clone());
-    let page = load_chat_page(&db.connection(), project, chat, None).unwrap();
-    let files: Vec<_> = page
-        .turns
-        .as_slice()
+    let files: Vec<_> = saved_items(&db, &owner)
         .iter()
-        .flat_map(|turn| turn.items.as_slice())
         .filter_map(|item| match &item.content {
             ItemContent::FileChangeDiff { changes, .. } => {
                 let summary = changes.as_slice()[0].summary.as_str();
@@ -979,13 +960,20 @@ async fn files_a_codex_command_changes_are_reported_and_other_edits_are_not() {
         let line = format!("{frame}\n");
         pump.push_stdout_chunk(line.as_bytes(), now).await.unwrap();
     };
+    let tasks = tokio::runtime::Handle::current().metrics();
+    let tasks_before = tasks.num_alive_tasks();
+    let folder_is_read = async || {
+        while tasks.num_alive_tasks() > tasks_before {
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+    };
     push(frame("turn/started", Value::Null)).await;
-    tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+    folder_is_read().await;
     for (id, change) in by_command {
         push(frame("item/started", command(id, "inProgress"))).await;
         change();
         push(frame("item/completed", command(id, "completed"))).await;
-        tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+        folder_is_read().await;
         if id == "one" {
             push(frame("item/started", patch("inProgress"))).await;
             write("readme.txt", "patched\n");
@@ -1078,8 +1066,7 @@ impl NotificationSink for AnotherProjectOpen {
 #[tokio::test]
 async fn a_subagent_working_after_its_parent_is_told_to_a_project_that_is_not_open() {
     let (db, intent, owner, _) = setup_running_turn();
-    let (handle, runner) = JournalHandle::new(DatabaseAcpStore::new(db));
-    let runner_task = tokio::task::spawn_blocking(move || runner.run_blocking());
+    let (handle, runner) = start_journal(&db);
     let sink = Arc::new(AnotherProjectOpen(std::sync::Mutex::default()));
     let notifier = Arc::new(ProjectionNotifier::start(sink.clone()));
     notifier.set_active_project(SageProjectId::parse("another-project").unwrap());
@@ -1120,5 +1107,5 @@ async fn a_subagent_working_after_its_parent_is_told_to_a_project_that_is_not_op
 
     drop(idle);
     handle.shutdown();
-    let _ = runner_task.await;
+    runner.await.unwrap();
 }

@@ -37,14 +37,6 @@ pub(super) fn file_fingerprint(path: &Path) -> AppResult<FileFingerprint> {
     file_fingerprint_with_cap(path, None)
 }
 
-#[cfg(test)]
-pub(super) fn file_fingerprint_for_test(
-    path: &Path,
-    maximum_bytes: u64,
-) -> AppResult<FileFingerprint> {
-    file_fingerprint_with_cap(path, Some(maximum_bytes))
-}
-
 fn file_fingerprint_with_cap(
     path: &Path,
     maximum_bytes: Option<u64>,
@@ -92,10 +84,6 @@ fn file_fingerprint_with_cap(
             return limit("migration artifact grew beyond its physical byte limit");
         }
         hash.update(&buffer[..read]);
-    }
-    #[cfg(any(test, feature = "test-support"))]
-    if path.extension().is_some_and(|extension| extension == "db") {
-        super::test_failpoint::record_main_hash();
     }
     Ok(FileFingerprint {
         present: true,

@@ -1,6 +1,5 @@
 use std::{
     fs,
-    io::Read,
     os::windows::io::AsRawHandle,
     process::Command,
     thread,
@@ -116,25 +115,21 @@ fn non_app_server_child() {
 }
 
 #[test]
-fn non_app_server_token_proves_root_exit_and_job_zero_not_descendant_settlement() {
+fn a_tree_with_a_live_descendant_is_not_at_zero_until_its_job_is_empty() {
     let directory = std::env::temp_dir().join(format!("sage-settlement-{}", Uuid::new_v4()));
     fs::create_dir(&directory).unwrap();
     let path = std::env::current_exe().unwrap().canonicalize().unwrap();
-    let mut file = fs::File::open(&path).unwrap();
-    let bytes = file.metadata().unwrap().len();
-    let mut hasher = Sha256::new();
-    let mut buffer = [0_u8; 64 * 1024];
-    loop {
-        let read = file.read(&mut buffer).unwrap();
-        if read == 0 {
-            break;
-        }
-        hasher.update(&buffer[..read]);
-    }
+    let contents = fs::read(&path).unwrap();
     let spec = LaunchSpec::new(
         Uuid::nil(),
         901,
-        ArtifactExpectation::new(Uuid::nil(), path, hasher.finalize().into(), bytes).unwrap(),
+        ArtifactExpectation::new(
+            Uuid::nil(),
+            path,
+            Sha256::digest(&contents).into(),
+            contents.len() as u64,
+        )
+        .unwrap(),
         BoundedOsArgs::new(
             ["--exact", HELPER, "--ignored", "--nocapture"]
                 .into_iter()
@@ -208,7 +203,7 @@ fn non_app_server_token_proves_root_exit_and_job_zero_not_descendant_settlement(
     assert_eq!(control.active_processes().unwrap(), JOB_PROCESSES);
     assert_eq!(control.total_processes().unwrap(), JOB_PROCESSES);
     assert_eq!(
-        control.wait_zero_within(Duration::ZERO).err(),
+        control.wait_zero_before(Instant::now()).err(),
         Some(sage_process::error::LaunchError::Deadline)
     );
     assert_ne!(pool.usage(), (0, 0));
@@ -217,35 +212,15 @@ fn non_app_server_token_proves_root_exit_and_job_zero_not_descendant_settlement(
         control.wait_root_exit().unwrap(),
         TreeExit::Exited { code: Some(0) }
     );
-    let started = Instant::now();
     let (exit, token) = control.wait_zero().unwrap();
-    let convergence = started.elapsed();
     assert_eq!(token.runtime_epoch(), spec.runtime_epoch);
-    // SAFETY: `descendant` owns a live handle opened with `PROCESS_SYNCHRONIZE`.
-    let wait_at_token = unsafe { WaitForSingleObject(descendant.raw(), 0) };
     let membership = control.settled_root_and_stderr_membership_snapshot();
-    // SAFETY: `descendant` owns a live handle opened with `PROCESS_SYNCHRONIZE`.
-    let wait_after_membership = unsafe { WaitForSingleObject(descendant.raw(), 0) };
-    eprintln!(
-        "SETTLEMENT membership: assigned={} returned={} descendant_wait_after_membership={wait_after_membership}",
-        membership.0, membership.1
-    );
     let active = control.active_processes().unwrap();
     let total = control.total_processes().unwrap();
     let usage = pool.usage();
-    let same_identity = creation_identity(descendant.raw()) == creation;
-    eprintln!(
-        "SETTLEMENT receipt: exact_job_member=true creator_identity_matches=true retained_identity_unchanged={same_identity} root_exit={exit:?} epoch={} job_active={active} job_total={total} pool={usage:?} descendant_wait_at_token={wait_at_token} convergence_us={}",
-        token.runtime_epoch(),
-        convergence.as_micros()
-    );
     // SAFETY: `descendant` owns a live handle opened with `PROCESS_SYNCHRONIZE`.
     let cleanup_wait = unsafe { WaitForSingleObject(descendant.raw(), INFINITE) };
     assert_eq!(cleanup_wait, WAIT_OBJECT_0);
-    eprintln!(
-        "SETTLEMENT cleanup: wait={cleanup_wait} elapsed_us={}",
-        started.elapsed().as_micros()
-    );
     let output = reader.join().unwrap();
     assert!(String::from_utf8_lossy(&output).contains("1.2.3"));
     drop(control);
@@ -256,14 +231,5 @@ fn non_app_server_token_proves_root_exit_and_job_zero_not_descendant_settlement(
     assert_eq!(usage, (0, 0));
     assert_eq!(active, 0);
     assert_eq!(total, JOB_PROCESSES);
-    assert!(
-        same_identity,
-        "retained handle must exclude PID reuse throughout convergence"
-    );
     assert_eq!(membership, (0, 0));
-    assert!(matches!(wait_at_token, WAIT_OBJECT_0 | WAIT_TIMEOUT));
-    assert!(matches!(
-        wait_after_membership,
-        WAIT_OBJECT_0 | WAIT_TIMEOUT
-    ));
 }

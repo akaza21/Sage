@@ -8,8 +8,6 @@ mod io;
 mod native;
 mod observe;
 mod preview;
-#[cfg(any(test, feature = "test-support"))]
-mod preview_recovery_tests;
 mod recovery;
 mod suspended;
 #[cfg(test)]
@@ -30,11 +28,7 @@ pub use self::encoding::{command_line, environment_block, wide_z};
 pub use self::io::{StdinEndpoint, StdoutEndpoint};
 use self::native::StdioSet;
 use self::observe::{observe_exit, try_observe_exit, wait_until};
-#[cfg(any(test, feature = "test-support"))]
-pub(super) use self::preview::PreviewJobBoundary;
 pub use self::preview::{PreviewLaunchFailure, PreviewLaunchRecovery, PreviewWindowsProcess};
-#[cfg(any(test, feature = "test-support"))]
-pub use self::preview_recovery_tests::retained_preview_recovery_with_retry_fault_for_test;
 pub use self::recovery::LaunchRecovery;
 use self::recovery::{classify_started_failure, fail_pre_spawn};
 use super::capacity::TreeCapacityLease;

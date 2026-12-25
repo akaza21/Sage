@@ -1,18 +1,21 @@
-use rusqlite::{Transaction, params};
+use rusqlite::{OptionalExtension, Transaction, params};
 
 use sage_acp_protocol::{
     contract::{
         ClientIntentId, EntityRevision, ProjectionRevision, RuntimeEpoch, SageAgentSessionId,
-        SageChatId, SageProjectId,
+        SageChatId, SageProjectId, admits_projection,
     },
     lifecycle::{Residency, SessionState},
 };
 
 use super::{
     MutationDisposition, StoreError,
-    facts::{append_fact_payload, ensure_one, entity_revision_from_i64, next_projection_revision},
-    sessions::{SessionMutation, validate_chat_revision},
+    facts::{
+        append_fact_payload, entity_revision_from_i64, next_projection_revision,
+        projection_from_i64,
+    },
     state::session_state_text,
+    store_error::ensure_one,
 };
 
 /// One change to a Chat's sessions: every row it writes carries the same
@@ -226,4 +229,63 @@ impl<'a> ChatChange<'a> {
             disposition: MutationDisposition::Applied,
         }
     }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SessionMutation {
+    pub session_id: SageAgentSessionId,
+    pub runtime_epoch: Option<RuntimeEpoch>,
+    pub state: SessionState,
+    pub revision: EntityRevision,
+    pub projection_revision: ProjectionRevision,
+    pub disposition: MutationDisposition,
+}
+
+impl SessionMutation {
+    /// The stored session, returned when the command was already applied.
+    pub(super) fn duplicate(
+        session_id: SageAgentSessionId,
+        runtime_epoch: Option<RuntimeEpoch>,
+        state: SessionState,
+        revision: i64,
+        projection_revision: i64,
+    ) -> Result<Self, StoreError> {
+        Ok(Self {
+            session_id,
+            runtime_epoch,
+            state,
+            revision: entity_revision_from_i64(revision)?,
+            projection_revision: projection_from_i64(projection_revision)?,
+            disposition: MutationDisposition::Duplicate,
+        })
+    }
+}
+
+/// Admits an intent built on the `expected` view of the chat. The view stays
+/// current across session-neutral changes (notices, titles, activity rows)
+/// but not across the latest send-relevant one, and may not be ahead.
+pub(super) fn validate_chat_revision(
+    transaction: &Transaction<'_>,
+    project: &SageProjectId,
+    chat: &SageChatId,
+    expected: ProjectionRevision,
+) -> Result<(), StoreError> {
+    let (intent, current): (i64, i64) = transaction
+        .query_row(
+            "SELECT intent_revision,projection_revision FROM chats WHERE project_id=?1 AND id=?2",
+            params![project.as_str(), chat.as_str()],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .optional()?
+        .ok_or(StoreError::Conflict { resource: "chat" })?;
+    if !admits_projection(
+        projection_from_i64(intent)?,
+        projection_from_i64(current)?,
+        expected,
+    ) {
+        return Err(StoreError::Conflict {
+            resource: "projectionRevision",
+        });
+    }
+    Ok(())
 }

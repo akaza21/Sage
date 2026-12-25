@@ -121,21 +121,15 @@ fn retire_source(paths: &MigrationPaths, manifest: &ReplacementManifest) -> AppR
         &paths.retired_wal,
         &manifest.source_after_checkpoint.wal,
     )?;
-    #[cfg(any(test, feature = "test-support"))]
-    super::test_failpoint::hit("retire-wal-rename-or-parent-fsync")?;
     retire_one(
         &paths.live_shm,
         &paths.retired_shm,
         &manifest.source_after_checkpoint.shm,
     )?;
-    #[cfg(any(test, feature = "test-support"))]
-    super::test_failpoint::hit("retire-shm-rename-or-parent-fsync")?;
     if !paths.retired_live.exists() {
         verify_file(&paths.live, &manifest.source_after_checkpoint.main)?;
         rename_synced(&paths.live, &paths.retired_live)?;
     }
-    #[cfg(any(test, feature = "test-support"))]
-    super::test_failpoint::hit("retire-live-rename-or-parent-fsync")?;
     verify_complete_retired(paths, manifest)
 }
 
@@ -189,8 +183,6 @@ fn publish_stage(paths: &MigrationPaths, manifest: &ReplacementManifest) -> AppR
     verify_replacement(&paths.replacement_stage, manifest)?;
     rename_synced(&paths.replacement_stage, &paths.live)?;
     verify_replacement(&paths.live, manifest)?;
-    #[cfg(any(test, feature = "test-support"))]
-    super::test_failpoint::hit("replacement-publish")?;
     Ok(())
 }
 
@@ -204,23 +196,15 @@ fn cleanup_retired(paths: &MigrationPaths, manifest: &ReplacementManifest) -> Ap
         verify_file(&paths.retired_shm, &manifest.source_after_checkpoint.shm)?;
         remove_synced(&paths.retired_shm)?;
     }
-    #[cfg(any(test, feature = "test-support"))]
-    super::test_failpoint::hit("cleanup-retired-shm-remove-or-parent-fsync")?;
     if manifest.source_after_checkpoint.wal.present && paths.retired_wal.exists() {
         verify_file(&paths.retired_wal, &manifest.source_after_checkpoint.wal)?;
         remove_synced(&paths.retired_wal)?;
     }
-    #[cfg(any(test, feature = "test-support"))]
-    super::test_failpoint::hit("cleanup-retired-wal-remove-or-parent-fsync")?;
     if paths.retired_live.exists() {
         verify_file(&paths.retired_live, &manifest.source_after_checkpoint.main)?;
         remove_synced(&paths.retired_live)?;
     }
-    #[cfg(any(test, feature = "test-support"))]
-    super::test_failpoint::hit("cleanup-retired-live-remove-or-parent-fsync")?;
     remove_synced(&paths.replacement_manifest)?;
-    #[cfg(any(test, feature = "test-support"))]
-    super::test_failpoint::hit("cleanup-replacement-manifest-remove-or-parent-fsync")?;
     Ok(())
 }
 

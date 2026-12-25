@@ -2,6 +2,7 @@
 //! discovery results, the rediscovery lock, Claude CLI auth paths, and the
 //! published-release check.
 
+use sage_core::sync::lock;
 use std::{path::PathBuf, sync::Arc};
 
 use crate::{DiscoveryState, HarnessCatalog, PublishedRelease, PublishedReleases};
@@ -62,9 +63,7 @@ impl HarnessCatalog {
     /// Held while one discovery runs, so a refresh and the startup discovery
     /// never interleave and an earlier result never overwrites a later one.
     pub fn lock_rediscovery(&self) -> std::sync::MutexGuard<'_, ()> {
-        self.rediscovery
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
+        lock(&self.rediscovery)
     }
 
     /// `None` while a recent check covers them; otherwise the check's epoch.

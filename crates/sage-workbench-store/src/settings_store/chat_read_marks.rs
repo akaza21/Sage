@@ -50,10 +50,7 @@ pub(super) fn migrate(connection: &Connection) -> AppResult<()> {
 
 impl SettingsStore {
     pub fn chat_read_marks(&self) -> AppResult<ChatReadMarks> {
-        let connection = self
-            .0
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let connection = self.lock();
         let mut statement = connection
             .prepare(
                 "SELECT chat_id, read_through FROM chat_read_marks
@@ -87,10 +84,7 @@ impl SettingsStore {
                 "chat read time is negative".into(),
             ));
         }
-        let mut connection = self
-            .0
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut connection = self.lock();
         let transaction = connection.transaction().db()?;
         transaction
             .execute(
@@ -145,9 +139,7 @@ impl SettingsStore {
 
     pub fn mark_chat_unread(&self, chat_id: &str) -> AppResult<()> {
         validate_chat_identifier("Chat ID", chat_id)?;
-        self.0
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
+        self.lock()
             .execute("DELETE FROM chat_read_marks WHERE chat_id = ?1", [chat_id])
             .db()?;
         Ok(())

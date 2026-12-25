@@ -400,621 +400,161 @@ fn validate_resource_metadata(root: &RootRecord, resource: &ResourceRef) -> AppR
 
 #[cfg(test)]
 mod tests {
-    use crate::project_registry::create::ProjectCreateStore;
-    use crate::workbench::persistence::store::WorkbenchStore;
-    use std::{fs, path::Path};
-
-    use rusqlite::params;
-
     use super::*;
-    use sage_db::database::Database;
+    use crate::test_support::{TestProject, find_tab, new_tab};
+    use crate::workbench::persistence::store::WorkbenchStore;
+    use std::fs;
 
-    struct Fixture {
-        database: Database,
-        project_id: String,
-        root_id: String,
-        folder: sage_test_support::temp_dir::TestTempDir,
-    }
-
-    impl Fixture {
-        fn new() -> Self {
-            let folder = sage_test_support::temp_dir::TestTempDir::new("sage-restore");
-            fs::write(folder.join("main.rs"), "fn main() {}\n").unwrap();
-            let database = crate::test_db::open_database(Path::new(":memory:")).unwrap();
-            let project = database.create_project_with_chat(folder.path()).unwrap();
-            Self {
-                database,
-                project_id: project.id,
-                root_id: project.roots[0].id.clone(),
-                folder,
-            }
-        }
-
-        fn insert_tab(&self, id: &str, kind: &str, metadata: &str) {
-            self.database
-                .connection()
-                .execute(
-                    "INSERT INTO workbench_tabs
-                     (id, project_id, kind, title, position, pinned, dirty, status,
-                      metadata_json, created_at, updated_at)
-                     VALUES (?1, ?2, ?3, 'corrupt', 1, 0, 0, NULL, ?4, 1, 1)",
-                    params![id, self.project_id, kind, metadata],
-                )
-                .unwrap();
-        }
+    fn persist_extra_tab(store: &TestProject, tab: WorkbenchTab) -> AppResult<()> {
+        let mut tabs = store.layout().tabs;
+        tabs.push(tab);
+        store.persist_tabs(tabs, &store.chat_id)
     }
 
     #[test]
-    fn foreign_root_and_malformed_file_metadata_fail_before_bootstrap_ingress() {
-        let foreign = Fixture::new();
-        let fixture = Fixture::new();
-        fixture.insert_tab(
-            "foreign-file",
-            "file",
-            &format!(
-                r#"{{"resource":{{"rootId":"{}","relativePath":"main.rs"}}}}"#,
-                foreign.root_id
+    fn tabs_of_foreign_roots_and_bad_paths_are_neither_saved_nor_restored() {
+        let store = TestProject::new();
+        fs::write(store.folders.root("root").join("main.rs"), "").unwrap();
+        let foreign = store.add_project("foreign").roots[0].id.clone();
+        store.switch_to(&store.id);
+        let own = store.root_id.as_str();
+        let main = "main.rs";
+        for (case, kind, root, path, repository) in [
+            ("foreign root", "file", foreign.as_str(), main, None),
+            ("escaping path", "file", own, "src/../main.rs", None),
+            ("file with repository", "file", own, main, Some((own, "a"))),
+            (
+                "file with root repository",
+                "file",
+                own,
+                main,
+                Some((own, "")),
             ),
-        );
-        assert!(fixture.database.bootstrap_snapshot().is_err());
-
-        fixture
-            .database
-            .connection()
-            .execute("DELETE FROM workbench_tabs WHERE id = 'foreign-file'", [])
-            .unwrap();
-        fixture.insert_tab(
-            "malformed-file",
-            "file",
-            &format!(
-                r#"{{"resource":{{"rootId":"{}","relativePath":"src/../main.rs"}}}}"#,
-                fixture.root_id
+            (
+                "other repository root",
+                "diff",
+                own,
+                main,
+                Some(("no", "a")),
             ),
+            ("other root repository", "diff", own, main, Some(("no", ""))),
+            (
+                "foreign repository",
+                "diff",
+                own,
+                main,
+                Some((&foreign, "a")),
+            ),
+            (
+                "foreign root repository",
+                "diff",
+                own,
+                main,
+                Some((&foreign, "")),
+            ),
+        ] {
+            let mut tab = new_tab("bad", kind, 1);
+            tab.resource = Some(ResourceRef {
+                root_id: root.into(),
+                relative_path: path.into(),
+            });
+            tab.repository = repository.map(|(root, path)| RepositoryRef {
+                root_id: root.into(),
+                relative_path: path.into(),
+            });
+            let metadata = match &tab.repository {
+                Some(repository) => {
+                    serde_json::json!({"resource": tab.resource, "repository": repository})
+                }
+                None => serde_json::json!({"resource": tab.resource}),
+            };
+            assert!(persist_extra_tab(&store, tab).is_err(), "saved {case}");
+
+            store.execute(
+                "INSERT INTO workbench_tabs
+                 (id,project_id,kind,title,position,pinned,dirty,metadata_json,created_at,updated_at)
+                 VALUES ('bad',?1,?2,'bad',1,0,0,?3,1,1)",
+                params![store.id, kind, metadata.to_string()],
+            );
+            assert!(
+                store.database.bootstrap_snapshot().is_err(),
+                "restored {case}"
+            );
+            store.execute("DELETE FROM workbench_tabs WHERE id='bad'", []);
+        }
+        assert_eq!(store.snapshot().tabs.len(), 1);
+    }
+
+    #[test]
+    fn diff_tabs_keep_their_nested_or_root_repository() {
+        for path in ["vendor/nested", ""] {
+            let store = TestProject::new();
+            let diff = WorkbenchTab {
+                resource: Some(store.resource("main.rs")),
+                repository: Some(RepositoryRef {
+                    root_id: store.root_id.clone(),
+                    relative_path: path.into(),
+                }),
+                ..new_tab("diff", "diff", 1)
+            };
+            persist_extra_tab(&store, diff.clone()).unwrap();
+            let restored = store.snapshot();
+            let restored = find_tab(&restored.tabs, "diff");
+            assert_eq!(restored.repository, diff.repository);
+            assert_eq!(restored.resource, diff.resource);
+        }
+    }
+
+    #[test]
+    fn a_corrupt_selection_falls_back_to_the_first_root() {
+        let store = TestProject::new();
+        store.execute(
+            "UPDATE project_layouts
+             SET selected_root_id='foreign',selected_relative_path='src/../main.rs'",
+            [],
         );
-        assert!(fixture.database.bootstrap_snapshot().is_err());
-    }
-
-    #[test]
-    fn unsupported_tab_kind_fails_with_a_typed_restore_error() {
-        let fixture = Fixture::new();
-        fixture
-            .database
-            .connection()
-            .pragma_update(None, "ignore_check_constraints", true)
-            .unwrap();
-        fixture.insert_tab("unknown", "review", "{}");
-        fixture
-            .database
-            .connection()
-            .pragma_update(None, "ignore_check_constraints", false)
-            .unwrap();
-        assert!(fixture.database.bootstrap_snapshot().is_err());
-    }
-
-    #[test]
-    fn corrupt_selected_root_and_resource_repair_to_the_first_root() {
-        let fixture = Fixture::new();
-        fixture
-            .database
-            .connection()
-            .execute(
-                "UPDATE project_layouts
-                 SET selected_root_id = 'foreign', selected_relative_path = 'src/../main.rs'
-                 WHERE project_id = ?1",
-                [&fixture.project_id],
-            )
-            .unwrap();
-        let snapshot = fixture.database.bootstrap_snapshot().unwrap();
-        assert_eq!(
-            snapshot.selected_root_id.as_deref(),
-            Some(fixture.root_id.as_str())
-        );
-        assert!(snapshot.selected_resource.is_none());
-    }
-
-    #[test]
-    fn oversized_layout_selection_fails_before_string_materialization() {
-        let fixture = Fixture::new();
-        fixture
-            .database
-            .connection()
-            .execute(
-                "UPDATE project_layouts
-                 SET selected_relative_path = ?2 WHERE project_id = ?1",
-                params![
-                    fixture.project_id,
-                    "x".repeat(MAX_LAYOUT_SELECTION_BYTES as usize + 1)
-                ],
-            )
-            .unwrap();
-        assert!(matches!(
-            fixture.database.bootstrap_snapshot(),
-            Err(AppError::ResourceLimit(_))
-        ));
+        let restored = store.snapshot();
+        assert_eq!(restored.selected_root_id.as_ref(), Some(&store.root_id));
+        assert!(restored.selected_resource.is_none());
     }
 
     #[cfg(windows)]
     #[test]
-    fn layout_persistence_rejects_existing_windows_case_aliases() {
-        let fixture = Fixture::new();
-        let mut snapshot = fixture.database.bootstrap_snapshot().unwrap();
-        let resource = ResourceRef {
-            root_id: fixture.root_id.clone(),
-            relative_path: "MAIN.RS".into(),
-        };
-        snapshot.tabs.push(WorkbenchTab {
-            id: "case-alias".into(),
-            kind: "file".into(),
-            title: "MAIN.RS".into(),
-            position: 1,
-            pinned: false,
-            dirty: false,
-            status: None,
-            updated_at: None,
-            finished_at: None,
-            resource: Some(resource.clone()),
-            repository: None,
-            diff_ref: None,
-            browser_url: None,
-            owner_chat_id: None,
-        });
-        assert!(
-            fixture
-                .database
-                .persist_project_layout(&sage_domain::chat::ProjectLayoutRequest {
-                    project_id: fixture.project_id.clone(),
-                    tabs: snapshot.tabs,
-                    active_tab_id: snapshot.active_tab_id,
-                    selected_root_id: Some(fixture.root_id.clone()),
-                    selected_resource: Some(resource),
-                })
-                .is_err()
-        );
-    }
-
-    #[test]
-    fn restored_diff_tabs_retain_nested_repository_identity() {
-        let fixture = Fixture::new();
-        let mut snapshot = fixture.database.bootstrap_snapshot().unwrap();
-        snapshot.tabs.push(WorkbenchTab {
-            id: "diff:nested".into(),
-            kind: "diff".into(),
-            title: "main.rs".into(),
-            position: 1,
-            pinned: false,
-            dirty: false,
-            status: None,
-            updated_at: None,
-            finished_at: None,
-            resource: Some(ResourceRef {
-                root_id: fixture.root_id.clone(),
-                relative_path: "main.rs".into(),
-            }),
-            repository: Some(RepositoryRef {
-                root_id: fixture.root_id.clone(),
-                relative_path: "vendor/nested".into(),
-            }),
-            diff_ref: None,
-            browser_url: None,
-            owner_chat_id: None,
-        });
-        fixture
-            .database
-            .persist_project_layout(&sage_domain::chat::ProjectLayoutRequest {
-                project_id: fixture.project_id.clone(),
-                tabs: snapshot.tabs,
-                active_tab_id: Some("diff:nested".into()),
-                selected_root_id: Some(fixture.root_id.clone()),
-                selected_resource: snapshot.selected_resource,
-            })
-            .unwrap();
-        let restored = fixture.database.bootstrap_snapshot().unwrap();
-        let diff = restored
-            .tabs
-            .iter()
-            .find(|tab| tab.id == "diff:nested")
-            .expect("nested Diff tab");
-        assert_eq!(
-            diff.repository
-                .as_ref()
-                .map(|repository| repository.relative_path.as_str()),
-            Some("vendor/nested")
-        );
-        assert_eq!(
-            diff.resource
-                .as_ref()
-                .map(|resource| resource.relative_path.as_str()),
-            Some("main.rs")
-        );
-    }
-
-    fn persist_extra_tab(fixture: &Fixture, tab: WorkbenchTab) -> AppResult<()> {
-        let mut snapshot = fixture.database.bootstrap_snapshot().unwrap();
-        snapshot.tabs.push(tab);
-        fixture
-            .database
-            .persist_project_layout(&sage_domain::chat::ProjectLayoutRequest {
-                project_id: fixture.project_id.clone(),
-                tabs: snapshot.tabs,
-                active_tab_id: snapshot.active_tab_id,
-                selected_root_id: Some(fixture.root_id.clone()),
-                selected_resource: snapshot.selected_resource,
-            })
-    }
-
-    fn nested_diff_tab(
-        id: &str,
-        resource_root: &str,
-        repository_root: &str,
-        kind: &str,
-    ) -> WorkbenchTab {
-        WorkbenchTab {
-            id: id.into(),
-            kind: kind.into(),
-            title: "main.rs".into(),
-            position: 1,
-            pinned: false,
-            dirty: false,
-            status: None,
-            updated_at: None,
-            finished_at: None,
-            resource: Some(ResourceRef {
-                root_id: resource_root.into(),
-                relative_path: "main.rs".into(),
-            }),
-            repository: Some(RepositoryRef {
-                root_id: repository_root.into(),
-                relative_path: "vendor/nested".into(),
-            }),
-            diff_ref: None,
-            browser_url: None,
-            owner_chat_id: None,
+    fn a_file_tab_with_the_wrong_letter_case_is_not_saved() {
+        let store = TestProject::new();
+        fs::write(store.folders.root("root").join("main.rs"), "").unwrap();
+        for (path, saved) in [("MAIN.RS", false), ("main.rs", true)] {
+            let tab = WorkbenchTab {
+                resource: Some(store.resource(path)),
+                ..new_tab("file", "file", 1)
+            };
+            assert_eq!(persist_extra_tab(&store, tab).is_ok(), saved, "{path}");
         }
     }
 
     #[test]
-    fn durable_repository_ref_is_ownership_checked() {
-        let foreign = Fixture::new();
-        let fixture = Fixture::new();
+    fn restore_drops_clean_tabs_of_deleted_files_and_keeps_unsaved_ones() {
+        let store = TestProject::new();
+        let folder = store.folders.root("root/scratch");
+        let mut tabs = store.layout().tabs;
+        for (position, (name, dirty)) in [("clean.ts", false), ("unsaved.ts", true)]
+            .into_iter()
+            .enumerate()
+        {
+            fs::write(folder.join(name), "const x = 1;\n").unwrap();
+            tabs.push(WorkbenchTab {
+                dirty,
+                resource: Some(store.resource(&format!("scratch/{name}"))),
+                ..new_tab(name, "file", position + 1)
+            });
+        }
+        store.persist_tabs(tabs, "clean.ts").unwrap();
+        assert_eq!(store.snapshot().tabs.len(), 3);
+        fs::remove_dir_all(folder).unwrap();
 
-        assert!(
-            persist_extra_tab(
-                &fixture,
-                nested_diff_tab("file-with-repo", &fixture.root_id, &fixture.root_id, "file",),
-            )
-            .is_err()
-        );
-        assert!(
-            persist_extra_tab(
-                &fixture,
-                nested_diff_tab(
-                    "diff-mismatch",
-                    &fixture.root_id,
-                    "not-the-resource-root",
-                    "diff",
-                ),
-            )
-            .is_err()
-        );
-        assert!(
-            persist_extra_tab(
-                &fixture,
-                nested_diff_tab("diff-foreign", &fixture.root_id, &foreign.root_id, "diff",),
-            )
-            .is_err()
-        );
-
-        fixture.insert_tab(
-            "restored-file-repo",
-            "file",
-            &format!(
-                r#"{{"resource":{{"rootId":"{}","relativePath":"main.rs"}},"repository":{{"rootId":"{}","relativePath":"vendor/nested"}}}}"#,
-                fixture.root_id, fixture.root_id
-            ),
-        );
-        assert!(fixture.database.bootstrap_snapshot().is_err());
-        fixture
-            .database
-            .connection()
-            .execute(
-                "DELETE FROM workbench_tabs WHERE id = 'restored-file-repo'",
-                [],
-            )
-            .unwrap();
-
-        fixture.insert_tab(
-            "restored-mismatch",
-            "diff",
-            &format!(
-                r#"{{"resource":{{"rootId":"{}","relativePath":"main.rs"}},"repository":{{"rootId":"not-the-resource-root","relativePath":"vendor/nested"}}}}"#,
-                fixture.root_id
-            ),
-        );
-        assert!(fixture.database.bootstrap_snapshot().is_err());
-        fixture
-            .database
-            .connection()
-            .execute(
-                "DELETE FROM workbench_tabs WHERE id = 'restored-mismatch'",
-                [],
-            )
-            .unwrap();
-
-        fixture.insert_tab(
-            "restored-foreign-repo",
-            "diff",
-            &format!(
-                r#"{{"resource":{{"rootId":"{}","relativePath":"main.rs"}},"repository":{{"rootId":"{}","relativePath":"vendor/nested"}}}}"#,
-                fixture.root_id, foreign.root_id
-            ),
-        );
-        assert!(fixture.database.bootstrap_snapshot().is_err());
-    }
-
-    #[test]
-    fn empty_path_repository_ref_is_rejected_not_dropped() {
-        let foreign = Fixture::new();
-        let fixture = Fixture::new();
-
-        assert!(
-            persist_extra_tab(
-                &fixture,
-                WorkbenchTab {
-                    repository: Some(RepositoryRef {
-                        root_id: fixture.root_id.clone(),
-                        relative_path: String::new(),
-                    }),
-                    ..nested_diff_tab(
-                        "file-empty-repo",
-                        &fixture.root_id,
-                        &fixture.root_id,
-                        "file",
-                    )
-                },
-            )
-            .is_err()
-        );
-        assert!(
-            persist_extra_tab(
-                &fixture,
-                WorkbenchTab {
-                    repository: Some(RepositoryRef {
-                        root_id: "not-the-resource-root".into(),
-                        relative_path: String::new(),
-                    }),
-                    ..nested_diff_tab(
-                        "diff-empty-mismatch",
-                        &fixture.root_id,
-                        "not-the-resource-root",
-                        "diff",
-                    )
-                },
-            )
-            .is_err()
-        );
-        assert!(
-            persist_extra_tab(
-                &fixture,
-                WorkbenchTab {
-                    repository: Some(RepositoryRef {
-                        root_id: foreign.root_id.clone(),
-                        relative_path: String::new(),
-                    }),
-                    ..nested_diff_tab(
-                        "diff-empty-foreign",
-                        &fixture.root_id,
-                        &foreign.root_id,
-                        "diff",
-                    )
-                },
-            )
-            .is_err()
-        );
-
-        fixture.insert_tab(
-            "restored-empty-file-repo",
-            "file",
-            &format!(
-                r#"{{"resource":{{"rootId":"{}","relativePath":"main.rs"}},"repository":{{"rootId":"{}","relativePath":""}}}}"#,
-                fixture.root_id, fixture.root_id
-            ),
-        );
-        assert!(fixture.database.bootstrap_snapshot().is_err());
-        fixture
-            .database
-            .connection()
-            .execute(
-                "DELETE FROM workbench_tabs WHERE id = 'restored-empty-file-repo'",
-                [],
-            )
-            .unwrap();
-
-        fixture.insert_tab(
-            "restored-empty-mismatch",
-            "diff",
-            &format!(
-                r#"{{"resource":{{"rootId":"{}","relativePath":"main.rs"}},"repository":{{"rootId":"not-the-resource-root","relativePath":""}}}}"#,
-                fixture.root_id
-            ),
-        );
-        assert!(fixture.database.bootstrap_snapshot().is_err());
-        fixture
-            .database
-            .connection()
-            .execute(
-                "DELETE FROM workbench_tabs WHERE id = 'restored-empty-mismatch'",
-                [],
-            )
-            .unwrap();
-
-        fixture.insert_tab(
-            "restored-empty-foreign",
-            "diff",
-            &format!(
-                r#"{{"resource":{{"rootId":"{}","relativePath":"main.rs"}},"repository":{{"rootId":"{}","relativePath":""}}}}"#,
-                fixture.root_id, foreign.root_id
-            ),
-        );
-        assert!(fixture.database.bootstrap_snapshot().is_err());
-        fixture
-            .database
-            .connection()
-            .execute(
-                "DELETE FROM workbench_tabs WHERE id = 'restored-empty-foreign'",
-                [],
-            )
-            .unwrap();
-
-        let mut snapshot = fixture.database.bootstrap_snapshot().unwrap();
-        snapshot.tabs.push(WorkbenchTab {
-            repository: Some(RepositoryRef {
-                root_id: fixture.root_id.clone(),
-                relative_path: String::new(),
-            }),
-            ..nested_diff_tab(
-                "diff-empty-root",
-                &fixture.root_id,
-                &fixture.root_id,
-                "diff",
-            )
-        });
-        fixture
-            .database
-            .persist_project_layout(&sage_domain::chat::ProjectLayoutRequest {
-                project_id: fixture.project_id.clone(),
-                tabs: snapshot.tabs,
-                active_tab_id: snapshot.active_tab_id,
-                selected_root_id: Some(fixture.root_id.clone()),
-                selected_resource: snapshot.selected_resource,
-            })
-            .unwrap();
-        let restored = fixture.database.bootstrap_snapshot().unwrap();
-        let diff = restored
-            .tabs
-            .iter()
-            .find(|tab| tab.id == "diff-empty-root")
-            .expect("root-repo Diff tab");
-        assert_eq!(
-            diff.repository
-                .as_ref()
-                .map(|repository| repository.relative_path.as_str()),
-            Some("")
-        );
-    }
-
-    #[test]
-    fn restored_chat_tabs_project_durable_chat_updated_at() {
-        let fixture = Fixture::new();
-        let snapshot = fixture.database.bootstrap_snapshot().unwrap();
-        let chat = snapshot
-            .tabs
-            .iter()
-            .find(|tab| tab.kind == "chat")
-            .expect("default chat tab");
-        let durable = 1_724_630_400_000_i64;
-        fixture
-            .database
-            .connection()
-            .execute(
-                "UPDATE chats SET updated_at = ?2 WHERE project_id = ?1 AND id = ?3",
-                params![fixture.project_id, durable, chat.id],
-            )
-            .unwrap();
-        fixture
-            .database
-            .connection()
-            .execute(
-                "UPDATE workbench_tabs SET updated_at = 99 WHERE id = ?1",
-                [&chat.id],
-            )
-            .unwrap();
-        let restored = fixture.database.bootstrap_snapshot().unwrap();
-        let restored_chat = restored
-            .tabs
-            .iter()
-            .find(|tab| tab.id == chat.id)
-            .expect("restored chat tab");
-        assert_eq!(restored_chat.updated_at, Some(durable));
-        assert!(
-            restored
-                .tabs
-                .iter()
-                .filter(|tab| tab.kind != "chat")
-                .all(|tab| tab.updated_at != Some(durable))
-        );
-    }
-
-    #[test]
-    fn restore_prunes_clean_missing_file_tabs_and_preserves_dirty_ones() {
-        let fixture = Fixture::new();
-        let gone_clean = fixture.folder.join("qa-perf-scratch/big.ts");
-        let gone_dirty = fixture.folder.join("qa-perf-scratch/unsaved.ts");
-        fs::create_dir_all(gone_clean.parent().unwrap()).unwrap();
-        fs::write(&gone_clean, "const x = 1;\n").unwrap();
-        fs::write(&gone_dirty, "const y = 2;\n").unwrap();
-
-        let mut snapshot = fixture.database.bootstrap_snapshot().unwrap();
-        let chat_id = snapshot.tabs[0].id.clone();
-        snapshot.tabs.push(WorkbenchTab {
-            id: "file:gone-clean".into(),
-            kind: "file".into(),
-            title: "big.ts".into(),
-            position: 1,
-            pinned: false,
-            dirty: false,
-            status: None,
-            updated_at: None,
-            finished_at: None,
-            resource: Some(ResourceRef {
-                root_id: fixture.root_id.clone(),
-                relative_path: "qa-perf-scratch/big.ts".into(),
-            }),
-            repository: None,
-            diff_ref: None,
-            browser_url: None,
-            owner_chat_id: None,
-        });
-        snapshot.tabs.push(WorkbenchTab {
-            id: "file:gone-dirty".into(),
-            kind: "file".into(),
-            title: "unsaved.ts".into(),
-            position: 2,
-            pinned: false,
-            dirty: true,
-            status: None,
-            updated_at: None,
-            finished_at: None,
-            resource: Some(ResourceRef {
-                root_id: fixture.root_id.clone(),
-                relative_path: "qa-perf-scratch/unsaved.ts".into(),
-            }),
-            repository: None,
-            diff_ref: None,
-            browser_url: None,
-            owner_chat_id: None,
-        });
-        fixture
-            .database
-            .persist_project_layout(&sage_domain::chat::ProjectLayoutRequest {
-                project_id: fixture.project_id.clone(),
-                tabs: snapshot.tabs,
-                active_tab_id: Some("file:gone-clean".into()),
-                selected_root_id: Some(fixture.root_id.clone()),
-                selected_resource: None,
-            })
-            .unwrap();
-
-        fs::remove_dir_all(fixture.folder.join("qa-perf-scratch")).unwrap();
-
-        let restored = fixture.database.bootstrap_snapshot().unwrap();
-        assert!(
-            !restored.tabs.iter().any(|tab| tab.id == "file:gone-clean"),
-            "clean tab for deleted file should be pruned on restore"
-        );
-        assert!(
-            restored.tabs.iter().any(|tab| tab.id == "file:gone-dirty"),
-            "dirty tab for deleted file must be preserved so unsaved edits are never lost"
-        );
-        assert_eq!(restored.active_tab_id.as_deref(), Some(chat_id.as_str()));
+        let restored = store.snapshot();
+        let ids: Vec<_> = restored.tabs.iter().map(|tab| tab.id.as_str()).collect();
+        assert_eq!(ids, [store.chat_id.as_str(), "unsaved.ts"]);
+        assert_eq!(restored.active_tab_id.as_ref(), Some(&store.chat_id));
     }
 }

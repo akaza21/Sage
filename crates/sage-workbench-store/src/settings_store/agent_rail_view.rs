@@ -115,10 +115,7 @@ pub(super) fn migrate(connection: &Connection) -> AppResult<()> {
 
 impl SettingsStore {
     pub fn agent_rail_view(&self) -> AppResult<AgentRailView> {
-        let connection = self
-            .0
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let connection = self.lock();
         let stored = connection
             .query_row(
                 "SELECT organize, ordering, show_subtitle, show_timestamps, show_status_badges, auto_pin
@@ -178,10 +175,7 @@ impl SettingsStore {
             AgentRailOrdering::Recency => "recency",
             AgentRailOrdering::Manual => "manual",
         };
-        let connection = self
-            .0
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let connection = self.lock();
         connection
             .execute(
                 "INSERT INTO agent_rail_view(

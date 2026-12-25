@@ -1,10 +1,3 @@
-//! Chat-title contracts:
-//! 1. W57-P1-1: Antigravity never starts an out-of-band `agy -p` title; it stays
-//!    on Sage's heuristic prompt title (no process, no argv prompt).
-//! 2. W57-P2-3: a completed chat whose title is deferred behind another chat's
-//!    active turn opens no SQLite claim transaction until admission frees, backs
-//!    its poll cadence off, and then generates its title exactly once.
-
 use std::{
     path::Path,
     sync::{

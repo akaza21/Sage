@@ -13,10 +13,10 @@ use sage_acp_protocol::{
 
 use super::{
     StoreError,
-    chat_change::ChatChange,
+    chat_change::{ChatChange, SessionMutation},
     facts::commit,
-    session_head::{HeadSession, resumable_conversation},
-    sessions::{SessionMutation, StartSessionCommand, validate_start},
+    session_head::{HeadSession, install_head, resumable_conversation},
+    sessions::{StartSessionCommand, validate_start},
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -117,14 +117,17 @@ pub fn replace_session_head(
     } else {
         None
     };
-    let session_id = change.install_head(HeadSession {
-        binding_id: start.binding_id.as_str(),
-        binding_digest: &start.binding_digest,
-        harness_version: start.harness_version.as_ref().map(|v| v.as_str()),
-        model_id: start.model_id.as_ref().map(|v| v.as_str()),
-        native: None,
-        resumes_session_id: resumed.as_deref(),
-    })?;
+    let session_id = install_head(
+        &change,
+        HeadSession {
+            binding_id: start.binding_id.as_str(),
+            binding_digest: &start.binding_digest,
+            harness_version: start.harness_version.as_ref().map(|v| v.as_str()),
+            model_id: start.model_id.as_ref().map(|v| v.as_str()),
+            native: None,
+            resumes_session_id: resumed.as_deref(),
+        },
+    )?;
 
     if let Some((prev_id, prev_binding, prev_model)) = &previous_harness {
         if prev_binding == start.binding_id.as_str()

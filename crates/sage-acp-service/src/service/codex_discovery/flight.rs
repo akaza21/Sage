@@ -1,3 +1,4 @@
+use sage_core::sync::lock;
 use std::{
     sync::{Arc, Condvar, Mutex},
     time::Instant,
@@ -39,18 +40,12 @@ impl DiscoveryFlight {
     }
 
     pub(super) fn complete(&self, result: Result<CodexDiscoveryResponse, CodexDiscoveryRunError>) {
-        *self
-            .result
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(result);
+        *lock(&self.result) = Some(result);
         self.changed.notify_all();
     }
 
     fn is_complete(&self) -> bool {
-        self.result
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .is_some()
+        lock(&self.result).is_some()
     }
 
     pub(super) fn wait_until(

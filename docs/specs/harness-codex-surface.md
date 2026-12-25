@@ -2,7 +2,7 @@
 
 - **Harness ID:** `codex`
 - **Binding ID:** `codex-app-server` (`crates/sage-binding-codex`)
-- **Latest Checked CLI / Protocol Surface:** `codex-cli 0.177.3` (`@openai/codex@0.177.3`), checked against repo wire contract `0.167.1` and proven builds registry (`codex_proven_builds.json`)
+- **Latest Checked CLI / Protocol Surface:** `codex-cli 0.177.3` (`@openai/codex@0.177.3`), checked against repo wire contract `0.167.1` and the tested version in `codex_compatibility.rs`
 - **Transport:** Out-of-process JSON-RPC 2.0 over stdio (`codex app-server`)
 - **Owner:** Rust backend (`sage-binding-codex`, `sage-acp-core`, `sage-acp-protocol`, `sage-acp-runtime`, `sage-acp-service`, `sage-acp-store`) -> `sage-ui-model` -> `apps/sage-gpui`
 
@@ -11,9 +11,9 @@
 ## 1. Discovery, Admission & Process Containment
 
 - **Discovery (`sage-harness-catalog`):** Locates `codex` (`codex.exe`, or on Windows the `codex.cmd` that npm, pnpm, yarn or Volta made, whose `codex.js` Sage starts with Node) and parses `codex --version`.
-- **Admission & Build Characterisation (`crates/sage-binding-codex`, `crates/sage-acp-protocol/src/codex_proven_builds.json`):**
+- **Admission & Build Characterisation (`crates/sage-binding-codex`, `crates/sage-acp-protocol/src/codex_compatibility.rs`):**
   - Verifies executable canonical path, SHA-256, byte length, and `initialize` identity (`userAgent`, `codexHome`, platform fields).
-  - Proven builds table marks verified versions (`Characterised`); newer builds on the `0.x` line degrade gracefully or admit observed capabilities (`NewerThanTested`) without hard-failing when compatible.
+  - Versions up to the tested one are `Characterised`; newer builds on the `0.x` line degrade gracefully or admit observed capabilities (`NewerThanTested`) without hard-failing when compatible.
   - Updated for `0.177.3` compatibility (`0.167.1 -> 0.177.3` schema diff verified: zero breaking changes to the 19 `ThreadItem` variants; additive `thread/sample/textDelta`, `thread/search/partial`, `account/securitySetup/read`, `modelProvider/*`).
 - **Process Containment:** Both live sessions and short-lived `codex app-server` discovery/usage probes (`discovery/probe.rs`) run inside `ProcessTree` (Windows Job Object) / `ProcessGroup` (Unix) with strict `cleanup_end` deadline and zero-orphan verification (`MAX_UNRESOLVED = 4`).
 

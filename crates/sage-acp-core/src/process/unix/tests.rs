@@ -1,50 +1,11 @@
-use std::{
-    ffi::OsString,
-    fs::File,
-    io::Read,
-    time::{Duration, Instant},
-};
-
-use sha2::{Digest, Sha256};
-use uuid::Uuid;
+use std::time::{Duration, Instant};
 
 use super::*;
-use crate::process::{
-    ArtifactExpectation, BoundedEnvironment, BoundedOsArgs, LaunchSpec, RequiredContainment,
-    TreeCapacityPool, TreeExit,
-};
-use sage_acp_protocol::contract::{ProjectGeneration, SageProjectId, SageRootId};
+use crate::process::{TreeCapacityPool, TreeExit};
 use sage_process::error::LaunchError;
-use sage_project::ProjectRootAuthority;
 
-fn shell_spec(script: &str) -> LaunchSpec {
-    let path = std::fs::canonicalize("/bin/sh").unwrap();
-    let mut file = File::open(&path).unwrap();
-    let bytes = file.metadata().unwrap().len();
-    let mut hash = Sha256::new();
-    let mut chunk = [0_u8; 8 * 1024];
-    loop {
-        let read = file.read(&mut chunk).unwrap();
-        if read == 0 {
-            break;
-        }
-        hash.update(&chunk[..read]);
-    }
-    LaunchSpec::new(
-        Uuid::nil(),
-        7,
-        ArtifactExpectation::new(Uuid::nil(), path, hash.finalize().into(), bytes).unwrap(),
-        BoundedOsArgs::new(vec![OsString::from("-c"), OsString::from(script)]).unwrap(),
-        BoundedEnvironment::new(Vec::new()).unwrap(),
-        ProjectRootAuthority::for_test(
-            SageProjectId::parse("project-unix-process").unwrap(),
-            ProjectGeneration::ZERO,
-            SageRootId::parse("root-unix-process").unwrap(),
-            &std::env::current_dir().unwrap(),
-        )
-        .unwrap(),
-        RequiredContainment::TrustedCooperativeTree,
-    )
+fn shell_spec(script: &str) -> crate::process::LaunchSpec {
+    shell_spec_for_test(7, script)
 }
 
 #[test]

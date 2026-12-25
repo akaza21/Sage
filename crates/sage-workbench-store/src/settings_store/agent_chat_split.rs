@@ -62,10 +62,7 @@ pub(super) fn migrate(connection: &Connection) -> AppResult<()> {
 impl SettingsStore {
     pub fn agent_chat_split(&self, project_id: &str) -> AppResult<Option<AgentChatSplit>> {
         validate_id("project_id", project_id)?;
-        let connection = self
-            .0
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let connection = self.lock();
         connection
             .query_row(
                 "SELECT project_id, primary_chat_id, secondary_chat_id, split_percent
@@ -98,10 +95,7 @@ impl SettingsStore {
             .split_percent
             .clamp(MIN_SPLIT_PERCENT, MAX_SPLIT_PERCENT);
 
-        let connection = self
-            .0
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let connection = self.lock();
         let latest: i64 = connection
             .query_row(
                 "SELECT COALESCE(MAX(updated_at), 0) FROM agent_chat_splits",
@@ -145,10 +139,7 @@ impl SettingsStore {
 
     pub fn clear_agent_chat_split(&self, project_id: &str) -> AppResult<()> {
         validate_id("project_id", project_id)?;
-        let connection = self
-            .0
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let connection = self.lock();
         connection
             .execute(
                 "DELETE FROM agent_chat_splits WHERE project_id = ?1",

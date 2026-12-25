@@ -30,8 +30,6 @@ pub use live_runner::{
 };
 pub use live_worker::FirstTurnWorkerContext;
 pub(crate) use live_worker::{FirstTurnWorkerRecovery, FirstTurnWorkerState};
-#[cfg(any(test, feature = "test-support"))]
-pub(crate) use mailbox::PromptIntent;
 pub(crate) use mailbox::ReaderTerminal;
 pub(crate) use mailbox::{CancelIntent, ControlMessage};
 pub use mailbox::{DriverMailbox, MailboxError};
@@ -55,14 +53,6 @@ pub use worker_command::ProcessLivePort;
 pub(crate) use worker_command::{WorkerCommand, WorkerEnvelope, WorkerReply};
 use write_fence::WriteFence;
 pub use write_fence::WriteFenceError;
-
-#[cfg(test)]
-pub fn protocol_failure_requests_tree_exit() -> bool {
-    matches!(
-        types::tree_exit(TeardownCause::ProtocolFailure),
-        sage_acp_core::TreeExit::ProtocolFailure
-    )
-}
 
 #[cfg(test)]
 mod tests;

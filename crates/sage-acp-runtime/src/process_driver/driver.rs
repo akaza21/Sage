@@ -90,11 +90,7 @@ impl WorkerResponder {
 )]
 pub(crate) enum DriverStep {
     Progress(#[cfg(any(test, feature = "test-support"))] DriverProgress),
-    YieldWorker {
-        #[cfg(test)]
-        progress: DriverProgress,
-        envelope: WorkerEnvelope,
-    },
+    YieldWorker { envelope: WorkerEnvelope },
 }
 
 impl<H: HarnessProcess, J: AdapterBatchJournal, L: TreeLeaseOwner> ProcessAdapterDriver<H, J, L> {

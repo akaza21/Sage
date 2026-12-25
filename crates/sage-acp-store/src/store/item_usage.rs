@@ -6,8 +6,9 @@ use sage_acp_protocol::contract::{ProjectionRevision, SageItemId};
 
 use super::{
     ItemIngressCommand, StoreError,
-    facts::{append_fact_payload, check_add},
+    facts::append_fact_payload,
     state::item_lifecycle_text,
+    store_error::check_add,
     usage::{self, Growth},
 };
 

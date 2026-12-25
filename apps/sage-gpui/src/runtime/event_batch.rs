@@ -1,5 +1,6 @@
 //! Coalescing helper for draining bursts of `BackendEvent` messages in one UI turn.
 
+use sage_core::sync::lock;
 use std::collections::HashSet;
 use std::sync::{Arc, Mutex};
 
@@ -34,12 +35,7 @@ impl NotificationSink for GpuiProjectionSink {
         }
         // Active-project events are delivered by `publish()`; only forward turn notices for
         // inactive projects whose `publish()` is suppressed so background chats still update.
-        let is_active = self
-            .active_project_id
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .as_deref()
-            == Some(event.project_id.as_str());
+        let is_active = lock(&self.active_project_id).as_deref() == Some(event.project_id.as_str());
         if !is_active {
             let _ = self.tx.send(BackendEvent::ProjectionChanged {
                 project_id: event.project_id.as_str().to_owned(),

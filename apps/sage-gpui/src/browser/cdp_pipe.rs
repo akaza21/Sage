@@ -10,6 +10,7 @@
 //!   oldest on overflow so frozen/hidden tabs never build an unbounded queue — `W3`);
 //! - browser-level events (no `"sessionId"`) to a single host-level handler.
 
+use sage_core::sync::lock;
 use std::collections::HashMap;
 use std::fs::File;
 use std::io::{BufRead, BufReader, BufWriter, Read, Write};
@@ -21,7 +22,7 @@ use std::time::Duration;
 use serde_json::{Value, json};
 
 use super::cdp_wire::{
-    PIPE_CLOSED_ERR, SessionInterceptor, SessionSlot, extract_top_level_cdp_id, lock, wipe_bytes,
+    PIPE_CLOSED_ERR, SessionInterceptor, SessionSlot, extract_top_level_cdp_id, wipe_bytes,
     wipe_string,
 };
 

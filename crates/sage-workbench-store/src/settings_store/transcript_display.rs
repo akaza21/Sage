@@ -80,10 +80,7 @@ pub(super) fn migrate(connection: &Connection) -> AppResult<()> {
 
 impl SettingsStore {
     pub fn transcript_display_prefs(&self) -> AppResult<TranscriptDisplayPrefs> {
-        let connection = self
-            .0
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let connection = self.lock();
         let row = connection
             .query_row(
                 "SELECT tool_turn_display, hide_thinking_blocks, auto_expand_reasoning,
@@ -110,10 +107,7 @@ impl SettingsStore {
         &self,
         prefs: TranscriptDisplayPrefs,
     ) -> AppResult<TranscriptDisplayPrefs> {
-        let connection = self
-            .0
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let connection = self.lock();
         connection
             .execute(
                 "INSERT INTO transcript_display_prefs(

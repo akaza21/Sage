@@ -3,6 +3,7 @@
 //! is next due (open/draft/unknown 2 min, merged/closed and not-found 24 h,
 //! failures back off 1 → 15 min, a rate limit until its reset).
 
+use sage_core::sync::lock;
 use std::{
     collections::HashMap,
     sync::{Mutex, atomic::AtomicBool},
@@ -83,9 +84,7 @@ impl Default for PrRegistry {
 
 impl PrRegistry {
     pub(crate) fn lock(&self) -> std::sync::MutexGuard<'_, PrState> {
-        self.state
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
+        lock(&self.state)
     }
 }
 

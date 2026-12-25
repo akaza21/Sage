@@ -14,8 +14,8 @@ use sage_acp_protocol::{
 use super::{
     StoreError,
     chat_change::ChatChange,
-    facts::ensure_one,
-    session_head::{HeadSession, NativeThread},
+    session_head::{HeadSession, NativeThread, install_head},
+    store_error::ensure_one,
 };
 
 /// A validated loaded-history target of the Chat's live head session.
@@ -235,17 +235,20 @@ pub fn install_fork(
         },
     )?;
     let change = ChatChange::begin(transaction, &source.project_id, child_chat_id, now_millis)?;
-    let session_id = change.install_head(HeadSession {
-        binding_id: &binding_id,
-        binding_digest: &binding_digest,
-        harness_version: harness_version.as_deref(),
-        model_id: model_id.as_deref(),
-        native: Some(NativeThread {
-            external_session_id: external_session_id.as_str(),
-            capabilities_json: &capabilities,
-        }),
-        resumes_session_id: None,
-    })?;
+    let session_id = install_head(
+        &change,
+        HeadSession {
+            binding_id: &binding_id,
+            binding_digest: &binding_digest,
+            harness_version: harness_version.as_deref(),
+            model_id: model_id.as_deref(),
+            native: Some(NativeThread {
+                external_session_id: external_session_id.as_str(),
+                capabilities_json: &capabilities,
+            }),
+            resumes_session_id: None,
+        },
+    )?;
     // The fork continues the parent's session, so it keeps the parent's
     // confirmed config choices.
     crate::session_config::choices::copy(transaction, &source.session_id, &session_id)?;

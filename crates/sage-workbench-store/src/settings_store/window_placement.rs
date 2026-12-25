@@ -47,10 +47,7 @@ fn validate(placement: WindowPlacement) -> AppResult<WindowPlacement> {
 
 impl SettingsStore {
     pub fn window_placement(&self) -> AppResult<Option<WindowPlacement>> {
-        let connection = self
-            .0
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let connection = self.lock();
         connection
             .query_row(
                 "SELECT x, y, width, height, maximized FROM window_placement WHERE singleton = 1",
@@ -71,10 +68,7 @@ impl SettingsStore {
 
     pub fn set_window_placement(&self, placement: WindowPlacement) -> AppResult<()> {
         let placement = validate(placement)?;
-        let connection = self
-            .0
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let connection = self.lock();
         connection
             .execute(
                 "INSERT INTO window_placement (singleton, x, y, width, height, maximized)

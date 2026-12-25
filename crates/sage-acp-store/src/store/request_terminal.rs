@@ -2,10 +2,9 @@ use rusqlite::{OptionalExtension, Transaction, params};
 
 use super::{
     EntityMutation, RequestStateCommand, StoreError,
-    facts::{
-        commit, ensure_one, entity_revision_from_i64, next_projection_revision, publish_projection,
-    },
+    facts::{commit, entity_revision_from_i64, next_projection_revision, publish_projection},
     state::{parse_request_state, request_state_text},
+    store_error::ensure_one,
     terminal::{append_entity_fact, applied, duplicate},
 };
 
@@ -136,16 +135,7 @@ fn terminalize_permission_item(
     external_id: &str,
     normalized_payload_json: &str,
 ) -> Result<(), StoreError> {
-    let tool_state = match command.state {
-        sage_acp_protocol::lifecycle::ServerRequestState::ResolvedAllowed => "completed",
-        sage_acp_protocol::lifecycle::ServerRequestState::ResolvedDeclined => "declined",
-        sage_acp_protocol::lifecycle::ServerRequestState::Cancelled => "cancelled",
-        _ => {
-            return Err(StoreError::InvalidTransition {
-                resource: "request",
-            });
-        }
-    };
+    let tool_state = settled_tool_state(command.state)?;
     ensure_one(
         transaction.execute(
             "UPDATE items SET lifecycle='completed',tool_state=?9,revision=revision+1,
@@ -175,16 +165,7 @@ fn verify_terminal_item(
     external_id: &str,
     normalized_payload_json: &str,
 ) -> Result<(), StoreError> {
-    let tool_state = match command.state {
-        sage_acp_protocol::lifecycle::ServerRequestState::ResolvedAllowed => "completed",
-        sage_acp_protocol::lifecycle::ServerRequestState::ResolvedDeclined => "declined",
-        sage_acp_protocol::lifecycle::ServerRequestState::Cancelled => "cancelled",
-        _ => {
-            return Err(StoreError::InvalidTransition {
-                resource: "request",
-            });
-        }
-    };
+    let tool_state = settled_tool_state(command.state)?;
     let count: i64 = transaction.query_row(
         "SELECT COUNT(*) FROM items WHERE project_id=?1 AND chat_id=?2 AND session_id=?3
          AND turn_id=?4 AND runtime_epoch=?5 AND kind='permissionRequest'
@@ -206,5 +187,19 @@ fn verify_terminal_item(
         Ok(())
     } else {
         Err(StoreError::Corrupt("terminal permission item"))
+    }
+}
+
+fn settled_tool_state(
+    state: sage_acp_protocol::lifecycle::ServerRequestState,
+) -> Result<&'static str, StoreError> {
+    use sage_acp_protocol::lifecycle::ServerRequestState as State;
+    match state {
+        State::ResolvedAllowed => Ok("completed"),
+        State::ResolvedDeclined => Ok("declined"),
+        State::Cancelled => Ok("cancelled"),
+        _ => Err(StoreError::InvalidTransition {
+            resource: "request",
+        }),
     }
 }

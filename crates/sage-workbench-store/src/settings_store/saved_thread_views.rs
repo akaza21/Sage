@@ -1,8 +1,9 @@
 use rusqlite::{Connection, params};
 use sage_core::error::{AppError, AppResult};
+use sage_db::columns::has_column;
 use sage_db::error::SqliteResultExt;
 
-use super::{SettingsStore, table_has_column};
+use super::SettingsStore;
 
 const MAX_SAVED_VIEWS: i64 = 50;
 const MAX_NAME_CHARS: usize = 80;
@@ -35,7 +36,7 @@ pub(super) fn migrate(connection: &Connection) -> AppResult<()> {
         ("layout", "TEXT NOT NULL DEFAULT 'List'"),
         ("has_pull_request", "INTEGER NOT NULL DEFAULT 0"),
     ] {
-        if !table_has_column(connection, "saved_thread_views", column)? {
+        if !has_column(connection, "saved_thread_views", column)? {
             connection
                 .execute_batch(&format!(
                     "ALTER TABLE saved_thread_views ADD COLUMN {column} {definition};"
@@ -58,10 +59,7 @@ fn valid_name(name: &str) -> AppResult<&str> {
 
 impl SettingsStore {
     pub fn saved_thread_views(&self) -> AppResult<Vec<SavedThreadView>> {
-        let connection = self
-            .0
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let connection = self.lock();
         let mut statement = connection
             .prepare(
                 "SELECT name, status, project, query, layout, has_pull_request FROM saved_thread_views
@@ -90,10 +88,7 @@ impl SettingsStore {
                 "The search text is too long to save.".into(),
             ));
         }
-        let connection = self
-            .0
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let connection = self.lock();
         let saved = connection
             .execute(
                 "INSERT INTO saved_thread_views(name, status, project, query, layout, has_pull_request)
@@ -124,9 +119,7 @@ impl SettingsStore {
     pub fn rename_saved_thread_view(&self, name: &str, to: &str) -> AppResult<()> {
         let to = valid_name(to)?;
         let renamed = self
-            .0
             .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .execute(
                 "UPDATE OR IGNORE saved_thread_views SET name = ?2 WHERE name = ?1",
                 [name, to],
@@ -141,9 +134,7 @@ impl SettingsStore {
     }
 
     pub fn delete_saved_thread_view(&self, name: &str) -> AppResult<()> {
-        self.0
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
+        self.lock()
             .execute("DELETE FROM saved_thread_views WHERE name = ?1", [name])
             .db()?;
         Ok(())

@@ -9,8 +9,6 @@ mod recovery;
 mod session_config;
 mod store;
 #[cfg(any(test, feature = "test-support"))]
-pub mod store_fixtures;
-#[cfg(any(test, feature = "test-support"))]
 pub mod test_database;
 
 pub use chat_title::auto_title::auto_title_first_prompt_in;
@@ -20,26 +18,12 @@ pub use db::{
     load_stored_session_config_choices, load_unstarted_continuation, open_migrated_database,
     remember_start_session_config_choice, store_session_config_choice,
 };
-#[cfg(all(any(test, feature = "test-support"), not(windows)))]
-pub use migration::complete_v4_upgrade_for_test;
-#[cfg(any(test, feature = "test-support"))]
-pub use migration::fingerprint::CURRENT_SCHEMA_VERSION;
-#[cfg(any(test, feature = "test-support"))]
-pub use migration::fixture_observation::{
-    FixtureInsufficientSpaceObservation, fixture_insufficient_space_observation,
-};
-#[cfg(any(test, feature = "test-support"))]
-pub use migration::legacy_binding_digest;
 pub use migration::open_or_migrate;
 pub use migration::opened::{LivePathAnchor, OpenedDatabase};
 pub use migration::schema_upgrade::item_kind::apply_through_v18;
-#[cfg(any(test, feature = "test-support"))]
-pub use migration::test_schema::{create_v4, rollback_to_version};
 pub use persisted_limits::{
     MAX_DIRTY_BUFFERS, MAX_RESTORED_TABS, MAX_TOTAL_DIRTY_BYTES, MAX_TOTAL_DIRTY_METADATA_BYTES,
 };
-#[cfg(any(test, feature = "test-support"))]
-pub use project_migration::{migrate_projects, recorded_root_identity};
 pub use project_seed::{
     active_project_in, insert_chat_records, insert_project_row, insert_root, seed_chat_in,
     seed_empty_project,
@@ -94,6 +78,7 @@ pub use store::browser_operations::write::{
 };
 pub use store::cancel::{begin_cancel, turn_is_terminal};
 pub use store::catalog_capabilities::{CatalogRefresh, refresh_catalog_capabilities};
+pub use store::chat_change::SessionMutation;
 pub use store::chat_fork::{ForkSource, fork_source, install_fork, is_temporary};
 pub use store::chat_fork_lineage::{
     ForkLineage, chat_exists, fork_lineage_for_child, rebind_fork_external_session,
@@ -109,6 +94,7 @@ pub use store::child_transcript::{
 #[cfg(any(test, feature = "test-support"))]
 pub use store::commands::{PrepareTurnStore, prepare_turn};
 pub use store::database_store::DatabaseAcpStore;
+pub use store::earlier_edits::{load_oldest_turn_edits, visit_edits_before};
 pub use store::facts::{append_fact_payload, hex_digest};
 pub use store::file_edits::{
     FileEdit, SavedEdit, chat_file_edits, file_edits, last_edit_of_each_file,
@@ -145,8 +131,6 @@ pub use store::repository_pause::{
     clear_repository_lease, mark_repository_lease_kept, project_pause, registered_project_roots,
 };
 pub use store::request_terminal::apply_request_state;
-#[cfg(any(test, feature = "test-support"))]
-pub use store::requests::{DenyOnlyPermissionJournal, PermissionDecisionJournal};
 pub use store::residency::{ParkSessionCommand, park_session_after_zero_process};
 pub use store::rewind::{
     has_identity as rewind_has_identity, record_native_turn, suffix as rewind_suffix,
@@ -169,6 +153,7 @@ pub use store::service_queries::{
 pub use store::session_close::{
     FinalizeCloseCommand, close_session, finalize_close_after_zero_process,
 };
+pub use store::session_head::PENDING_CAPABILITIES_JSON;
 pub use store::session_head::{
     ChatSession, EndedHead, current_or_last_session, ended_head, forgets_earlier_messages,
     runs_next_send, session_chat_and_binding,
@@ -186,8 +171,8 @@ pub use store::session_surface::{
 };
 pub use store::session_switch::{ReplaceSessionHeadCommand, replace_session_head};
 pub use store::sessions::{
-    ActivateSessionCommand, CloseSessionCommand, PENDING_CAPABILITIES_JSON, SessionMutation,
-    StartSessionCommand, activate_session, start_session,
+    ActivateSessionCommand, CloseSessionCommand, StartSessionCommand, activate_session,
+    start_session,
 };
 pub use store::snapshots::FilePairCommand;
 pub use store::store_error::StoreError;

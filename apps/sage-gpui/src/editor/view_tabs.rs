@@ -21,7 +21,7 @@ use super::welcome::render_welcome;
 use crate::ui::cached_unless_screen_reader;
 
 const MAX_UNFINISHED_REVIEWS: usize = 32;
-const MAX_TEXT_WITH_SYNTAX_TREES: usize = 1024 * 1024;
+const MAX_TEXT_WITH_SYNTAX_TREES: usize = 256 * 1024;
 const MAX_SHOWN_SIDES: usize = 2;
 
 const fn shows_changes(kind: &EditorTabKind) -> bool {

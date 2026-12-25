@@ -1,3 +1,4 @@
+use sage_core::sync::lock;
 use std::{
     path::Path,
     sync::{
@@ -122,10 +123,7 @@ impl ContainmentRegistry {
     }
 
     fn release_settled_owners(&self) {
-        let mut owners = self
-            .quarantined
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let mut owners = lock(&self.quarantined);
         for owner in owners.extract_if(.., QuarantinedGitProcess::has_settled) {
             owner.confirm_exit();
         }
@@ -148,10 +146,7 @@ impl ContainmentRegistry {
     pub(super) fn observation(&self) -> (usize, usize, usize, usize) {
         (
             self.unconfirmed_exits.load(Ordering::SeqCst),
-            self.quarantined
-                .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner())
-                .len(),
+            lock(&self.quarantined).len(),
             self.active_reapers.load(Ordering::SeqCst),
             self.reaper_capacity.available_permits(),
         )
@@ -389,10 +384,7 @@ fn abandon(registry: &ContainmentRegistry) {
     registry.abandoning.store(true, Ordering::Release);
     registry.background_capacity.close();
     registry.reaper_capacity.close();
-    let mut owners = registry
-        .quarantined
-        .lock()
-        .unwrap_or_else(|e| e.into_inner());
+    let mut owners = lock(&registry.quarantined);
     for mut owner in owners.drain(..) {
         owner.terminate();
         let _ = owner.child.try_wait();

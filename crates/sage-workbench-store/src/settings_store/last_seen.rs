@@ -18,10 +18,7 @@ pub(super) fn migrate(connection: &Connection) -> AppResult<()> {
 
 impl SettingsStore {
     pub fn last_seen(&self) -> AppResult<Option<i64>> {
-        let connection = self
-            .0
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let connection = self.lock();
         connection
             .query_row("SELECT at FROM last_seen WHERE singleton = 1", [], |row| {
                 row.get(0)
@@ -31,10 +28,7 @@ impl SettingsStore {
     }
 
     pub fn set_last_seen(&self, at: i64) -> AppResult<()> {
-        let connection = self
-            .0
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let connection = self.lock();
         connection
             .execute(
                 "INSERT INTO last_seen(singleton, at) VALUES (1, ?1)

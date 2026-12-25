@@ -1,7 +1,8 @@
+use sage_core::sync::lock;
 use std::{
     collections::{HashMap, HashSet},
     sync::{
-        Mutex, PoisonError,
+        Mutex,
         atomic::{AtomicBool, Ordering},
     },
     time::{Duration, Instant},
@@ -71,7 +72,7 @@ impl View {
 impl IdleRelease {
     pub(crate) fn stop(&self) {
         self.stopped.store(true, Ordering::Release);
-        drop(self.sweep.lock().unwrap_or_else(PoisonError::into_inner));
+        drop(lock(&self.sweep));
     }
 
     pub(crate) fn is_stopped(&self) -> bool {
@@ -86,11 +87,7 @@ impl AcpService {
         sage_acp_core::visibility::set_shown_chat_ids(
             shown.iter().map(|id| id.as_str().to_owned()),
         );
-        let mut view = self
-            .idle_release
-            .view
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner);
+        let mut view = lock(&self.idle_release.view);
         for left in view.shown.take().unwrap_or_default() {
             if !shown.contains(&left) {
                 view.hidden_since.entry(left).or_insert(now);
@@ -110,7 +107,7 @@ impl AcpService {
         under_memory_pressure: bool,
     ) -> Option<usize> {
         let release = &self.idle_release;
-        let _sweep = release.sweep.lock().unwrap_or_else(PoisonError::into_inner);
+        let _sweep = lock(&release.sweep);
         if release.is_stopped() {
             return None;
         }
@@ -142,11 +139,7 @@ impl AcpService {
             .iter()
             .map(|lane| lane.scheduler.active())
             .collect();
-        let mut view = self
-            .idle_release
-            .view
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner);
+        let mut view = lock(&self.idle_release.view);
         view.hidden_since.retain(|chat, _| {
             active
                 .iter()
@@ -190,13 +183,8 @@ impl AcpService {
             .scheduler
             .active()
             .is_some_and(|active| &active.tree == owner && active.idle_since == Some(idle_since));
-        let still_due = || {
-            self.idle_release
-                .view
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .due_with(&owner.chat_id, idle_since, now, limits)
-        };
+        let still_due =
+            || lock(&self.idle_release.view).due_with(&owner.chat_id, idle_since, now, limits);
         if !unchanged || !still_due() || !self.parks_resumably(index) {
             return false;
         }

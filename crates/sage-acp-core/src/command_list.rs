@@ -3,6 +3,7 @@ use sage_acp_protocol::{
     contract::{RuntimeEpoch, SageAgentSessionId, SageChatId, SageProjectId},
     scheduler::RuntimeOwner,
 };
+use sage_core::sync::lock;
 use serde::Serialize;
 use std::sync::{Arc, Mutex};
 
@@ -125,10 +126,7 @@ impl CommandState {
         metadata: &'static placement::TerminalMetadata,
         session: Option<&str>,
     ) {
-        let mut list = self
-            .0
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut list = lock(&self.0);
         if let Some(list) = list.as_mut() {
             metadata.update(&mut list.terminal_handoff, session);
         }
@@ -141,9 +139,7 @@ impl CommandState {
         &self,
         parsed: Result<Vec<AvailableCommand>, AdapterRuntimeError>,
     ) -> Result<(), AdapterRuntimeError> {
-        self.0
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
+        lock(&self.0)
             .as_mut()
             .ok_or(AdapterRuntimeError::Operation)?
             .replace(parsed)
@@ -155,11 +151,7 @@ impl CommandState {
         self.replace(Ok(commands))
     }
     pub fn snapshot(&self) -> CommandList {
-        self.0
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .clone()
-            .unwrap_or_default()
+        lock(&self.0).clone().unwrap_or_default()
     }
     pub fn recompute_placement(
         &self,
@@ -167,10 +159,7 @@ impl CommandState {
         running: Option<&crate::release_version::ReleaseVersion>,
         supports: &dyn Fn(placement::NativeControl) -> bool,
     ) -> Result<(), AdapterRuntimeError> {
-        let mut list = self
-            .0
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut list = lock(&self.0);
         let list = list.as_mut().ok_or(AdapterRuntimeError::Operation)?;
         if placement::recompute_placement(&mut list.commands, table, running, supports) {
             list.next_revision()?;
@@ -178,23 +167,15 @@ impl CommandState {
         Ok(())
     }
     pub fn has(&self, name: &str) -> bool {
-        self.0
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
+        lock(&self.0)
             .as_ref()
             .is_some_and(|list| list.commands.iter().any(|command| command.name == name))
     }
     pub fn revision(&self) -> Option<u64> {
-        self.0
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .as_ref()
-            .map(|list| list.revision)
+        lock(&self.0).as_ref().map(|list| list.revision)
     }
     pub fn validate(&self, revision: u64, text: &str) -> Result<(), AdapterRuntimeError> {
-        self.0
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
+        lock(&self.0)
             .as_ref()
             .ok_or(AdapterRuntimeError::Operation)?
             .validate(revision, text)
@@ -204,9 +185,7 @@ impl CommandState {
         revision: u64,
         text: &str,
     ) -> Result<AvailableCommand, AdapterRuntimeError> {
-        self.0
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
+        lock(&self.0)
             .as_ref()
             .ok_or(AdapterRuntimeError::Operation)?
             .find(revision, text)
@@ -214,10 +193,7 @@ impl CommandState {
             .ok_or(AdapterRuntimeError::UnsupportedCommand)
     }
     fn close(&self) {
-        self.0
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .take();
+        lock(&self.0).take();
     }
 }
 
@@ -247,15 +223,10 @@ pub struct CommandChannel {
 }
 impl CommandChannel {
     fn slot(&self) -> std::sync::MutexGuard<'_, Option<Slot>> {
-        self.slot
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
+        lock(&self.slot)
     }
     pub fn set_sink(&self, sink: CommandNoticeSink) {
-        *self
-            .sink
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(sink);
+        *lock(&self.sink) = Some(sink);
     }
     pub fn reserve(&self, owner: RuntimeOwner) {
         let mut slot = self.slot();
@@ -306,11 +277,7 @@ impl CommandChannel {
         self.emit(owner, revision);
     }
     fn emit(&self, owner: &RuntimeOwner, revision: u64) {
-        let sink = self
-            .sink
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .clone();
+        let sink = lock(&self.sink).clone();
         if let Some(sink) = sink {
             sink(CommandsChangedV1 {
                 schema_version: 1,

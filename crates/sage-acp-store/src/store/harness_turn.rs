@@ -8,9 +8,10 @@ use sage_acp_protocol::{
 use super::{
     MutationDisposition, StoreError, TurnMutation, TurnMutationCommand,
     facts::{
-        append_fact, commit, ensure_one, entity_revision_from_i64, next_projection_revision,
+        append_fact, commit, entity_revision_from_i64, next_projection_revision,
         projection_from_i64, publish_projection,
     },
+    store_error::ensure_one,
     turn_admission::{ensure_repository_unleased, require_current_runtime},
     usage::{self, Growth},
 };
@@ -72,14 +73,8 @@ fn open_harness_turn_in(
         ..Growth::default()
     };
     usage::ensure_capacity(transaction, command.session_id.as_str(), growth)?;
-    let ordinal: i64 = transaction.query_row(
-        "SELECT COALESCE(MAX(ordinal), -1) + 1 FROM turns WHERE session_id=?1",
-        [command.session_id.as_str()],
-        |row| row.get(0),
-    )?;
-    if ordinal < 0 {
-        return Err(StoreError::CounterExhausted);
-    }
+    let ordinal =
+        super::turn_admission::next_turn_ordinal(transaction, command.session_id.as_str())?;
     let projection = next_projection_revision(
         transaction,
         command.project_id.as_str(),

@@ -25,16 +25,6 @@ pub(crate) fn needs_terminal_capture(mutations: &[StoreMutation]) -> bool {
 
 fn terminal_scope(mutation: &StoreMutation) -> Option<TerminalScope<'_>> {
     match mutation {
-        #[cfg(test)]
-        StoreMutation::TurnTerminal {
-            command, terminal, ..
-        } if terminal.is_terminal() => Some((
-            command.project_id.as_str(),
-            command.chat_id.as_str(),
-            command.session_id.as_str(),
-            command.runtime_epoch.get(),
-            Some(command.turn_id.as_str()),
-        )),
         StoreMutation::ObserveSend {
             command,
             observation: SendObservation::PossibleBytes | SendObservation::ProcessLost,

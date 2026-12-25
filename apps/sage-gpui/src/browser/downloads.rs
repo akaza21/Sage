@@ -12,6 +12,7 @@ use std::sync::{Arc, Mutex, OnceLock, Weak};
 use std::time::{Duration, Instant};
 
 use sage_browser::{BrowsingHistory, DownloadRegistry, NavigationProvenance};
+use sage_core::sync::lock;
 use sage_workbench_store::{BrowserPreferences, PersistedDownload};
 
 use super::cdp_pipe::CdpPipeBus;
@@ -185,7 +186,7 @@ pub(super) fn manager() -> &'static BrowserDownloadsManager {
 }
 
 pub(super) fn lock_downloads() -> std::sync::MutexGuard<'static, DownloadsInner> {
-    super::cdp_wire::lock(&manager().inner)
+    lock(&manager().inner)
 }
 
 pub(super) fn bump_revision() {

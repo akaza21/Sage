@@ -150,6 +150,16 @@ fn pi_bridge_journey_denied_permission_and_cancel_clear_pending_bytes() {
     );
     j.assert_nothing_pending();
     assert_eq!(j.file("a.txt"), None);
+    let end = json!({"type":"tool_execution_end","toolCallId":"tool-1","toolName":"write",
+        "result":{"content":text_content("refused")},"isError":true});
+    let ended = feed(&mut j.runtime, end, "refused tool ends");
+    assert!(any_event(&ended, |event| matches!(
+        event,
+        AdapterEvent::Item {
+            tool_state: Some(ToolState::Declined),
+            ..
+        }
+    )));
 
     let mut j = asked_to_write("agent");
     j.runtime.command(AdapterCommand::Cancel).unwrap();

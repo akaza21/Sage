@@ -157,10 +157,7 @@ impl DiscoveryCache {
                 }]
             })
             .unwrap_or_default();
-        *self
-            .entry
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(CachedDiscovery {
+        *sage_core::sync::lock(&self.entry) = Some(CachedDiscovery {
             key: CacheKey {
                 scope: scope.clone(),
                 runtime_epoch,

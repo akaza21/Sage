@@ -1,12 +1,6 @@
 use std::collections::VecDeque;
 
 use sage_core::limits::CONTROL_ITEM_BYTES;
-#[cfg(any(test, feature = "test-support"))]
-use sage_core::limits::LIMITS;
-
-#[cfg(any(test, feature = "test-support"))]
-use super::OutboundFrame;
-
 mod bounded;
 mod reply_lane;
 pub(crate) use bounded::BoundedQueue;
@@ -256,55 +250,5 @@ impl<T> ReservedQueue<T> {
         self.data.entries.iter().all(|(item, _, _)| predicate(item))
             && self.reply.all_items_match(&mut predicate)
             && self.control.iter().all(|entry| predicate(&entry.item))
-    }
-}
-
-/// The fixture host's bounded outbound queue for adapter payloads. Capacity
-/// counts each frame's newline delimiter, so retained wire bytes cannot exceed
-/// the frozen egress ceiling.
-#[cfg(any(test, feature = "test-support"))]
-pub struct EgressQueue {
-    frames: ReservedQueue<OutboundFrame>,
-}
-
-#[cfg(any(test, feature = "test-support"))]
-impl EgressQueue {
-    pub fn new() -> Result<Self, QueueError> {
-        Self::with_limits(
-            LIMITS.queues.egress_frames as usize,
-            LIMITS.queues.egress_bytes as usize,
-            LIMITS.queues.egress_control_frames_inside_total as usize,
-            LIMITS.queues.egress_control_bytes_inside_total as usize,
-        )
-    }
-
-    fn with_limits(
-        total_count: usize,
-        total_bytes: usize,
-        control_count: usize,
-        control_bytes: usize,
-    ) -> Result<Self, QueueError> {
-        Ok(Self {
-            frames: ReservedQueue::new(total_count, total_bytes, control_count, control_bytes)?,
-        })
-    }
-
-    pub fn try_push_data(&mut self, frame: OutboundFrame) -> Result<(), QueueError> {
-        let bytes = frame.wire_len();
-        self.frames.try_push_data_with(bytes, || frame)
-    }
-
-    pub fn try_push_control(
-        &mut self,
-        frame: OutboundFrame,
-        deadline_ms: u64,
-    ) -> Result<(), QueueError> {
-        let bytes = frame.wire_len();
-        self.frames
-            .try_push_control_with(bytes, deadline_ms, || frame)
-    }
-
-    pub fn pop(&mut self) -> Option<OutboundFrame> {
-        self.frames.pop()
     }
 }

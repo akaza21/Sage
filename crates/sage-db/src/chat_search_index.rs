@@ -2,6 +2,7 @@ use std::{path::Path, sync::Mutex};
 
 use rusqlite::{Connection, OptionalExtension, params};
 use sage_core::error::AppResult;
+use sage_core::sync::lock;
 
 use crate::error::SqliteResultExt;
 
@@ -184,7 +185,7 @@ impl ChatSearchIndex {
             .prepare_cached(
                 "SELECT chat_id, session_id, turn_id, content
                  FROM chat_search_items
-                 WHERE project_id = ?1 AND instr(content, ?2) > 0
+                 WHERE project_id = ?1 AND instr(lower(content), lower(?2)) > 0
                  ORDER BY created_at DESC, ordinal DESC, item_id ASC
                  LIMIT ?3",
             )
@@ -223,9 +224,7 @@ impl ChatSearchIndex {
     }
 
     fn lock(&self) -> std::sync::MutexGuard<'_, Connection> {
-        self.connection
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
+        lock(&self.connection)
     }
 }
 

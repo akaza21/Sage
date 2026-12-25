@@ -693,7 +693,10 @@ fn the_address_follows_the_page_and_a_download_keeps_the_page(cx: &mut TestAppCo
     wait_for_download(vcx, "notes.txt", DownloadRowState::Completed);
     let saved = std::fs::read_to_string(downloads.join("notes.txt"));
     assert_eq!(saved.unwrap(), "hello");
-    assert_eq!(title(vcx, &pane), "/page", "a download keeps the page");
+    wait_for(vcx, "a download keeps the page", |vcx| {
+        address(vcx) == url("page")
+    });
+    assert_eq!(title(vcx, &pane), "/page");
     vcx.simulate_keystrokes("alt-left");
     wait_for_title(vcx, &pane, "/before");
 

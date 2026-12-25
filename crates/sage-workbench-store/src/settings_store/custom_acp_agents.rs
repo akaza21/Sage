@@ -89,10 +89,7 @@ pub fn validate_custom_acp_agent(
 
 impl SettingsStore {
     pub fn custom_acp_agents(&self) -> AppResult<Vec<CustomAcpAgent>> {
-        let connection = self
-            .0
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let connection = self.lock();
         let mut statement = connection
             .prepare(
                 "SELECT number, name, executable, args_json, env_json
@@ -137,10 +134,7 @@ impl SettingsStore {
         let (name, executable, args) = validate_custom_acp_agent(draft)?;
         let args_json =
             serde_json::to_string(&args).map_err(|_| invalid("arguments are invalid"))?;
-        let mut connection = self
-            .0
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut connection = self.lock();
         let transaction = connection.transaction().db()?;
         match draft.id.as_deref() {
             Some(id) => {
@@ -171,9 +165,7 @@ impl SettingsStore {
 
     pub fn remove_custom_acp_agent(&self, id: &str) -> AppResult<()> {
         let number = custom_acp_number(id).ok_or_else(|| invalid("id is unknown"))?;
-        self.0
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
+        self.lock()
             .execute(
                 "DELETE FROM custom_acp_agent_entries WHERE number=?1",
                 [number],

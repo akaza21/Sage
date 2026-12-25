@@ -111,12 +111,7 @@ impl<H: HarnessProcess, J: ActivationJournal> ActivationProcessDriver<H, J> {
             }
         };
         match pump.try_into_teardown_parts() {
-            Ok(parts) => Ok(ActivationZeroProcessHandoff {
-                parts,
-                proof,
-                #[cfg(test)]
-                _first_delivery_unknown: first_delivery_unknown,
-            }),
+            Ok(parts) => Ok(ActivationZeroProcessHandoff { parts, proof }),
             Err(error) => {
                 let (pump, _) = *error;
                 Err(Box::new(ActivationRebindFailure {

@@ -168,7 +168,7 @@ fn load_turn_items(
         turn.item_before,
         query_limit,
     ])?;
-    let mut items = Vec::with_capacity(remaining.min(256));
+    let mut items = Vec::new();
     let mut previous_id: Option<String> = None;
     let mut last_accepted_ordinal = None;
     let mut more = false;

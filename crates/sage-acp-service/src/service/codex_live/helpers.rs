@@ -10,6 +10,7 @@ use crate::service::{
 use sage_acp_protocol::scheduler::RuntimeOwner;
 use sage_acp_runtime::{HostError, LiveRunnerExit, LiveRunnerHandle};
 use sage_core::limits::LIMITS;
+use sage_core::sync::lock;
 
 use super::types::PendingCodexRecovery;
 
@@ -63,9 +64,7 @@ pub(super) fn observe_runner(
             if recovered
                 && let (Some(recovery), Some(runner)) = (recovery.upgrade(), weak_runner.upgrade())
             {
-                let mut retained = recovery
-                    .lock()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner);
+                let mut retained = lock(&recovery);
                 if retained.is_none() {
                     *retained = Some(PendingCodexRecovery::Runner {
                         owner: owner.clone(),
@@ -73,18 +72,10 @@ pub(super) fn observe_runner(
                     });
                 }
             }
-            if let Some(active) = active
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .take()
-            {
+            if let Some(active) = lock(&active).take() {
                 active.settle(Err(sage_binding_codex::CodexDiscoveryRunError::Cleanup));
             }
-        } else if let Some(active) = active
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .take()
-        {
+        } else if let Some(active) = lock(&active).take() {
             active.settle(Ok(()));
         }
     });

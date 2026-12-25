@@ -5,6 +5,7 @@ use std::time::{Duration, Instant};
 
 use gpui::Context;
 use sage_acp_protocol::intent::PageCursor;
+use sage_domain::repository::FileChange;
 use sage_workbench_store::NotificationPreference;
 
 use super::WorkbenchState;
@@ -37,6 +38,7 @@ pub(super) struct AsyncRefreshState {
     pub repo_generation: u64,
     pub threads: super::threads::Threads,
     pub last_chat_page_refresh: std::collections::HashMap<String, std::time::Instant>,
+    pub earlier_edits: std::collections::HashMap<String, EarlierEdits>,
     pub chat_page_load_gen: std::collections::HashMap<String, u64>,
     pub pending_visible_chat_loads: Vec<(String, String)>,
     pub pending_chat_page_reloads: std::collections::HashMap<String, String>,
@@ -357,5 +359,22 @@ impl WorkbenchState {
             &self.flattened_repo_changes(),
             older,
         )
+    }
+}
+
+pub(crate) struct EarlierEdits {
+    pub(super) oldest_turn: sage_acp_protocol::contract::SageTurnId,
+    pub(super) in_oldest_turn: Vec<FileChange>,
+    pub(super) before_page: Vec<FileChange>,
+    pub(super) count: Option<gpui::Task<()>>,
+}
+
+impl EarlierEdits {
+    pub(super) fn files(&self) -> impl Iterator<Item = &FileChange> {
+        self.in_oldest_turn.iter().chain(&self.before_page)
+    }
+
+    pub(super) fn fits(&self, turns: &[sage_acp_store::TurnProjection]) -> bool {
+        turns.last().is_some_and(|turn| turn.id == self.oldest_turn)
     }
 }

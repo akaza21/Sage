@@ -161,15 +161,6 @@ impl TreeControl {
     }
 
     #[cfg(any(test, feature = "test-support"))]
-    pub fn wait_zero_within(
-        &self,
-        timeout: Duration,
-    ) -> Result<(TreeExit, ZeroProcessToken), LaunchError> {
-        let exit = self.wait_until(Instant::now() + timeout.min(self.0.terminate_deadline))?;
-        Ok((exit, ZeroProcessToken::new(self.0.runtime_epoch)))
-    }
-
-    #[cfg(any(test, feature = "test-support"))]
     pub fn terminate_zero(
         &self,
         reason: TreeExit,

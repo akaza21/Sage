@@ -152,16 +152,6 @@ pub(super) type RetainedActivationConstruction<A, J, R> =
     Result<ActivationPump<A, J, R>, Box<(A, J, R, ActivationPumpError)>>;
 
 impl<A: HarnessAdapter, J: ActivationJournal, R: ResourceMapper> ActivationPump<A, J, R> {
-    #[cfg(test)]
-    pub fn new(
-        adapter: A,
-        journal: J,
-        resources: R,
-        intent: ActivationIntent,
-    ) -> Result<Self, ActivationPumpError> {
-        Self::new_retained(adapter, journal, resources, intent).map_err(|error| error.3)
-    }
-
     pub fn new_retained(
         adapter: A,
         journal: J,

@@ -1,8 +1,3 @@
-//! `"Changes since your last review"` SQLite checkpoint contracts (`PR-10b`):
-//! 1. Lazy schema, idempotent `mark_chat_reviewed` touching `marked_at_ms` for LRU eviction (`R6`),
-//!    file/excerpt/binary bounds, and `VACUUM INTO` backup + reopen.
-//! 2. Honest `Agent` / `User` / `Mixed` / `Unknown` authorship invariant to newest-first turn order (`R8`).
-
 use sage_domain::resource::ResourceRef;
 use sage_test_support::TestTempDir;
 use sage_workbench_store::{

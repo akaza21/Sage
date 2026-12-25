@@ -1,3 +1,4 @@
+use sage_core::sync::lock;
 use std::{
     borrow::Cow,
     collections::HashMap,
@@ -62,9 +63,7 @@ pub(crate) fn run_version_command(
 ) -> Option<VersionCommandOutput> {
     let cache_key = version_probe_cache_key(path);
     if let Some(key) = &cache_key {
-        let mut guard = version_probe_cache()
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut guard = lock(version_probe_cache());
         if let Some(entry) = guard.get(key) {
             if entry.recorded_at.elapsed() <= VERSION_PROBE_CACHE_TTL {
                 return Some(entry.output.clone());
@@ -80,9 +79,7 @@ pub(crate) fn run_version_command(
         limits,
     )?;
     if let Some(key) = cache_key {
-        let mut guard = version_probe_cache()
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut guard = lock(version_probe_cache());
         guard.retain(|_, entry| entry.recorded_at.elapsed() <= VERSION_PROBE_CACHE_TTL);
         if guard.len() >= VERSION_PROBE_CACHE_MAX
             && !guard.contains_key(&key)

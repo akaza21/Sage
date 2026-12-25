@@ -21,7 +21,7 @@ const BY_SESSION: &str = "session_id IN (SELECT id FROM agent_sessions WHERE pro
 const BY_CHAT_SESSION: &str =
     "session_id IN (SELECT id FROM agent_sessions WHERE project_id=?1 AND chat_id=?2)";
 
-const CHAT_ROWS: [(&str, &str); 15] = [
+const CHAT_ROWS: [(&str, &str); 16] = [
     ("acp_child_thread_states", BY_OWNER),
     ("acp_child_thread_transcripts", BY_OWNER),
     ("acp_child_thread_bindings", BY_OWNER),
@@ -37,6 +37,30 @@ const CHAT_ROWS: [(&str, &str); 15] = [
     ("acp_turn_workspace_changes", BY_CHAT_SESSION),
     ("session_runtime_epochs", BY_OWNER),
     ("chat_session_heads", BY_OWNER),
+    ("chat_lineage", "child_project_id=?1 AND child_chat_id=?2"),
+];
+const SESSION_AND_CHAT_ROWS: [(&str, &str); 9] = [
+    ("acp_session_usage", BY_SESSION),
+    ("agent_sessions", BY_OWNER),
+    ("chat_tabs", BY_OWNER),
+    (
+        "workbench_tabs",
+        "project_id=?1 AND (id=?2 OR (kind='browser' AND json_extract(metadata_json,'$.ownerChatId')=?2))",
+    ),
+    (
+        "delegated_subthreads",
+        "project_id=?1 AND (child_chat_id=?2 OR parent_chat_id=?2 OR root_chat_id=?2)",
+    ),
+    ("delegation_requests", "project_id=?1 AND parent_chat_id=?2"),
+    (
+        "delegation_wakes",
+        "project_id=?1 AND (parent_chat_id=?2 OR root_chat_id=?2)",
+    ),
+    (
+        "delegation_root_counters",
+        "project_id=?1 AND root_chat_id=?2",
+    ),
+    ("chats", "project_id=?1 AND id=?2"),
 ];
 const IMAGE_BATCH: usize = 500;
 
@@ -173,8 +197,13 @@ pub(crate) fn take_chat_images(
     }
 }
 
-fn delete_chat_rows(transaction: &Transaction<'_>, project: &str, chat: &str) -> AppResult<()> {
-    for (table, scope) in CHAT_ROWS {
+fn delete_rows(
+    transaction: &Transaction<'_>,
+    project: &str,
+    chat: &str,
+    rows: &[(&str, &str)],
+) -> AppResult<()> {
+    for (table, scope) in rows {
         transaction
             .execute(
                 &format!("DELETE FROM {table} WHERE {scope}"),
@@ -182,69 +211,13 @@ fn delete_chat_rows(transaction: &Transaction<'_>, project: &str, chat: &str) ->
             )
             .db()?;
     }
+    Ok(())
+}
 
-    transaction
-        .execute(
-            "DELETE FROM chat_lineage WHERE child_project_id=?1 AND child_chat_id=?2",
-            params![project, chat],
-        )
-        .db()?;
+fn delete_chat_rows(transaction: &Transaction<'_>, project: &str, chat: &str) -> AppResult<()> {
+    delete_rows(transaction, project, chat, &CHAT_ROWS)?;
     let charge = remaining_session_charge(transaction, project, chat)?;
-    for (table, scope) in [
-        ("acp_session_usage", BY_SESSION),
-        ("agent_sessions", BY_OWNER),
-    ] {
-        transaction
-            .execute(
-                &format!("DELETE FROM {table} WHERE {scope}"),
-                params![project, chat],
-            )
-            .db()?;
-    }
-    transaction
-        .execute(
-            "DELETE FROM chat_tabs WHERE project_id=?1 AND chat_id=?2",
-            params![project, chat],
-        )
-        .db()?;
-    transaction
-        .execute(
-            "DELETE FROM workbench_tabs WHERE project_id=?1 AND (id=?2 OR (kind='browser' AND json_extract(metadata_json,'$.ownerChatId')=?2))",
-            params![project, chat],
-        )
-        .db()?;
-    transaction
-        .execute(
-            "DELETE FROM delegated_subthreads
-             WHERE project_id=?1 AND (child_chat_id=?2 OR parent_chat_id=?2 OR root_chat_id=?2)",
-            params![project, chat],
-        )
-        .db()?;
-    transaction
-        .execute(
-            "DELETE FROM delegation_requests WHERE project_id=?1 AND parent_chat_id=?2",
-            params![project, chat],
-        )
-        .db()?;
-    transaction
-        .execute(
-            "DELETE FROM delegation_wakes
-             WHERE project_id=?1 AND (parent_chat_id=?2 OR root_chat_id=?2)",
-            params![project, chat],
-        )
-        .db()?;
-    transaction
-        .execute(
-            "DELETE FROM delegation_root_counters WHERE project_id=?1 AND root_chat_id=?2",
-            params![project, chat],
-        )
-        .db()?;
-    transaction
-        .execute(
-            "DELETE FROM chats WHERE project_id=?1 AND id=?2",
-            params![project, chat],
-        )
-        .db()?;
+    delete_rows(transaction, project, chat, &SESSION_AND_CHAT_ROWS)?;
     release_usage(transaction, project, &charge)?;
     let fallback: Option<String> = transaction.query_row("SELECT id FROM workbench_tabs WHERE project_id=?1 AND kind='chat' AND id NOT IN (SELECT id FROM workbench_tabs WHERE project_id=?1 AND json_extract(metadata_json,'$.ephemeral')=1) ORDER BY position LIMIT 1", [project], |row| row.get(0)).optional().db()?;
     transaction

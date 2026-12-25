@@ -131,7 +131,7 @@ const WAIT_CHECK: Duration = Duration::from_millis(5);
 const TRIM_FROM: usize = 1 << 20;
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
-    mutex.lock().unwrap_or_else(|poison| poison.into_inner())
+    sage_core::sync::lock(mutex)
 }
 
 #[derive(Clone, Copy)]

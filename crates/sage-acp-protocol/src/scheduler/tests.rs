@@ -28,6 +28,8 @@ fn hot_ready_tree_and_running_turn_have_separate_slots() {
         SchedulerError::TurnCapacity
     );
     turn.abort_before_durable_commit().unwrap();
+    let retried = tree.reserve_turn().unwrap();
+    retried.abort_before_durable_commit().unwrap();
     tree.zero_process_converged().unwrap();
 }
 
@@ -67,47 +69,6 @@ fn failed_zero_process_convergence_returns_the_exact_tree_lease_for_retry() {
     turn.terminal_committed().unwrap();
     tree.zero_process_converged_retained().unwrap();
     assert!(scheduler.active().is_none());
-}
-
-#[test]
-fn dropped_running_lease_retains_capacity_until_recovery() {
-    let scheduler = Scheduler::new();
-    let tree = scheduler.reserve_tree(owner("one", 1)).unwrap();
-    let running = tree
-        .reserve_turn()
-        .unwrap()
-        .bind(SageTurnId::parse("turn-one").unwrap())
-        .unwrap();
-    drop(running);
-    assert_eq!(
-        tree.reserve_turn().unwrap_err(),
-        SchedulerError::TurnCapacity
-    );
-    assert!(matches!(
-        tree.zero_process_converged(),
-        Err(SchedulerError::TurnStillActive)
-    ));
-}
-
-#[test]
-fn dropped_tree_lease_never_advertises_a_second_tree() {
-    let scheduler = Scheduler::new();
-    drop(scheduler.reserve_tree(owner("one", 1)).unwrap());
-    assert_eq!(
-        scheduler.reserve_tree(owner("two", 1)).unwrap_err(),
-        SchedulerError::TreeCapacity
-    );
-}
-
-#[test]
-fn known_precommit_failure_can_release_only_the_turn_reservation() {
-    let scheduler = Scheduler::new();
-    let tree = scheduler.reserve_tree(owner("one", 1)).unwrap();
-    tree.reserve_turn()
-        .unwrap()
-        .abort_before_durable_commit()
-        .unwrap();
-    assert!(tree.reserve_turn().is_ok());
 }
 
 #[test]

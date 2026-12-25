@@ -1,5 +1,6 @@
 use rusqlite::{Connection, params};
 use sage_core::error::AppResult;
+use sage_core::sync::lock;
 use sage_db::error::SqliteResultExt;
 
 use super::SettingsStore;
@@ -31,10 +32,7 @@ impl SettingsStore {
         &self,
         rows: impl IntoIterator<Item = UnsentWorkRow>,
     ) -> AppResult<Vec<(String, String)>> {
-        let mut connection = self
-            .1
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut connection = lock(&self.1);
         let transaction = connection.transaction().db()?;
         let mut too_large = Vec::new();
         for UnsentWorkRow {
@@ -76,10 +74,7 @@ impl SettingsStore {
     }
 
     pub fn unsent_work(&self) -> AppResult<Vec<UnsentWorkRow>> {
-        let connection = self
-            .1
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let connection = lock(&self.1);
         let mut statement = connection
             .prepare("SELECT chat_id, part, body FROM unsent_work ORDER BY rowid")
             .db()?;

@@ -6,6 +6,7 @@ use std::{
 
 use rusqlite::Connection;
 use sage_core::error::{AppError, AppResult};
+use sage_core::sync::lock;
 
 use sage_core::limits::LIMITS;
 
@@ -175,10 +176,4 @@ fn sidecar_len(path: &Path, suffix: &str) -> AppResult<u64> {
 
 fn storage_limit<T>(message: &str) -> AppResult<T> {
     Err(AppError::ResourceLimit(message.into()))
-}
-
-fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
-    mutex
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
 }

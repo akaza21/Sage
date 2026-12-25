@@ -6,7 +6,11 @@ use sage_acp_protocol::{
     lifecycle::{Residency, SessionState},
 };
 
-use super::{StoreError, chat_change::ChatChange, facts::commit, sessions::SessionMutation};
+use super::{
+    StoreError,
+    chat_change::{ChatChange, SessionMutation},
+    facts::commit,
+};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ParkSessionCommand {

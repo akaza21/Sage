@@ -28,17 +28,6 @@ impl SessionTreeLease {
         Ok(mutation)
     }
 
-    #[cfg(test)]
-    pub async fn finalize_close_after_zero_process(
-        &mut self,
-        command: FinalizeCloseCommand,
-        proof: ZeroProcessProof,
-    ) -> Result<SessionMutation, SessionCoordinatorError> {
-        self.finalize_close_after_zero_process_retained(command, proof)
-            .await
-            .map_err(|(error, _proof)| error)
-    }
-
     pub(crate) async fn finalize_close_after_zero_process_retained(
         &mut self,
         command: FinalizeCloseCommand,
@@ -79,25 +68,6 @@ impl SessionTreeLease {
         };
         self.commit_terminal_retained(StoreMutation::ParkSession(command), proof)
             .await
-    }
-
-    #[cfg(test)]
-    pub(super) async fn commit_terminal(
-        &mut self,
-        mutation: StoreMutation,
-        proof: ZeroProcessProof,
-    ) -> Result<SessionMutation, SessionCoordinatorError> {
-        let committed = self
-            .coordinator
-            .commit(JournalLane::Control, mutation)
-            .await?;
-        validate_mutation(&self.owner, &committed)?;
-        let publication =
-            self.coordinator
-                .publish(&self.owner.project_id, &self.owner.chat_id, &committed);
-        self.converge(proof)?;
-        publication?;
-        Ok(committed)
     }
 
     pub(super) async fn commit_terminal_retained(

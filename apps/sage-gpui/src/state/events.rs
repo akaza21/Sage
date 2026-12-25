@@ -4,7 +4,7 @@ use std::collections::HashSet;
 
 use gpui::Context;
 use sage_domain::project::BootstrapSnapshot;
-use sage_workbench_store::chat_tab_exists;
+use sage_workbench_store::{ProjectRegistryStore as _, chat_tab_exists};
 
 use super::{RightPaneLens, WorkbenchState};
 use crate::runtime::BackendEvent;
@@ -17,12 +17,15 @@ impl WorkbenchState {
     pub(super) fn reload_bootstrap_selecting(&mut self, preferred_chat_id: Option<String>) {
         match self.runtime.bootstrap() {
             Ok(snap) => {
-                self.bootstrap_error = None;
                 self.apply_bootstrap_snapshot(snap, preferred_chat_id);
             }
             Err(err) => {
                 self.bootstrap_error = Some(err.to_string());
                 self.bootstrap_loaded = true;
+                if let Ok(projects) = self.runtime.database().project_list() {
+                    self.projects = projects;
+                    self.rail_revision = self.rail_revision.wrapping_add(1);
+                }
             }
         }
     }
@@ -33,6 +36,7 @@ impl WorkbenchState {
         preferred_chat_id: Option<String>,
     ) {
         self.async_refresh.snapshot_replaced();
+        self.bootstrap_error = None;
         let prev_project = self.active_project.as_ref().map(|p| p.id.clone());
         let prev_chat_id = self.active_chat_id.clone();
         let had_selected_harness = self.selected_harness_id.is_some();

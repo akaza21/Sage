@@ -112,34 +112,6 @@ pub enum DeclineCommit {
     IdenticalDuplicate,
 }
 
-#[cfg(any(test, feature = "test-support"))]
-#[derive(Debug, thiserror::Error)]
-pub enum PermissionError {
-    #[error("permission request identity is invalid")]
-    InvalidIntent,
-    #[error("permission decline exceeded its one-second deadline")]
-    Deadline,
-    #[error("durable decline failed")]
-    Durable,
-    #[error("decline response could not enter the reserved control lane")]
-    ControlLane,
-}
-
-#[cfg(any(test, feature = "test-support"))]
-pub trait PermissionJournal {
-    fn commit_decline(
-        &mut self,
-        intent: &PermissionIntent,
-    ) -> Result<DeclineCommit, PermissionError>;
-    fn response_queued(&mut self, intent: &PermissionIntent) -> Result<(), PermissionError>;
-    fn resolved_declined(&mut self, intent: &PermissionIntent) -> Result<(), PermissionError>;
-}
-
-#[cfg(any(test, feature = "test-support"))]
-pub trait DeclineTransport {
-    fn queue_decline(&mut self, intent: &PermissionIntent) -> Result<(), PermissionError>;
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

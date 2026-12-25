@@ -350,7 +350,7 @@ impl WorkbenchState {
             loaded.page.turns.as_slice(),
             filter,
             &self.flattened_repo_changes(),
-            0,
+            self.async_refresh.earlier_edits.get(chat_id),
         );
         (turn_id, entries.into_iter().map(|e| e.change).collect())
     }

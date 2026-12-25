@@ -1,4 +1,5 @@
 use super::*;
+use sage_core::sync::lock;
 
 impl RuntimeHost {
     pub(crate) fn try_notify_turn_started(
@@ -172,11 +173,6 @@ impl RuntimeHost {
         Duration::from_millis(command.deadline_millis())
     }
 
-    #[cfg(test)]
-    pub(in crate::runtime_host) fn join(&self) -> Result<(), HostError> {
-        self.join_with_timeout(self.cleanup_timeout())
-    }
-
     pub(super) fn cleanup_timeout(&self) -> Duration {
         sage_acp_core::close_budget()
     }
@@ -185,10 +181,7 @@ impl RuntimeHost {
         &self,
         timeout: Duration,
     ) -> Result<(), HostError> {
-        let mut thread = self
-            .thread
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut thread = lock(&self.thread);
         let Some(worker) = thread.as_mut() else {
             return Ok(());
         };

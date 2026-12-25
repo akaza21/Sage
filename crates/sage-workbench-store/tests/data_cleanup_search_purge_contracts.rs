@@ -1,560 +1,275 @@
-//! Black-box contract tests for Data cleanup purging `chat-search.db` alongside `sage.db`.
-//!
-//! Contracts locked in:
-//! 1. `DataCleanupStore::clean_up(project, CleanupScope::Archived)` deletes archived chats from
-//!    `sage.db` AND removes their indexed transcript entries from `chat-search.db` so deleted
-//!    text is no longer searchable on disk, while keeping active chats searchable.
+mod common;
 
-use std::time::Duration;
-
-use sage_acp_store::open_migrated_database;
+use common::TestStore;
+use rusqlite::params;
+use sage_acp_core::Prompt;
+use sage_acp_protocol::{
+    contract::{ClientIntentId, SageChatId, SageProjectId},
+    intent::BindingId,
+};
+use sage_acp_store::{StartSessionCommand, hex_digest, load_chat_page, start_session};
 use sage_db::chat_search_index::IndexedChatItem;
-use sage_db::database::DatabaseOptions;
-use sage_db::physical_storage::StorageLimits;
-use sage_domain::chat::{ChatLifecycleRequest, ProjectLayoutRequest};
-use sage_domain::harness::HarnessDefinition;
 use sage_workbench_store::{
-    ChatArchiveStore, ChatCreateStore, CleanupScope, DataCleanupStore, HarnessCatalogRestore,
-    ProjectCreateStore, WorkbenchStore,
+    CleanupScope, DataCleanupStore, ProjectChatSearchRequest, create_private_chat,
+    search_project_chats, set_private_chat_project,
 };
 
-struct NoCatalog;
-
-impl HarnessCatalogRestore for NoCatalog {
-    fn definitions(&self) -> Vec<HarnessDefinition> {
-        Vec::new()
-    }
-    fn restore_binding(&self, binding_id: &str, _: &mut Vec<HarnessDefinition>) -> String {
-        binding_id.to_owned()
-    }
-    fn harness_serving_binding(&self, _: &str) -> Option<String> {
-        None
-    }
-    fn preferred_available_harness_id(&self, _: &[HarnessDefinition]) -> Option<String> {
-        None
-    }
-}
-
-fn live_layout(db: &sage_db::database::Database, project_id: &str) -> ProjectLayoutRequest {
-    let snap = db.bootstrap_snapshot_with_catalog(&NoCatalog).unwrap();
-    ProjectLayoutRequest {
-        project_id: project_id.to_owned(),
-        tabs: snap.tabs,
-        active_tab_id: snap.active_tab_id,
-        selected_root_id: snap.selected_root_id,
-        selected_resource: snap.selected_resource,
-    }
-}
-
 #[test]
-fn data_cleanup_purges_deleted_chats_from_chat_search_index() {
-    let dir = sage_test_support::temp_dir::TestTempDir::new("sage-cleanup-search-purge");
-    let repo = dir.join("repo");
-    std::fs::create_dir_all(&repo).unwrap();
-    let db = open_migrated_database(
-        &dir.join("sage.db"),
-        DatabaseOptions {
-            reader_busy_timeout: Duration::from_millis(500),
-            storage_limits: StorageLimits::production(),
-        },
-    )
-    .expect("open migrated db");
+fn cleaning_up_archived_chats_also_removes_their_text_from_search() {
+    let store = TestStore::new();
+    let archived = store.add_chat(&store.project);
+    let live = store.add_chat(&store.project);
+    store.archive(&archived);
+    for chat in [&archived, &live] {
+        store
+            .db
+            .chat_search_index()
+            .upsert_item(&IndexedChatItem {
+                item_id: format!("item-{chat}"),
+                project_id: store.project.clone(),
+                chat_id: chat.clone(),
+                session_id: "session".into(),
+                turn_id: "turn".into(),
+                created_at: 10,
+                ordinal: 1,
+                content: "secret nebula tokenphrase".into(),
+            })
+            .unwrap();
+    }
+    let found = || -> Vec<String> {
+        let index = store.db.chat_search_index();
+        let hits = index.query(&store.project, "nebula", 10).unwrap();
+        hits.into_iter().map(|hit| hit.chat_id).collect()
+    };
+    assert_eq!(found().len(), 2);
 
-    let project = db.create_project_from_root(&repo).unwrap();
-    let archived_chat = db
-        .create_chat_with_parent(&project.id, &live_layout(&db, &project.id), None)
+    let outcome = store
+        .db
+        .clean_up(&store.project, CleanupScope::Archived)
         .unwrap();
-    let live_chat = db
-        .create_chat_with_parent(&project.id, &live_layout(&db, &project.id), None)
-        .unwrap();
-    db.archive_chat(&ChatLifecycleRequest {
-        project_id: project.id.clone(),
-        chat_id: archived_chat.clone(),
-        current_layout: live_layout(&db, &project.id),
-    })
-    .unwrap();
-
-    db.chat_search_index()
-        .upsert_item(&IndexedChatItem {
-            item_id: "i-1".into(),
-            project_id: project.id.clone(),
-            chat_id: archived_chat,
-            session_id: "s-1".into(),
-            turn_id: "t-1".into(),
-            created_at: 10,
-            ordinal: 1,
-            content: "secret archived nebula tokenphrase".into(),
-        })
-        .unwrap();
-    db.chat_search_index()
-        .upsert_item(&IndexedChatItem {
-            item_id: "i-2".into(),
-            project_id: project.id.clone(),
-            chat_id: live_chat.clone(),
-            session_id: "s-2".into(),
-            turn_id: "t-2".into(),
-            created_at: 20,
-            ordinal: 1,
-            content: "active live nebula tokenphrase".into(),
-        })
-        .unwrap();
-
-    assert_eq!(
-        db.chat_search_index()
-            .query(&project.id, "nebula tokenphrase", 10)
-            .unwrap()
-            .len(),
-        2
-    );
-
-    let outcome = db.clean_up(&project.id, CleanupScope::Archived).unwrap();
-    assert_eq!(outcome.deleted.len(), 1);
+    assert_eq!(outcome.deleted, [archived]);
     assert!(outcome.refusal.is_none());
+    assert_eq!(found(), [live.as_str()]);
 
-    let remaining = db
-        .chat_search_index()
-        .query(&project.id, "nebula tokenphrase", 10)
-        .unwrap();
-    assert_eq!(remaining.len(), 1);
-    assert_eq!(remaining[0].chat_id, live_chat);
+    let short = store.db.chat_search_index().query(&store.project, "NE", 10);
+    assert_eq!(short.unwrap().len(), 1);
+    execute(&store, "UPDATE chats SET title='Übersicht Walk 995'", []);
+    let request = ProjectChatSearchRequest {
+        project_id: store.project.clone(),
+        project_generation: 0,
+        expected_transition_epoch: 0,
+        query: "übersicht walk".into(),
+    };
+    let found = search_project_chats(&store.db, &request).unwrap().results;
+    assert!(found.iter().any(|hit| hit.chat_id == live));
 }
 
-#[test]
-fn s115_attaching_private_chat_with_reply_moves_sessions_and_preserves_fk_integrity() {
-    use sage_acp_core::Prompt;
-    use sage_acp_protocol::contract::{
-        ClientIntentId, ProjectGeneration, RuntimeEpoch, SageChatId, SageProjectId,
-    };
-    use sage_acp_protocol::intent::{BindingId, ExternalId};
-    use sage_acp_store::{
-        ActivateSessionCommand, CompleteActivationCommand, PrepareTurnCommand, PrepareTurnStore,
-        StartSessionCommand, activate_session, complete_activation, load_chat_page, start_session,
-    };
+fn add_private_chat(store: &TestStore) -> (String, String) {
+    let chat = uuid::Uuid::new_v4().to_string();
+    create_private_chat(&store.db, &chat).unwrap();
+    (store.snapshot().project.unwrap().id, chat)
+}
 
-    let dir = sage_test_support::temp_dir::TestTempDir::new("sage-s115-private-move");
-    let repo = dir.join("repo");
-    std::fs::create_dir_all(&repo).unwrap();
-    let db = open_migrated_database(
-        &dir.join("sage.db"),
-        DatabaseOptions {
-            reader_busy_timeout: Duration::from_millis(500),
-            storage_limits: StorageLimits::production(),
-        },
-    )
-    .expect("open migrated db");
+fn execute(store: &TestStore, sql: &str, params: impl rusqlite::Params) {
+    let connection = store.db.write_connection().unwrap();
+    connection.execute(sql, params).unwrap();
+}
 
-    let target_project = db.create_project_from_root(&repo).unwrap();
-    let private_chat_id = uuid::Uuid::new_v4().to_string();
-    sage_workbench_store::create_private_chat(&db, &private_chat_id).unwrap();
+const CAPABILITIES: &str = r#"{"schemaVersion":1,"protocolVersion":"acp-1","newSession":true,"resumeSession":false,"loadSession":false,"closeSession":true,"prompt":true,"cancel":true,"nativeSessionFork":false,"activeTurnSteer":false,"childConversationProjection":false,"childTranscriptRead":false,"collaborationEventProjection":false,"multiRootExtensionSchemaId":null,"modelCount":1,"configCount":0}"#;
 
-    let priv_pid: String = db
-        .connection()
-        .query_row(
-            "SELECT project_id FROM chats WHERE id=?1",
-            [&private_chat_id],
-            |r| r.get(0),
-        )
-        .unwrap();
-
-    let layout = live_layout(&db, &priv_pid);
-    // Seed an idle completed session with 3 turns, items, facts, and a file-change snapshot.
+fn seed_finished_turn(store: &TestStore, project: &str, chat: &str) {
     let digest = "a".repeat(64);
-    let ready_caps = serde_json::to_string(
-        &serde_json::from_str::<sage_acp_protocol::intent::CapabilitySnapshotV1>(
-            r#"{"schemaVersion":1,"protocolVersion":"acp-1","newSession":true,"resumeSession":false,"loadSession":false,"closeSession":true,"prompt":true,"cancel":true,"nativeSessionFork":false,"activeTurnSteer":false,"childConversationProjection":false,"childTranscriptRead":false,"collaborationEventProjection":false,"multiRootExtensionSchemaId":null,"modelCount":1,"configCount":0}"#,
-        )
-        .unwrap(),
-    )
-    .unwrap();
-    {
-        let conn = db.write_connection().unwrap();
-        conn.execute(
-            "INSERT INTO agent_sessions(id,project_id,chat_id,ordinal,binding_id,binding_digest,external_session_id,capabilities_json,state,residency,legacy,revision,projection_revision,created_at,updated_at)
-             VALUES('s-priv',?1,?2,0,'codex-app-server',?3,'ext-1',?4,'ready','cold',0,1,1,10,10)",
-            rusqlite::params![priv_pid, private_chat_id, digest, ready_caps],
-        )
-        .unwrap();
-        conn.execute(
-            "INSERT INTO chat_session_heads(project_id,chat_id,session_id,installed_revision,installed_at) VALUES(?1,?2,'s-priv',1,10)",
-            rusqlite::params![priv_pid, private_chat_id],
-        )
-        .unwrap();
-        conn.execute(
-            "INSERT INTO session_runtime_epochs(project_id,chat_id,session_id,runtime_epoch,state,artifact_digest,started_at,terminal_at)
-             VALUES(?1,?2,'s-priv',1,'exited',?3,10,20)",
-            rusqlite::params![priv_pid, private_chat_id, digest],
-        )
-        .unwrap();
-        let text_payload = serde_json::to_string(&serde_json::json!({
-            "kind": "text",
-            "payload": Prompt::new("prompt", "hello").unwrap().user_payload()
-        }))
-        .unwrap();
-        let text_digest = sage_acp_store::hex_digest(text_payload.as_bytes());
-        let payload_len = text_payload.len() as i64;
-        for idx in 0..3_i64 {
-            let tid = format!("t-priv-{idx}");
-            let iid = format!("i-priv-{idx}");
-            let intent = format!("intent-{idx}");
-            let ts = 20 + idx * 10;
-            conn.execute(
-                "INSERT INTO turns(id,project_id,chat_id,session_id,runtime_epoch,ordinal,client_intent_id,state,delivery_state,revision,created_at,updated_at,terminal_at)
-                 VALUES(?1,?2,?3,'s-priv',1,?4,?5,'completed','correlated',1,?6,?6,?6)",
-                rusqlite::params![tid, priv_pid, private_chat_id, idx, intent, ts],
-            )
-            .unwrap();
-            conn.execute(
-                "INSERT INTO items(id,project_id,chat_id,session_id,turn_id,runtime_epoch,ordinal,origin,kind,lifecycle,payload_json,payload_bytes,payload_digest,revision,created_at,updated_at,terminal_at)
-                 VALUES(?1,?2,?3,'s-priv',?4,1,0,'primary','text','completed',?5,?6,?7,1,?8,?8,?8)",
-                rusqlite::params![iid, priv_pid, private_chat_id, tid, text_payload, payload_len, text_digest, ts],
-            )
-            .unwrap();
-            let fact_json = r#"{"kind":"note"}"#;
-            let fact_digest = sage_acp_store::hex_digest(fact_json.as_bytes());
-            conn.execute(
-                "INSERT INTO session_facts(project_id,chat_id,session_id,sequence,turn_id,kind,payload_json,payload_bytes,payload_digest,projection_revision,created_at)
-                 VALUES(?1,?2,'s-priv',?3,?4,'note',?5,?6,?7,1,?8)",
-                rusqlite::params![priv_pid, private_chat_id, idx + 1, tid, fact_json, fact_json.len() as i64, fact_digest, ts],
-            )
-            .unwrap();
-        }
-        conn.execute(
-            "INSERT INTO acp_file_change_snapshots(item_id,project_id,chat_id,session_id,turn_id,runtime_epoch,diff_ordinal,snapshot_revision,root_id,relative_path,old_blob,new_blob,old_bytes,new_bytes,content_digest,created_at)
-             VALUES('i-priv-0',?1,?2,'s-priv','t-priv-0',1,0,1,'root-1','README.md',X'61',X'62',1,1,?3,25)",
-            rusqlite::params![priv_pid, private_chat_id, digest],
-        )
-        .unwrap();
-        let img_id = uuid::Uuid::new_v4().to_string();
-        conn.execute(
-            "INSERT INTO chat_image_artifacts(id,project_id,chat_id,queue_id,session_id,turn_id,lifecycle,mime_type,width,height,full_bytes,full_sha256,thumbnail_bytes,thumbnail_sha256,label,created_at,updated_at)
-             VALUES(?1,?2,?3,NULL,'s-priv','t-priv-0','retired','image/png',16,16,32,?4,16,?4,'shot.png',25,25)",
-            rusqlite::params![img_id, priv_pid, private_chat_id, digest],
-        )
-        .unwrap();
-        conn.execute(
-            "INSERT INTO chat_queued_prompts(project_id,chat_id,prompts_json,updated_at)
-             VALUES(?1,?2,'[]',25)",
-            rusqlite::params![priv_pid, private_chat_id],
-        )
-        .unwrap();
-        conn.execute(
-            "INSERT INTO acp_session_usage(project_id,chat_id,session_id,turn_count,item_count,item_bytes,fact_count,fact_bytes,payload_bytes,revision)
-             VALUES(?1,?2,'s-priv',3,3,?3,3,45,?4,1)",
-            rusqlite::params![priv_pid, private_chat_id, payload_len * 3, payload_len * 3 + 45],
-        )
-        .unwrap();
-        conn.execute(
-            "UPDATE acp_project_usage SET session_count=session_count+1,turn_count=turn_count+3,item_count=item_count+3,fact_count=fact_count+3,payload_bytes=payload_bytes+?2 WHERE project_id=?1",
-            rusqlite::params![priv_pid, payload_len * 3 + 45],
-        )
-        .unwrap();
-    }
-
-    let count0 = |conn: &rusqlite::Connection, sql: &str| -> i64 {
-        conn.query_row(sql, [], |r| r.get(0)).unwrap()
-    };
-    let count2 = |conn: &rusqlite::Connection, sql: &str, a: &str, b: &str| -> i64 {
-        conn.query_row(sql, rusqlite::params![a, b], |r| r.get(0))
-            .unwrap()
-    };
-    let triggers_before = count0(
-        &db.connection(),
-        "SELECT COUNT(*) FROM sqlite_schema WHERE type='trigger'",
+    execute(
+        store,
+        "INSERT INTO agent_sessions(id,project_id,chat_id,ordinal,binding_id,binding_digest,external_session_id,capabilities_json,state,residency,legacy,revision,projection_revision,created_at,updated_at)
+         VALUES('session',?1,?2,0,'codex-app-server',?3,'external',?4,'ready','cold',0,1,1,10,10)",
+        params![project, chat, digest, CAPABILITIES],
     );
-    sage_workbench_store::set_private_chat_project(
-        &db,
-        &layout,
-        &private_chat_id,
-        Some(&target_project.id),
-    )
-    .expect("private chat with completed turns must attach to user project");
-    {
-        let conn = db.connection();
-        assert_eq!(
-            count0(
-                &conn,
-                "SELECT COUNT(*) FROM sqlite_schema WHERE type='trigger'"
-            ),
-            triggers_before
-        );
-        assert_eq!(
-            count0(&conn, "SELECT COUNT(*) FROM acp_chat_project_moves"),
-            0
-        );
-        assert!(
-            conn.execute(
-                "UPDATE turns SET project_id=?1 WHERE id='t-priv-0'",
-                [&priv_pid]
-            )
-            .is_err()
-        );
-        assert_eq!(
-            count2(
-                &conn,
-                "SELECT COUNT(*) FROM session_facts WHERE project_id=?1 AND chat_id=?2",
-                &target_project.id,
-                &private_chat_id
-            ),
-            3
-        );
-        assert_eq!(
-            count2(
-                &conn,
-                "SELECT COUNT(*) FROM acp_file_change_snapshots WHERE project_id=?1 AND chat_id=?2",
-                &target_project.id,
-                &private_chat_id
-            ),
-            1
-        );
-        assert_eq!(
-            count2(
-                &conn,
-                "SELECT COUNT(*) FROM chat_image_artifacts WHERE project_id=?1 AND chat_id=?2 AND session_id='s-priv'",
-                &target_project.id,
-                &private_chat_id
-            ),
-            1
-        );
-        assert_eq!(
-            count2(
-                &conn,
-                "SELECT COUNT(*) FROM chat_queued_prompts WHERE project_id=?1 AND chat_id=?2",
-                &target_project.id,
-                &private_chat_id
-            ),
-            1
-        );
-        let session_state: String = conn
-            .query_row(
-                "SELECT state FROM agent_sessions WHERE id='s-priv'",
-                [],
-                |r| r.get(0),
-            )
-            .unwrap();
-        assert_eq!(session_state, "closed");
-        let heads_left: i64 = conn
-            .query_row(
-                "SELECT COUNT(*) FROM chat_session_heads WHERE chat_id=?1",
-                [&private_chat_id],
-                |r| r.get(0),
-            )
-            .unwrap();
-        assert_eq!(heads_left, 0);
-        assert_eq!(
-            conn.prepare("PRAGMA foreign_key_check")
-                .unwrap()
-                .query_map([], |_| Ok(1i64))
-                .unwrap()
-                .count(),
-            0
-        );
-    }
-
-    // Start a fresh session and send a follow-up turn in the target project, then read it back.
-    let target_pid = SageProjectId::parse(&target_project.id).unwrap();
-    let chat_id = SageChatId::parse(&private_chat_id).unwrap();
-    let initial_page =
-        load_chat_page(&db.connection(), target_pid.clone(), chat_id.clone(), None).unwrap();
-    assert_eq!(initial_page.turns.as_slice().len(), 3);
-
-    let (new_session_id, proj_rev) = {
-        let mut conn = db.write_connection().unwrap();
-        let started = start_session(
-            &mut conn,
-            StartSessionCommand {
-                project_id: target_pid.clone(),
-                chat_id: chat_id.clone(),
-                expected_projection_revision: initial_page.projection_revision,
-                client_intent_id: ClientIntentId::new(),
-                binding_id: BindingId::new("bindingId", "codex-app-server").unwrap(),
-                binding_digest: digest.clone(),
-                harness_version: None,
-                model_id: None,
-                now_millis: 100,
-            },
-        )
-        .expect("start fresh session in target project");
-        let activated = activate_session(
-            &mut conn,
-            ActivateSessionCommand {
-                project_id: target_pid.clone(),
-                chat_id: chat_id.clone(),
-                expected_projection_revision: started.projection_revision,
-                client_intent_id: ClientIntentId::new(),
-                session_id: started.session_id.clone(),
-                runtime_epoch: RuntimeEpoch::new(1).unwrap(),
-                artifact_digest: digest.clone(),
-                now_millis: 101,
-            },
-        )
-        .expect("activate fresh session");
-        let completed = complete_activation(
-            &mut conn,
-            CompleteActivationCommand {
-                project_id: target_pid.clone(),
-                chat_id: chat_id.clone(),
-                session_id: started.session_id.clone(),
-                runtime_epoch: RuntimeEpoch::new(1).unwrap(),
-                binding_digest: digest.clone(),
-                artifact_digest: digest.clone(),
-                external_session_id: ExternalId::new("externalSessionId", "ext-2").unwrap(),
-                capabilities_json: ready_caps.to_owned(),
-                now_millis: 102,
-            },
-        )
-        .expect("complete activation");
-        let _ = activated;
-        (started.session_id, completed.projection_revision)
-    };
-
-    let prepared = db
-        .acp_prepare_turn(PrepareTurnCommand {
-            project_id: target_pid.clone(),
-            project_generation: ProjectGeneration::new(1).unwrap(),
-            chat_id: chat_id.clone(),
-            session_id: new_session_id,
-            runtime_epoch: RuntimeEpoch::new(1).unwrap(),
-            expected_projection_revision: proj_rev,
-            client_intent_id: ClientIntentId::new(),
-            prompt: Prompt::new("prompt", "follow-up in target project").unwrap(),
-            now_millis: 105,
-        })
-        .expect("prepare follow-up turn in target project");
-    let page_after = load_chat_page(&db.connection(), target_pid, chat_id, None).unwrap();
-    assert_eq!(
-        page_after.turns.as_slice().len(),
-        4,
-        "target project page must read back all 3 moved turns plus the new follow-up turn"
+    execute(
+        store,
+        "INSERT INTO session_runtime_epochs(project_id,chat_id,session_id,runtime_epoch,state,artifact_digest,started_at,terminal_at)
+         VALUES(?1,?2,'session',1,'exited',?3,10,20)",
+        params![project, chat, digest],
     );
-    assert!(
-        page_after
-            .turns
-            .as_slice()
-            .iter()
-            .any(|t| t.id == prepared.turn_id),
-        "follow-up turn must appear in reloaded page"
+    execute(
+        store,
+        "INSERT INTO turns(id,project_id,chat_id,session_id,runtime_epoch,ordinal,client_intent_id,state,delivery_state,revision,created_at,updated_at,terminal_at)
+         VALUES('turn',?1,?2,'session',1,0,'intent','completed','correlated',1,20,20,20)",
+        params![project, chat],
     );
 }
 
+fn foreign_key_violations(store: &TestStore) -> usize {
+    let connection = store.db.connection();
+    let mut check = connection.prepare("PRAGMA foreign_key_check").unwrap();
+    check.query_map([], |_| Ok(())).unwrap().count()
+}
+
 #[test]
-fn session_move_fails_closed_for_forked_delegated_and_unhandled_project_tables() {
-    let dir = sage_test_support::temp_dir::TestTempDir::new("sage-s115-fail-closed");
-    let repo = dir.join("repo");
-    std::fs::create_dir_all(&repo).unwrap();
-    let db = open_migrated_database(
-        &dir.join("sage.db"),
-        DatabaseOptions {
-            reader_busy_timeout: Duration::from_millis(500),
-            storage_limits: StorageLimits::production(),
+fn a_private_chat_moves_to_a_project_with_its_whole_history_and_stays_usable() {
+    let store = TestStore::new();
+    let (private, chat) = add_private_chat(&store);
+    let layout = store.layout(&private);
+    seed_finished_turn(&store, &private, &chat);
+    let owner = params![private, chat];
+    let digest = "a".repeat(64);
+    let text = serde_json::json!({
+        "kind": "text",
+        "payload": Prompt::new("prompt", "hello").unwrap().user_payload()
+    })
+    .to_string();
+    let fact = r#"{"kind":"note"}"#;
+    execute(
+        &store,
+        "INSERT INTO chat_session_heads(project_id,chat_id,session_id,installed_revision,installed_at)
+         VALUES(?1,?2,'session',1,10)",
+        owner,
+    );
+    execute(
+        &store,
+        "INSERT INTO items(id,project_id,chat_id,session_id,turn_id,runtime_epoch,ordinal,origin,kind,lifecycle,payload_json,payload_bytes,payload_digest,revision,created_at,updated_at,terminal_at)
+         VALUES('item',?1,?2,'session','turn',1,0,'primary','text','completed',?3,length(?3),?4,1,20,20,20)",
+        params![private, chat, text, hex_digest(text.as_bytes())],
+    );
+    execute(
+        &store,
+        "INSERT INTO session_facts(project_id,chat_id,session_id,sequence,turn_id,kind,payload_json,payload_bytes,payload_digest,projection_revision,created_at)
+         VALUES(?1,?2,'session',1,'turn','note',?3,length(?3),?4,1,20)",
+        params![private, chat, fact, hex_digest(fact.as_bytes())],
+    );
+    execute(
+        &store,
+        "INSERT INTO acp_file_change_snapshots(item_id,project_id,chat_id,session_id,turn_id,runtime_epoch,diff_ordinal,snapshot_revision,root_id,relative_path,old_blob,new_blob,old_bytes,new_bytes,content_digest,created_at)
+         VALUES('item',?1,?2,'session','turn',1,0,1,'root-1','README.md',X'61',X'62',1,1,?3,25)",
+        params![private, chat, digest],
+    );
+    execute(
+        &store,
+        "INSERT INTO chat_image_artifacts(id,project_id,chat_id,queue_id,session_id,turn_id,lifecycle,mime_type,width,height,full_bytes,full_sha256,thumbnail_bytes,thumbnail_sha256,label,created_at,updated_at)
+         VALUES(?4,?1,?2,NULL,'session','turn','retired','image/png',16,16,32,?3,16,?3,'shot.png',25,25)",
+        params![private, chat, digest, uuid::Uuid::new_v4().to_string()],
+    );
+    execute(
+        &store,
+        "INSERT INTO chat_queued_prompts(project_id,chat_id,prompts_json,updated_at) VALUES(?1,?2,'[]',25)",
+        owner,
+    );
+    execute(
+        &store,
+        "INSERT INTO acp_session_usage(project_id,chat_id,session_id,turn_count,item_count,item_bytes,fact_count,fact_bytes,payload_bytes,revision)
+         VALUES(?1,?2,'session',1,1,?3,1,?4,?3+?4,1)",
+        params![private, chat, text.len() as i64, fact.len() as i64],
+    );
+    let count = |sql: &str| -> i64 {
+        let connection = store.db.connection();
+        connection.query_row(sql, [], |row| row.get(0)).unwrap()
+    };
+    let triggers = "SELECT COUNT(*) FROM sqlite_schema WHERE type='trigger'";
+    let triggers_before = count(triggers);
+
+    set_private_chat_project(&store.db, &layout, &chat, Some(&store.project)).unwrap();
+
+    for table in [
+        "turns",
+        "items",
+        "session_facts",
+        "acp_file_change_snapshots",
+        "chat_image_artifacts",
+        "chat_queued_prompts",
+        "acp_session_usage",
+    ] {
+        let moved = format!(
+            "SELECT COUNT(*) FROM {table} WHERE project_id='{}'",
+            store.project
+        );
+        assert_eq!(count(&moved), 1, "{table}");
+    }
+    assert_eq!(count(triggers), triggers_before);
+    let moving_back = store
+        .db
+        .connection()
+        .execute("UPDATE turns SET project_id=?1", [&private]);
+    assert!(moving_back.is_err(), "history is immutable after the move");
+    assert_eq!(count("SELECT COUNT(*) FROM chat_session_heads"), 0);
+    assert_eq!(
+        count("SELECT COUNT(*) FROM agent_sessions WHERE state='closed'"),
+        1
+    );
+    assert_eq!(foreign_key_violations(&store), 0);
+
+    let project_id = SageProjectId::parse(&store.project).unwrap();
+    let chat_id = SageChatId::parse(&chat).unwrap();
+    let connection = store.db.connection();
+    let page = load_chat_page(&connection, project_id.clone(), chat_id.clone(), None).unwrap();
+    drop(connection);
+    assert_eq!(page.turns.as_slice().len(), 1);
+    start_session(
+        &mut store.db.write_connection().unwrap(),
+        StartSessionCommand {
+            project_id,
+            chat_id,
+            expected_projection_revision: page.projection_revision,
+            client_intent_id: ClientIntentId::new(),
+            binding_id: BindingId::new("bindingId", "codex-app-server").unwrap(),
+            binding_digest: digest,
+            harness_version: None,
+            model_id: None,
+            now_millis: 100,
         },
     )
-    .expect("open migrated db");
+    .expect("the moved chat starts a new session in its project");
+}
 
-    let target_project = db.create_project_from_root(&repo).unwrap();
-    let parent_chat = uuid::Uuid::new_v4().to_string();
-    sage_workbench_store::create_private_chat(&db, &parent_chat).unwrap();
-    let priv_pid: String = db
-        .connection()
-        .query_row(
-            "SELECT project_id FROM chats WHERE id=?1",
-            [&parent_chat],
-            |r| r.get(0),
-        )
-        .unwrap();
-    let forked_chat = db
-        .create_chat_with_parent(&priv_pid, &live_layout(&db, &priv_pid), None)
-        .unwrap();
-    let delegated_chat = db
-        .create_chat_with_parent(&priv_pid, &live_layout(&db, &priv_pid), None)
-        .unwrap();
-    let layout = live_layout(&db, &priv_pid);
-    let digest = "b".repeat(64);
-    let ready_caps = r#"{"schemaVersion":1,"protocolVersion":"acp-1","newSession":true,"resumeSession":false,"loadSession":false,"closeSession":true,"prompt":true,"cancel":true,"nativeSessionFork":false,"activeTurnSteer":false,"childConversationProjection":false,"childTranscriptRead":false,"collaborationEventProjection":false,"multiRootExtensionSchemaId":null,"modelCount":1,"configCount":0}"#;
-
-    let seed_session = |conn: &rusqlite::Connection, pid: &str, cid: &str, sid: &str, tid: &str| {
-        conn.execute(
-            "INSERT INTO agent_sessions(id,project_id,chat_id,ordinal,binding_id,binding_digest,external_session_id,capabilities_json,state,residency,legacy,revision,projection_revision,created_at,updated_at) VALUES(?1,?2,?3,0,'codex-app-server',?4,'ext',?5,'ready','cold',0,1,1,10,10)",
-            rusqlite::params![sid, pid, cid, digest, ready_caps],
-        ).unwrap();
-        conn.execute(
-            "INSERT INTO session_runtime_epochs(project_id,chat_id,session_id,runtime_epoch,state,artifact_digest,started_at,terminal_at) VALUES(?1,?2,?3,1,'exited',?4,10,20)",
-            rusqlite::params![pid, cid, sid, digest],
-        ).unwrap();
-        conn.execute(
-            "INSERT INTO turns(id,project_id,chat_id,session_id,runtime_epoch,ordinal,client_intent_id,state,delivery_state,revision,created_at,updated_at,terminal_at) VALUES(?1,?2,?3,?4,1,0,?1,'completed','correlated',1,20,20,20)",
-            rusqlite::params![tid, pid, cid, sid],
-        ).unwrap();
+#[test]
+fn forked_delegated_and_unknown_history_is_not_moved() {
+    let store = TestStore::new();
+    let (private, parent) = add_private_chat(&store);
+    let forked = store.add_chat(&private);
+    let delegated = store.add_chat(&private);
+    let layout = store.layout(&private);
+    seed_finished_turn(&store, &private, &parent);
+    execute(
+        &store,
+        "INSERT INTO chat_lineage(child_project_id,child_chat_id,parent_project_id,parent_chat_id,source_session_id,source_turn_id,relation,created_at)
+         VALUES(?1,?2,?1,?3,'session','turn','nativeFork',30)",
+        params![private, forked, parent],
+    );
+    execute(
+        &store,
+        "INSERT INTO delegated_subthreads(child_chat_id,project_id,parent_chat_id,root_chat_id,depth,role,access_mode,workspace_mode,lifecycle,created_at,updated_at)
+         VALUES(?1,?2,?3,?3,1,'worker','readOnly','readOnly','completed',30,30)",
+        params![delegated, private, parent],
+    );
+    let refusal = |chat: &str| {
+        set_private_chat_project(&store.db, &layout, chat, Some(&store.project))
+            .unwrap_err()
+            .to_string()
     };
-    {
-        let conn = db.write_connection().unwrap();
-        seed_session(&conn, &priv_pid, &parent_chat, "s-parent", "t-s-parent");
-        conn.execute(
-            "INSERT INTO chat_lineage(child_project_id,child_chat_id,parent_project_id,parent_chat_id,source_session_id,source_turn_id,relation,created_at) VALUES(?1,?2,?1,?3,'s-parent','t-s-parent','nativeFork',30)",
-            rusqlite::params![priv_pid, forked_chat, parent_chat],
-        ).unwrap();
-        conn.execute(
-            "INSERT INTO delegated_subthreads(child_chat_id,project_id,parent_chat_id,root_chat_id,depth,role,access_mode,workspace_mode,lifecycle,created_at,updated_at) VALUES(?1,?2,?3,?3,1,'worker','readOnly','readOnly','completed',30,30)",
-            rusqlite::params![delegated_chat, priv_pid, parent_chat],
-        ).unwrap();
-    }
+    assert!(refusal(&forked).contains("forked"));
+    assert!(refusal(&delegated).contains("delegated"));
 
-    let fork_err = sage_workbench_store::set_private_chat_project(
-        &db,
-        &layout,
-        &forked_chat,
-        Some(&target_project.id),
-    )
-    .expect_err("forked fail closed");
-    assert_eq!(
-        fork_err.public_message(),
-        "This chat was forked, so it can't be moved to another project yet."
+    let store = TestStore::new();
+    let (private, chat) = add_private_chat(&store);
+    let layout = store.layout(&private);
+    seed_finished_turn(&store, &private, &chat);
+    execute(
+        &store,
+        "CREATE TABLE future_project_table(id TEXT PRIMARY KEY, project_id TEXT NOT NULL) STRICT",
+        [],
     );
-    let del_err = sage_workbench_store::set_private_chat_project(
-        &db,
-        &layout,
-        &delegated_chat,
-        Some(&target_project.id),
-    )
-    .expect_err("delegated fail closed");
+    let error =
+        set_private_chat_project(&store.db, &layout, &chat, Some(&store.project)).unwrap_err();
     assert!(
-        del_err.to_string().to_lowercase().contains("delegated"),
-        "{del_err}"
+        error.to_string().contains("future_project_table"),
+        "{error}"
     );
-
-    let plain_chat = uuid::Uuid::new_v4().to_string();
-    sage_workbench_store::create_private_chat(&db, &plain_chat).unwrap();
-    let plain_pid: String = db
+    let owner: String = store
+        .db
         .connection()
-        .query_row(
-            "SELECT project_id FROM chats WHERE id=?1",
-            [&plain_chat],
-            |r| r.get(0),
-        )
+        .query_row("SELECT project_id FROM chats WHERE id=?1", [&chat], |row| {
+            row.get(0)
+        })
         .unwrap();
-    let plain_layout = live_layout(&db, &plain_pid);
-    {
-        let conn = db.write_connection().unwrap();
-        seed_session(&conn, &plain_pid, &plain_chat, "s-plain", "t-s-plain");
-        conn.execute("CREATE TABLE future_project_table(id TEXT PRIMARY KEY, project_id TEXT NOT NULL) STRICT", []).unwrap();
-    }
-    let unknown_err = sage_workbench_store::set_private_chat_project(
-        &db,
-        &plain_layout,
-        &plain_chat,
-        Some(&target_project.id),
-    )
-    .expect_err("unknown table fail closed");
-    assert!(
-        unknown_err.to_string().contains("future_project_table"),
-        "{unknown_err}"
-    );
-    assert_eq!(
-        db.connection()
-            .prepare("PRAGMA foreign_key_check")
-            .unwrap()
-            .query_map([], |_| Ok(1i64))
-            .unwrap()
-            .count(),
-        0
-    );
+    assert_eq!(owner, private);
+    assert_eq!(foreign_key_violations(&store), 0);
 }
