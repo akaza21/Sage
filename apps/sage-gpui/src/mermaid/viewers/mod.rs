@@ -25,6 +25,7 @@ use crate::state::WorkbenchState;
 use crate::theme::SagePalette;
 use crate::ui::{copy_and_toast, ghost_icon_button, words};
 
+pub(crate) use csv_parse::compare_cells;
 pub use csv_parse::{CsvSort, CsvTable, SortDirection, parse_csv, sort_and_filter_rows};
 pub use html::{
     ARTIFACT_TOKEN_HEADER, EphemeralHtmlServer, HtmlLivePreview, inject_sandbox_csp_with_theme,

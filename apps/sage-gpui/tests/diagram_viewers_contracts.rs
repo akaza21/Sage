@@ -86,6 +86,16 @@ fn a_table_file_keeps_quoted_cells_and_sorts_numbers_as_numbers() {
     assert_eq!(sort(SortDirection::Asc), [2, 1, 0]);
     assert_eq!(sort(SortDirection::Desc), [0, 1, 2]);
     assert_eq!(sort_and_filter_rows(&table, "alice", None), [0]);
+    let mixed: String = (0..60)
+        .map(|n| format!("{n},{}\n", [n.to_string(), format!("{n}a")][n % 2]))
+        .collect();
+    let mixed = parse_csv(&format!("n,mixed\n{mixed}"), None);
+    let sort = CsvSort {
+        col: 1,
+        dir: SortDirection::Asc,
+    };
+    let sorted = sort_and_filter_rows(&mixed, "", Some(sort));
+    assert_eq!(sorted[..3], [0, 2, 4], "numbers first, then text");
     let tabs = parse_csv("k\tv\nalpha\t1\n", None);
     assert_eq!(tabs.rows[0], ["alpha", "1"]);
 }
