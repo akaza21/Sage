@@ -4,9 +4,9 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use gpui::{
-    AppContext as _, Context, Entity, FocusHandle, InteractiveElement as _, IntoElement, Keystroke,
-    Modifiers, ParentElement as _, Render, Styled as _, TestAppContext, VisualTestContext, Window,
-    div,
+    AppContext as _, ClipboardItem, Context, Entity, FocusHandle, InteractiveElement as _,
+    IntoElement, Keystroke, Modifiers, ParentElement as _, Render, Styled as _, TestAppContext,
+    VisualTestContext, Window, div,
 };
 use gpui_component::Root;
 use sage_domain::chat::WorkbenchWindowMode;
@@ -265,7 +265,10 @@ fn text_typed_while_a_shell_starts_reaches_only_that_shell(cx: &mut TestAppConte
     shells.change(vcx, |s| s.terminal_open = true);
     vcx.update(|window, cx| window.draw(cx).clear(cx));
     assert!(vcx.debug_bounds("term-starting-state").is_some());
-    commit_text(vcx, "mkdir for-first\n");
+    commit_text(vcx, "mkdir for-");
+    vcx.write_to_clipboard(ClipboardItem::new_string("fir".into()));
+    vcx.simulate_keystrokes("ctrl-shift-v");
+    commit_text(vcx, "st\n");
     shells.open_project(vcx, "second");
     assert!(vcx.debug_bounds("term-starting-state").is_some());
     commit_text(vcx, "mkdir for-second\n");

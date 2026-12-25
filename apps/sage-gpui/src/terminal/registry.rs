@@ -35,7 +35,7 @@ pub struct PendingSpawn {
     pub project_id: String,
     pub generation: ProjectGeneration,
     pub queued_command: Option<String>,
-    typed: Vec<u8>,
+    typed: Option<Vec<u8>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -118,27 +118,25 @@ impl TerminalTabRegistry {
             project_id: project_id.clone(),
             generation: scope.generation,
             queued_command,
-            typed: Vec::new(),
+            typed: Some(Vec::new()),
         };
         self.pending_spawns.push(pending.clone());
         self.active_tab_by_project.insert(project_id, tab_id);
         Ok(pending)
     }
 
-    pub(super) fn keep_typed(&mut self, tab_id: usize, bytes: &[u8]) {
+    pub(super) fn keep_typed(&mut self, tab_id: usize, bytes: Option<Vec<u8>>) {
         let mut starting = self.pending_spawns.iter_mut();
-        if let Some(shell) = starting.find(|it| it.tab_id == tab_id)
-            && shell.queued_command.is_none()
-            && shell.typed.len() + bytes.len() <= INPUT_BYTES
-        {
-            shell.typed.extend_from_slice(bytes);
+        if let Some(shell) = starting.find(|it| it.tab_id == tab_id) {
+            shell.typed = (shell.typed.take().zip(bytes))
+                .map(|(typed, bytes)| [typed, bytes].concat())
+                .filter(|typed| typed.len() <= INPUT_BYTES && shell.queued_command.is_none());
         }
     }
 
-    pub(super) fn take_typed(&mut self, tab_id: usize) -> Vec<u8> {
+    pub(super) fn take_typed(&mut self, tab_id: usize) -> Option<Vec<u8>> {
         let mut starting = self.pending_spawns.iter_mut();
-        let shell = starting.find(|it| it.tab_id == tab_id);
-        shell.map_or_else(Vec::new, |it| std::mem::take(&mut it.typed))
+        starting.find(|it| it.tab_id == tab_id)?.typed.take()
     }
 
     /// Resolves a finished spawn. If the tab was closed or its project authority

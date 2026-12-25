@@ -184,7 +184,7 @@ impl TerminalDock {
                                     queued_command,
                                     cx,
                                 );
-                                if let Some(tab) = this.sessions.get(&tab_id) {
+                                if let Some((tab, typed)) = this.sessions.get(&tab_id).zip(typed) {
                                     let _ = tab.pty.write_bytes(typed);
                                 }
                             }

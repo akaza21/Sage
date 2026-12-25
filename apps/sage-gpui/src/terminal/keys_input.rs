@@ -33,6 +33,8 @@ impl TerminalDock {
 
     fn paste_text_with_guard(&mut self, text: &str, cx: &mut Context<Self>) {
         let Some(tab) = self.active_tab() else {
+            let is_one_line = !needs_multiline_paste_guard(text, false);
+            self.keep_typed(is_one_line.then(|| wrap_bracketed_paste(text, false)));
             return;
         };
         let bracketed = tab.term.mode().contains(TermMode::BRACKETED_PASTE);
@@ -67,7 +69,7 @@ impl TerminalDock {
         };
         let wrote = {
             let Some(tab) = self.input_tab_mut() else {
-                self.keep_typed(&bytes);
+                self.keep_typed(Some(bytes));
                 return;
             };
             tab.term.selection = None;
@@ -107,7 +109,7 @@ impl TerminalDock {
         }
     }
 
-    fn keep_typed(&mut self, bytes: &[u8]) -> bool {
+    fn keep_typed(&mut self, bytes: Option<Vec<u8>>) -> bool {
         let starting = self
             .active_tab_id()
             .filter(|_| self.active_shell_is_starting());
@@ -203,7 +205,7 @@ impl TerminalDock {
         let wrote = {
             let Some(tab) = self.input_tab_mut() else {
                 let typed = encode_keystroke_with_mode(keystroke, false);
-                return typed.is_some_and(|bytes| self.keep_typed(&bytes));
+                return typed.is_some() && self.keep_typed(typed);
             };
             let mods = keystroke.modifiers;
             if mods.shift
