@@ -13,7 +13,7 @@ use sage_acp_store::{
     store_session_config_choice,
 };
 
-use super::AcpService;
+use super::{AcpService, stored::read};
 
 fn model_notice(
     config: &SessionConfig,
@@ -155,11 +155,12 @@ impl AcpService {
     }
 
     pub(super) fn still_stored(&self, owner: &RuntimeOwner, choice: &ConfigMutation) -> bool {
-        session_config_choice(&self.database, &owner.session_id, choice)
-            .inspect_err(|error| tracing::warn!(?error, "stored session config was not read"))
-            .ok()
-            .flatten()
-            .as_ref()
+        read(session_config_choice(
+            &self.database,
+            &owner.session_id,
+            choice,
+        ))
+        .as_ref()
             == Some(choice)
     }
 }

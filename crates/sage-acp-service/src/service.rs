@@ -167,7 +167,6 @@ impl AcpService {
         &self,
         requested: &BindingId,
     ) -> Result<AdmittedBindingRecord<'_>, RegistryUnavailable> {
-        self.session_operation_binding(requested)?;
         self.registry
             .resolve(requested.as_str())
             .inspect_err(|error| {
@@ -179,17 +178,6 @@ impl AcpService {
                     self.codex_auth.invalidate();
                 }
             })
-    }
-
-    fn session_operation_binding(
-        &self,
-        requested: &BindingId,
-    ) -> Result<&crate::service::registry::BindingRecord, RegistryUnavailable> {
-        let binding = self.registry.route(requested.as_str())?;
-        binding
-            .session_operations_enabled()
-            .then_some(binding)
-            .ok_or(RegistryUnavailable::UnknownBinding)
     }
 
     pub fn dispatch_session_turn(
@@ -214,7 +202,8 @@ impl AcpService {
         binding_id: &BindingId,
         intent: sage_acp_runtime::HostCancelIntent,
     ) -> Result<sage_acp_runtime::HostOutcome, SessionDispatchError> {
-        self.session_operation_binding(binding_id)
+        self.registry
+            .route(binding_id.as_str())
             .map_err(|_| SessionDispatchError::Binding)?
             .dispatch_cancel(self, intent)
             .map_err(SessionDispatchError::Operation)

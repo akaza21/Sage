@@ -75,7 +75,6 @@ pub struct BindingRecord {
     pub(super) binding_id: &'static str,
     pub(super) wire: Option<WireIdentity>,
     pub(super) root_policy: RootPolicy,
-    pub(super) session_operations_enabled: bool,
     pub(super) admission: Admission,
     pub(super) launch_factory: LaunchFactory,
     pub(super) supported_capabilities: SupportedCapabilities,
@@ -87,6 +86,29 @@ pub struct BindingRecord {
 }
 
 impl BindingRecord {
+    pub(super) fn new(
+        (harness_id, binding_id): (&'static str, &'static str),
+        root_policy: RootPolicy,
+        admission: Admission,
+        launch_factory: LaunchFactory,
+        supported_capabilities: SupportedCapabilities,
+    ) -> Self {
+        Self {
+            harness_id,
+            binding_id,
+            wire: None,
+            root_policy,
+            admission,
+            launch_factory,
+            supported_capabilities,
+            turn_dispatch: crate::service::AcpService::send_session_turn,
+            cancel_dispatch: crate::service::AcpService::cancel_session_turn,
+            launch_effort: None,
+            model_provider: ModelProvider::NoAccountModels,
+            auth_provider: AuthProvider::None,
+        }
+    }
+
     #[cfg(any(test, feature = "test-support"))]
     pub fn harness_id(&self) -> &'static str {
         self.harness_id
@@ -114,10 +136,6 @@ impl BindingRecord {
             }
             _ => self.binding_id == id,
         }
-    }
-
-    pub fn session_operations_enabled(&self) -> bool {
-        self.session_operations_enabled
     }
 
     pub fn requires_project_root(&self) -> bool {

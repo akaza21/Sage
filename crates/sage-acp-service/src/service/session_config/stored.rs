@@ -17,6 +17,13 @@ pub enum QueueError {
     Store,
 }
 
+pub(super) fn read<T>(stored: Result<Option<T>, impl std::fmt::Debug>) -> Option<T> {
+    stored
+        .inspect_err(|error| tracing::warn!(?error, "stored session config was not read"))
+        .ok()
+        .flatten()
+}
+
 impl AcpService {
     pub(in crate::service) fn session_config_snapshot_recorder(&self) -> SnapshotRecorder {
         let database = self.database.clone();
@@ -37,29 +44,20 @@ impl AcpService {
         &self,
         session: &SageAgentSessionId,
     ) -> Option<SessionConfig> {
-        restored_session_config(&self.database, session)
-            .inspect_err(|error| tracing::warn!(?error, "stored session config was not read"))
-            .ok()
-            .flatten()
+        read(restored_session_config(&self.database, session))
     }
 
     pub(in crate::service) fn stored_choices_view(
         &self,
         session: &SageAgentSessionId,
     ) -> Option<SessionConfig> {
-        stored_session_config_only(&self.database, session)
-            .inspect_err(|error| tracing::warn!(?error, "stored session config was not read"))
-            .ok()
-            .flatten()
+        read(stored_session_config_only(&self.database, session))
     }
 
     pub(in crate::service) fn session_config_notice(
         &self,
         session: &SageAgentSessionId,
     ) -> Option<SessionConfigNotice> {
-        load_session_config_notices(&self.database, session)
-            .inspect_err(|error| tracing::warn!(?error, "session config notice was not read"))
-            .ok()
-            .flatten()
+        read(load_session_config_notices(&self.database, session))
     }
 }
