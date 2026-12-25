@@ -3,8 +3,8 @@
 use std::path::Path;
 
 use gpui::{
-    AnyElement, App, ClickEvent, Context, Entity, MouseButton, MouseDownEvent, Pixels, Point,
-    SharedString, div, prelude::*, px,
+    AnyElement, App, ClickEvent, Context, Div, Entity, MouseButton, MouseDownEvent, Pixels, Point,
+    SharedString, Stateful, div, prelude::*, px,
 };
 use gpui_component::{Disableable as _, Icon, IconName};
 use gpui_kit_assets::IconName as AssetIcon;
@@ -20,8 +20,9 @@ use crate::ui::{ContextMenuItem, Labeled as _, copy_and_toast, first_click, pane
 use super::rail::{EditorRail, EditorRailEvent};
 use super::rail_git::GitRailState;
 use super::rail_git_agent_marks::agent_look;
-use super::rail_git_repositories::{row_icon, row_shell};
+use super::rail_git_repositories::row_shell;
 use super::rail_git_rows::reveal;
+use super::rail_rows::row_icon;
 
 type Cx<'a> = Context<'a, EditorRail>;
 
@@ -33,7 +34,7 @@ impl GitRailState {
         state: &Entity<WorkbenchState>,
         p: SagePalette,
         cx: &mut Cx,
-    ) -> AnyElement {
+    ) -> Stateful<Div> {
         let worktree = &shown.worktree;
         let id = format!("scm-worktree-{}:{}", root.root_id, worktree.path.display());
         let id = SharedString::from(id);
@@ -60,9 +61,9 @@ impl GitRailState {
             None => format!("{action} “{name}”, {detail}"),
         };
         let icon = if worktree.is_open_here {
-            Icon::new(IconName::Check)
+            IconName::Check
         } else {
-            Icon::new(IconName::Folder)
+            IconName::Folder
         };
         let menu = |root_id: &str| {
             let target = MenuTarget::Worktree {
@@ -116,7 +117,6 @@ impl GitRailState {
             )
             .child(reveal(more, &id, p))
             .children(agent.map(|(mark, _)| mark))
-            .into_any_element()
     }
 
     pub(super) fn create_worktree_row(
@@ -124,7 +124,7 @@ impl GitRailState {
         root: &RootRepositoryStatus,
         p: SagePalette,
         cx: &mut Cx,
-    ) -> AnyElement {
+    ) -> Stateful<Div> {
         let root_id = root.root_id.clone();
         row_shell(format!("scm-worktree-create-{root_id}").into(), 40.0, p)
             .debug_selector(|| "scm-worktree-create".to_owned())
@@ -136,7 +136,6 @@ impl GitRailState {
             })))
             .child(Icon::new(IconName::Plus).size(px(14.0)).flex_shrink_0())
             .child("Create Worktree…")
-            .into_any_element()
     }
 
     pub(super) fn unread_worktrees_row(
@@ -144,18 +143,17 @@ impl GitRailState {
         root: &RootRepositoryStatus,
         p: SagePalette,
         cx: &mut Cx,
-    ) -> AnyElement {
+    ) -> Stateful<Div> {
         let root_id = &root.root_id;
         let why = self.worktrees_error(root_id).unwrap_or_default();
         row_shell(format!("scm-worktree-retry-{root_id}").into(), 40.0, p)
             .labeled(format!("Try again. {why}"))
             .text_color(p.danger)
             .on_click(first_click(cx.listener(|rail, _, _, cx| {
-                rail.git.load_worktrees(&rail.state, cx);
+                rail.load_worktrees(cx);
             })))
-            .child(row_icon(Icon::new(AssetIcon::RefreshCw), p))
+            .child(row_icon(AssetIcon::RefreshCw, p))
             .child(div().min_w_0().truncate().child(why.to_owned()))
-            .into_any_element()
     }
 }
 

@@ -3,8 +3,8 @@
 use std::ops::Range;
 
 use gpui::{
-    AnyElement, Context, Div, Entity, FontWeight, Role, SharedString, Stateful, div, prelude::*,
-    px, transparent_black, uniform_list,
+    AnyElement, Context, Div, Entity, FontWeight, SharedString, Stateful, div, prelude::*, px,
+    uniform_list,
 };
 use gpui_component::{Disableable as _, Icon, IconName, h_flex, v_flex};
 use gpui_kit_assets::IconName as AssetIcon;
@@ -18,11 +18,11 @@ use crate::ui::{Labeled as _, first_click, panel_icon_button};
 
 use super::git_rules::{current_local_branch, has_conflicts};
 use super::rail::EditorRail;
-use super::rail_git::GitRailState;
+use super::rail_git::{GitRailState, repository};
 use super::rail_git_questions::{Question, render_question};
 use super::rail_git_rows::reveal;
+use super::rail_rows::{ROW_HEIGHT, count_pill, row_icon, side_bar_row};
 
-const ROW_HEIGHT: f32 = 22.0;
 const MAX_ROWS_IN_VIEW: usize = 12;
 
 type Cx<'a> = Context<'a, EditorRail>;
@@ -80,11 +80,9 @@ impl GitRailState {
             rows.len(),
             cx.processor(move |rail, range: Range<usize>, _, cx| {
                 let state = rail.state.clone();
-                let roots = &state.read(cx).repositories.roots;
-                let Some(root) = roots.iter().find(|root| root.root_id == shown_root) else {
+                let Some(root) = repository(state.read(cx), &shown_root).cloned() else {
                     return Vec::new();
                 };
-                let root = root.clone();
                 let rows = rows.get(range).unwrap_or_default().iter();
                 rows.map(|row| rail.git.render_part_row(*row, &root, &state, p, cx))
                     .collect()
@@ -113,23 +111,19 @@ impl GitRailState {
         cx: &mut Cx,
     ) -> AnyElement {
         match row {
-            PartRow::Heading(part) => Some(self.part_heading(part, root, p, cx).into_any_element()),
+            PartRow::Heading(part) => Some(self.part_heading(part, root, p, cx)),
             PartRow::Branch(index) => root
                 .branches
                 .get(index)
-                .map(|branch| self.branch_row(branch, root, p, cx).into_any_element()),
+                .map(|branch| self.branch_row(branch, root, p, cx)),
             PartRow::Stash(index) => self
                 .stashes(&root.root_id)
                 .get(index)
-                .map(|stash| self.stash_row(stash, root, p, cx).into_any_element()),
-            PartRow::NoStashes => Some(
-                div()
-                    .pl(px(40.0))
-                    .text_size(px(13.0))
-                    .text_color(p.text_muted)
-                    .child("No stashes")
-                    .into_any_element(),
-            ),
+                .map(|stash| self.stash_row(stash, root, p, cx)),
+            PartRow::NoStashes => {
+                let note = div().id("scm-no-stashes").pl(px(40.0)).text_size(px(13.0));
+                Some(note.text_color(p.text_muted).child("No stashes"))
+            }
             PartRow::Worktree(index) => self
                 .worktrees(&root.root_id)
                 .get(index)
@@ -137,7 +131,7 @@ impl GitRailState {
             PartRow::WorktreesUnread => Some(self.unread_worktrees_row(root, p, cx)),
             PartRow::CreateWorktree => Some(self.create_worktree_row(root, p, cx)),
         }
-        .unwrap_or_else(|| div().into_any_element())
+        .map_or_else(|| div().into_any_element(), IntoElement::into_any_element)
     }
 
     fn part_heading(
@@ -183,7 +177,6 @@ impl GitRailState {
         });
         row_shell(group.clone(), 16.0, p)
             .debug_selector(move || format!("scm-part-{title}"))
-            .role(Role::Button)
             .aria_label(title)
             .aria_expanded(open)
             .on_click(cx.listener(move |rail, _, _, cx| {
@@ -191,28 +184,19 @@ impl GitRailState {
                 if !rail.git.open_parts.remove(&key) {
                     rail.git.open_parts.insert(key);
                     if part == RepositoryPart::Worktrees {
-                        rail.git.load_worktrees(&rail.state, cx);
+                        rail.load_worktrees(cx);
                     }
                 }
                 cx.notify();
             }))
             .child(row_icon(fold_icon(open), p))
-            .child(row_icon(Icon::new(icon), p))
+            .child(row_icon(icon, p))
             .child(div().flex_1().min_w_0().truncate().child(title))
             .children(stash)
-            .child(
-                div()
-                    .flex_shrink_0()
-                    .min_w(px(18.0))
-                    .h(px(18.0))
-                    .px(px(5.0))
-                    .rounded(px(9.0))
-                    .bg(p.row_selected)
-                    .text_center()
-                    .text_size(px(10.0))
-                    .line_height(px(18.0))
-                    .child(format!("{count}{}", if cut { "+" } else { "" })),
-            )
+            .child(count_pill(
+                format!("{count}{}", if cut { "+" } else { "" }),
+                p,
+            ))
     }
 
     fn branch_row(
@@ -270,10 +254,9 @@ impl GitRailState {
             .debug_selector(|| "scm-stash-row".to_owned())
             .labeled(format!("Pop “{}”", stash.message))
             .on_click(on_click(|rail, root_id, stash, cx| {
-                rail.git
-                    .restore_stash(&rail.state, root_id, stash.oid, false, cx);
+                rail.restore_stash(root_id, stash.oid, false, cx);
             }))
-            .child(row_icon(Icon::new(AssetIcon::Archive), p))
+            .child(row_icon(AssetIcon::Archive, p))
             .child(
                 div()
                     .flex_1()
@@ -282,8 +265,7 @@ impl GitRailState {
                     .child(stash.message.clone()),
             )
             .child(apply.on_click(on_click(|rail, root_id, stash, cx| {
-                rail.git
-                    .restore_stash(&rail.state, root_id, stash.oid, true, cx);
+                rail.restore_stash(root_id, stash.oid, true, cx);
             })))
             .child(drop.on_click(on_click(|rail, root_id, stash, cx| {
                 rail.git.ask(root_id, Question::DropStash(stash), cx);
@@ -339,38 +321,16 @@ impl GitRailState {
             .px(px(8.0))
             .gap(px(5.0))
             .text_size(px(13.0))
-            .child(
-                Icon::new(AssetIcon::FolderGit2)
-                    .size(px(14.0))
-                    .flex_shrink_0()
-                    .text_color(p.text_secondary),
-            )
+            .child(row_icon(AssetIcon::FolderGit2, p))
             .child(div().flex_1().min_w_0().truncate().child(name))
             .child(pill)
     }
 }
 
-pub(super) fn row_icon(icon: Icon, p: SagePalette) -> Icon {
-    icon.size(px(14.0))
-        .flex_shrink_0()
-        .text_color(p.text_secondary)
-}
-
 pub(super) fn row_shell(id: SharedString, indent: f32, p: SagePalette) -> Stateful<Div> {
-    h_flex()
-        .id(id.clone())
+    side_bar_row(id.to_string(), false, p)
         .group(id)
-        .h(px(ROW_HEIGHT))
-        .w_full()
         .pl(px(indent))
         .pr(px(4.0))
         .gap(px(5.0))
-        .rounded(px(4.0))
-        .border_1()
-        .border_color(transparent_black())
-        .text_size(px(13.0))
-        .tab_index(0)
-        .focus_visible(move |row| row.border_color(p.accent))
-        .cursor_pointer()
-        .hover(move |row| row.bg(p.row_hover))
 }

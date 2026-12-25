@@ -24,7 +24,7 @@ use super::rail_explorer::{
     CopyFile, CopyFilePath, CutFile, DeleteEntry, ExplorerState, OpenToTheSide, PasteFile,
     RenameFile, RevealFile,
 };
-use super::rail_git_graph::ROW_HEIGHT;
+use super::rail_rows::ROW_HEIGHT;
 use super::rail_rows::{notice_text, pane_header, render_no_folder_empty_state, side_bar_title};
 use crate::file_actions::{
     FileMenu, MenuTarget, copy_full_path, hand_to_system, reveal_path_in_folder,

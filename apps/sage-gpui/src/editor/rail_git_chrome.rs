@@ -59,8 +59,7 @@ pub(super) fn render_changes_header(
             panel_icon_button("scm-commit-header", IconName::Check, "Commit")
                 .disabled(git.busy || !can_start_commit(root))
                 .on_click(first_click(cx.listener(move |rail, _, window, cx| {
-                    rail.git
-                        .start_commit(&rail.state, &root_id, None, window, cx);
+                    rail.start_commit(&root_id, None, window, cx);
                 })))
         }))
         .child(

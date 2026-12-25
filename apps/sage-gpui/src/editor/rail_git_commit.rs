@@ -64,12 +64,7 @@ pub(super) fn render_commit(
                                     .disabled(git.busy || conflicted)
                                     .label(format!("Continue {}", active_seq.label()))
                                     .on_click(first_click(cx.listener(move |this, _, _, cx| {
-                                        this.git.continue_sequence(
-                                            &this.state,
-                                            rid_cont.clone(),
-                                            active_seq,
-                                            cx,
-                                        );
+                                        this.continue_sequence(rid_cont.clone(), active_seq, cx);
                                     }))),
                             )
                         })
@@ -189,18 +184,18 @@ fn render_main_button(
                 .cursor_pointer()
                 .hover(|button| button.opacity(0.92))
                 .on_click(first_click(cx.listener(move |rail, _, window, cx| {
-                    let (git, state, root_id) = (&mut rail.git, &rail.state, action_root.clone());
+                    let root_id = action_root.clone();
                     match &transport {
-                        Some(PrimaryTransport::Pull { .. }) => git.pull_root(state, root_id, cx),
+                        Some(PrimaryTransport::Pull { .. }) => rail.pull_root(root_id, cx),
                         Some(
                             PrimaryTransport::Push { remote, .. }
                             | PrimaryTransport::Publish { remote },
                         ) => {
                             let remote = remote.clone();
-                            git.remote_transport(state, root_id, remote, Transport::Push, cx);
+                            rail.remote_transport(root_id, remote, Transport::Push, cx);
                         }
                         Some(PrimaryTransport::SyncDiverged { .. }) => {}
-                        None => git.start_commit(state, &root_id, None, window, cx),
+                        None => rail.start_commit(&root_id, None, window, cx),
                     }
                 })))
         })
@@ -248,8 +243,7 @@ fn render_commit_menu(
         let (rail, root_id) = (cx.entity(), root.root_id.clone());
         ContextMenuItem::new(id, label, move |window, cx| {
             rail.update(cx, |rail, cx| {
-                rail.git
-                    .start_commit(&rail.state, &root_id, then, window, cx);
+                rail.start_commit(&root_id, then, window, cx);
             });
         })
     };

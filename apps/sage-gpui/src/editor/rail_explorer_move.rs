@@ -15,7 +15,7 @@ use super::code_document::MovedFile;
 use super::rail::{EditorRail, EditorRailEvent, project_and_runtime};
 use super::rail_explorer::{ExplorerState, FolderLanding, HeldFile};
 use super::rail_explorer_crud::refuse_if_dirty;
-use super::rail_git_graph::ROW_HEIGHT;
+use super::rail_rows::ROW_HEIGHT;
 use super::tab_drag::EditorDrag;
 
 const SCROLL_PAUSE: Duration = Duration::from_millis(60);

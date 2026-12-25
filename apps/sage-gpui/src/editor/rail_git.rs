@@ -9,15 +9,20 @@ use std::collections::{HashMap, HashSet};
 use gpui::{App, Context, Entity, FocusHandle, Subscription, Task, Window, prelude::*};
 use gpui_component::input::{InputEvent, InputState, TextareaState};
 use sage_domain::file_operations::GitFileMutationAction;
-use sage_domain::resource::ResourceRef;
+use sage_domain::repository::RootRepositoryStatus;
 use sage_git::commit::CONFLICTS_LEFT;
+use sage_git::public_error;
 use sage_git::stash::StashList;
 use sage_repo_state::RefreshReason;
 use sage_workbench_store::EditorValue;
 
+use crate::runtime::BackendRuntime;
 use crate::state::WorkbenchState;
 
-use super::git_rules::{Transport, message_placeholder, push_remote};
+use super::git_rules::{
+    Transport, can_complete_merge, has_conflicts, has_staged_changes, is_unstaged,
+    message_placeholder, push_remote,
+};
 use super::rail::{EditorRail, project_and_runtime};
 use super::rail_git_agent_marks::AgentMarks;
 use super::rail_git_graph::CommitGraph;
@@ -36,11 +41,6 @@ pub(super) struct CommitBox {
     pub(super) more_button_bounds: BoundsCell,
     branch: Option<String>,
     _events: Subscription,
-}
-
-pub(super) struct GitWorkMeta {
-    pub(super) success_toast: Option<String>,
-    pub(super) err_prefix: &'static str,
 }
 
 pub(super) struct GitRailState {
@@ -101,7 +101,7 @@ impl GitRailState {
             if matches!(event, InputEvent::PressEnter { .. })
                 && let Some((root_id, Question::Stash)) = rail.git.question.clone()
             {
-                rail.git.save_stash(&rail.state, root_id, cx);
+                rail.save_stash(root_id, cx);
             }
         });
         Self {
@@ -145,8 +145,7 @@ impl GitRailState {
     }
 
     pub(super) fn reset_ephemeral(&mut self) {
-        self.confirm_discard = None;
-        self.question = None;
+        self.close_questions();
         self.folder_collapse_overrides.clear();
         self.more_menu_root = None;
         self.commit_menu_root = None;
@@ -181,9 +180,7 @@ impl GitRailState {
                     match event {
                         InputEvent::PressEnter {
                             secondary: true, ..
-                        } => rail
-                            .git
-                            .start_commit(&rail.state, &root_id, None, window, cx),
+                        } => rail.start_commit(&root_id, None, window, cx),
                         InputEvent::Change => {
                             let text = message.read(cx).value().to_string();
                             rail.state.update(cx, |state, cx| {
@@ -222,160 +219,17 @@ impl GitRailState {
         }
     }
 
-    pub(super) fn spawn_git_work(
-        &mut self,
-        meta: GitWorkMeta,
-        work: impl FnOnce() -> Result<(), String> + Send + 'static,
-        cx: &mut Context<EditorRail>,
-    ) {
-        self.spawn_git_work_then(meta, work, |_, (), _| {}, cx);
-    }
-
-    pub(super) fn spawn_git_work_then<T: Send + 'static>(
-        &mut self,
-        meta: GitWorkMeta,
-        work: impl FnOnce() -> Result<T, String> + Send + 'static,
-        then: impl FnOnce(&mut EditorRail, T, &mut Context<EditorRail>) + 'static,
-        cx: &mut Context<EditorRail>,
-    ) {
-        self.busy = true;
-        self.long_work = Some(say_when_work_takes_long(cx));
-        self.git_task = Some(cx.spawn(async move |this, cx| {
-            let outcome = cx.background_executor().spawn(async move { work() }).await;
-            let _ = this.update(cx, |rail, cx| {
-                rail.git.busy = false;
-                rail.git.committing = false;
-                rail.git.git_task = None;
-                rail.git.long_work = None;
-                rail.git.takes_long = false;
-                match outcome {
-                    Ok(result) => {
-                        then(rail, result, cx);
-                        rail.state.update(cx, |st, cx| {
-                            if let Some(msg) = meta.success_toast {
-                                st.push_toast(msg, false);
-                            }
-                            cx.notify();
-                        });
-                    }
-                    Err(err) => {
-                        rail.git.question_opens = rail.git.question.is_some();
-                        rail.state.update(cx, |st, cx| {
-                            st.push_toast(format!("{}: {err}", meta.err_prefix), true);
-                            cx.notify();
-                        });
-                    }
-                }
-                cx.notify();
-            });
-        }));
-        cx.notify();
-    }
-
     pub(super) fn refresh_status(
         &mut self,
         state: &Entity<WorkbenchState>,
         cx: &mut Context<EditorRail>,
     ) {
-        self.confirm_discard = None;
-        self.question = None;
+        self.close_questions();
         let st = state.read(cx);
         if let Some(pid) = st.active_project.as_ref().map(|p| p.id.clone()) {
             st.refresh_repo_state(&pid, RefreshReason::UserRefresh);
         }
         cx.notify();
-    }
-
-    pub(super) fn commit_root(
-        &mut self,
-        state: &Entity<WorkbenchState>,
-        root_id: String,
-        message: String,
-        then: Option<Transport>,
-        stage_all_first: bool,
-        cx: &mut Context<EditorRail>,
-    ) {
-        if self.busy || message.is_empty() {
-            return;
-        }
-        let (has_staged, merge_active, stageable_resources, remote, is_smart) = {
-            let st = state.read(cx);
-            let is_smart = st.is_editor_option_on("git.enableSmartCommit");
-            let Some(root) = st.repositories.roots.iter().find(|r| r.root_id == root_id) else {
-                return;
-            };
-            if super::git_rules::has_conflicts(root) {
-                return toast(state, CONFLICTS_LEFT, true, cx);
-            }
-            let staged = super::git_rules::has_staged_changes(root);
-            let merge = super::git_rules::can_complete_merge(root);
-            let stageable: Vec<ResourceRef> = root
-                .changes
-                .iter()
-                .filter(|change| super::git_rules::is_unstaged(change))
-                .map(|c| c.resource.clone())
-                .collect();
-            (staged, merge, stageable, push_remote(root), is_smart)
-        };
-        let nothing_picked = !has_staged && !merge_active;
-        let stage_all_first =
-            stage_all_first || (nothing_picked && is_smart && !stageable_resources.is_empty());
-        if nothing_picked && !stage_all_first {
-            if !stageable_resources.is_empty() {
-                self.ask(root_id, Question::StageAll(then), cx);
-            }
-            return;
-        }
-        let Some((pid, runtime)) = project_and_runtime(state, cx) else {
-            return;
-        };
-        self.question = None;
-        self.confirm_discard = None;
-        let is_cut = is_list_cut(state, &root_id, cx);
-        let next = then.zip(remote);
-        let done_root = root_id.clone();
-        let committed = if stage_all_first {
-            "Committed all changes"
-        } else {
-            "Committed staged changes"
-        };
-        let meta = GitWorkMeta {
-            success_toast: Some(committed.into()),
-            err_prefix: "Commit failed",
-        };
-        let committed_message = message.clone();
-        self.spawn_git_work_then(
-            meta,
-            move || {
-                let left_out = if stage_all_first && !stageable_resources.is_empty() {
-                    let staged = if is_cut {
-                        runtime.git_stage_all_to_commit(&pid, &root_id)
-                    } else {
-                        let action = GitFileMutationAction::Stage;
-                        runtime.git_change_files(&pid, &root_id, &stageable_resources, action)
-                    };
-                    staged.map_err(|err| err.public_message())?
-                } else {
-                    0
-                };
-                runtime
-                    .git_commit(&pid, &root_id, &message)
-                    .map(|_| left_out)
-                    .map_err(|err| sage_git::public_error::commit(&err))
-            },
-            move |rail, left_out, cx| {
-                rail.say_left_out(left_out, cx);
-                if rail.git.message(&done_root, cx) == committed_message {
-                    rail.set_commit_message(&done_root, String::new(), cx);
-                }
-                let git = &mut rail.git;
-                if let Some((transport, remote)) = next {
-                    git.remote_transport(&rail.state, done_root, remote, transport, cx);
-                }
-            },
-            cx,
-        );
-        self.committing = true;
     }
 
     pub(super) fn message(&self, root_id: &str, cx: &Context<EditorRail>) -> String {
@@ -387,12 +241,123 @@ impl GitRailState {
 }
 
 impl EditorRail {
+    pub(super) fn run_git<T: Send + 'static>(
+        &mut self,
+        failed: &'static str,
+        work: impl FnOnce(&BackendRuntime, &str) -> Result<T, String> + Send + 'static,
+        done: impl FnOnce(&mut Self, T, &mut Context<Self>) + 'static,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let project = project_and_runtime(&self.state, cx).filter(|_| !self.git.busy);
+        let Some((project_id, runtime)) = project else {
+            return false;
+        };
+        self.git.busy = true;
+        self.git.long_work = Some(say_when_work_takes_long(cx));
+        let work = cx.background_spawn(async move { work(&runtime, &project_id) });
+        self.git.git_task = Some(cx.spawn(async move |rail, cx| {
+            let outcome = work.await;
+            let _ = rail.update(cx, |rail, cx| {
+                let git = &mut rail.git;
+                (git.busy, git.committing, git.takes_long) = (false, false, false);
+                (git.git_task, git.long_work) = (None, None);
+                match outcome {
+                    Ok(result) => {
+                        done(rail, result, cx);
+                        rail.state.update(cx, |_, cx| cx.notify());
+                    }
+                    Err(err) => {
+                        git.question_opens = git.question.is_some();
+                        toast(&rail.state, format!("{failed}: {err}"), true, cx);
+                    }
+                }
+                cx.notify();
+            });
+        }));
+        cx.notify();
+        true
+    }
+
+    pub(super) fn say(&self, words: impl Into<String>, cx: &mut Context<Self>) {
+        toast(&self.state, words, false, cx);
+    }
+
+    pub(super) fn commit_root(
+        &mut self,
+        root_id: String,
+        message: String,
+        then: Option<Transport>,
+        stage_all_first: bool,
+        cx: &mut Context<Self>,
+    ) {
+        if self.git.busy || message.is_empty() {
+            return;
+        }
+        let state = self.state.read(cx);
+        let Some(root) = repository(state, &root_id) else {
+            return;
+        };
+        if has_conflicts(root) {
+            return toast(&self.state, CONFLICTS_LEFT, true, cx);
+        }
+        let stageable = root.changes.iter().filter(|change| is_unstaged(change));
+        let stageable: Vec<_> = stageable.map(|change| change.resource.clone()).collect();
+        let nothing_picked = !has_staged_changes(root) && !can_complete_merge(root);
+        let is_smart = state.is_editor_option_on("git.enableSmartCommit");
+        let stage_all_first =
+            stage_all_first || (nothing_picked && is_smart && !stageable.is_empty());
+        if nothing_picked && !stage_all_first {
+            if !stageable.is_empty() {
+                self.git.ask(root_id, Question::StageAll(then), cx);
+            }
+            return;
+        }
+        let is_cut = is_root_truncated(root);
+        let next = then.zip(push_remote(root));
+        let (done_root, committed_message) = (root_id.clone(), message.clone());
+        let started = self.run_git(
+            "Commit failed",
+            move |runtime, project_id| {
+                let left_out = if !stage_all_first || stageable.is_empty() {
+                    Ok(0)
+                } else if is_cut {
+                    runtime.git_stage_all_to_commit(project_id, &root_id)
+                } else {
+                    let action = GitFileMutationAction::Stage;
+                    runtime.git_change_files(project_id, &root_id, &stageable, action)
+                };
+                let left_out = left_out.map_err(|err| err.public_message())?;
+                runtime
+                    .git_commit(project_id, &root_id, &message)
+                    .map(|_| left_out)
+                    .map_err(|err| public_error::commit(&err))
+            },
+            move |rail, left_out, cx| {
+                rail.say_left_out(left_out, cx);
+                if rail.git.message(&done_root, cx) == committed_message {
+                    rail.set_commit_message(&done_root, String::new(), cx);
+                }
+                if let Some((transport, remote)) = next {
+                    rail.remote_transport(done_root, remote, transport, cx);
+                }
+                let what = if stage_all_first { "all" } else { "staged" };
+                rail.say(format!("Committed {what} changes"), cx);
+            },
+            cx,
+        );
+        if started {
+            self.git.close_questions();
+            self.git.committing = true;
+        }
+    }
+
     pub(super) fn say_left_out(&mut self, left_out: usize, cx: &mut Context<Self>) {
         if left_out > 0 {
             let files = if left_out == 1 { "file" } else { "files" };
-            let msg = format!("Left out {left_out} {files} behind a folder link.");
-            self.state
-                .update(cx, |state, _| state.push_toast(msg, false));
+            self.say(
+                format!("Left out {left_out} {files} behind a folder link."),
+                cx,
+            );
         }
     }
 
@@ -410,6 +375,13 @@ impl EditorRail {
 }
 
 pub(super) fn is_list_cut(state: &Entity<WorkbenchState>, root_id: &str, cx: &App) -> bool {
-    let mut roots = state.read(cx).repositories.roots.iter();
-    roots.any(|root| root.root_id == root_id && is_root_truncated(root))
+    repository(state.read(cx), root_id).is_some_and(is_root_truncated)
+}
+
+pub(super) fn repository<'a>(
+    state: &'a WorkbenchState,
+    root_id: &str,
+) -> Option<&'a RootRepositoryStatus> {
+    let mut roots = state.repositories.roots.iter();
+    roots.find(|root| root.root_id == root_id)
 }

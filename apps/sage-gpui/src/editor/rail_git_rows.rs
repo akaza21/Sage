@@ -1,11 +1,8 @@
 //! File and folder rows of the change groups, with their actions and the question before a discard.
 
-use gpui::{
-    AnyElement, ClickEvent, Context, Div, FontWeight, Role, SharedString, Stateful, div,
-    prelude::*, px, transparent_black,
-};
+use gpui::{AnyElement, ClickEvent, Context, Div, SharedString, Stateful, div, prelude::*, px};
 use gpui_component::button::Button;
-use gpui_component::{Icon, IconName, h_flex};
+use gpui_component::{IconName, h_flex};
 use sage_domain::repository::FileChange;
 use sage_domain::resource::ResourceRef;
 use sage_git::diff::GitDiffScope;
@@ -13,7 +10,7 @@ use sage_git::diff::GitDiffScope;
 use crate::file_icons::render_file_icon;
 use crate::state::{GitStatusTone, git_status_badge_for_field};
 use crate::theme::{SagePalette, harness_mark};
-use crate::ui::Labeled as _;
+use crate::ui::{Labeled as _, fold_icon};
 
 use super::git_rules::ExclusiveSequence;
 use super::rail::{EditorRail, EditorRailEvent};
@@ -21,6 +18,7 @@ use super::rail_git::GitRailState;
 use super::rail_git_tree::{
     ScmFolderNode, ScmViewMode, build_nested_folder_tree, effective_folder_collapsed,
 };
+use super::rail_rows::{row_icon, side_bar_row, status_letter};
 
 pub(super) const INDENT_PER_FOLDER: f32 = 8.0;
 const CHEVRON_WIDTH: f32 = 14.0;
@@ -119,16 +117,10 @@ impl ChangeRows<'_> {
         cx: &mut Cx,
     ) -> AnyElement {
         let id = self.row_id(&format!("{}/", folder.dir));
-        let [chevron, folder_icon] = if collapsed {
-            [IconName::ChevronRight, IconName::Folder]
+        let folder_icon = if collapsed {
+            IconName::Folder
         } else {
-            [IconName::ChevronDown, IconName::FolderOpen]
-        };
-        let icon = |icon| {
-            Icon::new(icon)
-                .size(px(14.0))
-                .flex_shrink_0()
-                .text_color(self.palette.text_secondary)
+            IconName::FolderOpen
         };
         let (root_id, group, dir) = (
             self.root_id.to_owned(),
@@ -137,7 +129,6 @@ impl ChangeRows<'_> {
         );
         let row = self
             .row_shell(&id, depth, false, cx)
-            .role(Role::Button)
             .aria_label(folder.dir.clone())
             .when(!self.points_at_actions(&id), |row| {
                 row.labeled(folder.dir.clone())
@@ -147,8 +138,8 @@ impl ChangeRows<'_> {
                 rail.git
                     .toggle_folder(root_id.clone(), group, dir.clone(), collapsed, cx);
             }))
-            .child(icon(chevron))
-            .child(icon(folder_icon))
+            .child(row_icon(fold_icon(!collapsed), self.palette))
+            .child(row_icon(folder_icon, self.palette))
             .child(
                 div()
                     .flex_1()
@@ -185,7 +176,6 @@ impl ChangeRows<'_> {
         };
         let row = self
             .row_shell(&id, depth, selected, cx)
-            .role(Role::Button)
             .aria_label(label.clone())
             .when(!self.points_at_actions(&id), |row| row.labeled(label))
             .on_click(cx.listener(move |rail, event: &ClickEvent, _, cx| {
@@ -227,47 +217,18 @@ impl ChangeRows<'_> {
                     .debug_selector(|| "scm-agent-mark".to_owned())
                     .child(harness_mark(mark, 12.0, &p))
             }))
-            .child(
-                div()
-                    .w(px(14.0))
-                    .flex_shrink_0()
-                    .text_center()
-                    .text_size(px(12.0))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(color)
-                    .child(letter),
-            );
+            .child(status_letter(letter, color));
         self.with_actions(row, &id, &[change], Some(&change.resource), selected, cx)
     }
 
     fn row_shell(&self, id: &str, depth: usize, selected: bool, cx: &mut Cx) -> Stateful<Div> {
-        let p = self.palette;
-        let selector = id.to_owned();
-        let row = h_flex()
-            .id(SharedString::from(id.to_owned()))
-            .debug_selector(move || selector)
+        let row = side_bar_row(id.to_owned(), selected, self.palette)
             .group(SharedString::from(id.to_owned()))
             .relative()
-            .h(px(22.0))
-            .w_full()
             .flex_shrink_0()
             .pl(px(8.0 + depth as f32 * INDENT_PER_FOLDER))
             .pr(px(6.0))
-            .gap(px(5.0))
-            .rounded(px(4.0))
-            .border_1()
-            .border_color(transparent_black())
-            .tab_index(0)
-            .focus_visible(move |row| row.border_color(p.accent))
-            .cursor_pointer()
-            .text_size(px(13.0))
-            .map(|row| {
-                if selected {
-                    row.bg(p.row_selected)
-                } else {
-                    row.hover(move |row| row.bg(p.row_hover))
-                }
-            });
+            .gap(px(5.0));
         self.git.list.follow_keys(row, id, cx)
     }
 

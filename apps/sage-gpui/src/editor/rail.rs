@@ -253,9 +253,9 @@ impl EditorRail {
             self.explorer.refresh(&self.state, cx);
         }
         if in_editor && (entered_editor || repo_changed) {
-            self.git.load_stashes(&self.state, cx);
+            self.load_stashes(cx);
             self.git.agent_marks.load(&self.state, cx);
-            self.git.load_worktrees(&self.state, cx);
+            self.load_worktrees(cx);
             self.follow_merges(cx);
         }
         if reveal && let Some(res) = self.revealed_resource.clone() {
