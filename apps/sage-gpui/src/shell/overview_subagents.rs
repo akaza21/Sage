@@ -1,7 +1,7 @@
 //! `Subagents` section renderer for `Overview` (`PR-16b` R5 + F1).
 
 use gpui::{
-    AnyElement, Entity, FontWeight, Hsla, InteractiveElement as _, IntoElement, MouseButton,
+    Context, Div, Entity, Hsla, InteractiveElement as _, IntoElement, MouseButton,
     ParentElement as _, Role, SharedString, StatefulInteractiveElement as _, Styled as _, div,
     prelude::FluentBuilder as _, px,
 };
@@ -9,42 +9,14 @@ use gpui_component::tooltip::Tooltip;
 use gpui_component::{Icon, IconName, h_flex, v_flex};
 use sage_ui_model::{SubagentOrigin, SubagentUiState};
 
-use super::super::overview_tasks::count_pill;
+use super::super::overview_parts::{counted_section, row_label, small_button};
 use super::OverviewSubagent;
 use crate::agent::chat_pane::subagent_tooltip;
-use crate::state::WorkbenchState;
+use crate::state::{SubagentTranscriptRequest, WorkbenchState};
 use crate::theme::SagePalette;
-use crate::ui::{Status, status_mark, subagent_status_text};
+use crate::ui::{Status, picks, status_mark, subagent_status_text};
 
-fn ov_sub_action_btn(
-    id: String,
-    label: &'static str,
-    fg: Hsla,
-    bg: Hsla,
-    hover: Hsla,
-    on_click: impl Fn(&mut gpui::App) + 'static,
-) -> AnyElement {
-    div()
-        .id(SharedString::from(id))
-        .px(px(5.0))
-        .h(px(18.0))
-        .rounded(px(5.0))
-        .bg(bg)
-        .flex()
-        .items_center()
-        .flex_shrink_0()
-        .cursor_pointer()
-        .hover(move |s| s.bg(hover))
-        .text_size(px(9.5))
-        .text_color(fg)
-        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-        .on_click(move |_, _, cx| {
-            cx.stop_propagation();
-            on_click(cx);
-        })
-        .child(label)
-        .into_any_element()
-}
+type Child = (String, String);
 
 pub(in super::super) fn render_subagents_section(
     state: &Entity<WorkbenchState>,
@@ -53,231 +25,171 @@ pub(in super::super) fn render_subagents_section(
     computer: &str,
     palette: SagePalette,
 ) -> impl IntoElement {
-    let hover = palette.row_hover;
-    let mut sec = v_flex()
+    let rows = subagents.iter().take(6).enumerate().map(|(idx, sub)| {
+        let child = parent_chat_id
+            .map(str::to_owned)
+            .zip(sub.child_thread_id.clone());
+        render_subagent(state, idx, sub, child, computer, palette)
+    });
+    counted_section("Subagents", subagents.len(), palette).children(rows)
+}
+
+fn render_subagent(
+    state: &Entity<WorkbenchState>,
+    idx: usize,
+    sub: &OverviewSubagent,
+    child: Option<Child>,
+    computer: &str,
+    palette: SagePalette,
+) -> Div {
+    let from_sage = child
+        .clone()
+        .filter(|_| sub.identity.origin == SubagentOrigin::SageRun);
+    let waits = sub.ui_state == SubagentUiState::WaitingSpawnApproval;
+    let button =
+        |name: &str,
+         label: &'static str,
+         color: Hsla,
+         (parent, child): Child,
+         run: fn(&mut WorkbenchState, &str, &str, &mut Context<WorkbenchState>)| {
+            let act = picks(state, move |state, _, cx| run(state, &parent, &child, cx));
+            small_button(format!("ov-sub-{name}-{idx}"), label, palette)
+                .px(px(5.0))
+                .h(px(18.0))
+                .text_size(px(9.5))
+                .bg(palette.fill_soft)
+                .text_color(color)
+                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .on_click(move |event, window, cx| {
+                    cx.stop_propagation();
+                    act(event, window, cx);
+                })
+        };
+    let stop = from_sage
+        .clone()
+        .filter(|_| sub.ui_state.is_active() && !waits);
+    let stop = stop.map(|child| {
+        button(
+            "stop",
+            "Stop",
+            palette.danger,
+            child,
+            |state, parent, child, cx| {
+                state.cancel_delegated_subthread(parent, child, cx);
+            },
+        )
+    });
+    let is_stalled = sub.stalled && sub.ui_state.is_active();
+    let (place, place_color) = if is_stalled {
+        ("No output for 2m", palette.warning)
+    } else {
+        (computer, palette.text_muted)
+    };
+    let row_id = format!("ov-sub-{}-{:?}", sub.item_id, sub.ui_state);
+    let status = subagent_status_text(sub.ui_state);
+    let tip = subagent_tooltip(
+        &sub.identity,
+        sub.ui_state,
+        sub.state_reason.as_deref(),
+        sub.duration_tag.as_deref(),
+    );
+    let row = h_flex()
+        .id(SharedString::from(row_id.clone()))
+        .debug_selector(move || row_id.clone())
+        .h(px(28.0))
         .px(px(6.0))
-        .py(px(5.0))
-        .gap(px(2.0))
-        .border_b_1()
-        .border_color(palette.hairline)
+        .gap(px(8.0))
+        .rounded(px(7.0))
+        .aria_label(format!("{}, {status}", sub.role_label))
+        .tooltip(move |w, cx| Tooltip::new(tip.clone()).build(w, cx))
+        .child(status_mark(
+            SharedString::from(format!("ov-sub-mark-{}", sub.item_id)),
+            Status::of_subagent(sub.ui_state),
+            &palette,
+        ))
+        .child(row_label(sub.role_label.clone(), palette))
         .child(
-            h_flex()
-                .h(px(22.0))
-                .px(px(6.0))
-                .gap(px(7.0))
-                .items_center()
+            div()
+                .max_w(px(110.0))
+                .truncate()
+                .text_size(px(11.0))
+                .text_color(place_color)
+                .child(place.to_owned()),
+        )
+        .children(stop)
+        .when_some(child, |row, (parent_chat_id, child_thread_id)| {
+            let request = SubagentTranscriptRequest {
+                parent_chat_id,
+                item_id: sub.item_id.clone(),
+                child_thread_id,
+                role_label: sub.role_label.clone(),
+                identity: sub.identity.clone(),
+                ui_state: sub.ui_state,
+                state_reason: sub.state_reason.clone(),
+                stalled: sub.stalled,
+            };
+            row.cursor_pointer()
+                .role(Role::Button)
+                .hover(move |row| row.bg(palette.row_hover))
+                .on_click(picks(state, move |state, _, cx| {
+                    state.open_subagent(request.clone(), cx);
+                }))
                 .child(
-                    div()
-                        .text_size(px(12.0))
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(palette.text_muted)
-                        .child("Subagents"),
-                )
-                .child(count_pill(subagents.len().to_string(), palette)),
-        );
-
-    for (idx, sub) in subagents.iter().take(6).enumerate() {
-        let clickable = parent_chat_id.is_some() && sub.child_thread_id.is_some();
-        let needs_approval = sub.identity.origin == SubagentOrigin::SageRun
-            && sub.ui_state == SubagentUiState::WaitingSpawnApproval
-            && clickable;
-        let can_cancel = sub.identity.origin == SubagentOrigin::SageRun
-            && sub.ui_state.is_active()
-            && !needs_approval
-            && clickable;
-        let st = state.clone();
-        let pid = parent_chat_id.map(str::to_owned);
-        let iid = sub.item_id.clone();
-        let cid = sub.child_thread_id.clone();
-        let role = sub.role_label.clone();
-        let identity = sub.identity.clone();
-        let ui_state = sub.ui_state;
-        let state_reason = sub.state_reason.clone();
-        let stalled = sub.stalled;
-        let tip = subagent_tooltip(
-            &sub.identity,
-            sub.ui_state,
-            sub.state_reason.as_deref(),
-            sub.duration_tag.as_deref(),
-        );
-
-        let (ap_st, ap_pid, ap_cid) = (
-            state.clone(),
-            parent_chat_id.map(str::to_owned),
-            sub.child_thread_id.clone(),
-        );
-        let (chat_st, chat_pid, chat_cid) = (
-            state.clone(),
-            parent_chat_id.map(str::to_owned),
-            sub.child_thread_id.clone(),
-        );
-        let (dc_st, dc_pid, dc_cid) = (
-            state.clone(),
-            parent_chat_id.map(str::to_owned),
-            sub.child_thread_id.clone(),
-        );
-        let cancel_st = state.clone();
-        let cancel_pid = parent_chat_id.map(str::to_owned);
-        let cancel_cid = sub.child_thread_id.clone();
-        let is_shared_write = sub.is_shared_write;
-        let (status, stalled_now) = (
-            subagent_status_text(sub.ui_state),
-            stalled && ui_state.is_active(),
-        );
-        let mark_id = SharedString::from(format!("ov-sub-mark-{}", sub.item_id));
-        let row_id = format!("ov-sub-{}-{:?}", sub.item_id, sub.ui_state);
-        let row = h_flex()
-            .id(SharedString::from(row_id.clone()))
-            .debug_selector(move || row_id.clone())
-            .h(px(28.0))
-            .px(px(6.0))
-            .gap(px(8.0))
-            .rounded(px(7.0))
-            .aria_label(format!("{}, {status}", sub.role_label))
-            .tooltip(move |w, cx| Tooltip::new(tip.clone()).build(w, cx))
-            .child(status_mark(
-                mark_id,
-                Status::of_subagent(sub.ui_state),
-                &palette,
-            ))
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .truncate()
-                    .text_size(px(12.0))
-                    .text_color(palette.text_body)
-                    .child(sub.role_label.clone()),
-            )
-            .child(
-                div()
-                    .max_w(px(110.0))
-                    .truncate()
-                    .text_size(px(11.0))
-                    .text_color(if stalled_now {
-                        palette.warning
-                    } else {
-                        palette.text_muted
-                    })
-                    .child(if stalled_now {
-                        "No output for 2m".to_owned()
-                    } else {
-                        computer.to_owned()
-                    }),
-            )
-            .when(clickable, |r| {
-                r.cursor_pointer()
-                    .role(Role::Button)
-                    .hover(move |s| s.bg(hover))
-                    .on_click(move |_, _, cx| {
-                        if let (Some(p), Some(c)) = (pid.clone(), cid.clone()) {
-                            st.update(cx, |s, cx| {
-                                s.open_subagent(
-                                    crate::state::SubagentTranscriptRequest {
-                                        parent_chat_id: p,
-                                        item_id: iid.clone(),
-                                        child_thread_id: c,
-                                        role_label: role.clone(),
-                                        identity: identity.clone(),
-                                        ui_state,
-                                        state_reason: state_reason.clone(),
-                                        stalled,
-                                    },
-                                    cx,
-                                );
-                            });
-                        }
-                    })
-            })
-            .when(can_cancel, |r| {
-                r.child(ov_sub_action_btn(
-                    format!("ov-sub-stop-{idx}"),
-                    "Stop",
-                    palette.danger,
-                    palette.fill_soft,
-                    hover,
-                    move |cx| {
-                        if let (Some(p), Some(c)) = (cancel_pid.clone(), cancel_cid.clone()) {
-                            cancel_st.update(cx, |s, cx| s.cancel_delegated_subthread(&p, &c, cx));
-                        }
-                    },
-                ))
-            })
-            .when(clickable, |r| {
-                r.child(
                     Icon::new(IconName::ChevronRight)
                         .size(px(11.0))
                         .flex_shrink_0()
                         .text_color(palette.text_dim),
                 )
-            });
-
-        if needs_approval {
-            sec = sec.child(
-                v_flex()
-                    .rounded(px(7.0))
-                    .bg(palette.subcard)
-                    .border_1()
-                    .border_color(palette.hairline)
-                    .child(row)
-                    .child(
-                        h_flex()
-                            .px(px(6.0))
-                            .pb(px(5.0))
-                            .gap(px(4.0))
-                            .items_center()
-                            .flex_wrap()
-                            .child(ov_sub_action_btn(
-                                format!("ov-sub-allow-{idx}"),
-                                "Allow",
-                                palette.accent_text,
-                                palette.accent.opacity(0.16),
-                                hover,
-                                move |cx| {
-                                    if let (Some(p), Some(c)) = (ap_pid.clone(), ap_cid.clone()) {
-                                        ap_st.update(cx, |s, cx| {
-                                            s.approve_delegated_spawn(&p, &c, false, cx)
-                                        });
-                                    }
-                                },
-                            ))
-                            .when(!is_shared_write, |bar| {
-                                bar.child(ov_sub_action_btn(
-                                    format!("ov-sub-allow-chat-{idx}"),
-                                    "Allow for this chat",
-                                    palette.accent_text,
-                                    palette.accent.opacity(0.16),
-                                    hover,
-                                    move |cx| {
-                                        if let (Some(p), Some(c)) =
-                                            (chat_pid.clone(), chat_cid.clone())
-                                        {
-                                            chat_st.update(cx, |s, cx| {
-                                                s.approve_delegated_spawn(&p, &c, true, cx)
-                                            });
-                                        }
-                                    },
-                                ))
-                            })
-                            .child(ov_sub_action_btn(
-                                format!("ov-sub-dec-{idx}"),
-                                "Decline",
-                                palette.danger,
-                                palette.fill_soft,
-                                hover,
-                                move |cx| {
-                                    if let (Some(p), Some(c)) = (dc_pid.clone(), dc_cid.clone()) {
-                                        dc_st.update(cx, |s, cx| {
-                                            s.decline_delegated_spawn(&p, &c, cx)
-                                        });
-                                    }
-                                },
-                            )),
-                    ),
-            );
-        } else {
-            sec = sec.child(row);
-        }
-    }
-    sec
+        });
+    let Some(child) = from_sage.filter(|_| waits) else {
+        return div().child(row);
+    };
+    let accent = palette.accent_text;
+    let allow = button(
+        "allow",
+        "Allow",
+        accent,
+        child.clone(),
+        |state, parent, child, cx| {
+            state.approve_delegated_spawn(parent, child, false, cx);
+        },
+    );
+    let allow_chat = (!sub.is_shared_write).then(|| {
+        let label = "Allow for this chat";
+        button(
+            "allow-chat",
+            label,
+            accent,
+            child.clone(),
+            |state, parent, child, cx| {
+                state.approve_delegated_spawn(parent, child, true, cx);
+            },
+        )
+    });
+    let decline = button(
+        "dec",
+        "Decline",
+        palette.danger,
+        child,
+        |state, parent, child, cx| {
+            state.decline_delegated_spawn(parent, child, cx);
+        },
+    );
+    let allow_bg = palette.accent.opacity(0.16);
+    v_flex()
+        .rounded(px(7.0))
+        .bg(palette.subcard)
+        .border_1()
+        .border_color(palette.hairline)
+        .child(row)
+        .child(
+            h_flex()
+                .px(px(6.0))
+                .pb(px(5.0))
+                .gap(px(4.0))
+                .flex_wrap()
+                .child(allow.bg(allow_bg))
+                .children(allow_chat.map(|button| button.bg(allow_bg)))
+                .child(decline),
+        )
 }

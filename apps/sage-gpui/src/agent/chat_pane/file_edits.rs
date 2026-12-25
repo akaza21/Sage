@@ -18,7 +18,7 @@ use crate::agent::widgets::file_badges;
 use crate::file_icons::render_file_icon;
 use crate::state::WorkbenchState;
 use crate::theme::{MONO_FONT_FAMILY, SagePalette};
-use crate::ui::fold_icon;
+use crate::ui::{change_counts, fold_icon};
 
 pub(super) const FILES_SHOWN_AT_FIRST: usize = 3;
 const MAX_CHANGED_FILES: usize = 32;
@@ -99,21 +99,7 @@ pub(super) fn render_file_edits_card(
             )
             .child(div().flex_1())
             .when(total_add > 0 || total_del > 0, |d| {
-                d.child(
-                    h_flex()
-                        .gap(px(6.0))
-                        .text_size(px(12.0))
-                        .child(
-                            div()
-                                .text_color(palette.success)
-                                .child(format!("+{total_add}")),
-                        )
-                        .child(
-                            div()
-                                .text_color(palette.danger)
-                                .child(format!("−{total_del}")),
-                        ),
-                )
+                d.child(change_counts(total_add, total_del, palette))
             })
             .child(
                 div()

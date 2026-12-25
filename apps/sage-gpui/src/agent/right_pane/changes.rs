@@ -22,7 +22,7 @@ use super::file_list::render_file_list;
 use super::header_model::ChangeScope;
 use super::popovers::RightPopover;
 use super::{AgentRightPane, empty_state};
-use crate::ui::icon_button;
+use crate::ui::{change_counts, icon_button};
 
 /// Collects file changes for `scope`.
 ///
@@ -295,14 +295,7 @@ fn render_changes_toolbar(
             cx,
         ))
         .child(div().flex_1())
-        .child(
-            h_flex()
-                .gap(px(6.0))
-                .mr(px(4.0))
-                .text_size(px(12.0))
-                .child(div().text_color(p.success).child(format!("+{adds}")))
-                .child(div().text_color(p.danger).child(format!("−{dels}"))),
-        )
+        .child(change_counts(adds, dels, p).mr(px(4.0)))
         .child(if expanded {
             open_btn.label("Open in Editor")
         } else {
