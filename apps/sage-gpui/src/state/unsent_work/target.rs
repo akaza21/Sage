@@ -73,5 +73,6 @@ fn read_agent(saved: &Value) -> Option<ChatComposerSelection> {
         model_id: text(&saved["model"]),
         effort: text(&saved["effort"]),
         access_mode: serde_json::from_value(saved["access"].clone()).unwrap_or_default(),
+        access_before_plan: None,
     })
 }

@@ -68,12 +68,8 @@ pub use delegation::{
 };
 pub use error::{BrowserAttachmentError, BrowserTabQueryError};
 pub use ipc::{
-    AcpCapacityResource, AcpConflictResource, AcpIpcError, AcpUnavailableReason,
-    ActivateAcpSessionRequest, CancelAcpTurnRequest, CloseAcpSessionRequest, CodexAuthPhase,
-    CodexAuthResponse, CodexAuthScope, CodexDiscoveryAccount, CodexDiscoveryResponse,
-    GetAcpChatPageRequest, GetCodexDiscoveryRequest, SendAcpTurnFailure, SendAcpTurnRequest,
-    StagedSelection, StartAcpSessionRequest, SteerAcpTurnRequest, validate_cancel_intent,
-    validate_session_intent, validate_steer_intent,
+    CodexAuthPhase, CodexAuthResponse, CodexAuthScope, CodexDiscoveryAccount,
+    CodexDiscoveryResponse, GetCodexDiscoveryRequest,
 };
 pub use prompt_mentions::{MentionRoot, mention_tokens, resolve as resolve_mentions};
 pub use sage_binding_acp::configure_antigravity_models_cache_path;
@@ -100,12 +96,11 @@ pub use service::registry::access::{
 };
 pub use service::registry::{
     AdmittedBindingRecord, AuthProvider, BindingIdentity, BindingProjectRoot,
-    BindingProjectRootError, BindingRecord, BindingRegistry, BoundBuild, CodexRootAuthorityStore,
-    LaunchEffortChoice, ModelProvider, RegistryUnavailable, StandardAcpProjectRoots,
-    canonical_access_binding_key, check_custom_acp_executable, known_commands,
-    observe_codex_host_present, pi_bridge_checkout_root, prepare_prompt_images,
-    prompt_image_bounds, requires_prompt_image_echo_fit, transcode_clipboard_bmp_to_png,
-    use_pi_bridge_profile_copy,
+    BindingProjectRootError, BindingRecord, BindingRegistry, BoundBuild, LaunchEffortChoice,
+    ModelProvider, RegistryUnavailable, StandardAcpProjectRoots, canonical_access_binding_key,
+    check_custom_acp_executable, known_commands, observe_codex_host_present,
+    pi_bridge_checkout_root, prepare_prompt_images, prompt_image_bounds,
+    requires_prompt_image_echo_fit, transcode_clipboard_bmp_to_png, use_pi_bridge_profile_copy,
 };
 #[cfg(all(any(test, feature = "test-support"), windows))]
 pub use service::registry::{
@@ -132,9 +127,7 @@ pub use service::{
     PreparedCodexDiscovery, QueueError, ServiceHostConfig, SessionDispatchError,
     UndoneRelaunchError, explicit_close_deadline,
 };
-pub use transcript_quote::{
-    QuoteKind, QuoteSourceMismatch, TranscriptQuoteContext, validate_quote_sources,
-};
+pub use transcript_quote::{QuoteKind, TranscriptQuoteContext};
 
 #[cfg(test)]
 mod tests {

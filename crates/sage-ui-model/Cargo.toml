@@ -10,13 +10,13 @@ publish.workspace = true
 doctest = false
 
 [dependencies]
-sage-acp-core.workspace = true
 sage-acp-protocol.workspace = true
 sage-acp-store.workspace = true
 sage-domain.workspace = true
 serde.workspace = true
 
 [dev-dependencies]
+sage-acp-core.workspace = true
 serde_json.workspace = true
 
 [lints]

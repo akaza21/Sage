@@ -375,7 +375,12 @@ fn par03_plan_exit_compaction_internal_plan_and_text_editor_contracts() {
 
     // L-S5: ExitPlanMode arriving via can_use_tool persists ToolDetail::SwitchMode.plan_markdown
     // and offers Claude-style plan approval scope labels.
+    let call = |plan: &str| {
+        json!({"type":"assistant","parent_tool_use_id":null,"message":{"id":"m1","content":[
+            {"type":"tool_use","id":"t-exit-perm","name":"ExitPlanMode","input":{"plan":plan}}]}})
+    };
     let perm_events = replay_frames([
+        call("# Earlier plan"),
         json!({
             "type": "control_request",
             "request_id": "req-plan-1",

@@ -332,19 +332,6 @@ fn benchmarks_twenty_project_switches_with_authoritative_projection() {
     );
 }
 
-#[test]
-fn ensure_local_project_creates_a_zero_root_chat_home() {
-    let database = crate::test_db::open_database(Path::new(":memory:")).unwrap();
-    let first = database.ensure_local_project().unwrap();
-    assert_eq!(first.name, "Local");
-    assert!(first.roots.is_empty());
-    let snapshot = database.bootstrap_snapshot().unwrap();
-    assert_eq!(snapshot.project.as_ref().unwrap().id, first.id);
-    assert!(snapshot.tabs.is_empty());
-    let again = database.ensure_local_project().unwrap();
-    assert_eq!(again.id, first.id);
-}
-
 fn snapshot_layout(snapshot: &sage_domain::project::BootstrapSnapshot) -> ProjectLayoutRequest {
     crate::test_support::layout_request_from_snapshot(snapshot)
 }

@@ -7,8 +7,6 @@ use sage_acp_core::ChatRuntimeRelease;
 
 const PAGE: i64 = 256;
 
-pub const MAX_RELEASED_CHATS: i64 = 4096;
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CleanupScope {
     Archived,

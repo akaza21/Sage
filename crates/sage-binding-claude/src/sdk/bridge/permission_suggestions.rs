@@ -17,6 +17,8 @@ const DESTINATIONS: [(&str, &str); 2] = [
     ("localSettings", "in this project"),
 ];
 const RULE_NAME_BYTES: usize = 64;
+const PAIRED_RULE_NAME_BYTES: usize = 35;
+const ALL_RULE_NAMES_BYTES: usize = 80;
 
 pub(super) const EXIT_PLAN: [(&str, PermissionOptionKind, &str, &str); 2] = [
     (
@@ -118,16 +120,29 @@ fn saved_rules(rules: &[Value]) -> Option<String> {
             tools.chain(folders).collect::<Vec<_>>()
         })
         .collect();
-    let first = names.first()?;
-    let shown = sanitize_permission_command_with_roots(first, &[]).map_or_else(
-        |_| "a hidden rule".to_owned(),
-        |rule| rule.as_str().replace('\n', " "),
-    );
-    let cut = clip_utf8(&shown, RULE_NAME_BYTES);
-    let more = if cut.len() < shown.len() { "…" } else { "" };
-    Some(match names.len() - 1 {
-        0 => format!("{cut}{more}"),
-        others => format!("{cut}{more} and {others} more"),
+    let shown = |name: &String| {
+        sanitize_permission_command_with_roots(name, &[]).map_or_else(
+            |_| "a hidden rule".to_owned(),
+            |rule| rule.as_str().replace('\n', " "),
+        )
+    };
+    let cut = |name: &String, limit| {
+        let name = shown(name);
+        let cut = clip_utf8(&name, limit);
+        let more = if cut.len() < name.len() { "…" } else { "" };
+        format!("{cut}{more}")
+    };
+    let all = names.iter().map(shown).collect::<Vec<_>>().join(" and ");
+    Some(match names.as_slice() {
+        [] => return None,
+        [only] => cut(only, RULE_NAME_BYTES),
+        _ if all.len() <= ALL_RULE_NAMES_BYTES => all,
+        [first, second] => [first, second]
+            .map(|name| cut(name, PAIRED_RULE_NAME_BYTES))
+            .join(" and "),
+        [first, others @ ..] => {
+            format!("{} and {} more", cut(first, RULE_NAME_BYTES), others.len())
+        }
     })
 }
 

@@ -223,6 +223,7 @@ impl StandardAcpRuntime {
         &mut self,
         events: Vec<StandardEvent>,
     ) -> Result<Vec<SharedEvent>, AdapterRuntimeError> {
+        let events = self.without_own_file_changes(events);
         let mut out = Vec::with_capacity(events.len());
         let mut terminal = false;
         for event in events {

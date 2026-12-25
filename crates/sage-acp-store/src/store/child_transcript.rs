@@ -17,69 +17,6 @@ use live::validate_bounds;
 use merge::merge_snapshots;
 pub(crate) use settled::project_settled_children;
 
-const MAX_SPAWN_SCAN: i64 = 256;
-
-/// The model a child's latest spawn requested, exactly as the wire named it.
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct SpawnModel {
-    pub model: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub reasoning_effort: Option<String>,
-}
-
-/// Scans at most the owner's latest 256 spawn rows; the newest spawn of this
-/// child wins, matching the one-entry-per-spawn-invocation counting rule.
-pub fn load_spawn_model(
-    database: &Database,
-    owner: &RuntimeOwner,
-    child_thread_id: &str,
-) -> Result<Option<SpawnModel>, ChildTranscriptStoreError> {
-    use sage_acp_protocol::intent::NormalizedPayload;
-    let connection = database.connection();
-    let mut statement = connection.prepare(
-        "SELECT payload_json,payload_digest FROM items
-         WHERE project_id=?1 AND chat_id=?2 AND session_id=?3 AND runtime_epoch=?4
-           AND kind='collaboration' AND instr(payload_json,'spawnAgent')>0
-         ORDER BY rowid DESC LIMIT ?5",
-    )?;
-    let mut rows = statement.query(params![
-        owner.project_id.as_str(),
-        owner.chat_id.as_str(),
-        owner.session_id.as_str(),
-        owner.runtime_epoch.get() as i64,
-        MAX_SPAWN_SCAN,
-    ])?;
-    while let Some(row) = rows.next()? {
-        let (encoded, digest): (String, String) = (row.get(0)?, row.get(1)?);
-        if super::facts::hex_digest(encoded.as_bytes()) != digest {
-            return Err(ChildTranscriptStoreError::Corrupt);
-        }
-        let Ok(NormalizedPayload::Collaboration {
-            operation: Some(operation),
-            agent_keys,
-            model,
-            reasoning_effort,
-            ..
-        }) = serde_json::from_str(&encoded)
-        else {
-            continue;
-        };
-        if operation.as_str() == "spawnAgent"
-            && agent_keys
-                .as_slice()
-                .iter()
-                .any(|key| key.as_str() == child_thread_id)
-        {
-            return Ok(model.map(|model| SpawnModel {
-                model: model.as_str().to_owned(),
-                reasoning_effort: reasoning_effort.map(|value| value.as_str().to_owned()),
-            }));
-        }
-    }
-    Ok(None)
-}
-
 #[derive(Clone)]
 pub struct ChildTranscriptScope {
     pub owner: RuntimeOwner,

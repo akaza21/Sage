@@ -2419,6 +2419,17 @@ fn wave38_owner_and_approval_contracts(cx: &mut gpui::TestAppContext) {
         vcx.run_until_parked();
     }
     assert!(vcx.debug_bounds("perm-hidden-deny-warning").is_some());
+    assert!(vcx.debug_bounds("perm-opt-deny-selected").is_some());
+    assert!(vcx.debug_bounds("perm-opt-allow-idle").is_none());
+    vcx.executor().advance_clock(Duration::from_millis(400));
+    vcx.simulate_keystrokes("up");
+    vcx.update(|w, cx| w.draw(cx).clear(cx));
+    let show_all = vcx.debug_bounds("perm-opt-show-all-selected").unwrap();
+    vcx.simulate_click(show_all.center(), gpui::Modifiers::none());
+    for _ in 0..3 {
+        vcx.update(|w, cx| w.draw(cx).clear(cx));
+        vcx.run_until_parked();
+    }
     let deny = vcx.debug_bounds("perm-opt-deny-selected").unwrap();
     let always = vcx.debug_bounds("perm-opt-always-0-idle").unwrap();
     let write_in = vcx.debug_bounds("perm-writein-idle").unwrap();
@@ -2506,7 +2517,7 @@ fn wave38_owner_and_approval_contracts(cx: &mut gpui::TestAppContext) {
     assert!(
         vcx.debug_bounds("transcript-plan-card-switch-primary-i-plan-pending")
             .is_some()
-            && vcx.debug_bounds("plan-user-note-t-w38-3").is_none(),
+            && vcx.debug_bounds("plan-user-note-i-plan-pending").is_none(),
         "BB3: harness-authored PermissionRequest.reason must NEVER render as a user feedback note"
     );
     state.update(vcx, |s, cx| {
@@ -2521,6 +2532,10 @@ fn wave38_owner_and_approval_contracts(cx: &mut gpui::TestAppContext) {
                         Some(SafeText::new("userDenyNote", "use rg instead").unwrap());
                 }
             }
+            let declined = items.iter().find(|it| it.id.as_str() == "i-plan-pending");
+            let mut revised = declined.unwrap().clone();
+            revised.id = SageItemId::parse("i-plan-revised").unwrap();
+            items.push(revised);
             turns[0].items = BoundedVec::new("items", items).unwrap();
             loaded.page.turns = BoundedVec::new("turns", turns).unwrap();
             loaded.view = loaded.cache.apply_page(&loaded.page).clone();
@@ -2530,8 +2545,14 @@ fn wave38_owner_and_approval_contracts(cx: &mut gpui::TestAppContext) {
     });
     vcx.update(|w, cx| w.draw(cx).clear(cx));
     assert!(
-        vcx.debug_bounds("plan-user-note-t-w38-3").is_some(),
+        vcx.debug_bounds("plan-user-note-i-plan-pending").is_some(),
         "BB3/Z6: persisted user_deny_note on the plan request must render beneath the resolved plan"
+    );
+    assert!(
+        vcx.debug_bounds("transcript-plan-card-switch-primary-i-plan-revised")
+            .is_some()
+            && vcx.debug_bounds("plan-user-note-i-plan-revised").is_none(),
+        "the note stands only under the plan it declined"
     );
     // BB7: read-only background terminals (e.g. `tail -f`, `Get-Content -Wait`) are NOT filtered
     // by UI heuristics; the Codex binding excludes active foreground processIds instead.
@@ -5435,6 +5456,19 @@ fn a_codex_plan_changes_nothing_until_its_button_sends_it_once(cx: &mut TestAppC
         settle(vcx);
         assert_eq!(vcx.debug_bounds("plan-read-only-note").is_some(), warns);
     }
+    state.update(vcx, |s, cx| {
+        for harness in &mut s.harnesses {
+            harness.access_modes.push(AccessModeCapability {
+                id: M::Plan,
+                label: M::Plan.label().into(),
+                description: String::new(),
+                fallback: false,
+                session_mode_id: None,
+            });
+        }
+        s.select_access_mode_for_chat(&chat, Some(M::Plan), cx);
+    });
+    settle(vcx);
     let at = button(vcx)
         .expect("a finished plan can be started")
         .center();
@@ -5449,7 +5483,7 @@ fn a_codex_plan_changes_nothing_until_its_button_sends_it_once(cx: &mut TestAppC
         panic!("the plan is sent once: {sent:?}");
     };
     assert_eq!(plan["collaborationMode"]["mode"], "plan");
-    assert_eq!(plan["approvalPolicy"], "never");
+    assert_eq!(plan["approvalPolicy"], "on-request");
     assert_eq!(plan["sandboxPolicy"]["type"], "readOnly");
     assert_eq!(implement["collaborationMode"]["mode"], "default");
     assert_eq!(implement["sandboxPolicy"]["type"], "workspaceWrite");

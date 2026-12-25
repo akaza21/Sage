@@ -12,7 +12,7 @@ use sage_db::{
     error::SqliteResultExt,
 };
 
-use crate::{EndedHead, RepositoryPause, SessionMutation, StoreError, ThreadRewind};
+use crate::{SessionMutation, StoreError, ThreadRewind};
 
 fn with_write_tx<T>(
     database: &Database,
@@ -36,14 +36,6 @@ pub fn chat_is_temporary(database: &Database, chat_id: &str) -> AppResult<bool> 
     crate::is_temporary(&database.connection(), chat_id).db()
 }
 
-pub fn load_ended_head(
-    database: &Database,
-    project: &str,
-    chat: &str,
-) -> Result<Option<EndedHead>, StoreError> {
-    crate::ended_head(&database.connection(), project, chat)
-}
-
 pub fn load_unstarted_continuation(
     database: &Database,
     project: &str,
@@ -51,13 +43,6 @@ pub fn load_unstarted_continuation(
     earlier: &str,
 ) -> Result<Option<SessionMutation>, StoreError> {
     crate::unstarted_continuation(&database.connection(), project, chat, earlier)
-}
-
-pub fn load_project_pause(
-    database: &Database,
-    project_id: &str,
-) -> Result<Option<RepositoryPause>, StoreError> {
-    Ok(crate::project_pause(&database.connection(), project_id)?)
 }
 
 pub fn store_session_config_choice(

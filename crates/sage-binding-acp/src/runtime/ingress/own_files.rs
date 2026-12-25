@@ -3,7 +3,7 @@ use std::{
     path::{Component, Path, PathBuf},
 };
 
-use sage_acp_core::normalized_text;
+use sage_acp_core::{normalized_label_text, normalized_text};
 use sage_acp_protocol::{
     access_mode::SessionAccessMode,
     contract::RequiredText,
@@ -62,6 +62,68 @@ impl StandardAcpRuntime {
         if plan.is_some() {
             turn.plan_file = plan;
         }
+    }
+
+    pub(super) fn without_own_file_changes(
+        &self,
+        events: Vec<StandardEvent>,
+    ) -> Vec<StandardEvent> {
+        events
+            .into_iter()
+            .filter_map(|event| self.without_own_file_change(event))
+            .collect()
+    }
+
+    fn without_own_file_change(&self, mut event: StandardEvent) -> Option<StandardEvent> {
+        let (StandardEvent::Item { external_key, .. }
+        | StandardEvent::FilePair { external_key, .. }) = &event
+        else {
+            return Some(event);
+        };
+        let key = external_key.as_str();
+        let tool = key.split_once(":diff:").map_or(key, |(tool, _)| tool);
+        let own_file = self.active.as_ref().and_then(|active| {
+            let root = self.own_files_root.as_deref();
+            let turn = active.turn.as_ref()?;
+            turn.own_file_of(root, active.external_id.as_str(), tool)
+        });
+        let Some(file) = own_file else {
+            return Some(event);
+        };
+        match &mut event {
+            StandardEvent::FilePair { .. }
+            | StandardEvent::Item {
+                payload: NormalizedPayload::FileChangeDiff { .. },
+                ..
+            } => return None,
+            StandardEvent::Item {
+                payload:
+                    NormalizedPayload::ToolCall {
+                        category: category @ (ToolCategory::Edit | ToolCategory::Create),
+                        label,
+                        input_summary,
+                        output_summary,
+                        locations,
+                        execution,
+                        ..
+                    },
+                ..
+            } => {
+                let name = file.file_name()?.to_string_lossy();
+                let shown = if name == PLAN_FILE {
+                    "Drafted plan".to_owned()
+                } else {
+                    format!("Agent's own file {name}")
+                };
+                *category = ToolCategory::Think;
+                *label = normalized_label_text("toolLabel", &shown).ok()?;
+                (*input_summary, *output_summary) = (None, None);
+                *locations = Default::default();
+                execution.detail = None;
+            }
+            _ => {}
+        }
+        Some(event)
     }
 
     pub(super) fn finished_plan(&self, ending: &[StandardEvent]) -> Option<StandardEvent> {

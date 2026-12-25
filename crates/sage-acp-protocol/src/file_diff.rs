@@ -130,17 +130,6 @@ impl DiffRef {
     }
 }
 
-/// Re-checked against the side cap.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct SnapshotData {
-    pub old_text: String,
-    pub new_text: String,
-    pub old_bytes: usize,
-    pub new_bytes: usize,
-    pub snapshot_revision: u64,
-    pub content_digest: String,
-}
-
 /// Missing, mismatched, stale, or corrupt rows
 /// never fall back to disk or Git.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

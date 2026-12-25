@@ -60,7 +60,6 @@ impl ProjectIndex {
 
 struct Slot {
     index: Option<Arc<ProjectIndex>>,
-    last_used: Option<Instant>,
     refreshing: bool,
     epoch: u64,
     forgotten: Vec<(String, u64)>,
@@ -118,7 +117,6 @@ impl Drop for Walking {
 
 static INDEX: Mutex<Slot> = Mutex::new(Slot {
     index: None,
-    last_used: None,
     refreshing: false,
     epoch: 0,
     forgotten: Vec::new(),
@@ -161,36 +159,10 @@ pub fn forget_project(project_id: &str) {
     let dropped = slot
         .index
         .take_if(|index| index.inputs.project_id == project_id);
-    if dropped.is_some() {
-        slot.last_used = None;
-    }
     drop(slot);
     if let Some(index) = dropped {
         free_on_walker(index);
     }
-}
-
-pub fn evict_if_idle(max_age: Duration) {
-    let mut slot = lock(&INDEX);
-    if slot.refreshing {
-        return;
-    }
-    let stale = slot.last_used.is_none_or(|used| used.elapsed() >= max_age);
-    if !stale {
-        return;
-    }
-    let dropped = slot.index.take();
-    if dropped.is_some() {
-        slot.last_used = None;
-    }
-    drop(slot);
-    if let Some(index) = dropped {
-        free_on_walker(index);
-    }
-}
-
-pub fn evict_now() {
-    evict_if_idle(Duration::ZERO);
 }
 
 pub fn focus_project(project_id: &str) {
@@ -207,12 +179,12 @@ pub fn focus_project(project_id: &str) {
     }
 }
 
-fn claim_generation(generation: u64) -> bool {
-    LATEST_GENERATION.fetch_max(generation, Ordering::AcqRel) <= generation
+fn claim_generation(generation: Option<u64>) -> bool {
+    generation.is_none_or(|own| LATEST_GENERATION.fetch_max(own, Ordering::AcqRel) <= own)
 }
 
-fn superseded(generation: u64) -> bool {
-    LATEST_GENERATION.load(Ordering::Acquire) > generation
+fn superseded(generation: Option<u64>) -> bool {
+    generation.is_some_and(|own| LATEST_GENERATION.load(Ordering::Acquire) > own)
 }
 
 pub struct Readied {
@@ -224,7 +196,7 @@ pub struct Readied {
 fn ready(
     inputs: &IndexInputs,
     session: u64,
-    generation: u64,
+    generation: Option<u64>,
     ticket: Ticket,
 ) -> Option<(Arc<ProjectIndex>, Readied)> {
     let started = Instant::now();
@@ -274,7 +246,6 @@ fn ready(
         return None;
     }
     slot.index = Some(Arc::clone(&index));
-    slot.last_used = Some(Instant::now());
     drop(slot);
     readied(index, true, false)
 }
@@ -282,7 +253,6 @@ fn ready(
 fn current(inputs: &IndexInputs, session: u64) -> Option<(Arc<ProjectIndex>, bool)> {
     let mut slot = lock(&INDEX);
     let index = slot.index.clone().filter(|index| &index.inputs == inputs)?;
-    slot.last_used = Some(Instant::now());
     if index.session == session || slot.refreshing {
         return Some((index, slot.refreshing));
     }

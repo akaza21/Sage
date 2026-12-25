@@ -21,7 +21,7 @@ use sage_gpui::mermaid::viewers::{
 use sage_gpui::mermaid::zoom_pan::{MAX_ZOOM, MIN_ZOOM, ZoomPanState};
 use sage_gpui::mermaid::{
     MarkdownSegment, encode_bgra_png, is_supported_mermaid_header, prepare_export_svg,
-    render_mermaid, render_svg_diagram, sanitize_svg, split_mermaid_blocks, strip_and_sanitize_svg,
+    render_mermaid, render_svg_diagram, sanitize_svg, split_mermaid_blocks,
 };
 use serde_json::json;
 
@@ -46,20 +46,6 @@ fn svg_and_mermaid_sanitization_blocks_unsafe_payloads_and_ascii_diagrams() {
         );
     }
 
-    let cleaned = strip_and_sanitize_svg(
-        "<svg viewBox=\"0 0 80 40\" onload=\"bad()\"><script>evil()</script><foreignObject><b>x</b></foreignObject><rect onclick=\"x()\" width=\"80\" height=\"40\"/></svg>",
-    )
-    .expect("strip_and_sanitize_svg should scrub script/foreignObject/on*");
-    assert!(cleaned.contains("xmlns=\"http://www.w3.org/2000/svg\""));
-    assert!(!cleaned.contains("<script"));
-    assert!(!cleaned.contains("foreignObject"));
-    assert!(!cleaned.contains("onload"));
-    assert!(!cleaned.contains("onclick"));
-
-    assert!(
-        strip_and_sanitize_svg("<svg><rect data-x=\"\\\\server\\share\\a\"/></svg>").is_err(),
-        "UNC path must still be blocked fail-closed"
-    );
     assert!(
         render_mermaid("flowchart TD\nA-->B\nclick A \"file:///etc/passwd\"", true).is_err(),
         "Mermaid click file:// must be blocked"

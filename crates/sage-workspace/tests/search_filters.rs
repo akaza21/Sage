@@ -50,8 +50,7 @@ fn search(
     control: &SearchControl,
 ) -> sage_core::error::AppResult<(Vec<String>, bool)> {
     let workspace = Workspace::open("project-filters", "root-1", dir.path()).unwrap();
-    let (hits, truncated) =
-        search_workspaces("project-filters", vec![workspace], query, options, control)?;
+    let (hits, truncated) = search_workspaces(&[workspace], query, options, control)?;
     let mut paths: Vec<String> = hits.into_iter().map(|h| h.resource.relative_path).collect();
     paths.sort();
     Ok((paths, truncated))
@@ -199,14 +198,8 @@ fn results_cap_with_live_count_and_cancelled_search_returns_nothing() {
     let workspace = Workspace::open("project-filters", "root-1", dir.path()).unwrap();
     let control = SearchControl::default();
     let options = WorkspaceSearchOptions::default();
-    let (hits, truncated) = search_workspaces(
-        "project-filters",
-        vec![workspace],
-        "overflow-needle",
-        &options,
-        &control,
-    )
-    .unwrap();
+    let (hits, truncated) =
+        search_workspaces(&[workspace], "overflow-needle", &options, &control).unwrap();
     assert_eq!(hits.len(), MAX_SEARCH_RESULTS);
     assert!(truncated);
     assert_eq!(control.matches_found(), MAX_SEARCH_RESULTS);
@@ -231,14 +224,7 @@ fn a_shortened_line_never_previews_a_replacement_that_would_not_be_written() {
         ..Default::default()
     };
     let control = SearchControl::default();
-    let (hits, _) = search_workspaces(
-        "project-filters",
-        vec![workspace],
-        query,
-        &options,
-        &control,
-    )
-    .unwrap();
+    let (hits, _) = search_workspaces(&[workspace], query, &options, &control).unwrap();
     let replacer = Replacer::new(&ReplaceSpec {
         query: query.into(),
         replacement: "[$1]".into(),

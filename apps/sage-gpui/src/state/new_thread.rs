@@ -163,6 +163,7 @@ impl WorkbenchState {
             model_id,
             effort,
             access_mode: None,
+            access_before_plan: None,
         })
     }
 

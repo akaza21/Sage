@@ -47,7 +47,6 @@ fn main() {
     sage_browser::run_stdio_helper_if_requested();
     sage_acp_service::run_agents_mcp_bridge_if_requested();
     sage_acp_service::run_artifacts_mcp_bridge_if_requested();
-    sage_workspace::search::helper_protocol::run_stdio_helper_if_requested();
     sage_voice::run_stdio_worker_if_requested();
 
     sage_acp_core::look_for_installed_harnesses();

@@ -369,8 +369,8 @@ impl ComposerView {
         if self.mention_project_id.as_deref() == Some(req_pid) {
             if let Some(files) = paths {
                 self.mention_files = files;
+                self.mention_walked_project_id = Some(req_pid.to_owned());
             }
-            self.mention_walked_project_id = Some(req_pid.to_owned());
             self.mention_loading = false;
             self.mention_task = None;
             cx.notify();

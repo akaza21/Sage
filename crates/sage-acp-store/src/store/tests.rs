@@ -4,7 +4,7 @@ use super::*;
 use sage_acp_core::Prompt;
 use sage_acp_protocol::{
     contract::ProjectGeneration,
-    lifecycle::{DeliveryState, ServerRequestState, SessionState, TurnState},
+    lifecycle::{DeliveryState, ServerRequestState, TurnState},
 };
 use sage_core::limits::LIMITS;
 
@@ -761,40 +761,7 @@ fn complete_uncorrelated_write_becomes_delivery_unknown_on_process_loss() {
 }
 
 #[test]
-fn every_durable_terminal_family_is_idempotent_and_conflict_safe() {
-    let mut connection = setup();
-    let session = SessionTerminalCommand {
-        project_id: SageProjectId::parse("project-one").unwrap(),
-        chat_id: SageChatId::parse("chat-one").unwrap(),
-        session_id: SageAgentSessionId::parse("session-one").unwrap(),
-        terminal: SessionState::Failed,
-        now_millis: 20,
-    };
-    assert_eq!(
-        apply_session_terminal(&mut connection, session.clone())
-            .unwrap()
-            .disposition,
-        MutationDisposition::Applied
-    );
-    assert_eq!(
-        apply_session_terminal(&mut connection, session.clone())
-            .unwrap()
-            .disposition,
-        MutationDisposition::Duplicate
-    );
-    assert!(matches!(
-        apply_session_terminal(
-            &mut connection,
-            SessionTerminalCommand {
-                terminal: SessionState::Closed,
-                ..session
-            }
-        ),
-        Err(StoreError::TerminalConflict {
-            resource: "session"
-        })
-    ));
-
+fn a_declined_request_settles_once() {
     let mut connection = setup();
     let prepared = prepare_turn(&mut connection, command("hello")).unwrap();
     let request_id = SageServerRequestId::parse("request-one").unwrap();

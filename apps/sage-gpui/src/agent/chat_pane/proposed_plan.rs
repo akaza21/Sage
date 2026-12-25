@@ -41,7 +41,7 @@ pub(super) fn render_proposed_plan(
                 .min_w_0()
                 .text_size(px(12.0))
                 .text_color(palette.text_muted)
-                .child("This chat is Read-only. Change the access to let the agent write files.")
+                .child("This chat is Read-only. Change the access to let the agent write files without asking.")
         });
         h_flex()
             .w_full()
