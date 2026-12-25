@@ -1,6 +1,4 @@
 use std::path::PathBuf;
-#[cfg(any(test, feature = "test-support"))]
-use std::sync::Mutex;
 
 use sage_domain::harness::HarnessCharacterisation;
 
@@ -53,7 +51,6 @@ use report::leaves_windows_sandbox_off;
 
 mod registration;
 pub use registration::CodexBindingRegistration;
-pub(crate) use registration::{CodexRegistrationAuthority, CodexRegistrationState};
 
 mod startup;
 pub use startup::{admit_discovered_codex_with_config_dir, startup_codex_binding_registration};

@@ -1,10 +1,9 @@
 use std::{path::Path, sync::Arc};
 
-use sage_acp_core::{InstalledHarness, authentic_harness_file, cached_sha256_file};
+use sage_acp_core::{Admission, InstalledHarness, authentic_harness_file, cached_sha256_file};
 
 use super::{
     AdmittedStandardAcpBinding, StandardAcpArtifact, StandardAcpCandidate, admit, profile_for,
-    registration::StandardAcpRegistrationCore,
 };
 
 pub const OPENCODE_BINDING_ID: &str = "opencode-acp";
@@ -25,53 +24,54 @@ pub enum OpenCodeAdmissionUnavailable {
 
 #[derive(Debug)]
 pub struct OpenCodeBindingRegistration {
-    core: StandardAcpRegistrationCore<OpenCodeAdmissionUnavailable>,
+    core: Admission<AdmittedStandardAcpBinding, OpenCodeAdmissionUnavailable>,
 }
 
 impl OpenCodeBindingRegistration {
     pub fn startup() -> Self {
         Self {
-            core: StandardAcpRegistrationCore::startup(),
+            core: Admission::new(
+                Err(OpenCodeAdmissionUnavailable::DiscoveryPending),
+                OpenCodeAdmissionUnavailable::Drift,
+            ),
         }
     }
 
     pub fn apply_discovery(&self, discovered: Option<&InstalledHarness>) {
-        self.core.apply_discovery(
-            discovered,
-            OpenCodeAdmissionUnavailable::Absent,
-            OpenCodeAdmissionUnavailable::CandidateInvalid,
-            OpenCodeAdmissionUnavailable::Drift,
-            Self::admit_program,
+        self.core.set(
+            discovered
+                .ok_or(OpenCodeAdmissionUnavailable::Absent)
+                .and_then(|discovered| {
+                    let version = discovered
+                        .version
+                        .as_deref()
+                        .ok_or(OpenCodeAdmissionUnavailable::CandidateInvalid)?;
+                    Self::admit_program(&discovered.executable, version)
+                }),
         );
     }
 
     pub fn refresh(&self) -> Result<Arc<AdmittedStandardAcpBinding>, OpenCodeAdmissionUnavailable> {
-        self.core.refresh(
-            OpenCodeAdmissionUnavailable::DiscoveryPending,
-            OpenCodeAdmissionUnavailable::Drift,
-        )
+        self.core.recheck(|binding| binding.revalidate().is_ok())
     }
 
     pub fn is_available(&self) -> bool {
-        self.core.is_available(OpenCodeAdmissionUnavailable::Drift)
+        self.core.is_available()
     }
 
     pub fn admitted(&self) -> Option<Arc<AdmittedStandardAcpBinding>> {
-        self.core.admitted(OpenCodeAdmissionUnavailable::Drift)
+        self.core.current().ok()
     }
 
     pub fn unavailable(&self) -> Option<OpenCodeAdmissionUnavailable> {
-        self.core.unavailable(
-            OpenCodeAdmissionUnavailable::DiscoveryPending,
-            OpenCodeAdmissionUnavailable::Drift,
-        )
+        self.core.unavailable()
     }
 
     #[cfg(any(test, feature = "test-support"))]
     pub fn admitted_for_test(executable: &Path, version: &str) -> Self {
         let binding = Self::admit_program(executable, version).expect("test OpenCode must admit");
         Self {
-            core: StandardAcpRegistrationCore::admitted_with(binding),
+            core: Admission::new(Ok(binding), OpenCodeAdmissionUnavailable::Drift),
         }
     }
 

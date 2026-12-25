@@ -44,7 +44,8 @@ impl AcpLaunchAuthority {
             binding_digest: binding.binding_digest(),
             runtime_epoch,
             runtime_path: candidate.runtime.path.clone(),
-            runtime_sha256: parse_digest(&candidate.runtime.sha256)?,
+            runtime_sha256: sage_acp_core::digest_from_hex(&candidate.runtime.sha256)
+                .or_launch_unavailable()?,
             runtime_byte_len: candidate.runtime.byte_len,
             environment,
             extra_args,
@@ -84,26 +85,5 @@ impl AcpLaunchAuthority {
         fixed_args.extend(self.profile.fixed_args.iter().map(OsString::from));
         fixed_args.extend(self.extra_args.iter().map(OsString::from));
         fixed_args
-    }
-}
-
-fn parse_digest(value: &str) -> Result<[u8; 32], AdapterRuntimeError> {
-    let value = value.as_bytes();
-    if value.len() != 64 || !value.iter().all(u8::is_ascii_hexdigit) {
-        return Err(AdapterRuntimeError::LaunchUnavailable);
-    }
-    let mut digest = [0_u8; 32];
-    for (index, byte) in digest.iter_mut().enumerate() {
-        *byte = (hex_nibble(value[index * 2])? << 4) | hex_nibble(value[index * 2 + 1])?;
-    }
-    Ok(digest)
-}
-
-fn hex_nibble(value: u8) -> Result<u8, AdapterRuntimeError> {
-    match value {
-        b'0'..=b'9' => Ok(value - b'0'),
-        b'a'..=b'f' => Ok(value - b'a' + 10),
-        b'A'..=b'F' => Ok(value - b'A' + 10),
-        _ => Err(AdapterRuntimeError::LaunchUnavailable),
     }
 }

@@ -1,6 +1,8 @@
+use sage_acp_core::hex;
+
 use super::{
     AdmittedCodexBinding, CodexAdmissionUnavailable, ObservedEntrypoint,
-    verify::{observed_binding_digest, observed_entrypoint_identity, sha256_hex},
+    verify::{observed_binding_digest, observed_entrypoint_identity},
 };
 
 impl AdmittedCodexBinding {
@@ -16,8 +18,8 @@ impl AdmittedCodexBinding {
         #[cfg(windows)]
         let npm = npm_launch(&entrypoint.path)?;
         let binding_digest = observed_binding_digest(&entrypoint, codex_home.as_deref());
-        let artifact_digest = sha256_hex(entrypoint.sha256);
-        let binding_digest_hex = sha256_hex(binding_digest);
+        let artifact_digest = hex(&entrypoint.sha256);
+        let binding_digest_hex = hex(&binding_digest);
         let characterisation = sage_acp_core::codex_characterisation(&version);
         Ok(Self {
             entrypoint,

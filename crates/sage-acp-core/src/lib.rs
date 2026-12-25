@@ -1,5 +1,6 @@
 mod access_policy;
 mod adapter;
+mod admission;
 pub(crate) mod artifact_types;
 mod artifacts;
 mod attached_files;
@@ -32,6 +33,7 @@ mod or_adapter_error;
 mod package_manifest;
 mod payload;
 mod pending_change;
+mod probe_cache;
 mod process;
 mod projection_events;
 mod prompt;
@@ -80,6 +82,7 @@ pub use adapter::{
 };
 pub use artifact_types::{ArtifactKindDto, ArtifactVersionSummaryDto};
 
+pub use admission::Admission;
 pub use artifacts::{
     ARTIFACT_MCP_FRAME_BYTES, ArtifactAnnotationDto, ArtifactRecordDto, ArtifactStreamEventV1,
     ArtifactStreamTracker, ArtifactSummaryDto, artifact_mcp_tools, canonical_artifact_tool_name,
@@ -189,14 +192,17 @@ pub use native_launch::{
     MAX_ADDITIONAL_DIRS, agent_environment, contained_launch_spec, digest_identity,
     inherited_environment, set_variable,
 };
-pub use native_probe::{LineProbe, cache_entry, exchange_lines, profile_directory};
+pub use native_probe::{LineProbe, exchange_lines, profile_directory};
 pub use node_engine::{parse_node_version, satisfies};
 pub use or_adapter_error::OrAdapterError;
 pub use package_manifest::{
     PackageManifestError, declared_test_commands_for_project, read_bounded_package_manifest,
 };
-pub use payload::{PayloadMeasurement, PayloadWriter, hex, permission_payload_fits};
+pub use payload::{
+    PayloadMeasurement, PayloadWriter, digest_from_hex, hex, permission_payload_fits,
+};
 pub use pending_change::{push_pending_change, push_pending_patch};
+pub use probe_cache::{ProbeCache, known_or_probe};
 pub use process::EntryPointKind;
 #[cfg(any(debug_assertions, feature = "diagnostics"))]
 pub use process::ProcessIdentityReceipt;
