@@ -204,8 +204,16 @@ impl Render for ProjectsPage {
         self.take_focus(window, cx);
         let state = self.state.read(cx);
         let (palette, loaded) = (state.palette(), state.bootstrap_loaded);
-        let error = state.bootstrap_error.clone();
         let (new_state, retry_state) = (self.state.clone(), self.state.clone());
+        let error = state.bootstrap_error.as_ref().map(|error| {
+            let message = format!("Couldn't load workspace: {error}");
+            page_error("surface-projects-error", message, palette, move |cx| {
+                retry_state.update(cx, |state, cx| {
+                    state.reload_bootstrap();
+                    cx.notify();
+                });
+            })
+        });
         let new_project = action_button(
             "surface-new-project",
             "New project",
@@ -219,20 +227,7 @@ impl Render for ProjectsPage {
         page_frame("projects", "Projects", Some(new_project), palette)
             .on_key_down(cx.listener(Self::on_key_down))
             .map(|page| {
-                if let Some(error) = error {
-                    let message = format!("Couldn't load your projects: {error}");
-                    page.child(page_column(page_error(
-                        "surface-projects-error",
-                        message,
-                        palette,
-                        move |cx| {
-                            retry_state.update(cx, |state, cx| {
-                                state.reload_bootstrap();
-                                cx.notify();
-                            });
-                        },
-                    )))
-                } else if self.projects.is_empty() && loaded {
+                if self.projects.is_empty() && loaded && error.is_none() {
                     page.child(page_column(
                         page_note(
                             "No projects yet. Open a folder and it shows up here.",
@@ -241,9 +236,13 @@ impl Render for ProjectsPage {
                         .track_focus(&self.list.focus),
                     ))
                 } else {
-                    page.children(threads_error.map(|error| page_column(error).flex_shrink_0()))
-                        .child(div().h(px(26.0)).flex_shrink_0())
-                        .child(self.render_list("surface-projects", menu, cx))
+                    page.children(
+                        error
+                            .or(threads_error)
+                            .map(|error| page_column(error).flex_shrink_0()),
+                    )
+                    .child(div().h(px(26.0)).flex_shrink_0())
+                    .child(self.render_list("surface-projects", menu, cx))
                 }
             })
     }
