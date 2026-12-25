@@ -9,7 +9,7 @@ use gpui::{
 use gpui_component::{Icon, IconName, StyledExt as _, h_flex};
 
 use super::OnboardingStep;
-use super::onboarding_ui::onboarding_pill_btn;
+use super::onboarding_ui::{headline, onboarding_pill_btn};
 use super::ui::card_surface;
 use crate::back_button::BackButton;
 use crate::theme::{SagePalette, sage_mark_icon};
@@ -109,13 +109,7 @@ pub(crate) fn render_onboarding_header(
                 .items_center()
                 .gap_2()
                 .child(sage_mark_icon(18.0, palette.accent))
-                .child(
-                    div()
-                        .text_size(px(13.5))
-                        .font_semibold()
-                        .text_color(palette.text_primary)
-                        .child("Welcome to Sage"),
-                ),
+                .child(headline(13.5, "Welcome to Sage", palette)),
         )
         .child(
             h_flex()
@@ -156,26 +150,11 @@ pub(crate) fn render_onboarding_footer(
             palette,
             on_left,
         )
-        .into_any_element()
     };
-    let right_btn = if current.next().is_some() {
-        onboarding_pill_btn(
-            "onboard-next",
-            "Continue",
-            Some(IconName::ArrowRight),
-            true,
-            palette,
-            on_right,
-        )
+    let (right_id, right_label, right_icon) = if current.next().is_some() {
+        ("onboard-next", "Continue", IconName::ArrowRight)
     } else {
-        onboarding_pill_btn(
-            "onboard-start",
-            "Start using Sage",
-            Some(IconName::Check),
-            true,
-            palette,
-            on_right,
-        )
+        ("onboard-start", "Start using Sage", IconName::Check)
     };
     h_flex()
         .px(px(20.0))
@@ -187,6 +166,13 @@ pub(crate) fn render_onboarding_footer(
         .border_t_1()
         .border_color(palette.hairline)
         .child(left_btn)
-        .child(right_btn)
+        .child(onboarding_pill_btn(
+            right_id,
+            right_label,
+            Some(right_icon),
+            true,
+            palette,
+            on_right,
+        ))
         .into_any_element()
 }

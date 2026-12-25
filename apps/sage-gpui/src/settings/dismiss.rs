@@ -1,15 +1,11 @@
 use gpui::{App, Context};
 
 use super::SettingsView;
-use super::nav::{ALL_SECTIONS, SettingsSection, section_matches_query};
+use super::nav::{SettingsSection, sections_matching};
 
 impl SettingsView {
     pub(super) fn listed_sections(&self, cx: &App) -> Vec<SettingsSection> {
-        let query = self.search_input.read(cx).value();
-        ALL_SECTIONS
-            .into_iter()
-            .filter(|section| section_matches_query(*section, &query))
-            .collect()
+        sections_matching(&self.search_input.read(cx).value())
     }
 
     pub(super) fn shown_section(&self, listed: &[SettingsSection]) -> Option<SettingsSection> {
