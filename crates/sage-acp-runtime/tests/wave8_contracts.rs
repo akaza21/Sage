@@ -942,7 +942,17 @@ async fn files_a_codex_command_changes_are_reported_and_other_edits_are_not() {
             "path":path.trim_start_matches(r"\\?\"),"kind":{"type":"update","move_path":null},
             "diff":"@@ -1 +1 @@\n-again\n+patched\n"}]})
     };
-    let by_command: [(&str, &dyn Fn()); 3] = [
+    let index = std::cell::RefCell::default();
+    let break_git = || {
+        index.replace(std::fs::read(root.join(".git/index")).unwrap());
+        write(".git/index", "broken");
+    };
+    let repair_git = || std::fs::write(root.join(".git/index"), &*index.borrow()).unwrap();
+    let by_command: [(&str, &dyn Fn()); 6] = [
+        ("repairs", &|| {
+            repair_git();
+            write("missed.txt", "while the folder could not be read\n");
+        }),
         ("one", &|| {
             write("readme.txt", "again\n");
             write("dirty.txt", "mine\ntheirs\n");
@@ -953,7 +963,15 @@ async fn files_a_codex_command_changes_are_reported_and_other_edits_are_not() {
             std::fs::remove_file(root.join("gone.txt")).unwrap();
         }),
         ("two", &|| write("readme.txt", "patched\nand more\n")),
-        ("three", &|| git(&["commit", "-q", "-a", "-m", "third"])),
+        ("breaks", &|| {
+            write("missed too.txt", "text\n");
+            break_git();
+        }),
+        ("repairs again", &repair_git),
+        ("three", &|| {
+            git(&["commit", "-q", "-a", "-m", "third"]);
+            write("late.txt", "new\n");
+        }),
     ];
     let now = sage_core::time::now_millis();
     let mut push = async |frame: Value| {
@@ -967,6 +985,7 @@ async fn files_a_codex_command_changes_are_reported_and_other_edits_are_not() {
             tokio::time::sleep(std::time::Duration::from_millis(10)).await;
         }
     };
+    break_git();
     push(frame("turn/started", Value::Null)).await;
     folder_is_read().await;
     for (id, change) in by_command {
@@ -1018,6 +1037,7 @@ async fn files_a_codex_command_changes_are_reported_and_other_edits_are_not() {
         ("Edited windows.txt by command", 1, 1),
         ("Edited readme.txt by tool", 1, 1),
         ("Edited readme.txt by command", 1, 0),
+        ("Created late.txt by command", 1, 0),
     ];
     assert_eq!(
         files,
