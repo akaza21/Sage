@@ -426,31 +426,17 @@ mod tests {
 
     #[test]
     fn bounded_watch_directories_enforce_caps_and_skip_ignored_dirs() {
-        let root = std::env::temp_dir().join(format!(
-            "sage-unix-watch-{}-{}",
-            std::process::id(),
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .unwrap()
-                .as_nanos()
-        ));
-        std::fs::create_dir(&root).unwrap();
+        let root = sage_test_support::temp_dir::TestTempDir::new("sage-unix-watch");
         for name in ["src", ".git", "node_modules", "target"] {
             std::fs::create_dir(root.join(name)).unwrap();
         }
         let (dirs, truncated) = bounded_watch_directories(&root, skip_checkout_folder).unwrap();
         assert!(!truncated);
-        let names: Vec<_> = dirs
-            .iter()
-            .filter_map(|p| p.file_name()?.to_str())
-            .collect();
-        assert!(
-            names.contains(&"src") && !names.contains(&".git") && !names.contains(&"node_modules")
-        );
+        let below_root = dirs[1..].iter().filter_map(|path| path.file_name());
+        assert_eq!(below_root.collect::<Vec<_>>(), ["src"]);
 
         let (capped, hit_cap) =
             bounded_watch_directories_within(&root, skip_checkout_folder, 2, 1).unwrap();
         assert!(hit_cap && capped.len() == 1);
-        std::fs::remove_dir_all(root).unwrap();
     }
 }

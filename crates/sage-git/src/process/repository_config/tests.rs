@@ -50,39 +50,22 @@ fn unsafe_repository_config_refuses_hooks_filters_fsmonitor_and_caches_clean_pro
     assert!(sage_git(&clean, &["status", "--porcelain=v2", "-z"]).is_ok());
     assert_eq!(probes(&clean), first_probes);
 
-    for (name, key, value, expected_key) in [
-        (
-            "filter",
-            "filter.sentinel.clean",
-            "echo ran",
-            "filter.sentinel.clean",
-        ),
-        ("ssh", "core.sshCommand", "echo ran", "core.sshcommand"),
-        ("diff", "diff.external", "echo ran", "diff.external"),
-        ("include", "include.path", "extra.gitconfig", "include.path"),
-        (
-            "credential",
-            "credential.helper",
-            "echo ran",
-            "credential.helper",
-        ),
-        (
-            "protectntfs",
-            "core.protectNTFS",
-            "false",
-            "core.protectNTFS",
-        ),
+    for (name, key, value) in [
+        ("filter", "filter.sentinel.clean", "echo ran"),
+        ("ssh", "core.sshcommand", "echo ran"),
+        ("diff", "diff.external", "echo ran"),
+        ("include", "include.path", "extra.gitconfig"),
+        ("credential", "credential.helper", "echo ran"),
+        ("protectntfs", "core.protectNTFS", "false"),
     ] {
         let root = base.join(name);
         fs::create_dir_all(&root).unwrap();
         git(&root, &["init", "-q"]);
         git(&root, &["config", key, value]);
-        let err = sage_git(&root, &["status", "--porcelain=v2", "-z"])
-            .err()
-            .expect("unsafe repository config must be refused");
+        let refused = sage_git(&root, &["status", "--porcelain=v2", "-z"]).err();
         assert!(
-            matches!(err, AppError::UnsafeRepositoryConfig(ref msg) if msg.contains(expected_key)),
-            "{name}: expected UnsafeRepositoryConfig containing {expected_key}, got {err}"
+            matches!(&refused, Some(AppError::UnsafeRepositoryConfig(m)) if m.contains(key)),
+            "{key}: {refused:?}"
         );
     }
 }

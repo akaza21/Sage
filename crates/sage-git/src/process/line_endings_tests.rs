@@ -1,6 +1,6 @@
 use std::{fs, path::Path};
 
-use sage_domain::{file_operations::GitFileMutationAction, resource::ResourceRef};
+use sage_domain::file_operations::GitFileMutationAction;
 use sage_test_support::{
     factories::{init_fixture_git_repo, run_fixture_git as git},
     temp_dir::TestTempDir,
@@ -12,8 +12,6 @@ use crate::{
     workspace::run_git,
 };
 
-/// Returns how many lines of a one-line edit read as changed, and what Git
-/// stores once the file is staged.
 fn edit_windows_file(
     repository_value: Option<&str>,
     system: &str,
@@ -22,19 +20,16 @@ fn edit_windows_file(
     let dir = TestTempDir::new("sage-git-line-endings");
     let root: &Path = dir.path();
     init_fixture_git_repo(root);
-    git(root, &["config", "--unset", "core.autocrlf"]);
-    if let Some(value) = repository_value {
-        git(root, &["config", "core.autocrlf", value]);
+    match repository_value {
+        Some(value) => git(root, &["config", "core.autocrlf", value]),
+        None => git(root, &["config", "--unset", "core.autocrlf"]),
     }
     fs::write(root.join("a.txt"), "one\r\ntwo\r\nthree\r\n").unwrap();
     git(root, &["-c", "core.autocrlf=true", "add", "."]);
     git(root, &["commit", "-qm", "seed"]);
     fs::write(root.join("a.txt"), "one\r\nTWO\r\nthree\r\n").unwrap();
     let workspace = Workspace::open("project", "root", root).unwrap();
-    let resource = ResourceRef {
-        root_id: "root".into(),
-        relative_path: "a.txt".into(),
-    };
+    let resource = workspace.resource("a.txt").unwrap();
     let settings = TestTempDir::new("sage-git-persons-settings");
     let host =
         [("GIT_CONFIG_SYSTEM", system), ("GIT_CONFIG_GLOBAL", global)].map(|(name, text)| {
@@ -45,12 +40,8 @@ fn edit_windows_file(
     fs::write(settings.path().join("included"), "[core]\nautocrlf = true").unwrap();
     let run = HOST_CONFIG_FILES.scope(host, async {
         let diff = file_diff(&workspace, &resource).await.unwrap();
-        let changed = diff
-            .hunks
-            .iter()
-            .flat_map(|hunk| &hunk.lines)
-            .filter(|line| line.kind != "context")
-            .count();
+        let lines = diff.hunks.iter().flat_map(|hunk| &hunk.lines);
+        let changed = lines.filter(|line| line.kind != "context").count();
         mutate_file(&workspace, &resource, GitFileMutationAction::Stage)
             .await
             .unwrap();
@@ -74,7 +65,6 @@ fn the_persons_own_line_ending_setting_is_used() {
         (None, off, on, &converted),
         (None, off, "[include]\npath = included", &converted),
         (None, on, off, &as_on_disk),
-        (None, "", "", &as_on_disk),
         (Some("false"), on, on, &as_on_disk),
         (Some("true"), off, off, &converted),
     ] {

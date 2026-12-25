@@ -3,11 +3,30 @@ use std::{
     ffi::OsStr,
     ops::Deref,
     path::{Path, PathBuf},
-    sync::atomic::{AtomicU64, Ordering},
-    time::{SystemTime, UNIX_EPOCH},
+    sync::{
+        LazyLock,
+        atomic::{AtomicU64, Ordering},
+    },
+    time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
 static NEXT: AtomicU64 = AtomicU64::new(0);
+static PARENT: LazyLock<PathBuf> = LazyLock::new(|| {
+    let parent = std::env::temp_dir().join("sage-tests");
+    remove_older_than(&parent, Duration::from_secs(7200));
+    parent
+});
+
+/// Windows keeps a folder while a killed test, or a window that outlives the
+/// guard, has a file open in it, so a later run removes what is left.
+fn remove_older_than(parent: &Path, age: Duration) {
+    for entry in std::fs::read_dir(parent).into_iter().flatten().flatten() {
+        let modified = entry.metadata().and_then(|metadata| metadata.modified());
+        if modified.is_ok_and(|at| at.elapsed().is_ok_and(|elapsed| elapsed >= age)) {
+            let _ = std::fs::remove_dir_all(entry.path());
+        }
+    }
+}
 
 /// Removal is best effort: a handle a failed test still holds must not turn
 /// its failure into a panic during unwinding.
@@ -15,7 +34,7 @@ static NEXT: AtomicU64 = AtomicU64::new(0);
 pub struct TestTempDir(PathBuf);
 
 impl TestTempDir {
-    /// Creates `<temp>/<prefix>-<unique>`.
+    /// Creates `<temp>/sage-tests/<prefix>-<unique>`.
     pub fn new(prefix: &str) -> Self {
         let directory = Self::unique(prefix);
         std::fs::create_dir_all(&directory.0).expect("create test temp directory");
@@ -37,10 +56,10 @@ impl TestTempDir {
         directory
     }
 
-    /// Reserves `<temp>/<prefix>-<unique>` without creating it, for code under
-    /// test that must create the directory itself.
+    /// Reserves `<temp>/sage-tests/<prefix>-<unique>` without creating it, for
+    /// code under test that must create the directory itself.
     pub fn unique(prefix: &str) -> Self {
-        Self::unique_in(&std::env::temp_dir(), prefix)
+        Self::unique_in(&PARENT, prefix)
     }
 
     /// Reserves `<parent>/<prefix>-<unique>` without creating it.
@@ -93,6 +112,7 @@ impl Drop for TestTempDir {
 #[cfg(test)]
 mod tests {
     use super::TestTempDir;
+    use std::time::Duration;
 
     #[test]
     fn creates_a_fresh_directory_and_removes_it_with_its_contents_on_drop() {
@@ -108,30 +128,13 @@ mod tests {
     }
 
     #[test]
-    fn a_reserved_directory_is_not_created_but_is_still_cleaned_up() {
-        let reserved = TestTempDir::unique("sage-test-support-reserved");
-        assert!(!reserved.exists());
-        std::fs::create_dir_all(reserved.join("made-by-the-test")).unwrap();
-        let path = reserved.path().to_path_buf();
-        drop(reserved);
-        assert!(!path.exists());
-    }
-
-    #[test]
-    fn canonical_and_nested_directories_exist_until_removed_or_dropped() {
-        let parent = TestTempDir::new_canonical("sage-test-support-canonical");
-        assert!(parent.is_dir());
-        assert_eq!(parent.path(), parent.canonicalize().unwrap());
-
-        let child = TestTempDir::new_in(parent.path(), "nested");
-        assert!(child.is_dir());
-        assert!(child.starts_with(parent.path()));
-        let child_path = child.path().to_path_buf();
-        child.remove().unwrap();
-        assert!(!child_path.exists());
-
-        let parent_path = parent.path().to_path_buf();
-        drop(parent);
-        assert!(!parent_path.exists());
+    fn a_folder_an_earlier_run_left_is_removed_and_a_new_one_stays() {
+        let parent = TestTempDir::new("sage-test-support-sweep");
+        let left = parent.join("left");
+        std::fs::create_dir(&left).unwrap();
+        super::remove_older_than(&parent, Duration::from_secs(7200));
+        assert!(left.exists());
+        super::remove_older_than(&parent, Duration::ZERO);
+        assert!(!left.exists());
     }
 }

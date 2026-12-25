@@ -1,26 +1,24 @@
 use std::fs;
 
-use sage_test_support::{
-    factories::{init_fixture_git_repo, run_fixture_git as git},
-    temp_dir::TestTempDir,
-};
+use sage_test_support::temp_dir::TestTempDir;
 
 use super::*;
-use crate::process::GitCommandCounts;
+use crate::{
+    process::GitCommandCounts,
+    test_fixture::{commit_file, git, init},
+};
 
 #[test]
 fn a_stash_that_moved_before_the_drop_is_put_back_with_its_name() {
     let dir = TestTempDir::new("sage-git-stash-moved");
-    init_fixture_git_repo(dir.path());
-    let file = dir.path().join("a.txt");
-    fs::write(&file, "seed\n").unwrap();
-    git(dir.path(), &["add", "."]);
-    git(dir.path(), &["commit", "-q", "-m", "seed"]);
+    init(&dir);
+    let file = dir.join("a.txt");
+    commit_file(&dir, "a.txt", "seed\n");
     for name in ["wanted", "added meanwhile"] {
         fs::write(&file, name).unwrap();
-        git(dir.path(), &["stash", "push", "-q", "-m", name]);
+        git(&dir, &["stash", "push", "-q", "-m", name]);
     }
-    let workspace = Workspace::open("project", "root", dir.path()).unwrap();
+    let workspace = Workspace::open("project", "root", &dir).unwrap();
     tokio::runtime::Runtime::new().unwrap().block_on(async {
         let before = list_stashes(&workspace).await.unwrap();
         let refused = drop_at(&workspace, 0, &before.stashes[1].oid).await;
@@ -33,32 +31,28 @@ fn a_stash_that_moved_before_the_drop_is_put_back_with_its_name() {
 fn a_stash_with_many_files_starts_no_more_git_programs() {
     let programs_for = |files: usize| {
         let dir = TestTempDir::new("sage-git-stash-many");
-        init_fixture_git_repo(dir.path());
-        git(dir.path(), &["commit", "-q", "--allow-empty", "-m", "seed"]);
+        init(&dir);
+        git(&dir, &["commit", "-q", "--allow-empty", "-m", "seed"]);
         let add = |kind: &str| {
-            fs::create_dir(dir.path().join(kind)).unwrap();
+            fs::create_dir(dir.join(kind)).unwrap();
             for file in 0..files {
-                fs::write(dir.path().join(format!("{kind}/{file}")), "new\n").unwrap();
+                fs::write(dir.join(format!("{kind}/{file}")), "new\n").unwrap();
             }
         };
         add("staged");
-        git(dir.path(), &["add", "."]);
+        git(&dir, &["add", "."]);
         add("untracked");
-        let workspace = Workspace::open("project", "root", dir.path()).unwrap();
+        let workspace = Workspace::open("project", "root", &dir).unwrap();
         let programs = GitCommandCounts::observe(workspace.root());
         tokio::runtime::Runtime::new().unwrap().block_on(async {
             save_stash(&workspace, None, true).await.unwrap();
-            assert!(!dir.path().join("staged").exists());
-            let oid = list_stashes(&workspace).await.unwrap().stashes[0]
-                .oid
-                .clone();
-            assert_eq!(
-                pop_stash(&workspace, &oid).await.unwrap(),
-                StashApplied::Complete
-            );
+            assert!(!dir.join("staged").exists());
+            let stashes = list_stashes(&workspace).await.unwrap().stashes;
+            let popped = pop_stash(&workspace, &stashes[0].oid).await;
+            assert_eq!(popped.unwrap(), StashApplied::Complete);
         });
         for kind in ["staged", "untracked"] {
-            assert_eq!(fs::read_dir(dir.path().join(kind)).unwrap().count(), files);
+            assert_eq!(fs::read_dir(dir.join(kind)).unwrap().count(), files);
         }
         programs.total()
     };

@@ -2,13 +2,10 @@
 //! Transcript Display, Chat Titles, Notifications & Artifacts, and thread list preferences.
 
 use gpui::{
-    Context, Div, InteractiveElement, IntoElement, ParentElement, SharedString,
-    StatefulInteractiveElement, Styled, div, prelude::FluentBuilder, px,
+    Context, Div, InteractiveElement, IntoElement, ParentElement, SharedString, Styled,
+    prelude::FluentBuilder, px,
 };
-use gpui_component::{
-    ActiveTheme as _, Icon, IconName, StyledExt as _, h_flex, scroll::ScrollableElement as _,
-    v_flex,
-};
+use gpui_component::{ActiveTheme as _, h_flex, scroll::ScrollableElement as _, v_flex};
 use sage_domain::harness::{HarnessDefinition, ModelOption};
 
 use super::SettingsView;
@@ -16,13 +13,13 @@ use super::chats_titles::{
     render_default_model_row, render_notifications_and_artifacts_card, render_title_settings_card,
 };
 use super::chats_transcript::{render_threads_card, render_transcript_display_card};
-use super::harness_card::brand_dot_color;
-use super::harness_readiness::{default_selector_harnesses, resolve_displayed_default_harness_id};
+use super::harness_card::harness_pill;
+use super::harness_readiness::default_selector_harnesses;
 use super::rows::{choice_row, muted_text, page, row_title, rows_card, switch_row};
 use super::ui::{card_row, card_section};
 use crate::loading::{SpinnerSize, render_spinner};
 use crate::state::WorkbenchState;
-use crate::theme::{SagePalette, harness_mark_tinted};
+use crate::theme::SagePalette;
 
 const MAX_DISPLAYED_MODELS: usize = 200;
 
@@ -42,8 +39,7 @@ pub(super) fn render_chats(
         cached_title_models,
     ) = {
         let s = view.state.read(cx);
-        let title_hid =
-            resolve_title_harness_id(view, &s.harnesses, s.selected_harness_id.as_deref());
+        let title_hid = resolve_title_harness_id(view, &s.harnesses);
         let cached = title_hid
             .as_deref()
             .map(|hid| s.cached_models_for_harness(hid).to_vec())
@@ -61,7 +57,7 @@ pub(super) fn render_chats(
     };
     let mono = cx.theme().mono_font_family.clone();
     let titles_on = view.title_prefs.enabled;
-    let title_hid = resolve_title_harness_id(view, &harnesses, selected_harness_id.as_deref());
+    let title_hid = resolve_title_harness_id(view, &harnesses);
     let title_models: Vec<ModelOption> =
         if title_hid == view.harness_models_for && !view.harness_models.is_empty() {
             view.harness_models.clone()
@@ -145,20 +141,11 @@ pub(super) fn render_chats(
 fn resolve_title_harness_id(
     view: &SettingsView,
     harnesses: &[HarnessDefinition],
-    selected_harness_id: Option<&str>,
 ) -> Option<String> {
     view.title_model_harness_id
         .clone()
         .filter(|id| harnesses.iter().any(|h| h.id == *id))
-        .or_else(|| {
-            resolve_displayed_default_harness_id(
-                harnesses,
-                &view.ui_appearance.disabled_harnesses,
-                view.configured_default_harness_id.as_deref(),
-                selected_harness_id,
-            )
-            .map(str::to_owned)
-        })
+        .or_else(|| view.default_harness_id(harnesses).map(str::to_owned))
         .or_else(|| harnesses.first().map(|h| h.id.clone()))
 }
 
@@ -183,12 +170,7 @@ fn render_new_chat_defaults_card(
         selected_effort,
     } = props;
     let usable = default_selector_harnesses(harnesses, &view.ui_appearance.disabled_harnesses);
-    let effective_default_id = resolve_displayed_default_harness_id(
-        harnesses,
-        &view.ui_appearance.disabled_harnesses,
-        view.configured_default_harness_id.as_deref(),
-        selected_harness_id,
-    );
+    let effective_default_id = view.default_harness_id(harnesses);
     let selected_name = effective_default_id
         .and_then(|id| harnesses.iter().find(|h| h.id == id))
         .map(|h| h.name.clone())
@@ -224,52 +206,14 @@ fn render_new_chat_defaults_card(
                     .gap(px(6.0))
                     .children(usable.iter().map(|harness| {
                         let active = effective_default_id == Some(harness.id.as_str());
-                        let hid = harness.id.clone();
-                        let dot = brand_dot_color(harness.brand, palette);
-                        h_flex()
-                            .id(SharedString::from(format!("chats-def-harness-{hid}")))
-                            .h(px(28.0))
-                            .px(px(10.0))
-                            .gap(px(6.0))
-                            .items_center()
-                            .rounded(px(7.0))
-                            .border_1()
-                            .cursor_pointer()
-                            .when(active, |el| {
-                                el.bg(palette.row_selected)
-                                    .border_color(palette.hairline_strong)
-                                    .text_color(palette.text_primary)
-                                    .font_medium()
-                            })
-                            .when(!active, |el| {
-                                el.bg(palette.well())
-                                    .border_color(palette.hairline)
-                                    .text_color(palette.text_secondary)
-                                    .hover(move |s| {
-                                        s.bg(palette.row_hover).text_color(palette.text_primary)
-                                    })
-                            })
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                this.select_default_harness(hid.clone(), cx);
-                            }))
-                            .child(harness_mark_tinted(
-                                &sage_ui_model::HarnessMark::from_harness(
-                                    harness.brand,
-                                    &harness.name,
-                                    harness.binding_id.as_deref().or(Some(harness.id.as_str())),
-                                ),
-                                14.0,
-                                dot,
-                                &palette,
-                            ))
-                            .child(div().text_size(px(12.0)).child(harness.name.clone()))
-                            .when(active, |el| {
-                                el.child(
-                                    Icon::new(IconName::Check)
-                                        .size(px(11.5))
-                                        .text_color(palette.accent_text),
-                                )
-                            })
+                        harness_pill(
+                            "chats-def-harness",
+                            harness,
+                            active,
+                            palette.hairline,
+                            palette,
+                            cx,
+                        )
                     })),
             ),
         card_row()

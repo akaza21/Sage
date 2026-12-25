@@ -165,12 +165,10 @@ where
 #[cfg(test)]
 mod tests {
     use super::*;
-    use uuid::Uuid;
 
     #[test]
     fn hard_link_alias_is_rejected_before_shell_mutation() {
-        let root = std::env::temp_dir().join(format!("sage-trash-hardlink-{}", Uuid::new_v4()));
-        std::fs::create_dir(&root).unwrap();
+        let root = sage_test_support::temp_dir::TestTempDir::new("sage-trash-hardlink");
         let source = root.join("source.txt");
         std::fs::write(&source, "preserve\n").unwrap();
         std::fs::hard_link(&source, root.join("alias.txt")).unwrap();
@@ -179,6 +177,5 @@ mod tests {
 
         assert!(error.to_string().contains("hard-link aliases"));
         assert_eq!(std::fs::read_to_string(&source).unwrap(), "preserve\n");
-        std::fs::remove_dir_all(root).unwrap();
     }
 }

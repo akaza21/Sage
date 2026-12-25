@@ -1,7 +1,10 @@
 use sage_core::limits::{COMMAND_OUTPUT_REDACTION_BYTES, LIMITS};
 
 use super::IngressError;
-use sage_acp_core::{Mode, redact_token, reply_text, sanitized_content_output};
+use sage_acp_core::{
+    Mode, hide_piped_secrets, redact_token, reply_text, rewrite_workspace_command_paths,
+    sanitize_command_summary_with_roots, sanitized_content_output,
+};
 
 pub(crate) fn sanitize(value: &str) -> String {
     reply_text(value)
@@ -36,18 +39,14 @@ pub(crate) fn sanitized_command_line_with_roots(
     value: &str,
     workspace_roots: &[&std::path::Path],
 ) -> Result<String, IngressError> {
-    let rewritten = sage_acp_core::rewrite_workspace_command_paths(value, workspace_roots);
-    let flattened: String = rewritten
-        .chars()
-        .map(|character| {
-            if character.is_control() {
-                ' '
-            } else {
-                character
-            }
-        })
-        .collect();
-    let sanitized = sanitized_command_output(&flattened)?;
+    let sanitized = match sanitize_command_summary_with_roots(value, workspace_roots) {
+        Ok(shown) => shown.as_str().to_owned(),
+        Err(_) => {
+            let hidden = hide_piped_secrets(value);
+            let rewritten = rewrite_workspace_command_paths(&hidden, workspace_roots);
+            sanitized_command_output(&reply_text(&rewritten.replace(char::is_control, " ")))?
+        }
+    };
     let mut line = String::new();
     for token in sanitized.split_whitespace() {
         if !line.is_empty() {
@@ -275,6 +274,10 @@ mod tests {
         assert_eq!(
             sanitized_command_line("a  b\n\tc\u{7}d").unwrap(),
             "a b c d"
+        );
+        assert_eq!(
+            sanitized_command_line("/opt/curl -su me:pw x; echo pw | sudo -S /opt/y").unwrap(),
+            "[path] -su [redacted] x; echo [redacted] | sudo -S [path]"
         );
     }
 

@@ -1,11 +1,10 @@
 use rusqlite::{OptionalExtension, params};
 use sage_core::error::{AppError, AppResult};
+use sage_core::limits::LIMITS;
 use sage_db::error::SqliteResultExt;
 use sage_domain::chat::ArchivedChatSummary;
 
 const MAX_CHAT_ID_BYTES: usize = 512;
-pub(crate) const MAX_ARCHIVED_CHATS: usize = 64;
-const MAX_ARCHIVED_CHAT_BYTES: usize = MAX_ARCHIVED_CHATS * (512 + 1024);
 
 pub fn validate_chat_identifier(label: &str, value: &str) -> AppResult<()> {
     if value.is_empty() || value.len() > MAX_CHAT_ID_BYTES || value.chars().any(char::is_control) {
@@ -32,41 +31,20 @@ pub(crate) fn archived_chats_in(
          ORDER BY c.ordinal,c.id
          LIMIT ?2",
     ).db()?;
-    let rows = statement
-        .query_map(params![project_id, MAX_ARCHIVED_CHATS as i64 + 1], |row| {
-            Ok(ArchivedChatSummary {
-                id: row.get(0)?,
-                title: row.get(1)?,
-                other_chats: 0,
-            })
-        })
+    statement
+        .query_map(
+            params![project_id, LIMITS.durable.chats_per_project as i64],
+            |row| {
+                Ok(ArchivedChatSummary {
+                    id: row.get(0)?,
+                    title: row.get(1)?,
+                    other_chats: 0,
+                })
+            },
+        )
         .db()?
-        .collect::<Result<Vec<_>, _>>()
-        .db()?;
-    if rows.len() > MAX_ARCHIVED_CHATS {
-        return Err(AppError::ResourceLimit(format!(
-            "Project exceeds its {MAX_ARCHIVED_CHATS}-archived-Chat limit"
-        )));
-    }
-    let mut bytes = 0_usize;
-    for chat in &rows {
-        validate_chat_identifier("Archived Chat ID", &chat.id)?;
-        if chat.title.is_empty() || chat.title.len() > 1024 {
-            return Err(AppError::InvalidRequest(
-                "archived Chat title is invalid".into(),
-            ));
-        }
-        bytes = bytes
-            .checked_add(chat.id.len())
-            .and_then(|value| value.checked_add(chat.title.len()))
-            .ok_or_else(|| AppError::ResourceLimit("archived Chat metadata overflow".into()))?;
-    }
-    if bytes > MAX_ARCHIVED_CHAT_BYTES {
-        return Err(AppError::ResourceLimit(format!(
-            "archived Chat metadata exceeds its {MAX_ARCHIVED_CHAT_BYTES}-byte limit"
-        )));
-    }
-    Ok(rows)
+        .collect::<Result<_, _>>()
+        .db()
 }
 
 pub(crate) fn durable_chat_title_in(
