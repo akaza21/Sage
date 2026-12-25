@@ -19,28 +19,6 @@ pub enum Platform {
     MacosX86_64,
 }
 
-#[cfg(any(test, feature = "test-support"))]
-impl Platform {
-    pub const fn current() -> Self {
-        #[cfg(target_os = "windows")]
-        {
-            Self::WindowsX86_64
-        }
-        #[cfg(target_os = "linux")]
-        {
-            Self::LinuxX86_64
-        }
-        #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
-        {
-            Self::MacosAarch64
-        }
-        #[cfg(all(target_os = "macos", target_arch = "x86_64"))]
-        {
-            Self::MacosX86_64
-        }
-    }
-}
-
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(crate) struct CuratedCapabilityCeiling {

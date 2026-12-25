@@ -35,7 +35,7 @@ pub(super) enum Record {
     Event { kind: String, value: Value },
 }
 
-#[cfg(any(test, feature = "test-support"))]
+#[cfg(test)]
 pub(super) fn decode_record(bytes: &[u8]) -> Result<Record, AdapterError> {
     decode_record_with_optional_request(bytes, |_| None)
 }
