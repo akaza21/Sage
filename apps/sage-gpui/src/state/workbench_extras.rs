@@ -346,13 +346,21 @@ impl WorkbenchState {
         let Some(loaded) = self.chat_pages.get(chat_id) else {
             return (None, Vec::new());
         };
+        let is_counting =
+            filter == super::ChatTurnFilter::AllTurns && self.is_counting_edits(chat_id);
         let (turn_id, entries) = super::chat_edited_files_for_filter(
             loaded.page.turns.as_slice(),
             filter,
             &self.flattened_repo_changes(),
             self.async_refresh.earlier_edits.get(chat_id),
         );
-        (turn_id, entries.into_iter().map(|e| e.change).collect())
+        let mut files: Vec<_> = entries.into_iter().map(|e| e.change).collect();
+        if is_counting {
+            files
+                .iter_mut()
+                .for_each(|file| (file.additions, file.deletions) = (None, None));
+        }
+        (turn_id, files)
     }
 
     /// Returns file edits strictly belonging to the active chat, enriched with live Git line stats.

@@ -550,8 +550,12 @@ fn this_chat_counts_the_edits_of_turns_that_are_not_loaded(cx: &mut TestAppConte
         let watch = bench.vcx.update(|_, cx| {
             cx.observe(&bench.state, move |state, cx| {
                 let state = state.read(cx);
-                let chat = state.active_chat_id.as_deref();
-                seen.set(seen.get() || chat.is_some_and(|chat| state.is_counting_edits(chat)));
+                let chat = state.active_chat_id.as_deref().unwrap();
+                if state.is_counting_edits(chat) {
+                    seen.set(true);
+                    let files = state.active_chat_edited_files(false);
+                    assert!(files.iter().all(|file| file.additions.is_none()));
+                }
             })
         });
         settle(bench.vcx);
