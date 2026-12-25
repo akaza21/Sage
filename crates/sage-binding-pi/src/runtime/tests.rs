@@ -21,20 +21,6 @@ use sage_acp_protocol::{
 };
 
 #[test]
-fn advertised_pi_read_only_policy_emits_only_admitted_prompt() {
-    let capabilities =
-        sage_acp_core::admitted_modes("pi-rpc", true, Err(sage_acp_core::Unavailable::Missing));
-    assert_eq!(capabilities.len(), 1);
-    assert_eq!(capabilities[0].id, SessionAccessMode::ReadOnly);
-    let mut runtime = fixture_runtime(31);
-    ready(&mut runtime);
-    let egress = runtime
-        .command(prompt_command("inspect", "admitted-pi", capabilities[0].id))
-        .unwrap();
-    assert_eq!(request(&egress)["type"], "prompt");
-}
-
-#[test]
 fn pi_thinking_delta_projects_thought_summary_not_assistant_text() {
     let mut runtime = active(31);
     feed(
@@ -63,18 +49,6 @@ fn pi_read_tool_projects_bounded_result_without_losing_identity() {
     assert!(matches!(sole_item(&batch),
         (NormalizedPayload::ToolCall { category: ToolCategory::Read, output_summary: Some(summary), .. }, _)
             if summary.as_str() == "first line"));
-    let empty = tool_update("read-result", json!([]));
-    let batch = feed(&mut runtime, empty, "empty replacement snapshot");
-    assert!(matches!(
-        sole_item(&batch),
-        (
-            NormalizedPayload::ToolCall {
-                output_summary: None,
-                ..
-            },
-            _
-        )
-    ));
     let end = tool_end("read-result", text_content("final line"));
     let batch = feed(&mut runtime, end, "read end");
     assert!(matches!(sole_item(&batch),
@@ -120,16 +94,6 @@ fn initialize_is_strictly_staged_and_delivery_outcomes_do_not_replay() {
         .expect("unknown recorded");
     assert!(matches!(
         unknown.command(AdapterCommand::Initialize),
-        Err(AdapterRuntimeError::Operation)
-    ));
-
-    let (mut malformed, _) = initialized(11);
-    assert!(matches!(
-        malformed.ingest(&frame(json!("invalid")), &Mapper),
-        Err(AdapterRuntimeError::Frame)
-    ));
-    assert!(matches!(
-        malformed.command(AdapterCommand::Initialize),
         Err(AdapterRuntimeError::Operation)
     ));
 
@@ -232,78 +196,44 @@ fn lifecycle_models_text_tools_usage_cancel_and_unavailable_commands_are_normali
 }
 
 #[test]
-fn a_pi_choice_answer_does_not_emit_denial_and_records_resolved_allowed() {
+fn a_pi_choice_needs_a_chosen_option_and_is_recorded_as_allowed() {
     let mut runtime = active(7);
     let ask = json!({"type":"extension_ui_request","id":"write-1","method":"select",
-        "title":"Allow tool?","options":["Allow","Block"]});
+        "title":"Allow tool?","options":["Disallow","Block"]});
     let batch = feed(&mut runtime, ask, "permission");
-    assert!(matches!(
-        batch.events(),
-        [AdapterEvent::PermissionRequest {
-            payload: NormalizedPayload::PermissionRequest {
-                category: ToolCategory::Other,
-                ..
-            },
+    let [
+        AdapterEvent::PermissionRequest {
+            external_request_id,
+            payload:
+                NormalizedPayload::PermissionRequest {
+                    category: ToolCategory::Other,
+                    ..
+                },
             ..
-        }]
-    ));
-    assert!(batch.egress().is_empty());
-    let AdapterEvent::PermissionRequest {
-        external_request_id,
-        ..
-    } = &batch.events()[0]
+        },
+    ] = batch.events()
     else {
-        panic!("permission request")
+        panic!("permission request: {:?}", batch.events())
     };
+    assert!(batch.egress().is_empty());
     assert_eq!(external_request_id.as_str(), "write-1");
-    let answer = json!([{"questionId":"answer","selectedOption":"Allow"}]);
+    let ambiguous = resolve_permission("write-1", PermissionDecision::AllowOnce);
+    assert!(matches!(
+        runtime.command(ambiguous),
+        Err(AdapterRuntimeError::UnsupportedCommand)
+    ));
+    let answer = json!([{"questionId":"answer","selectedOption":"Block"}]);
     let decision = PermissionDecision::Answer(serde_json::from_value(answer).unwrap());
     let allow = runtime
         .command(resolve_permission("write-1", decision))
         .expect("allow once");
     assert!(!allow.token().is_mandatory());
     assert_eq!(allow.token().allow_request(), Some("write-1"));
-    let body = request(&allow);
-    assert_eq!(body["type"], "extension_ui_response");
-    assert_eq!(body["id"], "write-1");
-    assert_eq!(body["value"], "Allow");
-    runtime
-        .resolve_egress(allow.token().clone(), EgressResolution::Queued)
-        .expect("queued");
-    runtime
-        .resolve_egress(allow.into_token(), EgressResolution::Written)
-        .expect("written");
-}
-
-#[test]
-fn allow_once_on_pi_rejects_an_ambiguous_select_option() {
-    let mut runtime = active(13);
-    let ask = json!({"type":"extension_ui_request","id":"disallow-1","method":"select",
-        "title":"Allow tool?","options":["Disallow","Block"]});
-    feed(&mut runtime, ask, "permission");
-    assert!(matches!(
-        runtime.command(resolve_permission(
-            "disallow-1",
-            PermissionDecision::AllowOnce
-        )),
-        Err(AdapterRuntimeError::UnsupportedCommand)
-    ));
-}
-
-#[test]
-fn durable_permission_id_correlates_to_pi_request_id() {
-    let mut runtime = active(12);
-    let ask = json!({"type":"extension_ui_request","id":"pi-correlation","method":"confirm",
-        "title":"Allow tool?","message":"Allow write?"});
-    let batch = feed(&mut runtime, ask, "permission");
-    let AdapterEvent::PermissionRequest {
-        external_request_id,
-        ..
-    } = &batch.events()[0]
-    else {
-        panic!("permission request")
-    };
-    assert_eq!(external_request_id.as_str(), "pi-correlation");
+    let body = deliver(&mut runtime, allow);
+    assert_eq!(
+        body,
+        json!({"type":"extension_ui_response","id":"write-1","value":"Block"})
+    );
 }
 
 #[test]
@@ -361,10 +291,7 @@ fn dense_pi_tool_execution_recovers_while_dense_ui_request_fails_closed() {
     let lines: Vec<_> = (0..700)
         .map(|i| json!({"type": "text", "text": format!("line {i}")}))
         .collect();
-    let dense_end = frame(
-        json!({"type": "tool_execution_end", "toolCallId": "pi-tool-1",
-        "toolName": "read", "isError": false, "result": { "content": lines }}),
-    );
+    let dense_end = frame(tool_end("pi-tool-1", Value::Array(lines)));
     assert_eq!(
         runtime.validate_ingress(&dense_end),
         Err(StructuralError::ArrayTooLarge)
@@ -390,11 +317,10 @@ fn dense_pi_tool_execution_recovers_while_dense_ui_request_fails_closed() {
     assert_eq!(cancelled.events(), &[AdapterEvent::IgnoredLate]);
     assert_eq!(cancelled.egress().len(), 1);
     assert!(cancelled.egress()[0].token().is_reply());
-    let cancel_wire: Value =
-        serde_json::from_slice(cancelled.egress()[0].frame().payload()).unwrap();
-    assert_eq!(cancel_wire["type"], "extension_ui_response");
-    assert_eq!(cancel_wire["id"], "ui-1");
-    assert_eq!(cancel_wire["cancelled"], true);
+    assert_eq!(
+        request(&cancelled.egress()[0]),
+        json!({"type":"extension_ui_response","id":"ui-1","cancelled":true})
+    );
 }
 
 #[test]

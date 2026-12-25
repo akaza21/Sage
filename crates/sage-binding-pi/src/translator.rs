@@ -19,7 +19,7 @@ use self::initialization::InitializationIntent;
 use self::lifecycle::{TurnLifecycle, TurnPhase};
 use self::payload::{parse_models, parse_state};
 use self::pending::{CompletedResponse, PendingKind, PendingRequest};
-#[cfg(any(test, feature = "test-support"))]
+#[cfg(test)]
 use super::decode::decode_record;
 use super::{
     decode::{EXTERNAL_ID_BYTES, Record, Response, validate_opaque_text},
@@ -288,7 +288,7 @@ impl PiTranslator {
         }
     }
 
-    #[cfg(any(test, feature = "test-support"))]
+    #[cfg(test)]
     pub(crate) fn ingest(&mut self, record: &[u8]) -> Result<Vec<AdapterOutput>, AdapterError> {
         self.ingest_record(decode_record(record)?)
     }
@@ -301,11 +301,6 @@ impl PiTranslator {
             Record::Response(response) => self.ingest_response(response),
             Record::Event { kind, value } => self.ingest_event(&kind, &value),
         }
-    }
-
-    #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn pending_count(&self) -> usize {
-        self.pending.len()
     }
 
     pub(crate) fn model_config_pending(&self) -> bool {

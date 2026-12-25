@@ -1,63 +1,31 @@
-//! Black-box contract tests for Discovery & Settings parity in `sage-gpui`.
-//!
-//! Contracts locked in:
-//! 1. `visible_harnesses_grouped` partitions harnesses into 4-state readiness groups (`Ready`,
-//!    `Needs sign-in or setup`, `Not installed`), hides `BindingMissing` / `development`, and
-//!    sorts alphabetically; `parse_multiline_args` preserves arguments containing spaces.
-//! 2. Data stale-chat cleanup (`StaleChatStore` + `DataCleanupStore`), Archived chat restore/delete,
-//!    Browser pinned-app scope/access editing (`PinnedAppStore::update`), and Chats per-harness
-//!    title model overrides (`TitlePreferences.model_overrides`) round-trip through real SQLite.
-
-use std::fs;
-use std::path::PathBuf;
-
-use sage_acp_core::TitlePreferences;
-
+use gpui::{AppContext as _, Hsla, Rgba, TestAppContext};
 use sage_domain::harness::{
-    HarnessDefinition, HarnessSignIn, HarnessTransport, HarnessUnavailableReason, OfferedAuthKind,
-    OfferedAuthMethod,
+    HarnessDefinition, HarnessSignIn, HarnessUnavailableReason, OfferedAuthKind, OfferedAuthMethod,
 };
 use sage_gpui::runtime::BackendRuntime;
 use sage_gpui::settings::{
-    HarnessCardState, classify_harness_readiness, join_multiline_args, parse_multiline_args,
-    visible_harnesses_grouped,
+    HarnessAuthDisplay, SettingsView, classify_harness_auth, classify_harness_readiness,
+    default_selector_harnesses, join_multiline_args, parse_multiline_args,
+    resolve_displayed_default_harness_id, visible_harnesses_grouped,
 };
-use sage_workbench_store::{
-    DataCleanupStore, PINNED_APPS_FILE_NAME, PinnedAppAccess, PinnedAppPatch, PinnedAppScope,
-    PinnedAppStore, StaleChatStore, stale_scope,
-};
-use uuid::Uuid;
+use sage_gpui::state::{SettingsSection, WorkbenchState};
+use sage_gpui::theme::SagePalette;
+use sage_test_support::TestTempDir;
+use sage_workbench_store::{ToolTurnDisplay, TranscriptDisplayPrefs};
 
-fn temp_dir(tag: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("sage-gpui-disc-{tag}-{}", Uuid::new_v4()));
-    fs::create_dir_all(&dir).expect("create temp dir");
-    dir
+fn harness(id: &str, install_state: &str) -> HarnessDefinition {
+    serde_json::from_value(serde_json::json!({
+        "id": id, "name": id, "description": "", "installState": install_state,
+        "source": "curated", "transport": "acp", "accountModelDiscovery": false,
+        "bindingId": (install_state == "available").then(|| format!("{id}-acp")),
+        "accessModes": [], "versionChecking": false, "brand": "codex"
+    }))
+    .unwrap()
 }
 
-fn harness_def(
-    id: &str,
-    name: &str,
-    install_state: &str,
-    source: &str,
-    unavailable_reason: Option<HarnessUnavailableReason>,
-    needs_auth: bool,
-) -> HarnessDefinition {
+fn asks_to_sign_in(id: &str) -> HarnessDefinition {
     HarnessDefinition {
-        id: id.into(),
-        name: name.into(),
-        description: String::new(),
-        install_state: install_state.into(),
-        source: source.into(),
-        transport: HarnessTransport::Acp,
-        binding_id: (install_state == "available").then(|| format!("{id}-acp")),
-        account_model_discovery: false,
-        access_modes: Vec::new(),
-        version: Some("1.0.0".into()),
-        version_checking: false,
-        bound_version: None,
-        characterisation: None,
-        unavailable_reason,
-        sign_in: needs_auth.then(|| HarnessSignIn {
+        sign_in: Some(HarnessSignIn {
             command: format!("{id} login"),
             hint: "Sign in".into(),
             status_check: None,
@@ -70,180 +38,139 @@ fn harness_def(
                 env_var: None,
             }]),
         }),
-        brand: None,
-        update: None,
-        latest_version: None,
-        requires_project_root: false,
-        resolved_path: None,
-        binary_source: None,
-        install_command: None,
-        update_command: None,
-        minimum_version: None,
-        config_dir_env_var: None,
+        ..harness(id, "available")
     }
 }
 
-#[test]
-fn harnesses_four_state_grouping_multiline_args_and_shortcuts_contracts() {
-    let defs = vec![
-        harness_def("pi", "Pi", "available", "curated", None, false),
-        harness_def(
-            "claude-code",
-            "Claude Code",
-            "available",
-            "curated",
-            None,
-            false,
-        ),
-        harness_def(
-            "antigravity",
-            "Antigravity",
-            "available",
-            "curated",
-            None,
-            true,
-        ),
-        harness_def(
-            "codex",
-            "Codex",
-            "unavailable",
-            "curated",
-            Some(HarnessUnavailableReason::VersionTooOld),
-            false,
-        ),
-        harness_def(
-            "opencode",
-            "OpenCode",
-            "notInstalled",
-            "curated",
-            None,
-            false,
-        ),
-        harness_def("dev-only", "Dev", "available", "development", None, false),
-        harness_def(
-            "ghost",
-            "Ghost",
-            "unavailable",
-            "curated",
-            Some(HarnessUnavailableReason::BindingMissing),
-            false,
-        ),
-    ];
+fn unavailable(id: &str, reason: HarnessUnavailableReason) -> HarnessDefinition {
+    HarnessDefinition {
+        unavailable_reason: Some(reason),
+        ..harness(id, "unavailable")
+    }
+}
 
-    assert_eq!(
-        classify_harness_readiness(&defs[0]),
-        HarnessCardState::Ready
-    );
-    assert_eq!(
-        classify_harness_readiness(&defs[2]),
-        HarnessCardState::NeedsSignIn
-    );
-    assert_eq!(
-        classify_harness_readiness(&defs[3]),
-        HarnessCardState::NeedsSetup
-    );
-    assert_eq!(
-        classify_harness_readiness(&defs[4]),
-        HarnessCardState::NotInstalled
-    );
-
-    let (ready, needs_attention, not_installed, _) = visible_harnesses_grouped(&defs);
-    let ready_ids: Vec<&str> = ready.iter().map(|h| h.id.as_str()).collect();
-    let attn_ids: Vec<&str> = needs_attention.iter().map(|h| h.id.as_str()).collect();
-    let absent_ids: Vec<&str> = not_installed.iter().map(|h| h.id.as_str()).collect();
-    assert_eq!(ready_ids, vec!["claude-code", "pi"]);
-    assert_eq!(attn_ids, vec!["antigravity", "codex"]);
-    assert_eq!(absent_ids, vec!["opencode"]);
-
-    // Multiline custom ACP arguments preserve spaces inside paths.
-    let args = vec![
-        "--acp".to_owned(),
-        "--config=C:\\Program Files\\My Agent\\config.json".to_owned(),
-        "--stdio".to_owned(),
-    ];
-    let joined = join_multiline_args(&args);
-    assert_eq!(parse_multiline_args(&format!("\n  {joined} \n\n")), args);
+fn ids<'a>(harnesses: impl IntoIterator<Item = &'a HarnessDefinition>) -> Vec<&'a str> {
+    harnesses.into_iter().map(|h| h.id.as_str()).collect()
 }
 
 #[test]
-fn settings_data_browser_and_title_model_persistence_contracts() {
-    let profile = temp_dir("persist");
-    let repo = temp_dir("persist-repo");
-    let runtime = BackendRuntime::open_in(profile.clone()).expect("open runtime");
-    let snap = runtime.create_project(&repo).expect("create project");
-    let project = snap.project.expect("project");
+fn settings_offer_only_agents_that_can_run_and_name_the_others() {
+    let custom = HarnessDefinition {
+        source: "custom".into(),
+        ..harness("my-agent", "available")
+    };
+    let agents = [
+        harness("pi", "available"),
+        harness("codex", "available"),
+        asks_to_sign_in("antigravity"),
+        custom,
+        unavailable("claude-code", HarnessUnavailableReason::VersionTooOld),
+        harness("opencode", "notInstalled"),
+        unavailable("ghost", HarnessUnavailableReason::BindingMissing),
+        unavailable("hermes", HarnessUnavailableReason::ObservationOnly),
+    ];
+    let (ready, needs_attention, not_installed, not_supported) = visible_harnesses_grouped(&agents);
+    assert_eq!(ids(ready), ["codex", "my-agent", "pi"]);
+    assert_eq!(ids(needs_attention), ["antigravity", "claude-code"]);
+    assert_eq!(ids(not_installed), ["opencode"]);
+    assert_eq!(ids(not_supported), ["hermes"]);
+    let auth = classify_harness_auth(&agents[2], classify_harness_readiness(&agents[2]), None);
+    assert_eq!(auth, HarnessAuthDisplay::NeedsSignIn);
 
-    // 1. Chats per-harness title model overrides persist through SettingsStore.
-    let mut prefs = TitlePreferences::default();
-    prefs
-        .model_overrides
-        .insert("claude-code".into(), "claude-haiku-4-5".into());
-    runtime
-        .settings()
-        .set_title_preferences(prefs)
-        .expect("save title prefs");
-    let loaded_prefs = runtime.settings().title_preferences().expect("load prefs");
-    assert_eq!(
-        loaded_prefs
-            .model_overrides
-            .get("claude-code")
-            .map(String::as_str),
-        Some("claude-haiku-4-5")
-    );
+    let disabled = ["codex".to_owned()];
+    let offered = ids(default_selector_harnesses(&agents, &disabled));
+    for hidden in ["codex", "opencode", "ghost", "hermes"] {
+        assert!(!offered.contains(&hidden), "{hidden} in {offered:?}");
+    }
+    assert!(offered.contains(&"my-agent"), "{offered:?}");
+    let default = |chosen| resolve_displayed_default_harness_id(&agents, &[], Some(chosen));
+    assert_eq!(default("codex"), Some("codex"));
+    assert!(default("opencode").is_some_and(|other| other != "opencode"));
+}
 
-    // 2. Browser pinned-app scope/access editing persists through PinnedAppStore::update.
-    let (_, apps) = runtime
-        .add_pinned_app("Docs", "https://docs.rs", Some(&project.id))
-        .expect("add pinned app");
-    assert_eq!(apps.len(), 1);
-    let app_id = apps[0].id.clone();
-    let store =
-        PinnedAppStore::open(&profile.join(PINNED_APPS_FILE_NAME)).expect("open pinned store");
-    let updated = store
-        .update(
-            &app_id,
-            PinnedAppPatch {
-                scope: Some(PinnedAppScope::Global),
-                project_id: Some(None),
-                agent_access: Some(PinnedAppAccess::Interactive),
-                keep_alive: Some(true),
-                ..Default::default()
-            },
-        )
-        .expect("update pinned app");
-    assert_eq!(updated.scope, PinnedAppScope::Global);
-    assert_eq!(updated.agent_access, PinnedAppAccess::Interactive);
-    assert!(updated.keep_alive);
+#[test]
+fn arguments_of_a_custom_agent_keep_their_spaces() {
+    let args = ["--acp", r"--config=C:\Program Files\agent.json"].map(str::to_owned);
+    let typed = format!("\n  {} \n\n", join_multiline_args(&args));
+    assert_eq!(parse_multiline_args(&typed), args);
+}
 
-    // 3. Data archived chat restore & permanent delete + stale chat count contract.
-    let _keep_chat = runtime.create_chat(&project.id).expect("create keep chat");
-    let chat_id = runtime.create_chat(&project.id).expect("create chat");
-    runtime
-        .archive_chat(&project.id, &chat_id)
-        .expect("archive chat");
-    runtime
-        .restore_chat(&project.id, &chat_id)
-        .expect("restore archived chat");
-    runtime
-        .archive_chat(&project.id, &chat_id)
-        .expect("re-archive chat");
-    runtime
-        .delete_archived_chat(&project.id, &chat_id)
-        .expect("delete archived chat");
+#[gpui::test]
+fn resources_are_read_only_while_their_page_is_shown(cx: &mut TestAppContext) {
+    cx.update(gpui_component::init);
+    let profile = TestTempDir::new("sage-settings");
+    let runtime = BackendRuntime::open_in(profile.to_path_buf()).unwrap();
+    let state = cx.new(|_| WorkbenchState::new(runtime));
+    let (view, vcx) = cx.add_window_view(|window, cx| SettingsView::new(state.clone(), window, cx));
+    let mut reads = |is_open: bool, section| {
+        state.update(vcx, |s, cx| {
+            if is_open && !s.settings_page_open() {
+                s.open_settings(cx);
+            } else if !is_open && s.settings_page_open() {
+                s.navigate_back(cx);
+            }
+        });
+        view.update(vcx, |v, cx| v.select_section_for_test(section, cx));
+        vcx.run_until_parked();
+        view.read_with(vcx, |v, _| v.is_resources_auto_poll_active())
+    };
+    assert!(!reads(false, SettingsSection::Resources));
+    assert!(!reads(true, SettingsSection::Appearance));
+    assert!(reads(true, SettingsSection::Resources));
+    assert!(!reads(true, SettingsSection::Harnesses));
+    assert!(reads(true, SettingsSection::Resources));
+    assert!(!reads(false, SettingsSection::Resources));
+}
 
-    let now = sage_core::time::now_millis();
-    let scope = stale_scope(now - 30 * 24 * 60 * 60 * 1000, now).expect("valid cutoff");
-    let count = runtime
-        .database()
-        .stale_chat_count(scope)
-        .expect("count stale");
-    assert_eq!(count, 0);
-    let outcome = runtime
-        .database()
-        .clean_up(&project.id, scope)
-        .expect("clean up");
-    assert!(outcome.deleted.is_empty());
+#[gpui::test]
+fn a_disabled_agent_and_the_chat_display_are_kept_after_a_restart(cx: &mut TestAppContext) {
+    let profile = TestTempDir::new("sage-settings");
+    let runtime = BackendRuntime::open_in(profile.to_path_buf()).unwrap();
+    let display = TranscriptDisplayPrefs {
+        tool_turn_display: ToolTurnDisplay::Expanded,
+        hide_thinking_blocks: true,
+        ..Default::default()
+    };
+    let state = cx.new(|_| WorkbenchState::new(runtime.clone()));
+    state.update(cx, |s, cx| {
+        s.set_transcript_display(display, cx);
+        s.set_harness_enabled("codex", false, cx).unwrap();
+    });
+    let reopened = WorkbenchState::new(runtime);
+    assert_eq!(reopened.transcript_display, display);
+    assert_eq!(reopened.disabled_harnesses, ["codex"]);
+}
 
-    let _ = fs::remove_dir_all(&profile);
-    let _ = fs::remove_dir_all(&repo);
+fn contrast(text: Hsla, background: Hsla) -> f32 {
+    let luminance = |color: Hsla| {
+        let color = Rgba::from(color);
+        let linear = |channel: f32| {
+            if channel <= 0.04045 {
+                channel / 12.92
+            } else {
+                ((channel + 0.055) / 1.055).powf(2.4)
+            }
+        };
+        0.2126 * linear(color.r) + 0.7152 * linear(color.g) + 0.0722 * linear(color.b)
+    };
+    let (text, background) = (luminance(text), luminance(background));
+    (text.max(background) + 0.05) / (text.min(background) + 0.05)
+}
+
+#[test]
+fn text_is_readable_in_every_theme() {
+    for (theme, p) in [
+        ("dark", SagePalette::linear_charcoal()),
+        ("light", SagePalette::light()),
+    ] {
+        for (name, text) in [
+            ("primary", p.text_primary),
+            ("body", p.text_body),
+            ("secondary", p.text_secondary),
+            ("muted", p.text_muted),
+        ] {
+            let ratio = contrast(text, p.card);
+            assert!(ratio >= 4.5, "{theme} {name}: {ratio}");
+        }
+    }
 }

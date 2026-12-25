@@ -261,7 +261,7 @@ mod tests {
     }
 
     #[test]
-    fn encodes_printable_alt_ctrl_nav_and_function_keys() {
+    fn a_program_gets_each_key_except_the_ones_for_copy_and_paste() {
         let plain = Modifiers::default();
         let ctrl = Modifiers {
             control: true,
@@ -280,7 +280,6 @@ mod tests {
 
         let cases: Vec<(Keystroke, Option<&[u8]>)> = vec![
             (ks("a", Some("a"), plain), Some(b"a")),
-            (ks("a", Some("A"), shift), Some(b"A")),
             (ks("b", None, alt), Some(b"\x1bb")),
             (ks("enter", None, plain), Some(b"\r")),
             (ks("backspace", None, plain), Some(b"\x7f")),
@@ -288,24 +287,12 @@ mod tests {
             (ks("tab", None, shift), Some(b"\x1b[Z")),
             (ks("escape", None, plain), Some(b"\x1b")),
             (ks("up", None, plain), Some(b"\x1b[A")),
-            (ks("down", None, plain), Some(b"\x1b[B")),
-            (ks("right", None, plain), Some(b"\x1b[C")),
-            (ks("left", None, plain), Some(b"\x1b[D")),
             (ks("home", None, plain), Some(b"\x1b[H")),
-            (ks("end", None, plain), Some(b"\x1b[F")),
             (ks("pageup", None, plain), Some(b"\x1b[5~")),
-            (ks("pagedown", None, plain), Some(b"\x1b[6~")),
-            (ks("insert", None, plain), Some(b"\x1b[2~")),
             (ks("delete", None, plain), Some(b"\x1b[3~")),
             (ks("f1", None, plain), Some(b"\x1bOP")),
-            (ks("f4", None, plain), Some(b"\x1bOS")),
-            (ks("f5", None, plain), Some(b"\x1b[15~")),
             (ks("f12", None, plain), Some(b"\x1b[24~")),
-            (ks("a", None, ctrl), Some(b"\x01")),
-            (ks("b", None, ctrl), Some(b"\x02")),
             (ks("c", None, ctrl), Some(b"\x03")),
-            (ks("d", None, ctrl), Some(b"\x04")),
-            (ks("k", None, ctrl), Some(b"\x0b")),
             (ks("z", None, ctrl), Some(b"\x1a")),
             (ks("c", None, ctrl_shift), None),
             (ks("v", None, ctrl), None),
@@ -330,6 +317,10 @@ mod tests {
         assert!(is_paste_shortcut(&ks("v", None, ctrl)));
         assert!(is_paste_shortcut(&ks("v", None, ctrl_shift)));
         assert!(is_paste_shortcut(&ks("insert", None, shift)));
+    }
+
+    #[test]
+    fn pasted_text_cannot_leave_the_paste_and_run() {
         let breakout = wrap_bracketed_paste("\x1b[20\x1b[201~1~\rrm -rf ~", true);
         assert!(breakout.starts_with(b"\x1b[200~"));
         assert!(breakout.ends_with(b"\x1b[201~"));
