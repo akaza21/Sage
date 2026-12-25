@@ -1,151 +1,130 @@
-//! Pure-Rust bounded callout layout and text wrapping for zoomed-out huge diagrams (`DIAGRAM-FIT-3`).
+use gpui::{AnyElement, FontWeight, IntoElement as _, ParentElement as _, Styled as _, px};
+use gpui::{InteractiveElement as _, prelude::FluentBuilder as _};
+use gpui_component::v_flex;
 
 use super::hit_index::DiagramHitBox;
+use crate::theme::SagePalette;
+use crate::ui::words;
 
-pub(super) const CALLOUT_MARGIN_PX: f32 = 8.0;
-pub(super) const CALLOUT_CURSOR_GAP_PX: f32 = 14.0;
-pub(super) const CALLOUT_MAX_WIDTH_PX: f32 = 280.0;
-pub(super) const CALLOUT_MAX_HEIGHT_PX: f32 = 220.0;
-const CALLOUT_MAX_LINES: usize = 6;
+const MARGIN: f32 = 8.0;
+const CURSOR_GAP: f32 = 14.0;
+const PADDING: (f32, f32) = (11.0, 8.0);
+const GAP: f32 = 3.0;
+const TITLE_FONT: f32 = 12.5;
+const TITLE_LINE: f32 = 16.5;
+const PARENT_LINE: f32 = 17.0;
+const HINT_LINE: f32 = 16.0;
+const HINT_WIDTH: f32 = 136.0;
+const MAX_LINES: usize = 6;
 
-fn pick_axis(cursor: f32, size: f32, extent: f32, margin: f32) -> f32 {
-    let after = cursor + CALLOUT_CURSOR_GAP_PX;
-    let before = cursor - CALLOUT_CURSOR_GAP_PX - size;
-    let raw = if after + size <= extent - margin {
-        after
-    } else if before >= margin {
-        before
-    } else if (extent - cursor) >= cursor {
-        after
-    } else {
-        before
+fn estimated_width(text: &str, font: f32) -> f32 {
+    let width = |c| match c {
+        '\u{1100}'.. => 1.04,
+        'W' | 'M' | 'Q' | 'G' | 'O' | '@' => 0.76,
+        _ => 0.58,
     };
-    raw.clamp(margin, (extent - margin - size).max(margin))
+    text.chars().map(width).sum::<f32>() * font
 }
 
-/// Pure callout placement clamped strictly inside `stage_size` with `8 px` margin,
-/// auto-flipping across cursor quadrants so it never clips on desktop or narrow stages.
-pub(super) fn compute_callout_rect(
-    stage_pos: (f32, f32),
-    stage_size: (f32, f32),
-    card_size: (f32, f32),
-) -> (f32, f32, f32, f32) {
-    let (sw, sh) = (stage_size.0.max(1.0), stage_size.1.max(1.0));
-    let m = CALLOUT_MARGIN_PX.min(sw * 0.25).min(sh * 0.25);
-    let cw = card_size.0.clamp(1.0, (sw - m * 2.0).max(1.0));
-    let ch = card_size.1.clamp(1.0, (sh - m * 2.0).max(1.0));
-    let cx = if stage_pos.0.is_finite() {
-        stage_pos.0
-    } else {
-        sw * 0.5
-    };
-    let cy = if stage_pos.1.is_finite() {
-        stage_pos.1
-    } else {
-        sh * 0.5
-    };
-    (pick_axis(cx, cw, sw, m), pick_axis(cy, ch, sh, m), cw, ch)
-}
-
-fn char_px(c: char, fp: f32) -> f32 {
-    match c {
-        c if (c as u32) >= 0x1100 => fp * 1.04,
-        'W' | 'M' | 'Q' | 'G' | 'O' | '@' => fp * 0.76,
-        _ => fp * 0.58,
-    }
-}
-
-fn est_px(s: &str, fp: f32) -> f32 {
-    s.chars().map(|c| char_px(c, fp)).sum()
-}
-
-fn ellipsize(s: &str, max_px: f32, fp: f32) -> String {
-    let (budget, mut acc, mut out) = ((max_px - fp * 0.9).max(fp), 0.0f32, String::new());
-    for c in s.chars() {
-        let w = char_px(c, fp);
-        if acc + w > budget && !out.is_empty() {
-            out.push('…');
-            return out;
+fn wrapped(title: &str, room: f32, max_lines: usize) -> Vec<String> {
+    let mut lines = Vec::new();
+    for paragraph in title.lines() {
+        let mut line = String::new();
+        for c in paragraph.chars() {
+            line.push(c);
+            if line.len() > c.len_utf8() && estimated_width(&line, TITLE_FONT) > room {
+                line.pop();
+                lines.push(std::mem::replace(&mut line, c.into()));
+            }
         }
-        acc += w;
-        out.push(c);
-    }
-    out
-}
-
-fn wrap_bounded_lines(title: &str, inner_w: f32, max_lines: usize) -> Vec<String> {
-    let (mut out, mut clipped) = (Vec::new(), false);
-    'all: for raw in title.lines().map(str::trim).filter(|l| !l.is_empty()) {
-        let (mut cur, mut w) = (String::new(), 0.0f32);
-        for ch in raw.chars() {
-            let cw = char_px(ch, 12.5);
-            if w + cw > inner_w && !cur.is_empty() {
-                if out.len() + 1 >= max_lines {
-                    clipped = true;
-                    out.push(ellipsize(&cur, inner_w, 12.5));
-                    break 'all;
+        lines.push(line);
+        if lines.len() > max_lines {
+            lines.truncate(max_lines);
+            if let Some(last) = lines.last_mut() {
+                while estimated_width(last, TITLE_FONT) + TITLE_FONT > room && last.pop().is_some()
+                {
                 }
-                out.push(std::mem::take(&mut cur));
-                w = 0.0;
+                last.push('…');
             }
-            cur.push(ch);
-            w += cw;
-        }
-        if !cur.is_empty() {
-            if out.len() >= max_lines {
-                clipped = true;
-                break;
-            }
-            out.push(cur);
+            break;
         }
     }
-    if clipped
-        && let Some(last) = out.last_mut()
-        && !last.ends_with('…')
-    {
-        *last = ellipsize(last, (inner_w - 10.0).max(20.0), 12.5);
-    }
-    out
+    lines
 }
 
-/// Pure callout layout returning `(clamped_rect, bounded_lines)` with hard vertical cap
-/// `(stage_h - 16).clamp(48, 220)` so CJK, long, and multi-line labels never overflow or clip.
-pub(super) fn layout_callout_card(
-    hb: &DiagramHitBox,
-    stage_pos: (f32, f32),
-    stage_size: (f32, f32),
-    fit_mode: bool,
-) -> ((f32, f32, f32, f32), Vec<String>) {
-    let eb = hb
-        .parent_subgraph
-        .as_deref()
-        .filter(|s| !s.is_empty() && *s != hb.title.as_str());
-    let max_w = (stage_size.0 - CALLOUT_MARGIN_PX * 2.0)
-        .clamp(96.0, CALLOUT_MAX_WIDTH_PX)
-        .min((stage_size.0 - 4.0).max(48.0));
-    let max_h = (stage_size.1 - CALLOUT_MARGIN_PX * 2.0)
-        .clamp(48.0, CALLOUT_MAX_HEIGHT_PX)
-        .min((stage_size.1 - 4.0).max(32.0));
-    let (eb_h, hint_h) = (
-        if eb.is_some() { 17.0 } else { 0.0 },
-        if fit_mode { 16.0 } else { 0.0 },
-    );
-    let max_lines =
-        (((max_h - 16.0 - eb_h - hint_h) / 16.5).floor() as usize).clamp(1, CALLOUT_MAX_LINES);
-    let lines = wrap_bounded_lines(&hb.title, (max_w - 22.0).max(40.0), max_lines);
-    let body_w = lines
-        .iter()
-        .map(|l| est_px(l, 12.5))
-        .chain(eb.map(|s| est_px(s, 10.5)))
-        .chain(fit_mode.then_some(136.0))
-        .fold(90.0f32, f32::max);
-    let cw = (body_w + 22.0).clamp(112.0_f32.min(max_w), max_w);
-    let n = lines.len() + usize::from(eb.is_some()) + usize::from(fit_mode);
-    let ch = (16.0
-        + lines.len().max(1) as f32 * 16.5
-        + n.saturating_sub(1) as f32 * 3.0
-        + eb_h
-        + hint_h)
-        .min(max_h);
-    (compute_callout_rect(stage_pos, stage_size, (cw, ch)), lines)
+fn beside_cursor(cursor: f32, side: f32, stage: f32) -> f32 {
+    let (after, before) = (cursor + CURSOR_GAP, cursor - CURSOR_GAP - side);
+    let fits_after = after + side <= stage - MARGIN;
+    let at = if fits_after || (before < MARGIN && stage - cursor >= cursor) {
+        after
+    } else {
+        before
+    };
+    at.clamp(MARGIN, (stage - MARGIN - side).max(MARGIN))
+}
+
+pub(super) fn render_hover_callout(
+    part: &DiagramHitBox,
+    cursor: (f32, f32),
+    (stage_w, stage_h): (f32, f32),
+    can_focus: bool,
+    p: SagePalette,
+) -> AnyElement {
+    let parent = part.parent_subgraph.as_deref();
+    let parent = parent.filter(|parent| *parent != part.title);
+    let max_w = (stage_w - MARGIN * 2.0).clamp(96.0, 280.0);
+    let max_h = (stage_h - MARGIN * 2.0).clamp(48.0, 220.0);
+    let around_title = PADDING.1 * 2.0
+        + parent.map_or(0.0, |_| PARENT_LINE + GAP)
+        + if can_focus { HINT_LINE + GAP } else { 0.0 };
+    let max_lines = ((max_h - around_title + GAP) / (TITLE_LINE + GAP)) as usize;
+    let room = max_w - PADDING.0 * 2.0;
+    let lines = wrapped(&part.title, room, max_lines.clamp(1, MAX_LINES));
+
+    let titles = lines.iter().map(|line| estimated_width(line, TITLE_FONT));
+    let widest = titles
+        .chain(parent.map(|parent| estimated_width(parent, 10.5)))
+        .chain(can_focus.then_some(HINT_WIDTH))
+        .fold(90.0, f32::max);
+    let width = widest.min(room) + PADDING.0 * 2.0;
+    let height = around_title + lines.len() as f32 * (TITLE_LINE + GAP) - GAP;
+    v_flex()
+        .debug_selector(|| "diag-hover-callout".to_owned())
+        .absolute()
+        .left(px(beside_cursor(cursor.0, width, stage_w)))
+        .top(px(beside_cursor(cursor.1, height, stage_h)))
+        .w(px(width))
+        .overflow_hidden()
+        .px(px(PADDING.0 - 1.0))
+        .py(px(PADDING.1 - 1.0))
+        .gap(px(GAP))
+        .rounded(px(8.0))
+        .bg(p.popover)
+        .border_1()
+        .border_color(p.hairline_strong)
+        .shadow_md()
+        .when_some(parent, |card, parent| {
+            card.child(
+                words(10.5, p.text_muted, parent.to_owned())
+                    .line_height(px(PARENT_LINE))
+                    .flex_shrink_0()
+                    .font_weight(FontWeight::MEDIUM)
+                    .truncate(),
+            )
+        })
+        .children(lines.into_iter().map(|line| {
+            words(TITLE_FONT, p.text_primary, line)
+                .line_height(px(TITLE_LINE))
+                .flex_shrink_0()
+                .truncate()
+        }))
+        .when(can_focus, |card| {
+            card.child(
+                words(10.0, p.text_muted, "Click to focus 100%")
+                    .line_height(px(HINT_LINE))
+                    .flex_shrink_0()
+                    .debug_selector(|| "diag-hover-callout-hint".to_owned()),
+            )
+        })
+        .into_any_element()
 }

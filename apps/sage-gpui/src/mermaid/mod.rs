@@ -11,7 +11,7 @@ mod normalize;
 mod raster;
 mod sanitize;
 mod stage_callout;
-pub mod stage_interactions;
+mod stage_overlay;
 mod svg_safe;
 mod svg_theme;
 pub mod text_extract;
@@ -20,7 +20,6 @@ mod text_parse;
 pub mod viewers;
 mod viewport_pool;
 mod viewport_raster;
-mod zoom_controls;
 pub mod zoom_pan;
 pub mod zoom_stage;
 
@@ -51,8 +50,8 @@ pub use markdown::{
 };
 pub use normalize::{
     BOLD_SMALL_TEXT_SCALE_THRESHOLD, DIAGRAM_NATURAL_FONT_PX, DiagramDisplayLayout,
-    LightboxOpenView, MAX_LIGHTBOX_RASTER_PIXELS, ViewportRasterPlan, ViewportRasterSpec,
-    compute_diagram_display_layout, compute_lightbox_open_view, compute_viewport_raster_plan,
+    MAX_LIGHTBOX_RASTER_PIXELS, ViewportRasterPlan, ViewportRasterSpec,
+    compute_diagram_display_layout, compute_viewport_raster_plan,
 };
 pub use raster::{
     CachedDiagram, DiagramRasterSpec, ViewportDrawing, ViewportKey, rasterize_diagram_for_export,
@@ -297,7 +296,7 @@ fn draw_mermaid(
             "Mermaid"
         }),
         text_boxes: text_extract::extract_layout_text_bounds(&layout),
-        hit_index: hit_index::build_hit_index_for_svg(&layout, &svg),
+        hit_index: hit_index::build_hit_index(&layout, &svg),
         svg: svg.into_bytes(),
     })
 }

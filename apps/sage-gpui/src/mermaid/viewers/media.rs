@@ -209,19 +209,18 @@ impl RenderOnce for ImageViewerView {
         let stage = render_zoom_stage(
             ZoomStageOptions {
                 id,
-                fixed_height_px: Some(380.0),
-                max_stage_height_px: None,
+                height: Some(380.0),
+                max_height: None,
                 base_size: (base_w, base_h),
                 default_viewport: (640.0, 380.0),
-                show_floating_controls: true,
-                fit_padding_px: 12.0,
-                effective_scale: Some(layout.effective_scale),
+                shown_scale: layout.effective_scale,
                 hit_index: None,
+                backdrop: checkerboard.then(|| render_checkerboard_backdrop(p)),
             },
             &stage_state,
             pic,
-            checkerboard.then(|| render_checkerboard_backdrop(p)),
             p,
+            window,
             cx,
         );
 

@@ -84,8 +84,9 @@ pub(super) struct Tag<'a> {
 
 impl<'a> Tag<'a> {
     pub(super) fn read(rest: &'a str) -> Option<Self> {
+        let opened = rest.strip_prefix('<')?;
         let close = find_tag_close(rest)?;
-        let inner = &rest[1..close];
+        let inner = &opened[..close - 1];
         let ends_name = |c: char| c.is_ascii_whitespace() || matches!(c, '/' | '<');
         let (name, attrs) = inner.split_at(inner.find(ends_name).unwrap_or(inner.len()));
         Some(Self {
