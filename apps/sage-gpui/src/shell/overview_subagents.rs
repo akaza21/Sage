@@ -6,7 +6,7 @@ use gpui::{
     prelude::FluentBuilder as _, px,
 };
 use gpui_component::tooltip::Tooltip;
-use gpui_component::{Icon, IconName, h_flex, v_flex};
+use gpui_component::{IconName, h_flex, v_flex};
 use sage_ui_model::{SubagentOrigin, SubagentUiState};
 
 use super::super::overview_parts::{counted_section, row_label, small_button};
@@ -14,7 +14,9 @@ use super::OverviewSubagent;
 use crate::agent::chat_pane::subagent_tooltip;
 use crate::state::{SubagentTranscriptRequest, WorkbenchState};
 use crate::theme::SagePalette;
-use crate::ui::{KeyboardStop as _, Status, picks, status_mark, subagent_status_text};
+use crate::ui::{
+    KeyboardStop as _, Status, picks, status_mark, subagent_status_text, tinted_icon, words,
+};
 
 type Child = (String, String);
 
@@ -24,14 +26,14 @@ pub(in super::super) fn render_subagents_section(
     subagents: &[OverviewSubagent],
     computer: &str,
     palette: SagePalette,
-) -> impl IntoElement {
+) -> Option<impl IntoElement + use<>> {
     let rows = subagents.iter().take(6).enumerate().map(|(idx, sub)| {
         let child = parent_chat_id
             .map(str::to_owned)
             .zip(sub.child_thread_id.clone());
         render_subagent(state, idx, sub, child, computer, palette)
     });
-    counted_section("Subagents", subagents.len(), palette).children(rows)
+    counted_section("Subagents", subagents.len(), rows, palette)
 }
 
 fn render_subagent(
@@ -74,15 +76,8 @@ fn render_subagent(
         .clone()
         .filter(|_| sub.ui_state.is_active() && !waits);
     let stop = stop.map(|child| {
-        button(
-            "stop",
-            "Stop",
-            palette.danger,
-            child,
-            |state, parent, child, cx| {
-                state.cancel_delegated_subthread(parent, child, cx);
-            },
-        )
+        let run = WorkbenchState::cancel_delegated_subthread;
+        button("stop", "Stop", palette.danger, child, run)
     });
     let is_stalled = sub.stalled && sub.ui_state.is_active();
     let (place, place_color) = if is_stalled {
@@ -114,12 +109,9 @@ fn render_subagent(
         ))
         .child(row_label(sub.role_label.clone(), palette))
         .child(
-            div()
+            words(11.0, place_color, place.to_owned())
                 .max_w(px(110.0))
-                .truncate()
-                .text_size(px(11.0))
-                .text_color(place_color)
-                .child(place.to_owned()),
+                .truncate(),
         )
         .children(stop)
         .when_some(child, |row, (parent_chat_id, child_thread_id)| {
@@ -140,47 +132,25 @@ fn render_subagent(
                 .on_click(picks(state, move |state, _, cx| {
                     state.open_subagent(request.clone(), cx);
                 }))
-                .child(
-                    Icon::new(IconName::ChevronRight)
-                        .size(px(11.0))
-                        .flex_shrink_0()
-                        .text_color(palette.text_dim),
-                )
+                .child(tinted_icon(IconName::ChevronRight, 11.0, palette.text_dim).flex_shrink_0())
         });
     let Some(child) = from_sage.filter(|_| waits) else {
         return div().child(row);
     };
     let accent = palette.accent_text;
-    let allow = button(
-        "allow",
-        "Allow",
-        accent,
-        child.clone(),
-        |state, parent, child, cx| {
-            state.approve_delegated_spawn(parent, child, false, cx);
-        },
-    );
+    let once = |state: &mut WorkbenchState, parent: &str, child: &str, cx: &mut Context<_>| {
+        state.approve_delegated_spawn(parent, child, false, cx);
+    };
+    let always = |state: &mut WorkbenchState, parent: &str, child: &str, cx: &mut Context<_>| {
+        state.approve_delegated_spawn(parent, child, true, cx);
+    };
+    let allow = button("allow", "Allow", accent, child.clone(), once);
     let allow_chat = (!sub.is_shared_write).then(|| {
         let label = "Allow for this chat";
-        button(
-            "allow-chat",
-            label,
-            accent,
-            child.clone(),
-            |state, parent, child, cx| {
-                state.approve_delegated_spawn(parent, child, true, cx);
-            },
-        )
+        button("allow-chat", label, accent, child.clone(), always)
     });
-    let decline = button(
-        "dec",
-        "Decline",
-        palette.danger,
-        child,
-        |state, parent, child, cx| {
-            state.decline_delegated_spawn(parent, child, cx);
-        },
-    );
+    let no = WorkbenchState::decline_delegated_spawn;
+    let decline = button("dec", "Decline", palette.danger, child, no);
     let allow_bg = palette.accent.opacity(0.16);
     v_flex()
         .rounded(px(7.0))
