@@ -47,7 +47,6 @@ pub(super) fn observe_runner(
     runner: &Arc<LiveRunnerHandle>,
     recovery: &Arc<std::sync::Mutex<Option<PendingCodexRecovery>>>,
     active: Arc<std::sync::Mutex<Option<ActiveCodexOperation>>>,
-    files: Arc<std::sync::Mutex<crate::service::prompt_files::FileStages>>,
     host: Option<Arc<dyn AcpHost>>,
     #[cfg(any(debug_assertions, feature = "diagnostics"))] identity: Arc<
         crate::service::runtime_identity::CodexRuntimeIdentityLedger,
@@ -58,10 +57,6 @@ pub(super) fn observe_runner(
     let recovery = Arc::downgrade(recovery);
     let owner = owner.clone();
     runner.observe_exit_once(move |exit| {
-        files
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .clear_chat(owner.project_id.as_str(), owner.chat_id.as_str());
         #[cfg(any(debug_assertions, feature = "diagnostics"))]
         identity.clear_exact(&owner);
         let preview_retired = retire_preview(host.as_ref(), &owner);
