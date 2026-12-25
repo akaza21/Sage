@@ -17,6 +17,7 @@ use gpui_component::{ActiveTheme as _, Icon, IconName, Theme, h_flex};
 use self::table_footer::render_table_footer;
 use super::find_registry::{RenderedFindRegistry, find_case_insensitive_ranges};
 use super::md_preprocess::preprocess_chat_markdown;
+use super::scroll_owner::{ScrollWriteKind, TranscriptScrollOwner, offset_after};
 use super::selection_scope::SelectionScope;
 
 #[cfg(windows)]
@@ -243,32 +244,18 @@ pub(super) fn scroll_handle_reveal_bounds(
     window: &mut Window,
     cx: &mut App,
 ) {
-    let viewport = handle.bounds();
-    let vh = f32::from(viewport.size.height);
-    if vh <= 1.0 {
+    let view = handle.bounds();
+    let height = view.size.height;
+    if height <= px(1.0) {
         return;
     }
-    let margin = 16.0_f32.min(vh * 0.2);
-    let line_top = f32::from(line_bounds.top());
-    let line_bottom = f32::from(line_bounds.bottom());
-    let vp_top = f32::from(viewport.top());
-    let vp_bottom = f32::from(viewport.bottom());
-    if line_top >= vp_top + margin && line_bottom <= vp_bottom - margin {
-        super::scroll_owner::TranscriptScrollOwner::disarm_find_reveal(scope, cx);
-        return;
+    let margin = px(16.0).min(height * 0.2);
+    if line_bounds.top() >= view.top() + margin && line_bounds.bottom() <= view.bottom() - margin {
+        return TranscriptScrollOwner::disarm_find_reveal(scope, cx);
     }
-    let target_top = vp_top + vh * 0.30;
-    let delta_y = line_top - target_top;
-    let cur = handle.offset();
-    let max_y = f32::from(handle.max_offset().y).abs();
-    let next_y = (f32::from(cur.y) - delta_y).clamp(-max_y, 0.0);
-    if super::scroll_owner::TranscriptScrollOwner::apply_offset(
-        scope,
-        handle,
-        super::scroll_owner::ScrollWriteKind::FindReveal,
-        next_y,
-        cx,
-    ) {
+    let next_y = offset_after(handle, line_bounds.top() - (view.top() + height * 0.30));
+    let kind = ScrollWriteKind::FindReveal;
+    if TranscriptScrollOwner::apply_offset(scope, handle, kind, next_y, cx) {
         window.refresh();
     }
 }
@@ -342,7 +329,7 @@ pub(super) fn sync_retained_markdown(
                         && retained.last_find_occurrence.is_some();
                     if reveal && !tv_state.read(cx).rendered_text().is_empty() {
                         retained.last_revealed_nonce = retained.last_find_jump_nonce;
-                        super::resize_anchor::clear_reveal_intercept(scope, cx);
+                        TranscriptScrollOwner::drop_intercept(scope, cx);
                     }
                     sync_markdown_find_highlights(
                         &tv_state,
@@ -421,8 +408,8 @@ pub(super) fn sync_retained_markdown(
             && (jump_changed || (parsed_changed && nonce != retained.read(cx).last_revealed_nonce));
         let revealed_now = should_reveal && !cur_rendered.is_empty();
         if revealed_now {
-            super::resize_anchor::clear_reveal_intercept(scope, cx);
-            super::scroll_owner::TranscriptScrollOwner::arm_find_reveal(scope, cx);
+            TranscriptScrollOwner::drop_intercept(scope, cx);
+            TranscriptScrollOwner::arm_find_reveal(scope, cx);
         }
         retained.update(cx, |r, _| {
             r.last_find_query = q.clone();

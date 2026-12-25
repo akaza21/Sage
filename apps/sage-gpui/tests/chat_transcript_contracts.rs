@@ -1632,6 +1632,49 @@ fn keys_and_selected_text_survive_scrolling_far_away_in_a_long_chat(cx: &mut Tes
     assert_eq!(selected(vcx), all);
 }
 
+#[gpui::test]
+fn a_message_you_read_stays_in_place_when_the_window_gets_narrower(cx: &mut TestAppContext) {
+    let (_folder, rt, mut page) = empty_chat();
+    let answer = "A sentence of a long answer. ".repeat(60);
+    let turns = (1..=20).rev().map(|ordinal| {
+        let said = vec![
+            (None, says(TextRole::User, &"A line\n".repeat(8))),
+            (None, says(TextRole::Assistant, &answer)),
+        ];
+        turn(&page, ordinal, TurnState::Completed, said)
+    });
+    page.turns = BoundedVec::new("turns", turns.collect()).unwrap();
+    let (_state, vcx) = show_chat(cx, rt, page);
+    let rest = |vcx: &mut VisualTestContext| {
+        vcx.executor().advance_clock(Duration::from_millis(600));
+        settle(vcx);
+    };
+    rest(vcx);
+    let position = vcx.debug_bounds("turn-row-turn-20").unwrap().center();
+    let scroll_up = |vcx: &mut VisualTestContext, by| {
+        vcx.simulate_event(gpui::ScrollEvent {
+            position,
+            delta: gpui::ScrollDelta::Pixels(point(px(0.0), by)),
+            ..Default::default()
+        });
+        rest(vcx);
+    };
+    let top_of = |vcx: &mut VisualTestContext| {
+        let row = vcx.debug_bounds("turn-row-turn-15").unwrap();
+        row.top()
+    };
+    scroll_up(vcx, px(1200.0));
+    for _ in 0..3 {
+        let left = px(10.0) - top_of(vcx);
+        scroll_up(vcx, left);
+    }
+    let before = top_of(vcx);
+    vcx.simulate_resize(gpui::size(px(560.0), px(520.0)));
+    rest(vcx);
+    let after = top_of(vcx);
+    assert!((after - before).abs() < px(24.0), "{before} became {after}");
+}
+
 fn another_agent_answers(rt: &BackendRuntime, project: &str, chat: &str) -> String {
     let page = rt.load_chat_page(project, chat).unwrap();
     let digest = "a".repeat(64);

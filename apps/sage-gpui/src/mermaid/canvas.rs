@@ -105,7 +105,7 @@ impl RenderOnce for DiagramCanvasView {
         if let Some((scope, scroll)) = &opts.scrolls_in
             && bounds.is_some_and(|bounds| bounds.top() < scroll.bounds().top())
         {
-            keep_text_in_place(*scope, scroll, shown_h - waiting_h, cx);
+            keep_text_in_place(*scope, scroll, px(shown_h - waiting_h), cx);
         }
 
         let card = DiagramCard {
