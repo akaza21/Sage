@@ -1,30 +1,11 @@
 use gpui::{AppContext as _, Context, Task};
 use sage_acp_protocol::contract::SageTurnId;
-use sage_acp_store::{
-    AcpChatPage, StoreError, TurnProjection, load_oldest_turn_edits, visit_edits_before,
-};
+use sage_acp_store::{AcpChatPage, StoreError, load_oldest_turn_edits, visit_edits_before};
 use sage_db::database::Database;
 use sage_domain::repository::FileChange;
 
 use super::WorkbenchState;
-use super::changes::{ChatTurnFilter, EditedFiles, chat_edited_files_for_filter};
-
-pub(crate) struct EarlierEdits {
-    oldest_turn: SageTurnId,
-    in_oldest_turn: Vec<FileChange>,
-    before_page: Vec<FileChange>,
-    count: Option<Task<()>>,
-}
-
-impl EarlierEdits {
-    pub(super) fn files(&self) -> impl Iterator<Item = &FileChange> {
-        self.in_oldest_turn.iter().chain(&self.before_page)
-    }
-
-    pub(super) fn fits(&self, turns: &[TurnProjection]) -> bool {
-        turns.last().is_some_and(|turn| turn.id == self.oldest_turn)
-    }
-}
+use super::changes::{ChatTurnFilter, EarlierEdits, EditedFiles, chat_edited_files_for_filter};
 
 impl WorkbenchState {
     pub(super) fn keep_earlier_edits(

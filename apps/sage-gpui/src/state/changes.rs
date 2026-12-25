@@ -4,6 +4,7 @@
 use std::collections::{HashMap, HashSet};
 
 use gpui::Hsla;
+use sage_acp_protocol::contract::SageTurnId;
 use sage_acp_protocol::lifecycle::{ItemLifecycle, ToolState};
 use sage_acp_store::{FileOperation, ItemContent, ItemProjection, ToolPresentation};
 use sage_domain::repository::FileChange;
@@ -12,7 +13,6 @@ use sage_domain::resource::ResourceRef;
 use crate::theme::SagePalette;
 
 use super::LoadedChat;
-use super::earlier_edits::EarlierEdits;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum GitStatusTone {
@@ -218,6 +218,23 @@ fn collect_edits_for_single_turn(
     };
     let items = turn.items.as_slice();
     collect_edits_from_items(items, turn_num, turn.id.as_str(), repo_changes, edited);
+}
+
+pub(crate) struct EarlierEdits {
+    pub(super) oldest_turn: SageTurnId,
+    pub(super) in_oldest_turn: Vec<FileChange>,
+    pub(super) before_page: Vec<FileChange>,
+    pub(super) count: Option<gpui::Task<()>>,
+}
+
+impl EarlierEdits {
+    fn files(&self) -> impl Iterator<Item = &FileChange> {
+        self.in_oldest_turn.iter().chain(&self.before_page)
+    }
+
+    pub(super) fn fits(&self, turns: &[sage_acp_store::TurnProjection]) -> bool {
+        turns.last().is_some_and(|turn| turn.id == self.oldest_turn)
+    }
 }
 
 #[derive(Default)]
