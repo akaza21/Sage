@@ -526,12 +526,10 @@ fn h3_unified_minimum_version_floors_and_below_floor_catalog_surface() {
     );
 }
 
-/// `H4`: the window-focus drift check reads only `path + size + mtime`, so it stays quiet and
-/// under 2 ms (no version subprocess) while nothing changed, reports a changed binary once, and
-/// re-arms; the rediscovery it triggers re-seeds the identities it compares against.
+/// `H4`: the window-focus drift check reads only `path + size + mtime`, so it stays quiet
+/// (no version subprocess) while nothing changed, reports a changed binary once, and re-arms; the rediscovery it triggers re-seeds the identities it compares against.
 #[test]
 fn harness_binary_drift_check_is_metadata_only_and_reports_each_change_once() {
-    use std::time::{Duration, Instant};
     let dir = TestTempDir::new("sage-cat-drift");
     let (agy, pi) = (dir.join("bin/agy.exe"), dir.join("bin/pi.cmd"));
     write_file(&agy, b"agy 1.5.30");
@@ -548,14 +546,15 @@ fn harness_binary_drift_check_is_metadata_only_and_reports_each_change_once() {
         ]
     };
     discover(&cat, installed("1.5.30"));
-    let started = Instant::now();
-    for _ in 0..50 {
-        assert!(cat.changed_harness_binaries().is_empty());
-    }
-    let per_check = started.elapsed() / 50;
+    assert!(cat.changed_harness_binaries().is_empty());
+    let installed_at = std::fs::metadata(&agy).unwrap().modified().unwrap();
+    write_file(&agy, b"other text");
+    let rewritten = std::fs::File::options().write(true).open(&agy).unwrap();
+    rewritten.set_modified(installed_at).unwrap();
+    drop(rewritten);
     assert!(
-        per_check < Duration::from_millis(2),
-        "{per_check:?} per check"
+        cat.changed_harness_binaries().is_empty(),
+        "the content is never read"
     );
     write_file(&agy, b"agy 1.5.31, a self-updated and larger binary");
     assert_eq!(cat.changed_harness_binaries(), ["antigravity"]);

@@ -345,6 +345,9 @@ pub(crate) fn attached_short_value(value: &str) -> bool {
     if bytes.len() <= 2 || bytes[0] != b'-' || value.contains('=') {
         return false;
     }
+    if value.trim_end_matches(['`', '*']).len() == 2 {
+        return false;
+    }
     match bytes[1] {
         b'P' | b'U' => value.contains(':') || value.contains(['"', '\'']),
         b'p' | b'u' => ![

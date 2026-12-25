@@ -334,7 +334,7 @@ fn shell_permission_includes_sanitized_cwd_when_provided() {
         .expect("permission with cwd translates");
     assert_eq!(
         summary_of(&events),
-        r"git -C D:\OtherRepo status (cwd: crates/sage-db)"
+        "git -C D:\\OtherRepo status\n(cwd: crates/sage-db)"
     );
 }
 

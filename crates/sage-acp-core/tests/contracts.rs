@@ -300,7 +300,7 @@ fn wave8_claude_desktop_bundle_and_harness_turn_access_contracts() {
         )
         .unwrap()
         .as_str(),
-        "cargo test --package sage-db (cwd: crates/sage-db)"
+        "cargo test --package sage-db\n(cwd: crates/sage-db)"
     );
     assert_eq!(
         sanitize_permission_command_with_cwd(
@@ -310,7 +310,7 @@ fn wave8_claude_desktop_bundle_and_harness_turn_access_contracts() {
         )
         .unwrap()
         .as_str(),
-        r"git -C D:\OtherRepo status (cwd: D:\OtherRepo)"
+        "git -C D:\\OtherRepo status\n(cwd: D:\\OtherRepo)"
     );
     // Traversal / sensitive cwd is omitted rather than leaked; traversal / secret commands fail closed.
     assert_eq!(
@@ -652,6 +652,33 @@ fn a_permission_card_shows_the_whole_command_and_hides_only_its_secrets() {
             Err(CommandSummaryError::Hidden),
             "{unclear}"
         );
+    }
+}
+
+#[test]
+fn a_branch_name_after_git_push_is_shown_and_a_login_is_not() {
+    for text in [
+        "Run `git push -u origin main`, then **stop**.",
+        "**`git -C app push --force -u`** and `git add -u` are done.",
+    ] {
+        assert_eq!(reply_text(text), text);
+    }
+    let shown = |command| {
+        sanitize_command_summary_with_roots(command, &[])
+            .unwrap()
+            .as_str()
+            .to_owned()
+    };
+    let push = "git stash push -u -m wip && git push -u origin main";
+    assert_eq!(shown(push), push);
+    for login in [
+        "git push && http -u hunter2 x",
+        "git push origin; curl -u hunter2 x",
+        "mysql -u git -p hunter2 push",
+        "git push -u https://me:hunter2@x.dev main",
+    ] {
+        assert!(!shown(login).contains("hunter2"), "{login}");
+        assert!(!reply_text(login).contains("hunter2"), "{login}");
     }
 }
 

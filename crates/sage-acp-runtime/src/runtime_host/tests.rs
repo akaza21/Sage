@@ -543,17 +543,14 @@ fn pending_steer_does_not_block_controls_or_admit_a_second_steer() {
     host.shutdown(RuntimeHost::close_deadline()).unwrap();
 }
 
-fn wait_for_slot<T>(slot: &Mutex<Option<T>>) {
-    let started = Instant::now();
+fn wait_for_slot<T, R>(slot: &Mutex<Option<T>>, asking: &std::thread::JoinHandle<R>) {
     while slot.lock().unwrap().is_none() {
-        assert!(started.elapsed() < Duration::from_secs(1));
-        std::thread::yield_now();
+        assert!(
+            !asking.is_finished(),
+            "answered before the engine was asked"
+        );
+        std::thread::sleep(Duration::from_millis(1));
     }
-}
-
-fn take_slot<T>(slot: &Mutex<Option<T>>) -> T {
-    wait_for_slot(slot);
-    slot.lock().unwrap().take().unwrap()
 }
 
 fn spawn_configure_and_wait(
@@ -564,7 +561,7 @@ fn spawn_configure_and_wait(
     let host = Arc::clone(host);
     let intent = config(runtime);
     let handle = std::thread::spawn(move || host.configure_session(intent));
-    wait_for_slot(completion);
+    wait_for_slot(completion, &handle);
     handle
 }
 
@@ -575,7 +572,7 @@ fn spawn_native_rpc_and_wait(
 ) -> std::thread::JoinHandle<Result<sage_acp_core::NativeRpcReply, HostError>> {
     let host = Arc::clone(host);
     let handle = std::thread::spawn(move || host.native_rpc(intent));
-    wait_for_slot(completion);
+    wait_for_slot(completion, &handle);
     handle
 }
 
@@ -714,7 +711,7 @@ fn late_native_rpc_completion_cannot_escape_its_deadline() {
     host.without_timeout_override(|| host.activate(runtime.clone()))
         .unwrap();
     let pending = spawn_native_rpc_and_wait(&host, pause_goal_intent(runtime), &completion);
-    let retained = take_slot(&completion);
+    let retained = completion.lock().unwrap().take().unwrap();
     assert_eq!(pending.join().unwrap(), Err(HostError::Deadline));
     retained.complete(Ok(sage_acp_core::NativeRpcReply::GoalApplied));
     host.without_timeout_override(|| assert_eq!(host.state(), Ok(HostState::Recovery)));
@@ -840,7 +837,7 @@ fn close_settles_pending_native_rpc_and_ignores_its_late_reply() {
     let runtime = owner("project-a");
     host.activate(runtime.clone()).unwrap();
     let pending = spawn_native_rpc_and_wait(&host, pause_goal_intent(runtime.clone()), &completion);
-    let retained = take_slot(&completion);
+    let retained = completion.lock().unwrap().take().unwrap();
     assert_eq!(host.close(close(&runtime)).unwrap(), HostOutcome::Closed);
     assert_eq!(pending.join().unwrap(), Err(HostError::Closed));
     retained.complete(Ok(sage_acp_core::NativeRpcReply::GoalApplied));
