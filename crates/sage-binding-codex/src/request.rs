@@ -1,7 +1,10 @@
 use serde_json::{Value, json};
 
 use sage_acp_core::{MAX_HARNESS_BROWSE_URL_BYTES, Prompt};
-use sage_acp_protocol::{contract::RequiredText, intent::ModelId};
+use sage_acp_protocol::{
+    contract::RequiredText,
+    intent::{ExternalId, ModelId},
+};
 use sage_core::limits::LIMITS;
 
 use super::CODEX_BROWSE_TOOL_NAME;
@@ -11,15 +14,10 @@ use super::turn_policy::{TurnPolicySurface, TurnSettings, turn_policy, validate_
 const APPROVAL_POLICY_ASK: &str = "on-request";
 const SANDBOX_READ_ONLY: &str = "read-only";
 
-mod background_terminals;
-mod goal;
-mod mcp;
-pub(crate) use mcp::initialized_notification;
 mod native_read;
 mod prompt_input;
 mod session_action;
 mod skills;
-mod thread_revert;
 
 use prompt_input::prompt_input;
 
@@ -94,6 +92,40 @@ pub enum RequestKind {
 }
 
 impl RequestKind {
+    pub(crate) const fn method(self) -> &'static str {
+        match self {
+            Self::Initialize => "initialize",
+            Self::Start => "thread/start",
+            Self::Resume => "thread/resume",
+            Self::Read => "thread/read",
+            Self::TurnsList => "thread/turns/list",
+            Self::SessionList => "thread/list",
+            Self::Fork => "thread/fork",
+            Self::Models => "model/list",
+            Self::TurnStart => "turn/start",
+            Self::Review => "review/start",
+            Self::Compact => "thread/compact/start",
+            Self::Steer => "turn/steer",
+            Self::Interrupt => "turn/interrupt",
+            Self::Unsubscribe => "thread/unsubscribe",
+            Self::ForkArchive => "thread/archive",
+            Self::ForkUnarchive => "thread/unarchive",
+            Self::ForkDelete => "thread/delete",
+            Self::GoalGet => "thread/goal/get",
+            Self::GoalPause => "thread/goal/set",
+            Self::GoalClear => "thread/goal/clear",
+            Self::RateLimitsRead => "account/rateLimits/read",
+            Self::TerminalsList => "thread/backgroundTerminals/list",
+            Self::TerminalsStop => "thread/backgroundTerminals/terminate",
+            Self::TerminalsStopAll => "thread/backgroundTerminals/clean",
+            Self::SkillsList => "skills/list",
+            Self::ThreadRevert => "thread/revert",
+            Self::McpList | Self::McpListRefresh => "mcpServerStatus/list",
+            Self::McpReload => "config/mcpServer/reload",
+            Self::McpSignIn => "mcpServer/oauth/login",
+        }
+    }
+
     pub fn starts_turn(self) -> bool {
         matches!(self, Self::TurnStart | Self::Review | Self::Compact)
     }
@@ -119,58 +151,45 @@ pub struct OutgoingRequest {
 
 impl OutgoingRequest {
     pub(crate) fn with_config(self, config: Value) -> Result<Self, RequestError> {
-        let mut value: Value =
-            serde_json::from_slice(&self.bytes).map_err(|_| RequestError::Encoding)?;
-        value["params"]["config"] = config;
-        Self::build(self.id, self.kind, value["params"].clone())
+        let mut params = self.params()?;
+        params["config"] = config;
+        Self::build(self.id, self.kind, params)
+    }
+
+    fn params(&self) -> Result<Value, RequestError> {
+        serde_json::from_slice(&self.bytes)
+            .map(|mut request: Value| request["params"].take())
+            .map_err(|_| RequestError::Encoding)
     }
 
     pub fn build(id: u64, kind: RequestKind, params: Value) -> Result<Self, RequestError> {
         if id > i64::MAX as u64 {
             return Err(RequestError::InvalidId);
         }
-        let method = match kind {
-            RequestKind::Initialize => "initialize",
-            RequestKind::Start => "thread/start",
-            RequestKind::Resume => "thread/resume",
-            RequestKind::Read => "thread/read",
-            RequestKind::TurnsList => "thread/turns/list",
-            RequestKind::SessionList => "thread/list",
-            RequestKind::Fork => "thread/fork",
-            RequestKind::Models => "model/list",
-            RequestKind::TurnStart => "turn/start",
-            RequestKind::Review => "review/start",
-            RequestKind::Compact => "thread/compact/start",
-            RequestKind::Steer => "turn/steer",
-            RequestKind::Interrupt => "turn/interrupt",
-            RequestKind::Unsubscribe => "thread/unsubscribe",
-            RequestKind::ForkArchive => "thread/archive",
-            RequestKind::ForkUnarchive => "thread/unarchive",
-            RequestKind::ForkDelete => "thread/delete",
-            RequestKind::GoalGet => "thread/goal/get",
-            RequestKind::GoalPause => "thread/goal/set",
-            RequestKind::GoalClear => "thread/goal/clear",
-            RequestKind::RateLimitsRead => "account/rateLimits/read",
-            RequestKind::TerminalsList => "thread/backgroundTerminals/list",
-            RequestKind::TerminalsStop => "thread/backgroundTerminals/terminate",
-            RequestKind::TerminalsStopAll => "thread/backgroundTerminals/clean",
-            RequestKind::SkillsList => "skills/list",
-            RequestKind::ThreadRevert => "thread/revert",
-            RequestKind::McpList | RequestKind::McpListRefresh => "mcpServerStatus/list",
-            RequestKind::McpReload => "config/mcpServer/reload",
-            RequestKind::McpSignIn => "mcpServer/oauth/login",
-        };
-        let bytes = serde_json::to_vec(&json!({"id": id, "method": method, "params": params}))
-            .map_err(|_| RequestError::Encoding)?;
+        let request = json!({"id": id, "method": kind.method(), "params": params});
+        let bytes = serde_json::to_vec(&request).map_err(|_| RequestError::Encoding)?;
         let limit = if kind == RequestKind::TurnStart {
             sage_core::limits::PROMPT_FRAME_BYTES - 1
         } else {
             JSON_PAYLOAD_BYTES
         };
-        if bytes.len() > limit || bytes.iter().any(|byte| matches!(byte, b'\n' | b'\r')) {
+        if bytes.len() > limit {
             return Err(RequestError::FrameBytes);
         }
         Ok(Self { id, kind, bytes })
+    }
+
+    pub(crate) fn on_thread(
+        id: u64,
+        kind: RequestKind,
+        thread_id: &ExternalId,
+        params: Value,
+    ) -> Result<Self, RequestError> {
+        let mut request = json!({"threadId": thread_id.as_str()});
+        if let (Value::Object(request), Value::Object(params)) = (&mut request, params) {
+            request.extend(params);
+        }
+        Self::build(id, kind, request)
     }
 
     pub fn initialize(id: u64) -> Result<Self, RequestError> {
@@ -213,15 +232,15 @@ impl OutgoingRequest {
 
     pub fn resume(
         id: u64,
-        thread_id: &RequiredText<512>,
+        thread_id: &ExternalId,
         root: &NativeProjectRoot,
         model: Option<&ModelId>,
     ) -> Result<Self, RequestError> {
-        Self::build(
+        Self::on_thread(
             id,
             RequestKind::Resume,
+            thread_id,
             json!({
-                "threadId": thread_id.as_str(),
                 "model": model.map(RequiredText::as_str),
                 "cwd": root.as_str(),
                 "approvalPolicy": APPROVAL_POLICY_ASK,
@@ -231,22 +250,18 @@ impl OutgoingRequest {
         )
     }
 
-    pub fn read(id: u64, thread_id: &RequiredText<512>) -> Result<Self, RequestError> {
-        Self::build(
-            id,
-            RequestKind::Read,
-            json!({"threadId": thread_id.as_str(), "includeTurns": false}),
-        )
+    pub fn read(id: u64, thread_id: &ExternalId) -> Result<Self, RequestError> {
+        let params = json!({"includeTurns": false});
+        Self::on_thread(id, RequestKind::Read, thread_id, params)
     }
 
     pub fn fork(
         id: u64,
-        thread_id: &RequiredText<512>,
+        thread_id: &ExternalId,
         root: Option<&NativeProjectRoot>,
         last_turn_id: Option<&str>,
     ) -> Result<Self, RequestError> {
         let mut params = json!({
-            "threadId": thread_id.as_str(),
             "approvalPolicy": APPROVAL_POLICY_ASK,
             "sandbox": SANDBOX_READ_ONLY,
             "excludeTurns": true,
@@ -258,11 +273,7 @@ impl OutgoingRequest {
         if let Some(last_turn) = last_turn_id {
             params["lastTurnId"] = json!(last_turn);
         }
-        Self::build(id, RequestKind::Fork, params)
-    }
-
-    pub(crate) fn rate_limits_read(id: u64) -> Result<Self, RequestError> {
-        Self::build(id, RequestKind::RateLimitsRead, Value::Null)
+        Self::on_thread(id, RequestKind::Fork, thread_id, params)
     }
 
     pub fn models(id: u64, cursor: Option<&RequiredText<512>>) -> Result<Self, RequestError> {
@@ -279,7 +290,7 @@ impl OutgoingRequest {
 
     pub(crate) fn turn_start_with_access_mode(
         id: u64,
-        thread_id: &RequiredText<512>,
+        thread_id: &ExternalId,
         prompt: &Prompt,
         client_message_id: &RequiredText<512>,
         access_mode: sage_acp_protocol::access_mode::SessionAccessMode,
@@ -288,69 +299,52 @@ impl OutgoingRequest {
     ) -> Result<Self, RequestError> {
         let policy = turn_policy(surface, access_mode)?;
         validate_turn_policy(surface, access_mode, policy)?;
-        let mut sandbox_policy = serde_json::Map::new();
-        sandbox_policy.insert("type".into(), json!(policy.sandbox));
+        let mut sandbox_policy = json!({"type": policy.sandbox});
         if let Some(network_access) = policy.network_access {
-            sandbox_policy.insert("networkAccess".into(), json!(network_access));
+            sandbox_policy["networkAccess"] = json!(network_access);
         }
         let mut params = json!({
-            "threadId": thread_id.as_str(),
             "clientUserMessageId": client_message_id.as_str(),
             "input": prompt_input(prompt)?,
             "approvalPolicy": policy.approval.wire(),
             "approvalsReviewer": policy.reviewer,
-            "sandboxPolicy": Value::Object(sandbox_policy)
+            "sandboxPolicy": sandbox_policy
         });
         settings.write_into(&mut params)?;
-        Self::build(id, RequestKind::TurnStart, params)
+        Self::on_thread(id, RequestKind::TurnStart, thread_id, params)
     }
 
     pub fn interrupt(
         id: u64,
-        thread_id: &RequiredText<512>,
-        turn_id: &RequiredText<512>,
+        thread_id: &ExternalId,
+        turn_id: &ExternalId,
     ) -> Result<Self, RequestError> {
-        Self::build(
-            id,
-            RequestKind::Interrupt,
-            json!({"threadId": thread_id.as_str(), "turnId": turn_id.as_str()}),
-        )
+        let params = json!({"turnId": turn_id.as_str()});
+        Self::on_thread(id, RequestKind::Interrupt, thread_id, params)
     }
 
     pub fn steer(
         id: u64,
-        thread_id: &RequiredText<512>,
-        turn_id: &RequiredText<512>,
+        thread_id: &ExternalId,
+        turn_id: &ExternalId,
         prompt: &Prompt,
         client_message_id: &RequiredText<512>,
     ) -> Result<Self, RequestError> {
-        Self::build(
+        Self::on_thread(
             id,
             RequestKind::Steer,
+            thread_id,
             json!({
-                "threadId": thread_id.as_str(),
                 "expectedTurnId": turn_id.as_str(),
                 "clientUserMessageId": client_message_id.as_str(),
                 "input": prompt_input(prompt)?
             }),
         )
     }
+}
 
-    pub(crate) fn fork_release(
-        id: u64,
-        thread_id: &str,
-        kind: RequestKind,
-    ) -> Result<Self, RequestError> {
-        Self::build(id, kind, json!({"threadId": thread_id}))
-    }
-
-    pub fn unsubscribe(id: u64, thread_id: &RequiredText<512>) -> Result<Self, RequestError> {
-        Self::build(
-            id,
-            RequestKind::Unsubscribe,
-            json!({"threadId": thread_id.as_str()}),
-        )
-    }
+pub(crate) fn initialized_notification() -> Vec<u8> {
+    br#"{"method":"initialized"}"#.to_vec()
 }
 
 fn codex_dynamic_tools() -> Vec<Value> {

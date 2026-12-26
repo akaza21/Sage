@@ -1,10 +1,6 @@
 use super::super::state::{McpListAnswer, ScopedExternalId};
 use super::{CodexRuntime, identity};
-use sage_acp_core::OutboundFrame;
-use sage_acp_core::{
-    AdapterEgress, AdapterEvent, AdapterRuntimeError, EgressToken, OrAdapterError,
-};
-use sage_acp_protocol::contract::RequiredText;
+use sage_acp_core::{AdapterEgress, AdapterEvent, AdapterRuntimeError};
 
 impl CodexRuntime {
     pub(super) fn accept_oversized_mcp_response(&mut self, id: u64) -> bool {
@@ -23,75 +19,45 @@ impl CodexRuntime {
         true
     }
 
-    pub(super) fn session_ready_event(
+    pub(super) fn session_opened(
         &mut self,
         id: ScopedExternalId,
-        current_model: Option<RequiredText<512>>,
-        current_effort: Option<RequiredText<512>>,
-    ) -> AdapterEvent {
-        self.snapshots.clear();
-        self.adopt_ready_settings(current_model, current_effort);
-        AdapterEvent::SessionReady {
+        loaded: bool,
+    ) -> Result<(AdapterEvent, Option<AdapterEgress>), AdapterRuntimeError> {
+        let ready = AdapterEvent::SessionReady {
             id: identity(id),
-            loaded: false,
-        }
+            loaded,
+        };
+        Ok((ready, self.queued_mcp_refresh()?))
     }
 
-    pub(super) fn session_loaded_event(&mut self, id: ScopedExternalId) -> AdapterEvent {
-        self.snapshots.clear();
-        AdapterEvent::SessionReady {
-            id: identity(id),
-            loaded: true,
-        }
-    }
-
-    pub(super) fn trigger_mcp_refresh_egress(
-        &mut self,
-    ) -> Result<Option<AdapterEgress>, AdapterRuntimeError> {
-        self.emit_or_queue_mcp_refresh_egress()
-    }
-
-    pub(super) fn finish_mcp_refresh_egress(
+    pub(super) fn finish_mcp_refresh(
         &mut self,
         updated: bool,
     ) -> Result<Option<AdapterEgress>, AdapterRuntimeError> {
         self.inner.complete_mcp_refresh(updated);
-        self.queued_mcp_refresh_egress()
+        self.queued_mcp_refresh()
     }
 
-    pub(super) fn queued_mcp_refresh_egress(
-        &mut self,
-    ) -> Result<Option<AdapterEgress>, AdapterRuntimeError> {
+    fn queued_mcp_refresh(&mut self) -> Result<Option<AdapterEgress>, AdapterRuntimeError> {
         if self.inner.has_queued_mcp_refresh() {
-            self.emit_or_queue_mcp_refresh_egress()
+            self.start_or_queue_mcp_refresh()
         } else {
             Ok(None)
         }
     }
 
-    fn emit_or_queue_mcp_refresh_egress(
+    pub(super) fn start_or_queue_mcp_refresh(
         &mut self,
     ) -> Result<Option<AdapterEgress>, AdapterRuntimeError> {
-        if !self.inner.can_start_mcp_refresh() {
-            self.inner.queue_mcp_refresh();
-            return Ok(None);
-        }
-        let Ok(id) = self.next_id() else {
+        let started = (self.inner.can_start_mcp_refresh())
+            .then(|| self.next_id().ok())
+            .flatten()
+            .and_then(|id| Some((id, self.inner.start_mcp_refresh(id).ok()?)));
+        let Some((id, request)) = started else {
             self.inner.queue_mcp_refresh();
             return Ok(None);
         };
-        match self.inner.start_mcp_refresh(id) {
-            Ok(request) => {
-                let frame = OutboundFrame::new(request.bytes).or_frame()?;
-                Ok(Some(AdapterEgress::new(
-                    frame,
-                    EgressToken::native_rpc_continuation(id),
-                )))
-            }
-            Err(_) => {
-                self.inner.queue_mcp_refresh();
-                Ok(None)
-            }
-        }
+        self.continuation(id, request.bytes).map(Some)
     }
 }

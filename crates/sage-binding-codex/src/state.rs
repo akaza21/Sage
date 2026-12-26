@@ -54,8 +54,9 @@ use sage_acp_protocol::{
 use sage_core::limits::LIMITS;
 
 use super::{
+    degrade::ObservedBuild,
     incoming::{IngressDisposition, ResourceMapper, ingest},
-    manifest::{CuratedCapabilityCeiling, Platform},
+    manifest::Platform,
     request::{OutgoingRequest, RequestKind},
 };
 
@@ -86,12 +87,6 @@ pub struct ScopedExternalId {
     pub turn_client_message_id: Option<RequiredText<512>>,
     pub kind: ExternalKind,
     pub external_id: ExternalId,
-}
-
-#[derive(Debug, Clone, PartialEq)]
-struct NegotiatedMethods {
-    snapshot: CapabilitySnapshotV1,
-    models: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -128,12 +123,9 @@ pub struct CodexAdapter {
     runtime_epoch: RuntimeEpoch,
     session_id: SageAgentSessionId,
     platform: Platform,
-    codex_home: String,
-    runtime_version: String,
-    capability_ceiling: CuratedCapabilityCeiling,
-    observed_build_characterisation: Option<sage_domain::harness::HarnessCharacterisation>,
+    build: ObservedBuild,
     pending: Vec<(u64, RequestKind)>,
-    negotiated: Option<NegotiatedMethods>,
+    negotiated: Option<CapabilitySnapshotV1>,
     external_thread_id: Option<ExternalId>,
     browser_mcp_failure_reported: bool,
     pending_browser_mcp_failure_threads: Vec<String>,
@@ -200,10 +192,7 @@ impl CodexAdapter {
     }
 
     pub(crate) fn effective_capabilities(&self) -> Result<CapabilitySnapshotV1, AdapterError> {
-        self.negotiated
-            .as_ref()
-            .map(|value| value.snapshot.clone())
-            .ok_or(AdapterError::CapabilityUnavailable)
+        (self.negotiated.clone()).ok_or(AdapterError::CapabilityUnavailable)
     }
 
     pub fn runtime_epoch(&self) -> RuntimeEpoch {
@@ -336,7 +325,7 @@ impl CodexAdapter {
 
     fn require_method(
         &self,
-        available: impl FnOnce(&NegotiatedMethods) -> bool,
+        available: impl FnOnce(&CapabilitySnapshotV1) -> bool,
     ) -> Result<(), AdapterError> {
         match self.negotiated.as_ref() {
             Some(methods) if available(methods) => Ok(()),

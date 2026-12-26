@@ -1,5 +1,7 @@
 use super::{CodexAdapter, errors::observed_platform};
-use crate::admission::AdmittedCodexBinding;
+#[cfg(any(test, feature = "test-support"))]
+use crate::manifest::Platform;
+use crate::{admission::AdmittedCodexBinding, degrade::ObservedBuild};
 use sage_acp_protocol::contract::{RuntimeEpoch, SageAgentSessionId};
 
 impl CodexAdapter {
@@ -9,14 +11,8 @@ impl CodexAdapter {
     }
 
     #[cfg(test)]
-    pub(crate) fn observe_build_for_test(
-        &mut self,
-        version_line: &str,
-        characterisation: sage_domain::harness::HarnessCharacterisation,
-    ) {
-        self.runtime_version = version_line.to_owned();
-        self.codex_home.clear();
-        self.observed_build_characterisation = Some(characterisation);
+    pub(crate) fn observe_build_for_test(&mut self, build: ObservedBuild) {
+        self.build = build;
     }
 
     #[cfg(any(test, feature = "test-support"))]
@@ -25,29 +21,27 @@ impl CodexAdapter {
         runtime_epoch: RuntimeEpoch,
         session_id: SageAgentSessionId,
     ) -> Self {
-        Self::new_base(
-            binding_digest,
-            runtime_epoch,
-            session_id,
-            crate::test_identity::MANAGED_CODEX_HOME.into(),
-        )
+        let build = ObservedBuild {
+            version: sage_acp_protocol::codex_protocol::PINNED_CODEX_VERSION.into(),
+            characterisation: sage_domain::harness::HarnessCharacterisation::Characterised,
+        };
+        let mut adapter = Self::new(binding_digest, build, runtime_epoch, session_id);
+        adapter.platform = Platform::WindowsX86_64;
+        adapter
     }
 
-    fn new_base(
+    fn new(
         binding_digest: [u8; 32],
+        build: ObservedBuild,
         runtime_epoch: RuntimeEpoch,
         session_id: SageAgentSessionId,
-        codex_home: String,
     ) -> Self {
         Self {
             binding_digest,
             runtime_epoch,
             session_id,
-            platform: super::super::manifest::Platform::WindowsX86_64,
-            codex_home,
-            runtime_version: sage_acp_protocol::codex_protocol::PINNED_CODEX_VERSION.into(),
-            capability_ceiling: super::super::manifest::pinned_capability_ceiling(),
-            observed_build_characterisation: None,
+            platform: observed_platform(),
+            build,
             pending: Vec::new(),
             negotiated: None,
             external_thread_id: None,
@@ -99,18 +93,12 @@ impl CodexAdapter {
         runtime_epoch: RuntimeEpoch,
         session_id: SageAgentSessionId,
     ) -> Self {
-        let mut adapter = Self::new_base(
+        let mut adapter = Self::new(
             binding.binding_digest(),
+            binding.build().clone(),
             runtime_epoch,
             session_id,
-            String::new(),
         );
-        if binding.is_observed() {
-            adapter.runtime_version = binding.harness_version().to_owned();
-            adapter.codex_home.clear();
-            adapter.platform = observed_platform();
-            adapter.observed_build_characterisation = Some(binding.characterisation());
-        }
         adapter.refuses_edits = binding.refuses_edits();
         adapter
     }

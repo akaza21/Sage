@@ -196,18 +196,14 @@ impl CodexAdapter {
     }
 
     pub fn list_commands(&mut self, skills: Vec<AvailableCommand>) {
-        let builtins = self
-            .negotiated
-            .as_ref()
-            .map(|methods| builtins(&methods.snapshot))
-            .unwrap_or_default();
-        let version = sage_acp_core::ReleaseVersion::parse(&self.runtime_version);
+        let builtins = self.negotiated.as_ref().map(builtins).unwrap_or_default();
+        let version = sage_acp_core::ReleaseVersion::parse(&self.build.version);
         let supports = |control| {
             self.negotiated
                 .as_ref()
                 .is_some_and(|methods| match control {
-                    NativeControl::Compact => methods.snapshot.native_session_compact,
-                    NativeControl::Review => methods.snapshot.native_review,
+                    NativeControl::Compact => methods.native_session_compact,
+                    NativeControl::Review => methods.native_review,
                     NativeControl::UsagePanel | NativeControl::McpPanel => true,
                     _ => false,
                 })

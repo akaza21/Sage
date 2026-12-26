@@ -243,7 +243,7 @@ impl AdmittedBindingRecord<'_> {
         &self,
     ) -> Result<CapabilitySnapshotV1, crate::service::CodexAdmissionRefusal> {
         (self.record.supported_capabilities)(&self.binding)
-            .map_err(|reason| sage_binding_codex::CodexAdmissionUnavailable::from(reason).into())
+            .map_err(sage_binding_codex::CodexAdmissionUnavailable::from)
     }
 
     pub(crate) fn dispatch_turn(

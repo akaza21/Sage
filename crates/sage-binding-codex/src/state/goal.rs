@@ -1,9 +1,8 @@
-use serde_json::Value;
+use serde_json::{Value, json};
 
 use super::{AdapterError, CodexAdapter, IngressError};
-use crate::request::{OutgoingRequest, RequestError, RequestKind};
+use crate::request::{OutgoingRequest, RequestKind};
 use sage_acp_core::{GoalSnapshot, GoalState, GoalStatus, MessageFields, valid_objective};
-use sage_acp_protocol::{codex_compatibility, codex_protocol, intent::ExternalId};
 
 const SAFE_INTEGER_MAX: u64 = 9_007_199_254_740_991;
 
@@ -40,22 +39,7 @@ impl CodexAdapter {
     }
 
     pub(crate) fn goal_supported(&self) -> bool {
-        self.negotiated.is_some() && self.build_has_goals()
-    }
-
-    pub(super) fn build_has_goals(&self) -> bool {
-        match self.observed_build_characterisation {
-            Some(characterisation) => {
-                characterisation.runs_tested_features()
-                    && codex_compatibility::codex_build_policy(&self.runtime_version).goals
-            }
-            None => {
-                self.capability_ceiling.protocol_identity
-                    == codex_protocol::PINNED_PROTOCOL_IDENTITY
-                    && self.runtime_version.split_ascii_whitespace().next_back()
-                        == Some(codex_protocol::PINNED_CODEX_VERSION)
-            }
-        }
+        self.negotiated.is_some() && self.build.policy().goals
     }
 
     pub fn goal_state(&self) -> &GoalState {
@@ -75,24 +59,27 @@ impl CodexAdapter {
         if !self.goal_supported() {
             return Err(AdapterError::CapabilityUnavailable);
         }
-        let request = self.reserve(OutgoingRequest::goal_get(id, &self.thread()?)?)?;
+        let kind = RequestKind::GoalGet;
+        let request = OutgoingRequest::on_thread(id, kind, &self.thread()?, json!({}))?;
+        let request = self.reserve(request)?;
         self.goal.get_fence = Some((id, self.goal.notifications));
         self.goal.state = GoalState::Loading;
         Ok(request)
     }
 
     pub(crate) fn goal_pause(&mut self, id: u64) -> Result<OutgoingRequest, AdapterError> {
-        self.goal_mutation(id, OutgoingRequest::goal_pause)
+        self.goal_mutation(id, RequestKind::GoalPause, json!({"status": "paused"}))
     }
 
     pub(crate) fn goal_clear(&mut self, id: u64) -> Result<OutgoingRequest, AdapterError> {
-        self.goal_mutation(id, OutgoingRequest::goal_clear)
+        self.goal_mutation(id, RequestKind::GoalClear, json!({}))
     }
 
     fn goal_mutation(
         &mut self,
         id: u64,
-        build: fn(u64, &ExternalId) -> Result<OutgoingRequest, RequestError>,
+        kind: RequestKind,
+        params: Value,
     ) -> Result<OutgoingRequest, AdapterError> {
         if !self.goal_supported() || !matches!(self.goal.state, GoalState::Goal { .. }) {
             return Err(AdapterError::CapabilityUnavailable);
@@ -100,7 +87,8 @@ impl CodexAdapter {
         if self.goal_mutation_pending() {
             return Err(AdapterError::TurnIntentConflict);
         }
-        let request = self.reserve(build(id, &self.thread()?)?)?;
+        let request = OutgoingRequest::on_thread(id, kind, &self.thread()?, params)?;
+        let request = self.reserve(request)?;
         self.goal.mutation_fence = Some((id, self.goal.notifications));
         Ok(request)
     }

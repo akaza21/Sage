@@ -6,17 +6,6 @@ pub enum BrowserError {
     Failed,
 }
 
-pub fn open_https(url: &str) -> Result<(), BrowserError> {
-    if url.chars().any(char::is_control) {
-        return Err(BrowserError::Failed);
-    }
-    let parsed = url::Url::parse(url).map_err(|_| BrowserError::Failed)?;
-    if parsed.scheme() != "https" || parsed.host_str().is_none_or(str::is_empty) {
-        return Err(BrowserError::Failed);
-    }
-    open(parsed.as_str())
-}
-
 pub const fn available() -> bool {
     cfg!(any(windows, target_os = "macos", target_os = "linux"))
 }

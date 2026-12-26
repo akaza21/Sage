@@ -1,10 +1,12 @@
 use serde::Deserialize;
-use serde_json::{Map, Value};
+use serde_json::{Map, Value, json};
 
 use super::{AdapterError, CodexAdapter, RequestKind};
-use crate::request::OutgoingRequest;
-use sage_acp_core::{CodexMcpPage, McpAuthUrl, McpInventory, MessageFields, NativeRpcReply};
-use sage_acp_protocol::{contract::SafeText, session_control::SessionControl};
+use crate::request::{OutgoingRequest, RequestError};
+use sage_acp_core::{
+    CodexMcpPage, MAX_LISTED_SERVERS, McpAuthUrl, McpInventory, MessageFields, NativeRpcReply,
+};
+use sage_acp_protocol::{contract::SafeText, intent::ExternalId, session_control::SessionControl};
 use sage_core::text::truncate_utf8;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -22,6 +24,15 @@ fn is_refresh(kind: RequestKind) -> bool {
     kind == RequestKind::McpListRefresh
 }
 
+fn mcp_list(
+    id: u64,
+    kind: RequestKind,
+    thread: &ExternalId,
+) -> Result<OutgoingRequest, RequestError> {
+    let params = json!({"detail": "toolsAndAuthOnly", "limit": MAX_LISTED_SERVERS});
+    OutgoingRequest::on_thread(id, kind, thread, params)
+}
+
 impl CodexAdapter {
     pub(crate) fn mcp_request(
         &mut self,
@@ -36,11 +47,16 @@ impl CodexAdapter {
         }
         let thread = self.thread()?;
         let request = match control {
-            SessionControl::ReadMcpServers => OutgoingRequest::mcp_list(id, &thread)?,
-            SessionControl::ReloadMcpServers => OutgoingRequest::mcp_reload(id)?,
-            SessionControl::SignInMcpServer { name } => {
-                OutgoingRequest::mcp_sign_in(id, &thread, name.as_str())?
+            SessionControl::ReadMcpServers => mcp_list(id, RequestKind::McpList, &thread)?,
+            SessionControl::ReloadMcpServers => {
+                OutgoingRequest::build(id, RequestKind::McpReload, Value::Null)?
             }
+            SessionControl::SignInMcpServer { name } => OutgoingRequest::on_thread(
+                id,
+                RequestKind::McpSignIn,
+                &thread,
+                json!({"name": name.as_str()}),
+            )?,
             _ => return Err(AdapterError::ForeignRequest),
         };
         self.reserve(request)
@@ -91,7 +107,7 @@ impl CodexAdapter {
         if !self.can_start_mcp_refresh() {
             return Err(AdapterError::TurnIntentConflict);
         }
-        let request = OutgoingRequest::mcp_list_refresh(id, &self.thread()?)?;
+        let request = mcp_list(id, RequestKind::McpListRefresh, &self.thread()?)?;
         let request = self.reserve(request)?;
         self.mcp_refresh_queued = false;
         Ok(request)

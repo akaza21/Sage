@@ -20,37 +20,28 @@ pub fn host_initialize_frame(id: u64) -> Option<Vec<u8>> {
         .ok()
 }
 
-pub fn host_initialized_frame() -> Option<Vec<u8>> {
-    request::OutgoingRequest::initialized_notification().ok()
+pub fn host_initialized_frame() -> Vec<u8> {
+    request::initialized_notification()
 }
 
 const CODEX_BROWSE_TOOL_NAME: &str = "sage_browse";
 
-pub use admission::BINDING_ID as CODEX_BINDING_ID;
 pub use admission::{
-    AdmittedCodexBinding, CodexAdmissionUnavailable, CodexBindingRegistration, EntrypointIdentity,
-    admit_discovered_codex_with_config_dir, startup_codex_binding_registration,
+    AdmittedCodexBinding, BINDING_ID as CODEX_BINDING_ID, CodexAdmissionUnavailable,
+    CodexBindingRegistration, EntrypointIdentity, admit_discovered_codex_with_config_dir,
+    startup_codex_binding_registration,
 };
-#[cfg(any(test, feature = "test-support"))]
-pub use child_transcript::ChildTranscriptError;
 pub(crate) use child_transcript::normalize_child_user_message;
-pub use degrade::ProjectionUnavailable;
 pub use discovery::{
     AdmittedDiscovery, CodexAccountSnapshot, CodexDiscoveryContent, CodexDiscoveryDeadline,
-    CodexDiscoveryError, CodexDiscoveryModel, CodexDiscoveryRunError, CodexModelCatalog,
-    CodexModelSnapshot, CodexProcessTransport, DiscoveryRequest, DiscoveryZeroProcess,
-    ProcessLaunchPolicy, discover_admitted,
-};
-pub use discovery::{
-    CodexDiscoveryProtocol, DiscoveryTransport, RevalidationCheckpoint, run_discovery_protocol,
+    CodexDiscoveryModel, CodexDiscoveryRunError, CodexModelCatalog, discover_admitted,
 };
 pub use host_presence::{CodexHostPresence, observe_codex_host_presence};
 pub use incoming::{
     DenyResponse, FailureReason, IncomingEvent, IngressDisposition, IngressError, ModelDescriptor,
     RateLimitBucket, RateLimits, ReasoningEffort, normalize_transcript_item,
 };
-pub use manifest::PINNED_SCHEMA_SHA256 as CODEX_SCHEMA_SHA256;
-pub use manifest::Platform;
+pub use manifest::{PINNED_SCHEMA_SHA256 as CODEX_SCHEMA_SHA256, Platform};
 pub use request::{NativeProjectRoot, OutgoingRequest, RequestError, RequestKind};
 pub use runtime::{
     CodexRuntime, CodexRuntimeFactory, authority::CodexProjectRootAuthority, launch_effort_option,

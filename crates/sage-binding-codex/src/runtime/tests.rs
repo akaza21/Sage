@@ -527,6 +527,23 @@ fn an_allowed_request_is_never_denied_when_codex_repeats_it() {
 }
 
 #[test]
+fn an_approval_with_the_number_of_a_waiting_read_is_still_asked() {
+    let mut runtime = active_runtime();
+    let read = runtime.native_read(&sage_acp_core::NativeRead::ImportableSessions {
+        cursor: None,
+        excluded: Vec::new(),
+    });
+    let mut request = command_approval(json!({"command":"cargo test"}));
+    request["id"] = json!(request_id(&read.unwrap()));
+    let batch = runtime.feed_ok(request);
+    assert!(matches!(
+        batch.events(),
+        [AdapterEvent::PermissionRequest { .. }]
+    ));
+    assert_eq!(runtime.take_native_rpc_reply(), None);
+}
+
+#[test]
 fn a_permission_profile_is_granted_exactly_as_requested() {
     let mut runtime = active_runtime();
     let requested = json!({

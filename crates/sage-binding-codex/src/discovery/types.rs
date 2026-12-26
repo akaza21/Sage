@@ -12,43 +12,11 @@ pub enum CodexAccountSnapshot {
     SignedOut,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct CodexModelSnapshot {
-    pub id: RequiredText<512>,
-    pub name: RequiredText<512>,
-    pub is_default: bool,
-    pub effort_levels: Vec<RequiredText<512>>,
-}
-
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CodexDiscoveryContent {
     pub account: CodexAccountSnapshot,
-    pub models: Vec<CodexModelSnapshot>,
+    pub models: Vec<CodexDiscoveryModel>,
     pub default_model_id: Option<RequiredText<512>>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum ProtocolProgress {
-    More,
-    AwaitingAccount,
-    Complete(CodexDiscoveryContent),
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
-pub enum CodexDiscoveryError {
-    #[error("Codex discovery protocol failed")]
-    Protocol,
-    #[error("Codex account is outside the admitted managed ChatGPT policy")]
-    AccountPolicy,
-    #[error("Codex model catalog violates its bounded schema")]
-    ModelCatalog,
-    #[error("Codex returned an empty model catalog")]
-    EmptyCatalog,
-    #[error("Codex model pagination repeated a cursor")]
-    CursorLoop,
-    #[error("Codex model pagination exceeded four pages")]
-    PageLimit,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -59,17 +27,6 @@ pub struct CodexDiscoveryModel {
     pub is_default: bool,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub effort_levels: Vec<RequiredText<512>>,
-}
-
-impl From<&CodexModelSnapshot> for CodexDiscoveryModel {
-    fn from(model: &CodexModelSnapshot) -> Self {
-        Self {
-            id: model.id.clone(),
-            name: model.name.clone(),
-            is_default: model.is_default,
-            effort_levels: model.effort_levels.clone(),
-        }
-    }
 }
 
 impl From<&CodexDiscoveryModel> for ModelOption {

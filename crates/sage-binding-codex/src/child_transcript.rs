@@ -12,7 +12,7 @@ const MAX_TEXT_BYTES: usize = 16_384;
     expect(unreachable_pub, reason = "re-exported for test support only")
 )]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
-pub enum ChildTranscriptError {
+pub(crate) enum ChildTranscriptError {
     #[error("child transcript read was rejected")]
     Rejected,
     #[error("child transcript response is too large")]

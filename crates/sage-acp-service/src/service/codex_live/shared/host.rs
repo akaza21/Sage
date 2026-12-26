@@ -179,9 +179,7 @@ impl CodexSharedHost {
         let mut inner = lock(&self.inner);
         if matches!(inner.handshake, HandshakeState::Ready) {
             drop(inner);
-            if let Some(done_bytes) = codex::host_initialized_frame()
-                && let Ok(done_frame) = OutboundFrame::new(done_bytes)
-            {
+            if let Ok(done_frame) = OutboundFrame::new(codex::host_initialized_frame()) {
                 let _ = self.write_raw(&done_frame);
             }
             inner = lock(&self.inner);

@@ -1,21 +1,12 @@
 use crate::{manifest::Platform, request::RequestError};
 use sage_acp_protocol::contract::ContractError;
 
-pub(super) fn observed_platform() -> Platform {
-    #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
-    {
-        Platform::MacosAarch64
-    }
-    #[cfg(all(target_os = "macos", target_arch = "x86_64"))]
-    {
-        Platform::MacosX86_64
-    }
-    #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
-    {
+pub(super) const fn observed_platform() -> Platform {
+    if cfg!(target_os = "linux") {
         Platform::LinuxX86_64
-    }
-    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
-    {
+    } else if cfg!(target_os = "macos") {
+        Platform::MacosAarch64
+    } else {
         Platform::WindowsX86_64
     }
 }

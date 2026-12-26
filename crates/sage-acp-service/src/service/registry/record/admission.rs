@@ -162,7 +162,7 @@ impl BindingRecord {
             Admission::Codex(admission) => admission.admitted().map(|binding| BoundBuild {
                 reported_version: binding.harness_version().to_owned(),
                 characterisation: binding.characterisation(),
-                account_model_discovery: binding.model_discovery_available().unwrap_or(false),
+                account_model_discovery: binding.model_discovery_available(),
                 start_mode: None,
                 forbidden_modes: (admission.model_catalog())
                     .forbidden_modes(binding.binding_digest()),

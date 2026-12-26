@@ -1,10 +1,8 @@
 use sage_acp_core::MessageFields;
 use sage_acp_protocol::access_mode::SessionAccessMode;
-use sage_domain::harness::HarnessCharacterisation;
 use serde_json::{Map, Value, json};
 
-use super::request::RequestError;
-use sage_acp_protocol::codex_protocol::PINNED_CODEX_VERSION;
+use super::{degrade::ObservedBuild, request::RequestError};
 
 #[derive(Debug, Clone, Copy, Default)]
 pub(crate) struct TurnSettings<'a> {
@@ -54,19 +52,8 @@ pub(crate) enum TurnPolicySurface {
 }
 
 impl TurnPolicySurface {
-    pub(super) fn from_identity(
-        observed: Option<HarnessCharacterisation>,
-        runtime_version: &str,
-    ) -> Self {
-        let supported = match observed {
-            Some(characterisation) => {
-                characterisation.runs_tested_features()
-                    && sage_acp_protocol::codex_compatibility::codex_build_policy(runtime_version)
-                        .access_policy
-            }
-            None => runtime_version == PINNED_CODEX_VERSION,
-        };
-        if supported {
+    pub(super) fn of(build: &ObservedBuild) -> Self {
+        if build.policy().access_policy {
             Self::Supported
         } else {
             Self::Unsupported
@@ -216,21 +203,22 @@ mod tests {
 
     #[test]
     fn only_a_tested_or_newer_admitted_release_takes_the_turn_policies() {
-        use HarnessCharacterisation::{Characterised, NewerThanTested, Uncharacterised};
-        for (observed, version, supported) in [
-            (Some(Characterised), PINNED_CODEX_VERSION, true),
-            (Some(NewerThanTested), "0.175.0", true),
-            (Some(NewerThanTested), "99.0.0", false),
-            (Some(NewerThanTested), "0.166.9", false),
-            (Some(Uncharacterised), PINNED_CODEX_VERSION, false),
-            (None, PINNED_CODEX_VERSION, true),
-            (None, "99.0.0", false),
+        use sage_acp_protocol::codex_protocol::PINNED_CODEX_VERSION;
+        use sage_domain::harness::HarnessCharacterisation::{
+            Characterised, NewerThanTested, Uncharacterised,
+        };
+        for (characterisation, version, supported) in [
+            (Characterised, PINNED_CODEX_VERSION, true),
+            (NewerThanTested, "0.175.0", true),
+            (NewerThanTested, "99.0.0", false),
+            (NewerThanTested, "0.166.9", false),
+            (Uncharacterised, PINNED_CODEX_VERSION, false),
         ] {
-            assert_eq!(
-                TurnPolicySurface::from_identity(observed, version) == TurnPolicySurface::Supported,
-                supported,
-                "{observed:?} {version}"
-            );
+            let build = ObservedBuild {
+                version: version.into(),
+                characterisation,
+            };
+            assert_eq!(build.policy().access_policy, supported, "{build:?}");
         }
     }
 

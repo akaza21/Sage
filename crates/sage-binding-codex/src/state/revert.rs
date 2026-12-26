@@ -1,5 +1,5 @@
 use super::{AdapterError, CodexAdapter, RequestKind};
-use serde_json::Value;
+use serde_json::{Value, json};
 
 use crate::request::OutgoingRequest;
 use sage_acp_core::{MessageFields, NativeRpcReply};
@@ -54,7 +54,13 @@ impl CodexAdapter {
         native_turn: &str,
     ) -> Result<OutgoingRequest, AdapterError> {
         let thread = self.thread()?;
-        self.reserve(OutgoingRequest::thread_revert(id, &thread, native_turn)?)
+        let params = json!({"beforeTurnId": native_turn});
+        self.reserve(OutgoingRequest::on_thread(
+            id,
+            RequestKind::ThreadRevert,
+            &thread,
+            params,
+        )?)
     }
 
     pub fn reverted(&self, client_message_id: &str) -> bool {

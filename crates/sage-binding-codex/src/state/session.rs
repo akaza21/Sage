@@ -3,6 +3,8 @@ use super::{
     AdapterError, CodexAdapter, ExternalId, ExternalKind, OutgoingRequest, RequestKind,
     ScopedExternalId,
 };
+use serde_json::json;
+
 use sage_acp_protocol::{contract::RequiredText, intent::ModelId};
 
 impl CodexAdapter {
@@ -24,7 +26,7 @@ impl CodexAdapter {
 
     pub fn initialized(&self) -> Result<Vec<u8>, AdapterError> {
         self.require_method(|_| true)?;
-        Ok(initialized_notification()?)
+        Ok(initialized_notification())
     }
 
     pub fn start(
@@ -33,7 +35,7 @@ impl CodexAdapter {
         root: &NativeProjectRoot,
         model: Option<&ModelId>,
     ) -> Result<OutgoingRequest, AdapterError> {
-        self.require_method(|methods| methods.snapshot.new_session)?;
+        self.require_method(|methods| methods.new_session)?;
         self.open(root, OutgoingRequest::start(id, root, model)?)
     }
 
@@ -44,7 +46,7 @@ impl CodexAdapter {
         root: &NativeProjectRoot,
         model: Option<&ModelId>,
     ) -> Result<OutgoingRequest, AdapterError> {
-        self.require_method(|methods| methods.snapshot.resume_session)?;
+        self.require_method(|methods| methods.resume_session)?;
         let request = OutgoingRequest::resume(id, external_thread_id, root, model)?;
         self.open(root, request)
     }
@@ -65,7 +67,7 @@ impl CodexAdapter {
         id: u64,
         external_thread_id: &ExternalId,
     ) -> Result<OutgoingRequest, AdapterError> {
-        self.require_method(|methods| methods.snapshot.load_session)?;
+        self.require_method(|methods| methods.load_session)?;
         self.reserve(OutgoingRequest::read(id, external_thread_id)?)
     }
 
@@ -74,12 +76,12 @@ impl CodexAdapter {
         id: u64,
         cursor: Option<&RequiredText<512>>,
     ) -> Result<OutgoingRequest, AdapterError> {
-        self.require_method(|methods| methods.models)?;
+        self.require_method(|methods| methods.model_change_during_turn)?;
         self.reserve(OutgoingRequest::models(id, cursor)?)
     }
 
     pub fn cancel(&mut self, id: u64) -> Result<OutgoingRequest, AdapterError> {
-        self.require_method(|methods| methods.snapshot.cancel)?;
+        self.require_method(|methods| methods.cancel)?;
         let thread = self.thread()?;
         let turn = self.active_turn_id()?;
         let request = self.reserve(OutgoingRequest::interrupt(id, &thread, &turn)?)?;
@@ -90,8 +92,13 @@ impl CodexAdapter {
     }
 
     pub fn close(&mut self, id: u64) -> Result<OutgoingRequest, AdapterError> {
-        self.require_method(|methods| methods.snapshot.close_session)?;
+        self.require_method(|methods| methods.close_session)?;
         let thread = self.thread()?;
-        self.reserve(OutgoingRequest::unsubscribe(id, &thread)?)
+        self.reserve(OutgoingRequest::on_thread(
+            id,
+            RequestKind::Unsubscribe,
+            &thread,
+            json!({}),
+        )?)
     }
 }

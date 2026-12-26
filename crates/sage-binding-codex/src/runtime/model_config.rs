@@ -1,42 +1,90 @@
 use super::{
     CodexRuntime,
-    support::{effort_option, model_option, thread_config},
+    support::{effort_option, effort_select, map_adapter, model_option, one, thread_config},
 };
-use sage_acp_core::{AdapterEgress, AdapterEvent, AdapterRuntimeError, OrAdapterError};
+use crate::{incoming::ModelDescriptor, request::RequestKind, turn_policy::TurnSettings};
+use sage_acp_core::{
+    AdapterBatch, AdapterEgress, AdapterEvent, AdapterModel, AdapterRuntimeError, NativeRpcReply,
+    OrAdapterError, Prompt,
+};
 use sage_acp_protocol::{
+    access_mode::SessionAccessMode,
+    contract::{BoundedVec, RequiredText},
     intent::{ModelId, PageCursor},
-    session_config::{ConfigIntent, ConfigMutation, ConfigValue},
+    session_config::{
+        ConfigId, ConfigIntent, ConfigMutation, ConfigOption, ConfigValue, ConfirmedModel,
+        SessionConfig,
+    },
 };
 use sage_core::limits::LIMITS;
 
-use super::super::incoming::ModelDescriptor;
+type EffortId = RequiredText<512>;
 
 #[derive(Debug, Default)]
-pub(super) struct ModelCatalog {
-    models: Vec<ModelDescriptor>,
-    pub(super) choice: Option<ModelId>,
+pub(super) struct ModelState {
+    catalog: Vec<ModelDescriptor>,
+    pub(super) selected: Option<ModelId>,
+    reported: Option<ModelId>,
+    choice: Option<ModelId>,
+    effort: Option<EffortId>,
+    starting_effort: Option<EffortId>,
+    requested: bool,
+    pub(super) idle_only: bool,
+    entries: usize,
+    bytes: usize,
+    next_cursor: Option<PageCursor>,
+    pages_seen: u64,
+    pub(super) config: Option<SessionConfig>,
 }
 
-#[derive(Debug, Default)]
-pub(super) struct LaunchEffort {
-    bound: Option<sage_acp_protocol::contract::RequiredText<512>>,
-    starting: Option<sage_acp_protocol::contract::RequiredText<512>>,
-}
-
-impl ModelCatalog {
-    fn extend(&mut self, page: &[ModelDescriptor]) {
+impl ModelState {
+    fn extend(&mut self, page: Vec<ModelDescriptor>) {
         for model in page {
-            if self.models.len() >= LIMITS.wire.models_or_config_entries as usize {
+            if self.catalog.len() >= LIMITS.wire.models_or_config_entries as usize {
                 return;
             }
-            if !self.models.iter().any(|known| known.id == model.id) {
-                self.models.push(model.clone());
+            if self.find(model.id.as_str()).is_none() {
+                self.catalog.push(model);
             }
         }
     }
 
     pub(super) fn find(&self, id: &str) -> Option<&ModelDescriptor> {
-        self.models.iter().find(|model| model.id.as_str() == id)
+        self.catalog.iter().find(|model| model.id.as_str() == id)
+    }
+
+    fn selected_model(&self) -> Option<&ModelDescriptor> {
+        self.find(self.selected.as_ref()?.as_str())
+    }
+
+    fn confirmed(&self) -> Option<&ModelDescriptor> {
+        self.selected_model()
+            .filter(|_| self.reported == self.selected)
+    }
+
+    pub(super) fn reported_name(&self) -> Option<String> {
+        self.reported
+            .as_ref()
+            .map(|model| model.as_str().to_owned())
+    }
+
+    fn all_pages_seen(&self) -> bool {
+        self.pages_seen >= LIMITS.codex.model_catalog_pages
+    }
+}
+
+impl ModelDescriptor {
+    pub(super) fn effort(&self, id: &str) -> Option<&EffortId> {
+        let mut levels = self.supported_efforts.iter().map(|level| &level.id);
+        levels.find(|level| level.as_str() == id)
+    }
+
+    fn offers(&self, effort: &EffortId) -> bool {
+        self.effort(effort.as_str()).is_some()
+    }
+
+    pub(super) fn offered_default(&self) -> Option<&EffortId> {
+        self.effort(self.default_effort.as_ref()?.as_str())
     }
 }
 
@@ -44,44 +92,35 @@ impl CodexRuntime {
     pub(super) fn discard_invalid_model_page(
         &mut self,
         id: u64,
-    ) -> Result<sage_acp_core::AdapterBatch, AdapterRuntimeError> {
+    ) -> Result<AdapterBatch, AdapterRuntimeError> {
         if self.inner.fork_pending() == Some(id) {
-            self.inner.complete_fork(id).map_err(super::map_adapter)?;
-            self.native_rpc_reply = Some(sage_acp_core::NativeRpcReply::TooLarge);
-            return super::support::one(AdapterEvent::IgnoredLate);
+            self.inner.complete_fork(id).map_err(map_adapter)?;
+            self.native_rpc_reply = Some(NativeRpcReply::TooLarge);
+            return one(AdapterEvent::IgnoredLate);
         }
-        if self.inner.pending_kind(id) != Some(super::super::request::RequestKind::Models) {
+        if self.inner.pending_kind(id) != Some(RequestKind::Models) {
             return Err(AdapterRuntimeError::Frame);
         }
-        let removed = self.inner.take_pending(id);
-        debug_assert_eq!(removed, Some(super::super::request::RequestKind::Models));
-        self.next_model_cursor = None;
-        super::support::one(AdapterEvent::IgnoredLate)
+        self.inner.take_pending(id);
+        self.models.next_cursor = None;
+        one(AdapterEvent::IgnoredLate)
     }
 
     pub(super) fn reset_session_model(&mut self, model: Option<ModelId>) {
-        self.selected_model_id = model;
-        self.reported_model_id = None;
-        self.selected_model = None;
-        self.session_config = None;
-        self.selected_effort = None;
-        self.launch_effort.starting = self.launch_effort.bound.clone();
-        self.model_catalog = ModelCatalog::default();
-        self.model_list_requested = false;
-        self.model_catalog_idle_only = false;
-        self.model_catalog_entries = 0;
-        self.model_catalog_bytes = 0;
-        self.next_model_cursor = None;
-        self.model_pages_seen = 0;
+        self.models = ModelState {
+            selected: model,
+            starting_effort: self.launch_effort.clone(),
+            ..Default::default()
+        };
     }
 
     pub(super) fn bind_launch_effort(&mut self, choices: &[ConfigMutation]) {
-        self.launch_effort.bound = choices.iter().find_map(|choice| match choice {
+        self.launch_effort = choices.iter().find_map(|choice| match choice {
             ConfigMutation::Option {
                 config_id,
                 value: ConfigValue::Select { value },
             } if config_id.as_str() == EFFORT_CONFIG_ID => {
-                sage_acp_protocol::contract::RequiredText::new("effort", value.as_str()).ok()
+                EffortId::new("effort", value.as_str()).ok()
             }
             _ => None,
         });
@@ -90,129 +129,91 @@ impl CodexRuntime {
     pub(super) fn adopt_ready_settings(
         &mut self,
         model: Option<ModelId>,
-        reported: Option<sage_acp_protocol::contract::RequiredText<512>>,
+        reported: Option<EffortId>,
     ) {
         self.adopt_reported_settings(model, reported);
         self.settle_launch_effort();
     }
 
     fn settle_launch_effort(&mut self) {
-        let Some(model) = self
-            .selected_model
-            .as_ref()
-            .filter(|model| self.reported_model_id.as_ref() == Some(&model.id))
-        else {
+        if self.models.confirmed().is_none() {
             return;
-        };
-        let Some(level) = self.launch_effort.starting.take() else {
-            return;
-        };
-        if self.selected_effort.is_none()
-            && model
-                .supported_efforts
-                .iter()
-                .any(|offered| offered.id == level)
-        {
-            self.apply_effort(level);
+        }
+        let level = self.models.starting_effort.take();
+        let model = self.models.confirmed();
+        let level = level.filter(|level| model.is_some_and(|model| model.offers(level)));
+        if level.is_some() && self.models.effort.is_none() {
+            self.models.effort = level;
+            self.refresh_model_config();
         }
     }
 
     pub(super) fn catalogue_pending(&self) -> bool {
-        self.inner
-            .awaits(super::super::request::RequestKind::Models)
+        self.inner.awaits(RequestKind::Models)
     }
 
     pub(super) fn adopt_reported_settings(
         &mut self,
         model: Option<ModelId>,
-        effort: Option<sage_acp_protocol::contract::RequiredText<512>>,
+        effort: Option<EffortId>,
     ) {
+        let models = &mut self.models;
         if effort.is_some() {
-            self.launch_effort.starting = None;
+            models.starting_effort = None;
         }
-        if let Some(model) = &model {
-            if self.selected_model_id.as_ref() != Some(model) {
-                self.selected_effort = None;
+        if model.is_some() {
+            if models.selected != model {
+                models.effort = None;
             }
-            self.model_catalog.choice = None;
-            self.selected_model = self.model_catalog.find(model.as_str()).cloned();
-            self.selected_model_id = Some(model.clone());
+            models.choice = None;
+            models.selected.clone_from(&model);
         }
-        self.reported_model_id = model;
-        let runs = |effort: &sage_acp_protocol::contract::RequiredText<512>| {
-            self.selected_model.as_ref().is_none_or(|model| {
-                model
-                    .supported_efforts
-                    .iter()
-                    .any(|supported| supported.id == *effort)
-            })
-        };
-        self.selected_effort = effort.or(self.selected_effort.take().filter(runs));
+        models.reported = model;
+        let kept = (models.effort.take())
+            .filter(|effort| (models.selected_model()).is_none_or(|model| model.offers(effort)));
+        models.effort = effort.or(kept);
         self.refresh_model_config();
     }
 
     pub(super) fn refresh_model_config(&mut self) {
-        let model = self
-            .selected_model
-            .as_ref()
-            .filter(|model| self.reported_model_id.as_ref() == Some(&model.id));
-        let effort = self.selected_effort.as_ref();
-        let runs = effort.or(model.and_then(|model| {
-            let default = model.default_effort.as_ref()?;
-            let offered = model.supported_efforts.iter();
-            offered.map(|level| &level.id).find(|id| *id == default)
-        }));
+        let model = self.models.confirmed();
+        let reported = self.models.reported.as_ref();
+        let effort = self.models.effort.as_ref();
+        let runs = effort.or(model.and_then(ModelDescriptor::offered_default));
         let catalogue_read =
-            self.model_pages_seen > 0 || (self.model_list_requested && !self.catalogue_pending());
-        let options = model
-            .zip(runs)
-            .and_then(|(model, effort)| effort_option(model, effort.as_str()))
-            .into_iter()
-            .chain(
-                self.reported_model_id
-                    .as_ref()
-                    .filter(|_| catalogue_read)
-                    .map(|id| model_option(&self.model_catalog.models, id)),
-            );
-        let confirmed_model = self.reported_model_id.as_ref().map(|id| {
-            sage_acp_protocol::session_config::ConfirmedModel {
-                id: id.clone(),
-                name: model.map(|model| model.name.clone()),
-            }
+            self.models.pages_seen > 0 || (self.models.requested && !self.catalogue_pending());
+        let efforts =
+            (model.zip(runs)).and_then(|(model, effort)| effort_option(model, effort.as_str()));
+        let listed =
+            (reported.filter(|_| catalogue_read)).map(|id| model_option(&self.models.catalog, id));
+        let confirmed_model = reported.map(|id| ConfirmedModel {
+            id: id.clone(),
+            name: model.map(|model| model.name.clone()),
         });
         let known = confirmed_model.is_some() || effort.is_some();
         let mut config = thread_config(
-            sage_acp_protocol::session_config::SessionConfig {
+            SessionConfig {
                 confirmed_model,
                 confirmed_effort: effort.cloned(),
                 ..Default::default()
             },
-            options,
+            efforts.into_iter().chain(listed),
         );
-        let unlisted = self.reported_model_id.is_some() && model.is_none();
+        let unlisted = reported.is_some() && model.is_none();
+        let undecided =
+            runs.is_none() && model.is_some_and(|model| !model.supported_efforts.is_empty());
         let unreported = [
-            ("model", self.reported_model_id.is_some() && !catalogue_read),
-            (
-                EFFORT_CONFIG_ID,
-                unlisted
-                    || runs.is_none()
-                        && model.is_some_and(|model| !model.supported_efforts.is_empty()),
-            ),
+            (MODEL_CONFIG_ID, reported.is_some() && !catalogue_read),
+            (EFFORT_CONFIG_ID, unlisted || undecided),
         ]
         .into_iter()
         .filter(|(_, unreported)| *unreported)
-        .map(|(id, _)| sage_acp_protocol::session_config::ConfigId::new("configId", id))
+        .map(|(id, _)| ConfigId::new("configId", id))
         .collect::<Result<Vec<_>, _>>()
         .expect("fixed option ids");
-        config.unreported = sage_acp_protocol::contract::BoundedVec::new("unreported", unreported)
-            .expect("two options at most");
-        self.session_config =
+        config.unreported = BoundedVec::new("unreported", unreported).expect("two options at most");
+        self.models.config =
             (known || !config.config_options.as_slice().is_empty()).then_some(config);
-    }
-
-    pub(super) fn apply_effort(&mut self, effort: sage_acp_protocol::contract::RequiredText<512>) {
-        self.selected_effort = Some(effort);
-        self.refresh_model_config();
     }
 
     pub(super) fn configure_thread(
@@ -232,72 +233,54 @@ impl CodexRuntime {
         else {
             return Err(AdapterRuntimeError::Operation);
         };
-        if config_id.as_str() != EFFORT_CONFIG_ID && config_id.as_str() != "model" {
-            return Err(AdapterRuntimeError::Operation);
-        }
-        self.session_config
-            .as_ref()
-            .or_operation()?
+        let config = self.models.config.as_ref().or_operation()?;
+        config
             .validate_value(config_id.as_str(), config_value)
             .or_operation()?;
-        if config_id.as_str() == "model" {
-            return self.apply_model(selected.as_str());
+        match config_id.as_str() {
+            MODEL_CONFIG_ID => self.apply_model(selected.as_str()),
+            EFFORT_CONFIG_ID => {
+                let model = self.models.selected_model().or_operation()?;
+                let level = model.effort(selected.as_str()).or_operation()?;
+                self.models.effort = Some(level.clone());
+                self.refresh_model_config();
+                Ok(())
+            }
+            _ => Err(AdapterRuntimeError::Operation),
         }
-        let effort = self
-            .selected_model
-            .as_ref()
-            .and_then(|model| {
-                model
-                    .supported_efforts
-                    .iter()
-                    .find(|effort| effort.id.as_str() == selected.as_str())
-            })
-            .or_operation()?
-            .id
-            .clone();
-        self.apply_effort(effort);
-        Ok(())
     }
 
     fn apply_model(&mut self, id: &str) -> Result<(), AdapterRuntimeError> {
-        let Some(model) = self.model_catalog.find(id).cloned() else {
-            return if self.reported_model_id.as_ref().map(|model| model.as_str()) == Some(id) {
-                Ok(())
-            } else {
-                Err(AdapterRuntimeError::Operation)
-            };
+        let Some(model) = self.models.find(id) else {
+            let current = self.models.reported.as_ref();
+            return (current.is_some_and(|model| model.as_str() == id))
+                .then_some(())
+                .or_operation();
         };
-        let offered = |effort: &&sage_acp_protocol::contract::RequiredText<512>| {
-            model
-                .supported_efforts
-                .iter()
-                .any(|supported| supported.id == **effort)
-        };
-        self.selected_effort = self
-            .selected_effort
-            .as_ref()
-            .filter(offered)
-            .or(model.default_effort.as_ref().filter(offered))
+        let effort = (self.models.effort.as_ref())
+            .filter(|effort| model.offers(effort))
+            .or(model.offered_default())
             .or(model.supported_efforts.first().map(|effort| &effort.id))
             .cloned();
-        self.model_catalog.choice = Some(model.id.clone());
-        self.reported_model_id = Some(model.id.clone());
-        self.selected_model_id = Some(model.id.clone());
-        self.selected_model = Some(model);
+        let id = Some(model.id.clone());
+        self.models.effort = effort;
+        self.models.choice.clone_from(&id);
+        self.models.reported.clone_from(&id);
+        self.models.selected = id;
         self.refresh_model_config();
         Ok(())
     }
 
     pub(super) fn prompt_request(
         &mut self,
-        prompt: &sage_acp_core::Prompt,
-        client_message_id: &sage_acp_protocol::contract::RequiredText<512>,
-        access_mode: sage_acp_protocol::access_mode::SessionAccessMode,
+        prompt: &Prompt,
+        client_message_id: &RequiredText<512>,
+        access_mode: SessionAccessMode,
     ) -> Result<AdapterEgress, AdapterRuntimeError> {
-        let model = self.model_catalog.choice.clone();
-        let effort = self.selected_effort.clone();
-        let thread_model = self.reported_model_id.clone();
-        let settings = super::super::turn_policy::TurnSettings {
+        let model = self.models.choice.clone();
+        let effort = self.models.effort.clone();
+        let thread_model = self.models.reported.clone();
+        let settings = TurnSettings {
             model: model.as_ref(),
             effort: effort.as_ref(),
             thread_model: thread_model.as_ref(),
@@ -309,95 +292,93 @@ impl CodexRuntime {
     }
 
     pub(super) fn request_model_config(&mut self) -> Option<AdapterEgress> {
-        if self.model_list_requested {
+        if self.models.requested {
             return self.request_next_model_page();
         }
         let egress = self.request(|adapter, id| adapter.models(id, None)).ok()?;
-        self.model_list_requested = true;
+        self.models.requested = true;
         Some(egress)
     }
 
+    pub(super) fn model_page_command(
+        &mut self,
+        cursor: Option<&PageCursor>,
+    ) -> Result<AdapterEgress, AdapterRuntimeError> {
+        if self.models.idle_only || self.models.all_pages_seen() {
+            return Err(AdapterRuntimeError::Operation);
+        }
+        let egress = self.request(|adapter, id| adapter.models(id, cursor))?;
+        self.models.requested = true;
+        self.models.next_cursor = None;
+        Ok(egress)
+    }
+
     fn request_next_model_page(&mut self) -> Option<AdapterEgress> {
-        if self.model_pages_seen >= LIMITS.codex.model_catalog_pages {
+        if self.models.all_pages_seen() {
             return None;
         }
-        let cursor = self.next_model_cursor.take()?;
+        let cursor = self.models.next_cursor.take()?;
         self.request(|adapter, id| adapter.models(id, Some(&cursor)))
             .ok()
     }
 
-    fn reject_model_page(&mut self) -> (AdapterEvent, Option<AdapterEgress>) {
-        self.next_model_cursor = None;
-        (AdapterEvent::IgnoredLate, None)
-    }
-
     pub(super) fn apply_model_page(
         &mut self,
-        models: Vec<super::super::incoming::ModelDescriptor>,
+        page: Vec<ModelDescriptor>,
         next_cursor: Option<PageCursor>,
     ) -> (AdapterEvent, Option<AdapterEgress>) {
-        let page = models;
-        let Ok(models) = super::support::model_values(&page) else {
-            return self.reject_model_page();
-        };
-        let entries = self.model_catalog_entries.saturating_add(models.len());
-        let Some(bytes) = models
-            .iter()
-            .try_fold(self.model_catalog_bytes, |total, model| {
-                total.checked_add(model.actual_bytes()?)
+        let models: Vec<_> = (page.iter())
+            .map(|model| AdapterModel {
+                id: model.id.clone(),
+                name: model.name.clone(),
+                is_default: model.is_default,
             })
-        else {
-            return self.reject_model_page();
+            .collect();
+        let entries = self.models.entries.saturating_add(models.len());
+        let bytes = (models.iter()).try_fold(self.models.bytes, |total, model| {
+            total.checked_add(model.actual_bytes()?)
+        });
+        let bytes = bytes.filter(|bytes| {
+            *bytes <= LIMITS.wire.models_or_config_bytes as usize
+                && entries <= LIMITS.wire.models_or_config_entries as usize
+        });
+        let Some(bytes) = bytes else {
+            self.models.next_cursor = None;
+            return (AdapterEvent::IgnoredLate, None);
         };
-        if entries > LIMITS.wire.models_or_config_entries as usize
-            || bytes > LIMITS.wire.models_or_config_bytes as usize
-        {
-            return self.reject_model_page();
-        }
-        self.model_catalog_entries = entries;
-        self.model_catalog_bytes = bytes;
-        self.next_model_cursor = next_cursor.clone();
-        self.model_pages_seen += 1;
-        self.model_catalog.extend(&page);
-        if let Some(model) = self
-            .selected_model_id
-            .as_ref()
-            .and_then(|id| self.model_catalog.find(id.as_str()))
-        {
-            self.selected_model = Some(model.clone());
-        }
+        self.models.entries = entries;
+        self.models.bytes = bytes;
+        self.models.next_cursor.clone_from(&next_cursor);
+        self.models.pages_seen += 1;
+        self.models.extend(page);
         self.refresh_model_config();
         self.settle_launch_effort();
-        if self.model_catalog_idle_only {
-            (AdapterEvent::IgnoredLate, None)
-        } else {
-            let egress = if self.inner.has_bound_thread() {
-                self.request_next_model_page()
-            } else {
-                None
-            };
-            (
-                AdapterEvent::Models {
-                    models,
-                    next_cursor,
-                },
-                egress,
-            )
+        if self.models.idle_only {
+            return (AdapterEvent::IgnoredLate, None);
         }
+        let egress = (self.inner.has_bound_thread())
+            .then(|| self.request_next_model_page())
+            .flatten();
+        let event = AdapterEvent::Models {
+            models,
+            next_cursor,
+        };
+        (event, egress)
     }
 }
 
 pub(super) const EFFORT_CONFIG_ID: &str = "effort";
+const MODEL_CONFIG_ID: &str = "model";
 
 pub fn launch_effort_option(
     model: &sage_domain::harness::ModelOption,
     effort: &str,
-) -> Option<sage_acp_protocol::session_config::ConfigOption> {
+) -> Option<ConfigOption> {
     if !model.lists_effort(effort) {
         return None;
     }
     let levels = model.effort_levels.iter().flatten();
-    serde_json::from_value(super::support::effort_select(
+    serde_json::from_value(effort_select(
         levels.map(|level| (level.as_str(), None)),
         effort,
     ))

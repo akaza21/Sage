@@ -1,6 +1,9 @@
 use std::{ffi::OsString, path::PathBuf};
 
 use sage_acp_core::{inherited_environment, set_variable};
+use sage_acp_protocol::intent::CapabilitySnapshotV1;
+
+use crate::degrade::ObservedBuild;
 
 use super::{AdmittedCodexBinding, BINDING_ID, EntrypointIdentity};
 
@@ -10,8 +13,6 @@ pub enum CodexAdmissionUnavailable {
     IndependentAdmission,
     #[error("the admitted Codex Binding changed after admission")]
     Drift,
-    #[error(transparent)]
-    Projection(#[from] super::super::degrade::ProjectionUnavailable),
 }
 
 impl AdmittedCodexBinding {
@@ -32,15 +33,12 @@ impl AdmittedCodexBinding {
     }
 
     pub fn harness_version(&self) -> &str {
-        &self.harness_version
+        &self.build.version
     }
 
     pub fn refuses_edits(&self) -> bool {
         cfg!(windows)
-            && self.is_observed()
-            && self
-                .read_config()
-                .is_ok_and(|config| leaves_windows_sandbox_off(&config))
+            && (self.read_config()).is_ok_and(|config| leaves_windows_sandbox_off(&config))
     }
 
     fn read_config(&self) -> std::io::Result<String> {
@@ -59,24 +57,15 @@ impl AdmittedCodexBinding {
     }
 
     pub(super) fn codex_home(&self) -> Option<&str> {
-        self.observed.as_ref()?.codex_home.as_deref()
-    }
-
-    pub(crate) fn is_observed(&self) -> bool {
-        self.observed.is_some()
+        self.codex_home.as_deref()
     }
 
     pub fn characterisation(&self) -> sage_domain::harness::HarnessCharacterisation {
-        self.characterisation
+        self.build.characterisation
     }
 
-    pub(super) fn observed_build(&self) -> Option<super::super::degrade::ObservedBuild<'_>> {
-        self.observed
-            .is_some()
-            .then(|| super::super::degrade::ObservedBuild {
-                reported_version: &self.harness_version,
-                characterisation: self.characterisation,
-            })
+    pub(crate) fn build(&self) -> &ObservedBuild {
+        &self.build
     }
 
     pub fn entrypoint(&self) -> &EntrypointIdentity {
@@ -85,7 +74,7 @@ impl AdmittedCodexBinding {
 
     #[cfg(windows)]
     pub(crate) fn npm_launch(&self) -> Option<&super::NpmLaunch> {
-        self.observed.as_ref()?.npm.as_ref()
+        self.npm.as_ref()
     }
 
     pub(crate) fn is_same_installation(&self, other: &Self) -> bool {
@@ -107,22 +96,12 @@ impl AdmittedCodexBinding {
         environment
     }
 
-    pub fn capability_ceiling(
-        &self,
-    ) -> Result<sage_acp_protocol::intent::CapabilitySnapshotV1, CodexAdmissionUnavailable> {
-        let ceiling = super::super::manifest::pinned_capability_ceiling();
-        super::super::degrade::projected_capabilities(&ceiling, self.observed_build())
-            .map(|(snapshot, _)| snapshot)
-            .map_err(CodexAdmissionUnavailable::from)
+    pub fn capability_ceiling(&self) -> CapabilitySnapshotV1 {
+        self.build.capabilities()
     }
 
-    pub fn model_discovery_available(&self) -> Result<bool, CodexAdmissionUnavailable> {
-        super::super::degrade::projected_capabilities(
-            &super::super::manifest::pinned_capability_ceiling(),
-            self.observed_build(),
-        )
-        .map(|(_, available)| available)
-        .map_err(CodexAdmissionUnavailable::from)
+    pub fn model_discovery_available(&self) -> bool {
+        self.build.policy().session_extensions
     }
 }
 

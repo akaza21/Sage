@@ -55,13 +55,13 @@ impl CodexAdapter {
                 OutgoingRequest::turns_list(id, &child, cursor, false)?
             }
             NativeRead::ImportableSessions { excluded, .. } => {
-                self.require_method(|methods| methods.snapshot.native_session_import)?;
+                self.require_method(|methods| methods.native_session_import)?;
                 let root = self.native_root.as_ref();
                 let root = root.ok_or(AdapterError::CapabilityUnavailable)?;
                 OutgoingRequest::session_list(id, root, cursor, excluded)?
             }
             NativeRead::ImportTurns { thread_id, .. } => {
-                self.require_method(|methods| methods.snapshot.native_session_import)?;
+                self.require_method(|methods| methods.native_session_import)?;
                 if !self.listed_sessions.contains(thread_id) {
                     return Err(AdapterError::IdentityConflict);
                 }

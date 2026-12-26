@@ -1,4 +1,4 @@
-use serde_json::Value;
+use serde_json::{Value, json};
 
 use super::{AdapterError, CodexAdapter, RequestKind};
 use crate::request::OutgoingRequest;
@@ -213,7 +213,7 @@ impl CodexAdapter {
         kind: RequestKind,
         background: bool,
     ) -> Result<OutgoingRequest, AdapterError> {
-        let request = self.reserve(OutgoingRequest::fork_release(id, thread.as_str(), kind)?)?;
+        let request = self.reserve(OutgoingRequest::on_thread(id, kind, &thread, json!({}))?)?;
         if let Some(entry) = self.forks.unreleased_mut(thread.as_str()) {
             entry.state = ForkState::Loaded;
         }
@@ -253,7 +253,7 @@ impl CodexAdapter {
     }
 
     pub fn fork(&mut self, id: u64, before: Option<&str>) -> Result<OutgoingRequest, AdapterError> {
-        self.require_method(|methods| methods.snapshot.rewind.fork_at)?;
+        self.require_method(|methods| methods.rewind.fork_at)?;
         if before.is_some_and(|turn| turn.starts_with(super::REJECTED_TURN)) {
             return Err(AdapterError::ForeignRequest);
         }

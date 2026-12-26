@@ -1,3 +1,5 @@
+use serde_json::Value;
+
 use super::{AdapterError, CodexAdapter, RequestKind};
 use crate::request::OutgoingRequest;
 
@@ -15,7 +17,11 @@ impl CodexAdapter {
         {
             return Err(AdapterError::TurnIntentConflict);
         }
-        self.reserve(OutgoingRequest::rate_limits_read(id)?)
+        self.reserve(OutgoingRequest::build(
+            id,
+            RequestKind::RateLimitsRead,
+            Value::Null,
+        )?)
     }
 
     pub(crate) fn rate_limits_read_pending(&self) -> bool {

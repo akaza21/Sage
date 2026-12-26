@@ -1,23 +1,25 @@
 use serde_json::json;
 
-use sage_acp_protocol::contract::RequiredText;
+use sage_acp_protocol::intent::ExternalId;
+
+use crate::child_transcript::{SESSION_PAGE, TURN_PAGE};
 
 use super::{NativeProjectRoot, OutgoingRequest, RequestError, RequestKind};
 
 impl OutgoingRequest {
     pub(crate) fn turns_list(
         id: u64,
-        thread_id: &RequiredText<512>,
+        thread_id: &ExternalId,
         cursor: Option<&str>,
         newest_first: bool,
     ) -> Result<Self, RequestError> {
-        Self::build(
+        Self::on_thread(
             id,
             RequestKind::TurnsList,
+            thread_id,
             json!({
-                "threadId": thread_id.as_str(),
                 "cursor": cursor,
-                "limit": super::super::child_transcript::TURN_PAGE,
+                "limit": TURN_PAGE,
                 "itemsView": "full",
                 "sortDirection": if newest_first { "desc" } else { "asc" }
             }),
@@ -40,7 +42,7 @@ impl OutgoingRequest {
                 "useStateDbOnly": true,
                 "excludedThreadIds": excluded,
                 "cursor": cursor,
-                "limit": super::super::child_transcript::SESSION_PAGE,
+                "limit": SESSION_PAGE,
                 "sortKey": "updated_at",
                 "sortDirection": "desc"
             }),
