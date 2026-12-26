@@ -97,9 +97,9 @@ pub(super) fn upgrade(connection: &mut Connection, target: u32) -> AppResult<()>
             apply_early_version(connection, next)?;
         } else {
             apply_versions(connection, version + 1..=next)?;
-        }
-        if classify_connection(connection)?.version() != next {
-            return invalid("database did not reach the expected schema version");
+            if classify_connection(connection)?.version() != next {
+                return invalid("database did not reach the expected schema version");
+            }
         }
         version = next;
     }
