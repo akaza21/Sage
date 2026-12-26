@@ -1,6 +1,6 @@
 use std::sync::{Arc, Mutex};
 
-use sage_acp_core::{ArtifactCapability, ArtifactToolError};
+use sage_acp_core::{ArtifactCapability, ArtifactToolError, UnsavedArtifact};
 use sage_core::artifacts::{
     ArtifactKind, ArtifactRecord, ArtifactSummary, CreateArtifactInput,
     MAX_ANNOTATIONS_PER_ARTIFACT, MAX_CONTENT_BYTES, UpdateArtifactInput,
@@ -16,7 +16,7 @@ use super::mcp::{
     UpdateArtifactArgs, call_artifact_tool,
 };
 use super::sanitize::validate_artifact_payload;
-use super::{ArtifactsChangedNotice, ArtifactsNoticeSink};
+use super::{ArtifactChange, ArtifactsNotice, ArtifactsNoticeSink};
 
 pub struct StoreArtifactsPort {
     store: ArtifactStore,
@@ -40,14 +40,13 @@ impl StoreArtifactsPort {
         }
     }
 
-    fn emit_changed(&self, artifact_id: &str, version: i64) {
+    fn notify(&self, change: ArtifactChange) {
         let sink = lock(&self.notice_sink).clone();
         if let Some(sink) = sink {
-            sink(ArtifactsChangedNotice {
+            sink(ArtifactsNotice {
                 project_id: self.project_id.clone(),
                 chat_id: self.chat_id.clone(),
-                artifact_id: artifact_id.to_owned(),
-                version,
+                change,
             });
         }
     }
@@ -79,7 +78,10 @@ impl StoreArtifactsPort {
             .map_err(map_store_error)?;
         self.resolve_annotations(&args.artifact_id, args.resolved_annotation_ids, now_ms)?;
         let record = self.latest(&args.artifact_id)?;
-        self.emit_changed(&record.summary.id, record.summary.version);
+        self.notify(ArtifactChange::Saved {
+            artifact_id: record.summary.id.clone(),
+            version: record.summary.version,
+        });
         Ok(saved_artifact(record))
     }
 
@@ -147,7 +149,10 @@ impl ArtifactsMcpPort for StoreArtifactsPort {
                 now_ms: now_millis(),
             })
             .map_err(map_store_error)?;
-        self.emit_changed(&record.summary.id, record.summary.version);
+        self.notify(ArtifactChange::Saved {
+            artifact_id: record.summary.id.clone(),
+            version: record.summary.version,
+        });
         Ok(saved_artifact(record))
     }
 
@@ -179,6 +184,10 @@ impl ArtifactsMcpPort for StoreArtifactsPort {
         )
     }
 
+    fn write_refused(&self) {
+        self.notify(ArtifactChange::Refused);
+    }
+
     fn list_artifacts(&self) -> Result<Vec<ArtifactSummary>, ArtifactToolError> {
         self.store
             .list_artifacts(&self.project_id, &self.chat_id)
@@ -207,8 +216,19 @@ impl ArtifactCapability for StoreArtifactsPort {
         call_artifact_tool(self, tool_name, arguments)
     }
 
-    fn read_latest_content(&self, artifact_id: &str) -> Option<String> {
-        self.latest(artifact_id).ok().map(|record| record.content)
+    fn show_unsaved(&self, artifact: UnsavedArtifact) {
+        self.notify(ArtifactChange::Writing(artifact));
+    }
+
+    fn patched_content(
+        &self,
+        artifact_id: &str,
+        find: Option<&str>,
+        replace: Option<&str>,
+        append: Option<&str>,
+    ) -> Option<String> {
+        let current = self.latest(artifact_id).ok()?.content;
+        apply_patch(&current, find, replace, append).ok()
     }
 }
 

@@ -13,7 +13,7 @@ use gpui_kit_assets::IconName as AssetIcon;
 
 use crate::agent::chat_pane::annotations::{SELECT_TEXT_COMMENT_HINT, comment_card};
 use crate::agent::chat_pane::selectable_md::{
-    SelectionCaptureCallback, SelectionScope, scope_container,
+    SelectionCaptureCallback, SelectionScope, pane_scope_container,
 };
 use crate::mermaid::viewers::{ArtifactViewerKind, HtmlThumbKey, render_html_preview};
 use crate::theme::{MONO_FONT_FAMILY, SagePalette};
@@ -26,9 +26,12 @@ use super::artifact_diff::{render_code_comment_gutter, render_comments_drawer, r
 use super::artifact_explorer::render_artifact_explorer;
 use super::artifact_list::render_artifact_list;
 use super::artifact_menus::render_header_menu_overlay;
-use super::artifact_model::{ArtifactComment, ArtifactViewMode, hash_artifact_text, is_media};
+use super::artifact_model::{
+    ArtifactComment, ArtifactOrigin, ArtifactViewMode, hash_artifact_text, is_media,
+};
 use super::artifact_sync::{HtmlLiveTarget, sync_html_live};
 use super::artifact_toolbar::{ArtifactHeader, pane_bounds_tracker, render_artifact_header};
+use super::artifact_writing::render_writing_body;
 use super::artifacts::ChatArtifact;
 use super::{AgentRightPane, empty_state};
 
@@ -60,6 +63,19 @@ pub(super) fn render_artifacts(
         .active_chat_id
         .clone()
         .unwrap_or_default();
+    if let ArtifactOrigin::Writing { is_patch } = sel.origin {
+        pane.drop_html_live_capturing_thumb(cx);
+        let header = ArtifactHeader::new(pane, sel, &chat_id, sel.version);
+        return v_flex()
+            .flex_1()
+            .min_h_0()
+            .children(render_artifact_list(
+                pane, &artifacts, &sel.id, &chat_id, p, cx,
+            ))
+            .child(render_artifact_header(pane, sel, &header, p, cx))
+            .child(render_writing_body(pane, sel, is_patch, p))
+            .into_any_element();
+    }
     let draft = pane.artifact_editor.draft_for(&chat_id, &sel.id);
     let original = draft.map(|d| d.original.as_str()).unwrap_or(&sel.markdown);
     let current = draft.map(|d| d.edited.as_str()).unwrap_or(&sel.markdown);
@@ -236,7 +252,7 @@ fn render_preview_mode(
         .when(!is_media(sel.kind), |body| {
             body.child(render_reference_button(p, cx))
         });
-    let scoped = scope_container(
+    let scoped = pane_scope_container(
         "rp-artifact-preview-scope",
         SelectionScope::ArtifactPane,
         Some(on_selection),

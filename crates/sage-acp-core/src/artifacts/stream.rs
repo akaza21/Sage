@@ -1,15 +1,14 @@
-use sage_core::text::clip_utf8;
+use std::borrow::Cow;
 use std::collections::BTreeMap;
 use std::time::{Duration, Instant};
 
 use sage_core::artifacts::{ArtifactKind, MAX_CONTENT_BYTES};
-use serde_json::Value;
+use sage_core::text::clip_utf8;
+use serde_json::{Map, Value};
 
-use super::mcp_tools::ArtifactCapability;
 pub use super::partial_json::canonical_artifact_tool_name;
-pub(super) use super::partial_json::extract_active_block_excerpt;
-use super::partial_json::{extract_partial_json_bool, extract_partial_json_string};
-use super::types::ArtifactStreamEventV1;
+use super::partial_json::read_unfinished_object;
+use crate::host_tools::{ArtifactCapability, UnsavedArtifact};
 
 const MAX_CONCURRENT_STREAMS: usize = 4;
 const MAX_STREAM_BUFFER_BYTES: usize = MAX_CONTENT_BYTES + 16 * 1024;
@@ -18,10 +17,7 @@ const STREAM_THROTTLE: Duration = Duration::from_millis(80);
 struct ActiveStream {
     tool_name: &'static str,
     raw_json: String,
-    base_content: Option<String>,
-    last_emit: Option<Instant>,
-    last_content_len: usize,
-    emitted_once: bool,
+    last_shown: Option<(Instant, usize)>,
 }
 
 #[derive(Default)]
@@ -31,23 +27,18 @@ pub struct ArtifactStreamTracker {
 
 impl ArtifactStreamTracker {
     pub fn start_tool(&mut self, tool_call_id: &str, tool_name: &str) -> bool {
-        let Some(canonical) = canonical_artifact_tool_name(tool_name) else {
+        let Some(tool_name) = canonical_artifact_tool_name(tool_name) else {
             return false;
         };
         if self.active.len() >= MAX_CONCURRENT_STREAMS && !self.active.contains_key(tool_call_id) {
             return false;
         }
-        self.active.insert(
-            tool_call_id.to_owned(),
-            ActiveStream {
-                tool_name: canonical,
-                raw_json: String::new(),
-                base_content: None,
-                last_emit: None,
-                last_content_len: 0,
-                emitted_once: false,
-            },
-        );
+        let stream = ActiveStream {
+            tool_name,
+            raw_json: String::new(),
+            last_shown: None,
+        };
+        self.active.insert(tool_call_id.to_owned(), stream);
         true
     }
 
@@ -57,34 +48,27 @@ impl ArtifactStreamTracker {
         partial_json: &str,
         capability: Option<&dyn ArtifactCapability>,
     ) {
-        let Some(entry) = self.active.get_mut(tool_call_id) else {
+        let Some(stream) = self.active.get_mut(tool_call_id) else {
             return;
         };
-        if entry.raw_json.len().saturating_add(partial_json.len()) > MAX_STREAM_BUFFER_BYTES {
+        if stream.raw_json.len().saturating_add(partial_json.len()) > MAX_STREAM_BUFFER_BYTES {
             return;
         }
-        entry.raw_json.push_str(partial_json);
-        let Some(capability) = capability else {
-            return;
-        };
-        let now = Instant::now();
-        let throttled = entry
-            .last_emit
-            .is_some_and(|prev| now.duration_since(prev) < STREAM_THROTTLE);
-        if throttled && entry.emitted_once {
-            return;
+        stream.raw_json.push_str(partial_json);
+        if stream.is_due()
+            && let Some(capability) = capability
+            && let Some(fields) = read_unfinished_object(&stream.raw_json)
+        {
+            stream.show(tool_call_id, &fields, capability);
         }
-        Self::emit_from_raw(tool_call_id, entry, capability, true, now);
     }
 
     pub fn finish_tool(&mut self, tool_call_id: &str, capability: Option<&dyn ArtifactCapability>) {
-        let Some(mut entry) = self.active.remove(tool_call_id) else {
-            return;
-        };
-        if let Some(capability) = capability
-            && !entry.raw_json.is_empty()
+        if let Some(mut stream) = self.active.remove(tool_call_id)
+            && let Some(capability) = capability
+            && let Some(fields) = read_unfinished_object(&stream.raw_json)
         {
-            Self::emit_from_raw(tool_call_id, &mut entry, capability, true, Instant::now());
+            stream.show(tool_call_id, &fields, capability);
         }
     }
 
@@ -93,241 +77,75 @@ impl ArtifactStreamTracker {
         tool_call_id: &str,
         tool_name: &str,
         raw_input: &Value,
-        capability: Option<&dyn ArtifactCapability>,
+        capability: &dyn ArtifactCapability,
     ) {
-        let Some(canonical) = canonical_artifact_tool_name(tool_name) else {
-            return;
-        };
-        let Some(capability) = capability else {
-            return;
-        };
-        let Some(object) = raw_input.as_object() else {
-            return;
-        };
-        if !self.active.contains_key(tool_call_id) && !self.start_tool(tool_call_id, canonical) {
-            return;
-        }
-        let Some(entry) = self.active.get_mut(tool_call_id) else {
-            return;
-        };
-        let now = Instant::now();
-        if entry.emitted_once
-            && entry
-                .last_emit
-                .is_some_and(|prev| now.duration_since(prev) < STREAM_THROTTLE)
+        if canonical_artifact_tool_name(tool_name).is_none()
+            || !(self.active.contains_key(tool_call_id) || self.start_tool(tool_call_id, tool_name))
         {
             return;
         }
-        let explicit_id = object
-            .get("id")
-            .and_then(Value::as_str)
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-            .map(str::to_owned);
-        let title = object
-            .get("title")
-            .and_then(Value::as_str)
-            .map(str::to_owned);
-        let summary = object
-            .get("summary")
-            .and_then(Value::as_str)
-            .map(str::to_owned);
-        let kind = object
-            .get("kind")
-            .and_then(Value::as_str)
-            .and_then(parse_kind);
-        let open = object.get("open").and_then(Value::as_bool).unwrap_or(true);
-        let preview = if canonical == "sage_patch_artifact" {
-            Self::preview_patch(
-                entry,
-                explicit_id.as_deref(),
-                object.get("find").and_then(Value::as_str),
-                object.get("replace").and_then(Value::as_str),
-                object.get("append").and_then(Value::as_str),
-                capability,
-            )
-        } else {
-            object
-                .get("content")
-                .and_then(Value::as_str)
-                .map(content_preview)
+        let fields = match raw_input {
+            Value::Object(fields) => Some(Cow::Borrowed(fields)),
+            Value::String(raw) => read_unfinished_object(raw).map(Cow::Owned),
+            _ => None,
         };
-        let Some((content, offset, excerpt)) = preview else {
-            return;
-        };
-        Self::dispatch_stream(
-            tool_call_id,
-            entry,
-            capability,
-            StreamEmitPayload {
-                explicit_id,
-                title,
-                kind,
-                summary,
-                content,
-                offset,
-                excerpt,
-                streaming: true,
-                open,
-            },
-            now,
-        );
+        if let Some(fields) = fields
+            && let Some(stream) = self.active.get_mut(tool_call_id)
+            && stream.is_due()
+        {
+            stream.show(tool_call_id, &fields, capability);
+        }
     }
 
     pub fn clear(&mut self) {
         self.active.clear();
     }
+}
 
-    fn emit_from_raw(
-        tool_call_id: &str,
-        entry: &mut ActiveStream,
-        capability: &dyn ArtifactCapability,
-        streaming: bool,
-        now: Instant,
-    ) {
-        let explicit_id = extract_partial_json_string(&entry.raw_json, "id")
-            .map(|s| s.trim().to_owned())
-            .filter(|s| !s.is_empty());
-        let title = extract_partial_json_string(&entry.raw_json, "title");
-        let summary = extract_partial_json_string(&entry.raw_json, "summary");
-        let kind = extract_partial_json_string(&entry.raw_json, "kind")
-            .as_deref()
-            .and_then(parse_kind);
-        let open = extract_partial_json_bool(&entry.raw_json, "open").unwrap_or(true);
-        let preview = if entry.tool_name == "sage_patch_artifact" {
-            let find = extract_partial_json_string(&entry.raw_json, "find");
-            let replace = extract_partial_json_string(&entry.raw_json, "replace");
-            let append = extract_partial_json_string(&entry.raw_json, "append");
-            Self::preview_patch(
-                entry,
-                explicit_id.as_deref(),
-                find.as_deref(),
-                replace.as_deref(),
-                append.as_deref(),
-                capability,
-            )
-        } else {
-            extract_partial_json_string(&entry.raw_json, "content")
-                .map(|content| content_preview(&content))
-        };
-        let Some((content, offset, excerpt)) = preview else {
-            return;
-        };
-        Self::dispatch_stream(
-            tool_call_id,
-            entry,
-            capability,
-            StreamEmitPayload {
-                explicit_id,
-                title,
-                kind,
-                summary,
-                content,
-                offset,
-                excerpt,
-                streaming,
-                open,
-            },
-            now,
-        );
+impl ActiveStream {
+    fn is_due(&self) -> bool {
+        self.last_shown
+            .is_none_or(|(at, _)| at.elapsed() >= STREAM_THROTTLE)
     }
 
-    fn dispatch_stream(
+    fn show(
+        &mut self,
         tool_call_id: &str,
-        entry: &mut ActiveStream,
+        fields: &Map<String, Value>,
         capability: &dyn ArtifactCapability,
-        payload: StreamEmitPayload,
-        now: Instant,
     ) {
-        if payload.content.is_empty() && payload.title.as_deref().is_none_or(str::is_empty) {
+        let text = |name: &str| fields.get(name).and_then(Value::as_str);
+        let named = |name: &str| text(name).map(str::trim).filter(|value| !value.is_empty());
+        let artifact_id = ["artifact_id", "id", "artifactId"]
+            .into_iter()
+            .find_map(named);
+        let is_patch = self.tool_name == "sage_patch_artifact";
+        let content = if is_patch {
+            artifact_id
+                .and_then(|id| {
+                    capability.patched_content(id, text("find"), text("replace"), text("append"))
+                })
+                .map(Cow::Owned)
+        } else {
+            text("content").map(Cow::Borrowed)
+        };
+        let content = content.unwrap_or_default();
+        let has_title_of_new = self.tool_name == "sage_create_artifact" && named("title").is_some();
+        if (content.is_empty() && !has_title_of_new)
+            || self.last_shown.is_some_and(|(_, len)| len == content.len())
+        {
             return;
         }
-        if entry.emitted_once && payload.content.len() == entry.last_content_len {
-            return;
-        }
-        let artifact_id = payload
-            .explicit_id
-            .unwrap_or_else(|| format!("stream:{tool_call_id}"));
-        entry.last_emit = Some(now);
-        entry.last_content_len = payload.content.len();
-        entry.emitted_once = true;
-        capability.emit_stream(ArtifactStreamEventV1 {
-            project_id: String::new(),
-            chat_id: String::new(),
-            artifact_id,
+        self.last_shown = Some((Instant::now(), content.len()));
+        capability.show_unsaved(UnsavedArtifact {
             tool_call_id: tool_call_id.to_owned(),
-            title: payload.title,
-            kind: payload.kind,
-            summary: payload.summary,
-            content: payload.content,
-            harness_label: None,
-            active_block_text: payload.excerpt,
-            active_section_offset: Some(payload.offset),
-            streaming: payload.streaming,
-            open: payload.open,
+            artifact_id: artifact_id.map(str::to_owned),
+            title: named("title").map(str::to_owned),
+            kind: text("kind").and_then(|kind| ArtifactKind::parse(kind).ok()),
+            language: named("language").map(str::to_owned),
+            content: clip_utf8(&content, MAX_CONTENT_BYTES).to_owned(),
+            open: fields.get("open").and_then(Value::as_bool).unwrap_or(true),
+            is_patch,
         });
     }
-
-    fn preview_patch(
-        entry: &mut ActiveStream,
-        artifact_id: Option<&str>,
-        find: Option<&str>,
-        replace: Option<&str>,
-        append: Option<&str>,
-        capability: &dyn ArtifactCapability,
-    ) -> Option<(String, usize, Option<String>)> {
-        let id = artifact_id?;
-        if entry.base_content.is_none() {
-            entry.base_content = capability.read_latest_content(id);
-        }
-        let base = entry.base_content.as_deref()?;
-        if let (Some(needle), Some(replacement)) = (find.filter(|s| !s.is_empty()), replace)
-            && let Some(pos) = base.find(needle)
-        {
-            let mut next = String::with_capacity(base.len() + replacement.len());
-            next.push_str(&base[..pos]);
-            next.push_str(replacement);
-            next.push_str(&base[pos + needle.len()..]);
-            let clipped = clip_utf8(&next, MAX_CONTENT_BYTES).to_owned();
-            let active_end = (pos + replacement.len()).min(clipped.len());
-            let excerpt = extract_active_block_excerpt(&clipped, active_end.saturating_sub(1));
-            return Some((clipped, pos, excerpt));
-        }
-        if let Some(extra) = append.filter(|s| !s.is_empty()) {
-            let mut next = String::with_capacity(base.len() + extra.len() + 2);
-            next.push_str(base);
-            if !next.is_empty() && !next.ends_with('\n') {
-                next.push('\n');
-            }
-            let pos = next.len();
-            next.push_str(extra);
-            let clipped = clip_utf8(&next, MAX_CONTENT_BYTES).to_owned();
-            let excerpt = extract_active_block_excerpt(&clipped, clipped.len().saturating_sub(1));
-            return Some((clipped, pos, excerpt));
-        }
-        None
-    }
-}
-
-struct StreamEmitPayload {
-    explicit_id: Option<String>,
-    title: Option<String>,
-    kind: Option<ArtifactKind>,
-    summary: Option<String>,
-    content: String,
-    offset: usize,
-    excerpt: Option<String>,
-    streaming: bool,
-    open: bool,
-}
-
-fn parse_kind(raw: &str) -> Option<ArtifactKind> {
-    ArtifactKind::parse(raw).ok()
-}
-
-fn content_preview(content: &str) -> (String, usize, Option<String>) {
-    let clipped = clip_utf8(content, MAX_CONTENT_BYTES).to_owned();
-    let offset = clipped.len();
-    let excerpt = extract_active_block_excerpt(&clipped, offset.saturating_sub(1));
-    (clipped, offset, excerpt)
 }

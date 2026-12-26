@@ -247,8 +247,7 @@ impl PiRuntime {
                     .iter()
                     .any(|o| matches!(o, AdapterOutput::ToolTerminal { .. })) =>
             {
-                self.artifact_stream
-                    .finish_execution(&tool_call_id, capability);
+                self.artifact_stream.finish_execution(&tool_call_id);
             }
             _ => {}
         }

@@ -17,6 +17,7 @@ use sage_ui_model::HarnessMark;
 use super::ChatPane;
 use super::earlier_turns::compute_scroll_offset_after_top_change;
 use super::finished_work::centered_turn_slot;
+use super::image_cache::TurnImages;
 use super::message_marks::{MessageMarks, SPACE_ABOVE_MESSAGE, ShownTurn};
 use super::subagent_center::{
     read_only_footer, subagent_actions, subagent_heading, subagent_tab_header,
@@ -26,7 +27,7 @@ use super::subagent_project::{
 };
 use super::subagent_row::open_as_chat_button;
 use super::turn::render_turn;
-use super::turn_items::TurnRenderCtx;
+use super::turn_ctx::TurnRenderCtx;
 use crate::state::{SAGERUN_PAGE_TURNS, SubagentTranscriptView};
 use crate::theme::SagePalette;
 
@@ -350,9 +351,13 @@ impl SubagentTurns<'_> {
             HarnessMark::Monogram { .. } => None,
         };
         let mut base_item_idx = 0usize;
+        let no_images = TurnImages::default();
         for (idx, (vm, proj)) in self.turns.into_iter().enumerate().skip(start) {
             let turn_sel = format!("sub-turn-row-{}", proj.id.as_str());
             let ctx = TurnRenderCtx {
+                pane_ref,
+                pane,
+                palette,
                 chat_id: Some(self.chat_id),
                 harness_id: view.identity.harness_id.as_deref(),
                 harness_brand,
@@ -370,12 +375,10 @@ impl SubagentTurns<'_> {
                 shimmer_phase: 0.0,
                 transcript_display,
                 turn_actions: super::turn_actions::TurnMessageActions::default(),
-                viewed_images: &[],
-                resolved_images: &[],
-                resolved_attachments: &[],
-                resolved_attachment_names: &[],
-                turn_items: proj.items.as_slice(),
-                artifact_ctx: Default::default(),
+                images: &no_images,
+                turn: proj,
+                html_thumbs: None,
+                narrow_pane: false,
                 annotation_marks: None,
             };
             turn_rows.insert(proj.id.as_str().to_owned(), rows.len());
@@ -383,7 +386,7 @@ impl SubagentTurns<'_> {
                 div()
                     .id(SharedString::from(turn_sel.clone()))
                     .debug_selector(move || turn_sel)
-                    .child(render_turn(pane_ref, vm, proj, &ctx, None, palette, pane))
+                    .child(render_turn(vm, &ctx, None))
                     .into_any_element(),
             );
             base_item_idx += proj.items.as_slice().len();

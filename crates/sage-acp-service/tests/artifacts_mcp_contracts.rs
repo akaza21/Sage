@@ -9,16 +9,18 @@ use std::sync::{
 use std::time::{Duration, Instant};
 
 use mcp_client::{McpClient, method, time_until_closed, tool_call};
-use sage_acp_core::{McpAdmission, McpEnv, McpServerDescriptor};
+use sage_acp_core::{
+    ArtifactCapability, ArtifactStreamTracker, McpAdmission, McpEnv, McpServerDescriptor,
+};
 use sage_acp_service::{
-    ARTIFACTS_MCP_BRIDGE_ARG, ARTIFACTS_MCP_SERVER_NAME, ArtifactsChangedNotice,
-    ArtifactsMcpServer, ArtifactsMcpTcpHost, ArtifactsNoticeSink, StoreArtifactsPort,
+    ARTIFACTS_MCP_BRIDGE_ARG, ARTIFACTS_MCP_SERVER_NAME, ArtifactChange, ArtifactsMcpServer,
+    ArtifactsMcpTcpHost, ArtifactsNotice, ArtifactsNoticeSink, StoreArtifactsPort,
 };
 use sage_core::artifacts::{CreateAnnotationInput, MAX_CONTENT_BYTES};
 use sage_db::artifacts::{ArtifactKind, ArtifactStore};
 use serde_json::{Value, json};
 
-type Notices = Arc<Mutex<Vec<ArtifactsChangedNotice>>>;
+type Notices = Arc<Mutex<Vec<ArtifactsNotice>>>;
 
 fn artifacts_port(store: &ArtifactStore, chat: &str) -> (StoreArtifactsPort, Notices) {
     let notices = Notices::default();
@@ -142,13 +144,18 @@ fn artifacts_created_over_tcp_keep_versions_annotations_and_notices_per_chat() {
         assert_eq!(artifacts.len(), count, "{listed}");
     }
     let captured = notices.lock().unwrap();
-    assert_eq!(captured.len(), 5);
+    let saved = |notice: &&ArtifactsNotice| matches!(notice.change, ArtifactChange::Saved { .. });
+    assert_eq!(captured.iter().filter(saved).count(), 5);
     assert!(
         captured
             .iter()
             .all(|notice| notice.project_id == "proj-1" && notice.chat_id == "chat-1")
     );
-    assert_eq!(captured.last().unwrap().version, 2);
+    let last_saved = captured.iter().rfind(saved).unwrap();
+    assert!(matches!(
+        last_saved.change,
+        ArtifactChange::Saved { version: 2, .. }
+    ));
 
     drop(client);
     stop.store(true, Ordering::Release);
@@ -369,4 +376,61 @@ fn a_patch_that_breaks_a_widget_keeps_its_last_good_version() {
         .read_artifact("proj-1", "chat-1", "dash", Some(1))
         .unwrap();
     assert!(first.content.contains("99.4%"));
+}
+
+#[test]
+fn an_artifact_is_announced_while_it_is_written_and_when_it_is_refused() {
+    let store = ArtifactStore::open_in_memory().unwrap();
+    let (port, notices) = artifacts_port(&store, "chat-1");
+    let written = |tool: &str, sent: &str| {
+        let mut streams = ArtifactStreamTracker::default();
+        assert!(streams.start_tool("call-1", tool));
+        streams.push_json_delta("call-1", sent, None);
+        streams.finish_tool("call-1", Some(&port));
+        match notices.lock().unwrap().pop()?.change {
+            ArtifactChange::Writing(artifact) => Some(artifact),
+            other => panic!("{other:?}"),
+        }
+    };
+
+    let body = "# Plan \"A\"\n\\ tab\t 🚀é end";
+    let sent = r##"{"id":"plan","title":"Plan","kind":"markdown","tags":["a,b",{"c":1}],"open":false,"content":"# Plan \"A\"\n\\ tab\t \ud83d\ude80é end"}"##;
+    let mut seen = 0;
+    for end in (1..=sent.len()).filter(|end| sent.is_char_boundary(*end)) {
+        if let Some(artifact) = written("mcp__sage-artifacts__sage_create_artifact", &sent[..end]) {
+            let content = &artifact.content;
+            assert!(body.starts_with(content.as_str()), "{content:?} at {end}");
+            assert!("Plan".starts_with(artifact.title.as_deref().unwrap()));
+            assert!(content.len() >= seen, "{content:?} at {end}");
+            assert!(content.is_empty() || !artifact.open);
+            seen = content.len();
+        }
+    }
+    assert_eq!(seen, body.len());
+
+    port.call(
+        "sage_create_artifact",
+        create_args("plan", "markdown", "one two"),
+    )
+    .unwrap();
+    notices.lock().unwrap().clear();
+    let sent = r#"{"artifact_id":"plan","find":"two","replace":"three"}"#;
+    let patched = written("sage_patch_artifact", sent).unwrap();
+    assert_eq!(patched.content, "one three");
+    assert_eq!(
+        written("sage_patch_artifact", r#"{"id":"gone","append":"x"}"#),
+        None
+    );
+    assert_eq!(
+        written("sage_update_artifact", r##"{"id":"plan","content":""##),
+        None
+    );
+
+    port.call(
+        "sage_update_artifact",
+        json!({ "id": "gone", "content": "x" }),
+    )
+    .unwrap_err();
+    let refused = notices.lock().unwrap().pop().unwrap();
+    assert_eq!(refused.change, ArtifactChange::Refused);
 }

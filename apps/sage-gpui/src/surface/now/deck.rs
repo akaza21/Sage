@@ -138,7 +138,7 @@ impl NowPage {
                 .clone()
         });
         if let (Some(front), Some(item)) = (&front, item) {
-            front.update(cx, |card, cx| card.update_item(item, cx));
+            front.update(cx, |card, cx| card.update_item(item, window, cx));
         }
         if before == front {
             return;
