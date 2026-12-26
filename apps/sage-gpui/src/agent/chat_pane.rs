@@ -78,13 +78,12 @@ mod turn_window;
 mod user_bubble;
 mod user_bubble_body;
 
-use std::collections::{HashMap, HashSet, VecDeque};
-use std::sync::Arc;
+use std::collections::{HashMap, HashSet};
 
 use gpui::{
-    AnyElement, Context, Entity, FocusHandle, Image, InteractiveElement, IntoElement,
-    ParentElement, Render, ScrollHandle, SharedString, StatefulInteractiveElement, Styled,
-    Subscription, Task, Window, prelude::*, px,
+    AnyElement, Context, Entity, FocusHandle, InteractiveElement, IntoElement, ParentElement,
+    Render, ScrollHandle, SharedString, StatefulInteractiveElement, Styled, Subscription, Task,
+    Window, prelude::*, px,
 };
 use gpui_component::input::{InputEvent, InputState};
 use gpui_component::v_flex;
@@ -149,9 +148,7 @@ pub(crate) struct ChatPane {
     pub(super) tool_group_overrides: HashMap<String, bool>,
     pub(super) expanded_turns: HashSet<String>,
     pub(super) collapsed_image_strips: HashSet<String>,
-    pub(super) image_cache: HashMap<String, Option<Arc<Image>>>,
-    pub(super) image_cache_order: VecDeque<String>,
-    attachment_name_cache: super::composer::attachment_names::AttachmentNameCache,
+    images: image_cache::ImageCache,
     earlier_turns: earlier_turns::EarlierTurnsState,
     last_live_turn_id: Option<String>,
     had_pending_send: bool,
@@ -231,9 +228,7 @@ impl ChatPane {
             tool_group_overrides: HashMap::new(),
             expanded_turns: HashSet::new(),
             collapsed_image_strips: HashSet::new(),
-            image_cache: HashMap::new(),
-            image_cache_order: VecDeque::new(),
-            attachment_name_cache: Default::default(),
+            images: Default::default(),
             earlier_turns: earlier_turns::EarlierTurnsState::default(),
             last_live_turn_id: None,
             had_pending_send: false,

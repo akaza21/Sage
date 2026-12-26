@@ -9,7 +9,6 @@ use super::earlier_turns_ui::{
     TURN_GAP_PX, render_jump_to_latest_row, render_load_earlier_turns_row,
 };
 use super::finished_work::{centered_turn_slot, render_finished_work, render_session_notices};
-use super::image_cache::resolve_chronological_turn_media;
 use super::message_marks::MessageMarks;
 use super::pane_ops::slot_width;
 use super::pending_turn::{chat_has_live_work, render_pending_send_turn};
@@ -112,7 +111,7 @@ pub(super) fn render_transcript(
         }
         newest
     };
-    let media = resolve_chronological_turn_media(pane_ref, chat_id, active_pid, cx);
+    let images = pane_ref.turn_images(chat_id, active_pid, cx);
     pane_ref.sync_artifact_card_cache(chat_id, active_pid, cx);
     pane_ref.sync_message_marks(chat_id, cx);
     let restored_scroll = pane_ref.sync_chat_scroll_memory(chat_id, window, cx);
@@ -173,7 +172,7 @@ pub(super) fn render_transcript(
                 chat,
                 chat_key,
                 state_snap,
-                media: &media,
+                images: &images,
                 props,
                 chat_running,
                 has_pending_send: pending_send.is_some(),

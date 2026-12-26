@@ -3,7 +3,6 @@
 
 mod actions;
 mod attachment_io;
-pub(in crate::agent) mod attachment_names;
 mod attachments;
 mod branch_menu;
 mod branch_ops;

@@ -1,5 +1,4 @@
-//! Pure cross-harness artifact tool card extraction, normalization, HTML-only metadata lookup,
-//! and collapsed-turn `artifact_id` deduplication (`ARTIFACT-INLINE-CARD-1`).
+//! What the card of an Artifact says, read from the tool call that wrote it.
 
 use std::collections::HashMap;
 
@@ -54,7 +53,6 @@ pub fn build_artifact_card_meta_map(items: &[ChatArtifact]) -> HashMap<String, A
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ArtifactCardModel {
-    pub tool_name: &'static str,
     pub artifact_id: Option<String>,
     pub title: String,
     pub kind: &'static str,
@@ -176,64 +174,43 @@ fn partial_u32(raw: &str, key: &str) -> Option<u32> {
         .filter(|&v| v > 0)
 }
 
-fn parse_fields(raw: &str) -> ParsedFields {
-    let trimmed = raw.trim();
-    if trimmed.is_empty() {
-        return ParsedFields::default();
-    }
-    if let Ok(val) = serde_json::from_str::<Value>(trimmed) {
-        if let Some(obj) = val
-            .as_object()
-            .and_then(|o| {
-                o.get("structuredContent")
-                    .and_then(Value::as_object)
-                    .or(Some(o))
-            })
-            .filter(|o| {
-                ["artifact_id", "id", "title", "kind", "version"]
-                    .iter()
-                    .any(|k| o.contains_key(*k))
-            })
-        {
-            let s = |k| {
-                obj.get(k)
-                    .and_then(Value::as_str)
-                    .map(str::trim)
-                    .filter(|x| !x.is_empty())
-                    .map(ToOwned::to_owned)
-            };
-            let version = obj
-                .get("version")
-                .and_then(Value::as_u64)
-                .and_then(|v| u32::try_from(v).ok())
-                .filter(|&v| v > 0);
-            return ParsedFields {
-                artifact_id: s("artifact_id").or_else(|| s("id")),
-                title: s("title"),
-                kind: s("kind"),
-                language: s("language"),
-                version,
-            };
+impl ParsedFields {
+    fn read(text: impl Fn(&str) -> Option<String>, version: Option<u32>) -> Self {
+        Self {
+            artifact_id: text("artifact_id").or_else(|| text("id")),
+            title: text("title"),
+            kind: text("kind"),
+            language: text("language"),
+            version: version.filter(|version| *version > 0),
         }
-        if let Some(inner) = val
-            .pointer("/content/0/text")
-            .and_then(Value::as_str)
-            .filter(|s| s.trim() != trimmed)
-        {
-            return parse_fields(inner);
-        }
-    }
-    ParsedFields {
-        artifact_id: partial_str(trimmed, "artifact_id").or_else(|| partial_str(trimmed, "id")),
-        title: partial_str(trimmed, "title"),
-        kind: partial_str(trimmed, "kind"),
-        language: partial_str(trimmed, "language"),
-        version: partial_u32(trimmed, "version"),
     }
 }
 
-/// Extracts a normalized `ArtifactCardModel` from a tool call item, enriching from per-chat
-/// `catalog` metadata without borrowing a newer catalog version for historical calls (`A9`).
+/// Reads what a tool call says about its Artifact, also while the call is still being written.
+fn parse_fields(raw: &str) -> ParsedFields {
+    let raw = raw.trim();
+    let Ok(value) = serde_json::from_str::<Value>(raw) else {
+        return ParsedFields::read(|key| partial_str(raw, key), partial_u32(raw, "version"));
+    };
+    let fields = value.get("structuredContent").filter(|it| it.is_object());
+    let fields = fields.unwrap_or(&value);
+    let mut known = ["artifact_id", "id", "title", "kind", "version"].iter();
+    if known.any(|key| fields.get(key).is_some()) {
+        let text = |key: &str| {
+            let text = fields.get(key)?.as_str()?.trim();
+            (!text.is_empty()).then(|| text.to_owned())
+        };
+        let version = fields.get("version").and_then(Value::as_u64);
+        return ParsedFields::read(text, version.and_then(|it| u32::try_from(it).ok()));
+    }
+    let inner = value.pointer("/content/0/text").and_then(Value::as_str);
+    match inner.filter(|inner| inner.trim() != raw) {
+        Some(inner) => parse_fields(inner),
+        None => ParsedFields::read(|key| partial_str(raw, key), partial_u32(raw, "version")),
+    }
+}
+
+/// The version is the one this call wrote, not a newer one from `catalog`.
 pub fn extract_artifact_card_model(
     item: &ItemProjection,
     catalog: &HashMap<String, ArtifactCardMeta>,
@@ -247,39 +224,21 @@ pub fn extract_artifact_card_model(
         return None;
     };
     let tool_name = canonical_artifact_mutation_tool(presentation)?;
-    let out = output_summary
-        .as_ref()
-        .map(|s| parse_fields(s.as_str()))
-        .unwrap_or_default();
-    let inp = input_summary
-        .as_ref()
-        .map(|s| parse_fields(s.as_str()))
-        .unwrap_or_default();
-    let artifact_id = out.artifact_id.or(inp.artifact_id);
-    let hit = artifact_id.as_deref().and_then(|id| catalog.get(id));
-    let kind = out
-        .kind
-        .as_deref()
-        .or(inp.kind.as_deref())
-        .or_else(|| hit.map(|a| a.kind))
-        .map(normalize_artifact_kind)
-        .unwrap_or("Artifact");
-    let language = out
-        .language
-        .or(inp.language)
-        .or_else(|| hit.and_then(|a| a.language.clone()));
-    let title = hit
-        .map(|a| a.title.as_str())
-        .filter(|t| !t.trim().is_empty())
-        .map(ToOwned::to_owned)
-        .or(out.title)
-        .or(inp.title)
-        .unwrap_or_else(|| {
-            if kind == "Artifact" {
-                "Artifact".to_owned()
-            } else {
-                format!("{kind} artifact")
-            }
+    let output = parse_fields(output_summary.as_ref().map_or("", |text| text.as_str()));
+    let input = parse_fields(input_summary.as_ref().map_or("", |text| text.as_str()));
+    let artifact_id = output.artifact_id.or(input.artifact_id);
+    let saved = artifact_id.as_deref().and_then(|id| catalog.get(id));
+    let kind = output.kind.or(input.kind);
+    let kind = kind.as_deref().or(saved.map(|saved| saved.kind));
+    let kind = kind.map_or("Artifact", normalize_artifact_kind);
+    let saved_title = saved.map(|saved| saved.title.clone());
+    let title = saved_title
+        .filter(|title| !title.trim().is_empty())
+        .or(output.title)
+        .or(input.title)
+        .unwrap_or_else(|| match kind {
+            "Artifact" => kind.to_owned(),
+            _ => format!("{kind} artifact"),
         });
     let status = match item.tool_state {
         Some(ToolState::InProgress | ToolState::Pending | ToolState::WaitingForApproval) => {
@@ -293,32 +252,29 @@ pub fn extract_artifact_card_model(
         Some(ToolState::Declined | ToolState::Cancelled) => ArtifactCardStatus::Stopped,
         Some(ToolState::Completed) | None => ArtifactCardStatus::Completed,
     };
-    let clickable = match status {
-        ArtifactCardStatus::Failed | ArtifactCardStatus::Stopped => {
-            artifact_id.is_some() && hit.is_some()
-        }
-        _ => artifact_id.is_some(),
-    };
+    let was_written = !matches!(
+        status,
+        ArtifactCardStatus::Failed | ArtifactCardStatus::Stopped
+    );
     Some(ArtifactCardModel {
-        tool_name,
-        artifact_id,
         title,
         kind,
-        language,
-        version: out.version,
-        content_hash: hit.and_then(|a| a.html_content_hash),
+        language: (output.language.or(input.language))
+            .or_else(|| saved.and_then(|saved| saved.language.clone())),
+        version: output.version,
+        content_hash: saved.and_then(|saved| saved.html_content_hash),
         status,
-        clickable,
+        clickable: artifact_id.is_some() && (was_written || saved.is_some()),
+        artifact_id,
     })
 }
 
-/// Collects hoisted artifact cards for a collapsed turn, deduplicated by `artifact_id` while
-/// keeping the latest version `vN` produced in that turn.
+/// One card for each Artifact a turn wrote, with the last version of it.
 pub fn collect_turn_artifact_cards<'a>(
     items: &[&'a ItemProjection],
     catalog: &HashMap<String, ArtifactCardMeta>,
 ) -> Vec<(&'a ItemProjection, ArtifactCardModel)> {
-    let mut out: Vec<(&'a ItemProjection, ArtifactCardModel)> = Vec::new();
+    let mut cards: Vec<(&'a ItemProjection, ArtifactCardModel)> = Vec::new();
     for &item in items {
         if !is_hoisted_artifact_card_item(item) {
             continue;
@@ -326,15 +282,14 @@ pub fn collect_turn_artifact_cards<'a>(
         let Some(model) = extract_artifact_card_model(item, catalog) else {
             continue;
         };
-        if let Some(aid) = model.artifact_id.as_deref()
-            && let Some(slot) = out
-                .iter_mut()
-                .find(|(_, m)| m.artifact_id.as_deref() == Some(aid))
-        {
-            *slot = (item, model);
-        } else {
-            out.push((item, model));
+        let id = model.artifact_id.as_ref();
+        let known = cards
+            .iter_mut()
+            .find(|(_, card)| card.artifact_id.as_ref() == id);
+        match known.filter(|_| id.is_some()) {
+            Some(card) => *card = (item, model),
+            None => cards.push((item, model)),
         }
     }
-    out
+    cards
 }

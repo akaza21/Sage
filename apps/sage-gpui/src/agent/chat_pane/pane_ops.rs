@@ -87,10 +87,8 @@ impl ChatPane {
         self.expanded_turns.clear();
         self.rewind_menu_turn_id = None;
         self.collapsed_image_strips.clear();
-        self.image_cache.clear();
-        self.image_cache_order.clear();
-        self.attachment_name_cache.clear();
-        self.artifact_card_cache.clear();
+        self.images = Default::default();
+        self.artifact_card_cache = Default::default();
         self.earlier_turns.clear();
         self.find.forget_chat();
         self.last_live_turn_id = None;

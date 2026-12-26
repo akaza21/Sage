@@ -1,8 +1,8 @@
-//! New-chat draft landing view matching Sage's previous layout (centered hero + bottom composer).
+//! The page of a new chat, before its first message.
 
 use gpui::{
     AnyElement, App, Entity, FontWeight, InteractiveElement, IntoElement, ParentElement,
-    SharedString, StatefulInteractiveElement, Styled, div, prelude::FluentBuilder as _, px,
+    SharedString, StatefulInteractiveElement, Styled, Window, div, prelude::FluentBuilder as _, px,
 };
 use gpui_component::{h_flex, v_flex};
 
@@ -15,8 +15,11 @@ use super::pinned_request::render_pinned_request;
 use super::selectable_md::{ActiveSelectionScope, SelectionScope};
 use super::selection_scope::printable_type_to_focus_text;
 use crate::shell::{OpenCommandPalette, SwitchToEditorMode, keys_of};
-use crate::state::{ReferencedThreadReturn, SubagentTranscriptView, WorkbenchState};
+use crate::state::{
+    DRAFT_CHAT_KEY, ReferencedThreadReturn, SubagentTranscriptView, WorkbenchState,
+};
 use crate::theme::{SagePalette, sage_icon};
+use crate::ui::words;
 use sage_domain::harness::HarnessBrand;
 
 pub(crate) const STARTER_PROMPTS: [(&str, &str); 3] = [
@@ -69,48 +72,30 @@ impl<'a> ChatPaneRenderSnapshot<'a> {
         cx: &mut App,
     ) -> Self {
         let chat_id = args.chat_id;
-        let (
-            palette,
-            sub_stack,
-            return_pill,
-            harness_brand,
-            active_pid,
-            is_projectless,
-            project_label,
-            harness_label,
-        ) = {
-            let state = state_entity.read(cx);
-            let loaded = chat_id.and_then(|id| state.chat_pages.get(id));
-            let sub_stack: Vec<SubagentTranscriptView> = chat_id
-                .map(|cid| state.subagent_stack_for_chat(cid).to_vec())
-                .unwrap_or_default();
-            let return_pill = state
-                .return_thread
-                .clone()
-                .filter(|ret| chat_id == Some(ret.target_chat_id.as_str()));
-            let chat_key = chat_id.unwrap_or(crate::state::DRAFT_CHAT_KEY);
-            let is_projectless =
-                state.is_active_project_private() || state.active_project.is_none();
-            let project_label = (!is_projectless)
-                .then(|| state.active_project.as_ref().map(|p| p.name.clone()))
-                .flatten()
-                .unwrap_or_else(|| "Choose project".into());
-            let harness_label = state
-                .harness_for_chat(chat_key)
-                .map_or_else(|| "No harness".into(), |h| h.name.clone());
-            (
-                state.palette(),
-                sub_stack,
-                return_pill,
-                pane_ops::resolve_pane_harness_brand(state, loaded, chat_key),
-                state.active_project.as_ref().map(|p| p.id.clone()),
-                is_projectless,
-                project_label,
-                harness_label,
-            )
+        let state = state_entity.read(cx);
+        let palette = state.palette();
+        let sub_stack = chat_id.map_or(&[][..], |id| state.subagent_stack_for_chat(id));
+        let sub_stack = sub_stack.to_vec();
+        let (sub_stack_len, active_sub) = (sub_stack.len(), sub_stack.last().cloned());
+        let return_pill = state.return_thread.clone();
+        let return_pill = return_pill.filter(|it| chat_id == Some(it.target_chat_id.as_str()));
+        let chat_key = chat_id.unwrap_or(DRAFT_CHAT_KEY);
+        let loaded = chat_id.and_then(|id| state.chat_pages.get(id));
+        let harness_brand = pane_ops::resolve_pane_harness_brand(state, loaded, chat_key);
+        let project = state.active_project.as_ref();
+        let active_pid = project.map(|project| project.id.clone());
+        let project = project.filter(|_| !state.is_active_project_private());
+        let harness = state.harness_for_chat(chat_key);
+        let draft = DraftViewProps {
+            slot_tag: args.slot_tag,
+            project_label: project
+                .map_or("Choose project", |it| it.name.as_str())
+                .to_owned(),
+            is_projectless: project.is_none(),
+            harness_label: harness
+                .map_or("No harness", |it| it.name.as_str())
+                .to_owned(),
         };
-        let sub_stack_len = sub_stack.len();
-        let active_sub = sub_stack.last().cloned();
         let mut hdr_palette = palette;
         hdr_palette.card = gpui::transparent_black();
         let header = render_header(
@@ -140,12 +125,6 @@ impl<'a> ChatPaneRenderSnapshot<'a> {
                 .children(pinned)
                 .into_any_element()
         });
-        let draft = DraftViewProps {
-            slot_tag: args.slot_tag,
-            project_label,
-            is_projectless,
-            harness_label,
-        };
         Self {
             palette,
             active_sub,
@@ -240,64 +219,63 @@ pub(super) fn render_draft_view(
     palette: &SagePalette,
     cx: &mut App,
 ) -> AnyElement {
-    let hover_bg = palette.row_hover;
-    let slot_tag = props.slot_tag;
-    let mut pills = h_flex()
+    let hover = palette.row_hover;
+    let (slot_tag, projectless) = (props.slot_tag, props.is_projectless);
+    let choose_project = {
+        let composer = composer.clone();
+        move |window: &mut Window, cx: &mut App| {
+            composer.update(cx, |composer, cx| {
+                composer.toggle_project_popover_from_hero(window, cx);
+            });
+        }
+    };
+    let starters = STARTER_PROMPTS.iter().enumerate();
+    let starters = starters.map(|(at, (label, prompt))| {
+        let (composer, choose_project) = (composer.clone(), choose_project.clone());
+        let color = if projectless {
+            palette.text_muted
+        } else {
+            palette.text_secondary
+        };
+        h_flex()
+            .id(SharedString::from(format!("starter-{slot_tag}-{at}")))
+            .h(px(30.0))
+            .px(px(14.0))
+            .rounded_full()
+            .bg(palette.composer)
+            .border_1()
+            .border_color(palette.hairline_strong)
+            .cursor_pointer()
+            .when(projectless, |starter| starter.opacity(0.55))
+            .hover(move |starter| starter.bg(hover))
+            .on_click(move |_, window, cx| {
+                if projectless {
+                    choose_project(window, cx);
+                } else {
+                    composer.update(cx, |composer, cx| composer.set_draft(prompt, window, cx));
+                }
+            })
+            .text_size(px(12.5))
+            .text_color(color)
+            .child(*label)
+    });
+    let starters = h_flex()
         .justify_center()
         .flex_wrap()
         .gap(px(8.0))
         .px(px(24.0))
-        .pt(px(12.0));
-
-    let projectless = props.is_projectless;
-    for (idx, (label, prompt)) in STARTER_PROMPTS.iter().enumerate() {
-        let comp = composer.clone();
-        let text = (*prompt).to_owned();
-        pills = pills.child(
-            div()
-                .id(SharedString::from(format!("starter-{slot_tag}-{idx}")))
-                .h(px(30.0))
-                .px(px(14.0))
-                .rounded_full()
-                .bg(palette.composer)
-                .border_1()
-                .border_color(palette.hairline_strong)
-                .flex()
-                .items_center()
-                .cursor_pointer()
-                .when(projectless, |d| d.opacity(0.55))
-                .hover(move |s| s.bg(hover_bg))
-                .on_click(move |_, win, cx| {
-                    if projectless {
-                        comp.update(cx, |c, cx| {
-                            c.toggle_project_popover_from_hero(win, cx);
-                        });
-                    } else {
-                        comp.update(cx, |c, cx| c.set_draft(&text, win, cx));
-                    }
-                })
-                .text_size(px(12.5))
-                .text_color(if projectless {
-                    palette.text_muted
-                } else {
-                    palette.text_secondary
-                })
-                .child(*label),
-        );
-    }
+        .pt(px(12.0))
+        .children(starters);
 
     let hint = |label: &'static str, keys: String| {
         let cap = (!keys.is_empty()).then(|| {
-            div()
+            words(11.0, palette.text_secondary, keys)
                 .px(px(6.0))
                 .py(px(1.5))
                 .rounded(px(4.0))
                 .bg(palette.composer)
                 .border_1()
                 .border_color(palette.hairline_strong)
-                .text_size(px(11.0))
-                .text_color(palette.text_secondary)
-                .child(keys)
         });
         h_flex()
             .flex_shrink_0()
@@ -307,7 +285,6 @@ pub(super) fn render_draft_view(
     };
     let is_in_editor = slot_tag == ChatSlot::Editor.tag();
 
-    let picker_comp = composer.clone();
     let hero_project_pop = render_hero_project_popover(slot_tag, state, composer, palette, cx);
     let harness_subtitle = if props.harness_label.eq_ignore_ascii_case("no harness") {
         "No harness selected".to_owned()
@@ -329,19 +306,16 @@ pub(super) fn render_draft_view(
                 .gap(px(8.0))
                 .child(sage_icon(28.0))
                 .child(
-                    div()
+                    words(24.0, palette.text_primary, "What should we work on?")
                         .pt(px(4.0))
                         .text_center()
-                        .text_size(px(24.0))
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(palette.text_primary)
-                        .child("What should we work on?"),
+                        .font_weight(FontWeight::SEMIBOLD),
                 )
                 .child(
                     div()
                         .relative()
                         .child(
-                            div()
+                            words(13.0, palette.text_primary, props.project_label.clone())
                                 .id(SharedString::from(format!("draft-project-{slot_tag}")))
                                 .px(px(6.0))
                                 .py(px(2.0))
@@ -349,34 +323,18 @@ pub(super) fn render_draft_view(
                                 .border_b_1()
                                 .border_color(palette.hairline_strong)
                                 .cursor_pointer()
-                                .hover(move |s| s.bg(hover_bg))
-                                .text_size(px(13.0))
+                                .hover(move |project| project.bg(hover))
                                 .font_weight(FontWeight::MEDIUM)
-                                .text_color(palette.text_primary)
-                                .on_click(move |_, win, cx| {
-                                    picker_comp.update(cx, |c, cx| {
-                                        c.toggle_project_popover_from_hero(win, cx);
-                                    });
-                                })
-                                .child(props.project_label.clone()),
+                                .on_click(move |_, window, cx| choose_project(window, cx)),
                         )
-                        .when_some(hero_project_pop, |d, pop| d.child(pop)),
+                        .children(hero_project_pop),
                 )
-                .child(
-                    div()
-                        .text_size(px(12.0))
-                        .text_color(palette.text_muted)
-                        .child(harness_subtitle),
-                )
-                .child(pills)
-                .when(projectless, |d| {
-                    d.child(
-                        div()
-                            .text_size(px(11.0))
-                            .text_color(palette.text_muted)
-                            .child("Choose a project first to run workspace suggestions."),
-                    )
-                })
+                .child(words(12.0, palette.text_muted, harness_subtitle))
+                .child(starters)
+                .children(projectless.then(|| {
+                    let text = "Choose a project first to run workspace suggestions.";
+                    words(11.0, palette.text_muted, text)
+                }))
                 .child(
                     h_flex()
                         .pt(px(8.0))

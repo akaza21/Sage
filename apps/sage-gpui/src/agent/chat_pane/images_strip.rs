@@ -1,9 +1,7 @@
 //! The pictures of a message and the strip of pictures an agent looked at.
 
-use std::sync::Arc;
-
 use gpui::{
-    AnyElement, Image, ImageSource, InteractiveElement as _, IntoElement as _, ObjectFit,
+    AnyElement, ImageSource, InteractiveElement as _, IntoElement as _, ObjectFit,
     ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled as _,
     StyledImage as _, div, img, linear_color_stop, linear_gradient, px,
 };
@@ -14,6 +12,7 @@ use sage_acp_store::{ItemContent, ItemProjection, TextRole};
 use sage_core::text::counted;
 
 use super::folds::{flip, fold_header, folds};
+use super::image_cache::picture;
 use super::turn_ctx::TurnRenderCtx;
 use crate::state::LightboxImageItem;
 use crate::ui::{fold_icon, words};
@@ -27,24 +26,6 @@ fn is_user_message(item: &ItemProjection) -> bool {
                 ..
             }
     )
-}
-
-pub(super) fn picture(
-    label: String,
-    caption: String,
-    decoded: Option<Arc<Image>>,
-) -> LightboxImageItem {
-    LightboxImageItem {
-        label,
-        caption,
-        decoded,
-        data_url: None,
-        resource: None,
-        render_image: None,
-        diagram_source: None,
-        text_overlay: None,
-        hit_index: None,
-    }
 }
 
 pub(super) fn images_sent_with(
@@ -69,12 +50,12 @@ pub(super) fn images_sent_with(
             *ordinal > message.ordinal && next_message.is_none_or(|next| *ordinal < next)
         })
         .map(|(at, (_, media_type, data_url))| {
-            let name = ctx.resolved_attachment_names.get(at).cloned().flatten();
-            let label = name.unwrap_or_else(|| {
+            let sent = ctx.images.sent.get(at);
+            let label = sent.and_then(|sent| sent.name.clone()).unwrap_or_else(|| {
                 let ending = media_type.as_str().rsplit('/').next().unwrap_or("png");
                 format!("image-{}.{ending}", at + 1)
             });
-            let decoded = ctx.resolved_attachments.get(at).cloned().flatten();
+            let decoded = sent.and_then(|sent| sent.decoded.clone());
             LightboxImageItem {
                 data_url: Some(data_url.as_str().to_owned()),
                 ..picture(label, "Attached image".to_owned(), decoded)
@@ -84,14 +65,15 @@ pub(super) fn images_sent_with(
 }
 
 pub(super) fn render_viewed_images(ctx: &TurnRenderCtx<'_>) -> Option<AnyElement> {
-    if ctx.viewed_images.is_empty() {
+    let images = &ctx.images.viewed;
+    if images.is_empty() {
         return None;
     }
     let (pane_ref, palette) = (ctx.pane_ref, ctx.palette);
     let (slot_tag, turn_id) = (pane_ref.slot.tag(), ctx.turn.id.as_str());
     let key = format!("{slot_tag}-imgs-{turn_id}");
     let open = !pane_ref.collapsed_image_strips.contains(&key);
-    let label = format!("Viewed {}", counted(ctx.viewed_images.len(), "image"));
+    let label = format!("Viewed {}", counted(images.len(), "image"));
     let icon = Icon::new(AssetIcon::Images).text_color(palette.text_muted);
     let header = fold_header(&key)
         .child(icon.size(px(14.0)))
@@ -105,17 +87,6 @@ pub(super) fn render_viewed_images(ctx: &TurnRenderCtx<'_>) -> Option<AnyElement
         return Some(section.into_any_element());
     }
 
-    let images = ctx.viewed_images.iter().enumerate();
-    let images = images.map(|(at, image)| LightboxImageItem {
-        data_url: image.data_url.clone(),
-        resource: image.resource.clone(),
-        ..picture(
-            image.label.clone(),
-            image.caption.clone(),
-            ctx.resolved_images.get(at).cloned().flatten(),
-        )
-    });
-    let images: Vec<_> = images.collect();
     let thumbs = images.iter().enumerate().map(|(at, image)| {
         let (state, all) = (pane_ref.state.clone(), images.clone());
         let thumb = match &image.decoded {

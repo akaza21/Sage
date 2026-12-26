@@ -103,7 +103,6 @@ pub(super) fn clamp_prompt_preview(text: &str) -> (String, bool) {
     (text.to_owned(), false)
 }
 
-pub use super::super::composer::attachment_names::AttachmentNameCache;
 pub use super::super::composer::dispatch::{
     HarnessAccessSwitchOutcome, resolve_harness_switch_access_mode,
 };

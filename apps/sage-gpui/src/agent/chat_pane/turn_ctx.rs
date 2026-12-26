@@ -1,6 +1,4 @@
-use std::sync::Arc;
-
-use gpui::{Div, Entity, Hsla, Image, ParentElement as _, Styled as _, div};
+use gpui::{Div, Entity, Hsla, ParentElement as _, Styled as _, div};
 use sage_acp_store::TurnProjection;
 use sage_domain::harness::{HarnessBrand, HarnessDefinition};
 use sage_workbench_store::TranscriptDisplayPrefs;
@@ -8,7 +6,7 @@ use sage_workbench_store::TranscriptDisplayPrefs;
 use super::ChatPane;
 use super::annotations::ScopedAnnotationMarks;
 use super::find_cache::FindMatch;
-use super::image_cache::CollectedImage;
+use super::image_cache::TurnImages;
 use super::shimmer::render_shimmer_text;
 use super::turn_actions::TurnMessageActions;
 use crate::mermaid::viewers::html_thumb_cache::HtmlThumbCache;
@@ -36,10 +34,7 @@ pub(super) struct TurnRenderCtx<'a> {
     pub shimmer_phase: f32,
     pub transcript_display: TranscriptDisplayPrefs,
     pub turn_actions: TurnMessageActions,
-    pub viewed_images: &'a [CollectedImage],
-    pub resolved_images: &'a [Option<Arc<Image>>],
-    pub resolved_attachments: &'a [Option<Arc<Image>>],
-    pub resolved_attachment_names: &'a [Option<String>],
+    pub images: &'a TurnImages,
     pub turn: &'a TurnProjection,
     pub html_thumbs: Option<&'a HtmlThumbCache>,
     pub narrow_pane: bool,

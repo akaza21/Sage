@@ -18,7 +18,7 @@ use crate::agent::widgets::conversation_column;
 use crate::requests::choice_surface;
 use crate::state::{LoadedChat, RightPaneLens, WorkbenchState};
 use crate::theme::SagePalette;
-use crate::ui::{KeyboardStop as _, Status, status_label};
+use crate::ui::{KeyboardStop as _, Status, status_label, words};
 
 #[derive(Clone)]
 pub(super) struct TurnReview {
@@ -124,12 +124,13 @@ fn render_review(
             palette,
         ))
         .child(
-            div()
-                .text_size(px(15.0))
-                .line_height(px(22.0))
-                .font_semibold()
-                .text_color(palette.text_primary)
-                .child("The change is ready for code review."),
+            words(
+                15.0,
+                palette.text_primary,
+                "The change is ready for code review.",
+            )
+            .line_height(px(22.0))
+            .font_semibold(),
         )
         .child(
             work_button(id, label, true, palette)
@@ -233,39 +234,34 @@ pub(super) fn render_session_notices(
     if notices.is_empty() {
         return None;
     }
-    let mut strip = conversation_column()
-        .flex()
-        .flex_col()
-        .debug_selector(|| "session-notices-strip".into())
-        .pb(px(4.0))
-        .gap(px(4.0));
-    for notice in notices.iter().rev().take(3) {
+    let shown = notices.iter().rev().take(3).map(|notice| {
         let tone = match notice.level {
             SessionNoticeLevel::Error => palette.danger,
             SessionNoticeLevel::Warning => palette.warning,
             SessionNoticeLevel::Info => palette.text_muted,
         };
-        strip = strip.child(
-            h_flex()
-                .px(px(10.0))
-                .py(px(5.0))
-                .gap(px(7.0))
-                .items_center()
-                .rounded(px(8.0))
-                .bg(palette.subcard)
-                .border_1()
-                .border_color(palette.hairline)
-                .child(div().size(px(6.0)).rounded_full().bg(tone).flex_shrink_0())
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .whitespace_normal()
-                        .text_size(px(11.5))
-                        .text_color(palette.text_secondary)
-                        .child(notice.text.as_str().to_owned()),
-                ),
+        let text = words(
+            11.5,
+            palette.text_secondary,
+            notice.text.as_str().to_owned(),
         );
-    }
+        h_flex()
+            .px(px(10.0))
+            .py(px(5.0))
+            .gap(px(7.0))
+            .rounded(px(8.0))
+            .bg(palette.subcard)
+            .border_1()
+            .border_color(palette.hairline)
+            .child(div().size(px(6.0)).rounded_full().bg(tone).flex_shrink_0())
+            .child(text.flex_1().min_w_0().whitespace_normal())
+    });
+    let strip = conversation_column()
+        .flex()
+        .flex_col()
+        .debug_selector(|| "session-notices-strip".into())
+        .pb(px(4.0))
+        .gap(px(4.0))
+        .children(shown);
     Some(strip.into_any_element())
 }
