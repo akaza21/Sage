@@ -186,7 +186,14 @@ impl LocalHostEngine {
                 let items = self
                     .list_chat_artifacts(&project_id, &chat_id)
                     .map_err(map_app_error)?;
-                let items_json = items.iter().map(artifact_summary_json).collect();
+                let items_json = items
+                    .iter()
+                    .map(|item| {
+                        serde_json::to_value(item).map_err(|err| HostRpcError::InvalidRequest {
+                            message: err.to_string(),
+                        })
+                    })
+                    .collect::<Result<Vec<_>, _>>()?;
                 Ok(ArtifactOpResponse::List { items_json })
             }
             ArtifactOpRequest::Read {
@@ -198,9 +205,11 @@ impl LocalHostEngine {
                 let rec = self
                     .read_artifact_with_versions(&project_id, &chat_id, &artifact_id, version)
                     .map_err(map_app_error)?;
-                Ok(ArtifactOpResponse::Read {
-                    record_json: artifact_record_json(&rec),
-                })
+                let record_json =
+                    serde_json::to_value(&rec).map_err(|err| HostRpcError::InvalidRequest {
+                        message: err.to_string(),
+                    })?;
+                Ok(ArtifactOpResponse::Read { record_json })
             }
             ArtifactOpRequest::Upsert {
                 project_id,
@@ -230,9 +239,11 @@ impl LocalHostEngine {
                         now_ms: now_millis(),
                     })
                     .map_err(map_app_error)?;
-                Ok(ArtifactOpResponse::Upsert {
-                    record_json: artifact_record_json(&rec),
-                })
+                let record_json =
+                    serde_json::to_value(&rec).map_err(|err| HostRpcError::InvalidRequest {
+                        message: err.to_string(),
+                    })?;
+                Ok(ArtifactOpResponse::Upsert { record_json })
             }
             ArtifactOpRequest::AddAnnotation {
                 id,
@@ -257,9 +268,11 @@ impl LocalHostEngine {
                         now_ms: now_millis(),
                     })
                     .map_err(map_app_error)?;
-                Ok(ArtifactOpResponse::AddAnnotation {
-                    annotation_json: artifact_annotation_json(&note),
-                })
+                let annotation_json =
+                    serde_json::to_value(&note).map_err(|err| HostRpcError::InvalidRequest {
+                        message: err.to_string(),
+                    })?;
+                Ok(ArtifactOpResponse::AddAnnotation { annotation_json })
             }
             ArtifactOpRequest::UpdateAnnotation {
                 project_id,
@@ -310,70 +323,4 @@ impl LocalHostEngine {
             }
         }
     }
-}
-
-fn artifact_summary_json(s: &ArtifactSummary) -> serde_json::Value {
-    serde_json::json!({
-        "id": s.id,
-        "projectId": s.project_id,
-        "chatId": s.chat_id,
-        "turnId": s.turn_id,
-        "title": s.title,
-        "kind": s.kind.as_str(),
-        "language": s.language,
-        "summary": s.summary,
-        "actionable": s.actionable,
-        "version": s.version,
-        "unresolvedAnnotationCount": s.unresolved_annotation_count,
-        "resolvedAnnotationCount": s.resolved_annotation_count,
-        "createdAt": s.created_at,
-        "updatedAt": s.updated_at,
-        "filePath": s.file_path,
-    })
-}
-
-fn artifact_annotation_json(a: &ArtifactAnnotation) -> serde_json::Value {
-    serde_json::json!({
-        "id": a.id,
-        "projectId": a.project_id,
-        "chatId": a.chat_id,
-        "artifactId": a.artifact_id,
-        "version": a.version,
-        "quote": a.quote,
-        "anchor": a.anchor,
-        "comment": a.comment,
-        "resolved": a.resolved,
-        "createdAt": a.created_at,
-        "resolvedAt": a.resolved_at,
-    })
-}
-
-fn artifact_record_json(r: &ArtifactRecord) -> serde_json::Value {
-    let versions: Vec<serde_json::Value> = r
-        .versions
-        .iter()
-        .map(|v| {
-            serde_json::json!({
-                "version": v.version,
-                "title": v.title,
-                "summary": v.summary,
-                "createdAt": v.created_at,
-            })
-        })
-        .collect();
-    let unresolved: Vec<serde_json::Value> = r
-        .unresolved_annotations
-        .iter()
-        .map(artifact_annotation_json)
-        .collect();
-    let annotations: Vec<serde_json::Value> =
-        r.annotations.iter().map(artifact_annotation_json).collect();
-    serde_json::json!({
-        "summary": artifact_summary_json(&r.summary),
-        "content": r.content,
-        "requestedVersion": r.requested_version,
-        "versions": versions,
-        "unresolvedAnnotations": unresolved,
-        "annotations": annotations,
-    })
 }

@@ -7,8 +7,7 @@ use sage_host_protocol::route::{BootstrapStage, HostConnectError, HostConnection
 use sage_remote_transport::ssh_config::DiscoveredSshHost;
 use sage_remote_transport::tailscale_discovery::TailscalePeer;
 use sage_workbench_store::{
-    RemoteHostArch, RemoteHostOsKind, RemoteHostRecord, RemoteHostRoute, RemoteHostSshTarget,
-    RemoteHostsPreferences,
+    RemoteHostRecord, RemoteHostRoute, RemoteHostSshTarget, RemoteHostsPreferences,
 };
 use uuid::Uuid;
 
@@ -87,19 +86,19 @@ pub(crate) fn peer_already_added(hosts: &[RemoteHostRecord], peer: &TailscalePee
     })
 }
 
-pub(crate) fn short_fingerprint_label(rec: &RemoteHostRecord) -> String {
+pub(crate) fn short_fingerprint_label(rec: &RemoteHostRecord) -> Option<String> {
     HostInstanceId::parse(&rec.host_id)
+        .ok()
         .map(|id| id.short_fingerprint())
-        .unwrap_or_else(|_| "Pending".to_owned())
 }
 
-pub(crate) fn os_arch_label(rec: &RemoteHostRecord) -> String {
-    let os = rec
-        .os_kind
-        .map(RemoteHostOsKind::as_str)
-        .unwrap_or("unknown");
-    let arch = rec.arch.map(RemoteHostArch::as_str).unwrap_or("unknown");
-    format!("{os} · {arch}")
+pub(crate) fn os_arch_label(rec: &RemoteHostRecord) -> Option<String> {
+    match (rec.os_kind, rec.arch) {
+        (Some(os), Some(arch)) => Some(format!("{} · {}", os.as_str(), arch.as_str())),
+        (Some(os), None) => Some(os.as_str().to_owned()),
+        (None, Some(arch)) => Some(arch.as_str().to_owned()),
+        (None, None) => None,
+    }
 }
 
 pub(crate) fn route_priority_and_target(
@@ -154,11 +153,9 @@ pub(crate) fn connection_state_pill(
             };
             (format!("Connected · {route}{rtt}"), ok_bg, p.success)
         }
-        HostConnectionState::Connecting { attempt, .. } => (
-            format!("Connecting (#{attempt})"),
-            p.accent_surface,
-            p.accent_text,
-        ),
+        HostConnectionState::Connecting { .. } => {
+            ("Connecting…".into(), p.accent_surface, p.accent_text)
+        }
         HostConnectionState::Bootstrapping { stage } => {
             let s = match stage {
                 BootstrapStage::CheckingBinary => "checking binary",
@@ -183,9 +180,14 @@ pub(crate) fn connection_state_pill(
         ),
         HostConnectionState::Failed {
             error: HostConnectError::AuthExpired,
-        } => ("AuthExpired".into(), warn_bg, p.warning),
+        } => ("Sign-in expired".into(), warn_bg, p.warning),
         HostConnectionState::Failed { error } => {
-            (format!("Failed · {error}"), p.danger_surface, p.danger)
+            let msg = match error {
+                HostConnectError::AuthFailed => "Sign-in failed",
+                HostConnectError::HostIdentityMismatch => "Host key changed",
+                _ => "Could not reach",
+            };
+            (msg.into(), p.danger_surface, p.danger)
         }
         HostConnectionState::Disconnected => ("Disconnected".into(), p.fill_soft, p.text_secondary),
     }

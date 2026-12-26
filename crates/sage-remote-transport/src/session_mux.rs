@@ -72,6 +72,7 @@ impl Drop for InFlightGuard {
 
 pub struct RemoteHostSession {
     inner: Arc<MuxInner>,
+    tokio_handle: tokio::runtime::Handle,
     driver_handle: Mutex<Option<tokio::task::JoinHandle<()>>>,
 }
 
@@ -90,6 +91,7 @@ impl RemoteHostSession {
         let first_channels = activate_connection_channels(&inner, &first_conn);
         let session = Arc::new(Self {
             inner: Arc::clone(&inner),
+            tokio_handle: tokio::runtime::Handle::current(),
             driver_handle: Mutex::new(None),
         });
         let task = tokio::spawn(run_session_loop(
@@ -117,6 +119,7 @@ impl RemoteHostSession {
             .unwrap_or_else(shared_default_cohort);
         let session = Arc::new(Self {
             inner: Arc::clone(&inner),
+            tokio_handle: tokio::runtime::Handle::current(),
             driver_handle: Mutex::new(None),
         });
         let task = tokio::spawn(run_session_loop(
@@ -305,7 +308,23 @@ impl HostBackend for RemoteHostSession {
             }
             guard.mark_sent();
             let deadline = rpc_deadline(lane);
-            match tokio::time::timeout(deadline, rx).await {
+            let wait_res = if tokio::runtime::Handle::try_current().is_ok() {
+                tokio::time::timeout(deadline, rx).await
+            } else {
+                match self
+                    .tokio_handle
+                    .spawn(async move { tokio::time::timeout(deadline, rx).await })
+                    .await
+                {
+                    Ok(res) => res,
+                    Err(_) => {
+                        return Err(HostRpcError::Disconnected {
+                            message: "RPC timeout task aborted".into(),
+                        });
+                    }
+                }
+            };
+            match wait_res {
                 Ok(Ok(res)) => {
                     guard.disarm();
                     res

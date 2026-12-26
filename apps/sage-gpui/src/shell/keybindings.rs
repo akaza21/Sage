@@ -46,6 +46,7 @@ actions!(
         CloseEditorTab,
         QuitApp,
         OpenProjectFolder,
+        AddFolderToProject,
         RediscoverHarnesses,
         ShowMessages,
         SearchAllText,

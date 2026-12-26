@@ -342,6 +342,7 @@ pub enum ActiveOverlay {
     ChatSearch,
     Onboarding,
     ConfirmQuit,
+    RemoteFolderPicker,
 }
 
 impl ActiveOverlay {
@@ -357,7 +358,10 @@ impl ActiveOverlay {
     }
 
     pub fn is_in_notch(self) -> bool {
-        !matches!(self, Self::Onboarding | Self::ConfirmQuit)
+        !matches!(
+            self,
+            Self::Onboarding | Self::ConfirmQuit | Self::RemoteFolderPicker
+        )
     }
 }
 
@@ -478,13 +482,4 @@ impl OverviewArtifactsState {
     pub(crate) fn clear(&mut self) {
         *self = Self::default();
     }
-}
-
-/// Return pill target when jumping from Overview's `Referenced Threads` to another chat.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ReferencedThreadReturn {
-    pub project_id: String,
-    pub chat_id: String,
-    pub target_chat_id: String,
-    pub title: String,
 }

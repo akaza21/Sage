@@ -1,6 +1,6 @@
 //! Remote host transport state, `RemoteConnector`, and multiplexed loopback tunnel dialer.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::future::Future;
 use std::path::PathBuf;
 use std::pin::Pin;
@@ -73,6 +73,8 @@ pub(crate) struct RemoteHostClientState {
     pub(crate) transient: Mutex<HashMap<String, HostConnectionState>>,
     pub(crate) root_paths_cache: Mutex<RemoteRootPathsCache>,
     pub(crate) repo_snapshots: Mutex<RemoteRepoSnapshotsCache>,
+    pub(crate) project_hosts: Mutex<HashMap<String, HostInstanceId>>,
+    pub(crate) refreshing_repos: Mutex<HashSet<(HostInstanceId, String)>>,
 }
 
 impl RemoteHostClientState {
@@ -84,6 +86,8 @@ impl RemoteHostClientState {
             transient: Mutex::new(HashMap::new()),
             root_paths_cache: Mutex::new(HashMap::new()),
             repo_snapshots: Mutex::new(HashMap::new()),
+            project_hosts: Mutex::new(HashMap::new()),
+            refreshing_repos: Mutex::new(HashSet::new()),
         }
     }
 
@@ -92,6 +96,8 @@ impl RemoteHostClientState {
         lock(&self.by_instance).clear();
         lock(&self.root_paths_cache).clear();
         lock(&self.repo_snapshots).clear();
+        lock(&self.project_hosts).clear();
+        lock(&self.refreshing_repos).clear();
         for entry in entries {
             entry.session.shutdown();
         }
@@ -113,7 +119,7 @@ fn find_local_host_binary(
     current_exe: Option<&std::path::Path>,
     os: RemoteOsKind,
     arch: RemoteArch,
-) -> Option<(Vec<u8>, String)> {
+) -> Result<Option<(Vec<u8>, String)>, String> {
     let tag = format!("{}-{}", os_slug(os), arch_slug(arch));
     let mut candidates = Vec::new();
     if let Ok(explicit) = std::env::var(format!(
@@ -141,19 +147,33 @@ fn find_local_host_binary(
             candidates.push(dir.join(local_name));
         }
     }
+    let mut oversized_note: Option<String> = None;
     for path in candidates {
         let Ok(meta) = std::fs::metadata(&path) else {
             continue;
         };
-        if !meta.is_file() || meta.len() == 0 || meta.len() as usize > MAX_HOST_BINARY_BYTES {
+        if !meta.is_file() || meta.len() == 0 {
+            continue;
+        }
+        if meta.len() as usize > MAX_HOST_BINARY_BYTES {
+            let size_mb = (meta.len() as f64) / (1024.0 * 1024.0);
+            let limit_mb = MAX_HOST_BINARY_BYTES / (1024 * 1024);
+            oversized_note = Some(format!(
+                "Found sage-host binary at {}, but it is {:.1} MB (exceeds the {limit_mb} MB upload limit). Build a release binary or install it on the remote computer manually.",
+                path.display(),
+                size_mb
+            ));
             continue;
         }
         if let Ok(bytes) = std::fs::read(&path) {
             let hex = sha256_hex(&bytes);
-            return Some((bytes, hex));
+            return Ok(Some((bytes, hex)));
         }
     }
-    None
+    if let Some(err) = oversized_note {
+        return Err(err);
+    }
+    Ok(None)
 }
 
 fn emit_transport_notice(host_id: HostId, notice: String) {
@@ -292,6 +312,45 @@ impl TransportConnector for RemoteConnector {
             }
             Err(last_err.unwrap_or(TransportError::Closed))
         })
+    }
+}
+
+pub fn friendly_connect_error(host_name: &str, raw_err: &str) -> String {
+    let lower = raw_err.to_ascii_lowercase();
+    if lower.contains("timed out")
+        || lower.contains("timeout")
+        || lower.contains("connection refused")
+        || lower.contains("unreachable")
+        || lower.contains("no route to host")
+        || lower.contains("could not resolve")
+        || lower.contains("name or service not known")
+        || lower.contains("temporary failure in name resolution")
+        || lower.contains("connection closed")
+        || lower.contains("transport closed")
+    {
+        return format!(
+            "Could not reach {host_name}. Check that the computer is on and reachable, then try again."
+        );
+    }
+    if lower.contains("permission denied")
+        || lower.contains("publickey")
+        || lower.contains("authentication failed")
+        || lower.contains("auth failed")
+        || lower.contains("auth expired")
+    {
+        return format!(
+            "Could not sign in to {host_name}. Check your SSH key or pairing credentials, then try again."
+        );
+    }
+    let cleaned = raw_err
+        .trim()
+        .strip_prefix("transport error: ")
+        .or_else(|| raw_err.trim().strip_prefix("connect error: "))
+        .unwrap_or(raw_err.trim());
+    if cleaned.is_empty() {
+        format!("Could not connect to {host_name}. Try again.")
+    } else {
+        format!("Could not connect to {host_name}: {cleaned}")
     }
 }
 

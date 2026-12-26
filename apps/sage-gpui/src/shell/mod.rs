@@ -29,6 +29,7 @@ mod overview_model;
 mod overview_parts;
 mod overview_sections;
 mod overview_tasks;
+mod remote_folder_picker;
 mod shell_sig;
 mod shortcuts;
 pub mod single_instance;
@@ -49,7 +50,7 @@ use sage_domain::chat::WorkbenchWindowMode;
 
 use crate::agent::AgentView;
 use crate::editor::EditorView;
-use crate::state::{WorkbenchState, prompt_open_project_folder};
+use crate::state::{WorkbenchState, prompt_add_project_root, prompt_open_project_folder};
 use crate::surface::SurfaceView;
 use crate::terminal::TerminalDock;
 use crate::theme::UI_FONT_FAMILY;
@@ -64,10 +65,10 @@ use self::commands::{STATE_COMMANDS, toggle_theme};
 use self::editor_menus::EditorMenus;
 use self::keybindings::key_context_of;
 pub use self::keybindings::{
-    CloneRepository, CloseEditorTab, DismissOverlay, FindInChat, MarkAllDone, NavigateBack,
-    NavigateForward, NewChat, OpenChatSearch, OpenCommandPalette, OpenInbox, OpenMenuBar,
-    OpenProjectFolder, OpenQuickOpen, OpenSettings, QuitApp, RediscoverHarnesses, SearchAllText,
-    SearchInFiles, ShowMessages, ShowQuickAccess, ShowWelcome, SwitchToAgentMode,
+    AddFolderToProject, CloneRepository, CloseEditorTab, DismissOverlay, FindInChat, MarkAllDone,
+    NavigateBack, NavigateForward, NewChat, OpenChatSearch, OpenCommandPalette, OpenInbox,
+    OpenMenuBar, OpenProjectFolder, OpenQuickOpen, OpenSettings, QuitApp, RediscoverHarnesses,
+    SearchAllText, SearchInFiles, ShowMessages, ShowQuickAccess, ShowWelcome, SwitchToAgentMode,
     SwitchToEditorMode, SwitchToSurface, ToggleDictation, ToggleOverview, ToggleRightPane,
     ToggleSidebar, ToggleTerminal, ToggleTheme, ToggleWindowMode, register_keybindings,
 };
@@ -296,6 +297,9 @@ impl Render for WorkbenchView {
             .on_action(cx.listener(Self::on_search_in_files))
             .on_action(cx.listener(|this, _: &OpenProjectFolder, _, cx| {
                 prompt_open_project_folder(this.state.clone(), cx);
+            }))
+            .on_action(cx.listener(|this, _: &AddFolderToProject, _, cx| {
+                prompt_add_project_root(this.state.clone(), cx);
             }))
             .on_action(cx.listener(Self::on_open_inbox))
             .on_action(cx.listener(Self::on_open_menu_bar))

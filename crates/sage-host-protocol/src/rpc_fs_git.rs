@@ -19,6 +19,13 @@ pub struct WireProjectRootPath {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RemoteDirEntry {
+    pub name: String,
+    pub path: RemotePath,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "op", rename_all = "camelCase")]
 pub enum ArtifactOpRequest {
     List {
@@ -174,6 +181,9 @@ pub enum WorkspaceOpRequest {
     ProjectRootPaths {
         project_id: String,
     },
+    ListRemoteDirs {
+        path: Option<RemotePath>,
+    },
 }
 
 impl PartialEq for WorkspaceOpRequest {
@@ -219,6 +229,11 @@ pub enum WorkspaceOpResponse {
     },
     RootPaths {
         roots: Vec<WireProjectRootPath>,
+    },
+    RemoteDirs {
+        current: RemotePath,
+        parent: Option<RemotePath>,
+        entries: Vec<RemoteDirEntry>,
     },
 }
 
@@ -278,6 +293,11 @@ pub enum GitOpRequest {
         root_id: String,
         name: String,
         checkout: bool,
+    },
+    CheckoutBranch {
+        project_id: String,
+        root_id: String,
+        branch: String,
     },
     Fetch {
         project_id: String,

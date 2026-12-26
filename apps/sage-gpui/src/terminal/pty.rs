@@ -1,5 +1,5 @@
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
 use sage_acp_protocol::contract::{ProjectGeneration, SageProjectId, SageRootId};
@@ -149,6 +149,9 @@ enum PtyBackend {
         host_id: HostId,
         handle: u64,
         stream: Mutex<Option<broadcast::Receiver<TerminalStreamEvent>>>,
+        output_tx: mpsc::Sender<Vec<u8>>,
+        output_rx: Mutex<Option<mpsc::Receiver<Vec<u8>>>>,
+        disconnected_notified: Arc<AtomicBool>,
     },
 }
 
@@ -195,12 +198,24 @@ impl PtyClient {
         stream: Option<broadcast::Receiver<TerminalStreamEvent>>,
     ) -> Self {
         let (commands, mut queue) = mpsc::channel(COMMAND_CHANNEL_CAP);
+        let (output_tx, output_rx) = mpsc::channel(OUTPUT_CHANNEL_CAP);
+        let disconnected_notified = Arc::new(AtomicBool::new(false));
         let worker_runtime = runtime.clone();
+        let worker_tx = output_tx.clone();
+        let worker_flag = Arc::clone(&disconnected_notified);
         runtime.tokio_handle().spawn(async move {
             while let Some(command) = queue.recv().await {
                 match command {
                     PtyCommand::Write(bytes) => {
-                        write_remote_chunked(&worker_runtime, host_id, handle, &bytes).await;
+                        write_remote_chunked(
+                            &worker_runtime,
+                            host_id,
+                            handle,
+                            &bytes,
+                            &worker_flag,
+                            &worker_tx,
+                        )
+                        .await;
                     }
                     PtyCommand::Resize(size) => {
                         resize_remote(&worker_runtime, host_id, handle, size).await;
@@ -216,6 +231,9 @@ impl PtyClient {
                 host_id,
                 handle,
                 stream: Mutex::new(stream),
+                output_tx,
+                output_rx: Mutex::new(Some(output_rx)),
+                disconnected_notified,
             },
             cleared_rows: Arc::default(),
         }
@@ -253,9 +271,9 @@ impl PtyClient {
     }
 
     pub(super) fn read_output(&self) -> mpsc::Receiver<Vec<u8>> {
-        let (output, received) = mpsc::channel(OUTPUT_CHANNEL_CAP);
         match &self.backend {
             PtyBackend::Local { access, handle } => {
+                let (output, received) = mpsc::channel(OUTPUT_CHANNEL_CAP);
                 let (access, handle) = (access.clone(), *handle);
                 access.runtime.tokio_handle().spawn(async move {
                     let (terminals, mut cursor) = (access.runtime.engine().terminals(), 0);
@@ -271,23 +289,31 @@ impl PtyClient {
                         }
                     }
                 });
+                received
             }
             PtyBackend::Remote {
                 runtime,
                 host_id,
                 handle,
                 stream,
+                output_tx,
+                output_rx,
+                disconnected_notified,
             } => {
+                let received = lock(output_rx).take().unwrap_or_else(|| mpsc::channel(1).1);
                 let (runtime, host_id, handle) = (runtime.clone(), *host_id, *handle);
                 let stream = lock(stream).take();
+                let output_tx = output_tx.clone();
+                let flag = Arc::clone(disconnected_notified);
                 runtime.tokio_handle().spawn(async move {
                     if let Some(stream_rx) = stream {
-                        pump_remote_output(runtime, host_id, handle, stream_rx, output).await;
+                        pump_remote_output(runtime, host_id, handle, stream_rx, flag, output_tx)
+                            .await;
                     }
                 });
+                received
             }
         }
-        received
     }
 }
 

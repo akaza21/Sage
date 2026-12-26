@@ -73,10 +73,12 @@ impl GitRailState {
 
         let mut body = v_flex().pb_2();
         if roots.is_empty() {
-            body = body.child(note(
-                "No Git repository detected in the active project.",
-                palette,
-            ));
+            let msg = if state.is_git_auto_refreshing() {
+                "Checking Git status…"
+            } else {
+                "No Git repository detected in the active project."
+            };
+            body = body.child(note(msg, palette));
         }
         for (root_idx, root) in roots.iter().enumerate() {
             let name = (roots.len() > 1).then(|| name(root));

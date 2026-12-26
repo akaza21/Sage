@@ -11,9 +11,12 @@ use sage_core::artifacts::{
 use sage_core::error::AppResult;
 use sage_domain::chat::{PinChatRequest, RenameChatRequest};
 use sage_domain::project::BootstrapSnapshot;
+use sage_host_protocol::id::HostId;
+use sage_host_protocol::rpc::{ArtifactOpRequest, HostRequest};
 use sage_ui_model::ChatRailStatusViewModel;
 use sage_workbench_store::{CustomAcpAgentDraft, HarnessOverride};
 
+use super::host_router_workspace::remote_unsupported;
 use super::{BackendRuntime, HarnessSignInAction, VerifiedHarnessBinary};
 
 impl BackendRuntime {
@@ -37,17 +40,19 @@ impl BackendRuntime {
     }
 
     pub fn switch_project(&self, target_project_id: &str) -> AppResult<BootstrapSnapshot> {
-        self.inner.engine.switch_project(target_project_id)
+        self.switch_project_for_host(self.host_for_project(target_project_id), target_project_id)
     }
 
     pub fn create_chat(&self, project_id: &str) -> AppResult<String> {
-        self.inner.engine.create_chat(project_id)
+        self.create_chat_for_host(self.host_for_project(project_id), Some(project_id), None)
     }
 
     pub fn create_side_thread(&self, project_id: &str, main_chat_id: &str) -> AppResult<String> {
-        self.inner
-            .engine
-            .create_side_thread(project_id, main_chat_id)
+        self.create_chat_for_host(
+            self.host_for_project(project_id),
+            Some(project_id),
+            Some(main_chat_id),
+        )
     }
 
     pub fn create_private_chat_in_background(&self) -> AppResult<String> {
@@ -69,35 +74,39 @@ impl BackendRuntime {
     }
 
     pub fn rename_chat(&self, project_id: &str, chat_id: &str, title: &str) -> AppResult<()> {
-        self.inner.engine.rename_chat(project_id, chat_id, title)
+        self.rename_chat_for_host(
+            self.host_for_project(project_id),
+            project_id,
+            chat_id,
+            title,
+        )
     }
 
     pub fn rename_chat_request(&self, req: &RenameChatRequest) -> AppResult<()> {
-        self.inner
-            .engine
-            .rename_chat(&req.project_id, &req.chat_id, &req.title)
+        self.rename_chat(&req.project_id, &req.chat_id, &req.title)
     }
 
     pub fn toggle_pin_chat(&self, project_id: &str, chat_id: &str) -> AppResult<()> {
+        if self.host_for_project(project_id).is_remote() {
+            return Err(remote_unsupported("Pinning threads"));
+        }
         self.inner.engine.toggle_pin_chat(project_id, chat_id)
     }
 
     pub fn toggle_pin_chat_request(&self, req: &PinChatRequest) -> AppResult<()> {
-        self.inner
-            .engine
-            .toggle_pin_chat(&req.project_id, &req.chat_id)
+        self.toggle_pin_chat(&req.project_id, &req.chat_id)
     }
 
     pub fn ensure_chat_pinned(&self, project_id: &str, chat_id: &str) -> AppResult<bool> {
-        self.inner.engine.ensure_chat_pinned(project_id, chat_id)
+        self.ensure_chat_pinned_for_host(self.host_for_project(project_id), project_id, chat_id)
     }
 
     pub fn archive_chat(&self, project_id: &str, chat_id: &str) -> AppResult<Vec<String>> {
-        self.inner.engine.archive_chat(project_id, chat_id)
+        self.archive_chat_for_host(self.host_for_project(project_id), project_id, chat_id)
     }
 
     pub fn restore_chat(&self, project_id: &str, chat_id: &str) -> AppResult<()> {
-        self.inner.engine.restore_chat(project_id, chat_id)
+        self.restore_chat_for_host(self.host_for_project(project_id), project_id, chat_id)
     }
 
     pub fn move_chat(
@@ -106,19 +115,36 @@ impl BackendRuntime {
         target_project_id: &str,
         chat_id: &str,
     ) -> AppResult<()> {
+        let host = self.host_for_project(source_project_id);
+        if host.is_remote() {
+            if self.host_for_project(target_project_id) != host {
+                return Err(remote_unsupported("Moving threads between computers"));
+            }
+            let _ = self.call_host_blocking(
+                host,
+                HostRequest::MoveChat {
+                    project_id: source_project_id.to_owned(),
+                    chat_id: chat_id.to_owned(),
+                    target_project_id: target_project_id.to_owned(),
+                },
+            )?;
+            return Ok(());
+        }
         self.inner
             .engine
             .move_chat(source_project_id, target_project_id, chat_id)
     }
 
     pub fn delete_archived_chat(&self, project_id: &str, chat_id: &str) -> AppResult<Vec<String>> {
-        self.inner.engine.delete_archived_chat(project_id, chat_id)
+        self.delete_archived_chat_for_host(self.host_for_project(project_id), project_id, chat_id)
     }
 
     pub fn persist_active_chat_id(&self, project_id: &str, chat_id: &str) {
-        self.inner
-            .engine
-            .persist_active_chat_id(project_id, chat_id);
+        if self.host_for_project(project_id).is_local() {
+            self.inner
+                .engine
+                .persist_active_chat_id(project_id, chat_id);
+        }
     }
 
     pub fn list_chat_artifacts(
@@ -126,7 +152,10 @@ impl BackendRuntime {
         project_id: &str,
         chat_id: &str,
     ) -> AppResult<Vec<ArtifactSummary>> {
-        self.inner.engine.list_chat_artifacts(project_id, chat_id)
+        match self.host_for_project(project_id) {
+            HostId::Local => self.inner.engine.list_chat_artifacts(project_id, chat_id),
+            host => self.remote_list_chat_artifacts(host, project_id, chat_id),
+        }
     }
 
     pub fn read_artifact_with_versions(
@@ -136,20 +165,32 @@ impl BackendRuntime {
         artifact_id: &str,
         version: Option<i64>,
     ) -> AppResult<ArtifactRecord> {
-        self.inner
-            .engine
-            .read_artifact_with_versions(project_id, chat_id, artifact_id, version)
+        match self.host_for_project(project_id) {
+            HostId::Local => self.inner.engine.read_artifact_with_versions(
+                project_id,
+                chat_id,
+                artifact_id,
+                version,
+            ),
+            host => self.remote_read_artifact(host, project_id, chat_id, artifact_id, version),
+        }
     }
 
     pub fn upsert_chat_artifact(&self, input: &CreateArtifactInput) -> AppResult<ArtifactRecord> {
-        self.inner.engine.upsert_chat_artifact(input)
+        match self.host_for_project(&input.project_id) {
+            HostId::Local => self.inner.engine.upsert_chat_artifact(input),
+            host => self.remote_upsert_artifact(host, input),
+        }
     }
 
     pub fn add_artifact_annotation(
         &self,
         input: &CreateAnnotationInput,
     ) -> AppResult<ArtifactAnnotation> {
-        self.inner.engine.add_artifact_annotation(input)
+        match self.host_for_project(&input.project_id) {
+            HostId::Local => self.inner.engine.add_artifact_annotation(input),
+            host => self.remote_add_annotation(host, input),
+        }
     }
 
     pub fn update_artifact_annotation(
@@ -160,13 +201,25 @@ impl BackendRuntime {
         annotation_id: &str,
         comment: &str,
     ) -> AppResult<bool> {
-        self.inner.engine.update_artifact_annotation(
-            project_id,
-            chat_id,
-            artifact_id,
-            annotation_id,
-            comment,
-        )
+        match self.host_for_project(project_id) {
+            HostId::Local => self.inner.engine.update_artifact_annotation(
+                project_id,
+                chat_id,
+                artifact_id,
+                annotation_id,
+                comment,
+            ),
+            host => self.remote_artifact_changed(
+                host,
+                ArtifactOpRequest::UpdateAnnotation {
+                    project_id: project_id.to_owned(),
+                    chat_id: chat_id.to_owned(),
+                    artifact_id: artifact_id.to_owned(),
+                    annotation_id: annotation_id.to_owned(),
+                    comment: comment.to_owned(),
+                },
+            ),
+        }
     }
 
     pub fn resolve_artifact_annotation(
@@ -177,13 +230,25 @@ impl BackendRuntime {
         annotation_id: &str,
         resolved: bool,
     ) -> AppResult<bool> {
-        self.inner.engine.resolve_artifact_annotation(
-            project_id,
-            chat_id,
-            artifact_id,
-            annotation_id,
-            resolved,
-        )
+        match self.host_for_project(project_id) {
+            HostId::Local => self.inner.engine.resolve_artifact_annotation(
+                project_id,
+                chat_id,
+                artifact_id,
+                annotation_id,
+                resolved,
+            ),
+            host => self.remote_artifact_changed(
+                host,
+                ArtifactOpRequest::ResolveAnnotation {
+                    project_id: project_id.to_owned(),
+                    chat_id: chat_id.to_owned(),
+                    artifact_id: artifact_id.to_owned(),
+                    annotation_id: annotation_id.to_owned(),
+                    resolved,
+                },
+            ),
+        }
     }
 
     pub fn delete_artifact_annotation(
@@ -193,12 +258,23 @@ impl BackendRuntime {
         artifact_id: &str,
         annotation_id: &str,
     ) -> AppResult<bool> {
-        self.inner.engine.delete_artifact_annotation(
-            project_id,
-            chat_id,
-            artifact_id,
-            annotation_id,
-        )
+        match self.host_for_project(project_id) {
+            HostId::Local => self.inner.engine.delete_artifact_annotation(
+                project_id,
+                chat_id,
+                artifact_id,
+                annotation_id,
+            ),
+            host => self.remote_artifact_changed(
+                host,
+                ArtifactOpRequest::DeleteAnnotation {
+                    project_id: project_id.to_owned(),
+                    chat_id: chat_id.to_owned(),
+                    artifact_id: artifact_id.to_owned(),
+                    annotation_id: annotation_id.to_owned(),
+                },
+            ),
+        }
     }
 
     pub fn rediscover_harnesses_blocking(&self) {

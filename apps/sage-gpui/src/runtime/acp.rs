@@ -1,7 +1,6 @@
 //! Thin delegating facade for ACP turns, permissions, fork/rewind, delegation, slash commands,
 //! access mode, agent edits, and sent-picture inspection.
 
-use std::collections::HashSet;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -16,15 +15,14 @@ use sage_acp_service::{
     ChildTranscriptRead, ChildTranscriptReadError, PermissionDecisionIntent, SubthreadView,
     TerminalsError,
 };
-use sage_acp_store::{AcpChatPage, FileEdit, OpenRequest, TurnPageCursor};
+use sage_acp_store::{AcpChatPage, OpenRequest, TurnPageCursor};
 use sage_core::error::AppResult;
-use sage_domain::editor::FileDiff;
 use sage_domain::harness::ModelOption;
-use sage_domain::resource::ResourceRef;
+use sage_host_protocol::id::HostId;
+use sage_host_protocol::rpc::HostRequest;
 
 use super::{
-    BackendRuntime, ChatTurn, Picture, SaveFirst, SendPromptRequest, SlashCommandEntry,
-    SteerTurnRequest,
+    BackendRuntime, Picture, SaveFirst, SendPromptRequest, SlashCommandEntry, SteerTurnRequest,
 };
 
 impl BackendRuntime {
@@ -33,7 +31,12 @@ impl BackendRuntime {
     }
 
     pub fn load_chat_page(&self, project_id: &str, chat_id: &str) -> AppResult<AcpChatPage> {
-        self.inner.engine.load_chat_page(project_id, chat_id)
+        self.load_chat_page_with_cursor_for_host(
+            self.host_for_project(project_id),
+            project_id,
+            chat_id,
+            None,
+        )
     }
 
     pub fn load_chat_page_with_cursor(
@@ -42,9 +45,12 @@ impl BackendRuntime {
         chat_id: &str,
         cursor: Option<TurnPageCursor>,
     ) -> AppResult<AcpChatPage> {
-        self.inner
-            .engine
-            .load_chat_page_with_cursor(project_id, chat_id, cursor)
+        self.load_chat_page_with_cursor_for_host(
+            self.host_for_project(project_id),
+            project_id,
+            chat_id,
+            cursor,
+        )
     }
 
     pub fn set_chat_page_load_delay(&self, delay: Option<Duration>) {
@@ -230,6 +236,9 @@ impl BackendRuntime {
         mode: SessionAccessMode,
         seq: u64,
     ) -> AppResult<bool> {
+        if self.host_for_project(project_id).is_remote() {
+            return Ok(true);
+        }
         self.inner
             .engine
             .persist_chat_access_mode_if_current(project_id, chat_id, binding_id, mode, seq)
@@ -242,6 +251,9 @@ impl BackendRuntime {
         binding_id: Option<&str>,
         mode: SessionAccessMode,
     ) -> AppResult<()> {
+        if self.host_for_project(project_id).is_remote() {
+            return Ok(());
+        }
         self.inner
             .engine
             .set_chat_access_mode(project_id, chat_id, binding_id, mode)
@@ -251,6 +263,9 @@ impl BackendRuntime {
         &self,
         owner: &RuntimeOwner,
     ) -> Option<(SessionAccessMode, Option<&'static str>)> {
+        if self.host_for_project(owner.project_id.as_str()).is_remote() {
+            return None;
+        }
         self.inner.engine.resolve_harness_turn_access(owner)
     }
 
@@ -259,6 +274,9 @@ impl BackendRuntime {
         project_id: &str,
         parent_chat_id: &str,
     ) -> Vec<SubthreadView> {
+        if self.host_for_project(project_id).is_remote() {
+            return Vec::new();
+        }
         self.inner
             .engine
             .list_delegated_subthreads(project_id, parent_chat_id)
@@ -269,9 +287,13 @@ impl BackendRuntime {
         project_id: &str,
         parent_chat_id: &str,
     ) -> AppResult<Vec<SubthreadView>> {
-        self.inner
-            .engine
-            .load_delegated_subthreads(project_id, parent_chat_id)
+        match self.host_for_project(project_id) {
+            HostId::Local => self
+                .inner
+                .engine
+                .load_delegated_subthreads(project_id, parent_chat_id),
+            host => self.remote_load_delegated_subthreads(host, project_id, parent_chat_id),
+        }
     }
 
     pub fn approve_delegated_spawn_async(
@@ -281,6 +303,16 @@ impl BackendRuntime {
         child_chat_id: String,
         allow_for_chat: bool,
     ) {
+        let host = self.host_for_project(&project_id);
+        if host.is_remote() {
+            return self.spawn_remote_subthread_action(
+                host,
+                HostRequest::ApproveSubthread {
+                    project_id,
+                    subthread_id: child_chat_id,
+                },
+            );
+        }
         self.inner.engine.approve_delegated_spawn_async(
             project_id,
             parent_chat_id,
@@ -295,6 +327,16 @@ impl BackendRuntime {
         parent_chat_id: String,
         child_chat_id: String,
     ) {
+        let host = self.host_for_project(&project_id);
+        if host.is_remote() {
+            return self.spawn_remote_subthread_action(
+                host,
+                HostRequest::DeclineSubthread {
+                    project_id,
+                    subthread_id: child_chat_id,
+                },
+            );
+        }
         self.inner
             .engine
             .decline_delegated_spawn_async(project_id, parent_chat_id, child_chat_id);
@@ -306,6 +348,16 @@ impl BackendRuntime {
         parent_chat_id: String,
         child_chat_id: String,
     ) {
+        let host = self.host_for_project(&project_id);
+        if host.is_remote() {
+            return self.spawn_remote_subthread_action(
+                host,
+                HostRequest::CancelSubthread {
+                    project_id,
+                    subthread_id: child_chat_id,
+                },
+            );
+        }
         self.inner.engine.cancel_delegated_subthread_async(
             project_id,
             parent_chat_id,
@@ -355,35 +407,5 @@ impl BackendRuntime {
         self.inner
             .engine
             .pictures_sent_with_message(session_id, message_id)
-    }
-
-    pub fn file_edits(
-        &self,
-        project_id: &str,
-        resource: &ResourceRef,
-        count: usize,
-    ) -> AppResult<Vec<FileEdit>> {
-        self.inner.engine.file_edits(project_id, resource, count)
-    }
-
-    pub fn chat_diff(
-        &self,
-        project_id: &str,
-        turn: &ChatTurn,
-        resource: &ResourceRef,
-        git: AppResult<FileDiff>,
-    ) -> (AppResult<FileDiff>, bool) {
-        self.inner.engine.chat_diff(project_id, turn, resource, git)
-    }
-
-    pub fn uncommitted_agent_edits(
-        &self,
-        project_id: &str,
-        root_id: &str,
-        changed: &HashSet<String>,
-    ) -> AppResult<Vec<(String, FileEdit)>> {
-        self.inner
-            .engine
-            .uncommitted_agent_edits(project_id, root_id, changed)
     }
 }

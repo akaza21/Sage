@@ -242,6 +242,7 @@ impl LocalHostEngine {
             engine.tokio_handle().spawn_blocking(|| {
                 sage_acp_core::load_folders_beside_home();
             });
+            engine.spawn_harness_discovery();
         }
         Ok(engine)
     }

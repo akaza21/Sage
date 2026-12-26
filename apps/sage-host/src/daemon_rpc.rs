@@ -106,6 +106,7 @@ pub(crate) async fn dispatch_rpc_request(
                 HostRequest::SendPrompt { .. }
                     | HostRequest::SteerTurn { .. }
                     | HostRequest::ResolvePermission { .. }
+                    | HostRequest::GracefulStop { .. }
             );
             let join = tokio::spawn(async move {
                 let mut slot_guard = RpcSlotGuard {

@@ -228,7 +228,7 @@ pub async fn ensure_remote_binary_with_provider<E, F>(
 ) -> Result<BootstrappedBinary, TransportError>
 where
     E: RemoteBootstrapExecutor,
-    F: FnOnce(RemoteOsKind, RemoteArch) -> Option<(Vec<u8>, String)>,
+    F: FnOnce(RemoteOsKind, RemoteArch) -> Result<Option<(Vec<u8>, String)>, String>,
 {
     on_stage(BootstrapStage::CheckingBinary);
     let probe_script = remote_probe_script(version)?;
@@ -263,17 +263,26 @@ where
         }
     }
 
-    if let Some((bytes, expected_hex)) = resolve_local(probe.os, probe.arch) {
-        on_stage(BootstrapStage::UploadingBinary);
-        verify_sha256(&bytes, &expected_hex)?;
-        let upload_script = remote_stdin_install_script(version, &expected_hex)?;
-        executor.upload_and_install(&upload_script, &bytes).await?;
-        return Ok(BootstrappedBinary {
-            remote_path: probe.binary_path,
-            os: probe.os,
-            arch: probe.arch,
-            used_existing: false,
-        });
+    match resolve_local(probe.os, probe.arch) {
+        Ok(Some((bytes, expected_hex))) => {
+            on_stage(BootstrapStage::UploadingBinary);
+            verify_sha256(&bytes, &expected_hex)?;
+            let upload_script = remote_stdin_install_script(version, &expected_hex)?;
+            executor.upload_and_install(&upload_script, &bytes).await?;
+            return Ok(BootstrappedBinary {
+                remote_path: probe.binary_path,
+                os: probe.os,
+                arch: probe.arch,
+                used_existing: false,
+            });
+        }
+        Err(detail) => {
+            return Err(TransportError::Bootstrap {
+                stage: BootstrapStage::UploadingBinary,
+                detail,
+            });
+        }
+        Ok(None) => {}
     }
 
     Err(TransportError::Bootstrap {
@@ -321,8 +330,14 @@ pub async fn ensure_remote_binary<E: RemoteBootstrapExecutor>(
     on_stage: &mut (dyn FnMut(BootstrapStage) + Send),
 ) -> Result<BootstrappedBinary, TransportError> {
     let local = local_binary.map(|(b, h)| (b.to_vec(), h.to_owned()));
-    match ensure_remote_binary_with_provider(executor, version, checksum, |_, _| local, on_stage)
-        .await
+    match ensure_remote_binary_with_provider(
+        executor,
+        version,
+        checksum,
+        |_, _| Ok(local),
+        on_stage,
+    )
+    .await
     {
         Err(TransportError::Bootstrap {
             stage: BootstrapStage::UploadingBinary,

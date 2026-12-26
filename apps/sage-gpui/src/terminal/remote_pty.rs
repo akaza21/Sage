@@ -1,3 +1,6 @@
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+
 use sage_core::text::clip_utf8;
 use sage_host_protocol::id::{HostId, RemoteOsKind, RemotePath};
 use sage_host_runtime::TerminalStreamEvent;
@@ -10,6 +13,9 @@ use super::authority::HOME_TERMINAL_PROJECT_ID;
 use super::cells::GridSize;
 
 const BACKEND_HOME_PROJECT_ID: &str = "__home__";
+
+pub(super) const REMOTE_DISCONNECTED_TERMINAL_NOTICE: &str =
+    "\r\n\x1b[33m[Connection to remote computer is down. Waiting to reconnect…]\x1b[0m\r\n";
 
 pub(super) struct OpenedRemotePty {
     pub(super) handle: u64,
@@ -55,20 +61,28 @@ pub(super) async fn write_remote_chunked(
     host_id: HostId,
     handle: u64,
     bytes: &[u8],
+    disconnected_notified: &Arc<AtomicBool>,
+    output: &mpsc::Sender<Vec<u8>>,
 ) {
     let text = String::from_utf8_lossy(bytes);
     let mut rest = text.as_ref();
     while !rest.is_empty() {
         let (chunk, tail) = rest.split_at(clip_utf8(rest, INPUT_BYTES).len());
         rest = tail;
-        if let Err(err) = runtime
+        match runtime
             .write_terminal_for_host(host_id, handle, chunk.as_bytes().to_vec())
             .await
         {
-            if !err.contains("ended") {
-                toast_write_error(runtime, err);
+            Ok(()) => {
+                disconnected_notified.store(false, Ordering::Release);
             }
-            return;
+            Err(err) => {
+                if !err.contains("ended") && !disconnected_notified.swap(true, Ordering::AcqRel) {
+                    let _ =
+                        output.try_send(REMOTE_DISCONNECTED_TERMINAL_NOTICE.as_bytes().to_vec());
+                }
+                return;
+            }
         }
     }
 }
@@ -93,11 +107,13 @@ pub(super) async fn pump_remote_output(
     host_id: HostId,
     handle: u64,
     mut stream_rx: broadcast::Receiver<TerminalStreamEvent>,
+    disconnected_notified: Arc<AtomicBool>,
     output: mpsc::Sender<Vec<u8>>,
 ) {
     loop {
         match stream_rx.recv().await {
             Ok(TerminalStreamEvent::Data { chunk, .. }) => {
+                disconnected_notified.store(false, Ordering::Release);
                 let credit = u32::try_from(chunk.len()).unwrap_or(u32::MAX);
                 if !chunk.is_empty() && output.send(chunk).await.is_err() {
                     break;

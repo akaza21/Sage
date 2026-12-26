@@ -44,6 +44,7 @@ commands! {
     "cut", "Cut", Cut, EVERYWHERE;
     "file-open-folder", "File: Open Folder…", OpenProjectFolder, EVERYWHERE,
         keys("cmd-o", "ctrl-o", OUTSIDE_TERMINAL);
+    "file-add-folder", "File: Add Folder to Project…", AddFolderToProject, EVERYWHERE;
     "go-back", "Go Back", NavigateBack, EVERYWHERE,
         mac("cmd-[", OTHER_FIELDS), keys("cmd-[", "alt-left", ANYWHERE);
     "go-forward", "Go Forward", NavigateForward, EVERYWHERE,

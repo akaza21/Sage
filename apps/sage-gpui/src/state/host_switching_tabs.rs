@@ -2,10 +2,11 @@
 
 use gpui::Context;
 use sage_acp_protocol::contract::{SageChatId, SageProjectId};
-use sage_host_protocol::id::HostId;
+use sage_host_protocol::id::{HostId, HostInstanceId};
+use sage_host_protocol::route::HostConnectionState;
 use sage_host_protocol::rpc::BrowserTabSyncEvent;
 
-use crate::state::WorkbenchState;
+use crate::state::{SettingsSection, WorkbenchState};
 
 const MAX_EXTERNAL_URL_BYTES: usize = 2048;
 
@@ -121,5 +122,43 @@ impl WorkbenchState {
         req.project_id = project_id;
         req.chat_id = chat_id;
         self.send_when_marked_on_host(host_id, req, intent_id);
+    }
+
+    pub fn open_add_remote_host_settings(&mut self, cx: &mut Context<Self>) {
+        self.hosts.open_add_host_form = true;
+        self.open_settings_section(SettingsSection::RemoteHosts, cx);
+    }
+
+    pub fn retry_bootstrap_for_active_host(&mut self, cx: &mut Context<Self>) {
+        match self.active_host_id() {
+            HostId::Local => self.reload_bootstrap(),
+            HostId::Remote(iid) if self.runtime.is_remote_host_connected(iid) => {
+                self.spawn_remote_resync(iid, cx);
+            }
+            HostId::Remote(iid) => self.connect_and_sync_remote_host(iid, cx),
+        }
+    }
+
+    pub fn start_auto_connect_saved_hosts(&mut self, cx: &mut Context<Self>) {
+        if self.hosts.auto_connect_started {
+            return;
+        }
+        self.hosts.auto_connect_started = true;
+        self.refresh_host_registry();
+        let auto_hosts: Vec<HostInstanceId> = self
+            .hosts
+            .records
+            .iter()
+            .filter(|r| r.auto_connect)
+            .filter_map(|r| HostInstanceId::parse(&r.host_id).ok())
+            .filter(|iid| !self.runtime.is_remote_host_connected(*iid))
+            .collect();
+        for iid in auto_hosts {
+            self.hosts
+                .statuses
+                .entry(iid)
+                .or_insert(HostConnectionState::Disconnected);
+            self.connect_and_sync_remote_host(iid, cx);
+        }
     }
 }

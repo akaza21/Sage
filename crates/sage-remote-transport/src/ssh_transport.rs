@@ -201,7 +201,17 @@ impl SshControlMaster {
         script: &str,
         stdin_bytes: Option<&[u8]>,
     ) -> Result<String, TransportError> {
-        let args = self.build_child_or_direct_args(&["sh", "-s"])?;
+        let quoted_script;
+        let remote_cmd: Vec<&str> = if stdin_bytes.is_some() {
+            // Pass the upload script via `sh -c '...'` so stdin carries ONLY raw binary bytes.
+            // Piping script + binary to `sh -s` fails on dash (Ubuntu/Debian), which buffers stdin
+            // ahead and consumes the start of the binary before `cat` runs.
+            quoted_script = posix_single_quote(script);
+            vec!["sh", "-c", &quoted_script]
+        } else {
+            vec!["sh", "-s"]
+        };
+        let args = self.build_child_or_direct_args(&remote_cmd)?;
         let mut cmd = Command::new(ssh_program_name());
         cmd.args(&args)
             .stdin(Stdio::piped())
@@ -210,16 +220,29 @@ impl SshControlMaster {
         let mut child = spawn_suspended_tokio(&mut cmd)?;
         let tree = ProcessTree::contain(&child)?;
 
-        if let Some(mut stdin) = child.stdin.take() {
-            stdin.write_all(script.as_bytes()).await?;
-            stdin.write_all(b"\n").await?;
-            if let Some(payload) = stdin_bytes {
-                stdin.write_all(payload).await?;
-            }
-            stdin.shutdown().await?;
-        }
+        let stdin_writer = child.stdin.take().map(|mut stdin| {
+            let bytes = match stdin_bytes {
+                Some(payload) => payload.to_vec(),
+                None => {
+                    let mut buf = Vec::with_capacity(script.len() + 1);
+                    buf.extend_from_slice(script.as_bytes());
+                    buf.push(b'\n');
+                    buf
+                }
+            };
+            tokio::spawn(async move {
+                let _ = stdin.write_all(&bytes).await;
+                let _ = stdin.shutdown().await;
+            })
+        });
         let stdout_pipe = child.stdout.take();
         let stderr_pipe = child.stderr.take();
+        let out_task =
+            tokio::spawn(
+                async move { read_async_capped(stdout_pipe, MAX_PROBE_OUTPUT_BYTES).await },
+            );
+        let err_task = tokio::spawn(async move { read_async_capped(stderr_pipe, 65_536).await });
+
         let status = tokio::time::timeout(SSH_EXEC_TIMEOUT, child.wait())
             .await
             .map_err(|_| {
@@ -227,9 +250,11 @@ impl SshControlMaster {
                 TransportError::Timeout
             })??;
         tree.mark_root_reaped();
-
-        let out_bytes = read_async_capped(stdout_pipe, MAX_PROBE_OUTPUT_BYTES).await?;
-        let err_bytes = read_async_capped(stderr_pipe, 65_536).await?;
+        if let Some(writer) = stdin_writer {
+            let _ = writer.await;
+        }
+        let out_bytes = out_task.await.map_err(|_| TransportError::Closed)??;
+        let err_bytes = err_task.await.map_err(|_| TransportError::Closed)??;
         let err_str = String::from_utf8_lossy(&err_bytes).into_owned();
         if let Some(auth_err) = classify_ssh_stderr(status.code(), &err_str) {
             return Err(TransportError::Connect(auth_err));
@@ -282,6 +307,20 @@ impl Drop for SshControlMaster {
             let _ = std::fs::remove_file(&self.control_path);
         }
     }
+}
+
+pub fn posix_single_quote(script: &str) -> String {
+    let mut out = String::with_capacity(script.len() + 2);
+    out.push('\'');
+    for ch in script.chars() {
+        if ch == '\'' {
+            out.push_str("'\\''");
+        } else {
+            out.push(ch);
+        }
+    }
+    out.push('\'');
+    out
 }
 
 #[cfg(unix)]

@@ -84,9 +84,21 @@ fn render_host_card(
         .cloned()
         .unwrap_or(HostConnectionState::Disconnected);
     let is_connected = matches!(state, HostConnectionState::Connected { .. });
-    let busy = view.remote_hosts.busy_host_ids.contains(&rec.host_id);
+    let is_connecting = matches!(
+        state,
+        HostConnectionState::Connecting { .. }
+            | HostConnectionState::Bootstrapping { .. }
+            | HostConnectionState::Authenticating
+    );
+    let busy = view.remote_hosts.busy_host_ids.contains(&rec.host_id) || is_connecting;
     let confirming = view.remote_hosts.confirm_remove_id.as_deref() == Some(&rec.host_id);
-    let (pill_label, pill_bg, pill_fg) = connection_state_pill(&state, p);
+    let (pill_label, pill_bg, pill_fg) = if busy && !is_connected && !is_connecting {
+        ("Connecting…".to_owned(), p.accent_surface, p.accent_text)
+    } else {
+        connection_state_pill(&state, p)
+    };
+    let fingerprint = short_fingerprint_label(rec);
+    let os_arch = os_arch_label(rec);
 
     let id_connect = rec.host_id.clone();
     let rec_test = rec.clone();
@@ -127,22 +139,22 @@ fn render_host_card(
                                         .text_color(p.text_primary)
                                         .child(rec.display_name.clone()),
                                 )
-                                .child(
-                                    div()
-                                        .px(px(6.0))
-                                        .py(px(1.5))
-                                        .rounded(px(5.0))
-                                        .bg(p.fill_soft)
-                                        .font_family(mono.clone())
-                                        .text_size(px(10.5))
-                                        .text_color(p.text_secondary)
-                                        .child(short_fingerprint_label(rec)),
-                                )
-                                .child(ui::status_badge(
-                                    os_arch_label(rec),
-                                    p.fill_soft,
-                                    p.text_secondary,
-                                ))
+                                .when_some(fingerprint, |row, fp| {
+                                    row.child(
+                                        div()
+                                            .px(px(6.0))
+                                            .py(px(1.5))
+                                            .rounded(px(5.0))
+                                            .bg(p.fill_soft)
+                                            .font_family(mono.clone())
+                                            .text_size(px(10.5))
+                                            .text_color(p.text_secondary)
+                                            .child(fp),
+                                    )
+                                })
+                                .when_some(os_arch, |row, oa| {
+                                    row.child(ui::status_badge(oa, p.fill_soft, p.text_secondary))
+                                })
                                 .child(ui::status_badge(pill_label, pill_bg, pill_fg)),
                         )
                         .child(
@@ -169,6 +181,13 @@ fn render_host_card(
                                         format!("remote-host-conn-{idx}"),
                                         if is_connected {
                                             "Disconnect"
+                                        } else if busy {
+                                            "Connecting…"
+                                        } else if matches!(
+                                            state,
+                                            HostConnectionState::Failed { .. }
+                                        ) {
+                                            "Try Again"
                                         } else {
                                             "Connect"
                                         },

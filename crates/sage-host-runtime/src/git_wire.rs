@@ -9,6 +9,7 @@ use sage_domain::resource::ResourceRef;
 use sage_git::diff::GitDiffScope;
 use sage_host_protocol::id::RemotePath;
 use sage_host_protocol::rpc::{GitOpRequest, GitOpResponse, HostRpcError, WireGitDiffScope};
+use sage_repo_state::RefreshReason;
 
 use crate::local_engine::{LocalHostEngine, map_app_error};
 
@@ -19,8 +20,12 @@ pub(crate) fn handle_git_op(
     match req {
         GitOpRequest::Status { project_id } => {
             let status = engine
-                .repo_state()
-                .snapshot(&project_id)
+                .block_on_tokio(
+                    engine
+                        .repo_state()
+                        .refresh_and_wait(&project_id, RefreshReason::UserRefresh),
+                )
+                .or_else(|| engine.repo_state().snapshot(&project_id))
                 .map(|s| s.status.clone())
                 .ok_or_else(|| HostRpcError::NotFound {
                     message: format!("no repository status for project '{project_id}'"),
@@ -109,6 +114,16 @@ pub(crate) fn handle_git_op(
         } => {
             engine
                 .git_create_branch(&project_id, &root_id, &name, None)
+                .map_err(map_app_error)?;
+            Ok(GitOpResponse::Ack)
+        }
+        GitOpRequest::CheckoutBranch {
+            project_id,
+            root_id,
+            branch,
+        } => {
+            engine
+                .git_checkout_branch(&project_id, &root_id, &branch)
                 .map_err(map_app_error)?;
             Ok(GitOpResponse::Ack)
         }

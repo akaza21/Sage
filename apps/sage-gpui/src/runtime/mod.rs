@@ -7,12 +7,17 @@ mod chats;
 mod event_batch;
 mod external_vault;
 mod git;
+mod git_extra;
 mod host_router;
 mod host_router_acp;
+mod host_router_artifacts;
 mod host_router_chats;
+mod host_router_git;
 mod host_router_repo;
 mod host_router_threads;
 mod host_router_turns;
+mod host_router_workspace;
+mod host_router_workspace_search;
 mod passwords;
 mod preferences;
 mod remote_hosts;
@@ -51,7 +56,9 @@ pub use self::passwords::{
     exact_autofill_origin, probe_external_vault_clis,
 };
 pub use self::preferences::default_os_sage_profile_dir;
-pub use self::remote_hosts::{HostTestOutcome, to_store_arch, to_store_os, to_wire_route};
+pub use self::remote_hosts::{
+    HostTestOutcome, friendly_connect_error, to_store_arch, to_store_os, to_wire_route,
+};
 pub use self::voice::VoiceProgressDto;
 #[cfg(windows)]
 pub(crate) use self::voice::shutdown_limit;

@@ -6,10 +6,11 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use gpui::{App, AppContext as _, Context, Entity};
 use sage_core::error::{AppError, AppResult};
+use sage_host_protocol::id::{HostId, RemotePath};
 use tokio::sync::watch;
 
 use super::pick_folder;
-use crate::state::{MessageAction, WorkbenchState};
+use crate::state::{MessageAction, RemoteFolderPickerPurpose, WorkbenchState};
 
 pub fn prompt_clone_folder(
     state: Entity<WorkbenchState>,
@@ -17,6 +18,15 @@ pub fn prompt_clone_folder(
     name: String,
     cx: &mut App,
 ) {
+    if state.read(cx).active_host_id().is_remote() {
+        state.update(cx, |s, cx| {
+            s.open_remote_folder_picker(
+                RemoteFolderPickerPurpose::CloneRepository { address, name },
+                cx,
+            );
+        });
+        return;
+    }
     let prompt = "Choose the folder to clone into";
     pick_folder(state, prompt, cx, move |state, parent, cx| {
         state.clone_into(address, name, parent, cx);
@@ -85,5 +95,48 @@ impl WorkbenchState {
                 self.finish_progress_toast(toast, message, !was_cancelled, cx);
             }
         }
+    }
+
+    pub fn clone_into_remote(
+        &mut self,
+        host_id: HostId,
+        address: String,
+        name: String,
+        parent: RemotePath,
+        cx: &mut Context<Self>,
+    ) {
+        let host_name = self.host_display_name(&host_id);
+        let title = format!("Cloning Git repository “{name}” on {host_name}…");
+        let toast = self.push_progress_toast(title, cx);
+        let runtime = self.runtime.clone();
+        cx.spawn(async move |this, cx| {
+            let cloned = runtime
+                .clone_repository_on_host(host_id, &address, parent)
+                .await;
+            let _ = this.update(cx, |state, cx| match cloned {
+                Ok(folder) => {
+                    let ask =
+                        format!("“{name}” is cloned on {host_name}. Would you like to open it?");
+                    let toast = state.finish_progress_toast(toast, ask, false, cx);
+                    state.set_message_action(
+                        toast,
+                        MessageAction::OpenRemoteFolder(host_id, folder),
+                    );
+                }
+                Err(error) => {
+                    let error = match error {
+                        AppError::InvalidRequest(why) => why,
+                        error => error.to_string(),
+                    };
+                    state.finish_progress_toast(
+                        toast,
+                        format!("“{name}” could not be cloned: {error}"),
+                        true,
+                        cx,
+                    );
+                }
+            });
+        })
+        .detach();
     }
 }

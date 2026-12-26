@@ -527,7 +527,12 @@ fn reconnect_survival_in_flight_cap_and_rpc_cancel_contract() {
         write_wire_frame(&mut s_obs, &force_stop, true)
             .await
             .unwrap();
-        let _ = read_wire_frame(&mut s_obs, &mut asm_obs).await;
+        loop {
+            match read_wire_frame(&mut s_obs, &mut asm_obs).await {
+                Ok(Some(WireFrame::RpcResponse { req_id: 2, .. })) | Ok(None) | Err(_) => break,
+                Ok(Some(_)) => {}
+            }
+        }
     });
     assert!(daemon.wait().expect("wait daemon").success());
 }

@@ -40,8 +40,13 @@ impl OpenRequests {
         &self.list
     }
 
+    pub fn is_loaded(&self) -> bool {
+        self.loaded
+    }
+
     pub(super) fn replace_list(&mut self, list: Arc<[OpenRequest]>) {
         self.list = list;
+        self.loaded = true;
     }
 
     pub(crate) fn question_in(&self, chat_ids: &[impl AsRef<str>]) -> Option<&str> {

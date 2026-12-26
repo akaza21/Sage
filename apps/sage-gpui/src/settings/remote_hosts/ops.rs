@@ -171,6 +171,7 @@ impl SettingsView {
         if !connect {
             let _ = rt.disconnect_remote_host(&host_id);
             self.remote_hosts.status_panel = None;
+            self.remote_hosts.feedback = None;
             self.reload_remote_hosts_snapshot(cx);
             self.sync_remote_hosts_to_state(cx);
             cx.notify();
@@ -179,13 +180,26 @@ impl SettingsView {
         if !self.remote_hosts.busy_host_ids.insert(host_id.clone()) {
             return;
         }
+        let display_name = self
+            .remote_hosts
+            .hosts
+            .iter()
+            .find(|h| h.host_id == host_id)
+            .map_or_else(|| host_id.clone(), |h| h.display_name.clone());
+        self.remote_hosts.feedback = None;
+        rt.mark_host_connecting(&host_id);
+        self.reload_remote_hosts_snapshot(cx);
+        self.sync_remote_hosts_to_state(cx);
         cx.spawn(async move |this, cx| {
             let res = rt.connect_remote_host(&host_id).await;
             let _ = this.update(cx, |view, cx| {
                 view.remote_hosts.busy_host_ids.remove(&host_id);
                 view.remote_hosts.feedback = Some(match res {
                     Ok(rec) => (false, format!("Connected to {}", rec.display_name)),
-                    Err(err) => (true, format!("Connect failed: {err}")),
+                    Err(err) => (
+                        true,
+                        crate::runtime::friendly_connect_error(&display_name, &err),
+                    ),
                 });
                 view.reload_remote_hosts_snapshot(cx);
                 view.sync_remote_hosts_to_state(cx);
@@ -198,9 +212,11 @@ impl SettingsView {
 
     pub(crate) fn test_saved_host(&mut self, rec: RemoteHostRecord, cx: &mut Context<Self>) {
         let host_id = rec.host_id.clone();
+        let display_name = rec.display_name.clone();
         if !self.remote_hosts.busy_host_ids.insert(host_id.clone()) {
             return;
         }
+        self.remote_hosts.feedback = None;
         let rt = self.state.read(cx).runtime.clone();
         cx.spawn(async move |this, cx| {
             let res = rt.test_remote_host(rec).await;
@@ -211,7 +227,10 @@ impl SettingsView {
                         false,
                         format!("Test OK: {} ({} ms)", out.host_name, out.rtt_ms),
                     ),
-                    Err(e) => (true, format!("Test failed: {e}")),
+                    Err(e) => (
+                        true,
+                        crate::runtime::friendly_connect_error(&display_name, &e),
+                    ),
                 });
                 view.reload_remote_hosts_snapshot(cx);
                 cx.notify();

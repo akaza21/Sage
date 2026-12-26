@@ -131,6 +131,7 @@ pub struct HostRegistryState {
     pub cached_threads: HashMap<HostInstanceId, Vec<Arc<ThreadRow>>>,
     pub open_add_host_form: bool,
     pub auto_connect_started: bool,
+    pub remote_folder_picker: Option<super::RemoteFolderPickerRequest>,
     pub workspaces: HostWorkspaceMap,
 }
 
@@ -161,6 +162,7 @@ impl HostRegistryState {
             cached_threads: HashMap::new(),
             open_add_host_form: false,
             auto_connect_started: false,
+            remote_folder_picker: None,
             workspaces: HostWorkspaceMap::default(),
         }
     }
@@ -341,6 +343,7 @@ impl WorkbenchState {
     }
 
     pub fn cache_remote_bootstrap(&mut self, iid: HostInstanceId, snap: &BootstrapSnapshot) {
+        self.runtime.register_remote_projects(iid, snap);
         self.hosts.cache_bootstrap_threads(iid, snap);
         self.async_refresh.threads.all_changed();
     }

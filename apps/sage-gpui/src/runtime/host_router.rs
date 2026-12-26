@@ -39,20 +39,28 @@ impl BackendRuntime {
     pub fn bootstrap_for_host(&self, host_id: HostId) -> AppResult<BootstrapSnapshot> {
         match host_id {
             HostId::Local => self.inner.engine.bootstrap(),
-            HostId::Remote(_) => expect_bootstrap(
-                self.call_host_blocking(host_id, HostRequest::Bootstrap)?,
-                "Bootstrap",
-            ),
+            HostId::Remote(iid) => {
+                let snap = expect_bootstrap(
+                    self.call_host_blocking(host_id, HostRequest::Bootstrap)?,
+                    "Bootstrap",
+                )?;
+                self.register_remote_projects(iid, &snap);
+                Ok(snap)
+            }
         }
     }
 
     pub async fn bootstrap_on_host(&self, host_id: HostId) -> AppResult<BootstrapSnapshot> {
         match host_id {
             HostId::Local => self.inner.engine.bootstrap(),
-            HostId::Remote(_) => expect_bootstrap(
-                self.call_host(host_id, HostRequest::Bootstrap).await?,
-                "Bootstrap",
-            ),
+            HostId::Remote(iid) => {
+                let snap = expect_bootstrap(
+                    self.call_host(host_id, HostRequest::Bootstrap).await?,
+                    "Bootstrap",
+                )?;
+                self.register_remote_projects(iid, &snap);
+                Ok(snap)
+            }
         }
     }
 
@@ -67,7 +75,12 @@ impl BackendRuntime {
             visible_chat_ids,
         };
         match self.call_host(host_id, req).await? {
-            HostResponse::ResyncSnapshot(snap) => Ok(*snap),
+            HostResponse::ResyncSnapshot(snap) => {
+                if let HostId::Remote(iid) = host_id {
+                    self.register_remote_projects(iid, &snap.bootstrap);
+                }
+                Ok(*snap)
+            }
             _ => Err(AppError::InvalidRequest(
                 "unexpected ResyncSnapshot response".into(),
             )),
@@ -81,15 +94,19 @@ impl BackendRuntime {
     ) -> AppResult<BootstrapSnapshot> {
         match host_id {
             HostId::Local => self.inner.engine.switch_project(target_project_id),
-            HostId::Remote(_) => expect_bootstrap(
-                self.call_host_blocking(
-                    host_id,
-                    HostRequest::SwitchProject {
-                        target_project_id: target_project_id.to_owned(),
-                    },
-                )?,
-                "SwitchProject",
-            ),
+            HostId::Remote(iid) => {
+                let snap = expect_bootstrap(
+                    self.call_host_blocking(
+                        host_id,
+                        HostRequest::SwitchProject {
+                            target_project_id: target_project_id.to_owned(),
+                        },
+                    )?,
+                    "SwitchProject",
+                )?;
+                self.register_remote_projects(iid, &snap);
+                Ok(snap)
+            }
         }
     }
 
@@ -100,16 +117,20 @@ impl BackendRuntime {
     ) -> AppResult<BootstrapSnapshot> {
         match host_id {
             HostId::Local => self.inner.engine.switch_project(target_project_id),
-            HostId::Remote(_) => expect_bootstrap(
-                self.call_host(
-                    host_id,
-                    HostRequest::SwitchProject {
-                        target_project_id: target_project_id.to_owned(),
-                    },
-                )
-                .await?,
-                "SwitchProject",
-            ),
+            HostId::Remote(iid) => {
+                let snap = expect_bootstrap(
+                    self.call_host(
+                        host_id,
+                        HostRequest::SwitchProject {
+                            target_project_id: target_project_id.to_owned(),
+                        },
+                    )
+                    .await?,
+                    "SwitchProject",
+                )?;
+                self.register_remote_projects(iid, &snap);
+                Ok(snap)
+            }
         }
     }
 
@@ -123,10 +144,14 @@ impl BackendRuntime {
                 .inner
                 .engine
                 .create_project(std::path::Path::new(folder.as_str())),
-            HostId::Remote(_) => expect_bootstrap(
-                self.call_host_blocking(host_id, HostRequest::CreateProject { folder })?,
-                "CreateProject",
-            ),
+            HostId::Remote(iid) => {
+                let snap = expect_bootstrap(
+                    self.call_host_blocking(host_id, HostRequest::CreateProject { folder })?,
+                    "CreateProject",
+                )?;
+                self.register_remote_projects(iid, &snap);
+                Ok(snap)
+            }
         }
     }
 
@@ -140,11 +165,15 @@ impl BackendRuntime {
                 .inner
                 .engine
                 .create_project(std::path::Path::new(folder.as_str())),
-            HostId::Remote(_) => expect_bootstrap(
-                self.call_host(host_id, HostRequest::CreateProject { folder })
-                    .await?,
-                "CreateProject",
-            ),
+            HostId::Remote(iid) => {
+                let snap = expect_bootstrap(
+                    self.call_host(host_id, HostRequest::CreateProject { folder })
+                        .await?,
+                    "CreateProject",
+                )?;
+                self.register_remote_projects(iid, &snap);
+                Ok(snap)
+            }
         }
     }
 
@@ -278,7 +307,7 @@ impl BackendRuntime {
                 byte_len: 0,
                 modified_at: None,
             },
-            line_ending: "\n".to_owned(),
+            line_ending: "lf".to_owned(),
             encoding: sage_domain::editor::TextEncoding::default(),
             content: content.to_owned(),
             revision: 0,
@@ -360,46 +389,6 @@ impl BackendRuntime {
         raw_query: &str,
         limit: usize,
     ) -> Vec<ChatSearchHitRow> {
-        search_chats_in_containers(containers, raw_query, limit)
+        super::host_router_artifacts::search_chats_in_containers(containers, raw_query, limit)
     }
-}
-
-fn search_chats_in_containers(
-    containers: &[ProjectListItem],
-    raw_query: &str,
-    limit: usize,
-) -> Vec<ChatSearchHitRow> {
-    let needle = raw_query.trim().to_lowercase();
-    let mut rows = Vec::new();
-    for project in containers {
-        let proj_label = if project.name.trim().is_empty() {
-            "No project".to_owned()
-        } else {
-            project.name.clone()
-        };
-        for chat in &project.rail_chats {
-            let title = crate::shell::display_chat_title(&chat.title);
-            if needle.is_empty()
-                || title.to_lowercase().contains(&needle)
-                || proj_label.to_lowercase().contains(&needle)
-            {
-                rows.push(ChatSearchHitRow {
-                    project_id: project.id.clone(),
-                    project_name: proj_label.clone(),
-                    chat_id: chat.id.clone(),
-                    title,
-                    snippet: None,
-                    updated_at: chat.updated_at.unwrap_or(0),
-                    matched_title: true,
-                });
-            }
-        }
-    }
-    rows.sort_by(|a, b| {
-        b.updated_at
-            .cmp(&a.updated_at)
-            .then_with(|| a.chat_id.cmp(&b.chat_id))
-    });
-    rows.truncate(limit.min(60));
-    rows
 }

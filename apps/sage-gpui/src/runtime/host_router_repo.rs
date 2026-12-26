@@ -16,8 +16,33 @@ impl BackendRuntime {
     pub fn is_repo_refreshing(&self, host_id: HostId, project_id: &str) -> bool {
         match host_id {
             HostId::Local => self.inner.engine.repo_state().is_refreshing(project_id),
-            HostId::Remote(_) => false,
+            HostId::Remote(iid) => {
+                super::remote_hosts::transport::lock(&self.inner.remote_hosts.refreshing_repos)
+                    .contains(&(iid, project_id.to_owned()))
+            }
         }
+    }
+
+    pub fn store_remote_repo_snapshot(
+        &self,
+        iid: HostInstanceId,
+        project_id: &str,
+        status: ProjectRepositoryStatus,
+    ) {
+        let mut cache =
+            super::remote_hosts::transport::lock(&self.inner.remote_hosts.repo_snapshots);
+        let key = (iid, project_id.to_owned());
+        let next_gen = cache
+            .get(&key)
+            .map_or(1, |s| s.generation.saturating_add(1));
+        cache.insert(
+            key,
+            Arc::new(ProjectRepoSnapshot::from_status(
+                project_id.to_owned(),
+                next_gen,
+                status,
+            )),
+        );
     }
 
     pub fn refresh_repo_state(&self, host_id: HostId, project_id: &str, reason: RefreshReason) {
@@ -25,37 +50,33 @@ impl BackendRuntime {
             self.inner.engine.repo_state().refresh(project_id, reason);
             return;
         };
+        let key = (iid, project_id.to_owned());
+        {
+            let mut refreshing =
+                super::remote_hosts::transport::lock(&self.inner.remote_hosts.refreshing_repos);
+            if !refreshing.insert(key.clone()) {
+                return;
+            }
+        }
         let rt = self.clone();
         let pid = project_id.to_owned();
         self.tokio_handle().spawn(async move {
-            if let Ok(HostResponse::GitOp(GitOpResponse::Status(status))) = rt
+            let res = rt
                 .call_host(
                     host_id,
                     HostRequest::GitOp(GitOpRequest::Status {
                         project_id: pid.clone(),
                     }),
                 )
-                .await
-            {
-                {
-                    let mut cache =
-                        super::remote_hosts::transport::lock(&rt.inner.remote_hosts.repo_snapshots);
-                    let next_gen = cache
-                        .get(&(iid, pid.clone()))
-                        .map_or(1, |s| s.generation.saturating_add(1));
-                    cache.insert(
-                        (iid, pid.clone()),
-                        Arc::new(ProjectRepoSnapshot::from_status(
-                            pid.clone(),
-                            next_gen,
-                            status,
-                        )),
-                    );
-                }
-                rt.emit(super::BackendEvent::RepoStateChanged {
-                    project_id: Some(pid),
-                });
+                .await;
+            super::remote_hosts::transport::lock(&rt.inner.remote_hosts.refreshing_repos)
+                .remove(&(iid, pid.clone()));
+            if let Ok(HostResponse::GitOp(GitOpResponse::Status(status))) = res {
+                rt.store_remote_repo_snapshot(iid, &pid, status);
             }
+            rt.emit(super::BackendEvent::RepoStateChanged {
+                project_id: Some(pid),
+            });
         });
     }
 

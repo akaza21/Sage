@@ -33,7 +33,30 @@ pub(in crate::surface) fn render_now_host_pill<V: 'static>(
     cx: &mut Context<V>,
 ) -> impl IntoElement {
     let dot_color = host_status_dot_color(state.read(cx), &host_id, palette);
+    let connecting_any = state
+        .read(cx)
+        .runtime
+        .host_connection_states()
+        .values()
+        .any(|st| {
+            matches!(
+                st,
+                HostConnectionState::Connecting { .. }
+                    | HostConnectionState::Bootstrapping { .. }
+                    | HostConnectionState::Authenticating
+            )
+        });
     let host_icon = host_icon_for(&host_id);
+    let label = if connecting_any {
+        format!("{device} · Connecting…")
+    } else {
+        device
+    };
+    let dot_color = if connecting_any {
+        palette.warning
+    } else {
+        dot_color
+    };
     h_flex()
         .id("now-host-switcher")
         .debug_selector(|| "now-host-switcher".to_owned())
@@ -48,7 +71,7 @@ pub(in crate::surface) fn render_now_host_pill<V: 'static>(
         .items_center()
         .child(Icon::new(host_icon).size(px(14.0)).flex_shrink_0())
         .child(host_status_dot(dot_color))
-        .child(div().min_w_0().truncate().child(device))
+        .child(div().min_w_0().truncate().child(label))
         .child(
             Icon::new(AssetIcon::ChevronDown)
                 .size(px(12.0))
@@ -228,13 +251,28 @@ pub(in crate::surface) fn render_host_switcher_card(
                     host_status_dot_color(snap, &hid, palette),
                 )
             }
-            Err(_) => (
-                None,
-                rec.host_id.clone(),
-                rec.display_name.clone(),
-                "Pending · click to connect".into(),
-                palette.text_dim,
-            ),
+            Err(_) => {
+                let raw_state = snap.runtime.host_connection_state(&rec.host_id);
+                let (sub, dot) = match raw_state {
+                    HostConnectionState::Connecting { .. }
+                    | HostConnectionState::Bootstrapping { .. }
+                    | HostConnectionState::Authenticating
+                    | HostConnectionState::Reconnecting { .. } => {
+                        ("Connecting…".into(), palette.warning)
+                    }
+                    HostConnectionState::Failed { .. } => {
+                        ("Could not reach · click to retry".into(), palette.danger)
+                    }
+                    _ => ("Not connected · click to connect".into(), palette.text_dim),
+                };
+                (
+                    None,
+                    rec.host_id.clone(),
+                    rec.display_name.clone(),
+                    sub,
+                    dot,
+                )
+            }
         })
         .collect();
 

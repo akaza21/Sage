@@ -10,19 +10,14 @@ use sage_host_protocol::id::RemotePath;
 use sage_repo_state::RefreshReason;
 
 mod clone_repository;
+mod remote_folders;
 
 pub use clone_repository::prompt_clone_folder;
+pub use remote_folders::{prompt_add_project_root, prompt_open_project_folder};
 
 use crate::native_dialog::ask_for_path;
 
 use super::{LoadedChat, RightPaneLens, WorkbenchState, WorkbenchWindowMode};
-
-/// Opens a native folder picker and registers the chosen directory as a Sage project.
-pub fn prompt_open_project_folder(state: Entity<WorkbenchState>, cx: &mut App) {
-    pick_folder(state, "Open project folder", cx, |state, folder, cx| {
-        state.open_new_folder(&folder, cx);
-    });
-}
 
 pub(super) fn pick_folder(
     state: Entity<WorkbenchState>,

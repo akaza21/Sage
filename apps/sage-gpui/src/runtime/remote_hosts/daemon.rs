@@ -110,7 +110,10 @@ impl BackendRuntime {
     ) -> Result<HostStatusResponse, String> {
         if lock(&self.inner.remote_hosts.sessions).contains_key(host_id) {
             let _ = self.stop_remote_host_daemon(host_id, true).await;
-            tokio::time::sleep(Duration::from_millis(250)).await;
+            let _ = self
+                .tokio_handle()
+                .spawn(async { tokio::time::sleep(Duration::from_millis(250)).await })
+                .await;
         }
         let rec = self.connect_remote_host(host_id).await?;
         self.remote_host_status(&rec.host_id).await

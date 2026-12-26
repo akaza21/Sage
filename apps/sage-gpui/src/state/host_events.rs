@@ -138,6 +138,7 @@ impl WorkbenchState {
                     self.refresh_background_remote_thread(iid, project_id, chat_id, cx);
                 } else {
                     self.async_refresh.threads.all_changed();
+                    self.ensure_thread_list(cx);
                     self.schedule_background_host_rail_refresh(HostId::Local, cx);
                 }
             }
@@ -289,7 +290,9 @@ impl WorkbenchState {
                 rt.settings().notification_preference(),
                 Ok(sage_workbench_store::NotificationPreference::BackgroundTurns)
             );
-            let snap = if host_id.is_local() {
+            let snap = if !notifies && host_id.is_local() {
+                None
+            } else if host_id.is_local() {
                 cx.background_executor()
                     .spawn(async move { rt.bootstrap().ok() })
                     .await
@@ -315,8 +318,13 @@ impl WorkbenchState {
                     let ws = s.hosts.workspaces.entry_mut(host_id);
                     ws.projects = snap.projects;
                     ws.unscoped_chats = snap.unscoped_chats;
-                    ws.rail_dirty = false;
+                    ws.rail_dirty = true;
+                } else {
+                    s.hosts.workspaces.entry_mut(host_id).rail_dirty = true;
                 }
+                s.async_refresh.threads.all_changed();
+                s.ensure_thread_list(cx);
+                cx.notify();
             });
         }));
     }

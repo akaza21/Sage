@@ -673,3 +673,99 @@ fn socks_proxy_enforces_loopback_scoping_distinct_port_cap_8_and_joinset_abort()
         drop(active_streams);
     });
 }
+
+#[test]
+fn stdin_install_script_preserves_multimegabyte_payload_with_sh_and_dash_and_reports_oversized() {
+    use sage_remote_transport::bootstrap::{
+        ensure_remote_binary_with_provider, remote_stdin_install_script, sha256_hex,
+    };
+    use sage_remote_transport::ssh_transport::posix_single_quote;
+
+    // 1. posix_single_quote escapes embedded single quotes safely for `sh -c`.
+    assert_eq!(posix_single_quote("echo 'hi'"), "'echo '\\''hi'\\'''");
+
+    // 2. Provider errors (e.g. >64 MB binary) surface explicitly instead of "not found".
+    let rt = Builder::new_current_thread().enable_all().build().unwrap();
+    rt.block_on(async {
+        let exec = MockScriptExec {
+            probe_stdout: "Linux\nx86_64\nSOCK=0\nBIN=/home/u/.sage/bin/sage-host-0.1.0\nVER=\n"
+                .into(),
+            fail_download_with_tamper: false,
+            downloads_attempted: AtomicUsize::new(0),
+        };
+        let err = ensure_remote_binary_with_provider(
+            &exec,
+            "0.1.0",
+            None,
+            |_, _| Err("Found sage-host binary, exceeds the 64 MB upload limit".into()),
+            &mut |_| {},
+        )
+        .await
+        .unwrap_err();
+        assert!(
+            err.to_string().contains("64 MB upload limit"),
+            "unexpected error: {err}"
+        );
+    });
+
+    // 3. Real `sh -c` (and `dash -c` when available) must preserve a 3.5 MB binary on stdin.
+    let payload: Vec<u8> = (0..3_500_000_usize)
+        .map(|i| ((i.wrapping_mul(31) ^ (i >> 7)) & 0xff) as u8)
+        .collect();
+    let expected_hex = sha256_hex(&payload);
+    let script = remote_stdin_install_script("0.9.9-dash", &expected_hex).expect("install script");
+
+    let mut shells: Vec<&str> = Vec::new();
+    #[cfg(unix)]
+    {
+        if Path::new("/bin/dash").exists() {
+            shells.push("/bin/dash");
+        }
+        shells.push("/bin/sh");
+    }
+    #[cfg(windows)]
+    {
+        if std::process::Command::new("sh")
+            .arg("-c")
+            .arg("command -v sha256sum >/dev/null 2>&1")
+            .status()
+            .is_ok_and(|s| s.success())
+        {
+            shells.push("sh");
+        }
+    }
+
+    for shell in shells {
+        let home = std::env::temp_dir().join(format!("sage-dash-install-{}", Uuid::new_v4()));
+        std::fs::create_dir_all(&home).unwrap();
+        let mut child = std::process::Command::new(shell)
+            .arg("-c")
+            .arg(&script)
+            .env("HOME", &home)
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped())
+            .spawn()
+            .unwrap_or_else(|e| panic!("spawn {shell}: {e}"));
+        let mut stdin = child.stdin.take().unwrap();
+        let data = payload.clone();
+        let writer = std::thread::spawn(move || {
+            use std::io::Write as _;
+            stdin.write_all(&data).unwrap();
+            stdin.flush().unwrap();
+        });
+        let output = child.wait_with_output().unwrap();
+        writer.join().unwrap();
+        assert!(
+            output.status.success(),
+            "{shell} -c failed (status={:?}): stderr={}",
+            output.status,
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let installed = home.join(".sage").join("bin").join("sage-host-0.9.9-dash");
+        let got = std::fs::read(&installed).expect("installed binary must exist");
+        assert_eq!(got.len(), payload.len(), "{shell} truncated payload");
+        assert_eq!(sha256_hex(&got), expected_hex, "{shell} sha256 mismatch");
+        let _ = std::fs::remove_dir_all(&home);
+    }
+}

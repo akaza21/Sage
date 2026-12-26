@@ -10,30 +10,14 @@ use std::collections::HashSet;
 use gpui::Context;
 use sage_acp_store::OpenRequest;
 use sage_host_protocol::id::{HostId, HostInstanceId};
-use sage_host_protocol::route::HostConnectionState;
 use sage_host_protocol::rpc::{RemoteBrowserTabState, ResyncSnapshot};
 
 use super::hosts::HostWorkspaceSnapshot;
 use super::remote_browser_mcp::RemoteBrowserLease;
 use super::repo_state_ops::empty_repo_status;
-use super::{RightPaneLens, SettingsSection, WorkbenchState};
+use super::{RightPaneLens, WorkbenchState};
 
 impl WorkbenchState {
-    pub fn open_add_remote_host_settings(&mut self, cx: &mut Context<Self>) {
-        self.hosts.open_add_host_form = true;
-        self.open_settings_section(SettingsSection::RemoteHosts, cx);
-    }
-
-    pub fn retry_bootstrap_for_active_host(&mut self, cx: &mut Context<Self>) {
-        match self.active_host_id() {
-            HostId::Local => self.reload_bootstrap(),
-            HostId::Remote(iid) if self.runtime.is_remote_host_connected(iid) => {
-                self.spawn_remote_resync(iid, cx);
-            }
-            HostId::Remote(iid) => self.connect_and_sync_remote_host(iid, cx),
-        }
-    }
-
     pub fn switch_host(&mut self, target: HostId, cx: &mut Context<Self>) {
         self.refresh_host_registry();
         if self.hosts.active_host_id == target {
@@ -183,6 +167,10 @@ impl WorkbenchState {
         cx: &mut Context<Self>,
     ) {
         self.runtime.register_transport_notice_sink();
+        self.runtime.mark_host_connecting(&host_key);
+        self.refresh_host_registry();
+        self.hosts.hosts_revision = self.hosts.hosts_revision.wrapping_add(1);
+        cx.notify();
         let rt = self.runtime.clone();
         cx.spawn(async move |this, cx| {
             let res = rt.connect_remote_host(&host_key).await;
@@ -199,13 +187,14 @@ impl WorkbenchState {
                         }
                     }
                     Err(err) => {
+                        let friendly = crate::runtime::friendly_connect_error(&display_name, &err);
                         if let Ok(iid) = HostInstanceId::parse(&host_key)
                             && s.active_host_id() == HostId::Remote(iid)
                         {
-                            s.bootstrap_error = Some(err.clone());
+                            s.bootstrap_error = Some(friendly.clone());
                             s.bootstrap_loaded = true;
                         }
-                        s.push_toast(format!("Could not connect to {display_name}: {err}"), true);
+                        s.push_toast(friendly, true);
                     }
                 }
                 cx.notify();
@@ -272,11 +261,26 @@ impl WorkbenchState {
         }
         if self.active_host_id() == target {
             self.bootstrap_error = None;
+            let needs_harness_probe = snap
+                .harnesses
+                .iter()
+                .any(|h| h.install_state == "detecting" || h.version_checking);
             self.harnesses = snap.harnesses;
             self.apply_bootstrap_snapshot(snap.bootstrap, None);
+            if needs_harness_probe {
+                self.runtime.discover_harnesses_for_host(target, false);
+            }
             if let Some(repo) = snap.repo_state {
+                if let Some(pid) = self.active_repo_project() {
+                    self.runtime
+                        .store_remote_repo_snapshot(iid, &pid, repo.clone());
+                    self.async_refresh.repo_project = Some(pid);
+                }
                 self.repositories = repo;
                 self.git_revision = self.git_revision.wrapping_add(1);
+            } else if let Some(pid) = self.active_repo_project() {
+                self.async_refresh.repo_project = Some(pid.clone());
+                self.refresh_repo_state(&pid, sage_repo_state::RefreshReason::ProjectActivated);
             }
             for page_wire in snap.visible_pages {
                 if let Ok(page) =
@@ -388,29 +392,6 @@ impl WorkbenchState {
                     url: remote.url.clone(),
                 },
             );
-        }
-    }
-
-    pub fn start_auto_connect_saved_hosts(&mut self, cx: &mut Context<Self>) {
-        if self.hosts.auto_connect_started {
-            return;
-        }
-        self.hosts.auto_connect_started = true;
-        self.refresh_host_registry();
-        let auto_hosts: Vec<HostInstanceId> = self
-            .hosts
-            .records
-            .iter()
-            .filter(|r| r.auto_connect)
-            .filter_map(|r| HostInstanceId::parse(&r.host_id).ok())
-            .filter(|iid| !self.runtime.is_remote_host_connected(*iid))
-            .collect();
-        for iid in auto_hosts {
-            self.hosts
-                .statuses
-                .entry(iid)
-                .or_insert(HostConnectionState::Disconnected);
-            self.connect_and_sync_remote_host(iid, cx);
         }
     }
 }

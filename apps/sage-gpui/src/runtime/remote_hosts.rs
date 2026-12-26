@@ -27,7 +27,9 @@ use sage_workbench_store::{
 use uuid::Uuid;
 
 use self::transport::{ActiveRemoteSession, RemoteConnector, lock};
-pub use self::transport::{HostTestOutcome, to_store_arch, to_store_os, to_wire_route};
+pub use self::transport::{
+    HostTestOutcome, friendly_connect_error, to_store_arch, to_store_os, to_wire_route,
+};
 pub(super) use self::transport::{RemoteHostClientState, hydrate_host_manager};
 use super::{BackendRuntime, RuntimeEvent};
 use tokio::sync::broadcast::error::RecvError;
@@ -136,6 +138,17 @@ impl BackendRuntime {
             let _ = CredentialStore::in_dir(cred_store_dir(self.profile_dir())).delete(iid);
         }
         self.settings().delete_remote_host(host_id)
+    }
+
+    pub fn mark_host_connecting(&self, host_id: &str) {
+        if let Ok(Some(rec)) = self.settings().get_remote_host(host_id)
+            && let Some(route) = rec.routes.first().and_then(|r| to_wire_route(r).ok())
+        {
+            lock(&self.inner.remote_hosts.transient).insert(
+                rec.host_id,
+                HostConnectionState::Connecting { route, attempt: 1 },
+            );
+        }
     }
 
     pub fn host_connection_states(&self) -> HashMap<String, HostConnectionState> {
@@ -286,6 +299,9 @@ impl BackendRuntime {
                 .retain(|(iid, _), _| *iid != entry.instance_id);
             lock(&self.inner.remote_hosts.repo_snapshots)
                 .retain(|(iid, _), _| *iid != entry.instance_id);
+            lock(&self.inner.remote_hosts.project_hosts).retain(|_, iid| *iid != entry.instance_id);
+            lock(&self.inner.remote_hosts.refreshing_repos)
+                .retain(|(iid, _)| *iid != entry.instance_id);
             if let Some(abort) = lock(&entry.event_bridge).take() {
                 abort.abort();
             }
