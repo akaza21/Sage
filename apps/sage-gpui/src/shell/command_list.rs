@@ -1,3 +1,15 @@
+macro_rules! commands {
+    ($($id:literal, $label:literal, $action:expr, $levels:expr $(, $keys:expr)*;)*) => {
+        pub(super) const COMMANDS: &[Command] = &[$(Command {
+            id: $id,
+            label: $label,
+            action: &$action,
+            levels: $levels,
+            keys: &[$($keys),*],
+        }),*];
+    };
+}
+
 mod app;
 mod editor;
 mod editor_menu;
@@ -110,20 +122,4 @@ const fn mac(on_mac: &'static str, place: &'static str) -> Keys {
 
 const fn other(on_others: &'static str, place: &'static str) -> Keys {
     keys("", on_others, place)
-}
-
-const fn command(
-    id: &'static str,
-    label: &'static str,
-    action: &'static (dyn Action + Sync),
-    levels: &'static [WorkbenchWindowMode],
-    keys: &'static [Keys],
-) -> Command {
-    Command {
-        id,
-        label,
-        action,
-        levels,
-        keys,
-    }
 }
