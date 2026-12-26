@@ -79,6 +79,7 @@ pub(super) fn render_drawer(
         .child(save_btn)
         .children(clr_btn)
         .children(rm_btn);
+    let downloading = e.download.as_ref().is_some_and(|d| d.downloading);
     let install = if let Some(cmd) = lsp_install_cmd(&spec.install) {
         render_lsp_cmd_row(cmd, pal, mono, &view.state)
     } else {
@@ -88,7 +89,7 @@ pub(super) fn render_drawer(
                     format!("lsp-auto-dl-{}", id.id()),
                     "Install Latest (Auto-Verify)",
                     IconName::ArrowDown,
-                    true,
+                    downloading,
                     pal,
                     cx.listener(move |t, _, _, cx| t.start_curated_install(id, cx)),
                 )
@@ -97,7 +98,7 @@ pub(super) fn render_drawer(
             format!("lsp-dl-{}", id.id()),
             "Download & Verify",
             IconName::ArrowDown,
-            false,
+            downloading,
             pal,
             cx.listener(move |t, _, _, cx| t.start_download(spec, cx)),
         );
