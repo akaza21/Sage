@@ -1,6 +1,5 @@
 //! Coalesced background refresh tasks for sidebar snapshots and streaming chat projections.
 
-use std::collections::HashSet;
 use std::time::{Duration, Instant};
 
 use gpui::Context;
@@ -9,13 +8,13 @@ use sage_domain::repository::FileChange;
 use sage_workbench_store::NotificationPreference;
 
 use super::WorkbenchState;
+use super::older_artifacts::MAX_OLDER_ARTIFACTS;
 
 const RAIL_REFRESH_MIN_INTERVAL: Duration = Duration::from_millis(250);
 
 const MAX_INITIAL_OLDER_ARTIFACT_PAGES: usize = 32;
 const MAX_EXTRA_OLDER_ARTIFACT_PAGES: usize = 16;
 const MAX_GAP_OLDER_ARTIFACT_PAGES: usize = 4;
-const MAX_OLDER_ARTIFACTS: usize = 256;
 
 struct OlderArtifactScan {
     project_id: String,
@@ -213,7 +212,9 @@ impl WorkbenchState {
                     cx,
                 );
             }
-        } else if let Some(start_cursor) = next_cursor {
+        } else if let Some(start_cursor) =
+            next_cursor.filter(|_| !self.overview_artifacts.loading_older)
+        {
             let stop_cursor = self.overview_artifacts.older_head_cursor.clone();
             if stop_cursor.as_ref().map(PageCursor::as_str) != Some(start_cursor.as_str()) {
                 self.spawn_older_artifacts_scan(
@@ -311,22 +312,7 @@ impl WorkbenchState {
                     oa.older_head_cursor.get_or_insert(req.start_cursor);
                     oa.next_older_cursor = next_cur;
                 }
-                let (_, _, existing) = oa
-                    .older
-                    .get_or_insert_with(|| (req.project_id, req.chat_id, Vec::new()));
-                let mut incoming = extra;
-                if req.prepend_gap {
-                    std::mem::swap(existing, &mut incoming);
-                }
-                let mut seen: HashSet<String> = existing.iter().map(|a| a.id.clone()).collect();
-                for art in incoming {
-                    if existing.len() >= MAX_OLDER_ARTIFACTS {
-                        break;
-                    }
-                    if seen.insert(art.id.clone()) {
-                        existing.push(art);
-                    }
-                }
+                oa.add_older((req.project_id, req.chat_id), extra, req.prepend_gap);
                 cx.notify();
             });
         }));

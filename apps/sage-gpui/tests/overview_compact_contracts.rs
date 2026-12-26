@@ -389,6 +389,33 @@ fn overview_lists_the_saved_artifacts_after_a_restart(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn overview_keeps_the_artifacts_of_turns_that_leave_the_page(cx: &mut TestAppContext) {
+    let mut bench = open_workbench(cx, 1280.0);
+    add_session(&bench);
+    let diagram = r#"{"kind":"text","payload":{"role":"assistant","text":"```mermaid\nflowchart TD\nA --> B\n```"}}"#;
+    add_items(&bench, 1, "text", diagram, 1);
+    let listed_after = |bench: &mut Bench<'_>, turn: usize| {
+        add_turn(bench, turn, "a.rs", 1);
+        bench.state.update(bench.vcx, |s, cx| {
+            s.reload_chat_page(&bench.project_id, &bench.chat, cx);
+        });
+        settle(bench.vcx);
+        is_shown(bench.vcx, "ov-art-0")
+    };
+    bench.state.update(bench.vcx, |s, cx| {
+        s.open_right_pane_lens(RightPaneLens::Files, cx);
+        s.show_overview(cx);
+    });
+    for turn in 2..=45 {
+        assert!(listed_after(&mut bench, turn), "after turn {turn}");
+    }
+    for turn in 46..=70 {
+        add_turn(&bench, turn, "a.rs", 1);
+    }
+    assert!(listed_after(&mut bench, 71), "after many turns at once");
+}
+
+#[gpui::test]
 fn the_keyboard_reaches_an_artifact_in_overview_and_opens_it(cx: &mut TestAppContext) {
     let bench = open_workbench(cx, 1280.0);
     let vcx = &mut *bench.vcx;

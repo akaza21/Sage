@@ -52,6 +52,7 @@ impl WorkbenchState {
         page: sage_acp_store::AcpChatPage,
     ) {
         self.link_chat_pull_requests(chat_id, &page);
+        self.keep_artifacts_leaving_the_page(chat_id, &page);
         if let Some(entry) = self.chat_pages.get_mut(chat_id) {
             entry.view = entry.cache.apply_page(&page).clone();
             entry.page = page;
