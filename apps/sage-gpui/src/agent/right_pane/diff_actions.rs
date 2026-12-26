@@ -9,7 +9,7 @@ use gpui_component::input::Input;
 use gpui_component::{IconName, Sizable as _, h_flex};
 use sage_domain::resource::ResourceRef;
 
-use crate::editor::diff_surface::{CommentDestination, DiffHost, DiffSurface};
+use crate::editor::diff_surface::{DiffHost, DiffSurface};
 use crate::state::WorkbenchState;
 use crate::theme::SagePalette;
 use crate::ui::tinted_icon;
@@ -18,6 +18,8 @@ use super::AgentRightPane;
 use super::header_model::collect_changes;
 
 impl DiffHost for AgentRightPane {
+    const IS_REVIEWED: bool = false;
+
     fn diff_surface(&self) -> &DiffSurface {
         &self.diff_surface
     }
@@ -28,10 +30,6 @@ impl DiffHost for AgentRightPane {
 
     fn workbench(&self) -> &Entity<WorkbenchState> {
         &self.state
-    }
-
-    fn comment_destination(&self) -> CommentDestination {
-        CommentDestination::ActiveChat
     }
 
     fn comment_path(&self, cx: &App) -> String {

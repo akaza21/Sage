@@ -51,7 +51,8 @@ use sage_domain::editor::FileDiff;
 use sage_workbench_store::PinnedAppRecord;
 
 use crate::browser::BrowserPane;
-use crate::editor::diff_surface::{DiffSurface, comment_enter_subscription};
+use crate::editor::comment_box::comment_enter_subscription;
+use crate::editor::diff_surface::DiffSurface;
 use crate::state::{RightPaneLens, WorkbenchState};
 use crate::terminal::TerminalDock;
 

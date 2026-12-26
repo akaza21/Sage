@@ -12,8 +12,9 @@ use sage_domain::project::ProjectSummary;
 use sage_domain::resource::ResourceRef;
 use sage_gpui::runtime::BackendRuntime;
 use sage_gpui::shell::WorkbenchView;
-use sage_gpui::state::{EditorTabKind, RightPaneLens, SideCommand, WorkbenchState};
+use sage_gpui::state::{Comparison, EditorTabKind, RightPaneLens, SideCommand, WorkbenchState};
 use sage_test_support::TestTempDir;
+use sage_workbench_store::{CommittedChange, PullRequestRecord};
 
 struct Fixture {
     _base: TestTempDir,
@@ -257,6 +258,66 @@ fn a_line_comment_names_its_line_and_survives_joining_both_sides(cx: &mut TestAp
 }
 
 #[gpui::test]
+fn a_note_on_lines_of_a_pull_request_goes_to_the_thread_that_wrote_it(cx: &mut TestAppContext) {
+    let fx = fixture(cx, WorkbenchWindowMode::Editor);
+    let (runtime, project_id) = fx
+        .state
+        .read_with(cx, |s, _| (s.runtime.clone(), fx.proj_a.id.clone()));
+    let writer = runtime.create_chat(&project_id).unwrap();
+    let session = "INSERT INTO agent_sessions(id,project_id,chat_id,ordinal,binding_id,
+        binding_digest,capabilities_json,state,residency,legacy,revision,projection_revision,
+        created_at,updated_at,terminal_at)
+        VALUES('s',?1,?2,1,'claude-acp',?3,'{}','failed','cold',0,1,1,1000,2000,2000)";
+    let connection = runtime.database().write_connection().unwrap();
+    connection
+        .execute(session, [&project_id, &writer, &"0".repeat(64)])
+        .unwrap();
+    drop(connection);
+    git(&fx.repo_a, &["checkout", "-q", "-b", "ranking"]);
+    let text = "pub fn a() {}\npub fn b() {}\npub fn c() {}\npub fn d() {}\n";
+    fs::write(fx.repo_a.join("src/lib.rs"), text).unwrap();
+    git(&fx.repo_a, &["commit", "-qam", "Rank"]);
+    let vcx = mount(&fx, cx);
+    fx.state.update(vcx, |s, cx| {
+        let record = PullRequestRecord {
+            number: 348,
+            url: "https://github.com/octo/studio/pull/348".into(),
+            head_ref: Some("ranking".into()),
+            ..PullRequestRecord::default()
+        };
+        s.chat_pull_requests.insert(writer.clone(), vec![record]);
+        let change = CommittedChange::PullRequest {
+            number: 348,
+            base: "refs/heads/main".into(),
+            head: "refs/heads/ranking".into(),
+        };
+        s.open_diff_tab(fx.file("src/lib.rs"), cx);
+        let tab = s.editor_tabs.last_mut().unwrap();
+        if let EditorTabKind::Diff { compared, .. } = &mut tab.kind {
+            *compared = Some(Comparison::Committed(change));
+        }
+    });
+    draw_settle(vcx);
+
+    click(vcx, "diff-cmt-1");
+    vcx.simulate_input("Add a test");
+    let last = vcx.debug_bounds("diff-cmt-3").unwrap().center();
+    vcx.simulate_click(last, Modifiers::shift());
+    draw_settle(vcx);
+    click(vcx, "diff-comment-submit");
+    let sent = "Add a test\n(Comment on `src/lib.rs (pull request #348, compared with main):2-4`)";
+    fx.state.read_with(vcx, |s, _| {
+        assert_eq!(
+            s.restored_drafts.get(&writer).map(String::as_str),
+            Some(sent)
+        );
+        let open = s.active_chat_id.as_ref().unwrap();
+        assert!(s.context_chips_for(open).is_empty());
+    });
+    assert!(vcx.debug_bounds("diff-comment-submit").is_none());
+}
+
+#[gpui::test]
 fn one_change_of_a_file_is_found_staged_and_undone_without_touching_the_others(
     cx: &mut TestAppContext,
 ) {
@@ -443,6 +504,42 @@ fn a_line_comment_follows_its_code_when_the_file_changes(cx: &mut TestAppContext
             click(vcx, "rp-next-file");
             assert_eq!(send(vcx), format!("src/lib.rs:{}\nno", first + 3));
         }
+    }
+}
+
+#[gpui::test]
+fn a_comment_over_folded_lines_changes_only_with_them(cx: &mut TestAppContext) {
+    let fx = fixture(cx, WorkbenchWindowMode::Editor);
+    let path = fx.repo_a.join("src/lib.rs");
+    let write = |changed: &[usize]| {
+        let line = |n| match changed.contains(&n) {
+            true => format!("new {n}\n"),
+            false => format!("line {n}\n"),
+        };
+        fs::write(&path, (1..=40).map(line).collect::<String>()).unwrap();
+    };
+    write(&[]);
+    git(&fx.repo_a, &["commit", "-qam", "Forty lines"]);
+    write(&[2, 39]);
+    let vcx = mount_sized(&fx, cx, (1400.0, 1000.0));
+    refresh_repo(&fx, vcx);
+    let resource = fx.file("src/lib.rs");
+    fx.state.update(vcx, |s, cx| s.open_diff_tab(resource, cx));
+    draw_settle(vcx);
+    click(vcx, "diff-cmt-2");
+    let last = vcx.debug_bounds("diff-cmt-40").unwrap().center();
+    vcx.simulate_click(last, Modifiers::shift());
+    for (changed, is_marked) in [
+        (&[2, 39][..], false),
+        (&[2, 20, 39], true),
+        (&[2, 39], false),
+    ] {
+        write(changed);
+        fs::write(fx.repo_a.join("other.rs"), format!("{is_marked}")).unwrap();
+        refresh_repo(&fx, vcx);
+        draw_settle(vcx);
+        let mark = vcx.debug_bounds("diff-comment-lines-changed");
+        assert_eq!(mark.is_some(), is_marked, "{changed:?}");
     }
 }
 
