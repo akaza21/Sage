@@ -8,8 +8,8 @@ use crate::service::{CodexLaunchSetupError, CodexSessionError, live_lanes::Lane}
 use sage_acp_core::NativeResourceMapper;
 use sage_acp_runtime::{
     ActivationPump, CoordinatorActivationJournal, DriverClock, DriverMailbox,
-    FirstTurnWorkerContext, LiveRunnerHandle, LiveRuntimeEngine, ProcessLivePort, RuntimeHost,
-    SendCoordinator, SystemDriverClock,
+    FirstTurnWorkerContext, LiveRunnerHandle, ProcessLivePort, RuntimeHost, SendCoordinator,
+    SystemDriverClock,
 };
 use sage_acp_store::ActivateSessionCommand;
 
@@ -138,8 +138,7 @@ impl Lane<'_> {
             prepared.intent,
         ) {
             Ok(pump) => pump,
-            Err(error) => {
-                let (_, journal, _, _) = *error;
+            Err(journal) => {
                 let session_lease = journal
                     .into_pending_lease()
                     .map_err(|_| recovery_required("pump assembly kept the lease"))?;
@@ -166,16 +165,13 @@ impl Lane<'_> {
         ) {
             Ok(activation) => activation,
             Err(failure) => {
-                let (mut pump, mut stdin, control, _, _, _) = *failure;
+                let (mut pump, mut stdin, control) = *failure;
                 pump.force_teardown();
-                let teardown = match pump.try_into_teardown_parts() {
-                    Ok(teardown) => teardown,
-                    Err(_) => {
-                        return Err(recovery_required("driver assembly kept its parts"));
-                    }
+                let Ok(stopped) = pump.try_into_stopped_parts() else {
+                    return Err(recovery_required("driver assembly kept its parts"));
                 };
-                let (_, journal, _) = teardown.into_parts();
-                let session_lease = journal
+                let session_lease = stopped
+                    .journal
                     .into_teardown_lease()
                     .map_err(|_| recovery_required("driver assembly kept the lease"))?;
                 return Err(self
@@ -201,10 +197,7 @@ impl Lane<'_> {
             }
             port
         };
-        let host = match RuntimeHost::start_with_shutdown_recovery(
-            LiveRuntimeEngine::new(port),
-            Arc::clone(&runner),
-        ) {
+        let host = match RuntimeHost::start_with_shutdown_recovery(port, Arc::clone(&runner)) {
             Ok(host) => Arc::new(host),
             Err(_) => {
                 return Err(self

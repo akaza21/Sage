@@ -1,3 +1,5 @@
+use sage_acp_protocol::session_config::ConfigIntent;
+
 use super::*;
 
 const USER_COMMAND_ATTEMPTS: u32 = 4;
@@ -44,27 +46,24 @@ impl RuntimeHost {
         }
         self.retry_control(send)
     }
-    pub fn configure_session(
-        &self,
-        intent: sage_acp_protocol::session_config::ConfigIntent,
-    ) -> Result<HostOutcome, HostError> {
-        self.retry_control(|| {
-            self.outcome(HostCommand::ConfigureSession(intent.clone()))
-                .map_err(dispatched_or_deadline)
-        })
+    pub fn configure_session(&self, intent: ConfigIntent) -> Result<HostOutcome, HostError> {
+        self.configure(|| HostCommand::ConfigureSession(intent.clone()))
     }
+
     pub fn configure_session_next_turn(
         &self,
-        intent: sage_acp_protocol::session_config::ConfigIntent,
+        intent: ConfigIntent,
     ) -> Result<HostOutcome, HostError> {
-        self.retry_control(|| {
-            self.outcome(HostCommand::ConfigureNextTurn(intent.clone()))
-                .map_err(dispatched_or_deadline)
-        })
+        self.configure(|| HostCommand::ConfigureNextTurn(intent.clone()))
     }
+
+    fn configure(&self, command: impl Fn() -> HostCommand) -> Result<HostOutcome, HostError> {
+        self.retry_control(|| self.outcome(command()).map_err(dispatched_or_deadline))
+    }
+
     pub fn configure_session_until(
         &self,
-        intent: sage_acp_protocol::session_config::ConfigIntent,
+        intent: ConfigIntent,
         deadline: std::time::Instant,
     ) -> Result<HostOutcome, HostError> {
         self.retry_control(|| {

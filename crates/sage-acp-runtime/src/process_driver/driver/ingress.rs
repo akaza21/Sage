@@ -1,11 +1,12 @@
 mod diagnostic;
 
-use crate::AdapterBatchJournal;
+use crate::process_driver::mailbox::ReceiveMode;
+use crate::{AdapterBatchJournal, AdapterPumpError, NonfatalRefusal};
 
 use super::{DriverStep, ProcessAdapterDriver};
 use crate::process_driver::{
-    ControlMessage, DispatchSource, DriverError, DriverMailbox, DriverProgress, HarnessProcess,
-    ReaderTerminal, TeardownCause, TreeLeaseOwner, WorkerEnvelope,
+    ControlMessage, DriverError, DriverMailbox, DriverProgress, HarnessProcess, ReaderTerminal,
+    TeardownCause, TreeLeaseOwner, WorkerEnvelope,
 };
 
 impl DriverStep {
@@ -67,8 +68,7 @@ impl<H: HarnessProcess, J: AdapterBatchJournal, L: TreeLeaseOwner> ProcessAdapte
             .map_err(|error| self.pump_error(error))?;
         if delivered || expired {
             let mut progress = DriverProgress::default();
-            self.flush_all_ingress(DispatchSource::Ingress, now_millis, &mut progress)
-                .await?;
+            self.flush_all_ingress(now_millis, &mut progress).await?;
             return Ok(DriverStep::progress(progress));
         }
         let deadline = [
@@ -82,12 +82,14 @@ impl<H: HarnessProcess, J: AdapterBatchJournal, L: TreeLeaseOwner> ProcessAdapte
         .into_iter()
         .flatten()
         .min();
-        let message = if self.pump.next_turn_started() {
-            mailbox.wait_control_until(deadline, self.clock.as_ref())
+        let mode = if self.pump.next_turn_started() {
+            ReceiveMode::Control
         } else {
-            mailbox.wait_next_until(deadline, self.clock.as_ref())
-        }
-        .map_err(DriverError::Mailbox)?;
+            ReceiveMode::All
+        };
+        let message = mailbox
+            .wait_until(mode, deadline, self.clock.as_ref())
+            .map_err(DriverError::Mailbox)?;
         match message {
             Some(message) => {
                 let now_millis = self.clock.now_millis();
@@ -96,9 +98,7 @@ impl<H: HarnessProcess, J: AdapterBatchJournal, L: TreeLeaseOwner> ProcessAdapte
             None => {
                 let now_millis = self.clock.now_millis();
                 self.settle_due_exit(now_millis).await?;
-                let mut progress = self.flush_due(now_millis).await?;
-                self.auto_resolve_due(now_millis, &mut progress).await?;
-                Ok(DriverStep::progress(progress))
+                Ok(DriverStep::progress(self.flush_due(now_millis).await?))
             }
         }
     }
@@ -108,14 +108,8 @@ impl<H: HarnessProcess, J: AdapterBatchJournal, L: TreeLeaseOwner> ProcessAdapte
         mailbox: &DriverMailbox,
     ) -> Result<DriverStep, DriverError> {
         self.ensure_running()?;
-        self.drain_buffered(
-            mailbox,
-            self.clock.now_millis(),
-            DriverProgress::default(),
-            false,
-            None,
-        )
-        .await
+        self.drain_buffered(mailbox, self.clock.now_millis(), false, None)
+            .await
     }
 
     async fn dispatch_step(
@@ -184,113 +178,96 @@ impl<H: HarnessProcess, J: AdapterBatchJournal, L: TreeLeaseOwner> ProcessAdapte
         mailbox: &DriverMailbox,
         now_millis: i64,
     ) -> Result<DriverStep, DriverError> {
-        let (produced, nonfatal_refusal) = match self
+        let accepted = self
             .pump
             .push_stdout_chunk_deferred(chunk, now_millis)
+            .await;
+        let accepted = accepted.inspect_err(|error| self.log_rejected_inbound_frame(chunk, error));
+        let (produced, refusal) = self.unless_refused(accepted)?;
+        self.drain_buffered(mailbox, now_millis, produced, refusal)
             .await
-        {
-            Ok(produced) => (produced, None),
-            Err(error @ crate::AdapterPumpError::Refused(refusal)) => {
-                self.log_rejected_inbound_frame(chunk, &error);
-                (false, Some(refusal))
-            }
-            Err(error) => {
-                self.log_rejected_inbound_frame(chunk, &error);
-                return Err(self.pump_error(error));
-            }
-        };
-        self.drain_buffered(
-            mailbox,
-            now_millis,
-            DriverProgress::default(),
-            produced,
-            nonfatal_refusal,
-        )
-        .await
+    }
+
+    fn unless_refused(
+        &mut self,
+        accepted: Result<bool, AdapterPumpError>,
+    ) -> Result<(bool, Option<NonfatalRefusal>), DriverError> {
+        match accepted {
+            Ok(produced) => Ok((produced, None)),
+            Err(AdapterPumpError::Refused(refusal)) => Ok((false, Some(refusal))),
+            Err(error) => Err(self.pump_error(error)),
+        }
     }
 
     async fn drain_buffered(
         &mut self,
         mailbox: &DriverMailbox,
         now_millis: i64,
-        mut progress: DriverProgress,
         mut produced: bool,
-        mut nonfatal_refusal: Option<crate::NonfatalRefusal>,
+        mut refused: Option<NonfatalRefusal>,
     ) -> Result<DriverStep, DriverError> {
+        let mut progress = DriverProgress::default();
         loop {
             if produced {
                 progress.accepted_frames += 1;
-                self.flush_all_ingress(DispatchSource::Ingress, now_millis, &mut progress)
-                    .await?;
+                self.flush_all_ingress(now_millis, &mut progress).await?;
             }
-            if nonfatal_refusal.is_none()
-                && let Some(envelope) = self.dispatch_urgent(mailbox, &mut progress).await?
-            {
-                return Ok(DriverStep::yield_worker(progress, envelope));
-            }
-            if nonfatal_refusal.is_some() {
-                loop {
-                    let produced = match self
-                        .pump
-                        .drain_stdout_after_config_rejection(now_millis)
-                        .await
-                    {
-                        Ok(produced) => produced,
-                        Err(error) => return Err(self.pump_error(error)),
-                    };
-                    if produced {
-                        progress.accepted_frames += 1;
-                        self.flush_all_ingress(DispatchSource::Ingress, now_millis, &mut progress)
-                            .await?;
-                    }
-                    if !self.pump.has_pending_stdout_input() {
-                        break;
-                    }
+            if refused.is_some() {
+                produced = self
+                    .pump
+                    .drain_stdout_after_config_rejection(now_millis)
+                    .await
+                    .map_err(|error| self.pump_error(error))?;
+                if produced || self.pump.has_pending_stdout_input() {
+                    continue;
                 }
                 break;
             }
-            produced = match self.pump.drain_stdout_deferred(now_millis).await {
-                Ok(produced) => produced,
-                Err(crate::AdapterPumpError::Refused(refusal)) => {
-                    nonfatal_refusal = Some(refusal);
-                    false
-                }
-                Err(error) => return Err(self.pump_error(error)),
-            };
-            if !produced {
+            if let Some(envelope) = self.dispatch_urgent(mailbox).await? {
+                return Ok(DriverStep::yield_worker(progress, envelope));
+            }
+            let drained = self.pump.drain_stdout_deferred(now_millis).await;
+            (produced, refused) = self.unless_refused(drained)?;
+            if !produced && refused.is_none() {
                 break;
             }
         }
-        nonfatal_refusal.map_or(Ok(DriverStep::progress(progress)), |refusal| {
+        refused.map_or(Ok(DriverStep::progress(progress)), |refusal| {
             Err(DriverError::Refused(refusal))
         })
     }
 
     pub(super) async fn finish_stdout(&mut self, now_millis: i64) -> Result<(), DriverError> {
-        loop {
-            let produced = match self.pump.finish_stdout_deferred(now_millis).await {
-                Ok(produced) => produced,
-                Err(error) => return Err(self.pump_error(error)),
-            };
-            if !produced {
-                return Ok(());
-            }
-            let mut progress = DriverProgress::default();
-            self.flush_all_ingress(DispatchSource::Ingress, now_millis, &mut progress)
+        while self
+            .pump
+            .finish_stdout_deferred(now_millis)
+            .await
+            .map_err(|error| self.pump_error(error))?
+        {
+            self.flush_all_ingress(now_millis, &mut DriverProgress::default())
                 .await?;
         }
+        Ok(())
     }
 
     async fn flush_due(&mut self, now_millis: i64) -> Result<DriverProgress, DriverError> {
         let mut progress = DriverProgress::default();
-        let flushed = match self.pump.flush_deferred_if_needed(now_millis).await {
-            Ok(flushed) => flushed,
-            Err(error) => return Err(self.pump_error(error)),
-        };
-        if flushed {
+        if self
+            .pump
+            .flush_deferred_if_needed(now_millis)
+            .await
+            .map_err(|error| self.pump_error(error))?
+        {
             progress.deferred_flushes = 1;
-            self.flush_all_ingress(DispatchSource::Ingress, now_millis, &mut progress)
-                .await?;
+            self.flush_all_ingress(now_millis, &mut progress).await?;
+        }
+        if self
+            .pump
+            .auto_resolve_due(now_millis)
+            .await
+            .map_err(|error| self.pump_error(error))?
+        {
+            self.flush_decisions(now_millis, &mut progress).await?;
         }
         Ok(progress)
     }
@@ -298,7 +275,6 @@ impl<H: HarnessProcess, J: AdapterBatchJournal, L: TreeLeaseOwner> ProcessAdapte
     async fn dispatch_urgent(
         &mut self,
         mailbox: &DriverMailbox,
-        _progress: &mut DriverProgress,
     ) -> Result<Option<WorkerEnvelope>, DriverError> {
         while let Some(control) = mailbox.try_pop_control() {
             match control {

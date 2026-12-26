@@ -129,6 +129,10 @@ impl StandardAcpRuntime {
         native_root: String,
         model: Option<ModelId>,
     ) -> Result<AdapterEgress, AdapterRuntimeError> {
+        let offers = self.capabilities.as_ref();
+        if offers.is_some_and(|offers| !offers.resume_session) {
+            return Err(AdapterRuntimeError::SessionNotFound);
+        }
         let additional = self.begin_session_open(|offers| offers.resume_session)?;
         let root = RequiredText::<16_384>::new("nativeRoot", native_root).or_operation()?;
         let value = self

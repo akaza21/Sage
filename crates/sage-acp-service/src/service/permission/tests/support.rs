@@ -14,10 +14,10 @@ use sage_acp_protocol::{
     scheduler::RuntimeOwner,
 };
 use sage_acp_runtime::{
-    HostCancelIntent, HostError, HostPromptIntent, LiveRuntimeEngine, LiveRuntimePort, LiveWrite,
+    HostCancelIntent, HostCloseIntent, HostError, HostPromptIntent, PromptWrite, RuntimeEngine,
     RuntimeHost,
 };
-use sage_acp_store::{AdapterTurnCursor, CloseSessionCommand, SendObservation};
+use sage_acp_store::{AdapterTurnCursor, SendObservation};
 
 use super::super::AcpService;
 
@@ -27,11 +27,11 @@ struct Port {
     commands: Arc<Mutex<Vec<AdapterCommand>>>,
 }
 
-impl LiveRuntimePort for Port {
-    type ZeroProof = ();
-
-    fn owner(&self) -> &RuntimeOwner {
-        &self.owner
+impl RuntimeEngine for Port {
+    fn activate(&mut self, owner: &RuntimeOwner) -> Result<(), HostError> {
+        (owner == &self.owner)
+            .then_some(())
+            .ok_or(HostError::Intent)
     }
 
     fn resolve_permission(
@@ -80,7 +80,7 @@ impl LiveRuntimePort for Port {
         &mut self,
         _: &RuntimeOwner,
         _: &SageTurnId,
-    ) -> Result<LiveWrite, HostError> {
+    ) -> Result<PromptWrite, HostError> {
         Err(HostError::State)
     }
 
@@ -105,15 +105,15 @@ impl LiveRuntimePort for Port {
         Err(HostError::State)
     }
 
-    fn begin_close(&mut self, _: &CloseSessionCommand) -> Result<(), HostError> {
+    fn begin_close(&mut self, _: &HostCloseIntent) -> Result<(), HostError> {
         Err(HostError::State)
     }
 
-    fn wait_zero(&mut self, _: &RuntimeOwner) -> Result<Self::ZeroProof, HostError> {
+    fn converge_zero(&mut self, _: &HostCloseIntent) -> Result<(), HostError> {
         Ok(())
     }
 
-    fn finalize_close(&mut self, _: &CloseSessionCommand, _: ()) -> Result<(), (HostError, ())> {
+    fn finalize_close(&mut self, _: &HostCloseIntent) -> Result<(), HostError> {
         Ok(())
     }
 
@@ -205,11 +205,11 @@ pub(crate) fn service_with_pending_requests(
         insert_permission_request(&database, &owner, request_id, external_request_id, &payload);
     }
     let host = Arc::new(
-        RuntimeHost::start(LiveRuntimeEngine::new(Port {
+        RuntimeHost::start(Port {
             owner: owner.clone(),
             database,
             commands,
-        }))
+        })
         .unwrap(),
     );
     host.activate(owner.clone()).unwrap();

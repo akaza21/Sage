@@ -3,7 +3,6 @@ use sage_acp_protocol::{
     contract::{RequiredText, RuntimeEpoch, SageAgentSessionId, SageServerRequestId, SageTurnId},
     lifecycle::ServerRequestState,
 };
-use sage_core::limits::LIMITS;
 
 use super::{
     AdapterPump, QueueDisposition,
@@ -21,26 +20,13 @@ impl<A: HarnessAdapter, J: AdapterBatchJournal, R: ResourceMapper> AdapterPump<A
         now_millis: i64,
     ) -> Result<usize, AdapterPumpError> {
         self.validate_cancel_owner(session_id, epoch, turn_id, client_message_id)?;
-        let limit = LIMITS.queues.server_requests_per_session as usize;
         let mut intents = Vec::new();
         let mut egress = Vec::new();
-        intents
-            .try_reserve_exact(limit)
-            .map_err(|_| AdapterPumpError::BatchCapacity)?;
-        egress
-            .try_reserve_exact(limit)
-            .map_err(|_| AdapterPumpError::BatchCapacity)?;
         for pending in self
             .pending_permissions
             .iter()
             .filter(|pending| pending.settles_as.is_none())
         {
-            if intents.len() >= limit {
-                self.teardown = true;
-                return Err(AdapterPumpError::TeardownRequired(
-                    TeardownReason::PendingPermissionLimit,
-                ));
-            }
             let external_request_id =
                 SageServerRequestId::parse(pending.intent.external_request_id.as_str())
                     .map_err(|_| AdapterPumpError::Intent)?;
@@ -52,26 +38,14 @@ impl<A: HarnessAdapter, J: AdapterBatchJournal, R: ResourceMapper> AdapterPump<A
                 .journal
                 .transition_permission(intent, ServerRequestState::Cancelled, now_millis)
                 .await
-                .map_err(|error| {
-                    self.teardown = true;
-                    match error {
-                        PumpJournalError::Rejected(reason) => AdapterPumpError::TeardownRequired(
-                            TeardownReason::JournalRejected(reason),
-                        ),
-                        PumpJournalError::CommitUnknown => {
-                            AdapterPumpError::TeardownRequired(TeardownReason::CancelFailed)
-                        }
-                    }
+                .map_err(|error| match error {
+                    PumpJournalError::CommitUnknown => self.tear_down(TeardownReason::CancelFailed),
+                    PumpJournalError::Rejected(_) => self.fail_journal(error),
                 })?;
             self.publish_revision(revision)?;
         }
         for value in &egress {
-            if self.adapter.commit_mandatory_egress(value.token()).is_err() {
-                self.teardown = true;
-                return Err(AdapterPumpError::TeardownRequired(
-                    TeardownReason::MandatoryCommitFailed,
-                ));
-            }
+            self.commit_mandatory(value)?;
         }
         let frames = egress.len();
         for value in egress {

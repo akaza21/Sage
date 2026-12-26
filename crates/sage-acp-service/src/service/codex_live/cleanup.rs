@@ -120,9 +120,9 @@ impl Lane<'_> {
         let command = start.abort.command();
         let aborted = start
             .lease
-            .abort_activation_after_zero_process_retained(command, proof)
+            .abort_activation_after_zero_process(command, &proof)
             .await;
-        aborted.map(drop).map_err(|(_, proof)| {
+        aborted.map(drop).map_err(|_| {
             let recovery = PendingCodexRecovery::Abort { start, proof };
             self.needs_recovery(&owner, recovery, "stopped start could not be recorded")
         })
@@ -236,7 +236,7 @@ impl Lane<'_> {
         host: Option<(Arc<RuntimeHost>, bool)>,
     ) -> Result<(), CodexSessionError> {
         let owner = &abort.owner;
-        let (_, journal, _) = handoff.parts.into_parts();
+        let journal = handoff.parts.journal;
         let lease = match journal.into_teardown_lease() {
             Ok(lease) => lease,
             Err(journal) => {
@@ -292,7 +292,7 @@ impl Lane<'_> {
                     .await
             }
             ActivationStartFailure::Projection { handoff, .. } => {
-                let (_, journal, _) = handoff.parts.into_parts();
+                let journal = handoff.parts.journal;
                 self.recover_projection_authorities(abort, journal, handoff.proof, host, active)
             }
             ActivationStartFailure::Retained { driver, .. } => {
