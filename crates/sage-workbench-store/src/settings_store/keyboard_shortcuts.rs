@@ -2,7 +2,6 @@ use std::collections::BTreeMap;
 
 use rusqlite::Connection;
 use sage_core::error::AppResult;
-use sage_db::error::SqliteResultExt;
 use sage_db::query::Query;
 
 use super::SettingsStore;
@@ -28,15 +27,15 @@ impl SettingsStore {
     }
 
     pub fn set_keyboard_shortcuts(&self, shortcuts: &BTreeMap<String, String>) -> AppResult<()> {
-        let mut connection = self.lock();
-        let transaction = connection.transaction().db()?;
-        transaction.run("DELETE FROM keyboard_shortcuts", [])?;
-        for (command_id, keys) in shortcuts {
-            transaction.run(
-                "INSERT INTO keyboard_shortcuts(command_id, keys) VALUES (?1, ?2)",
-                [command_id, keys],
-            )?;
-        }
-        transaction.commit().db()
+        self.change(|transaction| {
+            transaction.run("DELETE FROM keyboard_shortcuts", [])?;
+            for (command_id, keys) in shortcuts {
+                transaction.run(
+                    "INSERT INTO keyboard_shortcuts(command_id, keys) VALUES (?1, ?2)",
+                    [command_id, keys],
+                )?;
+            }
+            Ok(())
+        })
     }
 }

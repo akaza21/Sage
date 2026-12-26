@@ -1,15 +1,11 @@
 use rusqlite::{OptionalExtension, params};
-use sage_core::error::{AppError, AppResult};
+use sage_core::error::{AppResult, refuse};
 use sage_db::error::SqliteResultExt;
 use sage_db::query::Query;
 
 use super::harness_catalog::HarnessCatalogRestore;
 use sage_acp_protocol::intent::CapabilitySnapshotV1;
-use sage_domain::{
-    chat::WorkbenchTab,
-    harness::HarnessDefinition,
-    project::{BootstrapSnapshot, ProjectListItem},
-};
+use sage_domain::{chat::WorkbenchTab, harness::HarnessDefinition};
 
 pub(super) fn restore_harnesses<C: HarnessCatalogRestore>(
     connection: &rusqlite::Connection,
@@ -41,22 +37,6 @@ pub(super) fn restore_harnesses<C: HarnessCatalogRestore>(
     Ok(definitions)
 }
 
-pub(super) fn empty_snapshot(projects: Vec<ProjectListItem>) -> BootstrapSnapshot {
-    BootstrapSnapshot {
-        projects,
-        unscoped_chats: Vec::new(),
-        project: None,
-        tabs: Vec::new(),
-        archived_chats: Vec::new(),
-        active_tab_id: None,
-        selected_root_id: None,
-        selected_resource: None,
-        session_id: None,
-        selected_harness_id: None,
-        selected_model_id: None,
-    }
-}
-
 pub(super) type OpenSession = (String, String, Option<String>);
 
 pub(super) fn load_session(
@@ -67,7 +47,7 @@ pub(super) fn load_session(
     let Some(chat_id) = chat_id else {
         return Ok(None);
     };
-    let row = connection.maybe(
+    let head = connection.maybe(
         "SELECT s.id,s.binding_id,s.model_id,s.state,s.legacy,s.external_session_id,
                     s.capabilities_json,s.projection_revision,c.projection_revision,
                     h.installed_revision
@@ -78,54 +58,26 @@ pub(super) fn load_session(
              WHERE h.project_id=?1 AND h.chat_id=?2",
         params![project_id, chat_id],
         |row| {
-            <(
-                String,
-                String,
-                Option<String>,
-                String,
-                i64,
-                Option<String>,
-                String,
-                i64,
-                i64,
-                i64,
-            )>::try_from(row)
+            let state: String = row.get(3)?;
+            let legacy: bool = row.get(4)?;
+            let external: Option<String> = row.get(5)?;
+            let capabilities: String = row.get(6)?;
+            let [session, chat, installed]: [i64; 3] = [row.get(7)?, row.get(8)?, row.get(9)?];
+            let started = matches!(
+                state.as_str(),
+                "ready" | "active" | "recovering" | "closing"
+            );
+            let intact = !legacy
+                && (started || matches!(state.as_str(), "created" | "starting"))
+                && session == chat
+                && installed <= chat
+                && (!started || external.is_some_and(|id| !id.is_empty()))
+                && serde_json::from_str::<CapabilitySnapshotV1>(&capabilities).is_ok();
+            Ok(intact.then_some((row.get(0)?, row.get(1)?, row.get(2)?)))
         },
     )?;
-    let Some((
-        id,
-        binding,
-        model,
-        state,
-        legacy,
-        external,
-        capabilities,
-        session_projection,
-        chat_projection,
-        installed_projection,
-    )) = row
-    else {
-        return Ok(None);
-    };
-    let requires_external = matches!(
-        state.as_str(),
-        "ready" | "active" | "recovering" | "closing"
-    );
-    if legacy != 0
-        || !matches!(
-            state.as_str(),
-            "created" | "starting" | "ready" | "active" | "recovering" | "closing"
-        )
-        || session_projection != chat_projection
-        || installed_projection > chat_projection
-        || requires_external && external.as_deref().is_none_or(str::is_empty)
-        || serde_json::from_str::<CapabilitySnapshotV1>(&capabilities).is_err()
-    {
-        return Err(AppError::InvalidRequest(
-            "active Chat head metadata is corrupt".into(),
-        ));
-    }
-    Ok(Some((id, binding, model)))
+    head.map(|head| head.map_or_else(|| refuse("active Chat head metadata is corrupt"), Ok))
+        .transpose()
 }
 
 pub(super) fn load_chat_id(
