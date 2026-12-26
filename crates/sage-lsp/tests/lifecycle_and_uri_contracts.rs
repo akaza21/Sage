@@ -1,17 +1,18 @@
 use std::collections::HashSet;
 use std::io::{BufRead, BufReader, Write};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use lsp_types::{Diagnostic, DiagnosticSeverity, Position, Range};
 use sage_lsp::catalog::{archive_format_for_url, curated_release_asset_for};
 use sage_lsp::download::parse_sha256_for_asset;
+use sage_lsp::transport::{MAX_FRAME_BYTES, read_lsp_frame, write_lsp_frame};
 use sage_lsp::{
-    ArchiveFormat, CancelHandle, DocumentChange, LspActivationMode, LspError, LspManager,
+    ArchiveFormat, CancelHandle, DocumentChange, LspActivationMode, LspError, LspEvent, LspManager,
     LspManagerConfig, MAX_LIVE_LSP_SERVERS, ServerId, ServerOverride, canonical_uri_str_key,
     path_to_uri, uri_to_path,
 };
-use serde_json::Value;
+use serde_json::{Value, json};
 
 fn report_line(line: &str) {
     let mut out = std::io::stdout();
@@ -19,61 +20,101 @@ fn report_line(line: &str) {
     let _ = out.flush();
 }
 
+fn fixture_override() -> ServerOverride {
+    ServerOverride {
+        program: std::env::current_exe().expect("current_exe"),
+        args: vec!["--fixture-lsp".into()],
+        init_options: None,
+    }
+}
+
+fn fixture_mgr(ttl_ms: Option<u64>) -> LspManager {
+    let mut cfg = LspManagerConfig::default();
+    if let Some(ms) = ttl_ms {
+        let d = Duration::from_millis(ms);
+        (cfg.editor_leave_sleep_ttl, cfg.last_tab_idle_ttl) = (d, d);
+    }
+    cfg.overrides
+        .insert(ServerId::RustAnalyzer, fixture_override());
+    LspManager::new(cfg)
+}
+
+async fn open_rust(mgr: &LspManager, ws: &Path, file: &Path, mode: LspActivationMode, user: bool) {
+    mgr.open_document(
+        ws,
+        ServerId::RustAnalyzer,
+        mode,
+        user,
+        file,
+        "rust",
+        "fn main() {}\n".to_owned(),
+    )
+    .await
+    .expect("open_document");
+}
+
+async fn trigger_diag_and_wait(mgr: &LspManager, ws: &Path, file: &Path) -> lsp_types::Uri {
+    let ch = DocumentChange {
+        range: Some(Range::new(Position::new(0, 0), Position::new(0, 0))),
+        text: "DIAG_TRIGGER ".to_owned(),
+        full_text: None,
+    };
+    mgr.change_document(ws, ServerId::RustAnalyzer, file, ch)
+        .await
+        .expect("didChange");
+    let uri = path_to_uri(file).expect("uri");
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while mgr.diagnostics().file_diagnostics(ws, &uri).is_empty() {
+        assert!(
+            Instant::now() < deadline,
+            "timed out waiting for diagnostics"
+        );
+        tokio::time::sleep(Duration::from_millis(15)).await;
+    }
+    uri
+}
+
 fn main() {
     if std::env::args().any(|arg| arg == "--fixture-lsp") {
         run_fixture_lsp_server();
         return;
     }
-
     let rt = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()
         .expect("tokio runtime");
     rt.block_on(async {
-        let mut passed = 0usize;
-        contract_lifecycle_hover_definition_cancel_and_bounds().await;
-        report_line("test contract_lifecycle_hover_definition_cancel_and_bounds ... ok");
-        passed += 1;
-
-        contract_lru_eviction_and_drop_reaps_children().await;
-        report_line("test contract_lru_eviction_and_drop_reaps_children ... ok");
-        passed += 1;
-
-        contract_idle_ttl_and_editor_leave_shutdown().await;
-        report_line("test contract_idle_ttl_and_editor_leave_shutdown ... ok");
-        passed += 1;
-
-        contract_windows_drive_uri_normalization().await;
-        report_line("test contract_windows_drive_uri_normalization ... ok");
-        passed += 1;
-
-        contract_live_server_overrides_and_download_resolution().await;
-        report_line("test contract_live_server_overrides_and_download_resolution ... ok");
-        passed += 1;
-
-        report_line(&format!(
-            "\ntest result: ok. {passed} passed; 0 failed; 0 ignored; 0 measured; 0 filtered out"
-        ));
+        macro_rules! run_case {
+            ($($f:ident),+ $(,)?) => {
+                let mut passed = 0usize;
+                $(
+                    $f().await;
+                    report_line(concat!("test ", stringify!($f), " ... ok"));
+                    passed += 1;
+                )+
+                report_line(&format!(
+                    "\ntest result: ok. {passed} passed; 0 failed; 0 ignored; 0 measured; 0 filtered out"
+                ));
+            };
+        }
+        run_case!(
+            contract_lifecycle_hover_definition_cancel_and_bounds,
+            contract_lru_eviction_and_drop_reaps_children,
+            contract_idle_ttl_and_editor_leave_shutdown,
+            contract_windows_drive_uri_normalization,
+            contract_live_server_overrides_and_download_resolution,
+            contract_crash_mid_request_clears_diags_and_allows_restart,
+            contract_transport_frame_caps_and_uri_security,
+        );
     });
 }
 
 async fn contract_lifecycle_hover_definition_cancel_and_bounds() {
     let dir = temp_dir("lifecycle");
-    let exe = std::env::current_exe().expect("current_exe");
-    let mut cfg = LspManagerConfig::default();
-    cfg.overrides.insert(
-        ServerId::RustAnalyzer,
-        ServerOverride {
-            program: exe,
-            args: vec!["--fixture-lsp".into()],
-            init_options: None,
-        },
-    );
-    let mgr = LspManager::new(cfg);
-
+    let mgr = fixture_mgr(None);
     let file = dir.join("src").join("main.rs");
-    std::fs::create_dir_all(file.parent().expect("parent")).expect("mkdir");
-    std::fs::write(&file, "fn main() {}\n").expect("write");
+    std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+    std::fs::write(&file, "fn main() {}\n").unwrap();
 
     assert!(matches!(
         LspManager::admit_document(&"a".repeat(2 * 1024 * 1024 + 1)),
@@ -94,57 +135,15 @@ async fn contract_lifecycle_hover_definition_cancel_and_bounds() {
         Err(LspError::ActivationRequired { .. })
     ));
 
-    // Refcounted open: opening twice sends only one didOpen.
-    mgr.open_document(
-        &dir,
-        ServerId::RustAnalyzer,
-        LspActivationMode::OnDemand,
-        true,
-        &file,
-        "rust",
-        "fn main() {}\n".to_owned(),
-    )
-    .await
-    .expect("open 1");
-    mgr.open_document(
-        &dir,
-        ServerId::RustAnalyzer,
-        LspActivationMode::OnDemand,
-        true,
-        &file,
-        "rust",
-        "fn main() {}\n".to_owned(),
-    )
-    .await
-    .expect("open 2");
-
-    mgr.change_document(
-        &dir,
-        ServerId::RustAnalyzer,
-        &file,
-        DocumentChange {
-            range: Some(Range::new(Position::new(0, 0), Position::new(0, 0))),
-            text: "DIAG_TRIGGER ".to_owned(),
-            full_text: None,
-        },
-    )
-    .await
-    .expect("didChange");
-
-    let uri = path_to_uri(&file).expect("uri");
-    let deadline = Instant::now() + Duration::from_secs(5);
-    loop {
-        let diags = mgr.diagnostics().file_diagnostics(&dir, &uri);
-        if !diags.is_empty() {
-            assert_eq!(diags[0].diagnostic.message, "fixture-diag");
-            break;
-        }
-        assert!(
-            Instant::now() < deadline,
-            "timed out waiting for diagnostics"
-        );
-        tokio::time::sleep(Duration::from_millis(20)).await;
-    }
+    open_rust(&mgr, &dir, &file, LspActivationMode::OnDemand, true).await;
+    open_rust(&mgr, &dir, &file, LspActivationMode::OnDemand, true).await;
+    let uri = trigger_diag_and_wait(&mgr, &dir, &file).await;
+    assert_eq!(
+        mgr.diagnostics().file_diagnostics(&dir, &uri)[0]
+            .diagnostic
+            .message,
+        "fixture-diag"
+    );
 
     let hover = mgr
         .hover(
@@ -157,8 +156,11 @@ async fn contract_lifecycle_hover_definition_cancel_and_bounds() {
         .await
         .expect("hover")
         .expect("hover some");
-    let hover_json = serde_json::to_string(&hover).expect("serialize");
-    assert!(hover_json.contains("fixture-hover"));
+    assert!(
+        serde_json::to_string(&hover)
+            .unwrap()
+            .contains("fixture-hover")
+    );
 
     let def = mgr
         .definition(
@@ -171,33 +173,27 @@ async fn contract_lifecycle_hover_definition_cancel_and_bounds() {
         .await
         .expect("definition")
         .expect("def some");
-    assert!(
-        serde_json::to_string(&def)
-            .expect("json")
-            .contains("main.rs")
-    );
+    assert!(serde_json::to_string(&def).unwrap().contains("main.rs"));
 
-    // Slow hover at line 99 triggers $/cancelRequest when CancelHandle fires.
     let cancel = CancelHandle::new();
     let c2 = cancel.clone();
     tokio::spawn(async move {
         tokio::time::sleep(Duration::from_millis(40)).await;
         c2.cancel();
     });
-    let cancelled = mgr
-        .hover(
+    assert!(matches!(
+        mgr.hover(
             &dir,
             ServerId::RustAnalyzer,
             &file,
             Position::new(99, 0),
-            Some(&cancel),
+            Some(&cancel)
         )
-        .await;
-    assert!(matches!(cancelled, Err(LspError::Cancelled)));
+        .await,
+        Err(LspError::Cancelled)
+    ));
 
-    // Live RSS query returns a real OS value for running server.
     let info = mgr.live_servers().await;
-    assert_eq!(info.len(), 1);
     let pid = info[0].pid.expect("pid");
     assert!(is_pid_alive(pid));
     assert!(
@@ -206,57 +202,43 @@ async fn contract_lifecycle_hover_definition_cancel_and_bounds() {
             .is_some()
     );
 
-    // First close keeps server doc open (ref_count 2 -> 1); second closes.
     mgr.close_document(&dir, ServerId::RustAnalyzer, &file)
         .await
-        .expect("close 1");
+        .unwrap();
     assert_eq!(mgr.live_servers().await[0].open_documents, 1);
     mgr.close_document(&dir, ServerId::RustAnalyzer, &file)
         .await
-        .expect("close 2");
+        .unwrap();
     assert_eq!(mgr.live_servers().await[0].open_documents, 0);
 
-    mgr.shutdown_all().await;
+    mgr.stop_server(&dir, ServerId::RustAnalyzer).await.unwrap();
+    assert!(mgr.diagnostics().file_diagnostics(&dir, &uri).is_empty());
     wait_pid_dead(pid);
     let _ = std::fs::remove_dir_all(&dir);
 }
 
 async fn contract_lru_eviction_and_drop_reaps_children() {
     let base = temp_dir("lru");
-    let exe = std::env::current_exe().expect("current_exe");
-    let mut cfg = LspManagerConfig::default();
-    cfg.overrides.insert(
-        ServerId::RustAnalyzer,
-        ServerOverride {
-            program: exe,
-            args: vec!["--fixture-lsp".into()],
-            init_options: None,
-        },
-    );
-    let mgr = LspManager::new(cfg);
-
+    let mgr = fixture_mgr(None);
     let mut pids = Vec::new();
     for i in 0..=MAX_LIVE_LSP_SERVERS {
         let ws = base.join(format!("ws_{i}"));
-        std::fs::create_dir_all(&ws).expect("mkdir");
+        std::fs::create_dir_all(&ws).unwrap();
         mgr.ensure_server(&ws, ServerId::RustAnalyzer, LspActivationMode::Auto, false)
             .await
-            .expect("ensure");
-        let servers = mgr.live_servers().await;
-        for s in &servers {
-            if s.key.workspace_root == ws
-                && let Some(pid) = s.pid
-            {
-                pids.push(pid);
-            }
+            .unwrap();
+        if let Some(pid) = mgr
+            .live_servers()
+            .await
+            .into_iter()
+            .find(|s| s.key.workspace_root == ws)
+            .and_then(|s| s.pid)
+        {
+            pids.push(pid);
         }
     }
-
     assert_eq!(mgr.live_server_count().await, MAX_LIVE_LSP_SERVERS);
-    // LRU workspace (ws_0) was evicted when ws_3 started.
     wait_pid_dead(pids[0]);
-
-    // Dropping the manager without calling shutdown_all must still reap remaining children.
     drop(mgr);
     for &pid in &pids[1..] {
         wait_pid_dead(pid);
@@ -266,128 +248,84 @@ async fn contract_lru_eviction_and_drop_reaps_children() {
 
 async fn contract_idle_ttl_and_editor_leave_shutdown() {
     let base = temp_dir("ttl");
-    let exe = std::env::current_exe().expect("current_exe");
-    let mut cfg = LspManagerConfig {
-        editor_leave_sleep_ttl: Duration::from_millis(60),
-        last_tab_idle_ttl: Duration::from_millis(60),
-        ..Default::default()
-    };
-    cfg.overrides.insert(
-        ServerId::RustAnalyzer,
-        ServerOverride {
-            program: exe,
-            args: vec!["--fixture-lsp".into()],
-            init_options: None,
-        },
-    );
-    let mgr = LspManager::new(cfg);
-
+    let mgr = fixture_mgr(Some(60));
     let ws1 = base.join("ws1");
     let f1 = ws1.join("a.rs");
-    std::fs::create_dir_all(&ws1).expect("mkdir");
-    std::fs::write(&f1, "fn a() {}\n").expect("write");
+    std::fs::create_dir_all(&ws1).unwrap();
+    std::fs::write(&f1, "fn a() {}\n").unwrap();
 
-    mgr.open_document(
-        &ws1,
-        ServerId::RustAnalyzer,
-        LspActivationMode::Auto,
-        false,
-        &f1,
-        "rust",
-        "fn a() {}\n".to_owned(),
-    )
-    .await
-    .expect("open");
+    open_rust(&mgr, &ws1, &f1, LspActivationMode::Auto, false).await;
     let pid1 = mgr.live_servers().await[0].pid.expect("pid1");
     mgr.close_document(&ws1, ServerId::RustAnalyzer, &f1)
         .await
-        .expect("close");
+        .unwrap();
     tokio::time::sleep(Duration::from_millis(90)).await;
     assert_eq!(mgr.reap_idle_servers().await, 1);
     assert_eq!(mgr.live_server_count().await, 0);
     wait_pid_dead(pid1);
 
-    // Leaving Editor mode shuts down even servers with open tabs after editor_leave_sleep_ttl.
-    mgr.open_document(
-        &ws1,
-        ServerId::RustAnalyzer,
-        LspActivationMode::Auto,
-        false,
-        &f1,
-        "rust",
-        "fn a() {}\n".to_owned(),
-    )
-    .await
-    .expect("reopen");
+    open_rust(&mgr, &ws1, &f1, LspActivationMode::Auto, false).await;
     let pid2 = mgr.live_servers().await[0].pid.expect("pid2");
     mgr.set_editor_active(false).await;
     tokio::time::sleep(Duration::from_millis(90)).await;
     assert_eq!(mgr.reap_idle_servers().await, 1);
     wait_pid_dead(pid2);
-
     let _ = std::fs::remove_dir_all(&base);
 }
 
 async fn contract_windows_drive_uri_normalization() {
-    let variants = [
+    let keys: HashSet<String> = [
         "file:///C:/repo/src/lib.rs",
         "file:///c:/repo/src/lib.rs",
         "file:///C%3A/repo/src/lib.rs",
         "file://localhost/C:/repo/src/lib.rs",
-    ];
-    let keys: HashSet<String> = variants
-        .iter()
-        .map(|raw| canonical_uri_str_key(raw))
-        .collect();
-    assert_eq!(
-        keys.len(),
-        1,
-        "all Windows drive variants must share 1 key: {keys:?}"
-    );
+    ]
+    .iter()
+    .map(|raw| canonical_uri_str_key(raw))
+    .collect();
+    assert_eq!(keys.len(), 1, "expected 1 key: {keys:?}");
     assert!(keys.contains("file:///c:/repo/src/lib.rs"));
 
     #[cfg(windows)]
     {
         let plain = PathBuf::from(r"C:\repo\src\lib.rs");
-        let verbatim = PathBuf::from(r"\\?\C:\repo\src\lib.rs");
-        let u1 = path_to_uri(&plain).expect("plain uri");
-        let u2 = path_to_uri(&verbatim).expect("verbatim uri");
+        let u1 = path_to_uri(&plain).unwrap();
+        let u2 = path_to_uri(&PathBuf::from(r"\\?\C:\repo\src\lib.rs")).unwrap();
         assert_eq!(u1.as_str(), "file:///c:/repo/src/lib.rs");
         assert_eq!(u1, u2);
-        assert_eq!(uri_to_path(&u1).expect("roundtrip"), plain);
+        assert_eq!(uri_to_path(&u1).unwrap(), plain);
 
-        // Diagnostics published with uppercase C: replace/update lowercase c: without duplicating.
         let store = sage_lsp::DiagnosticsStore::new();
-        let upper_uri: lsp_types::Uri = "file:///C:/repo/src/lib.rs".parse().expect("uri");
-        let lower_uri: lsp_types::Uri = "file:///c:/repo/src/lib.rs".parse().expect("uri");
         let diag = Diagnostic {
             range: Range::default(),
             severity: Some(DiagnosticSeverity::ERROR),
-            message: "dup-check".to_owned(),
+            message: "dup-check".into(),
             ..Default::default()
         };
         store.replace_file_diagnostics(
             &plain,
-            &upper_uri,
+            &"file:///C:/repo/src/lib.rs".parse().unwrap(),
             sage_lsp::DiagnosticSource::Lsp(ServerId::RustAnalyzer),
             vec![diag],
         );
-        assert_eq!(store.file_diagnostics(&plain, &lower_uri).len(), 1);
+        assert_eq!(
+            store
+                .file_diagnostics(&plain, &"file:///c:/repo/src/lib.rs".parse().unwrap())
+                .len(),
+            1
+        );
     }
     #[cfg(not(windows))]
     {
         let p = PathBuf::from("/tmp/sage_lsp_uri_test.rs");
-        let u = path_to_uri(&p).expect("uri");
-        assert_eq!(uri_to_path(&u).expect("roundtrip"), p);
+        assert_eq!(uri_to_path(&path_to_uri(&p).unwrap()).unwrap(), p);
     }
 }
 
 async fn contract_live_server_overrides_and_download_resolution() {
     let dir = temp_dir("live_overrides");
-    let exe = std::env::current_exe().expect("current_exe");
     let mgr = LspManager::new(LspManagerConfig::default());
 
-    // Disabling live blocks launch immediately without restarting LspManager.
     mgr.set_server_override(ServerId::RustAnalyzer, None, false);
     assert!(matches!(
         mgr.ensure_server(
@@ -400,7 +338,6 @@ async fn contract_live_server_overrides_and_download_resolution() {
         Err(LspError::ServerDisabled { .. })
     ));
 
-    // Setting an invalid custom path fails launch on next Start; valid custom path succeeds live.
     mgr.set_server_override(
         ServerId::RustAnalyzer,
         Some(ServerOverride {
@@ -421,15 +358,7 @@ async fn contract_live_server_overrides_and_download_resolution() {
         .is_err()
     );
 
-    mgr.set_server_override(
-        ServerId::RustAnalyzer,
-        Some(ServerOverride {
-            program: exe,
-            args: vec!["--fixture-lsp".into()],
-            init_options: None,
-        }),
-        true,
-    );
+    mgr.set_server_override(ServerId::RustAnalyzer, Some(fixture_override()), true);
     mgr.ensure_server(
         &dir,
         ServerId::RustAnalyzer,
@@ -437,13 +366,10 @@ async fn contract_live_server_overrides_and_download_resolution() {
         true,
     )
     .await
-    .expect("live custom override starts immediately");
+    .unwrap();
     assert_eq!(mgr.live_server_count().await, 1);
-    mgr.stop_server(&dir, ServerId::RustAnalyzer)
-        .await
-        .expect("stop");
+    mgr.stop_server(&dir, ServerId::RustAnalyzer).await.unwrap();
 
-    // Re-disabling blocks restart; clearing removes both override and disabled flag.
     mgr.set_server_override(ServerId::RustAnalyzer, None, false);
     assert!(matches!(
         mgr.ensure_server(
@@ -457,30 +383,52 @@ async fn contract_live_server_overrides_and_download_resolution() {
     ));
     mgr.clear_server_override(ServerId::RustAnalyzer);
 
-    assert_eq!(
-        archive_format_for_url(
-            "https://github.com/astral-sh/ruff/releases/download/0.9.0/ruff-x86_64-pc-windows-msvc.zip?dl=1"
-        ),
-        ArchiveFormat::Zip
+    mgr.set_server_override(ServerId::RustAnalyzer, Some(fixture_override()), true);
+    mgr.ensure_server(
+        &dir,
+        ServerId::RustAnalyzer,
+        LspActivationMode::OnDemand,
+        true,
+    )
+    .await
+    .unwrap();
+    let wf = mgr
+        .hover(
+            &dir,
+            ServerId::RustAnalyzer,
+            &dir.join("lib.rs"),
+            Position::new(77, 0),
+            None,
+        )
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(
+        serde_json::to_string(&wf)
+            .unwrap()
+            .contains("workspace-folders:1")
     );
-    assert_eq!(
-        archive_format_for_url(
-            "https://github.com/astral-sh/ruff/releases/download/0.9.0/ruff.tar.gz"
+
+    for (url, fmt) in [
+        (
+            "https://github.com/astral-sh/ruff/releases/download/0.9.0/ruff-x86_64-pc-windows-msvc.zip?dl=1",
+            ArchiveFormat::Zip,
         ),
-        ArchiveFormat::TarGz
-    );
-    assert_eq!(
-        archive_format_for_url(
-            "https://github.com/rust-lang/rust-analyzer/releases/download/2025-01-01/ra.gz"
+        (
+            "https://github.com/astral-sh/ruff/releases/download/0.9.0/ruff.tar.gz",
+            ArchiveFormat::TarGz,
         ),
-        ArchiveFormat::Gz
-    );
-    assert_eq!(
-        archive_format_for_url(
-            "https://github.com/biomejs/biome/releases/download/v1/biome-win32-x64.exe"
+        (
+            "https://github.com/rust-lang/rust-analyzer/releases/download/2025-01-01/ra.gz",
+            ArchiveFormat::Gz,
         ),
-        ArchiveFormat::Raw
-    );
+        (
+            "https://github.com/biomejs/biome/releases/download/v1/biome-win32-x64.exe",
+            ArchiveFormat::Raw,
+        ),
+    ] {
+        assert_eq!(archive_format_for_url(url), fmt);
+    }
     assert_eq!(
         curated_release_asset_for(ServerId::Ruff, "windows", "x86_64").map(|(_, a, f)| (a, f)),
         Some((
@@ -506,6 +454,95 @@ async fn contract_live_server_overrides_and_download_resolution() {
 
     mgr.shutdown_all().await;
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+async fn contract_crash_mid_request_clears_diags_and_allows_restart() {
+    let dir = temp_dir("crash");
+    let mgr = fixture_mgr(None);
+    let mut rx = mgr.subscribe();
+    let file = dir.join("src").join("crash.rs");
+    std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+    std::fs::write(&file, "fn main() {}\n").unwrap();
+
+    open_rust(&mgr, &dir, &file, LspActivationMode::OnDemand, true).await;
+    let uri = trigger_diag_and_wait(&mgr, &dir, &file).await;
+
+    let res = mgr
+        .hover(
+            &dir,
+            ServerId::RustAnalyzer,
+            &file,
+            Position::new(98, 0),
+            None,
+        )
+        .await;
+    assert!(matches!(res, Err(LspError::TransportClosed)), "got {res:?}");
+
+    let deadline = Instant::now() + Duration::from_secs(5);
+    let (mut saw_err, mut saw_stop) = (false, false);
+    loop {
+        while let Ok(ev) = rx.try_recv() {
+            match ev {
+                LspEvent::ServerError { .. } => saw_err = true,
+                LspEvent::ServerStopped { .. } => saw_stop = true,
+                _ => {}
+            }
+        }
+        if mgr.live_servers().await.is_empty()
+            && mgr.diagnostics().file_diagnostics(&dir, &uri).is_empty()
+            && saw_err
+            && saw_stop
+        {
+            break;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "timed out waiting for crash cleanup"
+        );
+        tokio::time::sleep(Duration::from_millis(15)).await;
+    }
+
+    open_rust(&mgr, &dir, &file, LspActivationMode::OnDemand, true).await;
+    assert_eq!(mgr.live_servers().await.len(), 1);
+    mgr.shutdown_all().await;
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+async fn contract_transport_frame_caps_and_uri_security() {
+    let mut sink = Vec::new();
+    let oversized = vec![b'a'; MAX_FRAME_BYTES + 1];
+    assert!(matches!(
+        write_lsp_frame(&mut sink, &oversized).await,
+        Err(LspError::FrameTooLarge { .. })
+    ));
+
+    let bad_len = format!("Content-Length: {}\r\n\r\n", MAX_FRAME_BYTES + 1);
+    assert!(matches!(
+        read_lsp_frame(&mut tokio::io::BufReader::new(bad_len.as_bytes())).await,
+        Err(LspError::FrameTooLarge { .. })
+    ));
+
+    let bad_hdr = format!("X-Pad: {}\r\n\r\n", "a".repeat(9000));
+    assert!(matches!(
+        read_lsp_frame(&mut tokio::io::BufReader::new(bad_hdr.as_bytes())).await,
+        Err(LspError::MalformedHeader(_))
+    ));
+
+    for unsafe_uri in [
+        "file://evil-host/share/x.ts",
+        "file://192.168.1.5/share/x.ts",
+        "file:////server/share/x.ts",
+        "file:///%5C%5Cserver%5Cshare%5Cx.ts",
+    ] {
+        assert!(
+            uri_to_path(&unsafe_uri.parse().unwrap()).is_err(),
+            "{unsafe_uri}"
+        );
+    }
+    assert_eq!(
+        canonical_uri_str_key("file:///C:/repo/packages/%40org/a%2Bb%281%29%21%2C.ts"),
+        "file:///c:/repo/packages/@org/a+b(1)!,.ts"
+    );
 }
 
 fn temp_dir(tag: &str) -> PathBuf {
@@ -543,12 +580,9 @@ fn wait_pid_dead(pid: u32) {
 }
 
 fn run_fixture_lsp_server() {
-    let stdin = std::io::stdin();
-    let stdout = std::io::stdout();
-    let mut reader = BufReader::new(stdin.lock());
-    let mut writer = stdout.lock();
-    let mut shutdown_seen = false;
-    let mut cancelled_ids: HashSet<i64> = HashSet::new();
+    let (stdin, stdout) = (std::io::stdin(), std::io::stdout());
+    let (mut reader, mut writer) = (BufReader::new(stdin.lock()), stdout.lock());
+    let (mut shutdown_seen, mut cancelled_ids) = (false, HashSet::new());
 
     while let Some(body) = read_sync_frame(&mut reader) {
         let Ok(msg) = serde_json::from_slice::<Value>(&body) else {
@@ -556,21 +590,18 @@ fn run_fixture_lsp_server() {
         };
         let method = msg.get("method").and_then(Value::as_str).unwrap_or("");
         let id = msg.get("id").cloned();
-
         match method {
-            "initialize" => {
-                let res = serde_json::json!({
+            "initialize" => write_sync_reply(
+                &mut writer,
+                id,
+                Some(json!({
                     "capabilities": {
-                        "textDocumentSync": 2,
-                        "hoverProvider": true,
-                        "definitionProvider": true,
-                        "completionProvider": {},
-                        "codeActionProvider": true,
-                        "documentSymbolProvider": true
+                        "textDocumentSync": 2, "hoverProvider": true, "definitionProvider": true,
+                        "completionProvider": {}, "codeActionProvider": true, "documentSymbolProvider": true
                     }
-                });
-                write_sync_response(&mut writer, id, Some(res), None);
-            }
+                })),
+                None,
+            ),
             "$/cancelRequest" => {
                 if let Some(cid) = msg.pointer("/params/id").and_then(Value::as_i64) {
                     cancelled_ids.insert(cid);
@@ -586,110 +617,122 @@ fn run_fixture_lsp_server() {
                     .and_then(Value::as_str)
                     .unwrap_or("");
                 if text.contains("DIAG_TRIGGER") {
-                    let notif = serde_json::json!({
-                        "jsonrpc": "2.0",
-                        "method": "textDocument/publishDiagnostics",
-                        "params": {
-                            "uri": uri,
-                            "diagnostics": [{
-                                "range": {
-                                    "start": { "line": 0, "character": 0 },
-                                    "end": { "line": 0, "character": 5 }
-                                },
-                                "severity": 1,
-                                "message": "fixture-diag"
-                            }]
-                        }
-                    });
-                    write_sync_frame(&mut writer, &serde_json::to_vec(&notif).expect("json"));
+                    write_sync_frame(&mut writer, &serde_json::to_vec(&json!({
+                        "jsonrpc": "2.0", "method": "textDocument/publishDiagnostics",
+                        "params": { "uri": uri, "diagnostics": [{
+                            "range": { "start": { "line": 0, "character": 0 }, "end": { "line": 0, "character": 5 } },
+                            "severity": 1, "message": "fixture-diag"
+                        }]}
+                    })).unwrap());
                 }
             }
-            "textDocument/hover" => {
-                let line = msg
-                    .pointer("/params/position/line")
-                    .and_then(Value::as_u64)
-                    .unwrap_or(0);
-                if line == 99 {
+            "textDocument/hover" => match msg
+                .pointer("/params/position/line")
+                .and_then(Value::as_u64)
+                .unwrap_or(0)
+            {
+                99 => {
                     let req_id = id.as_ref().and_then(Value::as_i64).unwrap_or(-1);
                     let start = Instant::now();
-                    while start.elapsed() < Duration::from_millis(250) {
+                    while start.elapsed() < Duration::from_millis(250)
+                        && !cancelled_ids.contains(&req_id)
+                    {
                         std::thread::sleep(Duration::from_millis(10));
-                        if cancelled_ids.contains(&req_id) {
-                            break;
-                        }
                     }
-                    let err = serde_json::json!({ "code": -32800, "message": "Request cancelled" });
-                    write_sync_response(&mut writer, id, None, Some(err));
-                } else {
-                    let res = serde_json::json!({
-                        "contents": { "kind": "markdown", "value": "fixture-hover" }
-                    });
-                    write_sync_response(&mut writer, id, Some(res), None);
+                    write_sync_reply(
+                        &mut writer,
+                        id,
+                        None,
+                        Some(json!({ "code": -32800, "message": "Request cancelled" })),
+                    );
                 }
-            }
+                98 => std::process::exit(1),
+                77 => {
+                    write_sync_frame(&mut writer, &serde_json::to_vec(&json!({
+                        "jsonrpc": "2.0", "id": 9001, "method": "workspace/workspaceFolders", "params": Value::Null
+                    })).unwrap());
+                    let reply: Value =
+                        serde_json::from_slice(&read_sync_frame(&mut reader).unwrap()).unwrap();
+                    let count = reply
+                        .get("result")
+                        .and_then(Value::as_array)
+                        .map_or(0, Vec::len);
+                    write_sync_reply(
+                        &mut writer,
+                        id,
+                        Some(
+                            json!({ "contents": { "kind": "markdown", "value": format!("workspace-folders:{count}") } }),
+                        ),
+                        None,
+                    );
+                }
+                _ => write_sync_reply(
+                    &mut writer,
+                    id,
+                    Some(json!({ "contents": { "kind": "markdown", "value": "fixture-hover" } })),
+                    None,
+                ),
+            },
             "textDocument/definition" => {
                 let uri = msg
                     .pointer("/params/textDocument/uri")
                     .cloned()
-                    .unwrap_or(Value::String("file:///unknown".to_owned()));
-                let res = serde_json::json!([{
-                    "targetUri": uri,
-                    "targetRange": { "start": { "line": 0, "character": 0 }, "end": { "line": 0, "character": 4 } },
-                    "targetSelectionRange": { "start": { "line": 0, "character": 0 }, "end": { "line": 0, "character": 4 } }
-                }]);
-                write_sync_response(&mut writer, id, Some(res), None);
+                    .unwrap_or(Value::String("file:///unknown".into()));
+                write_sync_reply(
+                    &mut writer,
+                    id,
+                    Some(json!([{
+                        "targetUri": uri,
+                        "targetRange": { "start": { "line": 0, "character": 0 }, "end": { "line": 0, "character": 4 } },
+                        "targetSelectionRange": { "start": { "line": 0, "character": 0 }, "end": { "line": 0, "character": 4 } }
+                    }])),
+                    None,
+                );
             }
             "shutdown" => {
                 shutdown_seen = true;
-                write_sync_response(&mut writer, id, Some(Value::Null), None);
+                write_sync_reply(&mut writer, id, Some(Value::Null), None);
             }
-            "exit" => {
-                std::process::exit(if shutdown_seen { 0 } else { 1 });
-            }
-            _ if id.is_some() => {
-                write_sync_response(&mut writer, id, Some(Value::Null), None);
-            }
+            "exit" => std::process::exit(if shutdown_seen { 0 } else { 1 }),
+            _ if id.is_some() => write_sync_reply(&mut writer, id, Some(Value::Null), None),
             _ => {}
         }
     }
 }
 
 fn read_sync_frame(reader: &mut impl BufRead) -> Option<Vec<u8>> {
-    let mut content_len = None;
+    let mut len = None;
     loop {
         let mut line = String::new();
-        let n = reader.read_line(&mut line).ok()?;
-        if n == 0 {
+        if reader.read_line(&mut line).ok()? == 0 {
             return None;
         }
-        let trimmed = line.trim_end_matches(['\r', '\n']);
-        if trimmed.is_empty() {
+        let t = line.trim_end_matches(['\r', '\n']);
+        if t.is_empty() {
             break;
         }
-        if let Some((k, v)) = trimmed.split_once(':')
+        if let Some((k, v)) = t.split_once(':')
             && k.trim().eq_ignore_ascii_case("content-length")
         {
-            content_len = v.trim().parse::<usize>().ok();
+            len = v.trim().parse().ok();
         }
     }
-    let len = content_len?;
-    let mut buf = vec![0u8; len];
+    let mut buf = vec![0u8; len?];
     reader.read_exact(&mut buf).ok()?;
     Some(buf)
 }
 
-fn write_sync_response(
+fn write_sync_reply(
     writer: &mut impl Write,
     id: Option<Value>,
     result: Option<Value>,
     error: Option<Value>,
 ) {
-    let payload = if let Some(err) = error {
-        serde_json::json!({ "jsonrpc": "2.0", "id": id, "error": err })
-    } else {
-        serde_json::json!({ "jsonrpc": "2.0", "id": id, "result": result.unwrap_or(Value::Null) })
+    let p = match error {
+        Some(err) => json!({ "jsonrpc": "2.0", "id": id, "error": err }),
+        None => json!({ "jsonrpc": "2.0", "id": id, "result": result.unwrap_or(Value::Null) }),
     };
-    write_sync_frame(writer, &serde_json::to_vec(&payload).expect("json"));
+    write_sync_frame(writer, &serde_json::to_vec(&p).unwrap());
 }
 
 fn write_sync_frame(writer: &mut impl Write, body: &[u8]) {

@@ -192,12 +192,8 @@ pub(super) fn read_all(connection: &Connection) -> AppResult<HashMap<String, Edi
 pub(super) fn read_startup_collections(
     conn: &Connection,
 ) -> AppResult<(HashSet<String>, HashSet<String>, [bool; 3])> {
-    let marked = |table: &str| -> HashSet<String> {
-        let sql = format!("SELECT chat_id FROM {table} ORDER BY marked_at_ms DESC LIMIT 2048");
-        conn.rows(&sql, [], |r| r.get(0))
-            .map(HashSet::from_iter)
-            .unwrap_or_default()
-    };
+    let marked =
+        |table: &str| super::sidebar_enrichment::read_marked_chats(conn, table).unwrap_or_default();
     let flag = |table: &str, col: &str, default: bool| -> AppResult<bool> {
         Ok(conn
             .maybe(

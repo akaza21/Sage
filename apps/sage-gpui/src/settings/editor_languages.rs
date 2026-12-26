@@ -1,5 +1,5 @@
-//! Settings -> Editor -> Languages catalog: Wave 1 curated tools
-//! (status, custom path override, 1-click curated install, SHA-256 download, remove).
+//! Settings -> Editor -> Languages catalog: curated tools
+//! (status, custom path override, 1-click curated install, SHA-256 integrity-checked download, remove).
 
 mod drawer;
 
@@ -207,32 +207,46 @@ impl EditorLanguagesView {
             .unwrap_or_else(|| format!("{} not found on PATH", spec.binary_name));
         let rt = self.state.read(cx).runtime.clone();
         let start_stop = ws
-            .filter(|_| {
-                matches!(spec.kind, ToolKind::Lsp | ToolKind::Both)
-                    && e.installed_path.is_some()
-                    && en
-            })
-            .map(|ws| {
-                let (lbl, stop) = if e.running {
-                    ("Stop", true)
-                } else {
-                    ("Start", false)
-                };
-                let m = if mode.allows_on_demand() {
-                    mode
-                } else {
-                    LspActivationMode::OnDemand
-                };
-                let on_act = cx.listener(move |_, _, _, cx| {
-                    if stop {
-                        rt.lsp().stop_server_async(ws.clone(), id);
-                    } else {
-                        rt.lsp().start_server_async(ws.clone(), id, m, true, false);
+            .filter(|_| e.installed_path.is_some() && en)
+            .and_then(|ws| {
+                if matches!(spec.kind, ToolKind::Lsp | ToolKind::Both) {
+                    if !e.running && !mode.allows_on_demand() {
+                        return None;
                     }
-                    cx.notify();
-                });
-                subtle_action_button(format!("lsp-act-{}", id.id()), lbl, pal, on_act)
-                    .into_any_element()
+                    let (lbl, stop) = if e.running {
+                        ("Stop", true)
+                    } else {
+                        ("Start", false)
+                    };
+                    let on_act = cx.listener(move |_, _, _, cx| {
+                        if stop {
+                            rt.lsp().stop_server_async(ws.clone(), id);
+                        } else {
+                            rt.lsp()
+                                .start_server_async(ws.clone(), id, mode, true, false);
+                        }
+                        cx.notify();
+                    });
+                    Some(
+                        subtle_action_button(format!("lsp-act-{}", id.id()), lbl, pal, on_act)
+                            .into_any_element(),
+                    )
+                } else if mode != LspActivationMode::Off
+                    && (spec.requires_project_opt_in || mode == LspActivationMode::OnDemand)
+                {
+                    let opted_in = e.project_opted_in;
+                    let lbl = if opted_in { "Disable" } else { "Enable" };
+                    let on_act = cx.listener(move |_, _, _, cx| {
+                        rt.lsp().set_project_tool_enabled(ws.clone(), id, !opted_in);
+                        cx.notify();
+                    });
+                    Some(
+                        subtle_action_button(format!("lsp-opt-{}", id.id()), lbl, pal, on_act)
+                            .into_any_element(),
+                    )
+                } else {
+                    None
+                }
             });
         let quick_install = (e.installed_path.is_none()
             && matches!(spec.install, InstallMethod::GithubReleaseArchive { .. })
@@ -357,9 +371,9 @@ impl Render for EditorLanguagesView {
             ));
         }
         card_section(
-            "Wave 1 Language Tools",
+            "Language Tools",
             Some(
-                "Curated zero-extension servers and linters. All servers stay idle at 0 B until activated.",
+                "Language servers stay at 0 B until started. Build-running linters require per-project opt-in.",
             ),
             card,
             pal,

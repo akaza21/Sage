@@ -5,7 +5,7 @@ use std::{
 };
 
 use sage_workspace::{
-    directory_skip::{is_fast_collapse_watch_dir, skip_workspace_directory_name},
+    directory_skip::skip_workspace_directory_name,
     ignore_rules::{FolderChain, IgnoreRules, RuleFiles, global_excludes_path},
 };
 
@@ -67,9 +67,6 @@ impl NoticeRelevance {
         let parent = relative.rsplit_once('/').map_or("", |(parent, _)| parent);
         if skipped(parent) {
             return Relevance::Drop;
-        }
-        if let Some(collapsed) = fast_collapse_folder(parent) {
-            return Relevance::IgnoredBelow(collapsed.to_string());
         }
         if let Some(ignored) = self.ignored_folder(parent) {
             return Relevance::IgnoredBelow(ignored.to_string());
@@ -168,21 +165,6 @@ fn skipped(folder: &str) -> bool {
         && folder
             .split('/')
             .any(|name| skip_workspace_directory_name(OsStr::new(name)))
-}
-
-fn fast_collapse_folder(folder: &str) -> Option<&str> {
-    if folder.is_empty() {
-        return None;
-    }
-    let mut offset = 0;
-    for segment in folder.split('/') {
-        let end = offset + segment.len();
-        if is_fast_collapse_watch_dir(OsStr::new(segment)) {
-            return Some(&folder[..end]);
-        }
-        offset = end + 1;
-    }
-    None
 }
 
 /// The folder holding the repository; empty for the root's own.

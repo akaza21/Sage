@@ -46,7 +46,6 @@ impl WorkbenchState {
         preferred_chat_id: Option<String>,
         cx: Option<&mut Context<Self>>,
     ) {
-        self.project_switch_gen = self.project_switch_gen.wrapping_add(1);
         self.async_refresh.snapshot_replaced();
         self.bootstrap_error = None;
         let prev_project = self.active_project.as_ref().map(|p| p.id.clone());

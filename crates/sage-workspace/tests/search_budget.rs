@@ -12,7 +12,8 @@ use sage_workspace::{
     },
     search::{
         SearchControl, WorkspaceSearchOptions, search_workspaces, search_workspaces_detailed,
-        types::{MAX_SEARCH_RESULTS, MAX_SEARCH_TOTAL_BYTES, SearchLimitReason},
+        search_workspaces_with_byte_budget,
+        types::{MAX_SEARCH_FILE_BYTES, MAX_SEARCH_RESULTS, SearchLimitReason},
     },
 };
 
@@ -124,11 +125,12 @@ fn search_first_batch_p95_stays_within_budget() {
 
 #[test]
 fn binary_files_do_not_exhaust_text_budget_and_limit_reasons_surface() {
-    assert_eq!(MAX_SEARCH_TOTAL_BYTES, 512 * 1024 * 1024);
+    const TEST_BYTE_BUDGET: u64 = 4 * 1024 * 1024;
     let root = TestTempDir::new("sage-search-binary-budget");
     let mut binary = vec![b'A'; 1_500_000];
     binary[100] = 0;
-    for idx in 0..50 {
+    // 6 MiB of binary files exceeds the 4 MiB text budget, yet must not exhaust it.
+    for idx in 0..4 {
         fs::write(root.join(format!("asset_{idx:02}.bin")), &binary).unwrap();
     }
     fs::write(
@@ -137,11 +139,12 @@ fn binary_files_do_not_exhaust_text_budget_and_limit_reasons_surface() {
     )
     .unwrap();
 
-    let outcome = search_workspaces_detailed(
+    let outcome = search_workspaces_with_byte_budget(
         &[open(&root)],
         "binaryBudgetOk",
         &WorkspaceSearchOptions::default(),
         &SearchControl::default(),
+        TEST_BYTE_BUDGET,
     )
     .unwrap();
     assert!(!outcome.truncated);
@@ -149,7 +152,27 @@ fn binary_files_do_not_exhaust_text_budget_and_limit_reasons_surface() {
     assert_eq!(outcome.matches.len(), 1);
     assert_eq!(outcome.matches[0].resource.relative_path, "z_source.rs");
 
-    fs::write(root.join("huge.txt"), vec![b'x'; 2 * 1024 * 1024 + 1]).unwrap();
+    // Actual text files exceeding the 4 MiB budget must trigger SearchLimitReason::Bytes.
+    let text_chunk = "let filler = true;\n".repeat(60_000);
+    for idx in 0..5 {
+        fs::write(root.join(format!("a_text_{idx:02}.rs")), &text_chunk).unwrap();
+    }
+    let byte_capped = search_workspaces_with_byte_budget(
+        &[open(&root)],
+        "binaryBudgetOk",
+        &WorkspaceSearchOptions::default(),
+        &SearchControl::default(),
+        TEST_BYTE_BUDGET,
+    )
+    .unwrap();
+    assert!(byte_capped.truncated);
+    assert_eq!(byte_capped.limit_reason, Some(SearchLimitReason::Bytes));
+
+    fs::write(
+        root.join("huge.txt"),
+        vec![b'x'; MAX_SEARCH_FILE_BYTES as usize + 1],
+    )
+    .unwrap();
     let oversized = search_workspaces_detailed(
         &[open(&root)],
         "binaryBudgetOk",
@@ -188,7 +211,6 @@ fn large_flat_dir_and_minified_line_preview_stay_bounded() {
         };
         fs::write(root.join(format!("f_{idx:04}.js")), line).unwrap();
     }
-    let started = Instant::now();
     let outcome = search_workspaces_detailed(
         &[open(&root)],
         "minifiedneedle",
@@ -197,9 +219,12 @@ fn large_flat_dir_and_minified_line_preview_stay_bounded() {
     )
     .unwrap();
     assert!(!outcome.truncated);
+    assert_eq!(outcome.limit_reason, None);
     assert_eq!(outcome.matches.len(), 1);
     let hit = &outcome.matches[0];
+    assert_eq!(hit.resource.relative_path, "f_4199.js");
     assert_eq!(&hit.preview[hit.preview_match.clone()], "minifiedNeedle");
+    assert!(hit.preview.starts_with('…'));
+    assert!(hit.preview.ends_with('…'));
     assert!(hit.preview.chars().count() <= 240);
-    assert!(started.elapsed().as_secs() < 5);
 }

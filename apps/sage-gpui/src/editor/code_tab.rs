@@ -7,42 +7,38 @@
 use std::cell::Cell;
 use std::rc::Rc;
 
+use super::symbols::lsp_bridge::{
+    CodeTabStateSig, LspTabState, spawn_lsp_watcher, sync_editor_lsp_and_diagnostics, tab_state_sig,
+};
+use crate::popover::bounds_tracker;
+use crate::state::{EditorSideAt, WorkbenchState};
 use gpui::{
     App, Bounds, Context, Entity, EventEmitter, FocusHandle, Focusable as _, Pixels, Subscription,
     Task, Window, div, prelude::*, px,
 };
 use gpui_component::input::{
-    EditorState, GutterDecorationCollection, InputEvent, MoveDown, MovePageDown, MovePageUp,
-    MoveUp, RangeDecorationCollection, Redo, Undo,
+    EditorState, GutterDecorationCollection, InputEvent, RangeDecorationCollection, Redo, Undo,
 };
 use gpui_component::v_flex;
-use sage_domain::resource::ResourceRef;
-
-use crate::popover::bounds_tracker;
-use crate::state::{ActiveOverlay, EditorSideAt, WorkbenchState};
 
 use super::change_marks::MarkedChange;
 use super::change_peek::ChangePeek;
 use super::code_document::{CodeDocument, DocumentEvent};
 use super::code_options::{CodeOptions, LargeFileProfile, MarksLaneCache};
 use super::code_tab_bar::{
-    follow_moved_file_view, render_banners, render_code_body, sync_editor_settings_and_line,
-    sync_readonly,
+    render_banners, render_code_body, sync_editor_settings_and_line, sync_readonly,
 };
 use super::code_tab_find::FindWidget;
-use super::code_tab_keys::{
-    CODE_EDITOR_KEY_CONTEXT, CloseFindBar, FindInFile, FindNext, FindPrevious, GoToLine,
-    GoToSymbol, ReplaceAllInFile, ReplaceInFile, SaveFile,
-};
+use super::code_tab_keys::CODE_EDITOR_KEY_CONTEXT;
 use super::code_tab_place::PlaceMemory;
-use super::diff_tab::{NextChange, PreviousChange};
-use super::file_options::{PickFileOption, format_line_ending_label};
+use super::code_tab_state::{
+    CodeTabActions, CodeTabCommand, HistoryUpdate, LiveHistoryOp, apply_parked_to_editor,
+    bind_code_tab_actions, schedule_history_fallback,
+};
+use super::file_options::format_line_ending_label;
 use super::original_request::render_original_request;
 use super::path_bar::PathBar;
 use super::rail_search_model::SearchJumpTarget;
-use super::symbols::lsp_bridge::{
-    CodeTabStateSig, LspTabState, spawn_lsp_watcher, sync_editor_lsp_and_diagnostics, tab_state_sig,
-};
 
 pub(super) enum CodeTabEvent {
     CursorChanged,
@@ -78,6 +74,7 @@ pub(super) struct CodeTabView {
     pub(super) pending_jump: Option<SearchJumpTarget>,
     pub(super) place: PlaceMemory,
     pub(super) focus_editor_pending: bool,
+    pending_live_history_op: Rc<Cell<Option<LiveHistoryOp>>>,
     lsp: LspTabState,
     pub(super) applied_readonly: Option<(bool, u64, u64)>,
     observed_state_sig: CodeTabStateSig,
@@ -129,16 +126,25 @@ impl CodeTabView {
         let find = cx.new(|cx| FindWidget::new(state.clone(), editor.clone(), window, cx));
         let lsp_watcher = spawn_lsp_watcher(rt_lsp, cx, Self::on_lsp_watcher_event);
         let focus_handle = editor.read(cx).focus_handle(cx);
+        let pending_op = Rc::new(Cell::new(None));
+        let pending_for_sub = pending_op.clone();
         let subs = vec![
-            cx.subscribe(&editor, |this, ed, ev: &InputEvent, cx| {
+            cx.subscribe(&editor, move |this, ed, ev: &InputEvent, cx| {
                 if !matches!(ev, InputEvent::Change)
                     || this.has_old_text(cx)
                     || this.following_document
+                    || this.is_read_only(cx)
                 {
+                    pending_for_sub.set(None);
                     return;
                 }
+                let history = match pending_for_sub.take() {
+                    Some(op) => HistoryUpdate::Live(op),
+                    None => HistoryUpdate::Record,
+                };
                 let (text, view) = (ed.read(cx).text().clone(), cx.weak_entity());
-                this.document.update(cx, |d, cx| d.edit(text, view, cx));
+                this.document
+                    .update(cx, |d, cx| d.edit(text, view, history, cx));
                 this.match_decorations.set(Vec::new(), cx);
                 cx.notify();
             }),
@@ -149,9 +155,7 @@ impl CodeTabView {
                     DocumentEvent::Edited {
                         source_view,
                         revision,
-                    } if *source_view == cx.entity_id() => {
-                        this.synced_doc_revision = *revision;
-                    }
+                    } if *source_view == cx.entity_id() => this.synced_doc_revision = *revision,
                     DocumentEvent::Edited { revision, .. } => {
                         this.follow_document(*revision, w, cx)
                     }
@@ -203,6 +207,7 @@ impl CodeTabView {
             pending_jump: None,
             place: PlaceMemory::of_tab(side, &tab_id, state.read(cx)),
             focus_editor_pending: false,
+            pending_live_history_op: pending_op,
             lsp,
             applied_readonly: None,
             observed_state_sig,
@@ -214,7 +219,7 @@ impl CodeTabView {
         view
     }
 
-    fn on_lsp_watcher_event(
+    pub(super) fn on_lsp_watcher_event(
         &mut self,
         syms: bool,
         stopped: &[sage_lsp::ServerKey],
@@ -245,31 +250,6 @@ impl CodeTabView {
         sync_editor_lsp_and_diagnostics(&self.editor, &mut self.lsp, t, &g, p, &self.state, cx);
     }
 
-    pub(super) fn follow_moved_file(
-        &mut self,
-        pid: &str,
-        to: &ResourceRef,
-        cx: &mut Context<Self>,
-    ) {
-        follow_moved_file_view(self, pid, to, cx);
-    }
-
-    pub(super) fn text_len(&self, cx: &App) -> usize {
-        self.editor.read(cx).text().len()
-    }
-
-    pub(super) fn drop_syntax_tree(&self, cx: &mut Context<Self>) {
-        let lang = if !self.large_file.plain_text {
-            self.language
-        } else {
-            "text"
-        };
-        self.editor.update(cx, |ed, cx| {
-            if ed.display_map().folded_ranges().is_empty() {
-                ed.set_highlighter(lang, cx);
-            }
-        });
-    }
     pub(super) const fn language(&self) -> &'static str {
         self.language
     }
@@ -290,19 +270,75 @@ impl CodeTabView {
     ) {
         self.document.update(cx, run);
     }
-    pub(super) fn open_in_notch(&self, search: ActiveOverlay, cx: &mut Context<Self>) {
-        self.state.update(cx, |s, cx| s.show_overlay(search, cx));
+    pub(super) fn is_read_only(&self, cx: &App) -> bool {
+        self.document.read(cx).is_edit_locked() || self.large_file.chunked_single_line
     }
 
-    fn on_close_find_bar(&mut self, _: &CloseFindBar, window: &mut Window, cx: &mut Context<Self>) {
-        if self.cancel_undo(window, cx) || self.close_peek(window, cx) {
+    fn handle_history_action(
+        &mut self,
+        op: LiveHistoryOp,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.editor.focus_handle(cx).is_focused(window) {
             return;
         }
-        if self.find.read(cx).is_open() || self.document.read(cx).confirm_revert {
-            self.in_document(cx, |d, cx| d.ask_to_revert(false, cx));
-            self.find.update(cx, |f, cx| f.close(window, cx));
-        } else {
-            cx.propagate();
+        let fwd = {
+            let (doc, st) = (self.document.read(cx), self.state.read(cx));
+            doc.last_edited_in.upgrade().is_some_and(|v| {
+                v.entity_id() != cx.entity_id()
+                    && st.is_editor_tab_drawn(self.side.other(), &doc.tab_id)
+            })
+        };
+        if fwd {
+            return match op {
+                LiveHistoryOp::Undo => self.run_in_last_edited_view(&Undo, window, cx),
+                LiveHistoryOp::Redo => self.run_in_last_edited_view(&Redo, window, cx),
+            };
+        }
+        if self.has_old_text(cx) || self.is_read_only(cx) {
+            cx.stop_propagation();
+            return;
+        }
+        let pending = self.pending_live_history_op.clone();
+        schedule_history_fallback(&self.editor, pending, op, window, cx, |this, op, w, cx| {
+            let step = this
+                .document
+                .update(cx, |d, _| d.undo_history.apply_step(op, &d.text.0));
+            let Some((next_rope, cursor)) = step else {
+                return;
+            };
+            let scroll = this.editor.read(cx).scroll_y_f64();
+            this.following_document = true;
+            apply_parked_to_editor(&this.editor, &next_rope, cursor, scroll, w, cx);
+            this.following_document = false;
+            let view = cx.weak_entity();
+            this.document
+                .update(cx, |d, cx| d.edit(next_rope, view, HistoryUpdate::None, cx));
+            this.match_decorations.set(Vec::new(), cx);
+            cx.notify();
+        });
+    }
+}
+
+impl CodeTabActions for CodeTabView {
+    fn on_cmd(&mut self, cmd: CodeTabCommand, w: &mut Window, cx: &mut Context<Self>) {
+        use CodeTabCommand as C;
+        match cmd {
+            C::Find(replace) => self.open_find(replace && !self.is_read_only(cx), w, cx),
+            C::StepFind(fwd) => self.step_find(fwd, w, cx),
+            C::ReplaceAll => self.find.update(cx, |f, cx| f.replace_all(w, cx)),
+            C::Notch(ov) => self.state.update(cx, |s, cx| s.show_overlay(ov, cx)),
+            C::Save => self.in_document(cx, CodeDocument::save_now),
+            C::Close if self.cancel_undo(w, cx) || self.close_peek(w, cx) => {}
+            C::Close if self.find.read(cx).is_open() || self.document.read(cx).confirm_revert => {
+                self.in_document(cx, |d, cx| d.ask_to_revert(false, cx));
+                self.find.update(cx, |f, cx| f.close(w, cx));
+            }
+            C::Close => cx.propagate(),
+            C::StepChange(fwd) => self.step_change(fwd, w, cx),
+            C::MoveCursor => self.show_cursor_before(&(), w, cx),
+            C::History(op) => self.handle_history_action(op, w, cx),
         }
     }
 }
@@ -333,66 +369,27 @@ impl Render for CodeTabView {
             .as_ref()
             .is_some_and(|d| !d.hunks.is_empty());
         let (line, column) = self.last_cursor;
-        let banners = render_banners(self, palette, cx);
-        let body = render_code_body(self, palette, cx);
-        let (marks, peek, orig) = (
-            self.render_change_marks(cx),
-            self.render_change_peek(palette, cx),
-            render_original_request(&self.state, self.side, cx),
-        );
-        let can_replace = self.find.read(cx).can_replace_all(cx);
-
-        div()
+        let can_replace = !self.is_read_only(cx) && self.find.read(cx).can_replace_all(cx);
+        let selector = if has_changes {
+            "code-tab-gutter-dirty"
+        } else {
+            "code-tab-gutter-clean"
+        };
+        let root = div()
             .size_full()
             .relative()
             .flex()
             .flex_col()
             .overflow_hidden()
-            .key_context(CODE_EDITOR_KEY_CONTEXT)
-            .on_action(cx.listener(|this, _: &FindInFile, w, cx| this.open_find(false, w, cx)))
-            .on_action(cx.listener(|this, _: &ReplaceInFile, w, cx| this.open_find(true, w, cx)))
-            .on_action(cx.listener(|this, _: &FindNext, w, cx| this.step_find(true, w, cx)))
-            .on_action(cx.listener(|this, _: &FindPrevious, w, cx| this.step_find(false, w, cx)))
-            .when(can_replace, |tab| {
-                tab.on_action(cx.listener(|this, _: &ReplaceAllInFile, w, cx| {
-                    this.find.update(cx, |find, cx| find.replace_all(w, cx));
-                }))
-            })
-            .on_action(cx.listener(|this, _: &GoToLine, _, cx| {
-                this.open_in_notch(ActiveOverlay::GoToLine, cx)
-            }))
-            .on_action(cx.listener(|this, _: &GoToSymbol, _, cx| {
-                this.open_in_notch(ActiveOverlay::GoToSymbol, cx)
-            }))
-            .on_action(cx.listener(|this, pick: &PickFileOption, _, cx| {
-                this.open_in_notch(ActiveOverlay::FileOption(pick.0), cx)
-            }))
-            .on_action(
-                cx.listener(|this, _: &SaveFile, _, cx| {
-                    this.in_document(cx, CodeDocument::save_now)
-                }),
-            )
-            .on_action(cx.listener(Self::on_close_find_bar))
-            .on_action(cx.listener(|this, _: &NextChange, w, cx| this.step_change(true, w, cx)))
-            .on_action(
-                cx.listener(|this, _: &PreviousChange, w, cx| this.step_change(false, w, cx)),
-            )
-            .capture_action(cx.listener(Self::show_cursor_before::<MoveUp>))
-            .capture_action(cx.listener(Self::show_cursor_before::<MoveDown>))
-            .capture_action(cx.listener(Self::show_cursor_before::<MovePageUp>))
-            .capture_action(cx.listener(Self::show_cursor_before::<MovePageDown>))
-            .capture_action(cx.listener(Self::run_in_last_edited_view::<Undo>))
-            .capture_action(cx.listener(Self::run_in_last_edited_view::<Redo>))
-            .debug_selector(move || {
-                let changes = if has_changes { "dirty" } else { "clean" };
-                format!("code-tab-gutter-{changes}")
-            })
+            .key_context(CODE_EDITOR_KEY_CONTEXT);
+        bind_code_tab_actions(root, can_replace, cx)
+            .debug_selector(move || selector.into())
             .child(
                 div()
                     .debug_selector(move || format!("code-tab-cursor-{line}-{column}"))
                     .child(self.path_bar.clone()),
             )
-            .children(banners)
+            .children(render_banners(self, palette, cx))
             .child(
                 div()
                     .flex_1()
@@ -402,9 +399,9 @@ impl Render for CodeTabView {
                     .flex()
                     .flex_col()
                     .child(bounds_tracker(self.body_bounds.clone()))
-                    .child(body)
-                    .children(marks)
-                    .children(peek)
+                    .child(render_code_body(self, palette, cx))
+                    .children(self.render_change_marks(cx))
+                    .children(self.render_change_peek(palette, cx))
                     .child(
                         v_flex()
                             .absolute()
@@ -414,7 +411,7 @@ impl Render for CodeTabView {
                             .items_end()
                             .gap_1()
                             .child(self.find.clone())
-                            .children(orig),
+                            .children(render_original_request(&self.state, self.side, cx)),
                     ),
             )
     }

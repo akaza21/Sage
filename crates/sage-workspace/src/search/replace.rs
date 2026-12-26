@@ -125,34 +125,6 @@ impl Replacer {
         ranges
     }
 
-    /// Like [`Self::matches`], returning `None` if `cancel` is signalled.
-    pub fn matches_cancellable(
-        &self,
-        content: &str,
-        limit: usize,
-        cancel: &AtomicBool,
-    ) -> Option<Vec<Range<usize>>> {
-        if cancel.load(Ordering::Relaxed) {
-            return None;
-        }
-        if !self.query.file_may_match(content) {
-            return Some(Vec::new());
-        }
-        let mut ranges = Vec::new();
-        let mut line_start = 0;
-        for raw_line in content.split('\n') {
-            if ranges.len() >= limit {
-                break;
-            }
-            let line = raw_line.strip_suffix('\r').unwrap_or(raw_line);
-            if !self.push_line_matches(line, line_start, limit, cancel, &mut ranges) {
-                return None;
-            }
-            line_start += raw_line.len() + 1;
-        }
-        Some(ranges)
-    }
-
     /// Appends matches on one `\n`-stripped `line` (at byte offset `line_start`),
     /// returning `false` if `cancel` is signalled.
     pub fn push_line_matches(

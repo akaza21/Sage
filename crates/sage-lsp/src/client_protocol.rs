@@ -2,11 +2,15 @@ use lsp_types::{
     ClientCapabilities, CodeActionClientCapabilities, CompletionClientCapabilities,
     CompletionItemCapability, DocumentSymbolClientCapabilities, GotoCapability,
     HoverClientCapabilities, MarkupKind, PublishDiagnosticsClientCapabilities,
-    TextDocumentClientCapabilities, WorkspaceClientCapabilities,
+    TextDocumentClientCapabilities, WorkspaceClientCapabilities, WorkspaceFolder,
 };
 use serde_json::Value;
 
-pub(crate) fn server_request_reply(method: &str, params: Option<&Value>) -> Value {
+pub(crate) fn server_request_reply(
+    method: &str,
+    params: Option<&Value>,
+    workspace_folders: &[WorkspaceFolder],
+) -> Value {
     match method {
         "workspace/configuration" => {
             let count = params
@@ -15,7 +19,9 @@ pub(crate) fn server_request_reply(method: &str, params: Option<&Value>) -> Valu
                 .map_or(0, Vec::len);
             Value::Array(vec![Value::Null; count])
         }
-        "workspace/workspaceFolders" => Value::Array(Vec::new()),
+        "workspace/workspaceFolders" => {
+            serde_json::to_value(workspace_folders).unwrap_or_else(|_| Value::Array(Vec::new()))
+        }
         _ => Value::Null,
     }
 }

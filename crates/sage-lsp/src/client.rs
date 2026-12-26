@@ -87,6 +87,8 @@ pub struct LspClient {
     next_id: AtomicI32,
     capabilities: ServerCapabilities,
     pid: Option<u32>,
+    closed: Arc<AtomicBool>,
+    closed_notify: Arc<Notify>,
     dispatch_task: tokio::task::JoinHandle<()>,
     stderr_task: Option<tokio::task::JoinHandle<()>>,
 }
@@ -99,6 +101,17 @@ impl LspClient {
         init_options: Option<Value>,
         diagnostics_tx: Option<mpsc::Sender<PublishedDiagnostics>>,
     ) -> Result<Self> {
+        let root_uri = path_to_uri(workspace_root)?;
+        let folder_name = workspace_root
+            .file_name()
+            .and_then(|s| s.to_str())
+            .unwrap_or("workspace")
+            .to_owned();
+        let workspace_folders = vec![WorkspaceFolder {
+            uri: root_uri,
+            name: folder_name,
+        }];
+
         let mut process = spawn_stdio_server(program, args, workspace_root, &[])?;
         let pid = process.pid();
         let Some((stdin, stdout, stderr)) = process.take_stdio() else {
@@ -124,11 +137,16 @@ impl LspClient {
         let transport = StdioTransport::start(stdin, stdout);
         let outbound_tx = transport.outbound_tx.clone();
         let pending: PendingMap = Arc::new(std::sync::Mutex::new(HashMap::new()));
+        let closed = Arc::new(AtomicBool::new(false));
+        let closed_notify = Arc::new(Notify::new());
         let dispatch_task = Self::spawn_dispatcher(
             transport,
             Arc::clone(&pending),
             outbound_tx.clone(),
             diagnostics_tx,
+            workspace_folders.clone(),
+            Arc::clone(&closed),
+            Arc::clone(&closed_notify),
         );
 
         let mut client = Self {
@@ -138,11 +156,15 @@ impl LspClient {
             next_id: AtomicI32::new(1),
             capabilities: ServerCapabilities::default(),
             pid,
+            closed,
+            closed_notify,
             dispatch_task,
             stderr_task,
         };
 
-        let init_result = client.send_initialize(workspace_root, init_options).await?;
+        let init_result = client
+            .send_initialize(workspace_folders, init_options)
+            .await?;
         client.capabilities = init_result.capabilities;
         client
             .notify("initialized", Some(&InitializedParams {}))
@@ -155,6 +177,9 @@ impl LspClient {
         pending: PendingMap,
         outbound_tx: mpsc::Sender<Vec<u8>>,
         diagnostics_tx: Option<mpsc::Sender<PublishedDiagnostics>>,
+        workspace_folders: Vec<WorkspaceFolder>,
+        closed: Arc<AtomicBool>,
+        closed_notify: Arc<Notify>,
     ) -> tokio::task::JoinHandle<()> {
         tokio::spawn(async move {
             while let Some(msg) = transport.inbound_rx.recv().await {
@@ -190,7 +215,8 @@ impl LspClient {
                         }
                     }
                     IncomingMessage::ServerRequest { id, method, params } => {
-                        let reply = server_request_reply(&method, params.as_ref());
+                        let reply =
+                            server_request_reply(&method, params.as_ref(), &workspace_folders);
                         if let Ok(frame) = encode_response(&id, Some(&reply), None) {
                             let _ = outbound_tx.send(frame).await;
                         }
@@ -202,7 +228,25 @@ impl LspClient {
             for (_, tx) in map.drain() {
                 let _ = tx.send(Err(LspError::TransportClosed));
             }
+            drop(map);
+            closed.store(true, Ordering::Release);
+            closed_notify.notify_waiters();
         })
+    }
+
+    pub fn is_closed(&self) -> bool {
+        self.closed.load(Ordering::Acquire)
+    }
+
+    pub async fn closed(&self) {
+        if self.is_closed() {
+            return;
+        }
+        let notified = self.closed_notify.notified();
+        if self.is_closed() {
+            return;
+        }
+        notified.await;
     }
 
     pub fn pid(&self) -> Option<u32> {
@@ -225,21 +269,12 @@ impl LspClient {
 
     async fn send_initialize(
         &self,
-        workspace_root: &Path,
+        workspace_folders: Vec<WorkspaceFolder>,
         init_options: Option<Value>,
     ) -> Result<InitializeResult> {
-        let root_uri = path_to_uri(workspace_root)?;
-        let folder_name = workspace_root
-            .file_name()
-            .and_then(|s| s.to_str())
-            .unwrap_or("workspace")
-            .to_owned();
         let params = InitializeParams {
             process_id: Some(std::process::id()),
-            workspace_folders: Some(vec![WorkspaceFolder {
-                uri: root_uri,
-                name: folder_name,
-            }]),
+            workspace_folders: Some(workspace_folders),
             initialization_options: init_options,
             capabilities: client_capabilities(),
             ..Default::default()
@@ -313,16 +348,28 @@ impl LspClient {
     }
 
     pub async fn shutdown(&self) {
+        self.closed.store(true, Ordering::Release);
+        self.closed_notify.notify_waiters();
         let _: Result<Value> = self
             .request("shutdown", &Value::Null, SHUTDOWN_RPC_TIMEOUT, None)
             .await;
         let _ = self.notify::<Value>("exit", None).await;
+        self.reap_handles(EXIT_GRACE).await;
+    }
+
+    pub async fn reap_after_crash(&self) {
+        self.closed.store(true, Ordering::Release);
+        self.closed_notify.notify_waiters();
+        self.reap_handles(Duration::from_millis(50)).await;
+    }
+
+    async fn reap_handles(&self, grace: Duration) {
         {
             let mut tx = sage_core::sync::lock(&self.outbound_tx);
             drop(tx.take());
         }
         let mut proc = self.process.lock().await;
-        proc.terminate_and_reap(EXIT_GRACE).await;
+        proc.terminate_and_reap(grace).await;
         self.dispatch_task.abort();
         if let Some(err_task) = &self.stderr_task {
             err_task.abort();
@@ -338,7 +385,12 @@ impl LspClient {
         let Some(tx) = tx else {
             return Err(LspError::TransportClosed);
         };
-        tx.send(frame).await.map_err(|_| LspError::TransportClosed)
+        if tx.send(frame).await.is_err() {
+            self.closed.store(true, Ordering::Release);
+            self.closed_notify.notify_waiters();
+            return Err(LspError::TransportClosed);
+        }
+        Ok(())
     }
 }
 

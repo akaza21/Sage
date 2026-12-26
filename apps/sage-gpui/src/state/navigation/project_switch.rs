@@ -1,5 +1,8 @@
+use std::sync::Arc;
+
 use gpui::Context;
 use sage_repo_state::RefreshReason;
+use sage_workbench_store::ProjectRegistryStore as _;
 
 use crate::state::{WorkbenchState, WorkbenchWindowMode};
 
@@ -26,11 +29,13 @@ impl WorkbenchState {
         record_nav: bool,
         cx: &mut Context<Self>,
     ) {
-        if self
+        self.project_switch_gen = self.project_switch_gen.wrapping_add(1);
+        let generation = self.project_switch_gen;
+        let already_active = self
             .active_project
             .as_ref()
-            .is_some_and(|p| p.id == project_id)
-        {
+            .is_some_and(|p| p.id == project_id);
+        if already_active && !self.runtime.has_project_switch_in_flight() {
             if let Some(mode) = window_mode {
                 self.set_window_mode(mode, cx);
             }
@@ -40,22 +45,24 @@ impl WorkbenchState {
             cx.notify();
             return;
         }
-        self.project_switch_gen = self.project_switch_gen.wrapping_add(1);
-        let generation = self.project_switch_gen;
         let pid = project_id.to_owned();
         let rt = self.runtime.clone();
+        let ticket = Arc::new(rt.begin_project_switch());
+        let ticket_bg = Arc::clone(&ticket);
         cx.spawn(async move |this, cx| {
+            let _keep_in_flight = ticket;
             let pid_bg = pid.clone();
+            let rt_bg = rt.clone();
             let res = cx
                 .background_executor()
-                .spawn(async move { rt.switch_project(&pid_bg) })
+                .spawn(async move { rt_bg.switch_project_if_current(&pid_bg, &ticket_bg) })
                 .await;
             let _ = this.update(cx, |state, cx| {
                 if state.project_switch_gen != generation {
                     return;
                 }
                 match res {
-                    Ok(snap) => {
+                    Ok(Some(snap)) => {
                         if window_mode == Some(WorkbenchWindowMode::Agent) {
                             state.active_chat_id = None;
                         }
@@ -71,6 +78,7 @@ impl WorkbenchState {
                             state.record_current_nav_entry();
                         }
                     }
+                    Ok(None) => return,
                     Err(err) => {
                         state.push_toast(format!("Switch project failed: {err}"), true);
                     }
@@ -90,17 +98,28 @@ impl WorkbenchState {
         let generation = self.project_switch_gen;
         let pid = project_id.to_owned();
         let rt = self.runtime.clone();
+        let ticket = Arc::new(rt.begin_project_switch());
+        let ticket_bg = Arc::clone(&ticket);
         cx.spawn(async move |this, cx| {
+            let _keep_in_flight = ticket;
+            let rt_bg = rt.clone();
             let res = cx
                 .background_executor()
-                .spawn(async move { rt.switch_project(&pid).or_else(|_| rt.bootstrap()) })
+                .spawn(async move {
+                    match rt_bg.switch_project_if_current(&pid, &ticket_bg) {
+                        Ok(Some(snap)) => Ok(Some(snap)),
+                        Ok(None) => Ok(None),
+                        Err(_) => rt_bg.bootstrap().map(Some),
+                    }
+                })
                 .await;
             let _ = this.update(cx, |state, cx| {
                 if state.project_switch_gen != generation {
                     return;
                 }
                 match res {
-                    Ok(snap) => state.apply_bootstrap_snapshot_with_cx(snap, None, cx),
+                    Ok(Some(snap)) => state.apply_bootstrap_snapshot_with_cx(snap, None, cx),
+                    Ok(None) => return,
                     Err(err) => state.apply_bootstrap_error(err),
                 }
                 cx.notify();
@@ -127,6 +146,7 @@ impl WorkbenchState {
             .active_project
             .as_ref()
             .is_some_and(|p| p.id == project_id)
+            && !self.runtime.has_project_switch_in_flight()
         {
             return true;
         }
@@ -173,5 +193,42 @@ impl WorkbenchState {
             self.select_chat(chat_id, cx);
         }
         true
+    }
+
+    pub(in crate::state) fn reload_bootstrap_async(
+        &mut self,
+        preferred_chat_id: Option<String>,
+        cx: &mut Context<Self>,
+    ) {
+        let switch_gen = self.project_switch_gen;
+        let rt = self.runtime.clone();
+        cx.spawn(async move |this, cx| {
+            let res = cx
+                .background_executor()
+                .spawn(async move { rt.bootstrap() })
+                .await;
+            let _ = this.update(cx, |state, cx| {
+                if state.project_switch_gen != switch_gen
+                    || state.runtime.has_project_switch_in_flight()
+                {
+                    return;
+                }
+                match res {
+                    Ok(snap) => state.apply_bootstrap_snapshot_with_cx(snap, preferred_chat_id, cx),
+                    Err(err) => state.apply_bootstrap_error(err),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    pub(in crate::state) fn apply_bootstrap_error(&mut self, err: sage_core::error::AppError) {
+        self.bootstrap_error = Some(err.to_string());
+        self.bootstrap_loaded = true;
+        if let Ok(projects) = self.runtime.database().project_list() {
+            self.projects = projects;
+            self.rail_revision = self.rail_revision.wrapping_add(1);
+        }
     }
 }

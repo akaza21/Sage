@@ -1,8 +1,8 @@
 use crate::filesystem::DiskDocument;
 use sage_domain::{
     editor::{
-        DocumentVersion, EditorBufferVersion, EditorConflict, EditorDocument, EditorSaveResult,
-        PersistedEditorBuffer, TextEncoding,
+        BufferSnapshotRequest, DocumentVersion, EditorBufferVersion, EditorConflict,
+        EditorDocument, EditorSaveResult, PersistedEditorBuffer, TextEncoding,
     },
     resource::ResourceRef,
 };
@@ -118,5 +118,45 @@ pub(super) fn deleted_conflict() -> EditorConflict {
     EditorConflict {
         kind: "deleted".into(),
         message: "This file was deleted outside Sage.".into(),
+    }
+}
+
+pub(super) fn direct_conflict(
+    request: BufferSnapshotRequest,
+    text_fp: String,
+    disk: Option<DiskDocument>,
+) -> EditorSaveResult {
+    let encoding = disk
+        .as_ref()
+        .map(|d| d.encoding)
+        .unwrap_or(request.encoding);
+    let disk_ver = disk_version(disk.as_ref());
+    let conflict = Some(if disk_ver.fingerprint == ABSENT_FINGERPRINT {
+        deleted_conflict()
+    } else {
+        external_change_conflict()
+    });
+    let byte_len = request.content.len() as u64;
+    EditorSaveResult {
+        outcome: "conflict".into(),
+        document: EditorDocument {
+            resource: request.resource,
+            disk: disk_ver,
+            base: DocumentVersion {
+                fingerprint: request.base.fingerprint,
+                byte_len: request.base.byte_len,
+                modified_at: request.base.modified_at,
+            },
+            buffer: EditorBufferVersion {
+                fingerprint: text_fp,
+                byte_len,
+                revision: request.revision,
+                content: request.content,
+            },
+            line_ending: request.line_ending,
+            encoding,
+            dirty: true,
+            conflict,
+        },
     }
 }

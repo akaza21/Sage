@@ -7,11 +7,16 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Instant;
 
 use gpui::{App, Entity, EntityId, Task};
+use gpui_base::input::RopeExt as _;
 use gpui_component::Rope;
-use lsp_types::ShowDocumentParams;
+use lsp_types::{
+    DocumentChangeOperation, DocumentChanges, GotoDefinitionResponse, Hover, HoverContents,
+    Location, LocationLink, MarkedString, MarkupContent, MarkupKind, OneOf, Position, Range,
+    ShowDocumentParams, TextEdit, WorkspaceEdit,
+};
 use sage_domain::editor::TextEncoding;
 use sage_domain::resource::ResourceRef;
-use sage_lsp::{LSP_MAX_FILE_BYTES, canonical_uri_key, uri_to_path};
+use sage_lsp::{LSP_MAX_FILE_BYTES, canonical_uri_key, is_unc_or_device_path, uri_to_path};
 
 pub(in crate::editor) struct MovedFile {
     pub(in crate::editor) project_id: String,
@@ -136,12 +141,17 @@ pub(crate) fn open_definition_target(
         return false;
     }
     let Ok(path) = uri_to_path(&p.uri) else {
-        return false;
+        return true;
     };
+    if is_unc_or_device_path(&path) {
+        return true;
+    }
     let line = p.selection.map(|r| r.start.line as usize + 1);
-    state.update(cx, |st, cx| {
+    let uri = p.uri.clone();
+    let (pid, in_ws_res, is_lib) = {
+        let st = state.read(cx);
         let Some(pid) = st.active_project.as_ref().map(|pr| pr.id.clone()) else {
-            return;
+            return true;
         };
         let roots: Vec<_> = st
             .repositories
@@ -153,9 +163,36 @@ pub(crate) fn open_definition_target(
                     .map(|path| (r.root_id.clone(), path))
             })
             .collect();
-        let target_res = if let Some(res) = resolve_problem_resource(&roots, &p.uri) {
-            if is_library_definition_path(&path) {
-                if std::fs::metadata(&path).is_ok_and(|m| m.len() > LSP_MAX_FILE_BYTES as u64) {
+        (
+            pid,
+            resolve_problem_resource(&roots, &uri),
+            is_library_definition_path(&path),
+        )
+    };
+    if let Some(res) = in_ws_res.as_ref().filter(|_| !is_lib) {
+        let res = res.clone();
+        state.update(cx, |st, cx| {
+            if st.active_project.as_ref().is_some_and(|p| p.id == pid)
+                && st.open_file_tab_for_project(pid, res.clone(), cx)
+            {
+                st.editor_pending_line = Some((res, line));
+            }
+        });
+        return true;
+    }
+    let state_ent = state.clone();
+    cx.spawn(async move |cx| {
+        let bg_path = path.clone();
+        let meta = cx
+            .background_executor()
+            .spawn(async move { std::fs::metadata(&bg_path) })
+            .await;
+        state_ent.update(cx, |st, cx| {
+            if !st.active_project.as_ref().is_some_and(|p| p.id == pid) {
+                return;
+            }
+            if let Some(res) = in_ws_res {
+                if meta.is_ok_and(|m| m.len() > LSP_MAX_FILE_BYTES as u64) {
                     st.push_toast(
                         format!("Definition target exceeds 2 MiB limit: {}", path.display()),
                         false,
@@ -165,10 +202,12 @@ pub(crate) fn open_definition_target(
                 st.runtime
                     .lsp()
                     .mark_read_only_resource(pid.clone(), res.clone());
+                if st.open_file_tab_for_project(pid, res.clone(), cx) {
+                    st.editor_pending_line = Some((res, line));
+                }
+                return;
             }
-            res
-        } else {
-            let Ok(meta) = std::fs::metadata(&path) else {
+            let Ok(meta) = meta else {
                 st.push_toast(
                     format!("Definition target not found: {}", path.display()),
                     false,
@@ -196,13 +235,115 @@ pub(crate) fn open_definition_target(
             st.runtime
                 .lsp()
                 .register_external_definition(pid.clone(), res.clone(), path);
-            res
-        };
-        if st.open_file_tab_for_project(pid, target_res.clone(), cx) {
-            st.editor_pending_line = Some((target_res, line));
-        }
-    });
+            if st.open_file_tab_for_project(pid, res.clone(), cx) {
+                st.editor_pending_line = Some((res, line));
+            }
+        });
+    })
+    .detach();
     true
+}
+
+pub(crate) fn offset_to_utf16_position(rope: &Rope, offset: usize) -> Position {
+    let clamped = offset.min(rope.len());
+    let point = rope.offset_to_point(clamped);
+    let line = rope.slice_line(point.row);
+    let col_bytes = point.column.min(line.len());
+    let utf16_col = line.byte_to_utf16_idx(col_bytes);
+    Position::new(point.row as u32, utf16_col as u32)
+}
+
+pub(crate) fn utf16_position_to_offset(rope: &Rope, pos: &Position) -> usize {
+    let row = pos.line as usize;
+    if row >= rope.lines_len() {
+        return rope.len();
+    }
+    let line = rope.slice_line(row);
+    let clamped_utf16 = (pos.character as usize).min(line.len_utf16());
+    let byte_col = line.utf16_to_byte_idx(clamped_utf16);
+    rope.line_start_offset(row) + byte_col
+}
+
+pub(crate) fn utf16_position_to_char_position(rope: &Rope, pos: &Position) -> Position {
+    let row = pos.line as usize;
+    if row >= rope.lines_len() {
+        return *pos;
+    }
+    let line = rope.slice_line(row);
+    let clamped_utf16 = (pos.character as usize).min(line.len_utf16());
+    let byte_col = line.utf16_to_byte_idx(clamped_utf16);
+    let char_col = line.byte_to_char_idx(byte_col);
+    Position::new(pos.line, char_col as u32)
+}
+
+pub(crate) fn utf16_range_to_char_range(rope: &Rope, range: Range) -> Range {
+    Range::new(
+        utf16_position_to_char_position(rope, &range.start),
+        utf16_position_to_char_position(rope, &range.end),
+    )
+}
+
+pub(crate) fn format_hover_markdown(mut hover: Hover) -> Hover {
+    let to_md = |m: &MarkedString| match m {
+        MarkedString::String(s) => s.clone(),
+        MarkedString::LanguageString(ls) => format!("```{}\n{}\n```", ls.language, ls.value),
+    };
+    let md = match &hover.contents {
+        HoverContents::Scalar(s) => to_md(s),
+        HoverContents::Array(a) => a.iter().map(to_md).collect::<Vec<_>>().join("\n\n---\n\n"),
+        HoverContents::Markup(_) => return hover,
+    };
+    hover.contents = HoverContents::Markup(MarkupContent {
+        kind: MarkupKind::Markdown,
+        value: md,
+    });
+    hover
+}
+
+pub(crate) fn normalize_definition_links(resp: GotoDefinitionResponse) -> Vec<LocationLink> {
+    let link = |l: Location| LocationLink {
+        origin_selection_range: None,
+        target_uri: l.uri,
+        target_range: l.range,
+        target_selection_range: l.range,
+    };
+    match resp {
+        GotoDefinitionResponse::Scalar(l) => vec![link(l)],
+        GotoDefinitionResponse::Array(ls) => ls.into_iter().map(link).collect(),
+        GotoDefinitionResponse::Link(links) => links,
+    }
+}
+
+pub(crate) fn edits_for_uri(edit: &WorkspaceEdit, target_uri: &lsp_types::Uri) -> Vec<TextEdit> {
+    let (want, mut out) = (canonical_uri_key(target_uri), Vec::new());
+    if let Some(changes) = &edit.changes {
+        changes
+            .iter()
+            .filter(|(u, _)| canonical_uri_key(u) == want)
+            .for_each(|(_, e)| out.extend(e.iter().cloned()));
+    }
+    let push = |u: &lsp_types::Uri,
+                edits: &[OneOf<TextEdit, lsp_types::AnnotatedTextEdit>],
+                out: &mut Vec<TextEdit>| {
+        if canonical_uri_key(u) == want {
+            out.extend(edits.iter().map(|e| match e {
+                OneOf::Left(te) => te.clone(),
+                OneOf::Right(a) => a.text_edit.clone(),
+            }));
+        }
+    };
+    match &edit.document_changes {
+        Some(DocumentChanges::Edits(l)) => l
+            .iter()
+            .for_each(|e| push(&e.text_document.uri, &e.edits, &mut out)),
+        Some(DocumentChanges::Operations(ops)) => ops.iter().for_each(|op| {
+            if let DocumentChangeOperation::Edit(e) = op {
+                push(&e.text_document.uri, &e.edits, &mut out);
+            }
+        }),
+        None => {}
+    }
+    out
 }
 
 pub(crate) fn read_external_definition_text(path: &Path) -> Result<String, String> {

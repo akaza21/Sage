@@ -87,7 +87,7 @@ pub(super) fn render_drawer(
             matches!(spec.install, InstallMethod::GithubReleaseArchive { .. }).then(|| {
                 action_button(
                     format!("lsp-auto-dl-{}", id.id()),
-                    "Install Latest (Auto-Verify)",
+                    "Install Latest (Checksum-Checked)",
                     IconName::ArrowDown,
                     downloading,
                     pal,
@@ -96,7 +96,7 @@ pub(super) fn render_drawer(
             });
         let dl_btn = action_button(
             format!("lsp-dl-{}", id.id()),
-            "Download & Verify",
+            "Download & Check SHA-256",
             IconName::ArrowDown,
             downloading,
             pal,

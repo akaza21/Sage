@@ -11,19 +11,15 @@ use gpui_component::scroll::Scrollbar;
 use gpui_component::{Icon, IconName, h_flex, v_flex};
 use gpui_kit_assets::IconName as AssetIcon;
 use lsp_types::DiagnosticSeverity;
+use sage_domain::chat::WorkbenchWindowMode;
 use sage_domain::resource::ResourceRef;
-use sage_lsp::{
-    DiagnosticCounts, DiagnosticSource, StoredDiagnostic, canonical_uri_key, path_to_uri,
-};
+use sage_lsp::{DiagnosticCounts, canonical_uri_key, path_to_uri};
 
 use crate::editor::active_code::{workspace_root_for_resource, workspace_roots_for_state};
 use crate::editor::rail_rows::{notice_text, pane_header};
 use crate::editor::rail_search_model::SearchJumpTarget;
-use crate::editor::symbols::lsp_bridge::spawn_lsp_watcher;
-use crate::runtime::{
-    MAX_GIT_CHANGES, ProblemScopeFilter, ProblemSeverityFilter, filter_diagnostics,
-    resolve_problem_resource,
-};
+use crate::editor::symbols::lsp_bridge::{ProblemRow, build_problem_rows, spawn_lsp_watcher};
+use crate::runtime::{MAX_GIT_CHANGES, ProblemScopeFilter, ProblemSeverityFilter};
 use crate::state::{EditorRailTab, WorkbenchState};
 use crate::theme::SagePalette;
 use crate::ui::{panel_icon_button, words};
@@ -35,15 +31,6 @@ pub(crate) enum ProblemsEvent {
         resource: ResourceRef,
         line: usize,
     },
-}
-
-struct ProblemRow {
-    stored: StoredDiagnostic,
-    display_path: String,
-    resource: Option<ResourceRef>,
-    line: usize,
-    col: usize,
-    source_label: &'static str,
 }
 
 pub(in crate::editor) fn workspace_diagnostic_counts(state: &WorkbenchState) -> DiagnosticCounts {
@@ -98,6 +85,7 @@ type ProblemsSig = (
 pub(in crate::editor) struct ProblemsPanel {
     state: Entity<WorkbenchState>,
     pub(super) open: bool,
+    dirty: bool,
     last_rail_tab: EditorRailTab,
     severity: ProblemSeverityFilter,
     scope: ProblemScopeFilter,
@@ -110,6 +98,10 @@ pub(in crate::editor) struct ProblemsPanel {
 impl EventEmitter<ProblemsEvent> for ProblemsPanel {}
 
 impl ProblemsPanel {
+    fn is_visible(&self, st: &WorkbenchState) -> bool {
+        self.open && !st.sidebar_collapsed && st.window_mode == WorkbenchWindowMode::Editor
+    }
+
     pub(super) fn new(
         state: Entity<WorkbenchState>,
         last_rail_tab: EditorRailTab,
@@ -117,12 +109,17 @@ impl ProblemsPanel {
     ) -> Self {
         let rt = state.read(cx).runtime.clone();
         let lsp_watcher = spawn_lsp_watcher(rt, cx, |p, _, _, cx| {
+            if !p.is_visible(p.state.read(cx)) {
+                p.dirty = true;
+                return;
+            }
             p.refresh(cx);
             cx.notify();
         });
-        let mut panel = Self {
+        Self {
             state,
             open: false,
+            dirty: false,
             last_rail_tab,
             severity: ProblemSeverityFilter::All,
             scope: ProblemScopeFilter::Workspace,
@@ -136,9 +133,7 @@ impl ProblemsPanel {
                 ProblemScopeFilter::Workspace,
             ),
             _lsp_watcher: lsp_watcher,
-        };
-        panel.refresh(cx);
-        panel
+        }
     }
 
     pub(super) fn sync_rail_tab(&mut self, rail_tab: EditorRailTab) {
@@ -150,18 +145,23 @@ impl ProblemsPanel {
 
     pub(super) fn set_open(&mut self, toggle: bool, cx: &mut Context<Self>) {
         let collapse = toggle && self.open && !self.state.read(cx).sidebar_collapsed;
-        if !collapse {
-            self.open = true;
-            self.refresh(cx);
-        }
         self.state.update(cx, |st, cx| {
             st.sidebar_collapsed = collapse;
             cx.notify();
         });
+        if !collapse {
+            self.open = true;
+            self.refresh(cx);
+        }
     }
 
     pub(super) fn refresh(&mut self, cx: &mut Context<Self>) {
         let st = self.state.read(cx);
+        if !self.is_visible(st) {
+            self.dirty = true;
+            return;
+        }
+        let was_dirty = std::mem::take(&mut self.dirty);
         let pid = st.active_project.as_ref().map(|p| p.id.clone());
         let cur_uri_key = active_file_uri_key(st);
         let sig = (
@@ -171,42 +171,17 @@ impl ProblemsPanel {
             self.severity,
             self.scope,
         );
-        if self.last_sig == sig {
+        if !was_dirty && self.last_sig == sig {
             return;
         }
         self.last_sig = sig;
-        let roots = pid
-            .as_deref()
-            .map(|p| workspace_roots_for_state(st, p))
-            .unwrap_or_default();
-        let store = st.runtime.lsp().diagnostics();
-        let all: Vec<_> = roots
-            .iter()
-            .flat_map(|(_, r)| store.workspace_diagnostics(r))
-            .collect();
-        self.rows = filter_diagnostics(all, self.severity, self.scope, cur_uri_key.as_deref())
-            .into_iter()
-            .map(|stored| {
-                let resource = resolve_problem_resource(&roots, &stored.uri);
-                let display_path = resource
-                    .as_ref()
-                    .map(|r| st.disambiguated_resource_path(r))
-                    .unwrap_or_else(|| stored.uri.as_str().to_owned());
-                let line = stored.diagnostic.range.start.line as usize + 1;
-                let col = stored.diagnostic.range.start.character as usize + 1;
-                let source_label = match stored.source {
-                    DiagnosticSource::Lsp(id) | DiagnosticSource::Lint(id) => id.id(),
-                };
-                ProblemRow {
-                    stored,
-                    display_path,
-                    resource,
-                    line,
-                    col,
-                    source_label,
-                }
-            })
-            .collect();
+        self.rows = build_problem_rows(
+            st,
+            pid.as_deref(),
+            cur_uri_key.as_deref(),
+            self.severity,
+            self.scope,
+        );
     }
 
     fn render_row(&self, idx: usize, pal: SagePalette, cx: &mut Context<Self>) -> AnyElement {

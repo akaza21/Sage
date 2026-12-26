@@ -28,6 +28,7 @@ pub struct LspCatalogEntry {
     pub managed_installed: bool,
     pub custom_path: Option<String>,
     pub enabled: bool,
+    pub project_opted_in: bool,
     pub running: bool,
     pub starting: bool,
     pub rss_bytes: Option<u64>,
@@ -40,6 +41,7 @@ pub struct LspUiSnapshot {
     pub overrides: HashMap<ServerId, (Option<String>, bool)>,
     pub installed: HashMap<ServerId, (Option<PathBuf>, bool)>,
     pub starting: HashSet<ServerKey>,
+    pub project_opt_ins: HashSet<ServerKey>,
     pub downloads: HashMap<ServerId, LspDownloadState>,
 }
 
@@ -264,6 +266,9 @@ pub(super) fn build_catalog_entry(
         managed_installed,
         custom_path,
         enabled,
+        project_opted_in: key
+            .as_ref()
+            .is_some_and(|k| snap.project_opt_ins.contains(k)),
         running: info.is_some(),
         starting: key.as_ref().is_some_and(|k| snap.starting.contains(k)),
         rss_bytes: info.and_then(|i| i.rss_bytes),

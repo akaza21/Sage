@@ -164,7 +164,7 @@ impl NoticeBatch {
 #[derive(Default)]
 pub(super) struct NoticeSink {
     batch: Mutex<NoticeBatch>,
-    queued: Arc<Condvar>,
+    queued: Condvar,
 }
 
 impl NoticeSink {
@@ -191,12 +191,19 @@ impl NoticeSink {
 
     /// A window opens with its first notice and lasts as long as `window` blocks.
     pub(super) fn run_emitter(
-        &self,
+        self: &Arc<Self>,
         cancel: &WatchCancel,
         mut window: impl FnMut(),
         mut emit: impl FnMut(WorkspaceNotifyBatch, HashMap<String, GitWindow>),
     ) {
-        cancel.register_condvar(&self.queued);
+        let wake: Arc<dyn Fn() + Send + Sync> = {
+            let sink = Arc::clone(self);
+            Arc::new(move || {
+                let _guard = sink.lock();
+                sink.queued.notify_all();
+            })
+        };
+        cancel.register_wake(Arc::downgrade(&wake));
         loop {
             let mut batch = self.lock();
             while batch.is_empty() {
@@ -376,5 +383,21 @@ mod tests {
         cancel.cancel();
         emitter.join().expect("the emitter stops once cancelled");
         assert!(received.try_recv().is_err());
+    }
+
+    #[test]
+    fn cancelling_emitter_under_concurrent_startup_never_loses_wakeup() {
+        for _ in 0..200 {
+            let sink = Arc::new(NoticeSink::default());
+            let cancel = Arc::new(WatchCancel::new());
+            let emitter = std::thread::spawn({
+                let sink = Arc::clone(&sink);
+                let cancel = Arc::clone(&cancel);
+                move || sink.run_emitter(&cancel, || {}, |_, _| {})
+            });
+            std::thread::yield_now();
+            cancel.cancel();
+            emitter.join().expect("emitter stops cleanly on cancel");
+        }
     }
 }

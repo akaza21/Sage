@@ -1,14 +1,17 @@
 mod support;
 
-use std::fs;
+use std::fs::{self, OpenOptions};
+use std::io::Write as _;
+use std::time::{Duration, SystemTime};
 
 use sage_core::error::AppError;
 use sage_domain::editor::TextEncoding;
 use sage_editor::{
     ABSENT_FINGERPRINT, CHUNKED_DISPLAY_LINE_BYTES, LARGE_FILE_DISABLE_HIGHLIGHT_BYTES,
     LARGE_FILE_MAX_LINE_BYTES, LargeFileProfile, MAX_SAFE_SINGLE_LINE_BYTES,
-    chunk_long_lines_for_display, open_document, read_disk_baseline, recovered_buffers,
-    save_direct, snapshot_buffer, stat_disk_file, version_to_replace,
+    chunk_long_lines_for_display, open_document_with_stat, read_disk_baseline, recovered_buffers,
+    save_direct, save_direct_with_before_swap_hook, snapshot_buffer, stat_disk_file,
+    version_to_replace,
 };
 use support::Fixture;
 
@@ -191,9 +194,11 @@ fn dirty_four_mib_reload_preserves_disk_baseline_and_stat_fast_path() {
     dirty_req.revision = 1;
     snapshot_buffer(&fixture.store, &fixture.workspace, dirty_req).unwrap();
 
-    let reopened = open_document(&fixture.store, &fixture.workspace, &resource).unwrap();
+    let (reopened, open_stat) =
+        open_document_with_stat(&fixture.store, &fixture.workspace, &resource).unwrap();
     assert!(reopened.dirty);
     assert!(reopened.buffer.content.ends_with("edit\n"));
+    assert_eq!(open_stat, Some(stat_before));
 
     let baseline = read_disk_baseline(&fixture.workspace, &resource)
         .unwrap()
@@ -205,11 +210,69 @@ fn dirty_four_mib_reload_preserves_disk_baseline_and_stat_fast_path() {
         Some(stat_before)
     );
 
-    fs::write(&path, format!("{baseline_text}changed\r\n")).unwrap();
+    // Same-length overwrite with bumped mtime: stat fast-path must detect change without size growth.
+    let updated_text = format!(
+        "fedcba9876543210\n{}",
+        &baseline_text[baseline_line.len()..]
+    );
+    let updated_bytes = updated_text.replace('\n', "\r\n");
+    assert_eq!(
+        updated_bytes.len(),
+        fs::metadata(&path).unwrap().len() as usize
+    );
+    {
+        let mut f = OpenOptions::new().write(true).open(&path).unwrap();
+        f.write_all(updated_bytes.as_bytes()).unwrap();
+        let next_mtime = SystemTime::now() + Duration::from_secs(2);
+        f.set_modified(next_mtime).unwrap();
+    }
     let stat_after = stat_disk_file(&fixture.workspace, &resource)
         .unwrap()
         .unwrap();
+    assert_eq!(stat_after.byte_len, stat_before.byte_len);
     assert_ne!(stat_before, stat_after);
+    let updated_baseline = read_disk_baseline(&fixture.workspace, &resource)
+        .unwrap()
+        .unwrap();
+    assert_eq!(updated_baseline.content, updated_text);
+}
+
+#[test]
+fn same_size_same_mtime_swap_time_conflict_is_detected_and_stale_temps_cleaned() {
+    let fixture = Fixture::new();
+    let path = fixture.root.join("race.txt");
+    fs::write(&path, "base\n").unwrap();
+    let mtime = fs::metadata(&path).unwrap().modified().unwrap();
+
+    // Simulate a leftover stale temp file from a crashed save.
+    let stale_tmp = fixture.root.join(".race.txt.sage-deadbeef.tmp");
+    fs::write(&stale_tmp, "stale\n").unwrap();
+    OpenOptions::new()
+        .write(true)
+        .open(&stale_tmp)
+        .unwrap()
+        .set_modified(SystemTime::now() - Duration::from_secs(120))
+        .unwrap();
+
+    let req = fixture.snapshot_request("race.txt", "mine!\n");
+    let (res, stat) =
+        save_direct_with_before_swap_hook(&fixture.store, &fixture.workspace, req, || {
+            // In-place same-size write preserving the exact original mtime (e.g. FAT 2s window).
+            let mut f = OpenOptions::new().write(true).open(&path).unwrap();
+            f.write_all(b"ext!\n").unwrap();
+            f.sync_all().unwrap();
+            f.set_modified(mtime).unwrap();
+        })
+        .unwrap();
+
+    assert_eq!(res.outcome, "conflict");
+    assert!(stat.is_none());
+    assert_eq!(fs::read_to_string(&path).unwrap(), "ext!\n");
+    assert_eq!(res.document.buffer.content, "mine!\n");
+    assert!(!stale_tmp.exists(), "stale crash temp file must be cleaned");
+    fixture.assert_no_temps();
+    let rec = recovered_buffers(&fixture.store, fixture.workspace.project_id()).unwrap();
+    assert_eq!(rec.len(), 1);
 }
 
 #[test]

@@ -72,7 +72,7 @@ pub(super) fn migrate(connection: &Connection) -> AppResult<()> {
 
 impl SettingsStore {
     pub fn transcript_display_prefs(&self) -> AppResult<TranscriptDisplayPrefs> {
-        let stored = ROW.read(&self.lock(), |row| {
+        let stored = ROW.read(&self.read_connection(), |row| {
             let Named(tool_turn_display) = row.get(0)?;
             Ok(TranscriptDisplayPrefs {
                 tool_turn_display,

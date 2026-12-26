@@ -104,6 +104,26 @@ pub fn watch_directory_changes(
     watch_subtree: bool,
     notify_filter: u32,
     cancel: &WatchCancel,
+    on_armed: impl FnMut(),
+    on_completion: impl FnMut(WatchCompletion, &[u8]) -> std::io::Result<bool>,
+) -> std::io::Result<()> {
+    watch_directory_changes_ref(
+        &directory_handle,
+        buffer,
+        watch_subtree,
+        notify_filter,
+        cancel,
+        on_armed,
+        on_completion,
+    )
+}
+
+pub(crate) fn watch_directory_changes_ref(
+    directory_handle: &std::fs::File,
+    buffer: &mut [u8],
+    watch_subtree: bool,
+    notify_filter: u32,
+    cancel: &WatchCancel,
     mut on_armed: impl FnMut(),
     mut on_completion: impl FnMut(WatchCompletion, &[u8]) -> std::io::Result<bool>,
 ) -> std::io::Result<()> {

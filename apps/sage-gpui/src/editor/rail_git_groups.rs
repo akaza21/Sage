@@ -1,8 +1,12 @@
 //! Layout of the Source Control view: repositories, then the changes of each one.
 
+use std::cell::RefCell;
+use std::collections::HashMap;
 use std::time::Duration;
 
-use gpui::{AnyElement, Context, Div, FontWeight, SharedString, Task, Window, div, prelude::*, px};
+use gpui::{
+    AnyElement, Context, Div, EntityId, FontWeight, SharedString, Task, Window, div, prelude::*, px,
+};
 use gpui_component::scroll::ScrollableElement as _;
 use gpui_component::tooltip::Tooltip;
 use gpui_component::{h_flex, v_flex};
@@ -313,16 +317,58 @@ impl EditorRail {
                 .iter()
                 .any(|(_, p)| *p == RepositoryPart::Worktrees);
         let stashes_key = (pid.to_owned(), stash_stamp);
-        if stashes_needed && self.git.last_stashes_key.as_ref() != Some(&stashes_key) {
-            self.git.last_stashes_key = Some(stashes_key);
-            self.load_stashes(cx);
+        if stashes_needed
+            && self.git.last_stashes_key.as_ref() != Some(&stashes_key)
+            && !LOADING_STASHES.with(|m| {
+                self.git.stash_read.is_some()
+                    && m.borrow().get(&cx.entity_id()) == Some(&stashes_key)
+            })
+        {
+            self.load_stashes_for_key(stashes_key, cx);
         }
         let worktrees_key = (pid.to_owned(), ref_stamp);
         if worktrees_needed && self.git.last_worktrees_key.as_ref() != Some(&worktrees_key) {
-            self.git.last_worktrees_key = Some(worktrees_key);
-            self.load_worktrees(cx);
+            self.load_worktrees_for_key(Some(worktrees_key), cx);
         }
     }
+
+    fn load_stashes_for_key(&mut self, key: (String, u64), cx: &mut Context<Self>) {
+        let rail_id = cx.entity_id();
+        let expected = self
+            .state
+            .read(cx)
+            .repositories
+            .roots
+            .iter()
+            .filter(|r| r.state == "repository")
+            .count();
+        LOADING_STASHES.with(|m| m.borrow_mut().insert(rail_id, key.clone()));
+        self.git.stash_read = self.read_repositories(
+            |runtime, project_id, root_id| Some(runtime.git_stashes(project_id, root_id)),
+            move |git, results| {
+                LOADING_STASHES.with(|m| {
+                    let mut m = m.borrow_mut();
+                    if m.get(&rail_id) == Some(&key) {
+                        m.remove(&rail_id);
+                    }
+                });
+                let all_ok = results.len() == expected && results.values().all(Result::is_ok);
+                git.stash_lists = results
+                    .into_iter()
+                    .filter_map(|(id, res)| Some((id, res.ok()?)))
+                    .collect();
+                git.last_stashes_key = all_ok.then_some(key);
+            },
+            cx,
+        );
+        if self.git.stash_read.is_none() {
+            LOADING_STASHES.with(|m| m.borrow_mut().remove(&rail_id));
+        }
+    }
+}
+
+thread_local! {
+    static LOADING_STASHES: RefCell<HashMap<EntityId, (String, u64)>> = RefCell::default();
 }
 
 pub(super) fn say_when_work_takes_long(cx: &mut Context<EditorRail>) -> Task<()> {

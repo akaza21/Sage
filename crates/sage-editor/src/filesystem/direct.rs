@@ -21,17 +21,18 @@ pub struct DiskFileStat {
 }
 
 pub(crate) enum PreSwapCheck {
-    Ready {
-        identity: RootIdentity,
-        permissions: fs::Permissions,
-        byte_len: u64,
-        modified_nanos: Option<u128>,
-    },
-    Unchanged {
-        byte_len: u64,
-        modified_at: Option<u64>,
-    },
+    Ready { permissions: fs::Permissions },
+    Unchanged(DiskFileStat),
     Conflict(Option<DiskDocument>),
+}
+
+pub(crate) fn stat_from_metadata(file: &File, metadata: &fs::Metadata) -> AppResult<DiskFileStat> {
+    let identity = leaf_identity(file, metadata)?.stable_bytes();
+    Ok(DiskFileStat {
+        byte_len: metadata.len(),
+        modified_nanos: modified_at_nanos(metadata),
+        identity,
+    })
 }
 
 pub(crate) fn stat_disk_document(
@@ -47,12 +48,7 @@ pub(crate) fn stat_disk_document(
     if !metadata.is_file() {
         return Err(AppError::InvalidRequest("resource is not a file".into()));
     }
-    let identity = leaf_identity(&file, &metadata)?.stable_bytes();
-    Ok(Some(DiskFileStat {
-        byte_len: metadata.len(),
-        modified_nanos: modified_at_nanos(&metadata),
-        identity,
-    }))
+    Ok(Some(stat_from_metadata(&file, &metadata)?))
 }
 
 impl HeldParent {
@@ -75,7 +71,7 @@ impl HeldParent {
             if metadata.len() > MAX_EDITABLE_BYTES {
                 return Err(oversize_error());
             }
-            let identity = leaf_identity(&file, &metadata)?;
+            let stat = stat_from_metadata(&file, &metadata)?;
             let bytes = read_editable_bytes(&file)?;
             let disk_fp = fingerprint(&bytes);
             if disk_fp != expected_base {
@@ -83,16 +79,10 @@ impl HeldParent {
                 return Ok(PreSwapCheck::Conflict(Some(disk)));
             }
             if disk_fp == written_fingerprint {
-                return Ok(PreSwapCheck::Unchanged {
-                    byte_len: bytes.len() as u64,
-                    modified_at: modified_at_millis(&metadata),
-                });
+                return Ok(PreSwapCheck::Unchanged(stat));
             }
             Ok(PreSwapCheck::Ready {
-                identity,
                 permissions: metadata.permissions(),
-                byte_len: bytes.len() as u64,
-                modified_nanos: modified_at_nanos(&metadata),
             })
         })
     }
@@ -115,7 +105,7 @@ impl HeldParent {
         )))
     }
 
-    pub(crate) fn write_temporary_file_hashed(
+    pub(crate) fn write_temporary_file(
         &self,
         temp_name: &str,
         permissions: fs::Permissions,
@@ -137,7 +127,7 @@ impl HeldParent {
         file_name: &str,
         installed: RootIdentity,
         expected_len: u64,
-    ) -> AppResult<Option<u64>> {
+    ) -> AppResult<(Option<u64>, DiskFileStat)> {
         let file = self.open_file(file_name)?;
         let metadata = file.metadata()?;
         let identity = leaf_identity(&file, &metadata)?;
@@ -148,10 +138,17 @@ impl HeldParent {
         }
         self.ensure_named_by(workspace, parent_path)?;
         ensure_path_names(workspace, full_path, installed)?;
-        Ok(modified_at_millis(&metadata))
+        Ok((
+            modified_at_millis(&metadata),
+            DiskFileStat {
+                byte_len: metadata.len(),
+                modified_nanos: modified_at_nanos(&metadata),
+                identity: identity.stable_bytes(),
+            },
+        ))
     }
 
-    pub(crate) fn create_document_hashed(
+    pub(crate) fn create_document(
         &self,
         name: &str,
         temp_name: &str,

@@ -66,7 +66,7 @@ pub enum LspActivationMode {
 
 impl LspActivationMode {
     pub const fn allows_lint(self) -> bool {
-        !matches!(self, Self::Off)
+        matches!(self, Self::LintOnly | Self::Auto)
     }
 
     pub const fn allows_on_demand(self) -> bool {
@@ -75,6 +75,31 @@ impl LspActivationMode {
 
     pub const fn allows_auto_start(self) -> bool {
         matches!(self, Self::Auto)
+    }
+}
+
+pub fn linter_allowed(
+    mode: LspActivationMode,
+    spec: &ServerSpec,
+    globally_enabled: bool,
+    project_opted_in: bool,
+    explicitly_started: bool,
+) -> bool {
+    if !globally_enabled || !matches!(spec.kind, ToolKind::Linter | ToolKind::Both) {
+        return false;
+    }
+    match mode {
+        LspActivationMode::Off => false,
+        LspActivationMode::LintOnly | LspActivationMode::Auto => {
+            !spec.requires_project_opt_in || project_opted_in
+        }
+        LspActivationMode::OnDemand => {
+            if spec.requires_project_opt_in {
+                project_opted_in && explicitly_started
+            } else {
+                explicitly_started || project_opted_in
+            }
+        }
     }
 }
 
@@ -142,6 +167,7 @@ pub struct ServerSpec {
     pub id: ServerId,
     pub display_name: &'static str,
     pub kind: ToolKind,
+    pub requires_project_opt_in: bool,
     pub languages: &'static [&'static str],
     pub extensions: &'static [&'static str],
     pub binary_name: &'static str,
@@ -186,11 +212,12 @@ const BIOME_EXTS: &[&str] = &[
 ];
 
 macro_rules! define_catalog {
-    ($($id:ident: $name:expr, $kind:ident, $langs:expr, $exts:expr, $bin:expr, $lsp:expr, $lint:expr, $inst:expr;)*) => {
+    ($($id:ident: $name:expr, $kind:ident, $opt_in:expr, $langs:expr, $exts:expr, $bin:expr, $lsp:expr, $lint:expr, $inst:expr;)*) => {
         static CATALOG: &[ServerSpec] = &[$(ServerSpec {
             id: ServerId::$id,
             display_name: $name,
             kind: ToolKind::$kind,
+            requires_project_opt_in: $opt_in,
             languages: $langs,
             extensions: $exts,
             binary_name: $bin,
@@ -202,14 +229,14 @@ macro_rules! define_catalog {
 }
 
 define_catalog! {
-    Vtsls: "vtsls", Lsp, TS_LANGS, TS_EXTS, "vtsls", &["--stdio"], &[], InstallMethod::NpmPackage { package: "@vtsls/language-server", bin_name: "vtsls" };
-    Oxlint: "oxlint", Linter, TS_LANGS, TS_EXTS, "oxlint", &[], &["--format=json"], InstallMethod::GithubReleaseArchive { repo: "oxc-project/oxc", archive: DEFAULT_ARCHIVE_COMPRESSED };
-    Biome: "Biome", Linter, BIOME_LANGS, BIOME_EXTS, "biome", &[], &["lint", "--reporter=json"], InstallMethod::GithubReleaseArchive { repo: "biomejs/biome", archive: ArchiveFormat::Raw };
-    RustAnalyzer: "rust-analyzer", Lsp, &["rust"], &["rs"], "rust-analyzer", &[], &[], InstallMethod::GithubReleaseArchive { repo: "rust-lang/rust-analyzer", archive: DEFAULT_RA_ARCHIVE };
-    CargoClippy: "cargo clippy", Linter, &["rust"], &["rs"], "cargo", &[], &["clippy", "--message-format=json", "--quiet"], InstallMethod::CargoBuiltin;
-    Ruff: "Ruff", Both, &["python"], &["py", "pyi"], "ruff", &["server"], &["check", "--output-format=json", "--quiet"], InstallMethod::GithubReleaseArchive { repo: "astral-sh/ruff", archive: DEFAULT_ARCHIVE_COMPRESSED };
-    Basedpyright: "basedpyright", Lsp, &["python"], &["py", "pyi"], "basedpyright-langserver", &["--stdio"], &[], InstallMethod::PipPackage { package: "basedpyright" };
-    Gopls: "gopls", Lsp, &["go"], &["go"], "gopls", &["serve"], &[], InstallMethod::GoInstall { module: "golang.org/x/tools/gopls@latest" };
+    Vtsls: "vtsls", Lsp, false, TS_LANGS, TS_EXTS, "vtsls", &["--stdio"], &[], InstallMethod::NpmPackage { package: "@vtsls/language-server", bin_name: "vtsls" };
+    Oxlint: "oxlint", Linter, false, TS_LANGS, TS_EXTS, "oxlint", &[], &["--format=json"], InstallMethod::GithubReleaseArchive { repo: "oxc-project/oxc", archive: DEFAULT_ARCHIVE_COMPRESSED };
+    Biome: "Biome", Linter, false, BIOME_LANGS, BIOME_EXTS, "biome", &[], &["lint", "--reporter=json"], InstallMethod::GithubReleaseArchive { repo: "biomejs/biome", archive: ArchiveFormat::Raw };
+    RustAnalyzer: "rust-analyzer", Lsp, false, &["rust"], &["rs"], "rust-analyzer", &[], &[], InstallMethod::GithubReleaseArchive { repo: "rust-lang/rust-analyzer", archive: DEFAULT_RA_ARCHIVE };
+    CargoClippy: "cargo clippy", Linter, true, &["rust"], &["rs"], "cargo", &[], &["clippy", "--message-format=json", "--quiet"], InstallMethod::CargoBuiltin;
+    Ruff: "Ruff", Both, false, &["python"], &["py", "pyi"], "ruff", &["server"], &["check", "--output-format=json", "--quiet"], InstallMethod::GithubReleaseArchive { repo: "astral-sh/ruff", archive: DEFAULT_ARCHIVE_COMPRESSED };
+    Basedpyright: "basedpyright", Lsp, false, &["python"], &["py", "pyi"], "basedpyright-langserver", &["--stdio"], &[], InstallMethod::PipPackage { package: "basedpyright" };
+    Gopls: "gopls", Lsp, false, &["go"], &["go"], "gopls", &["serve"], &[], InstallMethod::GoInstall { module: "golang.org/x/tools/gopls@latest" };
 }
 
 pub fn curated_release_asset(id: ServerId) -> Option<(&'static str, String, ArchiveFormat)> {
@@ -264,15 +291,12 @@ pub fn catalog() -> &'static [ServerSpec] {
 pub fn spec_for(id: ServerId) -> &'static ServerSpec {
     CATALOG
         .iter()
-        .find(|spec| spec.id == id)
+        .find(|s| s.id == id)
         .expect("all ServerId variants are in CATALOG")
 }
 
 pub fn server_by_id(id: &str) -> Option<ServerId> {
-    CATALOG
-        .iter()
-        .find(|spec| spec.id.id() == id)
-        .map(|spec| spec.id)
+    CATALOG.iter().find(|s| s.id.id() == id).map(|s| s.id)
 }
 
 pub fn language_id_for_path(path: &Path) -> Option<&'static str> {
@@ -295,7 +319,7 @@ pub fn language_id_for_path(path: &Path) -> Option<&'static str> {
 pub fn servers_for_language(language_id: &str) -> Vec<&'static ServerSpec> {
     CATALOG
         .iter()
-        .filter(|spec| spec.languages.contains(&language_id))
+        .filter(|s| s.languages.contains(&language_id))
         .collect()
 }
 
@@ -306,7 +330,7 @@ pub fn servers_for_path(path: &Path) -> Vec<&'static ServerSpec> {
     let ext = ext.to_ascii_lowercase();
     CATALOG
         .iter()
-        .filter(|spec| spec.extensions.contains(&ext.as_str()))
+        .filter(|s| s.extensions.contains(&ext.as_str()))
         .collect()
 }
 
@@ -329,7 +353,6 @@ impl LspPaths {
     pub fn server_dir(&self, id: ServerId) -> PathBuf {
         self.root.join(id.id())
     }
-
     pub fn temp_dir(&self) -> PathBuf {
         self.root.join("tmp")
     }

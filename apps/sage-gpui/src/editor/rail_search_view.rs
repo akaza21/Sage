@@ -1,10 +1,11 @@
 use gpui::{AnyElement, Context, Div, Window, div, prelude::*, px, uniform_list};
 use gpui_component::scroll::ScrollableElement as _;
-use gpui_component::{Disableable as _, Selectable as _, h_flex, v_flex};
+use gpui_component::{Disableable as _, Icon, Selectable as _, h_flex, v_flex};
 use gpui_kit_assets::IconName;
 
 use crate::shell::with_keys;
 use crate::theme::SagePalette;
+use crate::ui::{ButtonTone, Dialog, dialog_over_window, ghost_icon_button, text_button};
 
 use super::code_tab_find_view::{MODES, field, find_button, mode_button};
 use super::code_tab_keys::ReplaceAllInFile;
@@ -258,5 +259,103 @@ impl SearchState {
             .gap(px(3.0))
             .child(field(&self.replace.input, false, palette, window, cx))
             .child(action)
+    }
+
+    fn render_last_replace(
+        &self,
+        project_id: Option<&str>,
+        palette: SagePalette,
+        cx: &mut Cx,
+    ) -> Option<AnyElement> {
+        let last = self.replace.last_for(project_id)?;
+        let dismiss_pid = last.project_id.clone();
+        Some(
+            v_flex()
+                .id("search-last-replace")
+                .debug_selector(|| "search-last-replace".to_owned())
+                .flex_shrink_0()
+                .max_h(px(160.0))
+                .overflow_y_scroll()
+                .mx(px(8.0))
+                .mb(px(6.0))
+                .p(px(6.0))
+                .pl(px(10.0))
+                .rounded(px(6.0))
+                .bg(palette.fill_soft)
+                .text_size(px(12.0))
+                .child(
+                    h_flex()
+                        .gap(px(4.0))
+                        .child(div().flex_1().min_w_0().child(last.message.clone()))
+                        .when(
+                            !last.undo.is_empty() && self.replace.task.is_none(),
+                            |row| {
+                                row.child(
+                                    text_button("search-undo-replace", "Undo", &palette)
+                                        .debug_selector(|| "search-undo-replace".to_owned())
+                                        .tab_index(0)
+                                        .focus_visible(move |button| {
+                                            button.bg(palette.row_selected)
+                                        })
+                                        .on_click(
+                                            cx.listener(|rail, _, _, cx| rail.undo_replace(cx)),
+                                        ),
+                                )
+                            },
+                        )
+                        .child(
+                            ghost_icon_button("search-last-close", IconName::Close, "Dismiss")
+                                .on_click(cx.listener(move |rail, _, _, cx| {
+                                    rail.search.replace.take_last_for(&dismiss_pid);
+                                    cx.notify();
+                                })),
+                        ),
+                )
+                .children(last.skipped.iter().map(|(resource, reason)| {
+                    let name = format!("search-skipped-{}", resource.relative_path);
+                    div()
+                        .debug_selector(move || name)
+                        .text_color(palette.warning)
+                        .child(format!("Skipped {}: {reason}.", resource.relative_path))
+                }))
+                .into_any_element(),
+        )
+    }
+
+    fn render_question(
+        &self,
+        palette: SagePalette,
+        window: &mut Window,
+        cx: &mut Cx,
+    ) -> Option<AnyElement> {
+        let question = self.replace.question.as_ref()?;
+        let answer = |replace: bool, cx: &mut Cx| {
+            let rail = cx.weak_entity();
+            move |window: &mut Window, cx: &mut gpui::App| {
+                let _ = rail.update(cx, |rail, cx| rail.answer_question(replace, window, cx));
+            }
+        };
+        let dialog = Dialog {
+            id: "search-replace-question",
+            title: question.title.clone().into(),
+            detail: question.detail.clone().into(),
+            icon: Icon::new(IconName::TriangleAlert).text_color(palette.warning),
+            buttons: Vec::new(),
+            focus: self.replace.question_focus.clone(),
+            palette,
+        }
+        .button(
+            "search-replace-confirm",
+            "Replace",
+            ButtonTone::Primary,
+            answer(true, cx),
+        )
+        .button(
+            "search-replace-cancel",
+            "Cancel",
+            ButtonTone::Plain,
+            answer(false, cx),
+        );
+        Some(dialog_over_window(dialog, answer(false, cx), window, cx))
     }
 }

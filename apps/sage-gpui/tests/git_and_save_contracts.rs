@@ -1,13 +1,21 @@
+use std::collections::BTreeMap;
 use std::fs::{create_dir, read_to_string, write};
 use std::path::Path;
 use std::process::Command;
 
-use gpui::{AppContext as _, TestAppContext};
+use gpui::{AppContext as _, Modifiers, TestAppContext, px, size};
+use sage_domain::chat::WorkbenchWindowMode::Editor;
 use sage_domain::editor::{BufferRebaseRequest, BufferSnapshotRequest, EditorDocument};
 use sage_domain::resource::ResourceRef;
 use sage_git::diff::GitDiffScope;
+use sage_gpui::editor::{FindInFile, ReplaceAllInFile, ReplaceInFile, SaveFile};
+use sage_gpui::runtime::BackendRuntime;
+use sage_gpui::shell::WorkbenchView;
 use sage_gpui::state::{EditorTabKind, MAX_EDITOR_TABS, WorkbenchState};
+use sage_test_support::TestTempDir;
 
+mod editor_steps;
+use editor_steps::{settle, wait_until};
 mod project_with_chat;
 use project_with_chat::ProjectWithChat;
 
@@ -96,10 +104,22 @@ fn a_file_that_changed_on_disk_is_overwritten_only_when_you_say_so() {
     };
     let saving = at
         .runtime
-        .save_editor_document(id, snapshot(&opened, "mine\n"));
+        .save_editor_document_direct(id, snapshot(&opened, "mine\n"));
     let conflict = saving.unwrap();
     assert_eq!(conflict.outcome, "conflict");
     assert_eq!(read_to_string(&path).unwrap(), "disk\n");
+
+    // Fill SQLite recovery quota to capacity; Keep mine & Save As still succeed via save_direct.
+    for i in 0..sage_acp_store::MAX_DIRTY_BUFFERS {
+        let name = format!("quota_{i}.txt");
+        write(at.folder.join("repo").join(&name), "a\n").unwrap();
+        let q_res = file(&at.project.roots[0].id, &name);
+        let q_doc = at.runtime.open_editor_document(id, &q_res).unwrap();
+        let latest = std::sync::Arc::new(std::sync::atomic::AtomicU64::new(0));
+        at.runtime
+            .keep_unsaved_text(id, snapshot(&q_doc, "b\n"), &latest)
+            .unwrap();
+    }
 
     let overwrite = BufferRebaseRequest {
         resource: app.clone(),
@@ -113,6 +133,22 @@ fn a_file_that_changed_on_disk_is_overwritten_only_when_you_say_so() {
     assert_eq!(saved.unwrap().outcome, "saved");
     assert_eq!(read_to_string(&path).unwrap(), "mine\n");
 
+    let save_as_target = file(&at.project.roots[0].id, "copied.rs");
+    let save_as_req = BufferRebaseRequest {
+        resource: save_as_target,
+        expected_disk: conflict.document.base,
+        line_ending: opened.line_ending,
+        encoding: opened.encoding,
+        content: "saved as\n".into(),
+        revision: 1,
+    };
+    let saved_as = at.runtime.save_editor_text_as(id, save_as_req).unwrap();
+    assert_eq!(saved_as.outcome, "saved");
+    assert_eq!(
+        read_to_string(at.folder.join("repo/copied.rs")).unwrap(),
+        "saved as\n"
+    );
+
     write(&path, "disk again\n").unwrap();
     let reloaded = at.runtime.discard_editor_document(id, &app).unwrap();
     assert_eq!(reloaded.buffer.content, "disk again\n");
@@ -124,8 +160,90 @@ fn a_file_that_changed_on_disk_is_overwritten_only_when_you_say_so() {
     assert!(at.runtime.list_directory(&other, &app.root_id, "").is_err());
     assert!(at.runtime.open_editor_document(&other, &app).is_err());
     let blocked = snapshot(&reloaded, "blocked");
-    assert!(at.runtime.save_editor_document(&other, blocked).is_err());
+    assert!(
+        at.runtime
+            .save_editor_document_direct(&other, blocked)
+            .is_err()
+    );
     assert_eq!(read_to_string(&path).unwrap(), "disk again\n");
+}
+
+#[gpui::test]
+fn chunked_single_line_file_blocks_replace_and_never_corrupts_disk(cx: &mut TestAppContext) {
+    cx.executor().allow_parking();
+    cx.update(|cx| {
+        gpui_component::init(cx);
+        sage_gpui::shell::register_keybindings(cx);
+    });
+    let base = TestTempDir::new("sage-ed1-chunked");
+    let rt = BackendRuntime::open_in(base.join("profile")).unwrap();
+    let cfg = BTreeMap::from([("workbench.startupEditor".to_owned(), "none".into())]);
+    rt.settings().set_editor_settings(&cfg).unwrap();
+
+    let repo = base.join("repo");
+    create_dir(&repo).unwrap();
+    let original = "var tok=1;".repeat(8_000);
+    assert!(original.len() > sage_editor::MAX_SAFE_SINGLE_LINE_BYTES);
+    let min_path = repo.join("bundle.min.js");
+    write(&min_path, &original).unwrap();
+    let proj = rt.create_project(&repo).unwrap().project.unwrap();
+    let res = file(&proj.roots[0].id, "bundle.min.js");
+
+    let state = cx.new(|_| {
+        let mut s = WorkbenchState::new(rt.clone());
+        s.window_mode = Editor;
+        s.overlay = None;
+        s.show_startup_editor();
+        s
+    });
+    let shown = state.clone();
+    let (shell, vcx) = cx.add_window_view(move |window, cx| WorkbenchView::new(shown, window, cx));
+    vcx.simulate_resize(size(px(1280.0), px(800.0)));
+    settle(vcx);
+
+    state.update(vcx, |s, cx| {
+        s.create_chat_in_project(&proj.id, cx);
+        s.open_file_tab(res.clone(), cx);
+    });
+    wait_until(vcx, "chunked file loaded", |vcx| {
+        vcx.debug_bounds("code-tab-editor-body").is_some()
+    });
+    let body = vcx.debug_bounds("code-tab-editor-body").unwrap();
+    vcx.simulate_click(body.center(), Modifiers::default());
+    settle(vcx);
+
+    let editor_view = shell.read_with(vcx, |s, _| s.editor_view().clone());
+    // Display text is chunked into <= 4 KiB lines while CodeDocument remains unchunked & read-only.
+    let displayed = editor_view.read_with(vcx, |e, cx| e.active_code_text(cx).unwrap());
+    assert!(displayed.lines().count() > 1);
+
+    vcx.dispatch_action(ReplaceInFile);
+    settle(vcx);
+    assert!(vcx.debug_bounds("code-replace-one").is_none());
+    assert!(vcx.debug_bounds("code-replace-all").is_none());
+
+    // Clicking the Replace toggle must also stay blocked on a chunked tab.
+    if let Some(toggle) = vcx.debug_bounds("code-find-replace-row") {
+        vcx.simulate_click(toggle.center(), Modifiers::default());
+        settle(vcx);
+    }
+    assert!(vcx.debug_bounds("code-replace-one").is_none());
+
+    vcx.dispatch_action(FindInFile);
+    settle(vcx);
+    vcx.simulate_input("tok");
+    settle(vcx);
+    vcx.dispatch_action(ReplaceAllInFile);
+    vcx.dispatch_action(SaveFile);
+    settle(vcx);
+
+    let is_dirty = state.read_with(vcx, |s, _| {
+        s.editor_tabs
+            .iter()
+            .any(|t| matches!(t.kind, EditorTabKind::File { dirty: true, .. }))
+    });
+    assert!(!is_dirty, "chunked read-only file must never become dirty");
+    assert_eq!(read_to_string(&min_path).unwrap(), original);
 }
 
 #[gpui::test]

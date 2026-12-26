@@ -337,7 +337,7 @@ fn render_editor_section(
         );
         rows::page(
             "Languages",
-            "Native LSP servers, on-save linters, verified downloads, and path overrides.",
+            "Native LSP servers, on-save linters, integrity-checked downloads, and path overrides.",
             pal,
         )
         .debug_selector(|| "settings-editor-languages-page".to_owned())

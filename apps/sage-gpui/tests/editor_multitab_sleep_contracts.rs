@@ -8,14 +8,15 @@ use gpui::{
     AppContext as _, Entity, Modifiers, MouseButton, TestAppContext, VisualTestContext, point, px,
     size,
 };
+use gpui_component::input::{Redo, Undo};
 use sage_domain::chat::WorkbenchWindowMode::{Agent, Editor};
 use sage_domain::editor::{DiffHunk, DiffLine, FileDiff};
 use sage_domain::resource::ResourceRef;
-use sage_gpui::editor::MAX_LIVE_CLEAN_VIEWS;
 use sage_gpui::editor::diff_model::{MAX_DIFF_LINES, MAX_TEXT_DIFF_BYTES, PreparedDiff};
+use sage_gpui::editor::{MAX_LIVE_CLEAN_VIEWS, SaveFile};
 use sage_gpui::runtime::{BackendEvent, BackendRuntime};
 use sage_gpui::shell::{EDITOR_SLEEP_DELAY, WorkbenchView};
-use sage_gpui::state::WorkbenchState;
+use sage_gpui::state::{EditorTabKind, WorkbenchState};
 use sage_repo_state::RefreshReason;
 use sage_test_support::TestTempDir;
 
@@ -217,6 +218,10 @@ fn hidden_diff_tab_suppresses_git_reloads_until_shown(cx: &mut TestAppContext) {
         editor_view.read_with(vcx, |e, cx| e.diff_reload_count(cx)),
         1
     );
+    let initial_rows = editor_view
+        .read_with(vcx, |e, cx| e.active_diff_rows(cx))
+        .unwrap();
+    assert!(initial_rows.iter().any(|r| r.contains("fn b() {}")));
 
     state.update(vcx, |s, cx| s.open_file_tab(res("other.rs"), cx));
     settle(vcx);
@@ -245,11 +250,150 @@ fn hidden_diff_tab_suppresses_git_reloads_until_shown(cx: &mut TestAppContext) {
         s.window_mode = Editor;
         s.open_diff_tab(res("lib.rs"), cx);
     });
-    settle(vcx);
+    wait_until(vcx, "reloaded diff content matches latest edit", |vcx| {
+        editor_view.read_with(vcx, |e, cx| {
+            e.active_diff_rows(cx)
+                .is_some_and(|rows| rows.iter().any(|r| r.contains("fn b_2() {}")))
+        })
+    });
     assert_eq!(
         editor_view.read_with(vcx, |e, cx| e.diff_reload_count(cx)),
         2
     );
+    let latest_rows = editor_view
+        .read_with(vcx, |e, cx| e.active_diff_rows(cx))
+        .unwrap();
+    assert!(latest_rows.iter().all(|r| !r.contains("fn b() {}")));
+}
+
+#[gpui::test]
+fn diff_tab_renders_when_side_by_side_toggled_mid_load(cx: &mut TestAppContext) {
+    let (base, rt) = init_app(cx, "sage-set1-diff-race");
+    let repo = base.join("repo");
+    fs::create_dir_all(&repo).unwrap();
+    fs::write(repo.join("lib.rs"), "fn before() {}\n").unwrap();
+    git(&repo, &["init", "-b", "main"]);
+    git(&repo, &["config", "user.name", "Sage"]);
+    git(&repo, &["config", "user.email", "test@sage.local"]);
+    git(&repo, &["add", "."]);
+    git(&repo, &["commit", "-m", "init"]);
+    fs::write(repo.join("lib.rs"), "fn after_race() {}\n").unwrap();
+
+    let proj = rt.create_project(&repo).unwrap().project.unwrap();
+    let res = ResourceRef {
+        root_id: proj.roots[0].id.clone(),
+        relative_path: "lib.rs".into(),
+    };
+    rt.tokio_handle().block_on(
+        rt.repo_state()
+            .refresh_and_wait(&proj.id, RefreshReason::UserRefresh),
+    );
+    let (state, shell, vcx) = open_shell(&rt, cx);
+    let editor_view = shell.read_with(vcx, |s, _| s.editor_view().clone());
+
+    // Open diff tab, mount DiffTabView (starting reload() with unified layout), then toggle
+    // side-by-side immediately mid-load before background diff loading lands.
+    state.update(vcx, |s, cx| {
+        s.create_chat_in_project(&proj.id, cx);
+        s.open_diff_tab(res, cx);
+    });
+    vcx.update(|window, cx| window.draw(cx).clear(cx));
+    state.update(vcx, |s, cx| {
+        s.save_editor_setting("diffEditor.renderSideBySide", serde_json::json!(true), cx);
+    });
+
+    wait_until(vcx, "diff prepared after mid-load toggle", |vcx| {
+        vcx.debug_bounds("diff-sbs-0").is_some()
+            && editor_view.read_with(vcx, |e, cx| {
+                e.active_diff_rows(cx)
+                    .is_some_and(|rows| rows.iter().any(|r| r.contains("fn after_race() {}")))
+            })
+    });
+    assert!(
+        vcx.debug_bounds("diff-sbs-0").is_some(),
+        "side-by-side split view must render instead of staying blank"
+    );
+}
+
+#[gpui::test]
+fn undo_and_redo_survive_clean_view_eviction_and_sleep(cx: &mut TestAppContext) {
+    let (base, rt) = init_app(cx, "sage-set6-undo-evict");
+    let folder = make_folder(&rt, &base, "proj", 14);
+    let (state, shell, vcx) = open_shell(&rt, cx);
+    let editor_view = shell.read_with(vcx, |s, _| s.editor_view().clone());
+    switch_folder(&state, &folder, vcx);
+
+    state.update(vcx, |s, cx| s.open_file_tab(folder.file("f0.txt"), cx));
+    wait_until(vcx, "f0 loaded", |vcx| {
+        vcx.debug_bounds("code-tab-editor-body").is_some()
+    });
+    let body = vcx.debug_bounds("code-tab-editor-body").unwrap();
+    let top_left = point(body.left() + px(80.0), body.top() + px(8.0));
+    vcx.simulate_mouse_down(top_left, MouseButton::Left, Modifiers::default());
+    vcx.simulate_mouse_up(top_left, MouseButton::Left, Modifiers::default());
+    settle(vcx);
+    vcx.simulate_keystrokes("home");
+    settle(vcx);
+    vcx.simulate_input("typed_first ");
+    settle(vcx);
+
+    vcx.dispatch_action(SaveFile);
+    wait_until(vcx, "f0 saved clean", |vcx| {
+        state.read_with(vcx, |s, _| {
+            !s.editor_tabs
+                .iter()
+                .any(|t| matches!(t.kind, EditorTabKind::File { dirty: true, .. }))
+        })
+    });
+
+    // Evict f0.txt via LRU budget, then sleep all views on Agent mode.
+    for i in 1..14 {
+        state.update(vcx, |s, cx| {
+            s.open_file_tab(folder.file(&format!("f{i}.txt")), cx)
+        });
+        settle(vcx);
+    }
+    state.update(vcx, |s, cx| s.set_window_mode(Agent, cx));
+    vcx.executor()
+        .advance_clock(EDITOR_SLEEP_DELAY + Duration::from_secs(1));
+    settle(vcx);
+    assert_eq!(
+        editor_view.read_with(vcx, |e, cx| e.live_view_counts(cx)),
+        (0, 0)
+    );
+
+    // Return to Editor and re-open f0.txt, then Ctrl+Z / Undo and Redo.
+    state.update(vcx, |s, cx| {
+        s.set_window_mode(Editor, cx);
+        s.open_file_tab(folder.file("f0.txt"), cx);
+    });
+    wait_until(vcx, "f0 rematerialized", |vcx| {
+        vcx.debug_bounds("code-tab-editor-body").is_some()
+    });
+    let restored = editor_view.read_with(vcx, |e, cx| e.active_code_text(cx).unwrap());
+    assert!(restored.starts_with("typed_first line\n"));
+
+    let body = vcx.debug_bounds("code-tab-editor-body").unwrap();
+    vcx.simulate_click(body.center(), Modifiers::default());
+    settle(vcx);
+    vcx.dispatch_action(Undo);
+    settle(vcx);
+    let after_undo = editor_view.read_with(vcx, |e, cx| e.active_code_text(cx).unwrap());
+    assert!(
+        after_undo.starts_with("line\n"),
+        "expected undo after eviction to revert edit, got: {after_undo:?}"
+    );
+    let dirty_after_undo = state.read_with(vcx, |s, _| {
+        s.editor_tabs
+            .iter()
+            .any(|t| matches!(t.kind, EditorTabKind::File { dirty: true, .. }))
+    });
+    assert!(dirty_after_undo);
+
+    vcx.dispatch_action(Redo);
+    settle(vcx);
+    let after_redo = editor_view.read_with(vcx, |e, cx| e.active_code_text(cx).unwrap());
+    assert!(after_redo.starts_with("typed_first line\n"));
 }
 
 #[gpui::test]

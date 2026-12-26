@@ -29,13 +29,6 @@ fn single_line_replace_enforces_max_bytes_and_find_cancels_cleanly() {
     let err = replacer.replace(&single_line, None, 1024).unwrap_err();
     assert!(matches!(err, AppError::ResourceLimit(_)));
 
-    let cancel = AtomicBool::new(true);
-    assert!(
-        replacer
-            .matches_cancellable(&single_line, 5_000, &cancel)
-            .is_none()
-    );
-
     let active = AtomicBool::new(false);
     let mut ranges = Vec::new();
     let completed = replacer.push_line_matches(&single_line, 0, 50, &active, &mut ranges);

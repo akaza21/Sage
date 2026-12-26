@@ -31,18 +31,35 @@ pub(super) fn spawn_folder_watch(
         WatchedFolder::Git => unix_events::skip_git_folder,
     };
     let prepared = prepare_root(&path, skip).map_err(|_| reject("notify-substituted"))?;
+    #[cfg(target_os = "macos")]
+    let (armed_tx, armed_rx) = std::sync::mpsc::sync_channel::<()>(1);
     let guard = threads.enter();
+    let thread_cancel = Arc::clone(&cancel);
     std::thread::Builder::new()
         .name("sage-workspace-notify".into())
         .spawn(move || {
             let _guard = guard;
-            let result = run_prepared(prepared, &cancel, &mut deliver);
-            if result.is_err() && !cancel.is_cancelled() {
+            #[cfg(target_os = "macos")]
+            let result = macos::run_with_armed(
+                prepared,
+                &thread_cancel,
+                || {
+                    let _ = armed_tx.send(());
+                },
+                &mut deliver,
+            );
+            #[cfg(target_os = "linux")]
+            let result = run_prepared(prepared, &thread_cancel, &mut deliver);
+            if result.is_err() && !thread_cancel.is_cancelled() {
                 failed();
             }
         })
-        .map(|_| ())
-        .map_err(|_| reject("notify-substituted"))
+        .map_err(|_| reject("notify-substituted"))?;
+    #[cfg(target_os = "macos")]
+    if armed_rx.recv().is_err() && !cancel.is_cancelled() {
+        return Err(reject("notify-substituted"));
+    }
+    Ok(())
 }
 
 #[cfg(target_os = "macos")]

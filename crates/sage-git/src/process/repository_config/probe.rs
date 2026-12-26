@@ -120,7 +120,14 @@ impl Probe {
                 root,
                 authority,
                 Some(&repository),
-                &["config", "--list", "--no-includes", "--name-only", "-z"],
+                &[
+                    "config",
+                    "--list",
+                    "--show-scope",
+                    "--no-includes",
+                    "--name-only",
+                    "-z",
+                ],
                 MAX_CONFIG_LIST_BYTES,
             )
             .await?;
@@ -130,17 +137,18 @@ impl Probe {
             if listing.stdout_truncated {
                 Some(Refusal::Config(TOO_LARGE.to_owned()))
             } else {
+                let repo_listing = strip_command_scope(&listing.stdout);
                 let refusal = listed_config_refusal(
                     root,
                     authority,
                     &repository,
-                    &listing.stdout,
+                    &repo_listing,
                     refusal_message,
                 )
                 .await?;
                 if refusal.is_none() {
-                    repository.transport_refusal = transport_refusal_message(&listing.stdout);
-                    let has_repo_fsmonitor = has_config_key(&listing.stdout, b"core.fsmonitor");
+                    repository.transport_refusal = transport_refusal_message(&repo_listing);
+                    let has_repo_fsmonitor = has_config_key(&repo_listing, b"core.fsmonitor");
                     let repo_fsmonitor = if has_repo_fsmonitor {
                         probe_repo_fsmonitor(root, authority, &repository).await?
                     } else {
@@ -149,17 +157,22 @@ impl Probe {
                     let (line_endings, global_fsmonitor) = line_endings::overrides(
                         root,
                         &repository,
-                        &listing.stdout,
+                        &repo_listing,
                         !has_repo_fsmonitor,
                     )
                     .await;
                     repository.line_endings = line_endings;
-                    repository.allow_fsmonitor = if has_repo_fsmonitor {
+                    let wants_fsmonitor = if has_repo_fsmonitor {
                         repo_fsmonitor
                     } else {
                         global_fsmonitor
                     };
-                    repository.parallel = Some(if parallel_limits::lists_any(&listing.stdout) {
+                    repository.allow_fsmonitor = if wants_fsmonitor && cfg!(windows) {
+                        fsmonitor_daemon_listening(root, authority, &repository).await?
+                    } else {
+                        wants_fsmonitor
+                    };
+                    repository.parallel = Some(if parallel_limits::lists_any(&repo_listing) {
                         read_parallel_caps(root, authority, &repository).await
                     } else {
                         parallel_limits::ParallelLimits::default()
@@ -196,10 +209,39 @@ impl Probe {
     }
 }
 
+fn strip_command_scope(scoped_listing: &[u8]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(scoped_listing.len());
+    let mut parts = scoped_listing.split(|byte| *byte == 0);
+    while let (Some(scope), Some(key)) = (parts.next(), parts.next()) {
+        if scope.is_empty() || key.is_empty() || scope == b"command" {
+            continue;
+        }
+        out.extend_from_slice(key);
+        out.push(0);
+    }
+    out
+}
+
 fn has_config_key(listing: &[u8], key: &[u8]) -> bool {
     listing
         .split(|byte| *byte == 0)
         .any(|listed| listed.eq_ignore_ascii_case(key))
+}
+
+async fn fsmonitor_daemon_listening(
+    root: &Path,
+    authority: Option<&GitRootAuthority>,
+    repository: &AdmittedRepository,
+) -> AppResult<bool> {
+    let status = probe_git(
+        root,
+        authority,
+        Some(repository),
+        &["fsmonitor--daemon", "status"],
+        256,
+    )
+    .await?;
+    Ok(status.status.success())
 }
 
 async fn probe_repo_fsmonitor(

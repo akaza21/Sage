@@ -11,6 +11,7 @@ use std::{
         },
     },
     path::{Path, PathBuf},
+    time::{Duration, Instant},
 };
 
 use sage_workspace::file_walk::walk_over_cap;
@@ -32,6 +33,7 @@ const IN_WATCH_MASK: u32 = unix_events::IN_MODIFY
 const IN_TREE_MASK: u32 = IN_WATCH_MASK | unix_events::IN_DELETE_SELF | unix_events::IN_MOVE_SELF;
 const FOLDER_FLAGS: c_int = libc::O_DIRECTORY | libc::O_NOFOLLOW | libc::O_NONBLOCK;
 const READ_BUFFER_BYTES: usize = 64 * 1024;
+const TRUNCATED_RESYNC_INTERVAL: Duration = Duration::from_secs(5);
 
 type FolderId = (u64, u64);
 
@@ -143,7 +145,7 @@ fn walk_children(
                     queue.push_back((child, child_relative));
                 }
                 Err(err) if err.raw_os_error() == Some(libc::ENOSPC) => {
-                    truncated = true;
+                    return true;
                 }
                 Err(_) => continue,
             }
@@ -270,13 +272,22 @@ impl Drop for Listing {
 }
 
 fn rewatch(prepared: &mut Prepared, skip: SkipFolder) -> std::io::Result<()> {
-    let (next, _, _) = watch_tree(prepared, skip)?;
+    let (next, _, truncated) = watch_tree(prepared, skip)?;
     for watch in prepared.folders.dropped_from(&next) {
         // SAFETY: `prepared.fd` is a live inotify descriptor and `watch` came from it.
         unsafe { libc::inotify_rm_watch(prepared.fd, watch) };
     }
     prepared.folders = next;
+    prepared.truncated = truncated;
     Ok(())
+}
+
+fn poll_timeout_ms(next_resync: Option<Instant>) -> c_int {
+    let Some(at) = next_resync else {
+        return -1;
+    };
+    let remaining = at.saturating_duration_since(Instant::now()).as_millis();
+    c_int::try_from(remaining.min(i32::MAX as u128)).unwrap_or(i32::MAX)
 }
 
 pub(super) fn run(
@@ -284,8 +295,10 @@ pub(super) fn run(
     cancel: &WatchCancel,
     deliver: &mut impl FnMut(String, u32),
 ) -> std::io::Result<()> {
+    let mut next_resync = None;
     if prepared.truncated && !cancel.is_cancelled() {
         deliver(OVERFLOW_RELATIVE_PATH.to_string(), OVERFLOW_NOTIFY_ACTION);
+        next_resync = Some(Instant::now() + TRUNCATED_RESYNC_INTERVAL);
     }
     let mut buffer = vec![0_u8; READ_BUFFER_BYTES];
     let mut pollfds = [
@@ -303,8 +316,9 @@ pub(super) fn run(
     while !cancel.is_cancelled() {
         pollfds[0].revents = 0;
         pollfds[1].revents = 0;
+        let timeout_ms = poll_timeout_ms(next_resync);
         // SAFETY: `pollfds` has 2 valid pollfd entries with live descriptors.
-        let ready = unsafe { libc::poll(pollfds.as_mut_ptr(), 2, -1) };
+        let ready = unsafe { libc::poll(pollfds.as_mut_ptr(), 2, timeout_ms) };
         if cancel.is_cancelled() {
             break;
         }
@@ -315,46 +329,57 @@ pub(super) fn run(
             }
             return Err(err);
         }
-        if pollfds[0].revents & libc::POLLIN == 0 {
-            continue;
-        }
-        // SAFETY: `buffer` is writable for `buffer.len()` bytes and `prepared.fd` is live.
-        let read_bytes =
-            unsafe { libc::read(prepared.fd, buffer.as_mut_ptr().cast(), buffer.len()) };
-        if read_bytes < 0 {
-            let error = std::io::Error::last_os_error();
-            if error.kind() == std::io::ErrorKind::WouldBlock {
-                continue;
-            }
-            return Err(error);
-        }
-        let batch = unix_events::unix_watch_deliveries_from_inotify_bytes(
-            &buffer[..read_bytes as usize],
-            &prepared.folders,
-        );
-        let mut overflowed = false;
-        if batch.rewatch {
-            if let Some(skip) = prepared.subfolders {
-                rewatch(&mut prepared, skip)?;
-            }
-        } else if let Some(skip) = prepared.subfolders {
-            for rel in &batch.removed_dirs {
-                for watch in prepared.folders.remove_subtree(rel) {
-                    // SAFETY: `prepared.fd` is a live inotify descriptor and `watch` came from it.
-                    unsafe { libc::inotify_rm_watch(prepared.fd, watch) };
+        if pollfds[0].revents & libc::POLLIN != 0 {
+            // SAFETY: `buffer` is writable for `buffer.len()` bytes and `prepared.fd` is live.
+            let read_bytes =
+                unsafe { libc::read(prepared.fd, buffer.as_mut_ptr().cast(), buffer.len()) };
+            if read_bytes < 0 {
+                let error = std::io::Error::last_os_error();
+                if error.kind() != std::io::ErrorKind::WouldBlock {
+                    return Err(error);
+                }
+            } else {
+                let batch = unix_events::unix_watch_deliveries_from_inotify_bytes(
+                    &buffer[..read_bytes as usize],
+                    &prepared.folders,
+                );
+                let mut overflowed = false;
+                if batch.rewatch {
+                    if let Some(skip) = prepared.subfolders {
+                        rewatch(&mut prepared, skip)?;
+                        next_resync = prepared
+                            .truncated
+                            .then(|| Instant::now() + TRUNCATED_RESYNC_INTERVAL);
+                    }
+                } else if let Some(skip) = prepared.subfolders {
+                    for rel in &batch.removed_dirs {
+                        for watch in prepared.folders.remove_subtree(rel) {
+                            // SAFETY: `prepared.fd` is a live inotify descriptor and `watch` came from it.
+                            unsafe { libc::inotify_rm_watch(prepared.fd, watch) };
+                        }
+                    }
+                    for rel in &batch.created_dirs {
+                        if add_subdir_tree(&mut prepared, rel, skip) {
+                            overflowed = true;
+                            prepared.truncated = true;
+                        }
+                    }
+                }
+                for (relative, action) in batch.deliveries {
+                    deliver(relative, action);
+                }
+                if overflowed && !batch.rewatch {
+                    deliver(OVERFLOW_RELATIVE_PATH.to_string(), OVERFLOW_NOTIFY_ACTION);
+                    next_resync = Some(Instant::now() + TRUNCATED_RESYNC_INTERVAL);
                 }
             }
-            for rel in &batch.created_dirs {
-                if add_subdir_tree(&mut prepared, rel, skip) {
-                    overflowed = true;
-                }
-            }
         }
-        for (relative, action) in batch.deliveries {
-            deliver(relative, action);
-        }
-        if overflowed && !batch.rewatch {
+        if prepared.truncated
+            && next_resync.is_some_and(|at| Instant::now() >= at)
+            && !cancel.is_cancelled()
+        {
             deliver(OVERFLOW_RELATIVE_PATH.to_string(), OVERFLOW_NOTIFY_ACTION);
+            next_resync = Some(Instant::now() + TRUNCATED_RESYNC_INTERVAL);
         }
     }
     Ok(())

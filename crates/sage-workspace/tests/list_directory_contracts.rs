@@ -70,3 +70,36 @@ fn list_directory_skips_vanished_entries_and_case_folded_skips() {
         ["src"]
     );
 }
+
+#[test]
+fn list_directory_preserves_folders_first_when_files_exceed_cap() {
+    let dir = TestTempDir::new("sage-list-dir-folders-first");
+    for idx in 0..600 {
+        fs::write(dir.join(format!("a_{idx:04}.ts")), "export {};\n").unwrap();
+    }
+    fs::create_dir_all(dir.join("zz_src")).unwrap();
+    let ws = Workspace::open("proj-folders", "root-folders", &dir).unwrap();
+    let listing = ws
+        .list_directory_with_options(
+            &ResourceRef {
+                root_id: "root-folders".into(),
+                relative_path: String::new(),
+            },
+            ListDirectoryOptions {
+                max_entries: Some(500),
+                include_byte_len: false,
+                hide_ignored: false,
+                excluded: None,
+                skip_root_target: true,
+                ignore_rules: None,
+            },
+        )
+        .unwrap();
+
+    assert!(listing.truncated);
+    assert_eq!(listing.entries.len(), 500);
+    assert_eq!(listing.entries[0].name, "zz_src");
+    assert_eq!(listing.entries[0].kind, "directory");
+    assert_eq!(listing.entries[1].name, "a_0000.ts");
+    assert_eq!(listing.entries[499].name, "a_0498.ts");
+}

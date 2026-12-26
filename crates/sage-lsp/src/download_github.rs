@@ -5,7 +5,7 @@ use serde_json::Value;
 
 use crate::catalog::{ServerId, archive_format_for_url, curated_release_asset, spec_for};
 use crate::download_http::{
-    LspDownloadSpec, MAX_CHECKSUM_BYTES, dl_err, open_allowlisted_stream,
+    LspDownloadSpec, MAX_CHECKSUM_BYTES, TEXT_OVERALL_TIMEOUT, dl_err, open_allowlisted_stream,
     read_allowlisted_text_bounded, validate_download_url,
 };
 use crate::error::{LspError, Result};
@@ -163,8 +163,11 @@ fn resolve_via_github_web(
     if cancel.load(Ordering::Acquire) {
         return Err(LspError::DownloadCancelled);
     }
-    let (_, final_url) =
-        open_allowlisted_stream(&format!("https://github.com/{repo}/releases/latest"))?;
+    let (_, final_url) = open_allowlisted_stream(
+        &format!("https://github.com/{repo}/releases/latest"),
+        cancel,
+        TEXT_OVERALL_TIMEOUT,
+    )?;
     let tag = final_url
         .split("/releases/tag/")
         .nth(1)

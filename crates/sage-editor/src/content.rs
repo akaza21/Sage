@@ -5,6 +5,16 @@ use sage_domain::editor::TextEncoding;
 pub(crate) use sage_workspace::content_fingerprint as fingerprint;
 use sage_workspace::{MAX_EDITABLE_BYTES, encode_text};
 
+pub(crate) fn effective_line_ending(content: &str, requested: &str) -> String {
+    if !content.contains('\n') {
+        "none".into()
+    } else if matches!(requested, "mixed" | "none") {
+        sage_workspace::detect_line_ending(content).into()
+    } else {
+        requested.into()
+    }
+}
+
 pub(crate) fn validate_line_ending(line_ending: &str) -> AppResult<()> {
     if matches!(line_ending, "lf" | "crlf" | "mixed" | "none") {
         Ok(())
@@ -32,7 +42,7 @@ pub(crate) fn materialize_content<'a>(content: &'a str, line_ending: &str) -> Co
 }
 
 pub const LARGE_FILE_DISABLE_HIGHLIGHT_BYTES: usize = 2 * 1024 * 1024;
-pub const LARGE_FILE_MAX_LINE_BYTES: usize = 10_000;
+pub const LARGE_FILE_MAX_LINE_BYTES: usize = 10 * 1024;
 pub const MAX_SAFE_SINGLE_LINE_BYTES: usize = 64 * 1024;
 pub const CHUNKED_DISPLAY_LINE_BYTES: usize = 4_096;
 
@@ -46,13 +56,34 @@ pub struct LargeFileProfile {
 
 impl LargeFileProfile {
     pub fn inspect_str(text: &str) -> Self {
-        let total_bytes = text.len();
+        Self::inspect_chunks(std::iter::once(text), text.len())
+    }
+
+    pub fn inspect_chunks<'a>(
+        chunks: impl IntoIterator<Item = &'a str>,
+        total_bytes: usize,
+    ) -> Self {
         let mut max_line_bytes = 0usize;
-        for line in text.as_bytes().split(|&b| b == b'\n') {
-            let len = line.strip_suffix(b"\r").unwrap_or(line).len();
-            if len > max_line_bytes {
-                max_line_bytes = len;
+        let mut cur_line_bytes = 0usize;
+        let mut trailing_cr = false;
+        for chunk in chunks {
+            for &byte in chunk.as_bytes() {
+                if byte == b'\n' {
+                    let line_len = cur_line_bytes - usize::from(trailing_cr);
+                    if line_len > max_line_bytes {
+                        max_line_bytes = line_len;
+                    }
+                    cur_line_bytes = 0;
+                    trailing_cr = false;
+                } else {
+                    cur_line_bytes += 1;
+                    trailing_cr = byte == b'\r';
+                }
             }
+        }
+        let last_len = cur_line_bytes - usize::from(trailing_cr);
+        if last_len > max_line_bytes {
+            max_line_bytes = last_len;
         }
         Self::from_metrics(total_bytes, max_line_bytes)
     }

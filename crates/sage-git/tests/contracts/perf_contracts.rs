@@ -1,10 +1,13 @@
 //! Performance and admission contracts:
-//! 1. >16 KiB of changed paths in `numstat_for_paths` keeps its filter without dropping stats.
-//! 2. Boolean `core.fsmonitor=true` is admitted while hook command strings are forced `false`.
+//! 1. Scoped vs >16 KiB over-cap `numstat_for_paths` keeps renames intact in one `git diff`.
+//! 2. Boolean `core.fsmonitor=true` is admitted on Windows only when a daemon is listening,
+//!    while hook command strings are forced `false`.
 //! 3. `in_progress` detects merge and rebase state across main and linked worktrees.
-//! 4. `project_status` over 12 roots handles concurrency cap and returns every root.
+//! 4. `project_status` over 12 roots enforces the concurrency cap and returns every root.
 
-use sage_git::{MAX_STATUS_CHANGES, project_status, run_git, status};
+use std::time::Duration;
+
+use sage_git::{MAX_STATUS_CHANGES, command_log, project_status, run_git, status};
 use sage_test_support::temp_dir::TestTempDir;
 
 use crate::support::{Repository, open};
@@ -12,22 +15,69 @@ use crate::support::{Repository, open};
 #[test]
 fn long_paths_past_16kib_keep_numstat_filter() {
     let prefix = "deep_directory_segment_for_pathspec_limit_testing_0123456789";
-    let paths: Vec<String> = (0..MAX_STATUS_CHANGES)
+    let mut paths: Vec<String> = (0..MAX_STATUS_CHANGES - 1)
         .map(|i| format!("{prefix}/sub_{i:03}/file_entry_{i:03}.txt"))
         .collect();
+    let old_path = format!("{prefix}/000_rename_src/original_long_entry_name_000.txt");
+    let new_path = format!("{prefix}/zzz_rename_dst/renamed_long_entry_name_999.txt");
+    paths.push(old_path.clone());
     assert!(paths.iter().map(|p| p.len() + 1).sum::<usize>() > 16 * 1024);
 
     let repo = Repository::unborn();
     for path in &paths {
         std::fs::create_dir_all(repo.path(path).parent().unwrap()).unwrap();
-        repo.write(path, "one\n");
+        let body = if path == &old_path {
+            "1\n2\n3\n4\n5\n6\n7\n8\n"
+        } else {
+            "one\n"
+        };
+        repo.write(path, body);
     }
     repo.commit("seed");
-    for path in &paths {
+
+    let log_rx = command_log::subscribe();
+    let diff_lines = || {
+        log_rx
+            .borrow()
+            .iter()
+            .map(ToString::to_string)
+            .filter(|line| line.contains("git diff --numstat"))
+            .collect::<Vec<_>>()
+    };
+
+    // Scoped path (<= 16 KiB): passes `-- <path>` in one `git diff`.
+    repo.write(&paths[0], "one\ntwo\n");
+    command_log::clear();
+    let scoped = repo.run(status(&repo.workspace)).unwrap();
+    assert_eq!(scoped.changes.len(), 1);
+    let scoped_diffs = diff_lines();
+    assert_eq!(scoped_diffs.len(), 1, "{scoped_diffs:?}");
+    assert!(scoped_diffs[0].contains(" -- "), "{scoped_diffs:?}");
+
+    // Over-cap (> 16 KiB) with a rename spanning start..end of sorted paths:
+    // runs one unfiltered `git diff` (no `--pathspec-from-file`, no chunking).
+    for path in &paths[..MAX_STATUS_CHANGES - 1] {
         repo.write(path, "one\ntwo\n");
     }
+    std::fs::create_dir_all(repo.path(&new_path).parent().unwrap()).unwrap();
+    repo.git(&["mv", &old_path, &new_path]);
+    repo.write(&new_path, "1\n2\n3\n4\n5\n6\n7\n8\n9\n");
+
+    command_log::clear();
     let result = repo.run(status(&repo.workspace)).unwrap();
+    let over_cap_diffs = diff_lines();
+    assert_eq!(over_cap_diffs.len(), 1, "{over_cap_diffs:?}");
+    assert!(
+        !over_cap_diffs[0].contains("--pathspec-from-file") && !over_cap_diffs[0].contains(" -- "),
+        "{over_cap_diffs:?}"
+    );
     assert_eq!(result.changes.len(), MAX_STATUS_CHANGES);
+    let renamed = result
+        .changes
+        .iter()
+        .find(|c| c.resource.relative_path == new_path)
+        .expect("renamed entry present");
+    assert_eq!((renamed.additions, renamed.deletions), (Some(1), Some(0)));
     assert!(
         result
             .changes
@@ -38,21 +88,53 @@ fn long_paths_past_16kib_keep_numstat_filter() {
 
 #[test]
 fn boolean_fsmonitor_true_is_admitted_while_command_strings_are_forced_false() {
-    let allowed = Repository::with(&[("a.txt", b"one\n")]);
-    allowed.git(&["config", "core.fsmonitor", "true"]);
-    assert!(allowed.run(status(&allowed.workspace)).is_ok());
-    let out = allowed
+    struct StopDaemon<'a>(&'a std::path::Path);
+    impl Drop for StopDaemon<'_> {
+        fn drop(&mut self) {
+            let _ = std::process::Command::new("git")
+                .current_dir(self.0)
+                .args(["fsmonitor--daemon", "stop"])
+                .output();
+        }
+    }
+
+    let stopped = Repository::with(&[("a.txt", b"one\n")]);
+    stopped.git(&["config", "core.fsmonitor", "true"]);
+    assert!(stopped.run(status(&stopped.workspace)).is_ok());
+    let out = stopped
         .run(run_git(
-            allowed.root(),
+            stopped.root(),
             &["config", "--get", "core.fsmonitor"],
             256,
         ))
         .unwrap();
+    #[cfg(windows)]
+    assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), "false");
+    #[cfg(not(windows))]
     assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), "true");
-    let _ = std::process::Command::new("git")
-        .current_dir(allowed.root())
-        .args(["fsmonitor--daemon", "stop"])
-        .output();
+
+    #[cfg(windows)]
+    {
+        let running = Repository::with(&[("a.txt", b"one\n")]);
+        running.git(&["config", "core.fsmonitor", "true"]);
+        running.git(&["fsmonitor--daemon", "start"]);
+        let _stop = StopDaemon(running.root());
+        assert!(running.run(status(&running.workspace)).is_ok());
+        let out = running
+            .run(run_git(
+                running.root(),
+                &["config", "--get", "core.fsmonitor"],
+                256,
+            ))
+            .unwrap();
+        assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), "true");
+        let daemon_status = std::process::Command::new("git")
+            .current_dir(running.root())
+            .args(["fsmonitor--daemon", "status"])
+            .status()
+            .unwrap();
+        assert!(daemon_status.success());
+    }
 
     let hooked = Repository::with(&[("a.txt", b"one\n")]);
     let sentinel = hooked.path("fsmonitor-ran");
@@ -122,12 +204,13 @@ fn in_progress_markers_detect_merge_and_rebase_in_main_and_linked_worktree() {
 #[test]
 fn project_status_handles_twelve_roots_under_concurrency_cap() {
     let repos: Vec<Repository> = (0..12)
-        .map(|i| {
-            let repo = Repository::with(&[("f.txt", b"seed\n")]);
-            repo.write("f.txt", format!("changed-{i}\n"));
-            repo
-        })
+        .map(|_| Repository::with(&[("f.txt", b"seed\n")]))
         .collect();
+    // Hold the first 4 roots on fresh `index.lock` files; with `MAX_CONCURRENT_ROOTS = 4`,
+    // roots 4..11 must block on the semaphore rather than running before the lock is cleared.
+    for repo in &repos[..4] {
+        std::fs::write(repo.path(".git/index.lock"), "").unwrap();
+    }
     let inputs = repos
         .iter()
         .enumerate()
@@ -137,7 +220,21 @@ fn project_status_handles_twelve_roots_under_concurrency_cap() {
             (id, Ok(ws))
         })
         .collect();
-    let result = repos[0].run(project_status(inputs));
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let result = rt.block_on(async {
+        let task = tokio::spawn(project_status(inputs));
+        tokio::time::sleep(Duration::from_millis(600)).await;
+        for (i, repo) in repos.iter().enumerate() {
+            repo.write("f.txt", format!("changed-{i}\n"));
+        }
+        for repo in &repos[..4] {
+            std::fs::remove_file(repo.path(".git/index.lock")).unwrap();
+        }
+        task.await.unwrap()
+    });
     assert_eq!(result.roots.len(), 12);
     for (i, root) in result.roots.iter().enumerate() {
         assert_eq!(

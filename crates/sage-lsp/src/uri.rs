@@ -1,15 +1,40 @@
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf, Prefix};
 
 use lsp_types::Uri;
 use url::Url;
 
 use crate::error::{LspError, Result};
 
+/// Returns `true` if `path` is a Windows UNC share (`\\server\share`) or device
+/// namespace path (`\\?\...`, `\\.\...`), or a double-slash network path.
+pub fn is_unc_or_device_path(path: &Path) -> bool {
+    let text = path.to_string_lossy();
+    if text.starts_with(r"\\") || text.starts_with("//") {
+        return true;
+    }
+    path.components().any(|comp| {
+        matches!(
+            comp,
+            Component::Prefix(p)
+                if matches!(
+                    p.kind(),
+                    Prefix::UNC(..)
+                        | Prefix::VerbatimUNC(..)
+                        | Prefix::DeviceNS(..)
+                        | Prefix::Verbatim(..)
+                )
+        )
+    })
+}
+
 /// Converts a filesystem path into a canonical `lsp_types::Uri`, normalizing
 /// Windows verbatim prefixes and lowercasing the Windows drive letter (`file:///c:/...`)
 /// so server and client URIs match without duplicate diagnostics (`#1807`).
 pub fn path_to_uri(path: &Path) -> Result<Uri> {
     let simplified = sage_core::win32_path::simplified(path);
+    if is_unc_or_device_path(&simplified) {
+        return Err(LspError::InvalidPath(path.to_path_buf()));
+    }
     let url =
         Url::from_file_path(&simplified).map_err(|()| LspError::InvalidPath(path.to_path_buf()))?;
     let canonical = canonicalize_file_url_str(url.as_str());
@@ -18,24 +43,48 @@ pub fn path_to_uri(path: &Path) -> Result<Uri> {
         .map_err(|err| LspError::InvalidUri(format!("{canonical}: {err}")))
 }
 
-/// Converts an `lsp_types::Uri` back into a local filesystem `PathBuf`, normalizing
-/// Windows drive letters to uppercase (`C:\...`) and simplifying verbatim prefixes.
+/// Converts an `lsp_types::Uri` back into a local filesystem `PathBuf`, rejecting
+/// non-localhost hosts and UNC/device paths before any filesystem access, and
+/// normalizing Windows drive letters to uppercase (`C:\...`).
 pub fn uri_to_path(uri: &Uri) -> Result<PathBuf> {
-    let normalized = canonicalize_file_url_str(uri.as_str());
-    let parsed = Url::parse(&normalized)
-        .map_err(|err| LspError::InvalidUri(format!("{normalized}: {err}")))?;
-    if parsed.scheme() != "file" {
+    let raw_str = uri.as_str();
+    let parsed_raw =
+        Url::parse(raw_str).map_err(|err| LspError::InvalidUri(format!("{raw_str}: {err}")))?;
+    if parsed_raw.scheme() != "file" {
         return Err(LspError::InvalidUri(format!(
             "unsupported non-file URI scheme: {}",
-            parsed.scheme()
+            parsed_raw.scheme()
         )));
     }
+    if let Some(host) = parsed_raw.host_str()
+        && !host.is_empty()
+        && !host.eq_ignore_ascii_case("localhost")
+    {
+        return Err(LspError::InvalidUri(format!(
+            "non-local file URI host rejected: {host}"
+        )));
+    }
+
+    let normalized = canonicalize_file_url_str(raw_str);
+    let parsed = Url::parse(&normalized)
+        .map_err(|err| LspError::InvalidUri(format!("{normalized}: {err}")))?;
     let raw = parsed
         .to_file_path()
         .map_err(|()| LspError::InvalidUri(normalized.clone()))?;
-    Ok(normalize_windows_drive_path(
-        &sage_core::win32_path::simplified(&raw),
-    ))
+    if is_unc_or_device_path(&raw) {
+        return Err(LspError::InvalidUri(format!(
+            "UNC or device path rejected: {}",
+            raw.display()
+        )));
+    }
+    let simplified = sage_core::win32_path::simplified(&raw);
+    if is_unc_or_device_path(&simplified) {
+        return Err(LspError::InvalidUri(format!(
+            "UNC or device path rejected: {}",
+            simplified.display()
+        )));
+    }
+    Ok(normalize_windows_drive_path(&simplified))
 }
 
 /// Normalizes an `lsp_types::Uri` into its canonical form (`file:///c:/...` on Windows).
@@ -47,7 +96,8 @@ pub fn normalize_uri(uri: &Uri) -> Result<Uri> {
 }
 
 /// Returns a stable comparison key for `uri`, canonicalizing scheme, `localhost`
-/// host, Windows drive-letter casing, and percent-encoded drive colons (`%3A`).
+/// host, Windows drive-letter casing, percent-encoded drive colons (`%3A`), and
+/// safe ASCII path characters (`@+()!,` etc.).
 pub fn canonical_uri_key(uri: &Uri) -> String {
     canonical_uri_str_key(uri.as_str())
 }
@@ -94,22 +144,72 @@ fn canonicalize_file_url_str(raw: &str) -> String {
     let Some(rest) = text.strip_prefix("file:///") else {
         return text.to_owned();
     };
-    let bytes = rest.as_bytes();
-    if !bytes.is_empty() && bytes[0].is_ascii_alphabetic() {
-        if bytes.get(1) == Some(&b':') {
-            let drive = char::from(bytes[0].to_ascii_lowercase());
-            return format!("file:///{drive}:{}", &rest[2..]);
-        }
-        if bytes.len() >= 4
-            && bytes[1] == b'%'
-            && bytes[2] == b'3'
-            && matches!(bytes[3], b'a' | b'A')
-        {
-            let drive = char::from(bytes[0].to_ascii_lowercase());
-            return format!("file:///{drive}:{}", &rest[4..]);
-        }
+    let mut normalized = normalize_percent_encoded_path(rest);
+    let bytes = normalized.as_bytes();
+    if bytes.len() >= 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':' {
+        let drive = char::from(bytes[0].to_ascii_lowercase());
+        normalized = format!("{drive}:{}", &normalized[2..]);
     }
-    text.to_owned()
+    format!("file:///{normalized}")
+}
+
+fn normalize_percent_encoded_path(path: &str) -> String {
+    let bytes = path.as_bytes();
+    let mut out = String::with_capacity(path.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%'
+            && i + 2 < bytes.len()
+            && let (Some(hi), Some(lo)) = (hex_val(bytes[i + 1]), hex_val(bytes[i + 2]))
+        {
+            let decoded = (hi << 4) | lo;
+            if is_safe_unreserved_path_byte(decoded) {
+                out.push(char::from(decoded));
+            } else {
+                out.push('%');
+                out.push(char::from(bytes[i + 1].to_ascii_uppercase()));
+                out.push(char::from(bytes[i + 2].to_ascii_uppercase()));
+            }
+            i += 3;
+            continue;
+        }
+        let ch = path[i..].chars().next().expect("valid utf8");
+        out.push(ch);
+        i += ch.len_utf8();
+    }
+    out
+}
+
+fn hex_val(b: u8) -> Option<u8> {
+    match b {
+        b'0'..=b'9' => Some(b - b'0'),
+        b'a'..=b'f' => Some(b - b'a' + 10),
+        b'A'..=b'F' => Some(b - b'A' + 10),
+        _ => None,
+    }
+}
+
+fn is_safe_unreserved_path_byte(b: u8) -> bool {
+    b.is_ascii_alphanumeric()
+        || matches!(
+            b,
+            b'-' | b'.'
+                | b'_'
+                | b'~'
+                | b'@'
+                | b'+'
+                | b'('
+                | b')'
+                | b'!'
+                | b','
+                | b'$'
+                | b'&'
+                | b'\''
+                | b'*'
+                | b'='
+                | b';'
+                | b':'
+        )
 }
 
 fn normalize_windows_drive_path(path: &Path) -> PathBuf {

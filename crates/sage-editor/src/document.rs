@@ -8,8 +8,8 @@ use sage_workspace::Workspace;
 use crate::{
     content::{encode_materialized, materialize_content, prepare_snapshot},
     filesystem::{
-        DiskFileStat, cleanup_recorded_temp, read_disk_document, read_disk_document_if_present,
-        stat_disk_document,
+        DiskFileStat, cleanup_recorded_temp, is_not_found, read_disk_document_if_present,
+        read_disk_document_with_stat, stat_disk_document,
     },
     persistence::{EditorPersistence, validate_stored_buffer},
     projection::{ABSENT_FINGERPRINT, buffered_document, deleted_document, disk_version},
@@ -27,7 +27,17 @@ pub fn read_disk_baseline(
     resource: &ResourceRef,
 ) -> AppResult<Option<DiskBaseline>> {
     let resource = normalized_resource(workspace, resource)?;
-    let disk = read_disk_document_if_present(workspace, &resource.relative_path)?;
+    let disk = match read_disk_document_if_present(workspace, &resource.relative_path) {
+        Ok(disk) => disk,
+        Err(err) => {
+            tracing::warn!(
+                %err,
+                path = %resource.relative_path,
+                "transient error reading disk baseline for dirty buffer"
+            );
+            return Ok(None);
+        }
+    };
     Ok(disk.map(|d| DiskBaseline {
         content: d.canonical_content,
         line_ending: d.line_ending,
@@ -47,25 +57,38 @@ pub fn open_document(
     workspace: &Workspace,
     resource: &ResourceRef,
 ) -> AppResult<EditorDocument> {
+    open_document_with_stat(store, workspace, resource).map(|(doc, _)| doc)
+}
+
+pub fn open_document_with_stat(
+    store: &dyn EditorPersistence,
+    workspace: &Workspace,
+    resource: &ResourceRef,
+) -> AppResult<(EditorDocument, Option<DiskFileStat>)> {
     let resource = normalized_resource(workspace, resource)?;
     let buffer = store.editor_buffer(workspace.project_id(), &resource)?;
     let Some(buffer) = buffer else {
-        let disk = read_disk_document(workspace, &resource.relative_path)?;
-        return Ok(opened_document(workspace, resource, disk));
+        let (disk, stat) = read_disk_document_with_stat(workspace, &resource.relative_path)?;
+        return Ok((opened_document(workspace, resource, disk), Some(stat)));
     };
     note_opened(workspace, &resource, &buffer.base_fingerprint);
     validate_stored_buffer(&buffer)?;
-    let Some(disk) = read_disk_document_if_present(workspace, &resource.relative_path)? else {
-        return Ok(buffered_document(resource, None, buffer));
+    let disk_with_stat = match read_disk_document_with_stat(workspace, &resource.relative_path) {
+        Ok(pair) => Some(pair),
+        Err(error) if is_not_found(&error) => None,
+        Err(error) => return Err(error),
+    };
+    let Some((disk, stat)) = disk_with_stat else {
+        return Ok((buffered_document(resource, None, buffer), None));
     };
 
     if disk.text_fingerprint == buffer.buffer_fingerprint {
         cleanup_recorded_temp(workspace, &buffer)?;
         store.delete_editor_buffer(workspace.project_id(), &resource)?;
-        return Ok(opened_document(workspace, resource, disk));
+        return Ok((opened_document(workspace, resource, disk), Some(stat)));
     }
 
-    Ok(buffered_document(resource, Some(disk), buffer))
+    Ok((buffered_document(resource, Some(disk), buffer), Some(stat)))
 }
 
 pub fn version_on_disk(

@@ -23,6 +23,8 @@ gpui-platform.workspace = true
 gpui-component.workspace = true
 gpui-base.workspace = true
 gpui-kit-assets.workspace = true
+# Already in Cargo.lock via gpui-base 0.11.0 (0 net new crates/transitive deps);
+# pure serde protocol types only, with 0 background threads or startup allocations.
 lsp-types.workspace = true
 mermaid-rs-renderer.workspace = true
 sage-acp-core.workspace = true

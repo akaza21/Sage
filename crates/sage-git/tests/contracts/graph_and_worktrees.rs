@@ -5,6 +5,7 @@ use std::{fs, process::Command};
 use sage_core::win32_path::simplified;
 use sage_git::{
     branch_diff::files_since_base,
+    change_stamp::ref_stamp,
     commit_graph::{GraphCommit, commit_files, commit_graph},
     diff::{GitDiffScope, whole_file_diff},
     worktrees::{RemovedWorktree, add_worktree, list_worktrees, remove_worktree},
@@ -145,9 +146,16 @@ fn worktrees_name_their_branch_and_state() {
     let path = agent.to_str().unwrap();
     let gone = simplified(&base.path().join("gone"));
     let gone_path = gone.to_str().unwrap();
+    let stamp_before = ref_stamp(repository.root());
     repository.git(&["worktree", "add", "-q", "-b", "agent/work", path]);
+    let stamp_after_add = ref_stamp(repository.root());
+    assert_ne!(stamp_before, stamp_after_add);
     repository.git(&["worktree", "add", "-q", "--detach", gone_path]);
+    let stamp_after_detach = ref_stamp(repository.root());
+    assert_ne!(stamp_after_add, stamp_after_detach);
     repository.git(&["worktree", "lock", "--reason", "busy\nhere", path]);
+    let stamp_after_lock = ref_stamp(repository.root());
+    assert_ne!(stamp_after_detach, stamp_after_lock);
     fs::remove_dir_all(&gone).unwrap();
 
     for (opened, open_index) in [(repository.root(), 0), (&agent, 1)] {

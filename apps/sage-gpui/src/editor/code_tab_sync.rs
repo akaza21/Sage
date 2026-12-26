@@ -16,29 +16,27 @@ pub(super) fn save_outcome_with_stat(
     request: Result<BufferSnapshotRequest, BufferRebaseRequest>,
     reason: SaveReason,
 ) -> (AppResult<EditorSaveResult>, Option<DiskFileStat>) {
-    let (resource, outcome) = match request {
-        Err(req) => (
-            req.resource.clone(),
-            runtime.rebase_and_save_editor_document(&project_id, req),
+    let result = match request {
+        Err(req) => runtime.save_editor_document_direct_with_stat(
+            &project_id,
+            BufferSnapshotRequest {
+                resource: req.resource,
+                base: req.expected_disk,
+                line_ending: req.line_ending,
+                encoding: req.encoding,
+                content: req.content,
+                revision: req.revision,
+            },
         ),
-        Ok(req) if reason == SaveReason::Auto => (
-            req.resource.clone(),
-            runtime.save_editor_text_as_typed_direct(&project_id, req),
-        ),
-        Ok(req) => (
-            req.resource.clone(),
-            runtime.save_editor_document_direct(&project_id, req),
-        ),
+        Ok(req) if reason == SaveReason::Auto => {
+            runtime.save_editor_text_as_typed_direct_with_stat(&project_id, req)
+        }
+        Ok(req) => runtime.save_editor_document_direct_with_stat(&project_id, req),
     };
-    let stat = matches!(&outcome, Ok(saved) if saved.outcome != "conflict")
-        .then(|| {
-            runtime
-                .stat_editor_file_on_disk(&project_id, &resource)
-                .ok()
-                .flatten()
-        })
-        .flatten();
-    (outcome, stat)
+    match result {
+        Ok((saved, stat)) => (Ok(saved), stat),
+        Err(err) => (Err(err), None),
+    }
 }
 
 impl CodeDocument {
@@ -101,10 +99,16 @@ impl CodeDocument {
                     .flatten();
                 let fast_unchanged =
                     matches!((prev_stat, current_stat), (Some(a), Some(b)) if a == b);
-                let (document, large_file, display_override, is_deleted) = if fast_unchanged {
-                    (None, None, None, false)
+                let (stat, document, large_file, display_override, is_deleted) = if fast_unchanged {
+                    (current_stat, None, None, None, false)
                 } else {
-                    let document = runtime.open_editor_document(&project_id, &file).ok();
+                    let opened = runtime
+                        .open_editor_document_with_stat(&project_id, &file)
+                        .ok();
+                    let (document, stat) = match opened {
+                        Some((doc, stat)) => (Some(doc), stat.or(current_stat)),
+                        None => (None, current_stat),
+                    };
                     let (large_file, display_override) = match &document {
                         Some(d) => {
                             let (lf, disp) = inspect_and_chunk_display(&d.buffer.content);
@@ -117,12 +121,12 @@ impl CodeDocument {
                         && root.is_some_and(|root| {
                             root.is_dir() && !root.join(&file.relative_path).exists()
                         });
-                    (document, large_file, display_override, is_deleted)
+                    (stat, document, large_file, display_override, is_deleted)
                 };
                 let diff = runtime.git_file_diff(&project_id, &file).ok();
                 DiskSyncOutcome {
                     fast_unchanged,
-                    stat: current_stat,
+                    stat,
                     document,
                     large_file,
                     display_override,

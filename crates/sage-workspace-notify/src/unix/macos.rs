@@ -249,8 +249,20 @@ pub(super) fn run(
     cancel: &WatchCancel,
     deliver: &mut impl FnMut(String, u32),
 ) -> io::Result<()> {
+    run_with_armed(prepared, cancel, || {}, deliver)
+}
+
+pub(super) fn run_with_armed(
+    prepared: Prepared,
+    cancel: &WatchCancel,
+    on_armed: impl FnOnce(),
+    deliver: &mut impl FnMut(String, u32),
+) -> io::Result<()> {
     let root = match prepared.0 {
-        PreparedKind::Editor(editor) => return editor.run(cancel, deliver),
+        PreparedKind::Editor(editor) => {
+            on_armed();
+            return editor.run(cancel, deliver);
+        }
         PreparedKind::FsEvents(root) => root,
     };
     if cancel.is_cancelled() {
@@ -374,6 +386,7 @@ pub(super) fn run(
         cancel.unregister_run_loop(run_loop);
         return Err(io::Error::other("FSEventStreamStart failed"));
     }
+    on_armed();
 
     if !cancel.is_cancelled() {
         // SAFETY: `run_loop` has `stream` and `cancel_source` scheduled.

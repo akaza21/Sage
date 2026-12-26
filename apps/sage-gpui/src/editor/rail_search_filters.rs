@@ -4,6 +4,9 @@
 use gpui::{Context, Div, Entity, Window, accesskit::Toggled, div, prelude::*, px};
 use gpui_component::input::InputState;
 use gpui_component::{h_flex, v_flex};
+use sage_workspace::search::types::{
+    MAX_SEARCH_DURATION, MAX_SEARCH_FILE_BYTES, MAX_SEARCH_TOTAL_BYTES,
+};
 use sage_workspace::search::{SearchLimitReason, WorkspaceSearchOptions, search_globs};
 
 use crate::runtime::MAX_SEARCH_MATCHES;
@@ -126,12 +129,21 @@ pub(super) fn status_label(
                 Some(SearchLimitReason::Results) => format!(
                     " (stopped at {MAX_SEARCH_MATCHES}, narrow the search to see the rest)"
                 ),
-                Some(SearchLimitReason::Bytes) => " (stopped at 512 MiB text limit)".to_owned(),
-                Some(SearchLimitReason::Time) => " (stopped after 10s time limit)".to_owned(),
+                Some(SearchLimitReason::Bytes) => format!(
+                    " (stopped at {} MiB text limit)",
+                    MAX_SEARCH_TOTAL_BYTES / (1024 * 1024)
+                ),
+                Some(SearchLimitReason::Time) => format!(
+                    " (stopped after {}s time limit)",
+                    MAX_SEARCH_DURATION.as_secs()
+                ),
                 Some(SearchLimitReason::Files) => {
                     " (file limit reached, not every file was read)".to_owned()
                 }
-                Some(SearchLimitReason::FileSize) => " (skipped files over 2 MiB)".to_owned(),
+                Some(SearchLimitReason::FileSize) => format!(
+                    " (skipped files over {} MiB)",
+                    MAX_SEARCH_FILE_BYTES / (1024 * 1024)
+                ),
                 None if truncated => " (not every file was read)".to_owned(),
                 None => String::new(),
             };

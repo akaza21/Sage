@@ -18,8 +18,8 @@ pub use content::{
     chunk_long_lines_for_display,
 };
 pub use document::{
-    DiskBaseline, discard_document, open_document, read_disk_baseline, revert_document,
-    snapshot_buffer, stat_disk_file, version_on_disk, version_to_replace,
+    DiskBaseline, discard_document, open_document, open_document_with_stat, read_disk_baseline,
+    revert_document, snapshot_buffer, stat_disk_file, version_on_disk, version_to_replace,
 };
 pub use filesystem::DiskFileStat;
 pub use persistence::EditorPersistence;
@@ -29,5 +29,5 @@ pub use replace::{
     DiskReplace, ReplaceSource, read_for_replace, replace_on_disk, replaced_file_text,
 };
 pub use save::{recover_pending_saves, recovered_buffers, save_document};
-pub use save_direct::save_direct;
+pub use save_direct::{save_direct, save_direct_with_before_swap_hook, save_direct_with_stat};
 pub use untitled::{keep_untitled, open_untitled};

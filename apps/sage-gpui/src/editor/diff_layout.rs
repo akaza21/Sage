@@ -302,6 +302,7 @@ impl DiffTabView {
 
     pub(super) fn reload(&mut self, cx: &mut Context<Self>) {
         self.reload_count = self.reload_count.saturating_add(1);
+        let load_seq = self.reload_count;
         self.needs_reload = false;
         self.code_theme = cx.theme().highlight_theme.clone();
         let (load, runtime) = (self.diff_loader(), self.state.read(cx).runtime.clone());
@@ -320,10 +321,15 @@ impl DiffTabView {
                 })
                 .await;
             let _ = this.update(cx, |view, cx| {
-                if view.prepare_gen != generation {
+                if view.reload_count != load_seq {
                     return;
                 }
-                view.show_diff_with_prepared(loaded, shared, prepared, cx);
+                if view.prepare_gen == generation {
+                    view.show_diff_with_prepared(loaded, shared, prepared, cx);
+                } else {
+                    view.show_diff_with_prepared(loaded, shared, None, cx);
+                    view.rebuild_prepared(cx);
+                }
                 cx.notify();
             });
         }));
@@ -392,5 +398,22 @@ impl DiffTabView {
                     )
                     .into_any_element()
             })
+    }
+}
+
+impl super::EditorView {
+    pub fn active_code_text(&self, cx: &gpui::App) -> Option<String> {
+        self.active_code_view(cx)
+            .map(|v| v.read(cx).editor.read(cx).text().to_string())
+    }
+
+    pub fn active_diff_rows(&self, cx: &gpui::App) -> Option<Vec<String>> {
+        let view = self.active_diff_view(cx)?;
+        let prepared = view.read(cx).surface.prepared.as_ref()?;
+        Some(
+            (0..prepared.rows.len())
+                .filter_map(|i| prepared.row_raw_text(i))
+                .collect(),
+        )
     }
 }

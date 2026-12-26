@@ -385,6 +385,21 @@ pub(super) fn lsp_badge_meta(
         )
     } else if !entry.enabled {
         ("Disabled".into(), palette.row_selected, palette.text_muted)
+    } else if entry.spec.kind == sage_lsp::ToolKind::Linter && entry.project_opted_in {
+        (
+            "Enabled".into(),
+            palette.accent_surface,
+            palette.accent_text,
+        )
+    } else if entry.spec.kind == sage_lsp::ToolKind::Linter
+        && entry.spec.requires_project_opt_in
+        && entry.installed_path.is_some()
+    {
+        (
+            "Opt-in required".into(),
+            palette.row_selected,
+            palette.text_secondary,
+        )
     } else if entry.installed_path.is_some() {
         (
             "Installed".into(),

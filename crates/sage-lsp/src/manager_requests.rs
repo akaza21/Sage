@@ -8,14 +8,67 @@ use lsp_types::{
     TextDocumentSyncKind,
 };
 
-use crate::catalog::{LspActivationMode, ServerId};
+use crate::catalog::{LspActivationMode, ServerId, linter_allowed, spec_for};
 use crate::client::CancelHandle;
+use crate::diagnostics::DiagnosticSource;
 use crate::error::{LspError, Result};
-use crate::manager::{LspManager, OpenDoc};
-use crate::manager_types::{DocumentChange, ServerKey};
+use crate::manager::LspManager;
+use crate::manager_types::{DocumentChange, OpenDoc, ServerKey};
 use crate::uri::{canonical_uri_key, path_to_uri};
 
 impl LspManager {
+    pub fn set_project_tool_enabled(
+        &self,
+        workspace_root: &Path,
+        server_id: ServerId,
+        enabled: bool,
+    ) {
+        let key = ServerKey::new(workspace_root, server_id);
+        let mut opt_ins = self
+            .project_opt_ins
+            .write()
+            .unwrap_or_else(|e| e.into_inner());
+        if enabled {
+            opt_ins.insert(key);
+        } else {
+            opt_ins.remove(&key);
+            drop(opt_ins);
+            self.diagnostics
+                .clear_source_for_workspace(workspace_root, DiagnosticSource::Lint(server_id));
+        }
+    }
+
+    pub fn is_project_tool_enabled(&self, workspace_root: &Path, server_id: ServerId) -> bool {
+        let key = ServerKey::new(workspace_root, server_id);
+        self.project_opt_ins
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
+            .contains(&key)
+    }
+
+    pub fn can_run_linter(
+        &self,
+        workspace_root: &Path,
+        server_id: ServerId,
+        mode: LspActivationMode,
+    ) -> bool {
+        if self.is_server_disabled(server_id) {
+            return false;
+        }
+        let key = ServerKey::new(workspace_root, server_id);
+        let opted_in = self
+            .project_opt_ins
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
+            .contains(&key);
+        let started = self
+            .explicitly_started
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
+            .contains(&key);
+        linter_allowed(mode, spec_for(server_id), true, opted_in, started)
+    }
+
     #[expect(
         clippy::too_many_arguments,
         reason = "document open coordinates workspace, server, policy mode, path, language, and content"
@@ -44,19 +97,39 @@ impl LspManager {
             })?;
             entry.last_used_seq = seq;
             entry.last_tab_closed_at = None;
-            let doc = entry.open_docs.entry(uri_key).or_insert_with(|| OpenDoc {
-                uri: uri.clone(),
-                ref_count: 0,
-                version: 1,
-            });
+            let doc = entry
+                .open_docs
+                .entry(uri_key.clone())
+                .or_insert_with(|| OpenDoc {
+                    uri: uri.clone(),
+                    ref_count: 0,
+                    version: 1,
+                });
             doc.ref_count = doc.ref_count.saturating_add(1);
             doc.ref_count == 1
         };
 
         if should_send_open {
-            client
-                .did_open(uri, language_id.to_owned(), 1, text)
-                .await?;
+            self.diagnostics.set_file_open(workspace_root, &uri, true);
+            if let Err(err) = client
+                .did_open(uri.clone(), language_id.to_owned(), 1, text)
+                .await
+            {
+                let mut st = self.state.lock().await;
+                if let Some(entry) = st.servers.get_mut(&key)
+                    && let Some(doc) = entry.open_docs.get_mut(&uri_key)
+                {
+                    doc.ref_count = doc.ref_count.saturating_sub(1);
+                    if doc.ref_count == 0 {
+                        entry.open_docs.remove(&uri_key);
+                        self.diagnostics.set_file_open(workspace_root, &uri, false);
+                        if entry.open_docs.is_empty() {
+                            entry.last_tab_closed_at = Some(Instant::now());
+                        }
+                    }
+                }
+                return Err(err);
+            }
         }
         Ok(())
     }
@@ -157,6 +230,8 @@ impl LspManager {
         };
 
         if let Some((client, doc_uri)) = close_target {
+            self.diagnostics
+                .set_file_open(workspace_root, &doc_uri, false);
             client.did_close(doc_uri).await?;
         }
         Ok(())

@@ -2,13 +2,17 @@ use std::collections::{HashMap, HashSet};
 use std::ffi::OsString;
 use std::hash::{Hash, Hasher};
 use std::path::{Path, PathBuf};
-use std::time::Duration;
+use std::sync::RwLock;
+use std::time::{Duration, Instant};
 
 use lsp_types::{Range, TextDocumentSyncKind, Uri};
 use serde_json::Value;
 use sysinfo::{Pid, ProcessRefreshKind, ProcessesToUpdate, System};
+use tokio::sync::broadcast;
 
 use crate::catalog::{LspPaths, ServerId};
+use crate::client::LspClient;
+use crate::diagnostics::{DiagnosticSource, DiagnosticsStore};
 use crate::uri::workspace_root_key;
 
 pub const MAX_LIVE_LSP_SERVERS: usize = 3;
@@ -16,6 +20,89 @@ pub const LSP_MAX_FILE_BYTES: usize = 2 * 1024 * 1024;
 pub const LSP_MAX_LINE_BYTES: usize = 10_000;
 pub const EDITOR_LEAVE_SLEEP_TTL: Duration = Duration::from_secs(120);
 pub const LAST_TAB_IDLE_TTL: Duration = Duration::from_secs(180);
+
+pub(crate) struct OpenDoc {
+    pub(crate) uri: Uri,
+    pub(crate) ref_count: usize,
+    pub(crate) version: i32,
+}
+
+pub(crate) struct ServerEntry {
+    pub(crate) client: std::sync::Arc<LspClient>,
+    pub(crate) last_used_seq: u64,
+    pub(crate) open_docs: HashMap<String, OpenDoc>,
+    pub(crate) last_tab_closed_at: Option<Instant>,
+    pub(crate) diag_forwarder: tokio::task::JoinHandle<()>,
+    pub(crate) crash_watcher: tokio::task::JoinHandle<()>,
+}
+
+impl Drop for ServerEntry {
+    fn drop(&mut self) {
+        self.diag_forwarder.abort();
+        self.crash_watcher.abort();
+    }
+}
+
+pub(crate) struct ManagerState {
+    pub(crate) servers: HashMap<ServerKey, ServerEntry>,
+    pub(crate) editor_active: bool,
+    pub(crate) editor_left_at: Option<Instant>,
+}
+
+pub(crate) async fn finish_stopped_entry(
+    key: ServerKey,
+    mut entry: ServerEntry,
+    diagnostics: &DiagnosticsStore,
+    explicitly_started: &RwLock<HashSet<ServerKey>>,
+    events_tx: &broadcast::Sender<LspEvent>,
+) {
+    entry.crash_watcher.abort();
+    entry.client.shutdown().await;
+    entry.diag_forwarder.abort();
+    let _ = (&mut entry.diag_forwarder).await;
+    cleanup_entry_state(&key, &entry, diagnostics, explicitly_started);
+    let _ = events_tx.send(LspEvent::ServerStopped { key });
+}
+
+pub(crate) async fn finish_crashed_entry(
+    key: ServerKey,
+    mut entry: ServerEntry,
+    diagnostics: &DiagnosticsStore,
+    explicitly_started: &RwLock<HashSet<ServerKey>>,
+    events_tx: &broadcast::Sender<LspEvent>,
+    abort_watcher: bool,
+) {
+    if abort_watcher {
+        entry.crash_watcher.abort();
+    }
+    entry.diag_forwarder.abort();
+    let _ = (&mut entry.diag_forwarder).await;
+    entry.client.reap_after_crash().await;
+    cleanup_entry_state(&key, &entry, diagnostics, explicitly_started);
+    let message = format!("{} exited unexpectedly", key.server_id.display_name());
+    let _ = events_tx.send(LspEvent::ServerError {
+        key: key.clone(),
+        message,
+    });
+    let _ = events_tx.send(LspEvent::ServerStopped { key });
+}
+
+fn cleanup_entry_state(
+    key: &ServerKey,
+    entry: &ServerEntry,
+    diagnostics: &DiagnosticsStore,
+    explicitly_started: &RwLock<HashSet<ServerKey>>,
+) {
+    explicitly_started
+        .write()
+        .unwrap_or_else(|e| e.into_inner())
+        .remove(key);
+    for doc in entry.open_docs.values() {
+        diagnostics.set_file_open(&key.workspace_root, &doc.uri, false);
+    }
+    diagnostics
+        .clear_source_for_workspace(&key.workspace_root, DiagnosticSource::Lsp(key.server_id));
+}
 
 #[derive(Debug, Clone)]
 pub struct ServerKey {
@@ -108,6 +195,10 @@ pub enum LspEvent {
     },
     ServerStopped {
         key: ServerKey,
+    },
+    ServerError {
+        key: ServerKey,
+        message: String,
     },
 }
 

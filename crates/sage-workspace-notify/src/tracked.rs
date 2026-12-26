@@ -37,6 +37,15 @@ pub(crate) fn clear_cache() {
     sage_core::sync::lock(&TRACKED_CACHE).clear();
 }
 
+pub(crate) fn evict_roots(roots: &[PathBuf]) {
+    if roots.is_empty() {
+        return;
+    }
+    let keys: Vec<PathBuf> = roots.iter().map(|root| root_key(root)).collect();
+    sage_core::sync::lock(&TRACKED_CACHE)
+        .retain(|entry| !keys.iter().any(|key| key == &entry.root_key));
+}
+
 fn root_key(root: &Path) -> PathBuf {
     #[cfg(windows)]
     {

@@ -9,14 +9,11 @@ use gpui::{
 };
 use gpui_base::input::{
     CodeActionProvider, CompletionProvider, DefinitionProvider, EditorState, HoverProvider, Lsp,
-    RopeExt as _,
 };
 use gpui_component::Rope;
 use lsp_types::{
-    CodeAction, CodeActionOrCommand, CompletionContext, CompletionResponse,
-    DocumentChangeOperation, DocumentChanges, GotoDefinitionResponse, Hover, HoverContents,
-    Location, LocationLink, MarkedString, MarkupContent, MarkupKind, OneOf, Range,
-    ShowDocumentParams, TextEdit, WorkspaceEdit,
+    CodeAction, CodeActionOrCommand, CompletionContext, CompletionResponse, Hover, LocationLink,
+    Range, ShowDocumentParams,
 };
 use sage_domain::resource::ResourceRef;
 use sage_lsp::{
@@ -27,7 +24,9 @@ use sage_lsp::{
 use super::EditorView;
 use super::symbols::DocumentSymbol;
 use super::symbols::lsp_bridge::definitions::{
-    is_external_definition_resource, open_definition_target,
+    edits_for_uri, format_hover_markdown, is_external_definition_resource,
+    normalize_definition_links, offset_to_utf16_position, open_definition_target,
+    utf16_range_to_char_range,
 };
 use crate::runtime::BackendRuntime;
 use crate::state::WorkbenchState;
@@ -208,7 +207,7 @@ impl HoverProvider for SageLspProvider {
         _: &mut Window,
         cx: &mut App,
     ) -> Task<Result<Option<Hover>>> {
-        let p = text.offset_to_position(off);
+        let p = offset_to_utf16_position(text, off);
         lsp_call!(
             self,
             text.len(),
@@ -227,14 +226,33 @@ impl DefinitionProvider for SageLspProvider {
         _: &mut Window,
         cx: &mut App,
     ) -> Task<Result<Vec<LocationLink>>> {
-        let p = text.offset_to_position(off);
+        let p = offset_to_utf16_position(text, off);
+        let rope_copy = text.clone();
+        let cur_key = canonical_uri_key(&self.0.target.uri);
         lsp_call!(
             self,
             text.len(),
             Vec::new(),
             cx,
             |m, ws, id, fp, c| m.definition(ws, id, fp, p, Some(&c)),
-            |d: Option<_>| d.map(normalize_definition_links).unwrap_or_default()
+            |d: Option<_>| d
+                .map(|resp| {
+                    normalize_definition_links(resp)
+                        .into_iter()
+                        .map(|mut link| {
+                            if canonical_uri_key(&link.target_uri) == cur_key {
+                                link.target_range =
+                                    utf16_range_to_char_range(&rope_copy, link.target_range);
+                                link.target_selection_range = utf16_range_to_char_range(
+                                    &rope_copy,
+                                    link.target_selection_range,
+                                );
+                            }
+                            link
+                        })
+                        .collect()
+                })
+                .unwrap_or_default()
         )
     }
 }
@@ -247,7 +265,7 @@ impl CompletionProvider for SageLspProvider {
         _: &mut Window,
         cx: &mut App,
     ) -> Task<Result<CompletionResponse>> {
-        let p = text.offset_to_position(off);
+        let p = offset_to_utf16_position(text, off);
         lsp_call!(
             self,
             text.len(),
@@ -277,8 +295,8 @@ impl CodeActionProvider for SageLspProvider {
     ) -> Task<Result<Vec<CodeAction>>> {
         let text = st.read(cx).text().clone();
         let lr = Range::new(
-            text.offset_to_position(r.start),
-            text.offset_to_position(r.end),
+            offset_to_utf16_position(&text, r.start),
+            offset_to_utf16_position(&text, r.end),
         );
         let diags: Vec<_> = self
             .0
@@ -317,9 +335,15 @@ impl CodeActionProvider for SageLspProvider {
         if self.0.ok()
             && let Some(edit) = action.edit
         {
-            let edits = edits_for_uri(&edit, &self.0.target.uri);
+            let mut edits = edits_for_uri(&edit, &self.0.target.uri);
             if !edits.is_empty() {
-                ed.update(cx, |ed, cx| ed.apply_lsp_edits(&edits, w, cx));
+                ed.update(cx, |ed, cx| {
+                    let text = ed.text().clone();
+                    for item in &mut edits {
+                        item.range = utf16_range_to_char_range(&text, item.range);
+                    }
+                    ed.apply_lsp_edits(&edits, w, cx);
+                });
             }
         }
         Task::ready(Ok(()))
@@ -337,67 +361,4 @@ fn handle_show_document(
             && uri_to_path(&p.uri).is_ok();
     };
     open_definition_target(&state, cur_key, p, cx)
-}
-
-pub(crate) fn format_hover_markdown(mut hover: Hover) -> Hover {
-    let to_md = |m: &MarkedString| match m {
-        MarkedString::String(s) => s.clone(),
-        MarkedString::LanguageString(ls) => format!("```{}\n{}\n```", ls.language, ls.value),
-    };
-    let md = match &hover.contents {
-        HoverContents::Scalar(s) => to_md(s),
-        HoverContents::Array(a) => a.iter().map(to_md).collect::<Vec<_>>().join("\n\n---\n\n"),
-        HoverContents::Markup(_) => return hover,
-    };
-    hover.contents = HoverContents::Markup(MarkupContent {
-        kind: MarkupKind::Markdown,
-        value: md,
-    });
-    hover
-}
-
-pub(crate) fn normalize_definition_links(resp: GotoDefinitionResponse) -> Vec<LocationLink> {
-    let link = |l: Location| LocationLink {
-        origin_selection_range: None,
-        target_uri: l.uri,
-        target_range: l.range,
-        target_selection_range: l.range,
-    };
-    match resp {
-        GotoDefinitionResponse::Scalar(l) => vec![link(l)],
-        GotoDefinitionResponse::Array(ls) => ls.into_iter().map(link).collect(),
-        GotoDefinitionResponse::Link(links) => links,
-    }
-}
-
-pub(crate) fn edits_for_uri(edit: &WorkspaceEdit, target_uri: &lsp_types::Uri) -> Vec<TextEdit> {
-    let (want, mut out) = (canonical_uri_key(target_uri), Vec::new());
-    if let Some(changes) = &edit.changes {
-        changes
-            .iter()
-            .filter(|(u, _)| canonical_uri_key(u) == want)
-            .for_each(|(_, e)| out.extend(e.iter().cloned()));
-    }
-    let push = |u: &lsp_types::Uri,
-                edits: &[OneOf<TextEdit, lsp_types::AnnotatedTextEdit>],
-                out: &mut Vec<TextEdit>| {
-        if canonical_uri_key(u) == want {
-            out.extend(edits.iter().map(|e| match e {
-                OneOf::Left(te) => te.clone(),
-                OneOf::Right(a) => a.text_edit.clone(),
-            }));
-        }
-    };
-    match &edit.document_changes {
-        Some(DocumentChanges::Edits(l)) => l
-            .iter()
-            .for_each(|e| push(&e.text_document.uri, &e.edits, &mut out)),
-        Some(DocumentChanges::Operations(ops)) => ops.iter().for_each(|op| {
-            if let DocumentChangeOperation::Edit(e) = op {
-                push(&e.text_document.uri, &e.edits, &mut out);
-            }
-        }),
-        None => {}
-    }
-    out
 }

@@ -21,6 +21,7 @@ type Listed = Result<Vec<ProjectWorktree>, String>;
 pub(super) struct WorktreesState {
     lists: HashMap<String, Listed>,
     read: Option<Task<()>>,
+    loading_key: Option<(String, u64)>,
     pub(super) branch: Entity<InputState>,
     pub(super) folder: Entity<InputState>,
     suggested_folder: String,
@@ -55,6 +56,7 @@ impl WorktreesState {
         Self {
             lists: HashMap::new(),
             read: None,
+            loading_key: None,
             _events: [
                 cx.subscribe_in(&branch, window, on_event),
                 cx.subscribe_in(&folder, window, on_event),
@@ -143,7 +145,28 @@ impl GitRailState {
 
 impl EditorRail {
     pub(super) fn load_worktrees(&mut self, cx: &mut Context<Self>) {
+        self.load_worktrees_for_key(None, cx);
+    }
+
+    pub(super) fn load_worktrees_for_key(
+        &mut self,
+        key: Option<(String, u64)>,
+        cx: &mut Context<Self>,
+    ) {
+        if key.is_some()
+            && self.git.worktrees.read.is_some()
+            && self.git.worktrees.loading_key == key
+        {
+            return;
+        }
+        self.git.worktrees.loading_key = key.clone();
         let state = self.state.read(cx);
+        let expected_roots = state
+            .repositories
+            .roots
+            .iter()
+            .filter(|r| r.state == "repository")
+            .count();
         let open = state.active_project.iter().map(|project| &project.id);
         let projects = open.chain(state.projects.iter().map(|project| &project.id));
         let projects: Vec<String> = projects.cloned().collect();
@@ -152,9 +175,17 @@ impl EditorRail {
                 let list = runtime.git_worktrees(project_id, root_id, &projects);
                 Some(list.map_err(|error| error.public_message()))
             },
-            |git, lists| git.worktrees.lists = lists,
+            move |git, lists| {
+                git.worktrees.loading_key = None;
+                let all_ok = lists.len() == expected_roots && lists.values().all(Result::is_ok);
+                git.worktrees.lists = lists;
+                git.last_worktrees_key = if all_ok { key } else { None };
+            },
             cx,
         );
+        if self.git.worktrees.read.is_none() {
+            self.git.worktrees.loading_key = None;
+        }
     }
 
     pub(super) fn create_worktree(&mut self, root_id: String, cx: &mut Context<Self>) {

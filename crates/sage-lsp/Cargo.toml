@@ -1,6 +1,6 @@
 [package]
 name = "sage-lsp"
-description = "Pure-Rust stdio JSON-RPC 2.0 LSP client, curated catalog, diagnostics store, on-save CLI linters, and SHA-256 binary downloader."
+description = "Pure-Rust stdio JSON-RPC 2.0 LSP client, curated catalog, diagnostics store, on-save CLI linters, and SHA-256 integrity-checked binary downloader."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -19,6 +19,8 @@ workspace = true
 
 [dependencies]
 flate2.workspace = true
+# Already in Cargo.lock via gpui-base 0.11.0 (0 net new crates/transitive deps);
+# pure serde protocol types only, with 0 background threads or startup allocations.
 lsp-types.workspace = true
 sage-core.workspace = true
 sage-process.workspace = true

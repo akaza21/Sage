@@ -1,5 +1,9 @@
 use std::collections::BTreeMap;
 use std::path::Path;
+use std::sync::{
+    Arc,
+    atomic::{AtomicBool, Ordering},
+};
 use std::time::Duration;
 
 use rusqlite::Connection;
@@ -35,9 +39,22 @@ fn read_pool_serves_reads_during_write_and_checkpoint_truncates_wal() {
         .set_keyboard_shortcuts(&BTreeMap::from([("cmd.a".into(), "ctrl-k".into())]))
         .unwrap();
 
-    // Hold SQLite's write lock on a separate connection; pooled readers still read WAL snapshot.
+    // Hold SQLite's write lock on `writer` while a background write on `store` holds its
+    // Rust write mutex waiting on SQLite; pooled readers must still serve reads immediately
+    // instead of deadlocking on `store`'s write mutex.
     let writer = Connection::open(&path).unwrap();
     writer.execute_batch("BEGIN IMMEDIATE;").unwrap();
+    let started = Arc::new(AtomicBool::new(false));
+    let started_bg = Arc::clone(&started);
+    let store_bg = store.clone();
+    let bg_write = std::thread::spawn(move || {
+        started_bg.store(true, Ordering::Release);
+        store_bg.set_editor_settings(&BTreeMap::from([("editor.wordWrap".into(), json!(false))]))
+    });
+    while !started.load(Ordering::Acquire) {
+        std::thread::yield_now();
+    }
+    std::thread::sleep(Duration::from_millis(50));
     assert_eq!(
         store.editor_settings().unwrap().get("editor.tabSize"),
         Some(&EditorValue::Int(4))
@@ -61,6 +78,7 @@ fn read_pool_serves_reads_during_write_and_checkpoint_truncates_wal() {
     );
     writer.execute_batch("COMMIT;").unwrap();
     drop(writer);
+    bg_write.join().unwrap().unwrap();
 
     store.checkpoint_and_close().unwrap();
     assert_eq!(store.pooled_reader_available_count(), 0);
@@ -164,7 +182,14 @@ fn schema_version_gate_upgrades_once_and_strips_dead_multicursor_key() {
            value TEXT NOT NULL,
            version INTEGER NOT NULL
          ) STRICT;
-         INSERT INTO editor_settings VALUES ('editor.multiCursorModifier', '\"alt\"', 1);",
+         INSERT INTO editor_settings VALUES ('editor.multiCursorModifier', '\"alt\"', 1);
+         CREATE TABLE project_editor_settings (
+           project_id TEXT NOT NULL,
+           key TEXT NOT NULL,
+           value TEXT NOT NULL,
+           PRIMARY KEY (project_id, key)
+         ) STRICT, WITHOUT ROWID;
+         INSERT INTO project_editor_settings VALUES ('p1', 'editor.multiCursorModifier', '\"alt\"');",
     )
     .unwrap();
     drop(raw);
@@ -187,6 +212,24 @@ fn schema_version_gate_upgrades_once_and_strips_dead_multicursor_key() {
         Some(&EditorValue::Int(4))
     );
     drop(store);
+
+    let check = Connection::open(&path).unwrap();
+    let user_left: i64 = check
+        .query_row(
+            "SELECT COUNT(*) FROM editor_settings WHERE key = 'editor.multiCursorModifier'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    let proj_left: i64 = check
+        .query_row(
+            "SELECT COUNT(*) FROM project_editor_settings WHERE key = 'editor.multiCursorModifier'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!((user_left, proj_left), (0, 0));
+    drop(check);
 
     // Reopening with user_version = 1 skips re-migration and preserves values.
     let reopened = SettingsStore::open(&path).unwrap();

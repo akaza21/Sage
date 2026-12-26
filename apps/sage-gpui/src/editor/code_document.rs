@@ -17,10 +17,10 @@ use crate::state::{ActiveOverlay, WorkbenchState};
 
 use super::active_code::resolve_doc_target;
 use super::code_options::{
-    LARGE_FILE_DISABLE_HIGHLIGHT_BYTES, inspect_and_chunk_display, inspect_rope_large_file,
-    rope_eq_str,
+    LARGE_FILE_DISABLE_HIGHLIGHT_BYTES, inspect_and_chunk_display, rope_eq_str,
 };
 use super::code_tab::CodeTabView;
+use super::code_tab_state::{HistoryUpdate, TabUndoHistory, inspect_rope_after_edit};
 use super::symbols::DocumentSymbol;
 pub(crate) use super::symbols::lsp_bridge::definitions::FileChange;
 pub(super) use super::symbols::lsp_bridge::definitions::{
@@ -84,6 +84,7 @@ pub(super) struct CodeDocument {
     pub(super) copy: UnsavedCopy,
     pub(super) asked_to_close: bool,
     pub(super) read_only: bool,
+    pub(super) undo_history: TabUndoHistory,
     auto_save_rules: (u64, bool),
     lsp_sync_sig: (u64, bool),
     _subscriptions: [Subscription; 2],
@@ -97,24 +98,23 @@ impl CodeDocument {
         tab_id: String,
         project_id: String,
         resource: ResourceRef,
+        undo_history: TabUndoHistory,
         cx: &mut Context<Self>,
     ) -> Self {
-        let (last_git_rev, last_save_rev, seen_rules, seen_lsp, rt) = {
+        let (last_git_rev, last_save_rev, rev, mode, rt) = {
             let st = state.read(cx);
             (
                 st.git_revision,
                 st.editor_save_revision,
+                st.editor_settings_revision,
                 (
-                    st.editor_settings_revision,
                     st.overlay == Some(ActiveOverlay::ConfirmQuit),
-                ),
-                (
-                    st.editor_settings_revision,
                     st.window_mode == WorkbenchWindowMode::Editor,
                 ),
                 st.runtime.clone(),
             )
         };
+        let (seen_rules, seen_lsp) = ((rev, mode.0), (rev, mode.1));
         let ext_path = is_external_definition_resource(&resource).then(|| {
             rt.lsp()
                 .external_definition_path(&project_id, &resource)
@@ -180,6 +180,7 @@ impl CodeDocument {
             copy: UnsavedCopy::default(),
             asked_to_close: false,
             read_only,
+            undo_history,
             auto_save_rules: seen_rules,
             lsp_sync_sig: seen_lsp,
             _subscriptions: [state_sub, quit_sub],
@@ -196,15 +197,10 @@ impl CodeDocument {
     fn on_state_changed(&mut self, state: Entity<WorkbenchState>, cx: &mut Context<Self>) {
         let (rules, lsp_sig, reopened) = {
             let st = state.read(cx);
+            let rev = st.editor_settings_revision;
             (
-                (
-                    st.editor_settings_revision,
-                    st.overlay == Some(ActiveOverlay::ConfirmQuit),
-                ),
-                (
-                    st.editor_settings_revision,
-                    st.window_mode == WorkbenchWindowMode::Editor,
-                ),
+                (rev, st.overlay == Some(ActiveOverlay::ConfirmQuit)),
+                (rev, st.window_mode == WorkbenchWindowMode::Editor),
                 st.is_tab_opened_again(&self.tab_id),
             )
         };
@@ -249,6 +245,10 @@ impl CodeDocument {
 
     pub(super) fn replace_text(&mut self, text: SharedString, cx: &mut Context<Self>) {
         self.text = DocumentRope(Rope::from(text.as_ref()));
+        if !self.large_file.chunked_single_line {
+            self.display_override = None;
+        }
+        self.undo_history.validate_or_clear(&self.text.0);
         self.loaded_shared = Some(text);
         self.content_revision = self.content_revision.wrapping_add(1);
         self.loads += 1;
@@ -263,58 +263,70 @@ impl CodeDocument {
         if target != self.lsp.target() || self.large_file.plain_text {
             self.lsp_gen.fetch_add(1, Ordering::AcqRel);
         }
-        self.lsp.sync_loaded(
-            target,
-            &self.text.0,
-            self.large_file.plain_text,
-            mode,
-            user_initiated,
-        );
+        let plain = self.large_file.plain_text;
+        self.lsp
+            .sync_loaded(target, &self.text.0, plain, mode, user_initiated);
     }
 
     pub(super) fn read_symbols(&mut self, cx: &mut Context<Self>) {
         if self.large_file.plain_text || self.text.len() > LARGE_FILE_DISABLE_HIGHLIGHT_BYTES {
-            self.symbols_task = None;
-            self.symbols = Some(Vec::new());
-            self.symbols_arc = Some(Arc::from([]));
+            (self.symbols_task, self.symbols, self.symbols_arc) =
+                (None, Some(Vec::new()), Some(Arc::from([])));
             return;
         }
+        let st = self.state.read(cx);
         let (text, path, target, rt, is_typing) = (
             self.text.0.clone(),
             self.resource.relative_path.clone(),
             self.lsp.target(),
-            self.state.read(cx).runtime.clone(),
+            st.runtime.clone(),
             self.symbols.is_some(),
         );
         self.symbols_task = Some(cx.spawn(async move |this, cx| {
             if is_typing {
                 cx.background_executor().timer(TYPING_PAUSE).await;
             }
-            let symbols = cx
+            let syms = cx
                 .background_spawn(lsp_doc_symbols(rt, target, text, path))
                 .await;
             let _ = this.update(cx, |doc, cx| {
-                doc.symbols_arc = Some(Arc::from(symbols.as_slice()));
-                doc.symbols = Some(symbols);
+                doc.symbols_arc = Some(Arc::from(syms.as_slice()));
+                doc.symbols = Some(syms);
                 cx.notify();
             });
         }));
+    }
+
+    pub(super) const fn is_edit_locked(&self) -> bool {
+        self.read_only || self.large_file.chunked_single_line || self.display_override.is_some()
     }
 
     pub(super) fn edit(
         &mut self,
         text: Rope,
         edited_in: WeakEntity<CodeTabView>,
+        history: HistoryUpdate,
         cx: &mut Context<Self>,
     ) {
-        if self.loading || self.read_only {
+        if self.loading || self.is_edit_locked() {
             return;
         }
+        match history {
+            HistoryUpdate::Record => self.undo_history.record_edit(&self.text.0, &text),
+            HistoryUpdate::Live(op) => self.undo_history.on_live_replay(op, &self.text.0, &text),
+            HistoryUpdate::None => {}
+        }
+        self.large_file = inspect_rope_after_edit(&self.text.0, &text, self.large_file);
         self.text = DocumentRope(text);
         self.loaded_shared = None;
-        self.display_override = None;
+        self.display_override = self.large_file.chunked_single_line.then(|| {
+            self.loads += 1;
+            SharedString::from(sage_editor::chunk_long_lines_for_display(
+                &self.text.to_string(),
+                sage_editor::CHUNKED_DISPLAY_LINE_BYTES,
+            ))
+        });
         self.content_revision = self.content_revision.wrapping_add(1);
-        self.large_file = inspect_rope_large_file(&self.text, self.large_file.max_line_bytes);
         let (source_view, revision) = (edited_in.entity_id(), self.content_revision);
         self.last_edited_in = edited_in;
         self.lsp.mark_awaiting_save();
@@ -340,8 +352,7 @@ impl CodeDocument {
             self.edit_seq = self.edit_seq.wrapping_add(1);
             self.disk_sync_task = None;
         }
-        if self.dirty != dirty {
-            self.dirty = dirty;
+        if std::mem::replace(&mut self.dirty, dirty) != dirty {
             self.sync_tab_dirty(dirty, cx);
         }
         self.auto_save_soon(cx);
@@ -366,39 +377,35 @@ impl CodeDocument {
         self.read_symbols(cx);
         self.refresh_git_gutter(cx);
         if self.loading || self.load_error.is_some() {
-            self.spawn_load_document(cx);
-            return;
+            return self.spawn_load_document(cx);
         }
-        if self.saving {
-            return;
-        }
-        self.forget_stored_text(old, cx);
-        self.keep_copy_soon(cx);
-        if self.conflict.take().is_some() && !std::mem::take(&mut self.is_deleted) {
-            self.save(SaveReason::Asked, cx);
+        if !self.saving {
+            self.forget_stored_text(old, cx);
+            self.keep_copy_soon(cx);
+            if self.conflict.take().is_some() && !std::mem::take(&mut self.is_deleted) {
+                self.save(SaveReason::Asked, cx);
+            }
         }
     }
 
     pub(super) const fn can_save(&self) -> bool {
-        !self.read_only && self.dirty && !self.saving && self.load_error.is_none()
+        !self.is_edit_locked() && self.dirty && !self.saving && self.load_error.is_none()
     }
 
     pub(super) fn save_now(&mut self, cx: &mut Context<Self>) {
-        if self.read_only {
-            return;
-        }
-        self.lsp.mark_awaiting_save();
-        self.disk_sync_task = None;
-        self.save(SaveReason::Asked, cx);
+        self.save_user_initiated(SaveReason::Asked, cx);
     }
 
     pub(super) fn save_and_close(&mut self, cx: &mut Context<Self>) {
-        if self.read_only {
-            return;
+        self.save_user_initiated(SaveReason::Closing, cx);
+    }
+
+    fn save_user_initiated(&mut self, reason: SaveReason, cx: &mut Context<Self>) {
+        if !self.is_edit_locked() {
+            self.lsp.mark_awaiting_save();
+            self.disk_sync_task = None;
+            self.save(reason, cx);
         }
-        self.lsp.mark_awaiting_save();
-        self.disk_sync_task = None;
-        self.save(SaveReason::Closing, cx);
     }
 
     pub(super) fn ask_to_revert(&mut self, ask: bool, cx: &mut Context<Self>) {

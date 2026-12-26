@@ -182,17 +182,32 @@ fn focus_refresh_caps_batches_at_four_and_prioritizes_active_branch_pr() {
     test_wait::until("6 links restored", || svc.linked_pull_requests().len() == 6);
     rt.block_on(svc.refresh_and_wait("active", RefreshReason::ProjectActivated));
     svc.subscribe_branch_pull_requests(Some("active"));
-    test_wait::until("branch PR fetched", || {
+    test_wait::until("4 batches fetched", || {
         svc.branch_pull_requests("active")
             .first()
             .is_some_and(|r| r.number == 77)
+            && svc
+                .linked_pull_requests()
+                .values()
+                .flatten()
+                .filter(|r| r.fetched_at_ms.is_some())
+                .count()
+                >= 3
+            && calls(&cfg).iter().filter(|l| l.starts_with("api ")).count() >= 4
     });
-    std::thread::sleep(Duration::from_millis(200));
     let api_calls: Vec<_> = calls(&cfg)
         .into_iter()
         .filter(|l| l.starts_with("api "))
         .collect();
     assert_eq!(api_calls.len(), 4, "{api_calls:?}");
+    assert_eq!(
+        svc.linked_pull_requests()
+            .values()
+            .flatten()
+            .filter(|r| r.fetched_at_ms.is_some())
+            .count(),
+        3
+    );
     assert!(
         api_calls.iter().any(|l| l.contains("r=zzz-active")),
         "{api_calls:?}"
@@ -206,6 +221,11 @@ fn focus_refresh_caps_batches_at_four_and_prioritizes_active_branch_pr() {
             .filter(|l| l.starts_with("api "))
             .count()
             == 3
+            && svc
+                .linked_pull_requests()
+                .values()
+                .flatten()
+                .all(|r| r.fetched_at_ms.is_some())
     });
 }
 

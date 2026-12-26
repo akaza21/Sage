@@ -138,16 +138,24 @@ impl RepoStateService {
     /// Watches `project_id` (or nothing) for outside changes. Idempotent.
     pub fn watch_project(&self, project_id: Option<&str>) {
         let inner = self.inner();
-        {
+        let previous_desired = {
             let mut slot = inner.watch.lock();
             if slot.desired.as_deref() == project_id {
                 return;
             }
+            let prev_desired = slot.desired.take();
             slot.desired = project_id.map(str::to_owned);
             if let Some((stale, generation)) = slot.active.take() {
                 let _ = apply_unwatch_if_generation(&stale, generation);
                 lock(&inner.watch.dirty_explorer).remove(&stale);
+                None
+            } else {
+                prev_desired
             }
+        };
+        if let Some(stale) = previous_desired {
+            sage_workspace::path_index::invalidate_project(&stale);
+            lock(&inner.watch.dirty_explorer).remove(&stale);
         }
         if let Some(project_id) = project_id.map(str::to_owned) {
             let weak = Arc::downgrade(inner);

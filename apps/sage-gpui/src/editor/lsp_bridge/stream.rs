@@ -2,12 +2,13 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use gpui_base::input::RopeExt as _;
 use gpui_component::Rope;
 use lsp_types::{Range, TextDocumentSyncKind};
 use sage_core::sync::lock;
 use sage_domain::resource::ResourceRef;
 use sage_lsp::{DocumentChange, LSP_MAX_FILE_BYTES, LspActivationMode, ServerKey};
+
+use super::definitions::offset_to_utf16_position;
 
 use crate::editor::active_code::{LspDocTarget, workspace_root_for_resource};
 use crate::runtime::BackendRuntime;
@@ -172,12 +173,22 @@ impl LspDocStream {
                 )
                 .await
                 .is_ok();
-            let mut st = lock(&inner);
-            if st.generation == open_gen && st.target.as_ref() == Some(&t) {
-                st.opening = false;
-                if ok {
-                    (st.opened, st.synced) = (true, Some(rope));
+            let stale = {
+                let mut st = lock(&inner);
+                if st.generation == open_gen && st.target.as_ref() == Some(&t) {
+                    st.opening = false;
+                    if ok {
+                        (st.opened, st.synced) = (true, Some(rope));
+                    }
+                    false
+                } else {
+                    ok
                 }
+            };
+            if stale {
+                let _ = mgr
+                    .close_document(&t.workspace_root, t.server_id, &t.file_path)
+                    .await;
             }
         });
     }
@@ -215,8 +226,8 @@ impl LspDocStream {
             };
             let (or, nr) = diff_rope_byte_ranges(&old_r, &new_r);
             let range = Range::new(
-                old_r.offset_to_position(or.start),
-                old_r.offset_to_position(or.end),
+                offset_to_utf16_position(&old_r, or.start),
+                offset_to_utf16_position(&old_r, or.end),
             );
             let sync = mgr
                 .live_servers()

@@ -164,6 +164,14 @@ pub(super) fn workspace_notify_bound_roots(project_id: &str) -> Option<BTreeSet<
         .map(|watch| watch.session.roots.clone())
 }
 
+pub(super) fn record_watch_roots(project_id: &str, generation: u32, paths: &[(String, PathBuf)]) {
+    if let Some(watch) = registry().watches.get_mut(project_id)
+        && watch.generation == generation
+    {
+        watch.root_paths = paths.iter().map(|(_, path)| path.clone()).collect();
+    }
+}
+
 fn watch_control(
     project_id: &str,
     generation: u32,

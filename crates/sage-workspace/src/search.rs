@@ -85,6 +85,19 @@ pub fn search_workspaces_detailed(
     search_workspaces_with_outcome(workspaces, query, options, &interactive_engine(control))
 }
 
+#[doc(hidden)]
+pub fn search_workspaces_with_byte_budget(
+    workspaces: &[Workspace],
+    query: &str,
+    options: &WorkspaceSearchOptions,
+    control: &SearchControl,
+    max_total_bytes: u64,
+) -> AppResult<WorkspaceSearchOutcome> {
+    let mut engine = interactive_engine(control);
+    engine.limits.max_total_bytes = max_total_bytes.min(types::MAX_SEARCH_TOTAL_BYTES);
+    search_workspaces_with_outcome(workspaces, query, options, &engine)
+}
+
 #[cfg_attr(
     not(test),
     expect(dead_code, reason = "used by listing_deadline_tests")

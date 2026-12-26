@@ -6,7 +6,7 @@ use std::sync::atomic::AtomicBool;
 
 use flate2::Compression;
 use flate2::write::{DeflateEncoder, GzEncoder};
-use sage_lsp::download::parse_github_release_api_json;
+use sage_lsp::download::{parse_github_release_api_json, resolve_latest_github_release};
 use sage_lsp::{
     ArchiveFormat, LspDownloadSpec, LspError, LspPaths, ServerId, is_allowed_download_host,
     validate_download_url, verify_and_install_archive, verify_sha256,
@@ -286,4 +286,77 @@ fn github_release_api_json_extracts_digest_and_checksum_asset_urls() {
             "https://github.com/biomejs/biome/releases/download/v1.9.4/SHA256SUMS",
         ]
     );
+}
+
+#[test]
+fn extraction_caps_reject_oversized_tar_and_gzip_fixtures_and_cancel_aborts() {
+    let dir = temp_dir("caps");
+    let paths = LspPaths::new(&dir);
+    let cancel = Arc::new(AtomicBool::new(false));
+
+    // 1. Tar.gz entry claiming > 256 MiB in header is rejected immediately without inflating.
+    let mut tar = Vec::new();
+    let mut header = [0u8; 512];
+    header[..4].copy_from_slice(b"ruff");
+    header[100..108].copy_from_slice(b"0000755\0");
+    let huge_octal = format!("{:011o}\0", 256u64 * 1024 * 1024 + 512);
+    header[124..136].copy_from_slice(huge_octal.as_bytes());
+    header[156] = b'0';
+    header[257..263].copy_from_slice(b"ustar\0");
+    header[148..156].copy_from_slice(b"        ");
+    let csum: u32 = header.iter().map(|&b| b as u32).sum();
+    header[148..156].copy_from_slice(format!("{csum:06o}\0 ").as_bytes());
+    tar.extend_from_slice(&header);
+    tar.extend(std::iter::repeat_n(0u8, 1024));
+    let mut tar_gz = GzEncoder::new(Vec::new(), Compression::fast());
+    tar_gz.write_all(&tar).unwrap();
+    let tar_gz_bytes = tar_gz.finish().unwrap();
+    let tar_path = dir.join("bomb.tar.gz");
+    fs::write(&tar_path, &tar_gz_bytes).unwrap();
+    let tar_spec = LspDownloadSpec {
+        server_id: ServerId::Ruff,
+        url: "https://github.com/astral-sh/ruff/releases/download/v1/ruff.tar.gz".to_owned(),
+        binary_name: "ruff".to_owned(),
+        expected_sha256: sha256_hex(&tar_gz_bytes),
+        expected_bytes: Some(tar_gz_bytes.len() as u64),
+        archive: ArchiveFormat::TarGz,
+    };
+    assert!(matches!(
+        verify_and_install_archive(&tar_path, &tar_spec, &paths, &cancel, |_| {}),
+        Err(LspError::DownloadFailed { .. })
+    ));
+    assert!(!paths.temp_dir().join("ruff.bin.part").exists());
+
+    // 2. Small compressed gzip stream expanding past 256 MiB is rejected during bounded copy.
+    let mut gz = GzEncoder::new(Vec::new(), Compression::best());
+    let zero_chunk = vec![0u8; 1024 * 1024];
+    for _ in 0..257 {
+        gz.write_all(&zero_chunk).unwrap();
+    }
+    let gz_bytes = gz.finish().unwrap();
+    assert!(gz_bytes.len() < 1024 * 1024, "fixture must stay compact");
+    let gz_path = dir.join("bomb.gz");
+    fs::write(&gz_path, &gz_bytes).unwrap();
+    let gz_spec = LspDownloadSpec {
+        server_id: ServerId::RustAnalyzer,
+        url: "https://github.com/rust-lang/rust-analyzer/releases/download/v1/ra.gz".to_owned(),
+        binary_name: "rust-analyzer".to_owned(),
+        expected_sha256: sha256_hex(&gz_bytes),
+        expected_bytes: Some(gz_bytes.len() as u64),
+        archive: ArchiveFormat::Gz,
+    };
+    assert!(matches!(
+        verify_and_install_archive(&gz_path, &gz_spec, &paths, &cancel, |_| {}),
+        Err(LspError::DownloadFailed { .. })
+    ));
+    assert!(!paths.managed_binary_path(ServerId::RustAnalyzer).exists());
+
+    // 3. Pre-cancelled GitHub resolution aborts immediately without network I/O.
+    let pre_cancel = Arc::new(AtomicBool::new(true));
+    assert!(matches!(
+        resolve_latest_github_release(ServerId::Ruff, &pre_cancel),
+        Err(LspError::DownloadCancelled)
+    ));
+
+    let _ = fs::remove_dir_all(&dir);
 }

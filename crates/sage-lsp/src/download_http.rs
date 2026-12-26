@@ -1,7 +1,7 @@
 use std::io::Read;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use serde::Serialize;
 
@@ -10,6 +10,9 @@ use crate::error::{LspError, Result};
 
 const MAX_REDIRECTS: usize = 5;
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(20);
+const READ_TIMEOUT: Duration = Duration::from_secs(20);
+pub(crate) const TEXT_OVERALL_TIMEOUT: Duration = Duration::from_secs(30);
+pub(crate) const DOWNLOAD_OVERALL_TIMEOUT: Duration = Duration::from_secs(300);
 pub(crate) const MAX_CHECKSUM_BYTES: usize = 512 * 1024;
 
 pub(crate) fn dl_err(detail: impl Into<String>) -> LspError {
@@ -59,9 +62,17 @@ pub fn validate_download_url(raw: &str) -> Result<url::Url> {
 
 pub(crate) fn open_allowlisted_stream(
     initial_url: &str,
+    cancel: &Arc<AtomicBool>,
+    overall_timeout: Duration,
 ) -> Result<(ureq::http::Response<ureq::Body>, String)> {
+    if cancel.load(Ordering::Acquire) {
+        return Err(LspError::DownloadCancelled);
+    }
     let agent = ureq::Agent::config_builder()
         .timeout_connect(Some(CONNECT_TIMEOUT))
+        .timeout_recv_response(Some(READ_TIMEOUT))
+        .timeout_per_read(Some(READ_TIMEOUT))
+        .timeout_global(Some(overall_timeout))
         .max_redirects(0)
         .http_status_as_error(false)
         .build()
@@ -69,12 +80,21 @@ pub(crate) fn open_allowlisted_stream(
 
     let mut current = initial_url.to_owned();
     for _ in 0..=MAX_REDIRECTS {
+        if cancel.load(Ordering::Acquire) {
+            return Err(LspError::DownloadCancelled);
+        }
         let base = validate_download_url(&current)?;
         let resp = agent
             .get(&current)
             .header("User-Agent", "Sage-LSP/1.0")
             .call()
-            .map_err(|e| dl_err(format!("request failed: {e}")))?;
+            .map_err(|e| {
+                if cancel.load(Ordering::Acquire) {
+                    LspError::DownloadCancelled
+                } else {
+                    dl_err(format!("request failed: {e}"))
+                }
+            })?;
         if matches!(resp.status().as_u16(), 301 | 302 | 303 | 307 | 308) {
             let loc = resp
                 .headers()
@@ -97,20 +117,36 @@ pub(crate) fn read_allowlisted_text_bounded(
     cancel: &Arc<AtomicBool>,
     max_bytes: usize,
 ) -> Result<String> {
-    if cancel.load(Ordering::Acquire) {
-        return Err(LspError::DownloadCancelled);
-    }
-    let (resp, _) = open_allowlisted_stream(url)?;
+    let started = Instant::now();
+    let (resp, _) = open_allowlisted_stream(url, cancel, TEXT_OVERALL_TIMEOUT)?;
     if resp.status().as_u16() != 200 {
         return Err(dl_err(format!(
             "HTTP {} fetching {url}",
             resp.status().as_u16()
         )));
     }
+    let mut reader = resp.into_body().into_reader();
     let mut buf = Vec::new();
-    resp.into_body()
-        .into_reader()
-        .take(max_bytes as u64)
-        .read_to_end(&mut buf)?;
+    let mut chunk = [0u8; 16 * 1024];
+    while buf.len() < max_bytes {
+        if cancel.load(Ordering::Acquire) {
+            return Err(LspError::DownloadCancelled);
+        }
+        if started.elapsed() > TEXT_OVERALL_TIMEOUT {
+            return Err(dl_err("HTTP read timed out"));
+        }
+        let want = (max_bytes - buf.len()).min(chunk.len());
+        let n = reader.read(&mut chunk[..want]).map_err(|e| {
+            if cancel.load(Ordering::Acquire) {
+                LspError::DownloadCancelled
+            } else {
+                dl_err(format!("network read error: {e}"))
+            }
+        })?;
+        if n == 0 {
+            break;
+        }
+        buf.extend_from_slice(&chunk[..n]);
+    }
     Ok(String::from_utf8_lossy(&buf).into_owned())
 }

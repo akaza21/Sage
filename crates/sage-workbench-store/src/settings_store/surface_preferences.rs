@@ -56,7 +56,7 @@ pub(super) fn migrate(connection: &Connection) -> AppResult<()> {
 
 impl SettingsStore {
     pub fn surface_preferences(&self) -> AppResult<SurfacePreferences> {
-        let stored = ROW.read(&self.lock(), |row| {
+        let stored = ROW.read(&self.read_connection(), |row| {
             Ok(SurfacePreferences {
                 show_labels: row.get(0)?,
                 usage_rings: row.get(1)?,

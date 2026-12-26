@@ -150,10 +150,27 @@ pub fn repo_stamps(root: &Path) -> RepoStamps {
             read_pointer(&remote_ref).hash(&mut ref_hasher);
         }
     }
+    hash_worktrees_dir(&mut ref_hasher, &common.join("worktrees"));
     RepoStamps {
         change: change_hasher.finish(),
         refs: ref_hasher.finish(),
         stash: stash_hasher.finish(),
+    }
+}
+
+fn hash_worktrees_dir(ref_hasher: &mut DefaultHasher, worktrees_dir: &Path) {
+    hash_metadata(ref_hasher, worktrees_dir);
+    let Ok(entries) = fs::read_dir(worktrees_dir) else {
+        return;
+    };
+    let mut children: Vec<PathBuf> = entries.flatten().map(|entry| entry.path()).collect();
+    children.sort();
+    children.truncate(256);
+    for child in children {
+        child.file_name().hash(ref_hasher);
+        hash_metadata(ref_hasher, &child);
+        hash_metadata(ref_hasher, &child.join("gitdir"));
+        hash_metadata(ref_hasher, &child.join("locked"));
     }
 }
 

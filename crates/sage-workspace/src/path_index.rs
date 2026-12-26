@@ -126,7 +126,6 @@ pub struct Readied {
 
 fn ready(
     inputs: &IndexInputs,
-    _session: u64,
     generation: Option<u64>,
     ticket: Ticket,
 ) -> Option<(Arc<ProjectIndex>, Readied)> {

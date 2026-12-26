@@ -54,9 +54,11 @@ impl Drop for ActiveThreadGuard {
     }
 }
 
+type CancelWake = dyn Fn() + Send + Sync;
+
 pub struct WatchCancel {
     cancelled: AtomicBool,
-    waiters: Mutex<Vec<Weak<Condvar>>>,
+    waiters: Mutex<Vec<Weak<CancelWake>>>,
     #[cfg(windows)]
     event: WinCancelEvent,
     #[cfg(target_os = "linux")]
@@ -87,12 +89,15 @@ impl WatchCancel {
         self.cancelled.load(Ordering::Acquire)
     }
 
-    pub(crate) fn register_condvar(&self, condvar: &Arc<Condvar>) {
-        let mut waiters = sage_core::sync::lock(&self.waiters);
-        waiters.retain(|w| w.strong_count() > 0);
-        waiters.push(Arc::downgrade(condvar));
-        if self.is_cancelled() {
-            condvar.notify_all();
+    pub(crate) fn register_wake(&self, wake: Weak<CancelWake>) {
+        let notify_now = {
+            let mut waiters = sage_core::sync::lock(&self.waiters);
+            waiters.retain(|w| w.strong_count() > 0);
+            waiters.push(wake.clone());
+            self.is_cancelled()
+        };
+        if notify_now && let Some(wake) = wake.upgrade() {
+            wake();
         }
     }
 
@@ -106,11 +111,13 @@ impl WatchCancel {
         self.event_fd.signal();
         #[cfg(target_os = "macos")]
         self.stop_run_loops();
-        let waiters = sage_core::sync::lock(&self.waiters);
-        for waiter in waiters.iter() {
-            if let Some(condvar) = waiter.upgrade() {
-                condvar.notify_all();
-            }
+        let wakes: Vec<Arc<CancelWake>> = {
+            let mut waiters = sage_core::sync::lock(&self.waiters);
+            waiters.retain(|w| w.strong_count() > 0);
+            waiters.iter().filter_map(Weak::upgrade).collect()
+        };
+        for wake in wakes {
+            wake();
         }
     }
 

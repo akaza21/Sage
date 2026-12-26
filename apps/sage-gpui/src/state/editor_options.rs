@@ -1,12 +1,14 @@
 //! Editor options: the person's own, and those of the open project, which win.
 
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
+use std::sync::Mutex;
 
 use gpui::Context;
+use sage_core::sync::lock;
 use sage_workbench_store::{
     AgentPanelPreferences, AgentRailView, BrowserPreferences, DevicePreferences, EditorSettings,
-    EditorValue, ProjectRegistryStore as _, SidebarEnrichment, SurfacePreferences,
-    TranscriptDisplayPrefs, UiAppearance,
+    EditorValue, SettingsStore, SidebarEnrichment, SurfacePreferences, TranscriptDisplayPrefs,
+    UiAppearance,
 };
 use serde_json::Value;
 
@@ -18,13 +20,7 @@ use super::WorkbenchState;
 const SIDE_BAR_LOCATION: &str = "workbench.sideBar.location";
 const MAX_CACHED_PROJECT_SETTINGS: usize = 64;
 
-#[expect(
-    clippy::type_complexity,
-    reason = "Matches SettingsStore::startup_snapshot without introducing extra wrapper types"
-)]
-pub(super) fn startup_settings(
-    runtime: &BackendRuntime,
-) -> (
+type StartupPrefs = (
     (
         UiAppearance,
         DevicePreferences,
@@ -44,15 +40,20 @@ pub(super) fn startup_settings(
         HashSet<String>,
     ),
     [bool; 3],
-) {
+);
+
+pub(super) fn startup_settings(runtime: &BackendRuntime) -> StartupPrefs {
+    BackendRuntime::set_active_toast_runtime(runtime);
+    BackendRuntime::register_settings_quit_flush(flush_pending_editor_writes);
     let (app_prefs, more_prefs, (editor, project_cache, done, planning), flags) =
         runtime.settings().startup_snapshot().unwrap_or_else(|_| {
+            let dev = DevicePreferences::detected_default();
             (
                 (
-                    UiAppearance::default(),
-                    DevicePreferences::detected_default(),
-                    SidebarEnrichment::default(),
-                    AgentRailView::default(),
+                    Default::default(),
+                    dev,
+                    Default::default(),
+                    Default::default(),
                 ),
                 Default::default(),
                 Default::default(),
@@ -77,11 +78,31 @@ pub enum FileOption {
     Language,
 }
 
-#[derive(Clone)]
-pub(super) struct PendingEditorWrite {
-    project_id: Option<String>,
-    key: &'static str,
-    value: Option<Value>,
+type PendingEditorWrite = (Option<String>, &'static str, Option<Value>);
+
+static PENDING_EDITOR_WRITES: Mutex<VecDeque<PendingEditorWrite>> = Mutex::new(VecDeque::new());
+static EDITOR_WRITE_LOCK: Mutex<()> = Mutex::new(());
+
+fn persist_editor_write(
+    settings: &SettingsStore,
+    (pid, key, val): &PendingEditorWrite,
+) -> sage_core::error::AppResult<()> {
+    match (pid, val) {
+        (None, Some(v)) => settings
+            .set_editor_settings(&BTreeMap::from([((*key).to_owned(), v.clone())]))
+            .map(drop),
+        (None, None) => Ok(()),
+        (Some(p), v) => settings.set_project_editor_setting(p, key, v.as_ref()),
+    }
+}
+
+fn flush_pending_editor_writes(store: &SettingsStore) {
+    let _guard = lock(&EDITOR_WRITE_LOCK);
+    while let Some(next) = lock(&PENDING_EDITOR_WRITES).pop_front() {
+        if let Err(err) = persist_editor_write(store, &next) {
+            tracing::warn!(%err, key = next.1, "failed to flush editor setting on exit");
+        }
+    }
 }
 
 #[derive(Default)]
@@ -89,8 +110,6 @@ pub(crate) struct EditorSettingLayers {
     pub user: EditorSettings,
     pub project: EditorSettings,
     pub(super) project_cache: HashMap<String, EditorSettings>,
-    persist_gen: u64,
-    pending_writes: VecDeque<PendingEditorWrite>,
     write_in_flight: bool,
 }
 
@@ -99,19 +118,15 @@ impl EditorSettingLayers {
         user: EditorSettings,
         mut project_cache: HashMap<String, EditorSettings>,
     ) -> Self {
-        if project_cache.len() > MAX_CACHED_PROJECT_SETTINGS {
-            let excess = project_cache.len() - MAX_CACHED_PROJECT_SETTINGS;
-            let keys: Vec<String> = project_cache.keys().take(excess).cloned().collect();
-            for key in keys {
-                project_cache.remove(&key);
+        while project_cache.len() > MAX_CACHED_PROJECT_SETTINGS {
+            if let Some(k) = project_cache.keys().next().cloned() {
+                project_cache.remove(&k);
             }
         }
         Self {
             user,
             project: EditorSettings::new(),
             project_cache,
-            persist_gen: 0,
-            pending_writes: VecDeque::new(),
             write_in_flight: false,
         }
     }
@@ -139,12 +154,10 @@ impl WorkbenchState {
     }
 
     pub(super) fn load_editor_settings(&mut self) {
-        let project_id = self.active_repo_project();
-        let project = match project_id.as_deref() {
-            Some(id) => {
-                if let Some(cached) = self.editor_setting_layers.project_cache.get(id) {
-                    cached.clone()
-                } else {
+        let project = match self.active_repo_project().as_deref() {
+            Some(id) => match self.editor_setting_layers.project_cache.get(id) {
+                Some(cached) => cached.clone(),
+                None => {
                     let loaded = self
                         .runtime
                         .settings()
@@ -154,7 +167,7 @@ impl WorkbenchState {
                         .cache_project(id.to_owned(), loaded.clone());
                     loaded
                 }
-            }
+            },
             None => EditorSettings::new(),
         };
         self.apply_editor_layers(self.editor_setting_layers.user.clone(), project);
@@ -188,7 +201,7 @@ impl WorkbenchState {
         key: &str,
         value: &Value,
         cx: &mut Context<Self>,
-    ) -> Option<(&'static str, sage_workbench_store::EditorValue)> {
+    ) -> Option<(&'static str, EditorValue)> {
         match self.runtime.settings().admit_editor_setting(key, value) {
             Ok(admitted) => admitted,
             Err(err) => {
@@ -205,10 +218,8 @@ impl WorkbenchState {
         };
         let mut user = self.editor_setting_layers.user.clone();
         user.insert(static_key, editor_value);
-        self.apply_editor_layers(user, self.editor_setting_layers.project.clone());
-        self.watch_repo_changes();
-        self.enqueue_editor_write(None, static_key, Some(value), cx);
-        cx.notify();
+        let project = self.editor_setting_layers.project.clone();
+        self.commit_editor_write(user, project, (None, static_key, Some(value)), cx);
     }
 
     pub fn save_project_editor_setting(
@@ -236,98 +247,116 @@ impl WorkbenchState {
         };
         self.editor_setting_layers
             .cache_project(project_id.clone(), project.clone());
-        self.apply_editor_layers(self.editor_setting_layers.user.clone(), project);
+        let user = self.editor_setting_layers.user.clone();
+        self.commit_editor_write(
+            user,
+            project,
+            (Some(project_id), write_key, value.cloned()),
+            cx,
+        );
+    }
+
+    fn commit_editor_write(
+        &mut self,
+        user: EditorSettings,
+        project: EditorSettings,
+        write: PendingEditorWrite,
+        cx: &mut Context<Self>,
+    ) {
+        self.apply_editor_layers(user, project);
         self.watch_repo_changes();
-        self.enqueue_editor_write(Some(project_id), write_key, value.cloned(), cx);
+        BackendRuntime::register_settings_quit_flush(flush_pending_editor_writes);
+        {
+            let mut pending = lock(&PENDING_EDITOR_WRITES);
+            pending.retain(|p| p.0 != write.0 || p.1 != write.1);
+            pending.push_back(write);
+        }
+        if !self.editor_setting_layers.write_in_flight {
+            self.pump_editor_writes(cx);
+        }
         cx.notify();
     }
 
-    fn enqueue_editor_write(
-        &mut self,
-        project_id: Option<String>,
-        key: &'static str,
-        value: Option<Value>,
-        cx: &mut Context<Self>,
-    ) {
-        let layers = &mut self.editor_setting_layers;
-        layers.persist_gen = layers.persist_gen.wrapping_add(1);
-        layers
-            .pending_writes
-            .retain(|p| p.project_id != project_id || p.key != key);
-        layers.pending_writes.push_back(PendingEditorWrite {
-            project_id,
-            key,
-            value,
-        });
-        if !layers.write_in_flight {
-            self.pump_editor_writes(cx);
-        }
-    }
-
     fn pump_editor_writes(&mut self, cx: &mut Context<Self>) {
-        let Some(next) = self.editor_setting_layers.pending_writes.pop_front() else {
+        if lock(&PENDING_EDITOR_WRITES).is_empty() {
             self.editor_setting_layers.write_in_flight = false;
             return;
-        };
+        }
         self.editor_setting_layers.write_in_flight = true;
-        let generation = self.editor_setting_layers.persist_gen;
         let rt = self.runtime.clone();
         cx.spawn(async move |this, cx| {
-            let active_pid = next.project_id.clone();
             let result = cx
                 .background_executor()
                 .spawn(async move {
-                    let settings = rt.settings();
-                    let saved = match (&next.project_id, &next.value) {
-                        (None, Some(val)) => settings
-                            .set_editor_settings(&BTreeMap::from([(
-                                next.key.to_owned(),
-                                val.clone(),
-                            )]))
-                            .map(drop),
-                        (None, None) => Ok(()),
-                        (Some(pid), val) => {
-                            settings.set_project_editor_setting(pid, next.key, val.as_ref())
-                        }
+                    let _guard = lock(&EDITOR_WRITE_LOCK);
+                    let Some(next) = lock(&PENDING_EDITOR_WRITES).pop_front() else {
+                        return Ok(());
                     };
-                    saved.map_err(|err| {
+                    let (active_pid, failed_key) = (next.0.clone(), next.1);
+                    let settings = rt.settings();
+                    persist_editor_write(settings, &next).map_err(|err| {
                         let user = settings.editor_settings().ok();
                         let proj = active_pid
                             .as_deref()
                             .and_then(|pid| settings.project_editor_settings(pid).ok());
-                        (err.to_string(), user, proj, active_pid)
+                        (err.to_string(), user, proj, active_pid, failed_key)
                     })
                 })
                 .await;
             let _ = this.update(cx, |state, cx| {
                 state.editor_setting_layers.write_in_flight = false;
-                if let Err((err, user, proj, pid)) = result {
+                if let Err((err, db_user, db_proj, pid, failed_key)) = result {
                     state.push_toast(format!("Editor setting failed: {err}"), true);
-                    if state.editor_setting_layers.persist_gen == generation
-                        && state.editor_setting_layers.pending_writes.is_empty()
-                        && let Some(user) = user
+                    if !lock(&PENDING_EDITOR_WRITES)
+                        .iter()
+                        .any(|p| p.0 == pid && p.1 == failed_key)
                     {
-                        if let (Some(pid), Some(proj)) = (&pid, &proj) {
-                            state
-                                .editor_setting_layers
-                                .cache_project(pid.clone(), proj.clone());
-                        }
-                        let next_proj = if state.active_repo_project() == pid {
-                            proj.unwrap_or_default()
-                        } else {
-                            state.editor_setting_layers.project.clone()
-                        };
-                        state.apply_editor_layers(user, next_proj);
-                        state.watch_repo_changes();
+                        state.rollback_editor_key(pid, failed_key, db_user, db_proj);
                     }
                     cx.notify();
                 }
-                if !state.editor_setting_layers.pending_writes.is_empty() {
+                if !lock(&PENDING_EDITOR_WRITES).is_empty() {
                     state.pump_editor_writes(cx);
                 }
             });
         })
         .detach();
+    }
+
+    fn rollback_editor_key(
+        &mut self,
+        pid: Option<String>,
+        key: &'static str,
+        db_user: Option<EditorSettings>,
+        db_proj: Option<EditorSettings>,
+    ) {
+        let restore =
+            |target: &mut EditorSettings, persisted: &EditorSettings| match persisted.get(key) {
+                Some(val) => {
+                    target.insert(key, val.clone());
+                }
+                None => {
+                    target.remove(key);
+                }
+            };
+        let (mut next_user, mut next_proj) = (
+            self.editor_setting_layers.user.clone(),
+            self.editor_setting_layers.project.clone(),
+        );
+        match (pid, db_user, db_proj) {
+            (None, Some(persisted), _) => restore(&mut next_user, &persisted),
+            (Some(pid), _, Some(persisted)) => {
+                if let Some(cached) = self.editor_setting_layers.project_cache.get_mut(&pid) {
+                    restore(cached, &persisted);
+                }
+                if self.active_repo_project().as_deref() == Some(pid.as_str()) {
+                    restore(&mut next_proj, &persisted);
+                }
+            }
+            _ => return,
+        }
+        self.apply_editor_layers(next_user, next_proj);
+        self.watch_repo_changes();
     }
 
     pub fn is_editor_option_on(&self, key: &str) -> bool {
@@ -365,7 +394,7 @@ impl WorkbenchState {
 
     pub fn set_transcript_display(
         &mut self,
-        prefs: sage_workbench_store::TranscriptDisplayPrefs,
+        prefs: TranscriptDisplayPrefs,
         cx: &mut Context<Self>,
     ) {
         match self.runtime.settings().set_transcript_display_prefs(prefs) {
@@ -391,41 +420,5 @@ impl WorkbenchState {
         self.disabled_harnesses = disabled.clone();
         cx.notify();
         Ok(disabled)
-    }
-
-    pub(super) fn reload_bootstrap_async(
-        &mut self,
-        preferred_chat_id: Option<String>,
-        cx: &mut Context<Self>,
-    ) {
-        self.project_switch_gen = self.project_switch_gen.wrapping_add(1);
-        let generation = self.project_switch_gen;
-        let rt = self.runtime.clone();
-        cx.spawn(async move |this, cx| {
-            let res = cx
-                .background_executor()
-                .spawn(async move { rt.bootstrap() })
-                .await;
-            let _ = this.update(cx, |state, cx| {
-                if state.project_switch_gen != generation {
-                    return;
-                }
-                match res {
-                    Ok(snap) => state.apply_bootstrap_snapshot_with_cx(snap, preferred_chat_id, cx),
-                    Err(err) => state.apply_bootstrap_error(err),
-                }
-                cx.notify();
-            });
-        })
-        .detach();
-    }
-
-    pub(super) fn apply_bootstrap_error(&mut self, err: sage_core::error::AppError) {
-        self.bootstrap_error = Some(err.to_string());
-        self.bootstrap_loaded = true;
-        if let Ok(projects) = self.runtime.database().project_list() {
-            self.projects = projects;
-            self.rail_revision = self.rail_revision.wrapping_add(1);
-        }
     }
 }

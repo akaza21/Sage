@@ -39,7 +39,7 @@ pub(super) struct FindWidget {
     search_cancel: Arc<AtomicBool>,
     pending_step: Option<bool>,
     task: Option<Task<()>>,
-    _subs: [Subscription; 3],
+    _subs: [Subscription; 4],
 }
 
 impl FindWidget {
@@ -63,6 +63,11 @@ impl FindWidget {
                     this.text_changed(cx);
                 }
             }),
+            cx.observe(&editor, |this, ed, cx| {
+                if !ed.read(cx).is_editable() && std::mem::take(&mut this.replace_open) {
+                    cx.notify();
+                }
+            }),
             cx.subscribe(&query, |this, _, event: &InputEvent, cx| match event {
                 InputEvent::Change => {
                     let delay = if this.editor.read(cx).text().len() > LARGE_FIND_BYTES {
@@ -79,7 +84,7 @@ impl FindWidget {
                 &replacement,
                 window,
                 |this, _, event: &InputEvent, window, cx| {
-                    if matches!(event, InputEvent::PressEnter { .. }) {
+                    if matches!(event, InputEvent::PressEnter { .. }) && this.can_edit(cx) {
                         this.replace_current(window, cx);
                     }
                 },
@@ -110,10 +115,14 @@ impl FindWidget {
         self.open
     }
 
+    pub(super) fn can_edit(&self, cx: &App) -> bool {
+        self.editor.read(cx).is_editable()
+    }
+
     pub(super) fn open(&mut self, replace: bool, window: &mut Window, cx: &mut Context<Self>) {
         let from_editor = !self.open || self.editor.focus_handle(cx).is_focused(window);
         self.open = true;
-        self.replace_open |= replace;
+        self.replace_open = (self.replace_open || replace) && self.can_edit(cx);
         let selected = self.editor.read(cx).selected_text().to_string();
         self.query.update(cx, |query, cx| {
             if from_editor && !selected.is_empty() && !selected.contains('\n') {
@@ -132,11 +141,15 @@ impl FindWidget {
         self.task = None;
         self.pending_step = None;
         self.matches.clear();
-        self.marks.set(Vec::new(), cx);
-        self.active_mark.set(Vec::new(), cx);
+        self.clear_marks(cx);
         self.editor
             .update(cx, |editor, cx| editor.focus(window, cx));
         cx.notify();
+    }
+
+    fn clear_marks(&self, cx: &mut Context<Self>) {
+        self.marks.set(Vec::new(), cx);
+        self.active_mark.set(Vec::new(), cx);
     }
 
     pub(super) fn text_changed(&mut self, cx: &mut Context<Self>) {
@@ -159,48 +172,57 @@ impl FindWidget {
             let next = self.matches.partition_point(|m| m.start < selected.end);
             if next > last { 0 } else { next }
         } else {
-            let before = self.matches.partition_point(|m| m.end <= selected.start);
-            before.checked_sub(1).unwrap_or(last)
+            self.matches
+                .partition_point(|m| m.end <= selected.start)
+                .checked_sub(1)
+                .unwrap_or(last)
         };
         self.select_current(false, cx);
     }
 
     pub(super) fn replace_current(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.task.is_some() {
-            self.search(Duration::ZERO, true, cx);
+        if !self.can_edit(cx) {
             return;
+        }
+        if self.task.is_some() {
+            return self.search(Duration::ZERO, true, cx);
         }
         let Some(found) = self.matches.get(self.current).cloned() else {
             return;
         };
         if self.editor.read(cx).selected_range() != found {
-            self.select_current(false, cx);
-            return;
+            return self.select_current(false, cx);
         }
         let (line_text, rel_range) = {
             let rope = self.editor.read(cx).text();
             let row = rope.offset_to_point(found.start).row;
-            let line_start = rope.line_start_offset(row);
+            let start = rope.line_start_offset(row);
             let line = rope.slice_line(row).to_string();
             let line = line.strip_suffix('\r').unwrap_or(&line).to_owned();
-            (line, (found.start - line_start)..(found.end - line_start))
+            (line, (found.start - start)..(found.end - start))
         };
-        let replaced = Replacer::keeping_spaces(&self.spec(cx))
-            .and_then(|replacer| replacer.replacement_at(&line_text, &rel_range));
-        match replaced {
+        match Replacer::keeping_spaces(&self.spec(cx))
+            .and_then(|r| r.replacement_at(&line_text, &rel_range))
+        {
             Ok(text) => {
-                self.editor.update(cx, |editor, cx| {
-                    editor.set_selected_range(found, cx);
-                    editor.replace(text, window, cx);
+                self.editor.update(cx, |ed, cx| {
+                    ed.set_selected_range(found, cx);
+                    ed.replace(text, window, cx);
                 });
                 self.search(Duration::ZERO, true, cx);
             }
-            Err(error) => self.show_error(plain_error(error), cx),
+            Err(error) => {
+                self.error = Some(plain_error(error));
+                cx.notify();
+            }
         }
     }
 
     pub(super) fn can_replace_all(&self, cx: &App) -> bool {
-        self.open && self.replace_open && !self.query.read(cx).value().is_empty()
+        self.open
+            && self.replace_open
+            && self.can_edit(cx)
+            && !self.query.read(cx).value().is_empty()
     }
 
     pub(super) fn replace_all(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -219,13 +241,16 @@ impl FindWidget {
                 .await;
             let _ = this.update_in(cx, |this, window, cx| {
                 this.task = None;
+                if !this.can_edit(cx) {
+                    return;
+                }
                 match replaced {
                     Ok(replaced) if replaced.count > 0 => {
-                        this.marks.set(Vec::new(), cx);
-                        this.active_mark.set(Vec::new(), cx);
+                        this.clear_marks(cx);
                         this.editor.update(cx, |editor, cx| {
-                            if (this.content_revision, editor.text().len())
-                                == (before_rev, before_len)
+                            if editor.is_editable()
+                                && (this.content_revision, editor.text().len())
+                                    == (before_rev, before_len)
                             {
                                 let scroll = editor.scroll_offset();
                                 editor.replace_all(replaced.content, window, cx);
@@ -235,7 +260,10 @@ impl FindWidget {
                         this.search(Duration::ZERO, false, cx);
                     }
                     Ok(_) => this.search(Duration::ZERO, false, cx),
-                    Err(error) => this.show_error(plain_error(error), cx),
+                    Err(error) => {
+                        this.error = Some(plain_error(error));
+                        cx.notify();
+                    }
                 }
             });
         }));
@@ -300,8 +328,7 @@ impl FindWidget {
                     Err(error) => {
                         this.matches.clear();
                         this.error = Some(plain_error(error));
-                        this.marks.set(Vec::new(), cx);
-                        this.active_mark.set(Vec::new(), cx);
+                        this.clear_marks(cx);
                         cx.notify();
                         return;
                     }
@@ -314,7 +341,7 @@ impl FindWidget {
                 if select {
                     this.select_current(true, cx);
                 } else {
-                    this.mark_all_matches(cx);
+                    this.mark_matches(true, cx);
                 }
                 if let Some(forward) = this.pending_step.take() {
                     this.step(forward, cx);
@@ -324,7 +351,7 @@ impl FindWidget {
     }
 
     pub(super) fn toggle_replace(&mut self, cx: &mut Context<Self>) {
-        self.replace_open = !self.replace_open;
+        self.replace_open = self.can_edit(cx) && !self.replace_open;
         cx.notify();
     }
 
@@ -334,41 +361,30 @@ impl FindWidget {
         cx.notify();
     }
 
-    fn show_error(&mut self, error: String, cx: &mut Context<Self>) {
-        self.error = Some(error);
-        cx.notify();
-    }
-
     fn select_current(&mut self, rebuild_all: bool, cx: &mut Context<Self>) {
         if let Some(found) = self.matches.get(self.current).cloned() {
             self.editor
                 .update(cx, |editor, cx| editor.set_selected_range(found, cx));
         }
+        self.mark_matches(rebuild_all, cx);
+    }
+
+    fn mark_matches(&self, rebuild_all: bool, cx: &mut Context<Self>) {
+        let color = self.state.read(cx).palette().warning;
+        let fill = |r: Range<usize>, alpha| {
+            RangeDecoration::new(r)
+                .with_style(RangeDecorationStyle::Fill)
+                .with_color(color.opacity(alpha))
+        };
         if rebuild_all {
-            self.mark_all_matches(cx);
-        } else {
-            self.mark_active_match(cx);
+            let decs = self.matches.iter().cloned().map(|r| fill(r, 0.28));
+            self.marks.set(decs.collect(), cx);
         }
-    }
-
-    fn mark_all_matches(&self, cx: &mut Context<Self>) {
-        let color = self.state.read(cx).palette().warning;
-        let marks = self.matches.iter().map(|found| {
-            RangeDecoration::new(found.clone())
-                .with_style(RangeDecorationStyle::Fill)
-                .with_color(color.opacity(0.28))
-        });
-        self.marks.set(marks.collect(), cx);
-        self.mark_active_match(cx);
-    }
-
-    fn mark_active_match(&self, cx: &mut Context<Self>) {
-        let color = self.state.read(cx).palette().warning;
-        let active = self.matches.get(self.current).map(|found| {
-            RangeDecoration::new(found.clone())
-                .with_style(RangeDecorationStyle::Fill)
-                .with_color(color.opacity(0.45))
-        });
+        let active = self
+            .matches
+            .get(self.current)
+            .cloned()
+            .map(|r| fill(r, 0.45));
         self.active_mark.set(active.into_iter().collect(), cx);
         cx.notify();
     }
@@ -376,9 +392,10 @@ impl FindWidget {
 
 impl CodeTabView {
     pub(super) fn open_find(&mut self, replace: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let ro = self.is_read_only(cx);
         self.match_decorations.set(Vec::new(), cx);
         self.find
-            .update(cx, |find, cx| find.open(replace, window, cx));
+            .update(cx, |find, cx| find.open(replace && !ro, window, cx));
     }
 
     pub(super) fn toggle_find(&mut self, window: &mut Window, cx: &mut Context<Self>) {

@@ -13,8 +13,8 @@ pub use crate::download_github::{
     GitHubReleaseApiMatch, parse_github_release_api_json, parse_sha256_for_asset,
     resolve_latest_github_release,
 };
+use crate::download_http::{DOWNLOAD_OVERALL_TIMEOUT, dl_err, open_allowlisted_stream};
 pub use crate::download_http::{LspDownloadProgress, LspDownloadSpec, validate_download_url};
-use crate::download_http::{dl_err, open_allowlisted_stream};
 use crate::error::{LspError, Result};
 
 const PROGRESS_INTERVAL: Duration = Duration::from_millis(120);
@@ -98,7 +98,7 @@ pub fn verify_and_install_archive(
     on_progress(stage_progress(
         "verifying",
         spec,
-        Some(format!("Verifying {} SHA-256...", spec.binary_name)),
+        Some(format!("Checking {} SHA-256...", spec.binary_name)),
     ));
     verify_sha256(archive_path, spec.expected_bytes, &spec.expected_sha256)?;
 
@@ -141,7 +141,8 @@ fn stream_allowlisted_download(
     cancel: &Arc<AtomicBool>,
     on_progress: &mut impl FnMut(LspDownloadProgress),
 ) -> Result<()> {
-    let (response, _) = open_allowlisted_stream(&spec.url)?;
+    let started = Instant::now();
+    let (response, _) = open_allowlisted_stream(&spec.url, cancel, DOWNLOAD_OVERALL_TIMEOUT)?;
     let status = response.status().as_u16();
     if status != 200 {
         return Err(dl_err(format!(
@@ -166,9 +167,16 @@ fn stream_allowlisted_download(
         if cancel.load(Ordering::Acquire) {
             return Err(LspError::DownloadCancelled);
         }
-        let n = reader
-            .read(&mut buf)
-            .map_err(|e| dl_err(format!("network read error: {e}")))?;
+        if started.elapsed() > DOWNLOAD_OVERALL_TIMEOUT {
+            return Err(dl_err("download exceeded overall timeout"));
+        }
+        let n = reader.read(&mut buf).map_err(|e| {
+            if cancel.load(Ordering::Acquire) {
+                LspError::DownloadCancelled
+            } else {
+                dl_err(format!("network read error: {e}"))
+            }
+        })?;
         if n == 0 {
             break;
         }
