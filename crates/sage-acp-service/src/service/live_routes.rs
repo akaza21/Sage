@@ -23,7 +23,7 @@ use super::{
     registry::{AdmittedBindingRecord, BindingProjectRoot},
     session::run_async_in_place,
 };
-use sage_acp_core::{ProjectionChangedV1, PromptSendError};
+use sage_acp_core::PromptSendError;
 
 const TURN_SETTLE_LIMIT: Duration = Duration::from_secs(5);
 
@@ -96,9 +96,7 @@ impl AcpService {
                 now_millis: sage_core::time::now_millis(),
             },
         )?;
-        let _ = self
-            .publisher
-            .publish_committed(ProjectionChangedV1::for_owner(owner, projection_revision));
+        self.publish(owner, projection_revision);
         Ok(())
     }
 

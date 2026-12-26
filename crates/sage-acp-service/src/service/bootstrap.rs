@@ -105,12 +105,6 @@ impl AcpService {
             quota_changed: Arc::default(),
             #[cfg(any(debug_assertions, feature = "diagnostics"))]
             codex_runtime_identity: Arc::new(super::CodexRuntimeIdentityLedger::new()),
-            #[cfg(test)]
-            codex_runtime_release_fail_once: std::sync::atomic::AtomicBool::new(false),
-            #[cfg(test)]
-            codex_runtime_release_fail_always: std::sync::atomic::AtomicBool::new(false),
-            #[cfg(test)]
-            runtime_port_finish_park_failure: std::sync::Mutex::new(false),
         };
         let recorder = service.session_config_recorder();
         let snapshot = service.session_config_snapshot_recorder();

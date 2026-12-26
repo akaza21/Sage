@@ -189,14 +189,6 @@ impl Lane<'_> {
         };
         let runner = LiveRunnerHandle::new(Arc::clone(&mailbox), control);
         let port = ProcessLivePort::new_managed(abort.owner.clone(), Arc::clone(&runner));
-        #[cfg(test)]
-        let port = {
-            let mut port = port;
-            if std::mem::take(&mut *lock(&self.runtime_port_finish_park_failure)) {
-                port.set_finish_park_failure();
-            }
-            port
-        };
         let host = match RuntimeHost::start_with_shutdown_recovery(port, Arc::clone(&runner)) {
             Ok(host) => Arc::new(host),
             Err(_) => {

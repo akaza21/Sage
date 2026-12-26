@@ -60,21 +60,9 @@ impl Lane<'_> {
         owner: RuntimeOwner,
         proof: ZeroProcessProof,
     ) -> Result<(), PendingCodexRecovery> {
-        #[cfg(test)]
-        let release = if self
-            .codex_runtime_release_fail_always
-            .load(std::sync::atomic::Ordering::Acquire)
-        {
-            Err(super::super::runtime_slot::RuntimeSlotError::Recovery)
-        } else {
-            self.runtime.recover_after_zero_process_fail_once_for_test(
-                &owner,
-                &self.codex_runtime_release_fail_once,
-            )
-        };
-        #[cfg(not(test))]
-        let release = self.runtime.recover_after_zero_process(&owner);
-        release.map_err(|_| PendingCodexRecovery::RuntimeProjection { owner, proof })
+        self.runtime
+            .recover_after_zero_process(&owner)
+            .map_err(|_| PendingCodexRecovery::RuntimeProjection { owner, proof })
     }
 
     pub(super) async fn abort_failed_launch(

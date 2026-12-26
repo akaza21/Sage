@@ -1,7 +1,4 @@
-use std::sync::{
-    Arc, Mutex,
-    atomic::{AtomicBool, Ordering},
-};
+use std::sync::{Arc, Mutex, atomic::AtomicBool};
 
 use crate::service::registry::{AdmittedBindingRecord, BindingRegistry, RegistryUnavailable};
 use sage_acp_protocol::{
@@ -10,7 +7,6 @@ use sage_acp_protocol::{
 };
 use sage_acp_runtime::{
     BoundedThread, JournalHandle, ProjectionNotifier, ProjectionPublisher, SessionCoordinator,
-    ThreadWaitError,
 };
 use sage_acp_store::{AcpChatPage, StoreError};
 use sage_db::database::Database;
@@ -66,6 +62,7 @@ mod session_config;
 pub use session_config::QueueError;
 mod session_control;
 mod session_surface;
+mod stored_session;
 mod turn_undo;
 
 mod session_error;
@@ -134,12 +131,6 @@ pub struct AcpService {
     quota_changed: usage::QuotaChangedSlot,
     #[cfg(any(debug_assertions, feature = "diagnostics"))]
     codex_runtime_identity: Arc<CodexRuntimeIdentityLedger>,
-    #[cfg(test)]
-    codex_runtime_release_fail_once: AtomicBool,
-    #[cfg(test)]
-    codex_runtime_release_fail_always: AtomicBool,
-    #[cfg(test)]
-    runtime_port_finish_park_failure: Mutex<bool>,
 }
 
 impl AcpService {
@@ -209,32 +200,26 @@ impl AcpService {
         cursor: Option<PageCursor>,
     ) -> Result<AcpChatPage, StoreError> {
         sage_core::blocking::in_place(|| {
-            let mut page = sage_acp_store::load_chat_page_reserving(
-                &self.database,
-                project_id.clone(),
-                chat_id.clone(),
-                cursor.clone(),
-                0,
-            )?;
-            self.compose_session_config(&mut page)?;
-            self.compose_lost_children(&mut page)?;
-            let mut size = PageBytes::measure(&page)?;
-            if let Some(reserve) = session_config::config_reserve(&mut page, &size)? {
-                page = sage_acp_store::load_chat_page_reserving(
+            let load = |reserve| {
+                let mut page = sage_acp_store::load_chat_page_reserving(
                     &self.database,
-                    project_id,
-                    chat_id,
-                    cursor,
+                    project_id.clone(),
+                    chat_id.clone(),
+                    cursor.clone(),
                     reserve,
                 )?;
-                self.compose_session_config(&mut page)?;
+                self.compose_session_config(&mut page);
                 self.compose_lost_children(&mut page)?;
-                size = PageBytes::measure(&page)?;
+                let size = PageBytes::measure(&page)?;
+                Ok::<_, StoreError>((page, size))
+            };
+            let (mut page, mut size) = load(0)?;
+            if let Some(reserve) = session_config::config_reserve(&mut page, &size)? {
+                (page, size) = load(reserve)?;
             }
             self.fit_session_config_to_page_budget(&mut page, &size)?;
-            self.compose_goal(&mut page);
             self.compose_usage(&mut page);
-            self.fit_goal_to_page_budget(&mut page, &size)?;
+            self.compose_goal(&mut page, &size)?;
             self.compose_session_surface(&mut page)?;
             Ok(page)
         })

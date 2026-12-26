@@ -1,119 +1,75 @@
-use super::*;
-use sage_acp_core::{GoalAction, GoalNoticeSink, GoalState, NativeRpcReply, NativeRpcRequest};
+use sage_acp_core::{
+    GoalAction, GoalCommand, GoalNoticeSink, GoalState, NativeRpcReply, NativeRpcRequest,
+};
 use sage_acp_protocol::scheduler::RuntimeOwner;
+use sage_acp_runtime::HostError;
+use sage_acp_store::{AcpChatPage, StoreError};
+
+use super::{AcpService, page_bytes::PageBytes};
 
 impl AcpService {
     pub fn mutate_goal(
         &self,
         owner: RuntimeOwner,
         action: GoalAction,
-    ) -> Result<Option<sage_acp_core::GoalCommand>, sage_acp_runtime::HostError> {
-        let lane = self
-            .lane_for(&owner)
-            .ok_or(sage_acp_runtime::HostError::Intent)?;
+    ) -> Result<Option<GoalCommand>, HostError> {
+        let lane = self.lane_for(&owner).ok_or(HostError::Intent)?;
         let host = lane
             .runtime
             .for_owner(&owner)
-            .map_err(|_| sage_acp_runtime::HostError::Intent)?;
-        let json = sage_acp_store::session_capabilities_json(
-            &self.database,
-            owner.session_id.as_str(),
-            owner.project_id.as_str(),
-            owner.chat_id.as_str(),
-        )
-        .map_err(|_| sage_acp_runtime::HostError::Intent)?
-        .ok_or(sage_acp_runtime::HostError::Intent)?;
-        if json.len() > sage_core::limits::LIMITS.wire.capability_metadata_bytes as usize {
-            return Err(sage_acp_runtime::HostError::Intent);
-        }
-        let capabilities: sage_acp_protocol::intent::CapabilitySnapshotV1 =
-            serde_json::from_str(&json).map_err(|_| sage_acp_runtime::HostError::Intent)?;
-        if (capabilities.goal.observes || matches!(action, GoalAction::PauseExisting))
-            && !matches!(action, GoalAction::Set { .. })
-            && !matches!(
-                lane.runtime.goal.snapshot(&owner),
-                Some(GoalState::Goal { .. })
-            )
-        {
-            return Err(sage_acp_runtime::HostError::Intent);
-        }
-        let admitted = match &action {
-            GoalAction::Set { .. } => capabilities.goal.set,
-            GoalAction::PauseExisting => capabilities.goal.pause,
-            GoalAction::ClearExisting => capabilities.goal.clear,
+            .map_err(|_| HostError::Intent)?;
+        let goal = self
+            .stored_capabilities(&owner)
+            .map_err(|_| HostError::Intent)?
+            .ok_or(HostError::Intent)?
+            .goal;
+        let (offered, needs_goal) = match &action {
+            GoalAction::Set { .. } => (goal.set, false),
+            GoalAction::PauseExisting => (goal.pause, true),
+            GoalAction::ClearExisting => (goal.clear, goal.observes),
         };
-        if !admitted {
-            return Err(sage_acp_runtime::HostError::Intent);
+        let has_goal = || {
+            let current = lane.runtime.goal.snapshot(&owner);
+            matches!(current, Some(GoalState::Goal { .. }))
+        };
+        if !offered || (needs_goal && !has_goal()) {
+            return Err(HostError::Intent);
         }
-        goal_reply(self.native_rpc(&owner, &host, NativeRpcRequest::Goal(action), false))
+        match self.native_rpc(&owner, &host, NativeRpcRequest::Goal(action), false)? {
+            NativeRpcReply::GoalApplied => Ok(None),
+            NativeRpcReply::GoalCommand(command) => Ok(Some(command)),
+            _ => Err(HostError::RecoveryRequired),
+        }
     }
+
     pub fn set_goal_notice_sink(&self, sink: GoalNoticeSink) {
         for lane in self.lanes() {
             lane.runtime.goal.set_sink(sink.clone());
         }
     }
 
-    pub(super) fn compose_goal(&self, page: &mut AcpChatPage) {
-        page.goal = GoalState::Unsupported;
-        if !page
-            .current_session()
-            .is_some_and(|session| session.capabilities.goal.supported())
-        {
-            return;
-        }
-        let Some(owner) = page.current_owner() else {
-            page.goal = GoalState::Offline;
-            return;
-        };
-        page.goal = match self.lane_for(&owner) {
-            Some(lane) if lane.runtime.for_owner(&owner).is_ok() => lane
-                .runtime
-                .goal
-                .snapshot(&owner)
-                .unwrap_or(GoalState::Loading),
-            _ => GoalState::Offline,
-        };
-    }
-
-    pub(super) fn fit_goal_to_page_budget(
+    pub(super) fn compose_goal(
         &self,
         page: &mut AcpChatPage,
         size: &PageBytes,
     ) -> Result<(), StoreError> {
-        fit_goal_to_page_budget(
-            page,
-            size,
-            sage_core::limits::LIMITS.durable.history_page_bytes as usize,
-        )
-    }
-}
-
-fn goal_reply(
-    result: Result<NativeRpcReply, sage_acp_runtime::HostError>,
-) -> Result<Option<sage_acp_core::GoalCommand>, sage_acp_runtime::HostError> {
-    match result {
-        Ok(NativeRpcReply::GoalApplied) => Ok(None),
-        Ok(NativeRpcReply::GoalCommand(command)) => Ok(Some(command)),
-        Ok(_) => Err(sage_acp_runtime::HostError::RecoveryRequired),
-        Err(error) => Err(error),
-    }
-}
-
-fn fit_goal_to_page_budget(
-    page: &mut AcpChatPage,
-    size: &PageBytes,
-    limit: usize,
-) -> Result<(), StoreError> {
-    if size.of(page)? <= limit {
-        return Ok(());
-    }
-    page.goal = GoalState::Unavailable;
-    if size.of(page)? <= limit {
-        Ok(())
-    } else {
-        Err(StoreError::Capacity {
-            resource: "historyPage",
-            limit: sage_core::limits::LIMITS.durable.history_page_bytes,
-        })
+        let supported = page
+            .current_session()
+            .is_some_and(|session| session.capabilities.goal.supported());
+        page.goal = if supported {
+            page.current_owner()
+                .and_then(|owner| {
+                    let runtime = self.lane_for(&owner)?.runtime;
+                    runtime.for_owner(&owner).ok()?;
+                    Some(runtime.goal.snapshot(&owner).unwrap_or(GoalState::Loading))
+                })
+                .unwrap_or(GoalState::Offline)
+        } else {
+            GoalState::Unsupported
+        };
+        if !size.fit(page)? {
+            page.goal = GoalState::Unavailable;
+        }
+        size.require(page)
     }
 }

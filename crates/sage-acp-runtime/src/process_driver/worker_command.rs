@@ -232,8 +232,6 @@ pub struct ProcessLivePort {
     deadline_abort: Arc<dyn WorkerDeadlineAbort>,
     pub(super) managed_runner: Option<Arc<super::LiveRunnerHandle>>,
     zero_proof: Option<WorkerZeroProof>,
-    #[cfg(any(test, feature = "test-support"))]
-    finish_park_failure: bool,
 }
 
 pub(crate) trait WorkerDeadlineAbort: Send + Sync + 'static {
@@ -259,8 +257,6 @@ impl ProcessLivePort {
             deadline_abort,
             managed_runner: None,
             zero_proof: None,
-            #[cfg(any(test, feature = "test-support"))]
-            finish_park_failure: false,
         }
     }
 
@@ -273,14 +269,7 @@ impl ProcessLivePort {
             deadline_abort,
             managed_runner: Some(runner),
             zero_proof: None,
-            #[cfg(any(test, feature = "test-support"))]
-            finish_park_failure: false,
         }
-    }
-
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn set_finish_park_failure(&mut self) {
-        self.finish_park_failure = true;
     }
 
     pub(super) fn call(&self, command: WorkerCommand) -> Result<WorkerReply, HostError> {

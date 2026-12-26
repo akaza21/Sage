@@ -1,6 +1,5 @@
 use super::{file_rewind, *};
 use crate::turn_undo::stage_turn_undo;
-use sage_acp_core::ProjectionChangedV1;
 use sage_acp_protocol::{contract::SageTurnId, scheduler::RuntimeOwner};
 use sage_acp_store::UndoneThread;
 
@@ -128,9 +127,7 @@ impl AcpService {
             ));
         };
         if let Some(projection_revision) = recorded.published {
-            let _ = self
-                .publisher
-                .publish_committed(ProjectionChangedV1::for_owner(owner, projection_revision));
+            self.publish(owner, projection_revision);
         }
         drop(claim);
         if recorded.thread == UndoneThread::Reverted || self.runs_background_tasks(owner) {

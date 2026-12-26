@@ -337,21 +337,6 @@ impl AcpService {
         self.session_capabilities(owner)
             .is_some_and(|capabilities| capabilities.resume_session)
     }
-
-    pub(super) fn session_capabilities(
-        &self,
-        owner: &RuntimeOwner,
-    ) -> Option<sage_acp_protocol::intent::CapabilitySnapshotV1> {
-        sage_acp_store::external_session_capabilities_json(
-            &self.database,
-            owner.project_id.as_str(),
-            owner.chat_id.as_str(),
-            owner.session_id.as_str(),
-        )
-        .ok()
-        .flatten()
-        .and_then(|json| serde_json::from_str(&json).ok())
-    }
 }
 
 mod idle_release;

@@ -6,16 +6,16 @@ impl RuntimeSlot {
         &self,
         handle: crate::delegation::mcp_transport::AgentsMcpStopHandle,
     ) {
-        let prev = lock(&self.agents_listener).replace(handle);
-        if let Some(old) = prev {
-            old.stop();
+        let previous = lock(&self.agents_listener).replace(handle);
+        if let Some(previous) = previous {
+            previous.stop();
         }
     }
 
     pub(crate) fn stop_agents_listener(&self) {
-        let prev = lock(&self.agents_listener).take();
-        if let Some(old) = prev {
-            old.stop();
+        let previous = lock(&self.agents_listener).take();
+        if let Some(previous) = previous {
+            previous.stop();
         }
     }
 

@@ -1,8 +1,8 @@
-use sage_core::encoded_len::encoded_len;
-
 use sage_acp_store::{AcpChatPage, StoreError};
+use sage_core::{encoded_len::encoded_len, limits::LIMITS};
 
 const EMPTY_TURNS: usize = "[]".len();
+pub(super) const PAGE_BYTES: usize = LIMITS.durable.history_page_bytes as usize;
 
 pub(super) struct PageBytes {
     turns: usize,
@@ -26,5 +26,19 @@ impl PageBytes {
             "page turns changed after they were measured"
         );
         Ok(bytes)
+    }
+
+    pub(super) fn fit(&self, page: &mut AcpChatPage) -> Result<bool, StoreError> {
+        Ok(self.of(page)? <= PAGE_BYTES)
+    }
+
+    pub(super) fn require(&self, page: &mut AcpChatPage) -> Result<(), StoreError> {
+        if self.fit(page)? {
+            return Ok(());
+        }
+        Err(StoreError::Capacity {
+            resource: "historyPage",
+            limit: LIMITS.durable.history_page_bytes,
+        })
     }
 }
