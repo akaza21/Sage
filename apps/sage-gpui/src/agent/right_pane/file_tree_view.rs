@@ -106,6 +106,7 @@ impl RightPaneFileTree {
                 window.focus(&pane.file_tree.refresh_focus, cx);
             }
             pane.file_tree.refresh(&pane.state, cx);
+            cx.notify();
         }));
         let filter = search_pill(input, 12.0, p)
             .flex_1()
