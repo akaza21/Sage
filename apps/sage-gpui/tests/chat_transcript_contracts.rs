@@ -1097,6 +1097,13 @@ rl.on('line', (line) => {{
     if (mode.startsWith('busy')) {{
       if (mode === 'busy_command') spawn(process.execPath, ['-e', `setInterval(() => fs.writeFileSync(process.argv[1], ''), 20)`, path.join(root, 'command_runs')], {{ stdio: 'ignore' }});
       send({{ method: 'item/agentMessage/delta', params: {{ threadId: tid, turnId, itemId: `msg-${{n}}`, delta: 'half an answer' }} }});
+      if (mode === 'busy_until_ok') {{
+        const ends = setInterval(() => {{
+          if (fs.readFileSync(modePath, 'utf8').trim() !== 'ok') return;
+          clearInterval(ends);
+          send({{ method: 'turn/completed', params: {{ threadId: tid, turn: {{ id: turnId, status: 'completed' }} }} }});
+        }}, 20);
+      }}
       return;
     }}
     const command = {{ id: 'ping', type: 'commandExecution', command: 'ping', status: 'inProgress', processId: '7' }};
@@ -2153,6 +2160,33 @@ fn a_stop_while_the_agent_starts_again_leaves_nothing_running() {
         let last = codex.sent_turns().pop().unwrap()["input"][0]["text"].to_string();
         assert!(last.ends_with("next\""), "{mode}: {last}");
     }
+}
+
+#[gpui::test]
+fn a_waiting_message_goes_out_however_the_chat_learns_that_the_answer_ended(
+    cx: &mut TestAppContext,
+) {
+    let codex = FakeCodex::install();
+    let rt = codex.open_runtime();
+    let (project, chat) = codex.chat_with_one_turn(&rt);
+    codex.set_mode("busy_until_ok");
+    send(&rt, &project, &chat, "look around");
+    wait_while("the answer started", || {
+        let turn = latest_turn(&rt, &project, &chat);
+        turn.state.is_terminal() || turn.items.as_slice().len() < 2
+    });
+    let page = rt.load_chat_page(&project, &chat).unwrap();
+    let (state, vcx) = show_chat(cx, rt.clone(), page);
+    state.update(vcx, |s, cx| {
+        assert!(s.queue_prompt(&chat, "/next".into(), cx));
+    });
+    codex.set_mode("ok");
+    let page = codex.wait_turn_complete(&rt, &project, &chat, 2);
+    state.update(vcx, |s, cx| {
+        assert_eq!(s.queued_prompts_for(&chat).len(), 1);
+        s.apply_chat_page_update(&project, &chat, page, false, cx);
+    });
+    settle_while(vcx, "the message went out", || codex.sent_turns().len() < 3);
 }
 
 #[gpui::test]
