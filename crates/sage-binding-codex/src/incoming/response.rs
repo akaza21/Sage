@@ -1,6 +1,7 @@
 use super::*;
 use crate::state::{TurnBinding, TurnStartFailure};
-use sage_acp_core::MessageFields;
+use sage_acp_core::{CodexMcpPage, MessageFields};
+use serde::Deserialize;
 
 pub(crate) const INVALID_REQUEST: i64 = -32600;
 
@@ -10,10 +11,7 @@ pub(super) fn response<M: ResourceMapper + ?Sized>(
     mapper: &M,
 ) -> Result<IngressDisposition, IngressError> {
     let id = object.number("id").ok_or(IngressError::Malformed)?;
-    if adapter.take_rate_limits_tombstone(id)
-        || adapter.take_terminals_tombstone(id)
-        || adapter.take_mcp_tombstone(id)
-    {
+    if adapter.take_abandoned(id, |kind| kind != RequestKind::McpListRefresh) {
         return Ok(IngressDisposition::IgnoredLate);
     }
     let kind = adapter.pending_kind(id).ok_or(IngressError::Uncorrelated)?;
@@ -40,7 +38,11 @@ pub(super) fn response<M: ResourceMapper + ?Sized>(
         RequestKind::McpList | RequestKind::McpReload | RequestKind::McpSignIn => Ok(
             IngressDisposition::Controlled(adapter.complete_mcp(id, kind, object)),
         ),
-        RequestKind::McpListRefresh => Ok(adapter.finish_mcp_refresh(id, object).into()),
+        RequestKind::McpListRefresh => {
+            adapter.take_pending(id);
+            let updated = result.is_some_and(|result| CodexMcpPage::deserialize(result).is_ok());
+            Ok(IncomingEvent::McpListRefreshed { updated }.into())
+        }
         RequestKind::ThreadRevert => Ok(IngressDisposition::Controlled(
             adapter.complete_revert(id, error),
         )),
@@ -57,9 +59,7 @@ pub(super) fn response<M: ResourceMapper + ?Sized>(
             if error.is_some() {
                 adapter.goal_get_failed(id);
             } else {
-                adapter
-                    .goal_get_result(id, answer.and_then(|answer| answer.get("goal")))
-                    .map_err(|_| IngressError::Malformed)?;
+                adapter.goal_get_result(id, answer.and_then(|answer| answer.get("goal")))?;
             }
             adapter.take_pending(id);
             Ok(IngressDisposition::IgnoredLate)
@@ -141,7 +141,7 @@ fn refused(
     adapter.take_pending(id);
     let error = IncomingEvent::Error(payload.clone());
     Ok(match kind {
-        RequestKind::Interrupt => failed_turn(payload, adapter.fail_interrupt()?),
+        RequestKind::Interrupt => failed_turn(payload, adapter.fail_active_turn()?),
         RequestKind::Unsubscribe => IngressDisposition::Events(vec![
             error,
             IncomingEvent::Acknowledged {

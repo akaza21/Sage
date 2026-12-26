@@ -1,87 +1,83 @@
 use serde_json::Value;
-use thiserror::Error;
 
-use super::{AdapterError, CodexAdapter};
-use crate::request::OutgoingRequest;
+use super::{AdapterError, CodexAdapter, IngressError};
+use crate::request::{OutgoingRequest, RequestError, RequestKind};
 use sage_acp_core::{GoalSnapshot, GoalState, GoalStatus, MessageFields, valid_objective};
+use sage_acp_protocol::{codex_compatibility, codex_protocol, intent::ExternalId};
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Error)]
-pub(crate) enum GoalResultError {
-    #[error("goal get was not pending")]
-    NotPending,
-    #[error("foreign goal get response")]
-    ForeignResponse,
+const SAFE_INTEGER_MAX: u64 = 9_007_199_254_740_991;
+
+#[derive(Clone, Debug, PartialEq)]
+pub(super) struct Goal {
+    pub(super) state: GoalState,
+    notifications: u64,
+    get_fence: Option<(u64, u64)>,
+    pub(super) mutation_fence: Option<(u64, u64)>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Error)]
-enum GoalSnapshotError {
-    #[error("goal object missing")]
-    ObjectMissing,
-    #[error("goal objective invalid")]
-    ObjectiveInvalid,
-    #[error("goal status invalid")]
-    StatusInvalid,
-    #[error("goal {0} invalid")]
-    FieldInvalid(&'static str),
+impl Default for Goal {
+    fn default() -> Self {
+        Self {
+            state: GoalState::Unsupported,
+            notifications: 0,
+            get_fence: None,
+            mutation_fence: None,
+        }
+    }
+}
+
+fn holds(fence: Option<(u64, u64)>, id: u64) -> bool {
+    fence.is_some_and(|(pending, _)| pending == id)
 }
 
 impl CodexAdapter {
     pub(crate) fn goal_unavailable(&mut self) {
         if self.goal_supported()
-            && matches!(self.goal_state, GoalState::Unsupported | GoalState::Loading)
+            && matches!(self.goal.state, GoalState::Unsupported | GoalState::Loading)
         {
-            self.goal_state = GoalState::Unavailable;
+            self.goal.state = GoalState::Unavailable;
         }
     }
 
     pub(crate) fn goal_supported(&self) -> bool {
-        self.negotiated.is_some()
-            && match self.observed_build_characterisation {
-                Some(characterisation) => {
-                    characterisation.runs_tested_features()
-                        && sage_acp_protocol::codex_compatibility::codex_build_policy(
-                            &self.runtime_version,
-                        )
-                        .goals
-                }
-                None => {
-                    self.capability_ceiling.protocol_identity
-                        == sage_acp_protocol::codex_protocol::PINNED_PROTOCOL_IDENTITY
-                        && self.runtime_version.split_ascii_whitespace().next_back()
-                            == Some(sage_acp_protocol::codex_protocol::PINNED_CODEX_VERSION)
-                }
+        self.negotiated.is_some() && self.build_has_goals()
+    }
+
+    pub(super) fn build_has_goals(&self) -> bool {
+        match self.observed_build_characterisation {
+            Some(characterisation) => {
+                characterisation.runs_tested_features()
+                    && codex_compatibility::codex_build_policy(&self.runtime_version).goals
             }
+            None => {
+                self.capability_ceiling.protocol_identity
+                    == codex_protocol::PINNED_PROTOCOL_IDENTITY
+                    && self.runtime_version.split_ascii_whitespace().next_back()
+                        == Some(codex_protocol::PINNED_CODEX_VERSION)
+            }
+        }
     }
 
     pub fn goal_state(&self) -> &GoalState {
-        &self.goal_state
+        &self.goal.state
     }
 
     pub(crate) fn goal_mutation_pending(&self) -> bool {
-        self.goal_mutation_fence.is_some()
+        self.goal.mutation_fence.is_some()
     }
 
     pub(crate) fn active_observed_goal(&self) -> bool {
         self.goal_supported()
-            && matches!(
-                &self.goal_state,
-                GoalState::Goal { snapshot }
-                    if snapshot.status == sage_acp_core::GoalStatus::Active
-            )
+            && matches!(&self.goal.state, GoalState::Goal { snapshot } if snapshot.status == GoalStatus::Active)
     }
 
     pub fn goal_get(&mut self, id: u64) -> Result<OutgoingRequest, AdapterError> {
         if !self.goal_supported() {
             return Err(AdapterError::CapabilityUnavailable);
         }
-        let thread = self
-            .external_thread_id
-            .as_ref()
-            .ok_or(AdapterError::SessionUnavailable)?;
-        let request = OutgoingRequest::goal_get(id, thread)?;
-        self.reserve(request.clone())?;
-        self.goal_get_fence = Some((id, self.goal_notification_generation));
-        self.goal_state = GoalState::Loading;
+        let request = self.reserve(OutgoingRequest::goal_get(id, &self.thread()?)?)?;
+        self.goal.get_fence = Some((id, self.goal.notifications));
+        self.goal.state = GoalState::Loading;
         Ok(request)
     }
 
@@ -96,97 +92,67 @@ impl CodexAdapter {
     fn goal_mutation(
         &mut self,
         id: u64,
-        build: fn(
-            u64,
-            &sage_acp_protocol::contract::RequiredText<512>,
-        ) -> Result<OutgoingRequest, super::super::request::RequestError>,
+        build: fn(u64, &ExternalId) -> Result<OutgoingRequest, RequestError>,
     ) -> Result<OutgoingRequest, AdapterError> {
-        if !self.goal_supported() || !matches!(self.goal_state, GoalState::Goal { .. }) {
+        if !self.goal_supported() || !matches!(self.goal.state, GoalState::Goal { .. }) {
             return Err(AdapterError::CapabilityUnavailable);
         }
-        if self.goal_mutation_fence.is_some() {
+        if self.goal_mutation_pending() {
             return Err(AdapterError::TurnIntentConflict);
         }
-        let thread = self
-            .external_thread_id
-            .as_ref()
-            .ok_or(AdapterError::SessionUnavailable)?;
-        let request = build(id, thread)?;
-        self.reserve(request.clone())?;
-        self.goal_mutation_fence = Some((id, self.goal_notification_generation));
+        let request = self.reserve(build(id, &self.thread()?)?)?;
+        self.goal.mutation_fence = Some((id, self.goal.notifications));
         Ok(request)
     }
 
     pub(crate) fn goal_mutation_failed(&mut self, id: u64) {
-        if self
-            .goal_mutation_fence
-            .is_some_and(|(pending, _)| pending == id)
-        {
-            self.goal_mutation_fence = None;
+        if holds(self.goal.mutation_fence, id) {
+            self.goal.mutation_fence = None;
         }
     }
 
     pub(crate) fn goal_mutation_delivery_unknown(&mut self, id: u64) {
-        if self
-            .goal_mutation_fence
-            .is_some_and(|(pending, _)| pending == id)
-        {
-            self.goal_state = GoalState::Unavailable;
+        if holds(self.goal.mutation_fence, id) {
+            self.goal.state = GoalState::Unavailable;
         }
     }
 
     pub(crate) fn goal_mutation_result(
         &mut self,
         id: u64,
-        kind: super::super::request::RequestKind,
+        kind: RequestKind,
         result: Option<&Value>,
     ) -> bool {
-        let Some((pending, generation)) = self.goal_mutation_fence.take() else {
+        let fence = self.goal.mutation_fence.take();
+        let Some((_, before)) = fence.filter(|(pending, _)| *pending == id) else {
             return false;
         };
-        if pending != id {
-            return false;
-        }
-        let next = match kind {
-            super::super::request::RequestKind::GoalPause => result
-                .and_then(|value| value.get("goal"))
-                .and_then(|value| goal_snapshot(value).ok())
-                .filter(|snapshot| snapshot.status == sage_acp_core::GoalStatus::Paused)
+        let next = result.and_then(|result| match kind {
+            RequestKind::GoalPause => goal_snapshot(result.field("goal")?)
+                .filter(|snapshot| snapshot.status == GoalStatus::Paused)
                 .map(|snapshot| GoalState::Goal { snapshot }),
-            super::super::request::RequestKind::GoalClear => match result
-                .and_then(|value| value.get("cleared"))
-                .and_then(Value::as_bool)
-            {
-                Some(true) => Some(GoalState::NoGoal),
-                _ => None,
-            },
+            RequestKind::GoalClear => (result.flag("cleared")?).then_some(GoalState::NoGoal),
             _ => None,
-        };
-        if let Some(next) = next {
-            if generation == self.goal_notification_generation {
-                self.goal_state = next;
-            }
-            true
-        } else {
-            false
+        });
+        let applied = next.is_some();
+        if let Some(next) = next.filter(|_| before == self.goal.notifications) {
+            self.goal.state = next;
         }
+        applied
     }
 
     pub(crate) fn goal_updated(&mut self, value: &Value) {
-        if !self.goal_supported() {
-            return;
-        }
-        self.goal_notification_generation = self.goal_notification_generation.saturating_add(1);
-        self.goal_state = match goal_snapshot(value) {
-            Ok(snapshot) => GoalState::Goal { snapshot },
-            Err(_) => GoalState::Unavailable,
-        };
+        self.goal_notified(shown_goal(value));
     }
 
     pub(crate) fn goal_cleared(&mut self) {
+        self.goal_notified(GoalState::NoGoal);
+    }
+
+    fn goal_notified(&mut self, state: GoalState) {
         if self.goal_supported() {
-            self.goal_notification_generation = self.goal_notification_generation.saturating_add(1);
-            self.goal_state = GoalState::NoGoal;
+            self.goal.notifications = self.goal.notifications.saturating_add(1);
+            self.goal.state = state;
         }
     }
 
@@ -194,95 +160,64 @@ impl CodexAdapter {
         &mut self,
         id: u64,
         value: Option<&Value>,
-    ) -> Result<(), GoalResultError> {
-        let Some((pending_id, generation)) = self.goal_get_fence.take() else {
-            return Err(GoalResultError::NotPending);
-        };
-        if pending_id != id {
-            return Err(GoalResultError::ForeignResponse);
+    ) -> Result<(), IngressError> {
+        let fence = self.goal.get_fence.take();
+        let (_, before) =
+            (fence.filter(|(pending, _)| *pending == id)).ok_or(IngressError::Malformed)?;
+        if before == self.goal.notifications {
+            self.goal.state = match value {
+                None => GoalState::Unavailable,
+                Some(Value::Null) => GoalState::NoGoal,
+                Some(goal) => shown_goal(goal),
+            };
         }
-        if generation != self.goal_notification_generation {
-            return Ok(());
-        }
-        self.goal_state = match value {
-            None => GoalState::Unavailable,
-            Some(Value::Null) => GoalState::NoGoal,
-            Some(goal) => match goal_snapshot(goal) {
-                Ok(snapshot) => GoalState::Goal { snapshot },
-                Err(_) => GoalState::Unavailable,
-            },
-        };
         Ok(())
     }
 
     pub(crate) fn goal_get_failed(&mut self, id: u64) {
-        if self
-            .goal_get_fence
-            .is_some_and(|(pending_id, _)| pending_id == id)
-        {
-            self.goal_get_fence = None;
-            if matches!(self.goal_state, GoalState::Loading) {
-                self.goal_state = GoalState::Unavailable;
-            }
+        self.goal_get_delivery_unknown(id);
+        if holds(self.goal.get_fence, id) {
+            self.goal.get_fence = None;
         }
     }
 
     pub(crate) fn goal_get_delivery_unknown(&mut self, id: u64) {
-        if self
-            .goal_get_fence
-            .is_some_and(|(pending_id, _)| pending_id == id)
-            && matches!(self.goal_state, GoalState::Loading)
-        {
-            self.goal_state = GoalState::Unavailable;
+        if holds(self.goal.get_fence, id) && self.goal.state == GoalState::Loading {
+            self.goal.state = GoalState::Unavailable;
         }
     }
 }
 
-fn goal_snapshot(value: &Value) -> Result<GoalSnapshot, GoalSnapshotError> {
-    let object = value.as_object().ok_or(GoalSnapshotError::ObjectMissing)?;
-    let objective = object
-        .text("objective")
-        .filter(|s| valid_objective(s))
-        .ok_or(GoalSnapshotError::ObjectiveInvalid)?;
-    let status = match object.text("status") {
-        Some("active") => GoalStatus::Active,
-        Some("paused") => GoalStatus::Paused,
-        Some("blocked") => GoalStatus::Blocked,
-        Some("usageLimited") => GoalStatus::UsageLimited,
-        Some("budgetLimited") => GoalStatus::BudgetLimited,
-        Some("complete") => GoalStatus::Complete,
-        _ => return Err(GoalSnapshotError::StatusInvalid),
-    };
-    let number = |key: &'static str| -> Result<u64, GoalSnapshotError> {
-        object
-            .number(key)
-            .filter(|value| *value <= 9_007_199_254_740_991)
-            .ok_or(GoalSnapshotError::FieldInvalid(key))
-    };
-    let timestamp = |key: &'static str| -> Result<Option<String>, GoalSnapshotError> {
-        object
-            .get(key)
-            .and_then(Value::as_i64)
-            .map(|value| Some(value.to_string()))
-            .ok_or(GoalSnapshotError::FieldInvalid(key))
-    };
-    let token_budget = match object.get("tokenBudget") {
-        None | Some(Value::Null) => None,
-        Some(value) => Some(
-            value
-                .as_u64()
-                .filter(|value| *value <= 9_007_199_254_740_991)
-                .ok_or(GoalSnapshotError::FieldInvalid("tokenBudget"))?,
-        ),
-    };
-    Ok(GoalSnapshot {
-        objective: objective.to_owned(),
-        status,
-        token_budget,
-        tokens_used: number("tokensUsed")?,
-        time_used_seconds: number("timeUsedSeconds")?,
-        created_at: timestamp("createdAt")?,
-        updated_at: timestamp("updatedAt")?,
+fn shown_goal(value: &Value) -> GoalState {
+    goal_snapshot(value).map_or(GoalState::Unavailable, |snapshot| GoalState::Goal {
+        snapshot,
+    })
+}
+
+fn goal_snapshot(value: &Value) -> Option<GoalSnapshot> {
+    let safe = |value: &Value| value.as_u64().filter(|value| *value <= SAFE_INTEGER_MAX);
+    let timestamp = |key| Some(value.field(key)?.as_i64()?.to_string());
+    Some(GoalSnapshot {
+        objective: (value.text("objective"))
+            .filter(|objective| valid_objective(objective))?
+            .to_owned(),
+        status: match value.text("status")? {
+            "active" => GoalStatus::Active,
+            "paused" => GoalStatus::Paused,
+            "blocked" => GoalStatus::Blocked,
+            "usageLimited" => GoalStatus::UsageLimited,
+            "budgetLimited" => GoalStatus::BudgetLimited,
+            "complete" => GoalStatus::Complete,
+            _ => return None,
+        },
+        token_budget: match value.field("tokenBudget") {
+            None | Some(Value::Null) => None,
+            Some(budget) => Some(safe(budget)?),
+        },
+        tokens_used: safe(value.field("tokensUsed")?)?,
+        time_used_seconds: safe(value.field("timeUsedSeconds")?)?,
+        created_at: Some(timestamp("createdAt")?),
+        updated_at: Some(timestamp("updatedAt")?),
         progress: None,
     })
 }

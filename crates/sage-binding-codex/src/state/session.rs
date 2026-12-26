@@ -8,24 +8,15 @@ use sage_acp_protocol::{contract::RequiredText, intent::ModelId};
 impl CodexAdapter {
     pub(crate) fn thread_session_id(&self, value: &str) -> Result<ScopedExternalId, AdapterError> {
         self.expect_thread(value)?;
-        let thread = self
-            .external_thread_id
-            .clone()
-            .ok_or(AdapterError::ForeignIdentity)?;
-        Ok(self.scoped(ExternalKind::Session, thread))
+        Ok(self.scoped(ExternalKind::Session, self.thread()?))
     }
 
     pub fn project_root(&self, value: String) -> Result<NativeProjectRoot, AdapterError> {
-        NativeProjectRoot::new(self.platform, value).map_err(AdapterError::Request)
+        Ok(NativeProjectRoot::new(self.platform, value)?)
     }
 
     pub fn initialize(&mut self, id: u64) -> Result<OutgoingRequest, AdapterError> {
-        if self.negotiated.is_some()
-            || self
-                .pending
-                .iter()
-                .any(|(_, kind)| *kind == RequestKind::Initialize)
-        {
+        if self.negotiated.is_some() || self.awaits(RequestKind::Initialize) {
             return Err(AdapterError::AlreadyInitialized);
         }
         self.reserve(OutgoingRequest::initialize(id)?)
@@ -33,7 +24,7 @@ impl CodexAdapter {
 
     pub fn initialized(&self) -> Result<Vec<u8>, AdapterError> {
         self.require_method(|_| true)?;
-        initialized_notification().map_err(AdapterError::Request)
+        Ok(initialized_notification()?)
     }
 
     pub fn start(
@@ -43,10 +34,7 @@ impl CodexAdapter {
         model: Option<&ModelId>,
     ) -> Result<OutgoingRequest, AdapterError> {
         self.require_method(|methods| methods.snapshot.new_session)?;
-        let request = self.reserve(OutgoingRequest::start(id, root, model)?)?;
-        self.native_root = Some(root.clone());
-        self.skills_root(root.as_str());
-        Ok(request)
+        self.open(root, OutgoingRequest::start(id, root, model)?)
     }
 
     pub fn resume(
@@ -57,12 +45,16 @@ impl CodexAdapter {
         model: Option<&ModelId>,
     ) -> Result<OutgoingRequest, AdapterError> {
         self.require_method(|methods| methods.snapshot.resume_session)?;
-        let request = self.reserve(OutgoingRequest::resume(
-            id,
-            external_thread_id,
-            root,
-            model,
-        )?)?;
+        let request = OutgoingRequest::resume(id, external_thread_id, root, model)?;
+        self.open(root, request)
+    }
+
+    fn open(
+        &mut self,
+        root: &NativeProjectRoot,
+        request: OutgoingRequest,
+    ) -> Result<OutgoingRequest, AdapterError> {
+        let request = self.reserve(request)?;
         self.native_root = Some(root.clone());
         self.skills_root(root.as_str());
         Ok(request)
@@ -88,25 +80,18 @@ impl CodexAdapter {
 
     pub fn cancel(&mut self, id: u64) -> Result<OutgoingRequest, AdapterError> {
         self.require_method(|methods| methods.snapshot.cancel)?;
-        let thread = self
-            .external_thread_id
-            .clone()
-            .ok_or(AdapterError::SessionUnavailable)?;
-        let turn = self
-            .active_turn_id
-            .clone()
-            .ok_or(AdapterError::TurnUnavailable)?;
+        let thread = self.thread()?;
+        let turn = self.active_turn_id()?;
         let request = self.reserve(OutgoingRequest::interrupt(id, &thread, &turn)?)?;
-        self.active_turn_user_stop = true;
+        if let Some(active) = &mut self.active_turn {
+            active.user_stop = true;
+        }
         Ok(request)
     }
 
     pub fn close(&mut self, id: u64) -> Result<OutgoingRequest, AdapterError> {
         self.require_method(|methods| methods.snapshot.close_session)?;
-        let thread = self
-            .external_thread_id
-            .clone()
-            .ok_or(AdapterError::SessionUnavailable)?;
+        let thread = self.thread()?;
         self.reserve(OutgoingRequest::unsubscribe(id, &thread)?)
     }
 }

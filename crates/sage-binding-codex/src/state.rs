@@ -1,3 +1,4 @@
+mod abandoned;
 mod action_handoff;
 pub(crate) mod always;
 mod background_terminals;
@@ -13,14 +14,14 @@ mod errors;
 mod goal;
 mod hook_runs;
 mod mcp;
-pub(crate) use mcp::{McpListAnswer, McpTracking, unbounded_mcp_list};
+pub(crate) use mcp::{McpListAnswer, unbounded_mcp_list};
 mod mcp_tools;
 mod native_read;
-mod permission_resolution;
+mod notices;
 mod permissions;
-use permissions::PermissionRequestEntry;
-pub(crate) use permissions::PermissionRequestParams;
-pub(crate) use permissions::{ASYNC_USER_INPUT_TOOL, ELICITATION_METHOD, USER_INPUT_METHOD};
+pub(crate) use permissions::{
+    ASYNC_USER_INPUT_TOOL, ELICITATION_METHOD, PermissionRequest, USER_INPUT_METHOD,
+};
 mod provisional;
 mod rate_limits;
 mod revert;
@@ -28,8 +29,7 @@ mod revert;
 const REJECTED_TURN: &str = "rejected-";
 mod session;
 mod skills;
-mod turn_end;
-mod turn_errors;
+mod threads;
 mod turn_prompt;
 mod turn_spend;
 mod turn_starts;
@@ -40,15 +40,16 @@ pub(crate) use errors::{TurnStartedRejection, ingress_error_note};
 
 use command_snapshots::CommandItemSnapshots;
 pub(crate) use command_snapshots::CommandSnapshot;
-pub(crate) use turn_end::PlanEntries;
-pub(crate) use turn_starts::WarningKind;
-use turn_starts::{CorrelationMatch, TurnStartCorrelations};
-pub(crate) use turns::SubagentLabels;
+pub(crate) use notices::WarningKind;
+use turn_starts::{StartState, TurnStarts};
 
 use sage_acp_protocol::{
-    contract::{RequiredText, RuntimeEpoch, SafeText, SageAgentSessionId},
-    intent::{CapabilitySnapshotV1, ExternalId, session_event::SessionScopedEvent},
-    lifecycle::{ItemLifecycle, TurnState},
+    contract::{BoundedVec, RequiredText, RuntimeEpoch, SafeText, SageAgentSessionId},
+    intent::{
+        CapabilitySnapshotV1, ExternalId, MAX_PLAN_ENTRIES, NormalizedPlanEntry,
+        session_event::{SessionActivity, SessionScopedEvent},
+    },
+    lifecycle::TurnState,
 };
 use sage_core::limits::LIMITS;
 
@@ -58,7 +59,15 @@ use super::{
     request::{OutgoingRequest, RequestKind},
 };
 
-const TERMINAL_ID_BYTES: usize = 128 * 1024;
+pub(crate) type PlanEntries = BoundedVec<NormalizedPlanEntry, MAX_PLAN_ENTRIES>;
+type ClientMessageId = RequiredText<512>;
+
+fn push_bounded<T>(rows: &mut Vec<T>, maximum: usize, row: T) {
+    if rows.len() >= maximum {
+        rows.remove(0);
+    }
+    rows.push(row);
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ExternalKind {
@@ -79,22 +88,6 @@ pub struct ScopedExternalId {
     pub external_id: ExternalId,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-struct ItemTerminal {
-    id: String,
-    state: ItemLifecycle,
-}
-
-#[derive(Clone, Debug, PartialEq)]
-struct TurnTombstone {
-    id: ExternalId,
-    client_message_id: RequiredText<512>,
-    state: TurnState,
-    item_terminals: Vec<ItemTerminal>,
-    terminal_id_bytes: usize,
-    unretried_error_fingerprints: Vec<[u8; 32]>,
-}
-
 #[derive(Debug, Clone, PartialEq)]
 struct NegotiatedMethods {
     snapshot: CapabilitySnapshotV1,
@@ -113,14 +106,6 @@ pub(crate) enum TurnBinding {
 pub(crate) struct FilesToApprove {
     pub(crate) names: String,
     pub(crate) shown_changes: String,
-}
-
-#[derive(Clone, Debug, PartialEq)]
-struct ProvisionalTurn {
-    response_id: ExternalId,
-    started_id: Option<ExternalId>,
-    client_message_id: RequiredText<512>,
-    deadline: std::time::Instant,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -157,41 +142,32 @@ pub struct CodexAdapter {
     said_edits_are_refused: bool,
     files_awaiting_approval: Vec<((String, String), FilesToApprove)>,
     recent_warnings: Vec<(WarningKind, String)>,
-    turn_start_correlations: TurnStartCorrelations,
-    active_turn_id: Option<ExternalId>,
-    provisional_turn: Option<ProvisionalTurn>,
+    turn_starts: TurnStarts,
+    provisional_turn: Option<provisional::ProvisionalTurn>,
     action_handoff: Option<action_handoff::ActionHandoff>,
     native_turn: action_handoff::NativeTurn,
     deferred_interrupt: bool,
-    active_turn_client_message_id: Option<RequiredText<512>>,
-    active_item_terminals: Vec<ItemTerminal>,
-    active_terminal_id_bytes: usize,
-    active_unretried_error_fingerprints: Vec<[u8; 32]>,
-    active_turn_user_stop: bool,
-    active_turn_plan: Option<turn_end::PlanEntries>,
-    previous_turn: Option<TurnTombstone>,
-    older_turns: std::collections::VecDeque<ExternalId>,
+    active_turn: Option<turns::TurnRecord>,
+    previous_turn: Option<turns::TurnRecord>,
+    older_turns: Vec<ExternalId>,
     command_item_snapshots: CommandItemSnapshots,
-    running_mcp_tools: mcp_tools::RunningMcpTools,
-    running_hooks: hook_runs::RunningHooks,
+    running_mcp_tools: Vec<mcp_tools::RunningMcpTool>,
+    running_hooks: Vec<SessionActivity>,
     compactions: compactions::Compactions,
-    subagent_labels: SubagentLabels,
+    subagent_labels: Vec<(SafeText<512>, SafeText<512>)>,
     child_threads: Vec<SafeText<512>>,
     bound_child_threads: Vec<SafeText<512>>,
     unknown_child_notification_reported: bool,
-    permission_requests: Vec<PermissionRequestEntry>,
-    goal_state: sage_acp_core::GoalState,
-    goal_notification_generation: u64,
-    goal_get_fence: Option<(u64, u64)>,
-    goal_mutation_fence: Option<(u64, u64)>,
+    permission_requests: Vec<PermissionRequest>,
+    goal: goal::Goal,
     pending_read: Option<(u64, sage_acp_core::NativeRead)>,
     child_read_tombstone: Option<u64>,
-    abandoned_reads: Vec<u64>,
+    abandoned: Vec<(u64, RequestKind)>,
+    rate_limits_blocked: bool,
     native_root: Option<super::request::NativeProjectRoot>,
     listed_sessions: Vec<String>,
-    rate_limits_abandoned: rate_limits::AbandonedReads,
-    terminals_tombstones: Vec<u64>,
-    mcp: McpTracking,
+    mcp_refresh_queued: bool,
+    mcp_revision: u64,
     skills: skills::Skills,
     pending_fork: Option<u64>,
     forks: fork::ForkLedger,
@@ -203,12 +179,12 @@ pub struct CodexAdapter {
 
 impl CodexAdapter {
     pub(crate) fn has_active_turn(&self) -> bool {
-        self.active_turn_id.is_some()
+        self.active_turn.is_some()
     }
 
     pub(crate) fn root_names_turn(&self, root: &str) -> bool {
-        match &self.active_turn_id {
-            Some(active) => active.as_str() == root,
+        match &self.active_turn {
+            Some(active) => active.id.as_str() == root,
             None => {
                 let mut starts = self.pending.iter().filter(|(_, kind)| kind.starts_turn());
                 matches!(
@@ -217,14 +193,6 @@ impl CodexAdapter {
                 )
             }
         }
-    }
-
-    pub(crate) fn mark_browser_mcp_failure_reported(&mut self) -> bool {
-        if self.browser_mcp_failure_reported {
-            return false;
-        }
-        self.browser_mcp_failure_reported = true;
-        true
     }
 
     pub(crate) fn has_bound_thread(&self) -> bool {
@@ -247,35 +215,25 @@ impl CodexAdapter {
     }
 
     pub fn reject_before_write(&mut self, id: u64) -> Result<(), AdapterError> {
-        let kind = self.pending_kind(id).ok_or(AdapterError::ForeignRequest)?;
-        if kind.starts_turn() {
-            self.turn_start_correlations.discard_pending(id)?;
-            self.deferred_interrupt = false;
-        }
-        if kind == RequestKind::GoalGet {
-            self.goal_get_failed(id);
-        }
-        if matches!(kind, RequestKind::GoalPause | RequestKind::GoalClear) {
-            self.goal_mutation_fence = None;
-        }
-        if kind.is_native_read() {
-            self.pending_read = None;
-        }
-        if kind == RequestKind::SkillsList {
-            self.skills_unsent();
-        }
-        if kind == RequestKind::Interrupt {
-            self.active_turn_user_stop = self
-                .pending
-                .iter()
-                .any(|&(other, pending)| other != id && pending == RequestKind::Interrupt);
-        }
-        if kind == RequestKind::Fork {
-            self.pending_fork = None;
+        match self.pending_kind(id).ok_or(AdapterError::ForeignRequest)? {
+            kind if kind.starts_turn() => {
+                self.turn_starts.discard_pending(id)?;
+                self.deferred_interrupt = false;
+            }
+            kind if kind.is_native_read() => self.pending_read = None,
+            RequestKind::GoalGet => self.goal_get_failed(id),
+            RequestKind::GoalPause | RequestKind::GoalClear => self.goal.mutation_fence = None,
+            RequestKind::SkillsList => self.skills_unsent(),
+            RequestKind::Fork => self.pending_fork = None,
+            _ => {}
         }
         self.forks.release_unwritten(id);
-        let removed = self.remove_pending(id);
-        debug_assert_eq!(removed, Some(kind));
+        if self.take_pending(id) == Some(RequestKind::Interrupt) {
+            let still_stopping = self.awaits(RequestKind::Interrupt);
+            if let Some(active) = &mut self.active_turn {
+                active.user_stop = still_stopping;
+            }
+        }
         Ok(())
     }
 
@@ -283,10 +241,6 @@ impl CodexAdapter {
         self.pending
             .iter()
             .find_map(|(pending, kind)| (*pending == id).then_some(*kind))
-    }
-
-    pub(crate) fn awaits(&self, kind: RequestKind) -> bool {
-        self.pending.iter().any(|(_, pending)| *pending == kind)
     }
 
     pub fn ingest<M: ResourceMapper + ?Sized>(
@@ -307,36 +261,31 @@ impl CodexAdapter {
     }
 
     pub(super) fn take_pending(&mut self, id: u64) -> Option<RequestKind> {
-        self.remove_pending(id)
+        let index = (self.pending.iter()).position(|(pending, _)| *pending == id)?;
+        Some(self.pending.swap_remove(index).1)
     }
 
     pub(super) fn fail_turn_start(&mut self, id: u64) -> Result<TurnStartFailure, AdapterError> {
         if !self.pending_kind(id).is_some_and(RequestKind::starts_turn) {
             return Err(AdapterError::TurnIntentConflict);
         }
-        let result = self.fail_correlation(id)?;
+        let result = self.fail_start(id)?;
         self.finish_turn_start_response(id)?;
         Ok(result)
     }
 
-    fn fail_correlation(&mut self, id: u64) -> Result<TurnStartFailure, AdapterError> {
-        Ok(match self.turn_start_correlations.failure(id)? {
-            CorrelationMatch::Pending(client) => {
-                self.active_turn_client_message_id = Some(client);
-                self.active_turn_id = Some(ExternalId::new(
-                    "externalTurnId",
-                    format!("{REJECTED_TURN}{id}"),
-                )?);
-                self.accept_active_failure().map(TurnStartFailure::Failed)?
+    fn fail_start(&mut self, id: u64) -> Result<TurnStartFailure, AdapterError> {
+        let start = self.turn_starts.find(id)?;
+        match start.state {
+            StartState::Pending => {
+                let turn = ExternalId::new("externalTurnId", format!("{REJECTED_TURN}{id}"))?;
+                self.begin_turn(turn, start.client_message_id);
             }
-            CorrelationMatch::Active { turn_id, .. }
-                if self.active_turn_id.as_ref() == Some(&turn_id) =>
-            {
-                self.accept_active_failure().map(TurnStartFailure::Failed)?
-            }
-            CorrelationMatch::Terminal { .. } => TurnStartFailure::Late,
-            CorrelationMatch::Active { .. } => return Err(AdapterError::TurnIntentConflict),
-        })
+            StartState::Active(turn) if self.is_active_turn(turn.as_str()) => {}
+            StartState::Active(_) => return Err(AdapterError::TurnIntentConflict),
+            StartState::Terminal(_) => return Ok(TurnStartFailure::Late),
+        }
+        self.fail_active_turn().map(TurnStartFailure::Failed)
     }
 
     pub(super) fn fail_pending_turn_start(&mut self) -> Result<TurnStartFailure, AdapterError> {
@@ -351,36 +300,26 @@ impl CodexAdapter {
         }
     }
 
-    pub(super) fn fail_interrupt(&mut self) -> Result<ScopedExternalId, AdapterError> {
-        self.accept_active_failure()
-    }
-
-    fn accept_active_failure(&mut self) -> Result<ScopedExternalId, AdapterError> {
-        let id = self
-            .active_turn_id
-            .as_ref()
-            .ok_or(AdapterError::TurnUnavailable)?
-            .as_str()
-            .to_owned();
-        let scoped = self.scoped_turn(&id)?;
-        self.accept_turn_terminal(&id, TurnState::Failed)?;
+    pub(super) fn fail_active_turn(&mut self) -> Result<ScopedExternalId, AdapterError> {
+        let id = self.active_turn_id()?;
+        let scoped = self.scoped_turn(id.as_str())?;
+        self.accept_turn_terminal(id.as_str(), TurnState::Failed)?;
         Ok(scoped)
     }
 
-    fn remove_pending(&mut self, id: u64) -> Option<RequestKind> {
-        let index = self
-            .pending
-            .iter()
-            .position(|(pending, _)| *pending == id)?;
-        Some(self.pending.swap_remove(index).1)
+    fn active_turn_id(&self) -> Result<ExternalId, AdapterError> {
+        let active = self.active_turn.as_ref();
+        active
+            .map(|turn| turn.id.clone())
+            .ok_or(AdapterError::TurnUnavailable)
     }
 
     pub(super) fn finish_turn_start_response(&mut self, id: u64) -> Result<(), AdapterError> {
         if !self.pending_kind(id).is_some_and(RequestKind::starts_turn) {
             return Err(AdapterError::TurnIntentConflict);
         }
-        self.turn_start_correlations.consume(id)?;
-        self.remove_pending(id);
+        self.turn_starts.consume(id)?;
+        self.take_pending(id);
         Ok(())
     }
 
@@ -388,7 +327,7 @@ impl CodexAdapter {
         if self.pending.len() >= LIMITS.queues.outstanding_rpc_per_session as usize {
             return Err(AdapterError::PendingFull);
         }
-        if self.pending.iter().any(|(id, _)| *id == request.id) {
+        if self.pending_kind(request.id).is_some() {
             return Err(AdapterError::DuplicateRequestId);
         }
         self.pending.push((request.id, request.kind));

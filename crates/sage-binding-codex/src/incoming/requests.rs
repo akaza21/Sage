@@ -7,13 +7,14 @@ use sage_acp_protocol::{
     access_mode::SessionAccessMode,
     contract::BoundedVec,
     intent::{NormalizedPayload, PermissionOptionKind, ToolCategory, user_input::UserInputRequest},
+    lifecycle::ServerRequestState,
 };
 use sage_core::limits::LIMITS;
 
 use super::super::CODEX_BROWSE_TOOL_NAME;
 use super::super::state::{
     ASYNC_USER_INPUT_TOOL, CodexAdapter, ELICITATION_METHOD, ExternalKind, PermissionRegistration,
-    PermissionRequestParams, USER_INPUT_METHOD,
+    PermissionRequest, USER_INPUT_METHOD,
 };
 use super::{
     DenyResponse, IncomingEvent, IngressDisposition, IngressError, record_unprojected,
@@ -110,13 +111,14 @@ fn project_server_request(
     } = request;
     let request_id = request_id_text(request.object.get("id").ok_or(IngressError::Malformed)?)?;
     let external_request = match adapter
-        .register_permission_request(PermissionRequestParams {
-            request_id: &request_id,
+        .register_permission_request(PermissionRequest {
+            id: request_id,
             fingerprint: request_fingerprint(request.object),
-            method: request.method,
-            turn_id: turn,
-            item_id: item,
-            response: &bytes,
+            method: request.method.to_owned(),
+            turn_id: turn.to_owned(),
+            item_id: item.to_owned(),
+            response: bytes.clone(),
+            state: ServerRequestState::Received,
             form: request.form,
             requested_permissions: request.requested_permissions,
         })

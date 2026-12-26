@@ -2,12 +2,25 @@ use serde::Deserialize;
 use serde_json::{Map, Value};
 
 use super::{AdapterError, CodexAdapter, RequestKind};
-
-const MAX_ABANDONED_LISTS: usize = 4;
 use crate::request::OutgoingRequest;
 use sage_acp_core::{CodexMcpPage, McpAuthUrl, McpInventory, MessageFields, NativeRpcReply};
 use sage_acp_protocol::{contract::SafeText, session_control::SessionControl};
 use sage_core::text::truncate_utf8;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum McpListAnswer {
+    Awaited,
+    RefreshAwaited,
+    Abandoned,
+}
+
+fn is_read(kind: RequestKind) -> bool {
+    matches!(kind, RequestKind::McpList | RequestKind::McpSignIn)
+}
+
+fn is_refresh(kind: RequestKind) -> bool {
+    kind == RequestKind::McpListRefresh
+}
 
 impl CodexAdapter {
     pub(crate) fn mcp_request(
@@ -15,18 +28,13 @@ impl CodexAdapter {
         id: u64,
         control: &SessionControl,
     ) -> Result<OutgoingRequest, AdapterError> {
-        if self.negotiated.is_none() {
-            return Err(AdapterError::CapabilityUnavailable);
-        }
+        self.require_method(|_| true)?;
         let held = !matches!(control, SessionControl::ReloadMcpServers)
-            && self.mcp.read_tombstones.len() >= MAX_ABANDONED_LISTS;
+            && self.abandoned_too_many(is_read);
         if self.mcp_pending() || held {
             return Err(AdapterError::TurnIntentConflict);
         }
-        let thread = self
-            .external_thread_id
-            .clone()
-            .ok_or(AdapterError::SessionUnavailable)?;
+        let thread = self.thread()?;
         let request = match control {
             SessionControl::ReadMcpServers => OutgoingRequest::mcp_list(id, &thread)?,
             SessionControl::ReloadMcpServers => OutgoingRequest::mcp_reload(id)?,
@@ -39,122 +47,66 @@ impl CodexAdapter {
     }
 
     pub(crate) fn mcp_pending(&self) -> bool {
-        self.pending.iter().any(|(_, kind)| is_mcp(*kind))
+        self.pending_id(|kind| is_read(kind) || kind == RequestKind::McpReload)
+            .is_some()
     }
 
     pub(crate) fn abandon_mcp_read(&mut self) {
-        let read = self
-            .pending
-            .iter()
-            .find(|(_, kind)| matches!(kind, RequestKind::McpList | RequestKind::McpSignIn))
-            .map(|(id, _)| *id);
-        if let Some(id) = read {
-            self.take_pending(id);
-            self.mcp.read_tombstones.push(id);
-        }
+        self.abandon(is_read);
     }
 
     pub(super) fn mcp_list_awaited(&self) -> bool {
-        !self.mcp.read_tombstones.is_empty() || self.awaits(RequestKind::McpList)
+        self.abandoned(is_read) > 0 || self.awaits(RequestKind::McpList)
     }
 
     pub(crate) fn take_mcp_list_answer(&mut self, id: u64) -> Option<McpListAnswer> {
-        if self.take_mcp_tombstone(id) {
+        if self.take_abandoned(id, |kind| is_read(kind) || is_refresh(kind)) {
             return Some(McpListAnswer::Abandoned);
         }
-        if self.take_mcp_refresh_tombstone(id) {
-            return Some(McpListAnswer::RefreshAbandoned);
-        }
-        match self.pending_kind(id) {
-            Some(RequestKind::McpList) => {
-                self.take_pending(id);
-                Some(McpListAnswer::Awaited)
-            }
-            Some(RequestKind::McpListRefresh) => {
-                self.take_pending(id);
-                Some(McpListAnswer::RefreshAwaited)
-            }
-            _ => None,
-        }
+        let answer = match self.pending_kind(id)? {
+            RequestKind::McpList => McpListAnswer::Awaited,
+            RequestKind::McpListRefresh => McpListAnswer::RefreshAwaited,
+            _ => return None,
+        };
+        self.take_pending(id);
+        Some(answer)
     }
 
     pub(crate) fn queue_mcp_refresh(&mut self) {
-        self.mcp.refresh_queued = true;
+        self.mcp_refresh_queued = true;
     }
 
     pub(crate) fn has_queued_mcp_refresh(&self) -> bool {
-        self.mcp.refresh_queued
+        self.mcp_refresh_queued
     }
 
     pub(crate) fn can_start_mcp_refresh(&self) -> bool {
         self.negotiated.is_some()
             && self.external_thread_id.is_some()
             && !self.awaits(RequestKind::McpListRefresh)
-            && self.mcp.refresh_tombstones.len() < MAX_ABANDONED_LISTS
+            && !self.abandoned_too_many(is_refresh)
     }
 
     pub(crate) fn start_mcp_refresh(&mut self, id: u64) -> Result<OutgoingRequest, AdapterError> {
         if !self.can_start_mcp_refresh() {
             return Err(AdapterError::TurnIntentConflict);
         }
-        let thread = self
-            .external_thread_id
-            .clone()
-            .ok_or(AdapterError::SessionUnavailable)?;
-        let request = OutgoingRequest::mcp_list_refresh(id, &thread)?;
-        let reserved = self.reserve(request)?;
-        self.mcp.refresh_queued = false;
-        Ok(reserved)
+        let request = OutgoingRequest::mcp_list_refresh(id, &self.thread()?)?;
+        let request = self.reserve(request)?;
+        self.mcp_refresh_queued = false;
+        Ok(request)
     }
 
     pub(crate) fn complete_mcp_refresh(&mut self, updated: bool) {
-        if updated {
-            self.mcp.revision = self.mcp.revision.saturating_add(1);
-        }
+        self.mcp_revision = self.mcp_revision.saturating_add(u64::from(updated));
     }
 
-    pub(crate) fn abandon_mcp_refresh(&mut self, id: u64) {
-        if self.pending_kind(id) == Some(RequestKind::McpListRefresh) {
-            self.take_pending(id);
-            if self.mcp.refresh_tombstones.len() < MAX_ABANDONED_LISTS {
-                self.mcp.refresh_tombstones.push(id);
-            }
-        }
+    pub(crate) fn abandon_mcp_refresh(&mut self) {
+        self.abandon(is_refresh);
     }
 
     pub fn mcp_revision(&self) -> u64 {
-        self.mcp.revision
-    }
-
-    pub(crate) fn mcp_list_oversized(&mut self, id: u64) -> bool {
-        self.take_mcp_list_answer(id) == Some(McpListAnswer::Awaited)
-    }
-
-    pub(crate) fn take_mcp_tombstone(&mut self, id: u64) -> bool {
-        let before = self.mcp.read_tombstones.len();
-        self.mcp.read_tombstones.retain(|dead| *dead != id);
-        self.mcp.read_tombstones.len() != before
-    }
-
-    pub(crate) fn take_mcp_refresh_tombstone(&mut self, id: u64) -> bool {
-        let before = self.mcp.refresh_tombstones.len();
-        self.mcp.refresh_tombstones.retain(|dead| *dead != id);
-        self.mcp.refresh_tombstones.len() != before
-    }
-
-    pub(crate) fn finish_mcp_refresh(
-        &mut self,
-        id: u64,
-        response: &Map<String, Value>,
-    ) -> super::super::incoming::IncomingEvent {
-        self.take_pending(id);
-        if response.get("error").is_some() {
-            return super::super::incoming::IncomingEvent::McpListRefreshed { updated: false };
-        }
-        let updated = response
-            .get("result")
-            .is_some_and(|result| CodexMcpPage::deserialize(result).is_ok());
-        super::super::incoming::IncomingEvent::McpListRefreshed { updated }
+        self.mcp_revision
     }
 
     pub(crate) fn complete_mcp(
@@ -163,45 +115,22 @@ impl CodexAdapter {
         kind: RequestKind,
         response: &Map<String, Value>,
     ) -> NativeRpcReply {
-        let removed = self.take_pending(id);
-        debug_assert_eq!(removed, Some(kind));
+        self.take_pending(id);
         if let Some(error) = response.get("error") {
-            return NativeRpcReply::ControlRefused(error.text("message").and_then(reason));
+            return refused(error.text("message"));
         }
         let result = response.get("result");
-        match kind {
+        let reply = match kind {
             RequestKind::McpList => result
                 .and_then(|result| CodexMcpPage::deserialize(result).ok())
-                .map_or(NativeRpcReply::Rejected, |page| {
-                    NativeRpcReply::McpServers(McpInventory::from_codex(
-                        page,
-                        sage_acp_core::available(),
-                    ))
-                }),
+                .map(servers),
             RequestKind::McpSignIn => result
-                .and_then(|result| result.get("authorizationUrl"))
-                .and_then(Value::as_str)
-                .and_then(McpAuthUrl::parse)
-                .map_or(NativeRpcReply::Rejected, NativeRpcReply::McpSignIn),
-            _ => NativeRpcReply::Controlled(None),
-        }
+                .and_then(|result| McpAuthUrl::parse(result.text("authorizationUrl")?))
+                .map(NativeRpcReply::McpSignIn),
+            _ => Some(NativeRpcReply::Controlled(None)),
+        };
+        reply.unwrap_or(NativeRpcReply::Rejected)
     }
-}
-
-#[derive(Debug, Default, Clone, PartialEq, Eq)]
-pub(crate) struct McpTracking {
-    read_tombstones: Vec<u64>,
-    refresh_tombstones: Vec<u64>,
-    refresh_queued: bool,
-    revision: u64,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum McpListAnswer {
-    Awaited,
-    RefreshAwaited,
-    Abandoned,
-    RefreshAbandoned,
 }
 
 pub(crate) fn unbounded_mcp_list(frame: &[u8]) -> NativeRpcReply {
@@ -214,31 +143,26 @@ pub(crate) fn unbounded_mcp_list(frame: &[u8]) -> NativeRpcReply {
     struct AnswerError {
         message: Option<String>,
     }
-    match serde_json::from_slice::<Answer>(frame) {
+    match serde_json::from_slice(frame) {
         Ok(Answer {
             error: Some(error), ..
-        }) => NativeRpcReply::ControlRefused(error.message.as_deref().and_then(reason)),
+        }) => refused(error.message.as_deref()),
         Ok(Answer {
             result: Some(page), ..
-        }) => {
-            NativeRpcReply::McpServers(McpInventory::from_codex(page, sage_acp_core::available()))
-        }
+        }) => servers(page),
         _ => NativeRpcReply::TooLarge,
     }
 }
 
-fn is_mcp(kind: RequestKind) -> bool {
-    matches!(
-        kind,
-        RequestKind::McpList | RequestKind::McpReload | RequestKind::McpSignIn
-    )
+fn servers(page: CodexMcpPage) -> NativeRpcReply {
+    NativeRpcReply::McpServers(McpInventory::from_codex(page, sage_acp_core::available()))
 }
 
-fn reason(message: &str) -> Option<SafeText<512>> {
-    let mut line: String = message
-        .chars()
-        .map(|c| if c.is_control() { ' ' } else { c })
-        .collect();
-    truncate_utf8(&mut line, 512);
-    SafeText::new("controlSummary", line.trim().to_owned()).ok()
+fn refused(message: Option<&str>) -> NativeRpcReply {
+    let reason = message.and_then(|message| {
+        let mut line = message.replace(char::is_control, " ");
+        truncate_utf8(&mut line, 512);
+        SafeText::new("controlSummary", line.trim().to_owned()).ok()
+    });
+    NativeRpcReply::ControlRefused(reason)
 }

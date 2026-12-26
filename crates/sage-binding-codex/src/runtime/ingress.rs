@@ -68,7 +68,7 @@ impl CodexRuntime {
                     .collect();
                 return AdapterBatch::new(vec![AdapterEvent::IgnoredLate], egress);
             }
-            Some(McpListAnswer::Abandoned | McpListAnswer::RefreshAbandoned) => {}
+            Some(McpListAnswer::Abandoned) => {}
             None => return self.discard_invalid_model_page(id),
         }
         super::support::one(AdapterEvent::IgnoredLate)

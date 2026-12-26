@@ -1,39 +1,46 @@
+use std::time::{Duration, Instant};
+
 use sage_acp_core::PROVISIONAL_TURN_HANDOFF_MILLIS;
 use sage_acp_protocol::intent::ExternalId;
 
 use super::{
-    AdapterError, CodexAdapter, CorrelationMatch, ExternalKind, ProvisionalTurn, ScopedExternalId,
-    TurnBinding,
+    AdapterError, ClientMessageId, CodexAdapter, ExternalKind, ScopedExternalId, TurnBinding,
+    turn_starts::{StartState, TurnStart},
 };
+
+#[derive(Clone, Debug, PartialEq)]
+pub(super) struct ProvisionalTurn {
+    pub(super) response_id: ExternalId,
+    pub(super) started_id: Option<ExternalId>,
+    pub(super) client_message_id: ClientMessageId,
+    deadline: Instant,
+}
+
+pub(super) fn handoff_deadline() -> Instant {
+    Instant::now() + Duration::from_millis(PROVISIONAL_TURN_HANDOFF_MILLIS)
+}
 
 impl CodexAdapter {
     pub(super) fn provision_response_turn(
         &mut self,
         request_id: u64,
         turn_id: &ExternalId,
-        correlation: &CorrelationMatch,
+        start: &TurnStart,
     ) -> Result<Option<(ScopedExternalId, TurnBinding)>, AdapterError> {
-        if !self.active_observed_goal() {
+        if !self.active_observed_goal() || start.state != StartState::Pending {
             return Ok(None);
         }
-        let CorrelationMatch::Pending(client_message_id) = correlation else {
-            return Ok(None);
-        };
         if self.provisional_turn.is_some()
-            || self.active_turn_id.is_some()
-            || self
-                .previous_turn
-                .as_ref()
-                .is_some_and(|previous| previous.id == *turn_id)
+            || self.active_turn.is_some()
+            || self.turn_is_terminal(turn_id.as_str())
         {
             return Err(AdapterError::IdentityConflict);
         }
         self.provisional_turn = Some(ProvisionalTurn {
             response_id: turn_id.clone(),
             started_id: None,
-            client_message_id: client_message_id.clone(),
-            deadline: std::time::Instant::now()
-                + std::time::Duration::from_millis(PROVISIONAL_TURN_HANDOFF_MILLIS),
+            client_message_id: start.client_message_id.clone(),
+            deadline: handoff_deadline(),
         });
         self.finish_turn_start_response(request_id)?;
         Ok(Some((
@@ -43,9 +50,7 @@ impl CodexAdapter {
     }
 
     pub(crate) fn provisional_expired(&self) -> bool {
-        self.provisional_turn
-            .as_ref()
-            .is_some_and(|pending| std::time::Instant::now() >= pending.deadline)
+        (self.provisional_turn.as_ref()).is_some_and(|pending| Instant::now() >= pending.deadline)
             || self.action_handoff_expired()
     }
 
@@ -58,21 +63,14 @@ impl CodexAdapter {
         turn_id: &str,
         client_id: &str,
     ) -> Result<ScopedExternalId, AdapterError> {
-        let pending = self
-            .provisional_turn
-            .as_ref()
-            .ok_or(AdapterError::TurnIntentConflict)?;
-        if pending
-            .started_id
-            .as_ref()
-            .is_none_or(|id| id.as_str() != turn_id)
-            || pending.client_message_id.as_str() != client_id
-        {
-            return Err(AdapterError::IdentityConflict);
-        }
-        let pending = self.provisional_turn.take().expect("provisional turn");
-        self.active_turn_client_message_id = Some(pending.client_message_id);
-        self.active_turn_id = pending.started_id;
-        self.scoped_turn(turn_id)
+        let pending = self.provisional_turn.as_ref();
+        let pending = pending.ok_or(AdapterError::TurnIntentConflict)?;
+        let client_message_id = pending.client_message_id.clone();
+        let started = pending.started_id.clone().filter(|started| {
+            started.as_str() == turn_id && client_message_id.as_str() == client_id
+        });
+        let started = started.ok_or(AdapterError::IdentityConflict)?;
+        self.provisional_turn = None;
+        Ok(self.begin_turn(started, client_message_id))
     }
 }

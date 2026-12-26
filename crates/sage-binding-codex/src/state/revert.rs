@@ -6,8 +6,6 @@ use sage_acp_core::{MessageFields, NativeRpcReply};
 use sage_acp_protocol::contract::SafeText;
 use sage_core::text::truncate_utf8;
 
-mod rewind_at;
-
 impl CodexAdapter {
     pub fn revert(
         &mut self,
@@ -15,26 +13,36 @@ impl CodexAdapter {
         client_message_id: &str,
     ) -> Result<OutgoingRequest, AdapterError> {
         self.admit_revert()?;
-        let turn = self
-            .previous_turn
-            .as_ref()
+        let turn = (self.previous_turn.as_ref())
             .filter(|turn| turn.client_message_id.as_str() == client_message_id)
-            .filter(|turn| self.reverted_turn.as_deref() != Some(turn.id.as_str()))
-            .filter(|turn| !turn.id.as_str().starts_with(super::REJECTED_TURN))
             .map(|turn| turn.id.as_str().to_owned())
+            .filter(|turn| self.reverted_turn.as_ref() != Some(turn))
+            .filter(|turn| !turn.starts_with(super::REJECTED_TURN))
             .ok_or(AdapterError::ForeignRequest)?;
         let request = self.revert_before(id, &turn)?;
         self.revert_target = Some(turn);
         Ok(request)
     }
 
+    pub fn rewind_at(
+        &mut self,
+        id: u64,
+        native_turn: &str,
+    ) -> Result<OutgoingRequest, AdapterError> {
+        self.admit_revert()?;
+        if native_turn.starts_with(super::REJECTED_TURN) {
+            return Err(AdapterError::ForeignRequest);
+        }
+        let request = self.revert_before(id, native_turn)?;
+        self.revert_target = self
+            .previous_turn
+            .as_ref()
+            .map(|turn| turn.id.as_str().to_owned());
+        Ok(request)
+    }
+
     fn admit_revert(&self) -> Result<(), AdapterError> {
-        if self.revert_pending()
-            || self.pending_fork.is_some()
-            || self.turn_start_correlations.has_pending()
-            || self.active_turn_id.is_some()
-            || self.provisional_turn.is_some()
-        {
+        if self.revert_pending() || self.pending_fork.is_some() || self.turn_in_progress() {
             return Err(AdapterError::TurnAlreadyActive);
         }
         Ok(())
@@ -45,10 +53,7 @@ impl CodexAdapter {
         id: u64,
         native_turn: &str,
     ) -> Result<OutgoingRequest, AdapterError> {
-        let thread = self
-            .external_thread_id
-            .clone()
-            .ok_or(AdapterError::SessionUnavailable)?;
+        let thread = self.thread()?;
         self.reserve(OutgoingRequest::thread_revert(id, &thread, native_turn)?)
     }
 
@@ -60,9 +65,7 @@ impl CodexAdapter {
     }
 
     pub(crate) fn revert_pending(&self) -> bool {
-        self.pending
-            .iter()
-            .any(|(_, kind)| *kind == RequestKind::ThreadRevert)
+        self.awaits(RequestKind::ThreadRevert)
     }
 
     pub(crate) fn revert_unwritten(&mut self) {
@@ -70,8 +73,7 @@ impl CodexAdapter {
     }
 
     pub(crate) fn complete_revert(&mut self, id: u64, error: Option<&Value>) -> NativeRpcReply {
-        let removed = self.take_pending(id);
-        debug_assert_eq!(removed, Some(RequestKind::ThreadRevert));
+        self.take_pending(id);
         let target = self.revert_target.take();
         let Some(error) = error else {
             self.reverted_turn = target;

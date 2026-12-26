@@ -1,7 +1,7 @@
 use serde_json::{Map, Value};
 
 use sage_acp_core::{MessageFields, valid_numeric_version};
-use sage_acp_protocol::intent::CapabilitySnapshotV1;
+use sage_acp_protocol::intent::{CapabilitySnapshotV1, GoalCapabilities};
 
 use super::{AdapterError, CodexAdapter, NegotiatedMethods};
 use crate::{degrade, request::APP_SERVER_CLIENT_IDENTITY};
@@ -15,17 +15,12 @@ impl CodexAdapter {
         &mut self,
         result: &Map<String, Value>,
     ) -> Result<CapabilitySnapshotV1, AdapterError> {
-        let valid = valid_initialize_result(
-            result,
-            &self.runtime_version,
-            &self.codex_home,
-            if self.codex_home.is_empty() {
-                InitializeIdentity::Observed
-            } else {
-                InitializeIdentity::Curated
-            },
-        );
-        if !valid {
+        let identity = if self.codex_home.is_empty() {
+            InitializeIdentity::Observed
+        } else {
+            InitializeIdentity::Curated
+        };
+        if !valid_initialize_result(result, &self.runtime_version, &self.codex_home, identity) {
             if crate::incoming::reports_diagnostics() {
                 tracing::warn!(
                     runtime_version = self.runtime_version,
@@ -50,21 +45,20 @@ impl CodexAdapter {
         let (mut snapshot, models) =
             degrade::projected_capabilities(&self.capability_ceiling, observed)
                 .map_err(|_| AdapterError::CapabilityUnavailable)?;
-        self.negotiated = Some(NegotiatedMethods {
-            snapshot: snapshot.clone(),
-            models,
-        });
-        snapshot.goal = if self.goal_supported() {
-            sage_acp_protocol::intent::GoalCapabilities {
+        if self.build_has_goals() {
+            snapshot.goal = GoalCapabilities {
                 observes: true,
                 pause: true,
                 clear: true,
                 ..Default::default()
-            }
+            };
         } else {
-            Default::default()
-        };
-        self.negotiated.as_mut().expect("negotiated").snapshot.goal = snapshot.goal;
+            snapshot.goal = Default::default();
+        }
+        self.negotiated = Some(NegotiatedMethods {
+            snapshot: snapshot.clone(),
+            models,
+        });
         self.list_commands(Vec::new());
         Ok(snapshot)
     }
@@ -76,8 +70,9 @@ pub(crate) fn valid_initialize_result(
     codex_home: &str,
     identity: InitializeIdentity,
 ) -> bool {
-    let text = |name: &str| result.text(name);
-    let (Some(user_agent), Some(observed_home)) = (text("userAgent"), text("codexHome")) else {
+    let (Some(user_agent), Some(observed_home)) =
+        (result.text("userAgent"), result.text("codexHome"))
+    else {
         return false;
     };
     if !valid_user_agent(user_agent, runtime_version, identity) {
@@ -87,8 +82,8 @@ pub(crate) fn valid_initialize_result(
         InitializeIdentity::Observed => valid_observed_codex_home(observed_home),
         InitializeIdentity::Curated => {
             observed_home == codex_home
-                && text("platformFamily") == Some("windows")
-                && text("platformOs") == Some("windows")
+                && result.text("platformFamily") == Some("windows")
+                && result.text("platformOs") == Some("windows")
         }
     }
 }

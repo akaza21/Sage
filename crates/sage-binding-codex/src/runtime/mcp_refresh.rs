@@ -1,4 +1,4 @@
-use super::super::state::ScopedExternalId;
+use super::super::state::{McpListAnswer, ScopedExternalId};
 use super::{CodexRuntime, identity};
 use sage_acp_core::OutboundFrame;
 use sage_acp_core::{
@@ -12,14 +12,13 @@ impl CodexRuntime {
             return false;
         };
         match answer {
-            super::super::state::McpListAnswer::Awaited => {
+            McpListAnswer::Awaited => {
                 self.native_rpc_reply = Some(sage_acp_core::NativeRpcReply::TooLarge);
             }
-            super::super::state::McpListAnswer::RefreshAwaited => {
+            McpListAnswer::RefreshAwaited => {
                 self.inner.complete_mcp_refresh(false);
             }
-            super::super::state::McpListAnswer::Abandoned
-            | super::super::state::McpListAnswer::RefreshAbandoned => {}
+            McpListAnswer::Abandoned => {}
         }
         true
     }
