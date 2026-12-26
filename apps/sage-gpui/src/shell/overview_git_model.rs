@@ -132,17 +132,23 @@ pub(crate) fn overview_git_model_for(snap: &crate::state::WorkbenchState) -> Ove
         .as_deref()
         .and_then(|cid| snap.chat_pull_requests.get(cid))
         .map_or(&[][..], Vec::as_slice);
-    let repo_state = snap.runtime.repo_state();
+    let host_id = snap.active_host_id();
     let project = snap
         .active_project
         .as_ref()
         .map(|p| p.id.as_str())
         .filter(|pid| !snap.is_project_private(pid));
-    let branch_prs = project.map_or_else(Vec::new, |pid| repo_state.branch_pull_requests(pid));
+    let branch_prs = project.map_or_else(Vec::new, |pid| {
+        snap.runtime.branch_pull_requests(host_id, pid)
+    });
     let forge = project
-        .and_then(|pid| repo_state.branch_forge(pid))
+        .and_then(|pid| snap.runtime.branch_forge(host_id, pid))
         .map(|(_, status)| status)
-        .or_else(|| chat_prs.first().map(|pr| repo_state.forge_status(&pr.host)));
+        .or_else(|| {
+            chat_prs
+                .first()
+                .map(|pr| snap.runtime.forge_status(host_id, &pr.host))
+        });
     build_overview_git_model(
         &snap.repositories,
         chat_prs,

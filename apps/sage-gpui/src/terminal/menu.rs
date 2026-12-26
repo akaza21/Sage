@@ -23,7 +23,9 @@ pub(super) fn render_other_projects_popover(
     if dock.header_menu != Some(HeaderMenu::OtherProjects) {
         return None;
     }
-    let others = dock.registry.tabs_outside(&dock.active_project_key());
+    let host_id = dock.active_host_id();
+    let active_project = dock.active_project_key();
+    let others = dock.registry.tabs_outside_host(host_id, &active_project);
     if others.is_empty() {
         return None;
     }

@@ -87,7 +87,7 @@ fn saved_side(tabs: &[EditorTab], active_tab_id: Option<&str>) -> SavedEditorSid
             } => SavedEditorTab::Diff {
                 resource: resource.clone(),
                 committed: match compared {
-                    Some(Comparison::File(_)) => continue,
+                    Some(Comparison::File(_) | Comparison::RemoteFile(_)) => continue,
                     Some(Comparison::Committed(change)) => Some(change.clone()),
                     None => None,
                 },

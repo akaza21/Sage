@@ -14,6 +14,7 @@ use gpui_component::{h_flex, v_flex};
 use gpui_kit_assets::IconName as AssetIcon;
 use sage_domain::chat::WorkbenchWindowMode;
 use sage_domain::harness::HarnessBrand;
+use sage_host_protocol::id::HostId;
 use sage_workbench_store::UiTheme;
 
 use super::overview_git::{render_artifacts_section, render_referenced_threads_section};
@@ -38,6 +39,8 @@ const USAGE_AGE_CHECK: Duration = Duration::from_secs(60);
 #[derive(PartialEq)]
 struct Shown {
     look: (UiTheme, DarkThemePreset),
+    host_id: HostId,
+    host_connected: bool,
     computer: SharedString,
     chat_id: Option<String>,
     model: Option<OverviewModel>,
@@ -45,9 +48,12 @@ struct Shown {
 
 impl Shown {
     fn new(state: &WorkbenchState) -> Self {
+        let host_id = state.active_host_id();
         Self {
             look: (state.theme, state.dark_preset),
-            computer: state.local_device_name().to_owned().into(),
+            host_id,
+            host_connected: state.is_host_connected(&host_id),
+            computer: state.host_display_name(&host_id).into(),
             chat_id: state.active_chat_id.clone(),
             model: state
                 .overview_visible()
@@ -145,6 +151,16 @@ impl OverviewPanel {
 
     fn render_heading(&self, palette: SagePalette, cx: &Context<Self>) -> impl IntoElement + use<> {
         let open = self.shown.model.is_some();
+        let host_icon = if self.shown.host_id.is_local() {
+            AssetIcon::Laptop
+        } else {
+            AssetIcon::Cpu
+        };
+        let host_dot = if self.shown.host_connected {
+            palette.success
+        } else {
+            palette.text_dim
+        };
         let computer = h_flex()
             .min_w_0()
             .px(px(6.0))
@@ -152,7 +168,16 @@ impl OverviewPanel {
             .gap(px(4.0))
             .rounded(px(5.0))
             .bg(palette.row_hover)
-            .child(tinted_icon(AssetIcon::Laptop, 11.0, palette.text_dim).flex_shrink_0())
+            .child(tinted_icon(host_icon, 11.0, palette.text_dim).flex_shrink_0())
+            .when(self.shown.host_id.is_remote(), |el| {
+                el.child(
+                    div()
+                        .size(px(5.0))
+                        .rounded(px(2.5))
+                        .flex_shrink_0()
+                        .bg(host_dot),
+                )
+            })
             .child(
                 words(10.5, palette.text_muted, self.shown.computer.clone())
                     .min_w_0()
@@ -255,6 +280,8 @@ impl OverviewPanel {
                 self.shown.chat_id.as_deref(),
                 &model.subagents,
                 &self.shown.computer,
+                self.shown.host_id,
+                self.shown.host_connected,
                 palette,
             ))
             .children(render_bg_tasks_section(state, &model.bg_tasks, palette))

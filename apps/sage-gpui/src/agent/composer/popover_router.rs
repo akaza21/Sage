@@ -173,9 +173,13 @@ pub(super) fn render_active_popover(
         ComposerPopover::Mention => render_mention_popover(ctx, palette, composer),
         ComposerPopover::Model => render_model_popover(ctx, palette, composer),
         ComposerPopover::Context => render_context_popover(ctx.usage, palette),
-        ComposerPopover::Device => {
-            render_device_popover(&ctx.state.device_prefs, ctx.slot_tag, palette, composer)
-        }
+        ComposerPopover::Device => render_device_popover(
+            ctx.state,
+            &ctx.state.device_prefs,
+            ctx.slot_tag,
+            palette,
+            composer,
+        ),
         ComposerPopover::Project => render_project_popover(ctx.view, palette, composer, ctx.app),
         ComposerPopover::Branch => render_branch_popover(ctx, palette, composer),
         ComposerPopover::Citations => render_citations_popover(

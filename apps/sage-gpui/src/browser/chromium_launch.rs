@@ -178,6 +178,7 @@ pub fn build_chromium_launch_args_for_mode(
     height: u32,
     artifact_sandbox_allowed_url: Option<&str>,
     display_scale: Option<f64>,
+    proxy_socks5_port: Option<u16>,
 ) -> Vec<String> {
     let sb = artifact_sandbox_allowed_url.is_some();
     let disabled = if sb {
@@ -223,9 +224,17 @@ pub fn build_chromium_launch_args_for_mode(
             "--proxy-server=http://127.0.0.1:9".to_owned(),
             bypass,
         ]);
-    } else if let Some(scale) = display_scale.filter(|s| s.is_finite() && *s > 0.0) {
-        let clamped = (scale.clamp(1.0, 4.0) * 100.0).round() / 100.0;
-        args.push(format!("--force-device-scale-factor={clamped}"));
+    } else {
+        if let Some(scale) = display_scale.filter(|s| s.is_finite() && *s > 0.0) {
+            let clamped = (scale.clamp(1.0, 4.0) * 100.0).round() / 100.0;
+            args.push(format!("--force-device-scale-factor={clamped}"));
+        }
+        if let Some(port) = proxy_socks5_port.filter(|&p| p > 0) {
+            args.extend([
+                format!("--proxy-server=socks5://127.0.0.1:{port}"),
+                "--proxy-bypass-list=<-loopback>".to_owned(),
+            ]);
+        }
     }
     args.extend([
         format!("--user-data-dir={}", profile_dir.display()),
@@ -244,6 +253,7 @@ pub(super) fn spawn_headless_target(
     display_scale: Option<f64>,
     artifact_sandbox_allowed_url: Option<&str>,
     profile: Option<PreparedProfile>,
+    proxy_socks5_port: Option<u16>,
 ) -> Result<LaunchedTarget, String> {
     let (profile_dir, ephemeral_profile, profile_lock) = match profile {
         Some(p) => p.into_parts(),
@@ -255,6 +265,7 @@ pub(super) fn spawn_headless_target(
         height,
         artifact_sandbox_allowed_url,
         display_scale,
+        proxy_socks5_port,
     );
     #[cfg(windows)]
     let job_cap: u32 = if artifact_sandbox_allowed_url.is_some() {

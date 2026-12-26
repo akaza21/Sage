@@ -152,13 +152,13 @@ impl WorkbenchState {
         );
         let access_mode = read_persisted
             .then(|| {
-                let saved = sage_acp_store::current_or_last_session(
-                    self.runtime.database(),
+                let meta = self.runtime.saved_chat_selection_meta(
+                    self.active_host_id(),
                     page.project_id.as_str(),
                     page.chat_id.as_str(),
                 );
                 self.persisted_access_mode_for(
-                    saved.as_ref().map(Option::as_ref),
+                    Ok(meta.session.as_ref()),
                     session.binding_id.as_str(),
                     page.chat_id.as_str(),
                 )

@@ -52,7 +52,6 @@ pub(super) struct AsyncRefreshState {
     pub browser_tab_writer: Option<super::browser_tab_writer::BrowserTabWriter>,
     pub pending_browser_unloads: Vec<u64>,
     pub pending_browser_popups: std::collections::HashMap<u64, crate::browser::AdoptedPopupHandle>,
-    pub pruned_removed_project_tabs: bool,
     pub unsent: super::unsent_work::UnsentWork,
     pub chat_of_draft: Option<String>,
     pub notified_chat: Option<(String, String)>,

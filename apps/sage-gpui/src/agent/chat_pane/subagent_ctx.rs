@@ -52,7 +52,8 @@ impl SubagentRenderCtx {
             return;
         }
         self.cached_key = Some(key);
-        state.local_device_name().clone_into(&mut self.computer);
+        let host_id = state.active_host_id();
+        self.computer = state.host_display_name(&host_id);
         self.session_bindings.clear();
         if let Some(cid) = chat_id
             && let Some(loaded) = state.chat_pages.get(cid)

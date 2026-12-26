@@ -10,6 +10,7 @@ use gpui_component::{Icon, IconName, h_flex, v_flex};
 use gpui_kit_assets::IconName as AssetIcon;
 use sage_acp_store::ListedThread;
 use sage_domain::chat::WorkbenchWindowMode;
+use sage_host_protocol::id::HostId;
 use sage_ui_model::HarnessMark;
 use sage_workbench_store::UiTheme;
 
@@ -44,6 +45,8 @@ struct Shown {
     look: (UiTheme, DarkThemePreset),
     status: Option<Status>,
     computer: SharedString,
+    host_id: HostId,
+    host_connected: bool,
     mark: Option<HarnessMark>,
     main_chat: ChatRow,
     side_chats: Vec<ChatRow>,
@@ -107,10 +110,14 @@ impl Shown {
             thread: None,
         };
         let main_chat_id = row.map(|row| row.thread.thread_id.as_str()).or(active);
+        let host_id = row.map_or_else(|| state.active_host_id(), |r| r.host_id);
+        let host_connected = state.is_host_connected(&host_id);
         Self {
             look: (state.theme, state.dark_preset),
             status: row.and_then(|row| state.listed_thread_status(row)),
-            computer: state.local_device_name().to_owned().into(),
+            computer: state.host_display_name(&host_id).into(),
+            host_id,
+            host_connected,
             mark: row.and_then(|row| thread_mark(state, &row.thread)),
             main_chat: ChatRow {
                 thread: row.map(|row| row.thread.clone()),
@@ -341,7 +348,7 @@ impl Render for ThreadSidebar {
                 }
             });
         }
-        let reload = || retry_with(&self.state, |state, _| state.reload_bootstrap());
+        let reload = || retry_with(&self.state, WorkbenchState::retry_bootstrap_for_active_host);
         let workspace_error = self.shown.workspace_error.as_ref().map(|error| {
             load_box(render_load_error_box(
                 "workspace-error",

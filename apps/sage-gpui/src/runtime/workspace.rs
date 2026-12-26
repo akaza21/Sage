@@ -1,145 +1,29 @@
-//! Bounded multi-root workspace listing/search/quick-open, Explorer CRUD, and `sage-editor` persistence seam.
+//! Thin delegating facade for workspace files, editor documents, search, replace, and unsaved state.
 
-mod file_changes;
-mod replace;
-mod save_as;
-mod search;
-mod unsaved_text;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::AtomicU64;
 
-pub use self::search::{FileQuery, next_file_search};
-
-use std::path::Path;
-
-use sage_core::error::{AppError, AppResult};
-use sage_db::database::Database;
+use sage_core::error::AppResult;
 use sage_domain::editor::{
-    BufferRebaseRequest, BufferSnapshotAck, BufferSnapshotRequest, DocumentVersion, EditorDocument,
-    EditorSaveResult, PersistedEditorBuffer, ReplaceRecord, TextFile,
+    BufferRebaseRequest, BufferSnapshotRequest, DocumentVersion, EditorDocument, EditorSaveResult,
+    TextFile,
 };
-use sage_domain::project::{DirectoryListing, ProjectSummary};
+use sage_domain::file_operations::GitFileMutationAction;
+use sage_domain::project::{DirectoryListing, ProjectSummary, WorkspaceEntry};
 use sage_domain::resource::ResourceRef;
-use sage_editor::{
-    EditorPersistence, SaveFormatOptions, open_document, open_untitled, rebase_buffer,
-    save_document, snapshot_buffer, version_on_disk,
-};
-use sage_workbench_store::{
-    EditorBufferStore, EditorValue, ProjectRegistryStore, ReplaceRecordStore,
-};
-use sage_workspace::path_glob::PathGlobs;
+use sage_workspace::path_index::query::Outcome;
+use sage_workspace::search::replace::{ReplaceSpec, ShownMatches};
+use sage_workspace::search::{SearchControl, WorkspaceSearchMatch, WorkspaceSearchOptions};
 
-use super::BackendRuntime;
-
-/// Hard UI list caps from `AGENTS.md`.
-pub const MAX_EXPLORER_ENTRIES: usize = 500;
-pub const MAX_SEARCH_MATCHES: usize = sage_workspace::search::types::MAX_SEARCH_RESULTS;
-pub const MAX_GIT_CHANGES: usize = sage_git::MAX_STATUS_CHANGES;
-
-/// Single workspace search match (bounded by `MAX_SEARCH_MATCHES`).
-pub use sage_workspace::search::WorkspaceSearchMatch as SearchHit;
-
-pub use replace::{ReplaceReport, ReplacedFile};
-
-/// Zero-overhead adapter implementing `sage_editor::EditorPersistence` over `Database`.
-struct DbEditorStore<'a>(&'a Database);
-
-impl EditorPersistence for DbEditorStore<'_> {
-    fn editor_buffer(
-        &self,
-        project_id: &str,
-        resource: &ResourceRef,
-    ) -> AppResult<Option<PersistedEditorBuffer>> {
-        self.0.editor_buffer(project_id, resource)
-    }
-
-    fn dirty_editor_buffers(
-        &self,
-        project_id: &str,
-        root_id: Option<&str>,
-    ) -> AppResult<Vec<PersistedEditorBuffer>> {
-        self.0.dirty_editor_buffers(project_id, root_id)
-    }
-
-    fn persist_editor_buffer(
-        &self,
-        project_id: &str,
-        request: &BufferSnapshotRequest,
-        buffer_fingerprint: &str,
-    ) -> AppResult<BufferSnapshotAck> {
-        self.0
-            .persist_editor_buffer(project_id, request, &request.content, buffer_fingerprint)
-    }
-
-    fn rebase_editor_buffer(
-        &self,
-        project_id: &str,
-        request: &BufferSnapshotRequest,
-        buffer_fingerprint: &str,
-    ) -> AppResult<BufferSnapshotAck> {
-        self.0
-            .rebase_editor_buffer(project_id, request, &request.content, buffer_fingerprint)
-    }
-
-    fn apply_clean_editor_snapshot(
-        &self,
-        project_id: &str,
-        request: &BufferSnapshotRequest,
-    ) -> AppResult<BufferSnapshotAck> {
-        self.0.apply_clean_editor_snapshot(project_id, request)
-    }
-
-    fn set_editor_pending_temp(
-        &self,
-        project_id: &str,
-        resource: &ResourceRef,
-        temp_path: &str,
-    ) -> AppResult<()> {
-        self.0
-            .set_editor_pending_temp(project_id, resource, temp_path)
-    }
-
-    fn clear_editor_pending_temp(&self, project_id: &str, resource: &ResourceRef) -> AppResult<()> {
-        self.0.clear_editor_pending_temp(project_id, resource)
-    }
-
-    fn delete_editor_buffer(&self, project_id: &str, resource: &ResourceRef) -> AppResult<()> {
-        self.0.delete_editor_buffer(project_id, resource)
-    }
-
-    fn record_replace_in_progress(
-        &self,
-        project_id: &str,
-        buffer: &PersistedEditorBuffer,
-    ) -> AppResult<()> {
-        self.0.record_replace_in_progress(project_id, buffer)
-    }
-
-    fn delete_replace_record(&self, project_id: &str, record: &ReplaceRecord) -> AppResult<()> {
-        self.0.delete_replace_record(project_id, record)
-    }
-
-    fn neutralize_replace_record(
-        &self,
-        project_id: &str,
-        record: &ReplaceRecord,
-        original: &str,
-        original_fingerprint: &str,
-    ) -> AppResult<()> {
-        self.0
-            .neutralize_replace_record(project_id, record, original, original_fingerprint)
-    }
-
-    fn keep_replace_as_unsaved(&self, project_id: &str, record: &ReplaceRecord) -> AppResult<()> {
-        self.0.keep_replace_as_unsaved(project_id, record)
-    }
-}
+use super::{BackendRuntime, FileQuery, ReplaceReport, ReplacedFile};
 
 impl BackendRuntime {
     pub fn project_summary(&self, project_id: &str) -> AppResult<ProjectSummary> {
-        self.inner.database.project_summary(project_id)
+        self.inner.engine.project_summary(project_id)
     }
 
     pub fn add_project_root(&self, project_id: &str, folder: &Path) -> AppResult<ProjectSummary> {
-        self.inner.database.add_project_root(project_id, folder)
+        self.inner.engine.add_project_root(project_id, folder)
     }
 
     pub fn list_directory(
@@ -148,96 +32,36 @@ impl BackendRuntime {
         root_id: &str,
         relative_path: &str,
     ) -> AppResult<DirectoryListing> {
-        let workspace = self.workspace_for_root(project_id, root_id)?;
-        let is_root = relative_path.is_empty();
-        let mut listing = workspace.list_directory(&ResourceRef {
-            root_id: root_id.to_owned(),
-            relative_path: relative_path.to_owned(),
-        })?;
-        let settings = self.settings().editor_settings_in(project_id)?;
-        let hides_ignored =
-            settings.get("explorer.showIgnored") == Some(&EditorValue::Text("hidden"));
-        let excluded = PathGlobs::new(&self.search_rules(project_id)?.files_exclude);
-        listing.entries.retain(|entry| {
-            !(hides_ignored && entry.ignored)
-                && !excluded.matches(&entry.resource.relative_path)
-                && !matches!(entry.name.as_str(), ".git" | "node_modules")
-                && !(is_root && entry.name == "target")
-        });
-        if listing.entries.len() > MAX_EXPLORER_ENTRIES {
-            listing.entries.truncate(MAX_EXPLORER_ENTRIES);
-            listing.truncated = true;
-        }
-        Ok(listing)
+        self.inner
+            .engine
+            .list_directory(project_id, root_id, relative_path)
     }
 
     pub fn read_text_file(&self, project_id: &str, resource: &ResourceRef) -> AppResult<TextFile> {
-        let workspace = self.workspace_for_root(project_id, &resource.root_id)?;
-        workspace.read_text_file(resource)
+        self.inner.engine.read_text_file(project_id, resource)
     }
 
-    /// Returns the filesystem path of a verified project root.
-    pub fn project_root_path(&self, project_id: &str, root_id: &str) -> Option<std::path::PathBuf> {
-        let roots = self.inner.database.root_records(project_id).ok()?;
-        roots
-            .into_iter()
-            .find(|r| r.id == root_id)
-            .map(|r| r.absolute_path)
+    pub fn project_root_path(&self, project_id: &str, root_id: &str) -> Option<PathBuf> {
+        self.inner.engine.project_root_path(project_id, root_id)
     }
 
-    pub fn missing_project_folder(&self, project_id: &str) -> Option<std::path::PathBuf> {
-        let roots = self.inner.database.root_records(project_id).ok()?;
-        let gone = |path: &std::path::Path| matches!(path.try_exists(), Ok(false));
-        let mut folders = roots.into_iter().map(|root| root.absolute_path);
-        let first = folders.next().filter(|folder| gone(folder))?;
-        folders.all(|folder| gone(&folder)).then_some(first)
+    pub fn missing_project_folder(&self, project_id: &str) -> Option<PathBuf> {
+        self.inner.engine.missing_project_folder(project_id)
     }
 
-    /// Resolves a verified local file or folder path (including the project root itself when
-    /// `allow_root` is `true`, e.g. for `Reveal in folder` — `P3-12`).
     pub fn resolve_resource_path_checked(
         &self,
         project_id: &str,
         resource: &ResourceRef,
         allow_root: bool,
-    ) -> AppResult<(std::path::PathBuf, u64)> {
-        let workspace = self.workspace_for_root(project_id, &resource.root_id)?;
-        let relative = workspace.validate_resource(resource, allow_root)?;
-        let path = if relative.is_empty() {
-            workspace.root().to_path_buf()
-        } else {
-            workspace.resolve_existing_file(&relative)?
-        };
-        let len = std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
-        Ok((path, len))
+    ) -> AppResult<(PathBuf, u64)> {
+        self.inner
+            .engine
+            .resolve_resource_path_checked(project_id, resource, allow_root)
     }
 
-    /// Reads an image file from a verified workspace root with a strict 16 MiB cap.
     pub fn read_image_file(&self, project_id: &str, resource: &ResourceRef) -> AppResult<Vec<u8>> {
-        use std::io::Read as _;
-        const MAX_IMAGE_BYTES: u64 = 16 * 1024 * 1024;
-        let workspace = self.workspace_for_root(project_id, &resource.root_id)?;
-        let relative = workspace.validate_resource(resource, false)?;
-        let path = workspace.resolve_existing_file(&relative)?;
-        let file = std::fs::File::open(&path)
-            .map_err(|err| AppError::InvalidRequest(format!("Read image failed: {err}")))?;
-        let mut bytes = Vec::new();
-        file.take(MAX_IMAGE_BYTES + 1)
-            .read_to_end(&mut bytes)
-            .map_err(|err| AppError::InvalidRequest(format!("Read image failed: {err}")))?;
-        if bytes.len() as u64 > MAX_IMAGE_BYTES {
-            return Err(AppError::InvalidRequest(
-                "Image exceeds 16 MiB preview limit.".into(),
-            ));
-        }
-        if Path::new(&resource.relative_path)
-            .extension()
-            .and_then(|e| e.to_str())
-            .is_some_and(|e| e.eq_ignore_ascii_case("svg"))
-        {
-            validate_safe_svg_bytes(&bytes)?;
-        }
-        Ok(bytes)
+        self.inner.engine.read_image_file(project_id, resource)
     }
 
     pub fn open_editor_document(
@@ -245,12 +69,7 @@ impl BackendRuntime {
         project_id: &str,
         resource: &ResourceRef,
     ) -> AppResult<EditorDocument> {
-        let store = DbEditorStore(&self.inner.database);
-        if resource.is_untitled() {
-            return open_untitled(&store, project_id, resource);
-        }
-        let workspace = self.workspace_for_root(project_id, &resource.root_id)?;
-        open_document(&store, &workspace, resource)
+        self.inner.engine.open_editor_document(project_id, resource)
     }
 
     pub fn editor_file_on_disk(
@@ -258,126 +77,219 @@ impl BackendRuntime {
         project_id: &str,
         resource: &ResourceRef,
     ) -> AppResult<DocumentVersion> {
-        let workspace = self.workspace_for_root(project_id, &resource.root_id)?;
-        version_on_disk(&workspace, resource)
+        self.inner.engine.editor_file_on_disk(project_id, resource)
     }
 
     pub fn save_editor_document(
         &self,
         project_id: &str,
-        mut request: BufferSnapshotRequest,
+        request: BufferSnapshotRequest,
     ) -> AppResult<EditorSaveResult> {
-        request.content = self.save_format(project_id)?.format(&request.content);
-        self.save_editor_text_as_typed(project_id, request)
+        self.inner.engine.save_editor_document(project_id, request)
     }
 
-    /// Saves the text as it is: cutting spaces while someone types would move their cursor.
     pub fn save_editor_text_as_typed(
         &self,
         project_id: &str,
         request: BufferSnapshotRequest,
     ) -> AppResult<EditorSaveResult> {
-        let _turn = self.one_save_or_move();
-        let (resource, encoding) = (&request.resource.clone(), request.encoding);
-        let base_fingerprint = request.base.fingerprint.clone();
-        let workspace = self.workspace_for_root(project_id, &resource.root_id)?;
-        let store = DbEditorStore(&self.inner.database);
-        if let Err(err) = snapshot_buffer(&store, &workspace, request) {
-            if !err.is_file_in_use()
-                && let Ok(fresh) = open_document(&store, &workspace, resource)
-                && fresh.base.fingerprint != base_fingerprint
-            {
-                return Ok(EditorSaveResult {
-                    outcome: "conflict".into(),
-                    document: fresh,
-                });
-            }
-            return Err(err);
-        }
-        let saved = save_document(&store, &workspace, resource, encoding);
-        self.after_workspace_edit(project_id, saved)
+        self.inner
+            .engine
+            .save_editor_text_as_typed(project_id, request)
     }
 
-    fn save_format(&self, project_id: &str) -> AppResult<SaveFormatOptions> {
-        let settings = self.settings().editor_settings_in(project_id)?;
-        let is_on = |key| settings.get(key) == Some(&EditorValue::Bool(true));
-        Ok(SaveFormatOptions {
-            trim_trailing_whitespace: is_on("files.trimTrailingWhitespace"),
-            insert_final_newline: is_on("files.insertFinalNewline"),
-        })
-    }
-
-    /// Rebases an unsaved editor buffer onto the expected version and atomically overwrites disk.
     pub fn rebase_and_save_editor_document(
         &self,
         project_id: &str,
-        mut request: BufferRebaseRequest,
+        request: BufferRebaseRequest,
     ) -> AppResult<EditorSaveResult> {
-        let _turn = self.one_save_or_move();
-        let (resource, encoding) = (&request.resource.clone(), request.encoding);
-        request.content = self.save_format(project_id)?.format(&request.content);
-        let workspace = self.workspace_for_root(project_id, &resource.root_id)?;
-        let store = DbEditorStore(&self.inner.database);
-        let rebased = rebase_buffer(&store, &workspace, request)?;
-        if rebased.outcome != "rebased" {
-            return Ok(rebased);
-        }
-        let saved = save_document(&store, &workspace, resource, encoding);
-        self.after_workspace_edit(project_id, saved)
+        self.inner
+            .engine
+            .rebase_and_save_editor_document(project_id, request)
     }
-}
 
-/// Rejects SVGs that could trigger external file/SMB reads or XXE in `usvg`'s default resolver.
-pub fn validate_safe_svg_bytes(bytes: &[u8]) -> AppResult<()> {
-    let text = std::str::from_utf8(bytes)
-        .map_err(|_| AppError::InvalidRequest("SVG file is not valid UTF-8.".into()))?;
-    let lower = text.to_ascii_lowercase();
-    for forbidden in [
-        "<!entity",
-        "<!doctype",
-        "<image",
-        "<feimage",
-        "<script",
-        "<foreignobject",
-    ] {
-        if lower.contains(forbidden) {
-            return Err(AppError::InvalidRequest(format!(
-                "SVG preview blocked unsafe construct `{forbidden}`."
-            )));
-        }
+    pub fn create_workspace_file(
+        &self,
+        project_id: &str,
+        parent: &ResourceRef,
+        name: &str,
+    ) -> AppResult<ResourceRef> {
+        self.inner
+            .engine
+            .create_workspace_file(project_id, parent, name)
     }
-    let bytes_l = lower.as_bytes();
-    let mut pos = 0usize;
-    while let Some(idx) = lower[pos..].find("href") {
-        let start = pos + idx + 4;
-        let rest = lower[start..].trim_start();
-        if let Some(after_eq) = rest.strip_prefix('=') {
-            let val = after_eq.trim_start();
-            let quoted = val
-                .strip_prefix('"')
-                .or_else(|| val.strip_prefix('\''))
-                .unwrap_or(val)
-                .trim_start();
-            if !quoted.starts_with('#') {
-                return Err(AppError::InvalidRequest(
-                    "SVG preview blocked external `href` reference.".into(),
-                ));
-            }
-        }
-        pos = start.min(bytes_l.len());
+
+    pub fn create_workspace_folder(
+        &self,
+        project_id: &str,
+        parent: &ResourceRef,
+        name: &str,
+    ) -> AppResult<ResourceRef> {
+        self.inner
+            .engine
+            .create_workspace_folder(project_id, parent, name)
     }
-    let mut u = 0usize;
-    while let Some(idx) = lower[u..].find("url(") {
-        u += idx + 4;
-        let rest = lower[u..]
-            .trim_start()
-            .trim_start_matches(['"', '\''])
-            .trim_start();
-        if !rest.starts_with('#') {
-            return Err(AppError::InvalidRequest(
-                "SVG blocked external url().".into(),
-            ));
-        }
+
+    pub fn rename_workspace_entry(
+        &self,
+        project_id: &str,
+        resource: &ResourceRef,
+        new_name: &str,
+    ) -> AppResult<ResourceRef> {
+        self.inner
+            .engine
+            .rename_workspace_entry(project_id, resource, new_name)
     }
-    Ok(())
+
+    pub fn move_workspace_file(
+        &self,
+        project_id: &str,
+        from: &ResourceRef,
+        to_folder: &ResourceRef,
+    ) -> AppResult<ResourceRef> {
+        self.inner
+            .engine
+            .move_workspace_file(project_id, from, to_folder)
+    }
+
+    pub fn copy_workspace_file(
+        &self,
+        project_id: &str,
+        from: &ResourceRef,
+        to_folder: &ResourceRef,
+    ) -> AppResult<ResourceRef> {
+        self.inner
+            .engine
+            .copy_workspace_file(project_id, from, to_folder)
+    }
+
+    pub fn check_folder_can_be_trashed(
+        &self,
+        project_id: &str,
+        resource: &ResourceRef,
+    ) -> AppResult<()> {
+        self.inner
+            .engine
+            .check_folder_can_be_trashed(project_id, resource)
+    }
+
+    pub fn git_resolve_conflict(
+        &self,
+        project_id: &str,
+        file: &ResourceRef,
+        action: GitFileMutationAction,
+        confirmed: bool,
+    ) -> AppResult<bool> {
+        self.inner
+            .engine
+            .git_resolve_conflict(project_id, file, action, confirmed)
+    }
+
+    pub fn trash_workspace_resource(
+        &self,
+        project_id: &str,
+        resource: &ResourceRef,
+        is_directory: bool,
+    ) -> AppResult<()> {
+        self.inner
+            .engine
+            .trash_workspace_resource(project_id, resource, is_directory)
+    }
+
+    pub fn replace_in_files(
+        &self,
+        project_id: &str,
+        spec: &ReplaceSpec,
+        files: Vec<(ShownMatches, String)>,
+    ) -> AppResult<ReplaceReport> {
+        self.inner.engine.replace_in_files(project_id, spec, files)
+    }
+
+    pub fn undo_replace(
+        &self,
+        project_id: &str,
+        files: Vec<ReplacedFile>,
+    ) -> Vec<(ReplacedFile, String)> {
+        self.inner.engine.undo_replace(project_id, files)
+    }
+
+    pub fn file_in_project(&self, project_id: &str, path: &Path) -> AppResult<ResourceRef> {
+        self.inner.engine.file_in_project(project_id, path)
+    }
+
+    pub fn save_editor_text_as(
+        &self,
+        project_id: &str,
+        request: BufferRebaseRequest,
+    ) -> AppResult<EditorSaveResult> {
+        self.inner.engine.save_editor_text_as(project_id, request)
+    }
+
+    pub fn search_workspace(
+        &self,
+        project_id: &str,
+        query: &str,
+        options: &WorkspaceSearchOptions,
+        control: &SearchControl,
+    ) -> AppResult<(Vec<WorkspaceSearchMatch>, bool)> {
+        self.inner
+            .engine
+            .search_workspace(project_id, query, options, control)
+    }
+
+    pub fn list_workspace_files_bounded(
+        &self,
+        project_id: &str,
+    ) -> AppResult<Option<(Vec<WorkspaceEntry>, bool)>> {
+        self.inner.engine.list_workspace_files_bounded(project_id)
+    }
+
+    pub fn find_files(&self, project_id: &str, query: &FileQuery) -> AppResult<Outcome> {
+        self.inner.engine.find_files(project_id, query)
+    }
+
+    pub fn keep_unsaved_text(
+        &self,
+        project_id: &str,
+        request: BufferSnapshotRequest,
+        latest_revision: &AtomicU64,
+    ) -> AppResult<()> {
+        self.inner
+            .engine
+            .keep_unsaved_text(project_id, request, latest_revision)
+    }
+
+    pub fn forget_unsaved_text(
+        &self,
+        project_id: &str,
+        resource: &ResourceRef,
+        revision: u64,
+        latest_revision: &AtomicU64,
+    ) -> AppResult<()> {
+        self.inner
+            .engine
+            .forget_unsaved_text(project_id, resource, revision, latest_revision)
+    }
+
+    pub fn quit_without_saving(&self, files: &[(String, ResourceRef)]) {
+        self.inner.engine.quit_without_saving(files);
+    }
+
+    pub fn finish_interrupted_saves(&self) {
+        self.inner.engine.finish_interrupted_saves();
+    }
+
+    pub fn discard_editor_document(
+        &self,
+        project_id: &str,
+        resource: &ResourceRef,
+    ) -> AppResult<EditorDocument> {
+        self.inner
+            .engine
+            .discard_editor_document(project_id, resource)
+    }
+
+    pub fn discard_unsaved_text(&self, project_id: &str, resource: &ResourceRef) -> AppResult<()> {
+        self.inner.engine.discard_unsaved_text(project_id, resource)
+    }
 }

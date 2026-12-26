@@ -13,7 +13,7 @@ use sage_workbench_store::SavedThreadView;
 
 use super::super::ThreadsPage;
 use super::super::board::Grouping;
-use super::super::filter::ProjectFilter;
+use super::super::filter::{HostFilter, ProjectFilter};
 use super::super::menus::SAVED_VIEWS;
 use super::Rename;
 use crate::popover::{popover_surface, render_anchored_popover};
@@ -32,7 +32,11 @@ const VIEWS_PX: f32 = 310.0;
 impl ThreadsPage {
     fn describe_filters(&self, view: &SavedThreadView) -> String {
         let project = ProjectFilter::from_saved(view.project.as_deref());
+        let host = HostFilter::from_saved(view.host_filter.as_deref());
         let mut filters = format!("{} · {}", view.status, self.table.project_name(&project));
+        if host != HostFilter::All {
+            filters.push_str(&format!(" · {}", self.table.host_filter_name(&host)));
+        }
         if view.has_pull_request {
             filters.push_str(" · Has pull request");
         }

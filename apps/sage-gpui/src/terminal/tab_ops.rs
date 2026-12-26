@@ -4,9 +4,9 @@ use alacritty_terminal::grid::{Dimensions as _, Scroll};
 use alacritty_terminal::term::TermMode;
 use alacritty_terminal::vte::ansi::{ClearMode, Handler as _};
 use gpui::{Action, ClickEvent, Context, Window};
-use sage_acp_protocol::contract::SageProjectId;
 use sage_core::win32_path::simplified;
 use sage_domain::chat::WorkbenchWindowMode;
+use sage_host_protocol::id::{HostId, HostScoped};
 
 use crate::runtime::BackendRuntime;
 use crate::state::RightPaneLens;
@@ -88,9 +88,12 @@ impl TerminalDock {
     }
 
     pub(crate) fn auto_start_session(&mut self, focus_after: bool, cx: &mut Context<Self>) {
-        let project = self.active_project_key();
-        if !self.auto_started_projects.insert(project.clone())
-            || self.registry.project_count(&project) > 0
+        let scope_key = self.project_authority.active_scope_key();
+        if !self.auto_started_projects.insert(scope_key.clone())
+            || self
+                .registry
+                .project_count_for_host(scope_key.host_id, &scope_key.value)
+                > 0
         {
             return;
         }
@@ -101,7 +104,10 @@ impl TerminalDock {
     }
 
     pub(crate) fn open_tab(&mut self, cx: &mut Context<Self>) {
-        let count = self.registry.project_count(&self.active_project_key());
+        let host_id = self.active_host_id();
+        let count = self
+            .registry
+            .project_count_for_host(host_id, &self.active_project_key());
         match self.make_room() {
             Ok(()) => self.spawn_session(None, true, cx),
             Err(limit) if count == 0 => self.refuse(limit, true),
@@ -116,8 +122,9 @@ impl TerminalDock {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let host_id = self.active_host_id();
         let project = self.active_project_key();
-        if self.registry.select_tab(&project, tab_id) {
+        if self.registry.select_tab_for_host(host_id, &project, tab_id) {
             self.close_popups();
             window.focus(&self.focus_handle, cx);
             cx.notify();
@@ -135,14 +142,19 @@ impl TerminalDock {
             return;
         }
         self.sessions.remove(&tab_id);
+        let host_id = self.active_host_id();
         let project = self.active_project_key();
-        if self.registry.tabs_outside(&project).is_empty() {
+        if self
+            .registry
+            .tabs_outside_host(host_id, &project)
+            .is_empty()
+        {
             self.header_menu = None;
         }
         self.context_menu_pos = None;
         self.pending_paste = None;
         self.status = None;
-        if self.registry.project_count(&project) == 0 {
+        if self.registry.project_count_for_host(host_id, &project) == 0 {
             self.state.update(cx, |state, cx| {
                 if state.window_mode != WorkbenchWindowMode::Agent {
                     state.terminal_open = false;
@@ -158,8 +170,9 @@ impl TerminalDock {
     }
 
     pub(super) fn close_tabs_of_other_projects(&mut self, cx: &mut Context<Self>) {
+        let host_id = self.active_host_id();
         let project = self.active_project_key();
-        let others = self.registry.tabs_outside(&project);
+        let others = self.registry.tabs_outside_host(host_id, &project);
         let others: Vec<_> = others.iter().map(|slot| slot.tab_id).collect();
         for tab_id in others {
             self.registry.close_tab(tab_id);
@@ -170,14 +183,18 @@ impl TerminalDock {
         cx.notify();
     }
 
-    pub(super) fn reap_project_sessions(&mut self, project_id: &str, runtime: &BackendRuntime) {
-        for tab_id in self.registry.reap_project(project_id) {
+    pub(super) fn reap_project_sessions(
+        &mut self,
+        host_id: HostId,
+        project_id: &str,
+        runtime: &BackendRuntime,
+    ) {
+        for tab_id in self.registry.reap_project_for_host(host_id, project_id) {
             self.sessions.remove(&tab_id);
         }
-        self.known_project_roots.remove(project_id);
-        if let Ok(project) = SageProjectId::parse(project_id.to_owned()) {
-            _ = runtime.terminals().close_project(&project);
-        }
+        self.known_project_roots
+            .remove(&HostScoped::new(host_id, project_id.to_owned()));
+        runtime.close_terminal_project(host_id, project_id);
     }
 
     pub(crate) fn is_in_folder(&self, folder: &Path, project_ids: &[String]) -> bool {
@@ -185,15 +202,20 @@ impl TerminalDock {
         let mut tabs = self.sessions.values();
         project_ids
             .iter()
-            .any(|id| self.registry.project_count(id) > 0)
+            .any(|id| self.registry.project_count_for_host(HostId::Local, id) > 0)
             || tabs.any(|tab| {
-                let shell_folder = tab.cwd.as_deref().filter(|_| !tab.ended);
-                shell_folder.is_some_and(|shell| simplified(shell).starts_with(&folder))
+                let shell_folder = tab
+                    .cwd
+                    .as_ref()
+                    .filter(|_| !tab.ended && tab.host_id.is_local());
+                shell_folder
+                    .is_some_and(|shell| simplified(Path::new(shell.as_str())).starts_with(&folder))
             })
     }
 
     pub(crate) fn active_tab_id(&self) -> Option<usize> {
-        self.registry.active_tab_id(&self.active_project_key())
+        self.registry
+            .active_tab_id_for_host(self.active_host_id(), &self.active_project_key())
     }
 
     pub(crate) fn clear_active(&mut self, cx: &mut Context<Self>) {
@@ -202,7 +224,7 @@ impl TerminalDock {
             if !tab.term.mode().contains(TermMode::ALT_SCREEN) {
                 let prompt = tab.term.line_search_left(tab.term.grid().cursor.point);
                 let above = usize::try_from(prompt.line.0).unwrap_or_default();
-                if cfg!(windows) {
+                if cfg!(windows) && tab.host_id.is_local() {
                     tab.term.grid_mut().reset_region(..prompt.line);
                     tab.pty.clear_at_prompt(above);
                 } else {

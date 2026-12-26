@@ -14,7 +14,7 @@ use sage_core::{
 };
 use sage_db::{database::Database, error::SqliteResultExt};
 
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RestoredSessionConfig {
     pub sage_agent_session_id: SageAgentSessionId,
@@ -23,7 +23,7 @@ pub struct RestoredSessionConfig {
     pub config: SessionConfig,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum Awaiting {
     /// No runtime: the choices are reapplied when the chat resumes.

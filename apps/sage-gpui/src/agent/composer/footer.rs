@@ -133,11 +133,19 @@ pub(super) fn render_composer_footer(
             })
     };
 
+    let state = props.view.state.read(cx);
+    let active_host = state.active_host_id();
+    let host_icon = if active_host.is_local() {
+        AssetIcon::Laptop
+    } else {
+        AssetIcon::Cpu
+    };
+    let host_name = state.host_display_name(&active_host);
     let device = place(
         "dev",
         ComposerPopover::Device,
-        AssetIcon::Laptop.into(),
-        props.view.state.read(cx).local_device_name(),
+        host_icon.into(),
+        &host_name,
         layout.device_max_w,
         true,
     );

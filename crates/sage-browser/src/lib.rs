@@ -92,11 +92,14 @@ pub use element::{
     redacted as redacted_element, render_prompt as render_element_prompt,
 };
 pub use favicon::MAX_FAVICON_BYTES;
+pub use mcp::transport::tcp::BrowserMcpTcpHost;
+#[cfg(windows)]
+pub use mcp::transport::windows::BrowserMcpPipeHost;
 #[cfg(all(windows, any(test, feature = "test-support"), debug_assertions))]
 pub use mcp::transport::windows::connect_for_test;
-#[cfg(windows)]
-pub use mcp::transport::windows::{BrowserMcpPipeHost, run_stdio_helper_if_requested};
-pub use mcp::transport::{BrowserMcpSessionState, MessagePipe, relay_stdio};
+pub use mcp::transport::{
+    BrowserMcpSessionState, MessagePipe, relay_stdio, run_stdio_helper_if_requested,
+};
 pub use mcp::{BrowserMcpError, BrowserMcpServer, BrowserMcpToken, BrowserOperationObserver};
 pub use navigation::TabNavigation;
 pub use navigation::outcome::{

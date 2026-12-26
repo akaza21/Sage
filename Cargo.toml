@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["apps/sage-gpui", "crates/*"]
+members = ["apps/sage-gpui", "apps/sage-host", "crates/*"]
 default-members = ["apps/sage-gpui"]
 
 [workspace.package]
@@ -28,6 +28,9 @@ sage-domain = { path = "crates/sage-domain" }
 sage-editor = { path = "crates/sage-editor" }
 sage-git = { path = "crates/sage-git" }
 sage-harness-catalog = { path = "crates/sage-harness-catalog" }
+sage-host-protocol = { path = "crates/sage-host-protocol" }
+sage-host-runtime = { path = "crates/sage-host-runtime" }
+sage-remote-transport = { path = "crates/sage-remote-transport" }
 sage-images = { path = "crates/sage-images" }
 sage-process = { path = "crates/sage-process" }
 sage-resource-monitor = { path = "crates/sage-resource-monitor" }
@@ -119,7 +122,15 @@ thiserror = "=2.0.19"
 # the lock through Tauri's cookie support; `parsing` adds only its parser.
 time = { version = "=0.3.54", default-features = false, features = ["parsing"] }
 toml = "=0.8.23"
-tokio = { version = "=1.53.3", features = ["fs", "io-util", "macros", "process", "rt-multi-thread", "sync", "time"] }
+tokio = { version = "=1.53.3", features = ["fs", "io-util", "macros", "net", "process", "rt-multi-thread", "sync", "time"] }
+# Tailscale Serve WSS client transport (`crates/sage-remote-transport`, V2):
+# ~120 KB .crate (plus ~150 KB `tungstenite`), reusing `rustls` (`=0.23.46`),
+# `ring`, and `webpki-roots` (`=1.0.12`) already in `Cargo.lock`. Zero startup
+# cost; only active when connecting to a Tailscale Serve WSS route.
+tokio-tungstenite = { version = "=0.30.0", default-features = false, features = ["connect", "handshake", "rustls-tls-webpki-roots"] }
+# Reused directly by `tokio-tungstenite` (already in `Cargo.lock`, 0 B added size)
+# to drive `WebSocketStream` `Sink`/`Stream` in `sage-remote-transport` and `sage-host`.
+futures-util = { version = "=0.3.34", default-features = false, features = ["sink"] }
 tracing = "=0.1.44"
 tracing-subscriber = { version = "=0.3.23", default-features = false, features = ["fmt"] }
 # Word boundaries (UAX #29) for telling where CJK text meets a Latin word in

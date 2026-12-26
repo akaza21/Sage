@@ -380,7 +380,7 @@ fn add_finished_turns(rt: &BackendRuntime, page: &AcpChatPage, count: u32, role:
     let message = format!(
         r#"{{"kind":"text","payload":{{"role":"{role}","text":"A message of the history"}}}}"#
     );
-    let conn = rt.database().write_connection().unwrap();
+    let conn = rt.engine().database().write_connection().unwrap();
     conn.execute_batch(&format!(
         "PRAGMA foreign_keys=OFF;
          INSERT INTO agent_sessions(id,project_id,chat_id,ordinal,binding_id,binding_digest,
@@ -1923,7 +1923,7 @@ fn another_agent_answers(rt: &BackendRuntime, project: &str, chat: &str) -> Stri
     let page = rt.load_chat_page(project, chat).unwrap();
     let digest = "a".repeat(64);
     let other = sage_acp_store::replace_session_head(
-        rt.database(),
+        rt.engine().database(),
         sage_acp_store::ReplaceSessionHeadCommand {
             start: sage_acp_store::StartSessionCommand {
                 project_id: page.project_id.clone(),
@@ -1943,7 +1943,7 @@ fn another_agent_answers(rt: &BackendRuntime, project: &str, chat: &str) -> Stri
     .unwrap()
     .session_id;
     let other = other.as_str().to_owned();
-    let connection = rt.database().write_connection().unwrap();
+    let connection = rt.engine().database().write_connection().unwrap();
     connection
         .execute_batch(&format!(
             "INSERT INTO session_runtime_epochs(project_id,chat_id,session_id,runtime_epoch,state,artifact_digest,started_at,terminal_at,exit_kind)
@@ -1964,7 +1964,7 @@ fn an_agent_picked_again_remembers_the_chat_and_gets_what_it_missed() {
     };
     let rt = codex.open_runtime();
     let other = another_agent_answers(&rt, &project, &chat);
-    let connection = rt.database().write_connection().unwrap();
+    let connection = rt.engine().database().write_connection().unwrap();
     let question = sage_gpui::state::compose_prompt(
         "When does the harbour open?",
         &[sage_gpui::state::ComposerAttachment {
@@ -2009,7 +2009,7 @@ fn an_agent_picked_again_remembers_the_chat_and_gets_what_it_missed() {
         if text == "undone" {
             let turn = page.turns.as_slice().first().unwrap();
             sage_acp_store::record_turn_undone(
-                rt.database(),
+                rt.engine().database(),
                 &sage_acp_store::TurnUndoneCommand {
                     owner: RuntimeOwner {
                         project_id: page.project_id.clone(),
@@ -2175,14 +2175,14 @@ fn a_send_keeps_the_newer_access_choice_and_says_when_a_thinking_level_did_not_a
         .set_chat_draft_access("draft", "codex-app-server", M::Ask, 1)
         .unwrap();
     settings
-        .keep_saved_codex_chats_read_only(rt.database(), 2)
+        .keep_saved_codex_chats_read_only(rt.engine().database(), 2)
         .unwrap();
     assert_eq!((saved(), draft()), (Some(M::ReadOnly), M::ReadOnly));
     settings
         .set_chat_access(session.as_str(), M::Auto, 3)
         .unwrap();
     settings
-        .keep_saved_codex_chats_read_only(rt.database(), 4)
+        .keep_saved_codex_chats_read_only(rt.engine().database(), 4)
         .unwrap();
     assert_eq!(saved(), Some(M::Auto));
 }
@@ -2196,7 +2196,8 @@ fn a_chat_whose_agent_failed_before_an_update_continues_the_same_conversation() 
             codex.chat_with_one_turn(&rt)
         };
         let rt = codex.open_runtime();
-        rt.database()
+        rt.engine()
+            .database()
             .write_connection()
             .unwrap()
             .execute_batch(
@@ -2267,7 +2268,8 @@ fn a_message_after_sage_ended_in_the_middle_of_a_turn_continues_the_same_convers
             codex.start_unfinished_turn(&rt, &project, &chat);
             codex.send_during_the_turn(&rt, &project, &chat, "also this");
             if crashed {
-                rt.database()
+                rt.engine()
+                    .database()
                     .connection()
                     .execute(
                         "VACUUM INTO ?1",
@@ -2615,7 +2617,8 @@ fn a_chat_that_already_lost_its_conversation_says_so() {
             codex.chat_with_one_turn(&rt)
         };
         let rt = codex.open_runtime();
-        rt.database()
+        rt.engine()
+            .database()
             .write_connection()
             .unwrap()
             .execute_batch(if changed_harness {
@@ -2630,7 +2633,8 @@ fn a_chat_that_already_lost_its_conversation_says_so() {
             .unwrap();
         send(&rt, &project, &chat, "second");
         codex.wait_turn_complete(&rt, &project, &chat, 2);
-        rt.database()
+        rt.engine()
+            .database()
             .write_connection()
             .unwrap()
             .execute_batch("DELETE FROM acp_session_surfaces;")

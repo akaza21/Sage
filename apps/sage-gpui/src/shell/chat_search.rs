@@ -3,11 +3,13 @@ use std::collections::hash_map::Entry;
 
 use sage_db::database::Database;
 use sage_domain::project::ProjectListItem;
+use sage_host_protocol::id::HostId;
 use sage_workbench_store::{ProjectChatSearchRequest, SearchedTexts, search_project_chats};
 use sage_workspace::search::SearchControl;
 
 use super::chat_search_text::{ChatSearchHitRow, clean_search_snippet_markdown};
 use super::titlebar_parts::display_chat_title;
+use crate::runtime::BackendRuntime;
 
 const MAX_CHAT_SEARCH_RESULTS: usize = 60;
 const MAX_SNIPPET_CHARS: usize = 128;
@@ -110,6 +112,25 @@ fn text_matches(
         }
     });
     (found.collect(), searched)
+}
+
+pub(super) fn search_chats_for_host(
+    runtime: &BackendRuntime,
+    host_id: HostId,
+    projects: &[ProjectListItem],
+    query: &str,
+    control: &SearchControl,
+) -> (Vec<ChatSearchHitRow>, SearchedTexts) {
+    if host_id.is_remote() {
+        let hits = runtime.search_chats_full_text_for_host(
+            host_id,
+            projects,
+            query,
+            MAX_CHAT_SEARCH_RESULTS,
+        );
+        return (best_first(hits), SearchedTexts::All);
+    }
+    search_chats(runtime.engine().database(), projects, query, control)
 }
 
 pub(super) fn search_chats(

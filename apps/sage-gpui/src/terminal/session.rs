@@ -1,4 +1,3 @@
-use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 use alacritty_terminal::Term;
@@ -9,16 +8,17 @@ use alacritty_terminal::vte::ansi::Processor;
 use gpui::{Context, Task};
 use sage_domain::chat::WorkbenchWindowMode;
 use sage_domain::resource::ResourceRef;
+use sage_host_protocol::id::{HostId, RemoteOsKind, RemotePath};
 use sage_workbench_store::EditorValue;
 
 use super::ansi::SCROLLBACK_HISTORY;
 use super::authority::HOME_TERMINAL_PROJECT_ID;
 use super::cells::GridSize;
 use super::events::{
-    Osc7Scanner, TerminalEventListener, TerminalUiEvent, admit_osc52_clipboard_write,
-    friendly_shell_name,
+    TerminalEventListener, TerminalUiEvent, admit_osc52_clipboard_write, friendly_shell_name,
 };
 use super::header_menu::HeaderMenu;
+use super::links::RemoteOsc7Scanner;
 use super::pty::{PtyClient, ShellAccess, SpawnedShell, spawn_shell};
 use super::registry::{TerminalCapacityError, TerminalSlot};
 use super::{TerminalDock, TerminalStatus, is_terminal_visible_in_ui};
@@ -27,12 +27,14 @@ use crate::ui::{copy_and_toast, toast};
 const SHELL_READY_PAUSE: Duration = Duration::from_millis(350);
 
 pub(super) struct TerminalTab {
+    pub(super) host_id: HostId,
+    pub(super) os_kind: RemoteOsKind,
     default_label: String,
     shell_title: Option<String>,
     pub(super) custom_title: Option<String>,
-    pub(super) cwd: Option<PathBuf>,
+    pub(super) cwd: Option<RemotePath>,
     is_scratch: bool,
-    osc7: Osc7Scanner,
+    osc7: RemoteOsc7Scanner,
     pub(super) pty: PtyClient,
     pub(super) term: Term<TerminalEventListener>,
     listener: TerminalEventListener,
@@ -45,7 +47,12 @@ pub(super) struct TerminalTab {
 impl TerminalTab {
     pub(super) fn display_label(&self) -> String {
         let named = |name: &Option<String>| name.clone().filter(|name| !name.is_empty());
-        let folder = || self.cwd.as_ref()?.file_name()?.to_str();
+        let folder = || {
+            self.cwd
+                .as_ref()
+                .map(|path| path.basename(self.os_kind))
+                .filter(|name| !name.is_empty())
+        };
         named(&self.custom_title)
             .or_else(|| self.is_scratch.then(|| "Scratch".to_owned()))
             .or_else(|| named(&self.shell_title))
@@ -55,7 +62,7 @@ impl TerminalTab {
 
     pub(super) fn tab_tooltip(&self) -> Option<String> {
         let folder = self.cwd.as_ref().filter(|_| self.is_scratch)?;
-        Some(folder.display().to_string())
+        Some(folder.as_str().to_owned())
     }
 
     pub(super) fn size(&self) -> GridSize {
@@ -70,7 +77,7 @@ impl TerminalTab {
     }
 
     fn take_output(&mut self, bytes: &[u8]) -> Option<String> {
-        if let Some(cwd) = self.osc7.push(bytes) {
+        if let Some(cwd) = self.osc7.push(bytes, self.os_kind) {
             self.cwd = Some(cwd);
         }
         self.parser.advance(&mut self.term, bytes);
@@ -108,22 +115,29 @@ impl TerminalDock {
     }
 
     pub(super) fn make_room(&mut self) -> Result<(), TerminalCapacityError> {
+        let host_id = self.active_host_id();
         let project = self.active_project_key();
-        let mut room = self.registry.can_spawn_for(&project);
+        let mut room = self.registry.can_spawn_for_host(host_id, &project);
         if room == Err(TerminalCapacityError::GlobalLimit)
-            && let Some(tab_id) = self.registry.reap_oldest_exited_background(&project)
+            && let Some(tab_id) = self
+                .registry
+                .reap_oldest_exited_background_for_host(host_id, &project)
         {
             self.sessions.remove(&tab_id);
-            room = self.registry.can_spawn_for(&project);
+            room = self.registry.can_spawn_for_host(host_id, &project);
         }
         room
     }
 
     pub(super) fn refuse(&mut self, limit: TerminalCapacityError, offers_others: bool) {
+        let host_id = self.active_host_id();
         let project = self.active_project_key();
         if offers_others
             && limit == TerminalCapacityError::GlobalLimit
-            && !self.registry.tabs_outside(&project).is_empty()
+            && !self
+                .registry
+                .tabs_outside_host(host_id, &project)
+                .is_empty()
         {
             self.header_menu = Some(HeaderMenu::OtherProjects);
         }
@@ -144,10 +158,12 @@ impl TerminalDock {
             self.status = Some(TerminalStatus::Error(message));
             return;
         };
+        let host_id = self.active_host_id();
         let is_idle = queued_command.is_none();
-        let begun = self
-            .make_room()
-            .and_then(|()| self.registry.begin_spawn(&scope, queued_command));
+        let begun = self.make_room().and_then(|()| {
+            self.registry
+                .begin_spawn_for_host(host_id, &scope, queued_command)
+        });
         let tab_id = match begun {
             Ok(tab_id) => tab_id,
             Err(limit) => {
@@ -156,6 +172,7 @@ impl TerminalDock {
             }
         };
         let state = self.state.read(cx);
+        let os_kind = state.active_host_os();
         let shell = chosen_shell.or_else(|| match state.editor_settings.get("terminal.shell")? {
             EditorValue::Text(shell) => Some((*shell).to_owned()),
             _ => None,
@@ -174,7 +191,7 @@ impl TerminalDock {
 
         let scope = access.scope.clone();
         let size = self.viewport_size;
-        let spawned = spawn_shell(access, size, shell);
+        let spawned = spawn_shell(access, host_id, os_kind, size, shell);
         cx.spawn(async move |dock, cx| {
             let spawned = spawned.await;
             dock.update(cx, |dock, cx| {
@@ -182,7 +199,12 @@ impl TerminalDock {
                 let problem = match spawned {
                     Ok(Ok(shell)) => {
                         let authority = &dock.project_authority;
-                        let slot = dock.registry.complete_spawn(tab_id, &scope, authority);
+                        let slot = dock.registry.complete_spawn_for_host(
+                            shell.host_id,
+                            tab_id,
+                            &scope,
+                            authority,
+                        );
                         if let Some(slot) = slot {
                             dock.attach_shell(slot, shell, size, cx);
                         }
@@ -207,7 +229,7 @@ impl TerminalDock {
         cx: &mut Context<Self>,
     ) {
         let (tab_id, project_id) = (slot.tab_id, &slot.project_id);
-        if *project_id == self.active_project_key() {
+        if slot.host_id == self.active_host_id() && *project_id == self.active_project_key() {
             self.status = None;
         }
         let state = self.state.read(cx);
@@ -239,13 +261,15 @@ impl TerminalDock {
             .ok();
         });
         let tab = TerminalTab {
+            host_id: shell.host_id,
+            os_kind: shell.os_kind,
             default_label: friendly_shell_name(&shell.shell_path),
             shell_title: None,
             custom_title: None,
             cwd: shell.folder,
             is_scratch: project_id == HOME_TERMINAL_PROJECT_ID
                 || state.is_project_private(project_id),
-            osc7: Osc7Scanner::default(),
+            osc7: RemoteOsc7Scanner::default(),
             pty: shell.pty,
             term: Term::new(config, &size, listener.clone()),
             listener,

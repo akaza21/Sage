@@ -114,7 +114,7 @@ struct Shells {
 
 impl Drop for Shells {
     fn drop(&mut self) {
-        let _ = self.runtime.terminals().shutdown();
+        let _ = self.runtime.engine().terminals().shutdown();
     }
 }
 
@@ -166,7 +166,11 @@ impl Shells {
     }
 
     fn running(&self) -> usize {
-        self.runtime.terminals().active_session_count().unwrap()
+        self.runtime
+            .engine()
+            .terminals()
+            .active_session_count()
+            .unwrap()
     }
 
     fn reopen(&self, vcx: &mut VisualTestContext) {

@@ -11,7 +11,7 @@ use sage_workspace::search::SearchControl;
 
 use super::QuickOpen;
 use super::entries::{Entry, Rails};
-use crate::shell::chat_search::search_chats;
+use crate::shell::chat_search::search_chats_for_host;
 use crate::shell::chat_search_text::{highlighted_text, render_chat_search_loading};
 use crate::shell::notch::shape::is_narrow;
 use crate::state::ActiveOverlay;
@@ -35,6 +35,7 @@ impl QuickOpen {
     pub(super) fn find_threads(&mut self, query: String, cx: &mut Context<Self>) {
         let state = self.state.read(cx);
         let runtime = state.runtime.clone();
+        let host_id = state.active_host_id();
         let projects: Vec<_> = state.all_chat_containers().cloned().collect();
         self.chats.begin(&projects, query.clone());
         let mut rounds = if self.chats.is_pending {
@@ -52,7 +53,7 @@ impl QuickOpen {
                     let (projects, query) = (projects.clone(), query.clone());
                     let found = cx
                         .background_spawn(async move {
-                            search_chats(runtime.database(), &projects, &query, &control)
+                            search_chats_for_host(&runtime, host_id, &projects, &query, &control)
                         })
                         .await;
                     rounds = match found.1 {

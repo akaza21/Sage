@@ -2,7 +2,6 @@ use gpui::{
     AnyElement, AppContext as _, Context, Div, FontWeight, InteractiveElement as _,
     IntoElement as _, ParentElement as _, Role, SharedString, Stateful,
     StatefulInteractiveElement as _, Styled as _, Window, div, prelude::FluentBuilder as _, px,
-    relative,
 };
 use gpui_component::{Icon, h_flex, v_flex};
 use gpui_kit_assets::IconName as AssetIcon;
@@ -11,9 +10,10 @@ use super::super::ThreadsPage;
 use super::super::details::SubagentLine;
 use super::super::layout::Layout;
 use super::super::rows::{RowLook, branch_line, render_peek_button, row_group};
+use super::super::subagent_row::open_thread_subagent;
 use super::super::table::TableThread;
 use super::Grouping;
-use super::lanes::DraggedCard;
+use super::lanes::{DraggedCard, render_card_host_meta};
 use crate::surface::row_list::ListPage as _;
 use crate::theme::harness_mark;
 use crate::ui::{
@@ -106,7 +106,14 @@ impl ThreadsPage {
                     })
                     .children(self.render_card_actions(thread, subagents.len(), &look, cx))
                     .children(shown.iter().enumerate().map(|(line, subagent)| {
-                        render_card_subagent(id, subagent, line + 1 == shown.len(), &look, cx)
+                        render_card_subagent(
+                            id,
+                            &thread.host_name,
+                            subagent,
+                            line + 1 == shown.len(),
+                            &look,
+                            cx,
+                        )
                     })),
             )
             .into_any_element()
@@ -120,10 +127,9 @@ impl ThreadsPage {
     ) -> AnyElement {
         let palette = look.palette;
         let id = &thread.row.thread.thread_id;
-        let icon = |icon: AssetIcon| Icon::new(icon).size(px(13.0)).flex_shrink_0();
         let details = look.details;
         let first = match (self.board.grouping, thread.status) {
-            (Grouping::Status, _) => details.project.then(|| {
+            (Grouping::Status | Grouping::Host, _) => details.project.then(|| {
                 h_flex()
                     .min_w_0()
                     .gap(px(6.0))
@@ -139,7 +145,8 @@ impl ThreadsPage {
             }),
             (Grouping::Project, None) => details.status.then(|| div().child("Not started")),
         };
-        let dot = first.is_some() && details.computer;
+        let show_host = details.computer && self.board.grouping != Grouping::Host;
+        let dot = first.is_some() && show_host;
         h_flex()
             .h(px(24.0))
             .gap(px(6.0))
@@ -148,14 +155,13 @@ impl ThreadsPage {
             .text_color(palette.text_muted)
             .children(first)
             .when(dot, |place| place.child("·"))
-            .when(details.computer, |place| {
-                place.child(icon(AssetIcon::Laptop)).child(
-                    div()
-                        .flex_shrink_0()
-                        .max_w(relative(0.4))
-                        .truncate()
-                        .child(look.host.clone()),
-                )
+            .when(show_host, |place| {
+                place.child(render_card_host_meta(
+                    thread.row.host_id,
+                    thread.host_name.clone(),
+                    thread.row.offline_cached,
+                    &palette,
+                ))
             })
             .child(div().flex_1())
             .child(
@@ -288,7 +294,7 @@ impl ThreadsPage {
         let details = self.details.get(thread_id);
         let line = details.and_then(|details| details.subagents.iter().find(|l| l.id == line_id));
         if let (Some(thread), Some(line)) = (thread, line) {
-            self.open_subagent(&thread.project_id, thread_id, line, cx);
+            open_thread_subagent(self, &thread.project_id, thread_id, line, cx);
         }
     }
 }
@@ -303,6 +309,7 @@ fn card_button(id: &str, look: &RowLook) -> Stateful<Div> {
 
 fn render_card_subagent(
     thread_id: &str,
+    host_name: &SharedString,
     subagent: &SubagentLine,
     last: bool,
     look: &RowLook,
@@ -337,7 +344,7 @@ fn render_card_subagent(
                 .truncate(),
         )
         .child(
-            words(12.0, palette.text_muted, look.host.clone())
+            words(12.0, palette.text_muted, host_name.clone())
                 .flex_shrink_0()
                 .max_w(px(120.0))
                 .truncate(),

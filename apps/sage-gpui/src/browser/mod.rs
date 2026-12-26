@@ -38,6 +38,7 @@ mod popup_target;
 mod preview;
 mod preview_fallback;
 mod profile;
+mod remote_cdp;
 mod sandbox_selection;
 mod session;
 mod session_sync;
@@ -104,8 +105,9 @@ pub use popup_target::{PopupTargetAction, classify_popup_target};
 pub use preview_fallback::{BrowserNavError, sanitize_browser_toast_error};
 pub use profile::{
     PROFILE_LOCK_FALLBACK_TOAST, PreparedProfile, cleanup_legacy_sibling_browser_profile_checked,
-    prepare_browser_profile,
+    host_browser_profile_dir, prepare_browser_profile, prepare_host_browser_profile,
 };
+pub(crate) use remote_cdp::execute_remote_browser_command;
 pub use sandbox_selection::{
     MAX_SANDBOX_MARKS, MAX_SANDBOX_SELECTION_CHARS, ParsedSandboxSelection, SandboxAnnotationMark,
     SandboxSelection, SandboxSelectionHandler, clamp_sandbox_selection, encode_sandbox_marks_json,
@@ -128,6 +130,7 @@ pub use viewport_hygiene::{
     prefers_color_scheme_value, retain_sandbox_frame_jpeg, sandbox_fetch_command,
     sanitize_url_for_persistence, sanitize_url_for_prompt,
 };
+pub(crate) use warm_start::set_tab_host_context;
 
 use std::cell::Cell;
 use std::rc::Rc;
@@ -248,8 +251,44 @@ pub struct BrowserPane {
     ntp: ntp::NtpState,
     pub(super) mode: BrowserPaneMode,
     sandbox_selection: Option<SandboxSelectionHandler>,
-    pub(super) browser_tab_id: Option<u64>,
+    pub(crate) browser_tab_id: Option<u64>,
     _subscriptions: Vec<Subscription>,
+}
+
+impl BrowserPane {
+    pub(crate) fn is_live(&self) -> bool {
+        self.worker.is_some()
+    }
+    pub(crate) fn is_idle(&self) -> bool {
+        self.worker.is_none() && matches!(self.surface, EngineSurface::Idle)
+    }
+    pub fn is_artifact_sandbox(&self) -> bool {
+        self.mode.is_artifact_sandbox()
+    }
+    pub fn current_url(&self) -> Option<&str> {
+        self.current_url.as_deref()
+    }
+    /// `Page.captureScreenshot` RPCs issued by this pane's engine sessions (`W57-P2-2`).
+    pub fn screenshot_capture_count(&self) -> u64 {
+        self.capture_count
+            .load(std::sync::atomic::Ordering::Relaxed)
+    }
+    pub fn synced_desktop_viewport(&self) -> Option<(u32, u32)> {
+        self.last_synced_desktop_vp
+    }
+    fn live_frame_backdrop(&self, frame: &LiveFrame, fallback_bg: gpui::Hsla) -> gpui::Hsla {
+        if self.viewport == DeviceViewport::Desktop {
+            frame.edge_bg.map(gpui::Hsla::from).unwrap_or(fallback_bg)
+        } else {
+            fallback_bg
+        }
+    }
+    pub fn live_frame_edge_bg(&self) -> Option<gpui::Rgba> {
+        match &self.surface {
+            EngineSurface::Live(f) => f.edge_bg,
+            _ => None,
+        }
+    }
 }
 
 pub(super) type MeasuredLayoutCell = Rc<Cell<Option<(u32, u32, u32)>>>;
@@ -331,16 +370,14 @@ impl Render for BrowserPane {
                             this.focus_address_bar(window, cx);
                         }),
                     )
+                    .on_action(cx.listener(|this, _: &keys::BrowserFindInPage, w, cx| {
+                        this.open_find_bar(w, cx);
+                    }))
                     .on_action(
-                        cx.listener(|this, _: &keys::BrowserFindInPage, window, cx| {
-                            this.open_find_bar(window, cx);
+                        cx.listener(|this, _: &keys::BrowserToggleCommentMode, w, cx| {
+                            this.toggle_comment_mode(w, cx);
                         }),
                     )
-                    .on_action(cx.listener(
-                        |this, _: &keys::BrowserToggleCommentMode, window, cx| {
-                            this.toggle_comment_mode(window, cx);
-                        },
-                    ))
                     .on_action(cx.listener(|this, _: &keys::BrowserToggleConsole, _, cx| {
                         this.toggle_console_drawer(cx);
                     }))
@@ -351,8 +388,8 @@ impl Render for BrowserPane {
                             }
                         }),
                     )
-                    .on_key_down(cx.listener(|this, ev: &gpui::KeyDownEvent, window, cx| {
-                        this.handle_pane_escape(ev, window, cx);
+                    .on_key_down(cx.listener(|this, ev: &gpui::KeyDownEvent, w, cx| {
+                        this.handle_pane_escape(ev, w, cx);
                     }))
                     .child(toolbar::render_toolbar(self, palette, window, cx))
                     .when(self.device_toolbar_open, |el| {

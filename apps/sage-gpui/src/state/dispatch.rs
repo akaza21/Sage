@@ -230,25 +230,36 @@ impl WorkbenchState {
         if !self.ensure_project_active(project_id, cx) {
             return None;
         }
-        match self.runtime.create_chat(project_id) {
-            Ok(chat_id) => Some(self.finish_created_chat(from_draft, tabs, chat_id, cx)),
-            Err(err) => {
-                self.push_toast(
-                    format!("Could not create chat. {}", err.public_message()),
-                    true,
-                );
-                cx.notify();
-                None
-            }
+        let host_id = self.active_host_id();
+        if host_id.is_remote() {
+            self.spawn_remote_chat_creation(host_id, Some(project_id.to_owned()), from_draft, cx);
+            return None;
         }
+        self.create_local_chat_sync(host_id, Some(project_id), from_draft, tabs, cx)
     }
 
     /// Creates a standalone chat without requiring a registered user project folder.
     pub fn create_private_chat(&mut self, cx: &mut Context<Self>) -> Option<String> {
         let from_draft = self.active_chat_id.is_none();
         let tabs = self.browser_tabs_of_draft();
-        match self.runtime.create_private_chat() {
-            Ok(chat_id) => Some(self.finish_created_chat(from_draft, tabs, chat_id, cx)),
+        let host_id = self.active_host_id();
+        if host_id.is_remote() {
+            self.spawn_remote_chat_creation(host_id, None, from_draft, cx);
+            return None;
+        }
+        self.create_local_chat_sync(host_id, None, from_draft, tabs, cx)
+    }
+
+    fn create_local_chat_sync(
+        &mut self,
+        host_id: sage_host_protocol::id::HostId,
+        project_id: Option<&str>,
+        from_draft: bool,
+        draft_tabs: Vec<u64>,
+        cx: &mut Context<Self>,
+    ) -> Option<String> {
+        match self.runtime.create_chat_for_host(host_id, project_id, None) {
+            Ok(chat_id) => Some(self.finish_created_chat(from_draft, draft_tabs, chat_id, cx)),
             Err(err) => {
                 self.push_toast(
                     format!("Could not create chat. {}", err.public_message()),
@@ -265,7 +276,11 @@ impl WorkbenchState {
         if !self.sidebar_auto_pin {
             return;
         }
-        if let Ok(changed) = self.runtime.ensure_chat_pinned(project_id, chat_id) {
+        let host_id = self.host_id_for_chat(chat_id);
+        if let Ok(changed) = self
+            .runtime
+            .ensure_chat_pinned_for_host(host_id, project_id, chat_id)
+        {
             if let Some(chat) = self
                 .projects
                 .iter_mut()
@@ -355,19 +370,17 @@ impl WorkbenchState {
             cx.notify();
             return Err(msg);
         }
-        let sends_the_box = snapshot
-            .as_ref()
-            .is_some_and(|snap| !snap.raw_draft.is_empty());
+        let sends_the_box = snapshot.as_ref().is_some_and(|s| !s.raw_draft.is_empty());
         let snap = snapshot.unwrap_or_else(|| PendingSendSnapshot {
             raw_draft: prompt.clone(),
             attachments: Vec::new(),
             chips: Vec::new(),
         });
         let Some(chat_id) = target_chat_id else {
-            let project_id = self
+            let pid = self
                 .active_project
                 .as_ref()
-                .map(|project| project.id.clone())
+                .map(|p| p.id.clone())
                 .filter(|_| !self.is_active_project_private());
             let unsent = UnsentPrompt {
                 prompt,
@@ -375,7 +388,7 @@ impl WorkbenchState {
                 images,
                 snapshot: snap,
             };
-            let sent = self.dispatch_unsent(unsent, project_id, DraftArrival::ActiveDraft, cx);
+            let sent = self.dispatch_unsent(unsent, pid, DraftArrival::ActiveDraft, cx);
             if sends_the_box && sent.is_ok() {
                 self.composer_drafts.remove(DRAFT_CHAT_KEY);
             }

@@ -141,7 +141,7 @@ fn a_request_to_start_another_agent_shows_in_folded_work(cx: &mut TestAppContext
     let (state, vcx) = open_window(&at, cx);
     let child = state.update(vcx, |s, cx| {
         let created = create_delegated_subthread(
-            s.runtime.database(),
+            s.runtime.engine().database(),
             CreateSubthreadInput {
                 project_id: &at.project.id,
                 parent_chat_id: &at.chat,

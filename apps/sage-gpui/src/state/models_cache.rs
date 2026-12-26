@@ -5,6 +5,7 @@ use std::collections::HashSet;
 
 use gpui::Context;
 use sage_domain::harness::ModelOption;
+use sage_host_protocol::id::HostId;
 
 use super::WorkbenchState;
 use crate::runtime::BackendRuntime;
@@ -70,7 +71,9 @@ impl WorkbenchState {
         if models.is_empty() {
             return;
         }
-        self.harnesses = self.runtime.harness_definitions();
+        if self.active_host_id().is_local() {
+            self.harnesses = self.runtime.harness_definitions();
+        }
         self.cache_harness_models(harness_id.clone(), models.clone());
         self.refresh_new_thread_defaults();
         let active_key = self.active_chat_key();
@@ -116,26 +119,33 @@ impl WorkbenchState {
             return;
         }
         let rt = self.runtime.clone();
+        let host_id = self.active_host_id();
         let req_id = harness_id.clone();
         let task = cx.spawn(async move |this, cx| {
             let hid = req_id.clone();
-            let models = cx
-                .background_executor()
-                .spawn(async move {
-                    let models = rt.models_for_harness(&hid);
-                    if !models.is_empty() {
-                        let _ = rt.settings().remember_harness_models(
-                            &hid,
-                            &models,
-                            sage_core::time::now_millis(),
-                        );
-                    }
-                    rt.record_probed_commands(&hid);
-                    models
-                })
-                .await;
+            let models = if host_id.is_local() {
+                cx.background_executor()
+                    .spawn(async move {
+                        let models = rt.models_for_harness(&hid);
+                        if !models.is_empty() {
+                            let _ = rt.settings().remember_harness_models(
+                                &hid,
+                                &models,
+                                sage_core::time::now_millis(),
+                            );
+                        }
+                        rt.record_probed_commands(&hid);
+                        models
+                    })
+                    .await
+            } else {
+                rt.models_for_harness_async_on_host(host_id, &hid).await
+            };
             let _ = this.update(cx, |s, cx| {
                 s.models_fetch_tasks.remove(&req_id);
+                if s.active_host_id() != host_id {
+                    return;
+                }
                 s.draft_commands_rev = s.draft_commands_rev.wrapping_add(1);
                 if !models.is_empty() {
                     s.apply_probed_models_for_harness(req_id.clone(), models);
@@ -189,5 +199,35 @@ impl WorkbenchState {
             sage_core::time::now_millis(),
         );
         cx.notify();
+    }
+
+    pub(super) fn on_harnesses_updated(&mut self, cx: &mut Context<Self>) {
+        if let HostId::Remote(iid) = self.active_host_id() {
+            return self.spawn_remote_resync(iid, cx);
+        }
+        self.harnesses = self.runtime.harness_definitions();
+        self.refresh_new_thread_defaults();
+        if !self.apply_default_agent_to_active_untouched_draft() {
+            let preferred = self
+                .runtime
+                .settings()
+                .new_chat_defaults()
+                .ok()
+                .and_then(|d| d.harness_id.map(|h| (h, d.model_id, d.effort)));
+            self.sync_selected_harness_and_model(preferred);
+        }
+        if let Some(hid) = self.selected_harness_id.clone()
+            && self.cached_models_for_harness(&hid).is_empty()
+        {
+            let known = self.runtime.known_models_for_harness(&hid);
+            if !known.is_empty() {
+                self.apply_probed_models_for_harness(hid, known);
+            } else if !sage_acp_core::known_harness_spec(&hid)
+                .is_some_and(|spec| spec.usage_probe_on_demand_only)
+                && self.models_auto_attempted.insert(hid.clone())
+            {
+                self.request_harness_models_async(hid, cx);
+            }
+        }
     }
 }

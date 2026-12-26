@@ -46,16 +46,21 @@ impl WorkbenchState {
     }
 
     fn count_edits_before(&self, page: &AcpChatPage, cx: &mut Context<Self>) -> Task<()> {
-        let (runtime, page) = (self.runtime.clone(), page.clone());
+        let (host_id, runtime, page) = (self.active_host_id(), self.runtime.clone(), page.clone());
         cx.spawn(async move |this, cx| {
             let chat_id = page.chat_id.as_str().to_owned();
-            let read = cx
-                .background_spawn(async move {
+            let read = if host_id.is_local() {
+                cx.background_spawn(async move {
                     let mut edited = EditedFiles::default();
-                    visit_edits_before(runtime.database(), &page, |items| edited.add_turn(items))?;
+                    visit_edits_before(runtime.engine().database(), &page, |items| {
+                        edited.add_turn(items)
+                    })?;
                     Ok::<_, StoreError>(edited.into_changes())
                 })
-                .await;
+                .await
+            } else {
+                Ok(Vec::new())
+            };
             let _ = this.update(cx, |s, cx| match read {
                 Ok(files) => {
                     let Some(earlier) = s.async_refresh.earlier_edits.get_mut(&chat_id) else {

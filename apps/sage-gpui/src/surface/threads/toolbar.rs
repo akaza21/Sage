@@ -10,12 +10,13 @@ use super::super::page::search_field;
 use super::super::row_list::ListPage as _;
 use super::ThreadsPage;
 use super::board::Grouping;
-use super::filter::{ProjectFilter, ThreadFilter};
+use super::filter::{HostFilter, ProjectFilter, ThreadFilter};
 use super::layout::Layout;
-use super::menus::{GROUPING, MARK_ALL_DONE, ORDER, PROJECTS};
+use super::menus::{GROUPING, HOSTS, MARK_ALL_DONE, ORDER, PROJECTS};
 use super::order::order_label;
 use crate::popover::{BoundsCell, bounds_tracker};
 use crate::shell::{MarkAllDone, OpenChatSearch, keys_of};
+use crate::surface::host_popover::host_icon_for;
 use crate::theme::SagePalette;
 use crate::ui::{
     KeyboardStop as _, Labeled as _, Named as _, ReadAsDisabled as _, action_button, icon_button,
@@ -176,15 +177,19 @@ impl ThreadsPage {
                 let (name, label) = if self.has_pull_request {
                     let label = format!("Has pull request, sorted by {}", order.to_lowercase());
                     ("Has pull request", label)
+                } else if self.list_group_by_host && !self.board.shown {
+                    let label = format!("Grouped by host, sorted by {}", order.to_lowercase());
+                    ("By host", label)
                 } else {
                     (order, format!("Sorted by {}", order.to_lowercase()))
                 };
                 let icon = AssetIcon::ListFilter;
                 let button =
                     render_menu_button("threads-order", icon, name.into(), layout, palette)
-                        .when(self.has_pull_request, |button| {
-                            button.text_color(palette.text_primary)
-                        })
+                        .when(
+                            self.has_pull_request || (self.list_group_by_host && !self.board.shown),
+                            |button| button.text_color(palette.text_primary),
+                        )
                         .aria_label(label);
                 opens_menu(button, ORDER, &self.order_button, cx)
             })
@@ -198,6 +203,20 @@ impl ThreadsPage {
                     })
                     .aria_label(label);
                 opens_menu(button, PROJECTS, &self.project_button, cx)
+            })
+            .child({
+                let name = self.table.host_filter_name(&self.host);
+                let label = format!("Host: {name}");
+                let icon = match self.host {
+                    HostFilter::All => AssetIcon::Network,
+                    HostFilter::Host(ref h) => host_icon_for(h),
+                };
+                let button = render_menu_button("threads-host", icon, name, layout, palette)
+                    .when(self.host != HostFilter::All, |button| {
+                        button.text_color(palette.text_primary)
+                    })
+                    .aria_label(label);
+                opens_menu(button, HOSTS, &self.host_button, cx)
             })
             .child(
                 render_icon_button(
@@ -279,6 +298,7 @@ impl ThreadsPage {
         let grouped = match self.board.grouping {
             Grouping::Status => "Grouped by status",
             Grouping::Project => "Grouped by project",
+            Grouping::Host => "Grouped by host",
         };
         let keys = self.board_move_hint().unwrap_or_default();
         format!("{grouped} · Space to peek · Enter to open{keys}")
@@ -342,7 +362,6 @@ fn bar_button(id: impl Into<SharedString>, palette: SagePalette) -> Stateful<Div
         .text_size(px(12.5))
         .text_color(palette.text_secondary)
 }
-
 fn render_menu_button(
     id: &'static str,
     icon: AssetIcon,

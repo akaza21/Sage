@@ -1,19 +1,20 @@
-use std::borrow::Cow;
 use std::cmp::Reverse;
-use std::collections::{HashMap, HashSet};
-use std::sync::Arc;
+use std::collections::HashMap;
 
-use sage_acp_service::SubthreadView;
 use sage_acp_store::OpenRequest;
 use sage_domain::harness::HarnessBrand;
-use sage_domain::project::AgentRailChat;
-use sage_ui_model::{HarnessMark, RailSessionStatus, SubagentUiState};
+use sage_host_protocol::id::HostId;
+use sage_ui_model::{HarnessMark, RailSessionStatus};
 
-use super::super::threads::filter::ThreadFilter;
+pub(super) use super::recent::is_during;
+use super::recent::{
+    no_project, project_name, recent_threads, subagent_state, threads_in_inbox,
+    waits_to_start_subagent,
+};
 use crate::agent::{chat_brands, resolve_chat_brand};
 use crate::requests::RequestCard;
 use crate::shell::{display_chat_title, first_line};
-use crate::state::{MAX_THREADS_PER_CALL, ThreadSummary, WorkbenchState, is_unsent_key};
+use crate::state::{WorkbenchState, is_unsent_key};
 use crate::ui::Status;
 
 const MAX_SUBAGENTS: usize = 6;
@@ -25,6 +26,8 @@ pub(super) struct ThreadRow {
     pub opens: String,
     pub project_id: Option<String>,
     pub project: String,
+    pub host_id: HostId,
+    pub host_name: String,
     pub title: String,
     pub line: String,
     pub brand: Option<HarnessBrand>,
@@ -37,6 +40,7 @@ pub(super) struct ThreadRow {
 #[derive(Clone, PartialEq)]
 pub(super) enum InboxItem {
     Request {
+        host_id: HostId,
         request: Box<OpenRequest>,
         card: Box<RequestCard>,
         thread: ThreadRow,
@@ -110,6 +114,8 @@ pub(super) struct NowModel {
     pub error: Option<String>,
     pub scope: String,
     pub device: String,
+    pub host_id: HostId,
+    pub host_connected: bool,
     pub in_inbox: Option<usize>,
     pub inbox: Vec<InboxItem>,
     pub running: Vec<ThreadRow>,
@@ -118,6 +124,7 @@ pub(super) struct NowModel {
 
 impl NowModel {
     pub(super) fn build(s: &WorkbenchState, read_marks: Option<&HashMap<String, i64>>) -> Self {
+        let host_id = s.active_host_id();
         let mut model = Self {
             ready: s.bootstrap_loaded && s.open_requests.loaded && read_marks.is_some(),
             has_threads: s.has_threads(),
@@ -126,7 +133,9 @@ impl NowModel {
                 [project] => project.name.clone(),
                 _ => "All projects".to_owned(),
             },
-            device: s.local_device_name().to_owned(),
+            device: s.host_display_name(&host_id),
+            host_id,
+            host_connected: s.is_host_connected(&host_id),
             in_inbox: threads_in_inbox(s),
             ..Self::default()
         };
@@ -166,6 +175,7 @@ impl NowModel {
                     rail.is_none_or(|rail| rail.status != RailSessionStatus::Idle)
                         && chat.finished_at.is_some_and(|at| read_through < at)
                 });
+            let thread_host = s.host_id_for_thread(&chat.id);
             let row = ThreadRow {
                 id: chat.id.clone(),
                 opens: match status {
@@ -175,6 +185,8 @@ impl NowModel {
                 },
                 project_id: Some(project.to_owned()),
                 project: project_name(s, project),
+                host_id: thread_host,
+                host_name: s.host_display_name(&thread_host),
                 title: match unsent {
                     Some(prompt) if !started => first_line(prompt),
                     _ => display_chat_title(&chat.title),
@@ -237,11 +249,24 @@ impl NowModel {
             if listed || (!is_unsent_key(key) && s.strict_project_id_for_chat(key).is_some()) {
                 continue;
             }
+            let bg_owner = s.hosts.workspaces.iter().find_map(|(&hid, ws)| {
+                ws.projects
+                    .iter()
+                    .chain(&ws.unscoped_chats)
+                    .find(|p| p.rail_chats.iter().any(|c| c.id == *key))
+                    .map(|p| (hid, p.id.clone(), p.name.clone()))
+            });
+            let (row_host, row_pid, row_proj) = match bg_owner {
+                Some((hid, pid, name)) => (hid, Some(pid), name),
+                None => (host_id, None, "New thread".to_owned()),
+            };
             model.running.push(ThreadRow {
                 id: key.clone(),
                 opens: key.clone(),
-                project_id: None,
-                project: "New thread".to_owned(),
+                project_id: row_pid,
+                project: row_proj,
+                host_id: row_host,
+                host_name: s.host_display_name(&row_host),
                 title: first_line(&pending.display_text),
                 line: "Starting…".to_owned(),
                 brand: None,
@@ -256,28 +281,34 @@ impl NowModel {
         model
             .inbox
             .sort_by_key(|item| (item.order(), Reverse(item.at())));
-        let waiting = s.open_requests.waiting().filter_map(|request| {
-            let card = RequestCard::new(s, request)?;
-            let thread_id = request.thread_chat_id.as_str();
-            let thread = ThreadRow {
-                id: thread_id.to_owned(),
-                opens: s.chat_to_open(thread_id, Some(request)),
-                project_id: Some(request.item.project_id.as_str().to_owned()),
-                project: card.project.clone().unwrap_or_else(no_project),
-                title: card.title.clone(),
-                line: String::new(),
-                brand: None,
-                status: Status::NeedsInput,
-                unread: true,
-                at: Some(request.item.created_at),
-                subagents: Vec::new(),
-            };
-            Some(InboxItem::Request {
-                request: Box::new(request.clone()),
-                card: Box::new(card),
-                thread,
-            })
-        });
+        let waiting =
+            s.all_waiting_open_requests()
+                .into_iter()
+                .filter_map(|(req_host, request)| {
+                    let card = RequestCard::new_for_host(s, req_host, request)?;
+                    let thread_id = request.thread_chat_id.as_str();
+                    let thread = ThreadRow {
+                        id: thread_id.to_owned(),
+                        opens: s.chat_to_open(thread_id, Some(request)),
+                        project_id: Some(request.item.project_id.as_str().to_owned()),
+                        project: card.project.clone().unwrap_or_else(no_project),
+                        host_id: req_host,
+                        host_name: s.host_display_name(&req_host),
+                        title: card.title.clone(),
+                        line: String::new(),
+                        brand: None,
+                        status: Status::NeedsInput,
+                        unread: true,
+                        at: Some(request.item.created_at),
+                        subagents: Vec::new(),
+                    };
+                    Some(InboxItem::Request {
+                        host_id: req_host,
+                        request: Box::new(request.clone()),
+                        card: Box::new(card),
+                        thread,
+                    })
+                });
         let mut waiting: Vec<_> = waiting.collect();
         waiting.sort_by_key(InboxItem::at);
         waiting.append(&mut model.inbox);
@@ -306,104 +337,4 @@ impl NowModel {
             .filter(|thread| thread.at.is_some_and(|at| is_during(at, gone)))
             .count()
     }
-}
-
-pub(in crate::surface) fn threads_in_inbox(s: &WorkbenchState) -> Option<usize> {
-    let threads = s.thread_list();
-    let waiting = |row: &&Arc<_>| ThreadFilter::Inbox.shows(s.listed_thread_status(row));
-    let count = threads.rows().iter().filter(waiting).count();
-    threads.loaded().then_some(count)
-}
-
-pub(super) fn is_during(at: i64, (left_at, back_at): (i64, i64)) -> bool {
-    left_at < at && at <= back_at
-}
-
-pub(super) fn recent_threads(s: &WorkbenchState) -> Vec<(&str, Cow<'_, AgentRailChat>)> {
-    let mut listed: HashMap<&str, _> = s
-        .thread_list()
-        .rows()
-        .iter()
-        .map(|row| (row.thread.thread_id.as_str(), row))
-        .collect();
-    let rank = |row: &Arc<_>| match s.listed_thread_status(row) {
-        status if ThreadFilter::Running.shows(status) => 0,
-        status if ThreadFilter::Inbox.shows(status) => 1,
-        Some(_) => 2,
-        None => 3,
-    };
-    let in_other_threads: HashSet<&str> = (s.thread_list().rows().iter())
-        .flat_map(|row| {
-            row.chat_ids
-                .iter()
-                .filter(|id| **id != row.thread.thread_id)
-        })
-        .map(String::as_str)
-        .collect();
-    let in_sidebar = s
-        .all_chat_containers()
-        .flat_map(|project| project.rail_chats.iter().map(move |chat| (project, chat)))
-        .filter(|(_, chat)| {
-            s.is_started_thread(chat)
-                && (!in_other_threads.contains(&*chat.id)
-                    || s.last_send_errors.contains_key(&chat.id)
-                    || s.pending_send_turns.contains_key(&chat.id))
-        });
-    let mut threads: Vec<_> = in_sidebar
-        .map(|(project, chat)| {
-            let rank = listed.remove(chat.id.as_str()).map_or(0, rank);
-            (rank, project.id.as_str(), Cow::Borrowed(chat))
-        })
-        .collect();
-    let older = listed.into_values().map(|row| (rank(row), row));
-    let older = older.filter(|(rank, _)| *rank < 2);
-    threads.extend(older.map(|(rank, row)| {
-        let thread = &row.thread;
-        let chat = AgentRailChat {
-            id: thread.thread_id.clone(),
-            title: thread.title.clone(),
-            pinned: thread.pinned,
-            position: 0,
-            status: None,
-            updated_at: Some(thread.updated_at),
-            finished_at: Some(row.settled_at),
-            last_binding_id: thread.binding_id.clone(),
-            active_subagent_count: 0,
-        };
-        (rank, thread.project_id.as_str(), Cow::Owned(chat))
-    }));
-    threads.sort_by_key(|(rank, _, chat)| (*rank, Reverse(chat.updated_at)));
-    let mut done = threads.split_off(threads.partition_point(|(rank, ..)| *rank < 2));
-    threads.truncate(MAX_THREADS_PER_CALL - done.len().min(SHORT_LIST));
-    done.truncate(MAX_THREADS_PER_CALL - threads.len());
-    threads.append(&mut done);
-    let threads = threads.into_iter();
-    threads.map(|(_, project, chat)| (project, chat)).collect()
-}
-
-fn project_name(s: &WorkbenchState, project_id: &str) -> String {
-    s.projects
-        .iter()
-        .find(|project| project.id == project_id)
-        .map_or_else(no_project, |project| project.name.clone())
-}
-
-fn no_project() -> String {
-    "No project".to_owned()
-}
-
-fn waits_to_start_subagent(summary: Option<&Arc<ThreadSummary>>) -> bool {
-    summary.is_some_and(|summary| {
-        summary
-            .delegated_subagents
-            .iter()
-            .any(|subagent| subagent_state(subagent) == SubagentUiState::WaitingSpawnApproval)
-    })
-}
-
-fn subagent_state(subagent: &SubthreadView) -> SubagentUiState {
-    SubagentUiState::from_sagerun(
-        subagent.state.as_str(),
-        subagent.wait_reason.map(|reason| reason.as_str()),
-    )
 }

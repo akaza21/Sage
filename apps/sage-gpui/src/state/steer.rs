@@ -30,7 +30,9 @@ impl WorkbenchState {
             entry.steering = true;
         }
         let forget_first = self.forget_steered_prompt(chat_id, queue_id);
-        self.runtime.steer_turn_async(
+        let host_id = self.host_id_for_chat(chat_id);
+        self.runtime.steer_turn_for_host(
+            host_id,
             crate::runtime::SteerTurnRequest {
                 project_id,
                 chat_id: chat_id.to_owned(),
@@ -243,15 +245,25 @@ impl WorkbenchState {
         then: impl FnOnce(&mut Self, String, String, Option<AcpChatPage>, &mut Context<Self>) + 'static,
     ) {
         let runtime = self.runtime.clone();
+        let host_id = self.host_id_for_chat(chat_id);
         let (project, chat) = (project_id.to_owned(), chat_id.to_owned());
         cx.spawn(async move |this, cx| {
-            let (project, chat, page) = cx
-                .background_executor()
-                .spawn(async move {
-                    let page = runtime.load_chat_page(&project, &chat).ok();
-                    (project, chat, page)
-                })
-                .await;
+            let (project, chat, page) = if host_id.is_local() {
+                cx.background_executor()
+                    .spawn(async move {
+                        let page = runtime
+                            .load_chat_page_with_cursor_for_host(host_id, &project, &chat, None)
+                            .ok();
+                        (project, chat, page)
+                    })
+                    .await
+            } else {
+                let page = runtime
+                    .load_chat_page_with_cursor_on_host(host_id, &project, &chat, None)
+                    .await
+                    .ok();
+                (project, chat, page)
+            };
             let _ = this.update(cx, |state, cx| then(state, project, chat, page, cx));
         })
         .detach();
@@ -283,7 +295,9 @@ impl WorkbenchState {
             cx.notify();
             return;
         };
-        self.runtime.cancel_turn_async(
+        let host_id = self.host_id_for_chat(chat_id);
+        self.runtime.cancel_turn_for_host(
+            host_id,
             project_id.clone(),
             chat_id.to_owned(),
             session_id.as_str().to_owned(),

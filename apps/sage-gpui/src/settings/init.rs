@@ -11,8 +11,8 @@ use super::browser_data::BrowserDataState;
 use super::nav::SettingsSection;
 use super::shortcuts::ShortcutsPage;
 use super::{
-    EditorOptions, SettingsView, browser, chats_page, data_page, harnesses, passwords, resources,
-    sections, surface_page, voice,
+    EditorOptions, SettingsView, browser, chats_page, data_page, harnesses, passwords,
+    remote_hosts, resources, sections, surface_page, voice,
 };
 use crate::state::WorkbenchState;
 use crate::theme::SagePalette;
@@ -26,6 +26,9 @@ pub(super) fn render_section_body(
     let page = match display_section {
         Some(SettingsSection::Appearance) => sections::render_appearance(view, palette, cx),
         Some(SettingsSection::Surface) => surface_page::render_surface(view, palette, cx),
+        Some(SettingsSection::RemoteHosts) => {
+            return remote_hosts::render_remote_hosts(view, palette, cx);
+        }
         Some(SettingsSection::Editor) => return view.editor_options.clone().into_any_element(),
         Some(SettingsSection::Shortcuts) => return view.shortcuts.clone().into_any_element(),
         Some(SettingsSection::Harnesses) => return harnesses::render_harnesses(view, palette, cx),
@@ -71,6 +74,7 @@ impl SettingsView {
                 .placeholder("--acp\n--stdio")
         });
         let browser_data = BrowserDataState::new(window, cx);
+        let remote_hosts = remote_hosts::RemoteHostsSettingsState::new(window, cx);
         let editor_options = cx.new(|cx| EditorOptions::new(state.clone(), window, cx));
         let shortcuts = cx.new(|cx| ShortcutsPage::new(state.clone(), window, cx));
 
@@ -219,6 +223,7 @@ impl SettingsView {
             passwords_load_task: None,
             passwords_import_task: None,
             passwords_op_task: None,
+            remote_hosts,
             _subscriptions,
         };
         if view.was_visible && view.active_section != SettingsSection::Appearance {

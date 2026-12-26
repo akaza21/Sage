@@ -85,7 +85,12 @@ fn render_viewport(
             .gap(px(8.0))
             .child(icon)
             .into_any_element()
-    } else if dock.registry.project_count(&project) == 0 && dock.status.is_none() {
+    } else if dock
+        .registry
+        .project_count_for_host(dock.active_host_id(), &project)
+        == 0
+        && dock.status.is_none()
+    {
         let start = Button::new("term-start-for-project")
             .primary()
             .small()

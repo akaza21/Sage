@@ -18,15 +18,6 @@ pub(super) fn sending(since: i64, parts: &[String]) -> String {
     json!({ "since": since, "parts": parts }).to_string()
 }
 
-pub(super) fn read_sending(body: &str) -> Option<(i64, Vec<String>)> {
-    let body: Value = serde_json::from_str(body).ok()?;
-    let parts = body["parts"].as_array()?;
-    Some((
-        body["since"].as_i64()?,
-        parts.iter().filter_map(text).collect(),
-    ))
-}
-
 pub(super) fn queued(queued: &QueuedPrompt) -> String {
     json!({
         "text": queued.text,

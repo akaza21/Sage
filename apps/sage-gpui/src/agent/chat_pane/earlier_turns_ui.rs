@@ -169,11 +169,12 @@ impl ChatPane {
     ) -> Option<Task<()>> {
         let chat_id = self.last_chat_id.clone()?;
         let state = self.state.read(cx);
+        let host_id = state.active_host_id();
         let page = &state.chat_pages.get(&chat_id)?.page;
         let (project, chat) = (page.project_id.clone(), page.chat_id.clone());
         let runtime = state.runtime.clone();
         let fetched =
-            cx.background_spawn(async move { load_page(&runtime, project, chat, cursor) });
+            cx.background_spawn(async move { load_page(&runtime, host_id, project, chat, cursor) });
         cx.notify();
         Some(cx.spawn(async move |pane, cx| {
             let fetched = fetched.await;

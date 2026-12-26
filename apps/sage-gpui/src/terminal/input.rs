@@ -109,7 +109,7 @@ impl TerminalDock {
             && let Some(target) = detect_link_at_cell(&tab.term, cell.point)
         {
             let folder = tab.cwd.clone();
-            activate_terminal_link(&self.state, target, folder.as_deref(), cx);
+            activate_terminal_link(&self.state, target, folder.as_ref(), cx);
             return cx.stop_propagation();
         }
         let kind = match event.click_count {

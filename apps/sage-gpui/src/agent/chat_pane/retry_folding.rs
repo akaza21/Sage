@@ -192,9 +192,19 @@ pub(super) fn render_chronological_turn_rows(
             let open = project.rail_chats.iter().map(|chat| &chat.id);
             open.chain(project.rail_archived.iter().map(|chat| &chat.id))
         });
-        let database = args.state_snap.runtime.database();
-        chats.any(|id| id == parent.as_str())
-            || sage_acp_store::chat_exists(database, parent.as_str()).unwrap_or(false)
+        let in_listed = args
+            .state_snap
+            .thread_list()
+            .rows()
+            .iter()
+            .any(|row| row.chat_ids.iter().any(|id| id == parent.as_str()));
+        let in_local_db = args.state_snap.active_host_id().is_local()
+            && sage_acp_store::chat_exists(
+                args.state_snap.runtime.engine().database(),
+                parent.as_str(),
+            )
+            .unwrap_or(false);
+        chats.any(|id| id == parent.as_str()) || in_listed || in_local_db
     });
     let actions_of = |idx: usize, is_latest: bool| {
         let (turn, removed) = (chrono_turns[idx].1, removed[idx]);

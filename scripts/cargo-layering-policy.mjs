@@ -21,6 +21,9 @@ const NO_DIRECT_SQL_CRATES = new Set([
   "sage-acp-service",
   "sage-editor",
   "sage-harness-catalog",
+  "sage-host",
+  "sage-host-runtime",
+  "sage-remote-transport",
   "sage-repo-state",
   "sage-terminal",
   "sage-ui-model",
@@ -39,6 +42,7 @@ export const CRATE_LAYERS = Object.freeze({
   "sage-acp-protocol": 1,
   "sage-db": 1,
   "sage-domain": 1,
+  "sage-host-protocol": 1,
   "sage-workspace": 1,
   "sage-workspace-notify": 1,
   "sage-git": 1,
@@ -61,7 +65,10 @@ export const CRATE_LAYERS = Object.freeze({
   "sage-acp-service": 5,
   "sage-browser": 5,
   "sage-harness-catalog": 5,
+  "sage-host-runtime": 5,
+  "sage-remote-transport": 5,
   "sage-gpui": 6,
+  "sage-host": 6,
 });
 
 // Dev / feature-gated crates sit outside the layer stack. Each entry is the

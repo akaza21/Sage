@@ -9,7 +9,7 @@ use gpui_kit_assets::IconName as AssetIcon;
 
 use super::super::ChatSlot;
 use super::header_breadcrumb::{
-    HeaderBreadcrumbProps, OverflowToggleHandler, render_header_breadcrumb,
+    HeaderBreadcrumbProps, OverflowToggleHandler, render_header_breadcrumb, render_header_host_chip,
 };
 use super::pinned_request::render_pin_button;
 use super::scroll_owner::{ScrollWriteKind, TranscriptScrollOwner};
@@ -17,7 +17,7 @@ use crate::agent::widgets::open_chat_in_editor_button;
 use crate::shell::{FindInChat, with_keys};
 use crate::state::{SubagentTranscriptView, WorkbenchState};
 use crate::theme::SagePalette;
-use crate::ui::{ghost_icon_button, picks, status_label, words};
+use crate::ui::{ghost_icon_button, picks, status_label};
 
 pub(super) struct HeaderRenderProps<'a> {
     pub slot: ChatSlot,
@@ -49,8 +49,10 @@ pub(super) fn render_header(
     let status = chat_id
         .filter(|_| is_split)
         .and_then(|chat_id| s.chat_status(chat_id));
+    let host_id = s.active_host_id();
+    let host_connected = s.is_host_connected(&host_id);
     let computer =
-        (is_split && !props.narrow).then(|| SharedString::from(s.local_device_name().to_owned()));
+        (is_split && !props.narrow).then(|| SharedString::from(s.host_display_name(&host_id)));
     let pin = render_pin_button(s, state, chat_id, slot_tag, palette)
         .filter(|_| props.subagent_stack.is_empty() && (!is_split || is_focused));
     let editor = open_chat_in_editor_button(s, state, chat_id, slot, palette);
@@ -113,12 +115,7 @@ pub(super) fn render_header(
         } else {
             breadcrumb
         })
-        .children(computer.map(|computer| {
-            words(12.0, palette.text_muted, computer)
-                .flex_shrink_0()
-                .max_w(px(140.0))
-                .truncate()
-        }))
+        .children(computer.map(|c| render_header_host_chip(host_id, host_connected, c, palette)))
         .children(pin)
         .when(!is_split || is_focused, |d| {
             let find_id = SharedString::from(format!("hdr-chat-find-{slot_tag}"));

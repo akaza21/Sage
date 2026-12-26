@@ -13,6 +13,7 @@ mod menu;
 mod output;
 mod pty;
 pub mod registry;
+mod remote_pty;
 mod render;
 pub mod selection;
 mod session;
@@ -32,6 +33,7 @@ use gpui::{
 };
 use gpui_component::input::{InputEvent, InputState, TextareaState};
 use sage_domain::chat::WorkbenchWindowMode;
+use sage_host_protocol::id::{HostId, HostScoped};
 
 use crate::popover::BoundsCell;
 use crate::state::{RightPaneLens, WorkbenchState};
@@ -89,7 +91,7 @@ pub struct TerminalDock {
     pub(super) project_authority: TerminalProjectAuthority,
     pub(super) registry: TerminalTabRegistry,
     sessions: HashMap<usize, TerminalTab>,
-    pub(super) known_project_roots: HashMap<String, Vec<String>>,
+    pub(super) known_project_roots: HashMap<HostScoped<String>, Vec<String>>,
     pub(super) status: Option<TerminalStatus>,
     viewport_size: GridSize,
     viewport_geom: Rc<Cell<ViewportGeometry>>,
@@ -113,7 +115,7 @@ pub struct TerminalDock {
     header_menu: Option<HeaderMenu>,
     menu_focus: FocusHandle,
     pub(super) shell_menu_button: BoundsCell,
-    pub(super) auto_started_projects: HashSet<String>,
+    pub(super) auto_started_projects: HashSet<HostScoped<String>>,
     pub(super) ime_marked_text: Option<String>,
     pub(super) sleepable_tabs: HashSet<usize>,
     output: Entity<TextareaState>,
@@ -182,6 +184,7 @@ impl TerminalDock {
         let cell = CellMetrics::read(shown, window);
         let was_visible = is_terminal_visible_in_ui(shown);
         let last_mode = shown.window_mode;
+        let initial_host = shown.active_host_id();
         let project = open_project(shown);
         if was_visible && (project.is_some() || last_mode != WorkbenchWindowMode::Agent) {
             let dock = cx.weak_entity();
@@ -191,14 +194,18 @@ impl TerminalDock {
             });
         }
         let project_id = project.as_ref().map(|(id, _)| id.as_str());
-        let project_authority = TerminalProjectAuthority::new(project_id);
+        let project_authority = TerminalProjectAuthority::new_for_host(initial_host, project_id);
+        let known_project_roots = project
+            .into_iter()
+            .map(|(id, roots)| (HostScoped::new(initial_host, id), roots))
+            .collect();
         Self {
             state,
             focus_handle,
             project_authority,
             registry: TerminalTabRegistry::default(),
             sessions: HashMap::new(),
-            known_project_roots: project.into_iter().collect(),
+            known_project_roots,
             status: None,
             viewport_size: FIRST_SIZE,
             viewport_geom: Rc::new(Cell::new(ViewportGeometry {
@@ -242,6 +249,7 @@ impl TerminalDock {
         let state = self.state.read(cx);
         let visible = is_terminal_visible_in_ui(state);
         let mode = state.window_mode;
+        let active_host = state.active_host_id();
         let project = open_project(state);
         let runtime = state.runtime.clone();
         let containers = state.all_chat_containers();
@@ -249,7 +257,10 @@ impl TerminalDock {
         live_ids.extend(project.iter().map(|(id, _)| id.clone()));
 
         let project_id = project.as_ref().map(|(id, _)| id.as_str());
-        let project_switched = self.project_authority.sync_project(project_id).is_some();
+        let project_switched = self
+            .project_authority
+            .sync_host_project(active_host, project_id)
+            .is_some();
         if project_switched {
             self.pending_focus = false;
             self.status = None;
@@ -257,16 +268,21 @@ impl TerminalDock {
         }
         let can_auto_start = project.is_some() || mode != WorkbenchWindowMode::Agent;
         if let Some((id, folders)) = project {
-            let known = self.known_project_roots.get(&id);
+            let key = HostScoped::new(active_host, id.clone());
+            let known = self.known_project_roots.get(&key);
             if known.is_some_and(|known| *known != folders) {
-                self.project_authority.reload_project(&id);
-                self.reap_project_sessions(&id, &runtime);
+                self.project_authority.reload_host_project(active_host, &id);
+                self.reap_project_sessions(active_host, &id, &runtime);
             }
-            self.known_project_roots.insert(id, folders);
+            self.known_project_roots.insert(key, folders);
         }
-        for removed in self.project_authority.reconcile_live_projects(&live_ids) {
-            self.auto_started_projects.remove(&removed);
-            self.reap_project_sessions(&removed, &runtime);
+        for removed in self
+            .project_authority
+            .reconcile_live_host_projects(active_host, &live_ids)
+        {
+            self.auto_started_projects
+                .remove(&HostScoped::new(active_host, removed.clone()));
+            self.reap_project_sessions(active_host, &removed, &runtime);
         }
         if self.state.read(cx).pending_terminal_command.is_some() {
             let pending = self
@@ -309,6 +325,10 @@ impl TerminalDock {
 
     pub(crate) fn is_focus_handle(&self, handle: &FocusHandle, cx: &App) -> bool {
         self.focus_handle == *handle || self.output.focus_handle(cx) == *handle
+    }
+
+    fn active_host_id(&self) -> HostId {
+        self.project_authority.active_host_id()
     }
 
     fn active_project_key(&self) -> String {

@@ -125,7 +125,8 @@ fn refresh_git_state(
     vcx: &mut VisualTestContext,
 ) {
     let _ = rt.tokio_handle().block_on(
-        rt.repo_state()
+        rt.engine()
+            .repo_state()
             .refresh_and_wait(pid, RefreshReason::UserRefresh),
     );
     state.update(vcx, |s, cx| {
@@ -2122,7 +2123,7 @@ fn a_worktree_is_created_opened_and_deleted_from_source_control(cx: &mut TestApp
         capabilities_json,state,residency,legacy,revision,projection_revision,created_at,updated_at,
         terminal_at) VALUES('s',?1,?2,1,'claude-acp',?3,'{}','failed','cold',0,1,1,1000,2000,2000)";
     let digest = "0".repeat(64);
-    let connection = rt.database().write_connection().unwrap();
+    let connection = rt.engine().database().write_connection().unwrap();
     connection
         .execute(session, [&opened.id, &chat, &digest])
         .unwrap();

@@ -16,7 +16,6 @@ pub(super) struct PreparedActivation {
     pub(super) runtime: sage_acp_core::NativeRuntime,
     pub(super) intent: ActivationIntent,
     pub(super) launched_full_access: bool,
-    #[cfg(windows)]
     pub(super) browser_mcp_guard: Option<super::host::McpListenerGuard>,
     pub(super) agents_mcp_guard: Option<super::host::McpListenerGuard>,
     pub(super) artifacts_mcp_guard: Option<super::host::McpListenerGuard>,
@@ -135,7 +134,6 @@ impl AcpService {
             &mut command,
             project_root,
             full_access_override,
-            #[cfg(windows)]
             |owner| self.prepare_browser_mcp(owner),
         )
         .map(|prepared| (command, prepared))
@@ -147,7 +145,7 @@ impl AcpService {
         command: &mut ActivateSessionCommand,
         project_root: crate::service::registry::BindingProjectRoot,
         full_access_override: Option<bool>,
-        #[cfg(windows)] prepare_browser: impl FnOnce(
+        prepare_browser: impl FnOnce(
             &RuntimeOwner,
         ) -> (
             sage_acp_core::McpAdmission,
@@ -195,9 +193,7 @@ impl AcpService {
         };
         #[cfg(any(debug_assertions, feature = "diagnostics"))]
         let harness_version = identity.harness_version.to_owned();
-        #[cfg(windows)]
         let (mut mcp, mut browser_mcp_guard) = prepare_browser(&owner);
-        #[cfg(windows)]
         {
             let browser_available = browser_mcp_guard.is_some() || self.browser_host().is_some();
             if browser_available {
@@ -212,8 +208,6 @@ impl AcpService {
                 }
             }
         }
-        #[cfg(not(windows))]
-        let mut mcp = sage_acp_core::McpAdmission::default();
         let access_provider = self
             .lanes()
             .find_map(|lane| lane.runtime.harness_access.get());
@@ -250,7 +244,6 @@ impl AcpService {
             runtime,
             intent,
             launched_full_access,
-            #[cfg(windows)]
             browser_mcp_guard,
             agents_mcp_guard,
             artifacts_mcp_guard,

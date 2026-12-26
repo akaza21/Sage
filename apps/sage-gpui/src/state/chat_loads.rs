@@ -46,7 +46,8 @@ impl WorkbenchState {
     }
 
     pub(super) fn sync_shown_chats(&self) {
-        self.runtime.set_shown_chats(self.shown_chat_ids());
+        self.runtime
+            .set_shown_chats_for_host(self.active_host_id(), self.shown_chat_ids());
     }
 
     pub(super) fn sync_chats_with_level(&mut self) {
@@ -63,7 +64,8 @@ impl WorkbenchState {
             self.chat_pages.clear();
             self.async_refresh.earlier_edits.clear();
             self.async_refresh.pending_visible_chat_loads.clear();
-            self.runtime.set_shown_chats(std::iter::empty());
+            self.runtime
+                .set_shown_chats_for_host(self.active_host_id(), Vec::new());
             return;
         };
         let visible = self.visible_chat_ids();
@@ -162,8 +164,7 @@ impl WorkbenchState {
             self.sync_editor_review_for_chat(chat_id, true);
             self.refresh_repo_state(project_id, RefreshReason::TurnSettled);
             self.runtime
-                .repo_state()
-                .refresh_chat_pull_requests(chat_id);
+                .refresh_chat_pull_requests(self.active_host_id(), chat_id);
             let ended_ok = self.chat_pages.get(chat_id).is_some_and(|l| {
                 l.page
                     .turns
@@ -205,6 +206,7 @@ impl WorkbenchState {
         };
         self.chat_load_errors.remove(chat_id);
         let rt = self.runtime.clone();
+        let host_id = self.active_host_id();
         let (pid, cid) = (project_id.to_owned(), chat_id.to_owned());
         let delay = rt.chat_page_load_delay();
         cx.spawn(async move |this, cx| {
@@ -212,15 +214,24 @@ impl WorkbenchState {
                 cx.background_executor().timer(wait).await;
             }
             let (bg_pid, bg_cid) = (pid.clone(), cid.clone());
-            let res = cx
-                .background_executor()
-                .spawn(async move {
-                    let page = rt.load_chat_page(&bg_pid, &bg_cid)?;
-                    let in_oldest_turn = edits_in_oldest_turn(rt.database(), &page);
-                    Ok::<_, AppError>((page, in_oldest_turn))
-                })
-                .await;
+            let res = if host_id.is_local() {
+                cx.background_executor()
+                    .spawn(async move {
+                        let page = rt
+                            .load_chat_page_with_cursor_for_host(host_id, &bg_pid, &bg_cid, None)?;
+                        let in_oldest_turn = edits_in_oldest_turn(rt.engine().database(), &page);
+                        Ok::<_, AppError>((page, in_oldest_turn))
+                    })
+                    .await
+            } else {
+                rt.load_chat_page_with_cursor_on_host(host_id, &bg_pid, &bg_cid, None)
+                    .await
+                    .map(|page| (page, Ok(Vec::new())))
+            };
             let _ = this.update(cx, |s, cx| {
+                if s.active_host_id() != host_id {
+                    return;
+                }
                 let newest = s.async_refresh.chat_page_load_gen.get(&cid).copied();
                 let shows_something = s.chat_pages.contains_key(&cid) || res.is_err();
                 if newest != Some(load_gen) && shows_something {

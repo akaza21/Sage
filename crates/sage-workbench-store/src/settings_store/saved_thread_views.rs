@@ -17,6 +17,7 @@ pub struct SavedThreadView {
     pub query: String,
     pub layout: String,
     pub has_pull_request: bool,
+    pub host_filter: Option<String>,
 }
 
 pub(super) fn migrate(connection: &Connection) -> AppResult<()> {
@@ -27,12 +28,14 @@ pub(super) fn migrate(connection: &Connection) -> AppResult<()> {
            project TEXT,
            query TEXT NOT NULL,
            layout TEXT NOT NULL DEFAULT 'List',
-           has_pull_request INTEGER NOT NULL DEFAULT 0
+           has_pull_request INTEGER NOT NULL DEFAULT 0,
+           host_filter TEXT
          ) STRICT;",
     )?;
     for (column, definition) in [
         ("layout", "TEXT NOT NULL DEFAULT 'List'"),
         ("has_pull_request", "INTEGER NOT NULL DEFAULT 0"),
+        ("host_filter", "TEXT"),
     ] {
         add_column(connection, "saved_thread_views", column, definition)?;
     }
@@ -53,7 +56,8 @@ impl SettingsStore {
     pub fn saved_thread_views(&self) -> AppResult<Vec<SavedThreadView>> {
         let connection = self.lock();
         connection.rows(
-            "SELECT name, status, project, query, layout, has_pull_request FROM saved_thread_views
+            "SELECT name, status, project, query, layout, has_pull_request, host_filter
+                 FROM saved_thread_views
                  ORDER BY rowid LIMIT ?1",
             [MAX_SAVED_VIEWS],
             |row| {
@@ -64,6 +68,7 @@ impl SettingsStore {
                     query: row.get(3)?,
                     layout: row.get(4)?,
                     has_pull_request: row.get(5)?,
+                    host_filter: row.get(6)?,
                 })
             },
         )
@@ -76,12 +81,13 @@ impl SettingsStore {
         }
         let connection = self.lock();
         let saved = connection.run(
-            "INSERT INTO saved_thread_views(name, status, project, query, layout, has_pull_request)
-                 SELECT ?1, ?2, ?3, ?4, ?6, ?7
+            "INSERT INTO saved_thread_views(name, status, project, query, layout, has_pull_request, host_filter)
+                 SELECT ?1, ?2, ?3, ?4, ?6, ?7, ?8
                  WHERE (SELECT COUNT(*) FROM saved_thread_views WHERE name <> ?1) < ?5
                  ON CONFLICT(name) DO UPDATE SET
                    status = excluded.status, project = excluded.project, query = excluded.query,
-                   layout = excluded.layout, has_pull_request = excluded.has_pull_request",
+                   layout = excluded.layout, has_pull_request = excluded.has_pull_request,
+                   host_filter = excluded.host_filter",
             params![
                 name,
                 view.status,
@@ -89,7 +95,8 @@ impl SettingsStore {
                 view.query,
                 MAX_SAVED_VIEWS,
                 view.layout,
-                view.has_pull_request
+                view.has_pull_request,
+                view.host_filter
             ],
         )?;
         if saved == 0 {

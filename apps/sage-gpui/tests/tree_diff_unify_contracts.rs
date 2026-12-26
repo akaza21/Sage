@@ -118,7 +118,7 @@ fn refresh_repo(fx: &Fixture, vcx: &mut VisualTestContext) {
     let reason = sage_repo_state::RefreshReason::UserRefresh;
     runtime
         .tokio_handle()
-        .block_on(runtime.repo_state().refresh_and_wait(&pid, reason));
+        .block_on(runtime.engine().repo_state().refresh_and_wait(&pid, reason));
     fx.state.update(vcx, |s, cx| {
         let event = sage_gpui::runtime::BackendEvent::RepoStateChanged {
             project_id: Some(pid),

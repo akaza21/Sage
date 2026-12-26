@@ -11,6 +11,7 @@ use sage_acp_protocol::intent::user_input::{UserInputQuestion, UserInputRequest}
 use sage_acp_protocol::permissions::PermissionDecision;
 use sage_acp_store::{ItemContent, OpenRequest};
 use sage_core::text::clip_utf8;
+use sage_host_protocol::id::HostId;
 use sage_ui_model::HarnessMark;
 
 use crate::agent::chat_pane::approval::{
@@ -70,6 +71,14 @@ impl RequestCard {
     }
 
     pub fn new(state: &WorkbenchState, request: &OpenRequest) -> Option<Self> {
+        Self::new_for_host(state, state.active_host_id(), request)
+    }
+
+    pub fn new_for_host(
+        state: &WorkbenchState,
+        host_id: HostId,
+        request: &OpenRequest,
+    ) -> Option<Self> {
         let ItemContent::PermissionRequest {
             label,
             summary,
@@ -85,13 +94,27 @@ impl RequestCard {
             return None;
         };
         let (label, summary) = (label.as_str().trim(), summary.as_str().trim());
-        let harness = resolve_harness_id_for_binding(&state.harnesses, &request.binding_id)
-            .and_then(|id| state.harnesses.iter().find(|h| h.id == id));
-        let title = state
-            .chat_title(request.thread_chat_id.as_str())
-            .unwrap_or(&request.thread_title);
-        let project = state
-            .projects
+        let bg = (host_id != state.active_host_id())
+            .then(|| state.hosts.workspaces.get(&host_id))
+            .flatten();
+        let harnesses = bg.map_or(state.harnesses.as_slice(), |w| w.harnesses.as_slice());
+        let projects = bg.map_or(state.projects.as_slice(), |w| w.projects.as_slice());
+        let harness = resolve_harness_id_for_binding(harnesses, &request.binding_id)
+            .and_then(|id| harnesses.iter().find(|h| h.id == id));
+        let title = if bg.is_some() {
+            projects
+                .iter()
+                .flat_map(|p| p.rail_chats.iter())
+                .find(|c| c.id == request.thread_chat_id.as_str())
+                .map(|c| c.title.as_str())
+                .filter(|t| display_chat_title(t) != "New chat")
+                .unwrap_or(&request.thread_title)
+        } else {
+            state
+                .chat_title(request.thread_chat_id.as_str())
+                .unwrap_or(&request.thread_title)
+        };
+        let project = projects
             .iter()
             .find(|project| project.id == request.item.project_id.as_str());
         let mut card = Self {

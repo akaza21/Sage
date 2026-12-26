@@ -14,6 +14,7 @@ use super::super::ThreadsPage;
 use super::super::filter::ThreadFilter;
 use super::super::layout::Layout;
 use super::{LaneKey, ProjectFilter};
+use crate::surface::host_popover::host_icon_for;
 use crate::surface::row_parts::selectable_list;
 use crate::theme::SagePalette;
 use crate::ui::{Named as _, tinted_icon, words};
@@ -21,6 +22,41 @@ use crate::ui::{Named as _, tinted_icon, words};
 const MIN_LANE_PX: f32 = 270.0;
 const EDGE_PX: f32 = 48.0;
 const EDGE_STEP_PX: f32 = 16.0;
+
+pub(super) fn render_card_host_meta(
+    host_id: sage_host_protocol::id::HostId,
+    host_name: SharedString,
+    offline_cached: bool,
+    palette: &SagePalette,
+) -> AnyElement {
+    h_flex()
+        .gap(px(5.0))
+        .items_center()
+        .child(
+            Icon::new(host_icon_for(&host_id))
+                .size(px(13.0))
+                .flex_shrink_0(),
+        )
+        .child(
+            div()
+                .flex_shrink_0()
+                .max_w(px(110.0))
+                .truncate()
+                .child(host_name),
+        )
+        .when(offline_cached, |p| {
+            p.child(
+                div()
+                    .px(px(5.0))
+                    .rounded(px(4.0))
+                    .bg(palette.row_hover)
+                    .text_size(px(10.0))
+                    .text_color(palette.text_muted)
+                    .child("Cached"),
+            )
+        })
+        .into_any_element()
+}
 
 #[derive(Clone)]
 pub(super) struct DraggedCard {
@@ -59,6 +95,7 @@ impl LaneKey {
             Self::NotStarted => "lane-Not started".to_owned(),
             Self::Project(ProjectFilter::Project(id)) => format!("lane-project-{id}"),
             Self::Project(_) => "lane-no-project".to_owned(),
+            Self::Host(host_id) => format!("lane-host-{host_id}"),
         }
     }
 
@@ -70,6 +107,7 @@ impl LaneKey {
             Self::Status(_) => (IconName::Inbox.into(), palette.warning),
             Self::NotStarted => (AssetIcon::Clock3, palette.text_muted),
             Self::Project(_) => (AssetIcon::Folder, palette.text_secondary),
+            Self::Host(host_id) => (host_icon_for(host_id), palette.text_secondary),
         };
         tinted_icon(icon, 16.0, color).flex_shrink_0()
     }
@@ -218,7 +256,20 @@ impl ThreadsPage {
                     .child(
                         words(13.0, palette.text_muted, lane.threads.len().to_string())
                             .font_weight(FontWeight::NORMAL),
-                    ),
+                    )
+                    .when(lane.offline_cached, |hdr| {
+                        hdr.child(
+                            div()
+                                .px(px(6.0))
+                                .py(px(1.0))
+                                .rounded(px(4.0))
+                                .bg(palette.row_hover)
+                                .text_size(px(10.5))
+                                .font_weight(FontWeight::NORMAL)
+                                .text_color(palette.text_muted)
+                                .child("Offline · cached"),
+                        )
+                    }),
             )
             .child(
                 div()

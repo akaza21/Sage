@@ -339,7 +339,7 @@ impl super::BackendRuntime {
     }
 
     fn start_dictation_target(&self, target: RuntimeVoiceTarget) -> Result<String, String> {
-        let preferences = self.inner.settings.voice_preferences().unwrap_or_default();
+        let preferences = self.settings().voice_preferences().unwrap_or_default();
         self.set_voice_idle_unload(preferences.idle_unload_secs);
         self.inner
             .voice
@@ -363,24 +363,10 @@ impl super::BackendRuntime {
     }
 
     pub fn shutdown_background_workers(&self) {
-        self.cancel_clones();
         self.cancel_voice_download();
         self.inner.voice.free_all_workers();
-        let _ = self.inner.acp.shutdown_blocking();
-        let database = self.inner.database.clone();
-        let closing = self
-            .inner
-            .tokio
-            .spawn_blocking(move || database.checkpoint_and_close());
-        let closed = self
-            .inner
-            .tokio
-            .block_on(async { tokio::time::timeout(DATABASE_CLOSE_LIMIT, closing).await });
-        match closed {
-            Ok(Ok(Err(error))) => tracing::warn!(%error, "could not close the database cleanly"),
-            Err(_) => tracing::warn!("the database was still busy, the next start cleans it up"),
-            _ => {}
-        }
+        self.inner.remote_hosts.shutdown_all();
+        self.inner.engine.shutdown_blocking();
     }
 }
 

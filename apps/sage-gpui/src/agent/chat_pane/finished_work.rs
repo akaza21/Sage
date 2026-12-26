@@ -224,7 +224,7 @@ pub(super) fn render_session_notices(
             && (!text.starts_with(sage_acp_core::CODEX_REFUSES_EDITS_START)
                 || state.codex_refuses_edits_in(chat_key))
             && text
-                .strip_suffix(crate::runtime::new_session::FORGETS_EARLIER_MESSAGES)
+                .strip_suffix(crate::runtime::FORGETS_EARLIER_MESSAGES)
                 .is_none_or(|name| {
                     (state.harness_for_chat(chat_key)).is_none_or(|harness| harness.name == name)
                 })

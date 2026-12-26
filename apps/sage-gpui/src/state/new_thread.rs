@@ -162,7 +162,10 @@ impl WorkbenchState {
 
     pub(crate) fn new_thread_repositories(&self) -> ProjectRepositoryStatus {
         self.new_thread_project()
-            .and_then(|project| self.runtime.repo_state().snapshot(&project.id))
+            .and_then(|project| {
+                self.runtime
+                    .repo_state_snapshot(self.active_host_id(), &project.id)
+            })
             .map_or_else(empty_repo_status, |snapshot| snapshot.status.clone())
     }
 

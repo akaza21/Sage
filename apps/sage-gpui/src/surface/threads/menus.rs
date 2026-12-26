@@ -11,9 +11,10 @@ use super::super::row_list::ListPage as _;
 use super::super::thread_menu::{MENU_W, thread_menu};
 use super::ThreadsPage;
 use super::board::Grouping;
-use super::filter::ProjectFilter;
+use super::filter::{HostFilter, ProjectFilter};
 use super::order::{EACH_ORDER, order_label};
 use crate::popover::{anchor_from_button_bounds, popover_surface};
+use crate::surface::host_popover::host_icon_for;
 use crate::theme::SagePalette;
 use crate::ui::{MenuRow, menu_separator};
 
@@ -24,6 +25,7 @@ pub(super) const SAVED_VIEWS: &str = "saved-views";
 pub(super) const GROUPING: &str = "grouping";
 pub(super) const ORDER: &str = "order";
 pub(super) const PROJECTS: &str = "projects";
+pub(super) const HOSTS: &str = "hosts";
 
 impl ThreadsPage {
     pub(super) fn render_open_menu(
@@ -43,6 +45,7 @@ impl ThreadsPage {
             ),
             ORDER => (self.render_order_rows(palette, cx), &self.order_button),
             PROJECTS => (self.render_project_rows(palette, cx), &self.project_button),
+            HOSTS => (self.render_host_rows(palette, cx), &self.host_button),
             _ => return self.render_thread_menu(palette, window, cx),
         };
         let menu = PageMenu {
@@ -88,7 +91,7 @@ impl ThreadsPage {
     }
 
     fn render_grouping_rows(&self, palette: &SagePalette, cx: &Context<Self>) -> AnyElement {
-        let rows = [Grouping::Status, Grouping::Project]
+        let rows = [Grouping::Status, Grouping::Project, Grouping::Host]
             .into_iter()
             .enumerate();
         let rows = rows.map(|(index, grouping)| {
@@ -112,14 +115,25 @@ impl ThreadsPage {
             })
         });
         let only_linked = self.has_pull_request;
+        let group_host = self.list_group_by_host;
+        let by_host = MenuRow::new("threads-group-by-host", "Group by host").checked(group_host);
         let linked =
             MenuRow::new("threads-has-pull-request", "Has pull request").checked(only_linked);
         v_flex()
             .children(orders)
             .child(menu_separator(palette))
             .child(menu_item(
-                linked,
+                by_host,
                 EACH_ORDER.len(),
+                palette,
+                cx,
+                move |this: &mut Self, cx| {
+                    this.set_list_group_by_host(!group_host, cx);
+                },
+            ))
+            .child(menu_item(
+                linked,
+                EACH_ORDER.len() + 1,
                 palette,
                 cx,
                 move |this: &mut Self, cx| {
@@ -152,6 +166,40 @@ impl ThreadsPage {
             .max_h(px(MAX_PROJECTS_H))
             .overflow_y_scrollbar()
             .children(rows)
+            .into_any_element()
+    }
+
+    fn render_host_rows(&self, palette: &SagePalette, cx: &Context<Self>) -> AnyElement {
+        let all_row =
+            MenuRow::new("threads-host-all", "All hosts").checked(self.host == HostFilter::All);
+        let mut items = vec![menu_item(all_row, 0, palette, cx, |this: &mut Self, cx| {
+            this.set_host(HostFilter::All, cx);
+        })];
+        for (idx, (host_id, name, connected)) in self.table.hosts.iter().enumerate() {
+            let filter = HostFilter::Host(*host_id);
+            let label = if *connected {
+                name.to_string()
+            } else {
+                format!("{name} (offline · cached)")
+            };
+            let row = MenuRow::new(format!("threads-host-{host_id}"), label)
+                .icon(host_icon_for(host_id))
+                .checked(self.host == filter);
+            items.push(menu_item(
+                row,
+                idx + 1,
+                palette,
+                cx,
+                move |this: &mut Self, cx| {
+                    this.set_host(filter, cx);
+                },
+            ));
+        }
+        v_flex()
+            .id("threads-host-rows")
+            .max_h(px(MAX_PROJECTS_H))
+            .overflow_y_scrollbar()
+            .children(items)
             .into_any_element()
     }
 }

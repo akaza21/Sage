@@ -25,7 +25,7 @@ pub struct GoalCommand {
     pub input: sage_acp_protocol::contract::RequiredText<16384>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct GoalProgress {
     pub iterations: u64,
@@ -183,7 +183,7 @@ impl NativeRpcIntent {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, serde::Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum GoalState {
     Unsupported,
@@ -194,7 +194,29 @@ pub enum GoalState {
     Goal { snapshot: GoalSnapshot },
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+impl GoalState {
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn availability(&self) -> &'static str {
+        match self {
+            Self::Unsupported => "unsupported",
+            Self::Offline => "offline",
+            Self::Loading => "loading",
+            Self::Unavailable => "unavailable",
+            Self::NoGoal => "noGoal",
+            Self::Goal { .. } => "goal",
+        }
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn objective(&self) -> Option<&str> {
+        match self {
+            Self::Goal { snapshot } => Some(&snapshot.objective),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct GoalSnapshot {
     pub objective: String,
@@ -208,7 +230,7 @@ pub struct GoalSnapshot {
     pub progress: Option<GoalProgress>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum GoalStatus {
     Active,

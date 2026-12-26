@@ -126,11 +126,12 @@ impl WorkbenchState {
             self.rail_revision = self.rail_revision.wrapping_add(1);
         }
         let rt = self.runtime.clone();
+        let host_id = self.host_id_for_chat(chat_id);
         let pid = project_id.to_owned();
         let cid = chat_id.to_owned();
         cx.background_executor()
             .spawn(async move {
-                let _ = rt.ensure_chat_pinned(&pid, &cid);
+                let _ = rt.ensure_chat_pinned_for_host(host_id, &pid, &cid);
             })
             .detach();
     }
@@ -259,6 +260,7 @@ impl WorkbenchState {
     /// preserving 0ms optimistic rendering and migrating the pending turn seamlessly once created.
     pub(super) fn spawn_draft_chat_send(&mut self, req: DraftSendRequest, cx: &mut Context<Self>) {
         let rt = self.runtime.clone();
+        let host_id = self.active_host_id();
         let target_project_id = req.target_project_id.clone();
         let stays_active = !matches!(req.arrival, DraftArrival::ActiveDraft);
         let auto_pin = req.auto_pin;
@@ -272,40 +274,38 @@ impl WorkbenchState {
             .as_ref()
             .map(|project| project.id.clone());
         cx.spawn(async move |this, cx| {
-            let created = cx
-                .background_executor()
-                .spawn(async move {
-                    let chat_id = match target_project_id.as_deref() {
-                        Some(pid) => rt.create_chat(pid)?,
-                        None if stays_active => rt.create_private_chat_in_background()?,
-                        None => rt.create_private_chat()?,
-                    };
-                    let snap = rt.bootstrap()?;
-                    let resolved_pid = snap
-                        .projects
-                        .iter()
-                        .chain(snap.unscoped_chats.iter())
-                        .find(|p| p.rail_chats.iter().any(|c| c.id == chat_id))
-                        .or(snap.project.as_ref().and_then(|ap| {
-                            snap.projects
-                                .iter()
-                                .chain(snap.unscoped_chats.iter())
-                                .find(|p| p.id == ap.id)
-                        }))
-                        .map(|p| p.id.clone())
-                        .or_else(|| snap.project.as_ref().map(|p| p.id.clone()))
-                        .ok_or_else(|| {
-                            sage_core::error::AppError::InvalidRequest(
-                                "Open a project folder before sending a prompt.".into(),
-                            )
-                        })?;
-                    if auto_pin {
-                        let _ = rt.ensure_chat_pinned(&resolved_pid, &chat_id);
-                    }
-                    let page = rt.load_chat_page(&resolved_pid, &chat_id).ok();
+            let created = if host_id.is_local() {
+                cx.background_executor()
+                    .spawn(async move {
+                        let chat_id = match target_project_id.as_deref() {
+                            Some(pid) => rt.create_chat(pid)?,
+                            None if stays_active => rt.create_private_chat_in_background()?,
+                            None => rt.create_private_chat()?,
+                        };
+                        let snap = rt.bootstrap()?;
+                        let resolved_pid = WorkbenchState::resolve_draft_project(&snap, &chat_id)?;
+                        if auto_pin {
+                            let _ = rt.ensure_chat_pinned(&resolved_pid, &chat_id);
+                        }
+                        let page = rt.load_chat_page(&resolved_pid, &chat_id).ok();
+                        Ok::<_, sage_core::error::AppError>((resolved_pid, chat_id, snap, page))
+                    })
+                    .await
+            } else {
+                async {
+                    let chat_id = rt
+                        .create_chat_on_host(host_id, target_project_id.as_deref(), None)
+                        .await?;
+                    let snap = rt.bootstrap_on_host(host_id).await?;
+                    let resolved_pid = WorkbenchState::resolve_draft_project(&snap, &chat_id)?;
+                    let page = rt
+                        .load_chat_page_with_cursor_on_host(host_id, &resolved_pid, &chat_id, None)
+                        .await
+                        .ok();
                     Ok::<_, sage_core::error::AppError>((resolved_pid, chat_id, snap, page))
-                })
-                .await;
+                }
+                .await
+            };
 
             let _ = this.update(cx, |state, cx| {
                 let still_matches = state

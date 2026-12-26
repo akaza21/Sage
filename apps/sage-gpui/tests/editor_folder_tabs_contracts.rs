@@ -225,7 +225,7 @@ fn a_typed_commit_message_waits_in_its_folder_also_after_a_restart(cx: &mut Test
     assert!(init.unwrap().success());
     let show = |state: &Entity<WorkbenchState>, vcx: &mut VisualTestContext| {
         switch(state, &api, vcx);
-        let read = rt.repo_state();
+        let read = rt.engine().repo_state();
         let read = read.refresh_and_wait(&api.project_id, RefreshReason::UserRefresh);
         let _ = rt.tokio_handle().block_on(read);
         state.update(vcx, |s, cx| {
@@ -425,7 +425,8 @@ fn text_of_a_failed_save_is_unsaved_after_a_restart_and_keeps_its_project(cx: &m
         content: "two\n".into(),
         revision: 1,
     };
-    rt.database()
+    rt.engine()
+        .database()
         .persist_editor_buffer(
             &api.project_id,
             &left_by_failed_save,
@@ -433,7 +434,12 @@ fn text_of_a_failed_save_is_unsaved_after_a_restart_and_keeps_its_project(cx: &m
             &on_disk("two.txt").base.fingerprint,
         )
         .unwrap();
-    let stored = || rt.database().unsaved_editor_files(&api.project_id).unwrap();
+    let stored = || {
+        rt.engine()
+            .database()
+            .unsaved_editor_files(&api.project_id)
+            .unwrap()
+    };
     open(&state, api.file("one.txt"), &mut vcx);
     open(&state, api.file("two.txt"), &mut vcx);
     switch(&state, &web, &mut vcx);
@@ -543,7 +549,7 @@ fn typed_text_outlasts_a_crash_until_it_is_saved_undone_or_given_up(cx: &mut Tes
         document.unwrap().buffer.content
     };
     let is_stored = || {
-        let files = rt.database().unsaved_editor_files(&api.project_id);
+        let files = rt.engine().database().unsaved_editor_files(&api.project_id);
         !files.unwrap().is_empty()
     };
     let pass = |vcx: &mut VisualTestContext, millis| {
@@ -916,7 +922,7 @@ fn text_typed_and_saved_while_its_file_moves_goes_along(cx: &mut TestAppContext)
             && state.read_with(vcx, |state, _| state.unsaved_files().count) == 0
     });
     assert!(!api.path.join("one.txt").exists());
-    let stored = rt.database().unsaved_editor_files(&api.project_id);
+    let stored = rt.engine().database().unsaved_editor_files(&api.project_id);
     assert!(stored.unwrap().is_empty());
 }
 
@@ -1025,7 +1031,12 @@ fn a_renamed_folder_takes_unsaved_text_along_also_of_a_tab_not_shown_yet(cx: &mu
     fs::create_dir_all(api.path.join("docs/deep")).unwrap();
     fs::write(api.path.join("docs/one.txt"), "one\n").unwrap();
     fs::write(api.path.join("docs/deep/two.txt"), "two\n").unwrap();
-    let stored = || rt.database().unsaved_editor_files(&api.project_id).unwrap();
+    let stored = || {
+        rt.engine()
+            .database()
+            .unsaved_editor_files(&api.project_id)
+            .unwrap()
+    };
     open(&state, api.file("docs/one.txt"), &mut vcx);
     type_text("end a", &mut vcx);
     vcx.executor().advance_clock(Duration::from_secs(1));
@@ -1197,7 +1208,12 @@ fn an_untitled_file_outlasts_quitting_and_is_saved_where_you_choose(cx: &mut Tes
         shown(&state, vcx) == tabs(&["new.rs"], "new.rs")
     });
     assert_eq!(on_disk("last.txt"), "d");
-    let kept = || rt.database().unsaved_editor_files(&api.project_id).unwrap();
+    let kept = || {
+        rt.engine()
+            .database()
+            .unsaved_editor_files(&api.project_id)
+            .unwrap()
+    };
     assert_eq!(kept(), []);
 
     for _ in 0..13 {
@@ -1218,12 +1234,18 @@ fn a_save_cut_off_by_a_crash_leaves_the_text_and_no_stray_file(cx: &mut TestAppC
     open(&state, api.file("one.txt"), &mut vcx);
     type_text("kept", &mut vcx);
     vcx.executor().advance_clock(Duration::from_secs(1));
-    let unsaved = || rt.database().unsaved_editor_files(&api.project_id).unwrap();
+    let unsaved = || {
+        rt.engine()
+            .database()
+            .unsaved_editor_files(&api.project_id)
+            .unwrap()
+    };
     wait_until(&mut vcx, "the copy", |_| unsaved().len() == 1);
 
     let stray = ".one.txt.sage-cut-off.tmp";
     fs::write(api.path.join(stray), "half").unwrap();
-    rt.database()
+    rt.engine()
+        .database()
         .set_editor_pending_temp(&api.project_id, &api.file("one.txt"), stray)
         .unwrap();
     let on_disk = fs::read(api.path.join("one.txt")).unwrap();
@@ -1233,5 +1255,11 @@ fn a_save_cut_off_by_a_crash_leaves_the_text_and_no_stray_file(cx: &mut TestAppC
     assert!(!api.path.join(stray).exists());
     assert_eq!(unsaved(), [api.file("one.txt")]);
     assert_eq!(fs::read(api.path.join("one.txt")).unwrap(), on_disk);
-    assert_eq!(rt.database().roots_with_interrupted_saves().unwrap(), []);
+    assert_eq!(
+        rt.engine()
+            .database()
+            .roots_with_interrupted_saves()
+            .unwrap(),
+        []
+    );
 }

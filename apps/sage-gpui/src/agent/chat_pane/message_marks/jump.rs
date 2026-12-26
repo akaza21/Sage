@@ -2,6 +2,7 @@ use gpui::{Action, AppContext as _, Context};
 use sage_acp_protocol::contract::{SageChatId, SageProjectId};
 use sage_acp_protocol::intent::PageCursor;
 use sage_acp_store::AcpChatPage;
+use sage_host_protocol::id::HostId;
 use sage_ui_model::{ChatViewModel, project_chat_page};
 
 use super::ChatPane;
@@ -19,12 +20,14 @@ pub(crate) enum GoToMessage {
 
 pub(in crate::agent::chat_pane) fn load_page(
     runtime: &BackendRuntime,
+    host_id: HostId,
     project: SageProjectId,
     chat: SageChatId,
     cursor: PageCursor,
 ) -> Option<(AcpChatPage, ChatViewModel)> {
-    let page = runtime.acp().load_chat_page(project, chat, Some(cursor));
-    let page = page.ok()?;
+    let page = runtime
+        .load_chat_page_with_cursor_for_host(host_id, project.as_str(), chat.as_str(), Some(cursor))
+        .ok()?;
     let view = project_chat_page(&page);
     Some((page, view))
 }
@@ -95,6 +98,7 @@ impl ChatPane {
         let Some(page) = state.chat_pages.get(chat_id).map(|chat| &chat.page) else {
             return;
         };
+        let host_id = state.active_host_id();
         let (project, chat) = (page.project_id.clone(), page.chat_id.clone());
         let (runtime, mut cursor) = (state.runtime.clone(), page.next_cursor.clone());
         let is_in_newest = (page.turns.as_slice().iter()).any(|turn| turn.id.as_str() == turn_id);
@@ -108,7 +112,8 @@ impl ChatPane {
         let pages = cx.background_spawn(async move {
             let mut pages = EarlierTurnsState::default();
             while let Some(at) = cursor {
-                let (page, view) = load_page(&runtime, project.clone(), chat.clone(), at.clone())?;
+                let (page, view) =
+                    load_page(&runtime, host_id, project.clone(), chat.clone(), at.clone())?;
                 let mut turns = page.turns.as_slice().iter();
                 let is_found = turns.any(|turn| turn.id.as_str() == wanted);
                 cursor = page.next_cursor.clone();

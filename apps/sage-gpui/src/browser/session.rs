@@ -2,7 +2,6 @@
 
 use gpui::Context;
 
-use super::viewport_hygiene::compute_physical_browser_viewport;
 use super::worker::{
     SessionWorker, StartMode, ViewportSpec, WorkerBatch, WorkerCommand, WorkerLaunch,
 };
@@ -10,72 +9,6 @@ use super::{BrowserPane, DeviceViewport, EngineSurface};
 use crate::ui::toast;
 
 impl BrowserPane {
-    pub(crate) fn is_live(&self) -> bool {
-        self.worker.is_some()
-    }
-    pub(crate) fn is_idle(&self) -> bool {
-        self.worker.is_none() && matches!(self.surface, EngineSurface::Idle)
-    }
-    pub fn is_artifact_sandbox(&self) -> bool {
-        self.mode.is_artifact_sandbox()
-    }
-    pub fn current_url(&self) -> Option<&str> {
-        self.current_url.as_deref()
-    }
-    /// `Page.captureScreenshot` RPCs issued by this pane's engine sessions (`W57-P2-2`).
-    pub fn screenshot_capture_count(&self) -> u64 {
-        self.capture_count
-            .load(std::sync::atomic::Ordering::Relaxed)
-    }
-
-    pub fn can_autofill(&self) -> bool {
-        !self.mode.is_artifact_sandbox()
-            && self.is_live()
-            && self.current_autofill_origin().is_some()
-    }
-
-    pub(super) fn measured_container_px(&self) -> Option<(f32, f32)> {
-        self.frame_bounds
-            .get()
-            .or_else(|| self.surface_bounds.get())
-            .map(|b| (f32::from(b.size.width), f32::from(b.size.height)))
-    }
-
-    pub(super) fn effective_viewport(&self) -> ViewportSpec {
-        let vp = compute_physical_browser_viewport(
-            self.viewport == DeviceViewport::Desktop,
-            self.viewport.dimensions(self.rotated),
-            self.measured_container_px(),
-            self.zoom_pct,
-            self.display_scale,
-        );
-        ViewportSpec {
-            css_width: vp.css_width,
-            css_height: vp.css_height,
-            device_scale: vp.device_scale,
-            display_scale: vp.display_scale,
-            zoom: vp.zoom,
-            mobile: self.viewport.is_mobile(),
-        }
-    }
-
-    pub(super) fn live_frame_backdrop(
-        &self,
-        frame: &super::LiveFrame,
-        fallback_bg: gpui::Hsla,
-    ) -> gpui::Hsla {
-        if self.viewport == DeviceViewport::Desktop {
-            frame.edge_bg.map(gpui::Hsla::from).unwrap_or(fallback_bg)
-        } else {
-            fallback_bg
-        }
-    }
-
-    pub(super) fn bump_nav_seq(&mut self) -> u64 {
-        self.nav_seq = self.nav_seq.wrapping_add(1);
-        self.nav_seq
-    }
-
     /// Opt-in warm-start hook: launches headless Chromium lazily on explicit user intent
     /// (focusing the URL bar or typing on NTP). All subsequent sleep/unload transitions are
     /// owned solely by `BrowserTabLifecycle` (`W7`/`P2-5`).
@@ -87,9 +20,12 @@ impl BrowserPane {
         {
             return;
         }
-        let seq = self.nav_seq;
-        let viewport = self.effective_viewport();
-        self.start_worker(seq, StartMode::WarmStandby, viewport, cx);
+        self.start_worker(
+            self.nav_seq,
+            StartMode::WarmStandby,
+            self.effective_viewport(),
+            cx,
+        );
     }
 
     pub(crate) fn attach_adopted_popup(
@@ -100,26 +36,20 @@ impl BrowserPane {
     ) {
         let seq = self.bump_nav_seq();
         if let Some(url) = handle.initial_url() {
-            let show_full = self.state.read(cx).browser_prefs.show_full_url;
-            self.set_url_input_value(
-                super::omnibox::format_display_url(&url, show_full),
-                window,
-                cx,
-            );
+            let full = self.state.read(cx).browser_prefs.show_full_url;
+            self.set_url_input_value(super::omnibox::format_display_url(&url, full), window, cx);
             self.current_url = Some(url);
         }
         self.nav.loading = true;
         self.replace_surface(EngineSurface::BlankPage, cx);
-        let viewport = self.effective_viewport();
-        self.start_worker(seq, StartMode::AdoptPopup(handle), viewport, cx);
+        self.start_worker(
+            seq,
+            StartMode::AdoptPopup(handle),
+            self.effective_viewport(),
+            cx,
+        );
         self.sync_tab_meta(cx);
         cx.notify();
-    }
-
-    pub(super) fn clear_resize_state(&mut self) {
-        self.resize_task = None;
-        self.resize_trailing_pending = false;
-        self.pending_wake_capture = false;
     }
 
     pub(super) fn start_worker(
@@ -138,12 +68,116 @@ impl BrowserPane {
         self.clear_resize_state();
         self.worker_seq = self.worker_seq.wrapping_add(1);
         let worker_id = self.worker_seq;
+        let iso = self
+            .browser_tab_id
+            .map(super::warm_start::get_tab_isolation)
+            .unwrap_or_default();
+        let effective_host = [iso.host_id, self.ntp.host_id]
+            .into_iter()
+            .find(|h| h.is_remote())
+            .unwrap_or_else(|| self.state.read(cx).active_host_id());
+        if let sage_host_protocol::id::HostId::Remote(iid) = effective_host
+            && iso.proxy_socks5_port.filter(|&p| p > 0).is_none()
+        {
+            let (runtime, tab_id) = (self.state.read(cx).runtime.clone(), self.browser_tab_id);
+            self.worker_task = Some(cx.spawn(async move |this, cx| {
+                let res = runtime.open_socks_proxy_for_host(iid).await;
+                let _ = this.update(cx, |this, cx| {
+                    if this.worker_seq != worker_id || this.nav_seq != seq {
+                        return;
+                    }
+                    this.worker_task = None;
+                    let msg = match res {
+                        Ok(port) if port > 0 => {
+                            if let Some(tid) = tab_id {
+                                super::warm_start::set_tab_remote_proxy(
+                                    tid,
+                                    Some(iid.to_string()),
+                                    Some(port),
+                                );
+                            }
+                            return this.spawn_worker_now(
+                                seq,
+                                mode,
+                                viewport,
+                                (effective_host, Some(port)),
+                                cx,
+                            );
+                        }
+                        Ok(_) => "Remote browser proxy returned an invalid port.".into(),
+                        Err(err) => format!("Remote browser proxy unavailable: {err}"),
+                    };
+                    this.fail_worker_launch(is_standby, seq, msg, cx);
+                });
+            }));
+            return;
+        }
+        self.spawn_worker_now(
+            seq,
+            mode,
+            viewport,
+            (effective_host, iso.proxy_socks5_port),
+            cx,
+        );
+    }
+
+    fn abort_nav_to(&mut self, seq: u64, next: EngineSurface, cx: &mut Context<Self>) {
+        let nid = self.nav.navigation_id.unwrap_or(seq);
+        self.pending_preview_focus = false;
+        self.settle_nav_aborted(nid, false, cx);
+        self.replace_surface(next, cx);
+        self.sync_tab_meta(cx);
+    }
+
+    fn fail_worker_launch(
+        &mut self,
+        is_standby: bool,
+        seq: u64,
+        msg: String,
+        cx: &mut Context<Self>,
+    ) {
+        self.standby = false;
+        if self.nav.loading || matches!(self.surface, EngineSurface::BlankPage) {
+            let nid = self.nav.navigation_id.unwrap_or(seq);
+            self.settle_nav_aborted(nid, false, cx);
+        }
+        self.notify_tab_unloaded(cx);
+        if !is_standby {
+            let next = self
+                .last_live_frame
+                .clone()
+                .map_or(EngineSurface::Idle, EngineSurface::Live);
+            self.replace_surface(next, cx);
+            self.sync_tab_meta(cx);
+            toast(&self.state, msg, true, cx);
+        }
+        cx.notify();
+    }
+
+    fn spawn_worker_now(
+        &mut self,
+        seq: u64,
+        mode: StartMode,
+        viewport: ViewportSpec,
+        host_proxy: (sage_host_protocol::id::HostId, Option<u16>),
+        cx: &mut Context<Self>,
+    ) {
+        let (worker_id, is_standby) = (self.worker_seq, matches!(mode, StartMode::WarmStandby));
         self.last_dark_mode = self.state.read(cx).palette().is_dark;
         self.last_synced_desktop_vp = (self.viewport == DeviceViewport::Desktop)
             .then_some((viewport.css_width, viewport.css_height));
         self.last_synced_display_scale = viewport.display_scale;
-        let persistent_profile_dir = (!self.mode.is_artifact_sandbox())
-            .then(|| self.state.read(cx).runtime.browser_profile_dir());
+        let persistent_profile_dir = match (!self.mode.is_artifact_sandbox())
+            .then(|| {
+                let rt = &self.state.read(cx).runtime;
+                let remote = host_proxy.0.instance_id().map(|id| id.to_string());
+                super::profile::host_browser_profile_dir(rt.profile_dir(), remote.as_deref())
+            })
+            .transpose()
+        {
+            Ok(dir) => dir,
+            Err(err) => return self.fail_worker_launch(is_standby, seq, err, cx),
+        };
         let launch = WorkerLaunch {
             id: worker_id,
             seq,
@@ -153,20 +187,13 @@ impl BrowserPane {
             visible: self.visible && !is_standby,
             sandbox: self.mode.sandbox_config().cloned(),
             persistent_profile_dir,
+            proxy_socks5_port: host_proxy.1,
             svg: cx.svg_renderer(),
             capture_count: std::sync::Arc::clone(&self.capture_count),
         };
         let (worker, rx) = match SessionWorker::spawn(launch) {
             Ok(pair) => pair,
-            Err(err) => {
-                self.standby = false;
-                self.notify_tab_unloaded(cx);
-                if !is_standby {
-                    self.replace_surface(EngineSurface::Idle, cx);
-                    toast(&self.state, err, true, cx);
-                }
-                return;
-            }
+            Err(err) => return self.fail_worker_launch(is_standby, seq, err, cx),
         };
         if self.console.open && !is_standby {
             worker.submit_command(seq, WorkerCommand::SetConsoleSubscribed(true));
@@ -197,12 +224,11 @@ impl BrowserPane {
                 cx,
             );
         }
-        if let Some(audible) = batch.audible {
-            let eff = audible && !self.muted;
-            if self.audible != eff {
-                self.audible = eff;
-                self.sync_tab_meta(cx);
-            }
+        if let Some(audible) = batch.audible
+            && self.audible != (audible && !self.muted)
+        {
+            self.audible = audible && !self.muted;
+            self.sync_tab_meta(cx);
         }
         if let Some((seq, msg, transport_dead, is_navigation)) = batch.error {
             let safe_msg = super::preview_fallback::sanitize_browser_toast_error(&msg);
@@ -216,15 +242,11 @@ impl BrowserPane {
                 if is_navigation
                     && (self.nav.loading || matches!(self.surface, EngineSurface::BlankPage))
                 {
-                    let nav_id = self.nav.navigation_id.unwrap_or(seq);
-                    self.pending_preview_focus = false;
-                    self.settle_nav_aborted(nav_id, false, cx);
                     let next = self
                         .last_live_frame
                         .clone()
                         .map_or(EngineSurface::Idle, EngineSurface::Live);
-                    self.replace_surface(next, cx);
-                    self.sync_tab_meta(cx);
+                    self.abort_nav_to(seq, next, cx);
                 }
                 toast(&self.state, safe_msg, true, cx);
             }
@@ -237,11 +259,7 @@ impl BrowserPane {
         if let Some((seq, err)) = batch.nav_error
             && self.nav_seq == seq
         {
-            let nav_id = self.nav.navigation_id.unwrap_or(seq);
-            self.pending_preview_focus = false;
-            self.settle_nav_aborted(nav_id, false, cx);
-            self.replace_surface(EngineSurface::Error(err), cx);
-            self.sync_tab_meta(cx);
+            self.abort_nav_to(seq, EngineSurface::Error(err), cx);
         }
         if let Some((seq, frame)) = batch.frame {
             if self.nav_seq == seq {
@@ -306,13 +324,8 @@ impl BrowserPane {
         {
             self.on_comment_pick_ready(outcome, cx);
         }
-        if batch.downloads_rev.is_some() {
-            cx.notify();
-        }
-        if !batch.console_events.is_empty() {
-            for (level, text) in batch.console_events {
-                self.console.push_event(&level, &text);
-            }
+        for (level, text) in batch.console_events {
+            self.console.push_event(&level, &text);
         }
         if let Some(menu) = batch.nav_history {
             self.nav_history_menu = Some(menu);
@@ -339,6 +352,7 @@ impl BrowserPane {
         if batch.closed {
             self.handle_worker_closed(worker_id, cx);
         }
+        let _ = batch.downloads_rev;
         cx.notify();
     }
 

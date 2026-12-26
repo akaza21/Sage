@@ -170,7 +170,7 @@ fn opening_a_chat_whose_message_already_arrived_shows_it_once(cx: &mut TestAppCo
 fn the_whole_draft_returns_after_a_failure_and_retry_sends_it_once(cx: &mut TestAppContext) {
     let at = ProjectWithChat::new();
     let state = state_of(&at, cx);
-    let held_send = at.runtime.harnesses().lock_rediscovery();
+    let held_send = at.runtime.engine().harnesses().lock_rediscovery();
     state.update(cx, |s, cx| {
         for turn_appears in [false, true] {
             let chat = at.runtime.create_chat(&at.project.id).unwrap();

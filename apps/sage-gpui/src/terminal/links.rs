@@ -1,3 +1,6 @@
+#[path = "links_osc7.rs"]
+mod osc7;
+
 use std::path::Path;
 
 use alacritty_terminal::Term;
@@ -5,7 +8,10 @@ use alacritty_terminal::grid::Dimensions as _;
 use alacritty_terminal::index::Point as GridPoint;
 use gpui::{App, Entity};
 use sage_domain::resource::ResourceRef;
+use sage_host_protocol::id::{RemoteOsKind, RemotePath};
+use sage_host_protocol::rpc::WorkspacePathClass;
 
+pub use self::osc7::{RemoteOsc7Scanner, parse_osc7_remote_path};
 use super::cells::line_text;
 use super::events::TerminalEventListener;
 use crate::state::WorkbenchState;
@@ -19,6 +25,7 @@ pub enum TerminalLinkTarget {
         col: Option<usize>,
     },
 }
+
 pub fn detect_link_at_cell(
     term: &Term<TerminalEventListener>,
     point: GridPoint,
@@ -115,45 +122,166 @@ fn looks_like_source_file(name: &str) -> bool {
             | "sql"
     )
 }
+
 pub fn resolve_relative_path_with_cwd(
     root_path: &Path,
     shell_cwd: Option<&Path>,
     relative: &str,
 ) -> Vec<String> {
-    let leaves = |path: &str| path.split('/').any(|part| part == "..");
-    let wanted = relative.replace('\\', "/");
-    if wanted.is_empty() || leaves(&wanted) {
+    let root_rp = RemotePath::new(root_path.to_string_lossy().into_owned()).ok();
+    let cwd_rp = shell_cwd.and_then(|p| RemotePath::new(p.to_string_lossy().into_owned()).ok());
+    let os = if root_path.to_string_lossy().contains('\\')
+        || root_path.to_string_lossy().as_bytes().get(1) == Some(&b':')
+    {
+        RemoteOsKind::Windows
+    } else {
+        RemoteOsKind::Linux
+    };
+    resolve_remote_relative_path_with_cwd(root_rp.as_ref(), cwd_rp.as_ref(), os, relative)
+}
+
+pub fn resolve_remote_relative_path_with_cwd(
+    root_path: Option<&RemotePath>,
+    shell_cwd: Option<&RemotePath>,
+    os: RemoteOsKind,
+    relative: &str,
+) -> Vec<String> {
+    let norm_rel = relative.replace('\\', "/");
+    let clean_rel = norm_rel.strip_prefix("./").unwrap_or(&norm_rel);
+    if clean_rel.is_empty() || clean_rel.split('/').any(|seg| seg == "..") {
         return Vec::new();
     }
-    let folder = shell_cwd.and_then(|cwd| cwd.strip_prefix(root_path).ok());
-    let from_shell = folder.map(|folder| {
-        let path = folder.join(relative).to_string_lossy().replace('\\', "/");
-        path.trim_start_matches("./").to_owned()
-    });
-    let from_shell =
-        from_shell.filter(|path| !path.is_empty() && !leaves(path) && path != relative);
-    from_shell
-        .into_iter()
-        .chain([relative.to_owned()])
-        .collect()
+    let mut candidates = Vec::new();
+    if let (Some(root), Some(cwd)) = (root_path, shell_cwd) {
+        let norm = |s: &str| {
+            let slash = s.replace('\\', "/");
+            let trimmed = slash.trim_end_matches('/');
+            if os == RemoteOsKind::Windows {
+                trimmed.to_ascii_lowercase()
+            } else {
+                trimmed.to_owned()
+            }
+        };
+        let r_norm = norm(root.as_str());
+        let c_slash = cwd.as_str().replace('\\', "/");
+        let c_norm = norm(&c_slash);
+        if let Some(sub) = c_norm
+            .strip_prefix(&r_norm)
+            .filter(|rest| rest.is_empty() || rest.starts_with('/'))
+        {
+            let rel_prefix = c_slash
+                .get(root.as_str().trim_end_matches(['/', '\\']).len()..)
+                .unwrap_or(sub)
+                .trim_matches('/');
+            let combined = if rel_prefix.is_empty() {
+                clean_rel.to_owned()
+            } else {
+                format!("{rel_prefix}/{clean_rel}")
+            };
+            if !combined.is_empty() && !combined.split('/').any(|seg| seg == "..") {
+                candidates.push(combined);
+            }
+        }
+    }
+    if !candidates.iter().any(|c| c == clean_rel) {
+        candidates.push(clean_rel.to_owned());
+    }
+    candidates
 }
 
 pub(super) fn activate_terminal_link(
     state: &Entity<WorkbenchState>,
     target: TerminalLinkTarget,
-    shell_cwd: Option<&Path>,
+    shell_cwd: Option<&RemotePath>,
     cx: &mut App,
 ) {
-    state.update(cx, |state, cx| match target {
+    match target {
         TerminalLinkTarget::Url(url) => {
-            state.open_or_focus_browser_url(url, cx);
+            state.update(cx, |state, cx| {
+                state.open_or_focus_browser_url(url, cx);
+            });
         }
         TerminalLinkTarget::FilePath { path, line, .. } => {
-            if let Some(file) = existing_file(state, shell_cwd, &path) {
-                state.open_file_in_editor_at_line(file, line, cx);
+            let host_id = state.read(cx).active_host_id();
+            if host_id.is_local() {
+                state.update(cx, |state, cx| {
+                    let cwd = shell_cwd.map(|cwd| Path::new(cwd.as_str()));
+                    if let Some(file) = existing_file(state, cwd, &path) {
+                        state.open_file_in_editor_at_line(file, line, cx);
+                    }
+                });
+                return;
             }
+            let (host_os, proj_id, runtime) = {
+                let s = state.read(cx);
+                let Some(proj) = s.active_project.as_ref() else {
+                    return;
+                };
+                (s.active_host_os(), proj.id.clone(), s.runtime.clone())
+            };
+            let cwd_owned = shell_cwd.cloned();
+            let st = state.clone();
+            cx.spawn(async move |cx| {
+                let root_paths: Vec<RemotePath> = runtime
+                    .fetch_project_root_paths_for_host(host_id, &proj_id)
+                    .await
+                    .map(|v| v.into_iter().map(|(_, p)| p).collect())
+                    .unwrap_or_default();
+                let mut raw_paths: Vec<String> = Vec::new();
+                if root_paths.is_empty() {
+                    raw_paths = resolve_remote_relative_path_with_cwd(
+                        None,
+                        cwd_owned.as_ref(),
+                        host_os,
+                        &path,
+                    );
+                } else {
+                    for root_rp in &root_paths {
+                        for cand in resolve_remote_relative_path_with_cwd(
+                            Some(root_rp),
+                            cwd_owned.as_ref(),
+                            host_os,
+                            &path,
+                        ) {
+                            if !raw_paths.contains(&cand) {
+                                raw_paths.push(cand);
+                            }
+                        }
+                    }
+                }
+                if raw_paths.is_empty() {
+                    return;
+                }
+                let query = raw_paths.clone();
+                let classified = cx
+                    .background_executor()
+                    .spawn(async move {
+                        runtime
+                            .classify_workspace_paths_for_host(host_id, &proj_id, query)
+                            .await
+                    })
+                    .await;
+                let Ok(classified) = classified else {
+                    return;
+                };
+                let matched = raw_paths.iter().find_map(|cand| {
+                    classified.iter().find_map(|entry| {
+                        (entry.raw == *cand && entry.class == WorkspacePathClass::File)
+                            .then(|| entry.resource.clone())
+                            .flatten()
+                    })
+                });
+                if let Some(resource) = matched {
+                    cx.update(|cx| {
+                        st.update(cx, |s, cx| {
+                            s.open_file_in_editor_at_line(resource, line, cx);
+                        });
+                    });
+                }
+            })
+            .detach();
         }
-    });
+    }
 }
 
 fn existing_file(

@@ -4,7 +4,9 @@
 use std::path::{Path, PathBuf};
 
 use gpui::{App, Context, Entity};
+use sage_domain::project::ProjectSummary;
 use sage_domain::resource::ResourceRef;
+use sage_host_protocol::id::RemotePath;
 use sage_repo_state::RefreshReason;
 
 mod clone_repository;
@@ -177,8 +179,23 @@ impl WorkbenchState {
                     .is_none_or(|l| l.page.sessions.as_slice().is_empty())
             });
         cx.notify();
+        let host_id = self.active_host_id();
+        let Ok(remote_folder) = RemotePath::new(folder.to_string_lossy().into_owned()) else {
+            self.push_toast("Open folder failed: invalid folder path.", true);
+            return None;
+        };
+        if host_id.is_remote() {
+            self.spawn_remote_open_folder(
+                host_id,
+                remote_folder,
+                folder.display().to_string(),
+                from_surface,
+                cx,
+            );
+            return None;
+        }
         let shown = self.active_project.as_ref().map(|p| p.id.clone());
-        let snap = match self.runtime.create_project(folder) {
+        let snap = match self.runtime.create_project_for_host(host_id, remote_folder) {
             Ok(snap) => snap,
             Err(err) => {
                 self.push_toast(format!("Open folder failed: {err}"), true);
@@ -230,7 +247,33 @@ impl WorkbenchState {
         {
             return true;
         }
-        match self.runtime.switch_project(project_id) {
+        let host_id = self.active_host_id();
+        if host_id.is_remote() {
+            let summary = self
+                .all_chat_containers()
+                .find(|p| p.id == project_id)
+                .map(|p| ProjectSummary {
+                    is_internal: false,
+                    id: p.id.clone(),
+                    name: p.name.clone(),
+                    roots: Vec::new(),
+                })
+                .unwrap_or_else(|| ProjectSummary {
+                    is_internal: false,
+                    id: project_id.to_owned(),
+                    name: project_id.to_owned(),
+                    roots: Vec::new(),
+                });
+            self.active_project = Some(summary);
+            if let Some(pref) = preferred_chat_id.clone() {
+                self.active_chat_id = Some(pref);
+            }
+            self.queue_visible_chat_loads();
+            self.flush_pending_chat_loads(cx);
+            self.spawn_remote_switch_project(host_id, project_id.to_owned(), preferred_chat_id, cx);
+            return true;
+        }
+        match self.runtime.switch_project_for_host(host_id, project_id) {
             Ok(snap) => {
                 self.apply_bootstrap_snapshot(snap, preferred_chat_id);
                 self.flush_pending_chat_loads(cx);
@@ -285,7 +328,15 @@ impl WorkbenchState {
 
     pub fn restore_last_archived(&mut self, cx: &mut Context<Self>) {
         if let Some(undo) = self.undo_archive.take() {
-            match self.runtime.restore_chat(&undo.project_id, &undo.chat_id) {
+            let host_id = self.host_id_for_chat(&undo.chat_id);
+            if host_id.is_remote() {
+                self.spawn_remote_restore_archived(host_id, undo, cx);
+                return;
+            }
+            match self
+                .runtime
+                .restore_chat_for_host(host_id, &undo.project_id, &undo.chat_id)
+            {
                 Ok(()) => {
                     self.reload_bootstrap();
                     self.push_toast(format!("Restored {}", undo.title), false);
@@ -321,7 +372,8 @@ impl WorkbenchState {
         message: impl Into<String>,
         cx: &mut Context<Self>,
     ) {
-        self.runtime.spawn_refresh_harnesses_and_caches();
+        self.runtime
+            .discover_harnesses_for_host(self.active_host_id(), true);
         if !self.is_in_progress(self.async_refresh.harness_toast_id) {
             let id = self.push_progress_toast(message, cx);
             self.async_refresh.harness_toast_id = Some(id);
@@ -330,7 +382,7 @@ impl WorkbenchState {
 
     /// Starts manual provider usage refresh with one reusable progress toast slot (`P2-6`).
     pub fn start_quota_refresh_with_toast(&mut self, cx: &mut Context<Self>) {
-        self.runtime.spawn_quota_probe();
+        self.runtime.probe_quota_for_host(self.active_host_id());
         if !self.is_in_progress(self.async_refresh.quota_toast_id) {
             let id = self.push_progress_toast("Refreshing provider usage…", cx);
             self.async_refresh.quota_toast_id = Some(id);

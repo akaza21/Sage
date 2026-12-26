@@ -1,0 +1,324 @@
+//! OpenSSH `ControlMaster` launcher (Unix) and direct `ssh.exe` transport
+//! (Windows), dial cap (`<= 2`), per-user `0700` short-path control sockets,
+//! and multiplexed `sage-host --stdio-proxy`.
+
+use std::path::{Path, PathBuf};
+use std::process::Stdio;
+use std::time::Duration;
+
+use sage_host_protocol::route::{BootstrapStage, HostConnectError, SshTarget};
+use sage_process::process_tree::ProcessTree;
+#[cfg(unix)]
+use sage_process::spawn::spawn_suspended_std;
+use sage_process::spawn::spawn_suspended_tokio;
+use tokio::io::AsyncWriteExt;
+use tokio::process::{Child, Command};
+use tokio::sync::Semaphore;
+use uuid::Uuid;
+
+use crate::TransportError;
+use crate::askpass::AskpassBroker;
+use crate::bootstrap::{RemoteBootstrapExecutor, RemoteExecFuture};
+#[cfg(unix)]
+use crate::ssh_argv::build_control_exit_args;
+use crate::ssh_argv::{
+    ControlMasterOptions, build_control_child_args, build_control_master_args,
+    build_direct_child_ssh_args, build_direct_ssh_args, supports_control_master,
+    validate_ssh_target,
+};
+use crate::ssh_control_dir::default_control_dir;
+use crate::ssh_wire::{StderrCapture, read_async_capped, wait_for_connect_ready};
+
+pub use crate::ssh_control_dir::{
+    MAX_CONTROL_SOCKET_PATH_BYTES, ensure_secure_control_dir, make_control_socket_path,
+};
+pub use crate::ssh_wire::{
+    SshStdioGuard, SshStdioStream, StdioProxyStream, classify_ssh_stderr,
+    parse_tailscale_login_url, read_ssh_wire_frame, write_ssh_wire_frame,
+};
+
+pub const MAX_CONCURRENT_SSH_DIALS: usize = 2;
+const MAX_PROBE_OUTPUT_BYTES: usize = 512 * 1024;
+const SSH_EXEC_TIMEOUT: Duration = Duration::from_secs(30);
+#[cfg(unix)]
+const CONTROL_EXIT_TIMEOUT: Duration = Duration::from_millis(100);
+
+static SSH_DIAL_SEMAPHORE: Semaphore = Semaphore::const_new(MAX_CONCURRENT_SSH_DIALS);
+
+pub fn ssh_program_name() -> &'static str {
+    if cfg!(windows) { "ssh.exe" } else { "ssh" }
+}
+
+pub struct SshControlMaster {
+    target: SshTarget,
+    options: ControlMasterOptions,
+    control_path: PathBuf,
+    master: Option<Child>,
+    tree: Option<ProcessTree>,
+    _askpass: Option<AskpassBroker>,
+}
+
+impl SshControlMaster {
+    pub async fn connect(
+        target: SshTarget,
+        options: ControlMasterOptions,
+        askpass: Option<AskpassBroker>,
+        current_exe: Option<&Path>,
+        notice_tx: Option<tokio::sync::mpsc::Sender<String>>,
+    ) -> Result<Self, TransportError> {
+        validate_ssh_target(&target)?;
+        let _dial_permit = SSH_DIAL_SEMAPHORE
+            .acquire()
+            .await
+            .map_err(|_| TransportError::Closed)?;
+
+        let use_control_master = supports_control_master();
+        let control_path = if use_control_master {
+            let dir = default_control_dir()?;
+            make_control_socket_path(&dir, &target, Uuid::new_v4())?
+        } else {
+            PathBuf::new()
+        };
+        let has_askpass_env = askpass.is_some() && current_exe.is_some();
+        let connect_options = if has_askpass_env {
+            options
+        } else {
+            options.batch_only()
+        };
+        let args = if use_control_master {
+            build_control_master_args(&target, &control_path, connect_options)?
+        } else {
+            build_direct_ssh_args(&target, connect_options, &["echo", "ok"])?
+        };
+
+        let mut cmd = Command::new(ssh_program_name());
+        cmd.args(&args)
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+        if let (Some(broker), Some(exe)) = (askpass.as_ref(), current_exe) {
+            for (k, v) in broker.child_env(exe) {
+                cmd.env(k, v);
+            }
+        }
+
+        let mut child = spawn_suspended_tokio(&mut cmd)?;
+        let tree = ProcessTree::contain(&child)?;
+        // Only the initial pre-auth ControlMaster connect scans stderr for Tailscale login URLs.
+        let capture = child
+            .stderr
+            .take()
+            .map(|stderr| StderrCapture::spawn(stderr, notice_tx));
+
+        let wait_deadline =
+            Duration::from_secs(u64::from(options.connect_timeout_secs).clamp(5, 65));
+        let child_exited = wait_for_connect_ready(
+            &mut child,
+            &tree,
+            capture,
+            &control_path,
+            use_control_master,
+            wait_deadline,
+        )
+        .await?;
+
+        let (master, tree) = if child_exited {
+            (None, None)
+        } else {
+            (Some(child), Some(tree))
+        };
+
+        Ok(Self {
+            target,
+            options,
+            control_path,
+            master,
+            tree,
+            _askpass: askpass,
+        })
+    }
+
+    pub fn target(&self) -> &SshTarget {
+        &self.target
+    }
+
+    pub fn control_path(&self) -> &Path {
+        &self.control_path
+    }
+
+    fn build_child_or_direct_args(
+        &self,
+        remote_args: &[&str],
+    ) -> Result<Vec<std::ffi::OsString>, TransportError> {
+        if supports_control_master() {
+            build_control_child_args(&self.target, &self.control_path, remote_args)
+        } else {
+            build_direct_child_ssh_args(&self.target, self.options, false, remote_args)
+        }
+    }
+
+    pub async fn spawn_stdio_proxy(
+        &self,
+        remote_bin: &str,
+        profile_dir: Option<&str>,
+        idle_exit_secs: Option<u64>,
+    ) -> Result<StdioProxyStream, TransportError> {
+        let idle_str = idle_exit_secs.map(|s| s.to_string());
+        let mut remote_args = vec![remote_bin, "--stdio-proxy"];
+        if let Some(dir) = profile_dir {
+            remote_args.push("--profile-dir");
+            remote_args.push(dir);
+        }
+        if let Some(secs) = idle_str.as_deref() {
+            remote_args.push("--idle-exit-secs");
+            remote_args.push(secs);
+        }
+        let args = self.build_child_or_direct_args(&remote_args)?;
+        let mut cmd = Command::new(ssh_program_name());
+        cmd.args(&args)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+
+        let mut child = spawn_suspended_tokio(&mut cmd)?;
+        let tree = ProcessTree::contain(&child)?;
+        let stdin = child.stdin.take().ok_or(TransportError::Closed)?;
+        let stdout = child.stdout.take().ok_or(TransportError::Closed)?;
+        // Never scan post-auth stdio-proxy child stderr for Tailscale login links.
+        if let Some(stderr) = child.stderr.take() {
+            let _ = StderrCapture::spawn(stderr, None);
+        }
+        Ok(SshStdioStream {
+            child,
+            tree,
+            stdin,
+            stdout,
+        })
+    }
+
+    async fn run_remote_command(
+        &self,
+        script: &str,
+        stdin_bytes: Option<&[u8]>,
+    ) -> Result<String, TransportError> {
+        let args = self.build_child_or_direct_args(&["sh", "-s"])?;
+        let mut cmd = Command::new(ssh_program_name());
+        cmd.args(&args)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+        let mut child = spawn_suspended_tokio(&mut cmd)?;
+        let tree = ProcessTree::contain(&child)?;
+
+        if let Some(mut stdin) = child.stdin.take() {
+            stdin.write_all(script.as_bytes()).await?;
+            stdin.write_all(b"\n").await?;
+            if let Some(payload) = stdin_bytes {
+                stdin.write_all(payload).await?;
+            }
+            stdin.shutdown().await?;
+        }
+        let stdout_pipe = child.stdout.take();
+        let stderr_pipe = child.stderr.take();
+        let status = tokio::time::timeout(SSH_EXEC_TIMEOUT, child.wait())
+            .await
+            .map_err(|_| {
+                let _ = tree.terminate();
+                TransportError::Timeout
+            })??;
+        tree.mark_root_reaped();
+
+        let out_bytes = read_async_capped(stdout_pipe, MAX_PROBE_OUTPUT_BYTES).await?;
+        let err_bytes = read_async_capped(stderr_pipe, 65_536).await?;
+        let err_str = String::from_utf8_lossy(&err_bytes).into_owned();
+        if let Some(auth_err) = classify_ssh_stderr(status.code(), &err_str) {
+            return Err(TransportError::Connect(auth_err));
+        }
+        if status.code() == Some(42) {
+            return Err(TransportError::Connect(
+                HostConnectError::BinaryVerifyFailed,
+            ));
+        }
+        if !status.success() {
+            return Err(TransportError::Bootstrap {
+                stage: BootstrapStage::CheckingBinary,
+                detail: err_str,
+            });
+        }
+        Ok(String::from_utf8_lossy(&out_bytes).into_owned())
+    }
+}
+
+impl RemoteBootstrapExecutor for SshControlMaster {
+    fn exec_script<'a>(&'a self, script: &'a str) -> RemoteExecFuture<'a, String> {
+        Box::pin(async move { self.run_remote_command(script, None).await })
+    }
+
+    fn upload_and_install<'a>(
+        &'a self,
+        script: &'a str,
+        payload: &'a [u8],
+    ) -> RemoteExecFuture<'a, ()> {
+        Box::pin(async move {
+            self.run_remote_command(script, Some(payload)).await?;
+            Ok(())
+        })
+    }
+}
+
+impl Drop for SshControlMaster {
+    fn drop(&mut self) {
+        #[cfg(unix)]
+        if !self.control_path.as_os_str().is_empty() && self.control_path.exists() {
+            send_control_exit_best_effort(&self.target, &self.control_path);
+        }
+        if let Some(tree) = self.tree.take() {
+            let _ = tree.terminate();
+        }
+        if let Some(mut child) = self.master.take() {
+            let _ = child.start_kill();
+        }
+        if !self.control_path.as_os_str().is_empty() {
+            let _ = std::fs::remove_file(&self.control_path);
+        }
+    }
+}
+
+#[cfg(unix)]
+fn send_control_exit_best_effort(target: &SshTarget, control_path: &Path) {
+    let Ok(args) = build_control_exit_args(target, control_path) else {
+        return;
+    };
+    let mut cmd = std::process::Command::new(ssh_program_name());
+    cmd.args(&args)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    let Ok(mut child) = spawn_suspended_std(&mut cmd) else {
+        return;
+    };
+    let Ok(tree) = ProcessTree::contain_blocking(&child) else {
+        let _ = child.kill();
+        let _ = child.wait();
+        return;
+    };
+    let deadline = std::time::Instant::now() + CONTROL_EXIT_TIMEOUT;
+    loop {
+        match child.try_wait() {
+            Ok(Some(_)) => {
+                tree.mark_root_reaped();
+                return;
+            }
+            Ok(None) if std::time::Instant::now() < deadline => {
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            _ => {
+                let _ = tree.terminate();
+                let _ = child.kill();
+                let _ = child.wait();
+                tree.mark_root_reaped();
+                return;
+            }
+        }
+    }
+}

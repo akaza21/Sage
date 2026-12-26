@@ -1,7 +1,6 @@
 use gpui::{AppContext as _, Context};
 use sage_acp_protocol::lifecycle::{ItemLifecycle, TurnState};
 use sage_acp_store::{ItemContent, TextRole, TurnProjection};
-use sage_repo_state::RefreshReason;
 
 use crate::agent::chat_pane::annotations::{
     compose_annotations_feedback, stage_annotations_feedback_in_composer,
@@ -13,7 +12,7 @@ use super::AgentRightPane;
 use super::artifact_db_ops::AnnotationDbOp;
 use super::artifact_model::{
     ArtifactOrigin, SaveOutcome, compose_revision_prompt, mermaid_artifact_title, plan_title,
-    validate_relative_artifact_path, write_artifact_file,
+    validate_relative_artifact_path,
 };
 use crate::ui::toast;
 
@@ -254,7 +253,15 @@ impl AgentRightPane {
         let Some((_, _, content)) = self.active_artifact_content(cx) else {
             return;
         };
-        let Some((project_id, _, runtime)) = self.active_db_context(cx) else {
+        let (host_id, project_id, runtime) = {
+            let s = self.state.read(cx);
+            (
+                s.active_host_id(),
+                s.active_project.as_ref().map(|p| p.id.clone()),
+                s.runtime.clone(),
+            )
+        };
+        let Some(project_id) = project_id else {
             let msg = "Open a project folder before saving.";
             toast(&self.state, msg, true, cx);
             return;
@@ -263,16 +270,18 @@ impl AgentRightPane {
         self.artifact_editor.save_task = Some(cx.spawn(async move |this, cx| {
             let outcome = cx
                 .background_spawn(async move {
-                    let ws = runtime
-                        .primary_workspace(&project_id)
-                        .map_err(|e| e.to_string())?;
-                    let outcome = write_artifact_file(ws.root(), &rel_path, &content, overwrite)?;
-                    if outcome == SaveOutcome::Written {
-                        runtime
-                            .repo_state()
-                            .refresh(&project_id, RefreshReason::WorkspaceEdit);
-                    }
-                    Ok::<_, String>(outcome)
+                    let written = runtime.save_artifact_file_for_host(
+                        host_id,
+                        &project_id,
+                        &rel_path,
+                        &content,
+                        overwrite,
+                    )?;
+                    Ok::<_, String>(if written {
+                        SaveOutcome::Written
+                    } else {
+                        SaveOutcome::AlreadyExists
+                    })
                 })
                 .await;
             let _ = this.update(cx, |pane, cx| {

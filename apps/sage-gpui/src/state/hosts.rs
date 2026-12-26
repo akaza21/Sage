@@ -1,0 +1,374 @@
+//! Per-host registry state and isolated `HostWorkspaceMap` scoping `WorkbenchState` by `HostId`.
+
+#[path = "initial_prefs.rs"]
+mod initial_prefs;
+
+use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
+
+pub(super) use self::initial_prefs::InitialPrefs;
+
+use gpui::Context;
+use sage_acp_protocol::access_mode::SessionAccessMode;
+use sage_acp_store::ThreadMember;
+use sage_domain::chat::AgentChatSplit;
+use sage_domain::harness::{HarnessDefinition, ModelOption};
+use sage_domain::project::{BootstrapSnapshot, ProjectListItem, ProjectSummary};
+use sage_domain::repository::ProjectRepositoryStatus;
+use sage_host_protocol::event::ListeningPort;
+use sage_host_protocol::id::{HostId, HostInstanceId, RemoteOsKind};
+use sage_host_protocol::route::HostConnectionState;
+use sage_workbench_store::{RemoteHostOsKind, RemoteHostRecord, RemoteHostSummaryCache};
+
+use super::browser_tabs::ChatRightPaneTabs;
+use super::repo_state_ops::empty_repo_status;
+use super::{
+    BrowserTabMeta, EditorTab, LoadedChat, OpenRequests, ThreadList, ThreadRow, WorkbenchState,
+};
+use crate::runtime::{BackendRuntime, listed_threads_from_bootstrap};
+
+pub struct HostWorkspaceSnapshot {
+    pub projects: Vec<ProjectListItem>,
+    pub bootstrap_loaded: bool,
+    pub bootstrap_error: Option<String>,
+    pub unscoped_chats: Vec<ProjectListItem>,
+    pub active_project: Option<ProjectSummary>,
+    pub active_chat_id: Option<String>,
+    pub split_chats: Option<AgentChatSplit>,
+    pub harnesses: Vec<HarnessDefinition>,
+    pub selected_harness_id: Option<String>,
+    pub selected_model_id: Option<String>,
+    pub selected_effort: Option<String>,
+    pub selected_access_mode: Option<SessionAccessMode>,
+    pub harness_models_cache: Vec<(String, Vec<ModelOption>)>,
+    pub chat_pages: HashMap<String, LoadedChat>,
+    pub chat_load_errors: HashMap<String, String>,
+    pub repositories: ProjectRepositoryStatus,
+    pub open_requests: OpenRequests,
+    pub thread_list: ThreadList,
+    pub editor_tabs: Vec<EditorTab>,
+    pub active_editor_tab_id: Option<String>,
+    pub browser_tabs: Vec<BrowserTabMeta>,
+    pub(crate) chat_right_pane_tabs: ChatRightPaneTabs,
+}
+
+impl Default for HostWorkspaceSnapshot {
+    fn default() -> Self {
+        Self {
+            projects: Vec::new(),
+            bootstrap_loaded: false,
+            bootstrap_error: None,
+            unscoped_chats: Vec::new(),
+            active_project: None,
+            active_chat_id: None,
+            split_chats: None,
+            harnesses: Vec::new(),
+            selected_harness_id: None,
+            selected_model_id: None,
+            selected_effort: None,
+            selected_access_mode: None,
+            harness_models_cache: Vec::new(),
+            chat_pages: HashMap::new(),
+            chat_load_errors: HashMap::new(),
+            repositories: empty_repo_status(),
+            open_requests: OpenRequests::default(),
+            thread_list: ThreadList::default(),
+            editor_tabs: Vec::new(),
+            active_editor_tab_id: None,
+            browser_tabs: Vec::new(),
+            chat_right_pane_tabs: ChatRightPaneTabs::default(),
+        }
+    }
+}
+
+#[derive(Default)]
+pub struct HostWorkspaceMap {
+    entries: HashMap<HostId, HostWorkspaceSnapshot>,
+}
+
+impl HostWorkspaceMap {
+    pub fn get(&self, host_id: &HostId) -> Option<&HostWorkspaceSnapshot> {
+        self.entries.get(host_id)
+    }
+
+    pub fn entry_mut(&mut self, host_id: HostId) -> &mut HostWorkspaceSnapshot {
+        self.entries.entry(host_id).or_default()
+    }
+
+    pub fn take(&mut self, host_id: &HostId) -> Option<HostWorkspaceSnapshot> {
+        self.entries.remove(host_id)
+    }
+
+    pub fn insert(&mut self, host_id: HostId, snap: HostWorkspaceSnapshot) {
+        self.entries.insert(host_id, snap);
+    }
+
+    pub fn iter(&self) -> impl Iterator<Item = (&HostId, &HostWorkspaceSnapshot)> {
+        self.entries.iter()
+    }
+}
+
+#[derive(Default)]
+pub struct HostRegistryState {
+    pub active_host_id: HostId,
+    pub records: Vec<RemoteHostRecord>,
+    pub hosts_revision: u64,
+    pub open_requests_revision: u64,
+    pub statuses: HashMap<HostInstanceId, HostConnectionState>,
+    pub cached_summaries: HashMap<HostInstanceId, RemoteHostSummaryCache>,
+    pub dev_ports: HashMap<HostInstanceId, Vec<ListeningPort>>,
+    pub cached_threads: HashMap<HostInstanceId, Vec<Arc<ThreadRow>>>,
+    pub open_add_host_form: bool,
+    pub auto_connect_started: bool,
+    pub workspaces: HostWorkspaceMap,
+}
+
+impl HostRegistryState {
+    pub fn load(runtime: &BackendRuntime) -> Self {
+        let records = runtime.list_remote_hosts().unwrap_or_default();
+        let mut cached_summaries = HashMap::new();
+        let mut statuses = HashMap::new();
+        let raw_states = runtime.host_connection_states();
+        for rec in &records {
+            if let Ok(iid) = HostInstanceId::parse(&rec.host_id) {
+                if let Some(summary) = &rec.cached_summary {
+                    cached_summaries.insert(iid, summary.clone());
+                }
+                if let Some(st) = raw_states.get(&rec.host_id) {
+                    statuses.insert(iid, st.clone());
+                }
+            }
+        }
+        Self {
+            active_host_id: HostId::Local,
+            records,
+            hosts_revision: 0,
+            open_requests_revision: 0,
+            statuses,
+            cached_summaries,
+            dev_ports: HashMap::new(),
+            cached_threads: HashMap::new(),
+            open_add_host_form: false,
+            auto_connect_started: false,
+            workspaces: HostWorkspaceMap::default(),
+        }
+    }
+
+    pub fn record_for(&self, host_id: HostInstanceId) -> Option<&RemoteHostRecord> {
+        let target = host_id.to_string();
+        self.records.iter().find(|r| r.host_id == target)
+    }
+
+    pub fn cache_bootstrap_threads(&mut self, iid: HostInstanceId, snap: &BootstrapSnapshot) {
+        let rows: Vec<Arc<ThreadRow>> = listed_threads_from_bootstrap(snap, None)
+            .into_iter()
+            .map(|thread| Arc::new(ThreadRow::unloaded_for_host(HostId::Remote(iid), thread)))
+            .collect();
+        self.cached_threads.insert(iid, rows);
+        let thread_count = snap
+            .projects
+            .iter()
+            .chain(&snap.unscoped_chats)
+            .map(|p| p.rail_chats.len() as u32)
+            .sum();
+        self.cached_summaries.insert(
+            iid,
+            RemoteHostSummaryCache {
+                project_count: snap.projects.len() as u32,
+                thread_count,
+                active_turns: 0,
+                open_requests: 0,
+                host_name: self.record_for(iid).map(|r| r.display_name.clone()),
+            },
+        );
+    }
+}
+
+impl WorkbenchState {
+    pub fn refresh_host_registry(&mut self) {
+        let next_records = self.runtime.list_remote_hosts().unwrap_or_default();
+        let records_changed = self.hosts.records != next_records;
+        self.hosts.records = next_records;
+        let known_ids: HashSet<HostInstanceId> = self
+            .hosts
+            .records
+            .iter()
+            .filter_map(|r| HostInstanceId::parse(&r.host_id).ok())
+            .collect();
+        self.hosts.statuses.retain(|iid, _| known_ids.contains(iid));
+        self.hosts
+            .cached_summaries
+            .retain(|iid, _| known_ids.contains(iid));
+        self.hosts
+            .cached_threads
+            .retain(|iid, _| known_ids.contains(iid));
+        self.hosts
+            .dev_ports
+            .retain(|iid, _| known_ids.contains(iid));
+        let stale_ws: Vec<HostId> = self
+            .hosts
+            .workspaces
+            .iter()
+            .filter_map(|(hid, _)| match hid {
+                HostId::Remote(iid) if !known_ids.contains(iid) => Some(*hid),
+                _ => None,
+            })
+            .collect();
+        for hid in stale_ws {
+            self.hosts.workspaces.take(&hid);
+        }
+        let raw_states = self.runtime.host_connection_states();
+        let mut status_changed = false;
+        for rec in &self.hosts.records {
+            if let Ok(iid) = HostInstanceId::parse(&rec.host_id) {
+                let next_status = raw_states
+                    .get(&rec.host_id)
+                    .cloned()
+                    .unwrap_or(HostConnectionState::Disconnected);
+                if self.hosts.statuses.get(&iid) != Some(&next_status) {
+                    self.hosts.statuses.insert(iid, next_status);
+                    status_changed = true;
+                }
+                if let Some(summary) = self.hosts.cached_summaries.get_mut(&iid) {
+                    summary.host_name = Some(rec.display_name.clone());
+                } else if let Some(summary) = &rec.cached_summary {
+                    let mut s = summary.clone();
+                    s.host_name = Some(rec.display_name.clone());
+                    self.hosts.cached_summaries.insert(iid, s);
+                }
+            }
+        }
+        if records_changed || status_changed {
+            self.hosts.hosts_revision = self.hosts.hosts_revision.wrapping_add(1);
+            self.async_refresh.threads.all_changed();
+        }
+    }
+
+    pub fn remove_deleted_host_state(&mut self, host_id: &str, cx: &mut Context<Self>) {
+        if let Ok(iid) = HostInstanceId::parse(host_id) {
+            let target = HostId::Remote(iid);
+            if self.hosts.active_host_id == target {
+                self.switch_host(HostId::Local, cx);
+            }
+            self.hosts.statuses.remove(&iid);
+            self.hosts.cached_summaries.remove(&iid);
+            self.hosts.cached_threads.remove(&iid);
+            self.hosts.dev_ports.remove(&iid);
+            self.hosts.workspaces.take(&target);
+            self.remote_browser_leases
+                .retain(|_, lease| lease.host_id != target);
+        }
+        self.refresh_host_registry();
+        self.hosts.hosts_revision = self.hosts.hosts_revision.wrapping_add(1);
+        self.hosts.open_requests_revision = self.hosts.open_requests_revision.wrapping_add(1);
+        self.async_refresh.threads.all_changed();
+    }
+
+    pub(crate) fn update_cached_remote_thread_members(
+        &mut self,
+        iid: HostInstanceId,
+        members: &[ThreadMember],
+    ) -> bool {
+        let Some(rows) = self.hosts.cached_threads.get_mut(&iid) else {
+            return false;
+        };
+        let thread_ids: HashSet<&str> = members.iter().map(|m| m.thread_id.as_str()).collect();
+        let unread = HashSet::new();
+        let mut changed = false;
+        for row in rows.iter_mut() {
+            if !thread_ids.contains(row.thread.thread_id.as_str()) {
+                continue;
+            }
+            let matching: Vec<&ThreadMember> = members
+                .iter()
+                .filter(|m| m.thread_id == row.thread.thread_id)
+                .collect();
+            if matching.is_empty() {
+                continue;
+            }
+            let updated = row.with_member_refs(&matching, &unread);
+            if updated != **row {
+                *row = Arc::new(updated);
+                changed = true;
+            }
+        }
+        changed
+    }
+
+    pub fn cache_remote_bootstrap(&mut self, iid: HostInstanceId, snap: &BootstrapSnapshot) {
+        self.hosts.cache_bootstrap_threads(iid, snap);
+        self.async_refresh.threads.all_changed();
+    }
+
+    pub fn all_known_hosts(&self) -> Vec<HostId> {
+        let mut out = vec![HostId::Local];
+        for rec in &self.hosts.records {
+            if let Ok(iid) = HostInstanceId::parse(&rec.host_id) {
+                out.push(HostId::Remote(iid));
+            }
+        }
+        out
+    }
+
+    pub fn host_display_name(&self, host_id: &HostId) -> String {
+        match host_id {
+            HostId::Local => self.local_device_name().to_owned(),
+            HostId::Remote(iid) => self
+                .hosts
+                .record_for(*iid)
+                .map(|r| r.display_name.clone())
+                .or_else(|| {
+                    self.hosts
+                        .cached_summaries
+                        .get(iid)
+                        .and_then(|s| s.host_name.clone())
+                })
+                .unwrap_or_else(|| iid.short_fingerprint()),
+        }
+    }
+
+    pub fn host_os_kind(&self, host_id: &HostId) -> RemoteOsKind {
+        match host_id {
+            HostId::Local => sage_host_runtime::current_os_kind(),
+            HostId::Remote(iid) => self.hosts.record_for(*iid).and_then(|r| r.os_kind).map_or(
+                RemoteOsKind::Linux,
+                |os| match os {
+                    RemoteHostOsKind::Linux => RemoteOsKind::Linux,
+                    RemoteHostOsKind::MacOs => RemoteOsKind::MacOs,
+                    RemoteHostOsKind::Windows => RemoteOsKind::Windows,
+                },
+            ),
+        }
+    }
+
+    pub fn host_connection_state(&self, host_id: &HostId) -> Option<&HostConnectionState> {
+        match host_id {
+            HostId::Local => None,
+            HostId::Remote(iid) => self.hosts.statuses.get(iid),
+        }
+    }
+
+    pub fn is_host_connected(&self, host_id: &HostId) -> bool {
+        match host_id {
+            HostId::Local => true,
+            HostId::Remote(iid) => self.runtime.is_remote_host_connected(*iid),
+        }
+    }
+
+    pub fn host_rtt_ms(&self, host_id: &HostId) -> Option<u32> {
+        match self.host_connection_state(host_id) {
+            Some(HostConnectionState::Connected { rtt_ms, .. }) => *rtt_ms,
+            _ => None,
+        }
+    }
+
+    pub fn host_id_for_thread(&self, thread_id: &str) -> HostId {
+        self.thread_of_chat(thread_id)
+            .map_or_else(|| self.active_host_id(), |row| row.host_id)
+    }
+
+    pub fn host_id_for_chat(&self, chat_id: &str) -> HostId {
+        self.thread_of_chat(chat_id)
+            .map_or_else(|| self.active_host_id(), |row| row.host_id)
+    }
+}

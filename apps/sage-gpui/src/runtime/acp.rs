@@ -1,363 +1,389 @@
-//! ACP harness session lifecycle, prompt dispatch, cancel, and permission operations.
+//! Thin delegating facade for ACP turns, permissions, fork/rewind, delegation, slash commands,
+//! access mode, agent edits, and sent-picture inspection.
 
+use std::collections::HashSet;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Duration;
 
+use sage_acp_core::{
+    BackgroundTerminal, GoalAction, GoalCommand, NativeRpcReply, Prompt, TerminalAction,
+};
 use sage_acp_protocol::access_mode::SessionAccessMode;
-use sage_acp_protocol::contract::{ClientIntentId, SageChatId, SageProjectId};
-use sage_acp_protocol::intent::BindingId;
+use sage_acp_protocol::contract::RuntimeEpoch;
 use sage_acp_protocol::scheduler::RuntimeOwner;
-use sage_acp_service::CodexSessionError;
-use sage_acp_store::AcpChatPage;
-use sage_core::error::{AppError, AppResult};
-use sage_core::sync::lock;
-
-use super::model_discovery::{
-    SaveFirst, SendPromptRequest, apply_session_access_mode, apply_session_effort,
-    format_activation_error,
+use sage_acp_protocol::session_control::SessionControl;
+use sage_acp_service::{
+    ChildTranscriptRead, ChildTranscriptReadError, PermissionDecisionIntent, SubthreadView,
+    TerminalsError,
 };
-use super::session_lifecycle::{
-    ColdActivateError, ColdActivateRequest, SessionReusePlan, apply_session_model,
-    plan_page_session_reuse,
+use sage_acp_store::{AcpChatPage, FileEdit, OpenRequest, TurnPageCursor};
+use sage_core::error::AppResult;
+use sage_domain::editor::FileDiff;
+use sage_domain::harness::ModelOption;
+use sage_domain::resource::ResourceRef;
+
+use super::{
+    BackendRuntime, ChatTurn, Picture, SaveFirst, SendPromptRequest, SlashCommandEntry,
+    SteerTurnRequest,
 };
-use super::turn_access::{keep_chat_access_choice, record_delivery, record_turn_access};
-use super::turn_ops::{build_session_prompt, parse_slash_goal_action, prompt_intent};
-use super::{BackendEvent, BackendRuntime, invalid_request};
-
-#[path = "pending_send_cancel.rs"]
-mod cancel_reg;
-
-const SESSION_TRANSITION_POLLS: usize = 600;
 
 impl BackendRuntime {
     pub fn synced_acp_project_id(&self) -> Option<String> {
-        lock(&self.inner.last_acp_project_id).clone()
-    }
-
-    pub(super) fn fresh_page(
-        &self,
-        project_id: &SageProjectId,
-        chat_id: &SageChatId,
-    ) -> AppResult<AcpChatPage> {
-        self.inner
-            .acp
-            .load_chat_page(project_id.clone(), chat_id.clone(), None)
-            .map_err(invalid_request)
-    }
-
-    pub(super) fn chat_changed(&self, project_id: &str, chat_id: &str) {
-        self.emit(BackendEvent::ProjectionChanged {
-            project_id: project_id.to_owned(),
-            chat_id: chat_id.to_owned(),
-        });
+        self.inner.engine.synced_acp_project_id()
     }
 
     pub fn load_chat_page(&self, project_id: &str, chat_id: &str) -> AppResult<AcpChatPage> {
-        self.load_chat_page_with_cursor(project_id, chat_id, None)
+        self.inner.engine.load_chat_page(project_id, chat_id)
     }
 
     pub fn load_chat_page_with_cursor(
         &self,
         project_id: &str,
         chat_id: &str,
-        cursor: Option<sage_acp_store::TurnPageCursor>,
+        cursor: Option<TurnPageCursor>,
     ) -> AppResult<AcpChatPage> {
-        let project = SageProjectId::parse(project_id).map_err(invalid_request)?;
-        let chat = SageChatId::parse(chat_id).map_err(invalid_request)?;
-        let mut page = self
-            .inner
-            .acp
-            .load_chat_page(project.clone(), chat, cursor.clone())
-            .map_err(invalid_request)?;
-        if page.next_cursor.is_none() {
-            self.append_inherited_fork_turns(&project, &mut page);
-        }
-        Ok(page)
+        self.inner
+            .engine
+            .load_chat_page_with_cursor(project_id, chat_id, cursor)
     }
 
-    /// Ends the last send of `chat_id` and the turn it started. The chat's next message waits for that.
+    pub fn set_chat_page_load_delay(&self, delay: Option<Duration>) {
+        self.inner.engine.set_chat_page_load_delay(delay);
+    }
+
+    pub fn chat_page_load_delay(&self) -> Option<Duration> {
+        self.inner.engine.chat_page_load_delay()
+    }
+
     pub fn cancel_pending_send(&self, chat_id: &str) -> bool {
-        let Some(send) = cancel_reg::take_send(self.inner.key(), chat_id) else {
-            return false;
-        };
-        let rt = self.clone();
-        let chat_id = chat_id.to_owned();
-        let held = self.hold_sends(&chat_id);
-        self.inner.tokio.spawn(async move {
-            let project_id = send.end().await;
-            if let Some((session_id, turn_id, binding_id)) = rt.open_turn(&project_id, &chat_id) {
-                rt.cancel_turn_async(project_id, chat_id, session_id, turn_id, binding_id);
-            }
-            drop(held);
-        });
-        true
+        self.inner.engine.cancel_pending_send(chat_id)
     }
 
     pub fn is_send_in_flight(&self, chat_id: &str) -> bool {
-        cancel_reg::is_send_in_flight(self.inner.key(), chat_id)
+        self.inner.engine.is_send_in_flight(chat_id)
     }
 
-    /// Starts (if needed), activates, and dispatches a live user prompt turn to the selected harness.
     pub fn send_prompt_async(&self, req: SendPromptRequest, save_first: SaveFirst) {
-        let req = Arc::new(req);
-        let cancelled = Arc::new(AtomicBool::new(false));
-        let send = self.inner.tokio.spawn({
-            let (rt, req, cancelled) = (self.clone(), Arc::clone(&req), Arc::clone(&cancelled));
-            async move {
-                let _ = tokio::task::spawn_blocking(save_first).await;
-                if cancelled.load(Ordering::Acquire) {
-                    return Ok(());
-                }
-                rt.send_prompt_with_intent(&req, None, &cancelled).await
-            }
-        });
-        let delivery = send.abort_handle();
-        let report = self.inner.tokio.spawn({
-            let (rt, req, cancelled) = (self.clone(), Arc::clone(&req), Arc::clone(&cancelled));
-            async move {
-                let sent = send.await;
-                if cancelled.load(Ordering::Acquire) {
-                    return;
-                }
-                match sent {
-                    Ok(Ok(())) => rt.chat_changed(&req.project_id, &req.chat_id),
-                    Ok(Err(err)) => {
-                        tracing::warn!(
-                            project_id = %req.project_id,
-                            chat_id = %req.chat_id,
-                            binding_id = %req.binding_id,
-                            %err,
-                            "send_prompt_inner failed"
-                        );
-                        rt.emit(BackendEvent::SendFailed {
-                            chat_id: req.chat_id.clone(),
-                            prompt: req.prompt_text.clone(),
-                            error: format!("Send failed: {}", err.public_message()),
-                        });
-                    }
-                    Err(err) => tracing::warn!(%err, "send ended early"),
-                }
-            }
-        });
-        cancel_reg::track_send(
-            self.inner.key(),
-            req.chat_id.clone(),
-            cancel_reg::TrackedSend {
-                project_id: req.project_id.clone(),
-                cancelled,
-                delivery,
-                report,
-            },
+        self.inner.engine.send_prompt_async(req, save_first);
+    }
+
+    pub fn steer_turn_async(&self, req: SteerTurnRequest, save_first: SaveFirst) {
+        self.inner.engine.steer_turn_async(req, save_first);
+    }
+
+    pub fn cancel_turn(
+        &self,
+        project_id: &str,
+        chat_id: &str,
+        session_id: &str,
+        turn_id: &str,
+        binding_id: &str,
+    ) -> AppResult<()> {
+        self.inner
+            .engine
+            .cancel_turn(project_id, chat_id, session_id, turn_id, binding_id)
+    }
+
+    pub fn cancel_turn_async(
+        &self,
+        project_id: String,
+        chat_id: String,
+        session_id: String,
+        turn_id: String,
+        binding_id: String,
+    ) {
+        self.inner
+            .engine
+            .cancel_turn_async(project_id, chat_id, session_id, turn_id, binding_id);
+    }
+
+    pub fn resolve_permission(&self, intent: PermissionDecisionIntent) -> AppResult<()> {
+        self.inner.engine.resolve_permission(intent)
+    }
+
+    pub fn mutate_goal_async(
+        &self,
+        project_id: String,
+        chat_id: String,
+        session_id: String,
+        action: GoalAction,
+    ) {
+        self.inner
+            .engine
+            .mutate_goal_async(project_id, chat_id, session_id, action);
+    }
+
+    pub fn build_goal_command_prompt(goal_cmd: &GoalCommand) -> AppResult<Prompt> {
+        sage_host_runtime::build_goal_command_prompt(goal_cmd)
+    }
+
+    pub fn open_requests(&self) -> AppResult<Arc<[OpenRequest]>> {
+        self.inner.engine.open_requests()
+    }
+
+    pub fn holds_sends(&self, chat_id: &str) -> bool {
+        self.inner.engine.holds_sends(chat_id)
+    }
+
+    pub fn fork_chat_from_turn(
+        &self,
+        project_id: &str,
+        chat_id: &str,
+        turn_id: &str,
+    ) -> AppResult<String> {
+        self.inner
+            .engine
+            .fork_chat_from_turn(project_id, chat_id, turn_id)
+    }
+
+    pub fn rewind_chat_to_turn(
+        &self,
+        project_id: &str,
+        chat_id: &str,
+        session_id: &str,
+        turn_id: &str,
+        restore_files: bool,
+    ) -> AppResult<(Option<String>, Option<AcpChatPage>)> {
+        self.inner.engine.rewind_chat_to_turn(
+            project_id,
+            chat_id,
+            session_id,
+            turn_id,
+            restore_files,
+        )
+    }
+
+    pub fn models_for_harness(&self, harness_id: &str) -> Vec<ModelOption> {
+        self.inner.engine.models_for_harness(harness_id)
+    }
+
+    pub fn known_models_for_harness(&self, harness_id: &str) -> Vec<ModelOption> {
+        self.inner.engine.known_models_for_harness(harness_id)
+    }
+
+    pub fn live_commands_revision(
+        &self,
+        project_id: Option<&str>,
+        chat_id: Option<&str>,
+        session_id: Option<&str>,
+        runtime_epoch: Option<RuntimeEpoch>,
+    ) -> u64 {
+        self.inner
+            .engine
+            .live_commands_revision(project_id, chat_id, session_id, runtime_epoch)
+    }
+
+    pub fn slash_commands_for_composer(
+        &self,
+        project_id: Option<&str>,
+        chat_id: Option<&str>,
+        session_id: Option<&str>,
+        runtime_epoch: Option<RuntimeEpoch>,
+        harness_id: &str,
+    ) -> Vec<SlashCommandEntry> {
+        self.inner.engine.slash_commands_for_composer(
+            project_id,
+            chat_id,
+            session_id,
+            runtime_epoch,
+            harness_id,
+        )
+    }
+
+    pub fn turn_access(
+        &self,
+        session_id: &str,
+        turn_id: &str,
+    ) -> AppResult<Option<SessionAccessMode>> {
+        self.inner.engine.turn_access(session_id, turn_id)
+    }
+
+    pub fn resolve_delegated_access_mode(
+        &self,
+        project_id: &str,
+        chat_id: &str,
+        binding_id: &str,
+        requested: Option<SessionAccessMode>,
+    ) -> AppResult<SessionAccessMode> {
+        self.inner
+            .engine
+            .resolve_delegated_access_mode(project_id, chat_id, binding_id, requested)
+    }
+
+    pub fn begin_access_mode_update(
+        &self,
+        project_id: &str,
+        chat_id: &str,
+        binding_id: Option<&str>,
+        mode: SessionAccessMode,
+    ) -> u64 {
+        self.inner
+            .engine
+            .begin_access_mode_update(project_id, chat_id, binding_id, mode)
+    }
+
+    pub fn persist_chat_access_mode_if_current(
+        &self,
+        project_id: &str,
+        chat_id: &str,
+        binding_id: Option<&str>,
+        mode: SessionAccessMode,
+        seq: u64,
+    ) -> AppResult<bool> {
+        self.inner
+            .engine
+            .persist_chat_access_mode_if_current(project_id, chat_id, binding_id, mode, seq)
+    }
+
+    pub fn set_chat_access_mode(
+        &self,
+        project_id: &str,
+        chat_id: &str,
+        binding_id: Option<&str>,
+        mode: SessionAccessMode,
+    ) -> AppResult<()> {
+        self.inner
+            .engine
+            .set_chat_access_mode(project_id, chat_id, binding_id, mode)
+    }
+
+    pub fn resolve_harness_turn_access(
+        &self,
+        owner: &RuntimeOwner,
+    ) -> Option<(SessionAccessMode, Option<&'static str>)> {
+        self.inner.engine.resolve_harness_turn_access(owner)
+    }
+
+    pub fn list_delegated_subthreads(
+        &self,
+        project_id: &str,
+        parent_chat_id: &str,
+    ) -> Vec<SubthreadView> {
+        self.inner
+            .engine
+            .list_delegated_subthreads(project_id, parent_chat_id)
+    }
+
+    pub fn load_delegated_subthreads(
+        &self,
+        project_id: &str,
+        parent_chat_id: &str,
+    ) -> AppResult<Vec<SubthreadView>> {
+        self.inner
+            .engine
+            .load_delegated_subthreads(project_id, parent_chat_id)
+    }
+
+    pub fn approve_delegated_spawn_async(
+        &self,
+        project_id: String,
+        parent_chat_id: String,
+        child_chat_id: String,
+        allow_for_chat: bool,
+    ) {
+        self.inner.engine.approve_delegated_spawn_async(
+            project_id,
+            parent_chat_id,
+            child_chat_id,
+            allow_for_chat,
         );
     }
 
-    pub(super) async fn send_prompt_with_intent(
+    pub fn decline_delegated_spawn_async(
         &self,
-        req: &SendPromptRequest,
-        explicit_intent_id: Option<ClientIntentId>,
-        cancelled: &AtomicBool,
-    ) -> AppResult<()> {
-        self.sync_active_project_to_acp();
-        let proj_id = SageProjectId::parse(&req.project_id).map_err(invalid_request)?;
-        let chat_typed = SageChatId::parse(&req.chat_id).map_err(invalid_request)?;
-        if let Err(err) = sage_acp_store::clear_own_notices(&self.inner.database, &chat_typed) {
-            tracing::warn!(%err, "earlier notices stay in the chat");
-        }
-        self.wait_until_sendable(&proj_id, &chat_typed).await;
-        let binding = BindingId::new("bindingId", &req.binding_id).map_err(invalid_request)?;
-        let admitted = self.resolve_binding_or_heal(&binding).await?;
-        record_turn_access(self, req, admitted.binding_id());
-        let lists_models_in_session = admitted.lists_models_only_in_a_session();
-        let (roots, project_root) = self.admit_project_root(&admitted, &proj_id)?;
-        let mut admitted = Some(admitted);
+        project_id: String,
+        parent_chat_id: String,
+        child_chat_id: String,
+    ) {
+        self.inner
+            .engine
+            .decline_delegated_spawn_async(project_id, parent_chat_id, child_chat_id);
+    }
 
-        let mut page = self.load_page_after_recovery(&proj_id, &chat_typed)?;
-        let mut plan = plan_page_session_reuse(&page, &req.binding_id);
-        for _ in 0..SESSION_TRANSITION_POLLS {
-            if plan != SessionReusePlan::Busy {
-                break;
-            }
-            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
-            page = self.load_page_after_recovery(&proj_id, &chat_typed)?;
-            plan = plan_page_session_reuse(&page, &req.binding_id);
-        }
+    pub fn cancel_delegated_subthread_async(
+        &self,
+        project_id: String,
+        parent_chat_id: String,
+        child_chat_id: String,
+    ) {
+        self.inner.engine.cancel_delegated_subthread_async(
+            project_id,
+            parent_chat_id,
+            child_chat_id,
+        );
+    }
 
-        let (session_id, runtime_epoch, already_hot, mut existing_model_id) = match plan {
-            SessionReusePlan::Busy => {
-                return Err(invalid_request(
-                    "Session is currently transitioning; try again in a moment.",
-                ));
-            }
-            SessionReusePlan::ReuseHot {
-                session_id,
-                runtime_epoch,
-                existing_model_id,
-            } => (session_id, runtime_epoch, true, Some(existing_model_id)),
-            SessionReusePlan::ActivateCold {
-                session_id,
-                runtime_epoch,
-                existing_model_id,
-            } => (session_id, runtime_epoch, false, Some(existing_model_id)),
-            SessionReusePlan::StartNew | SessionReusePlan::SwitchHead => {
-                let Some(admitted) = admitted.take() else {
-                    return Err(invalid_request("Binding admission unavailable."));
-                };
-                let replace_head = matches!(plan, SessionReusePlan::SwitchHead);
-                let (session_id, epoch);
-                (page, session_id, epoch) = self
-                    .start_new_session(req, admitted, &roots, &project_root, page, replace_head)
-                    .await?;
-                (session_id, epoch, false, None)
-            }
-        };
+    pub fn read_child_transcript(
+        &self,
+        owner: RuntimeOwner,
+        item_id: String,
+        child_thread_id: String,
+    ) -> Result<ChildTranscriptRead, ChildTranscriptReadError> {
+        self.inner
+            .engine
+            .read_child_transcript(owner, item_id, child_thread_id)
+    }
 
-        let (owner, record_commands) = if already_hot {
-            let prev = RuntimeOwner {
-                project_id: proj_id.clone(),
-                chat_id: chat_typed.clone(),
-                session_id: session_id.clone(),
-                runtime_epoch,
-            };
-            let live = self
-                .inner
-                .acp
-                .ensure_access_mode_runtime(
-                    &binding,
-                    prev.clone(),
-                    roots.generation,
-                    req.access_mode,
-                    Some(project_root),
-                )
-                .await
-                .map_err(|e| {
-                    tracing::warn!(raw_error = ?e, "recycle_access failed");
-                    AppError::InvalidRequest(e.user_message())
-                })?;
-            let changed = live != prev;
-            (live, changed)
-        } else {
-            let want_full_access = req.access_mode == SessionAccessMode::FullAccess;
-            let unstarted_fork = page.forked_from.is_some() && page.turns.as_slice().is_empty();
-            let activated = match self
-                .activate_cold_session(ColdActivateRequest {
-                    binding: &binding,
-                    admitted,
-                    project_id: &proj_id,
-                    chat_id: &chat_typed,
-                    projection_revision: page.projection_revision,
-                    session_id: &session_id,
-                    runtime_epoch,
-                    want_full_access,
-                })
-                .await
-            {
-                Ok(owner) => owner,
-                Err(ColdActivateError::Session(first_err))
-                    if unstarted_fork
-                        && !matches!(first_err, CodexSessionError::SignInRequired) =>
-                {
-                    tracing::info!(chat_id = %req.chat_id, ?first_err, "lazy re-fork from lineage");
-                    let retried = self
-                        .retry_unstarted_fork_activation(
-                            &binding,
-                            &proj_id,
-                            &chat_typed,
-                            &session_id,
-                            want_full_access,
-                        )
-                        .await;
-                    match retried {
-                        Err(_) if !first_err.is_session_resume_failure() => {
-                            return Err(format_activation_error(self, &req.binding_id, first_err));
-                        }
-                        retried => retried?,
-                    }
-                }
-                Err(ColdActivateError::Session(e)) if e.is_session_resume_failure() => {
-                    tracing::info!(chat_id = %req.chat_id, ?e, "saved conversation is gone");
-                    existing_model_id = None;
-                    self.continue_in_new_session(req, &binding, &roots, &project_root, page)
-                        .await?
-                }
-                Err(error) => return Err(error.report(self, &binding)),
-            };
-            (activated, true)
-        };
-        if record_commands {
-            self.warn_if_messages_forgotten(req, &owner);
-            self.spawn_record_live_commands(
-                owner.clone(),
-                req.binding_id.clone(),
-                req.project_id.clone(),
-            );
-            if lists_models_in_session {
-                self.spawn_record_reported_models(owner.clone(), &req.binding_id);
-            }
-        }
+    pub fn stop_session_activity(&self, owner: RuntimeOwner, activity_key: &str) -> AppResult<()> {
+        self.inner.engine.stop_session_activity(owner, activity_key)
+    }
 
-        keep_chat_access_choice(self, &owner, &req.binding_id, req.access_mode);
-        apply_session_access_mode(&self.inner, &owner, &req.binding_id, req.access_mode).await?;
-        if let Some(prev_model) = existing_model_id {
-            apply_session_model(
-                &self.inner,
-                &owner,
-                req.model_id.as_deref(),
-                prev_model.as_deref(),
-            )
-            .await?;
-            if !apply_session_effort(&self.inner, &owner, req.effort.as_deref()).await? {
-                self.warn_effort_not_applied(req, &owner);
-            }
-        }
+    pub fn control_mcp_servers(
+        &self,
+        harness_id: &str,
+        control: SessionControl,
+    ) -> Result<NativeRpcReply, String> {
+        self.inner
+            .engine
+            .control_mcp_servers(harness_id, control)
+            .map_err(|e| e.to_string())
+    }
 
-        let fresh = self.fresh_page(&proj_id, &chat_typed)?;
-        let client_intent_id = explicit_intent_id.unwrap_or_default();
-        let send = |prompt, stage: &'static str| -> AppResult<()> {
-            self.inner
-                .settings
-                .record_turn_access(client_intent_id.as_str(), req.access_mode)?;
-            let revision = fresh.projection_revision;
-            let id = client_intent_id.clone();
-            let intent = prompt_intent(owner.clone(), revision, id, prompt, req.access_mode)?;
-            self.inner
-                .acp
-                .dispatch_session_turn(&binding, intent)
-                .map_err(|e| {
-                    tracing::warn!(stage, raw_error = ?e, "ACP turn dispatch failed");
-                    AppError::InvalidRequest(e.error.user_message())
-                })?;
-            record_delivery(self, req);
-            Ok(())
-        };
-        // Route `/goal <objective>` (or `/goal pause` / `/goal clear`) through native `mutate_goal`
-        // when supported by the live session (Codex RPC or Claude/Antigravity GoalCommand).
-        if let Some(goal_action) = parse_slash_goal_action(&req.prompt_text) {
-            match self.inner.acp.mutate_goal(owner.clone(), goal_action) {
-                Ok(None) => return Ok(()),
-                Ok(Some(goal_cmd)) => {
-                    let prompt = Self::build_goal_command_prompt(&goal_cmd)?;
-                    return send(prompt, "dispatch_goal_turn");
-                }
-                Err(_) => {}
-            }
-        }
-        self.wait_and_record_slash_commands(
-            &owner,
-            &req.binding_id,
-            &req.project_id,
-            &req.prompt_text,
-        )
-        .await?;
-        let prompt = build_session_prompt(
-            &self.inner,
-            &owner,
-            &req.binding_id,
-            &req.prompt_text,
-            &req.images,
-        )?;
-        if cancelled.load(Ordering::Acquire) {
-            return Ok(());
-        }
-        send(prompt, "dispatch_turn")
+    pub fn background_terminals(
+        &self,
+        owner: RuntimeOwner,
+        action: TerminalAction,
+    ) -> Result<Vec<BackgroundTerminal>, TerminalsError> {
+        self.inner.engine.background_terminals(owner, action)
+    }
+
+    pub fn pictures_sent_with_message(
+        &self,
+        session_id: &str,
+        message_id: &str,
+    ) -> AppResult<Vec<Picture>> {
+        self.inner
+            .engine
+            .pictures_sent_with_message(session_id, message_id)
+    }
+
+    pub fn file_edits(
+        &self,
+        project_id: &str,
+        resource: &ResourceRef,
+        count: usize,
+    ) -> AppResult<Vec<FileEdit>> {
+        self.inner.engine.file_edits(project_id, resource, count)
+    }
+
+    pub fn chat_diff(
+        &self,
+        project_id: &str,
+        turn: &ChatTurn,
+        resource: &ResourceRef,
+        git: AppResult<FileDiff>,
+    ) -> (AppResult<FileDiff>, bool) {
+        self.inner.engine.chat_diff(project_id, turn, resource, git)
+    }
+
+    pub fn uncommitted_agent_edits(
+        &self,
+        project_id: &str,
+        root_id: &str,
+        changed: &HashSet<String>,
+    ) -> AppResult<Vec<(String, FileEdit)>> {
+        self.inner
+            .engine
+            .uncommitted_agent_edits(project_id, root_id, changed)
     }
 }

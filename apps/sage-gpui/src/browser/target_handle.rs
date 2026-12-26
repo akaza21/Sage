@@ -7,6 +7,7 @@ use serde_json::json;
 
 use super::cdp_pipe::{CdpError, CdpPipeBus};
 use super::chromium_launch::{LaunchedTarget, spawn_headless_target};
+use super::profile::{prepare_browser_profile, prepare_ephemeral_profile};
 use super::shared_host::{SharedBrowserHost, acquire_shared_host_tab};
 
 /// Handle to a live Chromium popup target waiting to be attached by its new `BrowserPane` tab (`EE6`).
@@ -134,6 +135,7 @@ pub(super) fn acquire_browser_target(
     display_scale: f64,
     artifact_sandbox_allowed_url: Option<&str>,
     persistent_profile_dir: Option<&Path>,
+    proxy_socks5_port: Option<u16>,
 ) -> Result<(BrowserTargetHandle, bool), String> {
     if artifact_sandbox_allowed_url.is_some() {
         let target = spawn_headless_target(
@@ -142,6 +144,7 @@ pub(super) fn acquire_browser_target(
             height,
             None,
             artifact_sandbox_allowed_url,
+            None,
             None,
         )?;
         let session_id = attach_isolated_page(&target)?;
@@ -156,6 +159,26 @@ pub(super) fn acquire_browser_target(
             );
         }
         return Ok((BrowserTargetHandle::Isolated { target, session_id }, false));
+    }
+    if let Some(port) = proxy_socks5_port.filter(|&p| p > 0) {
+        let (profile, ephemeral_fallback) = match persistent_profile_dir {
+            Some(dir) => prepare_browser_profile(dir)?,
+            None => (prepare_ephemeral_profile()?, false),
+        };
+        let target = spawn_headless_target(
+            binary,
+            width.clamp(240, 4096),
+            height.clamp(240, 4096),
+            Some(display_scale),
+            None,
+            Some(profile),
+            Some(port),
+        )?;
+        let session_id = attach_isolated_page(&target)?;
+        return Ok((
+            BrowserTargetHandle::Isolated { target, session_id },
+            ephemeral_fallback,
+        ));
     }
     let (host, target_id, session_id, warn) =
         acquire_shared_host_tab(binary, width, height, display_scale, persistent_profile_dir)?;

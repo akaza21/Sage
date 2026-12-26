@@ -21,11 +21,13 @@ impl BrowserMcpToken {
     }
 
     fn matches(&self, digest: &[u8; 32]) -> bool {
-        Sha256::digest(self.0.as_bytes())
+        let diff = Sha256::digest(self.0.as_bytes())
             .iter()
             .zip(digest)
-            .fold(0_u8, |differs, (one, other)| differs | (one ^ other))
-            == 0
+            .fold(0_u8, |differs, (one, other)| {
+                differs | std::hint::black_box(one ^ other)
+            });
+        std::hint::black_box(diff) == 0
     }
 }
 
@@ -75,7 +77,6 @@ impl<P: BrowserCapability> BrowserMcpServer<P> {
         Ok(())
     }
 
-    #[cfg(windows)]
     pub(crate) fn supports_reconnect(&self) -> bool {
         self.reconnect_digest.is_some()
     }

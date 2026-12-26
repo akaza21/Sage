@@ -1,0 +1,24 @@
+[package]
+name = "sage-host-protocol"
+description = "Wire protocol, framing, and host domain contracts for Sage remote hosts."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lib]
+doctest = false
+
+[lints]
+workspace = true
+
+[dependencies]
+base64.workspace = true
+sage-acp-protocol.workspace = true
+sage-core.workspace = true
+sage-domain.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+uuid.workspace = true

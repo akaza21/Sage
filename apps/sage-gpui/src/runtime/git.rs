@@ -1,44 +1,53 @@
-//! Git CLI scoped diffs, single/batch mutations, branches, remotes, and sequence facade over
-//! `sage-git`. Status is never read here: every mutation ends with one coalesced
-//! `sage-repo-state` refresh, whatever its outcome.
+//! Thin delegating facade for repository state, Git CLI operations, worktrees, and clones.
 
-mod change_files;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
 
-use std::future::Future;
-
-use sage_acp_runtime::repository_mutation_guard::{RepositoryOperation, with_idle_repository};
-use sage_core::error::{AppError, AppResult};
+use sage_core::error::AppResult;
 use sage_domain::editor::{DiffLine, FileDiff};
 use sage_domain::file_operations::GitFileMutationAction;
 use sage_domain::repository::FileChange;
 use sage_domain::resource::ResourceRef;
 use sage_git::BranchDetail;
-use sage_git::blocks::{BlockAction, change_block, file_blocks};
-use sage_git::branch_diff::files_since_base;
-use sage_git::commit_graph::{
-    GraphCursor, GraphPage, MAX_GRAPH_PAGE, commit_files, commit_graph, graph_refs,
-};
+use sage_git::blocks::BlockAction;
+use sage_git::commit_graph::{GraphCursor, GraphPage};
 use sage_git::diff::GitDiffScope;
-use sage_git::file_history::{FileCommit, file_history};
-use sage_git::stash::{self, StashApplied, StashList};
-use sage_workspace::Workspace;
+use sage_git::file_history::FileCommit;
+use sage_git::stash::{StashApplied, StashList};
+use sage_git::worktrees::{RemovedWorktree, Worktree};
+use sage_workbench_store::CleanupOutcome;
 
-use super::BackendRuntime;
+use super::{BackendRuntime, WorktreeUsers};
 
-fn log_interrupted(error: &AppError) {
-    if matches!(
-        error,
-        AppError::GitTimedOut { .. }
-            | AppError::GitEffectUnknown(_)
-            | AppError::GitContainment { .. }
-    ) {
-        tracing::warn!(%error, "Git did not finish");
+#[derive(Clone)]
+pub struct ProjectWorktree {
+    pub worktree: Worktree,
+    pub opens: Option<String>,
+    pub used_by: Vec<String>,
+}
+
+impl ProjectWorktree {
+    fn from_engine(w: sage_host_runtime::ProjectWorktree) -> Self {
+        Self {
+            worktree: w.worktree,
+            opens: w.opens,
+            used_by: w.used_by,
+        }
+    }
+
+    fn to_engine(&self) -> sage_host_runtime::ProjectWorktree {
+        sage_host_runtime::ProjectWorktree {
+            worktree: self.worktree.clone(),
+            opens: self.opens.clone(),
+            used_by: self.used_by.clone(),
+        }
     }
 }
 
 impl BackendRuntime {
     pub fn git_file_diff(&self, project_id: &str, resource: &ResourceRef) -> AppResult<FileDiff> {
-        self.git_scoped_file_diff(project_id, resource, None)
+        self.inner.engine.git_file_diff(project_id, resource)
     }
 
     pub fn git_scoped_file_diff(
@@ -47,13 +56,9 @@ impl BackendRuntime {
         resource: &ResourceRef,
         scope: Option<GitDiffScope>,
     ) -> AppResult<FileDiff> {
-        let workspace = self.workspace_for_root(project_id, &resource.root_id)?;
         self.inner
-            .tokio
-            .block_on(sage_git::diff::scoped_file_diff(
-                &workspace, resource, scope,
-            ))
-            .inspect_err(log_interrupted)
+            .engine
+            .git_scoped_file_diff(project_id, resource, scope)
     }
 
     pub fn file_commits(
@@ -62,14 +67,11 @@ impl BackendRuntime {
         resource: &ResourceRef,
         count: usize,
     ) -> AppResult<Vec<FileCommit>> {
-        let workspace = self.workspace_for_root(project_id, &resource.root_id)?;
-        let history = file_history(&workspace, &resource.relative_path, count);
-        self.inner.tokio.block_on(history)
+        self.inner.engine.file_commits(project_id, resource, count)
     }
 
     pub fn graph_refs(&self, project_id: &str, root_id: &str) -> AppResult<Vec<u8>> {
-        let workspace = self.workspace_for_root(project_id, root_id)?;
-        self.inner.tokio.block_on(graph_refs(&workspace))
+        self.inner.engine.graph_refs(project_id, root_id)
     }
 
     pub fn commit_graph(
@@ -78,9 +80,7 @@ impl BackendRuntime {
         root_id: &str,
         from: Option<GraphCursor>,
     ) -> AppResult<GraphPage> {
-        let workspace = self.workspace_for_root(project_id, root_id)?;
-        let page = commit_graph(&workspace, from, MAX_GRAPH_PAGE);
-        self.inner.tokio.block_on(page)
+        self.inner.engine.commit_graph(project_id, root_id, from)
     }
 
     pub fn commit_files(
@@ -89,9 +89,7 @@ impl BackendRuntime {
         root_id: &str,
         oid: &str,
     ) -> AppResult<(Vec<FileChange>, bool)> {
-        let workspace = self.workspace_for_root(project_id, root_id)?;
-        let files = commit_files(&workspace, oid);
-        self.inner.tokio.block_on(files)
+        self.inner.engine.commit_files(project_id, root_id, oid)
     }
 
     pub fn files_since_base(
@@ -101,9 +99,9 @@ impl BackendRuntime {
         base: &str,
         head: &str,
     ) -> AppResult<(Vec<FileChange>, bool)> {
-        let workspace = self.workspace_for_root(project_id, root_id)?;
-        let files = files_since_base(&workspace, base, head);
-        self.inner.tokio.block_on(files)
+        self.inner
+            .engine
+            .files_since_base(project_id, root_id, base, head)
     }
 
     pub fn git_whole_file_diff(
@@ -112,15 +110,11 @@ impl BackendRuntime {
         resource: &ResourceRef,
         scope: Option<GitDiffScope>,
     ) -> AppResult<FileDiff> {
-        let workspace = self.workspace_for_root(project_id, &resource.root_id)?;
         self.inner
-            .tokio
-            .block_on(sage_git::diff::whole_file_diff(&workspace, resource, scope))
-            .inspect_err(log_interrupted)
+            .engine
+            .git_whole_file_diff(project_id, resource, scope)
     }
 
-    /// Stages, unstages or undoes the change that shows exactly `lines`. Refused once the file no
-    /// longer has that change at that place.
     pub fn git_change_block(
         &self,
         project_id: &str,
@@ -128,80 +122,49 @@ impl BackendRuntime {
         lines: Vec<DiffLine>,
         action: BlockAction,
     ) -> AppResult<()> {
-        let resource = resource.clone();
-        let root_id = resource.root_id.clone();
-        self.git_mutation(project_id, &root_id, |ws| async move {
-            let shown = file_blocks(&ws, &resource, action.scope()).await?;
-            let block = shown
-                .diff
-                .hunks
-                .iter()
-                .position(|hunk| hunk.lines == lines)
-                .ok_or_else(|| {
-                    AppError::InvalidRequest(
-                        "This change moved or is partly staged. Choose Staged or Unstaged, then try again"
-                            .into(),
-                    )
-                })?;
-            change_block(&ws, &resource, &shown.version, block, action).await
-        })
+        self.inner
+            .engine
+            .git_change_block(project_id, resource, lines, action)
     }
 
-    /// Discards the unstaged changes of a file. Refused once its diff is not the one in `shown`.
     pub fn git_discard_shown_file(
         &self,
         project_id: &str,
         shown: &FileDiff,
         scope: Option<GitDiffScope>,
     ) -> AppResult<()> {
-        let resource = &shown.resource;
-        if self.git_whole_file_diff(project_id, resource, scope)?.hunks != shown.hunks {
-            return Err(AppError::InvalidRequest(
-                "The file changed since its changes were shown. Look again first".into(),
-            ));
-        }
-        self.git_batch(
-            project_id,
-            &resource.root_id,
-            std::slice::from_ref(resource),
-            GitFileMutationAction::Discard,
-        )
-        .map(|_| ())
+        self.inner
+            .engine
+            .git_discard_shown_file(project_id, shown, scope)
     }
 
-    /// Runs one Git mutation on a verified root, then refreshes the shared snapshot once.
-    pub(super) fn git_mutation<T, F, Fut>(
+    pub fn git_change_all(
         &self,
         project_id: &str,
         root_id: &str,
-        op: F,
-    ) -> AppResult<T>
-    where
-        F: FnOnce(Workspace) -> Fut,
-        Fut: Future<Output = AppResult<T>>,
-    {
-        let _hold = self.inner.repo_state.hold_refresh(project_id);
-        let _writer = self.git_writer();
-        self.git_side_work(project_id, root_id, op)
+        action: GitFileMutationAction,
+    ) -> AppResult<usize> {
+        self.inner
+            .engine
+            .git_change_all(project_id, root_id, action)
     }
 
-    /// Like `git_mutation`, but the snapshot can refresh meanwhile: a remote may take long, and a
-    /// new worktree is another folder.
-    pub(super) fn git_side_work<T, F, Fut>(
+    pub fn git_stage_all_to_commit(&self, project_id: &str, root_id: &str) -> AppResult<usize> {
+        self.inner
+            .engine
+            .git_stage_all_to_commit(project_id, root_id)
+    }
+
+    pub fn git_change_files(
         &self,
         project_id: &str,
         root_id: &str,
-        op: F,
-    ) -> AppResult<T>
-    where
-        F: FnOnce(Workspace) -> Fut,
-        Fut: Future<Output = AppResult<T>>,
-    {
-        let result = self
-            .workspace_for_root(project_id, root_id)
-            .and_then(|workspace| self.inner.tokio.block_on(op(workspace)))
-            .inspect_err(log_interrupted);
-        self.after_git_mutation(project_id, result)
+        resources: &[ResourceRef],
+        action: GitFileMutationAction,
+    ) -> AppResult<usize> {
+        self.inner
+            .engine
+            .git_change_files(project_id, root_id, resources, action)
     }
 
     pub fn git_mutate_file(
@@ -210,78 +173,60 @@ impl BackendRuntime {
         resource: &ResourceRef,
         action: GitFileMutationAction,
     ) -> AppResult<()> {
-        let resource = resource.clone();
-        let root_id = resource.root_id.clone();
-        self.git_mutation(project_id, &root_id, |ws| async move {
-            sage_git::mutation::mutate_file(&ws, &resource, action).await
-        })
+        self.inner
+            .engine
+            .git_mutate_file(project_id, resource, action)
     }
 
     pub fn git_stage(&self, project_id: &str, resource: &ResourceRef) -> AppResult<()> {
-        self.git_mutate_file(project_id, resource, GitFileMutationAction::Stage)
+        self.inner.engine.git_stage(project_id, resource)
     }
 
     pub fn git_unstage(&self, project_id: &str, resource: &ResourceRef) -> AppResult<()> {
-        self.git_mutate_file(project_id, resource, GitFileMutationAction::Unstage)
+        self.inner.engine.git_unstage(project_id, resource)
     }
 
     pub fn git_commit(&self, project_id: &str, root_id: &str, message: &str) -> AppResult<()> {
-        let message = message.to_owned();
-        self.git_mutation(project_id, root_id, |ws| async move {
-            sage_git::commit::commit_staged(&ws, &message).await
-        })
+        self.inner.engine.git_commit(project_id, root_id, message)
     }
 
     pub fn git_amend(
         &self,
         project_id: &str,
         root_id: &str,
-        shown_sha: &str,
+        expected_head_oid: &str,
         message: Option<&str>,
     ) -> AppResult<()> {
-        let (sha, message) = (shown_sha.to_owned(), message.map(str::to_owned));
-        self.git_mutation(project_id, root_id, |ws| async move {
-            sage_git::last_commit::amend_last_commit(&ws, &sha, message.as_deref()).await
-        })
+        self.inner
+            .engine
+            .git_amend(project_id, root_id, expected_head_oid, message)
     }
 
     pub fn git_undo_last_commit(
         &self,
         project_id: &str,
         root_id: &str,
-        shown_sha: &str,
+        expected_head_oid: &str,
     ) -> AppResult<String> {
-        let sha = shown_sha.to_owned();
-        self.git_mutation(project_id, root_id, |ws| async move {
-            sage_git::last_commit::undo_last_commit(&ws, &sha).await
-        })
+        self.inner
+            .engine
+            .git_undo_last_commit(project_id, root_id, expected_head_oid)
     }
 
-    /// Lists local branches (a read: no snapshot refresh).
     pub fn git_branches(
         &self,
         project_id: &str,
         root_id: &str,
     ) -> AppResult<sage_git::LocalBranchList> {
-        let workspace = self.workspace_for_root(project_id, root_id)?;
-        self.inner
-            .tokio
-            .block_on(sage_git::list_local_branches(&workspace))
-            .inspect_err(log_interrupted)
+        self.inner.engine.git_branches(project_id, root_id)
     }
 
     pub fn git_merge_message(&self, project_id: &str, root_id: &str) -> AppResult<String> {
-        let workspace = self.workspace_for_root(project_id, root_id)?;
-        let message = sage_git::merge_commit::prepared_message(&workspace);
-        self.inner.tokio.block_on(message)
+        self.inner.engine.git_merge_message(project_id, root_id)
     }
 
     pub fn git_stashes(&self, project_id: &str, root_id: &str) -> AppResult<StashList> {
-        let workspace = self.workspace_for_root(project_id, root_id)?;
-        self.inner
-            .tokio
-            .block_on(stash::list_stashes(&workspace))
-            .inspect_err(log_interrupted)
+        self.inner.engine.git_stashes(project_id, root_id)
     }
 
     pub fn git_save_stash(
@@ -290,10 +235,9 @@ impl BackendRuntime {
         root_id: &str,
         message: Option<&str>,
     ) -> AppResult<()> {
-        let message = message.map(str::to_owned);
-        self.git_mutation(project_id, root_id, |ws| async move {
-            stash::save_stash(&ws, message.as_deref(), true).await
-        })
+        self.inner
+            .engine
+            .git_save_stash(project_id, root_id, message)
     }
 
     pub fn git_restore_stash(
@@ -301,23 +245,15 @@ impl BackendRuntime {
         project_id: &str,
         root_id: &str,
         oid: &str,
-        keep: bool,
+        drop_after: bool,
     ) -> AppResult<StashApplied> {
-        let oid = oid.to_owned();
-        self.git_mutation(project_id, root_id, |ws| async move {
-            if keep {
-                stash::apply_stash(&ws, &oid).await
-            } else {
-                stash::pop_stash(&ws, &oid).await
-            }
-        })
+        self.inner
+            .engine
+            .git_restore_stash(project_id, root_id, oid, drop_after)
     }
 
     pub fn git_drop_stash(&self, project_id: &str, root_id: &str, oid: &str) -> AppResult<()> {
-        let oid = oid.to_owned();
-        self.git_mutation(project_id, root_id, |ws| async move {
-            stash::drop_stash(&ws, &oid).await
-        })
+        self.inner.engine.git_drop_stash(project_id, root_id, oid)
     }
 
     pub fn git_checkout_branch(
@@ -326,13 +262,9 @@ impl BackendRuntime {
         root_id: &str,
         branch: &str,
     ) -> AppResult<()> {
-        let branch = branch.to_owned();
-        self.git_mutation(project_id, root_id, |ws| async move {
-            self.while_no_agent_works(&ws, || {
-                sage_git::checkout::checkout_listed_local_branch(&ws, &branch)
-            })
-            .await
-        })
+        self.inner
+            .engine
+            .git_checkout_branch(project_id, root_id, branch)
     }
 
     pub fn git_branch_details(
@@ -340,11 +272,7 @@ impl BackendRuntime {
         project_id: &str,
         root_id: &str,
     ) -> AppResult<Vec<BranchDetail>> {
-        let workspace = self.workspace_for_root(project_id, root_id)?;
-        self.inner
-            .tokio
-            .block_on(sage_git::list_branches_by_last_commit(&workspace))
-            .inspect_err(log_interrupted)
+        self.inner.engine.git_branch_details(project_id, root_id)
     }
 
     pub fn git_delete_merged_branch(
@@ -353,97 +281,139 @@ impl BackendRuntime {
         root_id: &str,
         branch: &str,
     ) -> AppResult<()> {
-        let branch = branch.to_owned();
-        self.git_mutation(project_id, root_id, |ws| async move {
-            sage_git::delete_merged_branch(&ws, &branch).await
-        })
+        self.inner
+            .engine
+            .git_delete_merged_branch(project_id, root_id, branch)
     }
 
     pub fn git_create_branch(
         &self,
         project_id: &str,
         root_id: &str,
-        branch: &str,
+        name: &str,
         from: Option<&str>,
     ) -> AppResult<()> {
-        let (branch, from) = (branch.to_owned(), from.map(str::to_owned));
-        self.git_mutation(project_id, root_id, |ws| async move {
-            self.while_no_agent_works(&ws, || {
-                sage_git::branch_create::switch_to_new_branch(&ws, &branch, from.as_deref())
-            })
-            .await
-        })
-    }
-
-    async fn while_no_agent_works<Fut: Future<Output = AppResult<()>>>(
-        &self,
-        workspace: &Workspace,
-        switch: impl FnOnce() -> Fut,
-    ) -> AppResult<()> {
-        with_idle_repository(
-            self.database(),
-            workspace,
-            RepositoryOperation::SWITCH_BRANCHES,
-            switch,
-        )
-        .await
+        self.inner
+            .engine
+            .git_create_branch(project_id, root_id, name, from)
     }
 
     pub fn git_pull(&self, project_id: &str, root_id: &str) -> AppResult<()> {
-        let _writer = self.git_writer();
-        self.git_side_work(project_id, root_id, |ws| async move {
-            sage_git::pull::pull_fast_forward(&ws).await
-        })
+        self.inner.engine.git_pull(project_id, root_id)
     }
 
     pub fn git_fetch_remote(&self, project_id: &str, root_id: &str, remote: &str) -> AppResult<()> {
-        let remote = remote.to_owned();
-        self.git_side_work(project_id, root_id, |ws| async move {
-            sage_git::remote_transport::fetch_listed_remote(&ws, &remote).await
-        })
+        self.inner
+            .engine
+            .git_fetch_remote(project_id, root_id, remote)
     }
 
-    /// Pushes, then lets the current branch's pull requests refresh (a push can open or update one).
     pub fn git_push_remote(&self, project_id: &str, root_id: &str, remote: &str) -> AppResult<()> {
-        let remote = remote.to_owned();
-        let result = self.git_side_work(project_id, root_id, |ws| async move {
-            sage_git::remote_transport::push_listed_remote(&ws, &remote).await
-        });
-        self.inner.repo_state.refresh_branch_pull_requests();
-        result
+        self.inner
+            .engine
+            .git_push_remote(project_id, root_id, remote)
     }
 
     pub fn git_sync_remote(&self, project_id: &str, root_id: &str, remote: &str) -> AppResult<()> {
-        let _writer = self.git_writer();
-        let remote = remote.to_owned();
-        let result = self.git_side_work(project_id, root_id, |ws| async move {
-            sage_git::remote_transport::sync_listed_remote(&ws, &remote).await
-        });
-        self.inner.repo_state.refresh_branch_pull_requests();
-        result
+        self.inner
+            .engine
+            .git_sync_remote(project_id, root_id, remote)
     }
 
     pub fn git_continue_rebase(&self, project_id: &str, root_id: &str) -> AppResult<()> {
-        self.git_mutation(project_id, root_id, |ws| async move {
-            sage_git::conflict::continue_rebase(&ws).await
-        })
+        self.inner.engine.git_continue_rebase(project_id, root_id)
     }
 
     pub fn git_continue_cherry_pick(&self, project_id: &str, root_id: &str) -> AppResult<()> {
-        self.git_mutation(project_id, root_id, |ws| async move {
-            sage_git::conflict::continue_cherry_pick(&ws).await
-        })
+        self.inner
+            .engine
+            .git_continue_cherry_pick(project_id, root_id)
     }
 
     pub fn git_continue_revert(&self, project_id: &str, root_id: &str) -> AppResult<()> {
-        self.git_mutation(project_id, root_id, |ws| async move {
-            sage_git::revert::continue_revert(&ws).await
-        })
+        self.inner.engine.git_continue_revert(project_id, root_id)
     }
 
     pub fn git_abort_sequence(&self, project_id: &str, root_id: &str) -> AppResult<()> {
-        self.git_mutation(project_id, root_id, |ws| async move {
-            sage_git::sequence_abort::abort_in_progress(&ws).await
-        })
+        self.inner.engine.git_abort_sequence(project_id, root_id)
+    }
+
+    pub fn clone_repository(
+        &self,
+        address: &str,
+        parent: &Path,
+        cancelled: Arc<AtomicBool>,
+        progress: impl Fn(&str) + Send + Sync + 'static,
+    ) -> AppResult<PathBuf> {
+        self.inner
+            .engine
+            .clone_repository(address, parent, cancelled, progress)
+    }
+
+    pub fn git_worktrees(
+        &self,
+        project_id: &str,
+        root_id: &str,
+        known_projects: &[String],
+    ) -> AppResult<Vec<ProjectWorktree>> {
+        Ok(self
+            .inner
+            .engine
+            .git_worktrees(project_id, root_id, known_projects)?
+            .into_iter()
+            .map(ProjectWorktree::from_engine)
+            .collect())
+    }
+
+    pub fn running_git_writers(&self) -> usize {
+        self.inner.engine.running_git_writers()
+    }
+
+    pub fn git_add_worktree(
+        &self,
+        project_id: &str,
+        root_id: &str,
+        branch: &str,
+        folder: &str,
+    ) -> AppResult<()> {
+        self.inner
+            .engine
+            .git_add_worktree(project_id, root_id, branch, folder)
+    }
+
+    pub fn git_remove_worktree(
+        &self,
+        project_id: &str,
+        root_id: &str,
+        shown: &ProjectWorktree,
+        users: &WorktreeUsers,
+    ) -> AppResult<RemovedWorktree> {
+        self.inner
+            .engine
+            .git_remove_worktree(project_id, root_id, &shown.to_engine(), users)
+    }
+
+    pub fn unsaved_work_in_worktree(&self, shown: &ProjectWorktree) -> Option<String> {
+        self.inner
+            .engine
+            .unsaved_work_in_worktree(&shown.to_engine())
+    }
+
+    pub fn remove_empty_folder(&self, folder: &Path) -> RemovedWorktree {
+        self.inner.engine.remove_empty_folder(folder)
+    }
+
+    pub fn remove_project(&self, project_id: &str) -> AppResult<CleanupOutcome> {
+        self.inner.engine.remove_project(project_id)
+    }
+
+    pub fn refuse_worktree_in_use(
+        &self,
+        shown: &ProjectWorktree,
+        users: &WorktreeUsers,
+    ) -> AppResult<()> {
+        self.inner
+            .engine
+            .refuse_worktree_in_use(&shown.to_engine(), users)
     }
 }

@@ -1,74 +1,26 @@
-//! Coalescing helper for draining bursts of `BackendEvent` messages in one UI turn.
-
-use sage_core::sync::lock;
 use std::collections::HashSet;
 use std::mem::discriminant;
-use std::sync::{Arc, Mutex};
 
-use sage_acp_core::ProjectionChangedV1;
-use sage_acp_runtime::{
-    NotificationError, NotificationRecovery, NotificationSink, NotificationSinkFuture,
-};
 use sage_acp_service::{ArtifactChange, ArtifactsNotice};
-use tokio::sync::broadcast;
+use sage_host_protocol::event::{HostEvent, WireArtifactChange, WireArtifactsNotice};
 
-use super::BackendEvent;
-use super::open_requests::OpenRequestWatch;
+use super::{BackendEvent, RuntimeEvent};
 
-pub(super) struct GpuiProjectionSink {
-    pub(super) tx: broadcast::Sender<BackendEvent>,
-    pub(super) active_project_id: Arc<Mutex<Option<String>>>,
-    pub(super) open_request_watch: Arc<OpenRequestWatch>,
+pub fn coalesce_runtime_events(mut events: Vec<RuntimeEvent>) -> Vec<RuntimeEvent> {
+    let mut seen_host = HashSet::new();
+    let mut seen_local = HashSet::new();
+    events.reverse();
+    events.retain(|ev| match ev {
+        RuntimeEvent::Host(env) => host_replaced_by_newer(&env.event)
+            .is_none_or(|of| seen_host.insert((env.host_id, discriminant(&env.event), of))),
+        RuntimeEvent::Local(ev) => {
+            replaced_by_newer(ev).is_none_or(|of| seen_local.insert((discriminant(ev), of)))
+        }
+    });
+    events.reverse();
+    events
 }
 
-fn projection_changed(event: &ProjectionChangedV1) -> BackendEvent {
-    BackendEvent::ProjectionChanged {
-        project_id: event.project_id.as_str().to_owned(),
-        chat_id: event.chat_id.as_str().to_owned(),
-    }
-}
-
-impl NotificationSink for GpuiProjectionSink {
-    fn observe_committed_projection(&self, event: &ProjectionChangedV1) {
-        if self.open_request_watch.committed(event.chat_id.as_str()) {
-            let _ = self.tx.send(BackendEvent::OpenRequestsChanged);
-        }
-    }
-
-    fn observe_turn_notice(&self, event: &ProjectionChangedV1) {
-        if self
-            .open_request_watch
-            .may_have_opened(event.chat_id.as_str())
-        {
-            let _ = self.tx.send(BackendEvent::OpenRequestsChanged);
-        }
-        // Active-project events are delivered by `publish()`; only forward turn notices for
-        // inactive projects whose `publish()` is suppressed so background chats still update.
-        let is_active = lock(&self.active_project_id).as_deref() == Some(event.project_id.as_str());
-        if !is_active {
-            let _ = self.tx.send(projection_changed(event));
-        }
-    }
-
-    fn observe_recovery_required(&self, _reason: NotificationRecovery) {
-        let _ = self.tx.send(BackendEvent::Resync);
-    }
-
-    fn publish<'a>(&'a self, event: ProjectionChangedV1) -> NotificationSinkFuture<'a> {
-        let tx = self.tx.clone();
-        Box::pin(async move {
-            let _ = tx.send(projection_changed(&event));
-            Ok::<(), NotificationError>(())
-        })
-    }
-}
-
-/// Coalesces a drained burst of `BackendEvent`s while preserving causal order for discrete events.
-///
-/// - Deduplicates `ProjectionChanged` by `(project_id, chat_id)`.
-/// - Collapses repeated `Resync`, `HarnessesUpdated`, `CommandsChanged`, and `PinnedAppsChanged`.
-/// - Keeps only the newest `QuotaUpdated`, `VoiceProgress`, per-harness `HarnessModelsReady`,
-///   and per-project `RepoStateChanged` (the handler re-reads the service snapshot).
 pub fn coalesce_backend_events(mut events: Vec<BackendEvent>) -> Vec<BackendEvent> {
     let mut seen = HashSet::new();
     events.reverse();
@@ -77,6 +29,50 @@ pub fn coalesce_backend_events(mut events: Vec<BackendEvent>) -> Vec<BackendEven
     });
     events.reverse();
     events
+}
+
+fn host_replaced_by_newer(event: &HostEvent) -> Option<[Option<String>; 2]> {
+    let of = |id: &String| Some(id.clone());
+    match event {
+        HostEvent::ProjectionChanged {
+            project_id,
+            chat_id,
+        }
+        | HostEvent::ArtifactsChanged {
+            project_id,
+            chat_id,
+        }
+        | HostEvent::SubthreadsChanged {
+            project_id,
+            parent_chat_id: chat_id,
+        } => Some([of(project_id), of(chat_id)]),
+        HostEvent::ArtifactsNotice(WireArtifactsNotice {
+            chat_id,
+            change: WireArtifactChange::Writing { artifact },
+            ..
+        }) => Some([of(chat_id), of(&artifact.tool_call_id)]),
+        HostEvent::HarnessModelsReady { harness_id, .. } => Some([of(harness_id), None]),
+        HostEvent::RepoStateChanged { project_id } => Some([project_id.clone(), None]),
+        HostEvent::Resync
+        | HostEvent::HarnessesUpdated
+        | HostEvent::CommandsChanged
+        | HostEvent::PinnedAppsChanged
+        | HostEvent::QuotaUpdated(_)
+        | HostEvent::RemotePortsChanged { .. } => Some([None, None]),
+        HostEvent::OpenRequestsChanged
+        | HostEvent::ArtifactsNotice(_)
+        | HostEvent::HarnessRefreshFinished { .. }
+        | HostEvent::QuotaProbeFinished { .. }
+        | HostEvent::SteerAccepted { .. }
+        | HostEvent::SteerFallback { .. }
+        | HostEvent::SendFailed { .. }
+        | HostEvent::Toast { .. }
+        | HostEvent::OpenExternalUrl { .. }
+        | HostEvent::TerminalEnded { .. }
+        | HostEvent::BrowserMcpCommand { .. }
+        | HostEvent::BrowserTabLifecycle { .. }
+        | HostEvent::HostShuttingDown { .. } => None,
+    }
 }
 
 fn replaced_by_newer(event: &BackendEvent) -> Option<[Option<String>; 2]> {

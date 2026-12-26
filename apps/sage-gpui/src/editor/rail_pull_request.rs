@@ -20,15 +20,18 @@ pub(super) fn render_pull_request_view(
     files: &Entity<PullRequestFiles>,
     palette: SagePalette,
 ) -> AnyElement {
-    let service = state.runtime.repo_state();
+    let host_id = state.active_host_id();
     let project = state.active_project.as_ref().map(|project| &*project.id);
-    let found = project.map_or_else(Vec::new, |id| service.branch_pull_requests(id));
+    let found = project.map_or_else(Vec::new, |id| {
+        state.runtime.branch_pull_requests(host_id, id)
+    });
     let shown = pull_request_of_branch(&found);
     let hint = project
-        .and_then(|id| service.branch_forge(id))
+        .and_then(|id| state.runtime.branch_forge(host_id, id))
         .and_then(|(_, forge)| forge_hint(&forge, shown.is_some(), now_millis()));
-    let is_finding = project.is_some_and(|id| service.is_finding_branch_pull_requests(id));
-    let error = project.and_then(|id| service.branch_pull_requests_error(id));
+    let is_finding =
+        project.is_some_and(|id| state.runtime.is_finding_branch_pull_requests(host_id, id));
+    let error = project.and_then(|id| state.runtime.branch_pull_requests_error(host_id, id));
     let error = error.map(|error| {
         let reason = error.trim_end_matches('.');
         format!("Could not ask for the pull request: {reason}. Refresh to try again.")
@@ -50,7 +53,7 @@ pub(super) fn render_pull_request_view(
             buttons.child(
                 button("pull-request-refresh", AssetIcon::RefreshCw, "Refresh").on_click(
                     move |_, _, cx| {
-                        refresh.repo_state().refresh_branch_pull_requests();
+                        refresh.refresh_branch_pull_requests(host_id);
                         compared.update(cx, |files, cx| files.read_files(cx));
                     },
                 ),

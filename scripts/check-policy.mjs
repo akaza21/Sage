@@ -41,6 +41,18 @@ import {
 
 const REVIEWED_SPAWN_MODULES = new Map([
   [
+    "apps/sage-host/src/stdio_proxy.rs",
+    "On-demand detached launch of `sage-host --daemon --idle-exit-secs 1800` with stripped SSH_AUTH_SOCK",
+  ],
+  [
+    "crates/sage-remote-transport/src/ssh_transport.rs",
+    "Contained OpenSSH ControlMaster, multiplexed stdio-proxy channel, bootstrap exec, and loopback port forwards",
+  ],
+  [
+    "crates/sage-remote-transport/src/tailscale_discovery.rs",
+    "Bounded `tailscale status --json` discovery with env_clear allowlist, 3.5s timeout, 2 MiB cap, and closed error enum",
+  ],
+  [
     "apps/sage-gpui/src/browser/chromium_launch.rs",
     "Opt-in headless OS Chromium sidecar with Windows JobBoundary / Linux PR_SET_PDEATHSIG",
   ],
@@ -119,7 +131,7 @@ const REVIEWED_SPAWN_MODULES = new Map([
 
 const RUST_PROCESS_PATTERN =
   /\bCommand\s*::\s*new\s*\(|\bstd\s*::\s*process\s*::\s*Command\b/u;
-const RUST_SOURCE_PATH = /^(?:apps\/sage-gpui|crates\/[^/]+)\/src\/.+\.rs$/u;
+const RUST_SOURCE_PATH = /^(?:apps\/(?:sage-gpui|sage-host)|crates\/[^/]+)\/src\/.+\.rs$/u;
 const CRATE_RUST_SOURCE_PATH = /^crates\/[^/]+\/src\/.+\.rs$/u;
 const TEST_SOURCE_PATH = /(?:^|\/)tests(?:\/|\.rs$)|_tests\.rs$/u;
 const TEST_DOUBLE_STRUCT = /\bstruct\s+((?:Fake|Mock|Stub)\w*)/gu;
@@ -477,6 +489,7 @@ async function runPolicyChecks(root = process.cwd()) {
 
   const rustFiles = [
     ...(await filesBelow(root, "apps/sage-gpui/src")),
+    ...(await filesBelow(root, "apps/sage-host/src")),
     ...(await filesBelow(root, "crates")),
   ].filter((file) => file.endsWith(".rs"));
 

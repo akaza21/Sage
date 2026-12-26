@@ -1,0 +1,343 @@
+//! `sage-host --tailscale-loopback` contracts (Section 8.4 #18 & end-to-end TLS WSS):
+//! 1. Non-loopback `--tailscale-loopback` bind (`0.0.0.0`) fails closed at startup.
+//! 2. Forged `Tailscale-User-Login` + missing/wrong paired token returns `401 Unauthorized`.
+//! 3. `capabilities.tailscale_serve == true` when enabled, and full TLS `pair_with_host` +
+//!    `upload_prompt_attachment` + `TailscaleWssTransport` + `RemoteHostSession` RPC works.
+
+use std::io::{Read, Write};
+use std::net::{SocketAddr, TcpListener, TcpStream};
+use std::path::PathBuf;
+use std::process::{Command, Stdio};
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use rcgen::generate_simple_self_signed;
+use rustls::pki_types::{CertificateDer, PrivateKeyDer, PrivatePkcs8KeyDer};
+use sage_host::ipc::{connect_local, read_wire_frame, write_wire_frame};
+use sage_host::pair::create_pairing_code;
+use sage_host_protocol::codec::FramePartAssembler;
+use sage_host_protocol::frame::{ClientCapabilities, PROTOCOL_VERSION, WireFrame};
+use sage_host_protocol::route::{HostConnectError, RouteKind};
+use sage_host_protocol::rpc::{HostRequest, HostResponse};
+use sage_host_runtime::backend::HostBackend;
+use sage_remote_transport::TransportError;
+use sage_remote_transport::session_mux::{RemoteHostSession, SessionConfig};
+use sage_remote_transport::session_wire::{TransportConnector, WireTransportStream};
+use sage_remote_transport::tailscale_transport::{
+    CredentialStore, TailscaleWssTransport, TlsClientOptions, pair_with_host,
+    upload_prompt_attachment,
+};
+use tokio::runtime::Builder;
+use uuid::Uuid;
+
+struct TempDir(PathBuf);
+
+impl TempDir {
+    fn new(tag: &str) -> Self {
+        let dir = std::env::temp_dir().join(format!("sage-ts-loopback-{tag}-{}", Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        Self(dir)
+    }
+}
+
+impl Drop for TempDir {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+fn host_bin() -> &'static str {
+    env!("CARGO_BIN_EXE_sage-host")
+}
+
+fn send_raw_http(addr: SocketAddr, raw_req: &str) -> (u16, String) {
+    let mut s = TcpStream::connect(addr).unwrap();
+    s.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+    s.write_all(raw_req.as_bytes()).unwrap();
+    s.flush().unwrap();
+    let mut resp = String::new();
+    let _ = s.read_to_string(&mut resp);
+    let status = resp
+        .lines()
+        .next()
+        .and_then(|l| l.split_whitespace().nth(1))
+        .and_then(|c| c.parse::<u16>().ok())
+        .unwrap_or(0);
+    (status, resp)
+}
+
+fn spawn_tls_bridge(
+    upstream_loopback: SocketAddr,
+    hostname: &str,
+) -> (SocketAddr, Arc<rustls::RootCertStore>) {
+    let cert = generate_simple_self_signed(vec![hostname.to_owned()]).unwrap();
+    let cert_der: CertificateDer<'static> = cert.cert.der().clone();
+    let key_der = PrivateKeyDer::Pkcs8(PrivatePkcs8KeyDer::from(cert.signing_key.serialize_der()));
+
+    let mut roots = rustls::RootCertStore::empty();
+    roots.add(cert_der.clone()).unwrap();
+
+    let provider = Arc::new(rustls::crypto::ring::default_provider());
+    let server_cfg = Arc::new(
+        rustls::ServerConfig::builder_with_provider(provider)
+            .with_safe_default_protocol_versions()
+            .unwrap()
+            .with_no_client_auth()
+            .with_single_cert(vec![cert_der], key_der)
+            .unwrap(),
+    );
+
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let proxy_addr = listener.local_addr().unwrap();
+    std::thread::spawn(move || {
+        while let Ok((tcp_in, _)) = listener.accept() {
+            let cfg = Arc::clone(&server_cfg);
+            std::thread::spawn(move || {
+                let Ok(mut tls_conn) = rustls::ServerConnection::new(cfg) else {
+                    return;
+                };
+                let mut tcp_in = tcp_in;
+                if tls_conn.complete_io(&mut tcp_in).is_err() {
+                    return;
+                }
+                let Ok(mut upstream) = TcpStream::connect(upstream_loopback) else {
+                    return;
+                };
+                let _ = tcp_in.set_nonblocking(true);
+                let _ = upstream.set_nonblocking(true);
+                let mut tls = rustls::Stream::new(&mut tls_conn, &mut tcp_in);
+                let mut buf = [0_u8; 8192];
+                loop {
+                    let mut progressed = false;
+                    match tls.read(&mut buf) {
+                        Ok(0) => break,
+                        Ok(n) => {
+                            let _ = upstream.write_all(&buf[..n]);
+                            let _ = upstream.flush();
+                            progressed = true;
+                        }
+                        Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {}
+                        Err(_) => break,
+                    }
+                    match upstream.read(&mut buf) {
+                        Ok(0) => break,
+                        Ok(n) => {
+                            if tls.write_all(&buf[..n]).is_err() || tls.flush().is_err() {
+                                break;
+                            }
+                            progressed = true;
+                        }
+                        Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {}
+                        Err(_) => break,
+                    }
+                    if !progressed {
+                        std::thread::sleep(Duration::from_millis(5));
+                    }
+                }
+            });
+        }
+    });
+    (proxy_addr, Arc::new(roots))
+}
+
+struct WssConnector {
+    wss_url: String,
+    token: String,
+    tls: TlsClientOptions,
+}
+
+impl TransportConnector for WssConnector {
+    fn connect(
+        &self,
+    ) -> sage_remote_transport::session_wire::BoxFuture<
+        '_,
+        Result<WireTransportStream, TransportError>,
+    > {
+        let wss_url = self.wss_url.clone();
+        let token = self.token.clone();
+        let tls = self.tls.clone();
+        Box::pin(async move {
+            let (reader, writer) = TailscaleWssTransport::connect(&wss_url, &token, &tls).await?;
+            Ok(WireTransportStream {
+                reader: Box::new(reader),
+                writer: Box::new(writer),
+                route: RouteKind::TailscaleServeWss { url: wss_url },
+                guard: None,
+            })
+        })
+    }
+}
+
+#[test]
+fn tailscale_loopback_rejects_non_loopback_bind_header_spoof_and_serves_wss_rpc() {
+    let bad_bind = Command::new(host_bin())
+        .args(["--daemon", "--tailscale-loopback", "0.0.0.0:8443"])
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .unwrap();
+    assert!(!bad_bind.success(), "must refuse non-127.0.0.1 bind");
+
+    let dir = TempDir::new("e2e");
+    let profile = dir.0.join("profile");
+    std::fs::create_dir_all(&profile).unwrap();
+
+    let mut daemon = Command::new(host_bin())
+        .args(["--daemon", "--profile-dir"])
+        .arg(&profile)
+        .args(["--tailscale-loopback", "127.0.0.1:0"])
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap();
+
+    let addr_file = profile.join("run").join("tailscale-loopback.addr");
+    let deadline = Instant::now() + Duration::from_secs(6);
+    let ts_addr: SocketAddr = loop {
+        if let Ok(raw) = std::fs::read_to_string(&addr_file)
+            && let Ok(parsed) = raw.trim().parse::<SocketAddr>()
+        {
+            break parsed;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "tailscale-loopback never wrote addr"
+        );
+        std::thread::sleep(Duration::from_millis(25));
+    };
+    assert_eq!(ts_addr.ip(), std::net::Ipv4Addr::LOCALHOST);
+
+    // Forged Tailscale-User-Login + loopback without valid paired token -> 401 Unauthorized.
+    for req in [
+        "POST /sage/v1/ws-ticket HTTP/1.1\r\nHost: 127.0.0.1\r\nTailscale-User-Login: admin@example.com\r\nContent-Length: 2\r\n\r\n{}",
+        "POST /sage/v1/ws-ticket HTTP/1.1\r\nHost: 127.0.0.1\r\nTailscale-User-Login: admin@example.com\r\nAuthorization: Bearer wrong-token\r\nContent-Length: 2\r\n\r\n{}",
+        "POST /sage/v1/attachments HTTP/1.1\r\nHost: 127.0.0.1\r\nTailscale-User-Login: admin@example.com\r\nContent-Length: 3\r\n\r\nabc",
+        "GET /sage/v1/ws HTTP/1.1\r\nHost: 127.0.0.1\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\nTailscale-User-Login: admin@example.com\r\n\r\n",
+    ] {
+        let (status, _) = send_raw_http(ts_addr, req);
+        assert_eq!(status, 401, "expected 401 for spoofed request: {req}");
+    }
+
+    let rt = Builder::new_current_thread().enable_all().build().unwrap();
+    rt.block_on(async {
+        // Local IPC HelloAck reports capabilities.tailscale_serve == true.
+        let mut ipc = connect_local(&profile).await.unwrap();
+        write_wire_frame(
+            &mut ipc,
+            &WireFrame::Hello {
+                protocol_version: PROTOCOL_VERSION,
+                client_id: "ipc-check".into(),
+                client_version: "0.1.0".into(),
+                client_capabilities: ClientCapabilities {
+                    frame_parts_48k: true,
+                    browser_mcp: false,
+                },
+                last_event_log_id: None,
+                last_event_seq: 0,
+                auth_proof: None,
+            },
+            true,
+        )
+        .await
+        .unwrap();
+        let mut asm = FramePartAssembler::default();
+        let Some(WireFrame::HelloAck {
+            capabilities,
+            host_id,
+            ..
+        }) = read_wire_frame(&mut ipc, &mut asm).await.unwrap()
+        else {
+            panic!("expected HelloAck");
+        };
+        assert!(capabilities.tailscale_serve);
+        drop(ipc);
+
+        // Full TLS TailscaleWssTransport pairing, attachment upload, and HostStatus RPC.
+        let (tls_addr, roots) = spawn_tls_bridge(ts_addr, "peer.tailnet.ts.net");
+        let tls_opts = TlsClientOptions {
+            custom_roots: Some(roots),
+            connect_addr: Some(tls_addr),
+        };
+        let wss_url = format!("wss://peer.tailnet.ts.net:{}", tls_addr.port());
+        let cred_store = CredentialStore::in_dir(dir.0.join("creds"));
+        let pairing = create_pairing_code(&profile).unwrap();
+
+        let cred = pair_with_host(&wss_url, &pairing.code, "laptop", &cred_store, &tls_opts)
+            .await
+            .expect("pair succeeds");
+        assert_eq!(cred.host_id, host_id);
+        assert_eq!(cred_store.load(host_id).unwrap().unwrap().token, cred.token);
+
+        upload_prompt_attachment(
+            &wss_url,
+            &cred.token,
+            "up-1",
+            "image/png",
+            b"\x89PNG\r\n",
+            &tls_opts,
+        )
+        .await
+        .expect("https attachment upload succeeds");
+
+        // Expired/wrong token yields terminal AuthExpired (401).
+        let bad_upload = upload_prompt_attachment(
+            &wss_url,
+            "expired-token",
+            "up-2",
+            "image/png",
+            b"png",
+            &tls_opts,
+        )
+        .await
+        .unwrap_err();
+        assert!(matches!(
+            bad_upload,
+            TransportError::Connect(HostConnectError::AuthExpired)
+        ));
+
+        let sess = RemoteHostSession::connect_once(
+            Arc::new(WssConnector {
+                wss_url,
+                token: cred.token,
+                tls: tls_opts,
+            }),
+            SessionConfig {
+                client_id: "wss-client".into(),
+                client_version: "0.1.0".into(),
+                expected_host_id: Some(host_id),
+                auth_proof: None,
+                ping_cohort: None,
+            },
+        )
+        .await
+        .expect("WSS session connects");
+        let HostResponse::HostStatus(st) = sess
+            .call("wss-client", HostRequest::HostStatus)
+            .await
+            .unwrap()
+        else {
+            panic!("expected HostStatus");
+        };
+        assert_eq!(st.host_id, host_id);
+        sess.shutdown();
+
+        let disconnect_deadline = Instant::now() + Duration::from_secs(3);
+        while Instant::now() < disconnect_deadline {
+            if let Ok(status) = sage_host::pair::query_status(&profile).await
+                && status.connected_clients == 0
+            {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        }
+    });
+
+    let stop = Command::new(host_bin())
+        .args(["--stop", "--profile-dir"])
+        .arg(&profile)
+        .status()
+        .unwrap();
+    assert!(stop.success());
+    let exit = daemon.wait().unwrap();
+    assert!(exit.success());
+}

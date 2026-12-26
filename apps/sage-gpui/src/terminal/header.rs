@@ -26,8 +26,9 @@ impl TerminalDock {
 
     pub(crate) fn visible_tab_headers(&self) -> Vec<(usize, String, bool, bool)> {
         let active = self.active_tab_id();
+        let host_id = self.active_host_id();
         let project = self.active_project_key();
-        let tabs = self.registry.tabs_of(&project).map(|slot| {
+        let tabs = self.registry.tabs_of_host(host_id, &project).map(|slot| {
             let is_active = active == Some(slot.tab_id);
             let has_ended = slot.phase == TabPhase::Ended;
             (slot.tab_id, self.slot_label(slot), is_active, has_ended)
@@ -137,9 +138,13 @@ fn render_terminal_actions(
     palette: SagePalette,
     cx: &mut Context<TerminalDock>,
 ) -> impl IntoElement {
+    let host_id = dock.active_host_id();
     let active_project = dock.active_project_key();
-    let capacity = dock.registry.can_spawn_for(&active_project);
-    let other_count = dock.registry.tabs_outside(&active_project).len();
+    let capacity = dock.registry.can_spawn_for_host(host_id, &active_project);
+    let other_count = dock
+        .registry
+        .tabs_outside_host(host_id, &active_project)
+        .len();
     let global_full = matches!(capacity, Err(TerminalCapacityError::GlobalLimit));
     let new_label = match capacity {
         Ok(()) => with_keys("New Terminal", &TerminalCommand::New, cx),

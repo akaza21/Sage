@@ -289,7 +289,7 @@ fn archiving_a_chat_ends_its_agent_and_undo_starts_a_new_one() {
     let is_live = || {
         agents
             .each_ref()
-            .map(|agent| runtime.acp().session_is_live(agent))
+            .map(|agent| runtime.engine().acp().session_is_live(agent))
     };
     assert_eq!(is_live(), [true, true]);
 

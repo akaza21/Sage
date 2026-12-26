@@ -86,7 +86,8 @@ fn antigravity_model_and_quota_probes_start_only_when_needed() {
             version: Some(version.to_owned()),
         };
         let source = sage_acp_core::DiscoverySource::Override;
-        rt.harnesses()
+        rt.engine()
+            .harnesses()
             .apply_discovery_with_sources(vec![(installed, source)]);
     };
     let models_cache_path = profile.join("t5-agy-models.json");
